@@ -13,7 +13,7 @@ export const pi: CliFacts = {
   name: 'Pi',
   label: 'Pi',
   implemented: true,
-  version: 'v1.5.998',
+  version: 'v1.10.999',
   sandbox: 'relay',
   belowFullOn: ['darwin', 'linux'],
   // On macOS in Harness Relay's own sandbox as Seatbelt makes it, with its gate. Not on Windows: there

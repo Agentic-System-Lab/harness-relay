@@ -221,8 +221,10 @@ test.describe('installing a CLI from Settings', () => {
     await card.getByRole('button', { name: 'Install Cline' }).click();
     const failed = card.locator('.login-panel.failed');
     await expect(failed).toContainText('Install failed');
-    await expect(failed).toContainText(`npm install -g --prefix ${dir} cline@3.0.74 failed (exit 1). Its output is below.`);
-    await expect(failed.locator('.login-output pre')).toContainText("'cline@3.0.74' is not in this registry.");
+    await expect(failed).toContainText(
+      `npm install -g --prefix ${dir} cline@${CHECKED_VERSIONS.cline} failed (exit 1). Its output is below.`,
+    );
+    await expect(failed.locator('.login-output pre')).toContainText(`'cline@${CHECKED_VERSIONS.cline}' is not in this registry.`);
     await expect(card.locator('.provider-head .pill')).toHaveText('Not installed');
     expect(existsSync(dir)).toBe(false);
 

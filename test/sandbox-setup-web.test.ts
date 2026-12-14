@@ -23,7 +23,7 @@ describe('the sandboxes’ setup on the page', () => {
   });
 
   it('offers Install only for what can be installed here, and says what to run by hand for the rest', () => {
-    const node = { kind: 'node' as const, items: ['26.13.1'], for: ['open' as const], command: 'curl …' };
+    const node = { kind: 'node' as const, items: ['26.15.0'], for: ['open' as const], command: 'curl …' };
     const blocked = { ...packages, blocked: 'admin' as const };
     expect(canInstall({ platform: 'linux', needs: [packages] })).toBe(true);
     expect(canInstall({ platform: 'linux', needs: [blocked] })).toBe(false);

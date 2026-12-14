@@ -1,185 +1,43 @@
-import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import {
+  Component,
+  Fragment,
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import type { Root } from 'hast';
+import { toJsxRuntime, type Components as JsxComponents, type Jsx } from 'hast-util-to-jsx-runtime';
+import { urlAttributes } from 'html-url-attributes';
 import { flushSync } from 'react-dom';
-import ReactMarkdown, { type Components, type Options } from 'react-markdown';
-import rehypeHighlight from 'rehype-highlight';
+import { jsx, jsxs } from 'react/jsx-runtime';
+import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { endBareUrls } from '../../shared/links';
+import { visit } from 'unist-util-visit';
 import { remarkMath } from '../../shared/math';
-import { fileName, isPlayable, localFilePath, localMediaPath } from '../../shared/media';
+import { fileName, isPlayable } from '../../shared/media';
 import { findMentions } from '../../shared/mentions';
 import { checkDownload, checkLater, fileClicks, type DownloadState } from '../download';
 import { filePreviewTarget } from '../appPreview';
 import { useT } from '../i18n';
 import { attachmentImage } from '../notebook';
+import { ShownText, markdownGate, type MarkdownOptions, type Shown } from '../markdownGate';
+import { rehypePlugins, remarkRelay, textOf, type HtmlNode } from '../markdownPlugins';
 import { DownloadIcon } from './icons';
 import { LocalMedia, MediaPlayer } from './LocalMedia';
 import { MathTex } from './MathTex';
 import { MermaidBlock } from './Mermaid';
 
 export { findMentions };
-
-/** The few fields of a Markdown syntax tree (mdast) node used here. */
-interface MdNode {
-  type: string;
-  value?: string;
-  url?: string;
-  alt?: string | null;
-  title?: string | null;
-  identifier?: string;
-  label?: string | null;
-  referenceType?: string;
-  children?: MdNode[];
-  data?: { hName?: string; hProperties?: Record<string, unknown> };
-}
-
-const MENTION = { hName: 'span', hProperties: { className: ['mention'] } };
-
-function splitMentions(node: MdNode, names: string[]): MdNode[] {
-  const text = node.value ?? '';
-  const found = findMentions(text, names);
-  if (!found.length) return [node];
-  const out: MdNode[] = [];
-  let last = 0;
-  for (const { start, end } of found) {
-    if (start > last) out.push({ type: 'text', value: text.slice(last, start) });
-    out.push({ type: 'text', value: text.slice(start, end), data: MENTION });
-    last = end;
-  }
-  if (last < text.length) out.push({ type: 'text', value: text.slice(last) });
-  return out;
-}
-
-/** An image as a link to it (or just its text inside another link: links do not nest). */
-function imageAsLink(img: MdNode, inLink: boolean, opts: RelayOptions): MdNode {
-  const text: MdNode = { type: 'text', value: img.alt || img.url || img.label || '' };
-  if (inLink) return text;
-  const data = { hProperties: { className: ['image-link'] } };
-  const link: MdNode =
-    img.type === 'image'
-      ? { type: 'link', url: img.url, title: img.title, children: [text], data }
-      : { type: 'linkReference', identifier: img.identifier, label: img.label, referenceType: img.referenceType, children: [text], data };
-  markFile(link, opts);
-  return link;
-}
-
-/** The file on this computer a link points to (by its URL, or its definition's), when there is one. */
-function linkedFile(link: MdNode, opts: RelayOptions): string | undefined {
-  if (!opts.files) return undefined;
-  const url = link.type === 'link' ? link.url : link.type === 'linkReference' ? opts.definitions.get(link.identifier ?? '') : undefined;
-  return url === undefined ? undefined : localFilePath(url);
-}
-
-/** Mark a link to a file on this computer, to be downloaded through the server (see `remarkRelay`). */
-function markFile(link: MdNode, opts: RelayOptions): void {
-  const file = linkedFile(link, opts);
-  if (file) link.data = { ...link.data, hProperties: { ...link.data?.hProperties, dataFile: file } };
-}
-
-/** The URL of each link definition (`[id]: url`), by its identifier. */
-function definitions(node: MdNode, out = new Map<string, string>()): Map<string, string> {
-  if (node.type === 'definition' && node.identifier && !out.has(node.identifier)) out.set(node.identifier, node.url ?? '');
-  for (const child of node.children ?? []) definitions(child, out);
-  return out;
-}
-
-/** A text node with each line break in it turned into a break node (`<br>`). */
-function splitLines(node: MdNode): MdNode[] {
-  const lines = (node.value ?? '').split(/\r?\n/);
-  if (lines.length === 1) return [node];
-  return lines.flatMap((line, i) => [...(i ? [{ type: 'break' }] : []), ...(line ? [{ type: 'text', value: line }] : [])]);
-}
-
-interface RelayOptions {
-  names: string[];
-  media: boolean;
-  files: boolean;
-  breaks: boolean;
-  notebook: boolean;
-  definitions: Map<string, string>;
-}
-
-function transform(node: MdNode, inLink: boolean, opts: RelayOptions): void {
-  if (!node.children) return;
-  const link = inLink || node.type === 'link' || node.type === 'linkReference';
-  node.children = node.children.flatMap((child) => {
-    // A file on this computer is shown (by path, through the server); anything else is a link.
-    const url =
-      child.type === 'image' ? child.url : child.type === 'imageReference' ? opts.definitions.get(child.identifier ?? '') : undefined;
-    if (opts.notebook && url?.startsWith('attachment:')) {
-      return [
-        {
-          type: 'image',
-          url,
-          alt: child.alt,
-          title: child.title,
-          data: { hProperties: { dataAttachment: url.slice('attachment:'.length) } },
-        },
-      ];
-    }
-    const local = opts.media && !link && url !== undefined ? localMediaPath(url) : undefined;
-    if (local) return [{ type: 'image', url, alt: child.alt, title: child.title, data: { hProperties: { dataMedia: local } } }];
-    if (child.type === 'image' || child.type === 'imageReference') return [imageAsLink(child, link, opts)];
-    if (child.type === 'link' || child.type === 'linkReference') markFile(child, opts);
-    // Code (inline, fenced, indented) is its own node type, so only prose text gets here.
-    if (child.type === 'text') {
-      const lines = opts.breaks ? splitLines(child) : [child];
-      return link ? lines : lines.flatMap((n) => (n.type === 'text' ? splitMentions(n, opts.names) : [n]));
-    }
-    transform(child, link, opts);
-    return [child];
-  });
-}
-
-/**
- * Agent output is untrusted. Images become links: loading them would let a prompt-injected agent call
- * any URL. With `media`, images, videos and audio that are files on this computer are kept, to be shown
- * from this app's server. With `files`, links to other files on this computer (a PDF, slides…) are marked
- * to be downloaded from this app's server; a browser opens no file: link from a web page, and none
- * on another device. And @mentions of the team (and `@user`) are highlighted in prose, not in code or link text.
- * With `breaks`, every line break in prose is kept (Markdown joins the lines of a paragraph). A bare URL
- * ends where `endBareUrls` ends it, so Chinese text written right after one is not part of the link.
- */
-export function remarkRelay({
-  mentions,
-  media = false,
-  files = false,
-  notebook = false,
-  breaks = false,
-}: {
-  mentions: string[];
-  media?: boolean;
-  files?: boolean;
-  notebook?: boolean;
-  breaks?: boolean;
-}) {
-  const names = mentions.length ? [...mentions, 'user'] : [];
-  return (tree: MdNode) => {
-    endBareUrls(tree);
-    transform(tree, false, {
-      names,
-      media,
-      files,
-      breaks,
-      notebook,
-      definitions: media || files || notebook ? definitions(tree) : new Map(),
-    });
-  };
-}
-
-const rehypePlugins: Options['rehypePlugins'] = [
-  [rehypeHighlight, { detect: false, ignoreMissing: true, plainText: ['mermaid', 'math', 'relay-ui', 'relay-html'] }],
-];
-
-/** The few fields of an HTML syntax tree (hast) node used here. */
-interface HtmlNode {
-  type: string;
-  tagName?: string;
-  value?: string;
-  properties?: { className?: unknown; dataMedia?: unknown; dataFile?: unknown; dataAttachment?: unknown };
-  children?: HtmlNode[];
-}
-
-const textOf = (node: HtmlNode): string => (node.type === 'text' ? (node.value ?? '') : (node.children ?? []).map(textOf).join(''));
+export { rehypeCellLabels, remarkRelay } from '../markdownPlugins';
 
 /** The source of a ```mermaid code block, given its <pre>. */
 export function mermaidSource(pre: HtmlNode | undefined): string | undefined {
@@ -388,7 +246,8 @@ export function FileLink({
   );
 }
 
-function makeComponents(
+/** What draws each kind of element of a message (react-markdown's `components`), for both ways a text is read. */
+export function makeComponents(
   mediaBase: string | undefined,
   downloadBase: string | undefined,
   onPreview?: (path: string) => void,
@@ -462,7 +321,7 @@ function makeComponents(
  */
 export const Markdown = memo(function Markdown({
   text,
-  mentions = [],
+  mentions = NO_NAMES,
   mediaBase,
   downloadBase,
   onPreview,
@@ -487,21 +346,164 @@ export const Markdown = memo(function Markdown({
     [mediaBase, downloadBase, onPreview, attachments],
   );
   const actions = useMemo(() => ({ onFixUi, onRetryUi }), [onFixUi, onRetryUi]);
+  const names = mentions.join('\u0000');
+  const options = useMemo<MarkdownOptions>(
+    () => ({ mentions, media: Boolean(mediaBase), files: Boolean(downloadBase), notebook: Boolean(attachments), breaks }),
+    // The names as text: a caller may pass a new list of the same names on every render.
+    [names, mediaBase, downloadBase, attachments, breaks],
+  );
+  const shown = useShownText(text, options);
+  if (shown.as === 'plain') return <PlainText text={text} note />;
+  if (shown.as === 'waiting') return <PlainText text={text} waiting />;
   return (
-    <div className="markdown">
-      <UiFallbackActions.Provider value={actions}>
-        <ReactMarkdown
-          remarkPlugins={[
-            remarkGfm,
-            remarkMath,
-            [remarkRelay, { mentions, media: Boolean(mediaBase), files: Boolean(downloadBase), notebook: Boolean(attachments), breaks }],
-          ]}
-          rehypePlugins={rehypePlugins}
-          components={components}
-        >
-          {text}
-        </ReactMarkdown>
-      </UiFallbackActions.Provider>
-    </div>
+    <ShownOrPlain text={shown.text} options={options}>
+      <div className="markdown">
+        <UiFallbackActions.Provider value={actions}>
+          {shown.as === 'tree' ? (
+            <DrawnTree tree={shown.tree} components={components} />
+          ) : (
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm, remarkMath, [remarkRelay, options]]}
+              rehypePlugins={rehypePlugins}
+              components={components}
+            >
+              {shown.text}
+            </ReactMarkdown>
+          )}
+        </UiFallbackActions.Provider>
+      </div>
+    </ShownOrPlain>
   );
 });
+
+const NO_NAMES: string[] = [];
+
+/**
+ * The tree a worker read a long text into (`markdownGate.ts`) as React elements: react-markdown's own last step (its
+ * `post()`, react-markdown 10), with the options the chat gives it (HTML kept as text, URLs made safe by its
+ * `defaultUrlTransform`, every element allowed). Linear in the tree's size; changes the tree as react-markdown does,
+ * the same each time, so a tree kept is drawn again as it was. `test/markdown.test.ts` holds it to what react-markdown
+ * draws of the same text.
+ */
+export function drawTree(tree: Root, components: Components): ReactElement {
+  visit(tree, (node, index, parent) => {
+    if (node.type === 'raw' && parent && typeof index === 'number') {
+      parent.children[index] = { type: 'text', value: node.value };
+      return index;
+    }
+    if (node.type === 'element') {
+      for (const key in urlAttributes) {
+        if (Object.hasOwn(urlAttributes, key) && Object.hasOwn(node.properties, key)) {
+          const test = urlAttributes[key];
+          if (test === null || test!.includes(node.tagName)) {
+            node.properties[key] = defaultUrlTransform(String(node.properties[key] || ''));
+          }
+        }
+      }
+    }
+    return undefined;
+  });
+  return toJsxRuntime(tree, {
+    Fragment,
+    components: components as Partial<JsxComponents>,
+    ignoreInvalidStyle: true,
+    jsx: jsx as Jsx,
+    jsxs: jsxs as Jsx,
+    passKeys: true,
+    passNode: true,
+  });
+}
+
+/** `drawTree()` once for each tree and set of components. */
+const DrawnTree = memo(function DrawnTree({ tree, components }: { tree: Root; components: Components }) {
+  return useMemo(() => drawTree(tree, components), [tree, components]);
+});
+
+/**
+ * What a Markdown text is shown as (`markdownGate.ts`, `ShownText`): a short one read at once; a long one drawn from the
+ * tree a worker read it into; plain text past its limit. While a long one waits for its tree, what this message showed
+ * last (a reply streaming in, the tree of the text before), else the text as it is.
+ */
+function useShownText(text: string, options: MarkdownOptions): Shown {
+  const gate = markdownGate();
+  const owner = useId();
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const memory = useRef<ShownText | undefined>(undefined);
+  if (gate && !memory.current) memory.current = new ShownText(gate);
+  const known = gate ? gate.shown(text, options) : 'direct';
+  useEffect(() => {
+    if (!gate || known) return;
+    memory.current!.check(text, options, owner, redraw);
+    return () => gate.release(owner);
+  }, [gate, text, known, options, owner]);
+  return memory.current ? memory.current.show(text, options, known) : { as: 'direct', text };
+}
+
+/** A run without spaces longer than this many characters gets places to break the line in it (`breakablePieces()`). */
+const LONG_RUN = 100;
+
+/** How many characters of a long run go between two places to break the line. */
+const PIECE = 20;
+
+/**
+ * `text` in pieces, to be shown with a place to break the line between them (`<wbr>`): every `PIECE` characters of a
+ * run without spaces longer than `LONG_RUN`. Chromium lays out a long run in quadratic time (2.6 s for 90 KB on a
+ * laptop, 20 ms in pieces); short pieces also fill each line. Ordinary words and links are shorter, and never break
+ * in the middle but where a line cannot hold them.
+ */
+export function breakablePieces(text: string): string[] {
+  const pieces: string[] = [];
+  let from = 0;
+  for (const run of text.matchAll(new RegExp(`\\S{${LONG_RUN + 1},}`, 'g'))) {
+    const end = run.index + run[0].length;
+    for (let at = run.index + PIECE; at < end; at += PIECE) {
+      pieces.push(text.slice(from, at));
+      from = at;
+    }
+  }
+  pieces.push(text.slice(from));
+  return pieces;
+}
+
+/** A text shown as it is, its line breaks kept: one too complex to show as Markdown says so (`note`). */
+function PlainText({ text, note = false, waiting = false }: { text: string; note?: boolean; waiting?: boolean }) {
+  const t = useT();
+  const pieces = useMemo(() => breakablePieces(text), [text]);
+  return (
+    <div className={`markdown markdown-plain${waiting ? ' markdown-waiting' : ''}`}>
+      <p className="markdown-plain-text">
+        {pieces.map((piece, i) => (
+          <Fragment key={i}>
+            {i > 0 && <wbr />}
+            {piece}
+          </Fragment>
+        ))}
+      </p>
+      {note && <p className="markdown-plain-note">{t.message.markdownPlain}</p>}
+    </div>
+  );
+}
+
+/**
+ * Its children, or `text` as plain text once drawing them failed: the parser, or the drawing of a deep tree, runs out
+ * of stack on some text, however short (`markdownGate.ts` then keeps it plain, and draws it no more).
+ */
+class ShownOrPlain extends Component<{ text: string; options: MarkdownOptions; children: ReactNode }, { text: string; failed: boolean }> {
+  state = { text: this.props.text, failed: false };
+
+  static getDerivedStateFromProps(props: { text: string }, state: { text: string; failed: boolean }) {
+    return props.text === state.text ? null : { text: props.text, failed: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch() {
+    markdownGate()?.markPlain(this.props.text, this.props.options);
+  }
+
+  render() {
+    return this.state.failed ? <PlainText text={this.props.text} note /> : this.props.children;
+  }
+}

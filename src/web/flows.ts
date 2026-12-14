@@ -52,8 +52,9 @@ export function newAutomationForm(form: ScheduleDraft): ScheduleDraft {
  */
 export function scheduleStepProblems(d: ScheduleDraft, step: FlowStep, now: number, t: Messages): string[] {
   // No set times has no time to get wrong; a message there is only to be typed later.
-  if (step === 0) return draftProblems({ ...d, kind: 'manual' }, now, t);
-  if (step === 1) return draftProblems({ ...d, text: d.text.trim() || '-', goal: '', commandName: undefined }, now, t);
+  // Soft budget lives on the last step, so earlier steps are not blocked by an unfinished budget input.
+  if (step === 0) return draftProblems({ ...d, kind: 'manual', budget: undefined }, now, t);
+  if (step === 1) return draftProblems({ ...d, text: d.text.trim() || '-', goal: '', commandName: undefined, budget: undefined }, now, t);
   return draftProblems(d, now, t);
 }
 

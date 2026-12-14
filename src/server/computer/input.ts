@@ -23,6 +23,8 @@ export function checkComputerInputs(raw: unknown): ComputerInput[] | string {
       case 'click':
         if (!fraction(e.x) || !fraction(e.y)) return 'a click is not valid';
         if (e.button !== undefined && !BUTTONS.includes(e.button as never)) return 'a mouse button is not valid';
+        // Cua's double click has no button.
+        if (e.double === true && e.button !== undefined && e.button !== 'left') return 'a double click is with the left button only';
         out.push({
           type: 'click',
           x: e.x as number,

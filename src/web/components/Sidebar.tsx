@@ -24,7 +24,6 @@ import { createItems } from './createMenu';
 import { Logo } from './Logo';
 import { NewGroupBox, SidebarGroups } from './SidebarGroups';
 import { SearchBox, SearchResults } from './SidebarSearch';
-import { NewProjectDialog } from './TaskDialogs';
 
 // Loaded when first opened, not with the page.
 const ReportDialog = lazyPart(() => import('./ReportDialog').then((m) => m.ReportDialog));
@@ -97,8 +96,6 @@ export function Sidebar({
   /** The CLIs' names beside their dots at the sidebar's foot (else the dots alone, on one line). */
   const [healthNames, setHealthNames] = useState(readHealthNames);
   const [reporting, setReporting] = useState(false);
-  /** New project's dialog (its name and goal). */
-  const [newProject, setNewProject] = useState(false);
   const [starring, setStarring] = useState(false);
 
   const openSearch = () => {
@@ -154,7 +151,7 @@ export function Sidebar({
     if (newGroupToken) newGroup();
   }, [newGroupToken]);
   /** What the ▾ beside New chat offers, as on the home page. */
-  const more = createItems(t, { newMeeting: onNewMeeting, newProject: () => setNewProject(true), newGroup });
+  const more = createItems(t, { newMeeting: onNewMeeting, newGroup });
 
   return (
     <aside className="sidebar">
@@ -327,7 +324,6 @@ export function Sidebar({
           <StarDialog onClose={() => setStarring(false)} />
         </Deferred>
       )}
-      {newProject && <NewProjectDialog appStatus={appStatus} onClose={() => setNewProject(false)} onDone={onChanged} />}
       {organizing && (
         <Deferred onClose={() => setOrganizing(false)}>
           <GroupOrganizer groups={groups} onApplied={onChanged} onClose={() => setOrganizing(false)} />

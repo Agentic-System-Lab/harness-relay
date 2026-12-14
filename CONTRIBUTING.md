@@ -109,7 +109,7 @@ If you can only write one of the two languages, send the pull request anyway and
 
 ### Documentation
 
-Docs come in pairs: `README.md` / `README.zh-TW.md`, `CONTRIBUTING.md` / `CONTRIBUTING.zh-TW.md`, `CODE_OF_CONDUCT.md` / `CODE_OF_CONDUCT.zh-TW.md`, `SECURITY.md` / `SECURITY.zh-TW.md`, `docs/<name>.md` / `docs/<name>.zh-TW.md`, and the READMEs of `e2e/` and `desktop/` (`README.md` / `README.zh-TW.md` in each). When a change affects behaviour, the HTTP API, the schema, settings, environment variables or the list of tests, update both languages in the same pull request. The developer guide lists every HTTP route and what each test file covers; keep those lists current. The README is a short overview: each section sums up its topic and links to the doc with the details, so put the details in the docs (the user guide, architecture, sandboxing, the developer guide), and give a new feature at most a line in the README, with a link.
+Docs come in pairs: `README.md` / `README.zh-TW.md`, `CONTRIBUTING.md` / `CONTRIBUTING.zh-TW.md`, `CODE_OF_CONDUCT.md` / `CODE_OF_CONDUCT.zh-TW.md`, `SECURITY.md` / `SECURITY.zh-TW.md`, `docs/<name>.md` / `docs/<name>.zh-TW.md`, and the READMEs of `e2e/` and `desktop/` (`README.md` / `README.zh-TW.md` in each). When a change affects behaviour, the HTTP API, the schema, settings, environment variables or the list of tests, update both languages in the same pull request. The developer guide lists every file of `src/`, every HTTP route and what each test file covers; keep those lists current (`test/project-layout.test.ts` fails when a file of `src/` is missing from its layout). The README is a short overview: each section sums up its topic and links to the doc with the details, so put the details in the docs (the user guide, architecture, sandboxing, the developer guide), and give a new feature at most a line in the README, with a link.
 
 [`e2e/README.md`](e2e/README.md) lists every end-to-end scenario: when you add, change or remove an end-to-end test, update it and its Chinese copy in the same pull request. [`desktop/README.md`](desktop/README.md) is the desktop app's page for developers: update it (both languages) when the app's files, commands or checks change.
 
@@ -119,7 +119,7 @@ The website in `site/` has an English and a Chinese page. Read [`site/DESIGN-GUI
 
 ### Tests
 
-Add or update tests with every change in behaviour. Tests stay offline: no real CLI runs, no network and no real credential store. Follow the existing patterns:
+Add or update tests with every change in behaviour. Tests stay offline: no real CLI runs (on macOS and Linux the tests find none of the CLIs you have installed), no network and no real credential store. Follow the existing patterns:
 
 - a fake runner swapped into `runners` (`test/orchestrator-harness.ts`);
 - recorded CLI messages for the adapters;
@@ -133,6 +133,18 @@ Keep the end-to-end tests fast, as every test starts a server, a browser and age
 Tests also have to pass on Windows, where CI runs them too: build paths with `join()` and `resolve()` rather than writing them with `/`, skip what only macOS or Linux have with `skipIf(process.platform === 'win32')`, and take time limits from `test/timeouts.ts`. The [developer guide](docs/developer-guide.md#testing) says more.
 
 For changes to modeled invariants, update the Bend 2 model in `bend/`, its law in `LAWS.bend`, its proof in `PROOF.bend`, and the corresponding TypeScript tests. Run `npm run bend:check` alongside the tests. See [Formal verification with Bend](docs/developer-guide.md#formal-verification-with-bend).
+
+### A rule many code paths share
+
+Some rules are kept by many code paths at once: what the user's Stop calls off, who may start a run, what a permission allows. When your change sets one, settle it as a whole rather than one review finding at a time:
+
+- write the rule down first as a table of every entry point (each route, button, background start, retry, timer), listed from the code, and what it must do, in the feature's proposal (`docs/proposals/`) or the architecture;
+- put it in one function (or one middleware every route passes) that every entry point applies first, before any other check or side effect;
+- test it with one table-driven test over every entry point that also checks nothing else happened (nothing saved, no event to the browser, no command run), and take each check out once to see that a test fails without it;
+- when Bend covers the rule, cross-check its model by driving the real code, not values written in the test;
+- keep it in a pull request of its own, and agree with the maintainer, before the first review, when its reviews end: for example, once a review finds no serious (HIGH or MEDIUM) problem, the rest goes to a follow-up issue and is fixed there. Without such an agreement, every problem a review finds is fixed in the pull request.
+
+The [developer guide](docs/developer-guide.md#a-rule-many-code-paths-share) says why, with an example.
 
 ## Before you open a pull request
 
@@ -166,6 +178,7 @@ Write commit messages in English.
 
 - **Subject**: an imperative sentence about what the user gets, for example `Let agents ask the user before answering, and wait for the answer`.
 - **Body**: short bullet points, grouped under headings when the commit spans several areas. Say what changed and why, mention any schema version bump, and list the docs and locales you updated.
+- **Release note**: a commit pushed straight to `main` (maintainers only) ends with its release note, the same block a pull request's description has (below).
 
 ## Pull requests
 
@@ -174,7 +187,8 @@ The pull request template asks for these. In the description, say:
 - what the change does and why, with a link to the issue it addresses;
 - how you tested it (tests added, and which CLIs you ran it with);
 - which docs and locale files you updated, or why none were needed;
-- for UI changes, screenshots or a short recording, in both languages if the text changed, and on a phone-sized window if the layout changed.
+- for UI changes, screenshots or a short recording, in both languages if the text changed, and on a phone-sized window if the layout changed;
+- what the change means for the people who use Harness Relay, in the **Release note** section: a ```` ```release-note ```` block with its type (`feature`, `improvement`, `fix`, `docs` or `other`), what changed (`summary`) and what it means for them (`impact`), in English and in 繁體中文 (`summary-zh-TW`, `impact-zh-TW`), in their words, not a developer's. A release's notes list it under its type. The **Release note** check fails until the block is complete; one more block for each other thing the change does. See [Release notes](docs/developer-guide.md#release-notes).
 
 A maintainer reviews every pull request. Expect questions and requests for changes; they are about fitting the change into the project, not about you.
 

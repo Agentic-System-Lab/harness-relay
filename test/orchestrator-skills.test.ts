@@ -2,10 +2,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { fileRoots } from '../src/server/files';
+import { withLang } from '../src/server/i18n';
 import type { NativeProbe } from '../src/server/native';
 import { branchPause, type ScheduledSend } from '../src/server/orchestrator';
 import { DOCTOR_SKILL, LEAD_SKILL_AGENT_ID, type Conversation, type SkillUse } from '../src/shared/types';
 import {
+  AgentRunError,
   Hub,
   Orchestrator,
   agentMessages,
@@ -16,6 +18,8 @@ import {
   orchestrator,
   project,
   root,
+  runners,
+  Scheduler,
   setOrchestrator,
   settings,
   store,
@@ -1079,10 +1083,22 @@ describe('skills picked with /', () => {
       { ...conv.agents[1]!, name: 'Bea' },
     ];
     store.saveMeta(conv);
-    expect(await orchestrator.sendScheduled(conv.id)).toEqual({ result: 'sent' });
-    await finish(conv.id);
-    // Each skill with its member: Alice, now on Codex (which this harness does not fake: its turn ends in an error),
-    // is still given hers, rather than both going to Bea, the first on Claude Code.
+    // Codex, which this harness does not fake, fails at once: never the machine's own, whatever it has installed.
+    const codex = runners.codex;
+    runners.codex = {
+      provider: 'codex',
+      run: async () => {
+        throw new AgentRunError('codex: not installed here');
+      },
+    };
+    try {
+      expect(await orchestrator.sendScheduled(conv.id)).toEqual({ result: 'sent' });
+      await finish(conv.id);
+    } finally {
+      runners.codex = codex;
+    }
+    // Each skill with its member: Alice, now on Codex (her turn ends in an error), is still given hers, rather than
+    // both going to Bea, the first on Claude Code.
     expect(conv.messages.find((m) => m.author.kind === 'user')!.parts[0]).toMatchObject({
       skills: [
         { name: 'alpha', provider: 'codex', agentId: 'a' },
@@ -1471,6 +1487,55 @@ describe('skills picked with /', () => {
     const note = conv.messages.findLast((m) => m.author.kind === 'system');
     expect(textOf(note!)).toContain('首席成員');
     expect(textOf(note!)).not.toContain(LEAD_SKILL_AGENT_ID);
+  });
+
+  it("skips a skills time found busy once the user's Stop holds the chat, as while it waits for their answer, and sends the next one once they went on", async () => {
+    withNative();
+    librarySkills();
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only' });
+    automation(conv, '/alpha daily', [{ name: 'alpha', source: 'library', provider: 'claude', agentId: 'b', agentName: 'Bob' }]);
+    const T0 = Date.UTC(2026, 0, 5, 8, 0);
+    const MIN = 60_000;
+    let now = T0 - MIN;
+    orchestrator.clock = () => now;
+    conv.schedule = { ...conv.schedule!, repeat: { kind: 'interval', hours: 24 }, nextRunAt: T0, updatedAt: T0 - MIN };
+    store.saveSchedule(conv);
+    const s = new Scheduler(store, orchestrator, () => now);
+    // Due while the team replies: busy, tried again later.
+    let release!: () => void;
+    fake.gate = new Promise((r) => (release = r));
+    await withLang('en', () => orchestrator.send(conv.id, 'Start.'));
+    await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(true));
+    now = T0;
+    await withLang('en', () => s.tick());
+    expect(store.get(conv.id)!.schedule!.nextRunAt).toBe(T0);
+    // The user stops the team.
+    now = T0 + MIN;
+    orchestrator.stop(conv.id);
+    release();
+    fake.gate = Promise.resolve();
+    await finish(conv.id);
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    // Its next look: skipped, as while the chat waits for the user's answer, never sent; its next time, a day on (counted
+    // from when the schedule was saved).
+    calls.length = 0;
+    now = T0 + 2 * MIN;
+    await withLang('en', () => s.tick());
+    await finish(conv.id);
+    expect(calls).toEqual([]);
+    expect(store.get(conv.id)!.schedule).toMatchObject({ lastResult: 'skipped', nextRunAt: T0 - MIN + 24 * 60 * MIN });
+    expect(store.get(conv.id)!.schedule!.lastError).toBe('you pressed Stop, and the chat waits for you to go on');
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    // The user goes on; that time goes as before, to its member.
+    await withLang('en', () => orchestrator.send(conv.id, 'go on'));
+    await finish(conv.id);
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+    calls.length = 0;
+    now = T0 - MIN + 24 * 60 * MIN;
+    await withLang('en', () => s.tick());
+    await finish(conv.id);
+    expect(calls.map((c) => c.name)).toEqual(['Bob']);
+    expect(told(calls[0]!.prompt, 'alpha')).toBe(true);
   });
 
   it('re-enables auto-team design if mode changes while paused on a built-in skill in a teamless chat', async () => {

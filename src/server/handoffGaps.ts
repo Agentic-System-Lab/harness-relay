@@ -7,7 +7,8 @@
  * names no secret; and a secret a command the reply proposes names, which is neither kept nor asked for
  * on a card. The orchestrator asks the agent once, in the same reply, for the blocks
  * (`handoffRepairPrompt()` in `prompt.ts`); what is still missing then it asks for itself (a secret) or
- * says (a script, a command).
+ * says (a script, a command). The same run also asks again for the project blocks of the reply that it did
+ * not send or apply (`asksAgain()`, `replyRepairPrompt()`).
  */
 import { constants } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
@@ -23,6 +24,45 @@ export type HandoffGap =
   | { kind: 'unnamed'; command: string; path: string }
   /** A secret the fixed command `command`, which the reply proposed, names: neither kept nor asked for on a card. */
   | { kind: 'secret'; name: string; command: string };
+
+/**
+ * Whether a finished reply's member is asked once more, in the same reply (`Orchestrator.turn()`, `asks_again` in
+ * `bend/orchestrator.bend`): for the cards the reply left out (`cardGaps`) only where someone may answer them (not in an
+ * unattended run, an automation's that asks nothing), and for the project blocks Harness Relay did not send or apply
+ * (`undone`, `applyTaskOps()`) in any run; never once its run was stopped, nor without the session it resumes. The run
+ * that asks is the reply's last: what it leaves is said, never asked again (`stillUndone()`, `fillGaps()`).
+ */
+export function asksAgain(o: { stopped: boolean; session: boolean; unattended: boolean; cardGaps: boolean; undone: boolean }): boolean {
+  return !o.stopped && o.session && ((o.cardGaps && !o.unattended) || o.undone);
+}
+
+/**
+ * What keeps a hand-off card from being acted on from its card, a fixed command proposed or a command for the user to run
+ * (`handoff_card_block` in `bend/orchestrator.bend`, `Orchestrator.takeHandoffs()`): native Windows, where Harness Relay's
+ * own sandbox does not run; an automation's run, which nobody watched, whichever run of the reply wrote the block (the
+ * reply's own, or the one asking it again for what it left out).
+ */
+export function handoffCardBlock(nativeWindows: boolean, automation: boolean): 'windows' | 'automation' | undefined {
+  return nativeWindows ? 'windows' : automation ? 'automation' : undefined;
+}
+
+/**
+ * Whether the chats a finished reply's project messages name are woken before the run that asks it again
+ * (`wakes_before` in `bend/orchestrator.bend`): only when none of its blocks is asked for again (`asksBlocks`, `asksAgain()`
+ * on its project blocks alone), so that none starts on part of what it was sent.
+ */
+export function wakesBefore(asksBlocks: boolean): boolean {
+  return !asksBlocks;
+}
+
+/**
+ * Whether they are woken once the reply's turn has done its asking (`wakes_after`): when its blocks were asked for again,
+ * whatever became of that run (what the reply sent goes all the same); and when it asked for cards alone and that run
+ * finished, for what it sent then.
+ */
+export function wakesAfter(asksBlocks: boolean, asked: boolean, repaired: boolean): boolean {
+  return asksBlocks || (asked && repaired);
+}
 
 /** The variable a fixed command's run names its secrets' file in, which its script reads. */
 export const SECRETS_FILE_VAR = 'RELAY_SECRETS_FILE';

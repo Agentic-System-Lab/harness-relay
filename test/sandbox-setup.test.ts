@@ -25,7 +25,7 @@ import {
 } from '../src/server/sandboxSetup';
 import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-sandbox-setup-')));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -373,7 +373,7 @@ describe('what the sandboxes need', () => {
           // Checked as the setup checks it, into the folder quoted (the desktop app's has a space in it).
           command: [
             `curl -fsSLO https://nodejs.org/dist/v${NODE_VERSION}/${file}`,
-            `echo "aec2514ea1ceb2ba52455e9ec65986f6749a06dd759e5db2a72e6889668c9735  ${file}" | shasum -a 256 -c -`,
+            `echo "6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406  ${file}" | shasum -a 256 -c -`,
             `mkdir -p "${mac.nodeDir}"`,
             `tar -xf ${file} -C "${mac.nodeDir}" --strip-components 1 node-v${NODE_VERSION}-darwin-arm64/bin/node node-v${NODE_VERSION}-darwin-arm64/lib/node_modules/npm`,
           ].join(' && '),
@@ -680,7 +680,7 @@ describe('installing what the sandboxes need', () => {
       writeFileSync(path, `#!/bin/sh\necho ${version}\n`);
       chmodSync(path, 0o755);
     };
-    program(node, 'v26.13.1');
+    program(node, 'v26.15.0');
     expect(relaySandboxTools('darwin', '', o).node).toBe(node);
     expect(hostNode({ tools: relaySandboxTools('linux', '', o) })).toBe(node);
     // A Node.js 22.12 or later on the PATH comes first; an older one does not count.
@@ -774,7 +774,7 @@ describe('the administrator’s script', () => {
         'apt-get -o DPkg::Lock::Timeout=120 update',
       ]);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 });
 
@@ -831,7 +831,7 @@ describe("the administrator's script and Ubuntu's own profile for bubblewrap", (
       expect(await run()).toEqual([`apparmor_parser -R ${ubuntu}`, `apparmor_parser -r ${claude}`]);
       expect(existsSync(file)).toBe(false);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 });
 

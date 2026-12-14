@@ -20,7 +20,7 @@ import {
 } from '../src/server/gateway';
 import { GATEWAY_PROTOCOLS } from '../src/server/gatewayShim';
 import type { ApprovalRequest } from '../src/server/agents/types';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-gw-')));
 afterAll(() => removeTree(root));
@@ -266,7 +266,7 @@ describe('the gateway and the MCP server the CLIs start', () => {
       expect(after.result).toMatchObject({ isError: true });
       expect(after.result.content[0].text).toMatch(/turn is over/);
     },
-    slow(20_000),
+    stuck(20_000),
   );
 
   it('asks before acting, holding what the call needs meanwhile, refuses when nobody can be asked, and puts sends in the outbox', async () => {
@@ -322,7 +322,7 @@ describe('the gateway and the MCP server the CLIs start', () => {
       expect(new ToolGateway(join(root, 'data5'), join(root, 'data5', 'tmp'), () => undefined, 'win32').unavailable()).toBe('no-node-path');
       expect(new ToolGateway(join(root, 'data3'), join(root, 'tmp3'), () => process.execPath).unavailable()).toBe('not-started');
     },
-    slow(20_000),
+    stuck(20_000),
   );
 
   it('listens by a path short enough for a Unix socket: its own, else from the working folder, else not at all', async () => {
@@ -421,7 +421,7 @@ describe('the gateway and the MCP server the CLIs start', () => {
       }
       expect(existsSync(deep.socketPath)).toBe(false);
     },
-    slow(20_000),
+    stuck(20_000),
   );
 
   it(
@@ -468,7 +468,7 @@ describe('the gateway and the MCP server the CLIs start', () => {
         await once.stop();
       }
     },
-    slow(20_000),
+    stuck(20_000),
   );
 
   /** A POST to the HTTP endpoint, as an MCP client sends it (headers it may override). */

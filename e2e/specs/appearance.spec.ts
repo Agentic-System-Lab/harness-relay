@@ -206,17 +206,19 @@ test.describe('the guided tour', () => {
     });
     await page.reload();
     await appShown(page);
-    await expect(nudge(page)).toContainText('The guided tour has 9 topics you have not read.');
+    await expect(nudge(page)).toContainText('The guided tour has 10 topics you have not read.');
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
-    // Getting a member ready changed since: it tells of the lead member's long-term memory and suggestions, and Settings' search, now.
+    // Getting a member ready changed since: it tells of the lead member's long-term memory, suggestions and agent config, and Settings' search, now.
     await expect(shown(page)).toHaveText('Get a member ready');
-    await expect(tour(page)).toContainText('The lead member keeps long-term memory and suggests topics.');
+    await expect(tour(page)).toContainText('The lead member keeps long-term memory, suggests topics and has its own agent config.');
     await expect(tour(page)).toContainText('Search settings finds any setting.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('Start a chat');
+    await expect(tour(page)).toContainText('cap a member read-only in Team settings');
     await expect(tour(page)).toContainText('local or cloud voice input or attach files');
     await expect(listed(page, 'While the team works')).toContainText('Updated');
     await expect(listed(page, 'After a reply')).toContainText('Updated');
+    await expect(listed(page, 'Automations')).toContainText('Updated');
     await expect(listed(page, 'Labs')).not.toContainText('Updated');
     // Projects are new since then: unread, not updated.
     await expect(listed(page, 'Projects')).not.toContainText('Updated');
@@ -237,11 +239,16 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('take control any time');
     // Settings' Computer (Cua) row itself, not only its card.
     await expect(tour(page).getByRole('link', { name: 'Install Cua' })).toHaveAttribute('href', /#\/settings\/apps\/computer$/);
-    // Projects: both ways to create one and where to handle member requests.
+    // Projects: both ways to create one, verified cards, budget and where to handle member requests.
     await listed(page, 'Projects').click();
     await expect(tour(page)).toContainText('New project');
     await expect(tour(page)).toContainText('Make it a project');
+    await expect(tour(page)).toContainText('verified cards');
+    await expect(tour(page)).toContainText('project budget');
     await expect(tour(page)).toContainText('handle requests from members');
+    // Automations: schedules, events, and optional soft budget limit in More settings.
+    await listed(page, 'Automations').click();
+    await expect(tour(page)).toContainText('soft budget limit');
     // Labs: its ways of using the tools only (long-term memory and suggestions are the lead member's now, background jobs the tool library's).
     await listed(page, 'Labs').click();
     await expect(tour(page)).toContainText('CodeAct');

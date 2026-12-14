@@ -36,7 +36,7 @@ import { withLang } from '../src/server/i18n';
 import { validateCalendarAccount, validateMailAccount } from '../src/server/validate';
 import type { OutboxItem } from '../src/shared/types';
 import { fakeCalDav, fakeImap, fakeSmtp, type FakeMessage } from './fake-mail-servers';
-import { slow } from './timeouts';
+import { slow, stuck } from './timeouts';
 
 /** A fake credential store, as the tests of the other secrets use. */
 function fakeKeyring() {
@@ -936,7 +936,7 @@ describe('the mail and calendar tools against servers on this computer', () => {
         await expect(answerText(new Response(new Blob(['y'.repeat(100)]).stream()), 50)).rejects.toThrow(/more than an answer may hold/);
         expect(await answerText(new Response('<ok/>'), 50)).toBe('<ok/>');
       }),
-    slow(20_000),
+    stuck(20_000),
   );
 
   it('reads a folder name the server gives as a literal', async () => {

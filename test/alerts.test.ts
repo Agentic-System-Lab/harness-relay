@@ -187,6 +187,33 @@ describe('AlertWatcher', () => {
     expect(push.payloads.find((p) => p.endpoint.endsWith('laptop'))!.ttl).toBe(6 * 60 * 60);
   });
 
+  it('reminds the browsers that want needs of one still waiting, as a reminder, never one with a page in front, nor once answered', async () => {
+    push.subscribe('phone', { endpoint: PHONE, keys: key(1) }, prefs, 'en');
+    push.subscribe(
+      'laptop',
+      { endpoint: 'https://fcm.googleapis.com/laptop', keys: key(2) },
+      { done: true, needs: false, sound: true },
+      'en',
+    );
+    // The question was asked a while ago (and pushed then): the reminder goes again, to the phone alone.
+    list = [summary('c1', { asking: true, lastReplyId: 'm0' }), done('c2', 'x')];
+    await watcher.remind('c1');
+    expect(sent()).toEqual([['phone', 'answer', 'Chat c1']]);
+    expect(push.payloads[0]!.payload.body).toMatch(/^Reminder: still waiting for your answer\n/);
+    expect(push.payloads[0]!.urgency).toBe('high');
+    // A page of the phone's in front shows it already: nothing pushed, nothing held for later either.
+    watcher.seen('phone', 'p1', true);
+    await watcher.remind('c1');
+    watcher.seen('phone', 'p1', false);
+    await Promise.resolve();
+    expect(push.payloads).toHaveLength(1);
+    // Answered meanwhile, or the chat is gone: nothing to remind of.
+    list = [done('c1', 'm1'), done('c2', 'x')];
+    await watcher.remind('c1');
+    await watcher.remind('gone');
+    expect(push.payloads).toHaveLength(1);
+  });
+
   it('keeps a need for an offline browser as long as a turn may wait for an approval, a day at least', () => {
     expect(pushTtlS(true, 45 * 60_000)).toBe(24 * 60 * 60);
     expect(pushTtlS(true, 3 * 24 * 60 * 60_000 + 1)).toBe(3 * 24 * 60 * 60 + 1);
@@ -222,6 +249,25 @@ describe('AlertWatcher', () => {
     list = [done('c1', 'm0'), done('c2', 'y')];
     await watcher.check();
     expect(sent()).toHaveLength(1);
+  });
+
+  it('tells of a chat made and answered between two checks, also one whose run was still ending at the first, once', async () => {
+    push.subscribe(undefined, { endpoint: 'https://web.push.apple.com/nosin', keys: key(3) }, prefs, 'en');
+    await watcher.check();
+    list = [done('c1', 'm0'), done('c2', 'x'), done('c3', 'q1')];
+    await watcher.check();
+    expect(sent()).toEqual([['nosin', 'done', 'Chat c3']]);
+    // Answered, its team checks still running at the first check that sees it: told once they are over.
+    list = [done('c1', 'm0'), done('c2', 'x'), done('c3', 'q1'), busy('c4', 'q2')];
+    await watcher.check();
+    expect(sent()).toHaveLength(1);
+    list = [done('c1', 'm0'), done('c2', 'x'), done('c3', 'q1'), done('c4', 'q2')];
+    await watcher.check();
+    await watcher.check();
+    expect(sent()).toEqual([
+      ['nosin', 'done', 'Chat c3'],
+      ['nosin', 'done', 'Chat c4'],
+    ]);
   });
 
   it('holds what a browser with a page in front is told by the page, and drops it when that page polls again', async () => {

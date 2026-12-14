@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationSchedule, ScheduleRepeat, ScheduleTrigger, ScheduleWatch } from '../src/shared/types';
-import { nextRun, parseTime, triggerKey, upcomingRuns, validTimeZone, zonedParts, zonedTime } from '../src/shared/schedule';
+import {
+  eventFromPayload,
+  eventRefusal,
+  nextRun,
+  parseTime,
+  signalEventFrom,
+  triggerKey,
+  upcomingRuns,
+  validTimeZone,
+  zonedParts,
+  zonedTime,
+  type EventFrom,
+} from '../src/shared/schedule';
 import { validateSchedule } from '../src/server/validate';
 import { withLang } from '../src/server/i18n';
 import { en } from '../src/web/locales/en';
@@ -928,5 +940,53 @@ describe("the lead agent's schedule in the form", () => {
     expect(withCommand({ ...found }, [])).toMatchObject({ command: '', commandOnly: false });
     // Only its command: no goal goes with it.
     expect(toUpdate({ ...found, goal: 'all posted' })).not.toHaveProperty('goal');
+  });
+});
+
+describe('an event sent to an automation (eventRefusal)', () => {
+  const trigger: ScheduleTrigger = { source: 'file', pattern: '/tmp/in/*.csv' };
+  const other: ScheduleTrigger = { source: 'file', pattern: '/tmp/out/*.csv' };
+  const automation = (over: Partial<ConversationSchedule> = {}) => ({
+    id: 'A1',
+    enabled: true,
+    hook: { createdAt: 0 },
+    repeat: { kind: 'event', triggers: [trigger] } as ScheduleRepeat,
+    ...over,
+  });
+  const hook: EventFrom = { kind: 'webhook', automation: 'A1' };
+  const found: EventFrom = { kind: 'event_trigger', trigger: triggerKey(trigger), automation: 'A1' };
+
+  it('goes only to the automation it came for, while it would still be sent', () => {
+    for (const retry of [false, true]) {
+      expect(eventRefusal(automation(), hook, { retry })).toBeUndefined();
+      expect(eventRefusal(automation(), found, { retry })).toBeUndefined();
+      expect(eventRefusal(undefined, hook, { retry })).toBe('gone');
+      // Deleted, and made again in its chat: another automation, whatever it holds.
+      expect(eventRefusal(automation({ id: 'A2' }), hook, { retry })).toBe('remade');
+      expect(eventRefusal(automation({ id: 'A2' }), found, { retry })).toBe('remade');
+      expect(eventRefusal(automation({ id: undefined }), hook, { retry })).toBe('remade');
+      expect(eventRefusal(automation({ commandOnly: true }), hook, { retry })).toBe('commandOnly');
+      expect(eventRefusal(automation({ hook: undefined }), hook, { retry })).toBe('noHook');
+      expect(eventRefusal(automation({ repeat: { kind: 'event', triggers: [other] } }), found, { retry })).toBe('triggerGone');
+      expect(eventRefusal(automation({ repeat: { kind: 'manual' } }), found, { retry })).toBe('triggerGone');
+    }
+    // Turned off: a call is still taken as it comes, never tried again later; a goal reached and turned off takes none.
+    expect(eventRefusal(automation({ enabled: false }), hook, { retry: false })).toBeUndefined();
+    expect(eventRefusal(automation({ enabled: false }), hook, { retry: true })).toBe('off');
+    expect(eventRefusal(automation({ enabled: false }), found, { retry: true })).toBe('off');
+    const reached = { goal: 'CI passes', tracking: { status: 'done' } } as Partial<ConversationSchedule>;
+    expect(eventRefusal(automation({ ...reached, enabled: false }), hook, { retry: false })).toBe('goalReached');
+    expect(eventRefusal(automation(reached), hook, { retry: false })).toBeUndefined();
+  });
+
+  it('keeps where an event came from with its signal, and reads it back as it was kept, or not at all', () => {
+    for (const from of [hook, found]) expect(signalEventFrom(from.kind, { event: 'x', ...eventFromPayload(from) })).toEqual(from);
+    expect(eventFromPayload(hook)).toEqual({ automation: 'A1' });
+    // A payload that does not say (one a server before this one wrote), or says it badly, is no event of anyone's.
+    expect(signalEventFrom('webhook', { event: 'x' })).toBeUndefined();
+    expect(signalEventFrom('webhook', { event: 'x', automation: '' })).toBeUndefined();
+    expect(signalEventFrom('webhook', { event: 'x', automation: 7 })).toBeUndefined();
+    expect(signalEventFrom('event_trigger', { event: 'x', automation: 'A1' })).toBeUndefined();
+    expect(signalEventFrom('other', { event: 'x', automation: 'A1', trigger: 't' })).toBeUndefined();
   });
 });

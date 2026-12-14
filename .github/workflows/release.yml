@@ -12,7 +12,11 @@ name: Release
 # pre-release, and only once the end-to-end tests (e2e.yml, called beside the builds) passed on its
 # commit; they run for no release, which is made only once its newest release candidate is out (the
 # version's check, scripts/release.ts). Its notes list every commit that came into main since the
-# version before (scripts/release.ts notes), pushed to main or merged from a pull request. When the
+# version before (scripts/release.ts notes), pushed to main or merged from a pull request; a release's
+# (never a release candidate's) say first, for the people who use it, what each change is (new feature,
+# improvement, bug fix, documentation or other) and what it means for them, in English and Traditional
+# Chinese, from each change's release-note blocks (scripts/release-notes.ts), with every commit folded
+# away below. When the
 # website has a download mirror (MIRROR in site/assets/downloads.js), a release's installers go there
 # too before it is published, with the MIRROR_ACCESS_KEY_ID and MIRROR_SECRET_ACCESS_KEY secrets. Once a
 # release (never a release candidate) is out, its Docker image goes to Docker Hub (docker-publish.yml),
@@ -417,7 +421,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
-      # The pull request each commit in the notes merged (GitHub's commits/<sha>/pulls).
+      # The pull request each commit in the notes merged, with its description (GitHub's commits/<sha>/pulls).
       pull-requests: read
     steps:
       - uses: actions/checkout@v7
@@ -446,7 +450,11 @@ jobs:
       # start from (previousVersion() in scripts/release.ts, by the same tags), up to the commit that
       # was checked and built, whether pushed to main or merged from a pull request, as GitHub's
       # comparison of the two lists them; each by its subject, linked to the pull request it merged or
-      # else to itself. Before anything is published, so that a failure here publishes nothing.
+      # else to itself. For a release, the notes for its users first: each change's release-note blocks
+      # (scripts/release-notes.ts), from its pull request's description (pull-requests: read), else its
+      # commit message, by type, in English and Traditional Chinese; a change without one is listed
+      # under Other by its subject and warned about here, for its notes to be edited on GitHub once the
+      # release is out. Before anything is published, so that a failure here publishes nothing.
       - name: List the changes since the version before
         env:
           GH_TOKEN: ${{ github.token }}
@@ -668,8 +676,8 @@ jobs:
 
           **Download:** \`.dmg\` for macOS 13 or later on Apple Silicon (no Intel Macs), \`.exe\` for Windows 10 or later (\`win-x64\`, or \`win-arm64\` for Windows on Arm), \`.AppImage\` for Linux (\`linux-x86_64\`, or \`linux-arm64\` for Arm). The installers are not signed yet: on macOS, open **System Settings → Privacy & Security** and click **Open Anyway**; on Windows, click **More info → Run anyway**; on Linux, make the AppImage executable, and on Ubuntu 24.04 and later start it with \`--no-sandbox\`. $offered See [Desktop app](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/user-guide.md#desktop-app) ([繁體中文](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/user-guide.zh-TW.md#桌面-app))."
           # Then the changes since the version before (for a release, the release before it, its release
-          # candidates' changes included; for a release candidate, the version before it, release or
-          # release candidate), listed by the step above.
+          # candidates' changes included, the notes for its users first; for a release candidate, the
+          # version before it, release or release candidate), listed by the step above.
           printf '%s\n\n' "$notes" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/changes.md" >> "$RUNNER_TEMP/notes.md"
           # On the tag the version job made on the commit that was checked and built, never one made here
@@ -746,6 +754,8 @@ jobs:
   # Harness Relay's image on Docker Hub (docker-publish.yml), for a release only, once it is out:
   # tagged with its version, and `latest`. Only the two Docker Hub secrets are passed on, never the
   # others. Its failure leaves the release out as it is: run the Docker Hub workflow by hand for it then.
+  # What it may do is at most what is given here: its `attest` job's signing (id-token), attestations and
+  # storage records (artifact-metadata), which no other of its jobs asks for.
   # Its condition says !cancelled(): without it GitHub adds success(), which is false once any job before
   # it was skipped, even one it does not need itself, and a release always skips the end-to-end tests.
   docker:
@@ -755,6 +765,9 @@ jobs:
       !cancelled() && needs.version.outputs.prerelease == 'false' && needs.release.result == 'success'
     permissions:
       contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     uses: ./.github/workflows/docker-publish.yml
     with:
       version: ${{ needs.version.outputs.tag }}

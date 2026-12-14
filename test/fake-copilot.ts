@@ -37,7 +37,7 @@ import { writeFileSync } from 'node:fs';
  *   `FAKE_COPILOT_NO_PLAN` holds when set) and `account.getCurrentAuth` (octocat, plan "individual").
  * - A reply's chunks: Copilot's own lines first with `FAKE_COPILOT_NOTICES` (a JSON list), then
  *   `FAKE_COPILOT_REPLY`'s (a JSON list; `hello` without it).
- * - `--version`: prints Copilot's version line. `<what> list --json` prints `FAKE_COPILOT_CLI/<what>.json`.
+ * - `--version`: prints Copilot's version line (1.0.109, or `FAKE_COPILOT_VERSION`). `<what> list --json` prints `FAKE_COPILOT_CLI/<what>.json`.
  * Every message it receives is appended to `FAKE_COPILOT_LOG` as a JSON line, after a first line with
  * its arguments, its folder, its COPILOT_ variables and its home's files (settings, config, briefing,
  * links), as it found them.
@@ -63,7 +63,7 @@ try {
 const vars = Object.fromEntries(Object.entries(env).filter(([k]) => k.startsWith('COPILOT_')));
 record({ start: true, argv, cwd: process.cwd(), env: vars, files });
 
-if (argv[0] === '--version') { process.stdout.write('GitHub Copilot CLI 1.0.109.\\nRun \\'copilot update\\' to check for updates.\\n'); process.exit(0); }
+if (argv[0] === '--version') { process.stdout.write('GitHub Copilot CLI ' + (process.env.FAKE_COPILOT_VERSION || '1.0.109') + '.\\nRun \\'copilot update\\' to check for updates.\\n'); process.exit(0); }
 if (argv[1] === 'list' && argv.includes('--json')) { process.stdout.write(fs.readFileSync(path.join(env.FAKE_COPILOT_CLI, argv[0] + '.json'), 'utf8')); process.exit(0); }
 if (argv[0] === 'login') {
   process.stdout.write('To authenticate, visit https://github.com/login/device and enter code ABCD-1234\\nWaiting for authorization...\\n');

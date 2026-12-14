@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { PROVIDERS, PROVIDER_LABEL } from '../src/shared/types';
+import { PROVIDERS, PROVIDER_LABEL, isOpenProvider } from '../src/shared/types';
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
+import { LIMIT_GROUPS, limitGroupAnchor } from '../src/web/runtimeLimits';
 import {
   APPS_ITEMS,
   CATEGORY_SECTIONS,
@@ -15,6 +16,7 @@ import {
 } from '../src/web/route';
 import {
   LEAD_ROWS,
+  envAnchor,
   entryHref,
   entryShown,
   keywordList,
@@ -43,7 +45,12 @@ describe('settings search: what it finds', () => {
         list.filter((e) => e.item === item),
         item,
       ).toHaveLength(1);
-    for (const anchor of [...Object.values(LEAD_ROWS), OAUTH_SETTINGS])
+    for (const anchor of [
+      ...Object.values(LEAD_ROWS),
+      ...PROVIDERS.filter((p) => !isOpenProvider(p)).map(envAnchor),
+      OAUTH_SETTINGS,
+      ...LIMIT_GROUPS.map((g) => limitGroupAnchor(g.id)),
+    ])
       expect(
         list.filter((e) => e.anchor === anchor),
         anchor,
@@ -148,10 +155,27 @@ describe('settings search: ranking', () => {
     const memories = ids(searchSettings(entries['zh-TW'], '記憶'));
     expect(memories.slice(0, 2).sort()).toEqual(['lead#longTerm', 'memory']);
     expect(first('en', 'name new chats')).toBe('lead#chatTitles');
+    expect(first('en', 'agent config')).toBe('lead#config');
+    expect(first('zh-TW', '自訂代理設定')).toBe('lead#config');
+    expect(ids(searchSettings(entries.en, 'lead config'))).toContain('lead#config');
+    expect(ids(searchSettings(entries['zh-TW'], '首席成員設定'))).toContain('lead#config');
     expect(first('zh-TW', '探索')).toBe('lead#suggestions');
     expect(first('en', 'focus reading')).toBe('lead#focus');
     expect(first('zh-TW', '重點閱讀')).toBe('lead#focus');
     expect(first('en', 'key points')).toBe('lead#focus');
+  });
+
+  it("finds Runtime limits' folded groups by their names and by the names and variables of the limits in them", () => {
+    expect(first('en', 'RELAY_TURN_HEARTBEAT_MIN')).toBe('limits#recovery');
+    expect(first('en', 'Silence before a turn is tried again')).toBe('limits#recovery');
+    expect(first('zh-TW', '回合沒有動靜多久就重試')).toBe('limits#recovery');
+    expect(first('en', 'RELAY_PAUSE_REMINDER_HOURS')).toBe('limits#automations');
+    expect(first('zh-TW', '自動化等你回答多久就提醒')).toBe('limits#automations');
+    expect(first('en', 'Wait before an event is sent again')).toBe('limits#automations');
+    expect(first('zh-TW', '背景工作最長時限')).toBe('limits#jobs');
+    const recovery = entries.en.find((e) => e.id === 'limits#recovery')!;
+    expect(recovery).toMatchObject({ section: 'limits', anchor: 'settings-limits-recovery', title: 'Failures & restarts' });
+    expect(recovery.where).toEqual(['Advanced', 'Runtime limits']);
   });
 
   it('keeps page order among results that match alike, and lists every member for what each card has', () => {
@@ -204,7 +228,8 @@ describe('settings search: ranking', () => {
     // As typed first: a plural that matches as it is keeps its own score.
     const exact = searchSettings(entries.en, 'servers');
     expect(exact[0]?.id).toBe('mcp');
-    for (const word of ['login', 'logout', 'quota', 'credits']) expect(first('en', word), word).toBe('claude');
+    for (const word of ['login', 'logout', 'quota']) expect(first('en', word), word).toBe('claude');
+    expect(first('en', 'credits')).toBe('copilot#limit');
     expect(first('en', 'workflows')).toBe('claude');
     expect(first('en', 'ultracode')).toBe('claude');
     expect(first('zh-TW', '額度')).toBe('claude');
@@ -212,6 +237,22 @@ describe('settings search: ranking', () => {
     // A name in the plural finds what the name does; a word that ends in s as it is (canvas) is found as it is.
     expect(ids(searchSettings(entries.en, 'gmails'))).toEqual(ids(searchSettings(entries.en, 'gmail')));
     expect(first('en', 'canvas')).toBe('ui');
+  });
+
+  it('indexes per-turn/session limits only for CLIs in AGENT_LIMITS (including open agents) with their disclosure anchor', () => {
+    const enHits = ids(searchSettings(entries.en, 'Cost limit per turn'));
+    expect(enHits[0]).toBe('claude#limit');
+    expect(enHits).not.toContain('codex');
+    expect(enHits).not.toContain('grok');
+    const zhHits = ids(searchSettings(entries['zh-TW'], '每一輪的費用上限'));
+    expect(zhHits[0]).toBe('claude#limit');
+    expect(zhHits).not.toContain('codex');
+    const claudeLimit = entries.en.find((e) => e.id === 'claude#limit')!;
+    expect(claudeLimit).toMatchObject({ section: 'claude', anchor: 'settings-limit-claude', where: ['Members', 'Claude Code'] });
+    const openIds = entries.en.filter((e) => e.id.endsWith('#limit')).map((e) => e.id);
+    expect(openIds).toEqual(['claude#limit', 'copilot#limit', 'opencode#limit', 'goose#limit']);
+    const stepHits = ids(searchSettings(entries.en, 'steps per turn'));
+    expect(stepHits).toContain('opencode#limit');
   });
 });
 
@@ -228,14 +269,19 @@ describe('settings search: what the page shows', () => {
     }
   });
 
-  it('lists Environment variables only while a member’s CLI has variables to pass on', () => {
-    expect(entryShown(entry('env'), none)).toBe(false);
-    expect(entryShown(entry('env'), loaded)).toBe(false);
-    expect(entryShown(entry('env'), all)).toBe(true);
+  it('lists Environment variables rows on sign-in member cards only while a member’s CLI has variables to pass on', () => {
+    expect(entryShown(entry('claude#env'), none)).toBe(false);
+    expect(entryShown(entry('claude#env'), loaded)).toBe(false);
+    expect(entryShown(entry('claude#env'), all)).toBe(true);
+    expect(first('en', 'environment variables')).toBe('claude#env');
+    expect(first('zh-TW', '環境變數')).toBe('claude#env');
+    expect(entry('claude#env').where).toEqual(['Members', 'Claude Code']);
   });
 
   it('lists every other card, row and member whatever the page has', () => {
-    const always = entries.en.filter((e) => !['lead', 'sessions', 'env'].includes(e.section) && e.item !== 'hooks' && e.item !== 'checks');
+    const always = entries.en.filter(
+      (e) => !['lead', 'sessions'].includes(e.section) && !e.id.endsWith('#env') && e.item !== 'hooks' && e.item !== 'checks',
+    );
     expect(always.length).toBeGreaterThan(40);
     for (const e of always) expect(entryShown(e, none), e.id).toBe(true);
   });

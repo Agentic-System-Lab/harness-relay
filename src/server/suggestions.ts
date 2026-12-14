@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import {
-  NATIVE_OFF_SUPPORT,
   PROVIDER_LABEL,
   SUGGESTION_LIMITS,
   isSubModelCli,
@@ -476,9 +475,7 @@ export class Suggestions {
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
-        nativeOff: [...NATIVE_OFF_SUPPORT[lead.provider]],
-        nativeItems: {},
-        nativeOn: [],
+        ...this.settings.leadRunNative(lead, 'suggest'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt,
         systemPrompt: SUGGEST_BRIEFING,

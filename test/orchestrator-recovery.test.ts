@@ -158,6 +158,8 @@ describe('a turn whose model fails', () => {
         [0, 2],
         [2, 2],
       ] as const) {
+        // Each case on its own: the models an earlier one passed over are passed over no more (`durable_timers`).
+        db.exec("DELETE FROM durable_timers WHERE kind = 'model_cooldown'");
         const o = recovering();
         settings.setLimits({ turnRetries: retries, modelSwitches: switches });
         const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
@@ -260,6 +262,50 @@ describe('a turn whose model fails', () => {
     expect(away.size).toBe(1);
     await o.deleteConversation(other.id);
     expect(away.size).toBe(0);
+  });
+
+  it('never brings back a session a fresh retry set aside once the turn moved to another account: none in that home', async () => {
+    const work = settings.addAccount('claude', 'Work');
+    const o = recovering(['', work]);
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+    conv.agents = [{ ...agents[0]!, model: 'opus' }];
+    await o.send(conv.id, 'first');
+    await finish(conv.id);
+    const defaultHome = calls[0]!.home;
+    // The session it resumes is gone, so a fresh one is tried; that one meets the plan's usage limit, and so does the
+    // other account it moves to (on its model, then on another one there).
+    fake.fail = (_name, sessionId) =>
+      sessionId === 'session-Alice'
+        ? new Error('No conversation found with that session ID')
+        : new AgentRunError("You've hit your limit · resets 3pm");
+    calls.length = 0;
+    // What a crash would leave while it runs in the other account's home.
+    const there: { sessionId?: string; account?: string }[] = [];
+    fake.inTurn = async (_name, run) => {
+      if (run.env?.CLAUDE_CONFIG_DIR !== defaultHome) there.push(new Store(db).get(conv.id)!.agentState.a!);
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await withLang('en', () => o.send(conv.id, 'second'));
+      await finish(conv.id);
+    } finally {
+      warn.mockRestore();
+      fake.fail = undefined;
+      fake.inTurn = undefined;
+    }
+    expect(calls.map((c) => [c.sessionId, c.home === defaultHome])).toEqual([
+      ['session-Alice', true],
+      [undefined, true],
+      [undefined, false],
+      [undefined, false],
+    ]);
+    // The default account's session, set aside, is never named in the other account's home: not while it runs there,
+    // nor once the turn failed.
+    expect(there).toHaveLength(2);
+    for (const state of [...there, conv.agentState.a!, new Store(db).get(conv.id)!.agentState.a!]) {
+      expect(state.account).toBe(work);
+      expect(state.sessionId).toBeUndefined();
+    }
   });
 
   it('ends a move to another account once the user changes the member, as the user guide says to', async () => {
@@ -436,11 +482,22 @@ const standing = (over: Partial<RunResume> & Pick<RunResume, 'mode' | 'active'>)
   participants: ['a', 'b'],
   round: 1,
   rounds: 1,
-  resumes: 0,
   lang: 'en',
   at: Date.now(),
   ...over,
 });
+
+/** A run a server that stopped left in its record (`durable_runs`, still `running`): where its turns stood, its restarts. */
+function cutOff(convId: string, resume: RunResume, opts: { resumes?: number; clean?: boolean } = {}): string {
+  return store.durable.createRun({ conversationId: convId, origin: 'user', checkpoint: { resume, lang: resume.lang }, ...opts }).id;
+}
+
+/** The conversations a restart would carry on: their run's record still `running`, with where its turns stand. */
+const resumable = (s = store) => s.durable.interruptedRuns().flatMap((r) => (r.checkpoint.resume ? [r.conversationId] : []));
+
+/** The record a restart would carry on of this conversation's run, read as a new server would. */
+const record = (convId: string, s = new Store(db)) =>
+  s.durable.interruptedRuns().find((r) => r.conversationId === convId && r.checkpoint.resume);
 
 const later = () => new Promise((r) => setTimeout(r, 5));
 
@@ -451,28 +508,27 @@ describe('a run Harness Relay stopping cut off', () => {
     let open!: () => void;
     fake.gates.Alice = new Promise((r) => (open = r));
     await withLang('en', () => orchestrator.send(conv.id, 'go'));
-    await vi.waitFor(() => expect(store.resumable()).toEqual([conv.id]));
-    expect(conv.resume).toMatchObject({
-      mode: 'roundtable',
-      active: ['a'],
-      rest: [{ agentId: 'b' }],
-      round: 1,
-      rounds: 1,
+    await vi.waitFor(() => expect(resumable()).toEqual([conv.id]));
+    expect(record(conv.id, store)).toMatchObject({
+      origin: 'user',
+      phase: 'turns',
       resumes: 0,
-      lang: 'en',
+      clean: false,
+      checkpoint: { resume: { mode: 'roundtable', active: ['a'], rest: [{ agentId: 'b' }], round: 1, rounds: 1, lang: 'en' } },
     });
-    expect(conv.resume!.clean).toBeUndefined();
     open();
     await finish(conv.id);
-    expect(store.resumable()).toEqual([]);
-    expect(conv.resume).toBeUndefined();
+    expect(resumable()).toEqual([]);
+    expect(store.durable.listRuns(conv.id)[0]).toMatchObject({ status: 'completed', phase: 'done' });
+    expect(store.durable.listRuns(conv.id)[0]!.checkpoint.resume).toBeUndefined();
 
     fake.gates.Alice = new Promise(() => {});
     await orchestrator.send(conv.id, 'again');
-    await vi.waitFor(() => expect(store.resumable()).toEqual([conv.id]));
+    await vi.waitFor(() => expect(resumable()).toEqual([conv.id]));
     orchestrator.stop(conv.id);
     await finish(conv.id);
-    expect(store.resumable()).toEqual([]);
+    expect(resumable()).toEqual([]);
+    expect(store.durable.listRuns(conv.id)[0]).toMatchObject({ status: 'aborted', phase: 'done' });
     expect(agentMessages(conv).at(-1)).toMatchObject({ status: 'aborted' });
     expect(agentMessages(conv).at(-1)!.interrupted).toBeUndefined();
   });
@@ -490,10 +546,9 @@ describe('a run Harness Relay stopping cut off', () => {
     const cut = agentMessages(conv).at(-1)!;
     expect(cut).toMatchObject({ agentName: 'Alice', status: 'aborted', interrupted: true });
     // Clean only once every CLI is gone (`killAll()`, then `stoppedCleanly()`): a server that dies before is a crash.
-    expect(conv.resume).toMatchObject({ active: ['a'] });
-    expect(conv.resume!.clean).toBeUndefined();
+    expect(record(conv.id)).toMatchObject({ clean: false, checkpoint: { resume: { active: ['a'] } } });
     orchestrator.stoppedCleanly();
-    expect(conv.resume).toMatchObject({ active: ['a'], clean: true });
+    expect(record(conv.id)).toMatchObject({ clean: true, checkpoint: { resume: { active: ['a'] } } });
 
     fake.gates = {};
     calls.length = 0;
@@ -519,7 +574,9 @@ describe('a run Harness Relay stopping cut off', () => {
       ['Alice', 'done'],
       ['Bob', 'done'],
     ]);
-    expect(after.resume).toBeUndefined();
+    expect(record(conv.id)).toBeUndefined();
+    // The same run, carried on: one record, counted once, over.
+    expect(store.durable.listRuns(conv.id).slice(0, 2)).toMatchObject([{ status: 'completed', resumes: 1 }, { status: 'completed' }]);
   });
 
   it('after a crash, starts the member cut off in a fresh session with the whole history, and leaves its replies marked', async () => {
@@ -532,7 +589,7 @@ describe('a run Harness Relay stopping cut off', () => {
     const at = Date.now();
     // As a server that died mid-turn leaves it: the reply still streaming, where the turns stood not marked clean.
     leave(conv, { id: 'cut', agentId: 'a', agentName: 'Alice', createdAt: at + 1, status: 'streaming' });
-    store.saveResume(conv.id, standing({ mode: 'relay', active: ['a'], rest: [{ agentId: 'b', handedBy: 'Alice' }], hopsLeft: 3, at }));
+    cutOff(conv.id, standing({ mode: 'relay', active: ['a'], rest: [{ agentId: 'b', handedBy: 'Alice' }], hopsLeft: 3, at }));
     calls.length = 0;
     const next = restart();
     // The new server's store marks what was streaming as cut off.
@@ -550,39 +607,39 @@ describe('a run Harness Relay stopping cut off', () => {
 
   it('does not carry on past the limit in a row, nor at 0, and says to Continue', async () => {
     const conv = conversation({ mode: 'roundtable' });
-    store.saveResume(conv.id, standing({ mode: 'roundtable', active: ['a'], resumes: 2 }));
+    cutOff(conv.id, standing({ mode: 'roundtable', active: ['a'] }), { resumes: 2 });
     let next = restart();
     await next.resumeInterrupted();
     expect(calls).toEqual([]);
     let after = new Store(db).get(conv.id)!;
-    expect(after.resume).toBeUndefined();
+    expect(record(conv.id)).toBeUndefined();
     expect(textOf(after.messages.at(-1)!)).toBe(
-      'Harness Relay stopped while the team was replying. It already carried on by itself 2 times in a row, so this time it waits: press Continue to go on.',
+      'Harness Relay stopped while the team was replying. It already carried on by itself 2 times in a row, so this time it waits: press Let the team continue to go on.',
     );
 
     settings.setLimits({ restartResumes: 0 });
-    store.saveResume(conv.id, standing({ mode: 'roundtable', active: ['a'], lang: 'zh-TW' }));
+    cutOff(conv.id, standing({ mode: 'roundtable', active: ['a'], lang: 'zh-TW' }));
     next = restart();
     await next.resumeInterrupted();
     expect(calls).toEqual([]);
     after = new Store(db).get(conv.id)!;
-    expect(after.resume).toBeUndefined();
+    expect(record(conv.id)).toBeUndefined();
     expect(textOf(after.messages.at(-1)!)).toMatch(/^Harness Relay 停止時團隊正在回覆。/);
   });
 
   it('leaves alone a run whose mode changed, or whose members all finished', async () => {
     const conv = conversation({ mode: 'roundtable' });
-    store.saveResume(conv.id, standing({ mode: 'parallel', active: ['a', 'b'] }));
+    cutOff(conv.id, standing({ mode: 'parallel', active: ['a', 'b'] }));
     await restart().resumeInterrupted();
     expect(calls).toEqual([]);
-    expect(new Store(db).get(conv.id)!.resume).toBeUndefined();
+    expect(record(conv.id)).toBeUndefined();
 
     const at = Date.now();
     leave(conv, { id: 'a1', agentId: 'a', agentName: 'Alice', createdAt: at + 1, status: 'done', text: 'ok' });
-    store.saveResume(conv.id, standing({ mode: 'roundtable', active: ['a'], at }));
+    cutOff(conv.id, standing({ mode: 'roundtable', active: ['a'], at }));
     await restart().resumeInterrupted();
     expect(calls).toEqual([]);
-    expect(new Store(db).get(conv.id)!.resume).toBeUndefined();
+    expect(record(conv.id)).toBeUndefined();
   });
 
   it('tells only the member it cut off, and keeps the sessions of those that had finished, in every round', async () => {
@@ -594,7 +651,7 @@ describe('a run Harness Relay stopping cut off', () => {
     const at = Date.now();
     // A crash after Alice's turn ended and before Bob's began: the record still names Alice.
     leave(conv, { id: 'alice-done', agentId: 'a', agentName: 'Alice', createdAt: at + 1, status: 'done', text: 'ok' });
-    store.saveResume(conv.id, standing({ mode: 'roundtable', active: ['a'], rest: [{ agentId: 'b' }], rounds: 2, at }));
+    cutOff(conv.id, standing({ mode: 'roundtable', active: ['a'], rest: [{ agentId: 'b' }], rounds: 2, at }));
     calls.length = 0;
     const next = restart();
     await next.resumeInterrupted();
@@ -609,13 +666,13 @@ describe('a run Harness Relay stopping cut off', () => {
 
   it('starts nothing while Harness Relay is shutting down again, the record kept as it was', async () => {
     const conv = conversation({ mode: 'roundtable' });
-    store.saveResume(conv.id, standing({ mode: 'roundtable', active: ['a'], rest: [{ agentId: 'b' }] }));
+    cutOff(conv.id, standing({ mode: 'roundtable', active: ['a'], rest: [{ agentId: 'b' }] }));
     calls.length = 0;
     const next = restart();
     next.stopAll();
     await next.resumeInterrupted();
     const after = new Store(db).get(conv.id)!;
-    expect(after.resume).toMatchObject({ active: ['a'], resumes: 0 });
+    expect(record(conv.id)).toMatchObject({ resumes: 0, checkpoint: { resume: { active: ['a'] } } });
     expect(
       after.messages
         .filter((m) => m.author.kind === 'system')
@@ -627,25 +684,29 @@ describe('a run Harness Relay stopping cut off', () => {
 
   it('drops the record of a conversation taken for something else meanwhile, so that no later start carries it on', async () => {
     const conv = conversation({ mode: 'roundtable' });
-    store.saveResume(conv.id, standing({ mode: 'roundtable', active: ['a'], rest: [{ agentId: 'b' }] }));
+    const id = cutOff(conv.id, standing({ mode: 'roundtable', active: ['a'], rest: [{ agentId: 'b' }] }));
     calls.length = 0;
     const next = restart();
     // A request about to change it (or a command holding its folder): no run of its own.
     (next as unknown as { reserved: Map<string, Promise<void>> }).reserved.set(conv.id, new Promise(() => {}));
     await next.resumeInterrupted();
-    expect(new Store(db).get(conv.id)!.resume).toBeUndefined();
+    expect(record(conv.id)).toBeUndefined();
+    expect(store.durable.getRun(id)).toMatchObject({ status: 'aborted', phase: 'done' });
     expect(calls).toEqual([]);
   });
 
-  it('leaves a run started meanwhile alone, keeping the record until that run ends', async () => {
+  it('leaves a run started meanwhile alone, its record replacing the one cut off', async () => {
     const conv = conversation({ mode: 'roundtable' });
-    store.saveResume(conv.id, standing({ mode: 'roundtable', active: ['a'], rest: [{ agentId: 'b' }] }));
+    const old = cutOff(conv.id, standing({ mode: 'roundtable', active: ['a'], rest: [{ agentId: 'b' }] }));
     const next = restart();
     let open!: () => void;
     fake.gates.Alice = new Promise((r) => (open = r));
     await next.send(conv.id, 'new question');
+    expect(store.durable.getRun(old)).toMatchObject({ status: 'aborted' });
     await next.resumeInterrupted();
-    expect(new Store(db).get(conv.id)!.resume).toBeDefined();
+    // The run going on is left as it is.
+    await vi.waitFor(() => expect(record(conv.id)?.id).not.toBe(old));
+    expect(record(conv.id)).toBeDefined();
     // Nothing said about carrying on (only git's own note, the folder made a repository).
     const notes = new Store(db)
       .get(conv.id)!
@@ -654,7 +715,8 @@ describe('a run Harness Relay stopping cut off', () => {
     expect(notes.filter((n) => n.includes('Harness Relay'))).toEqual([]);
     open();
     await until(next, conv.id);
-    expect(new Store(db).get(conv.id)!.resume).toBeUndefined();
+    expect(record(conv.id)).toBeUndefined();
+    expect(store.durable.listRuns(conv.id)[0]).toMatchObject({ status: 'completed' });
     expect(calls.map((c) => c.name)).toEqual(['Alice', 'Bob']);
   });
 
@@ -668,14 +730,14 @@ describe('a run Harness Relay stopping cut off', () => {
     // Alice answered after the round started; Bob was cut off.
     leave(conv, { id: 'alice-done', agentId: 'a', agentName: 'Alice', createdAt: at + 1, status: 'done', text: 'ok' });
     leave(conv, { id: 'bob-cut', agentId: 'b', agentName: 'Bob', createdAt: at + 2, status: 'streaming' });
-    store.saveResume(conv.id, standing({ mode: 'parallel', active: ['a', 'b'], resumes: 1, clean: true, at }));
+    cutOff(conv.id, standing({ mode: 'parallel', active: ['a', 'b'], at }), { resumes: 1, clean: true });
     calls.length = 0;
     fake.gates.Bob = new Promise(() => {});
     const next = restart();
     await next.resumeInterrupted();
     await vi.waitFor(() => expect(calls.map((c) => c.name)).toEqual(['Bob']));
     // Counted before it starts: a stop now would find it at 2.
-    expect(new Store(db).get(conv.id)!.resume).toMatchObject({ active: ['b'], resumes: 2 });
+    await vi.waitFor(() => expect(record(conv.id)).toMatchObject({ resumes: 2, clean: false, checkpoint: { resume: { active: ['b'] } } }));
     next.stop(conv.id);
     await until(next, conv.id);
   });

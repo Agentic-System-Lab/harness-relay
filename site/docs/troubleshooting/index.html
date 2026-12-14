@@ -290,6 +290,10 @@
                 <td>Choose <b>Connect</b> on its row under <b>Settings → Members</b> and sign it in, then click <b>Check again</b>.</td>
               </tr>
               <tr>
+                <th scope="row">A member shows <b>Sign-in expired</b> (or you received a sign-in expired alert)</th>
+                <td>That account’s session expired mid-run and no other signed-in account on the same program could take over. Click the alert (or open <b>Settings → Members</b>), sign in to that account again, then press <b>Let the team continue</b> in the chat. Harness Relay sends at most one alert per account every 6 hours, and the <b>Sign-in expired</b> badge and alert cooldown clear automatically once you sign in or a turn succeeds.</td>
+              </tr>
+              <tr>
                 <th scope="row">A member says <i>Command not found</i></th>
                 <td>Install it from its card under <b>Settings → Members</b>, or set its <b>Executable</b> (under its accounts) to the program's full path.</td>
               </tr>
@@ -345,12 +349,24 @@
                 <td>Read it: it is the member's own error, such as a usage limit, a sign-in or a model that does not exist. For a connection problem, a busy service or a limit, Harness Relay already tried again, and moved the turn to another model or account where it could: the notes above the error say what it tried. Fix that, then press <b>Let the team continue</b> or send your message again.</td>
               </tr>
               <tr>
+                <th scope="row">A reply says the member answers again once the limit resets</th>
+                <td>Its plan's usage limit ran out, and the program said when it resets. The rest of the team went on; a minute after it resets, the member answers again by itself, answering the message it missed, unless it answered since or left the team. If the team is replying then, or something else holds the chat, it goes as soon as the chat is free; if something waits for you (a question, an approval, a design, team checks that did not pass, or messages left after a Stop), it waits up to half an hour and then says it gave up, and what held it: ask the member again. <b>Cancel</b> on the reply calls it off. <a href="../conversations/#interrupted">When the work is interrupted</a></td>
+              </tr>
+              <tr>
                 <th scope="row">A reply says it goes on with another model</th>
                 <td>Its model failed, and the note says why, so Harness Relay moved that turn to another model of the same program and maker, or another account you signed in (never one that runs on an API key). The member keeps its own model: its next turn starts on it again, unless that model failed in the last ten minutes. To change it for good, edit the member. <a href="../tools/#runtime-limits">How many times it tries</a></td>
               </tr>
               <tr>
                 <th scope="row">A reply says <i>(cut off when Harness Relay stopped)</i></th>
-                <td>Harness Relay stopped (an update, a restart, a crash) while that member replied. Once Harness Relay is back, the conversation carries on by itself: the member cut off goes first. If it did not (it already carried on twice in a row, or you changed the team's mode), press <b>Let the team continue</b>.</td>
+                <td>Harness Relay stopped (an update, a restart, a crash) while that member replied. Once Harness Relay is back, the conversation carries on by itself: the member cut off goes first. If it did not (it already carried on twice in a row, or you changed the team's mode), press <b>Let the team continue</b>. <a href="../conversations/#interrupted">When the work is interrupted</a></td>
+              </tr>
+              <tr>
+                <th scope="row">A chat shows <b>Back to you</b> because a soft budget limit was reached</th>
+                <td>Before each turn, retry, wake or scheduled run, Harness Relay checks optional USD and token caps in Conversation → Project → Automation order. Click the chat or automation budget badge in the chat header (or the project budget badge on the project overview), or open <b>Team settings</b> (above <b>Advanced settings</b>), <b>Project settings</b> (below <b>File permissions</b>) or <b>More settings</b> in the automation to raise or clear the cap, then press <b>Let the team continue</b>. Programs that do not report USD cost are noted in the badge while token and turn limits still apply. <a href="../conversations/#interrupted">When the work is interrupted</a></td>
+              </tr>
+              <tr>
+                <th scope="row">A project task shows <b>Back to you</b> after a message from another task</th>
+                <td>Expected when a lower-permission task (such as <b>Read-only</b>) sends a message to a higher-permission task (such as <b>Allow file changes</b> or <b>Full access</b>). Harness Relay never lets a lower-permission task wake a higher-permission one automatically; review the message in the target task and choose <b>Let the team continue</b> (or send a message) if you want it to act on it. <a href="../projects/#messages">Project messages</a></td>
               </tr>
               <tr>
                 <th scope="row">The lead member always keeps the same team, or uses the General-question panel</th>
@@ -358,7 +374,7 @@
               </tr>
               <tr>
                 <th scope="row">A member seems to have forgotten the conversation</th>
-                <td>When a member cannot pick up where it was, Harness Relay starts it afresh with the whole conversation. That is expected after you change the folder or the member’s program, or raise the permission.</td>
+                <td>When a member cannot pick up where it was, Harness Relay starts it afresh, reading the chat as a new member does: in a long chat, the older part as a summary, so say a detail again if it matters. That is expected after you change the folder or the member’s program, or raise the permission. <a href="../conversations/#interrupted">When the work is interrupted</a></td>
               </tr>
               <tr>
                 <th scope="row">Cursor or Antigravity asks about every command, even tests</th>
@@ -405,6 +421,10 @@
               <tr>
                 <th scope="row">Applying a result says there is a conflict</th>
                 <td>Your folder changed since the members started, so nothing was applied. Send a new message, and the members start again from the folder as it is now.</td>
+              </tr>
+              <tr>
+                <th scope="row">Sharing work to a project folder is refused because team checks failed</th>
+                <td>Before writing to the project folder, Harness Relay runs the task’s <a href="../teams/#checks">team checks</a> on an isolated candidate copy so unverified changes never land in the project folder first. Let the task’s team fix the failing check, or choose <b>Share anyway</b> on the share card or project board. If the change edits files that check commands read, review them and choose <b>Confirm, run the commands and share if they pass</b>.</td>
               </tr>
               <tr>
                 <th scope="row">Members in parallel mode cannot run the tests</th>

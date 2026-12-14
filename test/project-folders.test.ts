@@ -24,7 +24,7 @@ import {
 } from '../src/server/projectFolders';
 import { coverAll, coverPaths, coveredBy, protectedPathsMax, setTreeScanLimits, unseen } from '../src/server/treeScan';
 import { createWorktree, setRepoStore, settleWorkspace } from '../src/server/workspace';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 let dir: string;
 let root: string;
@@ -215,7 +215,7 @@ describe('a project’s folder', () => {
         setTreeScanLimits();
       }
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it('protects an old chat’s checkout’s package folders whole, which its snapshots could hold', async () => {

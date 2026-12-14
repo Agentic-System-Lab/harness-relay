@@ -11,11 +11,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, expect, vi } from 'vitest';
 import type { AgentConfig, Conversation, ConversationSettings } from '../src/shared/types';
-import { slow } from './timeouts';
+import { slow, stuck } from './timeouts';
 
 // Each test runs git several times (a snapshot before and after each turn, worktrees), and the files
 // that share this module run side by side: 20 s rather than Vitest's 5 s, for a busy machine.
-vi.setConfig({ testTimeout: slow(20_000) });
+vi.setConfig({ testTimeout: stuck(20_000) });
 
 /** When `gate` is set, copying a branch's attached files waits for it. */
 export const copying: { gate: Promise<void> | undefined } = { gate: undefined };
@@ -279,6 +279,8 @@ beforeAll(() => {
           model: o.model,
           effort: o.effort,
           nativeOff: o.nativeOff,
+          nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
           ...(o.toolless ? { toolless: true } : {}),
           ...(o.protectedPaths ? { protectedPaths: o.protectedPaths } : {}),
           ...(o.readDirs ? { readDirs: o.readDirs } : {}),
@@ -302,6 +304,7 @@ beforeAll(() => {
           prompt: o.prompt,
           nativeOff: o.nativeOff,
           nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
           sandboxTerminal: o.sandboxTerminal,
           stateKey: o.stateKey,
           model: o.model,
@@ -325,6 +328,9 @@ beforeAll(() => {
           permission: o.permission,
           model: o.model,
           effort: o.effort,
+          nativeOff: o.nativeOff,
+          nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
           ...(o.requestApproval ? { asksApproval: true } : {}),
         };
         calls.push(call);
@@ -348,6 +354,9 @@ beforeAll(() => {
           permission: o.permission,
           model: o.model,
           effort: o.effort,
+          nativeOff: o.nativeOff,
+          nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
           ...(o.requestApproval ? { asksApproval: true } : {}),
         });
         if (fake.reviewGate && !o.signal?.aborted) {
@@ -376,6 +385,9 @@ beforeAll(() => {
           stateKey: o.stateKey,
           freshState: o.freshState,
           permission: o.permission,
+          nativeOff: o.nativeOff,
+          nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
         });
         if (fake.tidyGate && !o.signal?.aborted) {
           await Promise.race([fake.tidyGate, new Promise((r) => o.signal?.addEventListener('abort', r, { once: true }))]);
@@ -394,6 +406,8 @@ beforeAll(() => {
           freshState: o.freshState,
           permission: o.permission,
           nativeOff: o.nativeOff,
+          nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
           ...(o.toolless ? { toolless: true } : {}),
         });
         fake.schemas.suggester = o.outputSchema;
@@ -414,6 +428,8 @@ beforeAll(() => {
           model: o.model,
           effort: o.effort,
           nativeOff: o.nativeOff,
+          nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
           home: o.env?.CLAUDE_CONFIG_DIR,
         });
         // Only the run that starts while it is set lingers.
@@ -442,6 +458,7 @@ beforeAll(() => {
           prompt: o.prompt,
           nativeOff: o.nativeOff,
           nativeItems: o.nativeItems,
+          nativeOn: o.nativeOn,
           sandboxTerminal: o.sandboxTerminal,
           stateKey: o.stateKey,
           home: o.env?.CLAUDE_CONFIG_DIR,
@@ -575,7 +592,7 @@ afterAll(async () => {
   // can hold one for seconds; Node waits 0.5 s longer before each try: ten tries, about 27 s in all.
   if (process.platform === 'win32' && existsSync(root)) await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
   expect(existsSync(root)).toBe(false);
-}, slow(60_000));
+}, stuck(60_000));
 
 beforeEach(() => {
   calls.length = 0;

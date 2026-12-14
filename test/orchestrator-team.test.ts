@@ -8,7 +8,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { PlannerContext } from '../src/server/planner';
-import { TEAM_WORKTREE, type Conversation, type ConversationSchedule } from '../src/shared/types';
+import { STOP_HELD, TEAM_WORKTREE, type Conversation, type ConversationSchedule } from '../src/shared/types';
 import { AgentRunError } from '../src/server/agents/types';
 import { HttpError } from '../src/server/errors';
 import { buildMeetingSummaryPrompt } from '../src/shared/meeting';
@@ -428,6 +428,38 @@ describe('auto team', () => {
     return conv;
   };
   const plans = (conv: Conversation) => conv.messages.filter((m) => m.plan);
+
+  it('refuses a team confirmed the user pressed Stop after while it was on its way, before the team or the card changes', async () => {
+    const conv = autoConversation();
+    conv.agents = [];
+    fake.leadReply = customTeam;
+    await orchestrator.send(conv.id, 'I want to understand functional programming');
+    await finish(conv.id);
+    const plan = plans(conv)[0]!;
+    expect(plan.plan!.awaitingConfirmation).toBe(true);
+    const told = vi.spyOn((orchestrator as unknown as { hub: InstanceType<typeof Hub> }).hub, 'emit');
+    const before = JSON.stringify(new Store(db).get(conv.id));
+    let go!: () => void;
+    const body = new Promise<void>((r) => (go = r));
+    const confirming = orchestrator.actsFrom(conv.id, async () => {
+      await body;
+      orchestrator.confirmPlan(conv.id, plan.id);
+    });
+    // The chat's Stop, another request, with nothing going: counted, the chat not held.
+    orchestrator.actsFrom(conv.id, () => orchestrator.stop(conv.id));
+    go();
+    await expect(confirming).rejects.toMatchObject({ status: 409, code: STOP_HELD });
+    await finish(conv.id);
+    expect(told.mock.calls.filter(([id]) => id === conv.id)).toEqual([]);
+    told.mockRestore();
+    expect(JSON.stringify(new Store(db).get(conv.id))).toBe(before);
+    expect(conv.agents).toEqual([]);
+    expect(plan.plan!.awaitingConfirmation).toBe(true);
+    // Confirmed again, from after the Stop: the team is the chat's, and answers.
+    orchestrator.confirmPlan(conv.id, plan.id);
+    expect(conv.agents.map((a) => a.name)).toEqual(['Alice', 'Bob']);
+    await finish(conv.id);
+  });
 
   it('lets the lead agent design the team for the question; the team answers it once the user confirmed it', async () => {
     const conv = autoConversation();

@@ -41,6 +41,36 @@ def can_agent_touch_memory(
     case MemEdit{}:
       Bool.and(Bool.not(authored_by_user), Bool.not(pinned_by_user))
 
+# Long-term memory review governance (`memoryNeedsReview()` in src/shared/memory.ts,
+# `LongTermMemory.applyOps()`, `LongTermMemory.add()`, `applyTidy()`):
+# - User writes in Settings take effect immediately (`MemActorUser{}` -> `False{}`).
+# - Agent or lead-tidy writes to global `everywhere` scope ALWAYS enter `pending`, even when `review` is off.
+# - Folder-scoped writes follow `review` (or wait when correcting a user's own note).
+type MemoryScopeKind is Data:
+  ScopeProject{}
+  ScopeEverywhere{}
+
+type MemoryActor is Data:
+  MemActorUser{}
+  MemActorAgent{}
+  MemActorLead{}
+
+def memory_needs_review(
+  actor: MemoryActor,
+  scope: MemoryScopeKind,
+  review_on: Bool,
+  replaces_user_note: Bool
+) -> Bool:
+  match actor:
+    case MemActorUser{}:
+      False{}
+    case _:
+      match scope:
+        case ScopeEverywhere{}:
+          True{}
+        case ScopeProject{}:
+          Bool.or(review_on, replaces_user_note)
+
 # Exploration chat permissions (`Orchestrator.startExploration()`).
 # Without a safe editable folder, auto-exploration ALWAYS falls back to ReadOnly + Deny.
 def exploration_settings(has_folder: Bool, edit_allowed: Bool) -> P.PermSettings:
@@ -80,6 +110,20 @@ def alert_transition(
       AlertError{}
     case _ _ _ _:
       AlertNone{}
+
+# Whether a conversation's latest reply is new since the alerts' last look, its has_new_reply above
+# (`AlertTracker` on the server's complete lists, src/shared/notify.ts): its reply changed since that look;
+# or the conversation was made since then (`madeSince()`, `newConversationNews()`), so the reply it has came
+# since then too, its run over or still ending at the look that first saw it; but not a branch's, whose
+# replies were copied.
+def reply_is_new(made_since: Bool, is_branch: Bool, has_reply: Bool, reply_changed: Bool) -> Bool:
+  match made_since is_branch has_reply:
+    case _ _ False{}:
+      False{}
+    case True{} False{} True{}:
+      True{}
+    case _ _ _:
+      reply_changed
 
 # Harness Relay handing a chat back to the user at one of its limits (`handBackNote()` in
 # src/shared/handBack.ts): the relay's handoffs ran out, jobs or a project's other tasks woke the team too
@@ -339,3 +383,141 @@ def recommended_decision_preset(has_gpu: Bool) -> DecisionPreset:
       PresetWinnowE4b{}
     case False{}:
       PresetLayaAuto{}
+
+# Lead member agent config (`src/shared/types.ts` resolveLeadNative, `src/server/settings.ts`
+# runNative vs leadRunNative): a lead-only override applies ONLY to lead runs, never to regular
+# team members; when absent, lead runs inherit the account's native setup; security-isolated lead
+# runs (suggestions, untrusted project-folder drafts) ALWAYS force every native part off; and
+# read-only / below-full-access subagent & workflow restrictions ALWAYS hold even when customized.
+type RunRole is Data:
+  RoleMember{}
+  RoleLead{}
+
+type NativeSource is Data:
+  SourceAccount{}
+  SourceLeadCustom{}
+  SourceForcedAllOff{}
+
+def resolve_native_source(
+  role: RunRole,
+  has_lead_custom: Bool,
+  forced_all_off: Bool
+) -> NativeSource:
+  match role has_lead_custom forced_all_off:
+    case RoleMember{} _ _:
+      SourceAccount{}
+    case RoleLead{} _ True{}:
+      SourceForcedAllOff{}
+    case RoleLead{} True{} False{}:
+      SourceLeadCustom{}
+    case RoleLead{} False{} False{}:
+      SourceAccount{}
+
+def run_allows_native_subagents(
+  source: NativeSource,
+  perm: P.Permission,
+  full_access_only: Bool,
+  requested_on: Bool
+) -> Bool:
+  match source:
+    case SourceForcedAllOff{}:
+      False{}
+    case _:
+      match perm full_access_only:
+        case P.ReadOnly{} True{}:
+          False{}
+        case P.Edit{} True{}:
+          False{}
+        case _ _:
+          requested_on
+
+# Which config a lead run uses also depends on what the run does (`LeadRunKind` in src/shared/types.ts,
+# `SettingsStore.leadRunNative()`): the runs that read beyond the chat they answer in (the user's other sessions and
+# chats, a project board's chats, a project folder's files) leave everything out (`leadRunForcedAllOff()`), and only
+# a built-in skill's turn in a chat may turn anything on (`leadRunMayTurnOn()`); background runs never do.
+type LeadRun is Data:
+  LeadDesign{}
+  LeadReview{}
+  LeadApprove{}
+  LeadName{}
+  LeadTidy{}
+  LeadDraft{}
+  LeadDataDraft{}
+  LeadProjectDraft{}
+  LeadSuggest{}
+  LeadDoctor{}
+
+def lead_run_forced_all_off(run: LeadRun) -> Bool:
+  match run:
+    case LeadDataDraft{}:
+      True{}
+    case LeadProjectDraft{}:
+      True{}
+    case LeadSuggest{}:
+      True{}
+    case _:
+      False{}
+
+def lead_run_may_turn_on(run: LeadRun) -> Bool:
+  match run:
+    case LeadDoctor{}:
+      True{}
+    case _:
+      False{}
+
+# Workflows (`nativeOn`, `runNativeOn()`): never in a forced-off run nor one that may turn nothing on, never below
+# full access for a CLI whose subagents are full access only (`SUBAGENTS_FULL_ACCESS_ONLY`), else as asked.
+def run_allows_native_workflows(
+  source: NativeSource,
+  may_turn_on: Bool,
+  perm: P.Permission,
+  full_access_only: Bool,
+  requested_on: Bool
+) -> Bool:
+  match source:
+    case SourceForcedAllOff{}:
+      False{}
+    case _:
+      match may_turn_on:
+        case False{}:
+          False{}
+        case True{}:
+          match perm full_access_only:
+            case P.ReadOnly{} True{}:
+              False{}
+            case P.Edit{} True{}:
+              False{}
+            case _ _:
+              requested_on
+
+# Ultracode only with workflows (`nativeOnFor()`).
+def run_allows_ultracode(workflows_on: Bool, requested_on: Bool) -> Bool:
+  match workflows_on:
+    case False{}:
+      False{}
+    case True{}:
+      requested_on
+
+# What a Copilot's version, as Harness Relay reads it, says of a member's credit limit (`--max-ai-credits`).
+type CreditLimitCli is Data:
+  CliVersionUnread{}
+  CliBeforeCreditLimit{}
+  CliKeepsCreditLimit{}
+
+# A Copilot turn with a member's credit limit starts only on a Copilot that keeps it (1.0.119 or later:
+# `COPILOT_CREDIT_LIMIT_FROM` in src/server/agents/copilot.ts), or one whose version it cannot read, as `tooOld()`
+# lets that through; an older one would run past the limit without a word. On the user's own endpoint a turn has no
+# credit limit to keep.
+def copilot_turn_starts(on_endpoint: Bool, has_limit: Bool, cli: CreditLimitCli) -> Bool:
+  match on_endpoint has_limit:
+    case True{} _:
+      True{}
+    case False{} False{}:
+      True{}
+    case False{} True{}:
+      match cli:
+        case CliBeforeCreditLimit{}:
+          False{}
+        case _:
+          True{}
+

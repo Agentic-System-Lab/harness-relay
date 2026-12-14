@@ -1,4 +1,4 @@
 {
-  "prompt": "Origin: Chromium 158.0.8127.18 screenshot of the built Harness Relay UI. Settings → Members, the Lead member card: Claude Code chosen, its model qwen3:8b from the sample endpoint Homelab vLLM (saved), reasoning effort left to the CLI; below them the three folded rows Name new chats, Long-term memory and Suggestions to explore, and the card's one Save at its bottom right; the Claude Code card below. Sample endpoint on 127.0.0.1, fake CLIs, on an isolated local server. Language en, viewport 1280 × 800. Encoded with cwebp -q 86.",
-  "createdAt": "2026-11-30T18:39:45.000Z"
+  "prompt": "Origin: Chromium screenshot of the built Harness Relay UI. Settings → Members, the Lead member card: Claude Code chosen, its model qwen3:8b from the sample endpoint Homelab vLLM (saved), reasoning effort left to the CLI; below them the five folded rows Agent config, Name new chats, Long-term memory, Suggestions to explore and Focus reading, and the card's one Save at its bottom right; the Claude Code card below. Sample endpoint on 127.0.0.1, fake CLIs, on an isolated local server. Language en, viewport 1280 × 800. Encoded with cwebp -q 86.",
+  "createdAt": "2026-12-12T06:37:49.000Z"
 }

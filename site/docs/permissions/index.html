@@ -332,7 +332,11 @@
           </table>
           <p>
             Exactly what runs without asking differs a little from one member to another: a member that has no sandbox
-            asks you before every command below full access, tests and builds too.
+            asks you before every command below full access, tests and builds too. You can also cap an individual member
+            below the conversation’s permission in <b>Team settings</b> (for example, keeping a reviewer or evaluator
+            <b>Read-only</b> inside an <b>Allow file changes</b> or <b>Full access</b> chat); a member’s effective
+            permission never exceeds the conversation’s, and a read-only evaluator can still inspect teammates’ diffs and
+            observe the running app preview (<code>preview_observe</code>) without write access.
           </p>
           <div class="doc-note is-warn">
             <svg aria-hidden="true"><use href="#i-shield" /></svg>
@@ -539,7 +543,8 @@
             <p>
               Below full access, most members run their commands inside a sandbox, a fence your operating system puts around
               a program. It lets them write only in the chat’s folders and temporary folders, and keeps them out of
-              your browsers' data and Harness Relay's own database. Depending on the member, it also keeps commands off the
+              your browsers' data, Harness Relay's own database and the folders it keeps for your members' other accounts.
+              Depending on the member, it also keeps commands off the
               network or asks you before they reach a new host.
             </p>
             <ul>
@@ -554,6 +559,12 @@
               What each sandbox covers differs by member and by system. On native Windows only Codex and Copilot have one that
               works, and Claude Code runs its commands without one there; the desktop app on Windows runs Harness Relay in WSL2 by
               default, where the members have their Linux sandboxes, as on Linux (Cursor and Antigravity have none anywhere, OpenCode needs full access there, and Grok's was not tried there yet). The technical docs list it member by member.
+            </p>
+            <p>
+              From Claude Code 2.1.341, its sandbox also keeps commands from your saved SSH, cloud and similar logins, so
+              <code>git</code> over SSH, <code>aws</code> and <code>gcloud</code> fail there: give such work full access. From
+              2.1.340, with <b>Allow file changes</b> it asks you before each <code>mv</code>, which a turn that cannot ask you
+              is refused.
             </p>
             <p>
               The files you list as protected paths in <a href="../teams/#checks">team checks</a> are fenced off too: Claude

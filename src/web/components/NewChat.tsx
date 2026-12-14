@@ -30,6 +30,8 @@ import { Loading } from './Loading';
 import { DependsPicker } from './TaskDepends';
 import { newChatSkills } from './SkillMenu';
 import { skillRequests, type SkillPick } from '../skills';
+import { BudgetFields } from './BudgetFields';
+import { budgetToDraft, formatBudgetSummary, parseBudgetDraft, type BudgetDraft } from '../budget';
 
 /** Kept by the signed-in application while the user visits settings or another chat. */
 export interface NewChatDraft {
@@ -37,6 +39,8 @@ export interface NewChatDraft {
   files: PendingFile[];
   question: string;
   team?: Team;
+  /** Optional soft spending limit draft for the new conversation. */
+  budget?: BudgetDraft;
   /** The project's folder the team was set for (New chat in a project), or none: it is used only there. */
   teamFor?: string;
   /** New task in a project: the project's tasks it depends on (used only in that project). */
@@ -132,7 +136,12 @@ export function NewChat({
 
   if (!team || !lead) return <div className="page-center muted">{loadError || <Loading page />}</div>;
 
-  const problems = teamProblems(team, t, { maxAgents: maxTeamAgents });
+  const budgetDraft = draft.budget ?? budgetToDraft(undefined);
+  const parsedBudget = parseBudgetDraft(budgetDraft);
+  const budgetProblem =
+    parsedBudget.error === 'costUsd' ? t.budget.invalidCost : parsedBudget.error === 'tokens' ? t.budget.invalidTokens : undefined;
+  const budgetSummary = formatBudgetSummary(parsedBudget.value, t.budget.title);
+  const problems = [...teamProblems(team, t, { maxAgents: maxTeamAgents }), ...(budgetProblem ? [budgetProblem] : [])];
   const leadText = leadLabel(lead);
 
   const firstMessage = taskWithApps(draft.question, draft.apps ?? [], t);
@@ -160,6 +169,7 @@ export function NewChat({
             ...(project ? { groupId: project.id } : {}),
             ...(dependsOn.length ? { dependsOn } : {}),
             ...(skills ? { skills } : {}),
+            ...(parsedBudget.value ? { budget: parsedBudget.value } : {}),
           });
         },
         (missing) => confirm(t.newChat.confirmCreateCwd(missing)),
@@ -250,6 +260,7 @@ export function NewChat({
               ...cwdsOf(team.settings).map(folderName),
               team.settings.autoConfirm ? t.newChat.startImmediately : t.newChat.waitForMe,
               team.settings.leadReview ? t.team.leadReviewLine.on : t.team.leadReviewLine.off,
+              ...(budgetSummary ? [budgetSummary] : []),
             ].join(' · ')}
           </span>
         </summary>
@@ -262,12 +273,13 @@ export function NewChat({
           checksApart
           inProject={Boolean(project?.task?.root)}
         />
-        {/* How the team starts and its review, then its templates, then the team checks. */}
+        {/* How the team starts and its review, then soft budget, then templates, then team checks. */}
         <CreationTeamOptions
           team={team}
           onTeam={(next) => onDraft({ ...draft, team: next, teamFor: teamKey })}
           automaticLabel={t.newChat.startImmediately}
         />
+        <BudgetFields value={budgetDraft} onChange={(budget) => update({ budget })} disabled={busy} error={parsedBudget.error} />
         <TemplateLibrary providers={providers} catalog={catalog} />
         <CreationChecks
           team={team}

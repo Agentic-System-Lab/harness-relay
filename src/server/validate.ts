@@ -3,12 +3,15 @@ import { homedir } from 'node:os';
 import { isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { reservedMcpName } from './gateway';
+import { roundUsd } from '../shared/budget';
 import { commitPatternError, hasRules, tidyFolder, tidyPattern } from '../shared/checks';
 import {
+  LEAD_SKILL_AGENT_ID,
   ACCOUNT_ID_RE,
   AGENT_LIMITS,
   API_BACKENDS,
   BACKEND_LIMITS,
+  BUDGET_LIMITS,
   CHECK_LIMITS,
   CWD_MISSING,
   DECISION_BACKENDS,
@@ -30,6 +33,7 @@ import {
   NATIVE_ITEM_KINDS,
   NATIVE_ON_PARTS,
   NATIVE_PARTS,
+  PERMISSION_ORDER,
   PROVIDERS,
   SCHEDULE_KINDS,
   SCHEDULE_LIMITS,
@@ -43,6 +47,7 @@ import {
   agentLimitValid,
   cwdSettings,
   cliSubModelId,
+  leadNativeFor,
   parseBackendModel,
   parseCliSubModel,
   ALL_VOICE_MODELS,
@@ -50,6 +55,7 @@ import {
   type AgentConfig,
   type AlertPrefs,
   type ApiBackend,
+  type BudgetLimit,
   type CheckCommand,
   type CheckHook,
   type CheckList,
@@ -60,7 +66,11 @@ import {
   type DecisionPresetId,
   type LabSettings,
   type LeadAgentSettings,
+  type LeadNativeConfig,
   type McpServerUpdate,
+  type NativeItemsOff,
+  type NativeOnPart,
+  type NativePart,
   type MemoryNoteCreate,
   type MemoryNoteUpdate,
   type MemoryScope,
@@ -223,6 +233,9 @@ export function validAgentHome(input: unknown, outside: string[] = []): string {
   if (!(raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\') || isAbsolute(raw))) bad(t().agentHomeNotAbsolute(raw));
   const dir = expandPath(raw);
   if (samePath(dir, homedir()) || samePath(dir, parse(dir).root)) bad(t().agentHomeTooBroad(dir));
+  // The CLIs' sandboxes would read it, in the account folders they keep from one another, as a pattern (none of them
+  // keeps a path from a run on Windows: `protectedReads()`).
+  if (process.platform !== 'win32' && /[*?[]/.test(dir)) bad(t().agentHomePattern(dir));
   for (const folder of outside) {
     // A working directory as broad as the home folder or a root is refused by itself (workspace.ts).
     if (!folder || samePath(folder, homedir()) || samePath(folder, parse(folder).root)) continue;
@@ -298,13 +311,24 @@ function validAccount(input: unknown): { account?: string } {
 
 /** The lead agent (auto team) from a settings update. */
 export function validateLead(input: unknown): LeadAgentSettings {
-  const l = (input ?? {}) as Partial<LeadAgentSettings>;
+  const l = (input ?? {}) as Partial<Record<keyof LeadAgentSettings, unknown>>;
   if (!PROVIDERS.includes(l.provider as Provider)) bad(t().unknownProvider(String(l.provider)));
+  const provider = l.provider as Provider;
+  let native: LeadNativeConfig | undefined;
+  if (l.native !== undefined && l.native !== null) {
+    if (typeof l.native !== 'object' || Array.isArray(l.native)) bad(t().invalidField('lead.native'));
+    const raw = l.native as Record<string, unknown>;
+    const nativeOff = raw.nativeOff !== undefined ? validateNativeOff(raw.nativeOff, 'lead.native.nativeOff') : [];
+    const nativeItems = raw.nativeItems !== undefined ? validateNativeItems(raw.nativeItems, 'lead.native.nativeItems') : {};
+    const nativeOn = raw.nativeOn !== undefined ? validateNativeOn(raw.nativeOn, 'lead.native.nativeOn') : [];
+    native = leadNativeFor(provider, { nativeOff, nativeItems, nativeOn });
+  }
   return {
-    provider: l.provider as Provider,
+    provider,
     model: optionalString(l.model, 'lead.model') ?? '',
     effort: validEffort(optionalString(l.effort, 'lead.effort'), 'lead') ?? '',
     ...validAccount(l.account),
+    ...(native ? { native } : {}),
   };
 }
 
@@ -392,11 +416,40 @@ export function validAccountLabel(input: unknown): string {
   return input.trim();
 }
 
+/** Validates a list of native parts (`nativeOff`). */
+export function validateNativeOff(parts: unknown, field = 'nativeOff'): NativePart[] {
+  if (!Array.isArray(parts) || parts.some((x) => !(NATIVE_PARTS as readonly unknown[]).includes(x))) bad(t().invalidField(field));
+  return parts as NativePart[];
+}
+
+/** Validates single native items to leave out (`nativeItems`), by known kind. */
+export function validateNativeItems(items: unknown, field = 'nativeItems'): NativeItemsOff {
+  const valid =
+    items !== null &&
+    typeof items === 'object' &&
+    !Array.isArray(items) &&
+    Object.entries(items as Record<string, unknown>).every(
+      ([kind, ids]) =>
+        (NATIVE_ITEM_KINDS as readonly string[]).includes(kind) &&
+        Array.isArray(ids) &&
+        ids.length <= MAX_NATIVE_ITEMS &&
+        ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= MAX_NATIVE_ITEM_ID),
+    );
+  if (!valid) bad(t().invalidField(field));
+  return items as NativeItemsOff;
+}
+
+/** Validates a list of native opt-in features (`nativeOn`). */
+export function validateNativeOn(parts: unknown, field = 'nativeOn'): NativeOnPart[] {
+  if (!Array.isArray(parts) || parts.some((x) => !(NATIVE_ON_PARTS as readonly unknown[]).includes(x))) bad(t().invalidField(field));
+  return parts as NativeOnPart[];
+}
+
 /**
  * An account update: a name, its key (null to remove), and how it runs: strings, a valid effort,
  * `nativeOff` and `nativeOn` lists of known parts, `nativeItems` lists of ids by known kind.
  */
-export function validateAccountUpdate(input: unknown): ProviderAccountUpdate {
+export function validateAccountUpdate(input: unknown, provider: Provider): ProviderAccountUpdate {
   const u = (input ?? {}) as Record<string, unknown>;
   const out: ProviderAccountUpdate = {};
   if (u.label !== undefined) out.label = validAccountLabel(u.label);
@@ -408,32 +461,19 @@ export function validateAccountUpdate(input: unknown): ProviderAccountUpdate {
   const model = optionalString(u.defaultModel, 'defaultModel');
   if (model !== undefined) out.defaultModel = model;
   if (u.defaultEffort !== undefined) out.defaultEffort = validEffort(optionalString(u.defaultEffort, 'defaultEffort'), 'default') ?? '';
-  if (u.nativeOff !== undefined) {
-    const parts = u.nativeOff;
-    if (!Array.isArray(parts) || parts.some((x) => !(NATIVE_PARTS as readonly unknown[]).includes(x))) bad(t().invalidField('nativeOff'));
-    out.nativeOff = parts as ProviderAccountUpdate['nativeOff'];
+  if (u.defaultLimits !== undefined) {
+    if (u.defaultLimits === null) {
+      out.defaultLimits = null;
+    } else if (typeof u.defaultLimits !== 'object' || Array.isArray(u.defaultLimits)) {
+      bad(t().invalidField('defaultLimits'));
+    } else {
+      const { limits } = validAgentLimits(provider, u.defaultLimits, PROVIDER_LABEL[provider]);
+      out.defaultLimits = limits ?? null;
+    }
   }
-  if (u.nativeItems !== undefined) {
-    const items = u.nativeItems as Record<string, unknown> | null;
-    const valid =
-      items !== null &&
-      typeof items === 'object' &&
-      !Array.isArray(items) &&
-      Object.entries(items).every(
-        ([kind, ids]) =>
-          (NATIVE_ITEM_KINDS as readonly string[]).includes(kind) &&
-          Array.isArray(ids) &&
-          ids.length <= MAX_NATIVE_ITEMS &&
-          ids.every((id) => typeof id === 'string' && id.length > 0 && id.length <= MAX_NATIVE_ITEM_ID),
-      );
-    if (!valid) bad(t().invalidField('nativeItems'));
-    out.nativeItems = items as ProviderAccountUpdate['nativeItems'];
-  }
-  if (u.nativeOn !== undefined) {
-    const parts = u.nativeOn;
-    if (!Array.isArray(parts) || parts.some((x) => !(NATIVE_ON_PARTS as readonly unknown[]).includes(x))) bad(t().invalidField('nativeOn'));
-    out.nativeOn = parts as ProviderAccountUpdate['nativeOn'];
-  }
+  if (u.nativeOff !== undefined) out.nativeOff = validateNativeOff(u.nativeOff);
+  if (u.nativeItems !== undefined) out.nativeItems = validateNativeItems(u.nativeItems);
+  if (u.nativeOn !== undefined) out.nativeOn = validateNativeOn(u.nativeOn);
   return out;
 }
 
@@ -480,7 +520,7 @@ export function validateVoiceUpdate(input: unknown): VoiceSettingsUpdate {
  */
 export function validateProviderUpdate(input: unknown): ProviderSettingsUpdate {
   const u = (input ?? {}) as Record<string, unknown>;
-  for (const field of ['defaultModel', 'defaultEffort', 'nativeOff', 'nativeItems', 'nativeOn']) {
+  for (const field of ['defaultModel', 'defaultEffort', 'defaultLimits', 'nativeOff', 'nativeItems', 'nativeOn']) {
     if (u[field] !== undefined) bad(t().invalidField(field));
   }
   const out: ProviderSettingsUpdate = {};
@@ -529,7 +569,8 @@ export function validateAgents(input: unknown, max = CONFIG.maxTeamAgents): Agen
     names.add(name.toLowerCase());
     if (!PROVIDERS.includes(a.provider as never)) bad(t().badProvider(name));
     let id = String(a.id ?? '').trim();
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || ids.has(id)) id = randomUUID();
+    // The id built-in skills run the lead member as (`LEAD_SKILL_AGENT_ID`) is never a member's: its runs take the lead's config.
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || ids.has(id) || id === LEAD_SKILL_AGENT_ID) id = randomUUID();
     ids.add(id);
     return {
       id,
@@ -541,8 +582,18 @@ export function validateAgents(input: unknown, max = CONFIG.maxTeamAgents): Agen
       ...validAccount(a.account),
       ...validAgentTools(a.tools),
       ...validAgentLimits(a.provider!, a.limits, name),
+      ...validAgentPermission(a.permission),
     };
   });
+}
+
+/** Optional per-member file-system permission cap (`read-only` | `edit` | `full`). Absent/null means inherit conversation permission. */
+function validAgentPermission(input: unknown): Pick<AgentConfig, 'permission'> {
+  if (input === undefined || input === null || input === '') return {};
+  if (typeof input === 'string' && (PERMISSION_ORDER as readonly string[]).includes(input)) {
+    return { permission: input as Permission };
+  }
+  bad(t().invalidField('permission'));
 }
 
 /**
@@ -1075,6 +1126,33 @@ export function validSkillRequests(skills: unknown, skill?: unknown): SkillReque
   return out;
 }
 
+/**
+ * Soft spending limit (`BudgetLimit`): optional positive `maxCostUsd` and/or positive whole-number
+ * `maxTokens`. `undefined` or `null` (or an object with both fields absent/null) clears the budget.
+ * Refuses negative, zero, non-finite, or out-of-range values with 400.
+ */
+export function validateBudget(input: unknown, field = 'budget'): BudgetLimit | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (typeof input !== 'object' || Array.isArray(input)) bad(t().invalidField(field));
+  const raw = input as Record<string, unknown>;
+  const out: BudgetLimit = {};
+  if (raw.maxCostUsd !== undefined && raw.maxCostUsd !== null && raw.maxCostUsd !== '') {
+    const v = raw.maxCostUsd;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < BUDGET_LIMITS.minCostUsd || v > BUDGET_LIMITS.maxCostUsd) {
+      bad(t().invalidField(`${field}.maxCostUsd`));
+    }
+    out.maxCostUsd = roundUsd(v);
+  }
+  if (raw.maxTokens !== undefined && raw.maxTokens !== null && raw.maxTokens !== '') {
+    const v = raw.maxTokens;
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < BUDGET_LIMITS.minTokens || v > BUDGET_LIMITS.maxTokens) {
+      bad(t().invalidField(`${field}.maxTokens`));
+    }
+    out.maxTokens = v;
+  }
+  return out.maxCostUsd !== undefined || out.maxTokens !== undefined ? out : undefined;
+}
+
 /** A schedule to save. Missing choices take their defaults: on, refuse approvals, skip missed times. */
 export function validateSchedule(input: unknown, now: number): ScheduleUpdate {
   const b = (input ?? {}) as Record<string, unknown>;
@@ -1101,6 +1179,7 @@ export function validateSchedule(input: unknown, now: number): ScheduleUpdate {
   // Its skills (`/name` in its message): for the team, so never with only its command.
   const skills = validSkillRequests(b.skills);
   if (skills && commandOnly) bad(t().invalidField('skills'));
+  const budget = validateBudget(b.budget, 'schedule.budget');
   return {
     text,
     repeat,
@@ -1112,6 +1191,7 @@ export function validateSchedule(input: unknown, now: number): ScheduleUpdate {
     ...(goal ? { goal } : {}),
     ...(runs ? { command: runs, ...(commandOnly ? { commandOnly: true } : {}) } : {}),
     ...(skills ? { skills } : {}),
+    ...(budget ? { budget } : {}),
   };
 }
 

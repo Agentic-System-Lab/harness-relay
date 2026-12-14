@@ -790,7 +790,7 @@ export function stripGooseSignIns(state: string, s: GooseSignIns): void {
 /**
  * Once Goose's process is gone: its sessions database without the run's signed-in servers
  * (`stripGooseSignIns`), else (that failed) without the database: the member's next turn then starts a
- * fresh session, with the whole history. The run's note of its signed-in servers goes once either is done.
+ * fresh session. The run's note of its signed-in servers goes once either is done.
  */
 export function cleanupGoose(ctx: Pick<OpenRunContext, 'o' | 'home'>): void {
   const s = gooseSignIns(ctx.o);
@@ -1870,10 +1870,12 @@ export function goosePlan(u: Record<string, any>): PlanEntry[] | undefined {
   if (typeof content !== 'string') return undefined;
   const entries: PlanEntry[] = [];
   for (const line of content.split('\n')) {
-    const m = line.match(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[([ xX~>-])\]\s*)?(.*\S)\s*$/);
+    // The spaces after the marker and the box taken at once (`(?=(\s+))\1`): given back one by one to `.*`, a line
+    // with a line break it does not pass took the square of its length.
+    const m = line.match(/^\s*(?:[-*+]|\d+[.)])(?=(\s+))\1(?:\[([ xX~>-])\](?=(\s*))\3)?(.*\S)\s*$/);
     if (!m) continue;
-    const mark = m[1];
-    entries.push({ text: m[2]!, status: mark === 'x' || mark === 'X' ? 'completed' : mark && mark !== ' ' ? 'in_progress' : 'pending' });
+    const mark = m[2];
+    entries.push({ text: m[4]!, status: mark === 'x' || mark === 'X' ? 'completed' : mark && mark !== ' ' ? 'in_progress' : 'pending' });
   }
   return entries.length ? entries : undefined;
 }

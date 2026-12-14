@@ -322,7 +322,7 @@ export function emptyStateFolder(home: string, key: string): void {
  * commands could have left in it could not be taken out (`err`: OpenCode's or Goose's database could
  * not be checked or cleared). The state folder is emptied and made again, and its key's sealed folder
  * goes with it. A run that would resume a session then fails with `err`, so that the orchestrator
- * starts a fresh session with the whole history (as after any failed resume); any other run goes on in
+ * starts a fresh session (as after any failed resume); any other run goes on in
  * the empty folder. Throws as well when the folder cannot be emptied.
  */
 export function startStateOver(ctx: Pick<OpenRunContext, 'o' | 'home'>, err: Error): void {

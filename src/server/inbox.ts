@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { AlertTracker, alertDetail } from '../shared/notify';
-import type { AlertKind, Conversation, ConversationSummary, InboxItem } from '../shared/types';
+import { AlertTracker, alertDetail, needsOf } from '../shared/notify';
+import type { Conversation, ConversationSummary, InboxItem } from '../shared/types';
 import type { Store } from './store';
 
 /*
@@ -20,18 +20,6 @@ import type { Store } from './store';
 /** How often the conversations' states are read while something may have changed. */
 export const INBOX_CHECK_MS = 1500;
 
-/**
- * What a conversation made since the last read tells (the alert rule takes one it has not seen as no
- * news by its replies): a reply that ended, since it cannot be older than the conversation. Not a
- * branch's (its replies were copied), nor while it runs (the rule follows that run from now on).
- */
-export function newConversationNews(
-  c: Pick<ConversationSummary, 'running' | 'branchFrom' | 'lastReplyId' | 'lastStatus'>,
-): AlertKind | undefined {
-  if (c.running || c.branchFrom || !c.lastReplyId) return undefined;
-  return c.lastStatus === 'done' || c.lastStatus === 'error' ? c.lastStatus : undefined;
-}
-
 export interface InboxDeps {
   /** The conversations as the sidebar gets them. */
   list(): ConversationSummary[];
@@ -49,9 +37,10 @@ export interface InboxDeps {
 }
 
 export class Inbox {
-  private tracker = new AlertTracker();
-  /** The conversations at the last read; none before the first (its starting point). */
-  private known?: Set<string>;
+  /** Every conversation in each list: one made since the last read is news by what it did (`madeSince()`). */
+  private tracker = new AlertTracker(true);
+  /** Read once: the first read is where it starts. */
+  private started = false;
   /** A conversation event came since the last read. */
   private dirty = true;
   private timer?: ReturnType<typeof setInterval>;
@@ -93,21 +82,41 @@ export class Inbox {
     this.dirty = true;
   }
 
+  /**
+   * A conversation still needs the user a while after it asked (an automation's question, `pause_reminder`): a
+   * notification of what it needs is kept again, newest in the list, as the reminder the push gives.
+   */
+  remind(convId: string): InboxItem | undefined {
+    const conv = this.deps.list().find((c) => c.id === convId);
+    const kind = conv && needsOf(conv);
+    if (!kind) return undefined;
+    const full = this.deps.get(convId);
+    const detail = full ? alertDetail(full, kind) : {};
+    return this.deps.store.addNotification({ id: this.newId(), conversationId: convId, kind, ...detail, createdAt: this.now() });
+  }
+
+  /**
+   * Record a proactive sign-in expiry notification in the inbox, naming the CLI/account and why the run stopped.
+   * Deduplication per provider+account is enforced upstream by `AuthAlertTracker`.
+   */
+  recordAuthExpired(convId: string, label: string, detail?: string): InboxItem | undefined {
+    return this.deps.store.addNotification({
+      id: this.newId(),
+      conversationId: convId,
+      kind: 'auth',
+      agent: label,
+      ...(detail ? { text: detail } : {}),
+      createdAt: this.now(),
+    });
+  }
+
   /** Reads the conversations' states and keeps a notification for each alert since the last read; returns those kept. */
   check(): InboxItem[] {
-    if (this.known && !this.dirty && this.deps.busy !== undefined && !this.deps.busy()) return [];
+    if (this.started && !this.dirty && this.deps.busy !== undefined && !this.deps.busy()) return [];
     this.dirty = false;
-    const list = this.deps.list();
-    const news = this.tracker.next(list);
-    // A conversation made and answered between two reads (a quick reply in a new chat).
-    if (this.known) {
-      for (const conv of list) {
-        if (this.known.has(conv.id) || news.some((n) => n.conv.id === conv.id)) continue;
-        const kind = newConversationNews(conv);
-        if (kind) news.push({ conv, kind });
-      }
-    }
-    this.known = new Set(list.map((c) => c.id));
+    const news = this.tracker.next(this.deps.list());
+    // Started once a read went through: a first one that failed (the database busy) is tried again at the next tick.
+    this.started = true;
     const kept: InboxItem[] = [];
     for (const { conv, kind } of news) {
       const full = this.deps.get(conv.id);

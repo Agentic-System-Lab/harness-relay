@@ -61,6 +61,15 @@ export const CWD_MISSING = 'cwd-missing';
 
 /** Git needed by a user action is missing on the Harness Relay host. */
 export const GIT_MISSING = 'git-missing';
+
+/**
+ * The error `code` (with a 409) of a start the user's Stop holds back: Harness Relay's own, which waits for them; or an
+ * act of theirs they pressed Stop after while it was on its way, which they do again (never sent again by itself).
+ */
+export const STOP_HELD = 'stop-held';
+
+/** The error `code` (with a 409) of a start stopped because a conversation, project, or automation budget limit was reached. */
+export const BUDGET_EXCEEDED = 'budget-exceeded';
 export type GitRequirement = 'git' | 'gitBash';
 
 export type AppDependency = 'github' | 'browser' | 'cua';
@@ -136,6 +145,56 @@ export function permissionAbove(a: Permission, b: Permission): boolean {
 }
 
 /**
+ * The effective file-system permission for a member's turn: the stricter (lower) of the
+ * conversation's permission and the member's own optional permission under
+ * `read-only < edit < full`. A member can NEVER exceed the conversation's permission.
+ * Mirrors `effective_member_permission` in `bend/permissions.bend`.
+ */
+export function effectiveMemberPermission(convPermission: Permission, memberPermission?: Permission): Permission {
+  if (!memberPermission) return convPermission;
+  const convIdx = PERMISSION_ORDER.indexOf(convPermission);
+  const memIdx = PERMISSION_ORDER.indexOf(memberPermission);
+  if (convIdx < 0 || memIdx < 0) return 'read-only';
+  return PERMISSION_ORDER[Math.min(convIdx, memIdx)]!;
+}
+
+/**
+ * Effective approval policy for a member's turn: `"auto"` ("Approve for me") only applies when
+ * the member's effective permission is `'edit'`; otherwise it degrades via `approvalsOf()`.
+ */
+export function effectiveMemberApprovals(
+  convPermission: Permission,
+  convApprovals: Approvals | undefined,
+  memberPermission?: Permission,
+): Approvals | undefined {
+  const eff = effectiveMemberPermission(convPermission, memberPermission);
+  return approvalsOf(convApprovals, eff).approvals;
+}
+
+/**
+ * Whether a member may inherit conversation-wide `conv.allowRules` (and persist new conversation-wide
+ * "always allow" rules). False whenever the member is capped stricter than the conversation, so a
+ * higher-tier conversation allow rule can never bypass a read-only or lower-privilege member's cap.
+ * Mirrors `member_inherits_conv_allow_rules` in `bend/permissions.bend`.
+ */
+export function memberInheritsConvAllowRules(convPermission: Permission, memberPermission?: Permission): boolean {
+  return effectiveMemberPermission(convPermission, memberPermission) === convPermission;
+}
+
+/**
+ * Normalize an optional per-member permission proposed or carried into a conversation whose file
+ * permission is `convPermission`: clamps through `effectiveMemberPermission()` so a member can never
+ * exceed the conversation's permission, and returns `undefined` (inherit conversation permission) when
+ * the clamped permission equals `convPermission`.
+ * Mirrors `normalize_planned_member_permission` in `bend/permissions.bend`.
+ */
+export function normalizePlannedMemberPermission(convPermission: Permission, proposed?: Permission): Permission | undefined {
+  if (!proposed) return undefined;
+  const eff = effectiveMemberPermission(convPermission, proposed);
+  return eff === convPermission ? undefined : eff;
+}
+
+/**
  * What happens when an agent wants to do something its permission does not cover: the user is asked
  * in the chat (`ask`, the default), the lead agent reviews it first and only what it judges
  * potentially unsafe is asked (`auto`, "Approve for me": with Edit only), or it is refused (`deny`).
@@ -206,6 +265,12 @@ export interface AgentConfig {
   tools?: Record<string, boolean>;
   /** This member's own limits, for the CLIs that have one (`AGENT_LIMITS`); absent = none. */
   limits?: AgentLimits;
+  /**
+   * Optional per-member file-system permission cap (`read-only` | `edit` | `full`).
+   * Always bounded above by the conversation's permission via `effectiveMemberPermission()`.
+   * Absent means inherit the conversation's permission.
+   */
+  permission?: Permission;
 }
 
 // --- A member's own limits: what one turn (or session) of its CLI may spend --------------------
@@ -242,6 +307,51 @@ export const AGENT_LIMITS: Partial<Record<Provider, AgentLimitSpec>> = {
   opencode: { key: 'steps', min: 1, max: 10_000, integer: true },
 };
 
+/** Soft spending limit on cumulative USD cost and/or total tokens (input + output). */
+export interface BudgetLimit {
+  /** Maximum cumulative cost in US dollars (soft cap checked before each turn/retry/run). */
+  maxCostUsd?: number;
+  /** Maximum cumulative total tokens (input + output, soft cap checked before each turn/retry/run). */
+  maxTokens?: number;
+}
+
+/** Bounds for a soft budget limit (`validateBudget()`). */
+export const BUDGET_LIMITS = {
+  minCostUsd: 0.01,
+  maxCostUsd: 100_000,
+  minTokens: 1_000,
+  maxTokens: 10_000_000_000,
+} as const;
+
+export type BudgetScope = 'conversation' | 'project' | 'schedule';
+export type BudgetMetric = 'costUsd' | 'tokens';
+
+/** Cumulative recorded usage for one scope, plus USD coverage counts across agent replies. */
+export interface BudgetUsage {
+  costUsd: number;
+  totalTokens: number;
+  /** Agent replies that reported a USD cost. */
+  costReportedReplies: number;
+  /** Agent replies that did not report a USD cost (e.g., Cursor, Muse, or custom endpoints). */
+  costUnreportedReplies: number;
+}
+
+/** Which scope and limit was reached or exceeded. */
+export interface BudgetCheckHit {
+  scope: BudgetScope;
+  metric: BudgetMetric;
+  used: number;
+  limit: number;
+}
+
+/** One configured scope's budget limit, current cumulative usage, and whether it is reached. */
+export interface BudgetStatus {
+  scope: BudgetScope;
+  limit: BudgetLimit;
+  usage: BudgetUsage;
+  exceeded?: BudgetCheckHit;
+}
+
 /** Whether `v` is a value `spec` takes. */
 export function agentLimitValid(spec: AgentLimitSpec, v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v >= spec.min && v <= spec.max && (!spec.integer || Number.isInteger(v));
@@ -272,10 +382,11 @@ export const RELAY_TOOL_GROUPS = ['browser', 'computer', 'mail', 'calendar', 'dr
 export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
 
 /**
- * The gateway's groups: the tool groups the user gives to CLIs, and `jobs`, the background job tools,
- * which a turn gets while Settings → Advanced → Tool library has them on and its chat may edit files.
+ * The gateway's groups: the tool groups the user gives to CLIs, `jobs` (background job tools, while
+ * Settings → Advanced → Tool library has them on and the member may edit files), `meeting` (local meeting
+ * notes transcript tool), and `preview` (read-only observation of this conversation's app preview).
  */
-export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting';
+export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview';
 
 /** The name agents see Harness Relay's gateway under (`mcp__relay__browser_open` in Claude Code). */
 export const GATEWAY_SERVER_NAME = 'relay';
@@ -936,8 +1047,8 @@ export function nativeOffFor(provider: Provider, parts: readonly string[]): Nati
  * check sees no path for them; Grok's run in the background and wake it once done, and whether that turn
  * reaches Harness Relay over ACP (which its turn now waits for) still needs a live run;
  * OpenCode's would wait on a question no one is asked; OpenHands' act without asking, and so do
- * Cline's: its `spawn_agent` gives the subagent no tool policy and no approval callback, so its
- * policy check asks about nothing (`@cline/core` and `@cline/agents` in Cline 3.0.75). Settings' switch
+ * Cline's: its `spawn_agent` (and `ux_verifier`, offered beside it from 3.0.75) gives the subagent no tool policy
+ * and no approval callback, so its policy check asks about nothing (`@cline/core` and `@cline/agents` in Cline 3.0.75). Settings' switch
  * then reaches their runs at full access only.
  */
 export const SUBAGENTS_FULL_ACCESS_ONLY: readonly Provider[] = ['codex', 'grok', 'opencode', 'openhands', 'cline'];
@@ -1650,12 +1761,14 @@ export interface AuthSessionView {
  * handoffs ran out (`relay`, `ConversationSettings.maxHops`), a background job ended after jobs had woken the
  * team too many times in a row (`job-wakes`, the runtime limit `jobWakesInARow`), the team checks still failed
  * after their automatic fixes (`checks`, the runtime limit `checkAutoFixes`), or a project's other tasks woke
- * this one too many times in a row (`task-wakes`, `TASK_LIMITS.wakes`). The team goes on only when the user
+ * this one too many times in a row (`task-wakes`, `TASK_LIMITS.wakes`), or a task of a project whose tasks the user
+ * reviews (`TaskReview` `manual`) finished and waits for the user's review (`task-review`: approved, its held messages
+ * go out and the tasks that depend on it may start, `Orchestrator.approveTask()`). The team goes on only when the user
  * says so (a message, Let the team continue, a project's Read now, or a check result they skip or that passes
  * for `checks`): the chat needs the user until then (`ConversationSummary.handedBack`, the alert `handback`),
  * and nothing Harness Relay sends by itself starts it meanwhile (`relayMade()` in `src/shared/handBack.ts`).
  */
-export const HAND_BACK_REASONS = ['relay', 'job-wakes', 'checks', 'task-wakes'] as const;
+export const HAND_BACK_REASONS = ['relay', 'job-wakes', 'checks', 'task-wakes', 'task-permission', 'task-review', 'budget'] as const;
 export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
 
 /**
@@ -1663,11 +1776,11 @@ export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
  * an error (`error`); an agent asks to do something its permission does not cover (`approval`), the
  * lead agent's team waits to be confirmed (`confirm`), an agent asked the user something (`answer`), a
  * tracked goal is held up and needs the user (`blocked`), Harness Relay stopped the team at one of its
- * limits and handed the chat back to the user (`handback`, `HandBackReason`), or the lead member
- * suggested task adjustments for an ongoing project (`adjustments`). The notification inbox keeps
- * these kinds alone.
+ * limits and handed the chat back to the user (`handback`, `HandBackReason`), the lead member
+ * suggested task adjustments for an ongoing project (`adjustments`), or a CLI account's sign-in
+ * expired during a run (`auth`). The notification inbox keeps these kinds alone.
  */
-export const ALERT_KINDS = ['done', 'error', 'approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments'] as const;
+export const ALERT_KINDS = ['done', 'error', 'approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments', 'auth'] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
 /**
@@ -2251,7 +2364,7 @@ export interface CheckOutcome {
  */
 export interface ChecksResult {
   status: CheckStatus;
-  when: 'run' | 'pause' | 'recheck' | 'apply';
+  when: 'run' | 'pause' | 'recheck' | 'apply' | 'share';
   /**
    * `apply`: checked before a member's parallel-mode result was applied, on the working directories as
    * they were with that result in them: whose, and whether it was then applied (not when it did not pass,
@@ -2314,6 +2427,119 @@ export interface PickedFolders {
   paths: string[];
 }
 
+/**
+ * Optional CLI agent config applied ONLY to the lead member's own runs, independent of the
+ * chosen account's settings on the member's card (skills, MCP servers and their tools,
+ * built-in tools, hooks, subagents, plugins, instruction and memory files, workflows/ultracode).
+ * When absent on `LeadAgentSettings`, the lead member inherits the chosen account's settings.
+ */
+export interface LeadNativeConfig {
+  nativeOff: NativePart[];
+  nativeItems: NativeItemsOff;
+  nativeOn: NativeOnPart[];
+}
+
+/**
+ * Sanitises a lead-only native config for `provider`: keeps only supported parts, item kinds and
+ * features, returning undefined when `input` is not a plain object.
+ */
+export function leadNativeFor(provider: Provider, input: unknown): LeadNativeConfig | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const raw = input as Partial<Record<keyof LeadNativeConfig, unknown>>;
+  const off = Array.isArray(raw.nativeOff) ? raw.nativeOff.filter((x): x is string => typeof x === 'string') : [];
+  const on = Array.isArray(raw.nativeOn) ? raw.nativeOn.filter((x): x is string => typeof x === 'string') : [];
+  return {
+    nativeOff: nativeOffFor(provider, off),
+    nativeItems: nativeItemsFor(provider, raw.nativeItems),
+    nativeOn: nativeOnFor(provider, on),
+  };
+}
+
+/** Whether two optional lead-only native configs hold the same choices, in any order. */
+export function sameLeadNative(a: LeadNativeConfig | undefined, b: LeadNativeConfig | undefined): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.nativeOff.length === b.nativeOff.length &&
+    a.nativeOff.every((p) => b.nativeOff.includes(p)) &&
+    sameNativeItems(a.nativeItems, b.nativeItems) &&
+    a.nativeOn.length === b.nativeOn.length &&
+    a.nativeOn.every((p) => b.nativeOn.includes(p))
+  );
+}
+
+/**
+ * The lead member's own runs, by what they do (`SettingsStore.leadRunNative()`): designing or changing a team,
+ * lead review, Approve for me, naming and sorting chats, tidying long-term memory, drafting a template, checks or an
+ * automation, a draft that reads only data (proposing changes to a project's board), planning a project from its
+ * folder, finding suggestions to explore, and a built-in skill's turn (the doctor).
+ */
+export const LEAD_RUN_KINDS = [
+  'design',
+  'review',
+  'approve',
+  'name',
+  'tidy',
+  'draft',
+  'data-draft',
+  'project-draft',
+  'suggest',
+  'doctor',
+] as const;
+export type LeadRunKind = (typeof LEAD_RUN_KINDS)[number];
+
+/**
+ * The lead runs that read what lies beyond the chat it answers in: the user's own sessions with the CLIs and their
+ * chats (`suggest`), a project board's chats (`data-draft`) and a project folder's files (`project-draft`). They leave
+ * out everything the CLI loads by itself and turn nothing on, whatever the config says (Bend:
+ * `lead_run_forced_all_off`). The other lead runs read agents' replies, requests and notes too (review, Approve for me,
+ * tidying memory) with the config loaded, as before it existed.
+ */
+export const leadRunForcedAllOff = (kind: LeadRunKind): boolean => kind === 'data-draft' || kind === 'project-draft' || kind === 'suggest';
+
+/**
+ * The lead runs that may turn on what the config turns on (workflows, ultracode): only a built-in skill's turn (the
+ * doctor), in a chat, which can ask the user first. Its background runs, read-only and with no approval card to ask
+ * with, never do (Bend: `lead_run_may_turn_on`).
+ */
+export const leadRunMayTurnOn = (kind: LeadRunKind): boolean => kind === 'doctor';
+
+/**
+ * Resolves the effective native config for one lead member run:
+ * - When `forcedOffAll` is true (security-isolated runs such as suggestions or untrusted
+ *   project-folder drafts), every supported part is forced off and no native feature is turned on.
+ * - Otherwise, uses `leadNative` when customized, else inherits `accountNative`.
+ * - Always enforces `permission` rules (`runNativeOff` / `runNativeOn`), so below full access
+ *   (including all background lead runs, which are read-only) full-access-only subagents and
+ *   workflows are forced off even if enabled in `leadNative`.
+ * Modeled and proved in `bend/features.bend` (`resolve_lead_native`).
+ */
+export function resolveLeadNative(
+  provider: Provider,
+  permission: Permission,
+  accountNative: LeadNativeConfig,
+  leadNative: LeadNativeConfig | undefined,
+  forcedOffAll = false,
+): LeadNativeConfig {
+  if (forcedOffAll) return { nativeOff: [...NATIVE_OFF_SUPPORT[provider]], nativeItems: {}, nativeOn: [] };
+  const base = leadNative ?? accountNative;
+  return {
+    nativeOff: runNativeOff(provider, permission, base.nativeOff),
+    nativeItems: nativeItemsFor(provider, base.nativeItems),
+    nativeOn: runNativeOn(provider, permission, base.nativeOn),
+  };
+}
+
+/**
+ * The lead member as a team plan or a lead review records it on its message: its CLI, model, effort and account,
+ * never its agent config (`LeadAgentSettings.native`), which can be long and is read from Settings when it runs.
+ */
+export function leadRecord(lead: LeadAgentSettings): LeadAgentSettings {
+  const record = { ...lead };
+  delete record.native;
+  return record;
+}
+
 /** The agent that designs the team for auto-team conversations. */
 export interface LeadAgentSettings {
   provider: Provider;
@@ -2321,6 +2547,11 @@ export interface LeadAgentSettings {
   effort?: string;
   /** The account of its CLI it runs as; absent = the default account (see `AgentConfig.account`). */
   account?: string;
+  /**
+   * Lead-only overrides for what its CLI loads by itself (`LeadNativeConfig`).
+   * Absent: inherit the chosen account's settings. Applies ONLY to lead member runs.
+   */
+  native?: LeadNativeConfig;
 }
 
 /** What the lead agent decided for a question in an auto-team conversation (shown as a card in the chat). */
@@ -2940,6 +3171,14 @@ export type MessagePart =
       skills?: SkillUse[];
       /** A note of Harness Relay's (a system message) that hands the chat back to the user at one of its limits: which. */
       handBack?: HandBackReason;
+      /**
+       * A project task's review note (`task-review`): how many project blocks its replies did not send or apply since the
+       * user last approved its work, nor wrote again (`outstandingBlocks()`), which approving goes on without; shown
+       * wherever the user approves it.
+       */
+      undone?: number;
+      /** A project task's review note the user approved: the replies before it were reviewed (`outstandingBlocks()`). */
+      approved?: true;
     }
   /** The agent's reasoning, as far as its CLI shares it. Never forwarded to other agents. */
   | { type: 'thinking'; text: string }
@@ -3029,10 +3268,12 @@ export type MessagePart =
   /** What the reply saved to long-term memory (its `<remember>` and `<forget>` blocks, taken out of its text). */
   | { type: 'memory'; notes: MemoryPartNote[] }
   /**
-   * What the reply did in its task group (its `<task-message>`, `<task-card>` and `<task-purpose>` blocks,
-   * taken out of its text): the group (its id and name then) and each block's outcome.
+   * What the reply did in its task group (its `<task-message>`, `<task-card>`, `<task-purpose>` and `<task-share>` blocks,
+   * taken out of its text): the group (its id and name then) and each block's outcome. `lang`: the language of the turn
+   * that wrote it, in which a chat its messages wake after a restart runs (`Orchestrator.wakePending()`). `againFrom`: where
+   * the lines of the blocks the run asking the reply again wrote begin, written after the reply's own (`outstandingBlocks()`).
    */
-  | { type: 'task'; groupId: string; name: string; actions: TaskPartAction[] }
+  | { type: 'task'; groupId: string; name: string; actions: TaskPartAction[]; lang?: Lang; againFrom?: number }
   /** A schedule the agent proposed (its `<schedule>` block, taken out of its text), for the user to create or dismiss. */
   | { type: 'schedule'; proposal: ScheduleProposal; status?: ScheduleProposalStatus }
   /**
@@ -3595,11 +3836,20 @@ export interface ChatMessage {
   asked?: boolean;
   /**
    * An agent reply `aborted` because Harness Relay stopped while it was written (a shutdown, a restart, a crash),
-   * not by the user's Stop: the team carries on by itself once it starts again (`Conversation.resume`).
+   * not by the user's Stop: the team carries on by itself once it starts again (`DurableCheckpoint.resume`).
    */
   interrupted?: boolean;
+  /**
+   * An agent reply that failed on its plan's usage limit, once retries and other models could not help: its member
+   * takes the turn again by itself at this time, just after the limit resets, while the rest of the team went on. Its
+   * `usage_reset` timer's alone, read from it (never saved with the message, never copied into a branch): gone once the
+   * member takes the turn, the user calls it off, or it is moot (the member spoke since, or left the team).
+   */
+  limitRetryAt?: number;
   /** A user message the conversation's schedule sent (see `ConversationSchedule`), not one the user typed. */
   scheduled?: boolean;
+  /** The automation (`ConversationSchedule.id`) whose run produced this agent reply, for cumulative schedule budgets. */
+  scheduleId?: string;
   /**
    * A lead-written opening sent by Relay for an exploration or project task. Approval review keeps
    * its contents separate from instructions the user personally gave (`buildApprovalPrompt()`).
@@ -3837,14 +4087,12 @@ export const TRACKING_LIMITS = {
 
 /**
  * How a schedule that tracks a goal (`ConversationSchedule.goal`) is getting on: what the agents said
- * about it, the newest last, and the run it started that has not ended yet, which a restart of the
- * server tries again.
+ * about it, the newest last. The run it started that has not ended yet is the run whose checkpoint holds
+ * the goal's run (`DurableCheckpoint.tracking`), which a restart of the server tries again.
  */
 export interface ScheduleTracking {
   status: ProgressStatus;
   notes: ProgressNote[];
-  /** A run the schedule started that has not ended: the time it came due, its try (0 = the first), and where it runs. */
-  inFlight?: { due: number; attempt: number; chatId: string };
   /** A time whose run failed, tried again at `at` (the schedule's `nextRunAt`): the time it came due, and which retry that is (1 = the first). */
   retry?: { due: number; attempt: number; at: number };
 }
@@ -3870,6 +4118,12 @@ export interface NewScheduleHook {
  * conversation.
  */
 export interface ConversationSchedule {
+  /**
+   * The automation's own id, made when it is first saved and kept through every change (`schedules.made_id`, schema 74):
+   * one deleted and made again in the chat is another, which never takes what was found or called for the first
+   * (`EventFrom.automation`, `eventRefusal()`). Never sent to the browser.
+   */
+  id?: string;
   text: string;
   /** Files sent with every run. Only their metadata goes to the browser. */
   attachments?: Extract<MessagePart, { type: 'attachment' }>[];
@@ -3934,6 +4188,8 @@ export interface ConversationSchedule {
    * time, several to the team, each to the member that uses it. Never with `commandOnly`.
    */
   skills?: SkillUse[];
+  /** Optional cumulative soft spending limit across all runs triggered by this automation. */
+  budget?: BudgetLimit;
 }
 
 /** A moment's wall-clock date and time in a time zone (`zonedParts()`). */
@@ -3952,7 +4208,7 @@ export interface ZonedParts {
 /** What the browser sends to save a schedule (`PUT /api/conversations/:id/schedule`). */
 export type ScheduleUpdate = Pick<
   ConversationSchedule,
-  'text' | 'repeat' | 'timeZone' | 'enabled' | 'approvals' | 'missed' | 'newChat' | 'goal' | 'command' | 'commandOnly'
+  'text' | 'repeat' | 'timeZone' | 'enabled' | 'approvals' | 'missed' | 'newChat' | 'goal' | 'command' | 'commandOnly' | 'budget'
 > & {
   /** The skills picked in the form's `/` menu: for the chat's members, or a new automation's CLIs. */
   skills?: SkillRequest[];
@@ -3984,11 +4240,12 @@ export interface RunPause {
 }
 
 /**
- * Where the team's turns stood while a run was under way (`Orchestrator.teamTurns()`), kept so that a run Harness
- * Relay stopping cut off (a shutdown, a restart, a crash) carries on once it starts again: the members speaking
- * then speak again first, then those still to speak. Written before each turn, and cleared once the turns end, the
- * run stops, or a member asks the user (`RunPause` takes over). A run that tracks a goal keeps none: its schedule
- * tries it again by itself (`Scheduler.recover()`).
+ * Where the team's turns stood while a run was under way (`Orchestrator.teamTurns()`), kept in the run's checkpoint
+ * (`DurableCheckpoint.resume`) so that a run Harness Relay stopping cut off (a shutdown, a restart, a crash) carries
+ * on once it starts again: the members speaking then speak again first, then those still to speak. Written before
+ * each turn, and cleared once the turns end, the run stops, or a member asks the user (`RunPause` takes over). A
+ * member's turn put off until a usage limit resets is not kept here: its `usage_reset` timer takes it again, in a run
+ * of its own. A run that tracks a goal is tried again by its schedule instead (`DurableCheckpoint.tracking`).
  */
 export interface RunResume {
   mode: Mode;
@@ -4004,6 +4261,17 @@ export interface RunResume {
   rounds: number;
   /** Relay: the handoffs left, the active members' own included. */
   hopsLeft?: number;
+  /**
+   * The members whose question the user's message answers, not yet told so (`Schedule.answering`): told on their next
+   * turn, the one a restart carries on included.
+   */
+  answering?: string[];
+  /**
+   * The run answers one of several members that wait for the user (a steps card), the chat waiting for the others
+   * meanwhile (`Schedule.waiting`, the conversation's `RunPause`): a restart carries it on past that pause
+   * (`waitsAtRestart()`), and the team waits for the others again once it is over.
+   */
+  answersOne?: true;
   /** The run's flags that change what its turns are told or may do (`Run`). */
   followUp?: boolean;
   direct?: boolean;
@@ -4012,13 +4280,11 @@ export interface RunResume {
   scheduledQueueOnly?: boolean;
   fixChecks?: string;
   autoFix?: number;
-  /** How many times this run already carried on after Harness Relay stopped: at most `ServerLimits.restartResumes`. */
-  resumes: number;
   /**
-   * Harness Relay stopped on its own (a shutdown or a restart), so no CLI it started is left running: the cut-off
-   * members resume their sessions. After a crash they start fresh ones.
+   * The message the run answers (`Run.usageQuestionId`): the run a restart carries on answers it still, never the
+   * chat's newest message guessed in its place (a record written before it was kept falls back to that guess).
    */
-  clean?: boolean;
+  question?: string;
   /** The language the run was asked in: its notes after a restart, and its own, are in it. */
   lang?: Lang;
   at: number;
@@ -4029,6 +4295,198 @@ export interface RunResume {
  * or down (5xx), a rate limit, the plan's usage limit, a model that is not available, a sign-in, or anything else.
  */
 export type RunErrorKind = 'connection' | 'overloaded' | 'rate-limit' | 'usage-limit' | 'model' | 'auth' | 'other';
+
+/**
+ * Where a run stands in its life (`durable_runs.status`, `src/shared/durable.ts`): taking turns (`running`), waiting
+ * for the user's answer (`waiting_user`, the conversation's `RunPause` says what for), or over: `completed`, `failed`
+ * (every reply failed, or the run threw) or `aborted` (the user's Stop, or what a restart could not carry on). The last
+ * three never change.
+ */
+export type DurableRunStatus = 'running' | 'waiting_user' | 'completed' | 'failed' | 'aborted';
+
+/** What a run is doing (`durable_runs.phase`): designing the team, the team's turns, the team checks, a fix, the lead's review. */
+export type DurableRunPhase = 'planning' | 'turns' | 'checks' | 'auto_fix' | 'lead_review' | 'done';
+
+/**
+ * What started a run (`durable_runs.origin`): the user (a message, Continue, Retry, an answer), an automation's set
+ * time (`schedule`), its Run once now (`manual_schedule`), its event trigger (`event`), its webhook (`webhook`), a
+ * background job's end (`job`), a team checks fix (`auto_fix`), a project task's wake (`project_wake`), or a member's
+ * turn taken again once its plan's usage limit reset (`usage_reset`).
+ */
+export type DurableRunOrigin =
+  'user' | 'schedule' | 'manual_schedule' | 'event' | 'webhook' | 'job' | 'auto_fix' | 'project_wake' | 'usage_reset';
+
+/**
+ * What a run keeps so that Harness Relay stopping, or a wait, cuts nothing off (`durable_runs.checkpoint`), the one
+ * record of it: where the team's turns stand (`resume`), the goal's run it is for a tracking schedule while the
+ * schedule still counts on it (`tracking`, once the schedule's `inFlight`; `retries` false once it no longer does, or
+ * for a schedule's message that joined another run, whose goal is still reported on at its end), the signal that
+ * started it, and the step its end was about to take (`answerNext`, `autoFixNext`).
+ */
+export interface DurableCheckpoint {
+  resume?: RunResume;
+  tracking?: TrackedRun;
+  signalId?: string;
+  /** The team the lead agent designed answers once the run ends (`startConfirmed()`), refusing approvals or not. */
+  answerNext?: { refuseApprovals: boolean };
+  /** The team checks' fix the run's end starts (`startAutoFix()`). */
+  autoFixNext?: { messageId: string; agentId: string; attempt: number };
+  /**
+   * The run is over, and hands what comes next (`answerNext`, `autoFixNext`, its queue) to the run its end starts: its
+   * record stays `running` until that run's record exists, which ends it with this (`replacedRunStatus()`), or until
+   * nothing starts after all; Harness Relay stopping in between leaves the step for the next start.
+   */
+  outcome?: 'completed' | 'failed' | 'aborted';
+  /**
+   * A turn of it began (written with its first `resume`): a run a restart ends before any did leaves the signal that
+   * started it to be tried again, never settled (`signalAtRestart()`).
+   */
+  began?: true;
+  /**
+   * What a run that designs (phase `planning`) designs: the team for a message, an automation's team, the team for an
+   * automation's several skills, or the check of a team the user confirmed. A restart that cuts it off says what to
+   * press for each (`cutOffAtRestart()`).
+   */
+  design?: DurableDesign;
+  /**
+   * The user stopped this run (their Stop, the chat's or a message's "Stop and ask this instead": `Orchestrator.stopHold()`,
+   * written with the hold): a restart that finds it still `running` carries nothing of it on (`recoveryStep()`'s
+   * `stopped`), whatever the user did since.
+   */
+  stopped?: true;
+  lang?: Lang;
+  at: number;
+}
+
+/** What a run in phase `planning` designs (`DurableCheckpoint.design`). */
+export type DurableDesign = 'message' | 'automation' | 'skills' | 'team_check';
+
+/** One run (`durable_runs`). */
+export interface DurableRunRecord {
+  id: string;
+  conversationId: string;
+  status: DurableRunStatus;
+  phase: DurableRunPhase;
+  origin: DurableRunOrigin;
+  checkpoint: DurableCheckpoint;
+  /** How many times in a row it carried on after Harness Relay stopped: at most `ServerLimits.restartResumes`. */
+  resumes: number;
+  /** Harness Relay stopped on its own (after `killAll()`), so no CLI of the run is left: the members resume their sessions. */
+  clean: boolean;
+  startedAt: number;
+  updatedAt: number;
+  endedAt?: number;
+}
+
+/**
+ * What a durable timer wakes (`durable_timers`): a member's turn that failed on its plan's usage limit, taken again once
+ * the limit resets (`ChatMessage.limitRetryAt`), a model or account a
+ * turn gave up on that later turns pass over until then, a reminder that an automation waits for the user, a signal
+ * whose run failed tried again, and a job's end that waits in a held conversation's queue looked at again. An
+ * automation's own times, its tracked retries included, are its `next_run_at`, which the same tick sends.
+ */
+export type DurableTimerKind = 'usage_reset' | 'model_cooldown' | 'pause_reminder' | 'signal_retry' | 'queue_retry';
+
+/**
+ * A timer's life: `pending` until it is due; `claimed` once the scheduler took it to act on, until what it starts holds
+ * its work (the run's record, `createRun()`, which takes over its conversation's claims) or its handler is done with it;
+ * then `fired`. A claim nothing took when Harness Relay stopped is `pending` again at the next start
+ * (`releasedTimerStatus()`): never lost between the two. `cancelled` never fires.
+ */
+export type DurableTimerStatus = 'pending' | 'claimed' | 'fired' | 'cancelled';
+
+/** One durable timer (`durable_timers`). */
+export interface DurableTimerRecord {
+  id: string;
+  kind: DurableTimerKind;
+  conversationId?: string;
+  runId?: string;
+  dedupeKey?: string;
+  wakeAt: number;
+  status: DurableTimerStatus;
+  payload: Record<string, unknown>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
+ * Something from outside a run that starts one, recorded before it is acted on (`durable_signals`): what an event
+ * trigger found, a webhook's call, a background job's end.
+ */
+export type DurableSignalKind = 'event_trigger' | 'webhook' | 'job_ended';
+
+/** `pending`: not acted on yet, or waiting for its retry; `delivered`: its run is under way; then `completed` or `dead_letter`. */
+export type DurableSignalStatus = 'pending' | 'delivered' | 'completed' | 'dead_letter';
+
+/** One signal (`durable_signals`). */
+export interface DurableSignalRecord {
+  id: string;
+  conversationId: string;
+  kind: DurableSignalKind;
+  idempotencyKey?: string;
+  payload: Record<string, unknown>;
+  status: DurableSignalStatus;
+  attempts: number;
+  maxAttempts: number;
+  /** The run it was delivered to last. */
+  runId?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
+ * A signal as `GET /api/conversations/:id/durable` shows it: without what it carries (an event's or a call's text,
+ * which the store keeps only until it is settled, to send it again).
+ */
+export type DurableSignalView = Omit<DurableSignalRecord, 'payload'>;
+
+/** What the run log keeps (`run_events`): a run's life, its turns, its timers and signals. */
+export type RunEventKind =
+  | 'run_started'
+  | 'phase_changed'
+  | 'run_paused'
+  | 'run_resumed'
+  | 'run_completed'
+  | 'run_failed'
+  | 'run_aborted'
+  | 'turn_started'
+  | 'turn_finished'
+  | 'turn_retried'
+  | 'turn_switched_model'
+  | 'turn_failed'
+  | 'turn_heartbeat_timeout'
+  | 'turn_put_off'
+  | 'turn_made_up'
+  | 'history_compacted'
+  | 'timer_scheduled'
+  | 'timer_fired'
+  | 'timer_cancelled'
+  | 'signal_received'
+  | 'signal_delivered'
+  | 'signal_completed'
+  | 'signal_failed'
+  | 'budget_exceeded'
+  | 'auth_expired';
+
+/** One entry of the run log (`run_events`): never a secret, never a message's text. */
+export interface RunEventRecord {
+  seq: number;
+  runId?: string;
+  conversationId: string;
+  kind: RunEventKind;
+  detail?: Record<string, unknown>;
+  createdAt: number;
+}
+
+/** `GET /api/conversations/:id/durable`: the conversation's runs, timers, signals and run log, newest runs first. */
+export interface DurableConversationView {
+  conversationId: string;
+  activeRun?: DurableRunRecord;
+  recentRuns: DurableRunRecord[];
+  timers: DurableTimerRecord[];
+  signals: DurableSignalView[];
+  events: RunEventRecord[];
+}
 
 export interface AgentSessionState {
   /** CLI-native session / thread id used to resume the agent's own context. */
@@ -4083,10 +4541,20 @@ export interface Conversation {
   queue?: ChatMessage[];
   /** An agent asked the user something and the team waits for the answer. */
   pause?: RunPause;
-  /** The team was taking turns: where they stood, so that a run Harness Relay stopping cut off carries on (`RunResume`). */
-  resume?: RunResume;
+  /**
+   * The user pressed Stop, and has not gone on since. The chat waits for them, as it does for an answer to an agent's
+   * question: Harness Relay starts nothing here by itself (`userHolds()`), neither the messages that wait, an
+   * automation's time, event or webhook call, a job's end, a turn put off until a usage limit reset, a retry, nor a
+   * project's wake, until the user acts (`stopGate()`): a run of theirs that starts (`start()`), or a message of theirs
+   * that waits in the queue (`enqueue()`). Saved in `conversations.held_by_stop` (0: not held), schema 74.
+   */
+  heldByStop?: true;
   /** A message the team is sent at set times. */
   schedule?: ConversationSchedule;
+  /** Optional cumulative soft spending limit for this conversation. */
+  budget?: BudgetLimit;
+  /** Live cumulative budget usage across any configured Conversation / Project / Schedule limits (read-only view for client). */
+  budgetStatuses?: BudgetStatus[];
   /** It was branched from another conversation (see `ConversationBranch`). */
   branch?: ConversationBranch;
 }
@@ -4165,6 +4633,8 @@ export interface ConversationSummary {
   handedBack?: boolean;
   /** Why Harness Relay handed the chat back (`handBackReason()`), when `handedBack` is set. */
   handBackReason?: HandBackReason;
+  /** A project task waiting for the user's review: the project blocks it did not pass on, which approving goes on without (its note's `undone`). */
+  reviewUndone?: number;
   /** How the latest agent reply ended (absent before the first one). */
   lastStatus?: MessageStatus;
   /**
@@ -4232,6 +4702,8 @@ export interface ConversationGroup {
   keptRoot?: string;
   /** The default file permission level it had as a project, offered again when it is made one. */
   keptPermission?: PermissionLevel;
+  /** The cumulative soft spending limit it had as a project, offered again when it is made one. */
+  keptBudget?: BudgetLimit;
 }
 
 /** The longest group name, and the most groups there can be. */
@@ -4257,6 +4729,12 @@ export interface TaskGroupInfo {
    * Absent on older projects: defaults to `auto` (Approve for me).
    */
   permission?: PermissionLevel;
+  /** How its tasks go on once one finishes (`TaskReview`): `manual`, else absent (`auto`, as a project made before the choice). */
+  review?: 'manual';
+  /** How it was set to start (`ProjectStart`), as New project or Project settings last chose it; absent: not said. */
+  start?: ProjectStart;
+  /** Optional cumulative soft spending limit across all threads in this project. */
+  budget?: BudgetLimit;
 }
 
 /** One thread of a task group (a conversation in it), as its agents and the board know it. */
@@ -4279,6 +4757,13 @@ export interface TaskThread {
    * member's plan for the project's chats; cleared with the task, or either one, leaving the project.
    */
   dependsOn?: string[];
+  /**
+   * A chat of the lead member's (its plan's, or one a review added) whose first message waits for the tasks it depends
+   * on to finish (and, in a project whose tasks the user reviews, to be approved): it has not started yet.
+   */
+  held?: true;
+  /** While `held`: the tasks it depends on that are not finished yet (`Orchestrator.taskBoard()`), the project's order. */
+  waitsFor?: string[];
 }
 
 /** A task board card's column, in the board's order. */
@@ -4287,6 +4772,71 @@ export type TaskCardStatus = (typeof TASK_CARD_STATUSES)[number];
 
 /** Who wrote a card or a task message: the user, or an agent of one of the task's threads. */
 export type TaskAuthor = { kind: 'user' } | { kind: 'agent'; name: string; threadId: string };
+
+/**
+ * Trust tier of a task card's completion/verification evidence (`TaskCard.evidence`).
+ * - `self-reported`: claimed by an agent via `<task-card>` (agents can never forge `verified` or `approved`).
+ * - `verified`: backed by objective system verification (passing team checks or an authoritative `shareWork()` ref).
+ * - `approved`: explicitly confirmed by the human user (`approveTask()` or board verification).
+ */
+export const TASK_EVIDENCE_KINDS = ['self-reported', 'verified', 'approved'] as const;
+export type TaskEvidenceKind = (typeof TASK_EVIDENCE_KINDS)[number];
+
+/** Who wrote or upgraded a task card's evidence. */
+export type TaskCardEvidenceActor = 'agent' | 'system-check' | 'system-share' | 'user';
+
+/**
+ * Objective trust & verification evidence attached to a `done` task card (`TaskCard.evidence`).
+ */
+export interface TaskCardEvidence {
+  kind: TaskEvidenceKind;
+  summary?: string;
+  ref?: string;
+  checkPassed?: boolean;
+  verifiedAt?: number;
+  verifiedBy?: string;
+}
+
+/**
+ * The only trust tier an actor may stamp on a task card's evidence.
+ * Mirrors `card_evidence_kind_for` in `bend/projects.bend`.
+ */
+export function taskCardEvidenceKindFor(actor: TaskCardEvidenceActor): TaskEvidenceKind {
+  if (actor === 'user') return 'approved';
+  if (actor === 'system-check' || actor === 'system-share') return 'verified';
+  return 'self-reported';
+}
+
+/**
+ * Whether `actor` is permitted to write card evidence of `kind`: agents can ONLY produce
+ * `'self-reported'` (never `'verified'` or `'approved'`); system checks/shares produce `'verified'`;
+ * only explicit user actions produce `'approved'`.
+ * Mirrors `may_set_card_evidence` in `bend/projects.bend`.
+ */
+export function canSetCardEvidence(actor: TaskCardEvidenceActor, kind: TaskEvidenceKind): boolean {
+  return kind === taskCardEvidenceKindFor(actor);
+}
+
+/**
+ * Optional structured handoff metadata on a cross-thread `<task-message>` or an authoritative
+ * `shareWork()` delivery message. Plain `<task-message>` blocks omit it for full compatibility.
+ */
+export interface TaskMessageHandoff {
+  /** Responsible thread or member for the handoff/deliverable. */
+  owner?: string;
+  /** Acceptance criteria for the handed-off work. */
+  criteria?: string;
+  /** Execution scope or boundaries. */
+  scope?: string;
+  /** Open questions or risks the receiving thread should weigh. */
+  risks?: string;
+  /** Deliverable artifact or commit/snapshot version ref. */
+  artifact?: string;
+  /** True only when Harness Relay itself verified and attached `artifact` (e.g. `shareWork()`); never settable by an agent. */
+  artifactVerified?: true;
+  /** Authoritative count of changed files when attached by `shareWork()`. */
+  changedFiles?: number;
+}
 
 /** One card of a task board. */
 export interface TaskCard {
@@ -4300,6 +4850,8 @@ export interface TaskCard {
   threadId?: string;
   /** The thread and message that created or last updated this card, when an agent wrote it. */
   source?: { threadId: string; messageId: string };
+  /** Completion trust & verification evidence (set when `status === 'done'`). */
+  evidence?: TaskCardEvidence;
   author: TaskAuthor;
   createdAt: number;
   updatedAt: number;
@@ -4316,13 +4868,22 @@ export interface TaskMessage {
   seq: number;
   /** The thread an agent sent it from (its title then, and the agent's name); absent: the user sent it. */
   from?: { threadId: string; title: string; name: string };
+  /** The sender thread's file permission snapshotted when the message was sent (for cross-thread wake authority ceiling). */
+  fromPermission?: Permission;
   /** For the user, who can mark it handled from the project board. */
   toUser?: true;
   handledAt?: number;
   /** The specific thread it is for (its title then); without either address it goes to every thread. */
   to?: { threadId: string; title: string };
   text: string;
+  /** Optional structured handoff metadata (owner, criteria, scope, risks, artifact/version). */
+  handoff?: TaskMessageHandoff;
   createdAt: number;
+  /**
+   * Sent by a task of a project whose tasks the user reviews (`TaskReview` `manual`): it goes out to the other tasks once
+   * the user approves its sender's work (`Orchestrator.approveTask()`); until then no task reads it nor is woken by it.
+   */
+  held?: true;
 }
 
 /**
@@ -4419,6 +4980,14 @@ export interface TaskBoard {
   root?: string;
   /** The project's default file permission level for new tasks (`TaskGroupInfo.permission`). */
   permission?: PermissionLevel;
+  /** How its tasks go on once one finishes (`TaskGroupInfo.review`, `auto` when absent). */
+  review?: TaskReview;
+  /** How it was set to start (`TaskGroupInfo.start`), when said. */
+  start?: ProjectStart;
+  /** Optional cumulative soft spending limit across all threads in this project (`TaskGroupInfo.budget`). */
+  budget?: BudgetLimit;
+  /** Cumulative recorded usage across all threads in this project. */
+  budgetUsage?: BudgetUsage;
 }
 
 /**
@@ -4428,6 +4997,15 @@ export interface TaskBoard {
  */
 export const PROJECT_STARTS = ['review', 'auto', 'manual'] as const;
 export type ProjectStart = (typeof PROJECT_STARTS)[number];
+
+/**
+ * How a project's tasks go on once one finishes (New project, Project settings): `manual`, the default, notifies the user
+ * and hands the task back for their review (`HandBackReason` `task-review`); its messages to the other tasks are held
+ * and the tasks that depend on it wait until the user approves it. `auto`: they go on at once, the tasks that depend on
+ * it starting once it finishes. A project made before the choice is `auto`.
+ */
+export const TASK_REVIEWS = ['manual', 'auto'] as const;
+export type TaskReview = (typeof TASK_REVIEWS)[number];
 
 /** A chat the lead member plans for a project: its title, what it handles, and its first message. */
 export interface PlannedThread {
@@ -4483,6 +5061,32 @@ export interface ProjectAdjustmentPlan {
 /** A plan's sizes: the most chats it proposes, and how long each part may be. */
 export const PROJECT_PLAN_LIMITS = { threads: 6, title: 80, message: 4000, direction: 1200 } as const;
 
+/** Why a project message whose block was applied was not sent (`TaskPartAction` of kind `message`, `applyTaskOps()`). */
+export type TaskMessageRefusal = 'unknown-thread' | 'self' | 'empty' | 'too-long';
+/** A reply's task block, by what it writes: `<task-message>`, `<task-card>`, `<task-purpose>`, `<task-share>`. */
+export type TaskBlockKind = 'message' | 'card' | 'purpose' | 'share';
+/**
+ * Why a reply's task block was not applied, for where or how it was written (`TaskPartAction` of kind `unapplied`):
+ * `malformed`, not taken as a block (an opening task tag not certainly code that is not a block on lines of its own: in a
+ * list, a quote or a sentence, not closed, text after its closing tag on that line, a code fence or another task tag in it,
+ * after a fence that never closes);
+ * `too-many`, past the `TASK_LIMITS.blocksPerReply` of its run; `unfinished`, its run failed or was stopped; `failed`,
+ * Harness Relay could not apply it (an error writing it, which the other blocks of the reply did not share).
+ */
+export type TaskBlockMiss = 'malformed' | 'too-many' | 'unfinished' | 'failed';
+/**
+ * What was wrong with a block not taken (`malformed`), when its tag says it: `no-id`, a `<task-card/>` closing itself with
+ * no id (only a card's change does, naming the card); `open`, its opening tag not closed on its line (its attributes, its
+ * address too, then unread); `unclosed`, after a code fence that never closes (all after it is its code); `code`, a block
+ * written as one where it may be code as the chat reads it (a fence in a list item, a code span or math running on from
+ * the line before), so not applied: an example is never.
+ */
+export type TaskStrayWhy = 'no-id' | 'open' | 'unclosed' | 'code';
+/** Why a card block applied was not done (`TaskPartAction` of kind `card`). */
+export type TaskCardSkip = 'unknown-card' | 'unknown-thread' | 'empty' | 'full' | 'too-long';
+/** Why a purpose block applied was not done (`TaskPartAction` of kind `purpose`). */
+export type TaskPurposeSkip = 'user' | 'empty' | 'too-long';
+
 /** What one task block of a reply did (`MessagePart` `task`). */
 export type TaskPartAction =
   | {
@@ -4490,13 +5094,26 @@ export type TaskPartAction =
       toUser?: true;
       /** The thread it went to (its title); without either address, every other thread. */
       to?: string;
+      /** What it says (secrets blanked); for one not sent, what the agent wrote, whole, which its reply's text no longer has. */
       text: string;
-      /** `skipped`: not sent (`reason`). */
+      /** Optional structured handoff metadata sent with the message. */
+      handoff?: TaskMessageHandoff;
+      /** `skipped`: not sent (`reason`), its writer asked to send it again in the same reply (`asksAgain()`) or told at its next turn. */
       status: 'sent' | 'skipped';
-      /** `unknown-thread`: no thread of the task by that name; `self`: this thread; `empty`: no text. */
-      reason?: 'unknown-thread' | 'self' | 'empty';
+      /**
+       * `unknown-thread`: no thread of the task by that name; `self`: this thread; `empty`: no text; `too-long`: longer than
+       * `TASK_LIMITS.messageChars` (`chars`), refused whole rather than cut.
+       */
+      reason?: TaskMessageRefusal;
+      /**
+       * A message not sent and longer than `TASK_LIMITS.messageChars` (`too-long`, or refused first for another reason): how
+       * long it was, in characters as that limit counts them (UTF-16 units).
+       */
+      chars?: number;
       /** How many secrets were blanked in it before the other threads saw it (`taskGroups.ts`). */
       hidden?: number;
+      /** Sent, but held until the user approves this task's work (`TaskMessage.held`). */
+      held?: true;
     }
   | {
       kind: 'card';
@@ -4505,22 +5122,53 @@ export type TaskPartAction =
       title: string;
       op: 'created' | 'updated';
       status: TaskCardStatus;
-      /** The thread it is on now (its title); absent: nobody. */
+      /** The thread it is on now (its title); absent: nobody. Not done for `unknown-thread`: the name its block gave. */
       thread?: string;
-      /** The notes the block gave it. */
+      /** The notes the block gave it (whole, for notes `too-long`). */
       notes?: string;
       /** Its notes left as they were: the user wrote them, and only the user changes them. */
       notesKept?: boolean;
-      /** Not done: `unknown-card`, no card of this board by that id; `unknown-thread`; `empty`, no title; `full`, the board holds `TASK_LIMITS.cards`. */
-      skipped?: 'unknown-card' | 'unknown-thread' | 'empty' | 'full';
+      /**
+       * Not done: `unknown-card`, no card of this board by that id; `unknown-thread`; `empty`, no title; `full`, the board
+       * holds `TASK_LIMITS.cards`; `too-long`, its title or notes (`field`) longer than they hold (`chars`), never cut.
+       */
+      skipped?: TaskCardSkip;
+      /** Of a card `too-long`: which of its title or notes, and how long it was. */
+      field?: 'title' | 'notes';
+      chars?: number;
       /** How many secrets were blanked in its title and notes. */
       hidden?: number;
     }
   | {
       kind: 'purpose';
       text: string;
-      /** `user`: the user wrote this thread's purpose, which only they change; `empty`. */
-      skipped?: 'user' | 'empty';
+      /**
+       * `user`: the user wrote this thread's purpose, which only they change (its agents' briefing says so); `empty`;
+       * `too-long`: longer than `TASK_LIMITS.purposeChars` (`chars`), never cut.
+       */
+      skipped?: TaskPurposeSkip;
+      /** Of a purpose `too-long`: how long it was. */
+      chars?: number;
+      /** How many secrets were blanked in it. */
+      hidden?: number;
+    }
+  | {
+      /**
+       * A block of the reply not applied, for where or how it was written (`reason`), whatever it said: its writer is asked
+       * to write it again in the same reply, or told at its next turn (`asksAgain()`, `stillUndone()`).
+       */
+      kind: 'unapplied';
+      block: TaskBlockKind;
+      reason: TaskBlockMiss;
+      /** For one not taken (`malformed`), what its tag shows was wrong, when it does. */
+      why?: TaskStrayWhy;
+      /** A message's address as written; for the user, `toUser`. */
+      to?: string;
+      toUser?: true;
+      /** A card's id as written (none: a new card, or not read), secrets blanked. */
+      id?: string;
+      /** What it said, secrets blanked (a message's text, a card's title, a purpose, a share's summary); empty for a block not taken. */
+      text: string;
       /** How many secrets were blanked in it. */
       hidden?: number;
     }
@@ -4537,13 +5185,51 @@ export type TaskPartAction =
       /** The files it changed (a project's path, with `/`). */
       files?: string[];
       /**
-       * `secret`: a file or line looks like it holds one; `conflict`: the project changed the same lines; `busy`: another
-       * conversation (one outside the project) was writing in the project's folder; `nothing`; `no-folder`.
+       * `secret`: a file or line looks like it holds one; `checks`: team checks failed or could not run on the candidate
+       * merged copy before writing to the project's folder; `check-config`: the candidate changed files that check
+       * commands read, so running commands waits for the user's confirmation; `conflict`: the project changed the same
+       * lines; `busy`: another conversation (one outside the project) was writing in the project's folder; `too-long`:
+       * its summary longer than a project message holds (`chars`), which goes to the other tasks as one, so nothing was
+       * shared rather than it cut; `failed`: Harness Relay could not share it (`detail`: why, the project being deleted
+       * for one); `nothing`; `no-folder`.
        */
-      reason?: 'secret' | 'conflict' | 'busy' | 'nothing' | 'no-folder';
-      /** What was found, a line each (`secret`), git's reason (`conflict`), or the conversation writing there (`busy`). */
+      reason?: 'secret' | 'checks' | 'check-config' | 'conflict' | 'busy' | 'too-long' | 'failed' | 'nothing' | 'no-folder';
+      /** For `too-long`, how long its summary was (UTF-16 units). */
+      chars?: number;
+      /**
+       * What was found, a line each (`secret`), failing check summary (`checks`), changed check-config files
+       * (`check-config`), git's reason (`conflict`), the conversation writing there (`busy`), or what kept it from
+       * being shared (`failed`).
+       */
       detail?: string;
+      /** The system message id of the `when: 'share'` team-checks card produced for this share attempt, when checked. */
+      checkMessageId?: string;
+      /** Structured pre-share team check outcomes bound to the exact candidate version (`<rootTree>:<worktreeTip>`). */
+      checks?: { status: CheckStatus; version: string; outcomes: CheckOutcome[] };
     };
+
+/** User-only override flags for `POST /api/conversations/:id/task-share` (`Orchestrator.shareWork()`). */
+export interface ShareWorkOptions {
+  /** User-only: bypass secret scan refusal. Never honored for agent `<task-share>`. */
+  force?: boolean;
+  /** User-only: bypass failed pre-share team checks bound to the exact checked candidate version. Never honored for agent `<task-share>`. */
+  skipChecks?: boolean;
+  /** User-only: confirm running check commands after check/test config files changed in the exact checked candidate version. Never honored for agent `<task-share>`. */
+  confirmChecks?: boolean;
+}
+
+/**
+ * A block of a reply Harness Relay did not send or apply (`isUndone()` in `src/shared/task.ts`): a block not applied, a
+ * message refused, a card or purpose not done (but a purpose the user wrote, which stands), a share refused or with no
+ * project folder to go to (but one with nothing to share). Its writer is asked to write it again in the same reply, or
+ * told at its next turn: no block goes undone unsaid.
+ */
+export type TaskUndone =
+  | Extract<TaskPartAction, { kind: 'unapplied' }>
+  | (Extract<TaskPartAction, { kind: 'message' }> & { status: 'skipped' })
+  | (Extract<TaskPartAction, { kind: 'card' }> & { skipped: TaskCardSkip })
+  | (Extract<TaskPartAction, { kind: 'purpose' }> & { skipped: Exclude<TaskPurposeSkip, 'user'> })
+  | (Extract<TaskPartAction, { kind: 'share' }> & ({ status: 'refused' } | { status: 'skipped'; reason: 'no-folder' }));
 
 /** Task groups' sizes. */
 export const TASK_LIMITS = {
@@ -4553,6 +5239,11 @@ export const TASK_LIMITS = {
   cardNotesChars: 2000,
   /** The most cards a board holds. */
   cards: 200,
+  /**
+   * The longest project message an agent or the user writes (UTF-16 units): one written longer is not sent, never sent
+   * cut (`applyTaskOps()`). A share's summary is held to it too (`shareWork()`); the message saying what was shared
+   * adds the files to it, so may be longer.
+   */
   messageChars: 4000,
   /** The most ordinary and handled messages kept. Pending messages for the user are retained separately. */
   messagesKept: 500,
@@ -4560,13 +5251,19 @@ export const TASK_LIMITS = {
   messagesShown: 100,
   /** The newest messages an agent is given in one turn (those waiting for its thread). */
   messagesPerTurn: 20,
-  /** The most task blocks taken from a reply: those past it are taken out of its text too, and dropped. */
+  /**
+   * The most task blocks applied from one run of a member, its shares aside (they make one share): its reply, and the run
+   * that asks it again for what was not done (whose answer may hold as many). Those past it are taken out of its text
+   * too, and each is said not applied (`unapplied`, `too-many`).
+   */
   blocksPerReply: 10,
   /**
    * The most turns in a row a chat starts by itself for the project messages other chats sent it by name
    * (`ChatMessage.taskWake`), with no message of the user's between them; then it waits for the user.
    */
   wakes: 3,
+  /** The longest value of each optional structured handoff attribute on `<task-message>` (UTF-16 units). */
+  handoffFieldChars: 500,
   /** The most tasks one task depends on (`TaskThread.dependsOn`). */
   dependsOn: 10,
 } as const;
@@ -4614,6 +5311,8 @@ export type ServerEvent =
       worktrees: Record<string, AgentWorktree[]>;
       pause?: RunPause;
       schedule?: ConversationSchedule;
+      budget?: BudgetLimit;
+      budgetStatuses?: BudgetStatus[];
     }
   | { type: 'meeting'; meeting: MeetingView | null }
   | { type: 'meeting-segment'; meetingId: string; segment: MeetingSegment };
@@ -4627,6 +5326,8 @@ export interface ProviderAuth {
   method?: string;
   account?: string;
   detail?: string;
+  /** True when a sign-in expiry was observed during a live turn and has not yet been cleared by re-auth or a succeeding turn. */
+  expired?: boolean;
 }
 
 export interface ProviderStatus {
@@ -4926,6 +5627,25 @@ export interface ServerLimits {
   modelSwitches: number;
   /** How many times in a row a run Harness Relay stopping cut off carries on by itself once it starts again (`RELAY_RESTART_RESUMES`; 0: never). */
   restartResumes: number;
+  /**
+   * How long a turn may go without any event from its CLI, while no tool call of its is under way and it waits for
+   * nobody, before it is stopped and tried again (`RELAY_TURN_HEARTBEAT_MIN`, minutes; 0: never).
+   */
+  turnHeartbeatMinutes: number;
+  /**
+   * The most history, in characters, a fresh session is sent as it is: beyond it, the older messages go as one
+   * summary (`<carry_over_snapshot>`, `src/server/continueAsNew.ts`) and the newest as they are (`RELAY_FRESH_HISTORY_MAX_CHARS`; 0: all).
+   */
+  freshHistoryMaxChars: number;
+  /**
+   * How many times an automation's event or webhook call whose run failed by itself is sent again (`signal_retry`),
+   * kept with each one as it arrives (`RELAY_EVENT_RETRIES`; 0: never).
+   */
+  eventRetries: number;
+  /** The wait before an event is sent again the first time; each later time waits five times as long (`RELAY_EVENT_RETRY_MIN`, minutes). */
+  eventRetryMinutes: number;
+  /** How long an automation's run waits for the user's answer before they are reminded, once (`RELAY_PAUSE_REMINDER_HOURS`; 0: never). */
+  pauseReminderHours: number;
 }
 
 export type ServerLimitKey = keyof ServerLimits;
@@ -4944,6 +5664,11 @@ export const DEFAULT_LIMITS: ServerLimits = {
   turnRetries: 2,
   modelSwitches: 2,
   restartResumes: 2,
+  turnHeartbeatMinutes: 15,
+  freshHistoryMaxChars: 200_000,
+  eventRetries: 2,
+  eventRetryMinutes: 2,
+  pauseReminderHours: 4,
 };
 
 /** One runtime limit's metadata: its key, startup environment variable, whole-number bounds and default value. */
@@ -4969,6 +5694,11 @@ export const SERVER_LIMIT_KEYS: readonly ServerLimitKey[] = [
   'turnRetries',
   'modelSwitches',
   'restartResumes',
+  'turnHeartbeatMinutes',
+  'freshHistoryMaxChars',
+  'eventRetries',
+  'eventRetryMinutes',
+  'pauseReminderHours',
 ];
 
 /** Bounds and environment variable name of each runtime limit (shared by server validation and Settings UI). */
@@ -5056,6 +5786,41 @@ export const SERVER_LIMIT_SPECS: Record<ServerLimitKey, ServerLimitSpec> = {
     min: 0,
     max: 5,
     defaultValue: DEFAULT_LIMITS.restartResumes,
+  },
+  turnHeartbeatMinutes: {
+    key: 'turnHeartbeatMinutes',
+    env: 'RELAY_TURN_HEARTBEAT_MIN',
+    min: 0,
+    max: 24 * 60,
+    defaultValue: DEFAULT_LIMITS.turnHeartbeatMinutes,
+  },
+  freshHistoryMaxChars: {
+    key: 'freshHistoryMaxChars',
+    env: 'RELAY_FRESH_HISTORY_MAX_CHARS',
+    min: 0,
+    max: 2_000_000,
+    defaultValue: DEFAULT_LIMITS.freshHistoryMaxChars,
+  },
+  eventRetries: {
+    key: 'eventRetries',
+    env: 'RELAY_EVENT_RETRIES',
+    min: 0,
+    max: 5,
+    defaultValue: DEFAULT_LIMITS.eventRetries,
+  },
+  eventRetryMinutes: {
+    key: 'eventRetryMinutes',
+    env: 'RELAY_EVENT_RETRY_MIN',
+    min: 1,
+    max: 24 * 60,
+    defaultValue: DEFAULT_LIMITS.eventRetryMinutes,
+  },
+  pauseReminderHours: {
+    key: 'pauseReminderHours',
+    env: 'RELAY_PAUSE_REMINDER_HOURS',
+    min: 0,
+    max: 7 * 24,
+    defaultValue: DEFAULT_LIMITS.pauseReminderHours,
   },
 };
 
@@ -5171,6 +5936,8 @@ export interface AccountRunSettings {
   defaultModel: string;
   /** Reasoning effort used when an agent of this account does not specify one; empty = the CLI's own. */
   defaultEffort: string;
+  /** Default per-member turn/session limit (`AGENT_LIMITS`) when an agent of this account specifies none; absent = none. */
+  defaultLimits?: AgentLimits;
   /** What the CLI loads by itself in this account's home that Harness Relay's runs leave out, all of a kind (see NATIVE_OFF_SUPPORT). */
   nativeOff: NativePart[];
   /** Single items Harness Relay's runs leave out (see NATIVE_ITEM_SUPPORT). */
@@ -5200,6 +5967,8 @@ export interface ProviderAccountUpdate {
   apiKey?: string | null;
   defaultModel?: string;
   defaultEffort?: string;
+  /** Default per-member limit (`AGENT_LIMITS`) for this account; `null` clears it. */
+  defaultLimits?: AgentLimits | null;
   /** The whole list, replacing the current one; parts the CLI cannot leave out are dropped. */
   nativeOff?: NativePart[];
   /** All the single items, replacing the current ones; kinds the CLI cannot leave out are dropped. */
@@ -5247,6 +6016,8 @@ export interface ProviderModels {
   /** What actually runs when an agent leaves the field on "default": the account's Relay setting first, then the CLI default. */
   defaultModel?: string;
   defaultEffort?: string;
+  /** Default per-member limit configured in Settings → Members for this account, when its CLI has one (`AGENT_LIMITS`). */
+  defaultLimits?: AgentLimits;
   source: 'cli' | 'builtin';
   error?: string;
 }
@@ -5321,7 +6092,11 @@ export interface SettingsUpdate {
   defaultExtraCwds?: string[];
   /** Create `defaultCwd` and `defaultExtraCwds` when they do not exist. */
   createCwd?: boolean;
-  lead?: LeadAgentSettings;
+  /**
+   * The lead member. Its `native` (its own agent config): `null` clears it, absent keeps the one saved while the
+   * lead stays on the same CLI (a config is one CLI's), so a client that does not know of it never erases it.
+   */
+  lead?: Omit<LeadAgentSettings, 'native'> & { native?: LeadNativeConfig | null };
   /** Whether the lead agent names new conversations (`SettingsView.chatTitles`). */
   chatTitles?: boolean;
   /** Whether chats open in focus reading (`SettingsView.focusReading`). */

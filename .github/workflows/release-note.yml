@@ -1,0 +1,44 @@
+name: Release note
+
+# Every pull request says what it means for the people who use Harness Relay, in its description's
+# "Release note" section (.github/pull_request_template.md): one or more ```release-note blocks, each
+# with what it is (feature, improvement, fix, docs or other), what changed and what that means for
+# them, in English and in Traditional Chinese. A release's notes list them first, by type
+# (scripts/release-notes.ts, through `scripts/release.ts notes`; docs/developer-guide.md, "Release
+# notes"). This checks that the description has a complete one, again whenever it is edited, and
+# shows in the run's summary how it will read. A bot's pull request (Dependabot's, the contributors
+# workflow's) is not checked: a release's notes list it under Other by its subject.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-note-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Release note
+    if: github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The script only, with plain node: no npm ci.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # The description through the environment, never in the script's text: anyone who opens a pull
+      # request writes it.
+      - name: Check the description's release note
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node scripts/release-notes.ts check

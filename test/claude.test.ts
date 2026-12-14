@@ -66,12 +66,15 @@ import {
   claudeHookCall,
   claudeHookOutput,
   claudeHooksConfig,
+  claudeOtherAccountSession,
+  claudeOwnText,
   setClaudeStopGrace,
 } from '../src/server/agents/claude';
 import type { TurnHooks } from '../src/server/hooks';
 import { AgentRunError, TURN_TIMEOUT_MS, clip, clipPath, summarizeInput, type AgentEvent } from '../src/server/agents/types';
 import type { NativeItemsOff, NativePart } from '../src/shared/types';
 import { withLang } from '../src/server/i18n';
+import { classifyRunError } from '../src/server/turnRecovery';
 
 // The glob matcher Claude Code uses for claudeMdExcludes (here through Vitest's own dependencies).
 const picomatch = createRequire(import.meta.url)('picomatch') as (
@@ -1143,9 +1146,14 @@ describe("Claude Code's sandbox below full access", () => {
       ANTHROPIC_AUTH_TOKEN: 'no-key',
       ANTHROPIC_API_KEY: '',
       CLAUDE_CODE_OAUTH_TOKEN: '',
+      // Every other model provider of Claude Code 2.1.346's off.
       CLAUDE_CODE_USE_BEDROCK: '0',
       CLAUDE_CODE_USE_VERTEX: '0',
       CLAUDE_CODE_USE_FOUNDRY: '0',
+      CLAUDE_CODE_USE_ANTHROPIC_AWS: '0',
+      CLAUDE_CODE_USE_MANTLE: '0',
+      CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD: '0',
+      CLAUDE_CODE_USE_GATEWAY: '0',
       ANTHROPIC_MODEL: 'qwen3',
       ANTHROPIC_DEFAULT_OPUS_MODEL: 'qwen3',
       ANTHROPIC_DEFAULT_SONNET_MODEL: 'qwen3',
@@ -1172,6 +1180,13 @@ describe("Claude Code's sandbox below full access", () => {
       CLAUDE_CODE_USE_BEDROCK: '0',
     });
     expect(claudeEndpointProcessEnv({ ANTHROPIC_API_KEY: 'sk' }, env)).not.toHaveProperty('ANTHROPIC_API_KEY');
+    // A switch to another model provider of a newer version's is taken out too; a switch to a tool stays.
+    const newer = claudeEndpointProcessEnv({ CLAUDE_CODE_USE_SOMETHING_NEW: '1', CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' }, env);
+    expect(newer).not.toHaveProperty('CLAUDE_CODE_USE_SOMETHING_NEW');
+    expect(newer.CLAUDE_CODE_USE_POWERSHELL_TOOL).toBe('1');
+    // On Windows, whatever its letter case (the variables' names are the same there in any).
+    if (process.platform === 'win32')
+      expect(claudeEndpointProcessEnv({ Claude_Code_Use_Mantle: '1' }, env)).not.toHaveProperty('Claude_Code_Use_Mantle');
     expect(claudeRunSettings('full', [], [], {}, 'linux', [], env)).toEqual({ env });
     expect(claudeRunSettings('edit', ['hooks'], [], {}, 'linux', [], env)).toEqual({ disableAllHooks: true, ...sandbox, env });
     const args = claudeArgs({
@@ -1957,6 +1972,63 @@ describe("the answer's shape, a budget and a stop", () => {
       const own = run({}, { limits: { usd: 2 }, ...endpoint });
       await own.result;
       expect(own.lines()[0]!.args).not.toContain('--max-budget-usd');
+    });
+
+    it("takes Claude Code's refusal to go on in another account's session for a session to start again, not a sign-in", async () => {
+      // As `claude -p` 2.1.346 words it (from 2.1.341, rolling out): it names --allow-account-switch, which 2.1.332 does not have.
+      const words =
+        "Nothing was sent: this session can't continue on your current sign-in. To continue it here, sign in again with the account or API key it began with. To keep your current sign-in, start a new session. To continue on the current sign-in, add --allow-account-switch (same session)";
+      expect(claudeOtherAccountSession(words)).toBe(true);
+      const fails = async (env: Record<string, string>, resumed = true) =>
+        (await run(env, resumed ? { sessionId: 'session-of-another-key' } : {}).result.catch((e: unknown) => e)) as AgentRunError;
+      const result = (text: string) => JSON.stringify({ subtype: 'error_during_execution', is_error: true, result: null, errors: [text] });
+      // A resumed session, in its result or as it stops before giving one, whichever stream says it and however much
+      // follows: tried once more in a fresh session (kind `other`).
+      for (const err of [
+        await fails({ FAKE_CLAUDE_RESULT: result(words) }),
+        await fails({ FAKE_CLAUDE_EARLY_EXIT: '1', FAKE_CLAUDE_EARLY_EXIT_TEXT: words }),
+        await fails({ FAKE_CLAUDE_EARLY_EXIT: '1', FAKE_CLAUDE_EARLY_EXIT_STDOUT: words, FAKE_CLAUDE_EARLY_EXIT_TEXT: 'a warning' }),
+        await fails({ FAKE_CLAUDE_EARLY_EXIT: '1', FAKE_CLAUDE_EARLY_EXIT_TEXT: `${words}\n${'more output '.repeat(100)}` }),
+        // A result that says only that it failed, the words on stderr.
+        await fails({ FAKE_CLAUDE_RESULT: result('error'), FAKE_CLAUDE_RESULT_STDERR: words }),
+      ]) {
+        expect(err).toBeInstanceOf(AgentRunError);
+        expect(err.kind).toBe('other');
+        expect(classifyRunError(err.message, err.kind)).toBe('other');
+      }
+      // A turn that resumed nothing is never this refusal: its words are read as they say (here a sign-in).
+      for (const err of [
+        await fails({ FAKE_CLAUDE_RESULT: result(words) }, false),
+        await fails({ FAKE_CLAUDE_EARLY_EXIT: '1', FAKE_CLAUDE_EARLY_EXIT_TEXT: words }, false),
+      ]) {
+        expect(err.kind).toBeUndefined();
+        expect(classifyRunError(err.message, err.kind)).toBe('auth');
+      }
+      // The model's or a tool's text quoting the flag (stream-json on stdout: a grep of this repository, `claude --help`)
+      // is not Claude Code's own: a connection lost after it stays one.
+      const quoted = `${JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: words }] } })}\n`;
+      const lost = await fails({
+        FAKE_CLAUDE_EARLY_EXIT: '1',
+        FAKE_CLAUDE_EARLY_EXIT_STDOUT: quoted,
+        FAKE_CLAUDE_EARLY_EXIT_TEXT: 'Connection error.',
+      });
+      expect(lost.kind).toBeUndefined();
+      expect(classifyRunError(lost.message, lost.kind)).toBe('connection');
+      // The same before a result that failed on its own: an overloaded model stays one.
+      const busy = await fails({ FAKE_CLAUDE_RESULT_STDOUT: quoted, FAKE_CLAUDE_RESULT: result('API Error: 529 Overloaded') });
+      expect(busy.kind).toBeUndefined();
+      expect(classifyRunError(busy.message, busy.kind)).toBe('overloaded');
+      // Stdout cut to its last 64 KiB starts inside a line, whoever wrote it: left out; whole lines after it still read.
+      const cut = { stdout: `x --allow-account-switch"}]}}\n${words}\n{"type":"result"}`, stderr: '' };
+      expect(claudeOtherAccountSession(claudeOwnText({ ...cut, stdoutTruncated: true }))).toBe(true);
+      const head = cut.stdout.split('\n')[0]!;
+      expect(claudeOtherAccountSession(claudeOwnText({ stdout: head, stdoutTruncated: true }))).toBe(false);
+      expect(claudeOtherAccountSession(claudeOwnText({ stdout: head }))).toBe(true);
+      // A sign-in that failed stays one, as before.
+      const signedOut = await fails({ FAKE_CLAUDE_RESULT: result('Invalid API key · Please run /login') });
+      expect(signedOut.kind).toBeUndefined();
+      expect(classifyRunError(signedOut.message, signedOut.kind)).toBe('auth');
+      expect(claudeOtherAccountSession('Not logged in · Please run /login, or sign in again')).toBe(false);
     });
 
     it('asks Claude Code to interrupt a stopped turn, keeping the usage its result gives', async () => {

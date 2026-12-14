@@ -4,7 +4,7 @@
  * question (the agent that asked first). The fake CLI is in ./orchestrator-harness.ts.
  */
 import { describe, expect, it, vi } from 'vitest';
-import type { ChatMessage, Conversation } from '../src/shared/types';
+import { STOP_HELD, type ChatMessage, type Conversation } from '../src/shared/types';
 import { agentMessages, calls, conversation, db, fake, finish, orchestrator, store, Store, textOf, withLang } from './orchestrator-harness';
 
 const STEPS =
@@ -97,6 +97,40 @@ describe('steps cards', () => {
     // Answered: the card no longer changes.
     expect(() => orchestrator.tickStep(conv.id, reply.id, 1, true)).toThrow(expect.objectContaining({ status: 409 }));
     await expect(orchestrator.answerSteps(conv.id, reply.id, { done: [] })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('refuses an answer the user pressed Stop after while it was on its way, the card waiting again as it was', async () => {
+    const { conv, reply } = await askedSteps();
+    orchestrator.tickStep(conv.id, reply.id, 0, true);
+    const inner = orchestrator as unknown as { countStop: (id: string) => void; stopHold: (id: string, event: 'stop') => void };
+    let go!: () => void;
+    const gate = new Promise<void>((r) => (go = r));
+    const answering = withLang('en', () =>
+      orchestrator.actsFrom(conv.id, async () => {
+        await gate;
+        return orchestrator.answerSteps(conv.id, reply.id, { done: [0, 1, 2], note: 'Done.' });
+      }),
+    );
+    // The chat's Stop (another request, a fixed command alone running) while it was on its way.
+    inner.countStop(conv.id);
+    inner.stopHold(conv.id, 'stop');
+    // Refused before anything of it is done: the card is never answered and put back, which the browser would see.
+    const told = vi.spyOn((orchestrator as unknown as { hub: { emit: (id: string, e: { type: string }) => void } }).hub, 'emit');
+    go();
+    await expect(answering).rejects.toMatchObject({ status: 409, code: STOP_HELD });
+    expect(told.mock.calls.filter(([id, e]) => id === conv.id && e.type === 'message')).toEqual([]);
+    told.mockRestore();
+    expect(stepsOf(reply)).toEqual({
+      type: 'steps',
+      items: [{ text: expect.any(String), done: true }, { text: expect.any(String) }, { text: expect.any(String) }],
+    });
+    expect(stepsOf(new Store(db).get(conv.id)!.messages[1]!)).toEqual(stepsOf(reply));
+    expect(said(conv)).toEqual(['user', '@Alice']);
+    expect(conv.queue ?? []).toEqual([]);
+    // Answered again, from after the Stop: it goes.
+    await withLang('en', () => orchestrator.answerSteps(conv.id, reply.id, { done: [0, 1, 2] }));
+    await finish(conv.id);
+    expect(said(conv).slice(0, 3)).toEqual(['user', '@Alice', 'user']);
   });
 
   it('answers in the user’s language, all steps done', async () => {

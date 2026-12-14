@@ -8,6 +8,7 @@ import {
   type AccountUsage,
   type LoginMethod,
   type LoginSessionView,
+  type LoginState,
   type Provider,
   type ProviderAuth,
   type ProviderModels,
@@ -188,6 +189,45 @@ export class ProviderService {
     private here: Pick<OpenProcessDeps, 'platform' | 'sandboxAvailable'> = defaultOpenDeps,
   ) {}
 
+  /**
+   * Accounts whose sign-in was observed to expire during a live turn (`markAuthExpired()`), overlaid
+   * onto `status()` until cleared by re-authentication (`clearAuthExpired()`, login, logout, or a succeeding turn).
+   */
+  private readonly runtimeExpired = new Map<string, { at: number; detail?: string }>();
+  /** Optional listener called when an account signs in again or is cleared. */
+  onAuthCleared?: (provider: Provider, account: string) => void;
+
+  /** Record a live-turn sign-in expiry so `GET /api/providers` surfaces it immediately. */
+  markAuthExpired(p: Provider, account = '', detail?: string): void {
+    const id = this.settings.resolveAccount(p, account);
+    this.runtimeExpired.set(slot(p, id), { at: Date.now(), ...(detail ? { detail } : {}) });
+    this.cache.delete(p);
+  }
+
+  /** Inspect any runtime-observed sign-in expiry for `(p, account)`. */
+  runtimeExpiredInfo(p: Provider, account = ''): { at: number; detail?: string } | undefined {
+    return this.runtimeExpired.get(slot(p, this.settings.resolveAccount(p, account)));
+  }
+
+  /** Clear any runtime-observed sign-in expiry for `(p, account)`. */
+  clearAuthExpired(p: Provider, account = ''): void {
+    const id = this.settings.resolveAccount(p, account);
+    this.runtimeExpired.delete(slot(p, id));
+    this.cache.delete(p);
+    this.onAuthCleared?.(p, id);
+  }
+
+  private overlayRuntimeExpiry(p: Provider, id: string, auth: ProviderAuth): ProviderAuth {
+    const expired = this.runtimeExpired.get(slot(p, id));
+    if (!expired) return auth;
+    return {
+      ...auth,
+      loggedIn: false,
+      expired: true,
+      detail: expired.detail ?? auth.detail,
+    };
+  }
+
   invalidate(p?: Provider): void {
     if (p) {
       this.cache.delete(p);
@@ -259,12 +299,14 @@ export class ProviderService {
       this.modelCache.set(slot(p, id), entry);
     }
     const d = await entry.models;
+    const defaultLimits = this.settings.defaultLimits(p, id);
     return {
       ...d,
       ...(id ? { account: id } : {}),
       defaultModel: this.settings.defaultModel(p, id) || d.cliDefaultModel,
       // Model-specific defaults (e.g. codex catalog) are applied by the client per selected model.
       defaultEffort: this.settings.defaultEffort(p, id) || d.cliDefaultEffort,
+      ...(defaultLimits ? { defaultLimits } : {}),
     };
   }
 
@@ -339,9 +381,10 @@ export class ProviderService {
       const accounts = await Promise.all(
         ids.map(async (id) => {
           try {
-            return account(id, isOpenProvider(p) ? this.openAuth(p) : await checkAuth(p, bin, id ? this.settings.env(p, id) : env));
+            const raw = isOpenProvider(p) ? this.openAuth(p) : await checkAuth(p, bin, id ? this.settings.env(p, id) : env);
+            return account(id, isOpenProvider(p) ? raw : this.overlayRuntimeExpiry(p, id, raw));
           } catch (err) {
-            return account(id, { loggedIn: null, detail: (err as Error).message });
+            return account(id, this.overlayRuntimeExpiry(p, id, { loggedIn: null, detail: (err as Error).message }));
           }
         }),
       );
@@ -456,7 +499,10 @@ export class ProviderService {
     const env = { ...(p === 'antigravity' ? antigravityProbeEnv(own) : p === 'muse' ? museProbeEnv(own) : own), ...method.env };
     let session: LoginSession;
     try {
-      session = new LoginSession(p, account, method, this.settings.bin(p), env, () => this.invalidate(p));
+      session = new LoginSession(p, account, method, this.settings.bin(p), env, (state) => {
+        if (state === 'success') this.clearAuthExpired(p, account);
+        this.invalidate(p);
+      });
     } catch (err) {
       // On Windows, a script whose program cannot be told: the user sets the program's path. In WSL, a
       // CLI only Windows' folders have (spawnInteractive): not there for the server.
@@ -494,6 +540,7 @@ export class ProviderService {
     this.logins.delete(slot(p, account));
     this.dropUsage(slot(p, account));
     this.lastSignIn.delete(slot(p, account));
+    this.clearAuthExpired(p, account);
   }
 
   async logout(p: Provider, account = '', timeoutMs = 30_000): Promise<string> {
@@ -546,6 +593,7 @@ export class ProviderService {
       stdin: key.trim() + '\n',
       timeoutMs: 30_000,
     });
+    if (r.code === 0) this.clearAuthExpired('codex', account);
     this.invalidate('codex');
     if (r.code !== 0) throw new Error(tail(r.stderr || r.stdout, 300) || t().codexLoginFailed(r.code));
     return tail(r.stdout || r.stderr, 300);
@@ -662,7 +710,7 @@ class LoginSession extends CliLogin {
     readonly method: { id: string; args: string[]; failsWith?: RegExp },
     bin: string,
     env: NodeJS.ProcessEnv,
-    onDone: () => void,
+    onDone: (state: LoginState) => void,
   ) {
     super(bin, method.args, env, method.failsWith, onDone);
   }

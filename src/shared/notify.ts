@@ -3,7 +3,8 @@
 // (`src/server/push.ts`). Both decide what happened the same way, here, from the sidebar's summaries.
 
 import { splitAsk } from './ask';
-import { handBackNote } from './handBack';
+import { handBackNote, handBackOf } from './handBack';
+import { linkWords } from './links';
 import { stepsOfMessage } from './steps';
 import type {
   AlertKind,
@@ -11,12 +12,13 @@ import type {
   ChatMessage,
   Conversation,
   ConversationSummary,
+  HandBackReason,
   ProjectAdjustment,
   ProjectAdjustmentPlan,
 } from './types';
 
 /** The kinds that need the user, in the order the sidebar puts them. */
-export const NEEDS_KINDS: readonly AlertKind[] = ['approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments'];
+export const NEEDS_KINDS: readonly AlertKind[] = ['approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments', 'auth'];
 
 /** Whether `kind` is one `prefs` asks for. */
 export function wanted(kind: AlertKind, prefs: Pick<AlertPrefs, 'done' | 'needs'>): boolean {
@@ -108,11 +110,43 @@ export function seenAfter(before: Seen | undefined, now: AlertState): Seen {
 }
 
 /**
+ * What a conversation made since the last look tells (`alertFor()` takes one it has not seen as no news by its
+ * replies): a reply that ended, since it cannot be older than the conversation. Not a branch's (its replies were
+ * copied), nor while it runs (`madeSince()` follows that run from now on).
+ */
+export function newConversationNews(
+  c: Pick<ConversationSummary, 'running' | 'branchFrom' | 'lastReplyId' | 'lastStatus'>,
+): AlertKind | undefined {
+  if (c.running || c.branchFrom || !c.lastReplyId) return undefined;
+  return c.lastStatus === 'done' || c.lastStatus === 'error' ? c.lastStatus : undefined;
+}
+
+/**
+ * How a conversation made since the last look is remembered: one running began that run with no reply of its
+ * own before it, since every reply it has came since then (a chat made and answered between two looks, its run
+ * still ending: its team checks, say). What it needs at that look is kept with the run's start, as for a run seen
+ * beginning: needed again once the run is over with no reply of its own, it is no news twice. This rests on a
+ * conversation's replies being its own unless it is a branch (`Store.create()`). A branch's replies were copied,
+ * so it is remembered as `seenAfter()` remembers any conversation first seen.
+ */
+export function madeSince(now: AlertState): Seen {
+  if (!now.running || now.branchFrom) return seenAfter(undefined, now);
+  const need = needsOf(now);
+  return { state: stateOf(now), runFrom: need ? { need } : {} };
+}
+
+/**
  * The alerts of the conversations' lists, one list after another (the page's polls, the server's
  * checks). The first list, or the first after `reset()`, is where it starts: nothing before is news.
+ *
+ * `complete`: each list holds every conversation (the server's lists), so one missing from the list before was
+ * made since then, and what it did meanwhile is news (`newConversationNews()`, `madeSince()`). Not the page's,
+ * whose lists come in pages: a conversation there may only have come into the page.
  */
 export class AlertTracker {
   private seen?: Map<string, Seen>;
+
+  constructor(private readonly complete = false) {}
 
   /** The alerts between the list before and this one. */
   next(list: readonly ConversationSummary[]): { conv: ConversationSummary; kind: AlertKind }[] {
@@ -121,9 +155,10 @@ export class AlertTracker {
     const alerts: { conv: ConversationSummary; kind: AlertKind }[] = [];
     for (const conv of list) {
       const was = before?.get(conv.id);
-      const kind = before ? alertFor(was, conv) : undefined;
+      const made = this.complete && before !== undefined && was === undefined;
+      const kind = before ? (alertFor(was, conv) ?? (made ? newConversationNews(conv) : undefined)) : undefined;
       if (kind) alerts.push({ conv, kind });
-      seen.set(conv.id, seenAfter(was, conv));
+      seen.set(conv.id, made ? madeSince(conv) : seenAfter(was, conv));
     }
     this.seen = seen;
     return alerts;
@@ -140,9 +175,7 @@ export const ALERT_SNIPPET_MAX = 140;
 
 /** A reply's text as one short line: no ask marker, Markdown marks and runs of spaces. */
 export function snippet(text: string, max = ALERT_SNIPPET_MAX): string {
-  const line = splitAsk(text)
-    .text.replace(/```[\s\S]*?```/g, ' ')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  const line = linkWords(splitAsk(text).text.replace(/```[\s\S]*?```/g, ' '))
     .replace(/[#>*_`~|]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -155,6 +188,8 @@ export interface AlertDetail {
   agent?: string;
   /** What it said (a reply, a question) or asks to do (a command, a file), as one short line. */
   text?: string;
+  /** Why Harness Relay handed the chat back (`handback`): a task waiting for the user's review is told apart. */
+  handBack?: HandBackReason;
 }
 
 const textOf = (m: ChatMessage) =>
@@ -179,7 +214,8 @@ export function alertDetail(conv: Pick<Conversation, 'agents' | 'messages'>, kin
   if (kind === 'handback') {
     const note = handBackNote(conv.messages);
     const text = note ? snippet(textOf(note)) : '';
-    return text ? { text } : {};
+    const reason = note ? handBackOf(note) : undefined;
+    return { ...(text ? { text } : {}), ...(reason ? { handBack: reason } : {}) };
   }
   for (let i = conv.messages.length - 1; i >= 0; i--) {
     const m = conv.messages[i]!;
@@ -246,3 +282,9 @@ export const projectAdjustmentUrl = (groupId: string) => `/#/task/${encodeURICom
 
 /** One notification per project's adjustments: a newer proposal replaces the one before. */
 export const projectAdjustmentTag = (groupId: string) => `relay-project-adjustments-${groupId}`;
+
+/** Where a sign-in expired notification opens: Settings -> Members, where CLI sign-ins live. */
+export const authAlertUrl = () => '/#/settings/members';
+
+/** One notification per CLI provider+account sign-in expiry: a newer alert replaces the one before. */
+export const authAlertTag = (provider: string, account = '') => `relay-auth-${provider}${account ? `-${account}` : ''}`;

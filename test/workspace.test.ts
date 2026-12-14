@@ -66,7 +66,7 @@ import {
 } from '../src/server/workspace';
 import { withLang } from '../src/server/i18n';
 import { recordSpawns } from '../src/server/process';
-import { slow } from './timeouts';
+import { slow, stuck } from './timeouts';
 import { fileURLToPath } from 'node:url';
 
 /** The repository Harness Relay is (its source, for a script run in a process of its own). */
@@ -247,7 +247,7 @@ describe('file lists longer than a diff the chat shows', () => {
       expect(changed).toHaveLength(COUNT);
       expect(new Set(changed)).toEqual(paths);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it(
@@ -269,7 +269,7 @@ describe('file lists longer than a diff the chat shows', () => {
       expect((await treePaths(repo, rebased.commit)).size).toBe(COUNT + 1);
       expect(inStore(repo, 'show', `${rebased.commit}:config/.env`)).toBe('TOKEN=a');
     },
-    slow(60_000),
+    stuck(60_000),
   );
 });
 
@@ -415,7 +415,7 @@ describe('diffFiles', () => {
       // "A\0<path>\0" each: about 125 KB.
       expect(files.reduce((bytes, f) => bytes + Buffer.byteLength(f.path) + 3, 0)).toBeGreaterThan(64 * 1024);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it('gives each file its status and line counts from one diff: added, changed, deleted, binary, a name starting with a colon', async () => {
@@ -591,7 +591,7 @@ describe("Harness Relay's own repository, and the working repository's .git it n
       expect(store('rev-parse', 'refs/harness-relay/conv-old/x')).toBe(git(repo, 'rev-parse', 'HEAD'));
       expect(state(join(repo, '.git'))).toEqual(before);
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it(
@@ -625,7 +625,7 @@ describe("Harness Relay's own repository, and the working repository's .git it n
       for (const folder of outside) expect(readdirSync(folder), folder).toEqual([]);
       expect(readFileSync(victim, 'utf8')).toBe('kept\n');
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it(
@@ -680,7 +680,7 @@ describe("Harness Relay's own repository, and the working repository's .git it n
       expect(() => store('rev-parse', '--verify', '-q', 'refs/heads/relay/test')).toThrow();
       expect(userCommit).toBe(git(repo, 'rev-parse', 'HEAD'));
     },
-    slow(30_000),
+    stuck(30_000),
   );
 
   it('records a worktree an older Harness Relay made (a git worktree of the working repository) on top of its branch there, writing nothing there', async () => {

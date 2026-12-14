@@ -2047,12 +2047,18 @@ export class NativeSetupService {
   ) {}
 
   /**
-   * Per CLI, executable, folders (the one it starts in and the others) and CLI home (the agent home
-   * setting and the account move it).
+   * Per CLI, executable, folders (the one it starts in and the others), CLI home (the agent home
+   * setting and the account move it), and scope (`account` vs `lead`).
    */
-  private key(provider: Provider, cwd: string, account?: string, addDirs: readonly string[] = []): string {
+  private key(
+    provider: Provider,
+    cwd: string,
+    account?: string,
+    addDirs: readonly string[] = [],
+    scope: 'account' | 'lead' = 'account',
+  ): string {
     const home = this.settings.env(provider, account)[AGENT_HOME_ENV[provider]] ?? '';
-    return `${provider}\0${this.settings.bin(provider)}\0${cwd}\0${home}\0${addDirs.join('\0')}`;
+    return `${scope}\0${provider}\0${this.settings.bin(provider)}\0${cwd}\0${home}\0${addDirs.join('\0')}`;
   }
 
   /**
@@ -2088,23 +2094,44 @@ export class NativeSetupService {
   }
 
   /**
-   * The latest answer for this CLI, executable, folder and account, however old; the CLI is asked only
-   * when there is none yet. For checks against what the UI was shown (opening a reported file), which
-   * should not start the CLI again.
+   * The latest answer for this CLI, executable, folder, account and scope, however old; the CLI is
+   * asked only when there is none yet. For checks against what the UI was shown (opening a reported
+   * file), which should not start the CLI again.
    */
-  latest(provider: Provider, cwd: string, account?: string, addDirs: readonly string[] = []): Promise<NativeProbe> {
-    return this.cache.get(this.key(provider, cwd, account, addDirs))?.result ?? this.get(provider, cwd, false, account, addDirs);
+  latest(
+    provider: Provider,
+    cwd: string,
+    account?: string,
+    addDirs: readonly string[] = [],
+    scope: 'account' | 'lead' = 'account',
+  ): Promise<NativeProbe> {
+    return (
+      this.cache.get(this.key(provider, cwd, account, addDirs, scope))?.result ??
+      (scope === 'lead' ? this.cache.get(this.key(provider, cwd, account, addDirs, 'account'))?.result : undefined) ??
+      this.get(provider, cwd, false, account, addDirs, scope === 'lead' ? { scope: 'lead' } : undefined)
+    );
   }
 
   /**
    * `account`: ask the CLI in that account's home (default: the default account's), leaving out what
-   * that account's runs leave out. `addDirs`: the other working directories, given as runs give them.
+   * that account's runs leave out (or `override`'s `off`/`items` when given, e.g. for the lead
+   * member's custom config). `addDirs`: the other working directories, given as runs give them.
+   * Probes with `scope: 'lead'` keep their own cache slot and never overwrite `answered`, which
+   * regular team members' `/` skill menu and planner rely on.
    */
-  get(provider: Provider, cwd: string, refresh = false, account?: string, addDirs: readonly string[] = []): Promise<NativeProbe> {
+  get(
+    provider: Provider,
+    cwd: string,
+    refresh = false,
+    account?: string,
+    addDirs: readonly string[] = [],
+    override?: { scope?: 'account' | 'lead'; off?: readonly NativePart[]; items?: NativeItemsOff },
+  ): Promise<NativeProbe> {
+    const scope = override?.scope ?? 'account';
     const bin = this.settings.bin(provider);
-    const off = [...(this.settings.nativeOff?.(provider, account) ?? [])];
-    const items = this.settings.nativeItems?.(provider, account) ?? {};
-    const key = this.key(provider, cwd, account, addDirs);
+    const off = [...(override?.off ?? this.settings.nativeOff?.(provider, account) ?? [])];
+    const items = override?.items ?? this.settings.nativeItems?.(provider, account) ?? {};
+    const key = this.key(provider, cwd, account, addDirs, scope);
     const hit = this.cache.get(key);
     if (hit && !refresh && Date.now() - hit.at < CACHE_MS && sameParts(hit.off, off) && sameNativeItems(hit.items, items))
       return hit.result;
@@ -2114,7 +2141,7 @@ export class NativeSetupService {
       .then(() => PROBES[provider](bin, env, cwd, off, items, this.timeoutMs, addDirs))
       .catch((err: Error) => failedProbe(provider, cwd, off, items, err));
     this.cache.set(key, { at: Date.now(), off, items, result });
-    void result.then((probe) => this.answered.set(key, { off, items, probe }));
+    if (scope === 'account') void result.then((probe) => this.answered.set(key, { off, items, probe }));
     return result;
   }
 }

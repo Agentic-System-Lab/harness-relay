@@ -1,0 +1,18 @@
+# Dependabot's version updates: a pull request for each newer Electron the desktop app can move to
+# (desktop/package.json and its lockfile). Electron's patch releases carry Chromium's and Node.js's
+# security fixes; a new major needs the app built, packaged and checked on each system before it is
+# merged (desktop/README.md). Its pull requests run CI as any other. The security watch
+# (.github/workflows/security-watch.yml) opens an issue once the app's Electron is no longer supported.
+# Security alerts are the repository's settings; should its security updates be turned on, `allow`
+# below limits them too, to Electron, in this folder.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /desktop
+    schedule:
+      interval: daily
+      time: '08:30'
+      timezone: Asia/Taipei
+    allow:
+      - dependency-name: electron
+    open-pull-requests-limit: 3

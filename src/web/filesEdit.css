@@ -166,11 +166,6 @@
   color: var(--text);
 }
 
-.file-editor-text[wrap='off'] {
-  overflow-x: auto;
-  white-space: pre;
-}
-
 @media (pointer: coarse) {
   .file-actions .small-button,
   .file-editor-bar .small-button,

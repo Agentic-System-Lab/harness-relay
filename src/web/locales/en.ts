@@ -1,5 +1,42 @@
-import { FIXED_COMMAND_NEWS } from '../../shared/types';
-import type { Messages } from './zh-TW';
+import { FIXED_COMMAND_NEWS, type TaskBlockMiss } from '../../shared/types';
+import type { Messages, NotSentMessage, UnappliedBlock } from './zh-TW';
+
+/** Who a project message not sent was for, starting its line. */
+const notSentTo = (m: { to?: string; toUser?: true }) =>
+  m.toUser ? 'Not sent to you' : m.to !== undefined ? `Not sent to "${m.to}"` : 'Not sent to all tasks';
+
+const unappliedWhat = (a: UnappliedBlock) =>
+  a.block === 'message'
+    ? a.why === 'open' && a.to === undefined && !a.toUser
+      ? 'Message not sent'
+      : notSentTo(a)
+    : a.block === 'card'
+      ? a.title
+        ? `Card "${a.title}" not added or changed`
+        : 'Card not added or changed'
+      : a.block === 'purpose'
+        ? 'This task’s purpose not updated'
+        : 'Not shared with the project’s folder';
+
+const UNAPPLIED_WHY: Record<TaskBlockMiss, (a: UnappliedBlock) => string> = {
+  malformed: (a) =>
+    a.why === 'no-id'
+      ? 'a <task-card/> that closes itself changes a card, named by its id (id="c_…"); a new card has its title between <task-card> and </task-card>'
+      : a.why === 'open'
+        ? 'its opening tag was not closed on its line'
+        : a.why === 'unclosed'
+          ? 'a code fence (```) before it never closes, so all after it reads as code'
+          : a.why === 'code'
+            ? 'the chat may show it as code or math there (after a fence in a list item, or a code span or math the line before leaves open), and an example is never applied'
+            : 'not written as a block of its own (in a list, a quote or a sentence, not closed, with text after its closing tag, or with a code fence or another project block inside)',
+  'too-many': (a) => `past the ${a.max} project blocks one answer may hold (shares aside)`,
+  unfinished: () => 'the reply did not finish',
+  failed: () => 'Harness Relay could not apply it',
+};
+
+/** A message not sent for another reason, also longer than a message holds: said after that reason. */
+const alsoTooLong = (m: NotSentMessage) =>
+  m.chars > m.max ? `; it was also ${m.chars.toLocaleString('en')} characters, over the ${m.max.toLocaleString('en')} a message holds` : '';
 
 const EFFORT: Record<string, string> = {
   none: 'None',
@@ -10,6 +47,12 @@ const EFFORT: Record<string, string> = {
   xhigh: 'Extra high',
   max: 'Max',
   ultra: 'Ultra',
+};
+
+/** Titles in quotes, the last joined with "and": “A”, “B” and “C”. */
+const quoted = (titles: string[]) => {
+  const q = titles.map((x) => `“${x}”`);
+  return q.length > 1 ? `${q.slice(0, -1).join(', ')} and ${q.at(-1)}` : (q[0] ?? '');
 };
 
 /** A length of time in minutes, as whole days, else hours, else minutes. */
@@ -165,6 +208,7 @@ export const en: Messages = {
       error: 'Error',
       unread: 'New reply',
     },
+    reviewStatus: 'Waiting for your review',
     confirmDelete: (title) => `Delete the conversation "${title}"?`,
     confirmDeleteBranched: (title, n) =>
       `Delete the conversation "${title}"? ${n === 1 ? 'The conversation branched from it is' : `The ${n} conversations branched from it are`} kept.`,
@@ -365,6 +409,11 @@ export const en: Messages = {
     role: 'Position / role',
     rolePlaceholder:
       'e.g. You are a senior backend engineer responsible for API design and implementation.\nWhen done, ask @Reviewer for a review.',
+    memberPermission: 'Member file permission',
+    memberPermissionInherit: 'Inherit conversation permission',
+    memberPermissionHint:
+      'Optionally cap this member below the conversation permission (e.g. a read-only reviewer). A member can never exceed the conversation permission.',
+    memberPermissionCapped: (effective) => `Effective permission: ${effective} (capped by conversation permission)`,
     notLoggedIn: (p) => `${p} is not signed in.`,
     noBackend: (p) => `${p} cannot run yet: add an API key or endpoint under Settings → Members → Model connections.`,
     cliMissing: (p) => `${p} CLI not found.`,
@@ -433,6 +482,7 @@ export const en: Messages = {
         opencode: 'Steps per turn',
       },
       placeholder: 'No limit',
+      fromDefault: (v) => `Default (${v})`,
       change: 'Change',
       done: 'Done',
       hint: {
@@ -753,6 +803,8 @@ export const en: Messages = {
     make: 'Make it a project',
     create: 'Create project',
     nameLabel: 'Project name',
+    returnToDraft: 'Return to new project draft',
+    openCreated: 'Open created project',
     makeTitle: (name) => `Make "${name}" a project`,
     makeIntro:
       'A project splits a complex task into several subtasks (chats). Each chat is one thread of the project, with its own team and context; they share one goal and one board, and can send each other messages.',
@@ -779,6 +831,8 @@ export const en: Messages = {
     share: 'Share with the project',
     shareAnyway: (detail) =>
       `These look like they hold secrets:\n\n${detail}\n\nAre you sure they hold none, and share them with the project anyway?`,
+    shareAnywayChecks: (detail) =>
+      `Team checks did not pass on the candidate share:\n\n${detail}\n\nShare with the project anyway? The failure is kept.`,
     rootLine: 'Folder',
     noRoot: 'This project has no folder yet: its tasks work in their own working directories.',
     start: {
@@ -806,6 +860,47 @@ export const en: Messages = {
       skills:
         'With skills picked, the project starts with one task that sends the goal with them (one skill straight to its member, several to the team the lead member designs). The goal is kept without the skills’ names; start more tasks with New task on the project page.',
     },
+    review: {
+      legend: 'Task review',
+      manual: {
+        label: 'Notify me to review each task when it’s done; go on once I approve',
+        hint: 'You’re notified when a task is done. Only after you look at the result and press “Approve and continue” do its messages to other tasks go out and the tasks that depend on it start; to change something, say so in that task.',
+      },
+      auto: {
+        label: 'Go on automatically when each task is done',
+        hint: 'No review: its messages go out at once, and the tasks that depend on it start once it’s done. You can step into any task at any time.',
+      },
+    },
+    settings: {
+      open: 'Project settings',
+      intro: (name) =>
+        `The name, goal, file permission, how it starts and task review of “${name}”. Below each: what changing it does to the tasks that follow.`,
+      nameHelp: 'Renaming interrupts no task: each task’s members see the new name from their next turn.',
+      goalHelp:
+        'Saving a new goal asks the lead member to review the current division of work once and suggest changes for you to decide on; tasks at work aren’t interrupted, and their members see the new goal from their next turn.',
+      goalHelpNoTasks: 'No tasks yet: the lead member plans them for the new goal.',
+      permissionHelp: 'Applies only to tasks started from now on; tasks already started keep their own.',
+      startHelp:
+        'Change how it starts and save, and the lead member plans tasks for the current goal; when the project already has tasks, it suggests changes for you to decide on instead.',
+      reviewToAuto: 'Switching to going on automatically approves every task waiting for your review, and the project goes on at once.',
+      reviewToManual: 'Switching to reviewing applies from the next task that’s done; tasks already done aren’t affected.',
+      reviewHelp: 'Affects only tasks done from now on; switching to going on automatically approves every task waiting for your review.',
+      permissionTerm: 'File permission',
+      reviewTerm: 'Task review',
+      reviewValue: { manual: 'Waits for your review when done', auto: 'Goes on automatically when done' },
+      saveFailed: (reason) => `Couldn’t save: ${reason}`,
+    },
+    approve: 'Approve and continue',
+    reviewUndone: (n) =>
+      n === 1
+        ? 'Something it wrote for the project was not sent or applied: approving goes on without it'
+        : `${n} things it wrote for the project were not sent or applied: approving goes on without them`,
+    heldMessage: 'Goes out once you approve',
+    held: (titles) => `Starts once ${quoted(titles)} ${titles.length > 1 ? 'are' : 'is'} done`,
+    heldReview: (titles) => `Starts once you approve ${quoted(titles)}`,
+    startNow: 'Start now',
+    heldShort: 'Not started',
+    heldShortTitle: 'Starts once the tasks it depends on are done',
     plan: {
       title: 'The lead member’s plan',
       planning: 'The lead member is planning which tasks this project needs…',
@@ -891,9 +986,6 @@ export const en: Messages = {
     moveAcross: 'Move to the other project',
     goal: 'Goal',
     noGoal: 'No goal yet. Describe the outcome, deliverables, or schedule so members can plan and split the work.',
-    projectActions: 'Project actions',
-    goalChangeReview: 'Saving a new goal asks the lead member to review the division of work.',
-    editGoal: 'Edit project goal',
     progress: (done, total) => `${done} of ${total} done`,
     sectionNav: 'Project sections',
     overview: 'Overview',
@@ -954,6 +1046,7 @@ export const en: Messages = {
     editPurpose: (title) => `Edit what "${title}" handles`,
     noPurpose: 'Not said yet what it handles',
     waiting: (n) => `${n} ${n === 1 ? 'message waits' : 'messages wait'} for it`,
+    waitingLater: (n) => `Done · ${n} new ${n === 1 ? 'message' : 'messages'} kept for its next turn`,
     unshared: 'Has changes not shared yet',
     unsharedShort: 'Unshared changes',
     readNow: 'Process pending messages now',
@@ -964,11 +1057,15 @@ export const en: Messages = {
       blocked: 'Open blocked task',
       handback: 'Pick it up',
     },
+    reviewTask: 'Review it',
     handBackReason: {
       'task-wakes': 'Back to you: other tasks triggered this task several times in a row; paused to avoid a loop.',
+      'task-permission': 'Back to you: a lower-permission task messaged this task; paused for your confirmation.',
       relay: 'Back to you: relay reached its hand-off limit; paused for you to check in.',
       'job-wakes': 'Back to you: background jobs woke the team too many times in a row; paused for you to check in.',
       checks: 'Back to you: team checks still fail after automatic fixes; waiting for you to fix or skip.',
+      'task-review': 'Done, waiting for your review: if the result looks right, approve it and the project goes on.',
+      budget: 'Back to you: a soft budget limit was reached; raise or clear it in settings to continue.',
     },
     decideIn: (action: string, task: string) => `${action}: ${task}`,
     wakeTag: (attempt, of) => `Relay, for project messages ${attempt}/${of}`,
@@ -1005,6 +1102,24 @@ export const en: Messages = {
     cardNotes: 'Notes (optional)',
     cardCreated: 'Created',
     cardUpdated: 'Updated',
+    cardEvidence: {
+      selfReported: 'Self-reported',
+      verified: 'Verified',
+      verifiedRef: (ref) => `Verified · ${ref}`,
+      approved: 'Approved',
+      approvedRef: (ref) => `Approved · ${ref}`,
+      approveAction: 'Approve',
+    },
+    handoff: {
+      owner: 'Owner',
+      scope: 'Scope',
+      criteria: 'Criteria',
+      risks: 'Risks / open',
+      artifact: 'Artifact',
+      verified: 'verified',
+      selfReported: 'self-reported',
+      changedFiles: (n) => `${n} ${n === 1 ? 'file' : 'files'}`,
+    },
     deleteCard: (title) => `Delete "${title}"`,
     confirmDeleteCard: (title) => `Delete the card "${title}"? This cannot be undone.`,
     byAgent: (name) => `Added by @${name}`,
@@ -1054,33 +1169,51 @@ export const en: Messages = {
       sentAll: 'Sent to all tasks',
       sentToUser: 'Sent to you',
       notSent: {
-        'unknown-thread': (to) => `Not sent: the project has no task called "${to}"`,
-        self: () => 'Not sent: a task cannot message itself',
+        'unknown-thread': (m) => `Not sent: the project has no task called "${m.to ?? ''}"${alsoTooLong(m)}`,
+        self: (m) => `Not sent: a task cannot message itself${alsoTooLong(m)}`,
         empty: () => 'Not sent: the message was empty',
+        'too-long': (m) =>
+          `${notSentTo(m)}: ${m.chars.toLocaleString('en')} characters, over the ${m.max.toLocaleString('en')} a message holds (a message is never sent cut)`,
       },
+      unapplied: (a) => `${unappliedWhat(a)}: ${UNAPPLIED_WHY[a.reason](a)}`,
+      showWritten: (n) => `Show what it wrote (${n.toLocaleString('en')} characters)`,
       cardCreated: (title, column) => `Added the card "${title}" to ${column}`,
       cardUpdated: (title, column) => `The card "${title}" is in ${column}`,
       cardOn: (thread) => `handled by "${thread}"`,
       notesKept: 'Notes not changed: only you change notes you wrote',
       cardSkipped: {
-        'unknown-card': (title) => `Not changed: the board has no card "${title}"`,
-        'unknown-thread': (title) => `"${title}" not changed: the project has no task by the name given`,
+        'unknown-card': (c) =>
+          c.id ? `Not changed: the board has no card with the id "${c.id}"` : `Not changed: the board has no card "${c.title}"`,
+        'unknown-thread': (c) => `"${c.title}" not changed: the project has no task by the name given`,
         empty: () => 'Not added: the card had no title',
-        full: (title) => `"${title}" not added: the board is full`,
+        full: (c) => `"${c.title}" not added: the board is full`,
+        'too-long': (c) =>
+          c.field === 'notes'
+            ? `The card "${c.title}" not added or changed: its notes are ${c.chars.toLocaleString('en')} characters, over the ${c.max.toLocaleString('en')} a card holds (never cut)`
+            : `A card not added or changed: its title is ${c.chars.toLocaleString('en')} characters, over the ${c.max.toLocaleString('en')} a card holds (never cut)`,
       },
       purpose: (text) => `This task handles: ${text}`,
       hidden: (n) => (n === 1 ? '1 secret blanked: the other tasks don’t see it' : `${n} secrets blanked: the other tasks don’t see them`),
       shared: (n) => (n === 1 ? 'Shared with the project’s folder: 1 file' : `Shared with the project’s folder: ${n} files`),
       notShared: {
         secret: 'Not shared with the project: something in it looks like a secret. You can look and share it anyway from the board.',
+        checks: 'Not shared with the project: team checks did not pass on the candidate copy. Fix what failed, or review and share anyway.',
+        'check-config':
+          'Not shared with the project: the change touched check or test configuration files, so running commands waits for your confirmation.',
         conflict: 'Not shared with the project: the project changed the same places; bring its latest in first, then share again.',
         busy: 'Not shared with the project: another task is changing the project’s folder. Share again once it’s done.',
         nothing: 'Nothing to share: this task’s worktree is the same as the project’s folder.',
         'no-folder': 'Not shared: this task doesn’t work in the project’s folder.',
+        'too-long': 'Not shared with the project: its summary is longer than a project message holds (never cut).',
+        failed: 'Not shared with the project: Harness Relay could not share it.',
       },
+      shareTooLong: (s) =>
+        `Not shared with the project: its summary was ${s.chars.toLocaleString('en')} characters, over the ${s.max.toLocaleString('en')} a project message holds (never cut)`,
       purposeSkipped: {
         user: () => 'Not changed: you already said what this task handles',
         empty: () => 'Not changed: it was empty',
+        'too-long': (p) =>
+          `What this task handles not changed: ${p.chars.toLocaleString('en')} characters, over the ${p.max.toLocaleString('en')} it holds (never cut)`,
       },
     },
   },
@@ -1478,9 +1611,13 @@ export const en: Messages = {
     diagramFit: 'Fit to width',
     diagramFailed: 'This Mermaid diagram could not be drawn, so its source is shown.',
     mathFailed: 'This formula could not be typeset, so its source is shown.',
+    markdownPlain: 'This text is too complex to format, so it is shown as plain text.',
     retry: 'Retry',
     followUp: (name, lead = false) => `Ask ${lead ? name : `@${name}`} a follow-up question`,
     retryTitle: 'Let this member answer again',
+    limitRetry: (name, when) => `@${name} answers again by itself at ${when}, once the plan's limit has reset.`,
+    limitRetryCancel: 'Cancel',
+    limitRetryCancelLabel: (name) => `Cancel @${name}'s answer once the limit resets`,
     share: 'Share',
     shareTitle: 'Copy or share the conversation up to this reply',
     branch: 'Branch conversation',
@@ -1662,6 +1799,7 @@ export const en: Messages = {
     hint: 'What members learn in a conversation that later conversations can use: your preferences and decisions, facts they checked, mistakes to avoid. Each note is kept on its own, and you can change, pin, set aside or delete it. Pinned notes come with every conversation; the others are given to members when they bear on what you said.',
     enabled: 'Let members read and save long-term memory',
     review: 'Keep notes members save or correct only once I keep them',
+    reviewHint: 'Notes members save or correct for every conversation always wait for you to keep them, even when this is off.',
     autoTidy: 'Let the lead member tidy the memory now and then',
     autoTidyHint: (changes: number, hours: number) =>
       `Once ${changes} notes were saved or changed, the lead member checks them against the conversations they came from, corrects, merges and sets aside, and pins the few every conversation needs; at most once in ${hours} hours, on the lead member's account. Notes you wrote stay as they are.`,
@@ -2333,13 +2471,19 @@ export const en: Messages = {
     whenRecheck: 'Checked again',
     whenApply: (name) => `Checked before applying: the folder with @${name}'s result in it`,
     whenApplyTeam: "Checked before applying: the folder with the team's result from this chat's worktree in it",
+    whenShare: "Checked before sharing: the project's folder with this task's candidate changes in it",
     applied: 'Applied to the folder',
+    shared: "Shared with the project's folder",
     held: 'It did not pass, so it was not applied: apply it again once fixed, or apply it anyway',
+    heldShare: 'It did not pass, so it was not shared with the project: share again once fixed, or share it anyway',
     applyAnyway: 'Apply anyway',
+    shareAnyway: 'Share anyway',
     confirmApply: 'Confirm, run the commands and apply if they pass',
+    confirmShare: 'Confirm, run the commands and share if they pass',
     applyAnywayAsk: (name) => `The team checks did not pass. Apply @${name}'s result to the folder anyway? The failure is kept.`,
     applyAnywayAskTeam:
       "The team checks did not pass. Apply the team's result from this chat's worktree to the folder anyway? The failure is kept.",
+    shareAnywayAsk: "The team checks did not pass. Share this task's changes with the project folder anyway? The failure is kept.",
     rules: { paths: 'Protected paths', commits: 'Commit format', command: 'Command', preview: 'App preview' },
     change: { added: 'added', changed: 'changed', removed: 'removed' },
     by: (name) => `in @${name}'s turn`,
@@ -2561,6 +2705,7 @@ export const en: Messages = {
       `In the folder "${name}", "${path}" clashes with another name on some systems (they differ only in letter case, or a file and a folder share a name), so it was not attached.`,
     folderPickedEmpty: 'That folder has no files to attach.',
     readFailed: 'Could not read an attached file.',
+    stopOutdated: 'You pressed Stop after this: do it again to go on',
   },
 
   job: {
@@ -2973,11 +3118,37 @@ export const en: Messages = {
       confirm: () => "The lead member's team is ready for you to confirm",
       answer: (agent) => (agent ? `${agent} asked you something` : 'A member asked you something'),
       blocked: (agent) => (agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you"),
-      handback: () => 'The team reached a limit and handed the chat back to you',
+      handback: (_agent, reason) =>
+        reason === 'task-review'
+          ? 'A task is done and waits for your review'
+          : reason === 'budget'
+            ? 'A budget limit was reached and the chat was handed back to you'
+            : 'The team reached a limit and handed the chat back to you',
       adjustments: () => 'The lead member suggested task adjustments',
+      auth: (agent) =>
+        agent ? `${agent} sign-in expired — open Settings to sign in again` : 'A CLI sign-in expired — open Settings to sign in again',
     },
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
+  },
+  budget: {
+    title: 'Soft budget limit',
+    hint: 'Checked before each turn, retry, and scheduled run. Stops and hands the chat back once reached.',
+    costLabel: 'Max cost (USD)',
+    costPlaceholder: 'No limit (e.g. 5.00)',
+    tokensLabel: 'Max total tokens',
+    tokensPlaceholder: 'No limit (e.g. 500000)',
+    coverageNote:
+      'USD tracking covers CLIs that report cost (such as Claude Code, Grok, and OpenCode); token, turn, and time caps still apply to every CLI.',
+    invalidCost: 'Max cost must be between $0.01 and $100,000 USD.',
+    invalidTokens: 'Max tokens must be a whole number of at least 1,000.',
+    scope: {
+      conversation: 'Chat budget',
+      project: 'Project budget',
+      schedule: 'Automation budget',
+    },
+    exceeded: 'Budget reached',
+    unreportedGap: (n: number) => `${n} replies did not report USD cost`,
   },
   homeScreen: {
     title: 'Open on another device',
@@ -3863,7 +4034,7 @@ export const en: Messages = {
         agents: 'Cline has no setting that leaves out custom agents',
         plugins: 'Cline leaves out plugins only one by one, by path; pick them one by one',
         subagents:
-          'its spawn_agent tool; always off below full access, since its subagents run every tool without asking (Cline gives them no approval)',
+          'its spawn_agent and ux_verifier tools; always off below full access, since its subagents run every tool without asking (Cline gives them no approval)',
       },
       opencode: {
         skills:
@@ -4295,6 +4466,28 @@ export const en: Messages = {
       'The lead member gives each new chat a short title from its first message, in the background; a title you changed yourself stays. With groups, this is the same request as sorting.',
     chatTitlesSummary: 'Title each new chat from its first message',
     chatTitlesOn: 'Let the lead member name new chats',
+    leadConfig: {
+      title: 'Agent config',
+      summary: 'MCP servers, skills, hooks, tools, instructions and memory for the lead member alone',
+      hint: "What the lead member's CLI loads by itself in its own runs: designing and reviewing teams, Approve for me, naming chats, tidying memory, drafts and built-in skills. Team members keep their account's choices. Suggestions to explore, a project board's proposed changes and a project folder's plan always leave all of it out.",
+      enable: 'Customize agent config for the lead member only',
+      noSwitches: (cli: string) =>
+        `Harness Relay cannot leave out or turn on what ${cli} loads by itself: the lead member runs with the CLI's own setup.`,
+      inheritDefault: (cli: string) => `Currently inheriting ${cli}’s account settings (nothing left out).`,
+      inheritSummary: (cli: string, off: number, on: number) =>
+        `Currently inheriting ${cli}’s account settings (${[off && `${off} left out`, on && `${on} turned on`].filter(Boolean).join(', ')}).`,
+      offHint:
+        '“Leave out” applies only to the lead member’s runs: regular team members and the CLI’s own settings files are not affected. Save at the bottom of this card to apply.',
+      featuresHint:
+        'Applies only to the lead member’s runs: regular team members and the CLI’s own settings stay as they are. Save at the bottom of this card to apply.',
+      readOnlySubagents:
+        'Background lead member runs are read-only, so Harness Relay always keeps subagents and workflows off for this CLI on them.',
+      workflowsNote: {
+        claude:
+          "Off by default. Only the built-in doctor's turn in a chat can run one: it asks you with an approval card first (with full access it runs one unasked). The lead member's background runs never turn workflows on. One workflow can run a dozen subagents at once and use many tokens.",
+        grok: "Off by default, and always off in the lead member's background runs, which are read-only. Once on, only the built-in doctor in a chat with full access can run background workflows and deep research, which can use many tokens.",
+      },
+    },
     saveFirst: 'Save your changes first (Save, at the bottom of this card).',
     leadNotReady: (p) => `${p} is not available right now; sign in first or pick another member.`,
     leadNoBackend: (p) => `${p} needs a model. Set one up under Settings → Members → Model connections or pick another member.`,
@@ -4318,7 +4511,7 @@ export const en: Messages = {
       apps: 'Connect mail, calendars and files to your chats.',
       notifications: 'Hear when the team is done, or needs you to decide.',
       appearance: 'Pick the language and light or dark.',
-      advanced: 'Voice input, sandboxes, Labs, environment variables and other things you rarely change.',
+      advanced: 'Voice input, sandboxes, Labs and other things you rarely change.',
     },
     /** Settings' search (settingsSearch.ts): above the categories, its results in place of the category shown. */
     search: {
@@ -4330,8 +4523,9 @@ export const en: Messages = {
       none: (query: string) => `No settings match “${query}”. Try another word, or pick a category.`,
       /** The sentence of the cards that have none of their own. */
       hints: {
-        member: 'Install or update it, sign in and accounts, API keys, default model and reasoning effort, executable.',
-        openAgent: 'Install or update it, the model connection it uses, its default model and its own settings.',
+        member:
+          'Install or update it, sign in and accounts, API keys, default model and reasoning effort, per-turn limits, executable, environment variables.',
+        openAgent: 'Install or update it, the model connection it uses, its default model, turn limits and its own settings.',
         homeScreen: 'Open Harness Relay on a phone or tablet, as it runs on this computer, and add it to the Home Screen.',
       },
       /** Other words each one is found by (not shown), separated by commas: words people type. */
@@ -4342,9 +4536,12 @@ export const en: Messages = {
         longTerm: 'memory, remember, forget, notes',
         suggestions: 'suggest, explore, ideas, topics, inbox, auto explore',
         focus: 'key points, conclusion, summary, digest, fold, collapse, full reply, reading, TL;DR',
+        config:
+          'lead config, agent config, mcp, mcp server, skill, skills, hook, hooks, tool, tools, memory, instructions, plugins, subagents, override, custom',
         member:
-          'sign in, sign out, log in, login, log out, logout, account, API key, token, model, reasoning effort, executable, path, install, update, roll back, usage, plan, quota, credits, limits, subagents',
+          'sign in, sign out, log in, login, log out, logout, account, API key, token, model, reasoning effort, executable, path, environment variables, env, install, update, roll back, usage, plan, quota, credits, limits, subagents',
         openAgent: 'open source, open agent, model connection, endpoint, install, update, model, steps',
+        memberLimit: 'cost limit, per-turn limit, session limit, USD, steps, cap, budget',
         backends:
           'model connections, endpoint, API key, provider, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI-compatible, local model, context window',
         apps: 'common apps, connect, integrations, services, connectors',
@@ -4377,7 +4574,7 @@ export const en: Messages = {
         hooks: 'hooks, tool calls, before, after, commands',
         checks: 'team checks, checks, protected paths, commit format, tests, lint',
         sandboxes: 'sandbox, isolation, security, permissions, bubblewrap, AppArmor, Seatbelt',
-        env: 'environment variables, env, variables, API keys, PATH',
+        env: 'environment variables, env, variables, PATH',
         limits:
           'runtime limits, customize, team size, timeout, turn timeout, auto-team, auto-fix, max accounts, background jobs, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, retry, retries, model switch, fallback model, restart, resume, continue, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES',
         handoffs: 'secrets, passwords, tokens, fixed commands, commands',
@@ -4425,6 +4622,7 @@ export const en: Messages = {
       apiKey: 'Using an API key',
       loggedIn: 'Signed in',
       notLoggedIn: 'Not signed in',
+      signInExpired: 'Sign-in expired',
       unknown: 'Status unknown',
       openReady: 'Ready',
       openNotReady: 'Not ready',
@@ -4626,6 +4824,11 @@ export const en: Messages = {
     defaults: 'Default model and reasoning effort',
     defaultsHint: (p) =>
       `Used when a member of this account (or the lead member, when it runs as this account) leaves its model / effort on "Default"; choose "CLI default" here too to leave it to ${p}'s own settings in this account's folder. Each account has its own.`,
+    defaultLimitHint: (p) =>
+      `Used when a ${p} member of this account leaves its own limit unset in Team settings; leave empty for no limit.`,
+    defaultLimitHintOpen: (p) => `Used when a ${p} member leaves its own limit unset in Team settings; leave empty for no limit.`,
+    defaultLimitBad: (min, max, whole) =>
+      `The limit must be ${whole ? 'a whole number' : 'a number'} from ${min} to ${max}, or empty for none.`,
     modelsError: (e) => `Could not get the model list from the CLI: ${e}`,
     cliDefault: (v) => `CLI default: ${v}`,
     unknown: 'unknown',
@@ -4771,7 +4974,7 @@ export const en: Messages = {
       title: 'Each CLI gets only its own keys',
       body: "A model provider's key in the environment Harness Relay was started with goes only to that provider's own CLI (versions before this one gave every CLI all of them). These are not passed on now:",
       item: (cli, names) => `${cli}: ${names}`,
-      hint: "If a member needs one of them (say the project's tests call OpenAI), add it back for that member's CLI in Settings → Advanced → Environment variables. This notice shows only once.",
+      hint: "If a member needs one of them (say the project's tests call OpenAI), add it back under Environment variables in that member's card in Settings → Members. This notice shows only once.",
       open: 'Open Settings',
       ok: 'OK',
     },
@@ -4779,12 +4982,20 @@ export const en: Messages = {
 
   runtimeLimits: {
     title: 'Runtime limits',
-    hint: 'Adjust the limits that shape team size, turn timeouts, automatic check fixes, recovery from failures and background jobs on the fly. Saved values take effect immediately without restarting the server and override startup environment variables.',
+    hint: "Adjust the limits that shape team size, turn timeouts, automatic check fixes, recovery from failures, automations' retries and reminders, and background jobs on the fly. Saved values take effect immediately without restarting the server and override startup environment variables.",
     groups: {
       team: 'Teams & turns',
       recovery: 'Failures & restarts',
+      automations: 'Automations',
       jobs: 'Background jobs',
     },
+    groupHints: {
+      team: 'Team size, turn time limit, check fixes, accounts',
+      recovery: 'Retries, model switches, carrying on after a restart, silent turns, long chats',
+      automations: 'Failed events sent again, and the reminder while it waits for you',
+      jobs: 'How many at once, how long, wakes in a row',
+    },
+    groupNeedsFix: 'A value needs fixing',
     sources: {
       saved: 'Custom',
       env: 'From env',
@@ -4854,6 +5065,36 @@ export const en: Messages = {
           'How many times in a row a reply cut off when Harness Relay stopped (a restart, an update, a crash) carries on by itself once it starts again. 0: it waits for you to Continue.',
         unit: 'times',
       },
+      turnHeartbeatMinutes: {
+        label: 'Silence before a turn is tried again',
+        description:
+          "How long a member's CLI may go without a word before its turn is taken for stuck, stopped and tried again. A command it runs, and an approval or a hand-over waiting for you, do not count. 0 turns it off.",
+        unit: 'min',
+      },
+      freshHistoryMaxChars: {
+        label: 'Chat history for a new session',
+        description:
+          'How much of the chat a member starting a new session (a new member, a switched model) reads as it was written; the older messages reach it as a short summary. 0 sends the whole chat.',
+        unit: 'chars',
+      },
+      eventRetries: {
+        label: "Automatic retries of an automation's event",
+        description:
+          "How many times an automation's event or webhook call is sent again when its run failed by itself. A run you stopped, or one waiting for your answer, is never sent again. Applies to events that arrive after you save. 0 turns retries off.",
+        unit: 'times',
+      },
+      eventRetryMinutes: {
+        label: 'Wait before an event is sent again',
+        description:
+          'How long after its run failed an event is sent again the first time; each later time waits five times as long (2 minutes, then 10, by default).',
+        unit: 'min',
+      },
+      pauseReminderHours: {
+        label: 'Reminder while an automation waits for you',
+        description:
+          "How long an automation's run in its own chat may wait for your answer before you are reminded, once: in that chat, by a notification and in the inbox. Its next times are skipped while it waits. An automation that starts a new chat each time is not reminded: its next times go on in new chats. 0 turns the reminder off.",
+        unit: 'hours',
+      },
     },
     rangeDefault: (min, max, def) => `Range ${min}–${max} · default ${def}`,
     rangeWithEnv: (min, max, envVal, def) => `Range ${min}–${max} · startup env ${envVal} (default ${def})`,
@@ -4920,12 +5161,12 @@ export const en: Messages = {
       },
       {
         title: 'Get a member ready',
-        body: 'Add any member in Settings (install or sign in); open-source ones need an API key or endpoint. The lead member keeps long-term memory and suggests topics. Search settings finds any setting.',
+        body: 'Add any member in Settings; open-source ones need a model connection. The lead member keeps long-term memory, suggests topics and has its own agent config. Search settings finds any setting.',
         action: 'Open Settings',
       },
       {
         title: 'Start a chat',
-        body: 'Type a request, tap an example, or start meeting notes; folders and access sit in More settings. Use local or cloud voice input or attach files, then send; branch from any reply.',
+        body: 'Ask a question, tap an example or start meeting notes. Set folders and access in More settings, cap a member read-only in Team settings, use local or cloud voice input or attach files.',
         action: 'Start a new chat',
       },
       {
@@ -4939,7 +5180,7 @@ export const en: Messages = {
       },
       {
         title: 'Projects',
-        body: 'Choose New project in New chat’s menu or Make it a project in a group’s ⋯. Open the project to check progress, search cards and messages, and handle requests from members.',
+        body: 'Choose New project in New chat’s menu or Make it a project in a group’s ⋯. Track verified cards, set a project budget, and handle requests from members.',
       },
       {
         title: 'Open on another device',
@@ -4948,7 +5189,7 @@ export const en: Messages = {
       },
       {
         title: 'Automations',
-        body: 'Give the team a task on a schedule, or when something happens: a new mail, a new pull request and more.',
+        body: 'Give the team a task on a schedule, or when something happens: a new mail, a pull request and more. Add a soft budget limit in More settings to cap unattended spend.',
         action: 'New automation',
       },
       {

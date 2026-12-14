@@ -4,6 +4,7 @@ import {
   PROVIDER_LABEL,
   TEAM_WORKTREE,
   cwdsOf,
+  effectiveMemberPermission,
   pendingPlan,
   permissionLevel,
   PREVIEW_NOT_READY,
@@ -24,6 +25,7 @@ import {
   type SkillRequest,
 } from '../../shared/types';
 import { api, ApiError, orCreateCwd, type AttachmentUpload } from '../api';
+import { sendsAgainPlain } from '../followUpRoute';
 import {
   DealtReplies,
   filePreviewTarget,
@@ -139,10 +141,13 @@ import { questionUsage } from '../questionUsage';
 import { QueueTray } from './QueueTray';
 import { RoleText } from './RoleText';
 import { TeamEditor, teamProblems, type Team } from './TeamEditor';
+import { BudgetBadge, BudgetFields } from './BudgetFields';
+import { budgetToDraft, parseBudgetDraft, sameBudget } from '../budget';
 import { TeamReviser } from './TeamReviser';
 import { useDialog } from './useDialog';
 import { Loading } from './Loading';
 import { placeFiles } from '../filePlaces';
+import { sendsStop } from '../stopMarks';
 import { DialogClose } from './DialogShell';
 import type { FilePlace } from './ResultCard';
 
@@ -225,6 +230,8 @@ function reducer(s: State, e: ServerEvent): State {
           worktrees: e.worktrees,
           pause: e.pause,
           schedule: e.schedule,
+          budget: e.budget,
+          budgetStatuses: e.budgetStatuses,
         },
       };
   }
@@ -517,6 +524,7 @@ export function ChatView({
   /** The conversation is gone (deleted): stop reconnecting. */
   const [gone, setGone] = useState(false);
   const [teamOpen, setTeamOpen] = useState(false);
+  const [teamFocusBudget, setTeamFocusBudget] = useState(false);
   // Open at once for a webhook New automation made with it: the drawer shows its token, once.
   const [scheduleOpen, setScheduleOpen] = useState(() => handedHook(id) !== undefined);
   /** A schedule a reply proposed, opened in the schedule drawer to be changed before saving it. */
@@ -1091,11 +1099,22 @@ export function ChatView({
     if (!c) return;
     try {
       if (agentId === TEAM_WORKTREE && projectFolderRef.current) {
-        // Shared as the board's Share is: what looked like a secret shown first, and shared only if the user says so.
+        // Shared as the board's Share is: secrets, check-config drift and failed team checks each ask before override.
         const k = tRef.current.taskGroup;
-        let r = await api.shareWithProject(c.id);
-        if (r.status === 'refused' && r.reason === 'secret' && confirm(k.shareAnyway(r.detail ?? '')))
-          r = await api.shareWithProject(c.id, true);
+        let opts: { force?: boolean; skipChecks?: boolean; confirmChecks?: boolean } = {};
+        let r = await api.shareWithProject(c.id, opts);
+        if (r.status === 'refused' && r.reason === 'secret' && confirm(k.shareAnyway(r.detail ?? ''))) {
+          opts = { ...opts, force: true };
+          r = await api.shareWithProject(c.id, opts);
+        }
+        if (r.status === 'refused' && r.reason === 'check-config' && confirm(tRef.current.checks.confirmRunAsk(r.detail ?? ''))) {
+          opts = { ...opts, confirmChecks: true };
+          r = await api.shareWithProject(c.id, opts);
+        }
+        if (r.status === 'refused' && r.reason === 'checks' && confirm(k.shareAnywayChecks(r.detail ?? ''))) {
+          opts = { ...opts, skipChecks: true };
+          r = await api.shareWithProject(c.id, opts);
+        }
         return r.status === 'shared' ? k.part.shared(r.files?.length ?? 0) : k.part.notShared[r.reason ?? 'nothing'];
       }
       await api.applyAgent(c.id, agentId);
@@ -1293,7 +1312,20 @@ export function ChatView({
   }, []);
   const onApplyAnyway = useCallback(async (agentId: string, how: 'force' | 'confirm') => {
     const c = convRef.current;
-    if (c) await api.applyAgent(c.id, agentId, how === 'force' ? { force: true } : { confirm: true });
+    if (!c) return;
+    if (agentId === TEAM_WORKTREE && projectFolderRef.current) {
+      const k = tRef.current.taskGroup;
+      let opts: { force?: boolean; skipChecks?: boolean; confirmChecks?: boolean } =
+        how === 'force' ? { skipChecks: true } : { confirmChecks: true };
+      let r = await api.shareWithProject(c.id, opts);
+      if (r.status === 'refused' && r.reason === 'secret' && confirm(k.shareAnyway(r.detail ?? ''))) {
+        opts = { ...opts, force: true };
+        r = await api.shareWithProject(c.id, opts);
+      }
+      if (r.status === 'refused') throw new Error(k.part.notShared[r.reason ?? 'failed']);
+      return;
+    }
+    await api.applyAgent(c.id, agentId, how === 'force' ? { force: true } : { confirm: true });
   }, []);
   const onFixChecks = useCallback(async (messageId: string, agentId: string) => {
     const c = convRef.current;
@@ -1427,6 +1459,16 @@ export function ChatView({
     }
   }, [taskGroupId, id]);
 
+  const onApproveTask = useCallback(async () => {
+    setError('');
+    try {
+      await api.approveTask(id);
+      onChangedRef.current();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [id]);
+
   const { conv, running, active, command, held } = state;
   if (!conv) return <div className="page-center muted">{error || <Loading page />}</div>;
 
@@ -1467,6 +1509,8 @@ export function ChatView({
     blocked: replyBlocksGoal(lastAgentReply),
     reason: activeHandBack ? handBackOf(activeHandBack) : undefined,
   });
+  // The task's finished work waits for the user's review: approved from its note, the project goes on.
+  const canApproveTask = Boolean(taskGroup && connected && !running && activeHandBack && handBackOf(activeHandBack) === 'task-review');
   // The lead agent is designing the team: what the user sends meanwhile waits for the confirmed team.
   const designing = running && conv.messages.some((m) => m.plan?.status === 'planning' && m.status === 'streaming');
   // The lead agent is reviewing the team's replies: what the user sends meanwhile stops the review and goes now.
@@ -1554,18 +1598,23 @@ export function ChatView({
           : undefined))
       : undefined;
 
-  const send = async (text: string, attachments: AttachmentUpload[], interrupt = false, followUp?: string, skills?: SkillRequest[]) => {
+  const send = async (
+    text: string,
+    attachments: AttachmentUpload[],
+    interrupt = false,
+    followUp?: string,
+    skills?: SkillRequest[],
+    since?: number,
+  ) => {
     setError('');
     try {
       stick.current = true;
       try {
-        await api.send(conv.id, text, attachments, interrupt, followUp, skills);
+        await api.send(conv.id, text, attachments, interrupt, followUp, skills, since);
       } catch (e) {
-        // The member who answered last, by default (not a reply the user picked), and the team started
-        // something meanwhile (an automation, an automatic fix): sent as an ordinary message, it queues.
-        // Never skills: they are for their members now, or not at all (the box keeps them).
-        if (!(e instanceof ApiError && e.status === 409 && followUp && followUp !== 'team' && !followUpChoice && !skills)) throw e;
-        await api.send(conv.id, text, attachments, interrupt);
+        // Sent as an ordinary message, it queues, when the team started something meanwhile (`sendsAgainPlain()`).
+        if (!sendsAgainPlain(e, followUp, Boolean(followUpChoice), Boolean(skills))) throw e;
+        await api.send(conv.id, text, attachments, interrupt, undefined, undefined, since);
       }
       setFollowUpChoice(undefined);
       // A new question: where the user left off last time no longer says what is new.
@@ -1749,16 +1798,21 @@ export function ChatView({
             }}
           >
             {waitingForTeam && <span className="team-chip auto-chip">✦ {t.chat.autoTeam}</span>}
-            {conv.agents.map((a) => (
-              <span
-                key={a.id}
-                className={`team-chip ${active.includes(a.id) ? 'speaking' : ''}`}
-                style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}
-                title={`${PROVIDER_LABEL[a.provider]}${modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}\n${a.role}`}
-              >
-                <span className="avatar sm">{initials(a.name)}</span>@{a.name}
-              </span>
-            ))}
+            {conv.agents.map((a) => {
+              const mPerm = effectiveMemberPermission(conv.settings.permission, a.permission);
+              const capped = mPerm !== conv.settings.permission;
+              return (
+                <span
+                  key={a.id}
+                  className={`team-chip ${active.includes(a.id) ? 'speaking' : ''}`}
+                  style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}
+                  title={`${PROVIDER_LABEL[a.provider]}${modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}${capped ? ` · ${t.permissions[mPerm].label}` : ''}\n${a.role}`}
+                >
+                  <span className="avatar sm">{initials(a.name)}</span>@{a.name}
+                  {capped && <span className="muted small"> · {t.permissions[mPerm].label}</span>}
+                </span>
+              );
+            })}
           </div>
           <div className="chat-head-badges">
             {task && (
@@ -1798,6 +1852,22 @@ export function ChatView({
                 </span>
               </button>
             )}
+            {conv.budgetStatuses?.map((bs) => (
+              <BudgetBadge
+                key={bs.scope}
+                status={bs}
+                onClick={
+                  bs.scope === 'schedule'
+                    ? () => setScheduleOpen(true)
+                    : bs.scope === 'conversation'
+                      ? () => {
+                          setTeamFocusBudget(true);
+                          setTeamOpen(true);
+                        }
+                      : undefined
+                }
+              />
+            ))}
           </div>
         </div>
       </header>
@@ -1919,6 +1989,7 @@ export function ChatView({
                 msg={m}
                 convId={conv.id}
                 cwd={conv.settings.cwd}
+                permission={conv.settings.permission}
                 agents={conv.agents}
                 mentionNames={mentionNames}
                 showRound={conv.settings.mode !== 'relay' && conv.settings.rounds > 1}
@@ -1976,6 +2047,7 @@ export function ChatView({
                     : undefined
                 }
                 onReadTaskMessages={canReadTaskNow && activeHandBack?.id === m.id ? onReadTaskMessages : undefined}
+                onApproveTask={canApproveTask && activeHandBack?.id === m.id ? onApproveTask : undefined}
                 onLeadReview={onLeadReview}
                 latestChecks={m.checks ? m.id === latestChecksId : undefined}
                 onRecheckChecks={onRecheckChecks}
@@ -2109,7 +2181,7 @@ export function ChatView({
         <QueueTray
           queue={conv.queue ?? []}
           state={awaitingConfirm || designing ? 'confirm' : reviewing ? 'review' : running ? 'busy' : checksHeld ? 'checks' : 'stopped'}
-          onSendNow={() => send('', [], running)}
+          onSendNow={() => send('', [], sendsStop(true, { running, locked: awaitingConfirm || designing, reviewing }))}
           onWithdraw={withdraw}
         />
         <Composer
@@ -2163,6 +2235,7 @@ export function ChatView({
           onSend={send}
           loadSkills={loadSkills}
           onStop={() => api.stop(conv.id).catch((e: Error) => setError(e.message))}
+          chatId={conv.id}
           onContinue={() => send('', [])}
           restore={restore}
           attachFile={attachFile}
@@ -2208,7 +2281,11 @@ export function ChatView({
           running={running}
           reviewing={reviewing}
           leadText={leadText}
-          onClose={() => setTeamOpen(false)}
+          focusBudget={teamFocusBudget}
+          onClose={() => {
+            setTeamOpen(false);
+            setTeamFocusBudget(false);
+          }}
           onError={setError}
         />
       )}
@@ -2384,6 +2461,7 @@ function TeamDrawer({
   onClose,
   onError,
   inProject,
+  focusBudget,
 }: {
   conv: Conversation;
   providers: ProviderStatus[];
@@ -2391,6 +2469,8 @@ function TeamDrawer({
   running: boolean;
   /** The chat works in a folder of a project's: Full access asks first. */
   inProject?: boolean;
+  /** Scroll to and focus the soft budget limit input when opened from the header budget badge. */
+  focusBudget?: boolean;
   /** The team has answered and the lead agent reviews its replies. */
   reviewing: boolean;
   leadText: string;
@@ -2409,6 +2489,9 @@ function TeamDrawer({
   /** The team as it was when the draft was copied from it. */
   const [base, setBase] = useState<Team>(current);
   const [team, setTeam] = useState<Team>(current);
+  const [budgetDraft, setBudgetDraft] = useState(() => budgetToDraft(conv.budget));
+  const parsedBudget = parseBudgetDraft(budgetDraft);
+  const budgetChanged = !parsedBudget.error && !sameBudget(parsedBudget.value, conv.budget);
   const [checksEditorVersion, setChecksEditorVersion] = useState(0);
   const [saving, setSaving] = useState(false);
   /** The lead agent is changing the team at the user's request. */
@@ -2419,7 +2502,15 @@ function TeamDrawer({
   const members = !conv.settings.autoTeam || current.agents.length > 0;
   const problems = teamProblems(team, t, { members, maxAgents: maxTeamAgents });
   const dialog = useRef<HTMLElement>(null);
+  const budgetInputRef = useRef<HTMLInputElement>(null);
   useDialog(dialog, onClose);
+  useEffect(() => {
+    if (!focusBudget) return;
+    requestAnimationFrame(() => {
+      budgetInputRef.current?.scrollIntoView({ block: 'center' });
+      budgetInputRef.current?.focus();
+    });
+  }, [focusBudget]);
 
   // The team can change while the drawer is open (e.g. the lead agent designs it): follow it until
   // the user edits; after that, saving would overwrite it, so ask to reload first.
@@ -2430,24 +2521,32 @@ function TeamDrawer({
   const reload = useCallback(() => {
     setBase(current);
     setTeam(current);
+    setBudgetDraft(budgetToDraft(conv.budget));
     // The checks editor keeps its own text and unfinished rows until the draft is reloaded.
     setChecksEditorVersion((version) => version + 1);
-  }, [current]);
+  }, [current, conv.budget]);
   useEffect(() => {
     if (status === 'refresh') reload();
   }, [status, reload]);
 
+  const budgetOnly = running && !proposed && budgetChanged && JSON.stringify(base) === JSON.stringify(team);
+
   const save = async () => {
+    if (parsedBudget.error) return;
     setSaving(true);
     try {
-      if (reviewOnly) {
+      if (reviewOnly || budgetOnly) {
         if (switches.includes('leadReview')) await api.setLeadReview(conv.id, Boolean(team.settings.leadReview));
         if (switches.includes('steer')) await api.setSteer(conv.id, Boolean(team.settings.steer));
+        if (budgetChanged) await api.updateConversation(conv.id, { budget: parsedBudget.value ?? null });
         onClose();
         return;
       }
       // While the lead agent has not designed a team yet, only the settings can change.
-      const change = members ? { agents: team.agents, settings: team.settings } : { settings: team.settings };
+      const change = {
+        ...(members ? { agents: team.agents, settings: team.settings } : { settings: team.settings }),
+        ...(budgetChanged ? { budget: parsedBudget.value ?? null } : {}),
+      };
       await orCreateCwd(
         (createCwd) => api.updateConversation(conv.id, { ...change, createCwd }),
         (missing) => confirm(t.chat.confirmCreateCwd(missing)),
@@ -2510,6 +2609,15 @@ function TeamDrawer({
             inProject={inProject}
             onDrafting={setChecksDrafting}
             checksEditorVersion={checksEditorVersion}
+            beforeChecks={
+              <BudgetFields
+                value={budgetDraft}
+                onChange={setBudgetDraft}
+                disabled={revising}
+                error={parsedBudget.error}
+                costInputRef={budgetInputRef}
+              />
+            }
           />
         </fieldset>
         <footer className="drawer-foot">
@@ -2534,7 +2642,14 @@ function TeamDrawer({
           </button>
           <button
             className="primary"
-            disabled={saving || revising || checksDrafting || status === 'conflict' || (!reviewOnly && (running || problems.length > 0))}
+            disabled={
+              saving ||
+              revising ||
+              checksDrafting ||
+              Boolean(parsedBudget.error) ||
+              status === 'conflict' ||
+              (!(reviewOnly || budgetOnly) && (running || problems.length > 0))
+            }
             onClick={save}
           >
             {t.common.save}

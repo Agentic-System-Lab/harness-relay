@@ -290,6 +290,8 @@ test('converting a group with existing chats plans and adjusts tasks using the g
 
   await (await rowMenu(page, group)).getByRole('menuitem', { name: en.taskGroup.make }).click();
   const dialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Mobile App') });
+  // A group with chats: what they hold may reach the other chats' members, said first.
+  await expect(dialog.getByRole('note')).toHaveText(en.taskGroup.makeRisk);
   // Non-empty group offers review (default) and manual, never auto-start without review.
   await expect(dialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.convertReview.label) })).toBeChecked();
   await expect(dialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.convertManual.label) })).toBeVisible();
@@ -350,6 +352,8 @@ test('converting a group supports manual start (empty or non-empty) and preserve
   const emptyId = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Empty Group')!.id;
   await (await rowMenu(page, emptyGroup)).getByRole('menuitem', { name: en.taskGroup.make }).click();
   const emptyDialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Empty Group') });
+  // No chats in it: nothing to warn about.
+  await expect(emptyDialog.getByRole('note')).toHaveCount(0);
   await expect(emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.review.label) })).toBeChecked();
   await expect(emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.auto.label) })).toBeVisible();
   await emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.manual.label) }).check();

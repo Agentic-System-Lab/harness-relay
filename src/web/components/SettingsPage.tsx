@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import {
+  AGENT_LIMITS,
   LANGS,
   MAX_ACCOUNT_LABEL,
   OPEN_PROVIDERS,
@@ -7,16 +8,20 @@ import {
   PROVIDER_LABEL,
   SANDBOX_TERMINAL_SUPPORT,
   accountUsable,
+  agentLimitValid,
   catalogFor,
   cwdsOf,
   keyOnlyAccount,
   inheritedEffort,
   isEndpointCli,
   isOpenProvider,
+  sameLeadNative,
   type AccountStatus,
+  type AgentLimits,
   type CliInstallView,
   type Lang,
   type LeadAgentSettings,
+  type LeadNativeConfig,
   type LoginMethod,
   type LoginSessionView,
   type MemorySettings,
@@ -34,7 +39,16 @@ import {
 } from '../../shared/types';
 import { api, orCreateCwd } from '../api';
 import { LANG_NAMES, useI18n, useT, type Messages } from '../i18n';
-import { changes, leadCardShown } from '../leadCard';
+import {
+  changes,
+  leadCardShown,
+  leadConfigurable,
+  leadNativeCounts,
+  leadUpdate,
+  switchLeadNative,
+  toggleLeadNative,
+  type KeptLeadNative,
+} from '../leadCard';
 import { useLimits } from '../limits';
 import { setThemeChoice, THEMES, useThemeChoice } from '../theme';
 import {
@@ -54,7 +68,16 @@ import {
   type SettingsReturn,
 } from '../route';
 import { hasNativePanel, hasSubagents } from '../native';
-import { LEAD_ROWS, entryHref, entryShown, searchSettings, settingsEntries, type SettingsEntry } from '../settingsSearch';
+import {
+  LEAD_ROWS,
+  envAnchor,
+  entryHref,
+  entryShown,
+  limitAnchor,
+  searchSettings,
+  settingsEntries,
+  type SettingsEntry,
+} from '../settingsSearch';
 import { browserStorage, saveFocusReading } from '../focus';
 import { SettingsSearchField, SettingsSearchResults } from './SettingsSearch';
 import { CliFeatures } from './CliFeatures';
@@ -154,20 +177,29 @@ export function SettingsPage({
   const [langFailed, setLangFailed] = useState<Lang | null>(null);
   const [backendsTick, setBackendsTick] = useState(0);
   const returnText = settingsReturn?.page === 'new' ? t.newChat : t.newSchedule;
+  // New project's page has a draft to return to, or the project (or its first chat) it made meanwhile.
+  const returnLabel = settingsReturn?.createdId
+    ? settingsReturn.createdProject
+      ? t.taskGroup.openCreated
+      : settingsReturn.page === 'newProject'
+        ? t.newChat.openCreated
+        : returnText.openCreated
+    : settingsReturn?.page === 'newProject'
+      ? t.taskGroup.returnToDraft
+      : returnText.returnToDraft;
   // Above the categories, whichever one shows: back to the draft that came here (8.5).
   const draftLink = settingsReturn && (
     <a
       className="settings-return-draft"
       href={hashFor(
         settingsReturn.createdId
-          ? { page: 'chat', id: settingsReturn.createdId }
+          ? { page: settingsReturn.createdProject ? 'task' : 'chat', id: settingsReturn.createdId }
           : settingsReturn.page === 'new'
             ? { page: 'new', ...(settingsReturn.group ? { group: settingsReturn.group } : {}) }
             : { page: settingsReturn.page },
       )}
     >
-      <span aria-hidden="true">{settingsReturn.createdId ? '→' : '‹'}</span>{' '}
-      <span aria-live="polite">{settingsReturn.createdId ? returnText.openCreated : returnText.returnToDraft}</span>
+      <span aria-hidden="true">{settingsReturn.createdId ? '→' : '‹'}</span> <span aria-live="polite">{returnLabel}</span>
     </a>
   );
   const theme = useThemeChoice();
@@ -364,7 +396,7 @@ export function SettingsPage({
 
   // The settings that match the search, of those the page shows now.
   const entries = useMemo(() => settingsEntries(t), [t]);
-  const envShown = envClis(settings).length > 0;
+  const envShown = Boolean(settings?.providers.some((p) => !isOpenProvider(p.provider) && p.environment));
   const hits = useMemo(
     () => searchSettings(entries, query).filter((entry) => entryShown(entry, { settings: loaded, env: envShown })),
     [entries, query, loaded, envShown],
@@ -476,6 +508,7 @@ export function SettingsPage({
                   chatTitles={settings.chatTitles}
                   focusReading={settings.focusReading}
                   providers={providers}
+                  providerSettings={settings.providers}
                   catalog={catalog}
                   onSettings={setSettings}
                 />
@@ -510,6 +543,7 @@ export function SettingsPage({
                     onCliChanged={cardChanged}
                     onSettings={setSettings}
                     onRefresh={() => cliChanged()}
+                    onDefaults={() => refreshProviders()}
                   />
                 ))}
               </div>
@@ -614,7 +648,6 @@ export function SettingsPage({
 
               <ToolsCard part="tools" tools={tools} activeApps={false} settings={settings} />
               <SandboxSetupCard />
-              {settings && <EnvCard settings={settings} onSettings={setSettings} />}
               <LimitsCard />
               <HandoffsCard />
               {settings && <SessionsCard settings={settings} onSettings={setSettings} onHomeChanged={() => void refreshProviders(true)} />}
@@ -797,28 +830,6 @@ function MembersOverview({
 }
 
 /**
- * The environment variables each member's CLI is given beyond its own (9.2: under Advanced, off the
- * members' cards): one fold per CLI with a sign-in.
- */
-/** The CLIs with environment variables to pass on: the Environment variables card shows only with one. */
-const envClis = (settings: SettingsView | null) => settings?.providers.filter((p) => !isOpenProvider(p.provider) && p.environment) ?? [];
-
-function EnvCard({ settings, onSettings }: { settings: SettingsView; onSettings: (s: SettingsView) => void }) {
-  const t = useT();
-  const clis = envClis(settings);
-  if (!clis.length) return null;
-  return (
-    <section className="card" id={sectionId('env')}>
-      <SectionTitle section="env">{t.agentEnv.cardTitle}</SectionTitle>
-      <p className="muted small">{t.agentEnv.cardHint}</p>
-      {clis.map((p) => (
-        <AgentEnvSettings key={p.provider} provider={p.provider} view={p.environment!} onSettings={onSettings} titled />
-      ))}
-    </section>
-  );
-}
-
-/**
  * The agent that designs the team in auto-team conversations, and what it does besides, each on unless turned off
  * here, a folded row each: naming new chats (`ChatTitlesSection`), long-term memory (`LongTermMemorySection`),
  * suggestions to explore (`SuggestionsSection`) and focus reading (`FocusReadingSection`). One Save, at the card's bottom right, saves all of it together:
@@ -829,6 +840,7 @@ function LeadCard({
   chatTitles,
   focusReading,
   providers,
+  providerSettings,
   catalog,
   onSettings,
 }: {
@@ -838,6 +850,7 @@ function LeadCard({
   /** Whether chats open in focus reading, as saved (its row's draft until the card's Save). */
   focusReading: boolean;
   providers: ProviderStatus[];
+  providerSettings: ProviderSettingsView[];
   catalog: ProviderModels[];
   onSettings: (s: SettingsView) => void;
 }) {
@@ -857,10 +870,15 @@ function LeadCard({
   const [suggestionsSaved, setSuggestionsSaved] = useState<SuggestionsView>();
   /** The model and effort picked for each CLI while switching between them, so switching back restores them. */
   const kept = useRef<Partial<Record<Provider, ModelChoice>>>({});
+  /** The lead-only native config draft picked for each CLI while switching between them. */
+  const keptNative = useRef<KeptLeadNative>({});
   // Saving any other setting returns a new (equal) lead object: keep the user's unsaved edits then.
-  useEffect(() => setLead(saved), [saved.provider, saved.model, saved.effort, saved.account]);
+  const savedNativeKey = JSON.stringify(saved.native ?? null);
+  useEffect(() => setLead(saved), [saved.provider, saved.model, saved.effort, saved.account, savedNativeKey]);
 
   const status = providers.find((p) => p.provider === lead.provider);
+  const ps = providerSettings.find((p) => p.provider === lead.provider);
+  const accountSettings = ps?.accounts.find((a) => a.id === (lead.account ?? '')) ?? ps?.accounts[0];
   // As its account runs it: that account's models and defaults.
   const pm = catalogFor(catalog, lead.provider, lead.account);
   const account = accountOf(status, lead.account);
@@ -868,7 +886,8 @@ function LeadCard({
     lead.provider === saved.provider &&
     (lead.model ?? '') === (saved.model ?? '') &&
     (lead.effort ?? '') === (saved.effort ?? '') &&
-    (lead.account ?? '') === (saved.account ?? '');
+    (lead.account ?? '') === (saved.account ?? '') &&
+    sameLeadNative(lead.native, saved.native);
   const unchanged = leadUnchanged && titles === chatTitles && focus === focusReading && !changes(memoryDraft) && !changes(suggestionsDraft);
 
   const [savedShown, flashSaved] = useSavedNote();
@@ -880,7 +899,7 @@ function LeadCard({
     try {
       if (!leadUnchanged || titles !== chatTitles || focus !== focusReading) {
         const view = await api.updateSettings({
-          ...(leadUnchanged ? {} : { lead }),
+          ...(leadUnchanged ? {} : { lead: leadUpdate(lead) }),
           ...(titles !== chatTitles ? { chatTitles: titles } : {}),
           ...(focus !== focusReading ? { focusReading: focus } : {}),
         });
@@ -915,9 +934,11 @@ function LeadCard({
         value={lead.provider}
         label={t.settings.lead}
         onPick={(p) => {
+          const own = switchLeadNative(keptNative.current, lead.provider, lead.native, p);
+          keptNative.current = own.kept;
           const next = switchProvider(lead, p, kept.current);
           kept.current = next.kept;
-          setLead(next.value);
+          setLead({ ...next.value, native: own.native });
         }}
       />
       <AccountPicker status={status} value={lead.account} onChange={(a) => setLead({ ...lead, account: a })} />
@@ -967,6 +988,15 @@ function LeadCard({
       {/* What the lead member does by itself besides designing teams, each on unless turned off here: a folded row
           each, as the tool library's, opened on a click. */}
       <div className="library-categories lead-rows">
+        <LibraryCategory id={LEAD_ROWS.config} title={t.settings.leadConfig.title} hint={t.settings.leadConfig.summary}>
+          <LeadAgentConfigSection
+            provider={lead.provider}
+            account={accountSettings}
+            value={lead.native}
+            saved={saved.provider === lead.provider ? saved.native : undefined}
+            onChange={(native) => setLead({ ...lead, native })}
+          />
+        </LibraryCategory>
         <LibraryCategory id={LEAD_ROWS.chatTitles} title={t.settings.chatTitles} hint={t.settings.chatTitlesSummary}>
           <ChatTitlesSection on={titles} onChange={setTitles} />
         </LibraryCategory>
@@ -1026,6 +1056,98 @@ function FocusReadingSection({ on, onChange }: { on: boolean; onChange: (on: boo
   );
 }
 
+/**
+ * Settings → Members → Lead member → Agent config: lead-only overrides for what its CLI loads by
+ * itself (MCP servers, skills, hooks, built-in tools, instructions, memory, plugins, subagents and
+ * workflows), independent of the chosen account's settings for regular team members. Draft of the
+ * Lead member card until Save.
+ */
+function LeadAgentConfigSection({
+  provider,
+  account,
+  value,
+  saved,
+  onChange,
+}: {
+  provider: Provider;
+  account?: ProviderAccountView;
+  value: LeadNativeConfig | undefined;
+  saved: LeadNativeConfig | undefined;
+  onChange: (next: LeadNativeConfig | undefined) => void;
+}) {
+  const t = useT();
+  const c = t.settings.leadConfig;
+  const custom = value !== undefined;
+  const acctCounts = leadNativeCounts(account);
+
+  if (!leadConfigurable(provider))
+    return (
+      <div className="lead-config">
+        <p className="muted small">{c.hint}</p>
+        <p className="muted small">{c.noSwitches(PROVIDER_LABEL[provider])}</p>
+      </div>
+    );
+
+  return (
+    <div className="lead-config">
+      <p className="muted small">{c.hint}</p>
+      <label className="check-row">
+        <input
+          type="checkbox"
+          checked={custom}
+          onChange={(e) => onChange(toggleLeadNative(provider, value, e.target.checked, account, saved))}
+        />
+        <span>{c.enable}</span>
+      </label>
+      {!custom ? (
+        <p className="muted small">
+          {acctCounts.offCount || acctCounts.onCount
+            ? c.inheritSummary(PROVIDER_LABEL[provider], acctCounts.offCount, acctCounts.onCount)
+            : c.inheritDefault(PROVIDER_LABEL[provider])}
+        </p>
+      ) : (
+        <div className="lead-config-panels">
+          {hasSubagents(provider) && (
+            <CliFeatures
+              provider={provider}
+              account={account}
+              onSettings={() => {}}
+              leadDraft={{
+                off: value.nativeOff,
+                on: value.nativeOn,
+                onChange: (patch) =>
+                  onChange({
+                    nativeOff: patch.nativeOff ?? value.nativeOff,
+                    nativeItems: value.nativeItems,
+                    nativeOn: patch.nativeOn ?? value.nativeOn,
+                  }),
+              }}
+            />
+          )}
+          {hasNativePanel(provider) && (
+            <NativeSetupPanel
+              key={`${provider}|${account?.id ?? ''}`}
+              provider={provider}
+              account={account}
+              onSettings={() => {}}
+              leadDraft={{
+                off: value.nativeOff,
+                items: value.nativeItems,
+                onChange: (patch) =>
+                  onChange({
+                    nativeOff: patch.nativeOff ?? value.nativeOff,
+                    nativeItems: patch.nativeItems ?? value.nativeItems,
+                    nativeOn: value.nativeOn,
+                  }),
+              }}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function statusPill(
   s: (Pick<ProviderStatus, 'installed' | 'tooOld' | 'auth' | 'usingStoredApiKey'> & { provider?: Provider }) | undefined,
   t: Messages,
@@ -1037,6 +1159,7 @@ function statusPill(
   // An open agent has no sign-in: it is ready once a model backend is set up (and its adapter is done).
   if (s.provider && isOpenProvider(s.provider))
     return s.auth.loggedIn ? { text: p.openReady, cls: 'ok' } : { text: p.openNotReady, cls: 'warn' };
+  if (s.auth.expired) return { text: p.signInExpired, cls: 'warn' };
   if (s.usingStoredApiKey) return { text: p.apiKey, cls: 'ok' };
   if (s.auth.loggedIn) return { text: p.loggedIn, cls: 'ok' };
   if (s.auth.loggedIn === false) return { text: p.notLoggedIn, cls: 'warn' };
@@ -1255,6 +1378,10 @@ function ProviderCard({
           </div>
         </div>
       </details>
+
+      {settings?.environment && (
+        <AgentEnvSettings id={envAnchor(provider)} provider={provider} view={settings.environment} onSettings={onSettings} />
+      )}
 
       {note && <p className="muted small">{note}</p>}
     </section>
@@ -1539,6 +1666,14 @@ function AccountBlock({
 
       <AccountDefaults provider={provider} account={account} catalog={catalog} onSettings={onSettings} onSaved={onDefaults} />
 
+      <AccountLimit
+        id={id ? undefined : limitAnchor(provider)}
+        provider={provider}
+        account={account}
+        onSettings={onSettings}
+        onSaved={onDefaults}
+      />
+
       {hasSubagents(provider) && <CliFeatures provider={provider} account={account} onSettings={onSettings} />}
 
       <NativeSetupPanel provider={provider} account={account} multi={multi} onSettings={onSettings} />
@@ -1633,6 +1768,104 @@ function AccountDefaults({
 }
 
 /**
+ * An account's default per-turn / per-session limit (for CLIs in `AGENT_LIMITS`, e.g. Claude Code's
+ * per-turn USD cap): inherited by members on this account unless overridden in Team settings.
+ */
+function AccountLimit({
+  id,
+  provider,
+  account,
+  onSettings,
+  onSaved,
+}: {
+  id?: string;
+  provider: Provider;
+  account?: ProviderAccountView;
+  onSettings: (s: SettingsView) => void;
+  onSaved: () => Promise<void>;
+}) {
+  const t = useT();
+  const spec = AGENT_LIMITS[provider];
+  const savedVal = spec ? account?.defaultLimits?.[spec.key] : undefined;
+  const savedText = savedVal !== undefined ? String(savedVal) : '';
+  const [text, setText] = useState(savedText);
+  const [note, setNote] = useState<{ text: string; error?: boolean }>({ text: '' });
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setText(savedText);
+  }, [savedText]);
+
+  if (!spec) return null;
+  const cli = provider as keyof typeof t.team.limit.label;
+  const trimmed = text.trim();
+  const parsed = trimmed === '' ? undefined : Number(trimmed);
+  const invalid = trimmed !== '' && !agentLimitValid(spec, parsed);
+  const unchanged = parsed === savedVal;
+  const formatVal = (v: number) => (spec.key === 'usd' ? `$${v}` : String(v));
+
+  const save = async () => {
+    if (!account || invalid || unchanged) return;
+    setBusy(true);
+    setNote({ text: '' });
+    try {
+      const defaultLimits: AgentLimits | null = parsed !== undefined ? { [spec.key]: parsed } : null;
+      onSettings(await api.updateAccount(provider, account.id, { defaultLimits }));
+      await onSaved();
+      setNote({ text: t.settings.saved });
+    } catch (e) {
+      setNote({ text: (e as Error).message, error: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <details className="sub agent-default-limit" id={id}>
+      <summary>
+        {t.team.limit.label[cli]}
+        {savedVal !== undefined && ` (${formatVal(savedVal)})`}
+      </summary>
+      <div className="sub-body">
+        <p className="muted small">
+          {isOpenProvider(provider)
+            ? t.settings.defaultLimitHintOpen(PROVIDER_LABEL[provider])
+            : t.settings.defaultLimitHint(PROVIDER_LABEL[provider])}{' '}
+          {t.team.limit.hint[cli](spec.min, spec.max)}
+        </p>
+        <div className="input-row">
+          <input
+            type="number"
+            inputMode={spec.integer ? 'numeric' : 'decimal'}
+            min={spec.min}
+            max={spec.max}
+            step={spec.integer ? 1 : 0.01}
+            value={text}
+            placeholder={t.team.limit.placeholder}
+            aria-label={t.team.limit.label[cli]}
+            aria-invalid={invalid ? true : undefined}
+            onChange={(e) => {
+              setText(e.target.value);
+              setNote({ text: '' });
+            }}
+            onKeyDown={(e) => e.key === 'Enter' && !busy && account && !invalid && !unchanged && void save()}
+          />
+          <button type="button" className="ghost" onClick={() => void save()} disabled={busy || !account || invalid || unchanged}>
+            {t.common.save}
+          </button>
+        </div>
+        {invalid && (
+          <p className="error-line" role="alert">
+            {t.settings.defaultLimitBad(spec.min, spec.max, spec.integer)}
+          </p>
+        )}
+        {note.text && <p className={note.error ? 'error-line' : 'muted small'}>{note.text}</p>}
+      </div>
+    </details>
+  );
+}
+
+/**
  * An open agent's card (OpenCode, Goose, Cline, OpenHands, Pi): no sign-in and no key of its own, since
  * it uses the model backends; its default model and effort, its executable, and what it loads by itself
  * once its adapter can ask it.
@@ -1648,6 +1881,7 @@ function OpenAgentCard({
   onCliChanged,
   onSettings,
   onRefresh,
+  onDefaults,
 }: InstallProps & {
   hidden?: boolean;
   provider: OpenProvider;
@@ -1656,6 +1890,7 @@ function OpenAgentCard({
   settings?: ProviderSettingsView;
   onSettings: (s: SettingsView) => void;
   onRefresh: () => Promise<void>;
+  onDefaults: () => Promise<void>;
 }) {
   const t = useT();
   const o = t.settings.open;
@@ -1776,6 +2011,8 @@ function OpenAgentCard({
           </div>
         </div>
       </details>
+
+      <AccountLimit id={limitAnchor(provider)} provider={provider} account={account} onSettings={onSettings} onSaved={onDefaults} />
 
       {SANDBOX_TERMINAL_SUPPORT.includes(provider) && (
         <div className="sandbox-terminal">

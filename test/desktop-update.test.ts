@@ -81,7 +81,7 @@ import {
 } from '../desktop/src/updateSource';
 import { spawnDetached } from '../src/server/process';
 import { releaseStep } from './workflow-steps';
-import { slow } from './timeouts';
+import { slow, stuck } from './timeouts';
 
 const dir = realpathSync(mkdtempSync(join(tmpdir(), 'relay-update-')));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -2950,7 +2950,7 @@ describe('putting the new version in place', () => {
       );
       expect((broken as UpdateError).failure).toBe('unpack');
     },
-    120_000,
+    stuck(120_000),
   );
 });
 
@@ -3094,7 +3094,7 @@ describe('starting the new version', () => {
       for (let i = 0; i < 50 && !existsSync(marker); i++) await new Promise((r) => setTimeout(r, 100));
       expect(existsSync(marker)).toBe(true);
     },
-    20_000,
+    stuck(20_000),
   );
 
   posixIt(
@@ -3118,7 +3118,7 @@ describe('starting the new version', () => {
       expect(seen).not.toContain(RELAUNCH_TARGET);
       expect(existsSync(`${out}.code`)).toBe(false);
     },
-    20_000,
+    stuck(20_000),
   );
 });
 

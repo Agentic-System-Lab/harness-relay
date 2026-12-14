@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { fileNameProblem, hasLoneSurrogate } from '../src/shared/fileNames';
+import { withLang } from '../src/server/i18n';
 import { FILE_CHANGED, FILE_EDIT_LIMITS, FILE_EXISTS, FILE_LIMITS } from '../src/shared/types';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-file-edit-')));
@@ -497,8 +498,23 @@ describe('the roots the Files panel writes in', () => {
     expect(rootReadOnly({ id: 'cwd', path: project }, { home: join(root, 'home') })).toBeUndefined();
     expect(rootReadOnly({ id: 'a1', path: project, agentId: 'a1' }, {})).toMatch(/worktree/);
     expect(rootReadOnly({ id: 'cwd', path: holder }, {})).toMatch(/Harness Relay/);
-    // The home folder, or one that holds a CLI's own folder.
-    expect(rootReadOnly({ id: 'cwd', path: project }, { home: project })).toContain(project);
+    // The home folder, or one that holds a CLI's own folder (regular, non-former message).
+    const whyHome = withLang('en', () => rootReadOnly({ id: 'cwd', path: project }, { home: project }));
+    expect(whyHome).toContain(project);
+    expect(whyHome).toMatch(/decides how the members run/);
+    expect(whyHome).not.toContain('Delete');
+    const whyAgent = withLang('en', () => rootReadOnly({ id: 'cwd', path: project }, { home: join(root, 'home'), agentHome: project }));
+    expect(whyAgent).toMatch(/decides how the members run/);
+    expect(whyAgent).not.toContain('Delete');
+    // A former CLIs' own folder or an account folder left in it: explains why and that deleting it lifts the refusal.
+    const former = join(root, 'former-agents');
+    const oldAccount = join(former, 'claude-ab12cd34');
+    mkdirSync(oldAccount, { recursive: true });
+    const withFormer = { home: join(root, 'home'), formerAgentHomes: [former], signInHomes: [oldAccount] };
+    expect(withLang('en', () => rootReadOnly({ id: 'cwd', path: former }, withFormer))).toMatch(/was in before.*Delete/s);
+    expect(withLang('en', () => rootReadOnly({ id: 'cwd', path: oldAccount }, withFormer))).toMatch(/was in before.*Delete/s);
+    expect(withLang('zh-TW', () => rootReadOnly({ id: 'cwd', path: former }, withFormer))).toMatch(/以前待過.*刪除/s);
+    expect(rootReadOnly({ id: 'cwd', path: join(former, 'proj') }, withFormer)).toBeUndefined();
   });
 });
 

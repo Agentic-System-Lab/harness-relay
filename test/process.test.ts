@@ -9,13 +9,16 @@ import {
   frame,
   killAll,
   detachedChild,
+  lfLines,
   recordSpawns,
   runProcess,
   runShellScript,
   runSync,
   sleepSync,
   spawnDetached,
+  withOutputActivity,
 } from '../src/server/process';
+import { stuck } from './timeouts';
 
 const dir = mkdtempSync(join(tmpdir(), 'relay-proc-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -97,6 +100,24 @@ describe('runProcess', () => {
     expect(res.code).toBe(0);
   });
 
+  it("tells a turn's watchdog of any output of the processes started within it, parsed or not, and of none outside", async () => {
+    const script = "process.stdout.write('part'); setTimeout(() => process.stderr.write('log\\n'), 20)";
+    let beats = 0;
+    const res = await withOutputActivity(
+      () => {
+        beats++;
+        throw new Error('a watchdog that throws stops nothing');
+      },
+      // Read by an adapter that makes no line of it: still a sign of life.
+      () => runProcess({ bin: process.execPath, args: ['-e', script], env: process.env }),
+    );
+    expect(res.code).toBe(0);
+    expect(beats).toBeGreaterThanOrEqual(2);
+    const before = beats;
+    await runProcess({ bin: process.execPath, args: ['-e', script], env: process.env });
+    expect(beats).toBe(before);
+  });
+
   it('hands each line of stderr to onStderrLine as it comes, kept in the result too, apart from stdout', async () => {
     const errors: string[] = [];
     const lines: string[] = [];
@@ -111,6 +132,81 @@ describe('runProcess', () => {
     expect(errors).toEqual(['first', 'second', 'last']);
     expect(lines).toEqual(['out']);
     expect(res.stderr).toBe('first\r\nsecond\nlast');
+  });
+
+  it('ends a stderr line at a newline only: a lone carriage return stays in its line', async () => {
+    const errors: string[] = [];
+    const res = await runProcess({
+      bin: process.execPath,
+      // A log record that holds a `\r` of what it logs, then one ended by `\r\n`, then one not ended.
+      args: ['-e', 'process.stderr.write(\'DEBUG read: \\r{"a":1}\\nnext\\r\\nlast\\r\')'],
+      env: process.env,
+      onStderrLine: (l) => errors.push(l),
+    });
+    expect(res.code).toBe(0);
+    expect(errors).toEqual(['DEBUG read: \r{"a":1}', 'next', 'last']);
+  });
+
+  it('passes on the line a stderr that broke off was in, before the run ends', async () => {
+    const errors: string[] = [];
+    const res = await runProcess({
+      bin: process.execPath,
+      args: ['-e', "process.stderr.write('cut short'); setTimeout(() => {}, 1000)"],
+      env: process.env,
+      onStderrLine: (l) => errors.push(l),
+      // Its stream destroyed once that came (it closes, and never ends), then the child stopped.
+      onSpawn: (child) =>
+        child.stderr!.once('data', () =>
+          setImmediate(() => {
+            child.stderr!.destroy();
+            child.kill();
+          }),
+        ),
+    });
+    expect(res.code === 0).toBe(false);
+    expect(errors).toEqual(['cut short']);
+  });
+
+  it('splits lines at newlines only, across chunks and characters cut between them, and passes a never-ended one on in pieces', () => {
+    const lines: string[] = [];
+    const split = lfLines((l) => lines.push(l), 8);
+    const bytes = Buffer.from('é\r\na\rb\nc');
+    // Every byte on its own: the two of `é` too.
+    for (const byte of bytes) split.push(Buffer.from([byte]));
+    split.end();
+    expect(lines).toEqual(['é', 'a\rb', 'c']);
+    lines.length = 0;
+    const long = lfLines((l) => lines.push(l), 8);
+    long.push('0123456789\rabcdefghij');
+    expect(lines).toEqual(['0123456789\rabcdefghij'.slice(0, 8), '0123456789\rabcdefghij'.slice(8, 16)]);
+    long.push('\nend');
+    long.end();
+    expect(lines.slice(2)).toEqual(['fghij', 'end']);
+    expect(lines.join('')).toBe('0123456789\rabcdefghijend');
+    // A line passed on in pieces gets no empty one when its end comes (with its `\r` or without), and a
+    // character of two units is never cut; an empty line of its own still goes on; and it ends once.
+    lines.length = 0;
+    const edges = lfLines((l) => lines.push(l), 4);
+    edges.push('abcdefgh\r');
+    edges.push('\n');
+    edges.push('ijklmnop');
+    edges.push('\n\nxyz😀w');
+    edges.end();
+    edges.push('late\n');
+    edges.end();
+    expect(lines).toEqual(['abcd', 'efgh', 'ijkl', 'mnop', '', 'xyz', '😀w']);
+    // Pieces of one unit still go on.
+    lines.length = 0;
+    const one = lfLines((l) => lines.push(l), 1);
+    one.push('a\rb');
+    one.end();
+    expect(lines.join('')).toBe('a\rb');
+    // A surrogate pair stays whole there too: with the unit after it, as it would be alone.
+    lines.length = 0;
+    const pair = lfLines((l) => lines.push(l), 1);
+    pair.push('😀x');
+    pair.push('\n');
+    expect(lines).toEqual(['😀', 'x']);
   });
 
   it('hands each chunk of stdout to onStdout as it comes, raw, also a long one with no line break', async () => {
@@ -133,7 +229,7 @@ describe('runProcess', () => {
       expect(alive(pid)).toBe(true); // the CLI is gone, its subprocess still runs…
       await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 6000, interval: 100 }); // …until SIGKILL
     },
-    8000,
+    stuck(8000),
   );
 
   posixIt(
@@ -147,7 +243,7 @@ describe('runProcess', () => {
       // CI's Linux runners): it is gone a moment later.
       await vi.waitFor(() => expect(alive(pid)).toBe(false), { timeout: 2000, interval: 20 });
     },
-    8000,
+    stuck(8000),
   );
 
   posixIt('starts a Node script with the node beside it when the PATH has none (a CLI installed with Node.js in its folder)', async () => {
@@ -383,6 +479,7 @@ describe('PowerShell on Windows', () => {
       expect(script.code).toBe(4);
       expect(script.stdout.trim()).toBe('from its env');
     },
+    // Its two runs' own limits, which end a hang already, and some room: not `stuck()`, six times as long here.
     2 * POWERSHELL_MS + 10_000,
   );
 });

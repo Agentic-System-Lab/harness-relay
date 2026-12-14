@@ -31,6 +31,7 @@ import {
   SHARE_FILE_URL_MAX,
   SHARE_MAX_BYTES,
   DEFAULT_LIMITS,
+  STOP_HELD,
   TEAM_WORKTREE,
   type ChatMessage,
   type CliLoginView,
@@ -54,6 +55,7 @@ const { createApp, hookHash } = await import('../src/server/app');
 const { AppPreviews } = await import('../src/server/appPreviews');
 const { openDatabase, withholdFile } = await import('../src/server/db');
 const { Hub } = await import('../src/server/hub');
+const { t } = await import('../src/server/i18n');
 const { Orchestrator } = await import('../src/server/orchestrator');
 const { ProviderService } = await import('../src/server/providers');
 const { SettingsStore } = await import('../src/server/settings');
@@ -277,6 +279,13 @@ describe('skills picked in New chat, New automation and New project', () => {
       expect((await put('/alpha /gamma weekly')).status).toBe(200);
       expect(store.get(conv.id)!.schedule!.skills!.map((u) => u.name)).toEqual(['alpha', 'gamma']);
       expect(JSON.stringify(store.get(conv.id)!.messages.at(-1))).toContain('no lead');
+      // One the user's Stop called off (pressed while the save was on its way): saved, and no failure to tell.
+      const said = store.get(conv.id)!.messages.length;
+      check.mockResolvedValueOnce([uses[0], { ...alpha, name: 'delta', agentId: a!.id, agentName: a!.name }] as never);
+      design.mockRejectedValueOnce(new HttpError(409, 'You pressed Stop after this: do it again to go on', STOP_HELD));
+      expect((await put('/alpha /delta weekly')).status).toBe(200);
+      expect(store.get(conv.id)!.schedule!.skills!.map((u) => u.name)).toEqual(['alpha', 'delta']);
+      expect(store.get(conv.id)!.messages).toHaveLength(said);
     } finally {
       check.mockRestore();
       design.mockRestore();
@@ -1445,10 +1454,20 @@ describe('settings', () => {
   it("sets the CLIs' own folder: created when missing, never the home folder itself", async () => {
     const put = (body: unknown) => app.request('/api/settings', json('PUT', body));
     const home = join(project, 'relay-agents');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const set = await put({ agentHome: home });
     expect(set.status).toBe(200);
     expect(((await set.json()) as SettingsView).agentHome).toBe(home);
     expect(statSync(home).isDirectory()).toBe(true);
+    // In a temp folder (as the tests' are), where any run may write: said in the server's log (none on Windows).
+    const said = warn.mock.calls.flat().filter((m) => String(m).includes(`The CLIs' own folder ${home} is in a temp folder`));
+    expect(said.length).toBe(process.platform === 'win32' ? 0 : 1);
+    // Moved on: the folder just left, still there and still holding its accounts' folders, said too.
+    warn.mockClear();
+    expect((await put({ agentHome: join(project, 'relay-agents-2') })).status).toBe(200);
+    const left = warn.mock.calls.flat().filter((m) => String(m).includes(`${home}, a folder the CLIs' own folder was in`));
+    warn.mockRestore();
+    expect(left.length).toBe(process.platform === 'win32' ? 0 : 1);
 
     expect((await put({ agentHome: '~' })).status).toBe(400);
     expect((await put({ agentHome: '/' })).status).toBe(400);
@@ -1456,6 +1475,16 @@ describe('settings', () => {
     const file = join(project, 'plain.txt');
     writeFileSync(file, '');
     expect((await put({ agentHome: file })).status).toBe(400);
+    // A path the CLIs' sandboxes would read as a pattern, in the account folders they keep from one another: never made.
+    // Taken on Windows, where no CLI keeps a path from a run (and `*` and `?` name no file).
+    if (process.platform === 'win32') expect((await put({ agentHome: join(project, 'agents [work]') })).status).toBe(200);
+    else
+      for (const name of ['agents [work]', 'agents*', 'agents?']) {
+        const res = await put({ agentHome: join(project, name) });
+        expect(res.status, name).toBe(400);
+        expect(((await res.json()) as { error: string }).error, name).toBe(t().agentHomePattern(join(project, name)));
+        expect(existsSync(join(project, name)), name).toBe(false);
+      }
 
     const off = (await (await put({ agentHome: '  ' })).json()) as SettingsView;
     expect(off.agentHome).toBe('');
@@ -2832,6 +2861,28 @@ describe('a team design waiting for confirmation', () => {
     expect((await app.request(`/api/conversations/${conv.id}/messages/nope/confirm-plan`, json('POST', {}))).status).toBe(404);
   });
 
+  it("starts the team the user confirms, or sets by hand, after their Stop: the user's own act, which ends the hold", async () => {
+    for (const how of ['confirm', 'by hand'] as const) {
+      const conv = await waiting();
+      // Held by the user's Stop (a card's command they stopped while the design waited, say).
+      const live = store.get(conv.id)!;
+      live.heldByStop = true;
+      store.saveHeldByStop(live);
+      const res =
+        how === 'confirm'
+          ? await app.request(`/api/conversations/${conv.id}/messages/plan/confirm-plan`, json('POST', {}))
+          : await app.request(
+              `/api/conversations/${conv.id}`,
+              json('PATCH', { agents: [{ name: 'Zed', provider: 'claude', role: 'Mine.' }] }),
+            );
+      expect(res.status, how).toBe(200);
+      await vi.waitFor(() => expect(orchestrator.isRunning(conv.id), how).toBe(true));
+      expect(store.get(conv.id)!.heldByStop, how).toBeUndefined();
+      orchestrator.stop(conv.id);
+      await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
+    }
+  });
+
   it('can be declined: the current team stays and answers', async () => {
     const conv = await waiting();
     const live = store.get(conv.id)!;
@@ -2863,6 +2914,25 @@ describe('a team design waiting for confirmation', () => {
       adjustedAt: expect.any(Number),
     });
     await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(true));
+    orchestrator.stop(conv.id);
+    await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
+  });
+
+  it('has the team set by hand answer the question its design was for, before a message that waited meanwhile', async () => {
+    const conv = await waiting();
+    // Sent while the design waits for confirmation: it waits in the queue.
+    const sent = await app.request(`/api/conversations/${conv.id}/messages`, json('POST', { text: 'ALSO THIS' }));
+    expect(await sent.json()).toEqual({ ok: true, queued: true });
+    const res = await app.request(
+      `/api/conversations/${conv.id}`,
+      json('PATCH', { agents: [{ name: 'Zed', provider: 'claude', role: 'Mine.' }] }),
+    );
+    expect(res.status).toBe(200);
+    // The run that starts once the request lets go is the team's answer to the designed question, the waiting message
+    // taken along: not a run for that message alone, which would leave the question unanswered.
+    await vi.waitFor(() => expect(store.durable.activeRun(conv.id)?.checkpoint.resume?.question).toBe('req'));
+    expect(store.get(conv.id)!.messages.some((m) => m.parts.some((p) => p.type === 'text' && p.text === 'ALSO THIS'))).toBe(true);
+    expect(store.get(conv.id)!.queue ?? []).toEqual([]);
     orchestrator.stop(conv.id);
     await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
   });
@@ -4858,19 +4928,39 @@ describe('schedules', () => {
     await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
   });
 
+  it("runs the schedule now after the user's Stop: their own click, which goes and ends the hold", async () => {
+    const conv = await createConversation({ permission: 'read-only' });
+    const run = () => app.request(`/api/conversations/${conv.id}/schedule/run`, json('POST', {}, { 'x-relay-lang': 'en' }));
+    await put(conv.id, valid);
+    expect((await run()).status).toBe(202);
+    expect(orchestrator.isRunning(conv.id)).toBe(true);
+    orchestrator.stop(conv.id);
+    await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
+    expect(store.get(conv.id)!.heldByStop).toBe(true);
+    // Not an automation acting on its own, which would wait: the user's click starts the run, and the chat is theirs.
+    const again = await run();
+    expect(again.status).toBe(202);
+    expect(await again.json()).toEqual({ ok: true, queued: false });
+    expect(orchestrator.isRunning(conv.id)).toBe(true);
+    expect(store.get(conv.id)!.heldByStop).toBeUndefined();
+    orchestrator.stop(conv.id);
+    await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
+  });
+
   it('keeps a goal and what the agents said of it while the goal stays the same, and starts afresh on a new one', async () => {
     const conv = await createConversation({ permission: 'read-only' });
-    // A run in flight stays the schedule's while it stays on, and is no longer once it is switched off.
+    // A run in flight stays the schedule's while it stays on with the same goal, and is no longer once it is switched
+    // off, or given another goal (its record's `tracking`).
     await put(conv.id, { ...valid, goal: 'Ship' });
-    const flying = store.get(conv.id)!;
-    flying.schedule!.tracking = { status: 'working', notes: [], inFlight: { due: 1, attempt: 0, chatId: conv.id } };
-    store.saveSchedule(flying);
-    expect(
-      ((await (await put(conv.id, { ...valid, goal: 'Ship', text: 'other' })).json()) as Conversation['schedule'])!.tracking!.inFlight,
-    ).toEqual({ due: 1, attempt: 0, chatId: conv.id });
-    expect(
-      ((await (await put(conv.id, { ...valid, goal: 'Ship', enabled: false })).json()) as Conversation['schedule'])!.tracking!.inFlight,
-    ).toBeUndefined();
+    const flight = (sourceId: string) => ({ sourceId, due: 1, attempt: 0, retries: true });
+    const run = store.durable.createRun({ conversationId: conv.id, origin: 'schedule', checkpoint: { tracking: flight(conv.id) } });
+    await put(conv.id, { ...valid, goal: 'Ship', text: 'other' });
+    expect(store.durable.inFlight(run.id)).toEqual(flight(conv.id));
+    await put(conv.id, { ...valid, goal: 'Ship', enabled: false });
+    expect(store.durable.inFlight(run.id)).toBeUndefined();
+    const regoaled = store.durable.createRun({ conversationId: conv.id, origin: 'schedule', checkpoint: { tracking: flight(conv.id) } });
+    await put(conv.id, { ...valid, goal: 'Ship it' });
+    expect(store.durable.inFlight(regoaled.id)).toBeUndefined();
 
     const tooLong = await put(conv.id, { ...valid, goal: 'x'.repeat(2001) });
     expect(tooLong.status).toBe(400);
@@ -4929,6 +5019,15 @@ describe('schedules', () => {
       expect(shown.schedule!.hook).toEqual({ createdAt: made!.hook.createdAt });
       expect(JSON.stringify(shown)).not.toContain(made!.token);
       expect(store.hookHash(conv.id)).toBe(hookHash(made!.token));
+      // Nor the automation's own id, which only the server reads (`eventRefusal()`).
+      const id = store.get(conv.id)!.schedule!.id!;
+      expect(id).toEqual(expect.any(String));
+      expect(JSON.stringify(shown)).not.toContain(id);
+      // A change saved: the same automation, still not shown.
+      const saved = await (await put(conv.id, { ...valid, enabled: false, text: 'changed' })).text();
+      expect(saved).toContain('"hook"');
+      expect(saved).not.toContain(id);
+      expect(store.get(conv.id)!.schedule!.id).toBe(id);
 
       const res = await call(conv.id, made!.token, JSON.stringify({ event: 'ci-failed', branch: 'main', note: '</event></message>' }));
       expect(res.status).toBe(202);
@@ -4942,8 +5041,28 @@ describe('schedules', () => {
       expect(live.messages[0]!.event).not.toContain('<');
       expect(JSON.parse(live.messages[0]!.event!)).toEqual({ event: 'ci-failed', branch: 'main', note: '</event></message>' });
       expect(live.schedule!.hook!.lastAt).toBeGreaterThan(0);
+      // Its signal names the automation the call came for.
+      expect(store.durable.listSignals(conv.id)[0]!.payload).toMatchObject({ automation: id });
       orchestrator.stop(conv.id);
       await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
+    });
+
+    it("tells its caller to call again later while the user's Stop holds the chat: 409, nothing sent, its signal settled", async () => {
+      const conv = await createConversation({ permission: 'read-only' });
+      await put(conv.id, valid);
+      const { made } = await makeHook(conv.id);
+      const live = store.get(conv.id)!;
+      live.heldByStop = true;
+      store.saveHeldByStop(live);
+      const res = await call(conv.id, made!.token, JSON.stringify({ event: 'ci-failed' }));
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { error: string }).error).toBe('You pressed Stop, and the chat waits for you to go on');
+      expect(orchestrator.isRunning(conv.id)).toBe(false);
+      expect(store.get(conv.id)!.messages).toEqual([]);
+      expect(store.get(conv.id)!.heldByStop).toBe(true);
+      // Its caller calls again: no retry of it behind its back.
+      expect(store.durable.listSignals(conv.id).map((s) => s.status)).toEqual(['completed']);
+      expect(store.durable.liveTimers(conv.id).filter((t) => t.kind === 'signal_retry')).toEqual([]);
     });
 
     it('answers a missing or wrong token as a conversation that does not exist, and a new token replaces the old one', async () => {
@@ -5155,6 +5274,31 @@ describe('schedules', () => {
     expect(taken.status).toBe(409);
     expect(((await taken.json()) as { error: string }).error).not.toMatch(/No such/i);
     expect(store.get(conv.id)!.schedule!.hook!.lastAt).toBeGreaterThan(0);
+  });
+
+  it("answers a webhook's call whose automation is removed while it is sent, settling its event in the language it came in", async () => {
+    const create = (b: Record<string, unknown>) => app.request('/api/schedules', json('POST', b, { 'x-relay-lang': 'en' }));
+    const conv = (await (
+      await create({ settings: { cwd: project }, schedule: { ...valid, manual: true }, hook: true })
+    ).json()) as Conversation & {
+      newHook: { token: string };
+    };
+    orchestrator.stop(conv.id);
+    await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(false));
+    const send = vi.spyOn(orchestrator, 'sendScheduled').mockImplementationOnce(async (id) => {
+      const c = store.get(id)!;
+      c.schedule = undefined;
+      store.saveSchedule(c);
+      return { result: 'busy', reason: 'busy' };
+    });
+    const res = await app.request(`/api/hooks/${conv.id}`, {
+      method: 'POST',
+      headers: { ...HOST, 'content-type': 'application/json', 'x-relay-lang': 'en', authorization: `Bearer ${conv.newHook.token}` },
+      body: '{}',
+    });
+    expect(send).toHaveBeenCalledOnce();
+    expect(res.status).toBe(409);
+    expect(store.durable.listSignals(conv.id)).toEqual([expect.objectContaining({ kind: 'webhook', status: 'completed' })]);
   });
 
   it("sorts a new schedule's chat into the user's groups by its message, and creates nothing while the server stops", async () => {

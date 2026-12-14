@@ -3,22 +3,56 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
-import { projectInputsRoot, protectedReads, agentProtectedReads } from '../src/server/protect';
+import { StartClaims } from '../src/server/durableRuns';
+import { projectInputsRoot, protectedReads, agentProtectedReads, realPath, signInFolders } from '../src/server/protect';
+import { CLAUDE_PROVIDER_SWITCHES, MODEL_KEY_VARS, ownKeyVars, type SignInProvider } from '../src/server/agentEnv';
+import { claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } from '../src/server/agents/claude';
+import { codexProfile } from '../src/server/agents/codex';
+import { CLINE_SUBAGENT_TOOLS, clineGlobalSettings } from '../src/server/agents/cline';
+import { COPILOT_CREDIT_LIMIT_FROM, copilotProtectedPaths, copilotTurnStarts } from '../src/server/agents/copilot';
+import { runProtectedPaths, runners } from '../src/server/agents/index';
+import { versionBefore } from '../src/shared/cliVersions';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import { mayReviewAgain } from '../src/shared/review';
 import {
   CHECK_LIMITS,
   MEETING_LIMITS,
+  LEAD_RUN_KINDS,
+  NATIVE_OFF_SUPPORT,
+  NATIVE_ON_SUPPORT,
+  PROVIDERS,
+  SUBAGENTS_FULL_ACCESS_ONLY,
+  isOpenProvider,
   TASK_LIMITS,
   approvalsOf,
+  canSetCardEvidence,
+  effectiveMemberApprovals,
+  effectiveMemberPermission,
   levelSettings,
+  memberInheritsConvAllowRules,
+  normalizePlannedMemberPermission,
+  permissionAbove,
   permissionLevel,
+  taskCardEvidenceKindFor,
+  leadRunForcedAllOff,
+  leadRunMayTurnOn,
+  nativeOffFor,
+  type AgentConfig,
   type ChatMessage,
   type Conversation,
+  type ConversationSummary,
+  type GatewayTier,
+  type LeadNativeConfig,
+  type LeadRunKind,
   type Permission,
   type PermissionLevel,
+  type TaskCardEvidenceActor,
+  type TaskEvidenceKind,
+  type TaskUndone,
+  STOP_HELD,
 } from '../src/shared/types';
+import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
 import { neverReviewed, nothingToReview, userMessages, userWords } from '../src/server/approvalReview';
 import {
   askersGoOn,
@@ -32,16 +66,22 @@ import {
   scheduledSkillSend,
   newChatSkillSend,
   skillMayStart,
+  type Act,
 } from '../src/server/orchestrator';
 import { Hub } from '../src/server/hub';
-import { SettingsStore } from '../src/server/settings';
-import { autoFixStep, blocking, compilePattern, isProtected, needsFix } from '../src/shared/checks';
+import { ACCOUNT_DROPPED_ENV, AGENT_HOME_ENV, CREDENTIAL_ENV, SettingsStore, antigravityOtherSignIn } from '../src/server/settings';
+import { autoFixStep, blocking, compilePattern, isProtected, needsFix, sharePreCheckDecision } from '../src/shared/checks';
+import { memoryNeedsReview } from '../src/shared/memory';
+import { LongTermMemory, applyTidy } from '../src/server/memory';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
-import { alertFor, needsOf, suggestedAdjustments } from '../src/shared/notify';
+import { AlertTracker, alertFor, needsOf, suggestedAdjustments } from '../src/shared/notify';
 import { handBackOf, handedBack, pendingJobHandBack, relayMade } from '../src/shared/handBack';
+import { checkBudgetHierarchy, checkBudgetScope, effectiveClaudeBudgetUsd, remainingBudgetUsd } from '../src/shared/budget';
+import { authAlertDecision, authStateAfterEvent } from '../src/shared/authAlert';
 import { jobWakesInARow } from '../src/server/jobs';
 
+import { decidePlan, decideRevision, type PlannerContext } from '../src/server/planner';
 import { checkReorganize } from '../src/server/grouping';
 import { decodeAttachments } from '../src/server/attachments';
 import { notesKept, Store } from '../src/server/store';
@@ -50,7 +90,21 @@ import { importChatFiles, projectReadDirs } from '../src/server/projectFolders';
 import { checkRandomScans } from './scanTrees';
 import { attemptsOf } from './turnAttempts';
 import { messageTarget, splitTask } from '../src/shared/task';
-import { applyTaskOps, wakesInARow } from '../src/server/taskGroups';
+import {
+  applyTaskOps,
+  holdsTaskMessage,
+  blockApplied,
+  messageSent,
+  openingGoes,
+  runEndStep,
+  taskDone,
+  stillUndone,
+  undoneOf,
+  wakePermissionCeiling,
+  wakesInARow,
+  withdrawnOnPass,
+} from '../src/server/taskGroups';
+import { asksAgain, handoffCardBlock, wakesAfter, wakesBefore } from '../src/server/handoffGaps';
 import { normalizeProjectStart, projectStartOptions } from '../src/web/taskGroups';
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
 import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
@@ -85,6 +139,38 @@ import {
   type RecoveryInput,
   type RunErrorKind,
 } from '../src/server/turnRecovery';
+import {
+  canAdvancePhase,
+  canTransitionRunStatus,
+  eventSignalAttempts,
+  heartbeatExpired,
+  isTerminalRunStatus,
+  makeUpStep,
+  pauseReminderSends,
+  recoveryStep as durableRecoveryStep,
+  shouldContinueAsNew,
+  signalDisposition,
+  heldForUser,
+  stopActorOf,
+  stopGate,
+  stopHoldAfter,
+  type StopActor,
+  type StopHoldEvent,
+  attemptSession,
+  resumesAfterStep,
+  signalAtRestart,
+  signalFailsWithRun,
+  signalRetryDelayMs,
+  takesWaitingMessages,
+  waitsAtRestart,
+  releasedTimerStatus,
+  replacedRunStatus,
+  timerIsDue,
+  usageResetWakeAt,
+  type PendingStep,
+} from '../src/shared/durable';
+import type { DurableRunPhase, DurableRunStatus, DurableSignalStatus, DurableTimerStatus } from '../src/shared/types';
+import { stuck } from './timeouts';
 
 describe('findBendBinary cross-platform lookup', () => {
   it('respects BEND_BIN, custom env.PATH, and Windows bend.exe without spawning a shell', () => {
@@ -155,7 +241,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
   beforeAll(() => {
     outDir = mkdtempSync(join(tmpdir(), 'relay-bend-test-'));
     compileBendModules(bendBin!, outDir);
-  }, 60_000);
+  }, stuck(60_000));
   afterAll(() => {
     if (outDir) rmSync(outDir, { recursive: true, force: true });
   });
@@ -577,7 +663,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
-  it('checks ordinary and authorized profiles against past and future goal copies', async () => {
+  it('checks ordinary and authorized profiles against past and future goal copies, a slot kept by its owner', async () => {
     const model = await load('projects');
     const dataDir = mkdtempSync(join(tmpdir(), 'relay-input-slots-'));
     try {
@@ -586,18 +672,40 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const profiles = (siblings?: string[]) =>
         [protectedReads, agentProtectedReads].map((paths) => paths({ platform: 'linux', dataDir, projectInputDenials: siblings }));
       const ordinary = profiles();
+      // Runs of members (a conversation's member as an owner, each more than once) and of no owner (a lead's draft).
+      const owners = ['c1\0a', undefined, 'c1\0b', 'c1\0a', 'c2\0a', undefined, 'c1\0b', 'c1\0a'];
       const readers = Array.from({ length: 4 }, (_, generation) => {
         const tree = new ProjectInputReaders(root, generation + 1);
-        return Array.from({ length: 8 }, () => {
-          const slot = tree.next();
-          return { path: join(slot.files, 'brief'), profiles: profiles(slot.denied) };
+        return owners.map((owner) => {
+          const slot = tree.next(owner);
+          return {
+            owner,
+            generation,
+            files: slot.files,
+            path: join(slot.files, 'brief'),
+            denied: slot.denied,
+            profiles: profiles(slot.denied),
+          };
         });
       }).flat();
+      type Reader = (typeof readers)[number];
+      const shares = (a: Reader, b: Reader) =>
+        model.shares_goal_slot!(
+          a === b,
+          a.owner !== undefined && b.owner !== undefined,
+          a.owner === b.owner,
+          a.generation === b.generation,
+        );
       for (const target of readers) {
+        for (const reader of readers) {
+          // The slot the server gave, against the model's rule; one owner's runs denied the same paths.
+          expect(reader.files === target.files).toBe(shares(reader, target));
+          if (shares(reader, target)) expect(reader.denied).toEqual(target.denied);
+        }
         for (const [owner, rules] of [[undefined, ordinary], ...readers.map((r) => [r, r.profiles] as const)] as const) {
           for (const denied of rules) {
             const allowed = !denied.some((dir) => target.path.startsWith(dir + sep));
-            expect(allowed).toBe(model.may_read_goal_copy!(owner !== undefined, owner === target));
+            expect(allowed).toBe(model.may_read_goal_copy!(owner !== undefined, owner !== undefined && shares(owner, target)));
           }
         }
       }
@@ -606,25 +714,29 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
-  it('cross-checks every walk that protects something on random trees, limits and budgets: each match protected, or its folder whole, nothing else but what the user is told of', async () => {
-    const model = await load('projects');
-    // The same random trees `test/treeScan.test.ts` checks on every system, against the model's own rule here.
-    const seen = await checkRandomScans((reach, matches, covered) => model.scan_protects!({ $: reach }, matches, covered) as boolean, {
-      seed: 20261207,
-      trees: 24,
-    });
-    expect(Math.min(...Object.values(seen)), JSON.stringify(seen)).toBeGreaterThan(5);
-    expect(Math.min(seen.readMatch, seen.unreadMatch, seen.readPlain, seen.deepMatch), JSON.stringify(seen)).toBeGreaterThan(20);
-    // The model's own reach of a folder, as the walk decides it.
-    expect((model.folder_reach!(true, true, false) as { $: string }).$).toBe('ReadFolder');
-    expect((model.folder_reach!(true, false, true) as { $: string }).$).toBe('GoneFolder');
-    for (const [within, ok] of [
-      [false, true],
-      [false, false],
-      [true, false],
-    ] as const)
-      expect((model.folder_reach!(within, ok, false) as { $: string }).$).toBe('UnreadFolder');
-  }, 120_000);
+  it(
+    'cross-checks every walk that protects something on random trees, limits and budgets: each match protected, or its folder whole, nothing else but what the user is told of',
+    async () => {
+      const model = await load('projects');
+      // The same random trees `test/treeScan.test.ts` checks on every system, against the model's own rule here.
+      const seen = await checkRandomScans((reach, matches, covered) => model.scan_protects!({ $: reach }, matches, covered) as boolean, {
+        seed: 20261207,
+        trees: 24,
+      });
+      expect(Math.min(...Object.values(seen)), JSON.stringify(seen)).toBeGreaterThan(5);
+      expect(Math.min(seen.readMatch, seen.unreadMatch, seen.readPlain, seen.deepMatch), JSON.stringify(seen)).toBeGreaterThan(20);
+      // The model's own reach of a folder, as the walk decides it.
+      expect((model.folder_reach!(true, true, false) as { $: string }).$).toBe('ReadFolder');
+      expect((model.folder_reach!(true, false, true) as { $: string }).$).toBe('GoneFolder');
+      for (const [within, ok] of [
+        [false, true],
+        [false, false],
+        [true, false],
+      ] as const)
+        expect((model.folder_reach!(within, ok, false) as { $: string }).$).toBe('UnreadFolder');
+    },
+    stuck(120_000),
+  );
 
   it('cross-checks committing and rolling back imports into an existing worktree', async () => {
     const model = await load('projects');
@@ -790,6 +902,311 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     } finally {
       db.close();
     }
+  });
+
+  it('cross-checks a project’s task review: what is held, what a run’s end does, and when a waiting task starts', async () => {
+    const model = await load('projects');
+    const modes = [
+      ['manual', 'ReviewManual'],
+      ['auto', 'ReviewAuto'],
+      [undefined, 'ReviewAuto'],
+    ] as const;
+    const steps = { none: 'StepNone', review: 'StepReview', release: 'StepRelease' } as const;
+    for (const [review, tag] of modes) {
+      for (const toUser of [false, true]) expect(holdsTaskMessage(review, toUser)).toBe(model.holds_task_message!({ $: tag }, toUser));
+      for (const settled of [false, true]) {
+        for (const handed of [false, true]) {
+          const step = model.run_end_step!({ $: tag }, settled, handed) as { $: string };
+          expect(steps[runEndStep(review, settled, handed)], JSON.stringify({ review, settled, handed })).toBe(step.$);
+        }
+      }
+    }
+    for (const settled of [false, true]) {
+      for (const handed of [false, true]) expect(taskDone(settled, handed)).toBe(model.task_finished!(settled, handed));
+    }
+    for (const waits of [false, true]) {
+      for (const byUser of [false, true]) expect(openingGoes(waits, byUser)).toBe(model.opening_starts!(waits, byUser));
+    }
+    expect(model.may_approve_task!({ $: 'ActorAgent' })).toBe(false);
+    expect(model.may_approve_task!({ $: 'ActorUser' })).toBe(true);
+
+    // The real store and a member's reply: what it sends is held where the user reviews the tasks, read by none and
+    // waking none, and nothing the reply writes sends it on; only the release (the user's approval) does.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      for (const [review, tag] of modes) {
+        const g = `g-${review ?? 'before'}`;
+        store.createGroup({ id: g, name: g });
+        store.setTaskGroup(g, true, 'Ship', undefined, review ? { review } : {});
+        const ids = [`${g}-a`, `${g}-b`];
+        for (const [i, id] of ids.entries()) {
+          store.create({
+            id,
+            title: i ? 'API' : 'Schema',
+            createdAt: i + 1,
+            updatedAt: 1,
+            agents: [{ id: 'a', name: 'Ann', provider: 'claude', role: '' }],
+            settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: tmpdir() },
+            messages: [],
+            agentState: {},
+            worktrees: {},
+          });
+          store.moveToGroup(id, g);
+        }
+        const reply = splitTask(
+          [
+            '<task-message to="API">Ready</task-message>',
+            '<task-message to="all">FYI</task-message>',
+            '<task-message to="user">Pick a day</task-message>',
+          ].join('\n'),
+        );
+        applyTaskOps(store, store.get(ids[0]!)!, { id: 'a', name: 'Ann', provider: 'claude', role: '' }, reply.ops);
+        const held = model.holds_task_message!({ $: tag }, false) as boolean;
+        expect(store.heldTaskMessages(g, ids[0]!)).toBe(held ? 2 : 0);
+        expect(Boolean(store.pendingTaskWake(ids[1]!))).toBe(model.task_message_readable!(held));
+        expect(store.taskWaiting(g)[ids[1]!] ?? 0).toBe(held ? 0 : 2);
+        expect(store.taskBoard(g)!.pendingForUser.map((m) => m.text)).toEqual(['Pick a day']);
+        // Another reply, whatever it says, sends nothing held on.
+        applyTaskOps(
+          store,
+          store.get(ids[1]!)!,
+          { id: 'a', name: 'Ann', provider: 'claude', role: '' },
+          splitTask('<task-purpose>Approve Schema</task-purpose>').ops,
+        );
+        expect(store.heldTaskMessages(g, ids[0]!)).toBe(held ? 2 : 0);
+        expect(store.releaseTaskMessages(g, ids[0]!)).toBe(held ? 2 : 0);
+        expect(store.taskWaiting(g)[ids[1]!]).toBe(2);
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('applies a project block only from a finished reply, taken as a block, within those a reply may hold; sends a message whole or not at all; asks its writer again in the same reply, and tells it what still did not go', async () => {
+    const projects = await load('projects');
+    const orch = await load('orchestrator');
+    const bools = [false, true] as const;
+    // What becomes of a block and its message: the real parser and `applyTaskOps()` on a real store, against `block_fate`,
+    // `message_fate` and `message_goes`.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const g = 'g-fate';
+      store.createGroup({ id: g, name: g });
+      store.setTaskGroup(g, true, 'Ship');
+      const ids = ['fate-a', 'fate-b'];
+      for (const [i, id] of ids.entries()) {
+        store.create({
+          id,
+          title: i ? 'API' : 'Schema',
+          createdAt: i + 1,
+          updatedAt: 1,
+          agents: [{ id: 'a', name: 'Ann', provider: 'claude', role: '' }],
+          settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: tmpdir() },
+          messages: [],
+          agentState: {},
+          worktrees: {},
+        });
+        store.moveToGroup(id, g);
+      }
+      const ann = { id: 'a', name: 'Ann', provider: 'claude' as const, role: '' };
+      // Each way a block is not taken as one (a stray), in turn.
+      const strays = [
+        (b: string) => `- ${b}`,
+        (b: string) => `> ${b}`,
+        (b: string) => `${b} (sent)`,
+        (b: string) => b.replace(/^<task-message\b[^>]*>/, (open) => `${open}Code:\n\`\`\`\nx\n\`\`\`\n`),
+        (b: string) => b.replace(/<\/task-message>$/, ''),
+        (b: string) => b.replace(/^<task-message\b[^>]*>/, (open) => `${open}See <task-share>.\n`),
+      ];
+      let n = 0;
+      for (const finished of bools) {
+        for (const wellFormed of bools) {
+          for (const withinBlocks of bools) {
+            for (const hasText of bools) {
+              for (const addressed of bools) {
+                for (const withinChars of bools) {
+                  // At the limit, one past it, and three times it: a block is one by its shape however long.
+                  for (const extra of withinChars ? [0] : [1, 2 * TASK_LIMITS.messageChars]) {
+                    const at = JSON.stringify({ finished, wellFormed, withinBlocks, hasText, addressed, withinChars, extra });
+                    const body = hasText ? '字'.repeat(TASK_LIMITS.messageChars + extra) : '';
+                    const before = withinBlocks
+                      ? []
+                      : Array.from({ length: TASK_LIMITS.blocksPerReply }, (_, i) => `<task-purpose>Part ${i}</task-purpose>`);
+                    const block = `<task-message to="${addressed ? 'API' : 'Nobody'}">${body}</task-message>`;
+                    const written = wellFormed ? block : strays[n++ % strays.length]!(block);
+                    const reply = splitTask([...before, written].join('\n'));
+                    // A block taken is out of the text, however long; a stray stays, and is found all the same.
+                    if (wellFormed) expect(reply.text, at).toBe('');
+                    else expect(reply.text, at).toContain('<task-message');
+                    // The message's own op (a task tag inside a block not taken is a stray of its own, after it).
+                    const mine = reply.ops.findIndex((op) => op.kind === 'message' || (op.kind === 'stray' && op.block === 'message'));
+                    expect(mine, at).toBe(before.length);
+                    expect(reply.ops[mine]!.kind, at).toBe(wellFormed ? 'message' : 'stray');
+                    const count = store.taskMessages(g, 'all').length;
+                    const purpose = store.taskThreads(g).find((th) => th.id === ids[0])!.purpose;
+                    const done = applyTaskOps(store, store.get(ids[0]!)!, ann, reply.ops, Date.now(), [], undefined, finished)!;
+                    const line = done.actions[mine]!;
+                    const blockFate = projects.block_fate!(finished, wellFormed, withinBlocks) as { $: string };
+                    const messageFate = projects.message_fate!(hasText, addressed, withinChars) as { $: string };
+                    const goes = projects.message_goes!(blockFate, messageFate) as boolean;
+                    expect(blockApplied(finished, wellFormed, withinBlocks), at).toBe(blockFate.$ === 'Applied');
+                    expect(messageSent(hasText, addressed, withinChars), at).toBe(messageFate.$ === 'MessageSent');
+                    const stored = store.taskMessages(g, 'all');
+                    if (goes) {
+                      // Whole: the very text, never cut.
+                      expect(stored.length, at).toBe(count + 1);
+                      expect(stored.at(-1)!.text, at).toBe(body);
+                      expect(line, at).toMatchObject({ kind: 'message', status: 'sent', text: body });
+                    } else expect(stored.length, at).toBe(count);
+                    if (blockFate.$ === 'Unapplied') {
+                      // Said not applied and why; what it said kept for the user to read, whole (none for a stray).
+                      const reason = !finished ? 'unfinished' : !wellFormed ? 'malformed' : 'too-many';
+                      expect(line, at).toMatchObject({ kind: 'unapplied', block: 'message', reason, text: wellFormed ? body : '' });
+                    } else if (!goes) expect(line, at).toMatchObject({ kind: 'message', status: 'skipped', text: body });
+                    // Each line not done is one its writer hears of (`isUndone()`, `undoneOf()`), and only those.
+                    expect(undoneOf([line]), at).toHaveLength(goes ? 0 : 1);
+                    // A reply that did not finish applies nothing at all, its purposes neither.
+                    if (!finished) {
+                      expect(
+                        done.actions.every((a) => a.kind === 'unapplied'),
+                        at,
+                      ).toBe(true);
+                      expect(store.taskThreads(g).find((th) => th.id === ids[0])!.purpose, at).toBe(purpose);
+                    }
+                    // Every block has its line on the card: none goes unsaid.
+                    expect(done.actions, at).toHaveLength(reply.ops.length);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      db.close();
+    }
+    // Asking again in the same reply (`asksAgain()`), and who is told the rest (`stillUndone()`).
+    for (const stopped of bools) {
+      for (const session of bools) {
+        for (const unattended of bools) {
+          for (const cardGaps of bools) {
+            for (const undone of bools) {
+              expect(
+                asksAgain({ stopped, session, unattended, cardGaps, undone }),
+                JSON.stringify({ stopped, session, unattended, cardGaps, undone }),
+              ).toBe(orch.asks_again!(stopped, session, unattended, cardGaps, undone));
+            }
+          }
+        }
+      }
+    }
+    // A hand-off card's block (`handoffCardBlock()`).
+    for (const windows of bools) {
+      for (const automation of bools) {
+        const model = orch.handoff_card_block!(windows, automation) as { $: string };
+        expect(handoffCardBlock(windows, automation) ?? 'open', JSON.stringify({ windows, automation })).toBe(
+          { CardOpen: 'open', CardBlockedWindows: 'windows', CardBlockedAutomation: 'automation' }[model.$],
+        );
+      }
+    }
+    // What a [PASS] to being asked again withdraws (`withdrawnOnPass()`): for each kind of line not done, a stray or not.
+    const notDone: TaskUndone[] = [
+      { kind: 'unapplied', block: 'message', reason: 'malformed', to: 'A', text: '' },
+      { kind: 'unapplied', block: 'card', reason: 'malformed', why: 'unclosed', text: '' },
+      { kind: 'unapplied', block: 'message', reason: 'too-many', text: 'x' },
+      { kind: 'unapplied', block: 'purpose', reason: 'failed', text: 'x' },
+      { kind: 'message', to: 'A', text: 'x', status: 'skipped', reason: 'too-long', chars: 9000 },
+      { kind: 'card', title: 'T', op: 'created', status: 'todo', skipped: 'full' },
+      { kind: 'share', text: 'x', status: 'refused', reason: 'secret' },
+    ];
+    for (const line of notDone) {
+      for (const passed of bools) {
+        const stray = line.kind === 'unapplied' && line.reason === 'malformed';
+        expect(withdrawnOnPass([line], passed).length === 0, JSON.stringify({ line, passed })).toBe(
+          projects.undone_line_kept!(stray, passed),
+        );
+      }
+    }
+    for (const asked of bools) {
+      for (const repaired of bools) {
+        for (const first of bools) {
+          for (const again of bools) {
+            const told = stillUndone(asked, repaired, first ? ['first'] : [], again ? ['again'] : []).length > 0;
+            expect(told, JSON.stringify({ asked, repaired, first, again })).toBe(projects.still_undone!(asked, repaired, first, again));
+          }
+        }
+        // When the chats its messages name are woken (`wakesBefore()`, `wakesAfter()`).
+        for (const asksBlocks of bools) {
+          const at = JSON.stringify({ asksBlocks, asked, repaired });
+          expect(wakesBefore(asksBlocks), at).toBe(orch.wakes_before!(asksBlocks));
+          expect(wakesAfter(asksBlocks, asked, repaired), at).toBe(orch.wakes_after!(asksBlocks, asked, repaired));
+          // Still sending through the run that asks it again exactly while its wake is owed (`doneSending()` before it otherwise).
+          expect(orch.reply_sending!(asksBlocks, { $: 'ReplyAsking' }), at).toBe(!wakesBefore(asksBlocks));
+        }
+      }
+    }
+    // The orchestrator decides through them, where a reply's turn ends: whether it is asked again (and its messages' chats
+    // woken once, after), what it is told then, and what a reply that did not finish tells; its blocks applied in one place.
+    const source = readFileSync(join(process.cwd(), 'src', 'server', 'orchestrator.ts'), 'utf8');
+    expect(source.match(/\basksAgain\(\{/g)).toHaveLength(2);
+    expect(source.match(/\bstillUndone\(askedAgain, repaired, first, undoneAgain\)/g)).toHaveLength(1);
+    expect(source).toContain('const taken = await this.takeTask(conv, msg, agent, false, left?.from ?? 0);');
+    expect(source.match(/\bstillUndone\(false, false, taken\.undone, \[\]\)/g)).toHaveLength(1);
+    expect(source.match(/\bstillUndone\(true, repaired, first, (?:repairTask\.undone|undoneAgain)\)/g)).toHaveLength(2);
+    // Woken through them alone, as the reply stops sending (`doneSending()`, `reply_sending`), what it held going out then:
+    // before the run that asks, once the asking is done, what is owed should the turn fail, and, whatever else, as its
+    // turn ends. Sending from before its blocks are taken (`ReplyTaken`), its messages held meanwhile (`hold_on_send`).
+    expect(source.match(/\bwakeRecipients\(conv, msg\)/g)).toHaveLength(1);
+    // What goes out wakes the chats it names, whatever reply lets it go (`release_wakes`), as a review's release does.
+    expect(source).toContain(
+      'const named = this.store.releaseSending(sending);\n    if (wake) this.wakeRecipients(conv, msg);\n    for (const id of named) if (id !== conv.id) this.wakeThread(id);',
+    );
+    expect(source).toContain('const released = this.store.releaseTaskMessages(groupId, from) > 0;');
+    expect(source).toContain('if ((released && thread.id !== from) || approved.includes(thread.id)) this.wakeThread(thread.id);');
+    expect(source.match(/\bthis\.doneSending\(/g)).toHaveLength(4);
+    expect(source).toContain('sending = this.store.holdSending(conv.id);\n      const task = await this.takeTask(conv, msg, agent, true);');
+    expect(source).toContain('if (wakesBefore(asksBlocks)) this.doneSending(conv, msg, sending, true);');
+    expect(source).toContain('const wake = wakesAfter(asksBlocks, askedAgain, repaired);');
+    expect(source).toContain('\n      this.doneSending(conv, msg, sending, wake);');
+    expect(source).toContain('wake: wakesAfter(asksBlocks, true, repaired),');
+    expect(source).toContain('if (sending) this.doneSending(conv, msg, sending, Boolean(left?.wake));');
+    expect(source).toContain('if (sending && !sending.done) this.doneSending(conv, msg, sending, false);');
+    expect(source.match(/\bthis\.store\.holdSending\(/g)).toHaveLength(1);
+    // Every read of the project's messages for a task waits for what is held (`task_reads`), and a new start sends what a
+    // stopped server's replies held (`hold_on_done`).
+    const stored = readFileSync(join(process.cwd(), 'src', 'server', 'store.ts'), 'utf8');
+    for (const name of ['taskMessagesFor', 'taskWaiting', 'pendingTaskWake', 'pendingTaskWakeThreads']) {
+      const body = stored.slice(stored.indexOf(`  ${name}(`), stored.indexOf('\n  }\n', stored.indexOf(`  ${name}(`)));
+      // Each query: its own `held IS NULL`, or the function's `where`, which has it.
+      const queries = body
+        .split('FROM task_messages')
+        .slice(1)
+        .map((q) => q.slice(0, q.indexOf('`')));
+      expect(queries.length, name).toBeGreaterThan(0);
+      for (const q of queries)
+        expect(
+          q.includes('held IS NULL') || (q.includes('${where}') && /const where = `[^`]*held IS NULL/.test(body)),
+          `${name}: ${q}`,
+        ).toBe(true);
+    }
+    expect(stored).toContain('    });\n    // A reply that was sending ended with the server');
+    expect(source.match(/= applyTaskOps\(/g)).toHaveLength(1);
+    expect(source).toContain('applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished)');
+    expect(source).toContain('attempt(false, replyRepairPrompt(');
+    // Each run of a reply takes its hand-off cards with the reply's run's automation, and blocks them through it alone.
+    expect(source).toContain('const handoffRun = { automation: Boolean(run.unattended) };');
+    expect(source.match(/\bthis\.takeHandoffs\(/g)).toHaveLength(2);
+    expect(source).toContain('const handedOff = this.takeHandoffs(conv, msg, agent, handoffRun);');
+    expect(source).toContain('this.takeHandoffs(conv, msg, agent, { ...handoffRun, again: true })');
+    expect(source.match(/= handoffCardBlock\(/g)).toHaveLength(2);
+    expect(
+      source.match(/\bhandoffCardBlock\(this\.(?:fixedCommandDeps|interactiveDeps)\.platform === 'win32', o\.automation\)/g),
+    ).toHaveLength(2);
+    // A [PASS] to being asked again withdraws lines through it alone.
+    expect(source.match(/\bwithdrawLines\(/g)).toHaveLength(2);
+    expect(source).toContain('const mentions = withdrawnOnPass(first, passedAlone);');
   });
 
   it('reads a project’s folder only where its run is told what to keep from it, and only the user writes its goal', async () => {
@@ -1121,6 +1538,19 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           const relay = inner.schedule(chat('relay'), posted, undefined, skilled);
           const last = relay.first.findLastIndex((f) => skilled.some((a) => a.id === f.agent.id));
           expect(relay.hopsLeft, label).toBe(Number(orchMod.relay_hops!(1, last + 1)));
+        }
+      // A relay run given its members (several turns put off to one reset, taken again in one run): each of them
+      // starts, in turn, with a handoff for each however few the team's are (`relay_hops`, the last of them given one).
+      for (let k = 1; k < 8; k++)
+        for (const maxHops of [1, 2, 5]) {
+          const only = members.filter((_, i) => k & (1 << i));
+          const relay = inner.schedule(chat('relay', maxHops), [said('q')], only);
+          const label = JSON.stringify({ k, maxHops });
+          expect(
+            relay.first.map((f) => f.agent.id),
+            label,
+          ).toEqual(only.map((a) => a.id));
+          expect(relay.hopsLeft, label).toBe(Number(orchMod.relay_hops!(maxHops, only.length)));
         }
 
       // Who of the members given a skill is still to answer its question: a reply stopped or failed is no answer.
@@ -1634,6 +2064,88 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           }
         }
       }
+      // How a message waits (`hold_on_send`, `hold_on_review_release`, `hold_on_done`, `task_reads`): one its reply sends while
+      // it sends (`reply_sending`), or held for the user's review, is read by no task, in a turn, a wake, what waits for it
+      // or the start's wakes, until its reply is done (the last of its chat's that sends: `parallel`, two at once; or a new
+      // server starts) and the review lets it go; the step that lets it be read wakes the chat it names (`release_wakes`).
+      const reads = (s: InstanceType<typeof Store>, id: string, at: string) => {
+        const { read, joined } = s.taskCursor(id);
+        const turn = s.taskMessagesFor('project', id, Math.max(read, joined), -1).messages.length > 0;
+        const others = [
+          s.pendingTaskWake(id) !== undefined,
+          Boolean(s.taskWaiting('project')[id]),
+          s.pendingTaskWakeThreads().some((thread) => thread.id === id),
+        ];
+        expect(others, at).toEqual([turn, turn, turn]);
+        return turn;
+      };
+      for (const review of bools)
+        for (const stage of ['ReplyTaken', 'ReplyAsking', 'ReplySettled'] as const)
+          for (const asksBlocks of bools)
+            for (const reviewFirst of bools)
+              for (const restart of bools)
+                for (const parallel of bools) {
+                  const id = `hold-${review}-${stage}-${asksBlocks}-${reviewFirst}-${restart}-${parallel}`;
+                  const at = (step: string) => JSON.stringify({ review, stage, asksBlocks, reviewFirst, restart, parallel, step });
+                  store.create({
+                    id,
+                    title: id,
+                    createdAt: 1,
+                    updatedAt: 1,
+                    agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+                    messages: [mkUser({ id: `${id}-user` })],
+                    agentState: {},
+                    worktrees: {},
+                    settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: tmpdir() },
+                  });
+                  store.moveToGroup(id, 'project');
+                  const writer = `${id}-writer`;
+                  const sending = orchMod.reply_sending!(asksBlocks, { $: stage }) as boolean;
+                  // Each reply that sends holds its chat's messages (a parallel run's two members at once).
+                  const holds = sending ? [store.holdSending(writer), ...(parallel ? [store.holdSending(writer)] : [])] : [];
+                  store.addTaskMessage('project', {
+                    from: { threadId: writer, title: 'Writer', name: 'Alice' },
+                    to: { threadId: id, title: id },
+                    text: 'Part A.',
+                    ...(review ? { held: true as const } : {}),
+                  });
+                  let hold = projMod.hold_on_send!(review, sending);
+                  expect(reads(store, id, at('sent')), at('sent')).toBe(projMod.task_reads!(hold));
+                  // The review lets it go (approved, or no longer asked for) while the reply still sends, or after it is done.
+                  const reviewed = () => {
+                    const before = hold;
+                    const released = store.releaseTaskMessages('project', writer);
+                    hold = projMod.hold_on_review_release!(hold, store.isSending(writer));
+                    expect(reads(store, id, at('reviewed')), at('reviewed')).toBe(projMod.task_reads!(hold));
+                    // Anything let go wakes every other task (`goOn()`): the one it names among them, when it reads it now.
+                    if (projMod.release_wakes!(true, before, hold)) expect(released, at('reviewed')).toBeGreaterThan(0);
+                  };
+                  if (review && reviewFirst) reviewed();
+                  // The reply done: by itself, or with the server (a new one on the same data sends what every reply held).
+                  if (restart) {
+                    const next = new Store(db);
+                    hold = projMod.hold_on_done!(hold);
+                    expect(reads(next, id, at('restarted')), at('restarted')).toBe(projMod.task_reads!(hold));
+                    // The stopped server's replies end with nothing left to send.
+                    for (const h of holds) expect(store.releaseSending(h), at('restarted')).toEqual([]);
+                  } else {
+                    // A parallel run's first member done: the other still sends, so nothing goes out, nor wakes anyone.
+                    if (holds.length > 1) {
+                      expect(store.releaseSending(holds[0]!), at('first done')).toEqual([]);
+                      expect(store.releaseSending(holds[0]!), at('first done again')).toEqual([]);
+                      expect(store.isSending(writer), at('first done')).toBe(true);
+                      expect(reads(store, id, at('first done')), at('first done')).toBe(projMod.task_reads!(hold));
+                    }
+                    const before = hold;
+                    const named = holds.length ? store.releaseSending(holds.at(-1)!) : [];
+                    hold = projMod.hold_on_done!(hold);
+                    expect(reads(store, id, at('done')), at('done')).toBe(projMod.task_reads!(hold));
+                    // What went out wakes the chat it names, whatever the reply that let it go sent itself.
+                    expect(named.includes(id), at('done')).toBe(projMod.release_wakes!(true, before, hold));
+                  }
+                  if (review && !reviewFirst) reviewed();
+                  expect(store.isSending(writer), at('end')).toBe(false);
+                }
     } finally {
       db.close();
     }
@@ -1716,6 +2228,47 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
     expect(featMod.can_publish_app!(false, true, true)).toBe(false);
+  });
+
+  it('cross-checks a reply of a chat made since the last look, on the server’s complete lists', async () => {
+    const featMod = await load('features');
+    const summary = (o: Partial<ConversationSummary>): ConversationSummary => ({
+      id: 'c',
+      title: 'c',
+      createdAt: 0,
+      updatedAt: 0,
+      agents: [],
+      running: false,
+      ...o,
+    });
+    const other = summary({ id: 'other', lastStatus: 'done', lastReplyId: 'o1' });
+    const modelAlerts = (made: boolean, branch: boolean, hasReply: boolean, changed: boolean) =>
+      (featMod.alert_transition!(false, false, featMod.reply_is_new!(made, branch, hasReply, changed), { $: 'EndDone' }) as { $: string })
+        .$ === 'AlertDone';
+    for (const made of [true, false])
+      for (const branch of [true, false])
+        for (const hasReply of [true, false])
+          for (const changed of [true, false]) {
+            const from = { ...(branch ? { branchFrom: { id: 'other', title: 'other' } } : {}) };
+            // No reply at the end that changed: the one it had is gone (none is news).
+            const start = hasReply || changed ? { lastStatus: 'done' as const, lastReplyId: 'r0' } : {};
+            const end = hasReply ? { lastStatus: 'done' as const, lastReplyId: changed ? 'r1' : 'r0' } : {};
+            // Its run seen going at one look (the first that sees it, when it was made since the last), over at the next.
+            const t = new AlertTracker(true);
+            t.next(made ? [other] : [other, summary({ ...from, ...start })]);
+            expect(t.next([other, summary({ ...from, ...start, running: true })])).toEqual([]);
+            const told = t.next([other, summary({ ...from, ...end })]).some((a) => a.conv.id === 'c' && a.kind === 'done');
+            expect(told, `made ${made}, branch ${branch}, reply ${hasReply}, changed ${changed}`).toBe(
+              modelAlerts(made, branch, hasReply, changed),
+            );
+            // Made and over between two looks: what it left, as the model says of a reply that did not change.
+            if (made && !changed) {
+              const quick = new AlertTracker(true);
+              quick.next([other]);
+              const now = quick.next([other, summary({ ...from, ...end })]).some((a) => a.conv.id === 'c' && a.kind === 'done');
+              expect(now, `made between two looks, branch ${branch}, reply ${hasReply}`).toBe(modelAlerts(true, branch, hasReply, false));
+            }
+          }
   });
 
   it('cross-checks meeting notes lock, lease expiry, conversation scoping and voice cloud routing', async () => {
@@ -2185,6 +2738,1596 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     for (const hasGpu of [true, false]) {
       const bendTag = (featMod.recommended_decision_preset!(hasGpu) as { $: string }).$;
       expect(recommendedDecisionPreset(hasGpu)).toBe(bendTag === 'PresetWinnowE4b' ? 'winnow-e4b' : 'laya-auto');
+    }
+  });
+
+  // Records, restart recovery, timers, a turn put off for a usage limit, reminders, heartbeat, signals, the Stop's hold.
+  it('cross-checks the durable runs against bend/durable.bend', { timeout: stuck(60_000) }, async () => {
+    const dur = await load('durable');
+    const tag = (v: unknown) => (v as { $: string }).$;
+    const statuses: [DurableRunStatus, string][] = [
+      ['running', 'StatusRunning'],
+      ['waiting_user', 'StatusWaitingUser'],
+      ['completed', 'StatusCompleted'],
+      ['failed', 'StatusFailed'],
+      ['aborted', 'StatusAborted'],
+    ];
+    for (const [ts, b] of statuses) {
+      expect(isTerminalRunStatus(ts)).toBe(dur.is_terminal_status!({ $: b }));
+      for (const [ts2, b2] of statuses) expect(canTransitionRunStatus(ts, ts2)).toBe(dur.can_transition_status!({ $: b }, { $: b2 }));
+    }
+
+    const phases: [DurableRunPhase, string][] = [
+      ['planning', 'PhasePlanning'],
+      ['turns', 'PhaseTurns'],
+      ['checks', 'PhaseChecks'],
+      ['auto_fix', 'PhaseAutoFix'],
+      ['lead_review', 'PhaseLeadReview'],
+      ['done', 'PhaseDone'],
+    ];
+    for (const [ts, b] of phases)
+      for (const [ts2, b2] of phases) expect(canAdvancePhase(ts, ts2)).toBe(dur.can_advance_phase!({ $: b }, { $: b2 }));
+
+    // Every run a restart cut off, whatever started it: each input the rule reads, the restart limit on both sides.
+    const steps: Record<string, string> = {
+      StepSettle: 'settle',
+      StepWaitUser: 'wait_user',
+      StepStopped: 'stopped',
+      StepRetryTracked: 'retry_tracked',
+      StepResumeSession: 'resume_session',
+      StepResumeFresh: 'resume_fresh',
+      StepHandBack: 'hand_back',
+      StepAnswer: 'answer',
+      StepAutoFix: 'auto_fix',
+      StepDrainQueue: 'drain_queue',
+    };
+    const nexts: [PendingStep | undefined, string][] = [
+      [undefined, 'NextNone'],
+      ['answer', 'NextAnswer'],
+      ['auto_fix', 'NextAutoFix'],
+      ['drain_queue', 'NextDrainQueue'],
+    ];
+    const seen = new Set<string>();
+    for (const busy of [false, true])
+      for (const waitingUser of [false, true])
+        for (const stopped of [false, true])
+          for (const tracked of [false, true])
+            for (const turnsLeft of [false, true])
+              for (const [next, bNext] of nexts)
+                for (const clean of [false, true])
+                  for (const resumes of [0, 1, 2, 3])
+                    for (const limit of [0, 1, 2]) {
+                      const ts = durableRecoveryStep({
+                        busy,
+                        waitingUser,
+                        stopped,
+                        tracked,
+                        turnsLeft,
+                        ...(next ? { next } : {}),
+                        clean,
+                        resumes,
+                        limit,
+                      });
+                      const b = dur.recovery_of!(busy, waitingUser, stopped, tracked, turnsLeft, { $: bNext }, clean, resumes, limit);
+                      expect(ts).toBe(steps[tag(b)]);
+                      seen.add(ts);
+                    }
+    expect([...seen].sort()).toEqual(Object.values(steps).sort());
+
+    // Restarts in a row on a run whose end keeps its step, each counted as the store counts it: how many take it before
+    // one hands it back, for every step and limit, with restarts to spare and too few.
+    const pending = new Set<string>(['answer', 'auto_fix', 'drain_queue']);
+    for (const [next, bNext] of nexts)
+      for (const limit of [0, 1, 2, 3])
+        for (const fuel of [0, 1, 2, 3, 4, 6]) {
+          let [taken, resumes] = [0, 0];
+          for (let restart = 0; restart < fuel; restart++) {
+            const step = durableRecoveryStep({
+              busy: false,
+              waitingUser: false,
+              stopped: false,
+              tracked: false,
+              turnsLeft: false,
+              ...(next ? { next } : {}),
+              clean: false,
+              resumes,
+              limit,
+            });
+            if (!pending.has(step)) break;
+            taken++;
+            resumes = resumesAfterStep(resumes);
+          }
+          expect(taken).toBe(Number(dur.restarts_taking_step!(fuel, { $: bNext }, 0, limit)));
+          // As the law says: the limit's number of times, given restarts enough; none with no step to take.
+          if (fuel > limit) expect(taken).toBe(next ? limit : 0);
+        }
+
+    const timers: [DurableTimerStatus, string][] = [
+      ['pending', 'TimerPending'],
+      ['claimed', 'TimerClaimed'],
+      ['fired', 'TimerFired'],
+      ['cancelled', 'TimerCancelled'],
+    ];
+    const timerTag = Object.fromEntries(timers.map(([ts, b]) => [b, ts]));
+    for (const [ts, b] of timers) {
+      for (const wake of [0, 1, 2, 3])
+        for (const now of [0, 1, 2, 3]) expect(timerIsDue(ts, wake, now)).toBe(dur.timer_is_due!({ $: b }, wake, now));
+      // A claim left when Harness Relay stopped, at the next start.
+      expect(releasedTimerStatus(ts)).toBe(timerTag[tag(dur.released_timer_status!({ $: b }))]);
+    }
+
+    // A run not over when the next run of its conversation starts: waiting for the user, or handing over (or not).
+    const runTag: Record<string, DurableRunStatus> = {
+      StatusRunning: 'running',
+      StatusWaitingUser: 'waiting_user',
+      StatusCompleted: 'completed',
+      StatusFailed: 'failed',
+      StatusAborted: 'aborted',
+    };
+    const outcomes: [undefined | 'completed' | 'failed' | 'aborted', string][] = [
+      [undefined, 'OutcomeNone'],
+      ['completed', 'OutcomeCompleted'],
+      ['failed', 'OutcomeFailed'],
+      ['aborted', 'OutcomeAborted'],
+    ];
+    for (const status of ['running', 'waiting_user'] as const)
+      for (const [outcome, b] of outcomes)
+        expect(replacedRunStatus(status, outcome)).toBe(runTag[tag(dur.replaced_run_status!(status === 'waiting_user', { $: b }))]);
+
+    // A turn put off for a usage limit: the kind, a stop, a turn itself taken again, a reset to come (or none, or
+    // past), within the longest wait or not.
+    const now = 1_000_000;
+    for (const usage of [false, true])
+      for (const aborted of [false, true])
+        for (const madeUp of [false, true])
+          for (const reset of ['none', 'past', 'near', 'far'] as const) {
+            const resetsAt = reset === 'none' ? undefined : reset === 'past' ? now - 1 : reset === 'near' ? now + 5_000 : now + 50_000;
+            const ts = usageResetWakeAt({
+              kind: usage ? 'usage-limit' : 'connection',
+              aborted,
+              madeUp,
+              ...(resetsAt !== undefined ? { resetsAt } : {}),
+              now,
+              maxWaitMs: 10_000,
+            });
+            const b = dur.may_put_off_for_usage_reset!(
+              { $: usage ? 'ErrUsageLimit' : 'ErrOther' },
+              aborted,
+              madeUp,
+              reset === 'near' || reset === 'far',
+              reset !== 'far',
+            );
+            expect(ts !== undefined).toBe(b);
+            if (ts !== undefined) expect(ts).toBeGreaterThan(resetsAt!);
+          }
+
+    // That turn, at its time: every input, the tries on both sides of the limit.
+    const makeUps: Record<string, string> = { MakeUpTake: 'take', MakeUpLater: 'later', MakeUpGiveUp: 'give_up', MakeUpMoot: 'moot' };
+    const madeSteps = new Set<string>();
+    for (const pending of [false, true])
+      for (const member of [false, true])
+        for (const spokeSince of [false, true])
+          for (const held of [false, true])
+            for (const tries of [0, 1, 2]) {
+              const ts = makeUpStep({ pending, member, spokeSince, held, tries, maxTries: 2 });
+              const b = dur.make_up_step!(pending, member, spokeSince, held, tries < 2);
+              expect(ts).toBe(makeUps[tag(b)]);
+              expect(ts === 'take').toBe(dur.make_up_takes!(b));
+              madeSteps.add(ts);
+            }
+    expect([...madeSteps].sort()).toEqual(Object.values(makeUps).sort());
+
+    for (const waitingUser of [false, true])
+      for (const automationOn of [false, true])
+        for (const reminderOn of [false, true])
+          expect(pauseReminderSends({ waitingUser, automationOn, reminderOn })).toBe(
+            dur.pause_reminder_sends!(waitingUser, automationOn, reminderOn),
+          );
+
+    for (const enabled of [false, true])
+      for (const waitingUser of [false, true])
+        for (const tools of [0, 1, 2])
+          for (const past of [false, true]) {
+            const ts = heartbeatExpired({
+              heartbeatMs: enabled ? 1000 : 0,
+              elapsedMs: past ? 1000 : 999,
+              waitingUser,
+              activeTools: tools,
+            });
+            expect(ts).toBe(dur.heartbeat_expired!(enabled, waitingUser, tools > 0, past));
+          }
+
+    const signals: [DurableSignalStatus, string][] = [
+      ['pending', 'SigPending'],
+      ['delivered', 'SigDelivered'],
+      ['completed', 'SigCompleted'],
+      ['dead_letter', 'SigDeadLetter'],
+    ];
+    const disps: Record<string, string> = {
+      DispDeliver: 'deliver',
+      DispRetry: 'retry',
+      DispDeadLetter: 'dead_letter',
+      DispIgnore: 'ignore',
+    };
+    for (const [ts, b] of signals)
+      for (const attempts of [0, 1, 2, 3])
+        for (const maxAttempts of [1, 2, 3])
+          for (const failed of [false, true]) {
+            const t1 = signalDisposition({ status: ts, attempts, maxAttempts, failed });
+            const b1 = dur.signal_disposition!({ $: b }, attempts, maxAttempts, failed);
+            expect(t1).toBe(disps[tag(b1)]);
+          }
+
+    // The signal of a run that ends: every input.
+    for (const failed of [false, true])
+      for (const stopped of [false, true])
+        for (const waitingUser of [false, true])
+          for (const turnPutOff of [false, true])
+            expect(signalFailsWithRun({ failed, stopped, waitingUser, turnPutOff })).toBe(
+              dur.signal_fails_with_run!(failed, stopped, waitingUser, turnPutOff),
+            );
+
+    // The signal still delivered to a run a restart ends: every input, and the status it is left in (tried again by
+    // `failSignal()`, pending; settled by `completeSignal()`).
+    for (const began of [false, true])
+      for (const handedOver of [false, true])
+        for (const ownChat of [false, true]) {
+          const retried = signalAtRestart({ began, handedOver, ownChat }) === 'retry';
+          expect(retried).toBe(dur.signal_retried_at_restart!(began, handedOver, ownChat));
+          expect(tag(dur.signal_after_restart!(began, handedOver, ownChat))).toBe(retried ? 'SigPending' : 'SigCompleted');
+        }
+
+    // Whether a run a restart cut off waits for the user (`recoverRun()`'s `waitingUser`): every input.
+    for (const chatPaused of [false, true])
+      for (const answersOne of [false, true])
+        for (const turnsLeft of [false, true])
+          expect(waitsAtRestart({ chatPaused, answersOne, turnsLeft })).toBe(dur.waits_at_restart!(chatPaused, answersOne, turnsLeft));
+
+    // Who takes the messages that wait, and those sent while it runs: every kind of run; and the messages through every
+    // run of up to three runs one after another, each of every kind, as `deliverBefore()` takes them.
+    const runKinds: { fixChecks: boolean; madeUp: boolean }[] = [];
+    for (const fixChecks of [false, true])
+      for (const madeUp of [false, true]) {
+        expect(takesWaitingMessages({ fixChecks, madeUp })).toBe(dur.takes_waiting_messages!(fixChecks, madeUp));
+        runKinds.push({ fixChecks, madeUp });
+      }
+    const runsOf = (n: number): (typeof runKinds)[] => (n === 0 ? [[]] : runsOf(n - 1).flatMap((r) => runKinds.map((k) => [...r, k])));
+    for (let len = 0; len <= 3; len++)
+      for (const runs of runsOf(len))
+        for (const n of [0, 1, 3]) {
+          let [left, taken] = [n, 0];
+          for (const run of runs) {
+            if (!takesWaitingMessages(run)) continue;
+            taken += left;
+            left = 0;
+          }
+          const list = runs.reduceRight<unknown>(
+            (tail, k) => ({ $: 'Con', head: dur.takes_waiting_messages!(k.fixChecks, k.madeUp), tail }),
+            { $: 'Nil' },
+          );
+          expect(taken).toBe(Number(dur.taken_by_runs!(list, n)));
+        }
+
+    // The tries an automation's event gets, and the waits between them, in minutes on the model's side: every setting the
+    // limits allow at their ends and around the default, every try.
+    for (const retries of [0, 1, 2, 3, 5]) expect(eventSignalAttempts(retries)).toBe(Number(dur.event_signal_attempts!(retries)));
+    for (const firstMin of [0, 1, 2, 7, 1440])
+      for (const attempt of [0, 1, 2, 3, 4, 6])
+        expect(signalRetryDelayMs(attempt, firstMin * 60_000)).toBe(Number(dur.signal_retry_wait!(attempt, firstMin)) * 60_000);
+
+    // The claims on a chat while a run is set up there (`StartClaims`), on every timeline of two claims (made at a step,
+    // held some steps more) and a Stop at any step: each claim is marked exactly when the model says the Stop marks it,
+    // and the chat is held exactly while one of them is.
+    for (const [made1, live1, made2, live2] of [0, 1, 2, 3].flatMap((m1) =>
+      [0, 1, 2].flatMap((l1) => [0, 1, 2, 3].flatMap((m2) => [0, 1, 2].map((l2) => [m1, l1, m2, l2] as const))),
+    ))
+      for (const stop of [0, 1, 2, 3, 4, 5, 6]) {
+        const claims = new StartClaims();
+        const life = [
+          { made: made1, live: live1, claim: undefined as ReturnType<StartClaims['claim']> | undefined, stopped: false },
+          { made: made2, live: live2, claim: undefined as ReturnType<StartClaims['claim']> | undefined, stopped: false },
+        ];
+        for (let step = 0; step <= 8; step++) {
+          for (const c of life) if (c.made === step) c.claim = claims.claim('chat');
+          if (stop === step) claims.stop('chat');
+          expect(claims.has('chat')).toBe(life.some((c) => dur.claim_held_at!(c.made, step, c.live) as boolean));
+          for (const c of life)
+            if (c.made + c.live === step) {
+              c.stopped = c.claim!.stopped;
+              claims.unclaim('chat', c.claim!);
+            }
+        }
+        for (const c of life) expect(c.stopped).toBe(dur.claim_stopped_by!(c.made, c.live, stop));
+        expect(claims.has('chat')).toBe(false);
+      }
+    // `StartClaims.stop()` resolves only once EVERY claim it marked has been unclaimed, in either order.
+    for (const reverse of [false, true]) {
+      const claims = new StartClaims();
+      const first = claims.claim('chat');
+      const second = claims.claim('chat');
+      let settled = false;
+      const done = claims.stop('chat').then(() => {
+        settled = true;
+      });
+      expect(claims.isStopped('chat')).toBe(true);
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      claims.unclaim('chat', reverse ? second : first);
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      claims.unclaim('chat', reverse ? first : second);
+      await done;
+      expect(settled).toBe(true);
+      expect(claims.isStopped('chat')).toBe(false);
+    }
+    // A claim knows the run record it holds the chat for, so that Harness Relay stopping meanwhile stops it cleanly.
+    const held = new StartClaims();
+    const restart = held.claim('chat', 'run-1');
+    held.claim('other');
+    expect(held.runIds()).toEqual(['run-1']);
+    held.unclaim('chat', restart);
+    expect(held.runIds()).toEqual([]);
+    // Harness Relay stopping at a step marks clean the runs the claims held then name (`runIds()`), on every timeline of
+    // two claims, each naming a run or none, as the model says (`claim_marked_clean`).
+    for (const [made1, live1, made2, live2] of [0, 1, 2].flatMap((m1) =>
+      [0, 1, 2].flatMap((l1) => [0, 1, 2].flatMap((m2) => [0, 1, 2].map((l2) => [m1, l1, m2, l2] as const))),
+    ))
+      for (const at of [0, 1, 2, 3, 4, 5])
+        for (const names of [
+          [false, false],
+          [true, false],
+          [false, true],
+          [true, true],
+        ] as const) {
+          const claims = new StartClaims();
+          const life = [
+            { made: made1, live: live1, names: names[0], run: 'run-1' },
+            { made: made2, live: live2, names: names[1], run: 'run-2' },
+          ].map((c) => ({ ...c, claim: undefined as ReturnType<StartClaims['claim']> | undefined }));
+          let marked: string[] = [];
+          for (let step = 0; step <= 6; step++) {
+            for (const c of life) if (c.made === step) c.claim = claims.claim('chat', c.names ? c.run : undefined);
+            if (at === step) marked = claims.runIds();
+            for (const c of life) if (c.made + c.live === step) claims.unclaim('chat', c.claim!);
+          }
+          for (const c of life) expect(marked.includes(c.run)).toBe(dur.claim_marked_clean!(c.names, c.made, c.live, at));
+        }
+
+    // What a member's session record holds (`attemptSession()`), while an attempt runs and between attempts, as the
+    // model says (`attempt_record_session`, `attempt_record_seen`): every input, a session from before told again under
+    // its id or another, messages steered in or none, a session a fresh retry set aside or none; the turn's own reply
+    // held by the member's own session alone (`holds_own_reply`), once, also when the record holds it already.
+    const before = ['m1', 'm2'];
+    const given = ['m1', 'm2', 'm3', 'summary'];
+    const setAside = { sessionId: 'aside', seen: ['m0'] };
+    const kinds: Record<string, string> = { RecNone: 'none', RecBefore: 'before', RecBegun: 'begun', RecAside: 'aside' };
+    for (const had of [false, true])
+      for (const told of [false, true])
+        for (const forked of [false, true])
+          for (const said of [false, true])
+            for (const aside of [false, true])
+              for (const [steered, own] of [[], ['m4'], ['m3']].flatMap((st) => [undefined, 'reply', 'm2'].map((o) => [st, o] as const))) {
+                const sessionId = told ? (had && !forked ? 'old' : 'new') : had ? 'old' : undefined;
+                const left = attemptSession({
+                  before: { ...(had ? { sessionId: 'old' } : {}), seen: before },
+                  sessionId,
+                  given,
+                  steered,
+                  said,
+                  ...(own ? { own } : {}),
+                  ...(aside ? { aside: setAside } : {}),
+                });
+                const label = JSON.stringify({ had, told, forked, said, aside, steered, own });
+                const kind = kinds[tag(dur.attempt_record_session!(had, told, said, aside))];
+                expect(left.kind, label).toBe(kind);
+                expect(left.sessionId, label).toBe(
+                  kind === 'before' ? sessionId : kind === 'begun' ? 'new' : kind === 'aside' ? 'aside' : undefined,
+                );
+                const seen = tag(dur.attempt_record_seen!(had, told, said, aside));
+                const held =
+                  seen === 'SeenBefore'
+                    ? before
+                    : seen === 'SeenAside'
+                      ? setAside.seen
+                      : [...given, ...steered.filter((id) => !given.includes(id))];
+                const holdsReply = dur.holds_own_reply!(dur.attempt_record_session!(had, told, said, aside)) as boolean;
+                expect(left.seen, label).toEqual(own && holdsReply && !held.includes(own) ? [...held, own] : held);
+                if (own) expect(left.seen.includes(own), label).toBe(holdsReply || held.includes(own));
+                expect(
+                  dur.record_holds_its_own!(
+                    dur.attempt_record_session!(had, told, said, aside),
+                    dur.attempt_record_seen!(had, told, said, aside),
+                  ),
+                ).toBe(true);
+              }
+
+    // The user's Stop (`stopGate()`, the one decision `start()`, `enqueue()` and an automation's send apply), from either
+    // state, for whoever acts; then every run of up to four events (a Stop, any start but the user's, the user acting),
+    // from either state, one at a time as the orchestrator applies them: the hold after it and how many of them start.
+    const actor: Record<StopActor, string> = { relay: 'ByRelay', user: 'ByUser' };
+    const bendEvent = (e: StopHoldEvent) => (e === 'stop' ? { $: 'HoldStop' } : { $: 'HoldAct', by: { $: actor[e] } });
+    const holdEvents: StopHoldEvent[] = ['stop', 'relay', 'user'];
+    for (const held of [false, true]) {
+      for (const by of ['relay', 'user'] as const) {
+        const b = dur.stop_gate!(held, { $: actor[by] }) as { held: boolean; starts: boolean };
+        expect(stopGate(held, by)).toEqual({ starts: b.starts, held: b.held });
+      }
+      for (const e of holdEvents) expect(stopHoldAfter(held, e)).toBe(dur.stop_hold_after!(held, bendEvent(e)));
+    }
+    const eventRuns = (n: number): StopHoldEvent[][] =>
+      n === 0 ? [[]] : eventRuns(n - 1).flatMap((r) => holdEvents.map((e) => [...r, e]));
+    for (let len = 0; len <= 4; len++)
+      for (const evs of eventRuns(len))
+        for (const from of [false, true]) {
+          let [held, starts] = [from, 0];
+          for (const e of evs) {
+            if (e !== 'stop' && stopGate(held, e).starts) starts++;
+            held = stopHoldAfter(held, e);
+          }
+          const list = evs.reduceRight<unknown>((tail, e) => ({ $: 'Con', head: bendEvent(e), tail }), { $: 'Nil' });
+          expect(held).toBe(dur.hold_after!(list, from));
+          expect(starts).toBe(Number(dur.starts_along!(list, from)));
+        }
+
+    // Who acts (`stopActorOf()`): the user by an act no Stop came after, Harness Relay for anything else, an act a Stop
+    // outdated included, as `act_actor` says from how many Stops came after it.
+    for (const found of [0, 1, 2, 5])
+      for (const since of [0, 1, 2, 3]) {
+        expect(stopActorOf(found, found + since)).toBe(tag(dur.act_actor!({ $: 'UserAct', since })) === 'ByUser' ? 'user' : 'relay');
+      }
+    expect(tag(dur.act_actor!({ $: 'NoAct' }))).toBe('ByRelay');
+    for (const now of [0, 3]) expect(stopActorOf(undefined, now)).toBe('relay');
+
+    // The same, as the orchestrator keeps the hold (`stopHold()`) and tells who acts (`userAct()`, `actorOf()`), and
+    // saves it: from a chat held or not, every run of up to five events: a Stop, an act of the user's reaching the server
+    // (`take`, its count of Stops kept), that act reaching the chat (`land`, the oldest one taken: the user's, or Harness
+    // Relay's once a Stop came after it, as `act_after` says from what came since), any other start, and Harness Relay
+    // started again with the chat as saved (what was on its way gone with the server). The hold in memory and as saved
+    // after each, as the model says (`hold_after`). Then, a request on the chat (`actsFrom()`), from a chat held or not,
+    // every run of up to five events while it is handled: a Stop of the user's (another request's), its own Stop,
+    // anything else; who its act is as it reaches the chat, as `act_after` says, and whether it lands there or is
+    // refused (`refuseOutdated()`), as `act_fate` says.
+    {
+      const db = openDatabase(':memory:');
+      try {
+        type Inner = {
+          userAct: (id: string, refuse?: boolean) => Act | undefined;
+          actorOf: (id: string, act: Act | undefined) => StopActor;
+          stopHold: (id: string, event: StopHoldEvent) => void;
+          actsFrom: <T>(id: string, fn: () => T) => T;
+          refuseOutdated: (id: string, act: Act | undefined) => void;
+          countStop: (id: string) => void;
+          send: (
+            id: string,
+            text: string,
+            uploads?: undefined,
+            interrupt?: boolean,
+            request?: { scope: string; id: string; digest: string },
+            opts?: { by?: 'relay' },
+          ) => Promise<{ queued: boolean }>;
+        };
+        const bendList = (items: unknown[]) => items.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
+        const actorAfter = (evs: string[]) =>
+          tag(dur.act_after!(bendList(evs.map(($) => ({ $ })))) as string) === 'ByUser' ? 'user' : 'relay';
+        let store = new Store(db);
+        let inner = new Orchestrator(store, new Hub(), new SettingsStore(db)) as unknown as Inner;
+        store.create({
+          id: 'holds',
+          title: 'Holds',
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [],
+          messages: [],
+          agentState: {},
+          worktrees: {},
+          settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: outDir },
+        });
+        const kinds = ['stop', 'take', 'land', 'other', 'restart'] as const;
+        const traces = (n: number): (typeof kinds)[number][][] =>
+          n === 0 ? [[]] : traces(n - 1).flatMap((r) => kinds.map((e) => [...r, e]));
+        let checked = 0;
+        for (let len = 0; len <= 5; len++)
+          for (const evs of traces(len))
+            for (const from of [false, true]) {
+              inner.stopHold('holds', from ? 'stop' : inner.actorOf('holds', inner.userAct('holds')));
+              const model: unknown[] = [];
+              // The acts on their way, oldest first, each with what came since it was taken.
+              const onTheirWay: { act: Act; since: string[] }[] = [];
+              for (const e of evs) {
+                if (e === 'restart') {
+                  store = new Store(db);
+                  inner = new Orchestrator(store, new Hub(), new SettingsStore(db)) as unknown as Inner;
+                  onTheirWay.length = 0;
+                  continue;
+                }
+                for (const a of onTheirWay) a.since.push(e === 'stop' ? 'ActStop' : 'ActOther');
+                if (e === 'take') {
+                  onTheirWay.push({ act: inner.userAct('holds')!, since: [] });
+                  continue;
+                }
+                let event: StopHoldEvent;
+                // The chat's Stop: counted, and holding the chat.
+                if (e === 'stop') {
+                  inner.countStop('holds');
+                  event = 'stop';
+                } else if (e === 'land') {
+                  const a = onTheirWay.shift();
+                  if (!a) continue;
+                  event = inner.actorOf('holds', a.act);
+                  expect(event, JSON.stringify({ from, evs })).toBe(actorAfter(a.since));
+                } else event = 'relay';
+                inner.stopHold('holds', event);
+                model.push(bendEvent(event));
+              }
+              const conv = store.get('holds')!;
+              const list = model.reduceRight<unknown>((tail, head) => ({ $: 'Con', head, tail }), { $: 'Nil' });
+              const label = JSON.stringify({ from, evs });
+              expect(conv.heldByStop === true, label).toBe(dur.hold_after!(list, from));
+              // Saved as it is in memory.
+              expect(new Store(db).get(conv.id)!.heldByStop, label).toBe(conv.heldByStop);
+              checked++;
+            }
+        expect(checked).toBe(2 * [0, 1, 2, 3, 4, 5].reduce((n, l) => n + kinds.length ** l, 0));
+        const actEvs = ['ActStop', 'OwnStop', 'ActOther'] as const;
+        const actRuns = (n: number): (typeof actEvs)[number][][] =>
+          n === 0 ? [[]] : actRuns(n - 1).flatMap((r) => actEvs.map((e) => [...r, e]));
+        const fateOf = (act: Act | undefined) => {
+          try {
+            inner.refuseOutdated('holds', act);
+            return 'ActLands';
+          } catch (err) {
+            expect(err).toMatchObject({ status: 409, code: STOP_HELD });
+            return 'ActRefused';
+          }
+        };
+        let acted = 0;
+        for (let len = 0; len <= 5; len++)
+          for (const evs of actRuns(len))
+            for (const from of [false, true]) {
+              inner.stopHold('holds', from ? 'stop' : inner.actorOf('holds', inner.userAct('holds')));
+              const [by, fate, taken] = inner.actsFrom('holds', () => {
+                for (const e of evs) {
+                  // The chat's Stop pressed in another request on the chat; or this request's own (Stop and ask this
+                  // instead), each holding the chat as they would.
+                  if (e === 'ActStop') inner.actsFrom('holds', () => inner.countStop('holds'));
+                  else if (e === 'OwnStop') inner.countStop('holds');
+                  if (e !== 'ActOther') inner.stopHold('holds', 'stop');
+                }
+                const act = inner.userAct('holds', false);
+                // Taking it refuses it as `refuseOutdated()` does.
+                let took = 'ActLands';
+                try {
+                  inner.userAct('holds');
+                } catch (err) {
+                  expect(err).toMatchObject({ status: 409, code: STOP_HELD });
+                  took = 'ActRefused';
+                }
+                return [inner.actorOf('holds', act), fateOf(act), took] as const;
+              });
+              const label = JSON.stringify({ from, evs });
+              expect(by, label).toBe(actorAfter(evs));
+              const since = dur.since_after!(bendList(evs.map(($) => ({ $ }))), 0);
+              // Held or not, the same (`act_fate` reads no hold).
+              expect(fate, label).toBe(tag(dur.act_fate!({ $: 'UserAct', since }) as string));
+              expect(taken, label).toBe(fate);
+              acted++;
+            }
+        expect(acted).toBe(2 * [0, 1, 2, 3, 4, 5].reduce((n, l) => n + actEvs.length ** l, 0));
+        // An act a Stop outdated, once the user's own act ended that Stop's hold: refused all the same.
+        const outdated = inner.userAct('holds')!;
+        inner.countStop('holds');
+        inner.stopHold('holds', 'stop');
+        inner.stopHold('holds', inner.actorOf('holds', inner.userAct('holds')));
+        expect(store.get('holds')!.heldByStop).toBeUndefined();
+        expect(inner.actorOf('holds', outdated)).toBe('relay');
+        expect(fateOf(outdated)).toBe(tag(dur.act_fate!({ $: 'UserAct', since: 1 }) as string));
+        expect(fateOf(outdated)).toBe('ActRefused');
+        // A card's Stop (a hold, no count) outdates nothing.
+        const before = inner.userAct('holds')!;
+        inner.stopHold('holds', 'stop');
+        expect(fateOf(before)).toBe('ActLands');
+        // Harness Relay's always lands.
+        expect(tag(dur.act_fate!({ $: 'NoAct' }) as string)).toBe('ActLands');
+        expect(fateOf(undefined)).toBe('ActLands');
+        // What an act does to the hold (`act_effects`): an outdated one nothing, Stop and ask this instead its own Stop
+        // first, the user's act then going as theirs, Harness Relay's as Harness Relay's.
+        const effects = (a: unknown, stops: boolean) => {
+          const out: string[] = [];
+          for (
+            let l = dur.act_effects!(a, stops) as { $: string; head?: { $: string; by?: { $: string } }; tail?: unknown };
+            l.$ === 'Con';
+            l = l.tail as typeof l
+          )
+            out.push(l.head!.$ === 'HoldStop' ? 'stop' : l.head!.by!.$);
+          return out;
+        };
+        for (const stops of [false, true]) {
+          expect(effects({ $: 'UserAct', since: 1 }, stops)).toEqual([]);
+          expect(effects({ $: 'UserAct', since: 0 }, stops)).toEqual([...(stops ? ['stop'] : []), 'ByUser']);
+          expect(effects({ $: 'NoAct' }, stops)).toEqual(['ByRelay']);
+        }
+        // And as the orchestrator does it (`send()`), into a chat whose run still winds down (what is sent waits in the
+        // queue), held or not: the user's message, sent plainly, with Stop and ask this instead (`interrupt`), or while
+        // the lead member reviews (it stops the review alone), as the first attempt of its request or a later one, taken
+        // before a Stop of theirs (another request's) or not; and Harness Relay's own message, which never asks to stop
+        // anything (only the messages route sends `interrupt`, and an opening is refused while the lead member reviews).
+        // What it does to the hold (`stopHold()`), in order, is what `act_effects` says, the hold after it what
+        // `hold_after` says from there, and what it adds to the user's Stops (`countStop()`) what `act_count` says.
+        const runs = (inner as unknown as { runs: Map<string, unknown> }).runs;
+        const reviewing = (inner as unknown as { reviewing: Set<string> }).reviewing;
+        const stops = (inner as unknown as { stops: Map<string, number> }).stops;
+        const counts = (a: unknown, pressed: boolean, counted: boolean) => Number(dur.act_count!(a, pressed, counted));
+        const holdNow = inner.stopHold.bind(inner);
+        let seen: string[] = [];
+        (inner as unknown as { stopHold: (id: string, event: StopHoldEvent, marks?: boolean) => void }).stopHold = (id, event, marks) => {
+          seen.push(event === 'stop' ? 'stop' : event === 'user' ? 'ByUser' : 'ByRelay');
+          (holdNow as (id: string, event: StopHoldEvent, marks?: boolean) => void)(id, event, marks);
+        };
+        let sent = 0;
+        for (const from of [false, true])
+          for (const a of [{ $: 'UserAct', since: 0 }, { $: 'UserAct', since: 1 }, { $: 'NoAct' }] as const)
+            for (const kind of a.$ === 'NoAct' ? (['plain'] as const) : (['plain', 'ask', 'review'] as const))
+              for (const again of a.$ === 'NoAct' ? [false] : [false, true]) {
+                const label = JSON.stringify({ from, a, kind, again });
+                const request = { scope: 'send/holds', id: `r${sent}`, digest: 'd' };
+                const opts = a.$ === 'NoAct' ? { by: 'relay' as const } : {};
+                const clear = () => {
+                  const conv = store.get('holds')!;
+                  delete conv.queue;
+                  store.saveQueue(conv);
+                };
+                const plant = () => {
+                  runs.set('holds', { abort: new AbortController(), done: Promise.resolve() });
+                  if (kind === 'review') reviewing.add('holds');
+                };
+                const unplant = () => {
+                  runs.delete('holds');
+                  reviewing.delete('holds');
+                };
+                // A later attempt: its first went through as the user's own act, and counted what it counted.
+                let counted = false;
+                if (again) {
+                  plant();
+                  const before = stops.get('holds') ?? 0;
+                  await inner.actsFrom('holds', () => inner.send('holds', 'MESSAGE', undefined, kind === 'ask', request, opts));
+                  const added = (stops.get('holds') ?? 0) - before;
+                  expect(added, label).toBe(counts({ $: 'UserAct', since: 0 }, kind === 'ask', false));
+                  counted = added > 0;
+                  unplant();
+                }
+                clear();
+                holdNow('holds', from ? 'stop' : 'user');
+                plant();
+                let added = 0;
+                const outcome = await inner.actsFrom('holds', async () => {
+                  // A Stop of the user's in another request while this one was on its way, holding the chat.
+                  if (a.$ === 'UserAct' && a.since > 0) {
+                    inner.actsFrom('holds', () => inner.countStop('holds'));
+                    holdNow('holds', 'stop');
+                  }
+                  const heldThen = store.get('holds')!.heldByStop === true;
+                  seen = [];
+                  const before = stops.get('holds') ?? 0;
+                  try {
+                    await inner.send('holds', 'MESSAGE', undefined, kind === 'ask', request, opts);
+                  } catch (err) {
+                    expect(err, label).toMatchObject({ status: 409, code: STOP_HELD });
+                  }
+                  added = (stops.get('holds') ?? 0) - before;
+                  return heldThen;
+                });
+                unplant();
+                const model = effects(a, kind !== 'plain');
+                expect(seen, label).toEqual(model);
+                const list = bendList(model.map((e) => bendEvent(e === 'stop' ? 'stop' : e === 'ByUser' ? 'user' : 'relay')));
+                expect(store.get('holds')!.heldByStop === true, label).toBe(dur.hold_after!(list, outcome));
+                expect(added, label).toBe(counts(a, kind === 'ask', counted));
+                // Nothing of an outdated act is kept: no message waits.
+                expect(store.get('holds')!.queue?.length ?? 0, label).toBe(model.length ? 1 : 0);
+                sent++;
+              }
+        expect(sent).toBe(26);
+        // The model itself: one Stop for a press that lands, the first time; none for anything else.
+        expect(counts({ $: 'UserAct', since: 0 }, true, false)).toBe(1);
+        for (const [a, pressed, counted] of [
+          [{ $: 'UserAct', since: 0 }, true, true],
+          [{ $: 'UserAct', since: 0 }, false, false],
+          [{ $: 'UserAct', since: 1 }, true, false],
+          [{ $: 'NoAct' }, true, false],
+        ] as const)
+          expect(counts(a, pressed, counted)).toBe(0);
+      } finally {
+        db.close();
+      }
+    }
+
+    // What holds a chat for the user: every combination of the six holds.
+    for (let bits = 0; bits < 64; bits++) {
+      const [stopped, pause, plan, designFailed, checks, handedBack] = [0, 1, 2, 3, 4, 5].map((i) => Boolean(bits & (1 << i))) as [
+        boolean,
+        boolean,
+        boolean,
+        boolean,
+        boolean,
+        boolean,
+      ];
+      expect(heldForUser({ stopped, pause, plan, designFailed, checks, handedBack })).toBe(
+        dur.held_for_user!(stopped, pause, plan, designFailed, checks, handedBack),
+      );
+    }
+
+    for (const fresh of [false, true])
+      for (const max of [0, 100])
+        for (const raw of [50, 100, 101])
+          expect(shouldContinueAsNew(fresh, raw, max)).toBe(dur.should_continue_as_new!(fresh, max > 0, raw > max));
+  });
+
+  it('lead member agent config matches Bend: which config each lead run uses, and the subagents, workflows and ultracode it may have', async () => {
+    const featMod = await load('features');
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db);
+    const tag = (v: unknown) => (v as { $: string }).$;
+    const bendKind: Record<LeadRunKind, string> = {
+      design: 'LeadDesign',
+      review: 'LeadReview',
+      approve: 'LeadApprove',
+      name: 'LeadName',
+      tidy: 'LeadTidy',
+      draft: 'LeadDraft',
+      'data-draft': 'LeadDataDraft',
+      'project-draft': 'LeadProjectDraft',
+      suggest: 'LeadSuggest',
+      doctor: 'LeadDoctor',
+    };
+    expect(Object.keys(bendKind).sort()).toEqual([...LEAD_RUN_KINDS].sort());
+    for (const kind of LEAD_RUN_KINDS) {
+      expect(leadRunForcedAllOff(kind), kind).toBe(featMod.lead_run_forced_all_off!({ $: bendKind[kind] }));
+      expect(leadRunMayTurnOn(kind), kind).toBe(featMod.lead_run_may_turn_on!({ $: bendKind[kind] }));
+    }
+    const perms: { ts: Permission; bend: { $: string } }[] = [
+      { ts: 'read-only', bend: { $: 'ReadOnly' } },
+      { ts: 'edit', bend: { $: 'Edit' } },
+      { ts: 'full', bend: { $: 'Full' } },
+    ];
+    // A config that leaves out skills, then subagents or not, and turns on workflows and ultracode or not.
+    const config = (subagentsOn: boolean, workflows: boolean, ultracode: boolean): LeadNativeConfig => ({
+      nativeOff: ['skills', ...(subagentsOn ? [] : (['subagents'] as const))],
+      nativeItems: {},
+      nativeOn: [...(workflows ? (['workflows'] as const) : []), ...(ultracode ? (['ultracode'] as const) : [])],
+    });
+    const flags = [false, true];
+    for (const p of PROVIDERS) {
+      const fullOnly = SUBAGENTS_FULL_ACCESS_ONLY.includes(p);
+      for (const hasCustom of flags)
+        for (const subagentsOn of flags)
+          for (const workflows of flags)
+            for (const ultracode of flags) {
+              // The account's choices are the other way round from the lead's own, so a run that took the wrong one shows.
+              settings.updateAccount(
+                p,
+                '',
+                hasCustom ? config(!subagentsOn, !workflows, ultracode) : config(subagentsOn, workflows, ultracode),
+              );
+              if (hasCustom) settings.setLead({ provider: p, native: config(subagentsOn, workflows, ultracode) });
+              else settings.setLead({ provider: p });
+              const base = hasCustom
+                ? settings.lead.native!
+                : { nativeOff: settings.nativeOff(p), nativeItems: {}, nativeOn: settings.nativeOn(p) };
+              const askedSubagents = !base.nativeOff.includes('subagents');
+              const askedWorkflows = base.nativeOn.includes('workflows');
+              const askedUltracode = base.nativeOn.includes('ultracode');
+              // A team member on the same CLI and account never takes the lead's own config.
+              expect(tag(featMod.resolve_native_source!({ $: 'RoleMember' }, hasCustom, false))).toBe('SourceAccount');
+              expect(settings.runNative(p, undefined, 'full').nativeOff).toEqual(nativeOffFor(p, settings.nativeOff(p)));
+              for (const kind of LEAD_RUN_KINDS)
+                for (const perm of perms) {
+                  const where = `${p} ${kind} ${perm.ts} custom=${hasCustom} sub=${subagentsOn} wf=${workflows} uc=${ultracode}`;
+                  const run = settings.leadRunNative(settings.lead, kind, perm.ts);
+                  const source = featMod.resolve_native_source!(
+                    { $: 'RoleLead' },
+                    hasCustom,
+                    featMod.lead_run_forced_all_off!({ $: bendKind[kind] }),
+                  );
+                  if (tag(source) === 'SourceForcedAllOff') {
+                    expect(run, where).toEqual({ nativeOff: [...NATIVE_OFF_SUPPORT[p]], nativeItems: {}, nativeOn: [] });
+                  } else {
+                    expect(tag(source), where).toBe(hasCustom ? 'SourceLeadCustom' : 'SourceAccount');
+                    expect(run.nativeOff.includes('skills'), where).toBe(NATIVE_OFF_SUPPORT[p].includes('skills'));
+                  }
+                  if (NATIVE_OFF_SUPPORT[p].includes('subagents'))
+                    expect(!run.nativeOff.includes('subagents'), where).toBe(
+                      featMod.run_allows_native_subagents!(source, perm.bend, fullOnly, askedSubagents),
+                    );
+                  // And Cline's run as it starts: every subagent tool of its left out, or none (`clineGlobalSettings()`).
+                  if (p === 'cline') {
+                    const disabled = (clineGlobalSettings(run).disabledTools ?? []) as string[];
+                    const allowed = featMod.run_allows_native_subagents!(source, perm.bend, fullOnly, askedSubagents);
+                    for (const tool of CLINE_SUBAGENT_TOOLS) expect(disabled.includes(tool), `${where} ${tool}`).toBe(!allowed);
+                  }
+                  const workflowsOn = run.nativeOn.includes('workflows');
+                  if (NATIVE_ON_SUPPORT[p].includes('workflows'))
+                    expect(workflowsOn, where).toBe(
+                      featMod.run_allows_native_workflows!(
+                        source,
+                        featMod.lead_run_may_turn_on!({ $: bendKind[kind] }),
+                        perm.bend,
+                        fullOnly,
+                        askedWorkflows,
+                      ),
+                    );
+                  else expect(workflowsOn, where).toBe(false);
+                  if (NATIVE_ON_SUPPORT[p].includes('ultracode'))
+                    expect(run.nativeOn.includes('ultracode'), where).toBe(
+                      featMod.run_allows_ultracode!(workflowsOn, askedUltracode && askedWorkflows),
+                    );
+                  else expect(run.nativeOn.includes('ultracode'), where).toBe(false);
+                }
+            }
+    }
+    db.close();
+  });
+
+  it("cross-checks what of the server's environment each account of a CLI with a sign-in gets", async () => {
+    const secMod = await load('security');
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db);
+    const homeVars = new Set(Object.values(AGENT_HOME_ENV));
+    const made: string[] = [];
+    try {
+      for (const p of PROVIDERS.filter((x): x is SignInProvider => !isOpenProvider(x))) {
+        const other = settings.addAccount(p, 'Other');
+        made.push(settings.accountHome(p, other)!);
+        const signIn = [
+          ...CREDENTIAL_ENV[p],
+          ...(ACCOUNT_DROPPED_ENV[p] ?? []),
+          // Every switch Claude Code 2.1.346 has, and one a newer version might add.
+          ...(p === 'claude' ? [...CLAUDE_PROVIDER_SWITCHES, 'CLAUDE_CODE_USE_SOMETHING_NEW'] : []),
+        ];
+        const own = [...ownKeyVars(p)].filter((k) => !signIn.includes(k));
+        const others = MODEL_KEY_VARS.filter((k) => !ownKeyVars(p).has(k) && !signIn.includes(k));
+        // A tool's switch, not a provider's: Claude Code's own, kept like any other variable.
+        const plain = ['RELAY_BEND_PLAIN', ...(p === 'claude' ? ['CLAUDE_CODE_USE_POWERSHELL_TOOL'] : [])];
+        // Antigravity's other sign-ins go from every account's runs (`antigravityOtherSignIn()`), and a home's variable is
+        // the account's own: neither is the server's to keep.
+        const skipped = (k: string) => homeVars.has(k) || (p === 'antigravity' && antigravityOtherSignIn(k));
+        for (const passed of [false, true]) {
+          settings.update(p, { passEnv: passed ? others : [] });
+          const battery: [string, Record<string, unknown>][] = [
+            ...signIn.map((k): [string, Record<string, unknown>] => [k, { $: 'OwnSignIn' }]),
+            ...own.map((k): [string, Record<string, unknown>] => [k, { $: 'OwnModelKey' }]),
+            ...others.map((k): [string, Record<string, unknown>] => [k, { $: 'OtherCliKey', passed }]),
+            ...plain.map((k): [string, Record<string, unknown>] => [k, { $: 'PlainVar' }]),
+          ].filter(([k]) => !skipped(k));
+          vi.unstubAllEnvs();
+          for (const [k] of battery) vi.stubEnv(k, `value-of-${k}`);
+          for (const account of ['', other]) {
+            const env = settings.env(p, account);
+            for (const [k, cls] of battery)
+              expect(env[k] === `value-of-${k}`, `${p} ${account ? 'other' : 'default'} ${k} passed=${passed}`).toBe(
+                secMod.account_env_keeps!(!account, cls),
+              );
+          }
+        }
+        settings.update(p, { passEnv: [] });
+      }
+    } finally {
+      vi.unstubAllEnvs();
+      for (const home of made) rmSync(home, { recursive: true, force: true });
+      db.close();
+    }
+  });
+
+  it("cross-checks the provider switches of a Claude Code turn on the user's own endpoint", async () => {
+    const secMod = await load('security');
+    const run = {
+      id: 'lab/qwen3',
+      model: 'qwen3',
+      endpoint: { id: 'lab', name: 'Lab', baseUrl: 'https://lab.example/v1', models: ['qwen3'] },
+    };
+    const tag = (v: unknown) => (v as { $: string }).$;
+    const shells: [string, string | undefined][] = [
+      ['SwitchOn', '1'],
+      ['SwitchOff', '0'],
+      ['SwitchAbsent', undefined],
+    ];
+    const names: [string, boolean][] = [
+      ...CLAUDE_PROVIDER_SWITCHES.map((k): [string, boolean] => [k, true]),
+      ['CLAUDE_CODE_USE_SOMETHING_NEW', false],
+    ];
+    for (const [name, known] of names)
+      for (const [state, value] of shells) {
+        const shell: NodeJS.ProcessEnv = value === undefined ? {} : { [name]: value };
+        const env = claudeEndpointProcessEnv(shell, claudeEndpointEnv(run));
+        const want = secMod.endpoint_turn_switch!(known, { $: state });
+        const got = env[name] === undefined ? 'SwitchAbsent' : env[name] === '0' ? 'SwitchOff' : 'SwitchOn';
+        expect(got, `${name} ${state}`).toBe(tag(want));
+        expect(secMod.switch_is_on!(want), `${name} ${state}`).toBe(false);
+      }
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    "cross-checks who reads the user's Anthropic config folder and the account folders Harness Relay keeps",
+    async () => {
+      const permMod = await load('permissions');
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-folders-')));
+      const db = openDatabase(':memory:');
+      const settings = new SettingsStore(db);
+      try {
+        const anthropic = join(root, 'anthropic');
+        mkdirSync(anthropic);
+        vi.stubEnv('ANTHROPIC_CONFIG_DIR', anthropic);
+        settings.setAgentHome(join(root, 'agents'));
+        const providers = ['claude', 'codex', 'copilot'] as const;
+        const accounts = providers.map((p) => ({ p, ids: ['', settings.addAccount(p, 'Other')] }));
+        signInFolders.homes = () => settings.signInHomes();
+        signInFolders.homeVar = (p) => AGENT_HOME_ENV[p];
+        const homes = accounts.flatMap(({ p, ids }) => ids.map((id) => ({ p, id, home: settings.accountHome(p, id)! })));
+        const same = (a: string, b: string) => realPath(a) === realPath(b);
+        const readable = (paths: string[], folder: string) => !paths.some((x) => same(x, folder));
+        const perms: [Permission, { $: string }][] = [
+          ['read-only', { $: 'ReadOnly' }],
+          ['edit', { $: 'Edit' }],
+          ['full', { $: 'Full' }],
+        ];
+        // What each CLI's sandbox denies its run, as its adapter builds it from the paths `newEnoughOnly()` gives
+        // (`runProtectedPaths()`): Claude Code's sandbox settings, Codex's profile, Copilot's policy; none at full
+        // access, no sandbox.
+        const denied: Record<string, (perm: Permission, paths: string[]) => string[]> = {
+          claude: (perm, paths) =>
+            (claudeSandboxSettings(perm, process.platform, paths) as { sandbox?: { filesystem?: { denyRead?: string[] } } } | undefined)
+              ?.sandbox?.filesystem?.denyRead ?? [],
+          codex: (perm, paths) =>
+            Object.entries((codexProfile(perm, paths, process.platform)?.filesystem ?? {}) as Record<string, string>)
+              .filter(([, how]) => how === 'deny')
+              .map(([path]) => path),
+          copilot: (perm, paths) => copilotProtectedPaths({ permission: perm, protectedPaths: paths }),
+        };
+        for (const [perm, bend] of perms) {
+          for (const { p, id } of homes) {
+            const env = settings.env(p, id);
+            const paths = denied[p]!(perm, runProtectedPaths(p, { permission: perm, env }) ?? agentProtectedReads());
+            const where = `${p} ${id ? 'other' : 'default'} ${perm}`;
+            expect(readable(paths, anthropic), `${where} anthropic`).toBe(
+              permMod.run_may_read_sign_in_folder!(bend, { $: 'UserAnthropicFolder' }),
+            );
+            for (const folder of homes)
+              expect(readable(paths, folder.home), `${where} ${folder.p} ${folder.id || 'default'}`).toBe(
+                permMod.run_may_read_sign_in_folder!(bend, { $: 'AccountFolder', own: folder.p === p && folder.id === id }),
+              );
+          }
+          // Every other run below full access (a job, a fixed command, a check's command, run_code, an open agent),
+          // in Harness Relay's own sandbox: no folder of its own. (At full access they run without one.)
+          if (perm === 'full') continue;
+          const paths = protectedReads();
+          expect(readable(paths, anthropic), `job ${perm}`).toBe(permMod.run_may_read_sign_in_folder!(bend, { $: 'UserAnthropicFolder' }));
+          for (const folder of homes)
+            expect(readable(paths, folder.home), `job ${perm} ${folder.p}`).toBe(
+              permMod.run_may_read_sign_in_folder!(bend, { $: 'AccountFolder', own: false }),
+            );
+        }
+      } finally {
+        signInFolders.homes = undefined;
+        signInFolders.homeVar = undefined;
+        vi.unstubAllEnvs();
+        db.close();
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("cross-checks a Copilot turn with a member's AI credit limit against its version", async () => {
+    const featMod = await load('features');
+    const cli = (version: string | undefined) => {
+      const before = version === undefined ? undefined : versionBefore(version, COPILOT_CREDIT_LIMIT_FROM);
+      return { $: before === undefined ? 'CliVersionUnread' : before ? 'CliBeforeCreditLimit' : 'CliKeepsCreditLimit' };
+    };
+    for (const version of [undefined, 'not a version', '0.0.400', '1.0.118', COPILOT_CREDIT_LIMIT_FROM, '1.0.125', '2.0.0'])
+      for (const onEndpoint of [false, true])
+        for (const aiCredits of [undefined, 0, 50])
+          expect(copilotTurnStarts(onEndpoint, aiCredits, version), `${version} endpoint=${onEndpoint} credits=${aiCredits}`).toBe(
+            featMod.copilot_turn_starts!(onEndpoint, Boolean(aiCredits), cli(version)),
+          );
+  });
+
+  it('cross-checks pre-share verification gate against sharePreCheckDecision across all 128 combinations', async () => {
+    const projMod = await load('projects');
+    const bools = [false, true];
+    const tagMap: Record<'allow' | 'refuse-config' | 'refuse-checks', string> = {
+      allow: 'ShareShared',
+      'refuse-config': 'ShareRefusedCheckConfig',
+      'refuse-checks': 'ShareRefusedChecks',
+    };
+    for (const hasChecks of bools)
+      for (const configChanged of bools)
+        for (const checksBlocking of bools)
+          for (const byUser of bools)
+            for (const versionMatches of bools)
+              for (const skipChecks of bools)
+                for (const confirmChecks of bools) {
+                  const real = sharePreCheckDecision({
+                    hasChecks,
+                    configChanged,
+                    checksBlocking,
+                    byUser,
+                    versionMatches,
+                    skipChecks,
+                    confirmChecks,
+                  });
+                  const bend = projMod.share_precheck_result!(
+                    hasChecks,
+                    configChanged,
+                    checksBlocking,
+                    byUser,
+                    versionMatches,
+                    skipChecks,
+                    confirmChecks,
+                  ) as { $: string };
+                  expect(
+                    bend.$,
+                    `${hasChecks},${configChanged},${checksBlocking},${byUser},${versionMatches},${skipChecks},${confirmChecks}`,
+                  ).toBe(tagMap[real]);
+                  expect(projMod.share_writes_project_root!(bend)).toBe(real === 'allow');
+                }
+  });
+
+  it('cross-checks cross-thread wake authority ceiling against wakePermissionCeiling, wake_permission_hands_back and real Store.pendingTaskWake', async () => {
+    const permMod = await load('permissions');
+    const projMod = await load('projects');
+    const perms: [Permission, { $: string }][] = [
+      ['read-only', { $: 'ReadOnly' }],
+      ['edit', { $: 'Edit' }],
+      ['full', { $: 'Full' }],
+    ];
+    for (const [r, rBend] of perms) {
+      for (const [s, sBend] of perms) {
+        expect(permissionAbove(r, s), `${r} > ${s}`).toBe(permMod.permission_above!(rBend, sBend));
+        for (const byUser of [false, true]) {
+          for (const hasNewerAgent of [false, true]) {
+            const realAllowed = wakePermissionCeiling(r, [s], byUser, hasNewerAgent ? [s] : []).allowed;
+            expect(realAllowed, `${r} <- ${s} byUser=${byUser} newer=${hasNewerAgent}`).toBe(
+              projMod.wake_permission_allowed!(rBend, sBend, byUser, hasNewerAgent),
+            );
+            // Cross-check wake_permission_hands_back across thread-readiness & hand-back states.
+            for (const isRunning of [false, true])
+              for (const isPaused of [false, true])
+                for (const hasQueue of [false, true])
+                  for (const stoppedLast of [false, true])
+                    for (const handedBack of [false, true])
+                      for (const hasTeam of [false, true]) {
+                        const ready = !isRunning && !isPaused && !hasQueue && !stoppedLast && hasTeam;
+                        const realHandsBack = ready && !handedBack && !realAllowed;
+                        expect(
+                          realHandsBack,
+                          `hb ${r}<-${s} u=${byUser} na=${hasNewerAgent} run=${isRunning} p=${isPaused} q=${hasQueue} st=${stoppedLast} hb=${handedBack} t=${hasTeam}`,
+                        ).toBe(
+                          projMod.wake_permission_hands_back!(
+                            rBend,
+                            sBend,
+                            byUser,
+                            hasNewerAgent,
+                            isRunning,
+                            isPaused,
+                            hasQueue,
+                            stoppedLast,
+                            handedBack,
+                            hasTeam,
+                          ),
+                        );
+                      }
+          }
+        }
+      }
+    }
+    // Drive real Store.pendingTaskWake() with snapshotted sender permission & user-message piggyback prevention.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      store.createGroup({ id: 'g1', name: 'Project' });
+      store.setTaskGroup('g1', true, 'Ship');
+      const mkConv = (id: string, title: string, permission: Permission) => {
+        store.create({
+          id,
+          title,
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+          settings: { mode: 'relay', rounds: 1, maxHops: 2, permission, cwd: '/tmp' },
+          messages: [],
+          agentState: {},
+          worktrees: {},
+        });
+        store.moveToGroup(id, 'g1');
+      };
+      mkConv('sender', 'Reader', 'read-only');
+      mkConv('recv', 'Writer', 'full');
+      store.addTaskMessage('g1', {
+        from: { threadId: 'sender', title: 'Reader', name: 'Alice' },
+        to: { threadId: 'recv', title: 'Writer' },
+        text: 'Please edit files',
+      });
+      // Escalate sender AFTER sending: the snapshotted permission MUST still be read-only.
+      const sConv = store.get('sender')!;
+      sConv.settings.permission = 'full';
+      store.saveMeta(sConv);
+      const pending = store.pendingTaskWake('recv')!;
+      expect(pending.lowestSenderPermission).toBe('read-only');
+      expect(
+        wakePermissionCeiling('full', pending.senderPermissions, Boolean(pending.request), pending.newerAgentPermissions).allowed,
+      ).toBe(projMod.wake_permission_allowed!({ $: 'Full' }, { $: 'ReadOnly' }, false, false));
+      expect(wakePermissionCeiling('full', pending.senderPermissions, false, pending.newerAgentPermissions).allowed).toBe(false);
+
+      // User board message U1 authorizes older M1, then a NEWER read-only agent message M2 arrives after U1:
+      // M2 MUST NOT piggyback on U1's byUser authorization.
+      mkConv('ro2', 'Reader2', 'read-only');
+      store.addTaskMessage('g1', { to: { threadId: 'recv', title: 'Writer' }, text: 'User board request U1' });
+      const afterU1 = store.pendingTaskWake('recv')!;
+      expect(Boolean(afterU1.request)).toBe(true);
+      expect(afterU1.newerAgentPermissions).toEqual([]);
+      expect(wakePermissionCeiling('full', afterU1.senderPermissions, true, afterU1.newerAgentPermissions).allowed).toBe(
+        projMod.wake_permission_allowed!({ $: 'Full' }, { $: 'ReadOnly' }, true, false),
+      );
+
+      store.addTaskMessage('g1', {
+        from: { threadId: 'ro2', title: 'Reader2', name: 'Alice' },
+        to: { threadId: 'recv', title: 'Writer' },
+        text: 'Piggyback M2 after U1',
+      });
+      const afterM2 = store.pendingTaskWake('recv')!;
+      expect(Boolean(afterM2.request)).toBe(true);
+      expect(afterM2.newerAgentPermissions).toEqual(['read-only']);
+      expect(wakePermissionCeiling('full', afterM2.senderPermissions, true, afterM2.newerAgentPermissions).allowed).toBe(
+        projMod.wake_permission_allowed!({ $: 'Full' }, { $: 'ReadOnly' }, true, true),
+      );
+      expect(wakePermissionCeiling('full', afterM2.senderPermissions, true, afterM2.newerAgentPermissions).allowed).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks long-term memory everywhere review governance against memoryNeedsReview, LongTermMemory and applyTidy', async () => {
+    const featMod = await load('features');
+    const actors: ['user' | 'agent' | 'lead', { $: string }][] = [
+      ['user', { $: 'MemActorUser' }],
+      ['agent', { $: 'MemActorAgent' }],
+      ['lead', { $: 'MemActorLead' }],
+    ];
+    const scopes: [string | undefined, { $: string }][] = [
+      ['/app', { $: 'ScopeProject' }],
+      [undefined, { $: 'ScopeEverywhere' }],
+    ];
+    for (const [actor, aBend] of actors)
+      for (const [cwd, sBend] of scopes)
+        for (const review of [false, true])
+          for (const replacesUserNote of [false, true]) {
+            expect(
+              memoryNeedsReview({ actor, cwd, review, replacesUserNote }),
+              `${actor} ${cwd ?? 'everywhere'} rev=${review} rep=${replacesUserNote}`,
+            ).toBe(featMod.memory_needs_review!(aBend, sBend, review, replacesUserNote));
+          }
+    // Drive real LongTermMemory and applyTidy with review=false.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const memory = new LongTermMemory(store, new SettingsStore(db));
+      memory.updateSettings({ enabled: true, review: false });
+      const conv: Conversation = {
+        id: 'c1',
+        title: 'Chat',
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+        settings: { mode: 'relay', rounds: 1, maxHops: 2, permission: 'edit', cwd: '/app' },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+      };
+      store.create(conv);
+      const msg: ChatMessage = { id: 'r1', author: { kind: 'agent', agentId: 'a' }, createdAt: 1, status: 'done', parts: [] };
+      const [globalOut, projOut] = memory.apply(conv, msg, { name: 'Alice', provider: 'claude' }, [
+        { kind: 'remember', text: 'Global rule', scope: 'everywhere' },
+        { kind: 'remember', text: 'Project rule', scope: 'project' },
+      ]);
+      expect(globalOut!.status === 'pending').toBe(
+        featMod.memory_needs_review!({ $: 'MemActorAgent' }, { $: 'ScopeEverywhere' }, false, false),
+      );
+      expect(projOut!.status === 'pending').toBe(featMod.memory_needs_review!({ $: 'MemActorAgent' }, { $: 'ScopeProject' }, false, false));
+      const userGlobal = memory.add({ text: 'User global rule' });
+      expect(userGlobal.state === 'pending').toBe(
+        featMod.memory_needs_review!({ $: 'MemActorUser' }, { $: 'ScopeEverywhere' }, false, false),
+      );
+      // Lead tidy on an active everywhere note with review=false must still produce a pending proposal.
+      const activeGlobal = {
+        id: 'm_g1',
+        text: 'Old global',
+        basis: 'checked' as const,
+        state: 'active' as const,
+        author: { kind: 'agent' as const, name: 'Alice', provider: 'claude' as const },
+        createdAt: 1,
+        updatedAt: 1,
+      };
+      const tidy = applyTidy(
+        [{ op: 'update', id: 'm_g1', text: 'New global' }],
+        new Map([['m_g1', activeGlobal]]),
+        new Set(['m_g1']),
+        'claude',
+        2,
+        false,
+      );
+      expect(tidy.saved[0]?.state === 'pending').toBe(
+        featMod.memory_needs_review!({ $: 'MemActorLead' }, { $: 'ScopeEverywhere' }, false, false),
+      );
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks preview observation isolation against real AppPreviews and previewObserveAllowed()', async () => {
+    const secMod = await load('security');
+    const tiers: [GatewayTier, { $: string }][] = [
+      ['read', { $: 'TierRead' }],
+      ['act', { $: 'TierAct' }],
+      ['send', { $: 'TierSend' }],
+    ];
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-preview-')));
+    writeFileSync(join(root, 'index.html'), '<!doctype html><title>Conv A</title><p>Hello</p>');
+    const previews = new AppPreviews('bend-test');
+    try {
+      const ac = new AbortController();
+      await previews.start(
+        'conv-a',
+        { root, folder: '', entry: 'index.html', mode: 'static' },
+        new URL('http://p-bend.localhost:8787'),
+        'http://localhost:8787',
+        ac.signal,
+      );
+      for (const sameConv of [true, false]) {
+        for (const [tier, bendTier] of tiers) {
+          for (const active of [true, false]) {
+            const previewConv = active ? 'conv-a' : undefined;
+            const turnConv = sameConv ? 'conv-a' : 'conv-b';
+            const expected = secMod.preview_observe_allowed!(sameConv, bendTier, active);
+            expect(previewObserveAllowed(previewConv, turnConv, tier), `same=${sameConv} tier=${tier} active=${active}`).toBe(expected);
+          }
+        }
+      }
+      // Real AppPreviews.observe(): conv-a observes its own live preview; conv-b NEVER observes conv-a's preview.
+      const obsA = await previews.observe('conv-a');
+      const obsB = await previews.observe('conv-b');
+      expect(Boolean(obsA)).toBe(secMod.preview_observe_allowed!(true, { $: 'TierRead' }, true));
+      expect(Boolean(obsB)).toBe(secMod.preview_observe_allowed!(false, { $: 'TierRead' }, true));
+      expect(obsA?.probe?.title).toBe('Conv A');
+      await previews.stop('conv-a');
+      const obsAfterStop = await previews.observe('conv-a');
+      expect(Boolean(obsAfterStop)).toBe(secMod.preview_observe_allowed!(true, { $: 'TierRead' }, false));
+    } finally {
+      await previews.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks task card evidence trust & anti-forgery against real Store and applyTaskOps()', async () => {
+    const projMod = await load('projects');
+    const actors: [TaskCardEvidenceActor, { $: string }][] = [
+      ['agent', { $: 'EvActorAgent' }],
+      ['system-check', { $: 'EvActorSystemCheck' }],
+      ['system-share', { $: 'EvActorSystemShare' }],
+      ['user', { $: 'EvActorUser' }],
+    ];
+    const kinds: [TaskEvidenceKind, { $: string }][] = [
+      ['self-reported', { $: 'EvSelfReported' }],
+      ['verified', { $: 'EvVerified' }],
+      ['approved', { $: 'EvApproved' }],
+    ];
+    const kindToBend = (k: TaskEvidenceKind) => (k === 'approved' ? 'EvApproved' : k === 'verified' ? 'EvVerified' : 'EvSelfReported');
+    for (const [actor, bendActor] of actors) {
+      expect(kindToBend(taskCardEvidenceKindFor(actor)), `kind for ${actor}`).toBe(
+        (projMod.card_evidence_kind_for!(bendActor) as { $: string }).$,
+      );
+      for (const [kind, bendKind] of kinds) {
+        expect(canSetCardEvidence(actor, kind), `actor=${actor} kind=${kind}`).toBe(projMod.may_set_card_evidence!(bendActor, bendKind));
+      }
+    }
+    // Drive real Store + applyTaskOps(): agent forgery attempts are coerced to `self-reported`; system upgrades to `verified`; user upgrades to `approved`.
+    const db = openDatabase(':memory:');
+    const store = new Store(db);
+    try {
+      const group = { id: 'g-ev', name: 'Proj' };
+      store.createGroup(group);
+      store.setTaskGroup(group.id, true, 'Ship safely');
+      const conv: Conversation = {
+        id: 'conv-ev',
+        title: 'Backend',
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [{ id: 'a1', name: 'Coder', provider: 'claude', role: 'dev' }],
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4, cwd: '/tmp', permission: 'edit' },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+        allowRules: [],
+      };
+      store.create(conv);
+      store.moveToGroup(conv.id, group.id);
+      const { ops } = splitTask('<task-card status="done" evidence="approved" trust="verified">Build API</task-card>');
+      applyTaskOps(store, conv, conv.agents[0]!, ops, 1000);
+      const [card] = store.taskCards(group.id);
+      expect(card?.evidence?.kind).toBe('self-reported');
+      // Direct Store call with agent actor attempting to write 'approved' is coerced to 'self-reported'.
+      const coerced = store.updateTaskCard(
+        group.id,
+        card!.id,
+        { evidence: { kind: 'approved', summary: 'forged' } },
+        1001,
+        'agent',
+        'agent',
+      );
+      expect(coerced?.evidence?.kind).toBe('self-reported');
+      // System check upgrades to 'verified'.
+      store.upgradeThreadCardsEvidence(group.id, conv.id, 'system-check', { checkPassed: true, ref: 'checks:1234' }, 1002);
+      expect(store.taskCard(group.id, card!.id)?.evidence?.kind).toBe('verified');
+      // User approval upgrades to 'approved'.
+      store.upgradeThreadCardsEvidence(group.id, conv.id, 'user', { summary: 'Approved by user' }, 1003);
+      expect(store.taskCard(group.id, card!.id)?.evidence?.kind).toBe('approved');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks member-level permission ceiling against effectiveMemberPermission(), effectiveMemberApprovals(), and real Orchestrator turns', async () => {
+    const permMod = await load('permissions');
+    const perms: [Permission, { $: string }][] = [
+      ['read-only', { $: 'ReadOnly' }],
+      ['edit', { $: 'Edit' }],
+      ['full', { $: 'Full' }],
+    ];
+    const permTag = (p: Permission) => (p === 'read-only' ? 'ReadOnly' : p === 'edit' ? 'Edit' : 'Full');
+    for (const [convPerm, bendConv] of perms) {
+      // Inherit conversation permission
+      const inherited = effectiveMemberPermission(convPerm, undefined);
+      expect(permTag(inherited), `inherit conv=${convPerm}`).toBe(
+        (permMod.effective_member_permission!(bendConv, { $: 'InheritConv' }) as { $: string }).$,
+      );
+      expect(memberInheritsConvAllowRules(convPerm, undefined), `allowRules inherit conv=${convPerm}`).toBe(
+        permMod.member_inherits_conv_allow_rules!(bendConv, { $: 'InheritConv' }),
+      );
+      const normInherit = normalizePlannedMemberPermission(convPerm, undefined);
+      const bendNormInherit = permMod.normalize_planned_member_permission!(bendConv, { $: 'InheritConv' }) as { $: string };
+      expect(normInherit).toBeUndefined();
+      expect(bendNormInherit.$).toBe('InheritConv');
+      // Explicit member permission caps
+      for (const [memPerm, bendMem] of perms) {
+        const eff = effectiveMemberPermission(convPerm, memPerm);
+        const bendEff = permMod.effective_member_permission!(bendConv, { $: 'CapPerm', perm: bendMem }) as { $: string };
+        expect(permTag(eff), `conv=${convPerm} member=${memPerm}`).toBe(bendEff.$);
+        expect(permMod.perm_le!(bendEff, bendConv), `eff <= conv (${convPerm}, ${memPerm})`).toBe(true);
+        expect(permMod.perm_le!(bendEff, bendMem), `eff <= member (${convPerm}, ${memPerm})`).toBe(true);
+        // Auto approvals never survive when effective member permission is read-only or full.
+        const effAuto = effectiveMemberApprovals(convPerm, 'auto', memPerm);
+        const bendAuto = (permMod.approvals_of!(bendEff, { $: 'Auto' }) as { $: string }).$;
+        expect(effAuto === 'auto' ? 'Auto' : 'Ask', `auto approvals conv=${convPerm} member=${memPerm}`).toBe(bendAuto);
+        // Conversation-wide allowRules inheritance matches Bend model.
+        expect(memberInheritsConvAllowRules(convPerm, memPerm), `allowRules conv=${convPerm} member=${memPerm}`).toBe(
+          permMod.member_inherits_conv_allow_rules!(bendConv, { $: 'CapPerm', perm: bendMem }),
+        );
+        // Planned/revised member permission normalization matches Bend model and real planner functions.
+        const norm = normalizePlannedMemberPermission(convPerm, memPerm);
+        const bendNorm = permMod.normalize_planned_member_permission!(bendConv, { $: 'CapPerm', perm: bendMem }) as {
+          $: string;
+          perm?: { $: string };
+        };
+        const expectedFromBend = bendNorm.$ === 'InheritConv' ? undefined : bendNorm.perm!.$;
+        expect(norm ? permTag(norm) : undefined, `normalize conv=${convPerm} proposed=${memPerm}`).toBe(expectedFromBend);
+
+        const planCtx: PlannerContext = { available: ['claude'], catalog: [], presets: [] };
+        const leadCfg = { provider: 'claude' as const };
+        const planned = decidePlan(
+          {
+            choice: 'custom',
+            name: 'Team',
+            mode: 'roundtable',
+            rounds: 1,
+            agents: [{ name: 'Reviewer', provider: 'claude', role: 'Review code', permission: memPerm }],
+            reason: 'Check ceiling',
+          },
+          planCtx,
+          leadCfg,
+          undefined,
+          convPerm,
+        );
+        const planPerm = planned.agents[0]!.permission;
+        expect(planPerm ? permTag(planPerm) : undefined, `decidePlan conv=${convPerm} proposed=${memPerm}`).toBe(expectedFromBend);
+
+        const revised = decideRevision(
+          {
+            mode: 'roundtable',
+            rounds: 1,
+            maxHops: 4,
+            agents: [{ name: 'Reviewer', provider: 'claude', role: 'Review code', permission: memPerm }],
+            reason: 'Revise ceiling',
+          },
+          {
+            agents: [{ id: 'rev-1', name: 'Reviewer', provider: 'claude', role: 'Review code' }],
+            settings: { mode: 'roundtable', rounds: 1, maxHops: 4 },
+          },
+          planCtx,
+          leadCfg,
+          convPerm,
+        );
+        const revPerm = revised.agents[0]!.permission;
+        expect(revPerm ? permTag(revPerm) : undefined, `decideRevision conv=${convPerm} proposed=${memPerm}`).toBe(expectedFromBend);
+      }
+    }
+
+    // Drive real production Orchestrator + Store turns to verify adapter permission and conv.allowRules isolation match Bend.
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-mperm-')));
+    const db = openDatabase(':memory:');
+    const origClaude = runners.claude;
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      const hub = new Hub();
+      const orch = new Orchestrator(store, hub, settings);
+      const waitIdle = async (convId: string) => {
+        for (let i = 0; i < 200; i++) {
+          if (!orch.isRunning(convId)) return;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+        throw new Error(`Timed out waiting for ${convId}`);
+      };
+
+      for (const [convPerm, bendConv] of perms) {
+        for (const [memPerm, bendMem] of perms) {
+          const bendEff = permMod.effective_member_permission!(bendConv, { $: 'CapPerm', perm: bendMem }) as { $: string };
+          const bendInherits = permMod.member_inherits_conv_allow_rules!(bendConv, { $: 'CapPerm', perm: bendMem }) as boolean;
+          let seenPerm: Permission | undefined;
+          let autoAllowedViaRule = false;
+          const convId = `bend-perm-${convPerm}-${memPerm}`;
+          const agent: AgentConfig = { id: 'a1', name: 'Member', provider: 'claude', role: 'worker', permission: memPerm };
+          store.create({
+            id: convId,
+            title: convId,
+            createdAt: 1,
+            updatedAt: 1,
+            agents: [agent],
+            settings: { mode: 'roundtable', rounds: 1, maxHops: 4, cwd: root, permission: convPerm },
+            messages: [],
+            agentState: {},
+            worktrees: {},
+            allowRules: [{ kind: 'command', key: 'npm test' }],
+          });
+          runners.claude = {
+            provider: 'claude',
+            async run(o) {
+              seenPerm = o.permission;
+              if (o.requestApproval) {
+                const reqPromise = o.requestApproval({ kind: 'command', tool: 'Bash', command: 'npm test', detail: 'npm test' });
+                const settled = await Promise.race([
+                  reqPromise.then((a) => ({ done: true as const, allow: a.allow })),
+                  new Promise<{ done: false }>((r) => setTimeout(() => r({ done: false }), 25)),
+                ]);
+                if (settled.done) {
+                  autoAllowedViaRule = settled.allow;
+                } else {
+                  const msg = store.get(convId)?.messages.find((m) => m.agentName === 'Member');
+                  const p = msg?.parts.find((x) => x.type === 'approval' && x.status === 'pending');
+                  if (p && p.type === 'approval') orch.answerApproval(convId, p.id, { allow: false });
+                  await reqPromise;
+                }
+              }
+              o.onEvent({ type: 'text', text: 'ok' });
+              return { text: 'ok', sessionId: `s-${convId}` };
+            },
+          };
+          await orch.send(convId, 'check');
+          await waitIdle(convId);
+          expect(permTag(seenPerm!), `live turn conv=${convPerm} mem=${memPerm}`).toBe(bendEff.$);
+          expect(permTag(store.get(convId)!.agentState[agent.id]!.permission!), `saved state conv=${convPerm} mem=${memPerm}`).toBe(
+            bendEff.$,
+          );
+          expect(autoAllowedViaRule, `live allowRules conv=${convPerm} mem=${memPerm}`).toBe(bendInherits);
+        }
+      }
+    } finally {
+      runners.claude = origClaude;
+      db.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks hierarchical soft budget checks and remaining USD retry tightening against budget_auth.bend', async () => {
+    const ba = await load('budget_auth');
+    const tagOf = (v: unknown) => (v as { $?: string })?.$;
+
+    // Scope exceedance & hierarchy precedence across all 8 boolean combinations
+    const usage = (costUsd: number) => ({ costUsd, totalTokens: 0, costReportedReplies: 1, costUnreportedReplies: 0 });
+    for (const cOver of [false, true]) {
+      for (const pOver of [false, true]) {
+        for (const sOver of [false, true]) {
+          const hit = checkBudgetHierarchy([
+            { scope: 'conversation', limit: { maxCostUsd: 1 }, usage: usage(cOver ? 1 : 0.5) },
+            { scope: 'project', limit: { maxCostUsd: 1 }, usage: usage(pOver ? 1 : 0.5) },
+            { scope: 'schedule', limit: { maxCostUsd: 1 }, usage: usage(sOver ? 1 : 0.5) },
+          ]);
+          const bendDecision = ba.check_budget_hierarchy!(cOver, pOver, sOver);
+          expect(hit === undefined).toBe(ba.is_budget_allowed!(bendDecision));
+          if (hit) {
+            const wantScope =
+              hit.scope === 'conversation' ? 'ScopeConversation' : hit.scope === 'project' ? 'ScopeProject' : 'ScopeSchedule';
+            expect(tagOf((bendDecision as { scope?: unknown }).scope)).toBe(wantScope);
+          }
+        }
+      }
+    }
+
+    // Unconfigured scope never exceeds
+    for (const used of [0, 1, 5]) {
+      for (const lim of [0, 1, 5]) {
+        expect(checkBudgetScope('conversation', undefined, usage(used)) !== undefined).toBe(ba.scope_exceeded!(false, used, lim));
+      }
+    }
+
+    // Remaining USD & effective per-attempt Claude budget tightening on retries (in whole dollars)
+    for (const scopeLim of [1, 3, 5]) {
+      for (const scopeUsed of [0, 1, 3, 6]) {
+        const rem = remainingBudgetUsd([{ limit: { maxCostUsd: scopeLim }, usage: usage(scopeUsed) }]);
+        expect(rem).toBe(ba.remaining_usd!(scopeLim, scopeUsed));
+        for (const agentLim of [1, 2, 4]) {
+          for (const inTurnSpent of [0, 1, 2, 5]) {
+            const scopeRem = Math.max(0, scopeLim - scopeUsed);
+            const eff = effectiveClaudeBudgetUsd(
+              [{ limit: { maxCostUsd: scopeLim }, usage: usage(Math.max(0, scopeUsed - inTurnSpent)) }],
+              agentLim,
+              inTurnSpent,
+            );
+            // When scopeUsed >= inTurnSpent, scope remaining after inTurnSpent equals scopeRem
+            if (scopeUsed >= inTurnSpent) {
+              const bendEff = ba.effective_turn_budget!(scopeRem, agentLim, inTurnSpent);
+              expect(eff).toBe(bendEff);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it('cross-checks proactive auth-expiry alert deduplication, state clearing, and no-blind-retry against budget_auth.bend', async () => {
+    const ba = await load('budget_auth');
+    const tagOf = (v: unknown) => (v as { $?: string })?.$;
+    const kinds: RunErrorKind[] = ['connection', 'overloaded', 'rate-limit', 'usage-limit', 'model', 'auth', 'other'];
+    for (const kind of kinds) {
+      for (const hasFallback of [false, true]) {
+        for (const alreadyAlerted of [false, true]) {
+          for (const withinCooldown of [false, true]) {
+            const got = authAlertDecision({ kind, hasFallback, alreadyAlerted, withinCooldown });
+            const bend = tagOf(ba.auth_alert_action!(kind === 'auth', hasFallback, alreadyAlerted, withinCooldown));
+            expect(got).toBe(bend === 'AuthAlert' ? 'alert' : bend === 'AuthSuppress' ? 'suppress' : 'none');
+          }
+        }
+      }
+    }
+    for (const was of [false, true]) {
+      expect(authStateAfterEvent(was, 'auth_failed')).toBe(ba.auth_state_after!(was, { $: 'AuthFailed' }));
+      expect(authStateAfterEvent(was, 'turn_succeeded')).toBe(ba.auth_state_after!(was, { $: 'TurnSucceeded' }));
+      expect(authStateAfterEvent(was, 'signed_in')).toBe(ba.auth_state_after!(was, { $: 'SignedIn' }));
+    }
+    // Auth errors never blind-retry on the same account
+    for (const said of [false, true]) {
+      for (const canContinue of [false, true]) {
+        for (const hasFallback of [false, true]) {
+          const step = recoveryStep({
+            kind: 'auth',
+            aborted: false,
+            said,
+            canContinue,
+            retries: 0,
+            retryLimit: 3,
+            switches: 0,
+            switchLimit: 2,
+            hasFallback,
+          });
+          expect(step).not.toBe('retry');
+        }
+      }
     }
   });
 });

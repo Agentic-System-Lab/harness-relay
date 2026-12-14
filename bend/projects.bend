@@ -1,4 +1,5 @@
 import Base
+import ./permissions.bend as P
 
 # Formal model of Harness Relay Projects / Task Groups (`claude/awesome-fermi-s0qm50`).
 # Mirrors src/server/taskGroups.ts, src/server/projectFolders.ts, src/server/grouping.ts,
@@ -277,8 +278,64 @@ type ShareResult is Data:
   ShareSkippedNothing{}
   ShareSkippedNoFolder{}
   ShareRefusedSecret{}
+  ShareRefusedChecks{}
+  ShareRefusedCheckConfig{}
   ShareRefusedBusy{}
   ShareRefusedConflict{}
+
+# Whether a share decision writes to the project root (`applyPatch()` in `Orchestrator.shareInProject()`).
+def share_writes_project_root(r: ShareResult) -> Bool:
+  match r:
+    case ShareShared{}:
+      True{}
+    case _:
+      False{}
+
+# Pre-share team check gate (`sharePreCheckDecision()` in src/shared/checks.ts, `Orchestrator.shareInProject()`):
+# evaluates checks on a candidate merged copy BEFORE writing to the project root, bound to `<rootTree>:<tip>`.
+# An agent (`by_user = False{}`) NEVER skips checks or confirms check-config changes; a stale user override
+# (`version_matches = False{}`) NEVER bypasses failed checks or config drift on changed files.
+def share_precheck_after(
+  config_changed: Bool,
+  checks_blocking: Bool,
+  by_user: Bool,
+  version_matches: Bool,
+  user_confirm: Bool
+) -> ShareResult:
+  match config_changed checks_blocking by_user version_matches user_confirm:
+    case True{} True{} True{} True{} True{}:
+      ShareRefusedChecks{}
+    case True{} False{} True{} True{} True{}:
+      ShareShared{}
+    case True{} _ _ _ _:
+      ShareRefusedCheckConfig{}
+    case False{} True{} _ _ _:
+      ShareRefusedChecks{}
+    case False{} False{} _ _ _:
+      ShareShared{}
+
+def share_precheck_result(
+  has_checks: Bool,
+  config_changed: Bool,
+  checks_blocking: Bool,
+  by_user: Bool,
+  version_matches: Bool,
+  user_skip: Bool,
+  user_confirm: Bool
+) -> ShareResult:
+  match has_checks:
+    case False{}:
+      ShareShared{}
+    case True{}:
+      match by_user version_matches user_skip:
+        case True{} True{} True{}:
+          ShareShared{}
+        case True{} True{} False{}:
+          share_precheck_after(config_changed, checks_blocking, True{}, True{}, user_confirm)
+        case True{} False{} _:
+          share_precheck_after(config_changed, checks_blocking, True{}, False{}, user_confirm)
+        case False{} _ _:
+          share_precheck_after(config_changed, checks_blocking, False{}, False{}, user_confirm)
 
 def share_after_secret(has_conflict: Bool, root_busy: Bool) -> ShareResult:
   match has_conflict root_busy:
@@ -312,6 +369,72 @@ def share_work_decision(
       share_after_secret(has_conflict, root_busy)
     case True{} True{} False{} _ _:
       share_after_secret(has_conflict, root_busy)
+
+# How a project message waits (`task_messages.held`: `HELD_REVIEW`, `HELD_SENDING` in src/server/store.ts): not at all
+# (`HoldNone`: every task it is for reads it), for the user's review of its sender's work (`HoldReview`), or for the
+# reply that sends it to be done (`HoldSending`), so that no task reads part of what a reply sends.
+type MessageHold is Data:
+  HoldNone{}
+  HoldReview{}
+  HoldSending{}
+
+# Mirrors `Store.addTaskMessage()`: held for the user's review when its task's review holds its messages (`review`), else
+# while its reply sends (`sending`: `reply_sending` in bend/orchestrator.bend).
+def hold_on_send(review: Bool, sending: Bool) -> MessageHold:
+  match review:
+    case True{}:
+      HoldReview{}
+    case False{}:
+      match sending:
+        case True{}:
+          HoldSending{}
+        case False{}:
+          HoldNone{}
+
+# Mirrors `Store.releaseTaskMessages()` (`sendOut()`): what the user's review held goes out (the task approved, or the
+# project no longer asking for reviews); to wait for its reply instead while that still sends (`sending`).
+def hold_on_review_release(hold: MessageHold, sending: Bool) -> MessageHold:
+  match hold:
+    case HoldReview{}:
+      match sending:
+        case True{}:
+          HoldSending{}
+        case False{}:
+          HoldNone{}
+    case HoldNone{}:
+      HoldNone{}
+    case HoldSending{}:
+      HoldSending{}
+
+# Mirrors `Store.releaseSending()`: the reply done, the last of its chat's that sends (members of a parallel run reply at
+# once; or, every reply's, a new server start: a stop ends every reply), what waited for them goes out together; what
+# waits for the user's review still does.
+def hold_on_done(hold: MessageHold) -> MessageHold:
+  match hold:
+    case HoldSending{}:
+      HoldNone{}
+    case HoldNone{}:
+      HoldNone{}
+    case HoldReview{}:
+      HoldReview{}
+
+# Mirrors every read of the project's messages for a task (`held IS NULL`): its turns (`taskMessagesFor()`), its wakes
+# (`pendingTaskWake()`, `pendingTaskWakeThreads()`) and what waits for it (`taskWaiting()`): only a message that waits
+# for nothing. (The board shows them all to the user.)
+def task_reads(hold: MessageHold) -> Bool:
+  match hold:
+    case HoldNone{}:
+      True{}
+    case HoldReview{}:
+      False{}
+    case HoldSending{}:
+      False{}
+
+# Mirrors `Store.sendOut()`'s chats and who wakes them (`Orchestrator.doneSending()`, `goOn()`, `wakePending()`): the
+# chat a message names (`named`) is woken at the step it comes to be read (`before` to `after`), whatever let it go (its
+# review, its reply done, a new start), not only when the reply that lets it go sent something by name itself.
+def release_wakes(named: Bool, before: MessageHold, after: MessageHold) -> Bool:
+  Bool.and(named, Bool.and(Bool.not(task_reads(before)), task_reads(after)))
 
 # Inter-chat wake-up bounds (`Orchestrator.wakeThread()` + `wakesInARow()`).
 # Synthetic non-user messages (JobWake, AutoFix) MUST be skipped when counting
@@ -453,10 +576,62 @@ def wake_cap_hands_back(
         case False{}:
           Bool.and(Bool.not(handed_back), Bool.and(Bool.not(Nat.is_lt(wakes, 3n)), Bool.and(Bool.not(is_running), Bool.and(Bool.not(is_paused), Bool.and(Bool.not(has_queue), Bool.and(Bool.not(stopped_last), has_team))))))
 
+# Cross-thread wake authority ceiling (`wakePermissionCeiling()` in src/server/taskGroups.ts,
+# `Orchestrator.wakeThread()`): an agent-originated wake (`by_user = False{}`) is allowed only when the
+# receiver's file permission is NOT strictly higher than the lowest unread named agent sender's permission
+# (`ReadOnly < Edit < Full`). A user-originated board message (`by_user = True{}`) authorizes messages at
+# or before it (`has_newer_agent = False{}`), but NEVER authorizes unread named agent messages sent AFTER
+# the user's board message (`has_newer_agent = True{}`): a newer lower-permission agent message cannot
+# piggyback on an earlier user send.
+def wake_permission_allowed(receiver: P.Permission, lowest_sender: P.Permission, by_user: Bool, has_newer_agent: Bool) -> Bool:
+  match by_user has_newer_agent:
+    case True{} False{}:
+      True{}
+    case _ _:
+      Bool.not(P.permission_above(receiver, lowest_sender))
+
+# When an idle, ready project thread receives an unauthorized named wake that exceeds the sender's
+# permission ceiling (either an agent-only wake, or a newer lower-permission agent message arriving after
+# an unreceipted user board message), Harness Relay hands the chat back to the user (`handBack: 'task-permission'`)
+# once, never auto-waking it; never for a user board message with no newer agent message, nor when already handed back.
+def wake_permission_hands_back(
+  receiver: P.Permission,
+  lowest_sender: P.Permission,
+  by_user: Bool,
+  has_newer_agent: Bool,
+  is_running: Bool,
+  is_paused: Bool,
+  has_queue: Bool,
+  stopped_last: Bool,
+  handed_back: Bool,
+  has_team: Bool
+) -> Bool:
+  match by_user has_newer_agent:
+    case True{} False{}:
+      False{}
+    case _ _:
+      Bool.and(Bool.not(handed_back),
+        Bool.and(P.permission_above(receiver, lowest_sender),
+          Bool.and(Bool.not(is_running),
+            Bool.and(Bool.not(is_paused),
+              Bool.and(Bool.not(has_queue),
+                Bool.and(Bool.not(stopped_last), has_team))))))
+
 # The protected parent hides every goal copy from ordinary sandbox profiles. A reader's
 # sibling boundaries instead grant the uniquely numbered node that holds that run's files.
 def may_read_goal_copy(has_reader_slot: Bool, same_slot: Bool) -> Bool:
   Bool.and(has_reader_slot, same_slot)
+
+# Which runs share a slot (`ProjectInputReaders.next(owner)`): the same read, or two runs of one owner (the same member
+# of the same conversation) while one server runs, so that what a member's runs are denied stays the same from turn
+# to turn (Grok and Muse Code resume a session only under the sandbox it was made with). A run with no owner (a
+# lead's draft) has one of its own, and each server's are new.
+def shares_goal_slot(same_read: Bool, owned: Bool, same_owner: Bool, same_generation: Bool) -> Bool:
+  match same_read:
+    case True{}:
+      True{}
+    case False{}:
+      Bool.and(owned, Bool.and(same_owner, same_generation))
 
 # What a project's tasks depend on (`task_dependencies`, `TaskThread.dependsOn`, src/shared/taskDepends.ts).
 type DependsWriter is Data:
@@ -483,6 +658,170 @@ def depends_accepted(in_project: Bool, closes_loop: Bool, within_limit: Bool) ->
 # both of its tasks stay in the project, and the project stays one.
 def depends_survives(dependent_left: Bool, prerequisite_left: Bool, project_kept: Bool) -> Bool:
   Bool.and(Bool.not(dependent_left), Bool.and(Bool.not(prerequisite_left), project_kept))
+
+# A project's task review (`TaskReview`, `conversation_groups.task_review`): the user reviews each task once it is
+# done for now (`ReviewManual`), or the project goes on by itself (`ReviewAuto`, as a project made before the choice).
+type TaskReviewMode is Data:
+  ReviewManual{}
+  ReviewAuto{}
+
+# Mirrors `holdsTaskMessage()` in src/server/taskGroups.ts: in a project the user reviews, a task's message to another
+# task or to every task is held until the user approves its sender's work; never one to the user, which is theirs.
+def holds_task_message(mode: TaskReviewMode, to_user: Bool) -> Bool:
+  match mode:
+    case ReviewManual{}:
+      Bool.not(to_user)
+    case ReviewAuto{}:
+      False{}
+
+# A held message is read by no task and wakes none (`held IS NULL` in `Store.taskMessagesFor()`, `taskWaiting()`,
+# `pendingTaskWake()`) until `Store.releaseTaskMessages()` sends it out.
+def task_message_readable(held: Bool) -> Bool:
+  Bool.not(held)
+
+# Who sends what a task held on (`Store.releaseTaskMessages()`) and starts what waited for it: the user only, approving
+# its work (`POST /api/conversations/:id/task-review`) or switching the project to going on by itself. A member's
+# reply never does: `applyTaskOps()` has no approval, and no Relay-made message approves anything.
+def may_approve_task(actor: Actor) -> Bool:
+  match actor:
+    case ActorUser{}:
+      True{}
+    case ActorAgent{}:
+      False{}
+
+# What a project task's run ending does (`runEndStep()`, `Orchestrator.taskRunEnded()`): nothing unless it is settled
+# and not handed back already; else a hand-back for the user's review where they review the tasks, or the tasks
+# that wait for it may start. Decided again when a hand-back of Relay's is settled with no run after it (the team
+# checks skipped, `settleHandBack()`): a task is never finished without the user's review where they review them.
+type RunEndStep is Data:
+  StepNone{}
+  StepReview{}
+  StepRelease{}
+
+def run_end_step(mode: TaskReviewMode, settled: Bool, handed_back: Bool) -> RunEndStep:
+  match mode:
+    case ReviewManual{}:
+      match settled:
+        case False{}:
+          StepNone{}
+        case True{}:
+          match handed_back:
+            case True{}:
+              StepNone{}
+            case False{}:
+              StepReview{}
+    case ReviewAuto{}:
+      match settled:
+        case False{}:
+          StepNone{}
+        case True{}:
+          match handed_back:
+            case True{}:
+              StepNone{}
+            case False{}:
+              StepRelease{}
+
+def releases_dependents(step: RunEndStep) -> Bool:
+  match step:
+    case StepRelease{}:
+      True{}
+    case _:
+      False{}
+
+# Mirrors `taskDone()`: a task counts as finished for the tasks that depend on it once settled and not handed back
+# (in a project the user reviews, until they approve it).
+def task_finished(settled: Bool, handed_back: Bool) -> Bool:
+  Bool.and(settled, Bool.not(handed_back))
+
+# What becomes of a project block a reply wrote (`blockApplied()`, `applyTaskOps()` in src/server/taskGroups.ts): applied
+# only when its reply finished (`finished`: not failed, not stopped), it was taken as a block (`well_formed`: on lines of
+# its own, closed, nothing after its closing tag, no code fence or other task tag in it, where the chat certainly shows it
+# as text; one that is not is still found, `splitTask()`'s strays, never left unsaid) and it comes within the blocks a reply may hold (`within_blocks`,
+# `TASK_LIMITS.blocksPerReply`, shares aside). Otherwise it is not applied, its line on the reply's card saying why.
+type BlockFate is Data:
+  Applied{}
+  Unapplied{}
+
+def block_fate(finished: Bool, well_formed: Bool, within_blocks: Bool) -> BlockFate:
+  match finished:
+    case False{}:
+      Unapplied{}
+    case True{}:
+      match well_formed:
+        case False{}:
+          Unapplied{}
+        case True{}:
+          match within_blocks:
+            case False{}:
+              Unapplied{}
+            case True{}:
+              Applied{}
+
+# What becomes of a project message whose block is applied (`messageSent()`): sent whole when it has text, names a task
+# of the project other than its own (or every task, or the user) and is within the characters a message holds
+# (`TASK_LIMITS.messageChars`); refused whole otherwise, its line on the reply's card saying why. Never cut.
+type MessageFate is Data:
+  MessageSent{}
+  MessageRefused{}
+
+def message_fate(has_text: Bool, addressed: Bool, within_chars: Bool) -> MessageFate:
+  match has_text:
+    case False{}:
+      MessageRefused{}
+    case True{}:
+      match addressed:
+        case False{}:
+          MessageRefused{}
+        case True{}:
+          match within_chars:
+            case False{}:
+              MessageRefused{}
+            case True{}:
+              MessageSent{}
+
+# Whether a message goes out (stored for its reader, held or not): its block applied and the message sent; a block not
+# applied sends nothing whatever it says.
+def message_goes(block: BlockFate, message: MessageFate) -> Bool:
+  match block:
+    case Unapplied{}:
+      False{}
+    case Applied{}:
+      match message:
+        case MessageRefused{}:
+          False{}
+        case MessageSent{}:
+          True{}
+
+# Mirrors `stillUndone()`: whether the project blocks of a reply that were not sent or applied are told to their writer
+# at its next turn (a note of the reply's, `forAgent`). Once it was asked again in the same reply (`asks_again` in
+# bend/orchestrator.bend) and that run finished (`repaired`), the first ones were named to it then, and those it wrote in
+# that run and were not done either (`again`) are told; otherwise the reply's own ones (`first`) are, a reply that did
+# not finish among them, and those the run that asked wrote before it failed (`again`).
+def still_undone(asked: Bool, repaired: Bool, first: Bool, again: Bool) -> Bool:
+  match asked:
+    case False{}:
+      Bool.or(first, again)
+    case True{}:
+      match repaired:
+        case False{}:
+          Bool.or(first, again)
+        case True{}:
+          again
+
+# Mirrors `withdrawnOnPass()`: whether the line of a reply's card saying a block was not done stays once its writer, asked
+# again for it, answered [PASS] alone (`passed_alone`). Only the line of a tag not taken as a block (`not_taken`: a stray,
+# which the answer says was only mentioned) goes; a block refused or not applied for another reason keeps its line.
+def undone_line_kept(not_taken: Bool, passed_alone: Bool) -> Bool:
+  match not_taken:
+    case False{}:
+      True{}
+    case True{}:
+      Bool.not(passed_alone)
+
+# Mirrors `openingGoes()`: a lead-planned chat's first message goes out once no task it depends on is unfinished, or
+# when the user starts it now.
+def opening_starts(waits_for_depends: Bool, by_user: Bool) -> Bool:
+  Bool.or(by_user, Bool.not(waits_for_depends))
 
 # Walks whose result protects something (src/server/treeScan.ts: a project's secret files, `secretScan()`;
 # the team's protected paths as names, `scanGuard()`; the `.env` files `knownSecrets()` reads).
@@ -520,4 +859,43 @@ def scan_protects(reach: ScanReach, matches: Bool, covered: Bool) -> Bool:
       True{}
     case GoneFolder{}:
       False{}
+
+# Task card completion evidence & trust classification (`TaskCard.evidence`, src/shared/types.ts,
+# src/server/taskGroups.ts, src/server/store.ts). Agents can ONLY produce `EvSelfReported`,
+# system checks/shares produce `EvVerified`, and only user actions produce `EvApproved`.
+type EvidenceKind is Data:
+  EvSelfReported{}
+  EvVerified{}
+  EvApproved{}
+
+type EvidenceActor is Data:
+  EvActorAgent{}
+  EvActorSystemCheck{}
+  EvActorSystemShare{}
+  EvActorUser{}
+
+def card_evidence_kind_for(actor: EvidenceActor) -> EvidenceKind:
+  match actor:
+    case EvActorAgent{}:
+      EvSelfReported{}
+    case EvActorSystemCheck{}:
+      EvVerified{}
+    case EvActorSystemShare{}:
+      EvVerified{}
+    case EvActorUser{}:
+      EvApproved{}
+
+def evidence_kind_eq(a: EvidenceKind, b: EvidenceKind) -> Bool:
+  match a b:
+    case EvSelfReported{} EvSelfReported{}:
+      True{}
+    case EvVerified{} EvVerified{}:
+      True{}
+    case EvApproved{} EvApproved{}:
+      True{}
+    case _ _:
+      False{}
+
+def may_set_card_evidence(actor: EvidenceActor, requested: EvidenceKind) -> Bool:
+  evidence_kind_eq(requested, card_evidence_kind_for(actor))
 

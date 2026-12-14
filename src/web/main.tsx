@@ -10,12 +10,17 @@ import { I18nProvider, currentLang, loadMessages } from './i18n';
 import { startTheme } from './theme';
 import { api } from './api';
 import { watchVersion } from './update';
+import { markdownGate } from './markdownGate';
 
 // iOS Safari ignores the viewport's user-scalable=no; this stops its pinch zoom.
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 // The light or dark theme chosen in Settings, or the system's (index.html set it already, before drawing).
 startTheme();
+
+// A long reply is read in a worker, within its time limit, and drawn from what it sends back (markdownGate.ts): the
+// workers start now, before any reply, and the @mention rule reads only short texts on the page.
+markdownGate();
 
 // Updated while this page was open: the page reloads for the new version's code.
 watchVersion(api.serverVersion, () => location.reload(), {

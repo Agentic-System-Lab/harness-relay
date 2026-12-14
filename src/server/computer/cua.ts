@@ -135,13 +135,14 @@ export function cuaRunner(bin: () => string | undefined, env: () => NodeJS.Proce
 
 /**
  * A line of cua's error output as a job's log keeps it: its own words, without colours or the time; none for
- * what it logs at debug or trace level (its Docker client's pull stream, which `PullProgress` reads).
+ * what it logs at debug or trace level (its Docker client's pull stream, which `PullProgress` reads). A record
+ * may hold a `\r` (one of the pull stream's, `lfLines()`): it is still the record's.
  */
 export function cuaLogLine(line: string): string | undefined {
   // eslint-disable-next-line no-control-regex
   const plain = line.replace(/\x1b\[[0-9;]*m/g, '').trim();
   if (!plain) return undefined;
-  const logged = /^\S+Z\s+(TRACE|DEBUG|INFO|WARN|ERROR)\s+(\S+):\s*(.*)$/.exec(plain);
+  const logged = /^\S+Z\s+(TRACE|DEBUG|INFO|WARN|ERROR)\s+(\S+):\s*(.*)$/s.exec(plain);
   if (!logged) return tail(plain, 600);
   if (logged[1] === 'TRACE' || logged[1] === 'DEBUG') return undefined;
   return tail(logged[3]!, 600) || undefined;

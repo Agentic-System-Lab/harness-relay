@@ -273,6 +273,7 @@
                 <li><a href="#models" aria-label="Default models and the lead member overview">Overview</a></li>
                 <li><a href="#default-model">Default model and reasoning effort</a></li>
                 <li><a href="#lead-agent">Choose the lead member</a></li>
+                <li><a href="#lead-agent-config">Agent config</a></li>
                 <li><a href="#long-term-memory">Long-term memory</a></li>
                 <li><a href="#suggestions-to-explore">Suggestions to explore</a></li>
               </ol>
@@ -399,6 +400,12 @@
             to see what the member said. <b>Check again</b> at the top of Settings looks at every member anew, for example after
             you signed one in in a terminal.
           </p>
+          <p>
+            If a member’s sign-in expires during a run and no backup signed-in account on the same program can take over,
+            Harness Relay stops retrying that account, shows <b>Sign-in expired</b> on its card under <b>Settings → Members</b>,
+            and sends one deduplicated inbox and push alert (with a 6-hour cooldown per account) linking straight there.
+            The <b>Sign-in expired</b> badge and alert cooldown clear automatically once you sign in again or a turn succeeds.
+          </p>
           <div class="doc-note">
             <svg aria-hidden="true"><use href="#i-info" /></svg>
             <div>
@@ -436,7 +443,9 @@
             <b>Add an account</b> under the member's accounts, name it and click <b>Add an account</b>. Each account signs in on
             its own, and has its own API key and default model. In a team, choose which account each member runs on with
             <b>Account</b> on its card; a member with none chosen uses the default account. <b>Remove</b> signs an extra account
-            out and deletes it.
+            out and deletes it. Below full access, on macOS and Linux, the folder Harness Relay keeps for an account is out of
+            reach of the other accounts' and members' commands wherever their sandbox reaches (not a default account's
+            usual folder, such as <code>~/.claude</code>).
           </p>
           <p>
             Cursor, Antigravity and Muse Code keep their sign-in in one place for your whole computer user, so their extra
@@ -475,12 +484,14 @@
             It also writes for you when you ask: a template, the <a href="../teams/#checks">team checks</a> or an
             <a href="../automations/#create">automation</a> from a sentence, and suggestions to
             <a href="../conversations/#conversation-groups">organize your groups</a>. You review what it wrote, and nothing is
-            saved until you save it. Four folded rows below it in the same card open with a click: <b>Name new chats</b>,
-            <b>Long-term memory</b>, <b>Suggestions to explore</b> and
-            <a href="../first-chat/#focus-reading"><b>Focus reading</b></a>. All four are on by default, and each can be adjusted or
-            turned off there; with <b>Name new chats</b> off, new chats keep the first line of their first message as their
-            title. What you change in the card, the lead member and the rows' switches and options alike, takes effect
-            together when you click <b>Save</b> at its bottom right; a row you fold keeps what you changed in it.
+            saved until you save it. Five folded rows below it in the same card open with a click: <b>Agent config</b>,
+            <b>Name new chats</b>, <b>Long-term memory</b>, <b>Suggestions to explore</b> and
+            <a href="../first-chat/#focus-reading"><b>Focus reading</b></a>. The last four are on by
+            default, and each can be adjusted or turned off there; with <b>Name new chats</b> off, new chats keep the first line
+            of their first message as their title. <b>Agent config</b> chooses what the lead member's CLI loads by itself in its own runs
+            (<a href="#lead-agent-config">below</a>). What you change in the card, the lead member and the rows' switches and options
+            alike, takes effect together when you click <b>Save</b> at its bottom right; a row you fold keeps what you changed in
+            it.
           </p>
           <figure class="doc-figure">
             <img
@@ -491,6 +502,21 @@
               loading="lazy"
             />
             <figcaption>The lead member can use a model from your custom endpoint. See the <a href="../../use-cases/#contract-review">contract review example</a> for this setup.</figcaption>
+          </figure>
+          <h3 id="lead-agent-config">Agent config</h3>
+          <p>
+            In <b>Settings → Members → Lead member → Agent config</b>, choose what the lead member's CLI loads by itself in its own
+            runs: MCP servers and their tools, skills, hooks, built-in tools, instruction and memory files, plugins, subagents and
+            workflows. Team members on the same CLI and account keep what their member card leaves out. Until you tick
+            <b>Customize agent config for the lead member only</b>, the lead member uses its account's choices; once ticked, it
+            starts from them, and <b>Ask</b> lists what the CLI loads, so you can leave out a whole kind or single items. Click the
+            card's <b>Save</b> to keep it. Suggestions to explore, a project board's proposed changes and a project folder's plan
+            always leave all of it out, and only the built-in doctor's turn in a chat turns workflows on, never the lead member's
+            background runs.
+          </p>
+          <figure class="doc-figure">
+            <a href="../../assets/media/docs/agents-lead-config-en.webp"><img src="../../assets/media/docs/agents-lead-config-en.webp" width="676" height="1171" alt="The Agent config row of the Lead member card, opened, with Customize agent config for the lead member only ticked: Claude Code's subagents and workflows switches, then what it loads by itself after Ask again, its Skills tab listing pdf-forms and release-notes, release-notes ticked and marked left out." loading="lazy" /></a>
+            <figcaption>A skill left out of the lead member's runs alone; team members on Claude Code still load it.</figcaption>
           </figure>
           <h3 id="long-term-memory">Long-term memory</h3>
           <p>
@@ -505,8 +531,9 @@
             <figcaption>The card under a reply that saved a note.</figcaption>
           </figure>
           <p>
-            Opened, its row lets you search, add, edit, pin, set aside and delete notes, and choose whether new notes
-            wait for you to keep them. Now and then the lead member tidies them against the chats they came from, or at once
+            Opened, its row lets you search, add, edit, pin, set aside and delete notes, and choose whether folder notes
+            wait for you to keep them (notes members save or correct for every conversation always wait for you to keep
+            them first). Now and then the lead member tidies them against the chats they came from, or at once
             with <b>Tidy up now</b>; it never changes notes you wrote, and members never delete a note. Untick
             <b>Let members read and save long-term memory</b> and click the card's <b>Save</b> to turn it off; the notes stay.
           </p>
@@ -578,7 +605,9 @@
             <p>
               A key you export in the shell that starts Harness Relay goes only to its own member: Claude Code does not get your
               <code>OPENAI_API_KEY</code>, and no member gets <code>HF_TOKEN</code>. When a member needs one, say because the project's
-              tests call OpenAI, pass it on under <b>Settings → Advanced → Environment variables</b>, which lists the keys each member is not given.
+              tests call OpenAI, pass it on under <b>Environment variables</b> in that member's card in <b>Settings → Members</b>, which
+              lists the keys it is not given (shared across all accounts of that member CLI). Members whose CLI supports a turn or session cap (such as Claude Code's <b>Cost limit per
+              turn (US$)</b>) can also set a per-account default limit directly in their card; it applies whenever a team member leaves its own limit blank, is overridden by an explicit limit in <b>Team settings</b>, and for Claude Code is further tightened by any active conversation, project or automation USD <b>Soft budget limit</b>.
             </p>
           </section>
 

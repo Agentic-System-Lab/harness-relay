@@ -617,7 +617,9 @@
               <code>cua</code> of your own, select <b>Download the desktop image</b>. Without it, the very first start on this
               computer downloads Cua's Linux runtime and the desktop image, about 2 GB, once, and goes on in the background
               however long it takes; every computer after it starts in seconds. It is suspended after 30 minutes
-              unused. Deleting a chat leaves the computer to the folder's other chats: delete it from the
+              unused, its memory and disk kept, and wakes in a moment. One that stopped instead (Cua's virtual machine or Docker
+              shut down with your computer, say) starts again from cold: the programs open on it are closed, and its files stay
+              (on Linux under gVisor, only when gVisor is set up to keep them). Deleting a chat leaves the computer to the folder's other chats: delete it from the
               row in Settings, which lists each folder's computer and how many chats use it. <b>Remove Cua</b> in the same row
               takes it all away: Relay's computers, the images Cua downloaded, Cua's own Linux virtual machine on macOS (on Linux, Cua's images in Docker) when no other
               Cua sandbox needs it (on Windows, Settings says how to remove Cua's WSL distribution), and the Cua that Relay installed (one you installed yourself stays).</p>
@@ -669,6 +671,15 @@
             its <b>Tools</b> from the library as chips. <b>Change</b> opens the list to tick them: it starts from the
             library's defaults for that member's program, and Harness Relay's browser, mail and calendar are there too once you
             gave them to any member. So you can give your mail to one member only.
+          </p>
+          <p>
+            Two built-in read-only Harness Relay tools are also supplied automatically through Harness Relay’s gateway when
+            available for that member (in <b>Full access</b> only for Grok, Muse Code and open-source members other than
+            OpenCode): <code>preview_observe</code> inspects this conversation’s <a href="../conversations/#app-preview">app preview</a>
+            (including static entrypoint diagnostics before a preview starts, plus running status, recent container logs, captured
+            console errors and an optional read-only HTTP probe scoped to that preview, with secrets masked), and
+            <code>relay_guide</code> returns detailed handoff-card syntax (<code>"handoffs"</code>: secret, fixed-command and
+            interactive cards) and app preview rules (<code>"preview"</code>) on demand so regular turn briefings stay compact.
           </p>
         </section>
 
@@ -1055,7 +1066,7 @@
           <section id="runtime-limits" aria-labelledby="runtime-limits-title">
             <h2 id="runtime-limits-title">Runtime limits</h2>
             <p>
-              Open <b>Settings → Advanced → Runtime limits</b> to customize the limits that shape team size, turn timeouts, automatic check fixes, accounts per CLI, background jobs, and how a turn whose model fails is tried again or moved and a conversation Harness Relay stopping cut off carries on. Saved values take effect immediately without restarting the server and override any startup environment variables. Each row shows whether its active value comes from <b>Custom</b> (Settings), <b>From env</b> (startup environment), or <b>Default</b>, and lets you reset a single value or reset all back to the environment or built-in defaults.
+              Open <b>Settings → Advanced → Runtime limits</b> to customize the limits that shape team size, turn timeouts, automatic check fixes, accounts per CLI, background jobs, how a turn whose model fails is tried again or moved and a conversation Harness Relay stopping cut off carries on, and how an automation's failed event is sent again and when it reminds you of its question. The limits come in four groups, folded like the tool library's rows (<b>Teams &amp; turns</b>, <b>Failures &amp; restarts</b>, <b>Automations</b>, <b>Background jobs</b>): click one to open it, or search Settings for a limit's name or variable to open its group. Saved values take effect immediately without restarting the server and override any startup environment variables. Each row shows whether its active value comes from <b>Custom</b> (Settings), <b>From env</b> (startup environment), or <b>Default</b>, and lets you reset a single value or reset all back to the environment or built-in defaults.
             </p>
             <table class="doc-table">
               <thead>
@@ -1138,6 +1149,36 @@
                   <td><code>RELAY_RESTART_RESUMES</code></td>
                   <td>2 (0–5)</td>
                   <td>How many times in a row a conversation Harness Relay stopping cut off carries on by itself when it starts again. 0: it waits for <b>Let the team continue</b>.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Silence before a turn is tried again</th>
+                  <td><code>RELAY_TURN_HEARTBEAT_MIN</code></td>
+                  <td>15 min (0–1440)</td>
+                  <td>How long a member's program may say and write nothing at all before its turn is taken for stuck, stopped and tried again. A command it runs, and an approval or a hand-over waiting for you, do not count. 0 turns it off.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Chat history for a new session</th>
+                  <td><code>RELAY_FRESH_HISTORY_MAX_CHARS</code></td>
+                  <td>200,000 characters (0–2,000,000)</td>
+                  <td>How much of the chat a member starting a new session reads as it was written; the older messages reach it as a short summary. 0 sends the whole chat.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Automatic retries of an automation's event</th>
+                  <td><code>RELAY_EVENT_RETRIES</code></td>
+                  <td>2 (0–5)</td>
+                  <td>How many times an automation's event or webhook call is sent again when its run failed by itself; never for a run you stopped or one waiting for your answer. Applies to events that arrive after you save. 0 turns retries off.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Wait before an event is sent again</th>
+                  <td><code>RELAY_EVENT_RETRY_MIN</code></td>
+                  <td>2 min (1–1440)</td>
+                  <td>How long after its run failed an event is sent again the first time; each later time waits five times as long (2 minutes, then 10).</td>
+                </tr>
+                <tr>
+                  <th scope="row">Reminder while an automation waits for you</th>
+                  <td><code>RELAY_PAUSE_REMINDER_HOURS</code></td>
+                  <td>4 hours (0–168)</td>
+                  <td>How long an automation's run in its own chat may wait for your answer before you are reminded, once: in that chat, by a notification and in the inbox. An automation that starts a new chat each time is not reminded: its next times go on in new chats. 0 turns the reminder off, one already set included.</td>
                 </tr>
               </tbody>
             </table>

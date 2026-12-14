@@ -22,6 +22,11 @@ describe('server configuration from the environment', () => {
       turnRetries: 2,
       modelSwitches: 2,
       restartResumes: 2,
+      turnHeartbeatMinutes: 15,
+      freshHistoryMaxChars: 200_000,
+      eventRetries: 2,
+      eventRetryMinutes: 2,
+      pauseReminderHours: 4,
       voiceModelBaseUrl: undefined,
       voiceEngineBaseUrl: undefined,
       voiceDir: undefined,
@@ -305,6 +310,24 @@ describe('server configuration from the environment', () => {
       expect(limitsOf(config)).toEqual(DEFAULT_LIMITS);
     }
     expect(readEnvLimits({ RELAY_TURN_RETRIES: '0', RELAY_RESTART_RESUMES: '9' })).toEqual({ turnRetries: 0 });
+  });
+
+  it("reads an automation's event retries (0 off), their first wait in minutes and the reminder in hours (0 off)", () => {
+    const set = readConfig({ RELAY_EVENT_RETRIES: '0', RELAY_EVENT_RETRY_MIN: '30', RELAY_PAUSE_REMINDER_HOURS: '0' });
+    expect(set.problems).toEqual([]);
+    expect(limitsOf(set.config)).toEqual({ ...DEFAULT_LIMITS, eventRetries: 0, eventRetryMinutes: 30, pauseReminderHours: 0 });
+    for (const [name, value, range] of [
+      ['RELAY_EVENT_RETRIES', '6', '0 to 5'],
+      ['RELAY_EVENT_RETRY_MIN', '0', '1 to 1440'],
+      ['RELAY_EVENT_RETRY_MIN', '1441', '1 to 1440'],
+      ['RELAY_PAUSE_REMINDER_HOURS', '169', '0 to 168'],
+    ] as const) {
+      const { config, problems } = readConfig({ [name]: value });
+      expect(problems, `${name}=${value}`).toEqual([
+        expect.stringMatching(new RegExp(`^${name}=${value} is not a whole number from ${range}\\.$`)),
+      ]);
+      expect(limitsOf(config)).toEqual(DEFAULT_LIMITS);
+    }
   });
 
   it('reports a value that is not valid, and keeps the default for it', () => {

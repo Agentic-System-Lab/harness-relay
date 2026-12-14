@@ -15,7 +15,7 @@ import { AppPreviews, isPreviewHost } from './appPreviews';
 import { appProblems, changedPreviewTarget, detectPreviewTarget, previewAddress, previewParent, previewTarget } from './previewTarget';
 import { AppPublisher } from './publish';
 import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
-import { HANDOFF_LIMITS, LEAD_SKILL_AGENT_ID, SKILL_MENU_LIMITS } from '../shared/types';
+import { HANDOFF_LIMITS, LEAD_SKILL_AGENT_ID, SKILL_MENU_LIMITS, STOP_HELD, nativeItemsFor, nativeOffFor } from '../shared/types';
 import { dropPin } from './fixedCommands';
 import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
@@ -29,7 +29,7 @@ import { githubSignOut, githubStatus } from './connectors/apps';
 import { draftAvailability } from './connectors/draftAvailability';
 import { HostedAppChecks } from './connectors/hostedApps';
 import { checkedVault } from './connectors/obsidian';
-import { agentFolderOptions, realPath, relayFolderRefusal } from './protect';
+import { agentFolderOptions, agentHomeWarnings, realPath, relayFolderRefusal } from './protect';
 import {
   PREVIEW_NOT_READY,
   DEFAULT_ACCOUNT,
@@ -88,6 +88,8 @@ import {
   type WorkingDirectories,
   type ZipCheck,
   PERMISSION_LEVELS,
+  PROJECT_STARTS,
+  TASK_REVIEWS,
   PERMISSION_ORDER,
   CWD_MISSING,
   type Permission,
@@ -142,7 +144,7 @@ import { NativeSetupService, listedFile, nativeForClient } from './native';
 import type { Hub } from './hub';
 import { byteRange, contentDisposition, mediaRoots, mediaType, resolveDownload, resolveMedia } from './media';
 import { titleFrom } from '../shared/conversationTitle';
-import { HttpError, forClient, scheduleForClient, type Orchestrator } from './orchestrator';
+import { HttpError, forClient, scheduleForClient, type Orchestrator, type ScheduledSend } from './orchestrator';
 import { KeyOnlyAccountError, type ProviderService } from './providers';
 import { DATA_DIR, type SettingsStore } from './settings';
 import { fileLinkCount, fileLinksIn, megabytesOver, replaceFileLinks, shareFileHref, shareSize } from '../shared/share';
@@ -184,12 +186,15 @@ import {
   validateAccountUpdate,
   validateAgents,
   validateLead,
+  validateNativeItems,
+  validateNativeOff,
   validDecisionModel,
   validLabs,
   validateMcpServer,
   validateProviderUpdate,
   validateInboxRead,
   validatePushSubscription,
+  validateBudget,
   validateSchedule,
   serverTimeZone,
   validateChecks,
@@ -216,7 +221,7 @@ import { buildMeetingSummaryPrompt, meetingSummaryTemplate } from '../shared/mee
 import { MeetingService } from './meetings';
 import { VoiceService } from './voice';
 import { existingFolder, systemFolderPicker, type FolderPicker } from './folderPicker';
-import { nextRun, validTimeZone, watchOf } from '../shared/schedule';
+import { eventFromPayload, eventRefusal, nextRun, validTimeZone, watchOf, type EventFrom } from '../shared/schedule';
 import { proposalUpdate } from '../shared/scheduleProposal';
 import { checkReorganize } from './grouping';
 import { cardStatus, changesTask, projectFolderOf, taskText, threadOf } from './taskGroups';
@@ -541,6 +546,13 @@ export function createApp({
     });
   });
 
+  // A write to a conversation takes the user's act as it reaches the server, before its body is read: a Stop they
+  // press while the rest of it is on its way (a large upload, say) outdates it (`Orchestrator.actsFrom()`).
+  // (`/:id/*` matches `/api/conversations/:id` itself too.)
+  app.use('/api/conversations/:id/*', (c, next) =>
+    ['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) ? next() : orchestrator.actsFrom(c.req.param('id'), next),
+  );
+
   /**
    * What a request takes without a signed-in browser: asking whether it is one, signing in, and the page
    * an OAuth provider sent the browser back to posting what it got (its state is the proof: the
@@ -757,7 +769,12 @@ export function createApp({
     // Created only now that nothing refuses the request.
     if (home) ensureFolder(home);
     if (cwds !== undefined) settings.setDefaultCwd(cwds.cwd, cwds.extraCwds);
-    if (lead !== undefined) settings.setLead(lead);
+    if (lead !== undefined) {
+      // Its own agent config left out of the request: the one saved stays, while the lead stays on that CLI.
+      const saved = settings.lead;
+      const leftOut = (b.lead as { native?: unknown }).native === undefined;
+      settings.setLead(leftOut && saved.provider === lead.provider && saved.native ? { ...lead, native: saved.native } : lead);
+    }
     if (viewUrl !== undefined) settings.setAgentsViewUrl(viewUrl);
     if (viewLink !== undefined) settings.setAgentsViewLink(viewLink);
     if (checksDefault !== undefined) settings.setChecksDefault(checksDefault ?? undefined);
@@ -765,6 +782,7 @@ export function createApp({
     if (typeof b.focusReading === 'boolean') settings.setFocusReading(b.focusReading);
     if (home !== undefined && home !== settings.agentHome) {
       settings.setAgentHome(home);
+      for (const said of agentHomeWarnings(settings)) console.warn(said);
       // Another home (for every account): another sign-in, other models and other parts of its own.
       // A sign-in still running would finish in the old home.
       providers.invalidate();
@@ -1283,12 +1301,14 @@ export function createApp({
     const b = validateProviderUpdate(await body<unknown>(c));
     // An open agent gets no key of the server's environment to pass on (only its run's backend's).
     if (b.passEnv !== undefined && isOpenProvider(p)) throw new HttpError(400, t().passEnvOpenAgent(PROVIDER_LABEL[p]));
+    const apiKeyChanged = b.apiKey !== undefined;
     if (b.apiKey !== undefined && b.apiKey !== null && p === 'codex') {
       // Codex keeps its own credentials.
       await providers.codexApiKeyLogin(b.apiKey);
       delete b.apiKey;
     }
     settings.update(p, b);
+    if (apiKeyChanged) providers.clearAuthExpired(p, '');
     providers.invalidate(p);
     return c.json(settingsView());
   });
@@ -1322,13 +1342,14 @@ export function createApp({
   app.put('/api/settings/providers/:provider/accounts/:account', async (c) => {
     const p = provider(c);
     const id = account(c, p);
-    const b = validateAccountUpdate(await body<unknown>(c));
+    const b = validateAccountUpdate(await body<unknown>(c), p);
     const signIn = b.apiKey !== undefined;
     if (b.apiKey !== undefined && b.apiKey !== null && p === 'codex') {
       await providers.codexApiKeyLogin(b.apiKey, id);
       delete b.apiKey;
     }
     settings.updateAccount(p, id, b);
+    if (signIn) providers.clearAuthExpired(p, id);
     // Its name and sign-in are in the status; its defaults are layered over the models at each request.
     if (signIn || b.label !== undefined) providers.invalidate(p);
     return c.json(settingsView());
@@ -1428,14 +1449,36 @@ export function createApp({
 
   // What the CLI loads by itself (its own skills, MCP servers, memory) for the default working
   // directory, in the home of the default account or the one `?account=<id>` names, with what that
-  // account's runs leave out. A POST, because it starts the CLI (Claude Code runs the project's hooks):
-  // the JSON content-type check keeps other sites from setting it off. Answers are kept for a minute.
+  // account's runs leave out — or, with `scope: 'lead'`, with the lead member's custom config
+  // (saved, or the draft `nativeOff` / `nativeItems` given here). A POST, because it starts the CLI
+  // (Claude Code runs the project's hooks): the JSON content-type check keeps other sites from
+  // setting it off. Answers are kept for a minute.
   app.post('/api/providers/:provider/native', async (c) => {
     const p = provider(c);
     const id = account(c, p);
-    const b = await body<{ refresh?: unknown }>(c);
+    const b = await body<{ refresh?: unknown; scope?: unknown; nativeOff?: unknown; nativeItems?: unknown }>(c);
+    if (b.scope !== undefined && b.scope !== 'account' && b.scope !== 'lead') throw new HttpError(400, t().invalidField('scope'));
+    const scope = b.scope === 'lead' ? 'lead' : 'account';
+    let override: { scope: 'lead'; off?: ReturnType<typeof nativeOffFor>; items?: ReturnType<typeof nativeItemsFor> } | undefined;
+    if (scope === 'lead') {
+      const savedLead = settings.lead;
+      const savedNative = savedLead.provider === p ? savedLead.native : undefined;
+      const off =
+        b.nativeOff !== undefined
+          ? nativeOffFor(p, validateNativeOff(b.nativeOff))
+          : savedNative
+            ? savedNative.nativeOff
+            : settings.nativeOff(p, id || undefined);
+      const items =
+        b.nativeItems !== undefined
+          ? nativeItemsFor(p, validateNativeItems(b.nativeItems))
+          : savedNative
+            ? savedNative.nativeItems
+            : settings.nativeItems(p, id || undefined);
+      override = { scope: 'lead', off, items };
+    }
     const cwd = validDirectory(settings.defaultCwd);
-    return c.json(nativeForClient(await native.get(p, cwd, b.refresh === true, id || undefined, defaultExtraDirs())));
+    return c.json(nativeForClient(await native.get(p, cwd, b.refresh === true, id || undefined, defaultExtraDirs(), override)));
   });
 
   // Whether Grok trusts a folder (the default working directory unless `cwd` names one), and with
@@ -1471,10 +1514,12 @@ export function createApp({
   app.post('/api/providers/:provider/native/file', async (c) => {
     const p = provider(c);
     const id = account(c, p);
-    const b = await body<{ path?: unknown }>(c);
+    const b = await body<{ path?: unknown; scope?: unknown }>(c);
+    if (b.scope !== undefined && b.scope !== 'account' && b.scope !== 'lead') throw new HttpError(400, t().invalidField('scope'));
+    const scope = b.scope === 'lead' ? 'lead' : 'account';
     const path = typeof b.path === 'string' ? b.path : '';
     // Checked against the answer the UI showed, however old: opening a file must not start the CLI.
-    const probe = await native.latest(p, validDirectory(settings.defaultCwd), id || undefined, defaultExtraDirs());
+    const probe = await native.latest(p, validDirectory(settings.defaultCwd), id || undefined, defaultExtraDirs(), scope);
     if (!path || !listedFile(probe, path)) throw new HttpError(404, t().nativeFileNotListed);
     return c.json(readPreview(path, path, t().nativeFileNotListed));
   });
@@ -1725,13 +1770,14 @@ export function createApp({
     const b = await body<{ runner?: unknown; template?: unknown; elapsedMs?: unknown }>(c);
     const current = meetings.get(id);
     if (!current) throw new HttpError(404, t().meetingNotFound);
+    // The user's act, as their request reached the server: refused before the recording is touched when a Stop of
+    // theirs came after it (`userAct()`), and again after the last wait, for one pressed meanwhile.
+    orchestrator.userAct(id);
     const elapsedMs = typeof b.elapsedMs === 'number' ? b.elapsedMs : undefined;
     if (current.status === 'recording' || current.status === 'paused') meetings.stop(id, { elapsedMs });
     const meeting = await meetings.refineSpeakers(id);
     const runner = b.runner === 'lead' ? 'lead' : 'team';
     const template = meetingSummaryTemplate(b.template);
-    meetings.resetPromptCursor(id);
-    const promptText = buildMeetingSummaryPrompt(meeting, { runner, template, lang: currentLang() });
     let only: Conversation['agents'] | undefined;
     if (runner === 'lead' && conv.agents.length > 0) {
       const lead = settings.lead;
@@ -1743,6 +1789,11 @@ export function createApp({
     }
     // In a chat with no team yet, the lead member alone: no team is designed for the summary (`leadAlone()`).
     const soleMember = runner === 'lead' && !only ? await orchestrator.leadAlone(conv) : undefined;
+    // Once the speakers and the lead member are worked out, a Stop pressed meanwhile refuses it, before the transcript's
+    // cursor is moved: nothing is awaited from here until `send()` takes the act.
+    orchestrator.userAct(id);
+    meetings.resetPromptCursor(id);
+    const promptText = buildMeetingSummaryPrompt(meeting, { runner, template, lang: currentLang() });
     // The chat is named after the summary once the team answered it (`Orchestrator.nameMeetingChat()`).
     await orchestrator.send(id, promptText, undefined, false, undefined, {
       ...(only ? { only } : {}),
@@ -1851,6 +1902,7 @@ export function createApp({
     const id = getGroup(c.req.param('id')).id;
     const chats = c.req.query('chats');
     if (chats !== undefined && chats !== 'delete') throw new HttpError(400, t().invalidField('chats'));
+    const threads = store.getGroup(id)?.task ? store.taskThreads(id).map((thread) => thread.id) : [];
     await orchestrator.withProjectDeletion(id, async () => {
       if (chats === 'delete') {
         // Stop and delete every chat together so a slow cleanup does not leave the other chats running.
@@ -1866,6 +1918,8 @@ export function createApp({
       }
       store.deleteGroup(id);
     });
+    // The chats it kept: a review they waited for is settled.
+    orchestrator.leftProject(id, threads);
     return c.json({ ok: true });
   });
 
@@ -1885,10 +1939,20 @@ export function createApp({
       root?: unknown;
       createRoot?: unknown;
       permission?: unknown;
+      review?: unknown;
+      start?: unknown;
+      budget?: unknown;
       attachments?: unknown;
     }>(c);
     const group = getGroup(c.req.param('id'));
     if (typeof b.task !== 'boolean') throw new HttpError(400, t().invalidField('task'));
+    if (!b.task && (b.review !== undefined || b.start !== undefined || b.budget !== undefined))
+      throw new HttpError(400, t().invalidField(b.review !== undefined ? 'review' : b.start !== undefined ? 'start' : 'budget'));
+    const budget = b.budget === undefined ? undefined : validateBudget(b.budget, 'budget');
+    const review = b.review === undefined ? undefined : TASK_REVIEWS.find((r) => r === b.review);
+    if (b.review !== undefined && !review) throw new HttpError(400, t().invalidField('review'));
+    const start = b.start === undefined ? undefined : PROJECT_STARTS.find((s) => s === b.start);
+    if (b.start !== undefined && !start) throw new HttpError(400, t().invalidField('start'));
     // Validate goal BEFORE any folder creation / git init side effects.
     const goal = b.goal === undefined ? undefined : taskText(b.goal, 'goal', TASK_LIMITS.goalChars);
     // A task group needs a goal: given now, or the one it has (never cleared).
@@ -1938,13 +2002,37 @@ export function createApp({
     }
     // A plain group again: the lead agent's plan for its chats, under way or waiting, goes with the project.
     if (!b.task) orchestrator.prepareProjectRemoval(group.id);
-    if (!store.setTaskGroup(group.id, b.task, goal, Date.now(), { root, permission, attachments }))
+    const reviewBefore = group.task?.review ?? 'auto';
+    const threads = b.task ? [] : store.taskThreads(group.id).map((thread) => thread.id);
+    if (
+      !store.setTaskGroup(group.id, b.task, goal, Date.now(), {
+        root,
+        permission,
+        review,
+        start,
+        ...(b.budget !== undefined ? { budget: budget ?? null } : {}),
+        attachments,
+      })
+    )
       throw new HttpError(404, t().groupNotFound);
+    if (b.task && b.budget !== undefined) {
+      for (const th of store.taskThreads(group.id)) {
+        const ch = store.get(th.id);
+        if (ch) {
+          orchestrator.clearBudgetHandBack(ch);
+          orchestrator.emitConversation(ch);
+        }
+      }
+    }
+    // A plain group again: a review its chats waited for is settled.
+    if (!b.task) orchestrator.leftProject(group.id, threads);
     if (b.task && goal !== undefined) orchestrator.adjustments.changedGoal(group.id);
+    // Its tasks no longer wait for the user's review: what waited goes on.
+    if (b.task && review !== undefined && review !== reviewBefore) orchestrator.taskReviewChanged(group.id);
     return c.json(store.getGroup(group.id));
   });
 
-  app.get('/api/groups/:id/task', (c) => c.json(store.taskBoard(getTaskGroup(c.req.param('id')).id)));
+  app.get('/api/groups/:id/task', (c) => c.json(orchestrator.taskBoard(getTaskGroup(c.req.param('id')).id)));
 
   // Only the signed-in browser can download an original from the project it belongs to.
   app.get('/api/groups/:id/task/attachments/:attachmentId', (c) => {
@@ -1991,7 +2079,7 @@ export function createApp({
     if (b.mode !== 'review' && b.mode !== 'auto') throw new HttpError(400, t().invalidField('mode'));
     const request = b.request === undefined ? '' : taskText(b.request, 'request', REVISE_REQUEST_MAX);
     orchestrator.planProject(group.id, b.mode, request);
-    return c.json(store.taskBoard(group.id));
+    return c.json(orchestrator.taskBoard(group.id));
   });
 
   // Starts the plan's chats the user kept (including edits); the receipt also handles a lost response.
@@ -2050,7 +2138,7 @@ export function createApp({
       dependsOn: dependsOn as string[],
       renameMentions: b.renameMentions === true,
     });
-    return c.json(store.taskBoard(group.id));
+    return c.json(orchestrator.taskBoard(group.id));
   });
 
   // Sets the plan aside: stopped while it is being made.
@@ -2066,7 +2154,7 @@ export function createApp({
     if (b.initial !== undefined && typeof b.initial !== 'boolean') throw new HttpError(400, t().invalidField('initial'));
     const request = b.request === undefined ? '' : taskText(b.request, 'request', REVISE_REQUEST_MAX);
     orchestrator.adjustments.request(group.id, request, b.version, b.initial === true);
-    return c.json(store.taskBoard(group.id));
+    return c.json(orchestrator.taskBoard(group.id));
   });
 
   app.post('/api/groups/:id/task/adjustments/apply', async (c) => {
@@ -2108,13 +2196,38 @@ export function createApp({
 
   app.patch('/api/groups/:id/task/cards/:cardId', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
-    const b = await body<{ title?: unknown; notes?: unknown; status?: unknown; threadId?: unknown }>(c);
-    const card = store.updateTaskCard(group.id, c.req.param('cardId'), {
-      ...(b.title !== undefined ? { title: taskText(b.title, 'title', TASK_LIMITS.cardTitleChars, true) } : {}),
-      ...(b.notes !== undefined ? { notes: taskText(b.notes, 'notes', TASK_LIMITS.cardNotesChars) } : {}),
-      ...(b.status !== undefined ? { status: cardStatus(b.status) } : {}),
-      ...(b.threadId !== undefined ? { threadId: threadOf(store, group.id, b.threadId, 'threadId') } : {}),
-    });
+    const cardId = c.req.param('cardId');
+    const b = await body<{ title?: unknown; notes?: unknown; status?: unknown; threadId?: unknown; approve?: unknown }>(c);
+    if (b.approve !== undefined && typeof b.approve !== 'boolean') throw new HttpError(400, t().invalidField('approve'));
+    const existing = store.taskCard(group.id, cardId);
+    if (!existing) throw new HttpError(404, t().taskCardNotFound);
+    const nextStatus = b.status !== undefined ? cardStatus(b.status) : existing.status;
+    if (b.approve === true && nextStatus !== 'done') throw new HttpError(400, t().invalidField('approve'));
+    const evidence =
+      b.approve === true
+        ? {
+            kind: 'approved' as const,
+            ...(existing.evidence?.ref ? { ref: existing.evidence.ref } : {}),
+            ...(existing.evidence?.checkPassed ? { checkPassed: true } : {}),
+            summary: 'Approved by user',
+            verifiedAt: Date.now(),
+            verifiedBy: 'user',
+          }
+        : undefined;
+    const card = store.updateTaskCard(
+      group.id,
+      cardId,
+      {
+        ...(b.title !== undefined ? { title: taskText(b.title, 'title', TASK_LIMITS.cardTitleChars, true) } : {}),
+        ...(b.notes !== undefined ? { notes: taskText(b.notes, 'notes', TASK_LIMITS.cardNotesChars) } : {}),
+        ...(b.status !== undefined ? { status: nextStatus } : {}),
+        ...(b.threadId !== undefined ? { threadId: threadOf(store, group.id, b.threadId, 'threadId') } : {}),
+        ...(evidence ? { evidence } : {}),
+      },
+      Date.now(),
+      'user',
+      'user',
+    );
     if (!card) throw new HttpError(404, t().taskCardNotFound);
     return c.json(card);
   });
@@ -2391,6 +2504,12 @@ export function createApp({
     }
   }
 
+  const clientConv = (conv: Conversation): Conversation => {
+    const view = forClient(conv);
+    const statuses = orchestrator.budgetStatusesFor(conv);
+    return statuses.length ? { ...view, budgetStatuses: statuses } : view;
+  };
+
   app.post('/api/conversations', async (c) => {
     const { requestId, ...b } = await body<
       Partial<Conversation> & {
@@ -2435,6 +2554,7 @@ export function createApp({
       const asked = root ? { ...(b.settings ?? {}), cwd: root, extraCwds: undefined } : b.settings;
       refuseRelayFolderFirst(asked, defaultCwds());
       const s = validateSettings(asked, defaultCwds(), b.createCwd === true);
+      const budget = b.budget === undefined ? undefined : validateBudget(b.budget, 'budget');
       const conv: Conversation = {
         id: randomUUID(),
         title: String(b.title ?? '').trim() || t().defaultTitle,
@@ -2445,11 +2565,12 @@ export function createApp({
         messages: [],
         agentState: {},
         worktrees: {},
+        ...(budget ? { budget } : {}),
       };
       await newConversation(conv, first, request, false, groupId, dependsOn);
       return conv;
     });
-    return c.json(forClient(created));
+    return c.json(clientConv(created));
   });
 
   function scheduleFileChanges(input: unknown) {
@@ -2560,10 +2681,19 @@ export function createApp({
     orchestrator.sortIntoGroup(conv, update.text, !String(b.title ?? '').trim());
     // Its webhook too, when asked for (New automation's "Create a webhook too"): the token goes back this once.
     const newHook = b.hook === true ? makeHook(conv) : undefined;
-    return c.json({ ...forClient(conv), ...(newHook ? { newHook } : {}) });
+    return c.json({ ...clientConv(conv), ...(newHook ? { newHook } : {}) });
   });
 
-  app.get('/api/conversations/:id', (c) => c.json(forClient(getConv(c.req.param('id')))));
+  app.get('/api/conversations/:id', (c) => c.json(clientConv(getConv(c.req.param('id')))));
+
+  app.get('/api/conversations/:id/budget', (c) => {
+    const conv = getConv(c.req.param('id'));
+    return c.json({
+      budget: conv.budget ?? null,
+      usage: store.conversationUsage(conv.id),
+      statuses: orchestrator.budgetStatusesFor(conv),
+    });
+  });
 
   app.patch('/api/conversations/:id', async (c) => {
     const conv = getConv(c.req.param('id'));
@@ -2572,51 +2702,70 @@ export function createApp({
     const reviewBefore = Boolean(conv.settings.leadReview);
     // So may steering (its own request, while the team replies): that switch stands too.
     const steerBefore = Boolean(conv.settings.steer);
-    const b = await body<Partial<Conversation> & { createCwd?: unknown }>(c);
+    const b = await body<Partial<Conversation> & { createCwd?: unknown; budget?: unknown }>(c);
+    const hasBudget = 'budget' in b;
+    const nextBudget = hasBudget ? validateBudget(b.budget, 'budget') : undefined;
     const save = () => {
       if (b.title !== undefined) conv.title = String(b.title).trim().slice(0, 200) || conv.title;
+      if (hasBudget) {
+        if (nextBudget) conv.budget = nextBudget;
+        else delete conv.budget;
+      }
       conv.updatedAt = Date.now();
       store.saveMeta(conv);
+      if (hasBudget) orchestrator.clearBudgetHandBack(conv);
       orchestrator.emitConversation(conv);
       // AgentsView shows the title as the thread's name (not for a conversation being deleted).
       if (b.title !== undefined) orchestrator.trace(conv);
-      return c.json(forClient(conv));
+      return c.json(clientConv(conv));
     };
-    if (!b.agents && !b.settings) return save(); // renaming is fine while the team replies
+    if (!b.agents && !b.settings) return save(); // renaming and budget updates are fine while the team replies
     let confirmed = false;
+    // The user acting, as this request reached the server, for their Stop: the team set by hand answers as their act
+    // (`startConfirmed()`). The change itself is never refused for a Stop (`refuse` false): one pressed while it was on
+    // its way calls off the start alone, which then refuses it (`refuseOutdated()`).
+    const act = orchestrator.userAct(conv.id, false);
     // Reserved while the workspace is prepared, so no run starts with half-changed settings.
-    const res = await orchestrator.exclusive(conv.id, t().busySettings, async () => {
-      const agents = b.agents ? validateAgents(b.agents, getLimits().maxTeamAgents) : conv.agents;
-      // After the agents: creating a missing working directory is a side effect.
-      if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
-      const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };
-      // A project's chat works in the project's folder alone (its team's worktree of it is what it shares): never another.
-      if (projectFolderOf(store, conv) && (next.cwd !== conv.settings.cwd || next.extraCwds?.length)) {
-        throw new HttpError(409, t().projectCwdFixed);
-      }
-      refuseRelayFolder(next);
-      // Edits never switch auto team on or off; a team set by hand replaces the lead agent's pending
-      // design (the next question is designed again).
-      if (conv.settings.autoTeam) next.autoTeam = true;
-      else delete next.autoTeam;
-      if (b.settings) await orchestrator.prepareWorkspace({ ...conv, settings: next });
-      if (Boolean(conv.settings.leadReview) !== reviewBefore) {
-        if (conv.settings.leadReview) next.leadReview = true;
-        else delete next.leadReview;
-      }
-      if (Boolean(conv.settings.steer) !== steerBefore) {
-        if (conv.settings.steer) next.steer = true;
-        else delete next.steer;
-      }
-      conv.agents = agents;
-      conv.settings = next;
-      confirmed = orchestrator.teamSetByHand(conv, Boolean(b.agents));
-      return save();
-    });
-    // Its folders (or permission) changed: their change tracking prepared ahead of the next turn.
-    if (b.settings) orchestrator.warmTracking(conv);
-    // The team set by hand answers the question its design was for.
-    if (confirmed) orchestrator.startConfirmed(conv);
+    const res = await orchestrator.exclusive(
+      conv.id,
+      t().busySettings,
+      async () => {
+        const agents = b.agents ? validateAgents(b.agents, getLimits().maxTeamAgents) : conv.agents;
+        // After the agents: creating a missing working directory is a side effect.
+        if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
+        const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };
+        // A project's chat works in the project's folder alone (its team's worktree of it is what it shares): never another.
+        if (projectFolderOf(store, conv) && (next.cwd !== conv.settings.cwd || next.extraCwds?.length)) {
+          throw new HttpError(409, t().projectCwdFixed);
+        }
+        refuseRelayFolder(next);
+        // Edits never switch auto team on or off; a team set by hand replaces the lead agent's pending
+        // design (the next question is designed again).
+        if (conv.settings.autoTeam) next.autoTeam = true;
+        else delete next.autoTeam;
+        if (b.settings) await orchestrator.prepareWorkspace({ ...conv, settings: next });
+        if (Boolean(conv.settings.leadReview) !== reviewBefore) {
+          if (conv.settings.leadReview) next.leadReview = true;
+          else delete next.leadReview;
+        }
+        if (Boolean(conv.settings.steer) !== steerBefore) {
+          if (conv.settings.steer) next.steer = true;
+          else delete next.steer;
+        }
+        conv.agents = agents;
+        conv.settings = next;
+        confirmed = orchestrator.teamSetByHand(conv, Boolean(b.agents));
+        return save();
+      },
+      {
+        // Once it is let go: its folders (or permission) changed, their change tracking prepared ahead of the next turn; and
+        // the team set by hand answers the question its design was for, before anything else that waits (`exclusive()`).
+        then: () => {
+          if (b.settings) orchestrator.warmTracking(conv);
+          return confirmed && orchestrator.startConfirmed(conv, false, act);
+        },
+      },
+    );
     return res;
   });
 
@@ -2632,19 +2781,38 @@ export function createApp({
     // Into a project with a folder: prepare every moving chat's worktree first so any failure leaves
     // the group, prior project metadata, and every chat's settings untouched.
     const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
+    const left = store.taskGroupOf(conv.id)?.id;
+    const before = left ? store.taskThreads(left).map((thread) => thread.id) : [];
     await orchestrator.moveFamilyToProject(conv.id, groupId, root);
+    if (left && left !== groupId) {
+      // A review the chats that left waited for is settled; the tasks that waited for them start, if nothing else holds them.
+      orchestrator.leftProject(left, before);
+      for (const th of store.taskThreads(left)) {
+        const ch = store.get(th.id);
+        if (ch) {
+          orchestrator.clearBudgetHandBack(ch);
+          orchestrator.emitConversation(ch);
+        }
+      }
+      orchestrator.releaseOpenings(left);
+    }
     return c.json({ ok: true });
   });
 
   // The chat's folder shared with its project's by the user (the board's Share): checked as an agent's share is,
-  // but for the secrets when the user says to share anyway (`force`). Never while its agents are at work.
+  // with explicit user-only overrides (`force` for secrets, `confirmChecks` to run commands after check-config
+  // changes, `skipChecks` to share a checked candidate despite failed team checks). Never while its agents are at work.
   app.post('/api/conversations/:id/task-share', async (c) => {
     const conv = getConv(c.req.param('id'));
-    const b = await body<{ force?: unknown }>(c);
+    const b = await body<{ force?: unknown; skipChecks?: unknown; confirmChecks?: unknown }>(c);
     return c.json(
       await orchestrator.exclusive(conv.id, t().busy, async () => {
         if (!store.taskGroupOf(conv.id)) throw new HttpError(409, t().notTaskThread);
-        return orchestrator.shareWork(conv.id, '', undefined, b.force === true);
+        return orchestrator.shareWork(conv.id, '', undefined, {
+          force: b.force === true,
+          skipChecks: b.skipChecks === true,
+          confirmChecks: b.confirmChecks === true,
+        });
       }),
     );
   });
@@ -2683,6 +2851,24 @@ export function createApp({
     const group = store.taskGroupOf(conv.id);
     if (!group) throw new HttpError(409, t().notTaskThread);
     store.setTaskDepends(conv.id, group.id, taskDependsOn(b.dependsOn, group.id, conv.id));
+    // A task that waited to start may wait no longer (or for others: then it keeps waiting).
+    orchestrator.releaseOpenings(group.id);
+    return c.json({ ok: true });
+  });
+
+  // The user approves a finished task's work (its review hand-back, `TaskReview` `manual`): the project goes on.
+  app.post('/api/conversations/:id/task-review', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    await body<unknown>(c);
+    orchestrator.approveTask(conv.id);
+    return c.json({ ok: true });
+  });
+
+  // The user starts a task that waits for the tasks it depends on (`TaskThread.held`) now: its first message goes out.
+  app.post('/api/conversations/:id/task-opening', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    await body<unknown>(c);
+    await orchestrator.openTaskNow(conv.id);
     return c.json({ ok: true });
   });
 
@@ -2786,21 +2972,23 @@ export function createApp({
     // again once the schedule is on. A new goal starts afresh, and none drops the notes.
     if (update.goal) {
       const kept = prev?.goal === update.goal ? prev.tracking : undefined;
-      const { retry: _retry, inFlight, ...tracking } = kept ?? freshTracking();
-      // A run still going stays the schedule's to try again while the schedule stays on.
-      schedule.tracking = {
-        ...tracking,
-        ...(update.enabled && tracking.status === 'done' ? { status: 'working' as const } : {}),
-        ...(inFlight && update.enabled ? { inFlight } : {}),
-      };
+      const { retry: _retry, ...tracking } = kept ?? freshTracking();
+      schedule.tracking = { ...tracking, ...(update.enabled && tracking.status === 'done' ? { status: 'working' as const } : {}) };
     }
+    // A run still going stays the schedule's to try again only while the schedule stays on with the same goal: else
+    // neither its failure nor a restart tries it again (its record's `tracking`, `DurableRunStore.releaseTracking()`).
+    if (!update.goal || prev?.goal !== update.goal || !update.enabled) store.durable.releaseTracking(conv.id);
     const next = update.enabled ? nextRun(schedule, now) : undefined;
     if (next !== undefined) schedule.nextRunAt = next;
     store.setSchedule(conv, schedule, files.add, files.remove);
+    orchestrator.clearScheduleBudgetHandBacks(conv, schedule.id ?? prev?.id, prev?.lastChatId);
     orchestrator.emitConversation(conv);
-    // Saved either way: a design that could not start says why in the chat, and Design again (`…/schedule/design`) tries again.
+    // Saved either way: a design that could not start says why in the chat, and Design again (`…/schedule/design`) tries
+    // again. One the user's Stop called off (pressed while this was on its way) is no failure to tell, as a start's is not.
     if (designs) {
-      await orchestrator.designForSchedule(conv.id).catch((err: Error) => orchestrator.systemNote(conv, t().runFailed(err.message)));
+      await orchestrator.designForSchedule(conv.id).catch((err: Error) => {
+        if (!(err instanceof HttpError && err.code === STOP_HELD)) orchestrator.systemNote(conv, t().runFailed(err.message));
+      });
     }
     return scheduleForClient(schedule);
   };
@@ -2872,10 +3060,15 @@ export function createApp({
     const stored = store.hookHash(id);
     if (!given || !stored || !sameHash(hookHash(given), stored)) throw new HttpError(404, t().hookNotFound);
     const conv = getConv(id);
-    if (!conv.schedule) throw new HttpError(404, t().hookNotFound);
-    // One that only runs its fixed command never takes a webhook's call: its body would reach no one, and a
-    // program on this computer could run a command that posts, even while the automation is paused.
-    if (conv.schedule.commandOnly) throw new HttpError(409, t().hookCommandOnly);
+    // For the automation as it is called: its send, and each retry of its signal, go to that one only, never to one made
+    // again in the chat meanwhile (the body is read first).
+    const from: EventFrom = { kind: 'webhook', automation: conv.schedule?.id ?? '' };
+    // The test its send and each retry of its signal pass too (`eventRefusal()`): one that only runs its fixed command
+    // never takes a webhook's call (its body would reach no one, and a program on this computer could run a command
+    // that posts, even while the automation is paused), nor one whose goal is reached and that was turned off.
+    const refused = eventRefusal(conv.schedule, from, { retry: false });
+    if (!conv.schedule || refused === 'gone' || refused === 'remade' || refused === 'noHook') throw new HttpError(404, t().hookNotFound);
+    if (refused === 'commandOnly') throw new HttpError(409, t().hookCommandOnly);
     // Refused before it is read when it says it is larger, and read no further than the limit when it does not say.
     const tooLarge = () => new HttpError(413, t().hookBodyTooLarge(TRACKING_LIMITS.eventBytes / 1000));
     if (Number(c.req.header('content-length') ?? 0) > TRACKING_LIMITS.eventBytes) throw tooLarge();
@@ -2895,17 +3088,37 @@ export function createApp({
     const last = hookCalls.get(id);
     if (last !== undefined && now - last < TRACKING_LIMITS.hookIntervalMs)
       throw new HttpError(429, t().hookTooOften(TRACKING_LIMITS.hookIntervalMs / 1000));
-    if (conv.schedule.goal && conv.schedule.tracking?.status === 'done' && !conv.schedule.enabled)
-      throw new HttpError(409, t().hookGoalReached);
+    if (refused === 'goalReached') throw new HttpError(409, t().hookGoalReached);
     hookCalls.set(id, now);
-    const sent = await withLang(conv.schedule.lang, () => orchestrator.sendScheduled(id, now, { event }));
+    // Recorded before it is sent (`durable_signals`): a run it starts that fails is sent again (`signal_retry`).
+    const { signal } = store.durable.recordSignal({
+      conversationId: id,
+      kind: 'webhook',
+      payload: { event, ...eventFromPayload(from) },
+      maxAttempts: orchestrator.eventSignalAttempts(),
+    });
+    // In the automation's language as it was called: the automation may be removed while its call is sent.
+    const lang = conv.schedule.lang;
+    const settle = (sent: ScheduledSend) =>
+      withLang(lang, () => orchestrator.settleSent(signal, sent, { held: 'settle', failed: 'settle' }));
+    let sent: ScheduledSend;
+    try {
+      sent = await withLang(lang, () => orchestrator.sendScheduled(id, now, { event, from, signalId: signal.id }));
+    } catch (err) {
+      settle({ result: 'failed', reason: (err as Error).message });
+      throw err;
+    }
+    // Not taken, the caller is told now, and calls again: not sent again behind its back.
+    settle(sent);
+    // The automation it was for, when that one is still there: one made again meanwhile was not called.
     const s = store.get(id)?.schedule;
-    if (s?.hook) {
+    if (s?.hook && s.id === from.automation) {
       s.hook = { ...s.hook, lastAt: now };
       store.saveSchedule(store.get(id)!);
       orchestrator.emitConversation(store.get(id)!);
     }
-    if (sent.result === 'busy' || sent.result === 'skipped' || sent.result === 'failed') {
+    // Not taken (the user's Stop holding the chat too, `held`): 409, and the caller calls again later.
+    if (sent.result === 'busy' || sent.result === 'skipped' || sent.result === 'failed' || sent.result === 'held') {
       const reason = sent.reason ?? t().scheduleBusy;
       throw new HttpError(409, reason.charAt(0).toUpperCase() + reason.slice(1));
     }
@@ -2916,8 +3129,11 @@ export function createApp({
   app.delete('/api/conversations/:id/schedule', (c) => {
     const conv = getConv(c.req.param('id'));
     if (conv.schedule) {
+      const prevScheduleId = conv.schedule.id;
+      const lastChatId = conv.schedule.lastChatId;
       conv.schedule = undefined;
       store.saveSchedule(conv);
+      orchestrator.clearScheduleBudgetHandBacks(conv, prevScheduleId, lastChatId);
       orchestrator.emitConversation(conv);
     }
     return c.json({ ok: true });
@@ -2933,10 +3149,14 @@ export function createApp({
   // Send the schedule's message now, as it would be sent when it comes due (its times stay as they are).
   // `chatId`: the conversation it opened, for a schedule that opens a new one each time.
   app.post('/api/conversations/:id/schedule/run', async (c) => {
-    const sent = await orchestrator.sendScheduled(c.req.param('id'));
-    if (sent.result === 'busy' || sent.result === 'skipped' || sent.result === 'failed') {
+    // The user's own click: it goes after their Stop (`stopGate()`), and ends it when it sends the team its message;
+    // `held` only when they pressed Stop while it was on its way (its fixed command running, say).
+    const sent = await orchestrator.sendScheduled(c.req.param('id'), undefined, { byUser: true });
+    if (sent.result === 'busy' || sent.result === 'skipped' || sent.result === 'failed' || sent.result === 'held') {
       const reason = sent.reason ?? t().scheduleBusy;
-      throw new HttpError(409, reason.charAt(0).toUpperCase() + reason.slice(1), sent.result === 'failed' ? sent.code : undefined);
+      // `held`: outdated by a Stop of theirs (their own act is never held otherwise), for them to do again.
+      const code = sent.result === 'failed' ? sent.code : sent.result === 'held' ? STOP_HELD : undefined;
+      throw new HttpError(409, reason.charAt(0).toUpperCase() + reason.slice(1), code);
     }
     const chatId = sent.result === 'sent' ? sent.chatId : undefined;
     // `ran`: its fixed command found nothing new, so nothing was sent; `noted`: run alone, it found
@@ -2956,8 +3176,10 @@ export function createApp({
   app.delete('/api/conversations/:id', async (c) => {
     // Stops a run first and waits for it to wind down, so nothing writes to the deleted conversation.
     const id = c.req.param('id');
+    const project = store.taskGroupOf(id)?.id;
     await orchestrator.deleteConversation(id);
     await previews.stop(id);
+    if (project) orchestrator.releaseOpenings(project);
     return c.json({ ok: true });
   });
 
@@ -3162,6 +3384,17 @@ export function createApp({
 
   // Take back a message still waiting in the queue; it is returned so the user can edit it.
   app.delete('/api/conversations/:id/queue/:messageId', (c) => c.json(orchestrator.withdraw(c.req.param('id'), c.req.param('messageId'))));
+
+  // The conversation's run records, pending timers, signals and run log (docs/proposals/durable-runs.md), to inspect.
+  app.get('/api/conversations/:id/durable', (c) => c.json(store.durable.conversationView(getConv(c.req.param('id')).id)));
+
+  // One run's record and its log.
+  app.get('/api/conversations/:id/runs/:runId/events', (c) => {
+    const conv = getConv(c.req.param('id'));
+    const run = store.durable.getRun(c.req.param('runId'));
+    if (!run || run.conversationId !== conv.id) throw new HttpError(404, t().runNotFound);
+    return c.json({ run, events: store.durable.runEvents(run.id) });
+  });
 
   // A file attached to a user message. Only common image types are shown inline; anything else
   // is a download, so an attached HTML or SVG file can never run in this origin. An attached folder
@@ -3413,6 +3646,16 @@ export function createApp({
       throw new HttpError(400, t().invalidField('command'));
     const terminal = previews.terminal(conv.id, c.req.param('previewId'), sessions.get(c.req.raw));
     await terminal.run(b.command as string | undefined);
+    return c.json({ ok: true });
+  });
+  // Browser-captured console/runtime errors from the preview iframe, stored for read-only agent observation.
+  app.post('/api/conversations/:id/preview/:previewId/console', async (c) => {
+    previewParent(c.req.header('host') ?? '', c.req.header('origin'));
+    const conv = getConv(c.req.param('id'));
+    const b = await body<{ message?: unknown }>(c);
+    if (typeof b.message !== 'string' || !b.message.trim() || b.message.length > 4096)
+      throw new HttpError(400, t().invalidField('message'));
+    previews.recordConsoleError(conv.id, c.req.param('previewId'), b.message, sessions.get(c.req.raw));
     return c.json({ ok: true });
   });
   app.delete('/api/conversations/:id/preview/:previewId', async (c) => {
@@ -4125,6 +4368,13 @@ export function createApp({
     return c.json({ ok: true }, 202);
   });
 
+  // A member's turn put off until its plan's usage limit resets (`ChatMessage.limitRetryAt`): called off, so the
+  // member does not take it again by itself.
+  app.delete('/api/conversations/:id/messages/:messageId/limit-retry', (c) => {
+    orchestrator.cancelLimitRetry(c.req.param('id'), c.req.param('messageId'));
+    return c.json({ ok: true });
+  });
+
   // Have the replies reviewed again: the lead review that failed or was skipped, its card ending the chat.
   app.post('/api/conversations/:id/messages/:messageId/review', async (c) => {
     await orchestrator.reviewAgain(c.req.param('id'), c.req.param('messageId'));
@@ -4272,7 +4522,7 @@ export function createApp({
       stream.onAbort(unsubscribe);
       await send({
         type: 'snapshot',
-        conversation: forClient(conv),
+        conversation: clientConv(conv),
         running: orchestrator.isRunning(conv.id),
         activeAgentIds: orchestrator.activeAgentIds(conv.id),
         commandRunning: orchestrator.commandRunning(conv.id),

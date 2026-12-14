@@ -32,10 +32,13 @@
  *   node scripts/docker/publish.ts same <image> --platform linux/<arch> <digest file>
  *       whether the image pushed by the digest in the file is <image>, the one loaded and checked, layer
  *       for layer: a build pushed again from the builder's cache, never one built anew
- *   node scripts/docker/publish.ts merge --tags "<ref> <ref>…" <digest file>…
+ *   node scripts/docker/publish.ts merge --tags "<ref> <ref>…" [--output <name>] <digest file>…
  *       the digests (each file named for its platform, linux-amd64) put together as one image under the
  *       tags the registry does not have yet, then each tag checked to name it, with every platform and its
- *       attestations; a tag it has already is kept as it is
+ *       attestations; a tag it has already is kept as it is. With --output, to $GITHUB_OUTPUT: <name>, the
+ *       digest of the version's image when it is of these digests and nothing else (made now, or by an
+ *       earlier attempt of the same run, which Re-run failed jobs gives the same digests), which the
+ *       workflow's `attest` job signs GitHub's build provenance for; empty for one an earlier run made
  *   node scripts/docker/publish.ts latest
  *       `latest` and `offline` pointed at GitHub's newest release's images (GITHUB_REPOSITORY, GH_TOKEN),
  *       once they are published; each left where it is until then
@@ -291,6 +294,18 @@ export function indexContents(raw: string): { platforms: string[]; attestations:
   return { platforms: platforms.sort(), attestations };
 }
 
+/**
+ * The digests an image index lists (`imagetools inspect --raw`), its platforms' images and their attestations,
+ * sorted; for a manifest of one image, which lists none, undefined.
+ */
+export function listedDigests(raw: string): string[] | undefined {
+  const index = JSON.parse(raw) as { manifests?: { digest?: unknown }[] };
+  return Array.isArray(index.manifests) ? index.manifests.map((m) => String(m.digest)).sort() : undefined;
+}
+
+/** An image's digest from its manifest's bytes as the registry gives them (`imagetools inspect --raw`). */
+export const digestOf = (raw: string): string => `sha256:${createHash('sha256').update(raw, 'utf8').digest('hex')}`;
+
 // --- The command line ------------------------------------------------------------------------------
 
 type Run = (args: string[], options?: { timeoutMs?: number; quiet?: boolean }) => SpawnSyncReturns<string>;
@@ -491,6 +506,9 @@ function merge(args: string[]): number {
   const rest = [...args];
   const tags = (option(rest, '--tags') ?? '').split(/\s+/).filter(Boolean);
   const version = option(rest, '--version');
+  const name = option(rest, '--output');
+  if (name !== undefined && !/^[a-z][a-z0-9_]*$/.test(name)) throw new Error(`--output ${name}: a name of lowercase letters, digits and _`);
+  if (!tags.length) throw new Error('No tag to publish under');
   if (!rest.length) throw new Error('No digest file');
   const platforms = rest.map(platformOfFile);
   if (new Set(platforms).size !== platforms.length) throw new Error(`One digest file for each platform: ${platforms.join(', ')}`);
@@ -523,7 +541,32 @@ function merge(args: string[]): number {
       appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\`${tag}\` was published already: kept as it is.\n`);
     published ??= { tag, raw: known.stdout };
   }
-  if (!fresh.length) return 0;
+  // What this run pushed, read before anything is published, so that a registry that cannot say stops the run
+  // with nothing published: each platform an index of its image and the image's attestation, which
+  // `imagetools create` lists in the index it makes, in their stead. Its provenance makes it this run's own.
+  const pushed: string[] = [];
+  for (const d of digests) {
+    if (!/^sha256:[0-9a-f]{64}$/.test(d)) throw new Error(`${d} is not a digest`);
+    const raw = docker(['buildx', 'imagetools', 'inspect', '--raw', `${image()}@${d}`]);
+    if (raw.status !== 0) {
+      say(`${d} cannot be read: ${raw.stderr.trim().slice(-300)}`);
+      return 1;
+    }
+    pushed.push(...(listedDigests(raw.stdout) ?? [d]));
+  }
+  pushed.sort();
+  // What the attestation is of: the version's image when it is of what this run pushed and nothing else,
+  // whichever attempt of the run published it (Re-run failed jobs, after one that failed once it was
+  // published); else nothing, an earlier run having made it.
+  const made = (raw: string) => {
+    const digest = listedDigests(raw)?.join() === pushed.join() ? digestOf(raw) : '';
+    if (digest) console.log(`${tags.join(', ')}: ${digest}, of what this run pushed`);
+    if (name !== undefined) output({ [name]: digest });
+  };
+  if (!fresh.length) {
+    made(published!.raw);
+    return 0;
+  }
   // Every tag of a version names one image: those missing are made from one published already, if any,
   // else from this run's digests.
   const argv = published ? copyArgs(image(), fresh, published.tag) : mergeArgs(image(), fresh, digests, version);
@@ -555,6 +598,13 @@ function merge(args: string[]): number {
     first = raw.stdout;
     console.log(`${tag}: ${has.join(', ')}, ${attestations} attestations`);
   }
+  // Made now from this run's digests: of what it pushed and nothing else, as its attestation will say.
+  const listed = listedDigests(first!) ?? [];
+  if (!published && listed.join() !== pushed.join()) {
+    say(`${fresh[0]} lists ${listed.join(', ')}, not what this run pushed: ${pushed.join(', ')}`);
+    return 1;
+  }
+  made(first!);
   return 0;
 }
 

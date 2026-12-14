@@ -1,7 +1,9 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { DurableRunStore } from './durableRuns';
 import { HttpError } from './errors';
 import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
 import { keptDepends } from '../shared/taskDepends';
+import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
 import { adjustmentTarget, ADJUSTMENT_MESSAGES, type AdjustmentBoard } from './projectAdjustments';
 import type { AttachmentData, AttachmentPart, FolderFileData } from './attachments';
 import type {
@@ -12,6 +14,8 @@ import type {
   MessageChanges,
   ChatMessage,
   Conversation,
+  BudgetLimit,
+  BudgetUsage,
   BranchPart,
   ConversationBranch,
   ConversationGroup,
@@ -40,7 +44,6 @@ import type {
   ProjectAdjustmentPlan,
   Provider,
   RunPause,
-  RunResume,
   TrackedRun,
   ScheduleHook,
   ScheduleRepeat,
@@ -71,10 +74,13 @@ import type {
   TaskAutomation,
   TaskBoard,
   TaskCard,
+  TaskCardEvidence,
+  TaskCardEvidenceActor,
   TaskCardStatus,
   TaskGroupInfo,
   TaskLink,
   TaskMessage,
+  TaskMessageHandoff,
   TaskPartAction,
   TaskScheduleProposal,
   TaskThread,
@@ -99,17 +105,24 @@ import {
   MEMORY_STATES,
   PERMISSION_LEVELS,
   PERMISSION_ORDER,
+  permissionAbove,
+  PROJECT_STARTS,
+  type ProjectStart,
+  type TaskReview,
   SUGGESTION_LIMITS,
   PROGRESS_STATUSES,
   DECISION_OUTCOMES,
   DECISION_USAGE_GATES,
   PROVIDERS,
   TASK_CARD_STATUSES,
+  TASK_EVIDENCE_KINDS,
   TASK_LIMITS,
   TEAM_WORKTREE,
   TOOL_CALL_KINDS,
   TRIGGER_SOURCES,
   agentLimitsFor,
+  canSetCardEvidence,
+  taskCardEvidenceKindFor,
   approvalsOf,
   cwdSettings,
   pendingPlan,
@@ -126,8 +139,9 @@ import { reviewText } from '../shared/review';
 import { currentLang, t, withLang } from './i18n';
 import { overallStatus } from '../shared/checks';
 import { replyBlocksGoal } from '../shared/tracking';
-import { handBackReason } from '../shared/handBack';
+import { handBackNote, handBackReason } from '../shared/handBack';
 import { builtinPresets } from './presets';
+import { isPermission } from './taskGroups';
 
 /** Fixed SQL identifiers for the two kinds of uploads whose private originals survive a run. */
 const UPLOAD_TABLES = {
@@ -167,6 +181,9 @@ interface ShareRow {
 
 /** How many notifications the inbox keeps: past them, the oldest go. */
 export const INBOX_KEPT = 200;
+
+/** How many sessions' grants each CLI keeps (`Store.sessionGrants()`): past them, the oldest go. */
+export const SESSION_GRANTS_KEPT = 1000;
 
 interface NotificationRow {
   id: string;
@@ -220,8 +237,9 @@ interface ConversationRow {
   allow_rules: string | null;
   queue: string | null;
   pause: string | null;
-  resume: string | null;
+  held_by_stop: number;
   branch: string | null;
+  budget: string | null;
 }
 
 interface AgentRow {
@@ -234,6 +252,7 @@ interface AgentRow {
   tools: string | null;
   account: string | null;
   limits: string | null;
+  permission: string | null;
 }
 
 interface MessageRow {
@@ -269,6 +288,7 @@ interface MessageRow {
   asked: number | null;
   interrupted: number | null;
   scheduled: number | null;
+  schedule_id: string | null;
   tracked: string | null;
   event: string | null;
   event_source: string | null;
@@ -299,6 +319,8 @@ interface ScheduleRow {
   command: string | null;
   command_only: number;
   skills: string | null;
+  made_id: string | null;
+  budget: string | null;
 }
 
 interface ChangeRow {
@@ -360,12 +382,15 @@ interface GroupRow {
   task_goal: string | null;
   task_root: string | null;
   task_permission: string | null;
+  task_review: string | null;
+  task_start: string | null;
+  task_budget: string | null;
   cards_total: number;
   cards_done: number;
 }
 
 /** The columns a group is read with: its own, and how many cards its board has, done and in all. */
-const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission,
+const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_review, g.task_start, g.task_budget,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id) AS cards_total,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id AND c.status = 'done') AS cards_done`;
 
@@ -373,15 +398,40 @@ function parsePermissionLevel(value: string | null): PermissionLevel | undefined
   return PERMISSION_LEVELS.find((p) => p === value);
 }
 
+/** How a project's tasks go on (`TaskReview`): a project made before the choice (NULL) goes on at once. */
+export function parseTaskReview(value: string | null | undefined): TaskReview {
+  return value === 'manual' ? 'manual' : 'auto';
+}
+
+function parseProjectStart(value: string | null): ProjectStart | undefined {
+  return PROJECT_STARTS.find((s) => s === value);
+}
+
+function parseBudget(value: string | null | undefined): BudgetLimit | undefined {
+  if (!value) return undefined;
+  return normalizeBudgetLimit(parseJson<unknown>(value, null));
+}
+
 function groupOfRow(r: GroupRow): ConversationGroup {
   const permission = parsePermissionLevel(r.task_permission);
+  const budget = parseBudget(r.task_budget);
   if (r.task_since !== null) {
     const progress = r.cards_total ? { progress: { done: r.cards_done, total: r.cards_total } } : {};
     const root = r.task_root ? { root: r.task_root } : {};
+    const start = parseProjectStart(r.task_start);
     return {
       id: r.id,
       name: r.name,
-      task: { goal: r.task_goal ?? '', since: r.task_since, ...progress, ...root, ...(permission ? { permission } : {}) },
+      task: {
+        goal: r.task_goal ?? '',
+        since: r.task_since,
+        ...progress,
+        ...root,
+        ...(permission ? { permission } : {}),
+        ...(parseTaskReview(r.task_review) === 'manual' ? { review: 'manual' as const } : {}),
+        ...(start ? { start } : {}),
+        ...(budget ? { budget } : {}),
+      },
     };
   }
   return {
@@ -390,6 +440,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
     ...(r.task_goal ? { keptGoal: r.task_goal } : {}),
     ...(r.task_root ? { keptRoot: r.task_root } : {}),
     ...(permission ? { keptPermission: permission } : {}),
+    ...(budget ? { keptBudget: budget } : {}),
   };
 }
 
@@ -405,9 +456,57 @@ interface TaskCardRow {
   conversation_id: string | null;
   source_thread_id: string | null;
   source_message_id: string | null;
+  evidence: string | null;
   author: string;
   created_at: number;
   updated_at: number;
+}
+
+function parseCardEvidence(json: string | null): TaskCardEvidence | undefined {
+  const raw = parseJson<Record<string, unknown> | null>(json, null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const kind = TASK_EVIDENCE_KINDS.find((k) => k === raw.kind);
+  if (!kind) return undefined;
+  return {
+    kind,
+    ...(typeof raw.summary === 'string' && raw.summary ? { summary: raw.summary } : {}),
+    ...(typeof raw.ref === 'string' && raw.ref ? { ref: raw.ref } : {}),
+    ...(typeof raw.checkPassed === 'boolean' ? { checkPassed: raw.checkPassed } : {}),
+    ...(typeof raw.verifiedAt === 'number' && Number.isFinite(raw.verifiedAt) ? { verifiedAt: raw.verifiedAt } : {}),
+    ...(typeof raw.verifiedBy === 'string' && raw.verifiedBy ? { verifiedBy: raw.verifiedBy } : {}),
+  };
+}
+
+function parseMessageHandoff(json: string | null): TaskMessageHandoff | undefined {
+  const raw = parseJson<Record<string, unknown> | null>(json, null);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const str = (k: string) => (typeof raw[k] === 'string' && (raw[k] as string).trim() ? (raw[k] as string).trim() : undefined);
+  const owner = str('owner');
+  const criteria = str('criteria');
+  const scope = str('scope');
+  const risks = str('risks');
+  const artifact = str('artifact');
+  const artifactVerified = raw.artifactVerified === true ? (true as const) : undefined;
+  const changedFiles =
+    typeof raw.changedFiles === 'number' && Number.isInteger(raw.changedFiles) && raw.changedFiles >= 0 ? raw.changedFiles : undefined;
+  if (!owner && !criteria && !scope && !risks && !artifact && changedFiles === undefined) return undefined;
+  return {
+    ...(owner ? { owner } : {}),
+    ...(criteria ? { criteria } : {}),
+    ...(scope ? { scope } : {}),
+    ...(risks ? { risks } : {}),
+    ...(artifact ? { artifact } : {}),
+    ...(artifact && artifactVerified ? { artifactVerified } : {}),
+    ...(changedFiles !== undefined ? { changedFiles } : {}),
+  };
+}
+
+/** Trust rank of card evidence: `self-reported` < `verified` < `approved`. */
+function evidenceRank(kind: TaskCardEvidence['kind'] | undefined): number {
+  if (kind === 'approved') return 3;
+  if (kind === 'verified') return 2;
+  if (kind === 'self-reported') return 1;
+  return 0;
 }
 
 /** Whether a card keeps its notes when `by` writes it new ones: an agent's never replace the user's. */
@@ -419,6 +518,7 @@ export function notesKept(card: Pick<TaskCard, 'notes' | 'notesBy'>, by: 'user' 
 function cardOfRow(r: TaskCardRow, threads: ReadonlySet<string>): TaskCard {
   const status = (TASK_CARD_STATUSES as readonly string[]).includes(r.status) ? (r.status as TaskCardStatus) : 'todo';
   const author = parseJson<TaskAuthor>(r.author, { kind: 'user' });
+  const evidence = parseCardEvidence(r.evidence);
   return {
     id: r.id,
     title: r.title,
@@ -428,36 +528,55 @@ function cardOfRow(r: TaskCardRow, threads: ReadonlySet<string>): TaskCard {
     ...(r.source_thread_id && r.source_message_id && threads.has(r.source_thread_id)
       ? { source: { threadId: r.source_thread_id, messageId: r.source_message_id } }
       : {}),
+    ...(evidence ? { evidence } : {}),
     author: author.kind === 'agent' && typeof author.name === 'string' ? author : { kind: 'user' },
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
 }
 
+/**
+ * How a project message waits (`task_messages.held`): for the user's review of its sender's work (`HELD_REVIEW`), or for
+ * the reply that sends it to be done (`HELD_SENDING`, `Store.holdSending()`). No task reads one that waits, nor is woken
+ * by it (`held IS NULL` wherever they are read for a task).
+ */
+const HELD_REVIEW = 1;
+const HELD_SENDING = 2;
+
 interface TaskMessageRow {
   seq: number;
+  group_id: string;
+  held: number | null;
   id: string;
   from_conversation_id: string | null;
   from_title: string | null;
   from_name: string | null;
+  from_permission: string | null;
   to_user: number;
   handled_at: number | null;
   to_conversation_id: string | null;
   to_title: string | null;
   text: string;
+  handoff: string | null;
   created_at: number;
 }
 
 function messageOfRow(r: TaskMessageRow): TaskMessage {
+  const handoff = parseMessageHandoff(r.handoff);
+  const fromPermission = isPermission(r.from_permission) ? r.from_permission : undefined;
   return {
     id: r.id,
     seq: r.seq,
     ...(r.from_conversation_id ? { from: { threadId: r.from_conversation_id, title: r.from_title ?? '', name: r.from_name ?? '' } } : {}),
+    ...(r.from_conversation_id && fromPermission ? { fromPermission } : {}),
     ...(r.to_user ? { toUser: true as const } : {}),
     ...(r.handled_at !== null ? { handledAt: r.handled_at } : {}),
     ...(r.to_conversation_id ? { to: { threadId: r.to_conversation_id, title: r.to_title ?? '' } } : {}),
     text: r.text,
+    ...(handoff ? { handoff } : {}),
     createdAt: r.created_at,
+    // Waiting for the user's review; one waiting for its reply to be done is shown as any (it goes out in moments).
+    ...(r.held === HELD_REVIEW ? { held: true as const } : {}),
   };
 }
 
@@ -475,6 +594,8 @@ function toAgent(r: AgentRow): AgentConfig {
   if (r.account) agent.account = r.account;
   const limits = agentLimitsFor(r.provider, parseJson<unknown>(r.limits, undefined));
   if (limits) agent.limits = limits;
+  const permission = PERMISSION_ORDER.find((p) => p === r.permission);
+  if (permission) agent.permission = permission;
   return agent;
 }
 
@@ -535,6 +656,11 @@ function toolDataJson(p: Extract<MessagePart, { type: 'tool' }>): string | null 
   return Object.keys(data).length ? JSON.stringify(data) : null;
 }
 
+/** A whole number not below zero, as a part keeps a count or an index. */
+function isCount(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0;
+}
+
 function toPart(r: PartRow): MessagePart {
   switch (r.type) {
     case 'tool':
@@ -549,10 +675,15 @@ function toPart(r: PartRow): MessagePart {
         ...(r.tool_output ? { output: r.tool_output } : {}),
       };
     case 'text': {
-      const route = parseJson<{ replyId?: unknown; name?: unknown; skill?: unknown; skills?: unknown; handBack?: unknown } | null>(
-        r.data,
-        null,
-      );
+      const route = parseJson<{
+        replyId?: unknown;
+        name?: unknown;
+        skill?: unknown;
+        skills?: unknown;
+        handBack?: unknown;
+        undone?: unknown;
+        approved?: unknown;
+      } | null>(r.data, null);
       const followUp =
         typeof route?.replyId === 'string' && typeof route.name === 'string' ? { replyId: route.replyId, name: route.name } : undefined;
       const skill = skillOf(route?.skill);
@@ -565,6 +696,8 @@ function toPart(r: PartRow): MessagePart {
         ...(skill ? { skill } : {}),
         ...(skills ? { skills } : {}),
         ...(handBack ? { handBack } : {}),
+        ...(isCount(route?.undone) && route.undone > 0 ? { undone: route.undone } : {}),
+        ...(route?.approved === true ? { approved: true as const } : {}),
       };
     }
     case 'thinking':
@@ -643,12 +776,14 @@ function toPart(r: PartRow): MessagePart {
       return { type: 'memory', notes: Array.isArray(notes) ? (notes as MemoryPartNote[]) : [] };
     }
     case 'task': {
-      const d = parseJson<{ groupId?: unknown; name?: unknown; actions?: unknown }>(r.data, {});
+      const d = parseJson<{ groupId?: unknown; name?: unknown; actions?: unknown; lang?: unknown; againFrom?: unknown }>(r.data, {});
       return {
         type: 'task',
         groupId: typeof d.groupId === 'string' ? d.groupId : '',
         name: typeof d.name === 'string' ? d.name : '',
         actions: Array.isArray(d.actions) ? (d.actions as TaskPartAction[]) : [],
+        ...(d.lang === 'en' || d.lang === 'zh-TW' ? { lang: d.lang } : {}),
+        ...(isCount(d.againFrom) ? { againFrom: d.againFrom } : {}),
       };
     }
     case 'steps': {
@@ -751,12 +886,14 @@ function partColumns(p: MessagePart): (string | null)[] {
         null,
         null,
         null,
-        p.followUp || p.skill || p.skills?.length || p.handBack
+        p.followUp || p.skill || p.skills?.length || p.handBack || p.undone || p.approved
           ? JSON.stringify({
               ...p.followUp,
               ...(p.skill ? { skill: p.skill } : {}),
               ...(p.skills?.length ? { skills: p.skills } : {}),
               ...(p.handBack ? { handBack: p.handBack } : {}),
+              ...(p.undone ? { undone: p.undone } : {}),
+              ...(p.approved ? { approved: true } : {}),
             })
           : null,
       ];
@@ -913,6 +1050,7 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     asked: r.asked ? true : undefined,
     ...(r.interrupted ? { interrupted: true } : {}),
     scheduled: r.scheduled ? true : undefined,
+    ...(r.schedule_id ? { scheduleId: r.schedule_id } : {}),
     ...(r.event ? { event: r.event } : {}),
     ...(r.event && isEventSource(r.event_source) ? { eventSource: r.event_source } : {}),
     ...trackedOf(r.tracked),
@@ -928,6 +1066,7 @@ function toSchedule(r: ScheduleRow): ConversationSchedule | undefined {
   const hook = parseHook(r.hook);
   const watches = repeat.kind === 'event' ? parseWatches(r.watch, repeat.triggers) : undefined;
   return {
+    ...(r.made_id ? { id: r.made_id } : {}),
     text: r.text,
     repeat,
     timeZone: r.time_zone,
@@ -948,6 +1087,7 @@ function toSchedule(r: ScheduleRow): ConversationSchedule | undefined {
     ...(watches ? { watches } : {}),
     ...(r.command ? { command: r.command, ...(r.command_only ? { commandOnly: true } : {}) } : {}),
     ...withSkills(r.command_only ? null : r.skills),
+    ...(parseBudget(r.budget) ? { budget: parseBudget(r.budget) } : {}),
   };
 }
 
@@ -1097,12 +1237,6 @@ function trackedOf(json: string | null): Pick<ChatMessage, 'tracked'> {
 function pauseOf(json: string | null): Pick<Conversation, 'pause'> {
   const pause = parseJson<RunPause | null>(json, null);
   return pause ? { pause } : {};
-}
-
-/** Where the team's turns stood when the server stopped (`RunResume`); one that cannot be read is dropped. */
-function resumeOf(json: string | null): Pick<Conversation, 'resume'> {
-  const resume = parseJson<RunResume | null>(json, null);
-  return resume && typeof resume === 'object' && Array.isArray(resume.active) && Array.isArray(resume.rest) ? { resume } : {};
 }
 
 /** Copied messages of a branch and where they were written (`BranchPart`); undefined when unreadable. */
@@ -1265,9 +1399,9 @@ function checkListOf(json: string | null): Pick<ConversationSettings, 'checks'> 
 const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at,
                        status, passed, error, round, duration_ms, cost_usd, input_tokens, output_tokens,
                        change_root, change_base, change_head, change_isolated, change_branch, more_changes, plan, review, queued,
-                       asked, scheduled, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, decisions,
+                       asked, scheduled, schedule_id, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, decisions,
                        interrupted)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    seq = excluded.seq, status = excluded.status, passed = excluded.passed, error = excluded.error,
    round = excluded.round, duration_ms = excluded.duration_ms, cost_usd = excluded.cost_usd,
@@ -1275,7 +1409,7 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    change_root = excluded.change_root, change_base = excluded.change_base, change_head = excluded.change_head,
    change_isolated = excluded.change_isolated, change_branch = excluded.change_branch,
    more_changes = excluded.more_changes, plan = excluded.plan, review = excluded.review,
-   queued = excluded.queued, asked = excluded.asked, scheduled = excluded.scheduled, event = excluded.event,
+   queued = excluded.queued, asked = excluded.asked, scheduled = excluded.scheduled, schedule_id = excluded.schedule_id, event = excluded.event,
    tracked = excluded.tracked, event_source = excluded.event_source, checks = excluded.checks, steered = excluded.steered,
    auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested,
    ui_reply = excluded.ui_reply, decisions = excluded.decisions, interrupted = excluded.interrupted`;
@@ -1307,6 +1441,12 @@ export interface TaskRequest {
   scope: string;
   id: string;
   digest: string;
+}
+
+/** One reply's sending (`Store.holdSending()`): done once (`Store.releaseSending()`), however its turn ends. */
+export interface SendingHold {
+  readonly convId: string;
+  done: boolean;
 }
 
 /**
@@ -1358,6 +1498,15 @@ function toMemoryNote(r: MemoryRow): MemoryNote {
   };
 }
 
+/**
+ * The automation an automation's fixed command's finding is held for (`Store.holdScheduleEvent()`), and read back for
+ * (`Store.heldScheduleEvent()`): that automation itself (its own id, `made_id`: never one made again in the chat, whose
+ * run of the command it was not), while it still runs that command first, then sends to the team. One that runs it alone
+ * now neither keeps a finding nor gives back one kept before, which it would send the team later without running the
+ * command again. Its parameters: the conversation's id, the automation's, then the fixed command's.
+ */
+const HELD_FOR = 'conversation_id = ? AND made_id = ? AND command = ? AND command_only = 0';
+
 export class Store {
   private cache = new Map<string, Conversation>();
   private dirty = new Map<string, Set<string>>();
@@ -1366,6 +1515,18 @@ export class Store {
   private deleted = new Set<string>();
   /** The `agent_seen` rows in the database, per conversation and agent, so saves write only the difference. */
   private savedSeen = new Map<string, Set<string>>();
+  /**
+   * The project chats with a reply sending, and how many (members of a parallel run reply at once: `holdSending()`): what
+   * the chat sends meanwhile waits for them (`HELD_SENDING`), read by no task until the last is done (`releaseSending()`).
+   * In memory: a server that stops ends every reply.
+   */
+  private sending = new Map<string, number>();
+
+  /**
+   * The runs' records, the timers that wake them, the signals that start them and the run log (`durable_runs`,
+   * `durable_timers`, `durable_signals`, `run_events`: `DurableRunStore`).
+   */
+  readonly durable: DurableRunStore;
 
   /** Underlying SQLite handle (shared with co-located services such as meeting notes). */
   get database(): Database {
@@ -1373,6 +1534,7 @@ export class Store {
   }
 
   constructor(private db: Database) {
+    this.durable = new DurableRunStore(db);
     // A previous server process died mid-turn: its replies are aborted, an approval they still waited
     // on can no longer be answered (expired, as when a run is stopped), nor a hand-over of the browser
     // taken or handed back, and a tool call they still showed running ended without a result (as a
@@ -1400,7 +1562,7 @@ export class Store {
         `UPDATE message_parts SET tool_status = 'error' WHERE type = 'tool' AND tool_status = 'running'
            AND message_id IN (SELECT id FROM messages WHERE status IN ('streaming', 'aborted'))`,
       ).run();
-      // Cut off by the server stopping, not by the user's Stop: the team carries on by itself (`Conversation.resume`).
+      // Cut off by the server stopping, not by the user's Stop: the team carries on by itself (`resumeInterrupted()`).
       db.prepare("UPDATE messages SET status = 'aborted', interrupted = 1 WHERE status = 'streaming'").run();
       // A team checks command it was still running did not finish: the card can be checked again.
       const checking = db.prepare(`SELECT id, checks FROM messages WHERE checks LIKE '%"running"%'`).all() as {
@@ -1458,6 +1620,14 @@ export class Store {
         );
       }
     });
+    // A reply that was sending ended with the server: what it held goes out, read at each task's next turn (the chats it
+    // names woken at the start, `Orchestrator.wakePending()`).
+    this.releaseSending();
+    // The timers the last server claimed, which nothing took over before it stopped, pending again: before a chat's
+    // replies are read (a turn put off until a usage limit resets says so again) and before anything is due.
+    this.durable.releaseClaims();
+    // The run records, timers, signals and log kept no longer than `DURABLE_LIMITS` says.
+    this.durable.prune();
   }
 
   // Conversations ------------------------------------------------------------
@@ -1519,10 +1689,10 @@ export class Store {
     // Chats Harness Relay handed back to the user at one of its limits: a note of its own that says so, with a
     // reason this server knows (as `handBackOf()` reads it), after the latest message or reply (`handBackNote()`).
     // Ordered so the latest hand-back note and its first valid part win, matching `handBackReason()`.
-    const handedBackReasons = new Map<string, HandBackReason>();
+    const handedBackReasons = new Map<string, { reason: HandBackReason; undone: unknown }>();
     for (const r of this.db
       .prepare(
-        `SELECT m.conversation_id, json_extract(p.data, '$.handBack') AS reason
+        `SELECT m.conversation_id, json_extract(p.data, '$.handBack') AS reason, json_extract(p.data, '$.undone') AS undone
          FROM (SELECT conversation_id, MAX(CASE WHEN author_kind <> 'system' THEN seq END) AS l, MAX(seq) AS s
                FROM messages GROUP BY conversation_id) c
          JOIN messages m ON m.conversation_id = c.conversation_id AND m.seq > COALESCE(c.l, -1)
@@ -1532,8 +1702,8 @@ export class Store {
            AND json_valid(p.data) AND json_extract(p.data, '$.handBack') IN (SELECT value FROM json_each(?))
          ORDER BY m.seq ASC, p.idx DESC`,
       )
-      .all(JSON.stringify(HAND_BACK_REASONS)) as { conversation_id: string; reason: HandBackReason }[]) {
-      handedBackReasons.set(r.conversation_id, r.reason);
+      .all(JSON.stringify(HAND_BACK_REASONS)) as { conversation_id: string; reason: HandBackReason; undone: unknown }[]) {
+      handedBackReasons.set(r.conversation_id, { reason: r.reason, undone: r.undone });
     }
     // Team designs waiting for the user's confirmation (JSON.stringify writes the flag this way).
     const confirming = new Set(
@@ -1574,7 +1744,13 @@ export class Store {
       .map((r) => {
         const live = this.cache.get(r.id);
         const branch = live ? live.branch : branchOf(r.branch).branch;
-        const backReason = live ? handBackReason(live.messages) : handedBackReasons.get(r.id);
+        const backReason = live ? handBackReason(live.messages) : handedBackReasons.get(r.id)?.reason;
+        // What a task waiting for review did not pass on, as its note says (`outstandingBlocks()`).
+        const backUndone = live
+          ? handBackNote(live.messages)?.parts.find((p) => p.type === 'text' && p.handBack)
+          : { undone: handedBackReasons.get(r.id)?.undone };
+        const reviewUndone =
+          backReason === 'task-review' && backUndone && 'undone' in backUndone && isCount(backUndone.undone) ? backUndone.undone : 0;
         return {
           id: r.id,
           title: live?.title ?? r.title,
@@ -1587,6 +1763,7 @@ export class Store {
           ...((live ? pendingPlan(live.messages) : confirming.has(r.id)) ? { confirmTeam: true } : {}),
           ...((live ? live.pause : r.asking) ? { asking: true } : {}),
           ...(backReason ? { handedBack: true, handBackReason: backReason } : {}),
+          ...(reviewUndone ? { reviewUndone } : {}),
           ...statusOf(live, lastStatus.get(r.id)),
           ...(r.group_id ? { groupId: r.group_id } : {}),
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),
@@ -1624,7 +1801,7 @@ export class Store {
     const agents = (
       this.db
         .prepare(
-          'SELECT agent_id, name, provider, role, model, effort, tools, account, limits FROM conversation_agents WHERE conversation_id = ? ORDER BY position',
+          'SELECT agent_id, name, provider, role, model, effort, tools, account, limits, permission FROM conversation_agents WHERE conversation_id = ? ORDER BY position',
         )
         .all(id) as unknown as AgentRow[]
     ).map(toAgent);
@@ -1691,6 +1868,12 @@ export class Store {
     const messages = (
       this.db.prepare('SELECT * FROM messages WHERE conversation_id = ? ORDER BY seq').all(id) as unknown as MessageRow[]
     ).map((m) => toMessage(m, partsByMsg.get(m.id) ?? [], changesByMsg.get(m.id) ?? []));
+    // A reply whose member takes its turn again once a usage limit resets says when: its timer's, never saved with it.
+    const limitRetries = this.durable.limitRetries(id);
+    for (const m of messages) {
+      const at = limitRetries.get(m.id);
+      if (at !== undefined) m.limitRetryAt = at;
+    }
 
     const worktrees: Record<string, AgentWorktree[]> = {};
     const wtRows = this.db
@@ -1740,8 +1923,9 @@ export class Store {
       ...(c.allow_rules ? { allowRules: parseJson(c.allow_rules, []) } : {}),
       ...queueOf(c.queue, messages),
       ...pauseOf(c.pause),
-      ...resumeOf(c.resume),
+      ...(c.held_by_stop ? { heldByStop: true as const } : {}),
       ...(schedule ? { schedule } : {}),
+      ...(parseBudget(c.budget) ? { budget: parseBudget(c.budget) } : {}),
       ...branchOf(c.branch),
     };
   }
@@ -1760,7 +1944,10 @@ export class Store {
       .run(request.scope, request.id, request.digest, convId, queued === null ? null : Number(queued));
   }
 
-  /** Save a new conversation: its settings, its team, and the messages it starts with (a branch's copies). */
+  /**
+   * Save a new conversation: its settings, its team, and the messages it starts with (a branch's copies). Only a
+   * branch starts with replies: the alerts take every reply of another new conversation as news (`madeSince()`).
+   */
   create(conv: Conversation, request?: TaskRequest): void {
     transaction(this.db, () => this.insertConversation(conv, request));
     this.cache.set(conv.id, conv);
@@ -1771,7 +1958,7 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds,
-                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, resume)
+                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, budget)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
@@ -1794,22 +1981,11 @@ export class Store {
         conv.branch ? JSON.stringify(conv.branch) : null,
         s.checks ? JSON.stringify(s.checks) : null,
         s.steer ? 1 : 0,
-        conv.resume ? JSON.stringify(conv.resume) : null,
+        conv.budget ? JSON.stringify(conv.budget) : null,
       );
     if (request) this.recordTask(request, conv.id, null);
     this.writeAgents(conv);
     if (conv.messages.length) this.insertMessages(conv.id, conv, new Set(conv.messages.map((m) => m.id)));
-  }
-
-  /** Where the team's turns stand now (`Conversation.resume`), or none: written alone, before and after each turn. */
-  saveResume(convId: string, resume: RunResume | undefined): void {
-    if (this.deleted.has(convId)) return;
-    this.db.prepare('UPDATE conversations SET resume = ? WHERE id = ?').run(resume ? JSON.stringify(resume) : null, convId);
-  }
-
-  /** The conversations whose run Harness Relay stopping cut off while the team was taking turns (`Conversation.resume`). */
-  resumable(): string[] {
-    return (this.db.prepare('SELECT id FROM conversations WHERE resume IS NOT NULL').all() as { id: string }[]).map((r) => r.id);
   }
 
   /** Persist title, timestamps, settings, the team, where the team waits for the user's answer, and where a branch's copied messages end. */
@@ -1821,7 +1997,7 @@ export class Store {
         .prepare(
           `UPDATE conversations SET title = ?, updated_at = ?, mode = ?, rounds = ?, max_hops = ?, permission = ?, cwd = ?,
              extra_cwds = ?, auto_team = ?, auto_confirm = ?, lead_review = ?, approvals = ?, allow_rules = ?, pause = ?, branch = ?,
-             checks = ?, steer = ?, resume = ?
+             checks = ?, steer = ?, budget = ?
            WHERE id = ?`,
         )
         .run(
@@ -1842,7 +2018,7 @@ export class Store {
           conv.branch ? JSON.stringify(conv.branch) : null,
           s.checks ? JSON.stringify(s.checks) : null,
           s.steer ? 1 : 0,
-          conv.resume ? JSON.stringify(conv.resume) : null,
+          conv.budget ? JSON.stringify(conv.budget) : null,
           conv.id,
         );
       this.writeAgents(conv);
@@ -1852,11 +2028,24 @@ export class Store {
   private writeAgents(conv: Conversation): void {
     this.db.prepare('DELETE FROM conversation_agents WHERE conversation_id = ?').run(conv.id);
     const insert = this.db.prepare(
-      `INSERT INTO conversation_agents (conversation_id, agent_id, position, name, provider, role, model, effort, tools, account, limits)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO conversation_agents (conversation_id, agent_id, position, name, provider, role, model, effort, tools, account, limits, permission)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     conv.agents.forEach((a, i) =>
-      insert.run(conv.id, a.id, i, a.name, a.provider, a.role, nul(a.model), nul(a.effort), toolsJson(a), a.account || null, limitsJson(a)),
+      insert.run(
+        conv.id,
+        a.id,
+        i,
+        a.name,
+        a.provider,
+        a.role,
+        nul(a.model),
+        nul(a.effort),
+        toolsJson(a),
+        a.account || null,
+        limitsJson(a),
+        nul(a.permission),
+      ),
     );
   }
 
@@ -1880,8 +2069,10 @@ export class Store {
       this.db.prepare('UPDATE schedules SET last_chat_id = NULL WHERE last_chat_id = ?').run(id);
       // Long-term memory outlives the conversation: its notes only lose where they came from.
       this.db.prepare('UPDATE memories SET conversation_id = NULL, message_id = NULL WHERE conversation_id = ?').run(id);
-      // Its task's cards are left to nobody; the messages it sent keep its title as it was.
+      // Its task's cards are left to nobody; the messages it sent keep its title as it was, but those it held for the
+      // user's review, which never went out.
       this.db.prepare('UPDATE task_cards SET conversation_id = NULL WHERE conversation_id = ?').run(id);
+      this.db.prepare(`DELETE FROM task_messages WHERE from_conversation_id = ? AND held = ${HELD_REVIEW}`).run(id);
       this.db.prepare('UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE source_thread_id = ?').run(id);
       const save = this.db.prepare('UPDATE conversations SET branch = ? WHERE id = ?');
       for (const [convId, branch] of below) save.run(JSON.stringify(branch), convId);
@@ -1896,6 +2087,25 @@ export class Store {
       if (s?.lastChatId === id) delete s.lastChatId;
     }
     return linked;
+  }
+
+  /** Persist whether the user's Stop holds the chat (`Conversation.heldByStop`; 1: held, 0: not held). */
+  saveHeldByStop(conv: Conversation): void {
+    if (this.deleted.has(conv.id)) return;
+    this.db.prepare('UPDATE conversations SET held_by_stop = ? WHERE id = ?').run(conv.heldByStop ? 1 : 0, conv.id);
+  }
+
+  /**
+   * The user's Stop (`Orchestrator.stopHold()`): the chat held (`Conversation.heldByStop`) and, when it stops the team's
+   * run (`marks`), that run's record marked as theirs (`DurableRunStore.markStopped()`), in one write: a restart finds
+   * both or neither.
+   */
+  saveStop(conv: Conversation, marks: boolean): void {
+    if (this.deleted.has(conv.id)) return;
+    transaction(this.db, () => {
+      this.saveHeldByStop(conv);
+      if (marks) this.durable.markStopped(conv.id);
+    });
   }
 
   /** Persist the messages waiting to be delivered. */
@@ -1957,6 +2167,37 @@ export class Store {
     return slot;
   }
 
+  /**
+   * What each session of a CLI was made with (`museGrant()`), in the database, so that a session resumes after a restart
+   * only under the same: the newest `keep` of the CLI. A failed read or write keeps none, so the session starts afresh.
+   */
+  sessionGrants(
+    cli: string,
+    keep = SESSION_GRANTS_KEPT,
+  ): { get(sessionId: string): string | undefined; set(sessionId: string, grant: string): void } {
+    return {
+      get: (sessionId) => {
+        const row = this.db.prepare('SELECT grant_hash FROM cli_session_grants WHERE cli = ? AND session_id = ?').get(cli, sessionId);
+        return row ? String(row.grant_hash) : undefined;
+      },
+      set: (sessionId, grant) =>
+        transaction(this.db, () => {
+          this.db
+            .prepare(
+              `INSERT INTO cli_session_grants (cli, session_id, grant_hash, at) VALUES (?, ?, ?, ?)
+               ON CONFLICT(cli, session_id) DO UPDATE SET grant_hash = excluded.grant_hash, at = excluded.at`,
+            )
+            .run(cli, sessionId, grant, Date.now());
+          this.db
+            .prepare(
+              `DELETE FROM cli_session_grants WHERE cli = ? AND rowid NOT IN
+                 (SELECT rowid FROM cli_session_grants WHERE cli = ? ORDER BY at DESC, rowid DESC LIMIT ?)`,
+            )
+            .run(cli, cli, keep);
+        }),
+    };
+  }
+
   hasProjectFiles(id: string): boolean {
     return Boolean(this.db.prepare('SELECT 1 FROM project_attachments WHERE group_id = ? LIMIT 1').get(id));
   }
@@ -2009,29 +2250,41 @@ export class Store {
     );
   }
 
-  /** Persist the conversation's schedule (none: delete it). */
+  /**
+   * Persist the conversation's schedule (none: delete it, with what it held for its next try, and, in the same
+   * transaction, the events and webhook calls that wait for a retry: a new automation of the chat never sends them). Its
+   * id is made when it is first saved and kept through every change after (`ConversationSchedule.id`), the one it was
+   * saved with given back to it.
+   */
   saveSchedule(conv: Conversation): void {
     if (this.deleted.has(conv.id)) return;
     const s = conv.schedule;
     if (!s) {
-      this.db.prepare('DELETE FROM schedules WHERE conversation_id = ?').run(conv.id);
+      transaction(this.db, () => {
+        this.db.prepare('DELETE FROM schedules WHERE conversation_id = ?').run(conv.id);
+        this.durable.settleAutomationSignals(conv.id);
+      });
       return;
     }
-    this.db
+    const saved = this.db
       .prepare(
         `INSERT INTO schedules (conversation_id, text, repeat, time_zone, lang, enabled, approvals, missed, new_chat, updated_at,
                                 next_run_at, last_run_at, last_result, last_error, last_chat_id, goal, tracking, hook, watch, command,
-                                command_only, skills)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                command_only, skills, made_id, budget)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(conversation_id) DO UPDATE SET text = excluded.text, repeat = excluded.repeat,
            time_zone = excluded.time_zone, lang = excluded.lang, enabled = excluded.enabled, approvals = excluded.approvals,
            missed = excluded.missed, new_chat = excluded.new_chat, updated_at = excluded.updated_at,
            next_run_at = excluded.next_run_at, last_run_at = excluded.last_run_at, last_result = excluded.last_result,
            last_error = excluded.last_error, last_chat_id = excluded.last_chat_id, goal = excluded.goal,
            tracking = excluded.tracking, hook = excluded.hook, watch = excluded.watch, command = excluded.command,
-           command_only = excluded.command_only, skills = excluded.skills`,
+           command_only = excluded.command_only, skills = excluded.skills, budget = excluded.budget,
+           held_event = CASE WHEN schedules.command IS excluded.command AND excluded.command_only = 0
+                             THEN schedules.held_event END,
+           made_id = COALESCE(schedules.made_id, excluded.made_id)
+         RETURNING made_id`,
       )
-      .run(
+      .get(
         conv.id,
         s.text,
         storedRepeat(s.repeat),
@@ -2054,9 +2307,47 @@ export class Store {
         nul(s.command),
         s.command && s.commandOnly ? 1 : 0,
         s.skills?.length && !(s.command && s.commandOnly) ? JSON.stringify(s.skills) : null,
-      );
+        s.id ?? randomUUID(),
+        s.budget ? JSON.stringify(s.budget) : null,
+      ) as { made_id: string };
+    s.id = saved.made_id;
     // A schedule without a webhook has no token either.
     if (!s.hook) this.db.prepare('UPDATE schedules SET hook_hash = NULL WHERE conversation_id = ?').run(conv.id);
+  }
+
+  /**
+   * What the automation's fixed command (`command`) found while its chat could not take it, kept with the automation
+   * for its next try (`schedules.held_event`, never sent to the client), the one before replaced: across a restart, and
+   * gone with the automation, once its command changes or it runs that command alone (`saveSchedule()`), or once its
+   * message went (`dropScheduleEvent()`). None kept for an automation that runs another command now, or that command
+   * alone (`HELD_FOR`).
+   */
+  holdScheduleEvent(convId: string, automation: string | undefined, command: string, found: { event: string; eventSource: string }): void {
+    this.db
+      .prepare(`UPDATE schedules SET held_event = ? WHERE ${HELD_FOR}`)
+      .run(JSON.stringify({ event: found.event, eventSource: found.eventSource }), convId, automation ?? '', command);
+  }
+
+  /**
+   * What the automation `automation`'s fixed command `command` found and its chat holds for its next try
+   * (`holdScheduleEvent()`): the row's own id and command name whose it is, since any save that changes the command
+   * clears it (`HELD_FOR`).
+   */
+  heldScheduleEvent(convId: string, automation: string | undefined, command: string): { event: string; eventSource: string } | undefined {
+    const row = this.db.prepare(`SELECT held_event FROM schedules WHERE ${HELD_FOR}`).get(convId, automation ?? '', command) as
+      { held_event: string | null } | undefined;
+    const held = parseJson<{ event?: unknown; eventSource?: unknown }>(row?.held_event ?? null, {});
+    return typeof held.event === 'string' && typeof held.eventSource === 'string'
+      ? { event: held.event, eventSource: held.eventSource }
+      : undefined;
+  }
+
+  /**
+   * What the automation `automation` held for its next try is not to go any more: its message went
+   * (`holdScheduleEvent()`). Never another one's, made again in the chat meanwhile.
+   */
+  dropScheduleEvent(convId: string, automation: string | undefined): void {
+    this.db.prepare('UPDATE schedules SET held_event = NULL WHERE conversation_id = ? AND made_id = ?').run(convId, automation ?? '');
   }
 
   /** The SHA-256 (hex) of the token of the conversation's schedule's webhook, if it has one. */
@@ -2078,15 +2369,6 @@ export class Store {
       this.saveSchedule(conv);
       this.db.prepare('UPDATE schedules SET hook_hash = ? WHERE conversation_id = ?').run(nul(hash), conv.id);
     });
-  }
-
-  /** Conversations whose schedule tracks a goal. */
-  trackingSchedules(): string[] {
-    return (
-      this.db.prepare('SELECT conversation_id FROM schedules WHERE goal IS NOT NULL AND tracking IS NOT NULL').all() as {
-        conversation_id: string;
-      }[]
-    ).map((r) => r.conversation_id);
   }
 
   /**
@@ -2240,6 +2522,7 @@ export class Store {
         m.queued ? 1 : null,
         m.asked ? 1 : null,
         m.scheduled ? 1 : null,
+        nul(m.scheduleId),
         nul(m.event),
         m.tracked ? JSON.stringify(m.tracked) : null,
         m.event !== undefined ? nul(m.eventSource) : null,
@@ -2558,6 +2841,9 @@ export class Store {
       'UPDATE task_cards SET source_thread_id = NULL, source_message_id = NULL WHERE group_id = ? AND source_thread_id = ?',
     );
     const dropDepends = this.db.prepare('DELETE FROM task_dependencies WHERE group_id = ? AND (conversation_id = ? OR depends_on = ?)');
+    // What it held for the user's review never goes out, and a first message it waited with is not sent.
+    const dropHeld = this.db.prepare(`DELETE FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = ${HELD_REVIEW}`);
+    const dropOpening = this.db.prepare('DELETE FROM task_openings WHERE conversation_id = ?');
     const intoTask = groupId !== null && this.getGroup(groupId)?.task !== undefined;
     const joined = this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE id = ?');
     const newest = groupId !== null ? this.newestTaskSeq(groupId) : 0;
@@ -2573,6 +2859,8 @@ export class Store {
         clearSource.run(was.group_id, id);
         // Neither depends on the other any longer: one of them left the project.
         dropDepends.run(was.group_id, id, id);
+        dropHeld.run(was.group_id, id);
+        dropOpening.run(id);
         left.run(id);
       }
       update.run(groupId, id);
@@ -2697,14 +2985,22 @@ export class Store {
    * its goal and default permission are kept (`keptGoal`, `keptPermission`). Its conversations, as threads
    * of the task, get only the messages sent from now on. `goal`: a new goal; none given keeps the one it
    * had (the route refuses a task group without one). `options.permission`: default file permission for new
-   * tasks; omitted keeps the one it had. Returns whether there was such a group.
+   * tasks; `options.review`: how its tasks go on once one finishes; `options.start`: how it was set to start; each
+   * omitted keeps the one it had. Returns whether there was such a group.
    */
   setTaskGroup(
     id: string,
     on: boolean,
     goal?: string,
     now = Date.now(),
-    options: { root?: string; permission?: PermissionLevel; attachments?: AttachmentData[] } = {},
+    options: {
+      root?: string;
+      permission?: PermissionLevel;
+      review?: TaskReview;
+      start?: ProjectStart;
+      budget?: BudgetLimit | null;
+      attachments?: AttachmentData[];
+    } = {},
   ): boolean {
     return transaction(this.db, () => {
       const was = this.getGroup(id);
@@ -2719,6 +3015,7 @@ export class Store {
         this.db.prepare('DELETE FROM task_cards WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_messages WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_dependencies WHERE group_id = ?').run(id);
+        this.db.prepare('DELETE FROM task_openings WHERE group_id = ?').run(id);
         this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
         this.db.prepare('UPDATE conversation_groups SET task_since = NULL, task_updated_at = NULL, task_plan = NULL WHERE id = ?').run(id);
         return true;
@@ -2741,6 +3038,17 @@ export class Store {
       if (options.root) this.setTaskRoot(id, options.root);
       if (options.permission !== undefined) {
         this.db.prepare('UPDATE conversation_groups SET task_permission = ? WHERE id = ?').run(options.permission, id);
+      }
+      if (options.review !== undefined) {
+        this.db.prepare('UPDATE conversation_groups SET task_review = ? WHERE id = ?').run(options.review, id);
+      }
+      if (options.start !== undefined) {
+        this.db.prepare('UPDATE conversation_groups SET task_start = ? WHERE id = ?').run(options.start, id);
+      }
+      if (options.budget !== undefined) {
+        this.db
+          .prepare('UPDATE conversation_groups SET task_budget = ? WHERE id = ?')
+          .run(options.budget ? JSON.stringify(options.budget) : null, id);
       }
       if (!was.task) {
         const newest = this.newestTaskSeq(id);
@@ -2985,7 +3293,9 @@ export class Store {
   taskThreads(groupId: string): TaskThread[] {
     const rows = this.db
       .prepare(
-        'SELECT id, title, cwd, task_purpose, task_purpose_by, task_unshared FROM conversations WHERE group_id = ? ORDER BY created_at, id',
+        `SELECT c.id, c.title, c.cwd, c.task_purpose, c.task_purpose_by, c.task_unshared,
+                EXISTS (SELECT 1 FROM task_openings o WHERE o.conversation_id = c.id) AS held
+         FROM conversations c WHERE c.group_id = ? ORDER BY c.created_at, c.id`,
       )
       .all(groupId) as {
       id: string;
@@ -2994,6 +3304,7 @@ export class Store {
       task_purpose: string | null;
       task_purpose_by: string | null;
       task_unshared: number | null;
+      held: number;
     }[];
     // Those working in the project's folder (docs/architecture.md, "Project folders"), which can share it.
     const root = (
@@ -3014,6 +3325,7 @@ export class Store {
         ? { folder: true, ...(r.task_unshared === null ? {} : { unshared: r.task_unshared === 1 }) }
         : {}),
       ...(depends.get(r.id)?.length ? { dependsOn: depends.get(r.id) } : {}),
+      ...(r.held ? { held: true as const } : {}),
     }));
   }
 
@@ -3098,18 +3410,30 @@ export class Store {
       status: TaskCardStatus;
       threadId?: string;
       source?: { threadId: string; messageId: string };
+      evidence?: TaskCardEvidence;
       author: TaskAuthor;
     },
     now = Date.now(),
   ): TaskCard | undefined {
+    const actor: TaskCardEvidenceActor = card.author.kind === 'agent' ? 'agent' : 'user';
+    const evidence: TaskCardEvidence | undefined =
+      card.status === 'done' && card.evidence
+        ? { ...card.evidence, kind: canSetCardEvidence(actor, card.evidence.kind) ? card.evidence.kind : taskCardEvidenceKindFor(actor) }
+        : card.status === 'done'
+          ? {
+              kind: taskCardEvidenceKindFor(actor),
+              verifiedAt: now,
+              verifiedBy: card.author.kind === 'agent' ? `@${card.author.name}` : 'user',
+            }
+          : undefined;
     return transaction(this.db, () => {
       const { n } = this.db.prepare('SELECT COUNT(*) AS n FROM task_cards WHERE group_id = ?').get(groupId) as { n: number };
       if (n >= TASK_LIMITS.cards) return undefined;
       const id = this.newCardId();
       this.db
         .prepare(
-          `INSERT INTO task_cards (id, group_id, title, notes, notes_by, status, conversation_id, source_thread_id, source_message_id, author, position, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?), ?, ?)`,
+          `INSERT INTO task_cards (id, group_id, title, notes, notes_by, status, conversation_id, source_thread_id, source_message_id, evidence, author, position, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?), ?, ?)`,
         )
         .run(
           id,
@@ -3121,6 +3445,7 @@ export class Store {
           nul(card.threadId),
           nul(card.source?.threadId),
           nul(card.source?.messageId),
+          evidence ? JSON.stringify(evidence) : null,
           JSON.stringify(card.author),
           groupId,
           now,
@@ -3131,9 +3456,11 @@ export class Store {
   }
 
   /**
-   * Changes a card: its title, notes, column (it goes to the end of its new one) or thread (`null`:
-   * nobody). Undefined when the board has no such card. Notes `by` an agent never replace the user's
-   * (`notesKept()`): the rest of the change is made, the notes left.
+   * Changes a card: its title, notes, column (it goes to the end of its new one), thread (`null`:
+   * nobody), or completion evidence. Undefined when the board has no such card. Notes `by` an agent
+   * never replace the user's (`notesKept()`). Evidence trust is strictly enforced by `actor`: agents
+   * can NEVER write `verified` or `approved` evidence, nor downgrade higher-trust evidence while a
+   * card remains `done`.
    */
   updateTaskCard(
     groupId: string,
@@ -3144,27 +3471,55 @@ export class Store {
       status?: TaskCardStatus;
       threadId?: string | null;
       source?: { threadId: string; messageId: string };
+      evidence?: TaskCardEvidence | null;
     },
     now = Date.now(),
     by: 'user' | 'agent' = 'user',
+    evidenceActor?: TaskCardEvidenceActor,
   ): TaskCard | undefined {
+    const actor: TaskCardEvidenceActor = evidenceActor ?? (by === 'agent' ? 'agent' : 'user');
     return transaction(this.db, () => {
       const card = this.taskCard(groupId, id);
       if (!card) return undefined;
+      const nextStatus = change.status ?? card.status;
       const moved = change.status !== undefined && change.status !== card.status;
       const notes = change.notes === undefined || notesKept(card, by) ? card.notes : change.notes;
+      let nextEvidence: TaskCardEvidence | undefined = card.evidence;
+      if (nextStatus !== 'done') {
+        nextEvidence = undefined;
+      } else if (change.evidence === null) {
+        nextEvidence = by === 'user' ? undefined : card.evidence;
+      } else if (change.evidence !== undefined) {
+        const coercedKind = canSetCardEvidence(actor, change.evidence.kind) ? change.evidence.kind : taskCardEvidenceKindFor(actor);
+        const candidate: TaskCardEvidence = { ...change.evidence, kind: coercedKind };
+        // Non-user actors never downgrade existing verified/approved evidence while the card stays done.
+        if (actor !== 'user' && card.status === 'done' && evidenceRank(card.evidence?.kind) > evidenceRank(candidate.kind)) {
+          nextEvidence = card.evidence;
+        } else {
+          nextEvidence = candidate;
+        }
+      } else if (moved && nextStatus === 'done') {
+        nextEvidence = {
+          kind: taskCardEvidenceKindFor(actor),
+          verifiedAt: now,
+          verifiedBy: actor === 'user' ? 'user' : actor,
+        };
+      }
+      const evidenceJson = nextEvidence ? JSON.stringify(nextEvidence) : null;
+      const prevEvidenceJson = card.evidence ? JSON.stringify(card.evidence) : null;
       if (
         !moved &&
         (change.title ?? card.title) === card.title &&
         (notes || undefined) === card.notes &&
-        (change.threadId === undefined || (change.threadId ?? undefined) === card.threadId)
+        (change.threadId === undefined || (change.threadId ?? undefined) === card.threadId) &&
+        evidenceJson === prevEvidenceJson
       )
         return card;
       const source = change.source ?? card.source;
       this.db
         .prepare(
           `UPDATE task_cards SET title = ?, notes = ?, notes_by = ?, status = ?, conversation_id = ?,
-             source_thread_id = ?, source_message_id = ?, updated_at = ?,
+             source_thread_id = ?, source_message_id = ?, evidence = ?, updated_at = ?,
              position = CASE WHEN ? THEN (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?) ELSE position END
            WHERE group_id = ? AND id = ?`,
         )
@@ -3172,10 +3527,11 @@ export class Store {
           change.title ?? card.title,
           nul(notes || undefined),
           nul(notes ? (notes === card.notes ? card.notesBy : by) : undefined),
-          change.status ?? card.status,
+          nextStatus,
           change.threadId === undefined ? nul(card.threadId) : change.threadId,
           nul(source?.threadId),
           nul(source?.messageId),
+          evidenceJson,
           now,
           moved ? 1 : 0,
           groupId,
@@ -3183,6 +3539,41 @@ export class Store {
           id,
         );
       return this.taskCard(groupId, id);
+    });
+  }
+
+  /**
+   * Upgrades `done` cards assigned to `threadId` in `groupId` with system-verified or user-approved
+   * evidence. Never downgrades an already `approved` card (and never accepts `agent` as an upgrader).
+   */
+  upgradeThreadCardsEvidence(
+    groupId: string,
+    threadId: string,
+    actor: Exclude<TaskCardEvidenceActor, 'agent'>,
+    detail: Omit<TaskCardEvidence, 'kind'>,
+    now = Date.now(),
+  ): number {
+    const kind = taskCardEvidenceKindFor(actor);
+    const nextRank = evidenceRank(kind);
+    return transaction(this.db, () => {
+      const cards = this.taskCards(groupId).filter((c) => c.status === 'done' && c.threadId === threadId);
+      let updated = 0;
+      const stmt = this.db.prepare('UPDATE task_cards SET evidence = ?, updated_at = ? WHERE group_id = ? AND id = ?');
+      for (const card of cards) {
+        const curRank = evidenceRank(card.evidence?.kind);
+        // Never downgrade higher trust; allow enriching `verified` with a newer ref or checkPassed.
+        if (curRank > nextRank) continue;
+        const merged: TaskCardEvidence = {
+          ...(card.evidence?.ref ? { ref: card.evidence.ref } : {}),
+          ...(card.evidence?.checkPassed ? { checkPassed: true } : {}),
+          ...detail,
+          kind,
+          verifiedAt: detail.verifiedAt ?? now,
+        };
+        stmt.run(JSON.stringify(merged), now, groupId, card.id);
+        updated++;
+      }
+      return updated;
     });
   }
 
@@ -3222,13 +3613,31 @@ export class Store {
       .run(groupId, TASK_LIMITS.messagesKept);
   }
 
-  addTaskMessage(groupId: string, m: Pick<TaskMessage, 'from' | 'to' | 'toUser' | 'text'>, now = Date.now()): TaskMessage {
+  /**
+   * A project message. `held`: one of a task's for the other tasks, which waits for the user to approve its sender's work
+   * (`TaskMessage.held`, `releaseTaskMessages()`): no task reads it nor is woken by it until then. One a task's reply sends
+   * while it is sending (`holdSending()`) waits for that reply alike (`HELD_SENDING`, `releaseSending()`), so that no task
+   * reads part of what a reply sends.
+   */
+  addTaskMessage(
+    groupId: string,
+    m: Pick<TaskMessage, 'from' | 'fromPermission' | 'to' | 'toUser' | 'text' | 'handoff' | 'held'>,
+    now = Date.now(),
+  ): TaskMessage {
     const id = randomUUID();
+    const hold = m.from && !m.toUser ? (m.held ? HELD_REVIEW : this.sending.has(m.from.threadId) ? HELD_SENDING : null) : null;
+    const held = hold !== null;
+    const handoffJson = m.handoff ? JSON.stringify(m.handoff) : null;
+    // Snapshot the sender thread's permission at send time so later permission changes cannot retroactively escalate
+    // an already-sent message (`wakePermissionCeiling()`). Fail-closed to `read-only` if the sender cannot be resolved.
+    const fromPermission: Permission | undefined = m.from
+      ? (m.fromPermission ?? this.get(m.from.threadId)?.settings.permission ?? 'read-only')
+      : undefined;
     return transaction(this.db, () => {
       this.db
         .prepare(
-          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, to_user, text, created_at, history_order)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, to_conversation_id, to_title, to_user, text, handoff, created_at, history_order, held)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -3236,17 +3645,167 @@ export class Store {
           nul(m.from?.threadId),
           nul(m.from?.title),
           nul(m.from?.name),
+          nul(fromPermission),
           nul(m.to?.threadId),
           nul(m.to?.title),
           m.toUser ? 1 : 0,
           m.text,
+          handoffJson,
           now,
-          m.toUser ? null : this.nextTaskHistoryOrder(groupId),
+          // Held: out of the history (and its cap) until it goes out (`releaseTaskMessages()`), as requests until handled.
+          m.toUser || held ? null : this.nextTaskHistoryOrder(groupId),
+          hold,
         );
       const sent = messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
-      if (!m.toUser) this.trimTaskHistory(groupId);
+      if (!m.toUser && !held) this.trimTaskHistory(groupId);
       return sent;
     });
+  }
+
+  /**
+   * The messages a task held for the user's review go out (`from`: that task's; none: every task's of the project, as
+   * when it stops reviewing them): each now the newest of the project's, after any the other tasks read meanwhile, so
+   * that every one it is for reads it at its next turn. Returns how many went out.
+   */
+  releaseTaskMessages(groupId: string, from?: string, now = Date.now()): number {
+    return transaction(this.db, () => {
+      const rows = this.db
+        .prepare(
+          `SELECT * FROM task_messages WHERE group_id = ? AND held = ${HELD_REVIEW} ${from ? 'AND from_conversation_id = ?' : ''} ORDER BY seq`,
+        )
+        .all(...(from ? [groupId, from] : [groupId])) as unknown as (TaskMessageRow & { created_at: number })[];
+      this.sendOut(rows, now);
+      return rows.length;
+    });
+  }
+
+  /**
+   * A project chat's reply is sending: what the chat sends waits for it, read by no task (`addTaskMessage()`), until it is
+   * done (`releaseSending()`, given what this returns) and no other reply of the chat sends.
+   */
+  holdSending(convId: string): SendingHold {
+    this.sending.set(convId, (this.sending.get(convId) ?? 0) + 1);
+    return { convId, done: false };
+  }
+
+  /** Whether a reply of a project chat is sending (`holdSending()`). */
+  isSending(convId: string): boolean {
+    return this.sending.has(convId);
+  }
+
+  /**
+   * A reply is done sending (`hold`, done once however often it is told; none: every reply, at a new start): once no other
+   * reply of its chat sends, what the chat held goes out together, each the newest of its project's
+   * (`releaseTaskMessages()`), so that every task it is for reads it at its next turn. Those also held for the user's
+   * review stay held. Returns the chats those that went out name (`to`), which they wake (`Orchestrator.doneSending()`).
+   */
+  releaseSending(hold?: SendingHold, now = Date.now()): string[] {
+    if (hold) {
+      if (hold.done) return [];
+      hold.done = true;
+      const others = (this.sending.get(hold.convId) ?? 1) - 1;
+      if (others > 0) {
+        this.sending.set(hold.convId, others);
+        return [];
+      }
+      this.sending.delete(hold.convId);
+    }
+    return transaction(this.db, () => {
+      const rows = this.db
+        .prepare(`SELECT * FROM task_messages WHERE held = ${HELD_SENDING} ${hold ? 'AND from_conversation_id = ?' : ''} ORDER BY seq`)
+        .all(...(hold ? [hold.convId] : [])) as unknown as (TaskMessageRow & { created_at: number })[];
+      return this.sendOut(rows, now);
+    });
+  }
+
+  /**
+   * Held messages go out: each the newest of its project's, after any the tasks read meanwhile (a read cursor never passes
+   * one); one whose reply is still sending waits for it instead (`HELD_SENDING`), as newest too. Returns the chats those
+   * that went out name (`to`).
+   */
+  private sendOut(rows: readonly (TaskMessageRow & { created_at: number })[], now: number): string[] {
+    const remove = this.db.prepare('DELETE FROM task_messages WHERE seq = ?');
+    const insert = this.db.prepare(
+      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, to_conversation_id, to_title, to_user, text, handoff, created_at, history_order, held)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+    );
+    const groups = new Set<string>();
+    const named = new Set<string>();
+    for (const r of rows) {
+      const hold = r.from_conversation_id && this.sending.has(r.from_conversation_id) ? HELD_SENDING : null;
+      remove.run(r.seq);
+      insert.run(
+        r.id,
+        r.group_id,
+        r.from_conversation_id,
+        r.from_title,
+        r.from_name,
+        r.from_permission,
+        r.to_conversation_id,
+        r.to_title,
+        r.text,
+        r.handoff,
+        now,
+        hold === null ? this.nextTaskHistoryOrder(r.group_id) : null,
+        hold,
+      );
+      if (hold !== null) continue;
+      groups.add(r.group_id);
+      if (r.to_conversation_id) named.add(r.to_conversation_id);
+    }
+    for (const groupId of groups) this.trimTaskHistory(groupId);
+    return [...named];
+  }
+
+  /** How many messages a task holds for the user's review (`TaskMessage.held`). */
+  heldTaskMessages(groupId: string, from: string): number {
+    const row = this.db
+      .prepare(`SELECT COUNT(*) AS n FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = ${HELD_REVIEW}`)
+      .get(groupId, from) as { n: number };
+    return row.n;
+  }
+
+  /**
+   * The first message of a lead-planned chat that waits for the tasks it depends on (`TaskThread.held`), kept until it
+   * is sent (`dropTaskOpening()`).
+   */
+  holdTaskOpening(groupId: string, convId: string, message: string, suggested: boolean, lang?: Lang, now = Date.now()): void {
+    this.db
+      .prepare(
+        `INSERT INTO task_openings (conversation_id, group_id, message, suggested, lang, created_at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(conversation_id) DO UPDATE SET message = excluded.message, suggested = excluded.suggested, lang = excluded.lang`,
+      )
+      .run(convId, groupId, message, suggested ? 1 : 0, nul(lang), now);
+  }
+
+  /** The projects with a chat whose first message waits (`holdTaskOpening()`). */
+  taskOpeningGroups(): string[] {
+    return (this.db.prepare('SELECT DISTINCT group_id FROM task_openings').all() as { group_id: string }[]).map((r) => r.group_id);
+  }
+
+  /**
+   * The first messages a project's chats wait with, the oldest first (`holdTaskOpening()`), each with the language it
+   * was planned in (`lang`, when known), which its sending speaks whatever started it.
+   */
+  taskOpenings(groupId: string): { convId: string; message: string; suggested: boolean; lang?: Lang }[] {
+    const rows = this.db
+      .prepare(
+        'SELECT conversation_id, message, suggested, lang FROM task_openings WHERE group_id = ? ORDER BY created_at, conversation_id',
+      )
+      .all(groupId) as { conversation_id: string; message: string; suggested: number; lang: string | null }[];
+    return rows
+      .filter((r) => !this.deleted.has(r.conversation_id))
+      .map((r) => ({
+        convId: r.conversation_id,
+        message: r.message,
+        suggested: r.suggested === 1,
+        ...(r.lang === 'en' || r.lang === 'zh-TW' ? { lang: r.lang } : {}),
+      }));
+  }
+
+  /** The first message a chat waited with is sent (or the chat is gone): it waits no more. Whether it waited. */
+  dropTaskOpening(convId: string): boolean {
+    return this.db.prepare('DELETE FROM task_openings WHERE conversation_id = ?').run(convId).changes > 0;
   }
 
   /** Only messages addressed to the user can be handled. Repeated requests preserve the first timestamp. */
@@ -3277,7 +3836,7 @@ export class Store {
    * newest `limit` of them, oldest first; and how many there were in all.
    */
   taskMessagesFor(groupId: string, convId: string, after: number, limit: number): { messages: TaskMessage[]; total: number } {
-    const where = `group_id = ? AND to_user = 0 AND seq > ? AND (to_conversation_id IS NULL OR to_conversation_id = ?)
+    const where = `group_id = ? AND to_user = 0 AND held IS NULL AND seq > ? AND (to_conversation_id IS NULL OR to_conversation_id = ?)
                    AND (from_conversation_id IS NULL OR from_conversation_id != ?)`;
     const { n } = this.db.prepare(`SELECT COUNT(*) AS n FROM task_messages WHERE ${where}`).get(groupId, after, convId, convId) as {
       n: number;
@@ -3322,7 +3881,8 @@ export class Store {
   taskWaiting(groupId: string): Record<string, number> {
     const rows = this.db
       .prepare(
-        `SELECT c.id, (SELECT COUNT(*) FROM task_messages m WHERE m.group_id = c.group_id AND m.to_user = 0 AND m.seq > COALESCE(c.task_read_seq, 0)
+        `SELECT c.id, (SELECT COUNT(*) FROM task_messages m WHERE m.group_id = c.group_id AND m.to_user = 0 AND m.held IS NULL
+                  AND m.seq > COALESCE(c.task_read_seq, 0)
                   AND (m.to_conversation_id IS NULL OR m.to_conversation_id = c.id)
                   AND (m.from_conversation_id IS NULL OR m.from_conversation_id != c.id)) AS n
          FROM conversations c WHERE c.group_id = ?`,
@@ -3333,22 +3893,71 @@ export class Store {
 
   /**
    * Whether a project message sent to this thread by name (not to every thread) waits for it: one its agents
-   * have not taken yet, which starts its turn (`Orchestrator.wakeThread()`).
+   * have not taken yet, which starts its turn (`Orchestrator.wakeThread()`). Inspects all unread named messages
+   * awaiting the thread so the wake authority ceiling (`wakePermissionCeiling()`) sees every unread agent sender's
+   * snapshotted permission (failing closed to `read-only` when `from_permission` is null or unknown) and separately
+   * tracks any unread named agent messages sent AFTER the newest unreceipted user board message (`newerAgentPermissions`)
+   * so newer lower-permission agent messages cannot piggyback on an earlier user send.
    */
-  pendingTaskWake(convId: string): { request?: TaskRequest } | undefined {
-    // The newest unread named user send authorizes one uncapped wake. Its receipt is saved in
-    // the same transaction as Relay's opening message, even if the subsequent CLI run fails.
-    const row = this.db
+  pendingTaskWake(convId: string):
+    | {
+        request?: TaskRequest;
+        senderPermissions: Permission[];
+        newerAgentPermissions: Permission[];
+        lowestSenderPermission?: Permission;
+      }
+    | undefined {
+    // The newest unread named user send authorizes one uncapped wake for messages at or before its seq.
+    // Its receipt is saved in the same transaction as Relay's opening message, even if the subsequent CLI run fails.
+    const rows = this.db
       .prepare(
-        `SELECT m.id, m.from_conversation_id IS NULL AS byUser
-       FROM task_messages m JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
-       WHERE m.to_conversation_id = c.id AND m.seq > COALESCE(c.task_read_seq, 0)
-       ORDER BY byUser DESC, m.seq DESC LIMIT 1`,
+        `SELECT m.id, m.seq, m.from_conversation_id AS fromId, m.from_permission AS fromPerm
+       FROM task_messages m
+       JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
+       WHERE m.to_conversation_id = c.id AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)
+       ORDER BY (m.from_conversation_id IS NULL) DESC, m.seq DESC`,
       )
-      .get(convId) as { id: string; byUser: number } | undefined;
-    if (!row) return undefined;
-    const request = { scope: 'project-wake', id: row.id, digest: row.id };
-    return row.byUser && !this.taskReceipt(request) ? { request } : {};
+      .all(convId) as { id: string; seq: number; fromId: string | null; fromPerm: string | null }[];
+    if (!rows.length) return undefined;
+    const userRow = rows.find((r) => r.fromId === null);
+    const req = userRow ? { scope: 'project-wake', id: userRow.id, digest: userRow.id } : undefined;
+    const request = req && !this.taskReceipt(req) ? req : undefined;
+    const senderPermissions: Permission[] = [];
+    const newerAgentPermissions: Permission[] = [];
+    let lowestSenderPermission: Permission | undefined;
+    for (const r of rows) {
+      if (r.fromId === null) continue;
+      // Fail-closed: pre-migration rows (`from_permission IS NULL`) or unknown values are treated as `read-only`.
+      const perm: Permission = isPermission(r.fromPerm) ? r.fromPerm : 'read-only';
+      senderPermissions.push(perm);
+      if (request && userRow && r.seq > userRow.seq) newerAgentPermissions.push(perm);
+      if (lowestSenderPermission === undefined || permissionAbove(lowestSenderPermission, perm)) lowestSenderPermission = perm;
+    }
+    return {
+      ...(request ? { request } : {}),
+      senderPermissions,
+      newerAgentPermissions,
+      ...(lowestSenderPermission ? { lowestSenderPermission } : {}),
+    };
+  }
+
+  /**
+   * The project chats a project message sent by name waits for (`pendingTaskWake()`): at startup, those Harness Relay
+   * stopping kept from being woken (`Orchestrator.wakePending()`). `from`: the chat that sent the newest of them, when
+   * a chat did, whose reply says the language it was written in.
+   */
+  pendingTaskWakeThreads(): { id: string; from?: string }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT c.id, (SELECT m2.from_conversation_id FROM task_messages m2 WHERE m2.group_id = c.group_id
+                  AND m2.to_conversation_id = c.id AND m2.held IS NULL AND m2.seq > COALESCE(c.task_read_seq, 0)
+                  ORDER BY m2.seq DESC LIMIT 1) AS from_id
+         FROM conversations c
+         WHERE EXISTS (SELECT 1 FROM task_messages m WHERE m.group_id = c.group_id AND m.to_conversation_id = c.id
+                  AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0))`,
+      )
+      .all() as { id: string; from_id: string | null }[];
+    return rows.filter((r) => !this.deleted.has(r.id)).map((r) => ({ id: r.id, ...(r.from_id ? { from: r.from_id } : {}) }));
   }
 
   /** A task group's board as the user sees it. */
@@ -3382,7 +3991,93 @@ export class Store {
       ...(adjustmentPlan ? { adjustmentPlan } : {}),
       ...(group.task_root ? { root: group.task_root } : {}),
       ...(parsePermissionLevel(group.task_permission) ? { permission: parsePermissionLevel(group.task_permission) } : {}),
+      ...(parseTaskReview(group.task_review) === 'manual' ? { review: 'manual' as const } : {}),
+      ...(parseProjectStart(group.task_start) ? { start: parseProjectStart(group.task_start) } : {}),
+      ...(parseBudget(group.task_budget) ? { budget: parseBudget(group.task_budget) } : {}),
+      budgetUsage: this.projectUsage(groupId),
     };
+  }
+
+  // Cumulative budget usage queries ---------------------------------------------------------
+
+  private usageRowToBudgetUsage(
+    row: { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined,
+  ): BudgetUsage {
+    if (!row) return emptyBudgetUsage();
+    return {
+      costUsd: roundUsd(Number(row.cost_usd ?? 0)),
+      totalTokens: Math.max(0, Math.floor(Number(row.total_tokens ?? 0))),
+      costReportedReplies: Math.max(0, Math.floor(Number(row.reported ?? 0))),
+      costUnreportedReplies: Math.max(0, Math.floor(Number(row.unreported ?? 0))),
+    };
+  }
+
+  /** Cumulative recorded agent usage for one conversation (flushes any dirty message writes first). */
+  conversationUsage(convId: string): BudgetUsage {
+    this.flush(convId);
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
+                COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
+                SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
+                SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported
+         FROM messages
+         WHERE conversation_id = ? AND author_kind = 'agent'`,
+      )
+      .get(convId) as
+      { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
+    return this.usageRowToBudgetUsage(row);
+  }
+
+  /** Cumulative recorded agent usage across all threads in a project (`groupId`). */
+  projectUsage(groupId: string): BudgetUsage {
+    if (this.dirty.size) this.flushAll();
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(m.cost_usd), 0) AS cost_usd,
+                COALESCE(SUM(COALESCE(m.input_tokens, 0) + COALESCE(m.output_tokens, 0)), 0) AS total_tokens,
+                SUM(CASE WHEN m.cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
+                SUM(CASE WHEN m.cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported
+         FROM messages m
+         JOIN conversations c ON c.id = m.conversation_id
+         WHERE c.group_id = ? AND m.author_kind = 'agent'`,
+      )
+      .get(groupId) as
+      { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
+    return this.usageRowToBudgetUsage(row);
+  }
+
+  /** Cumulative recorded agent usage across all runs produced by an automation (`schedules.made_id`). */
+  scheduleUsage(scheduleId: string): BudgetUsage {
+    if (this.dirty.size) this.flushAll();
+    const row = this.db
+      .prepare(
+        `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
+                COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
+                SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
+                SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported
+         FROM messages
+         WHERE schedule_id = ? AND author_kind = 'agent'`,
+      )
+      .get(scheduleId) as
+      { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
+    return this.usageRowToBudgetUsage(row);
+  }
+
+  /** Find the owning conversation ID for an automation (`schedules.made_id`). */
+  scheduleSourceByMadeId(scheduleId: string): string | undefined {
+    const row = this.db.prepare('SELECT conversation_id FROM schedules WHERE made_id = ?').get(scheduleId) as
+      { conversation_id: string } | undefined;
+    return row?.conversation_id;
+  }
+
+  /** Find every conversation that has messages recorded under an automation (`messages.schedule_id`). */
+  conversationsByScheduleId(scheduleId: string): string[] {
+    if (this.dirty.size) this.flushAll();
+    const rows = this.db.prepare('SELECT DISTINCT conversation_id FROM messages WHERE schedule_id = ?').all(scheduleId) as {
+      conversation_id: string;
+    }[];
+    return rows.map((r) => r.conversation_id);
   }
 
   /** Automations saved on the project's tasks, in the tasks' order (live cache wins over disk). */
@@ -3607,7 +4302,7 @@ export class Store {
       checks: string | null;
     }[];
     const agentStmt = this.db.prepare(
-      'SELECT agent_id, name, provider, role, model, effort, tools, account, limits FROM preset_agents WHERE preset_id = ? ORDER BY position',
+      'SELECT agent_id, name, provider, role, model, effort, tools, account, limits, permission FROM preset_agents WHERE preset_id = ? ORDER BY position',
     );
     const user = rows.map<TeamPreset>((r) => ({
       id: r.id,
@@ -3642,11 +4337,24 @@ export class Store {
         );
       this.db.prepare('DELETE FROM preset_agents WHERE preset_id = ?').run(p.id);
       const insert = this.db.prepare(
-        `INSERT INTO preset_agents (preset_id, position, agent_id, name, provider, role, model, effort, tools, account, limits)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO preset_agents (preset_id, position, agent_id, name, provider, role, model, effort, tools, account, limits, permission)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       p.agents.forEach((a, i) =>
-        insert.run(p.id, i, a.id, a.name, a.provider, a.role, nul(a.model), nul(a.effort), toolsJson(a), a.account || null, limitsJson(a)),
+        insert.run(
+          p.id,
+          i,
+          a.id,
+          a.name,
+          a.provider,
+          a.role,
+          nul(a.model),
+          nul(a.effort),
+          toolsJson(a),
+          a.account || null,
+          limitsJson(a),
+          nul(a.permission),
+        ),
       );
     });
   }

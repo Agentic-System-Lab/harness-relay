@@ -7,8 +7,8 @@
  */
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { PROVIDERS, UI_LIMITS, type Conversation, type Provider, type UiPart } from '../src/shared/types';
+import { describe, expect, it, vi } from 'vitest';
+import { PROVIDERS, STOP_HELD, UI_LIMITS, type Conversation, type Provider, type UiPart } from '../src/shared/types';
 import { antigravityBriefing, antigravitySessionMeta } from '../src/server/agents/antigravity';
 import { claudeArgs } from '../src/server/agents/claude';
 import { clineBriefingFile } from '../src/server/agents/cline';
@@ -277,6 +277,41 @@ describe('Generative UI — Tool library toggle, orchestrator & HTTP API', () =>
     expect(store.get(conv.id)!.pause).toBeDefined();
 
     await orchestrator.send(conv.id, 'Actually hold off until tomorrow.');
+    await finish(conv.id);
+    expect(store.get(conv.id)!.pause).toBeUndefined();
+  });
+
+  it('refuses an answer the user pressed Stop after while it was on its way, the card asking again', async () => {
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only', rounds: 1 });
+    let turn = 0;
+    fake.reply = () => (++turn === 1 ? DECIDE_REPLY : 'Done.');
+    await orchestrator.send(conv.id, 'deploy?');
+    await finish(conv.id);
+    const askingMsg = agentMessages(store.get(conv.id)!)[0]!;
+    const uiPart = askingMsg.parts.find((p): p is UiPart => p.type === 'ui')!;
+    const inner = orchestrator as unknown as { countStop: (id: string) => void; stopHold: (id: string, event: 'stop') => void };
+    let go!: () => void;
+    const gate = new Promise<void>((r) => (go = r));
+    const answering = orchestrator.actsFrom(conv.id, async () => {
+      await gate;
+      return orchestrator.answerUi(conv.id, askingMsg.id, uiPart.id, { strategy: 'canary', smoke: true });
+    });
+    // The chat's Stop (another request, a fixed command alone running) while it was on its way.
+    inner.countStop(conv.id);
+    inner.stopHold(conv.id, 'stop');
+    // Refused before anything of it is done: the card is never answered and put back, which the browser would see.
+    const told = vi.spyOn((orchestrator as unknown as { hub: { emit: (id: string, e: { type: string }) => void } }).hub, 'emit');
+    go();
+    await expect(answering).rejects.toMatchObject({ status: 409, code: STOP_HELD });
+    expect(told.mock.calls.filter(([id, e]) => id === conv.id && e.type === 'message')).toEqual([]);
+    told.mockRestore();
+    expect(uiPart.answer).toBeUndefined();
+    const saved = new Store(db).get(conv.id)!.messages.find((m) => m.id === askingMsg.id)!;
+    expect(saved.parts.find((p): p is UiPart => p.type === 'ui')!.answer).toBeUndefined();
+    expect(store.get(conv.id)!.queue ?? []).toEqual([]);
+    expect(store.get(conv.id)!.pause).toBeDefined();
+    // Answered again, from after the Stop: it goes.
+    await orchestrator.answerUi(conv.id, askingMsg.id, uiPart.id, { strategy: 'canary', smoke: true });
     await finish(conv.id);
     expect(store.get(conv.id)!.pause).toBeUndefined();
   });

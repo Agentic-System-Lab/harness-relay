@@ -72,7 +72,7 @@ export async function openLeadPart(
 
 /**
  * Saves the lead member's card in Settings → Members: its one Save, at the card's bottom right, saves the lead
- * agent and its rows' switches (Name new chats, Long-term memory, Suggestions to explore, Focus reading) together.
+ * agent and its rows' switches (Agent config, Name new chats, Long-term memory, Suggestions to explore, Focus reading) together.
  */
 export async function saveLead(page: Page): Promise<void> {
   const card = page.locator('#settings-lead');
@@ -124,6 +124,9 @@ export async function chooseToCreate(page: Page, item: CreateItem): Promise<void
   const menu = await openCreateMenu(page);
   await menu.getByRole('menuitem', { name: new RegExp(`^${escape(item)}`) }).click();
 }
+
+/** New project's page (#/new-project): its fields and, at its foot, Create project. */
+export const newProjectPage = (page: Page): Locator => page.locator('.new-chat-page');
 
 /** Opens the New automation page from the ▾ beside New chat. */
 export async function openNewAutomation(page: Page): Promise<void> {

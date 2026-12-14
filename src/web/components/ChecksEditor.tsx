@@ -219,7 +219,7 @@ export function ChecksEditor({ value, onChange, permission, convId, cwds, env, v
   const wrongPath = badPath(paths);
   const wrongPattern = badCommitPattern(pattern);
   const rules = ruleCount(value);
-  // Open when it starts with rules, and stays as the user leaves it: deleting the last rule does not fold it away.
+  // Open when it starts with rules, and stays as the user leaves it.
   const [openAtStart] = useState(() => ruleCount(value) > 0);
   // The opening each system has; both while the server's system is not known yet.
   const mac = !env || env.platform === 'darwin';

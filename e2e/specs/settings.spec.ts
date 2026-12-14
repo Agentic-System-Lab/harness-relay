@@ -479,7 +479,7 @@ test.describe('settings', () => {
     await expect(members).toBeHidden();
     const advanced = page.getByRole('region', { name: 'Advanced', exact: true });
     await expect(advanced.locator('.settings-category-head')).toContainText(
-      'Voice input, sandboxes, Labs, environment variables and other things you rarely change.',
+      'Voice input, sandboxes, Labs and other things you rarely change.',
     );
     // The version first, then the default folder; Labs last.
     const cards = advanced.locator(':scope > .card');

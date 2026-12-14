@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import type { Provider } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
-import { acceptNextDialog, finishedReply, openTeamChat, proposedTeam, replies, send, settled, startChat } from '../support/app';
+import { acceptNextDialog, finishedReply, openTeamChat, proposedTeam, replies, saveLead, send, settled, startChat } from '../support/app';
 import type { RelayServer } from '../support/relay';
 import { withClis } from '../support/clis';
 
@@ -251,5 +251,77 @@ test.describe("Grok's trust in a folder", () => {
     await expect(await finishedReply(page, 'Grok')).toContainText('You said: “Look at this project”.');
     expect(existsSync(trustStore(relay))).toBe(false);
     expect(relay.fakeLog().find((e) => e.cli === 'grok' && e.prompt?.includes('Look at this project'))).toMatchObject({ trusted: false });
+  });
+});
+
+test.describe('lead member agent config', () => {
+  test("the lead member's own agent config leaves a skill out of its runs alone, never a team member's, and fits a 320px screen", async ({
+    page,
+    relay,
+  }) => {
+    writeSkill(join(relay.home, '.claude', 'skills'), 'e2e-lead-only', 'Left out of the lead member alone');
+
+    // Settings → Members → Lead member → Agent config, folded like the card's other rows.
+    await page.goto(`${relay.base}/#/settings/lead`);
+    const leadCard = page.locator('#settings-lead');
+    const row = leadCard.locator('#settings-lead-config');
+    await row.locator(':scope > summary').click();
+
+    // It inherits the account's choices until the lead member's own are turned on.
+    await expect(row).toContainText('Currently inheriting Claude Code’s account settings');
+    const own = row.getByRole('checkbox', { name: 'Customize agent config for the lead member only' });
+    await own.check();
+
+    // Asked as the lead member's runs would ask it; a skill left out, and asked again to see it marked.
+    const box = row.locator('.lead-config-block.native-setup');
+    await box.getByRole('button', { name: 'Ask', exact: true }).click();
+    await expect(box.getByRole('button', { name: 'Ask again', exact: true })).toBeVisible();
+    await box.getByRole('tab', { name: /^Skills/ }).click();
+    await expect(box.locator('.native-list')).toContainText('e2e-lead-only');
+    await box.getByRole('checkbox', { name: "Leave e2e-lead-only out of Harness Relay's runs" }).check();
+    await askAgain(box);
+    await expect(box.locator('.native-list li', { hasText: 'e2e-lead-only' })).toContainText('left out');
+
+    // On a 320px screen nothing sticks out sideways.
+    await page.setViewportSize({ width: 320, height: 640 });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth))
+      .toBeLessThanOrEqual(0);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // The card's one Save keeps it.
+    await saveLead(page);
+    await page.reload();
+    await page.locator('#settings-lead-config > summary').click();
+    await expect(
+      page.locator('#settings-lead-config').getByRole('checkbox', { name: 'Customize agent config for the lead member only' }),
+    ).toBeChecked();
+    await expect(page.locator('#settings-lead-config .native-setup .lead-config-head')).toContainText('1 left out');
+    // Claude Code's own member card leaves nothing out.
+    await expect(page.locator('#settings-claude details.native-setup > summary')).not.toContainText('left out');
+
+    // In an auto-team chat, the lead member designs the team without the skill; the Claude Code member it picks loads it.
+    await startChat(page, 'Lead isolation check e2e:team=claude');
+    const card = await proposedTeam(page);
+    await card.getByRole('button', { name: 'Confirm team' }).click();
+    await finishedReply(page, 'Claude');
+    const turns = relay.fakeLog().filter((e) => e.cli === 'claude' && e.prompt?.includes('Lead isolation check') && e.skills);
+    const designs = (e: (typeof turns)[number]) => e.briefing?.includes("choose the team for the user's new question") ?? false;
+    expect(turns.find(designs)?.skills).toEqual([]);
+    expect(turns.find((e) => !designs(e))?.skills).toEqual(['e2e-lead-only']);
+
+    // Unticked and saved, it inherits the account's choices again, also after a reload.
+    await page.goto(`${relay.base}/#/settings/lead`);
+    const again = page.locator('#settings-lead-config');
+    await again.locator(':scope > summary').click();
+    await again.getByRole('checkbox', { name: 'Customize agent config for the lead member only' }).uncheck();
+    await expect(again).toContainText('Currently inheriting Claude Code’s account settings');
+    await saveLead(page);
+    await page.reload();
+    await page.locator('#settings-lead-config > summary').click();
+    await expect(
+      page.locator('#settings-lead-config').getByRole('checkbox', { name: 'Customize agent config for the lead member only' }),
+    ).not.toBeChecked();
+    await expect(page.locator('#settings-lead-config')).toContainText('Currently inheriting Claude Code’s account settings');
   });
 });

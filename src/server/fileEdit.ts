@@ -33,7 +33,7 @@ import { HttpError } from './errors';
 import { askedPath, editableText, fileVersion, hiddenNatively, isGit } from './files';
 import { t } from './i18n';
 import {
-  agentFolderOverlap,
+  agentFolderMatch,
   appBrowserDirs,
   browserDataDirs,
   cliFolder,
@@ -63,13 +63,13 @@ const notFound = () => new HttpError(404, t().fileNotFound);
  * Why the Files panel may not change files in `root`, or undefined when it may: an agent's worktree
  * (parallel mode's, or the team's own: what the user applies, not edits), or a working directory where
  * edit mode is refused (it holds Harness Relay, its data or voice input's folder, the home folder, or
- * what decides how the agents run: `relayFolderOverlap`, `agentFolderOverlap`).
+ * what decides how the agents run: `relayFolderOverlap`, `agentFolderMatch`).
  */
 export function rootReadOnly(root: FileRoot, agents: AgentFolderOptions): string | undefined {
   if (root.agentId) return t().filesEdit.worktreeReadOnly;
   if (relayFolderOverlap(root.path)) return t().filesEdit.relayFolder;
-  const folder = agentFolderOverlap(root.path, agents);
-  if (folder) return t().filesEdit.agentFolder(folder);
+  const match = agentFolderMatch(root.path, agents);
+  if (match) return match.former ? t().filesEdit.formerAgentFolder(match.folder) : t().filesEdit.agentFolder(match.folder);
   return undefined;
 }
 

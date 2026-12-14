@@ -64,6 +64,11 @@ describe('the automation flow', () => {
     const named = form({ text: 'Sum up', commandName: 'Fetch' });
     expect(scheduleStepProblems(named, 0, NOW, en)).toEqual([en.schedule.commandNotSaved('Fetch')]);
     expect(scheduleStepProblems(named, 1, NOW, en)).toEqual([]);
+    // An invalid soft budget draft belongs only to step 2 (summary / More settings), never blocking steps 0 or 1.
+    const badBudget = form({ text: 'Sum up', budget: { maxCostUsd: '0', maxTokens: '' } });
+    expect(scheduleStepProblems(badBudget, 0, NOW, en)).toEqual([]);
+    expect(scheduleStepProblems(badBudget, 1, NOW, en)).toEqual([]);
+    expect(scheduleStepProblems(badBudget, 2, NOW, en)).toEqual([en.budget.invalidCost]);
   });
 
   it('says the next time as people do, from the schedule’s real next time, in its time zone', () => {

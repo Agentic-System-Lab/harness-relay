@@ -22,6 +22,7 @@ import {
   sidebarRow,
   submitFirstQuestion,
   TURN_MS,
+  newProjectPage,
 } from '../support/app';
 import type { RelayServer } from '../support/relay';
 
@@ -112,6 +113,39 @@ const shownWhole = (page: Page, title: string) =>
   });
 
 test.describe('projects', () => {
+  test('a message too long to send is asked for again in the same reply; its card says why and folds what it said, which scrolls inside', async ({
+    page,
+    relay,
+  }) => {
+    const { id, chats } = await projectWithChats(relay, 'Summaries', ['Hooks', 'Compare']);
+    // The board knows one message sent by name: the short one sent again, never the long one, nor one cut.
+    await sendInProject(relay, id, chats['Hooks']!, 'Here is the hooks summary e2e:tasklong=Compare', 1);
+    await page.goto(`${relay.base}/#/c/${chats['Hooks']}`);
+    const reply = await finishedReply(page, 'Claude');
+    await expect(reply).toContainText(
+      "Something this reply wrote for the project was not sent or applied (this reply's project card says why), so Harness Relay asked @Claude to write it again.",
+    );
+    const lines = reply.locator('.task-part li');
+    await expect(lines).toHaveCount(2);
+    await expect(lines.nth(0)).toContainText(
+      /^Not sent to "Compare": 5,6\d\d characters, over the 4,000 a message holds \(a message is never sent cut\)/,
+    );
+    await expect(lines.nth(1)).toContainText('Sent to "Compare"');
+    await expect(lines.nth(1)).toContainText('In short: the summary fits in one message now.');
+    // What it wrote, taken out of the reply's text, folded on its line.
+    await expect(reply).not.toContainText('<task-message');
+    const summary = lines.nth(0).locator('.task-part-fold > summary');
+    await expect(summary).toHaveText(/^Show what it wrote \(5,6\d\d characters\)$/);
+    const quote = lines.nth(0).locator('.task-part-fold > .task-part-quote');
+    await expect(quote).toBeHidden();
+    await summary.click();
+    await expect(quote).toBeVisible();
+    await expect(quote).toContainText('Here is the hooks summary');
+    expect((await quote.boundingBox())!.height).toBeLessThanOrEqual(260.5);
+    expect(await quote.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+
   test('a member can send me an action and I can handle it from the project overview', async ({ page, relay }) => {
     const thread = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Planning');
     const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'My actions' } });
@@ -548,6 +582,10 @@ test.describe('projects', () => {
     await expect(make.getByRole('button', { name: 'Make it a project' })).toBeDisabled();
     await make.getByRole('textbox').fill('Ship the v2 API');
     await expect(make.getByRole('button', { name: 'Make it a project' })).toBeEnabled();
+    // Each task reviewed by default: this one goes on by itself, its messages going out at once.
+    const review = make.getByRole('group', { name: 'Task review' });
+    await expect(review.getByRole('radio', { name: /^Notify me to review each task/ })).toBeChecked();
+    await review.getByRole('radio', { name: /^Go on automatically/ }).check();
     await make.getByRole('button', { name: 'Make it a project' }).click();
     await expect(make).toHaveCount(0);
     // Under Projects now, its name a link to its board.
@@ -757,7 +795,7 @@ test.describe('projects', () => {
     await openMenu(page)
       .getByRole('menuitem', { name: /^New project/ })
       .click();
-    const dialog = page.getByRole('dialog', { name: 'New project' });
+    const dialog = newProjectPage(page);
     const name = dialog.getByRole('textbox', { name: 'Project name' });
     const goal = dialog.getByRole('textbox', { name: 'Goal of the project' });
     const create = dialog.getByRole('button', { name: 'Create project' });
@@ -770,7 +808,7 @@ test.describe('projects', () => {
     await expect(create).toBeEnabled();
     await create.click();
     await expect(dialog).toHaveCount(0);
-    // Made a project at once, its board opened.
+    // Made a project at once, its board opened; New project starts afresh after it.
     const id = await groupId(relay, 'Launch');
     expect((await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.id === id)?.task?.goal).toBe('Ship the v2 API');
     await expect(page).toHaveURL(new RegExp(`#/task/${id}$`));
@@ -839,11 +877,12 @@ test.describe('projects', () => {
     await expect(row(page, page.getByRole('region', { name: 'Chats', exact: true }), 'Schema')).toBeVisible();
     expect((await relay.api<ConversationGroup[]>('/api/groups')).some((g) => g.id === id)).toBe(false);
 
-    // The sidebar's ▾ opens the same dialog.
+    // The sidebar's ▾ opens the same page, empty again.
     await chooseToCreate(page, 'New project');
+    await expect(page).toHaveURL(/#\/new-project$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'New project' })).toBeVisible();
     await expect(dialog.getByRole('textbox', { name: 'Project name' })).toBeFocused();
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(dialog).toHaveCount(0);
+    await expect(dialog.getByRole('textbox', { name: 'Project name' })).toHaveValue('');
   });
 
   test("the board's New task starts a chat in the project: the heading names the project, and the chat's first turn already knows it", async ({
@@ -880,9 +919,13 @@ test.describe('projects', () => {
     test.setTimeout(90_000);
     const newProject = async (name: string, goal: string, start: RegExp) => {
       await chooseToCreate(page, 'New project');
-      const dialog = page.getByRole('dialog', { name: 'New project' });
+      const dialog = newProjectPage(page);
       await dialog.getByRole('textbox', { name: 'Project name' }).fill(name);
       await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill(goal);
+      const more = dialog.locator('details.chat-options.more-settings');
+      if (!(await more.evaluate((el) => el.hasAttribute('open')))) {
+        await more.locator('> summary').click();
+      }
       await dialog.getByRole('radio', { name: start }).check();
       await dialog.getByRole('button', { name: 'Create project' }).click();
       await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
@@ -1003,8 +1046,8 @@ test.describe('projects', () => {
     await expect(planned('Write the rules')).toHaveCount(0);
     await expect(plan).toHaveCount(0);
     await chooseToCreate(page, 'New project');
+    await page.locator('details.chat-options.more-settings > summary').click();
     await expect(page.getByRole('radio', { name: /I look first/ })).toBeChecked();
-    await page.getByRole('dialog', { name: 'New project' }).getByRole('button', { name: 'Cancel' }).click();
 
     // No plan: why, Plan again and Not now.
     await newProject('Tetris', 'Build a tetris game e2e:planfail', /I look first/);
@@ -1147,11 +1190,12 @@ test.describe('projects', () => {
   }) => {
     test.setTimeout(60_000);
     await chooseToCreate(page, 'New project');
-    const dialog = page.getByRole('dialog', { name: 'New project' });
+    const dialog = newProjectPage(page);
     await dialog.getByRole('textbox', { name: 'Project name' }).fill('Minesweeper');
     await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill('Build a minesweeper game');
     // Suggested from its name, made when the project is.
     await expect(dialog.locator('.cwd-chip')).toHaveAttribute('title', /[\\/]Minesweeper$/);
+    await dialog.locator('details.chat-options.more-settings > summary').click();
     await dialog.getByRole('radio', { name: /start the tasks myself/ }).check();
     await dialog.getByRole('button', { name: 'Create project' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Minesweeper' })).toBeVisible();
@@ -1277,7 +1321,7 @@ test.describe('projects', () => {
 
     // Made from the ▾ while the list is scrolled down: first under Projects, the list back at its top.
     await chooseToCreate(page, 'New project');
-    const dialog = page.getByRole('dialog', { name: 'New project' });
+    const dialog = newProjectPage(page);
     await dialog.getByRole('textbox', { name: 'Project name' }).fill('Newest');
     await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill('Show it first');
     await dialog.getByRole('button', { name: 'Create project' }).click();
@@ -1643,6 +1687,24 @@ test.describe('projects', () => {
     const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
     test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, lang: 'zh-TW' });
 
+    test('a message too long to send: its line on the reply’s card wraps, what it said folds under a line 44 to tap, the page never sideways', async ({
+      page,
+      relay,
+    }) => {
+      const { id, chats } = await projectWithChats(relay, '摘要', ['整理', '對比']);
+      await sendInProject(relay, id, chats['整理']!, '摘要好了 e2e:tasklong=對比', 1);
+      await page.goto(`${relay.base}/#/c/${chats['整理']}`);
+      const reply = await finishedReply(page, 'Claude');
+      const line = reply.locator('.task-part li').first();
+      await expect(line).toContainText(/^沒有傳給「對比」：訊息有 5,6\d\d 字，超過一則最多的 4,000 字，不會截斷送出/);
+      const summary = line.locator('.task-part-fold > summary');
+      await expect(summary).toHaveText(/^顯示它寫的內容（5,6\d\d 字）$/);
+      expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await summary.tap();
+      await expect(line.locator('.task-part-fold > .task-part-quote')).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    });
+
     test('the map of tasks keeps its columns as on a desktop, scrolling sideways inside its own box by touch, its tasks and buttons 44 to tap, the page never sideways', async ({
       page,
       relay,
@@ -1894,7 +1956,7 @@ test.describe('projects', () => {
         page.getByRole('textbox', { name: '卡片標題' }),
         page.getByRole('combobox', { name: '由哪個任務負責', exact: true }),
         taskMenu,
-        page.getByRole('button', { name: '專案選單' }),
+        page.getByRole('button', { name: '專案設定' }),
       ]) {
         expect((await control.boundingBox())!.height, await control.evaluate((el) => el.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(44);
       }
@@ -1905,14 +1967,20 @@ test.describe('projects', () => {
       await page.getByRole('heading', { name: '任務', exact: true }).tap();
       await expect(purpose).toHaveCount(0);
       await expect(page.locator('.task-thread').filter({ hasText: '未儲存的修改' })).toHaveCount(0);
-      const projectMenu = page.getByRole('button', { name: '專案選單' });
-      await projectMenu.tap();
-      await page.getByRole('menuitem', { name: '編輯專案目標' }).tap();
-      const goal = page.locator('.task-goal-form textarea');
-      await expect(goal).toBeFocused();
+      // Project settings: a drawer the screen's width, its name first; a goal changed and closed asks before it is thrown away.
+      const adjust = page.getByRole('button', { name: '專案設定' });
+      await adjust.tap();
+      const dialog = page.getByRole('dialog', { name: '專案設定' });
+      const box = (await dialog.boundingBox())!;
+      expect(box.x).toBe(0);
+      expect(box.width).toBe(page.viewportSize()!.width);
+      await expect(dialog.getByRole('textbox', { name: '專案名稱' })).toBeFocused();
+      const goal = dialog.getByRole('textbox', { name: '專案目標' });
       await goal.fill('草稿');
       await goal.press('Escape');
-      await expect(projectMenu).toBeFocused();
+      await page.getByRole('alertdialog').getByRole('button', { name: '放棄' }).tap();
+      await expect(dialog).toHaveCount(0);
+      await expect(adjust).toBeFocused();
       await expect(page.locator('.task-goal')).not.toContainText('草稿');
       // A card's Edit and Delete: icons at its top right, 44 each by touch, Delete last at the card's edge,
       // in the middle of the title's first line without making its row taller; Delete asks first.
@@ -2083,6 +2151,57 @@ test.describe('projects', () => {
     await expect(backendRow.locator('.task-card-status-pill').first()).toHaveText('Blocked');
     const docsRow = page.locator('.task-thread').filter({ has: page.getByRole('link', { name: 'Docs', exact: true }) });
     await expect(docsRow.locator('.task-thread-cards')).toHaveCount(0);
+  });
+
+  test('messages waiting for a task whose cards are all done are said quietly, as kept for its next turn, on its box and its row', async ({
+    page,
+    relay,
+  }) => {
+    const { id, chats } = await projectWithChats(relay, 'QuietWaiting', ['Research', 'Launch']);
+    const research = await relay.api<{ id: string }>(`/api/groups/${id}/task/cards`, {
+      body: { title: 'Positioning draft', status: 'done', threadId: chats.Research },
+    });
+    await relay.api(`/api/groups/${id}/task/cards`, { body: { title: 'Final positioning', status: 'done', threadId: chats.Research } });
+    await relay.api(`/api/groups/${id}/task/cards`, { body: { title: 'Launch post', status: 'doing', threadId: chats.Launch } });
+    // Sent to every task: it waits for each one's next turn, starting none.
+    await relay.api(`/api/groups/${id}/task/messages`, { body: { text: 'The launch moved to Friday' } });
+    await expect
+      .poll(async () => (await relay.api<TaskBoard>(`/api/groups/${id}/task`)).waiting)
+      .toEqual({ [chats.Research!]: 1, [chats.Launch!]: 1 });
+
+    await page.goto(`${relay.base}/#/task/${id}`);
+    // Its cards all done: the envelope muted, saying the message is kept for its next turn.
+    const done = mapNode(page, 'Research').locator('.task-map-waiting');
+    await expect(done).toHaveClass(/\blater\b/);
+    await expect(done).toHaveAttribute('title', 'Done · 1 new message kept for its next turn');
+    await expect(done.locator('.visually-hidden')).toHaveText('Done · 1 new message kept for its next turn');
+    const doneColour = await done.evaluate((el) => getComputedStyle(el).color);
+    // Still at work on a card: the envelope as before, in the info colour, something it has yet to read.
+    const going = mapNode(page, 'Launch').locator('.task-map-waiting');
+    await expect(going).not.toHaveClass(/\blater\b/);
+    await expect(going).toHaveAttribute('title', '1 message waits for it');
+    expect(await going.evaluate((el) => getComputedStyle(el).color)).not.toBe(doneColour);
+
+    // The row in the map's details, and in the list, says the same.
+    await mapNode(page, 'Research').click();
+    const details = page.getByRole('region', { name: 'Research', exact: true });
+    await expect(details.locator('.task-waiting-later')).toHaveText('Done · 1 new message kept for its next turn');
+    await expect(details.locator('.task-waiting-count')).toHaveCount(0);
+    await showTaskList(page);
+    const taskRow = (title: string) => page.locator('.task-thread').filter({ has: page.getByRole('link', { name: title, exact: true }) });
+    await expect(taskRow('Research').locator('.task-waiting-later')).toHaveText('Done · 1 new message kept for its next turn');
+    await expect(taskRow('Launch').locator('.task-waiting-count')).toHaveText('1 message waits for it');
+    await expect(taskRow('Launch').locator('.task-waiting-later')).toHaveCount(0);
+
+    // A card of it open again: its work is not over, and the message waits for it as before (the board looks again).
+    await relay.api(`/api/groups/${id}/task/cards/${research.id}`, { method: 'PATCH', body: { status: 'doing' } });
+    await expect(taskRow('Research').locator('.task-waiting-count')).toHaveText('1 message waits for it', { timeout: 15_000 });
+    await expect(taskRow('Research').locator('.task-waiting-later')).toHaveCount(0);
+    // Its box on the map too: the envelope back in the info colour, saying the message waits for it.
+    await page.locator('.task-views').getByRole('radio', { name: 'Map', exact: true }).click();
+    await expect(done).not.toHaveClass(/\blater\b/);
+    await expect(done).toHaveAttribute('title', '1 message waits for it');
+    expect(await done.evaluate((el) => getComputedStyle(el).color)).not.toBe(doneColour);
   });
 
   test('shows proposed automations in For me to handle and saved automations on the project overview, jumping directly to the task', async ({

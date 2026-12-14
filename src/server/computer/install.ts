@@ -30,7 +30,7 @@ import { CUA_MIN_VERSION, CUA_SIZES, CUA_SUMS, CUA_TARGETS, CUA_VERSION, type Cu
 
 export { CUA_MIN_VERSION, CUA_VERSION } from './release';
 
-/** The version `cua --version` printed ("cua 0.31.7"). */
+/** The version `cua --version` printed ("cua 0.31.22"). */
 export function parseCuaVersion(stdout: string): string | undefined {
   return /^cua (\d+\.\d+\.\d+)/m.exec(stdout)?.[1];
 }

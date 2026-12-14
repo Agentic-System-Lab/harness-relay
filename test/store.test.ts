@@ -1,15 +1,27 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ChatMessage, Conversation, ConversationSchedule, JobPart, TeamPreset } from '../src/shared/types';
+import type { ChatMessage, Conversation, ConversationSchedule, JobPart, MessagePart, TeamPreset } from '../src/shared/types';
 import { dataLockFile, lockDataDir, openDatabase, transaction, type Database } from '../src/server/db';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
 import { projectInputsRoot, protectedReads } from '../src/server/protect';
 import type { SecretStore } from '../src/server/secrets';
-import { OPEN_AGENT_ROOTS_ENV, OPEN_HOMES_DIR, SettingsStore } from '../src/server/settings';
+import { ACCOUNTS_DIR, OPEN_AGENT_ROOTS_ENV, OPEN_HOMES_DIR, SettingsStore } from '../src/server/settings';
+import { envSignIn, MODEL_KEY_VARS } from '../src/server/agentEnv';
 import { Store } from '../src/server/store';
 
 let dir: string;
@@ -37,8 +49,28 @@ function reopen(): Database {
   return db;
 }
 
+/** What a rewind to before schema 78 takes away: its columns, which cannot be added twice. */
+const UNDO_SCHEMA_78 =
+  'ALTER TABLE provider_settings DROP COLUMN default_limits; ALTER TABLE provider_accounts DROP COLUMN default_limits;';
+/** What a rewind to before schema 77 takes away: its columns and index, and what came after (78), which cannot be added twice. */
+const UNDO_SCHEMA_77 = `${UNDO_SCHEMA_78} DROP INDEX IF EXISTS messages_by_schedule; ALTER TABLE conversations DROP COLUMN budget; ALTER TABLE conversation_groups DROP COLUMN task_budget; ALTER TABLE schedules DROP COLUMN budget; ALTER TABLE messages DROP COLUMN schedule_id;`;
+/** What a rewind to before schema 76 takes away: its columns, and what came after (77), which cannot be added twice. */
+const UNDO_SCHEMA_76 = `${UNDO_SCHEMA_77} ALTER TABLE task_cards DROP COLUMN evidence; ALTER TABLE task_messages DROP COLUMN handoff; ALTER TABLE conversation_agents DROP COLUMN permission; ALTER TABLE preset_agents DROP COLUMN permission;`;
+/** What a rewind to before schema 75 takes away: its column, and what came after (76), which cannot be added twice. */
+const UNDO_SCHEMA_75 = `${UNDO_SCHEMA_76} ALTER TABLE task_messages DROP COLUMN from_permission;`;
+/** What a rewind to before schema 74 takes away: its columns, and what came after (75–76), which cannot be added twice. */
+const UNDO_SCHEMA_74 = `${UNDO_SCHEMA_75} ALTER TABLE conversations DROP COLUMN held_by_stop; ALTER TABLE schedules DROP COLUMN made_id;`;
+/** What a rewind to before schema 72 takes away: the columns added since, which cannot be added twice (72 and 74). */
+const UNDO_SINCE_SCHEMA_72 = `ALTER TABLE schedules DROP COLUMN held_event; ${UNDO_SCHEMA_74}`;
+/**
+ * What a rewind to before schema 70 takes away (a project's task review, held messages and first messages), and what
+ * came after it that cannot be made twice (72 and 74's columns); 71's and 73's tables are made only when missing.
+ */
+const UNDO_FROM_SCHEMA_70 = `${UNDO_SINCE_SCHEMA_72} DROP TABLE task_openings; DROP INDEX task_messages_held; ALTER TABLE task_messages DROP COLUMN held; ALTER TABLE conversation_groups DROP COLUMN task_review; ALTER TABLE conversation_groups DROP COLUMN task_start;`;
+
 /** Restore the project tables from schema 54 before replaying migrations against older databases. */
 function restoreProjectSchema54(): void {
+  db.exec(UNDO_FROM_SCHEMA_70);
   const triggers = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'task_updated_*'").all();
   for (const { name } of triggers) db.exec(`DROP TRIGGER "${String(name).replace(/"/g, '""')}"`);
   db.exec(`DROP TRIGGER project_goal_review;
@@ -236,7 +268,7 @@ describe('Store (SQLite)', () => {
     db.exec(`DROP TRIGGER project_goal_review; ALTER TABLE project_adjustments DROP COLUMN review_goal;
       ALTER TABLE project_adjustments DROP COLUMN last_acceptance; ALTER TABLE messages DROP COLUMN suggested;
       ALTER TABLE task_cards DROP COLUMN source_message_id; ALTER TABLE task_cards DROP COLUMN source_thread_id;
-      ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission; PRAGMA user_version = 57;`);
+      ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission; ${UNDO_FROM_SCHEMA_70} PRAGMA user_version = 57;`);
     const read = new Store(reopen());
     for (const id of ['auto', 'adjust', 'explore', 'review', 'waiting']) {
       expect(read.get('chat-' + id)!.messages.map((m) => m.suggested)).toEqual([
@@ -986,7 +1018,7 @@ describe('Store (SQLite)', () => {
     expect(new Store(reopen()).get(conv.id)!.messages[0]!.status).toBe('aborted');
   });
 
-  it('marks the replies a stop of the server cut off, and keeps where the turns stood until cleared (schema 67)', () => {
+  it('marks the replies a stop of the server cut off (schema 67), and moves where turns stood and a run in flight into run records (schema 71)', () => {
     const store = new Store(db);
     const conv = sampleConversation();
     store.create(conv);
@@ -995,7 +1027,24 @@ describe('Store (SQLite)', () => {
     const cut: ChatMessage = { ...agentMsg, id: 'm9', status: 'aborted', interrupted: true };
     conv.messages.push(live, stopped, cut);
     for (const m of [live, stopped, cut]) store.saveMessage(conv.id, m, true);
-    store.saveResume(conv.id, {
+    const chat = { ...sampleConversation(), id: 'conv-2' };
+    store.create(chat);
+    const schedule: ConversationSchedule = {
+      text: 'check CI',
+      repeat: { kind: 'daily', time: '09:00' },
+      timeZone: 'UTC',
+      lang: 'zh-TW',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: true,
+      updatedAt: 7,
+      goal: 'CI passes',
+      tracking: { status: 'working', notes: [{ at: 3, status: 'working', text: 'on it', agent: 'Alice' }] },
+    };
+    chat.schedule = schedule;
+    store.saveSchedule(chat);
+    const resume = {
       mode: 'relay',
       active: ['a1'],
       rest: [{ agentId: 'a2', handedBy: 'Architect' }],
@@ -1003,38 +1052,77 @@ describe('Store (SQLite)', () => {
       round: 1,
       rounds: 1,
       hopsLeft: 4,
-      resumes: 1,
       lang: 'en',
       at: 5,
-    });
-    expect(store.resumable()).toEqual([conv.id]);
+    };
+    // As a server before schema 71 left them: where the turns stood on the conversation, the run in flight on its schedule.
+    db.exec(`${UNDO_SINCE_SCHEMA_72} DROP TABLE cli_session_grants; DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers;
+             DROP TABLE durable_runs; PRAGMA user_version = 70;`);
+    db.prepare('UPDATE conversations SET resume = ? WHERE id = ?').run(JSON.stringify({ ...resume, resumes: 1, clean: true }), conv.id);
+    db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
+      JSON.stringify({ ...schedule.tracking, inFlight: { due: 9, attempt: 2, chatId: conv.id } }),
+      chat.id,
+    );
 
-    const after = new Store(reopen()).get(conv.id)!;
-    const byId = (id: string) => after.messages.find((m) => m.id === id)!;
+    const after = new Store(reopen());
+    const byId = (id: string) => after.get(conv.id)!.messages.find((m) => m.id === id)!;
     // Left streaming: cut off when the server stopped. A user's Stop stays a Stop.
     expect(byId('m7')).toMatchObject({ status: 'aborted', interrupted: true });
     expect(byId('m8').interrupted).toBeUndefined();
     expect(byId('m9')).toMatchObject({ status: 'aborted', interrupted: true });
-    expect(after.resume).toEqual({
-      mode: 'relay',
-      active: ['a1'],
-      rest: [{ agentId: 'a2', handedBy: 'Architect' }],
-      participants: [],
-      round: 1,
-      rounds: 1,
-      hopsLeft: 4,
+    const runs = after.durable.interruptedRuns();
+    expect(runs).toHaveLength(1);
+    // A conversation has one run at a time: where its turns stood (with its restarts so far) is the one kept.
+    expect(runs[0]).toMatchObject({
+      conversationId: conv.id,
+      status: 'running',
+      phase: 'turns',
+      origin: 'user',
       resumes: 1,
-      lang: 'en',
-      at: 5,
+      clean: true,
+      checkpoint: { resume, lang: 'en', at: 5 },
     });
+    expect(db.prepare('SELECT count(*) AS n FROM conversations WHERE resume IS NOT NULL').get()).toEqual({ n: 0 });
+    // The run in flight left its schedule, which keeps the rest of its tracking.
+    expect(after.get(chat.id)!.schedule!.tracking).toEqual(schedule.tracking);
+    expect(
+      String((db.prepare('SELECT tracking FROM schedules WHERE conversation_id = ?').get(chat.id) as { tracking: string }).tracking),
+    ).not.toContain('inFlight');
 
-    const store2 = new Store(db);
-    store2.saveResume(conv.id, undefined);
-    expect(store2.resumable()).toEqual([]);
-    expect(new Store(reopen()).get(conv.id)!.resume).toBeUndefined();
-    // One that cannot be read is no record.
-    db.prepare('UPDATE conversations SET resume = \'{"active": 3}\' WHERE id = ?').run(conv.id);
-    expect(new Store(reopen()).get(conv.id)!.resume).toBeUndefined();
+    // A run in flight in a chat with no record of where its turns stood: a record of its own, tracked.
+    const third = { ...sampleConversation(), id: 'conv-3' };
+    after.create(third);
+    third.schedule = { ...schedule };
+    after.saveSchedule(third);
+    db.exec(`${UNDO_SINCE_SCHEMA_72} DROP TABLE cli_session_grants; DROP TABLE run_events; DROP TABLE durable_signals; DROP TABLE durable_timers;
+             DROP TABLE durable_runs; PRAGMA user_version = 70;`);
+    db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
+      JSON.stringify({ ...schedule.tracking, inFlight: { due: 9, attempt: 2, chatId: conv.id } }),
+      chat.id,
+    );
+    // One whose chat is gone, and one that cannot be read, are dropped.
+    db.prepare('UPDATE schedules SET tracking = ? WHERE conversation_id = ?').run(
+      JSON.stringify({ ...schedule.tracking, inFlight: { due: 9, attempt: 0, chatId: 'gone' } }),
+      third.id,
+    );
+    db.prepare("UPDATE conversations SET resume = '{not json' WHERE id = ?").run(third.id);
+    const again = new Store(reopen());
+    expect(again.durable.interruptedRuns()).toEqual([
+      expect.objectContaining({
+        conversationId: conv.id,
+        origin: 'schedule',
+        resumes: 0,
+        clean: false,
+        checkpoint: { tracking: { sourceId: chat.id, due: 9, attempt: 2, retries: true }, lang: 'zh-TW', at: 7 },
+      }),
+    ]);
+    expect(again.durable.inFlight(again.durable.interruptedRuns()[0]!.id)).toEqual({
+      sourceId: chat.id,
+      due: 9,
+      attempt: 2,
+      retries: true,
+    });
+    expect(again.get(third.id)!.schedule!.tracking).toEqual(schedule.tracking);
   });
 
   it('migrates notifications to allow project group_id targets while preserving existing conversation notifications (schema 68)', () => {
@@ -1058,6 +1146,7 @@ describe('Store (SQLite)', () => {
       ALTER TABLE notifications_v67 RENAME TO notifications;
       CREATE INDEX notifications_by_conversation ON notifications(conversation_id);
       ALTER TABLE conversation_groups DROP COLUMN task_permission;
+      ${UNDO_FROM_SCHEMA_70}
       PRAGMA user_version = 67;
     `);
     const migrated = new Store(reopen());
@@ -1527,7 +1616,7 @@ describe('Store (SQLite)', () => {
     const hasUiReply = () => Boolean(db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'ui_reply'").get());
 
     db.exec(
-      `ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission; PRAGMA user_version = ${version};`,
+      `ALTER TABLE messages DROP COLUMN ui_reply; ALTER TABLE messages DROP COLUMN decisions; ALTER TABLE schedules DROP COLUMN skills; ALTER TABLE conversations DROP COLUMN resume; ALTER TABLE messages DROP COLUMN interrupted; ALTER TABLE conversation_groups DROP COLUMN task_permission; ${UNDO_FROM_SCHEMA_70} PRAGMA user_version = ${version};`,
     );
     expect(hasUiReply()).toBe(false);
 
@@ -1704,6 +1793,198 @@ describe('Store (SQLite)', () => {
     expect(new Store(reopen()).get(conv.id)!.messages.find((m) => m.id === 'w1')!.taskWake).toBeUndefined();
   });
 
+  it("keeps what an automation's fixed command found for its next try with the automation, gone with it or its command", () => {
+    const store = new Store(db);
+    const [a, b] = [
+      { ...sampleConversation(), id: 'held-a' },
+      { ...sampleConversation(), id: 'held-b' },
+    ];
+    const automation = (command: string, more: Partial<ConversationSchedule> = {}): ConversationSchedule => ({
+      text: 'check the inbox',
+      repeat: { kind: 'daily', time: '09:00' },
+      timeZone: 'UTC',
+      lang: 'en',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: false,
+      updatedAt: 1,
+      command,
+      ...more,
+    });
+    for (const c of [a, b]) {
+      store.create(c);
+      c.schedule = automation('check');
+      store.saveSchedule(c);
+    }
+    store.holdScheduleEvent(a.id, a.schedule?.id, 'check', { event: 'first', eventSource: 'command' });
+    store.holdScheduleEvent(b.id, b.schedule?.id, 'check', { event: 'of b', eventSource: 'command' });
+    // A later finding takes the place of the one before: the command found both since its last send.
+    store.holdScheduleEvent(a.id, a.schedule?.id, 'check', { event: 'second', eventSource: 'command' });
+    // Across a restart, never with the automation the client gets.
+    const again = new Store(db);
+    expect(again.heldScheduleEvent(a.id, a.schedule?.id, 'check')).toEqual({ event: 'second', eventSource: 'command' });
+    expect(JSON.stringify(again.get(a.id)!.schedule)).not.toContain('second');
+    // For that command alone, and none held for one the automation does not run.
+    expect(store.heldScheduleEvent(a.id, a.schedule?.id, 'other')).toBeUndefined();
+    store.holdScheduleEvent(a.id, a.schedule?.id, 'other', { event: 'not its', eventSource: 'command' });
+    expect(store.heldScheduleEvent(a.id, a.schedule?.id, 'other')).toBeUndefined();
+    // Any other save of the automation keeps it; its message gone, it is gone for that chat only.
+    a.schedule = { ...a.schedule!, text: 'check the inbox again', updatedAt: 2 };
+    store.saveSchedule(a);
+    expect(store.heldScheduleEvent(a.id, a.schedule?.id, 'check')).toBeDefined();
+    store.dropScheduleEvent(a.id, a.schedule?.id);
+    expect(store.heldScheduleEvent(a.id, a.schedule?.id, 'check')).toBeUndefined();
+    expect(store.heldScheduleEvent(b.id, b.schedule?.id, 'check')).toBeDefined();
+    // Another command, the command alone, or the command removed from it: gone.
+    for (const change of [{ command: 'other' }, { commandOnly: true }, { command: undefined }] as Partial<ConversationSchedule>[]) {
+      b.schedule = automation('check');
+      store.saveSchedule(b);
+      store.holdScheduleEvent(b.id, b.schedule?.id, 'check', { event: 'of b', eventSource: 'command' });
+      b.schedule = { ...b.schedule, ...change };
+      store.saveSchedule(b);
+      b.schedule = automation('check');
+      store.saveSchedule(b);
+      expect(store.heldScheduleEvent(b.id, b.schedule?.id, 'check')).toBeUndefined();
+    }
+    // The automation removed, and made again with the same command: nothing of the old one goes; and what a run of the
+    // old one's command finds after (it ran as the automation was deleted) is never held for the new one, nor does the
+    // old one's message going drop what the new one holds.
+    store.holdScheduleEvent(b.id, b.schedule?.id, 'check', { event: 'of b', eventSource: 'command' });
+    const old = b.schedule!.id;
+    delete b.schedule;
+    store.saveSchedule(b);
+    b.schedule = automation('check');
+    store.saveSchedule(b);
+    expect(b.schedule.id).not.toBe(old);
+    expect(store.heldScheduleEvent(b.id, b.schedule?.id, 'check')).toBeUndefined();
+    store.holdScheduleEvent(b.id, old, 'check', { event: 'found for the old one', eventSource: 'command' });
+    expect(store.heldScheduleEvent(b.id, b.schedule?.id, 'check')).toBeUndefined();
+    expect(store.heldScheduleEvent(b.id, old, 'check')).toBeUndefined();
+    store.holdScheduleEvent(b.id, b.schedule?.id, 'check', { event: 'of the new one', eventSource: 'command' });
+    store.dropScheduleEvent(b.id, old);
+    expect(store.heldScheduleEvent(b.id, b.schedule?.id, 'check')).toEqual({ event: 'of the new one', eventSource: 'command' });
+    // One that runs the command alone neither keeps a finding (one held as it was switched) nor gives back one kept.
+    b.schedule = automation('check', { commandOnly: true });
+    store.saveSchedule(b);
+    store.holdScheduleEvent(b.id, b.schedule?.id, 'check', { event: 'while switched', eventSource: 'command' });
+    expect(db.prepare('SELECT held_event FROM schedules WHERE conversation_id = ?').get(b.id)).toEqual({ held_event: null });
+    db.prepare('UPDATE schedules SET held_event = ? WHERE conversation_id = ?').run('{"event":"old","eventSource":"command"}', b.id);
+    expect(store.heldScheduleEvent(b.id, b.schedule?.id, 'check')).toBeUndefined();
+  });
+
+  it("keeps the user's Stop holding a chat, and an automation's own id: kept through its changes, another one's once made again (schema 74)", () => {
+    const store = new Store(db);
+    const conv = { ...sampleConversation(), id: 'held-and-made' };
+    store.create(conv);
+    conv.schedule = {
+      text: 'handle it',
+      repeat: { kind: 'manual' },
+      timeZone: 'UTC',
+      lang: 'en',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: false,
+      updatedAt: 1,
+    };
+    store.saveSchedule(conv);
+    const first = conv.schedule.id!;
+    expect(first).toMatch(/^[0-9a-f-]{32,36}$/);
+    // Changed: the same automation. Saved from a copy that never had its id (the HTTP API's): the same still.
+    conv.schedule = { ...conv.schedule, text: 'handle it better', id: undefined };
+    store.saveSchedule(conv);
+    expect(conv.schedule.id).toBe(first);
+    expect(new Store(reopen()).get(conv.id)!.schedule).toMatchObject({ id: first, text: 'handle it better' });
+    // Deleted and made again: another one.
+    const again = new Store(db);
+    const live = again.get(conv.id)!;
+    const made = { ...live.schedule!, id: undefined };
+    delete live.schedule;
+    again.saveSchedule(live);
+    live.schedule = made;
+    again.saveSchedule(live);
+    expect(live.schedule.id).toEqual(expect.any(String));
+    expect(live.schedule.id).not.toBe(first);
+    // The Stop's hold, saved and read back; let go, not.
+    live.heldByStop = true;
+    again.saveHeldByStop(live);
+    expect((db.prepare('SELECT held_by_stop AS h FROM conversations WHERE id = ?').get(conv.id) as { h: number }).h).toBe(1);
+    expect(new Store(reopen()).get(conv.id)!.heldByStop).toBe(true);
+    const held = new Store(db).get(conv.id)!;
+    delete held.heldByStop;
+    new Store(db).saveHeldByStop(held);
+    expect(new Store(reopen()).get(conv.id)!.heldByStop).toBeUndefined();
+    // A database from before 74: the automation it had gets an id of its own, kept from then on, and no chat is held.
+    db.exec(`${UNDO_SCHEMA_74} PRAGMA user_version = 73;`);
+    const upgraded = new Store(reopen());
+    const made_id = (db.prepare('SELECT made_id FROM schedules WHERE conversation_id = ?').get(conv.id) as { made_id: string | null })
+      .made_id;
+    expect(made_id).toMatch(/^[0-9a-f]{32}$/);
+    expect(upgraded.get(conv.id)!.schedule!.id).toBe(made_id);
+    expect(upgraded.get(conv.id)!.heldByStop).toBeUndefined();
+    const changed = upgraded.get(conv.id)!;
+    changed.schedule = { ...changed.schedule!, text: 'after the upgrade', id: undefined };
+    upgraded.saveSchedule(changed);
+    expect(changed.schedule.id).toBe(made_id);
+  });
+
+  it('settles the events and webhook calls an automation waits to try again when it is deleted, its timers with them', () => {
+    const store = new Store(db);
+    const conv = { ...sampleConversation(), id: 'settled-on-delete' };
+    store.create(conv);
+    conv.schedule = {
+      text: 'handle it',
+      repeat: { kind: 'daily', time: '09:00' },
+      timeZone: 'UTC',
+      lang: 'en',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: false,
+      updatedAt: 1,
+    };
+    store.saveSchedule(conv);
+    const d = store.durable;
+    const waiting = d.recordSignal({ conversationId: conv.id, kind: 'webhook', payload: { event: 'a' }, maxAttempts: 3 }).signal;
+    d.failSignal(waiting.id, { reason: 'not started', retryFirstMs: 60_000 });
+    const job = d.recordSignal({ conversationId: conv.id, kind: 'job_ended', payload: { jobId: 'j' }, maxAttempts: 1 }).signal;
+    const run = d.createRun({ conversationId: conv.id, origin: 'webhook' });
+    const delivered = d.recordSignal({ conversationId: conv.id, kind: 'event_trigger', payload: { event: 'b' }, maxAttempts: 3 }).signal;
+    d.deliverSignal(delivered.id, run.id);
+    expect(d.liveTimers(conv.id).map((t) => t.kind)).toEqual(['signal_retry']);
+    delete conv.schedule;
+    store.saveSchedule(conv);
+    // The one waiting for a retry: settled, what it carried gone, its timer cancelled. A job's end is not the
+    // automation's, and one delivered to a run is the run's to settle.
+    expect(d.getSignal(waiting.id)).toMatchObject({ status: 'completed', payload: {} });
+    expect(d.liveTimers(conv.id)).toEqual([]);
+    expect(d.getSignal(job.id)!.status).toBe('pending');
+    expect(d.getSignal(delivered.id)!.status).toBe('delivered');
+  });
+
+  it('looks up the signals and timers of a run by its index, and mends what unreleased builds of schemas 71 and 72 left', () => {
+    const indexes = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((r) => r.name);
+    expect(indexes).toEqual(expect.arrayContaining(['durable_signals_run', 'durable_timers_run']));
+    const plan = (sql: string) => JSON.stringify(db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all());
+    expect(plan(`SELECT id FROM durable_signals WHERE run_id = 'r' AND status = 'delivered'`)).toContain('durable_signals_run');
+    expect(plan(`SELECT id FROM durable_timers WHERE run_id = 'r' AND status = 'pending'`)).toContain('durable_timers_run');
+    // A development database an earlier build of 71 and 72 made: no table of session grants, and a signal of a kind
+    // no build reads any more.
+    const conv = { ...sampleConversation(), id: 'old-build' };
+    new Store(db).create(conv);
+    db.exec(
+      `${UNDO_SCHEMA_74} DROP TABLE cli_session_grants; DROP INDEX durable_signals_run; DROP INDEX durable_timers_run; PRAGMA user_version = 72;`,
+    );
+    db.prepare(
+      `INSERT INTO durable_signals (id, conversation_id, kind, payload, status, attempts, max_attempts, created_at, updated_at)
+       VALUES ('old', ?, 'command_event', '{}', 'pending', 0, 1, 1, 1)`,
+    ).run(conv.id);
+    const after = new Store(reopen());
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'cli_session_grants'").get()).toBeDefined();
+    expect(after.durable.getSignal('old')).toBeUndefined();
+  });
+
   it("keeps a schedule's goal, its tracking state and its webhook (never the token), a webhook's body on its message, and a reply's notice", () => {
     const store = new Store(db);
     const conv = sampleConversation();
@@ -1723,7 +2004,6 @@ describe('Store (SQLite)', () => {
       tracking: {
         status: 'blocked',
         notes: [{ at: 3, status: 'blocked', text: 'needs a token', agent: 'Alice', chatId: 'c2' }],
-        inFlight: { due: 2, attempt: 1, chatId: conv.id },
       },
     };
     store.saveSchedule(conv);
@@ -1744,6 +2024,18 @@ describe('Store (SQLite)', () => {
         // What Harness Relay noted about the turn, kept with the reply as well, and what the agent is told of it.
         { type: 'notice', text: 'The MCP server "linear" was left out of this turn' },
         { type: 'notice', text: 'A card was left out', forAgent: 'Your last reply left out a card.' },
+        // Its project card, with the language of the turn that wrote it, and where the lines of the run asking it again begin.
+        {
+          type: 'task',
+          groupId: 'g1',
+          name: 'Launch',
+          actions: [
+            { kind: 'purpose', text: 'Ship' },
+            { kind: 'purpose', text: 'Ship it' },
+          ],
+          lang: 'en',
+          againFrom: 1,
+        },
         // A secrets card Harness Relay asks with itself, for a command the reply proposed.
         { type: 'secrets', id: 's1', folder: '/work', asks: [{ name: 'TOKEN', status: 'waiting' }], byRelay: true },
         { type: 'text', text: 'ok' },
@@ -1764,7 +2056,6 @@ describe('Store (SQLite)', () => {
     expect(loaded.schedule).toEqual({ ...conv.schedule, hook: { createdAt: 5 } });
     expect(JSON.stringify(loaded)).not.toContain('abc123');
     expect(new Store(db).hookHash(conv.id)).toBe('abc123');
-    expect(new Store(db).trackingSchedules()).toEqual([conv.id]);
     expect(loaded.messages.find((m) => m.id === 'u1')!.event).toBe('{"a":1}');
     expect(loaded.messages.find((m) => m.id === 'r1')!.parts).toEqual(reply.parts);
     // A proposal kept in a shape this server cannot read (an older or newer one's) is one with no message.
@@ -1787,7 +2078,6 @@ describe('Store (SQLite)', () => {
     again.saveSchedule(live);
     expect(new Store(reopen()).get(conv.id)!.schedule!.tracking).toBeUndefined();
     expect(new Store(db).hookHash(conv.id)).toBeUndefined();
-    expect(new Store(db).trackingSchedules()).toEqual([]);
     // A state that cannot be read is no state.
     db.prepare('UPDATE schedules SET goal = \'g\', tracking = \'{"status":"x"}\'').run();
     expect(new Store(reopen()).get(conv.id)!.schedule).toMatchObject({ goal: 'g' });
@@ -1941,6 +2231,28 @@ describe('the data folder lock', () => {
       child.kill('SIGKILL');
       await exited;
     }
+  });
+});
+
+describe('Store session grants', () => {
+  it("keeps what each CLI's session was made with across a restart, the newest of each CLI only", () => {
+    const store = new Store(db);
+    const muse = store.sessionGrants('muse', 3);
+    expect(muse.get('s-1')).toBeUndefined();
+    muse.set('s-1', 'g-edit');
+    store.sessionGrants('other', 3).set('s-1', 'g-other');
+    expect(muse.get('s-1')).toBe('g-edit');
+    // Made again under another grant: the newest is kept.
+    muse.set('s-1', 'g-read');
+    expect(muse.get('s-1')).toBe('g-read');
+    // A new server reads what the last one kept.
+    const reopened = new Store(reopen());
+    const after = reopened.sessionGrants('muse', 3);
+    expect(after.get('s-1')).toBe('g-read');
+    // Past the limit, the oldest of the CLI go, never another CLI's.
+    for (const id of ['s-2', 's-3', 's-4']) after.set(id, `g-${id}`);
+    expect(['s-1', 's-2', 's-3', 's-4'].map((id) => after.get(id))).toEqual([undefined, 'g-s-2', 'g-s-3', 'g-s-4']);
+    expect(reopened.sessionGrants('other', 3).get('s-1')).toBe('g-other');
   });
 });
 
@@ -2512,11 +2824,13 @@ describe('SettingsStore (SQLite)', () => {
     const blocker = join(dir, 'a-file');
     writeFileSync(blocker, '');
     const s = new SettingsStore(db);
-    s.setAgentHome(blocker); // a file: its subfolders cannot be made
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
+      s.setAgentHome(blocker); // a file: its subfolders cannot be made
       expect(s.env('codex').CODEX_HOME).toBe(join(blocker, 'codex'));
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not create'));
+      expect(s.env('codex').CODEX_HOME).toBe(join(blocker, 'codex'));
+      // Said once for each folder, not again on every run.
+      expect(warn.mock.calls.filter(([m]) => String(m).includes(`could not create ${join(blocker, 'codex')}`))).toHaveLength(1);
     } finally {
       warn.mockRestore();
     }
@@ -2660,6 +2974,185 @@ describe('SettingsStore (SQLite)', () => {
 });
 
 describe('SettingsStore accounts', () => {
+  it('names every account folder it keeps, where they are and were, and makes them before they sign in', () => {
+    const s = new SettingsStore(db);
+    const mode = (d: string) => statSync(d).mode & 0o777;
+    // No CLIs' own folder: the other accounts' folders in Harness Relay's data folder, made owner-only as each is added
+    // and recorded as Harness Relay's (beside those the file's earlier tests left there, recorded the first time).
+    s.makeSignInHomes();
+    const before = new Set(s.signInHomes());
+    const work = s.addAccount('claude', 'Work');
+    expect(s.signInHomes().filter((h) => !before.has(h))).toEqual([join(ACCOUNTS_DIR, `claude-${work}`)]);
+    expect(s.isAccountFolder(join(ACCOUNTS_DIR, `claude-${work}`))).toBe(true);
+    if (process.platform !== 'win32') expect(mode(join(ACCOUNTS_DIR, `claude-${work}`))).toBe(0o700);
+    // In the CLIs' own folder, each default account's too (not the open agents', which are no accounts), made as it is set.
+    const home = join(dir, 'agents');
+    s.setAgentHome(home);
+    for (const d of ['claude', 'codex', 'grok', `claude-${work}`]) {
+      expect(s.isAccountFolder(join(home, d)), d).toBe(true);
+      if (process.platform !== 'win32') expect(mode(join(home, d)), d).toBe(0o700);
+    }
+    expect(existsSync(join(home, 'opencode'))).toBe(false);
+    const second = s.addAccount('codex', 'Second');
+    expect(s.signInHomes()).toEqual(
+      expect.arrayContaining([join(home, 'claude'), join(home, 'codex'), join(home, `claude-${work}`), join(home, `codex-${second}`)]),
+    );
+    expect(s.signInHomes()).not.toContain(join(home, 'opencode'));
+    // Moved elsewhere: the folders where they were stay on the list.
+    const moved = join(dir, 'agents-moved');
+    s.setAgentHome(moved);
+    expect(s.signInHomes()).toEqual(expect.arrayContaining([join(home, 'claude'), join(moved, 'claude'), join(moved, `codex-${second}`)]));
+    // A removed account's copy left where the folder was: still on the list (Harness Relay made it). Nothing else there:
+    // a user's own `claude-code`, a folder named as an account's a run made (`grok-3c3c3c3c`), a copy of an account's
+    // folder (its files, not its identity), a link planted there pointing at a project; but the user's own link to an
+    // account folder, by both names (`protectedReads()` adds the real one).
+    s.removeAccount('codex', second);
+    expect(s.signInHomes()).toEqual(expect.arrayContaining([join(home, `codex-${second}`), join(ACCOUNTS_DIR, `claude-${work}`)]));
+    const project = join(dir, 'project');
+    mkdirSync(project);
+    const others = [
+      'notes',
+      'claude-Old Notes',
+      'opencode-1a2b3c4d',
+      'claude-code',
+      'codex-cli',
+      'grok-1',
+      'claude-1A2B3C4D',
+      'grok-3c3c3c3c',
+    ];
+    for (const d of others) mkdirSync(join(home, d), { recursive: true });
+    cpSync(join(home, 'claude'), join(home, 'claude-6f6f6f6f'), { recursive: true });
+    others.push('claude-6f6f6f6f');
+    if (process.platform !== 'win32') {
+      symlinkSync(project, join(home, 'codex-0badc0de'));
+      others.push('codex-0badc0de');
+      symlinkSync(join(home, 'grok'), join(home, 'grok-7a7a7a7a'));
+      expect(s.signInHomes()).toContain(join(home, 'grok-7a7a7a7a'));
+    }
+    for (const d of others) expect(s.signInHomes(), d).not.toContain(join(home, d));
+    expect(s.isAccountFolder(project)).toBe(false);
+    // As the server starts: one of the folders it makes, replaced by a link (to a project), is not recorded through it.
+    rmSync(join(moved, 'cursor'), { recursive: true, force: true });
+    if (process.platform !== 'win32') {
+      symlinkSync(project, join(moved, 'cursor'));
+      new SettingsStore(db).makeSignInHomes();
+      expect(new SettingsStore(db).signInHomes()).not.toContain(join(moved, 'cursor'));
+    }
+    // A folder gone while the server runs, made again (by the CLI, or now): recorded as it is now, as its account runs,
+    // a default account's in the CLIs' own folder alike.
+    for (const [folder, id] of [
+      [`claude-${work}`, work],
+      ['grok', ''],
+    ] as const) {
+      rmSync(join(moved, folder), { recursive: true, force: true });
+      mkdirSync(join(moved, folder));
+      expect(s.isAccountFolder(join(moved, folder)), folder).toBe(false);
+      s.env(id ? 'claude' : 'grok', id);
+      expect(s.isAccountFolder(join(moved, folder)), folder).toBe(true);
+    }
+    // The first time (an earlier version's folders, none recorded yet): those in the CLIs' own folder and the data
+    // folder's for accounts are recorded, removed accounts' copies among them (folders, not links); never one in a folder
+    // the CLIs' own folder has left, nor one made there later.
+    const upgradedDb = openDatabase(':memory:');
+    const earlier = join(dir, 'earlier');
+    const left = join(dir, 'left-before'); // a folder the CLIs' own folder was in before, as an earlier version recorded
+    upgradedDb.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?)').run('open_agent_roots', JSON.stringify([left]));
+    const upgraded = new SettingsStore(upgradedDb);
+    const [inRoot, inData, gone, inLeft] = [
+      join(earlier, 'grok-1a1a1a1a'),
+      join(ACCOUNTS_DIR, 'cursor-2b2b2b2b'),
+      join(earlier, 'codex-4d4d4d4d'),
+      join(left, 'codex-8e8e8e8e'),
+    ];
+    for (const d of [inRoot, inData, inLeft, join(earlier, 'claude'), join(left, 'claude')]) mkdirSync(d, { recursive: true });
+    if (process.platform !== 'win32') symlinkSync(project, gone);
+    upgraded.setAgentHome(earlier);
+    expect(upgraded.signInHomes()).toEqual(expect.arrayContaining([inRoot, inData, join(earlier, 'claude')]));
+    for (const d of [gone, inLeft, join(left, 'claude')]) expect(upgraded.signInHomes(), d).not.toContain(d);
+    mkdirSync(join(earlier, 'grok-5e5e5e5e'));
+    upgraded.makeSignInHomes();
+    expect(upgraded.signInHomes()).not.toContain(join(earlier, 'grok-5e5e5e5e'));
+    // The folders the CLIs' own folder was in before, but those in use now (compared as folders on disk, not by
+    // spelling alone, and never the data folder's own for open agents or accounts while those are in use).
+    const formerStore = new SettingsStore(openDatabase(':memory:'));
+    const [firstHome, secondHome] = [join(dir, 'former-1'), join(dir, 'former-2')];
+    formerStore.setAgentHome(firstHome);
+    formerStore.setAgentHome(secondHome);
+    expect(formerStore.formerAgentHomes()).toEqual([firstHome]);
+    formerStore.setAgentHome('');
+    expect(formerStore.formerAgentHomes()).toEqual([firstHome, secondHome]);
+    // Another spelling of the same folder (a link, or letter case on macOS/Windows) is not a former folder of itself,
+    // nor listed twice once moved on.
+    if (process.platform !== 'win32') {
+      const aliasStore = new SettingsStore(openDatabase(':memory:'));
+      const realFirst = join(dir, 'SameCase');
+      const linkFirst = join(dir, 'same-case-link');
+      mkdirSync(realFirst, { recursive: true });
+      symlinkSync(realFirst, linkFirst);
+      aliasStore.setAgentHome(linkFirst);
+      aliasStore.setAgentHome(realFirst);
+      expect(aliasStore.formerAgentHomes()).toEqual([]);
+      if (process.platform === 'darwin') {
+        aliasStore.setAgentHome(join(dir, 'samecase'));
+        expect(aliasStore.formerAgentHomes()).toEqual([]);
+      }
+      aliasStore.setAgentHome(secondHome);
+      expect(aliasStore.formerAgentHomes()).toEqual([linkFirst]);
+      // Non-existent folders beneath a symlinked parent (or different letter case on macOS) match via canonicalPath().
+      const goneStore = new SettingsStore(openDatabase(':memory:'));
+      goneStore.setAgentHome(join(linkFirst, 'not-created-yet'));
+      goneStore.setAgentHome(join(realFirst, 'not-created-yet'));
+      expect(goneStore.formerAgentHomes()).toEqual([]);
+      if (process.platform === 'darwin') {
+        goneStore.setAgentHome(join(realFirst, 'Not-Created-Yet'));
+        expect(goneStore.formerAgentHomes()).toEqual([]);
+      }
+    }
+    // Setting the CLIs' own folder to `<data>/agent-homes` (or `<data>/accounts`) and later clearing it never lists
+    // the open agents' or accounts' current homes as a former folder to delete.
+    const dataHomesStore = new SettingsStore(openDatabase(':memory:'));
+    dataHomesStore.setAgentHome(OPEN_HOMES_DIR);
+    dataHomesStore.setAgentHome(ACCOUNTS_DIR);
+    dataHomesStore.setAgentHome('');
+    expect(dataHomesStore.formerAgentHomes()).toEqual([]);
+    // What is recorded: a folder's inode and birth time, never its device number, which a remount or a restored volume
+    // can change (every folder recorded before would then be forgotten).
+    const kept = join(dir, 'kept-across-remount');
+    mkdirSync(kept);
+    const st = statSync(kept, { bigint: true });
+    const recordedDb = openDatabase(':memory:');
+    recordedDb
+      .prepare('INSERT INTO app_settings (key, value) VALUES (?, ?)')
+      .run('account_folders', JSON.stringify([`${st.ino}:${st.birthtimeNs}`]));
+    expect(new SettingsStore(recordedDb).isAccountFolder(kept)).toBe(true);
+    // A new install records the first time too, even with nothing to record: a folder made in the data folder's for
+    // accounts later (by a run, say) is never taken for an earlier version's.
+    // (The file's earlier tests' folders moved aside meanwhile: none to record.)
+    renameSync(ACCOUNTS_DIR, `${ACCOUNTS_DIR}.aside`);
+    try {
+      const freshDb = openDatabase(':memory:');
+      new SettingsStore(freshDb).makeSignInHomes();
+      const later = join(ACCOUNTS_DIR, 'copilot-9f9f9f9f');
+      mkdirSync(later, { recursive: true });
+      const restarted = new SettingsStore(freshDb);
+      restarted.makeSignInHomes();
+      expect(restarted.signInHomes()).not.toContain(later);
+    } finally {
+      rmSync(ACCOUNTS_DIR, { recursive: true, force: true });
+      renameSync(`${ACCOUNTS_DIR}.aside`, ACCOUNTS_DIR);
+    }
+    // Never a default account's usual home, the user's own CLI's.
+    for (const usual of ['.claude', '.codex', '.grok', '.copilot']) expect(s.signInHomes()).not.toContain(join(homedir(), usual));
+    // A CLIs' own folder that is the data folder's own for accounts: the default accounts' there too.
+    s.setAgentHome(ACCOUNTS_DIR);
+    expect(s.signInHomes()).toEqual(expect.arrayContaining([join(ACCOUNTS_DIR, 'claude'), join(ACCOUNTS_DIR, `claude-${work}`)]));
+    // One a CLI's sandbox would read as a pattern (set before Settings refused it): on the list all the same, for
+    // Harness Relay's own sandbox, which takes it as a name (a CLI's run leaves it out: `runProtectedPaths()`).
+    const pattern = join(dir, 'agents [work]');
+    s.setAgentHome(pattern);
+    expect(s.signInHomes()).toEqual(expect.arrayContaining([join(pattern, 'claude'), join(home, 'claude')]));
+  });
+
   it("gives each account besides a CLI's default one its own home and its own key, and keeps them", () => {
     vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-from-the-shell');
     vi.stubEnv('CLAUDE_CONFIG_DIR', '/users/me/.claude');
@@ -2745,6 +3238,25 @@ describe('SettingsStore accounts', () => {
       ANTHROPIC_API_KEY: 'sk-ant-shell',
       ANTHROPIC_AUTH_TOKEN: 'shell-bearer',
       CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat-shell',
+      // Claude Code's other sign-ins: a profile of Anthropic's, and workload identity federation.
+      ANTHROPIC_PROFILE: 'work',
+      ANTHROPIC_CONFIG_DIR: join(dir, 'anthropic-config'),
+      ANTHROPIC_FEDERATION_RULE_ID: 'fdrl_shell',
+      ANTHROPIC_ORGANIZATION_ID: 'org-shell',
+      ANTHROPIC_WORKSPACE_ID: 'wrkspc-shell',
+      ANTHROPIC_SERVICE_ACCOUNT_ID: 'svac-shell',
+      ANTHROPIC_IDENTITY_TOKEN: 'jwt-shell',
+      ANTHROPIC_IDENTITY_TOKEN_FILE: join(dir, 'token.jwt'),
+      // Its other model providers: every switch to one (a newer version's too), their keys; and a tool's switch.
+      CLAUDE_CODE_USE_BEDROCK: '1',
+      CLAUDE_CODE_USE_ANTHROPIC_AWS: '1',
+      CLAUDE_CODE_USE_SOMETHING_NEW: '1',
+      CLAUDE_CODE_USE_POWERSHELL_TOOL: '1',
+      AWS_BEARER_TOKEN_BEDROCK: 'bedrock-shell',
+      ANTHROPIC_FOUNDRY_API_KEY: 'foundry-shell',
+      ANTHROPIC_FOUNDRY_AUTH_TOKEN: 'foundry-token-shell',
+      ANTHROPIC_AWS_API_KEY: 'aws-shell',
+      CLAUDE_CODE_OAUTH_REFRESH_TOKEN: 'refresh-shell',
       CODEX_API_KEY: 'codex-shell',
       OPENAI_API_KEY: 'sk-openai-shell',
       XAI_API_KEY: 'xai-shell',
@@ -2763,15 +3275,73 @@ describe('SettingsStore accounts', () => {
         );
       // The default accounts keep the credentials the server was started with that are their own
       // (another provider's keys are withheld from every account: test/agent-env.test.ts).
-      expect(pick(s.env('claude'))).toEqual({
-        ANTHROPIC_API_KEY: 'sk-ant-shell',
-        ANTHROPIC_AUTH_TOKEN: 'shell-bearer',
-        CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat-shell',
-      });
-      expect(pick(s.env('codex'))).toEqual({ CODEX_API_KEY: 'codex-shell', OPENAI_API_KEY: 'sk-openai-shell' });
-      // The others: nothing that would sign them in as someone else, only their own key.
+      const anthropic = Object.fromEntries(Object.entries(inherited).filter(([k]) => !/^(CODEX|OPENAI|XAI)_/.test(k)));
+      expect(pick(s.env('claude'))).toEqual(anthropic);
+      // Another CLI's: no Anthropic key or token (withheld, test/agent-env.test.ts); what is not one stays.
+      const notKeys = Object.fromEntries(Object.entries(anthropic).filter(([k]) => !(MODEL_KEY_VARS as readonly string[]).includes(k)));
+      expect(pick(s.env('codex'))).toEqual({ CODEX_API_KEY: 'codex-shell', OPENAI_API_KEY: 'sk-openai-shell', ...notKeys });
+      // The others: nothing that would sign them in as someone else, only their own key; a Claude Code
+      // account its own Anthropic config folder, where Claude Code looks for the profile it signs in with.
       const others = (['claude', 'codex', 'grok'] as const).map((p) => [p, pick(s.env(p, ids[p]))]);
-      expect(Object.fromEntries(others)).toEqual({ claude: {}, codex: {}, grok: { XAI_API_KEY: 'xai-own-key' } });
+      expect(Object.fromEntries(others)).toEqual({
+        claude: { ANTHROPIC_CONFIG_DIR: join(dir, 'agents', `claude-${ids.claude}`, 'anthropic'), CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' },
+        codex: notKeys,
+        grok: { ...notKeys, XAI_API_KEY: 'xai-own-key' },
+      });
+      // Nothing of the environment signs a Claude Code account in, as the default one's sign-in order has it.
+      expect(envSignIn('claude', s.env('claude'))).toBe('CLAUDE_CODE_USE_BEDROCK');
+      expect(envSignIn('claude', s.env('claude', ids.claude))).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("gives the default Claude Code account in the CLIs' own folder an Anthropic config folder of its own, unless the environment names one or a profile", () => {
+    for (const k of ['ANTHROPIC_CONFIG_DIR', 'ANTHROPIC_PROFILE']) vi.stubEnv(k, '');
+    try {
+      const s = new SettingsStore(db);
+      // In the user's own home (`~/.claude`): the user's own Anthropic folder, as Claude Code takes it.
+      expect(s.env('claude').ANTHROPIC_CONFIG_DIR).toBe('');
+      // In Harness Relay's: its own, as its sign-in is.
+      s.setAgentHome(join(dir, 'agents'));
+      expect(s.env('claude').ANTHROPIC_CONFIG_DIR).toBe(join(dir, 'agents', 'claude', 'anthropic'));
+      // Unless the server's environment names a folder, or a profile, for it (spaces name none).
+      vi.stubEnv('ANTHROPIC_PROFILE', ' ');
+      expect(s.env('claude').ANTHROPIC_CONFIG_DIR).toBe(join(dir, 'agents', 'claude', 'anthropic'));
+      vi.stubEnv('ANTHROPIC_PROFILE', 'work');
+      expect(s.env('claude').ANTHROPIC_CONFIG_DIR).toBe('');
+      vi.stubEnv('ANTHROPIC_PROFILE', '');
+      vi.stubEnv('ANTHROPIC_CONFIG_DIR', join(dir, 'mine'));
+      expect(s.env('claude').ANTHROPIC_CONFIG_DIR).toBe(join(dir, 'mine'));
+      // Another CLI keeps what the server's environment has: no sign-in of its own.
+      expect(s.env('codex').ANTHROPIC_CONFIG_DIR).toBe(join(dir, 'mine'));
+      vi.stubEnv('ANTHROPIC_CONFIG_DIR', '');
+      expect(s.env('codex').ANTHROPIC_CONFIG_DIR).toBe('');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  // Windows' variable names are the same in any letter case, and the copy of the environment keeps the
+  // spelling they had.
+  it.skipIf(process.platform !== 'win32')("leaves a credential out of another account's environment in any letter case", () => {
+    vi.stubEnv('Anthropic_Profile', 'work');
+    vi.stubEnv('anthropic_api_key', 'sk-ant-shell');
+    vi.stubEnv('Claude_Code_Use_Bedrock', '1');
+    vi.stubEnv('ClaudeCode', '1');
+    try {
+      const s = new SettingsStore(db);
+      const work = s.addAccount('claude', 'Work');
+      const names = (env: NodeJS.ProcessEnv) => Object.keys(env).map((k) => k.toUpperCase());
+      expect(names(s.env('claude'))).toEqual(expect.arrayContaining(['ANTHROPIC_PROFILE', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_USE_BEDROCK']));
+      for (const k of ['ANTHROPIC_PROFILE', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_USE_BEDROCK'])
+        expect(names(s.env('claude', work))).not.toContain(k);
+      // Claude Code's nesting variables, and an open agent's inherited keys, alike.
+      expect(names(s.env('claude'))).not.toContain('CLAUDECODE');
+      expect(names(s.env('opencode'))).not.toContain('ANTHROPIC_API_KEY');
+      // Cursor's key, however it is spelled, keeps its sign-in to the run.
+      vi.stubEnv('Cursor_Api_Key', 'key_shell');
+      expect(s.env('cursor').AGENT_CLI_CREDENTIAL_STORE).toBe('memory');
     } finally {
       vi.unstubAllEnvs();
     }
@@ -2795,6 +3365,10 @@ describe('SettingsStore accounts', () => {
       s.updateAccount('cursor', '', { apiKey: 'key_default' });
       expect(s.env('cursor')).toMatchObject({ CURSOR_API_KEY: 'key_default', AGENT_CLI_CREDENTIAL_STORE: 'memory' });
       s.updateAccount('cursor', '', { apiKey: null });
+      // Even a key of spaces, whatever Cursor makes of it.
+      vi.stubEnv('CURSOR_API_KEY', '  ');
+      expect(store()).toBe('memory');
+      vi.stubEnv('CURSOR_API_KEY', '');
       vi.stubEnv('CURSOR_AUTH_TOKEN', 'shell-token');
       expect(store()).toBe('memory');
       // The server's own credentials are the default account's only.
@@ -3100,6 +3674,48 @@ describe('Store schedules', () => {
     again.saveMessage(conv.id, later, true);
     expect(listed(again).blocked).toBeUndefined();
     expect(listed(new Store(reopen())).blocked).toBeUndefined();
+  });
+
+  it('lists what a task waiting for review did not pass on, as its review note says, from memory and after a restart', () => {
+    let store = new Store(db);
+    const conv = sampleConversation();
+    store.create(conv);
+    const add = (m: ChatMessage) => {
+      store.get(conv.id)!.messages.push(m);
+      store.saveMessage(conv.id, m, true);
+    };
+    const note = (id: string, part: Extract<MessagePart, { type: 'text' }>): ChatMessage => ({
+      id,
+      author: { kind: 'system' },
+      createdAt: 1,
+      parts: [part],
+      status: 'done',
+    });
+    const listed = () => {
+      const liveSummary = store.list(() => false).find((c) => c.id === conv.id)!;
+      store = new Store(reopen());
+      const storedSummary = store.list(() => false).find((c) => c.id === conv.id)!;
+      return [liveSummary.reviewUndone, storedSummary.reviewUndone];
+    };
+    add({ ...agentMsg, id: 'reply' });
+    add(note('review', { type: 'text', text: 'Waits for your review.', handBack: 'task-review', undone: 2 }));
+    expect(listed()).toEqual([2, 2]);
+    // Kept with the note.
+    expect(store.get(conv.id)!.messages.at(-1)!.parts).toEqual([
+      { type: 'text', text: 'Waits for your review.', handBack: 'task-review', undone: 2 },
+    ]);
+    // Approved: the note says so, and nothing waits.
+    const approved = note('review', { type: 'text', text: 'You approved it.', approved: true });
+    store.get(conv.id)!.messages.splice(-1, 1, approved);
+    store.saveMessage(conv.id, approved, true);
+    expect(listed()).toEqual([undefined, undefined]);
+    expect(store.get(conv.id)!.messages.at(-1)!.parts).toEqual([{ type: 'text', text: 'You approved it.', approved: true }]);
+    // A count on another hand-back, or one that is not a count: none.
+    add(note('limit', { type: 'text', text: 'Back to you.', handBack: 'relay', undone: 3 }));
+    expect(listed()).toEqual([undefined, undefined]);
+    add({ ...agentMsg, id: 'later' });
+    add(note('odd', { type: 'text', text: 'Waits.', handBack: 'task-review', undone: 1.5 }));
+    expect(listed()).toEqual([undefined, undefined]);
   });
 
   it('lists a conversation Relay handed back at one of its limits as needing the user, from memory and after a restart, until a message or a reply', () => {
@@ -3500,5 +4116,245 @@ describe('Store schedules', () => {
     const migrated = new Store(reopen()).get(conv.id)!.schedule!;
     expect(migrated.newChat).toBe(false);
     expect(migrated.lastChatId).toBeUndefined();
+  });
+
+  it('migrates schema 75 (task_messages.from_permission), snapshots sender permission, preserves it on release, fails closed on NULL, and isolates newer agent messages after user wakes', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g75', name: 'Schema 75' });
+    store.setTaskGroup('g75', true, 'Verify from_permission');
+    const mk = (id: string, title: string, permission: 'read-only' | 'edit' | 'full') => {
+      const c = sampleConversation();
+      c.id = id;
+      c.title = title;
+      c.settings.permission = permission;
+      store.create(c);
+      store.moveToGroup(id, 'g75');
+      return c;
+    };
+    const fullSender = mk('s-full', 'Full sender', 'full');
+    const editSender = mk('s-edit', 'Edit sender', 'edit');
+    const roSender = mk('s-ro', 'RO sender', 'read-only');
+    mk('recv-1', 'Receiver 1', 'full');
+    mk('recv-2', 'Receiver 2', 'full');
+    mk('recv-3', 'Receiver 3', 'full');
+
+    // 1. Rewind to schema 74, insert a pre-migration row (no from_permission column), and re-run migration 75.
+    db.exec(`${UNDO_SCHEMA_75}; PRAGMA user_version = 74;`);
+    db.prepare(
+      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, text, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run('legacy-existing', 'g75', fullSender.id, 'Full sender', 'Claude', 'recv-1', 'Receiver 1', 'Pre-migration from full sender', 100);
+    db.prepare(
+      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, to_conversation_id, to_title, text, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run('legacy-deleted', 'g75', 'deleted-conv', 'Deleted', 'Claude', 'recv-2', 'Receiver 2', 'Pre-migration from deleted sender', 101);
+
+    const migrated = new Store(reopen());
+    // Fail-closed: pre-migration NULL from_permission MUST be treated as read-only even if the sender currently has full permission.
+    const wake1 = migrated.pendingTaskWake('recv-1')!;
+    expect(wake1.senderPermissions).toEqual(['read-only']);
+    expect(wake1.lowestSenderPermission).toBe('read-only');
+    // Fail-closed for deleted sender too.
+    const wake2 = migrated.pendingTaskWake('recv-2')!;
+    expect(wake2.senderPermissions).toEqual(['read-only']);
+    expect(wake2.lowestSenderPermission).toBe('read-only');
+
+    // 2. addTaskMessage snapshots sender permission; held release via sendOut preserves from_permission even after sender edits.
+    const hold = migrated.holdSending(editSender.id);
+    const heldMsg = migrated.addTaskMessage('g75', {
+      from: { threadId: editSender.id, title: 'Edit sender', name: 'Claude' },
+      to: { threadId: 'recv-3', title: 'Receiver 3' },
+      text: 'Held edit message',
+      held: true,
+    });
+    expect(heldMsg.fromPermission).toBe('edit');
+    // Escalate sender before release: released message must keep snapshotted 'edit'.
+    const curEdit = migrated.get(editSender.id)!;
+    curEdit.settings.permission = 'full';
+    migrated.saveMeta(curEdit);
+    migrated.releaseSending(hold);
+    migrated.releaseTaskMessages('g75', editSender.id);
+    const wake3 = migrated.pendingTaskWake('recv-3')!;
+    expect(wake3.senderPermissions).toEqual(['edit']);
+    expect(wake3.lowestSenderPermission).toBe('edit');
+
+    // 3. User board message U1 followed by newer read-only agent message M2: newerAgentPermissions captures M2 only.
+    migrated.addTaskMessage('g75', { to: { threadId: 'recv-3', title: 'Receiver 3' }, text: 'User send U1' });
+    const afterU1 = migrated.pendingTaskWake('recv-3')!;
+    expect(afterU1.request).toBeDefined();
+    expect(afterU1.newerAgentPermissions).toEqual([]);
+    migrated.addTaskMessage('g75', {
+      from: { threadId: roSender.id, title: 'RO sender', name: 'Claude' },
+      to: { threadId: 'recv-3', title: 'Receiver 3' },
+      text: 'Newer RO message M2',
+    });
+    const afterM2 = migrated.pendingTaskWake('recv-3')!;
+    expect(afterM2.request).toBeDefined();
+    expect(afterM2.senderPermissions).toEqual(['read-only', 'edit']);
+    expect(afterM2.newerAgentPermissions).toEqual(['read-only']);
+    expect(afterM2.lowestSenderPermission).toBe('read-only');
+  });
+
+  it('migrates schema 75 to 76 (task_cards.evidence, task_messages.handoff, conversation_agents.permission, preset_agents.permission)', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g76', name: 'Schema 76' });
+    store.setTaskGroup('g76', true, 'Verify schema 76');
+    const conv = sampleConversation();
+    conv.id = 'c76';
+    store.create(conv);
+    store.moveToGroup(conv.id, 'g76');
+    store.savePreset({
+      id: 'p76',
+      name: 'Preset 76',
+      agents: [{ id: 'pa1', name: 'Reviewer', provider: 'claude', role: 'review' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit' },
+    });
+
+    // Rewind to schema 75 and re-run migrations 76..77 cleanly.
+    db.exec(`${UNDO_SCHEMA_76} PRAGMA user_version = 75;`);
+    const migrated = new Store(reopen());
+    const c = migrated.get('c76')!;
+    c.agents[0]!.permission = 'read-only';
+    migrated.saveMeta(c);
+    expect(new Store(db).get('c76')!.agents[0]!.permission).toBe('read-only');
+
+    const card = migrated.addTaskCard('g76', {
+      title: 'Migrated card',
+      status: 'done',
+      threadId: 'c76',
+      author: { kind: 'agent', name: 'Claude', threadId: 'c76' },
+    })!;
+    expect(card.evidence?.kind).toBe('self-reported');
+    const msg = migrated.addTaskMessage('g76', {
+      from: { threadId: 'c76', title: c.title, name: 'Claude' },
+      fromPermission: 'read-only',
+      text: 'Handoff',
+      handoff: { owner: 'c76', artifact: 'abc123456789', artifactVerified: true, changedFiles: 2 },
+    });
+    expect(msg.handoff?.artifactVerified).toBe(true);
+    expect(msg.fromPermission).toBe('read-only');
+    // Preset permission column round-trips cleanly after schema 76 migration too.
+    migrated.savePreset({
+      id: 'p76',
+      name: 'Preset 76',
+      agents: [{ id: 'pa1', name: 'Reviewer', provider: 'claude', role: 'review', permission: 'read-only' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit' },
+    });
+    expect(migrated.listPresets().find((p) => p.id === 'p76')?.agents[0]?.permission).toBe('read-only');
+  });
+
+  it('upgrades cleanly from schema 76 to schema 77 preserving existing rows and enabling hierarchical budget storage', () => {
+    const store = new Store(db);
+    const group = { id: 'g-mig-77', name: 'Mig 77 Project' };
+    store.createGroup(group);
+    store.setTaskGroup(group.id, true, 'Keep running', Date.now());
+    const conv = { ...sampleConversation(), id: 'c-mig-77', schedule: { ...schedule, text: 'daily check' } };
+    store.create(conv);
+    store.moveToGroup(conv.id, group.id);
+    store.saveSchedule(conv);
+    const reply: ChatMessage = {
+      id: 'm-mig-77',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Builder',
+      provider: 'claude',
+      createdAt: Date.now(),
+      status: 'done',
+      parts: [{ type: 'text', text: 'before upgrade' }],
+      meta: { costUsd: 0.42, inputTokens: 1000, outputTokens: 250 },
+    };
+    conv.messages.push(reply);
+    store.saveMessage(conv.id, reply, true);
+
+    // Rewind to schema 76 (removing migration 77 columns & index)
+    db.exec(`${UNDO_SCHEMA_77} PRAGMA user_version = 76;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(76);
+
+    // Reopen to trigger migration 76 -> 77
+    const upgraded = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(77);
+    // Index exists
+    const idx = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'messages_by_schedule'").get() as
+      { name: string } | undefined;
+    expect(idx?.name).toBe('messages_by_schedule');
+
+    // Pre-existing data intact & usage queries work immediately
+    const loaded = upgraded.get(conv.id)!;
+    expect(loaded.budget).toBeUndefined();
+    expect(loaded.schedule?.budget).toBeUndefined();
+    expect(upgraded.getGroup(group.id)?.task?.budget).toBeUndefined();
+    expect(upgraded.conversationUsage(conv.id)).toEqual({
+      costUsd: 0.42,
+      totalTokens: 1250,
+      costReportedReplies: 1,
+      costUnreportedReplies: 0,
+    });
+
+    // New budget columns & schedule_id round-trip cleanly after migration
+    loaded.budget = { maxCostUsd: 2.5, maxTokens: 50_000 };
+    upgraded.saveMeta(loaded);
+    upgraded.setTaskGroup(group.id, true, 'Keep running', Date.now(), { budget: { maxCostUsd: 10 } });
+    loaded.schedule = { ...loaded.schedule!, budget: { maxCostUsd: 1.5 } };
+    upgraded.saveSchedule(loaded);
+    const taggedReply: ChatMessage = {
+      ...reply,
+      id: 'm-mig-77-sched',
+      scheduleId: loaded.schedule.id,
+      meta: { costUsd: 0.25, inputTokens: 400, outputTokens: 100 },
+    };
+    loaded.messages.push(taggedReply);
+    upgraded.saveMessage(loaded.id, taggedReply, true);
+
+    const again = new Store(reopen());
+    expect(again.get(conv.id)?.budget).toEqual({ maxCostUsd: 2.5, maxTokens: 50_000 });
+    expect(again.getGroup(group.id)?.task?.budget).toEqual({ maxCostUsd: 10 });
+    expect(again.get(conv.id)?.schedule?.budget).toEqual({ maxCostUsd: 1.5 });
+    expect(again.scheduleUsage(loaded.schedule.id!)).toEqual({
+      costUsd: 0.25,
+      totalTokens: 500,
+      costReportedReplies: 1,
+      costUnreportedReplies: 0,
+    });
+  });
+
+  it('upgrades cleanly from schema 77 to schema 78 and persists per-account defaultLimits across restarts', () => {
+    const settings = new SettingsStore(db);
+    settings.updateAccount('claude', '', { defaultModel: 'sonnet' });
+    const extraId = settings.addAccount('claude', 'Work');
+    settings.updateAccount('claude', extraId, { defaultModel: 'opus' });
+
+    // Rewind to schema 77 (dropping migration 78 columns)
+    db.exec(`${UNDO_SCHEMA_78} PRAGMA user_version = 77;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(77);
+
+    // Reopen to trigger migration 77 -> 78
+    const upgraded = new SettingsStore(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(78);
+    expect(upgraded.defaultModel('claude', '')).toBe('sonnet');
+    expect(upgraded.defaultModel('claude', extraId)).toBe('opus');
+    expect(upgraded.defaultLimits('claude', '')).toBeUndefined();
+    expect(upgraded.defaultLimits('claude', extraId)).toBeUndefined();
+
+    // Save defaultLimits on default account, extra account, and open agent (goose)
+    upgraded.updateAccount('claude', '', { defaultLimits: { usd: 2.5 } });
+    upgraded.updateAccount('claude', extraId, { defaultLimits: { usd: 10 } });
+    upgraded.updateAccount('goose', '', { defaultLimits: { steps: 40 } });
+    // Unsupported provider ignores defaultLimits cleanly
+    upgraded.updateAccount('codex', '', { defaultLimits: { usd: 5 } });
+
+    const reloaded = new SettingsStore(reopen());
+    expect(reloaded.defaultLimits('claude', '')).toEqual({ usd: 2.5 });
+    expect(reloaded.defaultLimits('claude', extraId)).toEqual({ usd: 10 });
+    expect(reloaded.defaultLimits('goose', '')).toEqual({ steps: 40 });
+    expect(reloaded.defaultLimits('codex', '')).toBeUndefined();
+
+    const claudeView = reloaded.view().providers.find((p) => p.provider === 'claude')!;
+    expect(claudeView.accounts[0]?.defaultLimits).toEqual({ usd: 2.5 });
+    expect(claudeView.accounts[1]?.defaultLimits).toEqual({ usd: 10 });
+
+    // Clearing defaultLimits with null persists cleanly
+    reloaded.updateAccount('claude', '', { defaultLimits: null });
+    const cleared = new SettingsStore(reopen());
+    expect(cleared.defaultLimits('claude', '')).toBeUndefined();
+    expect(cleared.defaultLimits('claude', extraId)).toEqual({ usd: 10 });
   });
 });

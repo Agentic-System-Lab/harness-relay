@@ -1,6 +1,15 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
-import type { CliInstallBlock, OAuthUse, Permission, FileNameProblem, JobStatus, RunErrorKind } from '../shared/types';
+import type {
+  BudgetCheckHit,
+  CliInstallBlock,
+  OAuthUse,
+  Permission,
+  FileNameProblem,
+  HandBackReason,
+  JobStatus,
+  RunErrorKind,
+} from '../shared/types';
 import {
   FIXED_COMMAND_NEWS,
   INTERACTIVE_LIMITS,
@@ -11,6 +20,7 @@ import {
   type Lang,
 } from '../shared/types';
 import { refusedHostsToTell } from '../shared/handoffs';
+import type { EventRefusal } from '../shared/schedule';
 
 /*
  * Language of user-facing server text (errors, system notes, adapter messages).
@@ -633,6 +643,8 @@ const zhTW = {
   copilotRejectedMode: (err: string) => `Copilot 無法切換到 agent 模式，或照權限設定 allow-all：${err}`,
   copilotSignIn: (err: string) => `Copilot 尚未登入（${err}）。請到「設定」的 Copilot 登入 GitHub，或設定 GitHub token。`,
   copilotConfigFailed: (err: string) => `無法替這一輪準備 Copilot 的設定：${err}`,
+  copilotCreditLimitTooOld: (version: string, from: string) =>
+    `Copilot ${version} 不會遵守這位成員的 AI 點數上限（要 ${from} 起才會），所以這一輪沒有開始。請更新它，或到「設定 → Copilot」安裝新版，也可以在團隊設定移除這個上限。`,
   copilotSandbox: (problem: string) =>
     `這一輪沒有開始：Copilot 的沙箱不是 Harness Relay 設定的樣子（${problem}），所以低於完整權限時它的指令不能執行。請更新 Copilot CLI，確認這台電腦能執行它的沙箱（Linux 需要 bubblewrap 等工具），或改用完全存取。`,
   copilotKeptWritable: (dir: string) =>
@@ -702,8 +714,11 @@ const zhTW = {
     confirm: (_agent?: string) => '首席成員設計好團隊了，等你確認',
     answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
     blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
-    handback: (_agent?: string) => '團隊到了上限，交還給你',
+    handback: (_agent?: string, reason?: HandBackReason): string =>
+      reason === 'task-review' ? '任務完成了，等你審核' : reason === 'budget' ? '已達預算上限，交還給你' : '團隊到了上限，交還給你',
     adjustments: (_agent?: string) => '首席成員建議調整任務',
+    auth: (agent?: string) => (agent ? `${agent} 的登入已過期，請前往設定重新登入` : '有 CLI 帳號的登入已過期，請前往設定重新登入'),
+    reminder: '提醒：還在等你回答',
     testTitle: 'Harness Relay',
     testBody: '通知已開啟：成員回覆完或需要你的時候，會在這裡通知你。',
   },
@@ -717,7 +732,9 @@ const zhTW = {
   pushTaken: '這個推播訂閱屬於另一個已登入的瀏覽器。',
   pushGone: '瀏覽器的推播服務說這個訂閱已經不存在：請重新訂閱。',
   cwdHoldsAgents: (dir: string, folder: string) =>
-    `資料夾「${dir}」包含或位於「${folder}」，那裡的檔案決定成員怎麼執行（家目錄裡的設定、CLI 自己的資料夾或它的程式）。在「允許修改檔案」下，成員不經詢問就能修改這些檔案，也就能繞過自己的沙箱。請改用專案的資料夾，或唯讀模式。`,
+    `資料夾「${dir}」包含、位於或經由連結通往「${folder}」，那裡的檔案決定成員怎麼執行（家目錄裡的設定、CLI 自己的資料夾或它的程式）。在「允許修改檔案」下，成員不經詢問就能修改這些檔案，也就能繞過自己的沙箱。請改用專案的資料夾，或唯讀模式。`,
+  cwdHoldsFormerAgents: (dir: string, folder: string) =>
+    `資料夾「${dir}」包含、位於或經由連結通往「${folder}」，那是各 CLI 自己的資料夾以前待過的地方（或留下的帳號資料夾），裡面可能還留著各帳號的登入狀態與設定。在「允許修改檔案」下，成員不經詢問就能搬動或修改它們。不需要它時，刪除「${folder}」即可解除這個限制；否則請改用其他資料夾，或改用唯讀模式。`,
   protectedPattern: (path: string) =>
     `Harness Relay 無法保護「${path}」：它的名稱含有 *、? 或 [，成員的沙箱會把它當成樣式。請改名或搬到別處，或改用完全存取。`,
   grokSettingsChanged: (names: string) =>
@@ -791,6 +808,10 @@ const zhTW = {
     `Cline 的模型來源「${where}」拒絕了 API key：${e}。請到「設定 → 成員 → 模型連線」檢查這把 key。`,
   clineBadModel: (model: string, where: string, e: string) =>
     `模型來源「${where}」沒有 Cline 要用的模型「${model}」：${e}。請改選這個來源提供的模型。`,
+  clineBadEffort: (model: string, effort: string | undefined, e: string) =>
+    effort
+      ? `模型「${model}」不接受 Cline 送出的推理強度「${effort}」：${e}。請在團隊設定為這位成員改選推理強度，或改用別的模型。`
+      : `模型「${model}」不接受關閉思考（成員沒有設定推理強度時，Cline 會要求關閉）：${e}。請在團隊設定為這位成員選一個推理強度，或改用別的模型。`,
   clineUnreachable: (where: string, e: string) =>
     `Cline 連不上模型來源「${where}」：${e}。請確認端點正在執行、網址正確（設定 → 成員 → 模型連線）。`,
   clineFailed: (e: string) => `Cline 沒有完成這一輪：${e}`,
@@ -1029,6 +1050,14 @@ const zhTW = {
   appliedTeamNote: (files: number) =>
     `已把團隊在這個對話 worktree 裡的修改套用到資料夾（${files} 個檔案，尚未 commit）。之後團隊會回到資料夾裡工作，除非那時有別的對話正在修改它。`,
   noChanges: '這則訊息沒有檔案修改',
+  budgetReached: (hit: BudgetCheckHit) => {
+    const scope = hit.scope === 'conversation' ? '這段對話' : hit.scope === 'project' ? '這個專案' : '這個自動任務';
+    const detail =
+      hit.metric === 'costUsd'
+        ? `$${hit.used.toFixed(2)} / $${hit.limit.toFixed(2)} USD`
+        : `${hit.used.toLocaleString('zh-TW')} / ${hit.limit.toLocaleString('zh-TW')} tokens`;
+    return `${scope}已達軟預算上限（${detail}），團隊先停在這裡交還給你。請到設定調高或移除預算上限後再繼續。`;
+  },
   relayLimit: (hops: number) => `已達接力上限（${hops} 棒），交還給你。可按「讓團隊繼續」接著做。`,
 
   // Team checks
@@ -1058,6 +1087,30 @@ const zhTW = {
   taskWakeMessage: (name: string) => `專案「${name}」有傳給這個對話的新訊息：請先讀，再接著處理。`,
   taskWakeLimit: (n: number) =>
     `其他任務已連續自動觸發這個任務 ${n} 次，為避免無限循環先暫停交還給你。新傳來的專案訊息會先保留，可按「立即處理待讀訊息」或傳訊息讓團隊繼續。`,
+  taskWakePermission: (sender: Permission, receiver: Permission) =>
+    `權限較低的任務（${zhTW.permission[sender]}）傳來了專案訊息，因此不會自動啟動這個「${zhTW.permission[receiver]}」任務，已交還給你確認。確認訊息無誤後，可按「立即處理待讀訊息」或直接回覆讓團隊處理。`,
+  // A reply's project blocks not sent or applied (`TaskUndone`): its writer asked again in the same reply, or told later.
+  taskUndoneAsked: (agent: string, n: number) =>
+    `這則回覆寫給專案的內容有 ${n} 項沒有送出或套用，原因寫在這則回覆的專案卡片上；Harness Relay 已請 @${agent} 重寫。`,
+  taskUndone: (agent: string, n: number) =>
+    `@${agent} 的這則回覆寫給專案的內容有 ${n} 項沒有送出或套用，原因寫在這則回覆的專案卡片上。@${agent} 下一回合會知道；要現在重寫，直接在這裡說。`,
+  // A project's task review (`TaskReview` `manual`, `Orchestrator.taskRunEnded()`)
+  taskReview: {
+    // `untold`: the project blocks its replies did not send or apply since its last approval (`outstandingBlocks()`), which
+    // approving goes on without.
+    note: (held: number, waiting: number, untold = 0) => {
+      const next = [held ? `它給其他任務的 ${held} 則訊息才會送出` : '', waiting ? `依賴它的 ${waiting} 個任務才會開始` : '']
+        .filter(Boolean)
+        .join('，');
+      const lost = untold
+        ? `它寫給專案的內容有 ${untold} 項沒有送出或套用（原因寫在回覆的專案卡片上），確認後專案會在沒有這些內容的情況下往下進行。`
+        : '';
+      return `這個任務完成了，等你審核。${lost}看過結果沒問題就按「確認，往下進行」${next ? `：${next}` : '，專案才往下進行'}。要${untold ? '它重寫這些內容或' : ''}修改的話，直接在這裡說。`;
+    },
+    approved: '你確認了這個任務的結果，專案往下進行。',
+    gone: '這個任務沒有在等你審核。',
+    started: '這個任務已經開始了。',
+  },
   checksAutoFixLimit: (n: number) => `團隊檢查自動修正 ${n} 次後仍未通過，交還給你。可在檢查卡片上請成員修正或略過，或傳一則訊息給團隊。`,
   checksPreviewNoApp: '這次沒有任何一輪做出或修改應用程式。',
   checksScheduleFailed: '團隊檢查未通過',
@@ -1159,10 +1212,47 @@ const zhTW = {
   defaultModelLabel: '預設模型',
   defaultAccountLabel: '預設帳號',
   resumedAfterRestart: (names: string[]) => `Harness Relay 停止時團隊正在回覆，現在接著做：${names.join('、')}。`,
+  cutOffAtRestart: (kind: 'message' | 'automation' | 'skills' | 'team_check' | 'checks' | 'lead_review'): string =>
+    ({
+      message: 'Harness Relay 停止時，首席成員正在為訊息設計團隊；設計不會在重新啟動後自動接續。要繼續，請再送一次訊息。',
+      automation:
+        'Harness Relay 停止時，首席成員正在為這個自動化組隊；組隊不會在重新啟動後自動接續。要繼續，請在自動化設定裡按「請首席成員組隊」。',
+      skills:
+        'Harness Relay 停止時，首席成員正在為自動化的幾個技能組隊；組隊不會在重新啟動後自動接續。要繼續，請在自動化設定裡按「重新組隊」。',
+      team_check:
+        'Harness Relay 停止時，首席成員正在檢查你確認的團隊；檢查不會在重新啟動後自動接續。要繼續，請在團隊設計卡片上再按一次「確認團隊」。',
+      checks: 'Harness Relay 停止時團隊檢查正在進行；檢查不會在重新啟動後自動接續，請在檢查卡片上按「重新檢查」。',
+      lead_review: 'Harness Relay 停止時首席成員正在審閱；審閱不會在重新啟動後自動接續，請在審閱卡片上按「再審閱一次」。',
+    })[kind],
   notResumedAfterRestart: (limit: number) =>
     limit
-      ? `Harness Relay 停止時團隊正在回覆。已經連續自動接續 ${limit} 次，這次不再自動接續；要接著做，請按「繼續」。`
-      : 'Harness Relay 停止時團隊正在回覆。要接著做，請按「繼續」。',
+      ? `Harness Relay 停止時團隊正在回覆。已經連續自動接續 ${limit} 次，這次不再自動接續；要接著做，請按「讓團隊繼續」。`
+      : 'Harness Relay 停止時團隊正在回覆。要接著做，請按「讓團隊繼續」。',
+  stepNotTakenAfterRestart: (step: 'answer' | 'auto_fix' | 'drain_queue', limit: number): string => {
+    const why = limit ? `已經連續自動接續 ${limit} 次，這次不再自動接續；` : '';
+    return step === 'answer'
+      ? `Harness Relay 停止時，首席成員設計的團隊正要開始回答。${why}要讓它回答，請按「讓團隊繼續」。`
+      : step === 'auto_fix'
+        ? `Harness Relay 停止時，正要請成員修正沒通過的團隊檢查。${why}要修正，請在檢查卡片上按「請成員修正」。`
+        : `Harness Relay 停止時，等著送出的訊息正要送出。${why}它們留在輸入框上方的「等待送出的訊息」：可以送出、修改或收回，按「讓團隊繼續」也會先送出它們。`;
+  },
+  turnHeartbeatTimeout: (minutes: number) =>
+    `CLI 已經 ${minutes} 分鐘沒有任何動靜，當作卡住停下，再試一次。模型若需要安靜想更久（例如較慢的本機模型），可以在「設定 → 進階 → 執行上限與環境參數 → 失敗與重新啟動 → 回合沒有動靜多久就重試」調長或關閉。`,
+  limitRetryGaveUp: (name: string, why: 'busy' | 'user' | 'queue') =>
+    ({
+      busy: `方案的額度已經重置，但對話一直在忙，@${name} 沒有自己再回覆一次；需要的話，請直接問它。`,
+      user: `方案的額度已經重置，但對話一直在等你處理（回答、核准、確認團隊或沒通過的檢查），@${name} 沒有自己再回覆一次；需要的話，請直接問它。`,
+      queue: `方案的額度已經重置，但輸入框上方還有等你送出的訊息，@${name} 沒有自己再回覆一次；請送出它們，或直接問它。`,
+    })[why],
+  pauseReminderNote: '這個自動化還在等你的回答；回答之前，它的下一次都會略過。',
+  signalRetryNote: (minutes: number) => `這次執行失敗了：${minutes} 分鐘後會再送一次同樣的內容。`,
+  signalHeldNote: (minutes: number) => `對話正在忙，這次沒送出：${minutes} 分鐘後會再送一次同樣的內容。`,
+  signalRestartNote: (minutes: number) => `這次執行還沒開始，Harness Relay 就停止了：${minutes} 分鐘後會再送一次同樣的內容。`,
+  signalGaveUpNote: (tries: number, why: 'failed' | 'held' | 'restart') =>
+    tries <= 1
+      ? `${{ failed: '這次執行失敗了', held: '對話正在忙，這次沒送出', restart: '這次執行還沒開始，Harness Relay 就停止了' }[why]}；自動重試已關閉，不會再送。要再試，請按「立即執行一次」；可以在「設定 → 進階 → 執行上限與環境參數 → 自動化 → 自動化事件的自動重試次數」打開。`
+      : `同樣的內容已經試了 ${tries} 次都沒能完成${{ failed: '', held: '（最後一次是對話正在忙）', restart: '（最後一次是 Harness Relay 在它開始前停止了）' }[why]}，不再自動重試。要再試，請按「立即執行一次」；重試次數可以在「設定 → 進階 → 執行上限與環境參數 → 自動化 → 自動化事件的自動重試次數」調整。`,
+  runNotFound: '找不到這次執行',
 
   // Approvals
   approvalNotFound: '這個請求已經處理過或已失效',
@@ -1195,6 +1285,8 @@ const zhTW = {
   planLeadUnavailable: '首席成員的帳號或模型目前無法使用',
   planNoCurrentTeam: '這個對話還沒有團隊可以沿用',
   planAwaitingConfirm: '請先確認首席成員設計的團隊，團隊才會開始回答',
+  stopHeld: '你按了停止：在你繼續之前，這個對話不會自己開始任何事',
+  stopOutdated: '你在這之後按了停止：要繼續，請再做一次',
   // Asking the lead agent to change a team (team drawer)
   reviseEmpty: '請先說明想怎麼調整團隊',
   reviseTooLong: (max: number) => `調整說明最多 ${max} 個字`,
@@ -1225,6 +1317,7 @@ const zhTW = {
   scheduleNoTeam: '團隊還沒確認',
   scheduleDesigning: '首席成員正在為一個問題組隊，稍後再送出',
   scheduleWaitsForAnswer: '團隊在等你回答問題',
+  scheduleStopHeld: '你按了停止，對話在等你繼續',
   scheduleStillQueued: '自動任務的上一則訊息還在等待送出',
   scheduleBusy: '對話正在更新，請稍後再試',
   scheduleQueueFull: '等待送出的訊息已經滿了',
@@ -1527,6 +1620,16 @@ const zhTW = {
   hookTooOften: (seconds: number) => `這個 webhook 每 ${seconds} 秒最多呼叫一次`,
   hookNeedsSchedule: '請先設定自動任務，再建立 webhook',
   hookCommandOnly: '只執行固定指令的自動任務不接受 webhook：它的內容沒有人會讀，也不能讓別的程式在任何時間執行會發文的指令。',
+  eventRefused: (why: EventRefusal) =>
+    ({
+      gone: '這個對話沒有自動任務了',
+      remade: '這個自動任務刪除後重新建立過，已經不是這件事要交給的那一個',
+      commandOnly: '這個自動任務現在只執行它的固定指令，不再把事件交給團隊',
+      noHook: '這個自動任務的 webhook 已經移除',
+      goalReached: '這個自動任務追蹤的目標已經達成，它也已關閉',
+      triggerGone: '這個自動任務不再等候找到這件事的觸發條件',
+      off: '這個自動任務已經關閉',
+    })[why],
   browserNotFound: (path: string) => `「${path}」不是檔案：請填瀏覽器執行檔的完整路徑`,
   hookGoalReached: '這個自動任務追蹤的目標已經達成；重新開啟它之後才能再呼叫',
   hookBodyTooLarge: (kb: number) => `webhook 的內容最多 ${kb} KB`,
@@ -1669,6 +1772,7 @@ const zhTW = {
     `團隊檢查保護的檔案中，有 ${m.toLocaleString('zh-TW')} 個超過這一輪的沙箱能逐一指名的數量：能用路徑樣式的 CLI 仍會拒絕寫入，其餘的改動在團隊回答後的檢查裡一樣會被找出來。`,
   projectRootSet: '這個專案已經有資料夾了',
   projectShared: (n: number) => `分享到專案：${n} 個檔案`,
+  projectSharedMore: (n: number) => `，另外還有 ${n} 個檔案`,
   projectSecretName: (path: string) => `${path}：檔名看起來存著密鑰`,
   projectSecretLine: (path: string) => `${path}：新增的內容裡有看起來像密鑰的值`,
   projectCwdFixed: '這個對話在專案資料夾裡工作，不能換成或加上別的工作目錄',
@@ -1717,6 +1821,7 @@ const zhTW = {
     `${cli} 只會拿到「設定 → 成員 → 模型連線」裡它這次用的金鑰，不會拿到啟動 Harness Relay 的環境裡的任何金鑰。`,
   desktopLangNotHere: '只有在執行 Harness Relay 的這台電腦上，桌面 app 自己的視窗才能設定它選單的語言。',
   agentHomeTooBroad: (dir: string) => `請用一個專用的資料夾（例如 ~/.relay-agents），不要用 ${dir}`,
+  agentHomePattern: (dir: string) => `請用路徑裡沒有 *、? 或 [ 的資料夾：各 CLI 的沙箱會把 ${dir} 當成樣式，擋不住帳號彼此的資料夾`,
   agentHomeCreateFailed: (dir: string, reason: string) => `無法建立資料夾 ${dir}（${reason}）`,
   agentHomeNotAbsolute: (dir: string) => `請填完整路徑，或以 ~ 開頭的路徑（例如 ~/.relay-agents），不要用 ${dir}`,
   agentHomeInside: (dir: string, folder: string) =>
@@ -1772,7 +1877,9 @@ const zhTW = {
     worktreeReadOnly: '成員的 worktree 在這裡只能檢視：要改動資料夾，請套用它的結果。',
     relayFolder: '「檔案」不會改動這個資料夾：裡面有 Harness Relay 本身、它的資料或語音輸入的資料夾。',
     agentFolder: (folder: string) =>
-      `「檔案」不會改動這個資料夾：它包含 ${folder}，那裡決定成員怎麼執行（家目錄或某個 CLI 自己的資料夾）。`,
+      `「檔案」不會改動這個資料夾：它包含、位於或經由連結通往 ${folder}，那裡決定成員怎麼執行（家目錄或某個 CLI 自己的資料夾）。`,
+    formerAgentFolder: (folder: string) =>
+      `「檔案」不會改動這個資料夾：它包含、位於或經由連結通往 ${folder}，那是各 CLI 自己的資料夾以前待過的地方（或留下的帳號資料夾），裡面可能還留著各帳號的登入狀態與設定。不需要它時，刪除它即可解除這個限制。`,
     link: '「檔案」不會透過符號連結寫入：請到它實際所在的位置開啟。',
     protectedPath: '「檔案」不會寫入這裡：Harness Relay 不讓成員碰這個位置（它的資料、瀏覽器的設定檔或存放權杖的檔案）。',
     isFolder: (name: string) => `這裡已經有一個叫「${name}」的資料夾。`,
@@ -2434,6 +2541,8 @@ const en: ServerMessages = {
   copilotRejectedMode: (err) => `Copilot could not switch to its agent mode, or set allow-all as the permission says: ${err}`,
   copilotSignIn: (err) => `Copilot is not signed in (${err}). Sign in to GitHub under Copilot in Settings, or set a GitHub token.`,
   copilotConfigFailed: (err) => `Could not prepare Copilot's settings for this turn: ${err}`,
+  copilotCreditLimitTooOld: (version, from) =>
+    `Copilot ${version} would not keep this member's AI credit limit (it does from ${from}), so this turn did not start. Update it, or install a current one in Settings → Copilot; or remove the limit in the team editor.`,
   copilotSandbox: (problem) =>
     `The turn did not start: Copilot's sandbox is not as Harness Relay set it up (${problem}), so its commands may not run below full access. Update Copilot CLI, check that this computer can run its sandbox (on Linux it needs bubblewrap and a few other tools), or use full access.`,
   copilotKeptWritable: (dir) =>
@@ -2507,8 +2616,16 @@ const en: ServerMessages = {
     answer: (agent?: string) => (agent ? `${agent} asked you something` : 'A member asked you something'),
     blocked: (agent?: string) =>
       agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you",
-    handback: (_agent?: string) => 'The team reached a limit and handed the chat back to you',
+    handback: (_agent?: string, reason?: HandBackReason) =>
+      reason === 'task-review'
+        ? 'A task is done and waits for your review'
+        : reason === 'budget'
+          ? 'A budget limit was reached and the chat was handed back to you'
+          : 'The team reached a limit and handed the chat back to you',
     adjustments: (_agent?: string) => 'The lead member suggested task adjustments',
+    auth: (agent?: string) =>
+      agent ? `${agent} sign-in expired — open Settings to sign in again` : 'A CLI sign-in expired — open Settings to sign in again',
+    reminder: 'Reminder: still waiting for your answer',
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
   },
@@ -2523,7 +2640,9 @@ const en: ServerMessages = {
   pushTaken: 'This push subscription belongs to another signed-in browser.',
   pushGone: "The browser's push service says this subscription is gone: subscribe again.",
   cwdHoldsAgents: (dir, folder) =>
-    `The folder ${dir} holds or is inside ${folder}, where files decide how the members run (the settings in your home folder, a CLI's own folder or its program). With "Allow file changes", members change files there without asking, so they could get around their sandbox. Choose your project's folder instead, or read-only.`,
+    `The folder ${dir} holds, is inside, or has a link on the way to ${folder}, where files decide how the members run (the settings in your home folder, a CLI's own folder or its program). With "Allow file changes", members change files there without asking, so they could get around their sandbox. Choose your project's folder instead, or read-only.`,
+  cwdHoldsFormerAgents: (dir, folder) =>
+    `The folder ${dir} holds, is inside, or has a link on the way to ${folder}, a folder the CLIs' own folder was in before (or an account folder left from it) that may still hold its accounts' sign-ins and settings. With "Allow file changes", members could move or change them without asking. Delete ${folder} when you no longer need it to lift this refusal, or choose another folder or read-only.`,
   protectedPattern: (path) =>
     `Harness Relay cannot protect ${path}: its name has *, ? or [, which the members' sandboxes read as a pattern. Rename or move it, or use full access.`,
   grokSettingsChanged: (names) =>
@@ -2597,6 +2716,10 @@ const en: ServerMessages = {
     `The model backend "${where}" refused Cline's API key: ${e}. Check the key in Settings → Members → Model connections.`,
   clineBadModel: (model, where, e) =>
     `The model backend "${where}" has no model "${model}" for Cline: ${e}. Pick a model this backend offers.`,
+  clineBadEffort: (model, effort, e) =>
+    effort
+      ? `The model "${model}" does not take the reasoning effort "${effort}" Cline sent: ${e}. Pick another effort for this member in the team editor, or another model.`
+      : `The model "${model}" does not take thinking off, which Cline asks for when the member has no reasoning effort set: ${e}. Pick an effort for this member in the team editor, or another model.`,
   clineUnreachable: (where, e) =>
     `Cline cannot reach the model backend "${where}": ${e}. Check that the endpoint is running and its URL is right (Settings → Members → Model connections).`,
   clineFailed: (e) => `Cline did not finish this turn: ${e}`,
@@ -2845,6 +2968,14 @@ const en: ServerMessages = {
   appliedTeamNote: (files) =>
     `Applied the team's changes from this conversation's worktree to the folder (${files} files, not committed). The team works in the folder again from now on, unless another conversation is changing it then.`,
   noChanges: 'This message changed no files',
+  budgetReached: (hit: BudgetCheckHit) => {
+    const scope = hit.scope === 'conversation' ? 'This conversation' : hit.scope === 'project' ? 'This project' : 'This automation';
+    const detail =
+      hit.metric === 'costUsd'
+        ? `$${hit.used.toFixed(2)} / $${hit.limit.toFixed(2)} USD`
+        : `${hit.used.toLocaleString('en-US')} / ${hit.limit.toLocaleString('en-US')} tokens`;
+    return `${scope} reached its soft budget limit (${detail}). The team paused and handed the chat back to you — raise or remove the budget limit in settings to continue.`;
+  },
   relayLimit: (hops) => `Reached the relay limit (${hops} hand-offs); back to you. Press "Let the team continue" to keep going.`,
 
   checksTooManyFiles: (max) =>
@@ -2875,6 +3006,34 @@ const en: ServerMessages = {
   taskWakeMessage: (name) => `The project "${name}" has new messages for this chat: read them first, then carry on.`,
   taskWakeLimit: (n) =>
     `Other tasks triggered this task ${n} times in a row; paused to avoid a loop. Messages wait — press "Process pending messages now" or reply.`,
+  taskWakePermission: (sender, receiver) =>
+    `A lower-permission task (${en.permission[sender]}) sent project messages to this "${en.permission[receiver]}" task, so Relay did not wake it automatically. Review the messages, then press "Process pending messages now" or reply to continue.`,
+  taskUndoneAsked: (agent, n) =>
+    n === 1
+      ? `Something this reply wrote for the project was not sent or applied (this reply's project card says why), so Harness Relay asked @${agent} to write it again.`
+      : `${n} things this reply wrote for the project were not sent or applied (this reply's project card says why), so Harness Relay asked @${agent} to write them again.`,
+  taskUndone: (agent, n) =>
+    n === 1
+      ? `Something @${agent}'s reply wrote for the project was not sent or applied (this reply's project card says why). @${agent} is told at its next turn; to have it written again now, say so here.`
+      : `${n} things @${agent}'s reply wrote for the project were not sent or applied (this reply's project card says why). @${agent} is told at its next turn; to have them written again now, say so here.`,
+  taskReview: {
+    note: (held, waiting, untold = 0) => {
+      const next = [
+        held ? (held === 1 ? 'its message to the other tasks goes out' : `its ${held} messages to the other tasks go out`) : '',
+        waiting ? (waiting === 1 ? 'the task that depends on it starts' : `the ${waiting} tasks that depend on it start`) : '',
+      ]
+        .filter(Boolean)
+        .join(' and ');
+      const them = untold === 1 ? 'it' : 'them';
+      const lost = untold
+        ? ` ${untold === 1 ? 'Something it wrote for the project was' : `${untold} things it wrote for the project were`} not sent or applied (its reply's project card says why): approving goes on without ${them}.`
+        : '';
+      return `This task is done and waits for your review.${lost} If the result looks right, press "Approve and continue"${next ? `: only then ${next}` : ', and the project goes on'}. To ${untold ? `have ${them} written again or ` : ''}change something, say so here.`;
+    },
+    approved: 'You approved this task’s result, and the project goes on.',
+    gone: 'This task isn’t waiting for your review.',
+    started: 'This task has already started.',
+  },
   checksAutoFixLimit: (n) =>
     `The team checks still fail after ${n} automatic fixes; back to you. Ask a member to fix them or skip them on the checks card, or send the team a message.`,
   checksPreviewNoApp: 'No turn of this run made or changed an app.',
@@ -2983,10 +3142,51 @@ const en: ServerMessages = {
   defaultModelLabel: 'the default model',
   defaultAccountLabel: 'default account',
   resumedAfterRestart: (names) => `Harness Relay stopped while the team was replying; carrying on now with ${names.join(', ')}.`,
+  cutOffAtRestart: (kind) =>
+    ({
+      message:
+        'Harness Relay stopped while the lead member was designing the team for the message, and a design does not carry on by itself after a restart: send the message again to go on.',
+      automation:
+        "Harness Relay stopped while the lead member was designing this automation's team, and a design does not carry on by itself after a restart: press Have the lead member design the team in the automation's settings to go on.",
+      skills:
+        "Harness Relay stopped while the lead member was designing the team for the automation's skills, and a design does not carry on by itself after a restart: press Design the team again in the automation's settings to go on.",
+      team_check:
+        'Harness Relay stopped while the lead member was checking the team you confirmed, and the check does not carry on by itself after a restart: press Confirm team on the design card again to go on.',
+      checks:
+        'Harness Relay stopped during the team checks, which do not carry on by themselves after a restart: press Check again on their card.',
+      lead_review:
+        "Harness Relay stopped during the lead member's review, which does not carry on by itself after a restart: press Review again on its card.",
+    })[kind],
   notResumedAfterRestart: (limit) =>
     limit
-      ? `Harness Relay stopped while the team was replying. It already carried on by itself ${limit === 1 ? 'once' : `${limit} times in a row`}, so this time it waits: press Continue to go on.`
-      : 'Harness Relay stopped while the team was replying. Press Continue to go on.',
+      ? `Harness Relay stopped while the team was replying. It already carried on by itself ${limit === 1 ? 'once' : `${limit} times in a row`}, so this time it waits: press Let the team continue to go on.`
+      : 'Harness Relay stopped while the team was replying. Press Let the team continue to go on.',
+  stepNotTakenAfterRestart: (step, limit) => {
+    const why = limit ? `It already carried on by itself ${limit === 1 ? 'once' : `${limit} times in a row`}, so this time it waits: ` : '';
+    const press = (s: string) => (why ? s : s[0]!.toUpperCase() + s.slice(1));
+    return step === 'answer'
+      ? `Harness Relay stopped as the team the lead member designed was about to answer. ${why}${press('press Let the team continue to have it answer.')}`
+      : step === 'auto_fix'
+        ? `Harness Relay stopped as a member was about to be asked to fix the team checks that did not pass. ${why}${press('press Ask a member to fix it on the checks card.')}`
+        : `Harness Relay stopped as the messages waiting were about to go. ${why}${press('they stay above the message box in Messages waiting to be delivered: send, edit or withdraw them; Let the team continue sends them first too.')}`;
+  },
+  turnHeartbeatTimeout: (minutes) =>
+    `The CLI showed no sign of activity for ${minutes} minutes: stopped as stuck, and tried again. If the model needs to think quietly for longer (a slow local model, say), raise or turn off Settings → Advanced → Runtime limits → Failures & restarts → Silence before a turn is tried again.`,
+  limitRetryGaveUp: (name, why) =>
+    ({
+      busy: `The plan's usage limit has reset, but the chat stayed busy, so @${name} did not take its turn again by itself. Ask it directly if you still need its answer.`,
+      user: `The plan's usage limit has reset, but the chat kept waiting for you (an answer, an approval, a team to confirm or checks that did not pass), so @${name} did not take its turn again by itself. Ask it directly if you still need its answer.`,
+      queue: `The plan's usage limit has reset, but messages kept waiting above the message box for you to send, so @${name} did not take its turn again by itself. Send them, or ask it directly.`,
+    })[why],
+  pauseReminderNote: 'This automation is still waiting for your answer; its next times are skipped until you reply.',
+  signalRetryNote: (minutes) => `This run failed: the same message is sent again in ${minutes} min.`,
+  signalHeldNote: (minutes) => `The chat was busy, so this was not sent: the same message is sent again in ${minutes} min.`,
+  signalRestartNote: (minutes) => `Harness Relay stopped before this run began: the same message is sent again in ${minutes} min.`,
+  signalGaveUpNote: (tries, why) =>
+    tries <= 1
+      ? `${{ failed: 'This run failed', held: 'The chat was busy, so this was not sent', restart: 'Harness Relay stopped before this run began' }[why]}, and automatic retries are off, so it is not sent again. To try it again, click Run once now; turn retries on in Settings → Advanced → Runtime limits → Automations → Automatic retries of an automation's event.`
+      : `The same message was tried ${tries} times without getting through${{ failed: '', held: ' (the last time the chat was busy)', restart: ' (the last time Harness Relay stopped before it began)' }[why]}, and is not tried again by itself. To try it again, click Run once now; change how many times in Settings → Advanced → Runtime limits → Automations → Automatic retries of an automation's event.`,
+  runNotFound: 'Run not found',
 
   approvalNotFound: 'This request was already answered or has expired',
   handoverNotFound: 'This hand-over is over or has expired',
@@ -3020,6 +3220,8 @@ const en: ServerMessages = {
   planLeadUnavailable: 'the lead member’s account or model is currently unavailable',
   planNoCurrentTeam: 'this conversation has no team to keep yet',
   planAwaitingConfirm: 'Confirm the team the lead member designed first; then the team answers',
+  stopHeld: 'You pressed Stop: nothing starts in this chat by itself until you go on',
+  stopOutdated: 'You pressed Stop after this: do it again to go on',
   reviseEmpty: 'Say how the team should change first',
   reviseTooLong: (max) => `The request can be at most ${max} characters`,
   reviseStopped: 'Stopped changing the team',
@@ -3046,6 +3248,7 @@ const en: ServerMessages = {
   scheduleNoTeam: 'the team is not confirmed yet',
   scheduleDesigning: 'the lead member is designing a team for a question; sent a little later',
   scheduleWaitsForAnswer: 'the team is waiting for your answer',
+  scheduleStopHeld: 'you pressed Stop, and the chat waits for you to go on',
   scheduleStillQueued: "the automation's previous message is still waiting to be delivered",
   scheduleBusy: 'The conversation is being updated; try again in a moment',
   scheduleQueueFull: 'the queue of waiting messages is full',
@@ -3369,6 +3572,16 @@ const en: ServerMessages = {
   hookNeedsSchedule: 'Set up an automation before you add a webhook',
   hookCommandOnly:
     'An automation that only runs its fixed command takes no webhook: nobody would read what it sends, and no other program should run a command that posts at any time.',
+  eventRefused: (why) =>
+    ({
+      gone: 'This conversation has no automation any more',
+      remade: 'This automation was deleted and made again: it is not the one this came for',
+      commandOnly: 'This automation now only runs its fixed command, and gives the team no event',
+      noHook: "This automation's webhook was removed",
+      goalReached: 'The goal this automation tracks is reached, and it is turned off',
+      triggerGone: 'This automation no longer waits for the trigger that found this',
+      off: 'This automation is turned off',
+    })[why],
   browserNotFound: (path) => `There is no file at "${path}": give the browser's executable, as a full path`,
   hookGoalReached: 'The goal this automation tracks is reached; turn it on again before calling it',
   hookBodyTooLarge: (kb) => `A webhook's body can be at most ${kb} KB`,
@@ -3516,6 +3729,7 @@ const en: ServerMessages = {
     `The team checks protect ${m.toLocaleString('en')} more ${m === 1 ? 'file' : 'files'} than this turn's sandbox can be told of by name: a CLI that takes the protected paths as patterns still refuses writing them, and any change to the others is still found by the checks once the team has answered.`,
   projectRootSet: 'This project has a folder already',
   projectShared: (n: number) => (n === 1 ? 'Shared with the project: 1 file' : `Shared with the project: ${n} files`),
+  projectSharedMore: (n: number) => (n === 1 ? ', and 1 more' : `, and ${n} more`),
   projectSecretName: (path: string) => `${path}: its name says it holds secrets`,
   projectSecretLine: (path: string) => `${path}: an added line holds what looks like a secret`,
   projectCwdFixed: 'This chat works in the project’s folder: its working directory can’t change, and no other can be added',
@@ -3563,6 +3777,8 @@ const en: ServerMessages = {
     `${cli} gets only its run's key from Settings → Members → Model connections, never one of the environment Harness Relay was started with.`,
   desktopLangNotHere: "Only the desktop app's own window, on the computer that runs Harness Relay, sets the language of its menus.",
   agentHomeTooBroad: (dir) => `Use a folder of its own (for example ~/.relay-agents), not ${dir}`,
+  agentHomePattern: (dir) =>
+    `Use a folder whose path has no *, ? or [: the CLIs' sandboxes would read ${dir} as a pattern, and could not keep the accounts' folders from one another`,
   agentHomeCreateFailed: (dir, reason) => `Could not create the folder ${dir} (${reason})`,
   agentHomeNotAbsolute: (dir) => `Enter a full path, or one that starts with ~ (for example ~/.relay-agents), not ${dir}`,
   agentHomeInside: (dir, folder) =>
@@ -3619,7 +3835,9 @@ const en: ServerMessages = {
     worktreeReadOnly: "A member's worktree is read-only here: apply its result to change the folder.",
     relayFolder: 'Files does not change this folder: it holds Harness Relay itself, its data or voice input’s folder.',
     agentFolder: (folder) =>
-      `Files does not change this folder: it holds ${folder}, which decides how the members run (the home folder or a CLI's own folder).`,
+      `Files does not change this folder: it holds, is inside, or has a link on the way to ${folder}, which decides how the members run (the home folder or a CLI's own folder).`,
+    formerAgentFolder: (folder) =>
+      `Files does not change this folder: it holds, is inside, or has a link on the way to ${folder}, a folder the CLIs' own folder was in before (or an account folder left from it) that may still hold its accounts' sign-ins and settings. Delete it when you no longer need it to lift this.`,
     link: 'Files does not write through a symbolic link: open the file where it really is.',
     protectedPath:
       "Files does not write here: Harness Relay keeps this place from the members (its data, a browser's profile or a file of tokens).",
@@ -3841,4 +4059,12 @@ export function isDefaultTitle(title: string): boolean {
 /** The title a branch of the conversation called `fromTitle` gets when it is made, in any language. */
 export function isBranchTitle(title: string, fromTitle: string): boolean {
   return LANGS.some((l) => MESSAGES[l].branchTitle(fromTitle).slice(0, 200) === title);
+}
+
+/**
+ * The note of a task the user approved, in any language: an older Harness Relay wrote it without its `approved` mark, which
+ * `outstandingBlocks()` reads it by.
+ */
+export function isApprovedTaskNote(text: string): boolean {
+  return LANGS.some((l) => MESSAGES[l].taskReview.approved === text);
 }

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { stuck } from './timeouts';
 
 /*
  * What a run's marker is for, once the run is over (Specula U1/C6 and T1).
@@ -53,24 +54,28 @@ function holder(marker: string): number {
 }
 
 describe.runIf(process.platform === 'darwin')('a marker still held when the run is disposed', () => {
-  it('is swept by the server itself, so a host killed before its own sweep leaves nothing running', async () => {
-    const dataDir = join(root, 'data');
-    // The startup sweep, with nothing disposed (the server died): it finds and kills the holder.
-    const kept = makeRunDirs(dataDir);
-    const a = holder(kept.marker!);
-    await new Promise((r) => setTimeout(r, 300));
-    clearRelaySandboxLeftovers(dataDir, 'darwin');
-    await until(() => !alive(a));
-    expect(alive(a)).toBe(false);
-    // The run's host was killed before its sweep; the server then disposes the run as usual.
-    const run = makeRunDirs(dataDir);
-    const b = holder(run.marker!);
-    await new Promise((r) => setTimeout(r, 300));
-    await new RelaySandboxRun(run, {}, { localAddresses: [], platform: 'darwin', arch: 'arm64' }).dispose();
-    await until(() => !alive(b));
-    expect(alive(b)).toBe(false);
-    expect(readdirSync(relaySandboxRoot(dataDir)).filter((n) => n.endsWith('.marker'))).toEqual([]);
-  }, 60_000);
+  it(
+    'is swept by the server itself, so a host killed before its own sweep leaves nothing running',
+    async () => {
+      const dataDir = join(root, 'data');
+      // The startup sweep, with nothing disposed (the server died): it finds and kills the holder.
+      const kept = makeRunDirs(dataDir);
+      const a = holder(kept.marker!);
+      await new Promise((r) => setTimeout(r, 300));
+      clearRelaySandboxLeftovers(dataDir, 'darwin');
+      await until(() => !alive(a));
+      expect(alive(a)).toBe(false);
+      // The run's host was killed before its sweep; the server then disposes the run as usual.
+      const run = makeRunDirs(dataDir);
+      const b = holder(run.marker!);
+      await new Promise((r) => setTimeout(r, 300));
+      await new RelaySandboxRun(run, {}, { localAddresses: [], platform: 'darwin', arch: 'arm64' }).dispose();
+      await until(() => !alive(b));
+      expect(alive(b)).toBe(false);
+      expect(readdirSync(relaySandboxRoot(dataDir)).filter((n) => n.endsWith('.marker'))).toEqual([]);
+    },
+    stuck(60_000),
+  );
 });
 
 // Harness Relay's own sandbox runs on macOS and Linux only (on native Windows the open agents run only with full access).

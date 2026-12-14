@@ -9,6 +9,7 @@ import { PROVIDER_LABEL, SHARE_MAX_BYTES, type ChatMessage, type ReviewKind, typ
 import { Logo } from './components/Logo';
 import { LinkIcon } from './components/icons';
 import type { Messages } from './i18n';
+import { markdownSettled } from './markdownGate';
 import { formulaOf, quoteFinder, replyElementId, reviewElementId } from './review';
 import { drawShareCard } from './shareCard';
 import {
@@ -467,6 +468,8 @@ export async function sharePage(o: {
   const { t } = o;
   const range = messagesUpTo(o.messages, o.upTo);
   if (!range) throw new SharePageError(t.share.gone);
+  // A long reply still waiting for its worker shows its text plain: copied once it shows what it will.
+  await markdownSettled();
   const head = o.chat.querySelector('.chat-head');
   const inner = o.chat.querySelector('.messages-inner');
   const items = inner ? messageElements(Array.from(inner.children)) : [];

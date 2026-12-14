@@ -1,11 +1,20 @@
-// Searching Settings: every card, every row of Apps and the tool library, and the lead member's folded rows,
+// Searching Settings: every card, every row of Apps and the tool library, the lead member's and Runtime limits' folded rows,
 // found by their names, their sentences and a few words people use for them (`settings.search.keywords`),
 // ranked, each leading where its own link does (#/settings/<section>, #/settings/apps/<item>). Pure: the page
 // gives it the shown language's words; tests give it both locales.
 
-import { OPEN_PROVIDERS, PROVIDERS, PROVIDER_LABEL, isOpenProvider, type Provider } from '../shared/types';
+import {
+  AGENT_LIMITS,
+  OPEN_PROVIDERS,
+  PROVIDERS,
+  PROVIDER_LABEL,
+  SERVER_LIMIT_SPECS,
+  isOpenProvider,
+  type Provider,
+} from '../shared/types';
 import { searchTerms } from '../shared/search';
 import type { Messages } from './i18n';
+import { LIMIT_GROUPS, limitGroupAnchor } from './runtimeLimits';
 import {
   APPS_ITEMS,
   LIBRARY_ITEMS,
@@ -47,11 +56,18 @@ export interface SettingsEntry {
 
 /** The lead member's folded rows, which have no link of their own: their element ids in its card. */
 export const LEAD_ROWS = {
+  config: 'settings-lead-config',
   chatTitles: 'settings-lead-titles',
   longTerm: 'settings-lead-memory',
   suggestions: 'settings-lead-suggestions',
   focus: 'settings-lead-focus',
 } as const;
+
+/** The element id of a sign-in member card's Environment variables disclosure. */
+export const envAnchor = (p: Provider): string => `settings-env-${p}`;
+
+/** The element id of a member card's default per-turn/session limit disclosure (default account). */
+export const limitAnchor = (p: Provider): string => `settings-limit-${p}`;
 
 /** Names a member's CLI also goes by (its program, its maker), the same in every language. */
 const PROVIDER_WORDS: Record<Provider, string> = {
@@ -101,6 +117,7 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
       keywords: words(row),
       shared: [],
     });
+  leadRow('config', s.leadConfig.title, s.leadConfig.summary);
   leadRow('chatTitles', s.chatTitles, s.chatTitlesSummary);
   leadRow('longTerm', t.longTerm.title, t.longTerm.summary);
   leadRow('suggestions', t.suggestions.title, t.suggestions.summary);
@@ -116,6 +133,31 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
       keywords: keywordList(PROVIDER_WORDS[p]),
       shared: words(open ? 'openAgent' : 'member'),
     });
+    if (AGENT_LIMITS[p]) {
+      const cli = p as keyof typeof t.team.limit.label;
+      entries.push({
+        id: `${p}#limit`,
+        section: p,
+        anchor: limitAnchor(p),
+        title: t.team.limit.label[cli],
+        description: open ? s.defaultLimitHintOpen(PROVIDER_LABEL[p]) : s.defaultLimitHint(PROVIDER_LABEL[p]),
+        where: [cat.members, PROVIDER_LABEL[p]],
+        keywords: words('memberLimit'),
+        shared: keywordList(PROVIDER_WORDS[p]),
+      });
+    }
+    if (!open) {
+      entries.push({
+        id: `${p}#env`,
+        section: p,
+        anchor: envAnchor(p),
+        title: t.agentEnv.title,
+        description: t.agentEnv.cardHint,
+        where: [cat.members, PROVIDER_LABEL[p]],
+        keywords: words('env'),
+        shared: keywordList(PROVIDER_WORDS[p]),
+      });
+    }
   }
   card('backends', s.backends.title, s.backends.hint, 'backends');
 
@@ -205,8 +247,20 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
     });
   }
   card('sandboxes', t.sandboxSetup.title, t.sandboxSetup.hint, 'sandboxes');
-  card('env', t.agentEnv.cardTitle, t.agentEnv.cardHint, 'env');
   card('limits', t.runtimeLimits.title, t.runtimeLimits.hint, 'limits');
+  // Its groups, folded rows found by the names and environment variables of the limits in them.
+  for (const group of LIMIT_GROUPS) {
+    entries.push({
+      id: `limits#${group.id}`,
+      section: 'limits',
+      anchor: limitGroupAnchor(group.id),
+      title: t.runtimeLimits.groups[group.id],
+      description: t.runtimeLimits.groupHints[group.id],
+      where: [cat.advanced, t.runtimeLimits.title],
+      keywords: group.keys.flatMap((key) => [t.runtimeLimits.items[key].label, SERVER_LIMIT_SPECS[key].env]),
+      shared: [],
+    });
+  }
   card('handoffs', s.handoffsTitle, t.handoffs.settings.intro, 'handoffs');
   card('sessions', s.sessions, s.sessionsHint, 'sessions');
   card('publish', t.publish.card.title, t.publish.card.hint, 'publish');
@@ -316,7 +370,9 @@ export function searchSettings(entries: readonly SettingsEntry[], query: string)
     }
     hits.push({ entry, score, at });
   });
-  return hits.sort((x, y) => y.score - x.score || x.at - y.at).map((hit) => hit.entry);
+  return hits
+    .sort((x, y) => y.score - x.score || Number(Boolean(x.entry.anchor)) - Number(Boolean(y.entry.anchor)) || x.at - y.at)
+    .map((hit) => hit.entry);
 }
 
 /** What the page has now, for the entries it shows only once it does. */
@@ -329,7 +385,7 @@ export interface SettingsShown {
 
 /** Whether the page shows what an entry leads to now: the search lists only those. */
 export function entryShown(entry: SettingsEntry, shown: SettingsShown): boolean {
-  if (entry.section === 'env') return shown.settings && shown.env;
+  if (entry.id.endsWith('#env')) return shown.settings && shown.env;
   if (entry.section === 'lead' || entry.section === 'sessions' || entry.item === 'hooks' || entry.item === 'checks') return shown.settings;
   return true;
 }

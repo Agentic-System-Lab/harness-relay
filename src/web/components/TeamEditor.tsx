@@ -1,15 +1,19 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   PERMISSION_LEVELS,
+  PERMISSION_ORDER,
   PROVIDERS,
   PROVIDER_LABEL,
   catalogFor,
   cwdsOf,
+  effectiveMemberPermission,
   isOpenProvider,
   inheritedEffort,
   levelSettings,
+  permissionAbove,
   permissionLevel,
   type AgentConfig,
+  type Permission,
   type RelayToolGroup,
   type ConversationSchedule,
   type ConversationSettings,
@@ -90,6 +94,8 @@ interface Props {
   only?: 'members' | 'checks';
   /** A chat of a project with a folder: Full access, which no sandbox holds, asks first (docs/architecture.md, "Project folders"). */
   inProject?: boolean;
+  /** Optional controls rendered directly above the Advanced settings disclosure (e.g. soft budget limits in Team settings). */
+  beforeChecks?: ReactNode;
 }
 
 const NAME_RE = /^[\p{L}\p{N}_-]{1,32}$/u;
@@ -176,6 +182,7 @@ export function TeamEditor({
   layout = 'cards',
   only,
   inProject,
+  beforeChecks,
 }: Props) {
   const t = useT();
   /** The team now: the lead agent's checks (or their Undo) land on it, not on the team as it was when they were asked for. */
@@ -269,7 +276,7 @@ export function TeamEditor({
           <span>{t.team.role}</span>
           <textarea
             value={a.role}
-            rows={5}
+            rows={3}
             placeholder={t.team.rolePlaceholder}
             onChange={(e) => updateAgent(a.id, { role: e.target.value })}
           />
@@ -284,7 +291,19 @@ export function TeamEditor({
           onChange={(v) => updateAgent(a.id, v)}
         />
 
-        <AgentLimitField key={`limit|${a.provider}`} agent={a} onChange={(limits) => updateAgent(a.id, { limits })} />
+        <AgentLimitField
+          key={`limit|${a.provider}`}
+          agent={a}
+          defaultLimits={catalogFor(catalog, a.provider, a.account)?.defaultLimits}
+          onChange={(limits) => updateAgent(a.id, { limits })}
+        />
+
+        <AgentPermissionField
+          agent={a}
+          conversationPermission={settings.permission}
+          template={template}
+          onChange={(permission) => updateAgent(a.id, { permission })}
+        />
 
         <AgentTools agent={a} items={tools} error={toolsError} onChange={(next) => updateAgent(a.id, { tools: next })} />
 
@@ -395,6 +414,15 @@ export function TeamEditor({
                       <span className="member-row-name">
                         <strong>@{a.name}</strong>
                         <span className="muted small">{PROVIDER_LABEL[a.provider]}</span>
+                        {(template
+                          ? a.permission
+                          : effectiveMemberPermission(settings.permission, a.permission) !== settings.permission
+                            ? effectiveMemberPermission(settings.permission, a.permission)
+                            : undefined) && (
+                          <span className="badge small">
+                            {t.permissions[template ? a.permission! : effectiveMemberPermission(settings.permission, a.permission)].label}
+                          </span>
+                        )}
                       </span>
                       <span className={`member-row-role small ${role ? '' : 'muted'}`} title={a.role.trim() || undefined}>
                         {role || f.noRole}
@@ -692,6 +720,7 @@ export function TeamEditor({
             )}
           </div>
         )}
+        {!template && beforeChecks}
         {!template && checksInEditor && checksEditor}
       </section>
     </div>
@@ -786,7 +815,15 @@ function AgentTools({
  * Change opens into the field and what it does, as the member's tools do, so the card stays short; open
  * while what is typed is not a limit the CLI takes. Empty is no limit.
  */
-function AgentLimitField({ agent, onChange }: { agent: AgentConfig; onChange: (limits: AgentConfig['limits']) => void }) {
+function AgentLimitField({
+  agent,
+  defaultLimits,
+  onChange,
+}: {
+  agent: AgentConfig;
+  defaultLimits?: AgentConfig['limits'];
+  onChange: (limits: AgentConfig['limits']) => void;
+}) {
   const t = useT();
   const label = useId();
   const hint = useId();
@@ -801,11 +838,14 @@ function AgentLimitField({ agent, onChange }: { agent: AgentConfig; onChange: (l
   // Closed, the line shows what the member holds now (a team saved meanwhile, the lead agent's change),
   // never what was typed when the editor opened; opening the field starts from it.
   const held = limitText(agent);
+  const inherited = defaultLimits?.[spec.key];
+  const emptyText =
+    inherited !== undefined ? t.team.limit.fromDefault(spec.key === 'usd' ? `$${inherited}` : String(inherited)) : t.team.limit.placeholder;
   return (
     <div className="field agent-limit">
       <span id={label}>{t.team.limit.label[cli]}</span>
       <div className="agent-tools-summary">
-        {!shown && <span className={held ? 'small' : 'muted small'}>{held || t.team.limit.placeholder}</span>}
+        {!shown && <span className={held ? 'small' : 'muted small'}>{held || emptyText}</span>}
         {!bad && (
           <button
             type="button"
@@ -829,7 +869,7 @@ function AgentLimitField({ agent, onChange }: { agent: AgentConfig; onChange: (l
             max={spec.max}
             step={spec.integer ? 1 : 0.01}
             value={text}
-            placeholder={t.team.limit.placeholder}
+            placeholder={emptyText}
             aria-labelledby={label}
             aria-describedby={hint}
             aria-invalid={bad ? true : undefined}
@@ -840,6 +880,71 @@ function AgentLimitField({ agent, onChange }: { agent: AgentConfig; onChange: (l
           />
           <span className="small muted" id={hint}>
             {t.team.limit.hint[cli](spec.min, spec.max)}
+          </span>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The member's own file permission cap: a one-line summary (inherited or capped) that Change opens
+ * into the picker and what it does, as the member's limit and tools do, so the card stays short.
+ */
+function AgentPermissionField({
+  agent,
+  conversationPermission,
+  template,
+  onChange,
+}: {
+  agent: AgentConfig;
+  conversationPermission: Permission;
+  template: boolean;
+  onChange: (permission: Permission | undefined) => void;
+}) {
+  const t = useT();
+  const label = useId();
+  const hint = useId();
+  const [open, setOpen] = useState(false);
+  const capped = !template && Boolean(agent.permission) && permissionAbove(agent.permission!, conversationPermission);
+  const effective = effectiveMemberPermission(conversationPermission, agent.permission);
+  const summary = agent.permission
+    ? capped
+      ? t.team.memberPermissionCapped(t.permissions[effective].label)
+      : t.permissions[agent.permission].label
+    : t.team.memberPermissionInherit;
+  return (
+    <div className="field agent-permission">
+      <span id={label}>{t.team.memberPermission}</span>
+      <div className="agent-tools-summary">
+        {!open && <span className={agent.permission ? 'small' : 'muted small'}>{summary}</span>}
+        <button type="button" className="link-button" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? t.team.limit.done : t.team.limit.change}
+        </button>
+      </div>
+      {open && (
+        <>
+          <select
+            value={agent.permission ?? ''}
+            aria-labelledby={label}
+            aria-describedby={hint}
+            onChange={(e) => {
+              const v = e.target.value as Permission | '';
+              onChange(v || undefined);
+            }}
+          >
+            <option value="">{t.team.memberPermissionInherit}</option>
+            {PERMISSION_ORDER.map((p) => {
+              const above = !template && permissionAbove(p, conversationPermission);
+              return (
+                <option key={p} value={p} disabled={above}>
+                  {t.permissions[p].label}
+                </option>
+              );
+            })}
+          </select>
+          <span className="small muted" id={hint}>
+            {capped ? t.team.memberPermissionCapped(t.permissions[effective].label) : t.team.memberPermissionHint}
           </span>
         </>
       )}

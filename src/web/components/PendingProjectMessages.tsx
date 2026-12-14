@@ -5,7 +5,7 @@ import type { ConversationSummary, ProjectAdjustmentPlan, TaskMessage, TaskSched
 import { useI18n } from '../i18n';
 import { hashFor } from '../route';
 import { browserTimeZone, describeRepeat } from '../schedule';
-import { offersReadNow, type TaskDecision } from '../taskGroups';
+import { awaitsReview, offersReadNow, type TaskDecision } from '../taskGroups';
 import { ClockIcon } from './icons';
 
 const PREVIEW = 3;
@@ -29,6 +29,7 @@ export function PendingProjectMessages({
   formatTime,
   onHandle,
   onReadNow,
+  onApprove,
 }: {
   heading: string;
   adjustments?: ProjectAdjustmentPlan;
@@ -41,6 +42,8 @@ export function PendingProjectMessages({
   formatTime: (ms: number) => string;
   onHandle: (messageId: string) => Promise<boolean>;
   onReadNow: (convId: string) => Promise<boolean>;
+  /** The user approves a finished task's work (`task-review`) from here: the project goes on. */
+  onApprove?: (convId: string) => Promise<boolean>;
 }) {
   const { t, lang } = useI18n();
   const k = t.taskGroup;
@@ -81,7 +84,11 @@ export function PendingProjectMessages({
           )}
           {decisions.map(({ conv, status }) => {
             const waitingCount = waiting[conv.id] ?? 0;
-            const canReadNow = status === 'handback' && offersReadNow(conv, waitingCount, status);
+            const reviewing = awaitsReview(conv);
+            const canReadNow = status === 'handback' && !reviewing && offersReadNow(conv, waitingCount, status);
+            const link = reviewing ? k.reviewTask : k.taskDecision[status];
+            const undone = reviewing ? (conv.reviewUndone ?? 0) : 0;
+            const undoneId = `${list}-undone-${conv.id}`;
             const summary = status === 'handback' && conv.handBackReason ? k.handBackReason[conv.handBackReason] : t.sidebar.status[status];
             return (
               <li key={`decision-${conv.id}`} className="project-pending-decision">
@@ -90,6 +97,11 @@ export function PendingProjectMessages({
                   {status === 'handback' && waitingCount > 0 && <span>{k.waiting(waitingCount)}</span>}
                 </div>
                 <p className="task-message-text">{summary}</p>
+                {undone > 0 && (
+                  <p id={undoneId} className="task-review-undone">
+                    {k.reviewUndone(undone)}
+                  </p>
+                )}
                 <div className="project-pending-actions">
                   {canReadNow && (
                     <button
@@ -114,9 +126,33 @@ export function PendingProjectMessages({
                       {k.readNow}
                     </button>
                   )}
-                  <a href={hashFor({ page: 'chat', id: conv.id })} aria-label={k.decideIn(k.taskDecision[status], conv.title)}>
-                    {k.taskDecision[status]}
+                  <a href={hashFor({ page: 'chat', id: conv.id })} aria-label={k.decideIn(link, conv.title)}>
+                    {link}
                   </a>
+                  {reviewing && onApprove && (
+                    <button
+                      type="button"
+                      className="primary small-button"
+                      disabled={reading !== undefined}
+                      aria-label={k.decideIn(k.approve, conv.title)}
+                      aria-describedby={undone > 0 ? undoneId : undefined}
+                      onClick={async () => {
+                        setReading(conv.id);
+                        try {
+                          const ok = await onApprove(conv.id);
+                          if (ok) {
+                            requestAnimationFrame(() => {
+                              if (document.activeElement === document.body) title.current?.focus({ preventScroll: true });
+                            });
+                          }
+                        } finally {
+                          setReading(undefined);
+                        }
+                      }}
+                    >
+                      {k.approve}
+                    </button>
+                  )}
                 </div>
               </li>
             );

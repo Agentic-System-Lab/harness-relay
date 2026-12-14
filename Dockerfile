@@ -11,10 +11,10 @@
 #   - on Harness Relay's image from Docker Hub (RELAY_BASE=agenticsystemlab/harness-relay:<version>, or
 #     :<version>-offline), which is the `relay` (or `offline`) stage as the Release workflow built it
 #     (.github/workflows/docker-publish.yml): only the last stage is built, in seconds.
-# The last stage adds what you choose: your own ids (RELAY_UID, RELAY_GID), Debian packages
-# (RELAY_APT_PACKAGES) and, for a machine without internet, agent CLIs (RELAY_CLIS). The image has no
-# agent CLI otherwise: install them from their cards in Settings, which puts each in the data volume
-# (/data/clis), or in the container's shell, into the home volume.
+# The last stage adds what you choose: your own ids (RELAY_UID, RELAY_GID), packages (RELAY_PACKAGES;
+# `chromium` for the browser tools) and, for a machine without internet, agent CLIs (RELAY_CLIS).
+# The image has no agent CLI otherwise: install them from their cards in Settings, which puts each in
+# the data volume (/data/clis), or in the container's shell, into the home volume.
 
 ARG NODE_VERSION=24
 # The image the last stage starts from: `relay` or `offline`, the stages below, built from this checkout;
@@ -25,7 +25,10 @@ ARG RELAY_BASE=relay
 # --- The UI, built ---------------------------------------------------------------------------------
 # With every package: Vite and its plugins are development dependencies. The build also reads the
 # website's OAuth setup guides (vite.config.ts, scripts/oauth-guides.ts), so it takes the whole context.
-FROM node:${NODE_VERSION}-bookworm AS build
+# This stage and the next are Debian's full Node image, of the Debian release Node.js is copied from
+# (trixie-slim, below), with a compiler for packages that build one; only their files go further, never
+# their system packages (the native ones they build load on Wolfi's newer C library).
+FROM node:${NODE_VERSION}-trixie AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -33,26 +36,59 @@ COPY . .
 RUN npm run build
 
 # --- The server's packages, without those only the build and the tests use ---------------------------
-FROM node:${NODE_VERSION}-bookworm AS packages
+# Without the SBOMs @microsoft/mxc-sdk ships (sandbox-runtime's Windows sandbox, unused here): besides
+# its own files, they list what Microsoft built it with (Electron, npm's packages), which the image does
+# not have, and scanners read those as packages the image has.
+FROM node:${NODE_VERSION}-trixie AS packages
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force \
+  && rm -rf node_modules/@microsoft/mxc-sdk/bin/*/_manifest
 
 # --- Harness Relay: the image Docker Hub has (docker-publish.yml builds this stage, --target relay) ---
-# Debian's full Node image, as the dev container's: git, curl, Python and a compiler for the agents'
-# own commands. Added: what the sandboxes below full access need on Linux (bubblewrap, socat and
-# ripgrep for Claude Code's, Codex's and Harness Relay's own; slirp4netns, iproute2 and iptables for
-# Copilot's), and tini, which passes Docker's stop on to the server and reaps what agents leave behind.
+# Wolfi (Chainguard's distribution, with glibc), whose packages are built again from each new upstream
+# release, with every update there is when it is built (apk upgrade), and only what Harness Relay, its
+# sandboxes and the agents' usual commands use: a package the image has but nothing runs is only one
+# more to keep patched. Node.js, npm, corepack and Yarn are those of Node's own image of the release
+# line package.json supports (`node` below), copied as that image has them: Wolfi's Node.js 24 comes
+# days after its security releases, and its npm is another major.
+# Added: bash and the GNU tools agents expect (coreutils, findutils, grep, sed, gawk, diffutils,
+# tar, gzip), git, curl and its certificates, the openssl command, Perl (git's commands that are
+# Perl scripts, and shasum, which the Antigravity and Muse Code installers check their downloads
+# with), Python, ps, getent, the time zones, what the CLIs' installers unpack (unzip, bzip2, xz),
+# and the libraries the programs Settings downloads load (libstdc++, and the OpenMP library voice
+# input's engine, whisper.cpp's ggml, uses: libgomp); what the sandboxes below full access need on
+# Linux (bubblewrap, socat and ripgrep for Claude Code's, Codex's and Harness Relay's own;
+# slirp4netns, iproute2, iptables, unshare and nsenter for Copilot's, its iptables on the nf_tables
+# backend, which it drives without privilege, as Debian's is: Wolfi's names lead to the legacy one,
+# whose lock in /run only root can take); tini, which passes Docker's stop on to the server and
+# reaps what agents leave behind; and shadow, whose groupadd and useradd make `node` and whose
+# groupmod and usermod give it your ids. No compiler (gcc, make) nor ssh: add them with
+# RELAY_PACKAGES (build-base, openssh-client) when your projects need them (docs/docker.md).
 # bubblewrap is kept at /usr/local/bin/bwrap, with /usr/bin/bwrap a link to it: AppArmor matches a
-# program by the path it runs from, and newer Ubuntu machines confine their own /usr/bin/bwrap with a
-# profile (bwrap-userns-restrict) that a container's /usr/bin/bwrap would run under too, which keeps
-# the namespace Harness Relay's sandbox makes inside bwrap's from being made (docs/docker.md).
-FROM node:${NODE_VERSION}-bookworm AS relay
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends bubblewrap socat ripgrep slirp4netns iproute2 iptables tini \
-  && rm -rf /var/lib/apt/lists/* \
+# program by the path it runs from, and newer Ubuntu machines confine their own /usr/bin/bwrap with
+# a profile (bwrap-userns-restrict) that a container's /usr/bin/bwrap would run under too, which
+# keeps the namespace Harness Relay's sandbox makes inside bwrap's from being made (docs/docker.md).
+FROM node:${NODE_VERSION}-trixie-slim AS node
+
+FROM cgr.dev/chainguard/wolfi-base:latest AS relay
+COPY --from=node /usr/local /usr/local
+COPY --from=node /opt /opt
+RUN apk upgrade --no-cache \
+  && apk add --no-cache bash coreutils findutils grep sed gawk diffutils gnutar gzip ca-certificates-bundle curl git openssl \
+    perl perl-utils python-3.13 procps posix-libc-utils tzdata unzip bzip2 xz libstdc++ libgomp \
+    bubblewrap socat ripgrep slirp4netns iproute2 iptables util-linux-misc tini shadow \
+  && rm -f /usr/local/bin/docker-entrypoint.sh \
   && mv /usr/bin/bwrap /usr/local/bin/bwrap \
-  && ln -s /usr/local/bin/bwrap /usr/bin/bwrap
+  && ln -s /usr/local/bin/bwrap /usr/bin/bwrap \
+  && for name in iptables iptables-restore iptables-save ip6tables ip6tables-restore ip6tables-save; do \
+    ln -sf xtables-nft-multi "/usr/bin/$name"; \
+  done \
+  && iptables -V | grep -q nf_tables \
+  && groupadd -g 1000 node \
+  && useradd -u 1000 -g node -m -d /home/node -s /bin/bash node \
+  && node --version && npm --version && yarn --version && corepack --version \
+  && rm -rf /tmp/*
 
 # The user everything runs as: Node's own `node` (1000:1000 here; the last stage gives it your ids),
 # never root (Claude Code refuses full access as root, and agents with full access get no more than
@@ -138,22 +174,49 @@ RUN if [ -n "$RELAY_CLIS" ]; then UV_COMPILE_BYTECODE=1 node --import tsx script
 
 # --- What runs: RELAY_BASE, with your ids, packages and CLIs -----------------------------------------
 # RELAY_UID and RELAY_GID: the ids `node` gets, which can match the owner of the folders you mount
-# (compose.yaml), so that agents' files are yours on the host; never root's. RELAY_APT_PACKAGES adds
-# Debian packages of your choice (compose.yaml passes it on): `chromium` for the browser tools, which
-# Settings cannot install in the container (no administrator rights there), or what your projects'
-# commands need; bubblewrap is put back at /usr/local/bin should one of them have replaced it.
+# (compose.yaml), so that agents' files are yours on the host; never root's. RELAY_PACKAGES adds
+# packages of your choice (compose.yaml passes it on), what your projects' commands need: Wolfi's
+# packages (apk) on an image of this Dockerfile, Debian's (apt) on Docker Hub's images before
+# 2026-12-12, which were Debian. RELAY_APT_PACKAGES, its name before, adds them too. `chromium` among
+# them is the browser tools' Chromium, which Settings cannot install in the container (no administrator
+# rights there): Chrome for Testing as Playwright publishes it, at the version the end-to-end tests run,
+# with the libraries and fonts it needs (scripts/docker/browser.ts, the base image's own), in
+# /opt/relay-browser with /usr/bin/chromium a link to it; Wolfi's own package is months behind
+# Chromium's releases. On a base without that script (Docker Hub's Debian images), the package
+# manager's. bubblewrap is put back at /usr/local/bin, and on Wolfi iptables' names on the nf_tables
+# backend, should a package have replaced them. The browser's install writes its scratch files (tsx's
+# and Node's caches) in a folder of its own, removed after it, never in the image's /tmp.
 FROM ${RELAY_BASE}
 USER root
 ARG RELAY_UID=1000
 ARG RELAY_GID=1000
+ARG RELAY_PACKAGES=""
 ARG RELAY_APT_PACKAGES=""
 RUN set -eu; \
   if [ "$RELAY_UID" = 0 ] || [ "$RELAY_GID" = 0 ]; then echo "RELAY_UID and RELAY_GID may not be 0 (root)." >&2; exit 1; fi; \
-  if [ -n "$RELAY_APT_PACKAGES" ]; then \
-    apt-get update; \
-    apt-get install -y --no-install-recommends $RELAY_APT_PACKAGES; \
-    rm -rf /var/lib/apt/lists/*; \
-    if [ ! -L /usr/bin/bwrap ]; then mv /usr/bin/bwrap /usr/local/bin/bwrap; ln -s /usr/local/bin/bwrap /usr/bin/bwrap; fi; \
+  packages=; browser=; \
+  for name in $RELAY_PACKAGES $RELAY_APT_PACKAGES; do \
+    if [ "$name" = chromium ] && [ -f scripts/docker/browser.ts ]; then browser=1; else packages="$packages $name"; fi; \
+  done; \
+  if [ -n "$packages" ]; then \
+    if command -v apk >/dev/null 2>&1; then \
+      apk add --no-cache $packages; \
+    else \
+      export DEBIAN_FRONTEND=noninteractive; \
+      apt-get update; \
+      apt-get install -y --no-install-recommends $packages; \
+      rm -rf /var/lib/apt/lists/*; \
+    fi; \
+  fi; \
+  if [ -n "$browser" ]; then \
+    scratch=$(mktemp -d); \
+    TMPDIR="$scratch" node --import tsx scripts/docker/browser.ts /opt/relay-browser /usr/bin/chromium; \
+    rm -rf "$scratch"; \
+  fi; \
+  if [ -n "$packages$browser" ] && [ ! -L /usr/bin/bwrap ]; then mv /usr/bin/bwrap /usr/local/bin/bwrap; ln -s /usr/local/bin/bwrap /usr/bin/bwrap; fi; \
+  if [ -n "$packages$browser" ] && command -v apk >/dev/null 2>&1; then \
+    for name in iptables iptables-restore iptables-save ip6tables ip6tables-restore ip6tables-save; do ln -sf xtables-nft-multi "/usr/bin/$name"; done; \
+    case "$(iptables -V)" in *nf_tables*) ;; *) echo "iptables is missing or not on the nf_tables backend, which Copilot's sandbox needs." >&2; exit 1 ;; esac; \
   fi; \
   if [ "$(id -u node)" != "$RELAY_UID" ] || [ "$(id -g node)" != "$RELAY_GID" ]; then \
     groupmod -o -g "$RELAY_GID" node; \

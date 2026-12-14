@@ -51,6 +51,7 @@ import {
   museConfigBase,
   museDataBase,
   museEnv,
+  keepMuseGrantsIn,
   museGrant,
   museKeyOnly,
   museMode,
@@ -83,10 +84,10 @@ import { discoverModels, discoverMuse, MUSE_CATALOG } from '../src/server/models
 import { museHooks, museMcpServers, parseMuseSkills } from '../src/server/native';
 import { relayTmpDir, RUN_TMP_PREFIXES } from '../src/server/protect';
 import { MUSE_HOME_ENV, MUSE_KEY_ONLY_ENV } from '../src/server/settings';
-import { isEndpointCli, type ApprovalAnswer } from '../src/shared/types';
+import { inheritedEffort, isEndpointCli, type ApprovalAnswer, type ProviderModels } from '../src/shared/types';
 import { endedAfterAsk } from './fake-acp';
 import { writeFakeMuse } from './fake-muse';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 /*
  * The Muse Code adapter (src/server/agents/muse.ts), against messages the real `muse acp` (1.4.18) sent
@@ -1435,7 +1436,14 @@ describe("Muse Code's models and what it loads by itself", () => {
     mkdirSync(join(home, 'data', 'muse', 'model-catalog'), { recursive: true });
     copyFileSync(join(FIX, 'cli', 'model-catalog.json'), join(home, 'data', MUSE_CATALOG));
     const listed = discoverMuse(env);
-    expect(listed).toMatchObject({ source: 'cli', cliDefaultModel: 'muse-spark-1.3-contributor', cliDefaultEffort: 'high' });
+    expect(listed).toMatchObject({ source: 'cli', cliDefaultModel: 'muse-spark-1.3-contributor' });
+    // Muse's own effort is then each model's top one up to max (what it sent the Meta API without one):
+    // no account-wide default to show, each model its own.
+    expect(listed.cliDefaultEffort).toBeUndefined();
+    expect(listed.models.map((m) => m.defaultEffort)).toEqual(['max', 'max', 'max', 'max', 'xhigh', 'xhigh']);
+    const runs = { ...listed, defaultModel: listed.cliDefaultModel } as ProviderModels;
+    expect(inheritedEffort(runs)).toBe('max');
+    expect(inheritedEffort(runs, 'muse-spark-1.2')).toBe('xhigh');
     expect(listed.models.map((m) => m.id)).toEqual([
       'muse-wonder-1.0',
       'muse-ember-1.0',
@@ -1452,6 +1460,13 @@ describe("Muse Code's models and what it loads by itself", () => {
     mkdirSync(join(home, 'config', 'muse'), { recursive: true });
     writeFileSync(join(home, 'config', 'muse', 'settings.json'), JSON.stringify({ model: 'muse-ember-1.0' }));
     expect(discoverMuse(env).cliDefaultModel).toBe('muse-ember-1.0');
+    // Its own effort, set, is every model's; a model the catalog does not list takes high without it.
+    writeFileSync(join(home, 'config', 'muse', 'settings.json'), JSON.stringify({ model: 'muse-next', reasoning_effort: 'low' }));
+    const set = discoverMuse(env);
+    expect(set.cliDefaultEffort).toBe('low');
+    expect(inheritedEffort({ ...set, defaultEffort: set.cliDefaultEffort } as ProviderModels, 'muse-spark-1.3')).toBe('low');
+    writeFileSync(join(home, 'config', 'muse', 'settings.json'), JSON.stringify({ model: 'muse-next' }));
+    expect(discoverMuse(env).models.at(-1)).toEqual({ id: 'muse-next', defaultEffort: 'high' });
     // A catalog it cannot read, or without a visible model: the fixed list.
     writeFileSync(join(home, 'data', MUSE_CATALOG), '{"rows":[{"model_id":"x","visibility":"hidden"}]}');
     expect(discoverMuse(env).source).toBe('builtin');
@@ -1522,7 +1537,7 @@ describe("Muse Code's models and what it loads by itself", () => {
 
 describe.skipIf(process.platform === 'win32')(
   'a Muse Code turn (with a stand-in muse replaying recorded messages)',
-  { timeout: slow(20_000) },
+  { timeout: stuck(20_000) },
   () => {
     let root: string;
     let bin: string;
@@ -1946,7 +1961,7 @@ describe.skipIf(process.platform === 'win32')(
       expect(leftover()).toEqual([]);
     });
 
-    it('resumes only a session this server made with the same permission and denied paths: any other starts afresh, before anything runs', async () => {
+    it('resumes only a session made with the same permission and denied paths: any other starts afresh, before anything runs', async () => {
       const shield = [join(root, 'shield', 'Cookies'), join(root, 'shield', 'relay.db')];
       const refused = async (r: Run) => {
         const err = (await withLang('en', () => museRunner.run(r.o)).catch((e: unknown) => e)) as AgentRunError;
@@ -1958,7 +1973,7 @@ describe.skipIf(process.platform === 'win32')(
         expect(r.events).toEqual([]);
       };
       const id = '01a1d2b6-32bc-7741-9ad9-901d5dc0d0c7';
-      // Unknown to this server (made before a restart, or elsewhere).
+      // Unknown: made elsewhere, or before a restart of a server that kept its grants in memory.
       await refused(run('resume', { sessionId: 'never-seen', protectedPaths: shield }));
       // Made with full access, resumed with edit: Muse would keep full access.
       rememberMuseSession(id, museGrant('full', []));
@@ -2000,6 +2015,52 @@ describe.skipIf(process.platform === 'win32')(
       expect(museGrant('edit', ['/b', '/a', '/a'])).toBe(museGrant('edit', ['/a', '/b']));
       expect(museGrant('edit', [])).not.toBe(museGrant('read-only', []));
       expect(museGrant('edit', ['/a'])).not.toBe(museGrant('edit', ['/a', '/b']));
+    });
+
+    it('keeps what a session was granted where the server keeps it, so that it resumes after a restart; a grant that cannot be read or kept is none', async () => {
+      onTestFinished(() => keepMuseGrantsIn());
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      onTestFinished(() => warn.mockRestore());
+      const shield = [join(root, 'restart', 'Cookies')];
+      const refused = async (r: Run) => {
+        await expect(withLang('en', () => museRunner.run(r.o))).rejects.toThrow(withLang('en', () => t().museSessionGrant));
+        expect(r.log()).toEqual([]);
+      };
+      // The database's table, read again by a new server.
+      const table = new Map<string, string>();
+      const database = () => ({ get: (id: string) => table.get(id), set: (id: string, grant: string) => void table.set(id, grant) });
+      keepMuseGrantsIn(database());
+      const made = run(undefined, { protectedPaths: shield });
+      expect(await museRunner.run(made.o)).toEqual({ sessionId: 's-1' });
+      expect(table.get('s-1')).toBe(museGrant(made.o.permission, shield));
+      // A restart: this process's memory is gone, the database's table is not.
+      keepMuseGrantsIn(database());
+      const again = run(undefined, { sessionId: 's-1', protectedPaths: shield });
+      await museRunner.run(again.o);
+      expect(methods(again)).toContain('session/resume');
+      // Kept in memory only, a session made before the restart starts afresh.
+      keepMuseGrantsIn();
+      await refused(run(undefined, { sessionId: 's-1', protectedPaths: shield }));
+      // A grant that cannot be read counts as none.
+      keepMuseGrantsIn({
+        get: () => {
+          throw new Error('disk I/O error');
+        },
+        set: (id, grant) => void table.set(id, grant),
+      });
+      await refused(run(undefined, { sessionId: 's-1', protectedPaths: shield }));
+      // One that cannot be kept leaves the turn as it ended, and the session starts afresh next time.
+      table.clear();
+      keepMuseGrantsIn({
+        get: (id) => table.get(id),
+        set: () => {
+          throw new Error('database is locked');
+        },
+      });
+      const unkept = run(undefined, { protectedPaths: shield });
+      expect(await museRunner.run(unkept.o)).toEqual({ sessionId: 's-1' });
+      await refused(run(undefined, { sessionId: 's-1', protectedPaths: shield }));
+      expect(warn).toHaveBeenCalledTimes(2);
     });
 
     it('stops a turn: it cancels the session, and the run ends as stopped', async () => {

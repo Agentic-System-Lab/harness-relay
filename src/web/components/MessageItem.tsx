@@ -15,8 +15,10 @@ import { flushSync } from 'react-dom';
 import {
   LEAD_SKILL_AGENT_ID,
   PROVIDER_LABEL,
+  TASK_LIMITS,
   isFolderAttachment,
   isInlineImage,
+  normalizePlannedMemberPermission,
   planSavable,
   type AgentConfig,
   type ApprovalAnswer,
@@ -25,6 +27,7 @@ import {
   type FixedCommand,
   type MessageMeta,
   type MessagePart,
+  type Permission,
   type PlanEntry,
   type ProgressStatus,
   type ReviewHighlight,
@@ -104,7 +107,7 @@ import { NotePreview } from './NotePreview';
 import { RoleText } from './RoleText';
 import { markQuotes, planElementId, replyElementId, revealMessage, revealQuote, reviewElementId, UNFOLD_EVENT } from '../review';
 import { answerIndex, flagged, foldsAway, leadCut, replyFolds, segmentLayers, waitsOnUser } from '../focus';
-import { browserTimeZone, describeRepeat, shownEvent } from '../schedule';
+import { browserTimeZone, describeRepeat, formatWhen, shownEvent } from '../schedule';
 import { proposalGaps, proposalUpdate, withoutScheduleBlocks } from '../../shared/scheduleProposal';
 import { ResultCards, type FilePlace } from './ResultCard';
 
@@ -556,6 +559,22 @@ function ScheduleCard({
   );
 }
 
+/** A quote this long or longer, of what a block not sent or applied said, is folded: it may be as long as the agent wrote. */
+const QUOTE_FOLD_AT = 280;
+
+/** What a block not sent or applied said, which its reply's text no longer has: folded when long. */
+function WrittenQuote({ text }: { text: string }) {
+  const p = useT().taskGroup.part;
+  if (!text) return null;
+  if (text.length < QUOTE_FOLD_AT) return <span className="task-part-quote">{text}</span>;
+  return (
+    <details className="task-part-fold">
+      <summary>{p.showWritten(text.length)}</summary>
+      <span className="task-part-quote">{text}</span>
+    </details>
+  );
+}
+
 /**
  * What a reply did in its task group: the messages it sent other threads (or why one was not sent), the
  * cards it added or moved, and what it said this thread handles; a link to the project's board (its page, opened at
@@ -581,27 +600,65 @@ function TaskPartCard({ part }: { part: TaskPart }) {
           // Secrets blanked before the other chats saw it (`taskGroups.ts`): said under its line.
           const hidden = 'hidden' in a && a.hidden ? <span className="task-part-hidden">{p.hidden(a.hidden)}</span> : null;
           if (a.kind === 'message') {
+            // Not sent: why, and what it said (taken out of the reply's text, so shown here).
             if (a.status === 'skipped')
               return (
                 <li key={i} className="skipped">
-                  {p.notSent[a.reason ?? 'empty'](a.to ?? '')}
+                  {p.notSent[a.reason ?? 'empty']({
+                    ...(a.to !== undefined ? { to: a.to } : {}),
+                    ...(a.toUser ? { toUser: true } : {}),
+                    // As the server counted it (set only when over the limit): what is shown is blanked, so it may differ.
+                    chars: a.chars ?? 0,
+                    max: TASK_LIMITS.messageChars,
+                  })}
+                  <WrittenQuote text={a.text} />
+                  {hidden}
                 </li>
               );
             return (
               <li key={i}>
                 {a.toUser ? p.sentToUser : a.to ? p.sentTo(a.to) : p.sentAll}
+                {a.held && <span className="task-tag task-message-held">{k.heldMessage}</span>}
                 <span className="task-part-quote">{a.text}</span>
                 {hidden}
               </li>
             );
           }
+          // Not applied for where or how it was written, or its reply not finished: why, and what it said, if taken.
+          if (a.kind === 'unapplied')
+            return (
+              <li key={i} className="skipped">
+                {p.unapplied({
+                  block: a.block,
+                  reason: a.reason,
+                  ...(a.why ? { why: a.why } : {}),
+                  ...(a.to !== undefined ? { to: a.to } : {}),
+                  ...(a.toUser ? { toUser: true } : {}),
+                  ...(a.block === 'card' && a.text ? { title: a.text } : {}),
+                  max: TASK_LIMITS.blocksPerReply,
+                })}
+                {a.block !== 'card' && <WrittenQuote text={a.text} />}
+                {hidden}
+              </li>
+            );
           if (a.kind === 'card') {
-            if (a.skipped)
+            // Not done: why; one too long never cut, so what it said is shown here (its title, or its notes).
+            if (a.skipped) {
+              const long = a.skipped === 'too-long' ? (a.field ?? 'title') : undefined;
               return (
                 <li key={i} className="skipped">
-                  {p.cardSkipped[a.skipped](a.title)}
+                  {p.cardSkipped[a.skipped]({
+                    title: a.title,
+                    ...(a.id ? { id: a.id } : {}),
+                    ...(long ? { field: long } : {}),
+                    chars: a.chars ?? 0,
+                    max: long === 'notes' ? TASK_LIMITS.cardNotesChars : TASK_LIMITS.cardTitleChars,
+                  })}
+                  {long && <WrittenQuote text={long === 'notes' ? (a.notes ?? '') : a.title} />}
+                  {hidden}
                 </li>
               );
+            }
             const line = a.op === 'created' ? p.cardCreated(a.title, k.columns[a.status]) : p.cardUpdated(a.title, k.columns[a.status]);
             return (
               <li key={i}>
@@ -623,6 +680,14 @@ function TaskPartCard({ part }: { part: TaskPart }) {
                   {a.files?.length ? <span className="task-part-hidden">{a.files.join(', ')}</span> : null}
                 </li>
               );
+            // One with a summary too long: what it wrote, never sent cut.
+            if (a.reason === 'too-long')
+              return (
+                <li key={i} className="skipped">
+                  {p.shareTooLong({ chars: a.chars ?? a.text.length, max: TASK_LIMITS.messageChars })}
+                  <WrittenQuote text={a.text} />
+                </li>
+              );
             return (
               <li key={i} className="skipped">
                 {p.notShared[a.reason ?? 'nothing']}
@@ -632,7 +697,9 @@ function TaskPartCard({ part }: { part: TaskPart }) {
           }
           return a.skipped ? (
             <li key={i} className="skipped">
-              {p.purposeSkipped[a.skipped]()}
+              {p.purposeSkipped[a.skipped]({ chars: a.chars ?? a.text.length, max: TASK_LIMITS.purposeChars })}
+              {a.skipped === 'too-long' && <WrittenQuote text={a.text} />}
+              {hidden}
             </li>
           ) : (
             <li key={i}>
@@ -971,6 +1038,8 @@ interface Props {
   convId: string;
   /** The conversation's working directory (whether Grok trusts it, for a team design to confirm). */
   cwd: string;
+  /** The conversation's file permission (for showing stricter per-member caps on team design cards). */
+  permission?: Permission;
   /** The team (the conversation's array, which only changes when the team does). */
   agents: AgentConfig[];
   /** Memoised list of the team's names. */
@@ -1032,6 +1101,8 @@ interface Props {
   onReviewAgain?: (messageId: string) => void;
   /** Process waiting project messages directly from an active `task-wakes` hand-back note. */
   onReadTaskMessages?: () => Promise<void>;
+  /** Approve the task's finished work from its active `task-review` hand-back note: the project goes on. */
+  onApproveTask?: () => Promise<void>;
   /** This reply's question waits for the user's answer (the team stopped for it). */
   waitingAnswer?: boolean;
   /** The other agents that wait for the user's answer too, as `@name`s (its steps card says an answer there is this reply's alone). */
@@ -1084,6 +1155,7 @@ function MissedMentions({ text, names }: { text: string; names: string[] }) {
 function PlanCard({
   msg,
   cwd,
+  permission,
   agents,
   latestPlan,
   fallbackStatus,
@@ -1101,6 +1173,7 @@ function PlanCard({
   Props,
   | 'msg'
   | 'cwd'
+  | 'permission'
   | 'agents'
   | 'latestPlan'
   | 'answeredBy'
@@ -1309,24 +1382,32 @@ function PlanCard({
         </>
       )}
       <ul className="plan-members">
-        {plan.agents?.map((a) => (
-          <li key={a.id} style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}>
-            <div className="plan-member-head">
-              <span className="avatar sm">{initials(a.name)}</span>
-              <strong>@{a.name}</strong>
-              <span className="provider-tag">{PROVIDER_LABEL[a.provider]}</span>
-              {/* The skills the user picked for the question that the lead member gave this member. */}
-              {plan.skills
-                ?.filter((k) => k.member === a.name)
-                .map((k) => (
-                  <span key={k.name} className="queued-tag plan-skill">
-                    /{k.name}
+        {plan.agents?.map((a) => {
+          const cap = permission ? normalizePlannedMemberPermission(permission, a.permission) : a.permission;
+          return (
+            <li key={a.id} style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}>
+              <div className="plan-member-head">
+                <span className="avatar sm">{initials(a.name)}</span>
+                <strong>@{a.name}</strong>
+                <span className="provider-tag">{PROVIDER_LABEL[a.provider]}</span>
+                {cap && (
+                  <span className="round-tag plan-perm" title={t.permissions[cap].hint}>
+                    {t.permissions[cap].label}
                   </span>
-                ))}
-            </div>
-            {a.role.trim() && <RoleText text={a.role.trim()} className="plan-member-role" />}
-          </li>
-        ))}
+                )}
+                {/* The skills the user picked for the question that the lead member gave this member. */}
+                {plan.skills
+                  ?.filter((k) => k.member === a.name)
+                  .map((k) => (
+                    <span key={k.name} className="queued-tag plan-skill">
+                      /{k.name}
+                    </span>
+                  ))}
+              </div>
+              {a.role.trim() && <RoleText text={a.role.trim()} className="plan-member-role" />}
+            </li>
+          );
+        })}
       </ul>
       {/* Lead review: the latest design has its box, for the conversation from now on. */}
       {latestPlan && onLeadReview && <LeadReviewBox on={Boolean(leadReview)} onChange={onLeadReview} />}
@@ -1853,7 +1934,7 @@ function UserMessage({
   );
 }
 
-function SystemReadNowButton({ onRead, label }: { onRead: () => Promise<void>; label: string }) {
+function SystemReadNowButton({ onRead, label, primary }: { onRead: () => Promise<void>; label: string; primary?: boolean }) {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const click = async () => {
@@ -1868,7 +1949,12 @@ function SystemReadNowButton({ onRead, label }: { onRead: () => Promise<void>; l
     }
   };
   return (
-    <button type="button" className="ghost small-button msg-system-action" disabled={busy} onClick={() => void click()}>
+    <button
+      type="button"
+      className={`${primary ? 'primary' : 'ghost'} small-button msg-system-action`}
+      disabled={busy}
+      onClick={() => void click()}
+    >
       {label}
     </button>
   );
@@ -1878,6 +1964,7 @@ export const MessageItem = memo(function MessageItem({
   msg,
   convId,
   cwd,
+  permission,
   agents,
   mentionNames,
   showRound,
@@ -1926,6 +2013,7 @@ export const MessageItem = memo(function MessageItem({
   commandsKey,
   onReviewAgain,
   onReadTaskMessages,
+  onApproveTask,
 }: Props) {
   const t = useT();
 
@@ -1952,6 +2040,7 @@ export const MessageItem = memo(function MessageItem({
         <PlanCard
           msg={msg}
           cwd={cwd}
+          permission={permission}
           agents={agents}
           latestPlan={latestPlan}
           fallbackStatus={fallbackStatus}
@@ -1976,7 +2065,11 @@ export const MessageItem = memo(function MessageItem({
     const pieces = notePieces(msg.parts.map((p) => (p.type === 'text' ? p.text : '')).join(''));
     const block = pieces.some((p) => p.kind === 'code');
     return (
-      <div className={changed.length || block ? 'msg-system with-card' : onReadTaskMessages ? 'msg-system with-action' : 'msg-system'}>
+      <div
+        className={
+          changed.length || block ? 'msg-system with-card' : onReadTaskMessages || onApproveTask ? 'msg-system with-action' : 'msg-system'
+        }
+      >
         {block ? (
           pieces.map((p, i) =>
             p.kind === 'code' ? (
@@ -1991,6 +2084,7 @@ export const MessageItem = memo(function MessageItem({
           <span>{msg.parts.map((p) => (p.type === 'text' ? p.text : '')).join('')}</span>
         )}
         {onReadTaskMessages && <SystemReadNowButton onRead={onReadTaskMessages} label={t.taskGroup.readNow} />}
+        {onApproveTask && <SystemReadNowButton onRead={onApproveTask} label={t.taskGroup.approve} primary />}
         {changed.map((p, i) => (
           <CommandChangedCard key={`${p.commandId}-${i}`} part={p} convId={convId} />
         ))}
@@ -2035,6 +2129,46 @@ export const MessageItem = memo(function MessageItem({
     />
   );
 });
+
+/**
+ * A reply that failed on its plan's usage limit, which its member answers again by itself once the limit resets
+ * (`ChatMessage.limitRetryAt`): when, in this browser's time, and Cancel, which calls it off.
+ */
+function LimitRetry({ convId, messageId, name, at }: { convId: string; messageId: string; name: string; at: number }) {
+  const { t, lang } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState('');
+  const cancel = async () => {
+    setBusy(true);
+    setFailed('');
+    try {
+      await api.cancelLimitRetry(convId, messageId);
+    } catch (e) {
+      setFailed((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="limit-retry">
+      <span className="muted">{t.message.limitRetry(name, formatWhen(at, lang))}</span>
+      <button
+        type="button"
+        className="ghost small-button"
+        disabled={busy}
+        aria-label={t.message.limitRetryCancelLabel(name)}
+        onClick={() => void cancel()}
+      >
+        {t.message.limitRetryCancel}
+      </button>
+      {failed && (
+        <span className="warn-text" role="alert">
+          {failed}
+        </span>
+      )}
+    </div>
+  );
+}
 
 /** An agent's reply, with what the lead agent's review marked in it. */
 function AgentMessage({
@@ -2105,8 +2239,25 @@ function AgentMessage({
   // The words the lead agent quotes, marked where the reply has them (again when the reply re-renders).
   useLayoutEffect(() => {
     const el = body.current;
-    if (!el || live || !marks?.highlights.length) return;
-    return markQuotes(el, marks.highlights);
+    const highlights = marks?.highlights;
+    if (!el || live || !highlights?.length) return;
+    let unmark = markQuotes(el, highlights);
+    // What the reply draws by itself later replaces the text the marks were on (a long text's tree from its worker,
+    // `markdownGate.ts`; a formula once KaTeX has loaded): marked again then, once a frame.
+    let frame = 0;
+    const redrawn = new MutationObserver(() => {
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        unmark();
+        unmark = markQuotes(el, highlights);
+      });
+    });
+    redrawn.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => {
+      redrawn.disconnect();
+      cancelAnimationFrame(frame);
+      unmark();
+    };
     // The reply's text re-renders when the team's names change (mentions): mark it again then too.
   }, [marks, live, msg.parts, mentionNames]);
 
@@ -2446,6 +2597,9 @@ function AgentMessage({
           </div>
         )}
         {msg.status === 'error' && <div className="msg-error">⚠ {msg.error}</div>}
+        {msg.status === 'error' && msg.limitRetryAt !== undefined && (
+          <LimitRetry convId={convId} messageId={msg.id} name={name} at={msg.limitRetryAt} />
+        )}
         {msg.status === 'aborted' && <p className="muted small">{msg.interrupted ? t.message.interrupted : t.message.aborted}</p>}
 
         {!live && (

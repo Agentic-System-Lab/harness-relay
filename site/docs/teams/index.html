@@ -320,8 +320,10 @@
               a new member reads the conversation from the start.
             </li>
             <li>
-              <b>The folder and the permission stay yours.</b> The lead member cannot change the folder or the
-              permission.
+              <b>The folder and the permission stay yours.</b> The lead member cannot change the folder or raise the
+              conversation’s permission; in editable chats it may propose a lower per-member cap (such as a read-only
+              reviewer), and it sees active soft budgets as read-only staffing guidance, preferring a leaner team when
+              remaining budget is tight.
             </li>
             <li>
               <b>Only members that are ready.</b> A member on a program that is not signed in (or, for an open-source member,
@@ -425,7 +427,23 @@
             <dd>
               For Claude Code (a cost per turn, in US dollars), Copilot (AI credits for its whole session), Goose (model
               calls per turn) and OpenCode (steps per turn): the most this member may use, which its program keeps to by
-              itself. Empty is no limit.
+              itself (Copilot from 1.0.119: on an older one, a member with a limit does not start its turn). When left
+              blank, the member inherits the account's default limit from <b>Settings → Members</b> (shown as
+              <i>Default</i>), or has no limit if none is set there; filling a value here overrides that default for
+              this member. For Claude Code, if a conversation, project or automation <b>Soft budget limit</b> in USD is
+              also active, each turn is further tightened to the smaller of the member's effective per-turn limit (minus
+              in-turn retry spend) and the remaining USD soft budget.
+            </dd>
+            <dt>Member file permission</dt>
+            <dd>
+              Defaults to <b>Inherit conversation permission</b>. You—or the lead member during team design and
+              revision—can optionally cap an individual member lower than the conversation’s permission (for example,
+              keeping a reviewer or evaluator <b>Read-only</b> in an <b>Allow file changes</b>, <b>Approve for me</b>,
+              or <b>Full access</b> chat). A member’s effective permission never exceeds the conversation’s, capped
+              members show a badge on the team design card and chat header, do not inherit the conversation’s
+              always-allow rules, and can still inspect teammates’ diffs and observe the running app preview
+              (<code>preview_observe</code>) without write access.
+              <a href="../permissions/#levels">Permission levels</a>
             </dd>
             <dt>Tools</dt>
             <dd>What this member gets from your tool library. <a href="../tools/">Tools</a></dd>
@@ -492,9 +510,9 @@
         <section id="change-the-team" aria-labelledby="change-the-team-title">
           <h2 id="change-the-team-title">Change the team mid-chat</h2>
           <p>
-            Click <b>⋯ → Team settings</b> in the chat's header to change roles, models, effort, the mode, the permission or
-            the folder. Changes apply from the next turn. While the team is replying, they cannot be saved (except the lead review
-            and steering boxes).
+            Click <b>⋯ → Team settings</b> in the chat's header to change roles, models, effort, per-member permissions, the mode, the permission,
+            the folder, or the chat's <b>Soft budget limit</b> (right above <b>Advanced settings</b>), or open <b>Advanced settings</b> for team checks. Changes apply from the next turn. While the team is replying, they cannot be saved (except the lead review,
+            steering and soft budget fields).
           </p>
           <p>
             <b>Send messages into running turns while the team works</b>, off by default, sends a message you write while
@@ -506,7 +524,9 @@
             Or let the lead member do it: say what you want under <b>Ask the lead member</b> at the top of
             <b>Team settings</b>, such as "add a tester on Codex", "switch to relay" or "have the Reviewer focus on
             security", and click <b>Ask the lead member</b>. It changes the team shown below and notes what it changed and
-            why; <b>Undo</b> puts it back, and <b>Save</b> uses it. It cannot change the permission: it says so instead.
+            why; <b>Undo</b> puts it back, and <b>Save</b> uses it. It cannot change the conversation's file permission or
+            raise a member above it, though it can cap an individual member stricter (such as <b>Read-only</b> for a
+            reviewer); if asked for something it cannot do, it says so instead.
           </p>
           <div class="doc-note">
             <svg aria-hidden="true"><use href="#i-info" /></svg>
@@ -531,6 +551,10 @@
             <li>
               To compare several solutions, use parallel mode with Allow file changes: each member gets its own copy, and you
               apply the one you like. For plan, build, review, use relay, so each one builds on the last one's changes.
+            </li>
+            <li>
+              For an independent reviewer or evaluator in an editing chat, cap their <b>Member file permission</b> to
+              <b>Read-only</b> so they verify diffs and app previews without editing files.
             </li>
             <li>
               Save the teams that work well as templates, and give each template a description: the lead member reads it
@@ -626,6 +650,13 @@
               can fix the result and retry, or choose <b>Apply anyway</b>. If the result changes settings the commands read,
               review them and choose <b>Confirm, run the commands and apply if they pass</b>.
               <a href="../permissions/#changes">Reviewing and applying changes</a>
+            </p>
+            <p>
+              In a <a href="../projects/">project</a>, Harness Relay runs the same pre-apply checks on an isolated candidate
+              copy before sharing a task’s work into the project folder—never writing unverified changes to the project folder
+              first. If checks fail, the share is refused and the task’s team is asked to fix it; only you can explicitly choose
+              <b>Share anyway</b> on the share card or project board. If the change edits files that check commands read, review
+              them and choose <b>Confirm, run the commands and share if they pass</b>.
             </p>
             <p>
               In <b>Settings → Advanced → Tool library</b>, <b>Hooks</b> and <b>Default team checks</b> hold the rules every new chat and automation starts with.

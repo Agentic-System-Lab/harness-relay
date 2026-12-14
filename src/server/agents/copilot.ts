@@ -15,7 +15,9 @@ import {
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import { agentLimitsFor, endpointEffort, PROVIDER_LABEL, type NativeItemsOff, type NativePart, type Permission } from '../../shared/types';
+import { versionBefore } from '../../shared/cliVersions';
 import { endpointRunModel, type EndpointModel } from '../backends';
+import { cliVersion } from '../cliVersion';
 import { isPublishCommand } from '../commands';
 import { t } from '../i18n';
 import { converse, runProcess, stripAnsi, tail } from '../process';
@@ -550,8 +552,9 @@ export const COPILOT_NO_TOOL_NOTICE = `Info: Unknown tool name in the tool allow
 
 /**
  * A toolless run's reply without Copilot's own lines before it: the tools the allowlist left out
- * ("Info: Disabled tools: …") and `COPILOT_NO_TOOL_NOTICE`, one after the other with nothing between
- * them and the reply (copilot 1.0.112), however their chunks were cut. Text that is not that is the model's.
+ * ("Info: Disabled tools: …", which `copilot --acp` leaves out of the reply from 1.0.123) and
+ * `COPILOT_NO_TOOL_NOTICE`, one after the other with nothing between them and the reply (copilot
+ * 1.0.112; 1.0.125 sends the notice alone), however their chunks were cut. Text that is not that is the model's.
  */
 export function copilotToollessReply(text: string): string {
   let t = text.replace(/^\s+/, '');
@@ -1198,7 +1201,14 @@ const KIND_NAME: Record<string, string> = {
 
 /** A command's output as Copilot reports it, without the line it ends with (`<shellId: 0 completed with exit code 0>`). */
 export function copilotCommandOutput(text: string): string {
-  return text.replace(/\r\n/g, '\n').replace(/\n?<shellId: [^>]*>\s*$/, '');
+  const out = text.replace(/\r\n/g, '\n');
+  // What `/\n?<shellId: [^>]*>\s*$/` took out, found once: the `>` before the spaces at the end, the first `<shellId: `
+  // after the `>` before it, and a line break before that. The expression looked for the `>` from each `<shellId: `.
+  const end = out.trimEnd();
+  if (!end.endsWith('>')) return out;
+  const tag = out.indexOf('<shellId: ', out.lastIndexOf('>', end.length - 2) + 1);
+  if (tag < 0 || tag + '<shellId: '.length > end.length - 1) return out;
+  return out.slice(0, out[tag - 1] === '\n' ? tag - 1 : tag);
 }
 
 /** The exit code a finished command's `rawOutput` gives (`contents[{ type: "shell_exit", exitCode }]`). */
@@ -1576,9 +1586,11 @@ const NANO_AIU = 1e9;
 
 /**
  * A turn's model calls as its `assistant.usage` events report them (session-events schema, Copilot
- * 1.0.112), each counted once: the input with the cache reads and writes added, which Copilot keeps
- * apart (it prices each of them apart: `copilot help billing`), and the output as it is (the reasoning
- * is part of it); and the AI credits of the calls that report them (`copilotUsage.totalNanoAiu`).
+ * 1.0.112), each counted once: the input and the output as they are (the input holds the cache reads and
+ * writes, which an event gives apart too, and the output the reasoning); and the AI credits of the calls
+ * that report them (`copilotUsage.totalNanoAiu`). Each event's `inputTokens` is the prompt's answer's
+ * input with its cache (`test/fixtures/copilot/usage-events.json`): 150 for Anthropic's 20 new, 100 read
+ * and 30 written in Copilot 1.0.103 and 1.0.125, 120 for 20 new and 100 read in 1.0.117 and for OpenAI's.
  */
 export function createCopilotUsage() {
   const seen = new Set<string>();
@@ -1599,7 +1611,7 @@ export function createCopilotUsage() {
         seen.add(id);
       }
       calls++;
-      input += num(d.inputTokens) + num(d.cacheReadTokens) + num(d.cacheWriteTokens);
+      input += num(d.inputTokens);
       output += num(d.outputTokens);
       const aiu = d.copilotUsage?.totalNanoAiu;
       if (typeof aiu === 'number' && Number.isFinite(aiu) && aiu >= 0) {
@@ -1645,6 +1657,27 @@ export function copilotSignedOut(message: string): boolean {
   return /^Authentication required\b|not (logged|signed) in to (GitHub|Copilot)|copilot login\b/i.test(message.trim());
 }
 
+/** The first Copilot whose `--acp` keeps `--max-ai-credits` (its 1.0.119 release notes); an older one ignores it. */
+export const COPILOT_CREDIT_LIMIT_FROM = '1.0.119';
+
+/**
+ * The paths a Copilot run's sandbox denies (`deniedPaths` in its policy): the protected paths, and with team hooks Harness
+ * Relay's temporary folder, where their socket's token is; none at full access, which runs without its sandbox.
+ */
+export function copilotProtectedPaths(o: Pick<RunOptions, 'permission' | 'protectedPaths' | 'hooks'>): string[] {
+  if (o.permission === 'full') return [];
+  return [...new Set([...(o.protectedPaths ?? agentProtectedReads()), ...(o.hooks ? spellings(relayTmpDir()) : [])])];
+}
+
+/**
+ * Whether a Copilot turn may start, as its version says (`copilot_turn_starts` in bend/features.bend): with a member's AI
+ * credit limit only on a Copilot that keeps it, or one whose version cannot be read, as `tooOld()` lets it through; on
+ * the user's own endpoint, which uses no AI credits, a turn has no limit.
+ */
+export function copilotTurnStarts(onEndpoint: boolean, aiCredits: number | undefined, version: string | undefined): boolean {
+  return onEndpoint || !aiCredits || !version || versionBefore(version, COPILOT_CREDIT_LIMIT_FROM) !== true;
+}
+
 export const copilotRunner: AgentRunner = {
   provider: 'copilot',
   async run(asked): Promise<RunResult> {
@@ -1653,10 +1686,15 @@ export const copilotRunner: AgentRunner = {
     // On the user's own endpoint: its BYOK variables, the model as the endpoint names it, and an effort it takes.
     const endpoint = endpointRunModel(given.backends, given.model, PROVIDER_LABEL.copilot);
     const o = endpoint ? { ...given, model: endpoint.model } : given;
-    const protectedPaths =
-      o.permission === 'full'
-        ? []
-        : [...new Set([...(o.protectedPaths ?? agentProtectedReads()), ...(o.hooks ? spellings(relayTmpDir()) : [])])];
+    const maxAiCredits = endpoint ? undefined : agentLimitsFor('copilot', o.limits)?.aiCredits;
+    // An older `copilot --acp` takes the limit and runs past it without a word: the turn does not start,
+    // before anything is asked or granted (its project's hooks). A version it cannot read is let through, as `tooOld()` does.
+    if (maxAiCredits) {
+      const version = await cliVersion(o.bin, o.env).catch(() => undefined);
+      if (!copilotTurnStarts(Boolean(endpoint), maxAiCredits, version))
+        throw new AgentRunError(t().copilotCreditLimitTooOld(version!, COPILOT_CREDIT_LIMIT_FROM));
+    }
+    const protectedPaths = copilotProtectedPaths(o);
     // A path its sandbox would read as a pattern would be left unprotected: the run does not start.
     const pattern = patternPath(protectedPaths);
     if (pattern) throw new AgentRunError(t().protectedPattern(pattern));
@@ -1693,7 +1731,6 @@ export const copilotRunner: AgentRunner = {
       ...(o.toolless ? { toolless: true } : {}),
     });
     const effort = endpoint ? endpointEffort('copilot', o.effort) : o.effort?.trim() || undefined;
-    const maxAiCredits = endpoint ? undefined : agentLimitsFor('copilot', o.limits)?.aiCredits;
     const args = (withEffort: boolean) =>
       copilotArgs({
         permission: o.permission,

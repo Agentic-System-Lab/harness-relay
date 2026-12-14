@@ -8,6 +8,8 @@ import ./bend/automations.bend as Auto
 import ./bend/features.bend as Feat
 import ./bend/generative_ui.bend as GenUi
 import ./bend/focus.bend as Focus
+import ./bend/durable.bend as Dur
+import ./bend/budget_auth.bend as BudAuth
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -397,6 +399,156 @@ def Laws.plain_group_drops_depends(a, b):
     case False{} False{}:
       {==}
 
+def Laws.reviewed_task_message_held():
+  {==}
+
+def Laws.message_to_user_never_held(m):
+  match m:
+    case Proj.ReviewManual{}:
+      {==}
+    case Proj.ReviewAuto{}:
+      {==}
+
+def Laws.auto_review_never_holds(u):
+  {==}
+
+def Laws.held_message_never_read():
+  {==}
+
+def Laws.agent_never_approves_task():
+  {==}
+
+def Laws.unsettled_run_end_does_nothing(m, h):
+  match m:
+    case Proj.ReviewManual{}:
+      {==}
+    case Proj.ReviewAuto{}:
+      {==}
+
+def Laws.handed_back_run_end_does_nothing(m, s):
+  match m s:
+    case Proj.ReviewManual{} True{}:
+      {==}
+    case Proj.ReviewManual{} False{}:
+      {==}
+    case Proj.ReviewAuto{} True{}:
+      {==}
+    case Proj.ReviewAuto{} False{}:
+      {==}
+
+def Laws.reviewed_run_end_never_releases(s, h):
+  match s h:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.settled_reviewed_task_asks_for_review():
+  {==}
+
+def Laws.handed_back_task_never_finished(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.opening_never_starts_before_its_dependencies():
+  {==}
+
+def Laws.opening_waits_for_handed_back_dependency(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.unfinished_reply_applies_no_block(w, b):
+  {==}
+
+def Laws.stray_block_never_applied(f, b):
+  match f:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.block_past_reply_limit_never_applied(f, w):
+  match f w:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.whole_block_applied():
+  {==}
+
+def Laws.too_long_message_never_sent(t, a):
+  match t a:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.unaddressed_message_never_sent(t, c):
+  match t:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.empty_message_never_sent(a, c):
+  {==}
+
+def Laws.whole_addressed_message_sent():
+  {==}
+
+def Laws.unapplied_block_sends_no_message(m):
+  {==}
+
+def Laws.applied_sent_message_goes():
+  {==}
+
+def Laws.undone_block_always_heard(asked, repaired, again):
+  match asked repaired again:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+
+def Laws.refused_block_line_never_withdrawn(p):
+  {==}
+
+def Laws.stray_line_kept_without_pass(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.undone_again_always_told(a, r, f):
+  match a r f:
+    case False{} _ True{}:
+      {==}
+    case False{} _ False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} True{} _:
+      {==}
+
 def Laws.project_chat_never_writes_root():
   {==}
 
@@ -544,6 +696,24 @@ def Laws.ordinary_run_never_reads_goal_copy(same):
 def Laws.other_slot_never_reads_goal_copy(reader):
   and_false_r(reader)
 
+def Laws.other_member_never_reads_goal_copy(owned, same_generation):
+  and_false_r(owned)
+
+def Laws.unowned_run_shares_no_goal_slot(same_owner, same_generation):
+  {==}
+
+def Laws.new_server_shares_no_goal_slot(owned, same_owner):
+  match owned same_owner:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.member_keeps_its_goal_slot():
+  {==}
+
 def Laws.scan_never_leaves_a_match_out(within, ok, covered):
   match within ok:
     case False{} _:
@@ -655,6 +825,133 @@ def Laws.checks_hold_blocks_user_queue(stopped, waiting, paused):
 
 def Laws.busy_refuses_steps_answer(rev, wait, ans):
   {==}
+
+def Laws.stopped_run_never_asks_again(s, u, c, m):
+  {==}
+
+def Laws.sessionless_run_never_asks_again(u, c, m):
+  {==}
+
+def Laws.unattended_run_never_asks_for_cards_alone(st, s, c):
+  match st s c:
+    case True{} _ _:
+      {==}
+    case False{} False{} _:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+
+def Laws.undone_block_asked_again(u, c):
+  {==}
+
+def Laws.automation_card_never_open():
+  {==}
+
+def Laws.windows_card_never_open(a):
+  match a:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.asked_blocks_never_woken_before():
+  {==}
+
+def Laws.asked_blocks_woken_after(a, r):
+  {==}
+
+def Laws.finished_reply_always_woken(b, a, r):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.unasked_reply_woken_once(r):
+  {==}
+
+def Laws.sending_message_unread(r):
+  match r:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.taken_reply_unread(r, b):
+  match r:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.asked_reply_unread(r):
+  match r:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.review_release_waits_for_reply(r):
+  match r:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.sent_message_read_when_done(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.reviewed_message_read_when_done(s, t):
+  match t:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.review_hold_outlasts_reply(s):
+  {==}
+
+def Laws.named_message_woken_when_read(r, s, t):
+  match r:
+    case True{}:
+      match t:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+    case False{}:
+      match s:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+def Laws.named_message_woken_when_reviewed_after(r, s):
+  match r:
+    case True{}:
+      {==}
+    case False{}:
+      match s:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+def Laws.reviewed_while_sending_woken_when_done(s):
+  {==}
+
+def Laws.reply_sends_while_wake_owed(b):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
 
 def Laws.busy_refuses_review_again(p, q, u, l):
   {==}
@@ -1650,6 +1947,31 @@ def Laws.stopped_reply_without_new_need_never_alerts(init, nr):
 def Laws.initial_snapshot_without_need_never_alerts(nr, re):
   {==}
 
+def Laws.chat_made_since_last_look_alerts_its_reply(rc):
+  {==}
+
+def Laws.branch_made_since_last_look_copied_no_reply(mk, hr):
+  match mk hr:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.no_reply_is_no_new_reply(mk, br, rc):
+  match mk br:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
 def Laws.hand_back_note_waits_for_the_user(rest):
   {==}
 
@@ -2284,3 +2606,1832 @@ def Laws.focus_reading_end_only_where_the_digest_is(l):
       {==}
     case True{}:
       {==}
+
+# --- 12. Lead Member Agent Config Isolation & Safety ------------------------
+
+def Laws.member_run_never_uses_lead_custom(has_lead_custom, forced_all_off):
+  {==}
+
+def Laws.lead_forced_all_off_overrides_custom(has_lead_custom):
+  match has_lead_custom:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.lead_without_custom_inherits_account():
+  {==}
+
+def Laws.lead_with_custom_uses_lead_config():
+  {==}
+
+def Laws.forced_all_off_forbids_subagents(perm, full_access_only, requested_on):
+  {==}
+
+def Laws.lead_readonly_forbids_full_access_only_subagents(source, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.lead_edit_forbids_full_access_only_subagents(source, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.suggestions_leave_out_all_whatever_the_lead_config(has_lead_custom):
+  match has_lead_custom:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.data_drafts_leave_out_all_whatever_the_lead_config(has_lead_custom):
+  match has_lead_custom:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.project_folder_drafts_leave_out_all_whatever_the_lead_config(has_lead_custom):
+  match has_lead_custom:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.forced_all_off_forbids_workflows(may_turn_on, perm, full_access_only, requested_on):
+  {==}
+
+def Laws.background_design_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.background_review_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.background_approve_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.background_name_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.background_tidy_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.background_draft_never_turns_workflows_on(source, perm, full_access_only, requested_on):
+  match source:
+    case Feat.SourceAccount{}:
+      {==}
+    case Feat.SourceLeadCustom{}:
+      {==}
+    case Feat.SourceForcedAllOff{}:
+      {==}
+
+def Laws.the_doctor_turns_workflows_on_as_asked_with_full_access(source_custom, full_access_only, requested_on):
+  match source_custom full_access_only:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.readonly_forbids_full_access_only_workflows(source, may_turn_on, requested_on):
+  match source may_turn_on:
+    case Feat.SourceAccount{} False{}:
+      {==}
+    case Feat.SourceAccount{} True{}:
+      {==}
+    case Feat.SourceLeadCustom{} False{}:
+      {==}
+    case Feat.SourceLeadCustom{} True{}:
+      {==}
+    case Feat.SourceForcedAllOff{} _:
+      {==}
+
+def Laws.edit_forbids_full_access_only_workflows(source, may_turn_on, requested_on):
+  match source may_turn_on:
+    case Feat.SourceAccount{} False{}:
+      {==}
+    case Feat.SourceAccount{} True{}:
+      {==}
+    case Feat.SourceLeadCustom{} False{}:
+      {==}
+    case Feat.SourceLeadCustom{} True{}:
+      {==}
+    case Feat.SourceForcedAllOff{} _:
+      {==}
+
+def Laws.ultracode_needs_workflows(requested_on):
+  {==}
+
+# --- 13. Durable runs (docs/proposals/durable-runs.md, bend/durable.bend) ----
+
+def Laws.durable_completed_is_absorbing(to):
+  {==}
+
+def Laws.durable_failed_is_absorbing(to):
+  {==}
+
+def Laws.durable_aborted_is_absorbing(to):
+  {==}
+
+def Laws.durable_done_phase_is_final(to):
+  {==}
+
+def Laws.durable_planning_never_comes_back(from):
+  match from:
+    case Dur.PhasePlanning{}:
+      {==}
+    case Dur.PhaseTurns{}:
+      {==}
+    case Dur.PhaseChecks{}:
+      {==}
+    case Dur.PhaseAutoFix{}:
+      {==}
+    case Dur.PhaseLeadReview{}:
+      {==}
+    case Dur.PhaseDone{}:
+      {==}
+
+def Laws.durable_busy_run_settles(w, t, tl, n, c, r, l):
+  {==}
+
+def Laws.durable_waiting_user_never_carries_on(t, tl, n, c, r, l):
+  {==}
+
+def Laws.durable_tracked_run_goes_to_its_schedule(tl, n, c, r, l):
+  {==}
+
+def Laws.durable_turns_hand_back_at_limit(n, c, l):
+  match l:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_turns_hand_back_at_limit(n, c, p)
+
+def Laws.durable_turns_hand_back_when_off(n, c, r):
+  match r:
+    case 0n:
+      {==}
+    case 1n+_:
+      {==}
+
+def Laws.durable_answer_past_limit_handed_back(c, l):
+  match l:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_answer_past_limit_handed_back(c, p)
+
+def Laws.durable_auto_fix_past_limit_handed_back(c, l):
+  match l:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_auto_fix_past_limit_handed_back(c, p)
+
+def Laws.durable_drain_queue_past_limit_handed_back(c, l):
+  match l:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_drain_queue_past_limit_handed_back(c, p)
+
+def Laws.durable_nothing_left_settles(c, r, l):
+  match r l:
+    case 0n 0n:
+      {==}
+    case 0n 1n+_:
+      {==}
+    case 1n+_ 0n:
+      {==}
+    case 1n+a 1n+b:
+      Laws.durable_nothing_left_settles(c, a, b)
+
+def Laws.durable_crash_resumes_fresh(n, l):
+  {==}
+
+def Laws.durable_clean_stop_resumes_sessions(n, l):
+  {==}
+
+def Laws.durable_fired_timer_never_fires_again(wake_at, now):
+  {==}
+
+def Laws.durable_cancelled_timer_never_fires(wake_at, now):
+  {==}
+
+def Laws.durable_timer_never_fires_early(now, extra):
+  match now:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_timer_never_fires_early(p, extra)
+
+def Laws.durable_claimed_timer_never_fires(wake_at, now):
+  {==}
+
+def Laws.durable_claim_left_at_a_stop_fires_again(wake_at, now):
+  {==}
+
+def Laws.durable_start_never_revives_a_fired_timer(wake_at, now):
+  {==}
+
+def Laws.durable_start_never_revives_a_cancelled_timer(wake_at, now):
+  {==}
+
+def Laws.durable_replaced_run_always_ends(w, o):
+  match w o:
+    case True{} _:
+      {==}
+    case False{} Dur.OutcomeNone{}:
+      {==}
+    case False{} Dur.OutcomeCompleted{}:
+      {==}
+    case False{} Dur.OutcomeFailed{}:
+      {==}
+    case False{} Dur.OutcomeAborted{}:
+      {==}
+
+def Laws.durable_replaced_waiting_run_is_answered(o):
+  {==}
+
+def Laws.durable_handed_over_completed_run_never_cut_off():
+  {==}
+
+def Laws.durable_handed_over_failed_run_stays_failed():
+  {==}
+
+def Laws.durable_usage_wait_only_for_usage_limit(ab, mu, fut, cap):
+  {==}
+
+def Laws.durable_usage_wait_never_when_stopped(err, mu, fut, cap):
+  match err:
+    case Dur.ErrUsageLimit{}:
+      {==}
+    case Dur.ErrOther{}:
+      {==}
+
+def Laws.durable_usage_wait_at_most_once(err, ab, fut, cap):
+  match err ab:
+    case Dur.ErrOther{} _:
+      {==}
+    case Dur.ErrUsageLimit{} True{}:
+      {==}
+    case Dur.ErrUsageLimit{} False{}:
+      {==}
+
+def Laws.durable_usage_wait_needs_a_future_reset(err, ab, mu, cap):
+  match err ab mu:
+    case Dur.ErrOther{} _ _:
+      {==}
+    case Dur.ErrUsageLimit{} True{} _:
+      {==}
+    case Dur.ErrUsageLimit{} False{} True{}:
+      {==}
+    case Dur.ErrUsageLimit{} False{} False{}:
+      {==}
+
+def Laws.durable_usage_wait_for_a_known_reset_within_its_cap():
+  {==}
+
+def Laws.durable_usage_wait_within_its_cap(err, ab, mu, fut):
+  match err ab mu:
+    case Dur.ErrOther{} _ _:
+      {==}
+    case Dur.ErrUsageLimit{} True{} _:
+      {==}
+    case Dur.ErrUsageLimit{} False{} True{}:
+      {==}
+    case Dur.ErrUsageLimit{} False{} False{}:
+      and_false_r(fut)
+
+def Laws.durable_make_up_never_while_held(p, m, sp, t):
+  match p m sp t:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+
+def Laws.durable_make_up_moot_once_the_member_spoke(p, m, h, t):
+  match p m:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.durable_make_up_gives_up_without_tries():
+  {==}
+
+def Laws.durable_make_up_moot_once_the_reply_is_gone(m, sp, h, t):
+  {==}
+
+def Laws.durable_make_up_taken_when_free(t):
+  {==}
+
+def Laws.durable_make_up_looked_at_again_while_tries_left():
+  {==}
+
+def Laws.durable_reminder_never_after_the_answer(on, r):
+  {==}
+
+def Laws.durable_reminder_never_once_switched_off(w, r):
+  and_false_r(w)
+
+def Laws.durable_reminder_never_when_turned_off(on, w):
+  match on:
+    case False{}:
+      and_false_r(w)
+    case True{}:
+      and_false_r(w)
+
+def Laws.durable_reminder_sends_while_waiting_with_both_on():
+  {==}
+
+def Laws.durable_heartbeat_off_never_fires(w, t, p):
+  {==}
+
+def Laws.durable_heartbeat_never_while_the_user_is_waited_for(e, t, p):
+  match e:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.durable_heartbeat_never_during_a_tool_call(e, w, p):
+  match e w:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.durable_completed_signal_is_never_acted_on(a, m, f):
+  {==}
+
+def Laws.durable_dead_letter_signal_is_never_acted_on(a, m, f):
+  {==}
+
+def Laws.durable_signal_never_tried_past_its_limit(m, f):
+  match m:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_signal_never_tried_past_its_limit(p, f)
+
+def Laws.durable_pending_signal_never_tried_past_its_limit(m, f):
+  match m:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_pending_signal_never_tried_past_its_limit(p, f)
+
+def Laws.durable_failed_signal_tried_again_below_its_limit(m):
+  {==}
+
+def Laws.durable_signal_settled_when_its_turn_is_put_off(f, s, w):
+  match f s w:
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+
+def Laws.durable_signal_settled_when_stopped(f, w, p):
+  match f:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.durable_signal_settled_while_the_user_is_asked(f, s, p):
+  match f s:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.durable_signal_settled_with_a_run_that_did_not_fail(s, w, p):
+  {==}
+
+def Laws.durable_signal_fails_with_a_run_that_failed_alone():
+  {==}
+
+def Laws.durable_signal_of_a_begun_run_never_delivered_after_restart(h, o, a, m):
+  {==}
+
+def Laws.durable_signal_handed_over_never_delivered_after_restart(b, o, a, m):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.durable_signal_of_a_new_chat_never_delivered_after_restart(b, h, a, m):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      match h:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+# `a` tries made of `a + 1 + k`: one is left.
+def durable_signal_with_a_try_left_delivered(a: Nat, k: Nat) -> {Dur.signal_by_attempts(Nat.is_lt(a, 1n+Nat.add(a, k)), False{}) == Dur.DispDeliver{} : Dur.SignalDisp}:
+  match a:
+    case 0n:
+      {==}
+    case 1n+s:
+      durable_signal_with_a_try_left_delivered(s, k)
+
+def Laws.durable_signal_never_acted_on_delivered_again_after_restart(a, k):
+  durable_signal_with_a_try_left_delivered(a, k)
+
+def Laws.durable_run_answering_one_carried_on_past_the_others_pause(n, c, r, l):
+  {==}
+
+def Laws.durable_run_in_a_paused_chat_waits_for_the_answer(t, tr, n, c, r, l):
+  match t:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+# Below the limit (`r` less than `r + 1 + q`): the step is taken.
+def durable_step_below_limit(r: Nat, q: Nat, p: Dur.Pending) -> {True{} == Dur.takes_step(Dur.recovery_step(False{}, False{}, False{}, False{}, Dur.next_of(p), False{}, r, Nat.add(r, 1n+q))) : Bool}:
+  match r:
+    case 0n:
+      match p:
+        case Dur.PendingAnswer{}:
+          {==}
+        case Dur.PendingAutoFix{}:
+          {==}
+        case Dur.PendingDrainQueue{}:
+          {==}
+    case 1n+s:
+      durable_step_below_limit(s, q, p)
+
+# At the limit (`r` not less than `r + 0`): handed back.
+def durable_step_at_limit(r: Nat, p: Dur.Pending) -> {False{} == Dur.takes_step(Dur.recovery_step(False{}, False{}, False{}, False{}, Dur.next_of(p), False{}, r, Nat.add(r, 0n))) : Bool}:
+  match r:
+    case 0n:
+      match p:
+        case Dur.PendingAnswer{}:
+          {==}
+        case Dur.PendingAutoFix{}:
+          {==}
+        case Dur.PendingDrainQueue{}:
+          {==}
+    case 1n+s:
+      durable_step_at_limit(s, p)
+
+def add_succ_right(r: Nat, +q: Nat) -> {1n+Nat.add(r, q) == Nat.add(r, 1n+q) : Nat}:
+  match r:
+    case 0n:
+      {==}
+    case 1n+ +s:
+      %add_succ_right(s, q) : {1n+1n+Nat.add(s, q) == 1n+_ : Nat}
+      {==}
+
+# From `r` restarts with `k` left below the limit (`r + k`), within `1 + k + d` restarts: `k` take the step.
+def durable_steps_left(+p: Dur.Pending, k: Nat, +r: Nat, +d: Nat) -> {Dur.restarts_taking_step(1n+Nat.add(k, d), Dur.next_of(p), r, Nat.add(r, k)) == k : Nat}:
+  match k:
+    case 0n:
+      %durable_step_at_limit(r, p) : {Dur.count_if_taken(_, Dur.restarts_taking_step(d, Dur.next_of(p), 1n+r, Nat.add(r, 0n))) == 0n : Nat}
+      {==}
+    case 1n+ +q:
+      %durable_step_below_limit(r, q, p) : {Dur.count_if_taken(_, Dur.restarts_taking_step(1n+Nat.add(q, d), Dur.next_of(p), 1n+r, Nat.add(r, 1n+q))) == 1n+q : Nat}
+      %add_succ_right(r, q) : {1n+Dur.restarts_taking_step(1n+Nat.add(q, d), Dur.next_of(p), 1n+r, _) == 1n+q : Nat}
+      %durable_steps_left(p, q, 1n+r, d) : {1n+Dur.restarts_taking_step(1n+Nat.add(q, d), Dur.next_of(p), 1n+r, 1n+Nat.add(r, q)) == 1n+_ : Nat}
+      {==}
+
+def Laws.durable_step_taken_as_many_times_as_the_limit(p, l, d):
+  durable_steps_left(p, l, 0n, d)
+
+def Laws.durable_check_fix_leaves_the_waiting_messages(m, n, rest):
+  {==}
+
+def Laws.durable_made_up_turn_leaves_the_waiting_messages(f, n, rest):
+  match f:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+# Helper: Nat.add(n, 0) is n.
+def add_zero_right(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+ +s:
+      %add_zero_right(s) : {1n+Nat.add(s, 0n) == 1n+_ : Nat}
+      {==}
+
+# Helper: with no message left to take, the runs take none.
+def taken_of_none(runs: List<&2, Bool>) -> {Dur.taken_by_runs(runs, 0n) == 0n : Nat}:
+  match runs:
+    case Nil{}:
+      {==}
+    case Con{t, rest}:
+      match t:
+        case True{}:
+          taken_of_none(rest)
+        case False{}:
+          taken_of_none(rest)
+
+def Laws.durable_waiting_messages_taken_once(n, pre, post):
+  match pre:
+    case Nil{}:
+      %add_zero_right(n) : {Nat.add(n, Dur.taken_by_runs(post, 0n)) == _ : Nat}
+      %taken_of_none(post) : {Nat.add(n, Dur.taken_by_runs(post, 0n)) == Nat.add(n, _) : Nat}
+      {==}
+    case Con{t, rest}:
+      match t:
+        case True{}:
+          %add_zero_right(n) : {Nat.add(n, Dur.taken_by_runs(List.append(&2, Bool, rest, Con{True{}, post}), 0n)) == _ : Nat}
+          %taken_of_none(List.append(&2, Bool, rest, Con{True{}, post})) : {Nat.add(n, Dur.taken_by_runs(List.append(&2, Bool, rest, Con{True{}, post}), 0n)) == Nat.add(n, _) : Nat}
+          {==}
+        case False{}:
+          Laws.durable_waiting_messages_taken_once(n, rest, post)
+
+def Laws.durable_event_tried_at_least_once(r):
+  {==}
+
+def Laws.durable_event_without_retries_given_up_at_first_failure():
+  {==}
+
+def Laws.durable_event_with_retries_tried_again_at_first_failure(r):
+  {==}
+
+def Laws.durable_signal_retry_waits_at_least_a_minute(a, f):
+  match a f:
+    case 0n 0n:
+      {==}
+    case 0n 1n+_:
+      {==}
+    case 1n+0n 0n:
+      {==}
+    case 1n+0n 1n+_:
+      {==}
+    case 1n+1n+_ 0n:
+      {==}
+    case 1n+1n+_ 1n+_:
+      {==}
+
+def Laws.durable_first_signal_retry_waits_the_set_time(f):
+  {==}
+
+# Helper: through anything but the user acting, a held chat stays held.
+def quiet_keeps_hold(qs: List<&2, Dur.Quiet>) -> {Dur.hold_after(Dur.quiet_events(qs), True{}) == True{} : Bool}:
+  match qs:
+    case Nil{}:
+      {==}
+    case Con{q, rest}:
+      match q:
+        case Dur.QuietStop{}:
+          quiet_keeps_hold(rest)
+        case Dur.QuietRelay{}:
+          quiet_keeps_hold(rest)
+        case Dur.QuietOutdated{k}:
+          quiet_keeps_hold(rest)
+
+def Laws.durable_stop_holds_until_the_user_goes_on(pre, h, qs):
+  match pre:
+    case Nil{}:
+      quiet_keeps_hold(qs)
+    case Con{e, rest}:
+      Laws.durable_stop_holds_until_the_user_goes_on(rest, Dur.stop_hold_after(h, e), qs)
+
+def Laws.durable_stop_holds_the_chat_for_the_user(qs, p, pl, d, c, b):
+  match qs:
+    case Nil{}:
+      {==}
+    case Con{q, rest}:
+      match q:
+        case Dur.QuietStop{}:
+          Laws.durable_stop_holds_the_chat_for_the_user(rest, p, pl, d, c, b)
+        case Dur.QuietRelay{}:
+          Laws.durable_stop_holds_the_chat_for_the_user(rest, p, pl, d, c, b)
+        case Dur.QuietOutdated{k}:
+          Laws.durable_stop_holds_the_chat_for_the_user(rest, p, pl, d, c, b)
+
+# Helper: from a held chat with nothing started, nothing but the user acting starts anything.
+def quiet_starts_nothing(qs: List<&2, Dur.Quiet>) -> {Dur.starts_from(Dur.quiet_events(qs), Dur.HoldStep{True{}, False{}}) == 0n : Nat}:
+  match qs:
+    case Nil{}:
+      {==}
+    case Con{q, rest}:
+      match q:
+        case Dur.QuietStop{}:
+          quiet_starts_nothing(rest)
+        case Dur.QuietRelay{}:
+          quiet_starts_nothing(rest)
+        case Dur.QuietOutdated{k}:
+          quiet_starts_nothing(rest)
+
+def Laws.durable_nothing_starts_after_a_stop_until_the_user_goes_on(h, qs):
+  quiet_starts_nothing(qs)
+
+# Helper: with no Stop but its request's own come since, the act is still the user's.
+def still_the_users(ms: List<&2, Dur.Mine>, h: Bool) -> {Dur.starts_of(Dur.stop_gate(h, Dur.act_actor(Dur.UserAct{Dur.since_after(Dur.mine_events(ms), 0n)}))) == True{} : Bool}:
+  match ms:
+    case Nil{}:
+      match h:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+    case Con{m, rest}:
+      match m:
+        case Dur.MineOwnStop{}:
+          still_the_users(rest, h)
+        case Dur.MineOther{}:
+          still_the_users(rest, h)
+
+def Laws.durable_an_act_no_stop_came_after_starts(h, ms):
+  still_the_users(ms, h)
+
+# Helper: an act a Stop came after (`1 + k` of them) stays outdated, whatever comes next, its request's own Stop too.
+def stays_outdated(evs: List<&2, Dur.ActEv>, k: Nat) -> {Dur.stop_gate(True{}, Dur.act_actor(Dur.UserAct{Dur.since_after(evs, 1n+k)})) == Dur.HoldStep{True{}, False{}} : Dur.HoldStep}:
+  match evs:
+    case Nil{}:
+      {==}
+    case Con{e, rest}:
+      match e:
+        case Dur.ActStop{}:
+          stays_outdated(rest, 1n+k)
+        case Dur.OwnStop{}:
+          stays_outdated(rest, 1n+k)
+        case Dur.ActOther{}:
+          stays_outdated(rest, k)
+
+# Helper: from any count of Stops since (`s`), a Stop of the user's among what comes outdates the act.
+def outdated_by_a_stop(pre: List<&2, Dur.ActEv>, rest: List<&2, Dur.ActEv>, s: Nat) -> {Dur.stop_gate(True{}, Dur.act_actor(Dur.UserAct{Dur.since_after(Dur.with_stop(pre, rest), s)})) == Dur.HoldStep{True{}, False{}} : Dur.HoldStep}:
+  match pre:
+    case Nil{}:
+      stays_outdated(rest, s)
+    case Con{e, p}:
+      match e:
+        case Dur.ActStop{}:
+          outdated_by_a_stop(p, rest, 1n+s)
+        case Dur.OwnStop{}:
+          match s:
+            case 0n:
+              outdated_by_a_stop(p, rest, 0n)
+            case 1n+k:
+              outdated_by_a_stop(p, rest, 1n+1n+k)
+        case Dur.ActOther{}:
+          outdated_by_a_stop(p, rest, s)
+
+def Laws.durable_a_stop_outdates_the_act_before_it(pre, rest):
+  outdated_by_a_stop(pre, rest, 0n)
+
+# Helper: with no Stop but its request's own come since, the act lands.
+def lands_while_theirs(ms: List<&2, Dur.Mine>) -> {Dur.act_fate(Dur.UserAct{Dur.since_after(Dur.mine_events(ms), 0n)}) == Dur.ActLands{} : Dur.ActFate}:
+  match ms:
+    case Nil{}:
+      {==}
+    case Con{m, rest}:
+      match m:
+        case Dur.MineOwnStop{}:
+          lands_while_theirs(rest)
+        case Dur.MineOther{}:
+          lands_while_theirs(rest)
+
+def Laws.durable_an_act_no_stop_came_after_lands(ms):
+  lands_while_theirs(ms)
+
+# Helper: an act a Stop came after (`1 + k` of them) stays refused, whatever comes next.
+def refused_once_outdated(evs: List<&2, Dur.ActEv>, k: Nat) -> {Dur.act_fate(Dur.UserAct{Dur.since_after(evs, 1n+k)}) == Dur.ActRefused{} : Dur.ActFate}:
+  match evs:
+    case Nil{}:
+      {==}
+    case Con{e, rest}:
+      match e:
+        case Dur.ActStop{}:
+          refused_once_outdated(rest, 1n+k)
+        case Dur.OwnStop{}:
+          refused_once_outdated(rest, 1n+k)
+        case Dur.ActOther{}:
+          refused_once_outdated(rest, k)
+
+# Helper: from any count of Stops since (`s`), a Stop of the user's among what comes has the act refused.
+def refused_by_a_stop(pre: List<&2, Dur.ActEv>, rest: List<&2, Dur.ActEv>, s: Nat) -> {Dur.act_fate(Dur.UserAct{Dur.since_after(Dur.with_stop(pre, rest), s)}) == Dur.ActRefused{} : Dur.ActFate}:
+  match pre:
+    case Nil{}:
+      refused_once_outdated(rest, s)
+    case Con{e, p}:
+      match e:
+        case Dur.ActStop{}:
+          refused_by_a_stop(p, rest, 1n+s)
+        case Dur.OwnStop{}:
+          match s:
+            case 0n:
+              refused_by_a_stop(p, rest, 0n)
+            case 1n+k:
+              refused_by_a_stop(p, rest, 1n+1n+k)
+        case Dur.ActOther{}:
+          refused_by_a_stop(p, rest, s)
+
+def Laws.durable_a_stop_refuses_the_act_before_it(pre, rest):
+  refused_by_a_stop(pre, rest, 0n)
+
+# Helper: an act a Stop came after (`1 + k` of them) does nothing, whatever comes next.
+def nothing_once_outdated(evs: List<&2, Dur.ActEv>, k: Nat, st: Bool) -> {Dur.act_effects(Dur.UserAct{Dur.since_after(evs, 1n+k)}, st) == Nil{} : List<&2, Dur.HoldEvent>}:
+  match evs:
+    case Nil{}:
+      {==}
+    case Con{e, rest}:
+      match e:
+        case Dur.ActStop{}:
+          nothing_once_outdated(rest, 1n+k, st)
+        case Dur.OwnStop{}:
+          nothing_once_outdated(rest, 1n+k, st)
+        case Dur.ActOther{}:
+          nothing_once_outdated(rest, k, st)
+
+# Helper: from any count of Stops since (`s`), a Stop of the user's among what comes leaves the act doing nothing.
+def nothing_by_a_stop(pre: List<&2, Dur.ActEv>, rest: List<&2, Dur.ActEv>, s: Nat, st: Bool) -> {Dur.act_effects(Dur.UserAct{Dur.since_after(Dur.with_stop(pre, rest), s)}, st) == Nil{} : List<&2, Dur.HoldEvent>}:
+  match pre:
+    case Nil{}:
+      nothing_once_outdated(rest, s, st)
+    case Con{e, p}:
+      match e:
+        case Dur.ActStop{}:
+          nothing_by_a_stop(p, rest, 1n+s, st)
+        case Dur.OwnStop{}:
+          match s:
+            case 0n:
+              nothing_by_a_stop(p, rest, 0n, st)
+            case 1n+k:
+              nothing_by_a_stop(p, rest, 1n+1n+k, st)
+        case Dur.ActOther{}:
+          nothing_by_a_stop(p, rest, s, st)
+
+def Laws.durable_an_outdated_act_does_nothing(pre, rest, s):
+  nothing_by_a_stop(pre, rest, 0n, s)
+
+# Helper: with no Stop but its request's own come since, the act does its own Stop if it asks for one, then goes as theirs.
+def goes_while_theirs(ms: List<&2, Dur.Mine>, st: Bool) -> {Dur.act_effects(Dur.UserAct{Dur.since_after(Dur.mine_events(ms), 0n)}, st) == Dur.own_stop(st, Con{Dur.HoldAct{Dur.ByUser{}}, Nil{}}) : List<&2, Dur.HoldEvent>}:
+  match ms:
+    case Nil{}:
+      {==}
+    case Con{m, rest}:
+      match m:
+        case Dur.MineOwnStop{}:
+          goes_while_theirs(rest, st)
+        case Dur.MineOther{}:
+          goes_while_theirs(rest, st)
+
+def Laws.durable_the_users_act_goes_as_theirs(ms, s):
+  goes_while_theirs(ms, s)
+
+def Laws.durable_relay_work_always_lands():
+  {==}
+
+def Laws.durable_only_a_pressed_stop_counts(a, c):
+  match a:
+    case Dur.NoAct{}:
+      {==}
+    case Dur.UserAct{since}:
+      match since:
+        case 0n:
+          match c:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+        case 1n+k:
+          {==}
+
+def Laws.durable_a_press_counts_once(a, p):
+  match a:
+    case Dur.NoAct{}:
+      {==}
+    case Dur.UserAct{since}:
+      match since:
+        case 0n:
+          {==}
+        case 1n+k:
+          {==}
+
+def Laws.durable_an_outdated_act_counts_nothing(k, p, c):
+  {==}
+
+def Laws.durable_a_landing_press_counts_one():
+  {==}
+
+def Laws.durable_the_user_going_on_starts(h):
+  match h:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+# Helper: the user acting leaves the chat free, held or not.
+def going_on_frees(h: Bool) -> {Dur.stop_hold_after(h, Dur.HoldAct{Dur.ByUser{}}) == False{} : Bool}:
+  match h:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.durable_the_user_going_on_ends_the_hold(pre, h):
+  match pre:
+    case Nil{}:
+      going_on_frees(h)
+    case Con{e, rest}:
+      Laws.durable_the_user_going_on_ends_the_hold(rest, Dur.stop_hold_after(h, e))
+
+def Laws.durable_stopped_run_goes_no_further_at_restart(b, w, t, tl, n, c, r, l):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      match w:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+def Laws.durable_unstopped_run_recovers_as_before(b, w, t, tl, n, c, r, l):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      match w:
+        case True{}:
+          {==}
+        case False{}:
+          {==}
+
+def Laws.durable_claim_held_within_its_life(k, d):
+  match k:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_claim_held_within_its_life(p, d)
+
+def Laws.durable_claim_not_held_past_its_life(live, d):
+  match live:
+    case 0n:
+      {==}
+    case 1n+l:
+      Laws.durable_claim_not_held_past_its_life(l, d)
+
+def Laws.durable_stop_never_reaches_a_later_claim(stop, d, live):
+  match stop:
+    case 0n:
+      {==}
+    case 1n+p:
+      Laws.durable_stop_never_reaches_a_later_claim(p, d, live)
+
+def Laws.durable_stop_never_reaches_a_claim_let_go(made, live, d):
+  match made:
+    case 0n:
+      Laws.durable_claim_not_held_past_its_life(live, d)
+    case 1n+m:
+      Laws.durable_stop_never_reaches_a_claim_let_go(m, live, d)
+
+def Laws.durable_stop_marks_a_claim_it_finds(made, k, d):
+  match made:
+    case 0n:
+      Laws.durable_claim_held_within_its_life(k, d)
+    case 1n+m:
+      Laws.durable_stop_marks_a_claim_it_finds(m, k, d)
+
+def Laws.durable_clean_stop_never_for_a_claim_naming_no_run(made, live, at):
+  {==}
+
+def Laws.durable_clean_stop_never_reaches_a_claim_let_go(n, made, live, d):
+  match n:
+    case False{}:
+      {==}
+    case True{}:
+      Laws.durable_stop_never_reaches_a_claim_let_go(made, live, d)
+
+def Laws.durable_clean_stop_marks_a_hold_it_finds(made, k, d):
+  Laws.durable_stop_marks_a_claim_it_finds(made, k, d)
+
+def Laws.durable_attempt_record_names_each_session_with_what_it_holds(had, told, said, aside):
+  match had told said aside:
+    case True{} _ True{} _:
+      {==}
+    case True{} _ False{} _:
+      {==}
+    case False{} True{} True{} _:
+      {==}
+    case False{} True{} False{} True{}:
+      {==}
+    case False{} True{} False{} False{}:
+      {==}
+    case False{} False{} _ True{}:
+      {==}
+    case False{} False{} _ False{}:
+      {==}
+
+def Laws.durable_attempt_record_keeps_a_session_from_before(told, said, aside):
+  {==}
+
+def Laws.durable_attempt_record_keeps_what_a_session_from_before_held_until_the_member_speaks(told, aside):
+  {==}
+
+def Laws.durable_attempt_record_keeps_what_it_gave_a_session_from_before_the_member_spoke_in(told, aside):
+  {==}
+
+def Laws.durable_attempt_record_before_saying_anything_names_what_came_before(had, told, aside):
+  match had told:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.durable_attempt_record_before_saying_anything_holds_what_came_before(had, told, aside):
+  match had told:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.durable_attempt_record_keeps_a_begun_session_the_member_spoke_in(aside):
+  {==}
+
+def Laws.durable_attempt_record_keeps_what_it_gave_a_begun_session_the_member_spoke_in(aside):
+  {==}
+
+def Laws.durable_attempt_record_brings_back_a_set_aside_session_before_the_member_speaks(told):
+  match told:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.durable_attempt_record_brings_back_a_set_aside_session_when_none_was_told(said):
+  {==}
+
+def Laws.durable_attempt_record_names_no_session_before_the_member_speaks_without_one_set_aside(told):
+  match told:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.durable_attempt_record_names_no_session_when_none_was_told_without_one_set_aside(said):
+  {==}
+
+def Laws.durable_attempt_record_holds_the_reply_in_a_session_from_before(told, said, aside):
+  {==}
+
+def Laws.durable_attempt_record_holds_the_reply_in_a_begun_session_the_member_spoke_in(aside):
+  {==}
+
+def Laws.durable_attempt_record_holds_the_reply_in_a_set_aside_session_it_brings_back(told):
+  match told:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.durable_attempt_record_never_holds_the_reply_without_a_session(told):
+  match told:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.durable_attempt_record_never_holds_the_reply_when_none_was_told_without_one_set_aside(said):
+  {==}
+
+def Laws.durable_continue_as_new_never_for_a_resumed_session(en, ex):
+  {==}
+
+def Laws.durable_continue_as_new_never_when_off(fr, ex):
+  match fr:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.durable_continue_as_new_for_a_fresh_session_over_the_limit():
+  {==}
+
+# --- 14. Agent CLI Accounts, Sign-in Folders & Member Limits ----------------
+
+def Laws.other_account_never_gets_server_sign_in():
+  {==}
+
+def Laws.default_account_keeps_server_sign_in():
+  {==}
+
+def Laws.other_cli_key_withheld_unless_passed(d):
+  match d:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.endpoint_turn_never_switches_provider(k, s):
+  match k s:
+    case True{} Sec.SwitchOn{}:
+      {==}
+    case True{} Sec.SwitchOff{}:
+      {==}
+    case True{} Sec.SwitchAbsent{}:
+      {==}
+    case False{} Sec.SwitchOn{}:
+      {==}
+    case False{} Sec.SwitchOff{}:
+      {==}
+    case False{} Sec.SwitchAbsent{}:
+      {==}
+
+def Laws.user_anthropic_folder_unread_in_read_only():
+  {==}
+
+def Laws.user_anthropic_folder_unread_in_edit():
+  {==}
+
+def Laws.other_account_folder_unread_in_read_only():
+  {==}
+
+def Laws.other_account_folder_unread_in_edit():
+  {==}
+
+def Laws.own_account_folder_readable(p):
+  match p:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.copilot_credit_limit_never_on_an_older_copilot():
+  {==}
+
+def Laws.copilot_turn_without_credit_limit_starts(e, c):
+  match e c:
+    case True{} Feat.CliVersionUnread{}:
+      {==}
+    case True{} Feat.CliBeforeCreditLimit{}:
+      {==}
+    case True{} Feat.CliKeepsCreditLimit{}:
+      {==}
+    case False{} Feat.CliVersionUnread{}:
+      {==}
+    case False{} Feat.CliBeforeCreditLimit{}:
+      {==}
+    case False{} Feat.CliKeepsCreditLimit{}:
+      {==}
+
+# --- 15. Immediate Safety Gates: Pre-Share Checks, Wake Authority Ceiling & Memory Governance ---
+
+def Laws.agent_share_never_skips_failed_checks(vm, skip, conf):
+  match vm skip conf:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.agent_share_never_confirms_check_config(blk, vm, skip, conf):
+  match blk vm skip conf:
+    case True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} False{} True{} True{}:
+      {==}
+    case True{} False{} True{} False{}:
+      {==}
+    case True{} False{} False{} True{}:
+      {==}
+    case True{} False{} False{} False{}:
+      {==}
+    case False{} True{} True{} True{}:
+      {==}
+    case False{} True{} True{} False{}:
+      {==}
+    case False{} True{} False{} True{}:
+      {==}
+    case False{} True{} False{} False{}:
+      {==}
+    case False{} False{} True{} True{}:
+      {==}
+    case False{} False{} True{} False{}:
+      {==}
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+
+def Laws.stale_user_override_never_skips_failed_checks(skip, conf):
+  match skip conf:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.stale_user_override_never_bypasses_check_config(blk, skip, conf):
+  match blk skip conf:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.matched_user_override_allows_share(cc, blk, conf):
+  match cc blk conf:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.refused_checks_share_never_writes_root():
+  {==}
+
+def Laws.refused_check_config_share_never_writes_root():
+  {==}
+
+def Laws.lower_permission_agent_never_wakes_higher_edit(hna):
+  match hna:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.lower_permission_agent_never_wakes_higher_full_from_readonly(hna):
+  match hna:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.lower_permission_agent_never_wakes_higher_full_from_edit(hna):
+  match hna:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.newer_lower_permission_agent_never_piggybacks_on_user_board_wake_edit():
+  {==}
+
+def Laws.newer_lower_permission_agent_never_piggybacks_on_user_board_wake_full_from_readonly():
+  {==}
+
+def Laws.newer_lower_permission_agent_never_piggybacks_on_user_board_wake_full_from_edit():
+  {==}
+
+def Laws.newer_lower_permission_agent_piggyback_hands_back_idle_thread():
+  {==}
+
+def Laws.equal_permission_agent_wake_allowed(p, hna):
+  match p hna:
+    case Perm.ReadOnly{} True{}:
+      {==}
+    case Perm.ReadOnly{} False{}:
+      {==}
+    case Perm.Edit{} True{}:
+      {==}
+    case Perm.Edit{} False{}:
+      {==}
+    case Perm.Full{} True{}:
+      {==}
+    case Perm.Full{} False{}:
+      {==}
+
+def Laws.user_board_wake_always_allowed_regardless_of_permissions(r, s):
+  match r s:
+    case Perm.ReadOnly{} Perm.ReadOnly{}:
+      {==}
+    case Perm.ReadOnly{} Perm.Edit{}:
+      {==}
+    case Perm.ReadOnly{} Perm.Full{}:
+      {==}
+    case Perm.Edit{} Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{} Perm.Edit{}:
+      {==}
+    case Perm.Edit{} Perm.Full{}:
+      {==}
+    case Perm.Full{} Perm.ReadOnly{}:
+      {==}
+    case Perm.Full{} Perm.Edit{}:
+      {==}
+    case Perm.Full{} Perm.Full{}:
+      {==}
+
+def Laws.wake_permission_ceiling_hands_back_once(r, s, bu, hna, run, p, q, st, team):
+  match r s bu hna run p q st team:
+    case _ _ True{} False{} _ _ _ _ _:
+      {==}
+    case _ _ True{} True{} _ _ _ _ _:
+      {==}
+    case _ _ False{} True{} _ _ _ _ _:
+      {==}
+    case _ _ False{} False{} _ _ _ _ _:
+      {==}
+
+def Laws.wake_permission_ceiling_never_hands_back_for_user(r, s, run, p, q, st, hb, team):
+  match r s run p q st hb team:
+    case _ _ _ _ _ _ _ _:
+      {==}
+
+def Laws.user_memory_write_never_waits_for_review(sc, rev, rep):
+  match sc rev rep:
+    case _ _ _:
+      {==}
+
+def Laws.agent_everywhere_memory_always_waits_for_review(rev, rep):
+  match rev rep:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.lead_everywhere_memory_always_waits_for_review(rev, rep):
+  match rev rep:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.agent_project_memory_follows_review_setting(rev):
+  match rev:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.agent_correcting_user_memory_always_waits_for_review(sc, rev):
+  match sc rev:
+    case Feat.ScopeProject{} True{}:
+      {==}
+    case Feat.ScopeProject{} False{}:
+      {==}
+    case Feat.ScopeEverywhere{} True{}:
+      {==}
+    case Feat.ScopeEverywhere{} False{}:
+      {==}
+
+# --- 16. Preview Observation, Card Evidence Integrity & Member Permissions --
+
+def Laws.preview_observe_never_cross_conversation(t, a):
+  match t a:
+    case Sec.TierRead{} True{}:
+      {==}
+    case Sec.TierRead{} False{}:
+      {==}
+    case Sec.TierAct{} True{}:
+      {==}
+    case Sec.TierAct{} False{}:
+      {==}
+    case Sec.TierSend{} True{}:
+      {==}
+    case Sec.TierSend{} False{}:
+      {==}
+
+def Laws.preview_observe_never_mutating_act(s, a):
+  match s a:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.preview_observe_never_mutating_send(s, a):
+  match s a:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.preview_observe_requires_active_session(s, t):
+  match s t:
+    case True{} Sec.TierRead{}:
+      {==}
+    case True{} Sec.TierAct{}:
+      {==}
+    case True{} Sec.TierSend{}:
+      {==}
+    case False{} Sec.TierRead{}:
+      {==}
+    case False{} Sec.TierAct{}:
+      {==}
+    case False{} Sec.TierSend{}:
+      {==}
+
+def Laws.preview_observe_allows_same_conv_read_active():
+  {==}
+
+def Laws.agent_cannot_forge_verified_card():
+  {==}
+
+def Laws.agent_cannot_forge_approved_card():
+  {==}
+
+def Laws.agent_card_evidence_is_self_reported():
+  {==}
+
+def Laws.system_check_cannot_approve_card():
+  {==}
+
+def Laws.system_share_cannot_approve_card():
+  {==}
+
+def Laws.system_check_verifies_card():
+  {==}
+
+def Laws.system_share_verifies_card():
+  {==}
+
+def Laws.user_approves_card():
+  {==}
+
+def Laws.member_perm_never_exceeds_conv(c, m):
+  match c m:
+    case Perm.ReadOnly{} Perm.InheritConv{}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Edit{} Perm.InheritConv{}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Full{} Perm.InheritConv{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+
+def Laws.member_perm_never_exceeds_own_cap(c, p):
+  match c p:
+    case Perm.ReadOnly{} Perm.ReadOnly{}:
+      {==}
+    case Perm.ReadOnly{} Perm.Edit{}:
+      {==}
+    case Perm.ReadOnly{} Perm.Full{}:
+      {==}
+    case Perm.Edit{} Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{} Perm.Edit{}:
+      {==}
+    case Perm.Edit{} Perm.Full{}:
+      {==}
+    case Perm.Full{} Perm.ReadOnly{}:
+      {==}
+    case Perm.Full{} Perm.Edit{}:
+      {==}
+    case Perm.Full{} Perm.Full{}:
+      {==}
+
+def Laws.member_perm_inherit_matches_conv(c):
+  match c:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.member_perm_readonly_conv_always_readonly(m):
+  match m:
+    case Perm.InheritConv{}:
+      {==}
+    case Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.CapPerm{Perm.Full{}}:
+      {==}
+
+def Laws.member_perm_readonly_cap_always_readonly(c):
+  match c:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.member_perm_readonly_cap_drops_auto_approvals(c):
+  match c:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.member_capped_readonly_in_edit_never_inherits_allow_rules():
+  {==}
+
+def Laws.member_capped_readonly_in_full_never_inherits_allow_rules():
+  {==}
+
+def Laws.member_capped_edit_in_full_never_inherits_allow_rules():
+  {==}
+
+def Laws.member_inheriting_conv_inherits_allow_rules(c):
+  match c:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.planned_member_perm_never_exceeds_conv(c, m):
+  match c m:
+    case Perm.ReadOnly{} Perm.InheritConv{}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Edit{} Perm.InheritConv{}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Full{} Perm.InheritConv{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+
+def Laws.planned_member_perm_preserves_effective_ceiling(c, m):
+  match c m:
+    case Perm.ReadOnly{} Perm.InheritConv{}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Edit{} Perm.InheritConv{}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+    case Perm.Full{} Perm.InheritConv{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Full{}}:
+      {==}
+
+def Laws.planned_member_perm_readonly_conv_always_inherits(m):
+  match m:
+    case Perm.InheritConv{}:
+      {==}
+    case Perm.CapPerm{Perm.ReadOnly{}}:
+      {==}
+    case Perm.CapPerm{Perm.Edit{}}:
+      {==}
+    case Perm.CapPerm{Perm.Full{}}:
+      {==}
+
+def Laws.planned_member_perm_edit_conv_clamps_full_to_inherit():
+  {==}
+
+def Laws.planned_member_perm_edit_conv_keeps_readonly_cap():
+  {==}
+
+# --- 17. Hierarchical Soft Budgets & Proactive Auth Expiry Alerts -----------
+
+def nat_le_refl(n: Nat) -> {BudAuth.nat_le(n, n) == True{} : Bool}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+k:
+      nat_le_refl(k)
+
+def nat_min_le_left(a: Nat, b: Nat) -> {BudAuth.nat_le(BudAuth.nat_min(a, b), a) == True{} : Bool}:
+  match a b:
+    case 0n _:
+      {==}
+    case 1n+_ 0n:
+      {==}
+    case 1n+x 1n+y:
+      nat_min_le_left(x, y)
+
+def nat_min_step_right(a: Nat, b: Nat) -> {BudAuth.nat_le(BudAuth.nat_min(a, b), BudAuth.nat_min(a, 1n+b)) == True{} : Bool}:
+  match a b:
+    case 0n _:
+      {==}
+    case 1n+_ 0n:
+      {==}
+    case 1n+x 1n+y:
+      nat_min_step_right(x, y)
+
+def nat_min_rem_zero_step(a: Nat, l: Nat) -> {BudAuth.nat_le(BudAuth.nat_min(a, BudAuth.remaining_usd(l, 0n)), BudAuth.nat_min(a, 1n+l)) == True{} : Bool}:
+  match l:
+    case 0n:
+      nat_min_step_right(a, 0n)
+    case 1n+k:
+      nat_min_step_right(a, 1n+k)
+
+def nat_min_remaining_tightens(a: Nat, limit: Nat, used: Nat) -> {BudAuth.nat_le(BudAuth.nat_min(a, BudAuth.remaining_usd(limit, 1n+used)), BudAuth.nat_min(a, BudAuth.remaining_usd(limit, used))) == True{} : Bool}:
+  match limit used:
+    case 0n _:
+      nat_le_refl(BudAuth.nat_min(a, 0n))
+    case 1n+l 0n:
+      nat_min_rem_zero_step(a, l)
+    case 1n+l 1n+u:
+      nat_min_remaining_tightens(a, l, u)
+
+def nat_le_step(n: Nat) -> {BudAuth.nat_le(n, 1n+n) == True{} : Bool}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+k:
+      nat_le_step(k)
+
+def remaining_step_le(l: Nat) -> {BudAuth.nat_le(BudAuth.remaining_usd(l, 1n), l) == True{} : Bool}:
+  match l:
+    case 0n:
+      {==}
+    case 1n+k:
+      match k:
+        case 0n:
+          {==}
+        case 1n+m:
+          nat_le_step(m)
+
+def remaining_tightens(limit: Nat, used: Nat) -> {BudAuth.nat_le(BudAuth.remaining_usd(limit, 1n+used), BudAuth.remaining_usd(limit, used)) == True{} : Bool}:
+  match limit used:
+    case 0n _:
+      {==}
+    case 1n+l 0n:
+      remaining_step_le(1n+l)
+    case 1n+l 1n+u:
+      remaining_tightens(l, u)
+
+def Laws.budget_conv_exceeded_stops(proj, sched):
+  match proj sched:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.budget_proj_exceeded_stops(sched):
+  match sched:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.budget_sched_exceeded_stops():
+  {==}
+
+def Laws.budget_all_ok_allows():
+  {==}
+
+def Laws.budget_any_exceeded_never_allows(c, p, s):
+  match c p s:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.budget_unconfigured_scope_never_exceeds(used, limit):
+  {==}
+
+def Laws.budget_remaining_zero_at_limit(n):
+  match n:
+    case 0n:
+      {==}
+    case 1n+k:
+      Laws.budget_remaining_zero_at_limit(k)
+
+def Laws.budget_remaining_tightens_with_spend(limit, used):
+  remaining_tightens(limit, used)
+
+def Laws.budget_effective_never_exceeds_scope(scope_rem, agent_limit, spent):
+  nat_min_le_left(scope_rem, BudAuth.remaining_usd(agent_limit, spent))
+
+def Laws.budget_effective_tightens_on_retry(scope_rem, agent_limit, spent):
+  nat_min_remaining_tightens(scope_rem, agent_limit, spent)
+
+def Laws.auth_non_auth_never_alerts(fb, alerted, cd):
+  match fb alerted cd:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.auth_with_fallback_never_alerts(alerted, cd):
+  match alerted cd:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.auth_dedup_suppresses_within_cooldown():
+  {==}
+
+def Laws.auth_first_failure_alerts(cd):
+  match cd:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.auth_cleared_on_turn_success(was):
+  {==}
+
+def Laws.auth_cleared_on_sign_in(was):
+  {==}
+
+def is_retry_switch_if(b: Bool) -> {Orch.is_retry(Orch.switch_if(b)) == False{} : Bool}:
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.auth_never_blind_retries_same_account(said, cont, r, rl, sw, sl, fb):
+  match said cont:
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      is_retry_switch_if(Bool.and(fb, Nat.is_lt(sw, sl)))
+    case False{} True{}:
+      is_retry_switch_if(Bool.and(fb, Nat.is_lt(sw, sl)))
+    case False{} False{}:
+      is_retry_switch_if(Bool.and(fb, Nat.is_lt(sw, sl)))

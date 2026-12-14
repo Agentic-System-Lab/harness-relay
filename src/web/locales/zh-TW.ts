@@ -1,4 +1,13 @@
-import { FIXED_COMMAND_NEWS, type FileNameProblem } from '../../shared/types';
+import {
+  FIXED_COMMAND_NEWS,
+  type FileNameProblem,
+  type TaskBlockKind,
+  type TaskBlockMiss,
+  type TaskCardSkip,
+  type TaskMessageRefusal,
+  type TaskPurposeSkip,
+  type TaskStrayWhy,
+} from '../../shared/types';
 import type {
   OAuthProviderId,
   OAuthUse,
@@ -47,6 +56,75 @@ const EFFORT: Record<string, string> = {
   xhigh: '超高',
   max: '最高',
   ultra: 'Ultra',
+};
+
+/**
+ * A project message a reply wrote that was not sent, as its line on the reply's project card says it: to whom, how long it
+ * was (`chars`), and the characters a message holds (`max`).
+ */
+export type NotSentMessage = { to?: string; toUser?: true; chars: number; max: number };
+
+/**
+ * A block of a reply not applied (`TaskPartAction` `unapplied`), as its line on the reply's project card says it: what it
+ * was (a message's address, a card's title) and why (`max`: the blocks a reply may hold, for `too-many`).
+ */
+export type UnappliedBlock = {
+  block: TaskBlockKind;
+  reason: TaskBlockMiss;
+  /** For one not taken, what its tag showed was wrong. */
+  why?: TaskStrayWhy;
+  to?: string;
+  toUser?: true;
+  title?: string;
+  max: number;
+};
+
+/**
+ * A card block not done, as its line on the reply's project card says it: its title (and the id it named, for a card's
+ * change), and for one `too-long`, which of its title or notes (`field`), how long it was (`chars`) and what it holds (`max`).
+ */
+export type SkippedCard = { title: string; id?: string; field?: 'title' | 'notes'; chars: number; max: number };
+
+/** A purpose block not done, as its line says it: for one `too-long`, how long it was and what a purpose holds. */
+export type SkippedPurpose = { chars: number; max: number };
+
+/** A message not sent for another reason, also longer than a message holds: said after that reason. */
+const alsoTooLong = (m: NotSentMessage) =>
+  m.chars > m.max ? `；訊息也有 ${m.chars.toLocaleString('zh-TW')} 字，超過一則最多的 ${m.max.toLocaleString('zh-TW')} 字` : '';
+
+/** Who a message not sent was for, starting its line. */
+const notSentTo = (m: { to?: string; toUser?: true }) =>
+  m.toUser ? '沒有傳給你' : m.to !== undefined ? `沒有傳給「${m.to}」` : '沒有傳給全部任務';
+
+/** What a block not applied was, starting its line (a message's address unread when its tag was not closed on its line). */
+const unappliedWhat = (a: UnappliedBlock) =>
+  a.block === 'message'
+    ? a.why === 'open' && a.to === undefined && !a.toUser
+      ? '沒有傳出訊息'
+      : notSentTo(a)
+    : a.block === 'card'
+      ? a.title
+        ? `沒有新增或修改卡片「${a.title}」`
+        : '沒有新增或修改卡片'
+      : a.block === 'purpose'
+        ? '沒有更新這個任務負責什麼'
+        : '沒有分享到專案資料夾';
+
+/** Why a block was not applied, after what it was. */
+const UNAPPLIED_WHY: Record<TaskBlockMiss, (a: UnappliedBlock) => string> = {
+  malformed: (a) =>
+    a.why === 'no-id'
+      ? '自己結尾的 <task-card/> 是用來修改卡片的，要寫上它的 id（id="c_…"）；新卡片的標題寫在 <task-card> 和 </task-card> 之間'
+      : a.why === 'open'
+        ? '開頭標籤沒有在同一行結束'
+        : a.why === 'unclosed'
+          ? '它前面的程式碼區塊（```）沒有結尾，之後的內容都被當成程式碼'
+          : a.why === 'code'
+            ? '聊天可能把它顯示成程式碼或數學式（前面有清單項目裡的程式碼區塊，或前一行有沒結束的行內程式碼或數學式），範例不會被套用'
+            : '沒有寫成獨立的區塊（在清單、引用或句子裡、沒有結尾標籤、結尾標籤後還有字，或裡面有程式碼區塊或其他專案區塊）',
+  'too-many': (a) => `超過一次回答最多 ${a.max} 個專案區塊的上限（分享不算）`,
+  unfinished: () => '回覆沒有完成',
+  failed: () => 'Harness Relay 沒能套用',
 };
 
 /** A length of time in minutes, as whole days, else hours, else minutes. */
@@ -193,6 +271,8 @@ export const zhTW = {
       error: '出錯了',
       unread: '新回覆',
     } as Record<ConvStatus, string>,
+    /** `handback` for a project's task that waits for the user's review (`task-review`). */
+    reviewStatus: '等你審核',
     confirmDelete: (title: string) => `刪除對話「${title}」？`,
     confirmDeleteBranched: (title: string, n: number) => `刪除對話「${title}」？從它分支出去的 ${n} 個對話會保留。`,
     deleteFailed: (message: string) => `無法刪除對話：${message}`,
@@ -385,6 +465,10 @@ export const zhTW = {
     moveDown: '下移',
     role: '定位 / 角色',
     rolePlaceholder: '例如：你是資深後端工程師，負責 API 設計與實作。\n完成後 @Reviewer 請他審查。',
+    memberPermission: '成員檔案權限',
+    memberPermissionInherit: '跟隨對話權限',
+    memberPermissionHint: '可替單一成員設定更嚴格的權限（例如唯讀審查員）；成員權限絕不會高於對話本身的權限。',
+    memberPermissionCapped: (effective: string) => `實際執行權限：${effective}（受對話權限上限約束）`,
     notLoggedIn: (p: string) => `${p} 尚未登入。`,
     noBackend: (p: string) => `${p} 還不能使用：請先到「設定 → 成員 → 模型連線」加入 API 金鑰或端點。`,
     cliMissing: (p: string) => `找不到 ${p} CLI。`,
@@ -468,6 +552,7 @@ export const zhTW = {
         opencode: '每一輪的步數上限（步）',
       },
       placeholder: '不設上限',
+      fromDefault: (v: string) => `預設（${v}）`,
       change: '調整',
       done: '收起',
       hint: {
@@ -797,6 +882,8 @@ export const zhTW = {
     make: '轉成專案',
     create: '建立專案',
     nameLabel: '專案名稱',
+    returnToDraft: '返回新專案草稿',
+    openCreated: '開啟已建立的專案',
     makeTitle: (name: string) => `把「${name}」轉成專案`,
     makeIntro:
       '專案把一個複雜任務拆成數個子任務（對話）一起做。每個對話是專案的一條線，有自己的團隊和脈絡，共用同一個目標和看板，還能互相傳訊息。',
@@ -806,7 +893,7 @@ export const zhTW = {
       '每則訊息、每張卡片你都看得到，也能自己改。',
     ],
     makeRisk:
-      '成員可能把自己對話裡的內容（你貼上的資料、讀過的檔案或郵件）寫進專案訊息或卡片，群組裡其他對話的成員都讀得到。有不該讓其他對話知道的內容（私人資料、其他客戶的資訊、直接貼在對話裡的密碼），就不要放進這個專案。',
+      '成員可能把自己對話裡的內容（你貼上的資料、讀過的檔案或郵件）寫進專案訊息或卡片，專案裡其他每個對話的成員都讀得到。有不該讓其他對話知道的內容（私人資料、其他客戶的資訊、直接貼在對話裡的密碼），就不要放進這個專案。',
     goalLabel: '專案目標',
     goalTooLong: (max: number) => `專案目標含所選 App 在內，最多 ${max} 個字。`,
     goalHelp:
@@ -821,6 +908,7 @@ export const zhTW = {
     setRoot: '設定專案資料夾',
     share: '分享到專案',
     shareAnyway: (detail: string) => `這些看起來存著密鑰：\n\n${detail}\n\n確定這些不是密鑰、仍然分享到專案嗎？`,
+    shareAnywayChecks: (detail: string) => `候選分享沒有通過團隊檢查：\n\n${detail}\n\n仍要分享到專案嗎？未通過的紀錄會保留。`,
     rootLine: '資料夾',
     noRoot: '這個專案還沒有資料夾：任務在各自的工作目錄裡工作。',
     start: {
@@ -846,6 +934,49 @@ export const zhTW = {
       legend: string;
       skills: string;
     },
+    /** How the project's tasks go on once one finishes (`TaskReview`): the user reviews each one first, or not. */
+    review: {
+      legend: '任務人工審核',
+      manual: {
+        label: '每個任務完成先通知我審核，確認後才往下進行',
+        hint: '任務完成時通知你。你看過結果、按「確認，往下進行」後，它給其他任務的訊息才送出，依賴它的任務才開始；要修改就直接在那個任務裡說。',
+      },
+      auto: {
+        label: '每個任務完成就自動往下進行',
+        hint: '不等你審核：它的訊息立即送出，依賴它的任務在它完成後自動開始。你隨時可以介入任何一個任務。',
+      },
+    } as Record<'manual' | 'auto', { label: string; hint: string }> & { legend: string },
+    /** Project settings: the project's name, goal, default file permission, how it starts and its task review, in a drawer. */
+    settings: {
+      open: '專案設定',
+      intro: (name: string) =>
+        `「${name}」的名稱、目標、檔案權限、怎麼開始與任務人工審核。每一項下面說明改了之後，接下來的任務會怎麼進行。`,
+      nameHelp: '改名不會打斷進行中的任務：各任務的成員從下一回合起看到新名稱。',
+      goalHelp:
+        '儲存新目標後，首席成員會檢視一次目前的任務分工，提出調整建議等你決定；進行中的任務不會被打斷，成員從下一回合起看到新目標。',
+      goalHelpNoTasks: '還沒有任務：首席成員之後規劃任務時照新目標。',
+      permissionHelp: '只套用到之後開始的任務；已經開始的任務維持各自的權限。',
+      startHelp: '改了怎麼開始並儲存後，首席成員會依目前的目標規劃任務；已有任務時，改為提出調整建議等你決定。',
+      reviewToAuto: '改成自動往下進行後，正在等你審核的任務都會當作已確認，專案立刻往下進行。',
+      reviewToManual: '改成先通知你審核後，從下一個完成的任務起才等你審核；已經完成的任務不受影響。',
+      reviewHelp: '只影響之後完成的任務；改成自動往下進行時，正在等你審核的任務都會當作已確認。',
+      /** The page's line of what the project's settings are, beside its dates. */
+      permissionTerm: '檔案權限',
+      reviewTerm: '任務人工審核',
+      reviewValue: { manual: '完成後先等你審核', auto: '完成就自動往下進行' } as Record<'manual' | 'auto', string>,
+      saveFailed: (reason: string) => `沒能儲存：${reason}`,
+    },
+    /** A task the user reviews when it finishes (`task-review`), and one that waits for the tasks it depends on. */
+    approve: '確認，往下進行',
+    /** Beside Approve: what the task's replies did not send or apply, which approving goes on without (its review note says why). */
+    reviewUndone: (n: number) => `有 ${n} 項專案內容沒有送出或套用，確認後會在沒有它們的情況下往下進行`,
+    heldMessage: '等你審核後送出',
+    held: (titles: string[]) => `等${titles.map((x) => `「${x}」`).join('、')}完成後開始`,
+    heldReview: (titles: string[]) => `等你審核${titles.map((x) => `「${x}」`).join('、')}後開始`,
+    startNow: '現在開始',
+    /** The same, short, on the task's box in the map. */
+    heldShort: '等待開始',
+    heldShortTitle: '等它依賴的任務完成後才開始',
     plan: {
       title: '首席成員的規劃',
       planning: '首席成員正在規劃這個專案需要哪些任務…',
@@ -925,9 +1056,6 @@ export const zhTW = {
     moveAcross: '移到另一個專案',
     goal: '目標',
     noGoal: '還沒寫目標。說明想達成的成果、產出或排程，成員會照著它規劃與分工。',
-    projectActions: '專案選單',
-    goalChangeReview: '儲存新目標後，首席成員會重新檢視目前的任務分工。',
-    editGoal: '編輯專案目標',
     progress: (done: number, total: number) => `${done} / ${total} 完成`,
     sectionNav: '專案頁區段',
     overview: '總覽',
@@ -989,13 +1117,20 @@ export const zhTW = {
     editPurpose: (title: string) => `編輯「${title}」負責什麼`,
     noPurpose: '還沒說明負責什麼',
     waiting: (n: number) => `${n} 則訊息等它讀`,
+    /** The same, once its cards are all done and it is idle: kept for its next turn, nothing it is behind on. */
+    waitingLater: (n: number) => `已完成 · ${n} 則新訊息留到它下一回合`,
     readNow: '立即處理待讀訊息',
     taskDecision: { answer: '前往回答', confirm: '檢視團隊', waiting: '前往決定', blocked: '開啟受阻任務', handback: '前往接手' },
+    /** The link to a task that waits for the user's review (`task-review`), in place of Pick it up. */
+    reviewTask: '前往審核',
     handBackReason: {
       'task-wakes': '交還給你：其他任務已連續自動觸發多次，為避免無限循環先暫停。',
+      'task-permission': '交還給你：權限較低的任務傳來訊息，需你確認後才處理。',
       relay: '交還給你：接力已達交棒上限，先暫停等你確認。',
       'job-wakes': '交還給你：背景工作連續自動觸發多次，先暫停等你確認。',
       checks: '交還給你：團隊檢查自動修正多次仍未通過，等你決定修正或略過。',
+      'task-review': '完成了，等你審核：看過結果沒問題，就確認往下進行。',
+      budget: '交還給你：已達軟預算上限，請到設定調高或移除上限後再繼續。',
     } as Record<HandBackReason, string>,
     /** The link in For me to handle, for a screen reader: the action and the task it opens. */
     decideIn: (action: string, task: string) => `${action}：${task}`,
@@ -1036,6 +1171,24 @@ export const zhTW = {
     cardNotes: '說明（選填）',
     cardCreated: '建立時間',
     cardUpdated: '更新時間',
+    cardEvidence: {
+      selfReported: '自行回報',
+      verified: '系統已驗證',
+      verifiedRef: (ref: string) => `已驗證 · ${ref}`,
+      approved: '使用者已核准',
+      approvedRef: (ref: string) => `已核准 · ${ref}`,
+      approveAction: '核准',
+    },
+    handoff: {
+      owner: '負責',
+      scope: '範圍',
+      criteria: '驗收條件',
+      risks: '風險／待釐清',
+      artifact: '交付版本',
+      verified: '已驗證',
+      selfReported: '自行回報',
+      changedFiles: (n: number) => `${n} 個檔案`,
+    },
     deleteCard: (title: string) => `刪除「${title}」`,
     confirmDeleteCard: (title: string) => `刪除卡片「${title}」？刪除後無法復原。`,
     byAgent: (name: string) => `@${name} 新增`,
@@ -1084,34 +1237,53 @@ export const zhTW = {
       sentAll: '傳給全部任務',
       sentToUser: '傳給你',
       notSent: {
-        'unknown-thread': (to: string) => `沒有傳出：專案裡沒有叫「${to}」的任務`,
-        self: () => '沒有傳出：不能傳給自己的任務',
+        'unknown-thread': (m: NotSentMessage) => `沒有傳出：專案裡沒有叫「${m.to ?? ''}」的任務${alsoTooLong(m)}`,
+        self: (m: NotSentMessage) => `沒有傳出：不能傳給自己的任務${alsoTooLong(m)}`,
         empty: () => '沒有傳出：訊息是空的',
-      } as Record<'unknown-thread' | 'self' | 'empty', (to: string) => string>,
+        'too-long': (m: NotSentMessage) =>
+          `${notSentTo(m)}：訊息有 ${m.chars.toLocaleString('zh-TW')} 字，超過一則最多的 ${m.max.toLocaleString('zh-TW')} 字，不會截斷送出`,
+      } as Record<TaskMessageRefusal, (m: NotSentMessage) => string>,
+      unapplied: (a: UnappliedBlock) => `${unappliedWhat(a)}：${UNAPPLIED_WHY[a.reason](a)}`,
+      /** A long quote of what a block not sent or applied said, folded (`n`: its characters). */
+      showWritten: (n: number) => `顯示它寫的內容（${n.toLocaleString('zh-TW')} 字）`,
       cardCreated: (title: string, column: string) => `新增卡片「${title}」到「${column}」`,
       cardUpdated: (title: string, column: string) => `卡片「${title}」在「${column}」`,
       cardOn: (thread: string) => `由「${thread}」負責`,
       notesKept: '說明沒有改：你寫的說明只有你能改',
       cardSkipped: {
-        'unknown-card': (title: string) => `沒有改：看板上沒有「${title}」這張卡片`,
-        'unknown-thread': (title: string) => `沒有改「${title}」：專案裡沒有它指定的任務`,
+        // A line saved before it kept the id has only the title it was given.
+        'unknown-card': (c: SkippedCard) =>
+          c.id ? `沒有改：看板上沒有 id 為「${c.id}」的卡片` : `沒有改：看板上沒有「${c.title}」這張卡片`,
+        'unknown-thread': (c: SkippedCard) => `沒有改「${c.title}」：專案裡沒有它指定的任務`,
         empty: () => '沒有新增：卡片沒有標題',
-        full: (title: string) => `沒有新增「${title}」：看板已滿`,
-      } as Record<'unknown-card' | 'unknown-thread' | 'empty' | 'full', (title: string) => string>,
+        full: (c: SkippedCard) => `沒有新增「${c.title}」：看板已滿`,
+        'too-long': (c: SkippedCard) =>
+          c.field === 'notes'
+            ? `沒有新增或修改卡片「${c.title}」：說明有 ${c.chars.toLocaleString('zh-TW')} 字，超過一張卡片最多的 ${c.max.toLocaleString('zh-TW')} 字，不會截斷`
+            : `沒有新增或修改卡片：標題有 ${c.chars.toLocaleString('zh-TW')} 字，超過一張卡片最多的 ${c.max.toLocaleString('zh-TW')} 字，不會截斷`,
+      } as Record<TaskCardSkip, (c: SkippedCard) => string>,
       purpose: (text: string) => `這個任務負責：${text}`,
       hidden: (n: number) => `遮掉了 ${n} 個密鑰，其他任務看不到`,
       shared: (n: number) => `分享到專案資料夾：${n} 個檔案`,
       notShared: {
         secret: '沒有分享到專案：裡面有看起來像密鑰的東西。你可以在看板上看過後仍然分享。',
+        checks: '沒有分享到專案：候選複本沒有通過團隊檢查。修正後再分享，或檢視後仍要分享。',
+        'check-config': '沒有分享到專案：變更動到了檢查或測試設定檔，需你確認後才執行指令檢查。',
         conflict: '沒有分享到專案：專案在同樣的地方也改了，先把專案的最新內容帶進來再分享。',
         busy: '沒有分享到專案：另一個任務正在改專案資料夾，等它做完再分享。',
         nothing: '沒有要分享的：這個任務的 worktree 和專案一樣。',
         'no-folder': '沒有分享：這個任務不在專案的資料夾裡工作。',
-      } as Record<'secret' | 'conflict' | 'busy' | 'nothing' | 'no-folder', string>,
+        'too-long': '沒有分享到專案：摘要比一則專案訊息能放的還長，不會截斷。',
+        failed: '沒有分享到專案：Harness Relay 沒能分享。',
+      } as Record<'secret' | 'checks' | 'check-config' | 'conflict' | 'busy' | 'too-long' | 'failed' | 'nothing' | 'no-folder', string>,
+      shareTooLong: (s: SkippedPurpose) =>
+        `沒有分享到專案：摘要有 ${s.chars.toLocaleString('zh-TW')} 字，超過一則專案訊息最多的 ${s.max.toLocaleString('zh-TW')} 字，不會截斷`,
       purposeSkipped: {
         user: () => '沒有改：你已經寫了這個任務負責什麼',
         empty: () => '沒有改：說明是空的',
-      } as Record<'user' | 'empty', () => string>,
+        'too-long': (p: SkippedPurpose) =>
+          `沒有改這個任務負責什麼：有 ${p.chars.toLocaleString('zh-TW')} 字，超過最多的 ${p.max.toLocaleString('zh-TW')} 字，不會截斷`,
+      } as Record<TaskPurposeSkip, (p: SkippedPurpose) => string>,
     },
   },
 
@@ -1499,9 +1671,13 @@ export const zhTW = {
     diagramFit: '縮放至符合寬度',
     diagramFailed: '這張 Mermaid 圖無法繪製，因此顯示原始碼。',
     mathFailed: '這個數學式無法排版，因此顯示原始碼。',
+    markdownPlain: '這段文字的格式太複雜，無法排版，因此以純文字顯示。',
     retry: '重試',
     followUp: (name: string, lead = false) => `追問 ${lead ? name : `@${name}`}`,
     retryTitle: '讓這位成員重新回答',
+    limitRetry: (name: string, when: string) => `方案的額度重置後，@${name} 會在 ${when} 自己再回覆一次。`,
+    limitRetryCancel: '取消',
+    limitRetryCancelLabel: (name: string) => `取消 @${name} 在額度重置後自動再回覆`,
     share: '分享',
     shareTitle: '把到這則回覆為止的對話複製或分享出去',
     branch: '分支對話',
@@ -1686,6 +1862,7 @@ export const zhTW = {
     hint: '成員在對話中學到、之後的對話也用得到的事：你的偏好和決定、查證過的事實、要避開的錯誤。每則記憶各自一筆，你可以修改、釘選、擱置或刪除。釘選的記憶每個對話都會帶入；其他記憶在和你說的話相關時才提供給成員。',
     enabled: '讓成員讀取和記下長期記憶',
     review: '成員新記下或修正的記憶，要我保留後才使用',
+    reviewHint: '成員為「所有對話」寫下或修正的記憶一律會先等你保留才使用，即使未勾選此項也是如此。',
     autoTidy: '讓首席成員定期整理記憶',
     autoTidyHint: (changes: number, hours: number) =>
       `累積 ${changes} 則新增或修改的記憶後，首席成員會對照它們出自的對話來修正、合併和擱置，並挑出每個對話都需要的記憶釘選；最多每 ${hours} 小時一次，使用首席成員的帳號。你寫的記憶不會被改動。`,
@@ -2356,12 +2533,18 @@ export const zhTW = {
     whenRecheck: '重新檢查',
     whenApply: (name: string) => `套用前檢查：目前的資料夾加上 @${name} 的結果`,
     whenApplyTeam: '套用前檢查：目前的資料夾加上團隊在這個對話 worktree 裡的結果',
+    whenShare: '分享前檢查：目前的專案資料夾加上這個任務的候選修改',
     applied: '已套用到資料夾',
+    shared: '已分享到專案資料夾',
     held: '沒有通過，所以沒有套用；修正後再套用一次，或仍要套用',
+    heldShare: '沒有通過，所以沒有分享到專案；修正後再分享一次，或仍要分享',
     applyAnyway: '仍要套用',
+    shareAnyway: '仍要分享',
     confirmApply: '確認後執行指令，通過就套用',
+    confirmShare: '確認後執行指令，通過就分享',
     applyAnywayAsk: (name: string) => `團隊檢查沒有通過。仍要把 @${name} 的結果套用到資料夾？未通過的紀錄會保留。`,
     applyAnywayAskTeam: '團隊檢查沒有通過。仍要把團隊在這個對話 worktree 裡的結果套用到資料夾？未通過的紀錄會保留。',
+    shareAnywayAsk: '團隊檢查沒有通過。仍要把這個任務的修改分享到專案資料夾？未通過的紀錄會保留。',
     rules: { paths: '受保護路徑', commits: 'commit 格式', command: '指令', preview: '應用程式預覽' },
     change: { added: '新增', changed: '修改', removed: '刪除' },
     by: (name: string) => `@${name} 發言時`,
@@ -2592,6 +2775,7 @@ export const zhTW = {
       `資料夾「${name}」裡的「${path}」在有些系統上會和另一個名稱撞在一起（只差大小寫，或同名的檔案和資料夾），沒有附加。`,
     folderPickedEmpty: '這個資料夾裡沒有可以附加的檔案。',
     readFailed: '無法讀取附加的檔案。',
+    stopOutdated: '你在這之後按了停止：要繼續，請再做一次',
   },
 
   /** Settings → Advanced → Labs: experimental ways assistants use Harness Relay's own tools, one at a time (`LabsSettings.tsx`). */
@@ -2998,11 +3182,31 @@ export const zhTW = {
       confirm: (_agent?: string) => '首席成員設計好團隊了，等你確認',
       answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
       blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
-      handback: (_agent?: string) => '團隊到了上限，交還給你',
+      handback: (_agent?: string, reason?: HandBackReason): string =>
+        reason === 'task-review' ? '任務完成了，等你審核' : reason === 'budget' ? '已達預算上限，交還給你' : '團隊到了上限，交還給你',
       adjustments: (_agent?: string) => '首席成員建議調整任務',
+      auth: (agent?: string) => (agent ? `${agent} 的登入已過期，請前往設定重新登入` : '有 CLI 帳號的登入已過期，請前往設定重新登入'),
     },
     testTitle: 'Harness Relay',
     testBody: '通知已開啟：成員回覆完或需要你的時候，會在這裡通知你。',
+  },
+  budget: {
+    title: '軟預算上限',
+    hint: '每次發言、重試與自動任務開始前檢查；達到後會暫停並交還給你。',
+    costLabel: '費用上限（USD）',
+    costPlaceholder: '不限（例如 5.00）',
+    tokensLabel: '總 token 上限',
+    tokensPlaceholder: '不限（例如 500000）',
+    coverageNote: 'USD 費用統計涵蓋會回報費用的 CLI（如 Claude Code、Grok、OpenCode）；未回報費用的 CLI 仍受 token、回合與時間上限約束。',
+    invalidCost: '費用上限須介於 0.01 至 100,000 USD 之間。',
+    invalidTokens: 'Token 上限須為至少 1,000 的整數。',
+    scope: {
+      conversation: '對話預算',
+      project: '專案預算',
+      schedule: '自動任務預算',
+    },
+    exceeded: '已達預算上限',
+    unreportedGap: (n: number) => `另有 ${n} 則回覆未回報 USD 費用`,
   },
   homeScreen: {
     title: '在其他裝置打開',
@@ -3870,7 +4074,8 @@ export const zhTW = {
         hooks: 'Cline 沒有略過 hook 的設定：專案 .clinerules/hooks 與 .cline/hooks 裡的 hook 照常執行',
         agents: 'Cline 沒有略過自訂 agent 的設定',
         plugins: 'Cline 只能依路徑個別略過 plugin；請個別勾選',
-        subagents: '它的 spawn_agent 工具；完全存取以外一律關閉，因為它的 subagent 不經詢問就執行每個工具（Cline 沒有讓它們詢問）',
+        subagents:
+          '它的 spawn_agent 與 ux_verifier 工具；完全存取以外一律關閉，因為它的 subagent 不經詢問就執行每個工具（Cline 沒有讓它們詢問）',
       },
       opencode: {
         skills: '它從 .claude/skills 與 .agents/skills 找到的 skill，以及內建的 customize-opencode（skill 工具整個關掉）',
@@ -4287,6 +4492,24 @@ export const zhTW = {
     chatTitlesHint: '首席成員會在背景依第一則訊息替新對話取個簡短的標題；你自己改過的標題不會被蓋掉。有群組時，這跟分類是同一次呼叫。',
     chatTitlesSummary: '依第一則訊息替新對話取標題',
     chatTitlesOn: '讓首席成員替新對話命名',
+    leadConfig: {
+      title: '自訂代理設定',
+      summary: '只套用在首席成員的 MCP、skill、hook、工具、指示與記憶',
+      hint: '首席成員自己的執行（組隊與審閱、替我核准、替對話命名、整理記憶、撰寫草稿與內建技能）時，它的 CLI 自己載入哪些項目。團隊成員仍照各自帳號的設定。主動提議探索、專案看板的建議調整與專案資料夾的規劃，一律全部不載入。',
+      enable: '只針對首席成員自訂代理設定（不影響團隊成員）',
+      noSwitches: (cli: string) => `Harness Relay 無法替 ${cli} 不載入或開啟它自己的項目：首席成員照這個 CLI 自己的設定執行。`,
+      inheritDefault: (cli: string) => `目前沿用 ${cli} 帳號的設定（沒有排除任何項目）。`,
+      inheritSummary: (cli: string, off: number, on: number) =>
+        `目前沿用 ${cli} 帳號的設定（${[off && `不載入 ${off} 項`, on && `開啟 ${on} 項功能`].filter(Boolean).join('、')}）。`,
+      offHint: '這裡的「不載入」只套用在首席成員自己的執行：團隊成員與 CLI 自己的設定檔都不受影響。改好後請按這張卡片最下方的「儲存」。',
+      featuresHint: '這裡的開關只套用在首席成員自己的執行：團隊成員與 CLI 自己的設定都維持原樣。改好後請按這張卡片最下方的「儲存」。',
+      readOnlySubagents: '首席成員的背景執行都是唯讀的，所以這個 CLI 的 subagent 與 workflow 在背景執行中一律維持關閉。',
+      workflowsNote: {
+        claude:
+          '預設關閉。只有內建 doctor 在對話裡的回合能執行 workflow：它會先以核准卡詢問你（完全存取時直接執行）。首席成員的背景執行一律不開啟 workflow。一個 workflow 可能同時跑十幾個 subagent，用掉很多 token。',
+        grok: '預設關閉，在首席成員唯讀的背景執行中一律關閉。開啟後，只有在完全存取的對話裡執行的內建 doctor 能執行背景 workflow 與 deep research，可能用掉很多 token。',
+      } as Partial<Record<Provider, string>>,
+    },
     saveFirst: '請先儲存改動（這張卡片最下方的「儲存」）。',
     leadNotReady: (p: string) => `${p} 目前無法使用，請先登入或改選其他成員。`,
     leadNoBackend: (p: string) => `${p} 需要模型才能執行：請到「設定 → 成員 → 模型連線」設定，或改選其他成員。`,
@@ -4311,7 +4534,7 @@ export const zhTW = {
       apps: '把郵件、行事曆和檔案接到對話旁。',
       notifications: '團隊做完，或需要你決定時告訴你。',
       appearance: '選語言與深淺色主題。',
-      advanced: '語音輸入、沙箱、實驗室、環境變數，以及其他不常改的項目。',
+      advanced: '語音輸入、沙箱、實驗室，以及其他不常改的項目。',
     },
     /** Settings' search (settingsSearch.ts): above the categories, its results in place of the category shown. */
     search: {
@@ -4323,8 +4546,8 @@ export const zhTW = {
       none: (query: string) => `沒有符合「${query}」的設定。換個詞，或選一個分類。`,
       /** The sentence of the cards that have none of their own. */
       hints: {
-        member: '安裝或更新、登入與帳號、API 金鑰、預設模型與推理強度、執行檔。',
-        openAgent: '安裝或更新、它使用的模型連線、預設模型與它自己的設定。',
+        member: '安裝或更新、登入與帳號、API 金鑰、預設模型與推理強度、費用上限、執行檔、環境變數。',
+        openAgent: '安裝或更新、它使用的模型連線、預設模型、步數上限與它自己的設定。',
         homeScreen: '用手機或平板打開這台電腦上的 Harness Relay，並把它加入主畫面。',
       },
       /** Other words each one is found by (not shown), separated by commas: words people type, English ones too. */
@@ -4335,9 +4558,12 @@ export const zhTW = {
         longTerm: '記憶, 長期記憶, 記住, 忘記, 筆記, memory',
         suggestions: '提議, 建議, 探索, 推薦, 探索主題, 收件匣, suggestion, explore',
         focus: '重點, 本輪重點, 結論, 摘要, 收合, 展開, 完整回覆, 閱讀, focus, summary',
+        config:
+          '首席成員設定, 代理設定, 首席代理, agent config, mcp, mcp server, skill, hook, tool, 工具, 內建工具, 記憶, memory, 指示, instructions, plugin, subagent',
         member:
-          '登入, 登出, 帳號, API 金鑰, 金鑰, API key, token, 模型, 推理強度, 執行檔, 路徑, 安裝, 更新, 退回, 用量, 方案, 額度, 配額, 上限, 子代理, subagent, model, login',
+          '登入, 登出, 帳號, API 金鑰, 金鑰, API key, token, 模型, 推理強度, 執行檔, 路徑, 環境變數, env, 安裝, 更新, 退回, 用量, 方案, 額度, 配額, 上限, 子代理, subagent, model, login',
         openAgent: '開源, 模型連線, 端點, 安裝, 更新, 模型, 步數, open source, endpoint, model',
+        memberLimit: '費用上限, 每一輪的費用上限, 單輪上限, 步數上限, 預算, 上限, cost limit, per-turn limit, steps',
         backends:
           '模型連線, 端點, 金鑰, API 金鑰, API key, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI 相容, 本機模型, 上下文長度, context window, endpoint',
         apps: '常用 App, 應用程式, 連線, 整合, 服務, 連接, connector, integration',
@@ -4370,7 +4596,7 @@ export const zhTW = {
         hooks: '鉤子, 工具呼叫, 前後執行, 指令, hook',
         checks: '團隊檢查, 檢查, 受保護路徑, 提交格式, 測試, commit, lint, test',
         sandboxes: '沙箱, 沙盒, 隔離, 安全, 權限, sandbox, bubblewrap, AppArmor',
-        env: '環境變數, 變數, 金鑰, env, API key, PATH',
+        env: '環境變數, 變數, 金鑰, env, PATH',
         limits:
           '執行上限, 客製化, 團隊人數, 成員上限, 自動組隊, 回合逾時, 逾時, 自動修正, 帳號上限, 背景工作, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, 重試, 自動重試, 切換模型, 備用模型, 重新啟動, 接續, 繼續, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES',
         handoffs: '密鑰, 密碼, 秘密, 固定指令, 指令, secret, token, password',
@@ -4418,6 +4644,7 @@ export const zhTW = {
       apiKey: '使用 API key',
       loggedIn: '已登入',
       notLoggedIn: '未登入',
+      signInExpired: '登入已失效',
       unknown: '狀態未知',
       openReady: '可使用',
       openNotReady: '尚未就緒',
@@ -4618,6 +4845,10 @@ export const zhTW = {
     defaults: '預設模型與推理強度',
     defaultsHint: (p: string) =>
       `使用這個帳號的成員（以及用這個帳號的首席成員）模型 / 推理強度選「預設」時，使用這裡的值；這裡也選「CLI 預設」就交給 ${p} 在這個帳號資料夾裡的設定。每個帳號各自設定。`,
+    defaultLimitHint: (p: string) => `使用這個帳號的 ${p} 成員沒有在團隊設定個別指定上限時，預設套用這裡的上限；留白表示不設上限。`,
+    defaultLimitHintOpen: (p: string) => `${p} 成員沒有在團隊設定個別指定上限時，預設套用這裡的上限；留白表示不設上限。`,
+    defaultLimitBad: (min: number, max: number, whole: boolean) =>
+      `上限要是 ${min} 到 ${max} 之間的${whole ? '整數' : '數字'}，或留白不設。`,
     modelsError: (e: string) => `無法從 CLI 取得模型清單：${e}`,
     cliDefault: (v: string) => `CLI 預設：${v}`,
     unknown: '未知',
@@ -4766,7 +4997,7 @@ export const zhTW = {
       title: '每個 CLI 只拿到自己的金鑰',
       body: '啟動 Harness Relay 的環境裡模型供應商的金鑰，只會傳給那家自己的 CLI（之前的版本會傳給每個 CLI）。下面這些現在沒有傳出去：',
       item: (cli: string, names: string) => `${cli}：${names}`,
-      hint: '如果某位成員需要其中一個（例如專案的測試要呼叫 OpenAI），可以到「設定 → 進階 → 環境變數」替它的 CLI 加回去。這個提示只會出現一次。',
+      hint: '如果某位成員需要其中一個（例如專案的測試要呼叫 OpenAI），可以到「設定 → 成員」在它的卡片裡的「環境變數」加回去。這個提示只會出現一次。',
       open: '開啟設定',
       ok: '知道了',
     },
@@ -4774,12 +5005,20 @@ export const zhTW = {
 
   runtimeLimits: {
     title: '執行上限與環境參數',
-    hint: '動態調整影響團隊規模、回合逾時、自動修正、失敗後的復原與背景工作的上限。儲存後立即生效，不需要重新啟動伺服器；這裡儲存的值優先於啟動時的環境變數。',
+    hint: '動態調整影響團隊規模、回合逾時、自動修正、失敗後的復原、自動化的事件重試與提醒，以及背景工作的上限。儲存後立即生效，不需要重新啟動伺服器；這裡儲存的值優先於啟動時的環境變數。',
     groups: {
       team: '團隊與問答',
       recovery: '失敗與重新啟動',
+      automations: '自動化',
       jobs: '背景工作',
     },
+    groupHints: {
+      team: '團隊人數、回合時限、檢查自動修正、帳號數',
+      recovery: '重試、換模型、重新啟動後接續、沒動靜的回合、長對話',
+      automations: '失敗事件的重送，以及等你回答時的提醒',
+      jobs: '同時幾個、最長多久、連續叫醒幾次',
+    },
+    groupNeedsFix: '有值需要修正',
     sources: {
       saved: '已自訂',
       env: '來自環境變數',
@@ -4847,6 +5086,35 @@ export const zhTW = {
         description:
           'Harness Relay 停止時（重新啟動、更新、當掉）被打斷的回覆，在它再次啟動後自動接著做，最多連續幾次。設為 0 就等你按「繼續」。',
         unit: '次',
+      },
+      turnHeartbeatMinutes: {
+        label: '回合沒有動靜多久就重試',
+        description:
+          '成員的 CLI 多久完全沒有動靜，就當它卡住了：停下這一回合再試一次。它在跑的指令、等你核准或接手的時間都不算。設為 0 就不偵測。',
+        unit: '分鐘',
+      },
+      freshHistoryMaxChars: {
+        label: '新 session 讀到的對話長度',
+        description:
+          '成員開新的 session 時（新加入的成員、換了模型），按原文讀到的對話最多幾個字；更早的訊息會整理成一段摘要給它。設為 0 就送整段對話。',
+        unit: '字',
+      },
+      eventRetries: {
+        label: '自動化事件的自動重試次數',
+        description:
+          '自動化的事件或 webhook 呼叫觸發的執行自己失敗時，再送一次同樣內容的次數。被你停止、或正在等你回答的執行不會重送。只套用到儲存之後才來的事件。設為 0 就不重試。',
+        unit: '次',
+      },
+      eventRetryMinutes: {
+        label: '事件重送前等多久',
+        description: '執行失敗後，第一次重送前等待的時間；之後每一次等這個時間的五倍（預設是 2 分鐘，再來 10 分鐘）。',
+        unit: '分鐘',
+      },
+      pauseReminderHours: {
+        label: '自動化等你回答多久就提醒',
+        description:
+          '自動化在它自己的對話裡等你回答時，過了這麼久會提醒你一次：在那個對話裡、用推播通知，也放進收件匣。在等你回答的期間，它的下一次都會略過。每次開新對話的自動化不會提醒：它的下一次照樣在新對話裡執行。設為 0 就不提醒。',
+        unit: '小時',
       },
     },
     rangeDefault: (min: number, max: number, def: number) => `範圍 ${min}–${max} · 預設 ${def}`,
@@ -4916,12 +5184,12 @@ export const zhTW = {
       },
       {
         title: '準備一位成員',
-        body: '在「設定」加入任一位成員（安裝或登入）就能開始；開源成員只要在「模型連線」填 API key 或端點。首席成員也會保存長期記憶、主動提議探索的主題，預設開啟。要找某項設定，在分類上方的「搜尋設定」輸入名稱即可。',
+        body: '在「設定」加入任一位成員就能開始；開源成員到「模型連線」填金鑰或端點。首席成員保存長期記憶、主動提議探索，也能只替自己自訂代理設定（MCP、skill、hook、工具、指示與記憶）。要找設定，在上方「搜尋設定」輸入名稱即可。',
         action: '開啟設定',
       },
       {
         title: '開始新對話',
-        body: '寫下要的結果、點範例或開新會議筆記；資料夾、權限與組隊收在「更多設定」。支援本機或雲端語音輸入與附加檔案，送出後首席成員自動組隊，也可從側欄或回覆分支。',
+        body: '寫下要的結果、點範例或開新會議筆記；資料夾與權限在「更多設定」，也能在「團隊設定」調低單一成員權限（如唯讀審查）。支援本機或雲端語音輸入與附加檔案，也可從回覆分支。',
         action: '開始新對話',
       },
       {
@@ -4935,7 +5203,7 @@ export const zhTW = {
       },
       {
         title: '專案',
-        body: '在「新對話」旁的選單選「新專案」，或在群組的 ⋯ 選「轉成專案」。打開專案即可查看進度、搜尋卡片與訊息，並在「待我處理」查看成員的請求。',
+        body: '在「新對話」選單選「新專案」，或在群組的 ⋯ 選「轉成專案」。在專案裡追蹤已驗證卡片、設定專案預算，並在「待我處理」查看成員請求。',
       },
       {
         title: '在其他裝置打開',
@@ -4944,7 +5212,7 @@ export const zhTW = {
       },
       {
         title: '自動任務',
-        body: '定時執行，或在收到新郵件、有新的 pull request 等事情發生時，自動把任務交給團隊。',
+        body: '定時執行，或在收到新郵件、有新的 pull request 等事情發生時，自動把任務交給團隊。在「更多設定」加上軟預算上限，即可為無人值守的執行設定花費界線。',
         action: '新自動任務',
       },
       {

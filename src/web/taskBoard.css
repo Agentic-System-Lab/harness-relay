@@ -462,14 +462,12 @@ a.group-board {
   color: var(--text);
 }
 
-.task-goal-form,
 .task-composer {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.task-goal-form textarea,
 .task-composer textarea {
   resize: vertical;
   width: 100%;
@@ -627,6 +625,27 @@ a.task-new-chat:hover {
 .task-waiting-count {
   color: var(--info);
   font-weight: 600;
+}
+
+/*
+ * Beside Approve and continue: what the task's replies did not send or apply, which approving goes on without. A line of its
+ * own above the row's actions (on the board) or under its sentence (For me to handle), warn text without a frame, as
+ * Harness Relay's lines in a reply.
+ */
+.task-review-undone {
+  margin: 0;
+  color: var(--warn);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.task-waiting .task-review-undone {
+  flex-basis: 100%;
+}
+
+/* The same once its cards are all done and it is idle: kept for its next turn, nothing to act on. */
+.task-waiting-later {
+  color: var(--muted);
 }
 
 /* A new card: its title, its thread and Add a card in one row, wrapping on a narrow screen. */
@@ -874,6 +893,76 @@ a.task-new-chat:hover {
 
 .task-card-updated {
   color: color-mix(in srgb, var(--info) 70%, var(--muted));
+}
+
+.task-card-evidence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-evidence-self-reported {
+  color: var(--muted);
+  border-color: var(--border);
+}
+
+.task-evidence-verified {
+  color: var(--info);
+  border-color: color-mix(in srgb, var(--info) 45%, var(--border));
+}
+
+.task-evidence-approved {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+
+.task-card-approve {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+@media (pointer: coarse) {
+  .task-card-approve {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 8px 14px;
+    font-size: 13px;
+  }
+}
+
+.task-handoff-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 4px 0 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface-subtle, color-mix(in srgb, var(--border) 22%, transparent));
+  border: 1px solid var(--border);
+}
+
+.task-handoff-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.task-handoff-item dt {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.task-handoff-item dt::after {
+  content: ':';
+}
+
+.task-handoff-item dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .task-card-actions {
@@ -1216,8 +1305,7 @@ a.task-badge span {
     min-height: 44px;
   }
 
-  .task-board .task-thread-more,
-  .task-board .task-project-more {
+  .task-board .task-thread-more {
     width: 44px;
     height: 44px;
   }
@@ -1259,6 +1347,32 @@ a.task-badge span {
   }
 }
 
+/* New project's page (NewProject.tsx): its fields, 20 apart. */
+.new-project-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+  padding-bottom: 8px;
+}
+
+.new-project-fields > .chat-options.more-settings {
+  margin-top: 0;
+}
+
+.new-project-more-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-top: 14px;
+  min-width: 0;
+}
+
+.new-project-more-fields .budget-fields,
+.project-settings-drawer .budget-fields {
+  margin-top: 0;
+}
+
 /* New project's choice of how it starts: a radio, its label and a line under it, each. */
 .task-start-choice {
   border: 0;
@@ -1291,6 +1405,25 @@ a.task-badge span {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+/* What changing the choice does (Project settings): under the legend, or under the choices. */
+.task-choice-help {
+  display: block;
+}
+
+.task-review-choice .task-choice-help.changed {
+  color: var(--info);
+}
+
+/* Project settings: a drawer from the side, as a chat's team settings and an automation's are. */
+.project-settings-drawer {
+  width: min(680px, 100%);
+}
+
+/* A failure to save wraps above the buttons on a phone, as an automation's drawer does. */
+.project-settings-drawer .drawer-foot {
+  flex-wrap: wrap;
 }
 
 .task-start-label {
@@ -1519,7 +1652,8 @@ a.task-badge span {
   gap: 6px;
 }
 
-.task-files {
+.task-files,
+.task-adjust {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1535,9 +1669,31 @@ a.task-badge span {
 }
 
 @media (hover: none) {
-  .task-files {
+  .task-files,
+  .task-adjust {
     min-height: 44px;
   }
+}
+
+/* A task that waits for the tasks it depends on before it starts, and its Start now. */
+.task-held-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+@media (hover: none) {
+  .task-held-row .small-button,
+  .task-waiting .small-button {
+    min-height: 44px;
+  }
+}
+
+/* A message held until the user approves its sender's work: on the board's messages and on the reply's card. */
+.task-message-held {
+  margin-inline-start: 6px;
+  white-space: nowrap;
 }
 
 /* A chat's Share with the project, and what became of the last one. */
@@ -2270,7 +2426,14 @@ a.task-badge span {
   line-height: 18px;
 }
 
-/* Its team's changes not shared with the project yet, on its box: the list row's note, short. */
+/* Its cards all done and nothing going on: kept for its next turn, nothing to act on, so muted. */
+.task-map-waiting.later {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+/* Its team's changes not shared with the project yet, on its box: the list row's note, short. Not started yet, too. */
+.task-map-held,
 .task-map-unshared {
   display: inline-flex;
   align-items: center;
@@ -2637,5 +2800,28 @@ a.task-badge span {
 @media (prefers-reduced-motion: reduce) {
   .task-thread-card-item {
     transition: none;
+  }
+}
+
+/* What a block not sent or applied said, when long: folded under a muted line, its text scrolling inside once open. */
+.task-part-fold > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+  width: max-content;
+  max-width: 100%;
+}
+
+.task-part-fold > .task-part-quote {
+  max-height: 260px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+/* 44 to tap (12 + 20 + 12), its disclosure triangle kept. */
+@media (pointer: coarse) {
+  .task-part-fold > summary {
+    padding-block: 12px;
+    line-height: 20px;
   }
 }

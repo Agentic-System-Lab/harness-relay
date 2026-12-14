@@ -10,6 +10,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PushSubscriptionRecord } from '../src/server/push';
+import { HttpError } from '../src/server/errors';
 import { TEAM_WORKTREE, type AlertPayload, type ChatMessage, type Conversation } from '../src/shared/types';
 import {
   agentMessages,
@@ -263,6 +264,36 @@ describe('lead review', () => {
     expect(reviews(conv)[1]!.review).toMatchObject({ status: 'ready', replyIds: agentMessages(conv).map((m) => m.id) });
   });
 
+  it("keeps a card's answer that stops the review as the user's when it cannot go at once: it waits, then goes, its own Stop never holding it", async () => {
+    const conv = conversation({ mode: 'parallel', leadReview: true });
+    fake.reviewGate = new Promise(() => {});
+    await orchestrator.send(conv.id, 'first');
+    await vi.waitFor(() => expect(reviewerCalls()).toHaveLength(1));
+    fake.reviewGate = undefined;
+    const inner = orchestrator as unknown as {
+      answerCard: (id: string, text: string) => Promise<boolean>;
+      getIdle: (id: string) => Conversation;
+    };
+    // Refused once the review was stopped (held for a moment), it is kept in the queue: the user's still, its request's
+    // own Stop of the review counted for it, so it ends the hold that Stop set and goes.
+    vi.spyOn(inner, 'getIdle').mockImplementationOnce(() => {
+      throw new HttpError(409, 'held for a moment');
+    });
+    expect(await orchestrator.actsFrom(conv.id, () => inner.answerCard(conv.id, 'CARD ANSWER'))).toBe(true);
+    expect(reviews(conv)[0]!.status).toBe('aborted');
+    // Waiting, the user's: no Stop holds it.
+    expect(conv.queue?.map(textOf)).toEqual(['CARD ANSWER']);
+    expect(conv.heldByStop).toBeUndefined();
+    // The chat comes free: it goes.
+    (orchestrator as unknown as { startWhenFree: (id: string) => void }).startWhenFree(conv.id);
+    await vi.waitFor(() =>
+      expect(conv.messages.some((m) => m.author.kind === 'user' && textOf(m) === 'CARD ANSWER' && !m.queued)).toBe(true),
+    );
+    await finish(conv.id);
+    expect(conv.heldByStop).toBeUndefined();
+    expect(conv.queue ?? []).toEqual([]);
+  });
+
   it('is stopped by a message of files alone too, but not by Continue, which waits for it', async () => {
     const conv = conversation({ mode: 'parallel', leadReview: true });
     fake.reviewGate = new Promise(() => {});
@@ -510,8 +541,10 @@ describe('lead review, stopped or branched before it was ready', () => {
     scheduleIn(conv);
     expect(await orchestrator.sendScheduled(conv.id)).toEqual({ result: 'queued' });
     fake.reviewGate = undefined;
-    // The tray's button: stop the run (the review) and send what waits, now.
-    expect(await orchestrator.send(conv.id, '', undefined, true)).toEqual({ queued: false });
+    // The tray's button: stop the run (the review) and send what waits, now; sent as no Stop of the user's (the browser
+    // sends no `interrupt` while the lead member reviews, `sendsStop()`), it counts none.
+    expect(await orchestrator.send(conv.id, '', undefined, false)).toEqual({ queued: false });
+    expect((orchestrator as unknown as { stops: Map<string, number> }).stops.get(conv.id) ?? 0).toBe(0);
     await vi.waitFor(() => expect(reviewerCalls()).toHaveLength(2), { timeout: 20_000 });
     await finish(conv.id);
     expect(stopped.status).toBe('aborted');
@@ -565,7 +598,8 @@ describe('after the review', () => {
   };
   const leadCalls = () => calls.filter((c) => c.name === 'lead');
 
-  it('has the lead agent design the team for a message sent while it reviews (Enter or Cmd+Enter), which stops the review first, as for any new question', async () => {
+  it('has the lead agent design the team for a message sent while it reviews (plain or with interrupt: true), stopping the review first and counting a Stop only for interrupt: true', async () => {
+    const inner = orchestrator as unknown as { stops: Map<string, number> };
     for (const interrupt of [false, true]) {
       calls.length = 0;
       const conv = autoChat();
@@ -574,6 +608,7 @@ describe('after the review', () => {
       await vi.waitFor(() => expect(reviewerCalls()).toHaveLength(1), { timeout: 20_000 });
       fake.reviewGate = undefined;
       expect(await orchestrator.send(conv.id, 'a brand new question', undefined, interrupt)).toEqual({ queued: false });
+      expect(inner.stops.get(conv.id) ?? 0).toBe(interrupt ? 1 : 0);
       await vi.waitFor(() => expect(reviewerCalls()).toHaveLength(2), { timeout: 20_000 });
       await finish(conv.id);
       expect(reviews(conv).map((m) => m.status)).toEqual(['aborted', 'done']);
@@ -660,7 +695,7 @@ describe('after the review', () => {
     fake.gate = Promise.resolve();
     fake.reviewGate = undefined;
     // The tray's button: nothing typed, what waits sent now.
-    await expect(withLang('en', () => orchestrator.send(first.id, '', undefined, true))).resolves.toEqual({ queued: false });
+    await expect(withLang('en', () => orchestrator.send(first.id, '', undefined, false))).resolves.toEqual({ queued: false });
     await finish(first.id);
     expect(first.queue ?? []).toHaveLength(0);
     expect(calls.slice(before + 1).find((c) => c.name === 'Alice')!.cwd).toBe(first.worktrees[TEAM_WORKTREE]![0]!.path);
@@ -1200,7 +1235,7 @@ describe('lead review and notifications', () => {
     expect(await orchestrator.sendScheduled(conv.id)).toEqual({ result: 'queued' });
     const settingUp = alerts.settingUp();
     const release = holdReview();
-    expect(await orchestrator.send(conv.id, '', undefined, true)).toEqual({ queued: false });
+    expect(await orchestrator.send(conv.id, '', undefined, false)).toEqual({ queued: false });
     expect(settingUp()).toBe(1);
     expect(alerts.sent).toEqual([]);
     await vi.waitFor(() => expect(reviewerCalls()).toHaveLength(2), { timeout: slow(20_000) });

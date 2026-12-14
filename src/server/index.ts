@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { AppPreviews, isPreviewHost } from './appPreviews';
+import { previewObserveTool } from './previewObserve';
 import { startContainerPreview } from './previewContainer';
 import { cleanupPreviewRuntimes, startPreviewRuntime } from './previewRuntime';
 import { serve } from '@hono/node-server';
 import { AgentsViewSync } from './agentsview';
-import { AlertWatcher } from './alerts';
+import { AlertWatcher, authAccountDisplay } from './alerts';
 import { suggestedAdjustments } from '../shared/notify';
 import { Inbox } from './inbox';
 import { createApp } from './app';
@@ -28,7 +29,7 @@ import { PushService } from './push';
 import { Scheduler } from './scheduler';
 import { checkTrigger } from './watch';
 import { IdleWatcher } from './idle';
-import { GatewaySocketPathError, ToolGateway, outboxTool } from './gateway';
+import { GatewaySocketPathError, ToolGateway, guideTool, outboxTool } from './gateway';
 import { jobTools } from './jobs';
 import { findBrowser } from './browser/find';
 import { BrowserService } from './browser/session';
@@ -49,8 +50,10 @@ import {
   agentProtectedReads,
   clearRunTmp,
   cuaHomeDir,
+  agentHomeWarnings,
   dataDirInTemp,
   makeCodespaceGhDir,
+  protectSignInFolders,
   protectedReads,
   relayTmpDir,
   voiceDirProblem,
@@ -60,6 +63,7 @@ import { CONFIG, CONFIG_PROBLEMS } from './config';
 import { OPEN_PROVIDERS, type Lang } from '../shared/types';
 import { runners, sessionLog } from './agents/index';
 import { RUN_TMP_DIR, clearOpenRunLeftovers, privateRoots } from './agents/open';
+import { keepMuseGrantsIn } from './agents/muse';
 import { runCodeTool, sandboxedRunner } from './runCode';
 import { BILLED_BY_USE_ENV, movableAccounts } from './turnRecovery';
 import { BILLED_KEY_ENV } from './usage';
@@ -132,7 +136,11 @@ try {
   process.exit(1);
 }
 const settings = new SettingsStore(db, secrets);
+// Every account folder kept from agents but from its own account's runs, made before any run.
+protectSignInFolders(settings);
 const store = new Store(db);
+// What each Muse Code session was made with, in the database: a session resumes after a restart under the same.
+keepMuseGrantsIn(store.sessionGrants('muse'));
 const hub = new Hub();
 const providers = new ProviderService(settings);
 // What each CLI loads by itself: Settings shows it, and the lead agent reads it when it designs a team.
@@ -187,6 +195,16 @@ const orchestrator = new Orchestrator(
       const keys = [...(BILLED_KEY_ENV[p] ?? []), ...(BILLED_BY_USE_ENV[p] ?? [])];
       return movableAccounts(status.accounts ?? [], (id) => keys.some((k) => settings.env(p, id)[k]?.trim()));
     },
+    // When a plan's usage limit a turn ran out on resets, as the account's usage says: once every window used up has
+    // reset (the latest of them); none when no window says it is used up, as which one ran out is not known then.
+    async usageResetAt(p, account) {
+      const usage = await providers.usage(p, account || undefined, true);
+      const now = Date.now();
+      const resets = (usage.limits ?? []).flatMap((l) =>
+        l.usedPercent >= 100 && typeof l.resetsAt === 'number' && l.resetsAt > now ? [l.resetsAt] : [],
+      );
+      return resets.length ? Math.max(...resets) : undefined;
+    },
   },
   agentsView,
 );
@@ -236,6 +254,7 @@ const computer = new ComputerService({
 orchestrator.useMeetings(meetings);
 gateway.register([
   outboxTool((id) => outbox.list(id)),
+  guideTool(),
   meetingTranscriptTool(meetings),
   // Background jobs (Settings → Advanced → Tool library): granted only to turns of chats that may edit files while they are on.
   ...jobTools(() => settings.limits().jobMaxHours),
@@ -329,6 +348,7 @@ const alerts = new AlertWatcher({
     const plan = store.adjustmentPlan(groupId);
     return plan?.version === version && suggestedAdjustments(plan).length > 0;
   },
+  isAuthExpired: (provider, account) => Boolean(providers.runtimeExpiredInfo(provider, account)),
 });
 // The notification inbox (the sidebar's bell): every alert the team gives, kept whether or not a browser is open.
 const inbox = new Inbox({
@@ -350,6 +370,27 @@ store.pruneCliSessions(Date.now() - 365 * 86_400_000);
 orchestrator.onSuggestions = (made) => void alerts.announce(made).catch((err) => console.warn('[alerts] could not push suggestions:', err));
 orchestrator.onProjectAdjustments = (proposed) =>
   void alerts.announceProjectAdjustments(proposed).catch((err) => console.warn('[alerts] could not push project adjustments:', err));
+// An automation that still waits for the user's answer a while after it asked: reminded as its question was.
+orchestrator.onReminder = (convId) => {
+  try {
+    inbox.remind(convId);
+  } catch (err) {
+    console.warn('[inbox] could not keep a reminder:', err);
+  }
+  void alerts.remind(convId).catch((err) => console.warn('[alerts] could not push a reminder:', err));
+};
+// Proactive auth / sign-in expiry alerts (deduplicated per provider+account in Orchestrator.authAlerts).
+orchestrator.onAuthExpired = (ev) => {
+  providers.markAuthExpired(ev.provider, ev.account, ev.detail);
+  try {
+    inbox.recordAuthExpired(ev.convId, authAccountDisplay(ev.provider, ev.accountLabel), ev.detail);
+  } catch (err) {
+    console.warn('[inbox] could not record auth expiry:', err);
+  }
+  void alerts.announceAuthExpired(ev).catch((err) => console.warn('[alerts] could not push auth expiry:', err));
+};
+orchestrator.onAuthRecovered = ({ provider, account }) => providers.clearAuthExpired(provider, account);
+providers.onAuthCleared = (provider, account) => orchestrator.clearAuthExpired(provider, account, 'signed_in');
 orchestrator.suggestions.start();
 // A conversation's event (a run starting or ending, a message): the watcher and the inbox read the states again.
 hub.subscribeAll(() => {
@@ -403,6 +444,15 @@ const previews = new AppPreviews(
   Date.now,
   (options) => startContainerPreview({ ...options, beforeDocker: beforePreviewDocker(options.signal) }),
 );
+orchestrator.usePreviews(previews);
+gateway.register([
+  previewObserveTool({
+    previews,
+    getConversation: (id) => store.get(id),
+    settings,
+    secretValues: (conv) => orchestrator.secretValuesFor(conv),
+  }),
+]);
 const publisher = new AppPublisher(settings.publish, { owner: previewOwner });
 const app = createApp({
   previews,
@@ -514,6 +564,7 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
       `[server] The data folder ${DATA_DIR} is in a temp folder, which agents' sandboxes may write in: set RELAY_DATA_DIR to a folder elsewhere.`,
     );
   }
+  for (const said of agentHomeWarnings(settings)) console.warn(said);
   if (parent) {
     // The desktop app asks for a link each time it opens the chat (over its port: none goes to the
     // log, which agents could read), so no code is printed.
@@ -526,13 +577,14 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
     const dev = !built || isDevRun();
     console.log(`Sign this browser in (once, within an hour): ${signInLink(code, { host, port: info.port, dev })}`);
   }
+  // The runs a stop of the server cut off carry on, or go back to their schedules (decided before it returns its
+  // promise, so before the scheduler's first look below); the ones that carry on start each on its own.
+  void orchestrator.resumeInterrupted().catch((err) => console.error('[orchestrator] could not carry on cut-off runs:', err));
   // Times missed while the server was not running are handled now, by each schedule's choice.
   scheduler.start();
   idle.start();
   alerts.start();
   inbox.start();
-  // The runs a stop of the server cut off while their teams were taking turns carry on (`RunResume`).
-  void orchestrator.resumeInterrupted().catch((err) => console.error('[orchestrator] could not carry on cut-off runs:', err));
   // Reconnect a previously configured managed ollaya decision model in the background.
   void decisionManager.restore(settings);
 });

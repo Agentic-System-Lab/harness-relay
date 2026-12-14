@@ -344,7 +344,7 @@ describe('Node.js’s build, for npm when it is not on the PATH', () => {
       version: NODE_VERSION,
       url: `https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-darwin-arm64.tar.gz`,
       file: `node-v${NODE_VERSION}-darwin-arm64.tar.gz`,
-      sha256: 'aec2514ea1ceb2ba52455e9ec65986f6749a06dd759e5db2a72e6889668c9735',
+      sha256: '6de622de10ad1bd66a25d6d5d9cef09aafc9b9985a79e83dfa0d52f0c93be406',
       members: [`node-v${NODE_VERSION}-darwin-arm64/bin/node`, `node-v${NODE_VERSION}-darwin-arm64/lib/node_modules/npm`],
     });
     const win = nodeBuildFor('win32', 'arm64', () => false)!;

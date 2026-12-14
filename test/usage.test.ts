@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { removeTree } from '../src/server/fsRemove';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 /*
  * Plan usage as each CLI reports it (`src/server/usage.ts`): the answers recorded from the real CLIs
@@ -871,7 +871,7 @@ describe.skipIf(process.platform === 'win32')('asking each CLI (stand-ins)', () 
       expect(await askUsage('antigravity', bin('agy'), agy({ STAND_SIGNED_OUT: '1' }))).toEqual({ limits: [], none: 'signedOut' });
       expect(Date.now() - t0).toBeLessThan(15_000);
     },
-    slow(40_000),
+    stuck(40_000),
   );
 
   it(
@@ -884,7 +884,7 @@ describe.skipIf(process.platform === 'win32')('asking each CLI (stand-ins)', () 
       await askUsage('antigravity', bin('agy'), agy({ STAND_HANG: '1' }), stop.signal);
       expect(Date.now() - t0).toBeLessThan(15_000);
     },
-    slow(40_000),
+    stuck(40_000),
   );
 
   it("reads Cursor's plan from its about, and has no plan to show when about fails", async () => {

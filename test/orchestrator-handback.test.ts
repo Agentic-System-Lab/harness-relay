@@ -46,7 +46,7 @@ describe('a team Harness Relay stopped at one of its limits', () => {
       // Told once, as a need: not "Alice finished replying". Relay's words, no agent's.
       const told = alerts.next(store.list((id) => orchestrator.isRunning(id)));
       expect(told.map((a) => [a.conv.id, a.kind])).toEqual([[conv.id, 'handback']]);
-      expect(alertDetail(conv, 'handback')).toEqual({ text: textOf(note) });
+      expect(alertDetail(conv, 'handback')).toEqual({ text: textOf(note), handBack: 'relay' });
       expect(alerts.next(store.list((id) => orchestrator.isRunning(id)))).toEqual([]);
 
       // Let the team continue: Bob takes the floor, and the chat no longer waits for the user.

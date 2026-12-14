@@ -33,6 +33,7 @@ import { withLang } from '../src/server/i18n';
 import type { RelaySandboxCommand, RelaySandboxSpec } from '../src/server/relaySandbox';
 import { OPEN_AGENT_HOME_ENV } from '../src/server/settings';
 import { writeFakeAcp } from './fake-acp';
+import { stuck } from './timeouts';
 
 let root: string;
 let bin: string;
@@ -745,7 +746,7 @@ describe('the generic ACP turn', () => {
         expect(sent(r, 'session/prompt'), step).toEqual([]);
       }
     },
-    30_000,
+    stuck(30_000),
   );
 
   it.skipIf(process.platform === 'win32')(
@@ -792,7 +793,7 @@ describe('the generic ACP turn', () => {
       const r = run({ FAKE_ACP_SCENARIO: 'silent' });
       await expect(withLang('en', () => acpTurn(r.o, spec(), deps({ timeoutMs: 1500 })))).rejects.toThrow('Timed out');
     },
-    15_000,
+    stuck(15_000),
   );
 
   it('refuses a run of an adapter that is not done, and one without a usable model, before anything starts', async () => {

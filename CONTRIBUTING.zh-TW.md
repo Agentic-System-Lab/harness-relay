@@ -109,7 +109,7 @@ Harness Relay 是雙語的：每一段給使用者看的文字都有繁體中文
 
 ### 文件
 
-文件成對存在：`README.md` / `README.zh-TW.md`、`CONTRIBUTING.md` / `CONTRIBUTING.zh-TW.md`、`CODE_OF_CONDUCT.md` / `CODE_OF_CONDUCT.zh-TW.md`、`SECURITY.md` / `SECURITY.zh-TW.md`、`docs/<name>.md` / `docs/<name>.zh-TW.md`，以及 `e2e/` 與 `desktop/` 的 README（各自的 `README.md` / `README.zh-TW.md`）。當修改影響到行為、HTTP API、schema、設定、環境變數或測試清單時，請在同一個 pull request 中更新兩種語言。開發者說明列出了每一條 HTTP 路由與每個測試檔涵蓋的內容，請保持這些清單是最新的。README 只是簡短的概覽：每一節用幾句話摘要，再連到有細節的文件，所以細節請寫在文件裡（使用者說明、架構、沙箱、開發者說明），新功能在 README 最多加一行並附上連結。
+文件成對存在：`README.md` / `README.zh-TW.md`、`CONTRIBUTING.md` / `CONTRIBUTING.zh-TW.md`、`CODE_OF_CONDUCT.md` / `CODE_OF_CONDUCT.zh-TW.md`、`SECURITY.md` / `SECURITY.zh-TW.md`、`docs/<name>.md` / `docs/<name>.zh-TW.md`，以及 `e2e/` 與 `desktop/` 的 README（各自的 `README.md` / `README.zh-TW.md`）。當修改影響到行為、HTTP API、schema、設定、環境變數或測試清單時，請在同一個 pull request 中更新兩種語言。開發者說明列出了 `src/` 的每個檔案、每一條 HTTP 路由與每個測試檔涵蓋的內容，請保持這些清單是最新的（專案結構少了 `src/` 的檔案時，`test/project-layout.test.ts` 會失敗）。README 只是簡短的概覽：每一節用幾句話摘要，再連到有細節的文件，所以細節請寫在文件裡（使用者說明、架構、沙箱、開發者說明），新功能在 README 最多加一行並附上連結。
 
 [`e2e/README.zh-TW.md`](e2e/README.zh-TW.md) 列出每個端對端測試的情境：新增、修改或刪除端對端測試時，請在同一個 pull request 中一起更新它與英文版。[`desktop/README.zh-TW.md`](desktop/README.zh-TW.md) 是寫給開發者的桌面 app 說明：app 的檔案、指令或檢查改變時，請更新它（兩種語言）。
 
@@ -119,7 +119,7 @@ Harness Relay 是雙語的：每一段給使用者看的文字都有繁體中文
 
 ### 測試
 
-每個行為上的改變都要新增或更新測試。測試保持離線：不執行真正的 CLI、不連網路，也不使用真正的金鑰儲存區。請沿用現有的做法：
+每個行為上的改變都要新增或更新測試。測試保持離線：不執行真正的 CLI（在 macOS 與 Linux 上，測試找不到你安裝的任何 CLI）、不連網路，也不使用真正的金鑰儲存區。請沿用現有的做法：
 
 - 把假的 runner 換進 `runners`（`test/orchestrator-harness.ts`）；
 - 轉接器用錄下來的 CLI 訊息；
@@ -133,6 +133,18 @@ Harness Relay 是雙語的：每一段給使用者看的文字都有繁體中文
 測試在 Windows 上也要通過，CI 也會在那裡跑：用 `join()` 與 `resolve()` 組路徑，不要直接寫成以 `/` 分隔的文字；只有 macOS 或 Linux 才有的東西用 `skipIf(process.platform === 'win32')` 跳過；時間限制取自 `test/timeouts.ts`。詳見[開發者指南](docs/developer-guide.zh-TW.md#測試)。
 
 若修改模型涵蓋的不變量，請同步更新 `bend/` 裡的 Bend 2 模型、`LAWS.bend` 中的定律、`PROOF.bend` 中的證明及對應的 TypeScript 測試。除了執行測試，也請執行 `npm run bend:check`。詳見[用 Bend 做形式驗證](docs/developer-guide.zh-TW.md#用-bend-做形式驗證)。
+
+### 很多程式路徑共用的規則
+
+有些規則同時由很多程式路徑遵守：使用者按「停止」會取消什麼、誰可以開始一次執行、權限允許什麼。你的修改要定這種規則時，請把它當成一個整體來定，而不是照審查的發現一個一個修：
+
+- 先把規則寫成一張表：每個入口（每個路由、按鈕、在背景開始的事、重試、計時器），從程式列出來，對應它該怎麼做，放在功能的提案（`docs/proposals/`）或架構文件裡；
+- 由一個函式（或每個路由都會經過的一個中介層）負責這條規則，每個入口在任何其他檢查或副作用之前先套用它；
+- 用一個表格式的測試跑過每個入口，也檢查沒有發生其他事（沒有存任何東西、沒有送事件給瀏覽器、沒有執行指令），並把每個檢查各拿掉一次，確認少了它會有測試失敗；
+- 規則在 Bend 涵蓋範圍內時，用真正的程式對照它的模型，而不是測試裡寫死的值；
+- 放在它自己的 pull request 裡，並在第一輪審查之前和維護者講好審查何時結束：例如某一輪審查沒有找到嚴重（HIGH 或 MEDIUM）的問題，剩下的就開成後續 issue，在那裡修。沒有這樣講好時，審查找到的每個問題都在這個 pull request 裡修。
+
+[開發者說明](docs/developer-guide.zh-TW.md#很多程式路徑共用的規則)說明了原因，並附上例子。
 
 ## 開 pull request 之前
 
@@ -166,6 +178,7 @@ commit 訊息請用英文撰寫。
 
 - **標題**：一句祈使句，說明使用者得到什麼，例如 `Let agents ask the user before answering, and wait for the answer`。
 - **內文**：簡短的條列項目；一個 commit 涵蓋好幾個部分時，用小標題分組。說明改了什麼與原因，有 schema 版本變更時要提到，並列出更新了哪些文件與語系檔。
+- **版本說明**：直接推送到 `main` 的 commit（只有維護者）要在最後附上它的版本說明，就是 pull request 說明裡的那個區塊（見下文）。
 
 ## Pull request
 
@@ -174,7 +187,8 @@ pull request 範本會請你填寫這些。請在說明中寫出：
 - 這個修改做了什麼、為什麼，並附上相關 issue 的連結；
 - 你怎麼測試（新增了哪些測試，以及用哪些 CLI 實際跑過）；
 - 更新了哪些文件與語系檔，或為什麼不需要更新；
-- 介面上的修改請附截圖或短片；有改到文字時兩種語言都要，有改到版面時也附上手機尺寸的畫面。
+- 介面上的修改請附截圖或短片；有改到文字時兩種語言都要，有改到版面時也附上手機尺寸的畫面；
+- 在 **Release note** 段落說明這個修改對使用 Harness Relay 的人有什麼意義：一個 ```` ```release-note ```` 區塊，寫出類型（`feature`、`improvement`、`fix`、`docs` 或 `other`，也就是新功能、優化、修復問題、文件更新或其他）、改了什麼（`summary`）以及對他們的影響（`impact`），英文與繁體中文都要（`summary-zh-TW`、`impact-zh-TW`），用使用者的話說，不是開發者的。正式版本的版本說明會把它列在它的類型下。區塊填完整之前，**Release note** 檢查不會通過；修改還做了另一類的事，就再加一個區塊。見[版本說明](docs/developer-guide.zh-TW.md#版本說明)。
 
 每個 pull request 都會經過維護者審查。可能會有提問或修改要求，目的是讓這個修改融入專案，不是針對你。
 

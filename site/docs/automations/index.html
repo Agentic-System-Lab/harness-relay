@@ -431,6 +431,14 @@
             thing, up to five, and any of them starts it. <b>Check now</b> checks at once and says what it found. When a
             check fails, say a wrong password, the automation says why.
           </p>
+          <p>
+            When the run something started fails, the same message, with what was found, goes again by itself 2 and then 10
+            minutes later; after the third failure a note says it is not tried again. How many times and the first wait are
+            in <a href="../tools/#runtime-limits"><b>Settings → Advanced → Runtime limits</b></a>; 0 retries turns them off.
+            It goes again only while the automation still takes it: once you turned it off, switched it to only its command,
+            removed what it waits for, or deleted it, nothing is sent and no command runs; an automation you made again in
+            the same chat is a new one, which never gets what the deleted one was sent.
+          </p>
         </section>
 
         <section id="unattended" aria-labelledby="unattended-title">
@@ -443,7 +451,9 @@
               except what you already allowed always in this chat; the member is told and works around it, and the chat
               shows what was refused. Choose <b>Ask me</b> to be asked in the chat as usual; the member then waits for you,
               up to a day per turn. With the <b>Approve for me</b> permission, what the lead member approves goes ahead in
-              these runs too, and this choice decides only the rest.
+              these runs too, and this choice decides only the rest. While a member waits for your answer, the automation
+              skips its times. Once, 4 hours later, a note in the chat says so and you are notified of the question again
+              (change the hours, or 0 to turn the reminder off, in <a href="../tools/#runtime-limits"><b>Settings → Advanced → Runtime limits</b></a>).
             </dd>
             <dt>Missed times</dt>
             <dd>
@@ -479,6 +489,12 @@
             and no message goes; exit code 10 (something new) or a failure sends the message to the team, with what the command printed.
             Tick <b>Only run the fixed command, never the team</b> for work that needs no member, such as posting at set times: then no message ever goes to the team,
             and what the command finds, or how it fails, is noted in the chat with what it printed. A member can propose such an automation for you, naming the command.
+          </p>
+          <p>
+            To bound cumulative spend on recurring work, set optional <b>Max spend (USD)</b> and/or <b>Max tokens</b> soft budget limits under <b>More settings</b> right above <b>Manage team templates</b> when creating an automation (its value also appears in the summary line under <b>More settings</b>), or later in the automation's drawer:
+            usage is summed across every run it triggers (including when <b>Start a new chat each time</b> is checked), and once reached, further runs pause cleanly
+            and hand the chat back to you until you raise or clear the cap. If a member's sign-in expires during an unattended run and no backup account can take over,
+            Harness Relay sends one deduplicated alert linking to <b>Settings → Members</b> instead of spamming retries every schedule tick.
           </p>
         </section>
 
@@ -548,6 +564,11 @@
             <p>
               Harness Relay takes these calls only from programs on this computer. To pass on events from the internet, run
               a program here that receives them and calls the webhook.
+            </p>
+            <p>
+              When the run a call started fails, the same message, with what the program sent, goes again 2 and then 10
+              minutes later, as for an event, but not a call that came while the automation was off. A call that comes while
+              the team is busy is refused at once, so the program can call again.
             </p>
           </section>
         </details>

@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { validTimeZone } from '../shared/schedule';
 import {
   PROVIDERS,
-  NATIVE_OFF_SUPPORT,
   isSubModelCli,
   isOpenProvider,
   REVISE_REQUEST_MAX,
@@ -393,9 +392,7 @@ export class LeadDrafts {
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
         // Never load project CLAUDE.md / hooks / MCP / rules when inspecting a project folder as untrusted data.
-        ...(d.dataOnly || projectRootDir
-          ? { nativeOff: [...NATIVE_OFF_SUPPORT[lead.provider]], nativeItems: {}, nativeOn: [] }
-          : this.settings.runNative(lead.provider, lead.account, 'read-only')),
+        ...this.settings.leadRunNative(lead, d.dataOnly ? 'data-draft' : projectRootDir ? 'project-draft' : 'draft'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
         prompt: d.prompt + rootPrompt + (inputs?.prompt ?? ''),
         ...(protectedPaths ? { protectedPaths } : {}),

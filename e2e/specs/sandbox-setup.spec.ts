@@ -116,7 +116,7 @@ test.describe('what the sandboxes need', () => {
   });
 
   test('an install that puts in what it can here says the rest, listed, is the user’s to install', async ({ page }) => {
-    const node = { kind: 'node' as const, items: ['26.13.1'], for: ['open' as const], command: '' };
+    const node = { kind: 'node' as const, items: ['26.15.0'], for: ['open' as const], command: '' };
     const blocked = { ...PACKAGES, blocked: 'admin' as const };
     const asked = await answer(page, [{ platform: 'linux', needs: [node, blocked] }], {
       platform: 'linux',
@@ -130,7 +130,7 @@ test.describe('what the sandboxes need', () => {
     expect(asked).toContain('POST /api/sandbox-setup/install');
     await expect(card).toContainText('Linux packages: bubblewrap, socat');
     await expect(card.locator('pre')).toHaveText('sudo apt-get install -y bubblewrap socat');
-    await expect(card).not.toContainText('Node.js 26.13.1');
+    await expect(card).not.toContainText('Node.js 26.15.0');
     await expect(card.getByRole('button', { name: 'Install', exact: true })).toHaveCount(0);
   });
 

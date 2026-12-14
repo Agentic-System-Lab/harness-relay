@@ -9,6 +9,7 @@ import {
   type TaskAutomation,
   type TaskCard,
   type TaskCardStatus,
+  type TaskThread,
 } from '../shared/types';
 import type { Messages } from './i18n';
 import type { ConvStatus } from './locales/zh-TW';
@@ -99,6 +100,27 @@ export function taskDecision(status: ConvStatus | undefined): TaskDecision | und
     : undefined;
 }
 
+/** Whether a project's task waits for the user's review of its finished work (`HandBackReason` `task-review`). */
+export function awaitsReview(conv: Pick<ConversationSummary, 'handedBack' | 'handBackReason' | 'running'>): boolean {
+  return Boolean(conv.handedBack && !conv.running && conv.handBackReason === 'task-review');
+}
+
+/**
+ * What a task that waits to start (`TaskThread.held`) waits for, as its row says it: of the tasks it depends on that
+ * are not finished yet (`waitsFor`, else every one it depends on), those that wait for the user's review (`review`),
+ * when any do, else all of them; their titles, in the project's order. Undefined when it does not wait.
+ */
+export function heldBy(
+  thread: Pick<TaskThread, 'held' | 'dependsOn' | 'waitsFor'> | undefined,
+  tasks: readonly Pick<ConversationSummary, 'id' | 'title' | 'handedBack' | 'handBackReason' | 'running'>[],
+): { review: boolean; titles: string[] } | undefined {
+  if (!thread?.held) return undefined;
+  const deps = (thread.waitsFor ?? thread.dependsOn ?? []).flatMap((id) => tasks.find((task) => task.id === id) ?? []);
+  const reviewing = deps.filter(awaitsReview);
+  if (reviewing.length) return { review: true, titles: reviewing.map((task) => task.title) };
+  return { review: false, titles: deps.map((task) => task.title) };
+}
+
 /**
  * Whether a thread's row offers to read its waiting project messages now: idle, with nothing queued, and no
  * decision of the user's outstanding but a team handed back at a limit, which reading them goes on from (the
@@ -113,9 +135,31 @@ export function offersReadNow(
 }
 
 /**
+ * Whether a thread's work is over, as its row and its box on the map say it: cards are assigned to it and every
+ * one is done, its last turn did not fail, and it is not at work, has nothing queued and waits for no decision of
+ * the user's. The project messages still waiting for it then wait for its next turn (or Read pending messages now),
+ * not for work it is behind on, so they are told quietly (`waitingLater`) rather than as something to act on
+ * (`waiting`). A failed last turn, seen or not, keeps them as they were: its work may not be over.
+ */
+export function taskFinished(
+  conv: Pick<ConversationSummary, 'running' | 'hasQueuedMessages' | 'lastStatus'>,
+  cards: readonly Pick<TaskCard, 'status'>[],
+  decision: TaskDecision | undefined,
+): boolean {
+  return (
+    cards.length > 0 &&
+    cards.every((card) => card.status === 'done') &&
+    !conv.running &&
+    !conv.hasQueuedMessages &&
+    conv.lastStatus !== 'error' &&
+    !decision
+  );
+}
+
+/**
  * Whether a project task's chat offers to read its pending project messages directly on its active
- * `task-wakes` hand-back note: idle, connected, with a team, folder not held, nothing queued and no
- * other user decision waiting (matching the server's `readTaskMessages()` gate).
+ * `task-wakes` or `task-permission` hand-back note: idle, connected, with a team, folder not held,
+ * nothing queued and no other user decision waiting (matching the server's `readTaskMessages()` gate).
  */
 export function offersChatReadNow(o: {
   inProject: boolean;
@@ -132,7 +176,7 @@ export function offersChatReadNow(o: {
   reason: HandBackReason | undefined;
 }): boolean {
   return (
-    o.reason === 'task-wakes' &&
+    (o.reason === 'task-wakes' || o.reason === 'task-permission') &&
     o.inProject &&
     o.connected &&
     o.hasTeam &&
@@ -301,4 +345,23 @@ export function taskAutomationState(item: TaskAutomation, t: Messages, lang: str
     return t.schedule.finished;
   }
   return t.schedule.paused;
+}
+
+/**
+ * What New project does first with the group an earlier try made (`NewProjectDraft.made`): makes one when none was
+ * made, renames the one made to the name now typed when it changed since, else keeps it as it is.
+ */
+export function projectGroupStep(made: { id: string; name: string } | undefined, name: string): 'create' | 'rename' | 'keep' {
+  if (!made) return 'create';
+  return made.name === name ? 'keep' : 'rename';
+}
+
+/**
+ * Whether a failed New project try forgets the group it made, so that the next makes another: only when that group
+ * is gone (404 with no code, deleted meanwhile); never when the folder it asked to create was not created
+ * (`cwd-missing`, the user said no), which the next try asks about again with the same group.
+ */
+export function forgetsMadeGroup(err: unknown): boolean {
+  const e = err as { status?: unknown; code?: unknown } | null;
+  return e?.status === 404 && e.code === undefined;
 }

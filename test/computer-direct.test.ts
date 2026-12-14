@@ -18,7 +18,7 @@ import {
 } from '../src/server/computer/direct';
 import { cuaProcesses } from '../src/server/computer/launch';
 import type { StdioMcpOptions } from '../src/server/computer/mcp';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 describe('the computer beside Harness Relay', () => {
   it('reads direct:<host>:<port>, a DNS name or an IPv4 address, and nothing else', () => {
@@ -99,7 +99,7 @@ describe('the computer beside Harness Relay', () => {
       symlinkSync(join(dir, 'real'), join(dir, 'link'));
       expect(readComputerToken(join(dir, 'link'))).toBe('abc123');
     },
-    slow(10_000),
+    stuck(10_000),
   );
 
   it('gives the token to one cua process’s environment, a copy of it, and nothing without a computer', () => {

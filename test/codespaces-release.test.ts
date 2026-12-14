@@ -5,7 +5,7 @@ import { delimiter, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { REPO } from '../site/assets/downloads.js';
 import { releaseStep, releaseWorkflow } from './workflow-steps';
-import { slow } from './timeouts';
+import { slow, stuck } from './timeouts';
 
 // GitHub Codespaces opens the newest release (docs/codespaces.md): every Codespaces link opens the
 // branch the Release workflow moves to each release's commit, and its step does that, or only warns.
@@ -117,7 +117,7 @@ const failed = (why: string, how: string) =>
   `Could not point latest-release at ${TAG} (${why}): GitHub Codespaces still opens the release before it. By hand, with a token that may change workflows: ${how}\n`;
 
 // The step's script runs in bash, which the Windows runners do not have as Linux's.
-describe.skipIf(process.platform === 'win32')("the Release workflow's Codespaces step, run", { timeout: slow(20_000) }, () => {
+describe.skipIf(process.platform === 'win32')("the Release workflow's Codespaces step, run", { timeout: stuck(20_000) }, () => {
   it("moves the branch to the release's commit", () => {
     const r = point({ GH_BRANCH: 'there', GH_MOVE: 'ok' });
     expect(r.status).toBe(0);

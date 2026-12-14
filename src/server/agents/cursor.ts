@@ -319,7 +319,7 @@ export function cursorApprovalRequest(call: CursorToolCall, cwd: string, addDirs
     return { kind: 'edit', detail: path, reason };
   }
   if (call.kind === 'fetch') return { kind: 'fetch', detail: call.rawInput?.url ?? titleSubject(call.title), reason: call.title };
-  const tool = call.title?.replace(/\s*\(.*$/, '') || call.kind || 'tool';
+  const tool = (call.title === undefined ? undefined : toolName(call.title)) || call.kind || 'tool';
   return {
     kind: 'other',
     tool,
@@ -687,6 +687,18 @@ export function createCursorUpdateHandler(emit: (e: AgentEvent) => void, readOnl
 // --- The runner --------------------------------------------------------------------------------
 
 /** Why `authenticate` failed, without the sign-in link Cursor adds (signing in goes through Settings). */
+/**
+ * A tool call's title without what follows its name: from the spaces before the first `(` after its last line break, as
+ * `/\s*\(.*$/` took it out, in linear time (that expression tried each `(` and each space before one in turn).
+ */
+function toolName(title: string): string {
+  const paren = title.indexOf('(', Math.max(...['\n', '\r', '\u2028', '\u2029'].map((c) => title.lastIndexOf(c))) + 1);
+  if (paren < 0) return title;
+  let start = paren;
+  while (start > 0 && /\s/.test(title[start - 1]!)) start--;
+  return title.slice(0, start);
+}
+
 export function cursorSignInError(message: string): string {
   return message
     .replace(/[\s.:]*Please visit:?\s*https?:\/\/\S+/gi, '')
@@ -866,7 +878,10 @@ async function cursorTurn(o: RunOptions, configDir: string): Promise<RunResult> 
     updates.finish();
     updates.finishSubagents();
     if (userAborted) throw new AgentRunError(t().stopped, true);
-    if (updates.serviceError) throw new AgentRunError(t().cursorService(updates.serviceError));
+    if (updates.serviceError) {
+      const kind = /please sign in/i.test(updates.serviceError) ? 'auth' : undefined;
+      throw new AgentRunError(t().cursorService(updates.serviceError), false, undefined, kind);
+    }
     if (result?.stopReason === 'cancelled') throw new AgentRunError(t().cursorCancelled);
     return { sessionId };
   } catch (err) {

@@ -123,7 +123,7 @@ export function decodeQuotedPrintable(text: string): Buffer {
     if (c === '=' && /^[0-9A-Fa-f]{2}$/.test(s.slice(i + 1, i + 3))) {
       out.push(parseInt(s.slice(i + 1, i + 3), 16));
       i += 2;
-    } else out.push(...Buffer.from(c, 'latin1'));
+    } else out.push(c.charCodeAt(0) & 0xff); // as latin1 encodes it, without a buffer for each character
   }
   return Buffer.from(out);
 }

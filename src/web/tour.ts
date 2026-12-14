@@ -4,18 +4,18 @@
 const DONE_KEY = 'relay:onboarded';
 /** The topics read, each at the revision it was read in, and the version a "Not now" answered. */
 const GUIDE_KEY = 'relay:guide';
-export const TOUR_VERSION = 62;
+export const TOUR_VERSION = 64;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
   { id: 'welcome', revision: 17 },
-  { id: 'agents', revision: 59 }, // signing in, the open agents' model connections, the lead member's memory and suggestions, Settings' search
-  { id: 'chat', revision: 58 }, // examples, meeting notes, More settings, attachments, local/cloud voice input and the team the lead builds
+  { id: 'agents', revision: 63 }, // signing in, the open agents' model connections, the lead member's memory, suggestions and agent config, Settings' search
+  { id: 'chat', revision: 64 }, // examples, meeting notes, More settings, per-member read-only cap in Team settings, attachments, local/cloud voice input
   { id: 'team', revision: 54 }, // replies as they come, the reminder of what needs a decision, the Files panel, background jobs (their row)
   { id: 'replies', revision: 61, introduced: 47 }, // interactive cards & canvases, whoever answered alone answers next, skills picked with /, share through a reply, each stage's usage
-  { id: 'tasks', revision: 56, introduced: 55 }, // task groups: a group made one, its board, messages between its chats
+  { id: 'tasks', revision: 64, introduced: 55 }, // task groups: verified cards, project budget under Advanced settings, board and member requests
   { id: 'phone', revision: 23 },
-  { id: 'automations', revision: 44 },
+  { id: 'automations', revision: 64 }, // scheduled/event tasks and optional soft budget limits in More settings
   { id: 'apps', revision: 50 }, // common apps and the tool library
   { id: 'computer', revision: 49, introduced: 49 }, // the chat's Cua computer: watched, taken control of
   { id: 'labs', revision: 60, introduced: 48 }, // CodeAct, RLM, and Decision model (Laya / SystemOne or fast model connection)

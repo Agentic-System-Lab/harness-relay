@@ -338,19 +338,19 @@
                 <a href="first-chat/"><b>Your first chat</b>Ask your first question, see who is working, and decide what is sent.</a>
               </li>
               <li>
-                <a href="teams/"><b>Teams and modes</b>How the lead member picks a team, your templates, how members take turns, and the checks on their work.</a>
+                <a href="teams/"><b>Teams and modes</b>How the lead member picks a team, your templates, per-member permissions, how members take turns, and the checks on their work.</a>
               </li>
               <li>
                 <a href="permissions/"><b>Permissions and approvals</b>What members may do on their own, what needs your decision, and how to review their changes.</a>
               </li>
               <li>
-                <a href="conversations/"><b>Conversations</b>Find, group, branch and share your chats, try the apps the team builds and publish them, and be told when the team needs you.</a>
+                <a href="conversations/"><b>Conversations</b>Find, group, branch and share your chats, see how the team picks up its work after an interruption, try the apps the team builds and publish them, and be told when the team needs you.</a>
               </li>
               <li>
                 <a href="meetings/"><b>Meeting notes</b>Take live notes beside a chat without adding a bot, or keep a transcript of a YouTube or course video and ask the team with a screenshot, then summarize with clickable timestamps.</a>
               </li>
               <li>
-                <a href="projects/"><b>Projects</b>Set a shared goal, assign tasks and follow their progress on one board.</a>
+                <a href="projects/"><b>Projects</b>Set a shared goal, assign tasks, track verified progress on one board, and set a project budget.</a>
               </li>
               <li>
                 <a href="automations/"><b>Automations</b>Send the team a message at set times, or when a mail, an event or a file comes in.</a>
@@ -384,13 +384,15 @@
               <dt>Folder</dt>
               <dd>The folder the members work in. When file changes are allowed, Harness Relay records what each reply changed there.</dd>
               <dt>File permission</dt>
-              <dd>What every member in the chat may do without asking you: <b>Read-only</b>, <b>Allow file changes</b>, <b>Approve for me</b> or <b>Full access</b>.</dd>
+              <dd>What every member in the chat may do without asking you: <b>Read-only</b>, <b>Allow file changes</b>, <b>Approve for me</b> or <b>Full access</b>. You can also cap an individual member lower (such as a read-only reviewer in an editing chat).</dd>
               <dt>Needs your decision</dt>
               <dd>A card in the chat when a member wants to do something its permission does not cover, or when something is ready to send. It waits until you answer.</dd>
               <dt>Result</dt>
               <dd>What the team hands you, such as a file to open or download.</dd>
               <dt>Team checks</dt>
               <dd>Rules Harness Relay checks in chats that allow file changes or have full access, including protected paths, a commit format, and commands such as <code>npm test</code>.</dd>
+              <dt>Soft budget limit</dt>
+              <dd>An optional cumulative USD or token cap you can set on a conversation, project or automation (right above <b>Advanced settings</b> in Team settings, right below <b>File permissions</b> in Project settings, and under <b>More settings</b> on New chat, New project and New automation). Once reached, the team stops and hands the chat back to you.</dd>
               <dt>Model backend</dt>
               <dd>An API key, or a model server of your own, that the open-source members run on, since they have no sign-in of their own.</dd>
             </dl>

@@ -8,6 +8,18 @@ type Permission is Data:
   Edit{}
   Full{}
 
+# Whether permission `a` is strictly higher than permission `b` (`permissionAbove()` in src/shared/types.ts).
+def permission_above(a: Permission, b: Permission) -> Bool:
+  match a b:
+    case Edit{} ReadOnly{}:
+      True{}
+    case Full{} ReadOnly{}:
+      True{}
+    case Full{} Edit{}:
+      True{}
+    case _ _:
+      False{}
+
 type ApprovalPolicy is Data:
   Ask{}
   Deny{}
@@ -198,3 +210,112 @@ def edit_allowed_in_folder(p: Permission, f: FolderKind) -> Bool:
       True{}
     case Full{} _:
       True{}
+
+# The folders that hold someone's sign-in, which Harness Relay keeps from agents below full access (`protectedReads()`
+# in src/server/protect.ts): the user's Anthropic config folder (`userAnthropicDir()`, the default Claude Code
+# account's profile sign-ins), and each account folder Harness Relay keeps (any account's besides the default one, and
+# a default account's in the CLIs' own folder: `SettingsStore.signInHomes()`). A CLI's run gets its own account's
+# folder back (`runProtectedPaths()` in src/server/agents/index.ts, the folder its CLI's home variable names, where it is
+# an account folder); every
+# other run (a background job, a fixed command, a team check's command, run_code, an open agent) gets none. Full access
+# runs without a sandbox. An account folder is one Harness Relay made, its identity on its volume recorded in its database
+# (`SettingsStore.isAccountFolder()`), wherever the path to it leads. Outside the model, and documented: a folder kept
+# only once it exists (the Anthropic one made after a run started, an account added during one: from its next run); an
+# account folder whose path a CLI's own sandbox would read as a pattern (`*`, `?`, `[`), which only Harness Relay's own
+# sandbox and Antigravity keep; one Harness Relay did not record (an earlier version's copy where the CLIs' own folder no
+# longer is, one moved to another volume, one whose birth time changed); a CLIs' own folder where runs write (a temp
+# folder: warned about, not refused); and a link changed between that check and a run's start.
+type SignInFolder is Data:
+  UserAnthropicFolder{}
+  AccountFolder{own: Bool}
+
+def run_may_read_sign_in_folder(p: Permission, f: SignInFolder) -> Bool:
+  match p:
+    case Full{}:
+      True{}
+    case _:
+      match f:
+        case UserAnthropicFolder{}:
+          False{}
+        case AccountFolder{+own}:
+          own
+
+# Optional per-member file-system permission cap (`AgentConfig.permission`, `effectiveMemberPermission()`
+# in src/shared/types.ts): ReadOnly < Edit < Full. A member can NEVER exceed the conversation's permission.
+type MemberPerm is Data:
+  InheritConv{}
+  CapPerm{perm: Permission}
+
+def perm_le(a: Permission, b: Permission) -> Bool:
+  match a b:
+    case ReadOnly{} _:
+      True{}
+    case Edit{} ReadOnly{}:
+      False{}
+    case Edit{} _:
+      True{}
+    case Full{} Full{}:
+      True{}
+    case Full{} _:
+      False{}
+
+def perm_min(a: Permission, b: Permission) -> Permission:
+  match a b:
+    case ReadOnly{} _:
+      ReadOnly{}
+    case _ ReadOnly{}:
+      ReadOnly{}
+    case Edit{} _:
+      Edit{}
+    case _ Edit{}:
+      Edit{}
+    case Full{} Full{}:
+      Full{}
+
+def effective_member_permission(conv_perm: Permission, member_perm: MemberPerm) -> Permission:
+  match member_perm:
+    case InheritConv{}:
+      conv_perm
+    case CapPerm{p}:
+      perm_min(conv_perm, p)
+
+def perm_eq(a: Permission, b: Permission) -> Bool:
+  match a b:
+    case ReadOnly{} ReadOnly{}:
+      True{}
+    case Edit{} Edit{}:
+      True{}
+    case Full{} Full{}:
+      True{}
+    case _ _:
+      False{}
+
+# Mirrors `memberInheritsConvAllowRules()` in src/shared/types.ts: a member capped stricter
+# than the conversation never inherits or writes conversation-wide `conv.allowRules`.
+# Equivalent to `effective_member_permission(conv_perm, member_perm) == conv_perm`
+# (i.e. `conv_perm <= cap` when capped).
+def member_inherits_conv_allow_rules(conv_perm: Permission, member_perm: MemberPerm) -> Bool:
+  match member_perm:
+    case InheritConv{}:
+      True{}
+    case CapPerm{p}:
+      perm_le(conv_perm, p)
+
+# Mirrors `normalizePlannedMemberPermission()` in src/shared/types.ts: clamps a proposed
+# per-member permission against `conv_perm` and returns `InheritConv{}` whenever the
+# clamped result equals `conv_perm` (never exceeding `conv_perm`).
+def normalize_planned_member_permission(conv_perm: Permission, proposed: MemberPerm) -> MemberPerm:
+  match conv_perm proposed:
+    case ReadOnly{} _:
+      InheritConv{}
+    case Edit{} CapPerm{ReadOnly{}}:
+      CapPerm{ReadOnly{}}
+    case Edit{} _:
+      InheritConv{}
+    case Full{} CapPerm{ReadOnly{}}:
+      CapPerm{ReadOnly{}}
+    case Full{} CapPerm{Edit{}}:
+      CapPerm{Edit{}}
+    case Full{} _:
+      InheritConv{}
+

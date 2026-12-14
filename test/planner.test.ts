@@ -1366,10 +1366,43 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       rich,
       { current },
     );
+    // The account's default effort comes before a model's own (inheritedEffort()): only it is said.
     expect(prompt).toContain(
-      "  Models: fable (Fable; always its family's newest; efforts low/high/max; default effort high; guide: Claude), haiku (efforts low/medium; guide: Claude)",
+      "  Models: fable (Fable; always its family's newest; efforts low/high/max; guide: Claude), haiku (efforts low/medium; guide: Claude)",
     );
     expect(prompt).toContain('  Default model fable, effort medium');
+    // With none, each model's own (Muse Code with its catalog: each model's top effort).
+    const own = buildPlannerPrompt(
+      'Fix the login bug',
+      { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'edit', cwd: '/w' },
+      { ...rich, catalog: [{ ...rich.catalog![0]!, defaultEffort: undefined }] },
+      { current },
+    );
+    expect(own).toContain(
+      "  Models: fable (Fable; always its family's newest; efforts low/high/max; default effort high; guide: Claude), haiku (efforts low/medium; guide: Claude)",
+    );
+    expect(own).toContain('  Default model fable\n');
+    // An endpoint model that does not offer the account's effort runs at its own (inheritedEffort()).
+    const onEndpoint = buildPlannerPrompt(
+      'Fix the login bug',
+      { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'edit', cwd: '/w' },
+      {
+        ...rich,
+        catalog: [
+          {
+            ...rich.catalog![0]!,
+            defaultEffort: 'xhigh',
+            models: [
+              { id: 'lab/qwen3', endpoint: 'lab', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+              { id: 'lab/glm', endpoint: 'lab', efforts: ['low', 'xhigh'], defaultEffort: 'low' },
+            ],
+          },
+        ],
+      },
+      { current },
+    );
+    expect(onEndpoint).toContain('lab/qwen3 (efforts low/medium/high; default effort medium');
+    expect(onEndpoint).not.toContain('default effort low');
     // As its new members run it: the models and defaults of the account they get.
     const work = buildPlannerPrompt(
       'Fix the login bug',
@@ -2122,6 +2155,36 @@ describe("the lead agent's answers in the shape its CLI is asked for", () => {
     // The plan's choices and the members' CLIs are those the reply may name.
     expect((PLAN_SCHEMA.properties as any).choice.enum).toEqual(['keep', 'template', 'adapted', 'custom']);
     expect((PLAN_SCHEMA.properties as any).agents.anyOf[0].items.properties.provider.enum).toEqual(PROVIDERS);
+    expect((PLAN_SCHEMA.properties as any).agents.anyOf[0].items.properties.permission.anyOf[0].enum).toEqual([
+      'read-only',
+      'edit',
+      'full',
+    ]);
+    expect((REVISION_SCHEMA.properties as any).agents.items.properties.permission.anyOf[0].enum).toEqual(['read-only', 'edit', 'full', '']);
+  });
+
+  it('preserves a member permission cap on structured null and clears it on "" in leadReply() + decideRevision()', () => {
+    const draft = {
+      agents: [{ id: 'a1', name: 'Reviewer', provider: 'claude' as const, role: 'Review code', permission: 'read-only' as const }],
+      settings: { mode: 'roundtable' as const, rounds: 1, maxHops: 4 },
+    };
+    const keepReply = leadReply('', {
+      mode: 'roundtable',
+      rounds: 1,
+      maxHops: 4,
+      agents: [{ name: 'Reviewer', provider: 'claude', role: null, model: null, effort: null, permission: null, was: null }],
+      reason: 'Keep cap.',
+    });
+    expect(decideRevision(keepReply, draft, ctx, lead, 'edit').agents[0]!.permission).toBe('read-only');
+
+    const clearReply = leadReply('', {
+      mode: 'roundtable',
+      rounds: 1,
+      maxHops: 4,
+      agents: [{ name: 'Reviewer', provider: 'claude', role: null, model: null, effort: null, permission: '', was: null }],
+      reason: 'Clear cap.',
+    });
+    expect(decideRevision(clearReply, draft, ctx, lead, 'edit').agents[0]!.permission).toBeUndefined();
   });
 
   it('reads the structured answer without its nulls, and the text when there is none', () => {

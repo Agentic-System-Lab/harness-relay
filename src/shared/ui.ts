@@ -16,6 +16,7 @@ import {
   type UiTableColumn,
   type UiTone,
 } from './types';
+import { nextOf } from './scan';
 import { isUiVisible, isValidUiExpr, resolveUiEnv } from './uiExpr';
 
 /*
@@ -33,6 +34,77 @@ const safeKey = (v: unknown, max: number): string | undefined => {
 };
 
 const FENCE_OPEN = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*([A-Za-z0-9_-]*)(.*)$/;
+/**
+ * A fence's opening line, read by `FENCE_OPEN`. Not on a line with a line break `.` does not pass (`\r`, U+2028,
+ * U+2029), where it never matches: there it tried each way of sharing the line between its parts before giving up,
+ * so a long line took the square of its length.
+ */
+const fenceOpen = (line: string) => (/[\r\u2028\u2029]/.test(line) ? null : FENCE_OPEN.exec(line));
+
+const SPACE = /\s/;
+const isSpace = (ch: string | undefined) => ch !== undefined && SPACE.test(ch);
+
+/**
+ * The text of the first `<title …>text</title>` in `html` (at most 140 characters, no `<`), as
+ * `/<title[^>]*>([^<]{1,140})<\/title>/i` finds it, in linear time: that expression looked for the `>` again from
+ * each `<title`, so a page of them without one took the square of its length.
+ */
+function htmlTitle(html: string): string | undefined {
+  const nextEnd = nextOf(html, '>');
+  const text = /([^<]{1,140})<\/title>/iy;
+  for (const m of html.matchAll(/<title/gi)) {
+    const end = nextEnd(m.index + m[0].length);
+    if (end < 0) return undefined;
+    text.lastIndex = end + 1;
+    const found = text.exec(html);
+    if (found) return found[1];
+  }
+  return undefined;
+}
+
+/**
+ * The value of the first `<!-- name: value -->` in `html` (one line of at most `max` characters), as
+ * `/<!--\s*name:\s*([^\n]{1,max}?)\s*-->/i` finds it, in linear time. That expression tried each way of sharing the
+ * spaces after the colon with the value, with each length of the value: a comment of spaces that never closed took
+ * the cube of its length. The value it finds: from the first character after those spaces, as far as the spaces
+ * before the first `-->` after it, when that is close enough; or else, when a `-->` follows the spaces right away, the
+ * last of them that is no line break.
+ */
+function commentField(html: string, name: string, max: number): string | undefined {
+  const label = `${name}:`;
+  const nextClose = nextOf(html, '-->');
+  const nextBreak = nextOf(html, '\n');
+  // Where the spaces before each `-->` start, each found once.
+  const spacesBefore = new Map<number, number>();
+  for (let open = html.indexOf('<!--'); open >= 0; open = html.indexOf('<!--', open + 4)) {
+    let at = open + 4;
+    while (isSpace(html[at])) at++;
+    if (html.slice(at, at + label.length).toLowerCase() !== label) continue;
+    const after = at + label.length;
+    let start = after;
+    while (isSpace(html[start])) start++;
+    if (start < html.length) {
+      const close = nextClose(start + 1);
+      if (close >= 0) {
+        let spaces = spacesBefore.get(close);
+        if (spaces === undefined) {
+          spaces = close;
+          while (isSpace(html[spaces - 1])) spaces--;
+          spacesBefore.set(close, spaces);
+        }
+        const end = Math.max(start + 1, spaces);
+        const lineEnd = nextBreak(start);
+        if (end - start <= max && (lineEnd < 0 || end <= lineEnd)) return html.slice(start, end);
+      }
+    }
+    if (html.startsWith('-->', start)) {
+      let last = start - 1;
+      while (last >= after && html[last] === '\n') last--;
+      if (last >= after) return html[last];
+    }
+  }
+  return undefined;
+}
 
 function fenceAttr(info: string, name: string, max: number): string | undefined {
   const re = new RegExp(`\\b${name}=(?:"([^"]{1,${max}})"|'([^']{1,${max}})')`, 'i');
@@ -819,14 +891,14 @@ export function splitUi(
   let decisionCount = 0;
 
   for (let i = 0; i < lines.length; i++) {
-    const m = FENCE_OPEN.exec(lines[i]!);
+    const m = fenceOpen(lines[i]!);
     if (m) {
       const mark = m[1]!;
       const lang = (m[2] ?? '').toLowerCase();
       // Find matching closing fence.
       let close = -1;
       for (let j = i + 1; j < lines.length; j++) {
-        const cm = FENCE_OPEN.exec(lines[j]!);
+        const cm = fenceOpen(lines[j]!);
         if (cm && cm[1]![0] === mark[0] && cm[1]!.length >= mark.length && !cm[2] && !cm[3]?.trim()) {
           close = j;
           break;
@@ -875,14 +947,14 @@ export function splitHtmlWidgets(
   const widgets: { title?: string; html: string; summary?: string }[] = [];
 
   for (let i = 0; i < lines.length; i++) {
-    const m = FENCE_OPEN.exec(lines[i]!);
+    const m = fenceOpen(lines[i]!);
     if (m) {
       const mark = m[1]!;
       const lang = (m[2] ?? '').toLowerCase();
       const info = m[3] ?? '';
       let close = -1;
       for (let j = i + 1; j < lines.length; j++) {
-        const cm = FENCE_OPEN.exec(lines[j]!);
+        const cm = fenceOpen(lines[j]!);
         if (cm && cm[1]![0] === mark[0] && cm[1]!.length >= mark.length && !cm[2] && !cm[3]?.trim()) {
           close = j;
           break;
@@ -894,11 +966,8 @@ export function splitHtmlWidgets(
           .join('\n')
           .trim();
         if (html && utf8Bytes(html) <= UI_LIMITS.htmlInlineBytes) {
-          const titleMatch = /<title[^>]*>([^<]{1,140})<\/title>/i.exec(html);
-          const commentTitle = /<!--\s*title:\s*([^\n]{1,140}?)\s*-->/i.exec(html);
-          const summaryMatch = /<!--\s*summary:\s*([^\n]{1,300}?)\s*-->/i.exec(html);
-          const title = (fenceAttr(info, 'title', 140) ?? titleMatch?.[1] ?? commentTitle?.[1])?.trim();
-          const summary = (fenceAttr(info, 'summary', 300) ?? summaryMatch?.[1])?.trim();
+          const title = (fenceAttr(info, 'title', 140) ?? htmlTitle(html) ?? commentField(html, 'title', 140))?.trim();
+          const summary = (fenceAttr(info, 'summary', 300) ?? commentField(html, 'summary', 300))?.trim();
           widgets.push({ ...(title ? { title } : {}), html, ...(summary ? { summary } : {}) });
           i = close;
           continue;
@@ -942,7 +1011,7 @@ export function withoutGenerativeUiStreaming(text: string): { text: string; prev
   const previews: StreamingUiPreview[] = [];
 
   for (let i = 0; i < lines.length; i++) {
-    const m = FENCE_OPEN.exec(lines[i]!);
+    const m = fenceOpen(lines[i]!);
     if (!m) {
       kept.push(lines[i]!);
       continue;
@@ -959,7 +1028,7 @@ export function withoutGenerativeUiStreaming(text: string): { text: string; prev
       // Skip to end of regular code fence.
       let close = lines.length - 1;
       for (let j = i + 1; j < lines.length; j++) {
-        const cm = FENCE_OPEN.exec(lines[j]!);
+        const cm = fenceOpen(lines[j]!);
         if (cm && cm[1]![0] === mark[0] && cm[1]!.length >= mark.length && !cm[2] && !cm[3]?.trim()) {
           close = j;
           break;
@@ -971,7 +1040,7 @@ export function withoutGenerativeUiStreaming(text: string): { text: string; prev
     }
     let close = -1;
     for (let j = i + 1; j < lines.length; j++) {
-      const cm = FENCE_OPEN.exec(lines[j]!);
+      const cm = fenceOpen(lines[j]!);
       if (cm && cm[1]![0] === mark[0] && cm[1]!.length >= mark.length && !cm[2] && !cm[3]?.trim()) {
         close = j;
         break;
@@ -979,9 +1048,8 @@ export function withoutGenerativeUiStreaming(text: string): { text: string; prev
     }
     const body = (close > i ? lines.slice(i + 1, close) : lines.slice(i + 1)).join('\n');
     if (lang === 'relay-html') {
-      const titleMatch = /<title[^>]*>([^<]{1,140})<\/title>/i.exec(body);
-      const htmlTitle = (fenceAttr(info, 'title', 140) ?? titleMatch?.[1])?.trim();
-      previews.push({ kind: 'html', ...(htmlTitle ? { title: htmlTitle } : {}) });
+      const title = (fenceAttr(info, 'title', 140) ?? htmlTitle(body))?.trim();
+      previews.push({ kind: 'html', ...(title ? { title } : {}) });
     } else {
       previews.push(parseUiIncremental(body));
     }

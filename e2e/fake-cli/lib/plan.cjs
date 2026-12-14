@@ -40,8 +40,12 @@ const DIRECTIVES = {
   fail: 'exit with an error on stderr',
   error: "fail the turn inside the CLI's protocol (Claude's error result, a failed Codex turn, a JSON-RPC error over ACP)",
   flaky: 'fail the first time this message is answered, answer the next time (a retry)',
-  long: 'answer with forty short paragraphs, before what `e2e:markdown` writes (a reply taller than the window)',
+  usagelimit:
+    "fail the turn inside the CLI's protocol on its plan's usage limit, in the words Claude Code uses (\"You've hit your usage limit\"); with E2E_EXHAUSTED_CLIS, its usage then says when the limit resets",
+  long: 'answer with forty short paragraphs (`=<count>` for another number), before what `e2e:markdown` writes (a reply taller than the window)',
   markdown: 'answer with a heading, a list, a table and a code block',
+  heavymarkdown:
+    'end the reply with text the Markdown parser takes minutes to read (`**_` thirty thousand times, after a paragraph saying so), which the chat shows as plain text; `=strike` for `~~_` fifteen thousand times, seconds to read',
   links:
     "end the reply with the Markdown links and embeds (`![…](…)`) in the user's message as a list, one item each, in their order (the quote of the message runs them together on one line); `=table` as a table's rows instead",
   mermaid: 'answer with a Mermaid diagram (a ```mermaid code block)',
@@ -80,6 +84,8 @@ const DIRECTIVES = {
     'as the lead agent naming a new conversation, give it the title `=<words>`, with _ for a space (none by default: it keeps its first line)',
   taskmsg:
     "in a task group's thread, end the reply with a <task-message> block sending what the user said (without the directives) to the thread named `=<title>`, with _ for a space (every thread by default)",
+  tasklong:
+    "in a task group's thread, end the reply with a <task-message> block too long to send (what the user said, then about 5,600 characters) to the thread named `=<title>`, with _ for a space (every thread by default); asked again, it sends a short one instead",
   taskcard:
     'in a task group\'s thread, end the reply with a <task-card> block adding a card "In progress" on this thread (on the thread named `=<title>`, with _ for a space), titled with what the user said',
   taskread: 'say the task group its turn was told of (its name) and the task messages its turn was given, oldest first',
@@ -509,27 +515,32 @@ const LONG_COMMAND = [
 const SECRETS_SCRIPT = '#!/bin/sh\ncat "$RELAY_SECRETS_FILE"\n';
 
 /**
- * The answer to Harness Relay asking once more for the cards a reply left out (`handoffRepairPrompt()`):
- * a fixed command for each script it names, with the token it reads, and each secret it names; the pass
- * token when it names none.
+ * The answer to Harness Relay asking once more for the cards a reply left out (`handoffRepairPrompt()`, `replyRepairPrompt()`):
+ * a fixed command for each script it names, with the token it reads, and each secret it names; and for each
+ * project message too long to send (`replyRepairPrompt()`), a short one to the same task; the pass token
+ * when it names none of them.
  */
 function repairReply(prompt) {
   const scripts = [...prompt.matchAll(/^- The file ("(?:[^"\\]|\\.)*"), which you wrote in this turn, reads \$RELAY_SECRETS_FILE/gm)].map(
     (m) => JSON.parse(m[1]),
   );
   const secrets = [...prompt.matchAll(/names the secret (\w+), which is not kept/g)].map((m) => m[1]);
-  if (!scripts.length && !secrets.length) return '[PASS]';
+  const long = [...prompt.matchAll(/^- Your message (to "(?:[^"\\]|\\.)*"|to every task|to the user) was \d+ characters/gm)].map((m) =>
+    m[1] === 'to every task' ? 'all' : m[1] === 'to the user' ? 'user' : JSON.parse(m[1].slice(3)),
+  );
+  if (!scripts.length && !secrets.length && !long.length) return '[PASS]';
   const names = [...new Set([...(scripts.length ? ['E2E_TOKEN'] : []), ...secrets])];
   return [
     ...names.map((n) => `<secret name="${n}" label="E2E token">The fake needs it for the e2e check.</secret>`),
     ...scripts.map((path, i) => `<command name="e2e-fetch${i ? `-${i + 1}` : ''}" secrets="E2E_TOKEN">sh ${path}</command>`),
+    ...long.map((to) => `<task-message to="${to}">In short: the summary fits in one message now.</task-message>`),
   ].join('\n');
 }
 
 function plan(prompt, turn) {
   if (/^Review this (?:ongoing project for adjustments|project for initial task planning and adjustments)\./.test(prompt))
     return [{ type: 'text', text: adjustmentReply(prompt) }];
-  if (prompt.includes('Harness Relay checked your reply before the user answers it')) return [{ type: 'text', text: repairReply(prompt) }];
+  if (prompt.includes('Harness Relay checked your reply')) return [{ type: 'text', text: repairReply(prompt) }];
   if (prompt.includes(MODEL_CHECK_PROMPT)) {
     const fails = process.env.E2E_FAIL_MODEL_CHECK_CLIS?.split(',').includes(self.cli());
     return [{ type: 'text', text: fails ? 'Model unavailable' : 'RELAY_MODEL_OK' }];
@@ -573,6 +584,7 @@ function plan(prompt, turn) {
   const steps = [];
   if (d.fail) return [{ type: 'fail', text: `fake ${self.cli()}: failing as asked (e2e:fail)` }];
   if (d.error) return [{ type: 'error', text: `fake ${self.cli()}: the model returned an error (e2e:error)` }];
+  if (d.usagelimit) return [{ type: 'error', text: `fake ${self.cli()}: You've hit your usage limit · resets 3pm (e2e:usagelimit)` }];
   if (d.flaky && firstTime(user)) return [{ type: 'fail', text: `fake ${self.cli()}: failing this once (e2e:flaky)` }];
   if (d.think) steps.push({ type: 'think', text: `${me} is thinking about “${said}”.` });
   if (d.todo) {
@@ -628,13 +640,19 @@ function plan(prompt, turn) {
     const names = d.env.split(',').filter((k) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k));
     text += ` My environment: ${names.map((k) => `${k} is ${process.env[k] ? 'set' : 'not set'}`).join(', ')}.`;
   }
-  if (d.long) text += Array.from({ length: 40 }, (_, i) => `\n\nPadding paragraph ${i + 1} of a long reply.`).join('');
+  if (d.long) {
+    // A bare `e2e:long` is `true` (and `Number(true)` is 1): forty paragraphs then.
+    const paragraphs = typeof d.long === 'string' && Number(d.long) > 0 ? Number(d.long) : 40;
+    text += Array.from({ length: paragraphs }, (_, i) => `\n\nPadding paragraph ${i + 1} of a long reply.`).join('');
+  }
   if (d.markdown) {
     text +=
       '\n\n## Fake findings\n\n- first point\n- second point\n\n| CLI | Fake |\n| --- | --- |\n| ' +
       self.label() +
       ' | yes |\n\n```js\nconst answer = 42;\n```';
   }
+  if (d.heavymarkdown)
+    text += `\n\nThe rest is hard to format.\n\n${d.heavymarkdown === 'strike' ? '~~_'.repeat(15_000) : '**_'.repeat(30_000)}`;
   if (d.links) {
     const found = [...user.matchAll(/!?\[[^\]\n]*\]\([^()\s]+\)/g)].map((m) => m[0]);
     const rows = d.links === 'table' ? ['| File |', '| --- |', ...found.map((l) => `| ${l} |`)] : found.map((l) => `- ${l}`);
@@ -673,6 +691,8 @@ function plan(prompt, turn) {
   }
   if (d.taskmsg)
     text += `\n\n<task-message to="${typeof d.taskmsg === 'string' ? d.taskmsg.replace(/_/g, ' ') : 'all'}">${said}</task-message>`;
+  if (d.tasklong)
+    text += `\n\n<task-message to="${typeof d.tasklong === 'string' ? d.tasklong.replace(/_/g, ' ') : 'all'}">${said}\n${'The full summary, line by line. '.repeat(176)}</task-message>`;
   if (d.taskcard)
     text += `\n\n<task-card status="doing"${typeof d.taskcard === 'string' ? ` thread="${d.taskcard.replace(/_/g, ' ')}"` : ''}>${said}</task-card>`;
   if (d.share) text += `\n\n<task-share>${said}</task-share>`;

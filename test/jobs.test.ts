@@ -42,7 +42,7 @@ import {
 import type { GatewayContext, GatewayJobs } from '../src/server/gateway';
 import type { SpawnResult } from '../src/server/process';
 import { t, withLang } from '../src/server/i18n';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 
 const posix = process.platform !== 'win32';
 
@@ -356,7 +356,7 @@ describe('the job manager', () => {
         expect(await manager.output(job.part, { chars: 100 }, 'c1')).toContain('oops');
         expect(await manager.output(job.part, { path: 'metrics.json', chars: 100 }, 'c1')).toBe('{"cv": 0.75}\n');
       }),
-    slow(20_000),
+    stuck(20_000),
   );
 
   it(
@@ -374,7 +374,7 @@ describe('the job manager', () => {
         // Ended: nothing to stop.
         expect(manager.stop(job.part.id, 'again')).toBe(false);
       }),
-    slow(20_000),
+    stuck(20_000),
   );
 
   it('keeps to its limits, and refuses on native Windows, pointing to WSL2', async () => {

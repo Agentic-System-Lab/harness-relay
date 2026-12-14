@@ -8,8 +8,29 @@ import { openDatabase } from '../src/server/db';
 import { ProviderService } from '../src/server/providers';
 import type { SandboxAvailability } from '../src/server/relaySandbox';
 import { SettingsStore } from '../src/server/settings';
-import { OPEN_PROVIDERS, type Provider, type ProviderStatus } from '../src/shared/types';
-import { changes, draftWith, leadCardShown } from '../src/web/leadCard';
+import {
+  LEAD_SKILL_AGENT_ID,
+  NATIVE_OFF_SUPPORT,
+  OPEN_PROVIDERS,
+  leadNativeFor,
+  resolveLeadNative,
+  sameLeadNative,
+  type LeadNativeConfig,
+  type Provider,
+  type ProviderStatus,
+} from '../src/shared/types';
+import { validateAgents, validateLead } from '../src/server/validate';
+import {
+  changes,
+  draftWith,
+  initialLeadNative,
+  leadCardShown,
+  leadConfigurable,
+  leadNativeCounts,
+  leadUpdate,
+  switchLeadNative,
+  toggleLeadNative,
+} from '../src/web/leadCard';
 
 const dirs: string[] = [];
 function tempSettings() {
@@ -275,5 +296,216 @@ describe('sandboxRefusal() and belowFullAccessRefusal()', () => {
     asked = 0;
     expect(await belowFullAccessRefusal(openAgents.opencode.process, { platform: 'linux', sandboxAvailable: unavailable })).toBeTruthy();
     expect(asked).toBe(0);
+  });
+});
+
+describe('lead-only agent config (native overrides)', () => {
+  it('sends the config to keep or clear, and keeps each CLI’s draft while the card tries another', () => {
+    const own: LeadNativeConfig = { nativeOff: ['mcp'], nativeItems: {}, nativeOn: [] };
+    // Saved: the config, or `null` to clear it (left out, the server keeps the saved one).
+    expect(leadUpdate({ provider: 'claude', native: own })).toEqual({ provider: 'claude', native: own });
+    expect(leadUpdate({ provider: 'claude', model: 'opus' })).toEqual({ provider: 'claude', model: 'opus', native: null });
+    // Claude Code's draft kept on the way to Codex, which had none; back to Claude Code, it is there again.
+    const toCodex = switchLeadNative({}, 'claude', own, 'codex');
+    expect(toCodex.native).toBeUndefined();
+    const back = switchLeadNative(toCodex.kept, 'codex', undefined, 'claude');
+    expect(back.native).toEqual(own);
+    // Unticked on Claude Code before switching: nothing comes back.
+    expect(switchLeadNative(switchLeadNative({}, 'claude', undefined, 'codex').kept, 'codex', undefined, 'claude').native).toBeUndefined();
+  });
+
+  it("never lets a member take the id built-in skills run the lead member as, whose runs take the lead's config", () => {
+    const [member, other] = validateAgents([
+      { id: LEAD_SKILL_AGENT_ID, name: 'Mallory', provider: 'claude', role: '' },
+      { id: 'kept-id', name: 'Ann', provider: 'claude', role: '' },
+    ]);
+    expect(member!.id).not.toBe(LEAD_SKILL_AGENT_ID);
+    expect(member!.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(other!.id).toBe('kept-id');
+  });
+
+  it('sanitizes, compares and resolves lead native config with isolation and safety rules', () => {
+    // Drops unsupported parts/items/features for the chosen CLI.
+    expect(
+      leadNativeFor('codex', {
+        nativeOff: ['mcp', 'tools', 'skills', 'subagents'],
+        nativeItems: { mcp: ['srv-a'], tools: ['Bash'], skills: ['/a/SKILL.md'] },
+        nativeOn: ['workflows', 'ultracode'],
+      }),
+    ).toEqual({
+      nativeOff: ['skills', 'mcp', 'subagents'],
+      nativeItems: { skills: ['/a/SKILL.md'], mcp: ['srv-a'] },
+      nativeOn: [],
+    });
+    expect(leadNativeFor('claude', null)).toBeUndefined();
+    expect(leadNativeFor('claude', [])).toBeUndefined();
+
+    // Order-independent equality.
+    const a: LeadNativeConfig = { nativeOff: ['mcp', 'hooks'], nativeItems: { skills: ['a', 'b'] }, nativeOn: ['workflows'] };
+    const b: LeadNativeConfig = { nativeOff: ['hooks', 'mcp'], nativeItems: { skills: ['b', 'a'] }, nativeOn: ['workflows'] };
+    expect(sameLeadNative(undefined, undefined)).toBe(true);
+    expect(sameLeadNative(a, undefined)).toBe(false);
+    expect(sameLeadNative(a, b)).toBe(true);
+    expect(sameLeadNative(a, { ...b, nativeOn: [] })).toBe(false);
+
+    // Resolution: inherits account when undefined, overrides when set, enforces read-only subagent rules, and forcedOffAll always wins.
+    const acct: LeadNativeConfig = { nativeOff: ['hooks'], nativeItems: { mcp: ['acct'] }, nativeOn: ['workflows'] };
+    expect(resolveLeadNative('claude', 'read-only', acct, undefined)).toEqual(acct);
+    expect(resolveLeadNative('claude', 'read-only', acct, { nativeOff: ['mcp'], nativeItems: {}, nativeOn: [] })).toEqual({
+      nativeOff: ['mcp'],
+      nativeItems: {},
+      nativeOn: [],
+    });
+    // Codex subagents are full-access-only: forced off in read-only even when lead custom config left them on.
+    expect(
+      resolveLeadNative(
+        'codex',
+        'read-only',
+        { nativeOff: [], nativeItems: {}, nativeOn: [] },
+        { nativeOff: [], nativeItems: {}, nativeOn: [] },
+      ),
+    ).toEqual({
+      nativeOff: ['subagents'],
+      nativeItems: {},
+      nativeOn: [],
+    });
+    // Security lockdown (suggestions, untrusted project drafts) ALWAYS forces all supported parts off.
+    expect(resolveLeadNative('claude', 'read-only', acct, { nativeOff: [], nativeItems: {}, nativeOn: ['workflows'] }, true)).toEqual({
+      nativeOff: [...NATIVE_OFF_SUPPORT.claude],
+      nativeItems: {},
+      nativeOn: [],
+    });
+  });
+
+  it('validates lead.native in validateLead and rejects invalid shapes', () => {
+    const valid = validateLead({
+      provider: 'claude',
+      native: {
+        nativeOff: ['mcp', 'hooks', 'memory', 'instructions'],
+        nativeItems: { skills: ['my-skill'], tools: ['WebSearch'] },
+        nativeOn: ['workflows'],
+      },
+    });
+    expect(valid.native).toEqual({
+      nativeOff: ['mcp', 'instructions', 'memory', 'hooks'],
+      nativeItems: { skills: ['my-skill'], tools: ['WebSearch'] },
+      nativeOn: ['workflows'],
+    });
+    // Explicit null clears native override.
+    expect(validateLead({ provider: 'claude', native: null }).native).toBeUndefined();
+    expect(() => validateLead({ provider: 'claude', native: 'bad' })).toThrow();
+    expect(() => validateLead({ provider: 'claude', native: { nativeOff: ['bogus'] } })).toThrow();
+    expect(() => validateLead({ provider: 'claude', native: { nativeItems: { nope: ['x'] } } })).toThrow();
+    expect(() => validateLead({ provider: 'claude', native: { nativeOn: ['bogus'] } })).toThrow();
+  });
+
+  it('persists lead.native in SettingsStore without affecting runNative for regular team members', () => {
+    const { db, settings } = tempSettings();
+    try {
+      settings.updateAccount('claude', '', {
+        nativeOff: ['hooks'],
+        nativeItems: { skills: ['acct-skill'] },
+        nativeOn: ['workflows'],
+      });
+      settings.setLead({
+        provider: 'claude',
+        native: {
+          nativeOff: ['mcp', 'memory', 'instructions'],
+          nativeItems: { tools: ['Bash'] },
+          nativeOn: [],
+        },
+      });
+      // Regular team member runs NEVER see lead.native.
+      expect(settings.runNative('claude', undefined, 'edit')).toEqual({
+        nativeOff: ['hooks'],
+        nativeItems: { skills: ['acct-skill'] },
+        nativeOn: ['workflows'],
+      });
+      // Lead runs use lead.native.
+      expect(settings.leadRunNative(settings.lead, 'review')).toEqual({
+        nativeOff: ['mcp', 'instructions', 'memory'],
+        nativeItems: { tools: ['Bash'] },
+        nativeOn: [],
+      });
+      // Workflows the lead's own config ticks: its doctor's turn turns them on, its background runs never.
+      const ticked = { ...settings.lead, native: { ...settings.lead.native!, nativeOn: ['workflows' as const] } };
+      expect(settings.leadRunNative(ticked, 'doctor').nativeOn).toEqual(['workflows']);
+      for (const kind of ['design', 'review', 'approve', 'name', 'tidy', 'draft'] as const)
+        expect(settings.leadRunNative(ticked, kind)).toEqual({
+          nativeOff: ['mcp', 'instructions', 'memory'],
+          nativeItems: { tools: ['Bash'] },
+          nativeOn: [],
+        });
+      // Persists across DB reload.
+      const reopened = new SettingsStore(db);
+      expect(reopened.lead.native).toEqual({
+        nativeOff: ['mcp', 'instructions', 'memory'],
+        nativeItems: { tools: ['Bash'] },
+        nativeOn: [],
+      });
+      // Clearing lead.native returns to inheriting the account's settings.
+      reopened.setLead({ provider: 'claude' });
+      expect(reopened.lead.native).toBeUndefined();
+      expect(reopened.leadRunNative(reopened.lead, 'doctor')).toEqual({
+        nativeOff: ['hooks'],
+        nativeItems: { skills: ['acct-skill'] },
+        nativeOn: ['workflows'],
+      });
+      // Its background runs turn nothing on; a run that reads beyond its chat leaves everything out.
+      for (const kind of ['design', 'review', 'approve', 'name', 'tidy', 'draft'] as const)
+        expect(reopened.leadRunNative(reopened.lead, kind)).toEqual({
+          nativeOff: ['hooks'],
+          nativeItems: { skills: ['acct-skill'] },
+          nativeOn: [],
+        });
+      for (const kind of ['suggest', 'data-draft', 'project-draft'] as const)
+        expect(reopened.leadRunNative(reopened.lead, kind)).toEqual({
+          nativeOff: [...NATIVE_OFF_SUPPORT.claude],
+          nativeItems: {},
+          nativeOn: [],
+        });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('client draft helpers seed from account, restore saved, toggle cleanly and count items', () => {
+    const acct = {
+      nativeOff: ['mcp', 'hooks'] as const,
+      nativeItems: { skills: ['s1'] },
+      nativeOn: ['workflows'] as const,
+    };
+    const seeded = initialLeadNative('claude', {
+      nativeOff: [...acct.nativeOff],
+      nativeItems: acct.nativeItems,
+      nativeOn: [...acct.nativeOn],
+    });
+    expect(seeded).toEqual({ nativeOff: ['mcp', 'hooks'], nativeItems: { skills: ['s1'] }, nativeOn: ['workflows'] });
+    expect(leadNativeCounts(seeded)).toEqual({ offCount: 3, onCount: 1 });
+    expect(leadNativeCounts({ nativeOff: ['subagents'], nativeItems: {}, nativeOn: [] })).toEqual({ offCount: 1, onCount: 0 });
+    expect(leadNativeCounts(undefined)).toEqual({ offCount: 0, onCount: 0 });
+
+    const saved: LeadNativeConfig = { nativeOff: ['skills'], nativeItems: {}, nativeOn: [] };
+    // Turning on with a saved config restores saved rather than overwriting with account defaults.
+    expect(toggleLeadNative('claude', undefined, true, undefined, saved)).toEqual(saved);
+    // Turning off clears back to inherit mode.
+    expect(toggleLeadNative('claude', saved, false, undefined, saved)).toBeUndefined();
+    // Turning on without saved seeds from the account.
+    expect(
+      toggleLeadNative('claude', undefined, true, {
+        nativeOff: [...acct.nativeOff],
+        nativeItems: acct.nativeItems,
+        nativeOn: [...acct.nativeOn],
+      }),
+    ).toEqual(seeded);
+  });
+
+  it('offers a choice only for the CLIs whose runs can leave something out or turn something on', () => {
+    expect(leadConfigurable('claude')).toBe(true);
+    expect(leadConfigurable('codex')).toBe(true);
+    expect(leadConfigurable('pi')).toBe(true);
+    // Cursor and Antigravity have no switch for anything they load by themselves.
+    expect(leadConfigurable('cursor')).toBe(false);
+    expect(leadConfigurable('antigravity')).toBe(false);
   });
 });

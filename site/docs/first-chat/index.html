@@ -338,7 +338,7 @@
             <li>
               <b>File permission</b>: what every member may do without asking you: <b>Read-only</b>, <b>Allow file changes</b>,
               <b>Approve for me</b> (file changes, with the lead member approving what it judges safe beyond them) or
-              <b>Full access</b>. If you are not sure, start with read-only. <a href="../permissions/#levels">What each level allows</a>
+              <b>Full access</b>. If you are not sure, start with read-only. Under <b>More settings</b> you can also set an optional <b>Soft budget limit</b> right above <b>Manage team templates</b> (its value appears in the summary line under <b>More settings</b>). Later, in <b>Team settings</b>, you can cap an individual member lower—such as a <b>Read-only</b> reviewer—and adjust the <b>Soft budget limit</b> right above <b>Advanced settings</b>. <a href="../permissions/#levels">What each level allows</a>
             </li>
             <li>
               <b>Actions beyond the permission</b>: <b>Ask me</b> (the chat asks you, and the member waits) or
@@ -474,7 +474,12 @@
             </li>
             <li>
               <b>Stop</b> ends the current run. Messages still waiting stay in the tray, marked <b>Not delivered yet</b>,
-              to send, edit or withdraw.
+              to send, edit or withdraw. Until your next message, the chat waits for you, as it does when the team waits
+              for your answer: Harness Relay starts nothing by itself there, also after a restart, automations included
+              (one that only runs its fixed command still runs). What you start or send the team yourself goes on. A message
+              or click of yours still on its way when you press Stop is called off, even once you went on: it does nothing,
+              and the message stays in the box, to send again. Stop on a fixed command's card is meant for that command: it
+              calls off nothing else of yours.
             </li>
             <li>
               <b>Let the team continue</b> lets the team go on without a new message: another set of rounds, or another relay. It is
@@ -636,7 +641,7 @@
             since, and <b>Read from there</b> takes you to where you left off.
           </p>
           <h3 id="app-preview">Try a page from a reply</h3>
-          <p>Choose <b>Preview app</b> beside the HTML link in the team’s reply. The page opens in the panel. Try a button, then choose <b>Refresh</b> to try it again in the same run. If it reports an error, choose <b>Add errors to message</b>, describe what you clicked and send the draft. <a href="../conversations/#app-preview">Preview from Files, or a project with npm, a Dockerfile or a compose file</a>. When it works, <b>Publish</b> puts it online in your own free Render and Neon accounts. <a href="../conversations/#app-publish">Publish an app</a>.</p>
+          <p>Choose <b>Preview app</b> beside the HTML link in the team’s reply. The page opens in the panel. Try a button, then choose <b>Refresh</b> to try it again in the same run. If it reports an error, choose <b>Add errors to message</b>, describe what you clicked and send the draft; members in the chat can also inspect the running preview read-only for logs, console errors and health checks (<a href="../tools/#per-member">read-only preview tools</a>). <a href="../conversations/#app-preview">Preview from Files, or a project with npm, a Dockerfile or a compose file</a>. When it works, <b>Publish</b> puts it online in your own free Render and Neon accounts. <a href="../conversations/#app-publish">Publish an app</a>.</p>
           <h3 id="follow-up">Ask one member a follow-up question</h3>
           <p>
             When one member answered your last question alone, your next question goes to that member: above the box it says
@@ -718,6 +723,12 @@
             <p>
               A figure the member's program did not report appears as <b>Unknown</b>. The <b>Reported subtotal</b> adds
               the available figures in each column.
+            </p>
+            <p>
+              To cap cumulative spend across a conversation, a whole project or an automation, set an optional <b>Soft budget limit</b>
+              (<b>Max cost (USD)</b> and/or <b>Max total tokens</b>) directly in <b>Team settings</b> (above <b>Advanced settings</b>), in <b>Project settings</b> (below <b>File permissions</b>), or under <b>More settings</b> when creating a new chat, project or automation. Once a cap is reached, the team stops before
+              starting another turn and hands the chat back to you until you raise or clear it. USD tracking covers programs that report
+              cost (such as Claude Code, Grok and OpenCode), while token, turn and time caps apply to every member.
             </p>
             <figure class="doc-figure">
               <a href="../../assets/media/docs/first-chat-question-usage-en.webp">

@@ -37,7 +37,7 @@ const PATTERNS: readonly (readonly [RunErrorKind, RegExp])[] = [
   [
     'auth',
     new RegExp(
-      `${status('401')}|unauthori[sz]ed|authentication (failed|error|required)|invalid (x-)?api[ _-]?key|api[ _-]?key (is )?(invalid|missing|not valid|expired)|incorrect api key|not (signed|logged) in|sign in again|log ?in again|please (run )?/login|token (has )?expired|credentials? (have |has )?(expired|invalid)`,
+      `${status('401')}|unauthori[sz]ed|authentication (failed|error|required)|invalid (x-)?api[ _-]?key|api[ _-]?key (is )?(invalid|missing|not valid|expired)|incorrect api key|not (signed|logged) in|sign in again|log ?in again|please (run )?/login|please (sign|log) in\\b|login required|re-?authenticat(e|ion)|invalid_grant|(access |oauth |refresh |auth(entication)? )?token (has |is )?(expired|invalid|revoked)|expired (access |oauth |refresh |auth )?token|failed to refresh (access |oauth )?token|session (has )?expired|credentials? (have |has )?(expired|invalid)`,
       'i',
     ),
   ],
@@ -267,7 +267,7 @@ export function codexErrorKind(info: unknown): RunErrorKind | undefined {
 }
 
 /**
- * Whether a failed attempt is tried once more in a fresh session, with the whole chat: on a session it resumed, only
+ * Whether a failed attempt is tried once more in a fresh session (the chat from Harness Relay's own record): on a session it resumed, only
  * when the member said nothing yet, and once a turn (`bend/orchestrator.bend`'s `fresh_session_retry`). At once for
  * an error of no known kind (a session the CLI no longer has, say), which is never retried otherwise; for a kind
  * retried (`retriedBefore`: a retry of it in that session failed too, which a broken session may look like), as that
@@ -316,7 +316,5 @@ export function movableAccounts(
     .map((a) => a.id);
 }
 
-/** Whether a run cut off when Harness Relay stopped carries on by itself: while restarts are left. */
-export function resumesAfterRestart(resumes: number, limit: number): boolean {
-  return resumes < limit;
-}
+/** Whether a run cut off when Harness Relay stopped carries on by itself: while restarts are left (`recoveryStep()`). */
+export { resumesAfterRestart } from '../shared/durable';

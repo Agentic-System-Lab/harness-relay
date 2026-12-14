@@ -7,7 +7,7 @@
  * The fake CLI, and what each test starts with, are in ./orchestrator-harness.ts.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { slow } from './timeouts';
+import { stuck } from './timeouts';
 import type { OutboxItem, Permission, Provider, RelayToolGroup } from '../src/shared/types';
 import { AgentRunError } from '../src/server/agents/types';
 import type { GatewayContext, GatewayTool, GrantOptions, ToolGateway } from '../src/server/gateway';
@@ -129,7 +129,7 @@ describe("Harness Relay's own tools in a turn", () => {
       await finish(conv.id);
       expect(calls.at(-1)!.mcpServers).toEqual(['relay_mail']);
     },
-    slow(60_000),
+    stuck(60_000),
   );
 
   it("answers a CLI's own question about one of its tools yes, with no card, and leaves every other question as it was", async () => {

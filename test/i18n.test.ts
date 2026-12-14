@@ -111,4 +111,41 @@ describe('web language', () => {
     expect(en.effortLabel('high')).toBe('High');
     expect(zhTW.effortLabel('high')).toBe('高（high）');
   });
+
+  it('says why a project block was not applied, and what approving a task goes on without, in both languages', () => {
+    const unclosed = { block: 'purpose' as const, reason: 'malformed' as const, why: 'unclosed' as const, max: 20 };
+    expect(en.taskGroup.part.unapplied(unclosed)).toBe(
+      'This task’s purpose not updated: a code fence (```) before it never closes, so all after it reads as code',
+    );
+    expect(zhTW.taskGroup.part.unapplied(unclosed)).toBe(
+      '沒有更新這個任務負責什麼：它前面的程式碼區塊（```）沒有結尾，之後的內容都被當成程式碼',
+    );
+    // One the chat may show as code: never applied as an example.
+    const code = { block: 'message' as const, reason: 'malformed' as const, why: 'code' as const, to: 'API', max: 20 };
+    expect(en.taskGroup.part.unapplied(code)).toMatch(
+      /: the chat may show it as code or math there \(after a fence in a list item, or a code span or math the line before leaves open\), and an example is never applied$/,
+    );
+    expect(zhTW.taskGroup.part.unapplied(code)).toMatch(
+      /：聊天可能把它顯示成程式碼或數學式（前面有清單項目裡的程式碼區塊，或前一行有沒結束的行內程式碼或數學式），範例不會被套用$/,
+    );
+    const failed = { block: 'card' as const, reason: 'failed' as const, title: 'Lost', max: 20 };
+    expect(en.taskGroup.part.unapplied(failed)).toBe('Card "Lost" not added or changed: Harness Relay could not apply it');
+    expect(zhTW.taskGroup.part.unapplied(failed)).toBe('沒有新增或修改卡片「Lost」：Harness Relay 沒能套用');
+    expect(en.taskGroup.reviewUndone(1)).toBe('Something it wrote for the project was not sent or applied: approving goes on without it');
+    expect(en.taskGroup.reviewUndone(3)).toBe('3 things it wrote for the project were not sent or applied: approving goes on without them');
+    expect(zhTW.taskGroup.reviewUndone(3)).toBe('有 3 項專案內容沒有送出或套用，確認後會在沒有它們的情況下往下進行');
+    // A card the board lacks, by the id it named; one saved before the id was kept, by its title.
+    expect(en.taskGroup.part.cardSkipped['unknown-card']({ id: 'c_9', title: 'c_9', chars: 0, max: 200 })).toBe(
+      'Not changed: the board has no card with the id "c_9"',
+    );
+    expect(en.taskGroup.part.cardSkipped['unknown-card']({ title: 'Old card', chars: 0, max: 200 })).toBe(
+      'Not changed: the board has no card "Old card"',
+    );
+    expect(zhTW.taskGroup.part.cardSkipped['unknown-card']({ id: 'c_9', title: 'c_9', chars: 0, max: 200 })).toBe(
+      '沒有改：看板上沒有 id 為「c_9」的卡片',
+    );
+    expect(zhTW.taskGroup.part.cardSkipped['unknown-card']({ title: 'Old card', chars: 0, max: 200 })).toBe(
+      '沒有改：看板上沒有「Old card」這張卡片',
+    );
+  });
 });

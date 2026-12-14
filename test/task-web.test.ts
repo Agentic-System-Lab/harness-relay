@@ -16,7 +16,12 @@ import {
 import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
 import { hashFor, routeFromHash } from '../src/web/route';
+import { statusLabel } from '../src/web/util';
 import {
+  awaitsReview,
+  forgetsMadeGroup,
+  heldBy,
+  projectGroupStep,
   boardCardsHeight,
   boardColumns,
   boardProgress,
@@ -31,6 +36,7 @@ import {
   offersReadNow,
   taskAutomationState,
   taskDecision,
+  taskFinished,
   taskGroupName,
   taskMove,
   taskThreads,
@@ -153,7 +159,34 @@ describe('moves that warn', () => {
     expect(offersReadNow({ running: false, hasQueuedMessages: true }, 2, 'handback')).toBe(false);
   });
 
-  it('offers to process pending project messages directly in a chat only on an idle, connected task-wakes hand-back', () => {
+  it('calls a task finished only when it has cards, all of them done, and nothing goes on or waits for the user', () => {
+    const idle = { running: false };
+    const done = [{ status: 'done' as const }, { status: 'done' as const }];
+    expect(taskFinished(idle, done, undefined)).toBe(true);
+    // No cards: nothing says its work is over.
+    expect(taskFinished(idle, [], undefined)).toBe(false);
+    for (const status of ['todo', 'doing', 'blocked'] as const) expect(taskFinished(idle, [...done, { status }], undefined)).toBe(false);
+    // At work, or with a message of the user's queued: the messages are taken at its next turn, which is coming.
+    expect(taskFinished({ running: true }, done, undefined)).toBe(false);
+    expect(taskFinished({ running: false, hasQueuedMessages: true }, done, undefined)).toBe(false);
+    // Its last turn failed, seen or not: its work may not be over, so the messages are not said to wait for a next turn.
+    expect(taskFinished({ running: false, lastStatus: 'error' }, done, undefined)).toBe(false);
+    expect(taskFinished({ running: false, lastStatus: 'done' }, done, undefined)).toBe(true);
+    // Waiting for the user (a hand-back included): For me to handle says what to do, not that it is done.
+    for (const decision of ['waiting', 'confirm', 'answer', 'blocked', 'handback'] as const)
+      expect(taskFinished(idle, done, decision)).toBe(false);
+  });
+
+  it('says the messages waiting for a finished task are kept for its next turn, quietly, in both languages', () => {
+    expect(en.taskGroup.waitingLater(1)).toBe('Done · 1 new message kept for its next turn');
+    expect(en.taskGroup.waitingLater(5)).toBe('Done · 5 new messages kept for its next turn');
+    expect(zhTW.taskGroup.waitingLater(5)).toBe('已完成 · 5 則新訊息留到它下一回合');
+    // Not the words of a task still behind on them.
+    expect(en.taskGroup.waitingLater(5)).not.toBe(en.taskGroup.waiting(5));
+    expect(zhTW.taskGroup.waitingLater(5)).not.toContain('等它讀');
+  });
+
+  it('offers to process pending project messages directly in a chat only on an idle, connected task-wakes or task-permission hand-back', () => {
     const ready: Parameters<typeof offersChatReadNow>[0] = {
       inProject: true,
       connected: true,
@@ -169,7 +202,8 @@ describe('moves that warn', () => {
       reason: 'task-wakes',
     };
     expect(offersChatReadNow(ready)).toBe(true);
-    for (const reason of [undefined, 'relay', 'job-wakes', 'checks'] as const) {
+    expect(offersChatReadNow({ ...ready, reason: 'task-permission' })).toBe(true);
+    for (const reason of [undefined, 'relay', 'job-wakes', 'checks', 'task-review'] as const) {
       expect(offersChatReadNow({ ...ready, reason })).toBe(false);
     }
     expect(offersChatReadNow({ ...ready, inProject: false })).toBe(false);
@@ -187,6 +221,12 @@ describe('moves that warn', () => {
 
   it('explains every hand-back reason in both locales', () => {
     for (const reason of HAND_BACK_REASONS) {
+      // A task done and waiting for the user's review was not stopped at a limit: it says so instead.
+      if (reason === 'task-review') {
+        expect(en.taskGroup.handBackReason[reason]).toContain('waiting for your review');
+        expect(zhTW.taskGroup.handBackReason[reason]).toContain('等你審核');
+        continue;
+      }
       expect(en.taskGroup.handBackReason[reason]).toContain('Back to you');
       expect(zhTW.taskGroup.handBackReason[reason]).toContain('交還給你');
     }
@@ -299,6 +339,48 @@ describe('the board', () => {
     expect(hashFor({ page: 'new' })).toBe('#/new');
     expect(routeFromHash('#/new/')).toEqual({ page: 'home' });
     expect(routeFromHash('#/new/%E0%A4%A')).toEqual({ page: 'new' });
+  });
+});
+
+describe('a project’s task review', () => {
+  const reviewing = (id: string, over: Partial<ConversationSummary> = {}) =>
+    conv(id, { handedBack: true, handBackReason: 'task-review', ...over });
+
+  it('says a task handed back for review waits for the user’s review, not that it was handed back at a limit', () => {
+    expect(awaitsReview(reviewing('c1'))).toBe(true);
+    expect(awaitsReview(reviewing('c1', { running: true }))).toBe(false);
+    expect(awaitsReview(conv('c1', { handedBack: true, handBackReason: 'relay' }))).toBe(false);
+    for (const [m, words] of [
+      [en.sidebar, 'Waiting for your review'],
+      [zhTW.sidebar, '等你審核'],
+    ] as const) {
+      expect(statusLabel('handback', reviewing('c1'), m)).toBe(words);
+      expect(statusLabel('handback', conv('c1', { handBackReason: 'relay' }), m)).toBe(m.status.handback);
+      expect(statusLabel('running', reviewing('c1'), m)).toBe(m.status.running);
+    }
+  });
+
+  it('says what a waiting task waits for: the user’s review of the tasks that wait for it, else every task it depends on', () => {
+    const tasks = [conv('c1', { title: 'Rules' }), reviewing('c2', { title: 'Data' }), conv('c3', { title: 'Copy' })];
+    expect(heldBy(undefined, tasks)).toBeUndefined();
+    expect(heldBy({ dependsOn: ['c1'] }, tasks)).toBeUndefined();
+    expect(heldBy({ held: true, dependsOn: ['c1', 'c2', 'gone'] }, tasks)).toEqual({ review: true, titles: ['Data'] });
+    expect(heldBy({ held: true, dependsOn: ['c1', 'c3'] }, tasks)).toEqual({ review: false, titles: ['Rules', 'Copy'] });
+    // A failed New project try: what it does with the group made before, and when it forgets it.
+    expect(projectGroupStep(undefined, 'Launch')).toBe('create');
+    expect(projectGroupStep({ id: 'g', name: 'Launch' }, 'Launch')).toBe('keep');
+    expect(projectGroupStep({ id: 'g', name: 'Launch' }, 'Launch v2')).toBe('rename');
+    expect(forgetsMadeGroup({ status: 404 })).toBe(true);
+    expect(forgetsMadeGroup({ status: 404, code: 'cwd-missing' })).toBe(false);
+    expect(forgetsMadeGroup({ status: 400 })).toBe(false);
+    expect(forgetsMadeGroup(new Error('offline'))).toBe(false);
+    // Those finished already are not named, when the server says which are not (`waitsFor`).
+    expect(heldBy({ held: true, dependsOn: ['c1', 'c3'], waitsFor: ['c3'] }, tasks)).toEqual({ review: false, titles: ['Copy'] });
+    expect(en.taskGroup.held(['Rules'])).toBe('Starts once “Rules” is done');
+    expect(en.taskGroup.held(['Rules', 'Copy', 'Data'])).toBe('Starts once “Rules”, “Copy” and “Data” are done');
+    expect(en.taskGroup.heldReview(['Data'])).toBe('Starts once you approve “Data”');
+    expect(zhTW.taskGroup.held(['Rules', 'Copy'])).toBe('等「Rules」、「Copy」完成後開始');
+    expect(zhTW.taskGroup.heldReview(['Data'])).toBe('等你審核「Data」後開始');
   });
 });
 

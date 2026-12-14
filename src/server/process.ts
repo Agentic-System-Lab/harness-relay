@@ -6,10 +6,13 @@ import {
   type SpawnSyncOptions,
   type SpawnSyncReturns,
 } from 'node:child_process';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { accessSync, closeSync, constants as fsConstants, existsSync, openSync, readSync, statSync } from 'node:fs';
 import { isAbsolute, posix, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { StringDecoder } from 'node:string_decoder';
 import type { Duplex } from 'node:stream';
+import { nextOf } from '../shared/scan';
 import { findOnPath, searchDirs, wslDrives } from './executable';
 import { t } from './i18n';
 import { windowsLaunch, type WindowsLaunch } from './winLaunch';
@@ -55,7 +58,10 @@ export interface SpawnOptions {
   timeoutMs?: number;
   /** Called for every stdout line (without the trailing newline). A line is held whole until it ends: not for output that may have no line breaks. */
   onLine?: (line: string) => void;
-  /** Called for every stderr line, as `onLine` is for stdout's (a program's log, read as it goes). */
+  /**
+   * Called for every stderr line (a program's log, read as it goes), without its line break. A line ends at
+   * `\n` only (`lfLines()`): a lone `\r` stays in it.
+   */
   onStderrLine?: (line: string) => void;
   /** Called with each chunk of stdout as it comes, raw (nothing held: a line may be split across chunks, a character too). */
   onStdout?: (chunk: Buffer) => void;
@@ -279,6 +285,18 @@ export interface SpawnRecording {
 
 let recorder: SpawnRecorder | undefined;
 
+/** What every process started within `withOutputActivity()` calls on each piece of its output. */
+const outputActivity = new AsyncLocalStorage<() => void>();
+
+/**
+ * Runs `fn` so that every process it starts, however deep (a CLI's adapter, its helpers), calls `onOutput` whenever it
+ * writes anything on its stdout or stderr: a turn's watchdog takes that for a sign of life (`TurnHeartbeat`), whether
+ * or not its adapter makes an event of it.
+ */
+export function withOutputActivity<T>(onOutput: () => void, fn: () => T): T {
+  return outputActivity.run(onOutput, fn);
+}
+
 /** Sets the recorder every process started from now on is told of (undefined: none). */
 export function recordSpawns(r: SpawnRecorder | undefined): void {
   recorder = r;
@@ -413,6 +431,19 @@ function supervise(
     live.add(child);
     const recording = recordingOf(name, args, o.cwd);
     if (recording) tap(child, recording);
+    // Started within a turn (`withOutputActivity()`): any output, parsed or not, tells its watchdog the CLI is alive.
+    const alive = outputActivity.getStore();
+    if (alive) {
+      const beat = () => {
+        try {
+          alive();
+        } catch {
+          /* a watchdog never stops the process */
+        }
+      };
+      child.stdout?.on('data', beat);
+      child.stderr?.on('data', beat);
+    }
     if (o.pipes && !channel) {
       const [write, read] = [child.stdio[3] as Duplex | null | undefined, child.stdio[4] as Duplex | null | undefined];
       if (write && read) {
@@ -505,7 +536,21 @@ function supervise(
         })
         .on('error', () => undefined);
     if (o.onLine) lines(child.stdout!, o.onLine);
-    if (o.onStderrLine) lines(child.stderr!, o.onStderrLine);
+    if (o.onStderrLine) {
+      const handler = o.onStderrLine;
+      const split = lfLines((line) => {
+        try {
+          handler(line);
+        } catch (err) {
+          console.error('[process] line handler failed:', err);
+        }
+      });
+      child.stderr!.on('data', (chunk: Buffer) => split.push(chunk));
+      // Its end; or its close alone, when it broke off (destroyed, which ends no stream). Either comes before
+      // the child's own close, which waits for its output streams to close; `end()` passes what is left on once.
+      child.stderr!.on('end', () => split.end());
+      child.stderr!.on('close', () => split.end());
+    }
 
     if (o.stdin !== undefined && !o.keepStdinOpen) {
       child.stdin!.on('error', () => {
@@ -754,7 +799,8 @@ export async function killAll(graceMs = KILL_GRACE_MS): Promise<void> {
   stopping.clear();
 }
 
-const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*(\u0007|\u001b\\)/g;
+/** A control sequence: `ESC [`, parameters, intermediates, a final byte (each class apart, so read once). */
+const CSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/y;
 /**
  * A short program the server waits for, such as a probe (`lsof`, `ps`, `chflags`, `node --version`):
  * started directly, never through a shell, and killed (SIGKILL, so one that ignores SIGTERM cannot hold
@@ -783,8 +829,90 @@ export function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+/**
+ * `s` without its terminal escapes: control sequences, and operating system commands (`ESC ]` to the first BEL after
+ * it, or else to the last `ESC \\`). What `/\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*(\u0007|\u001b\\)/g` takes out,
+ * in linear time: that expression read to the end again from every `ESC ]` with no BEL after it.
+ */
 export function stripAnsi(s: string): string {
-  return s.replace(ANSI, '');
+  if (!s.includes('\u001b')) return s;
+  const nextBel = nextOf(s, '\u0007');
+  const lastSt = s.lastIndexOf('\u001b\\');
+  let out = '';
+  let copied = 0;
+  for (let at = s.indexOf('\u001b'); at >= 0; at = s.indexOf('\u001b', at)) {
+    let end = -1;
+    if (s[at + 1] === '[') {
+      CSI.lastIndex = at;
+      if (CSI.test(s)) end = CSI.lastIndex;
+    } else if (s[at + 1] === ']') {
+      const bel = nextBel(at + 2);
+      end = bel >= 0 ? bel + 1 : lastSt >= at + 2 ? lastSt + 2 : -1;
+    }
+    if (end < 0) {
+      at++;
+      continue;
+    }
+    out += s.slice(copied, at);
+    copied = end;
+    at = end;
+  }
+  return out + s.slice(copied);
+}
+
+/**
+ * Splits a stream into lines at `\n` only, without the line break (`\r\n` or `\n`): `onStderrLine`'s. A lone
+ * `\r` stays in its line, as it is in a log record that holds one: readline would end a line there, and pass
+ * the record's rest on as a line of its own, without the record's header. cua's records of Docker's pull
+ * stream hold one when a read of that stream (`\r\n` between its lines) ends between a line and its `\r`.
+ * A line longer than `max` UTF-16 units is passed on in pieces of about that length (never between the two
+ * halves of a surrogate pair, though a character of several code points, an emoji with a modifier, may be
+ * cut; and with no empty piece once its end comes), so one never ended (a progress bar redrawn with `\r`)
+ * is not held whole; `end()` passes on what is left, once.
+ */
+export function lfLines(handler: (line: string) => void, max = 64 * 1024): { push(chunk: Buffer | string): void; end(): void } {
+  const decoder = new StringDecoder('utf8');
+  let held = '';
+  // The line held was passed on in pieces already: its end, empty (or a `\r`), is not a line of its own.
+  let pieced = false;
+  let ended = false;
+  const pass = (line: string) => {
+    const text = line.endsWith('\r') ? line.slice(0, -1) : line;
+    if (text || !pieced) handler(text);
+    pieced = false;
+  };
+  const take = (text: string) => {
+    // What is held has no line break: only the new text is looked through.
+    let at = text.indexOf('\n');
+    if (at >= 0) at += held.length;
+    held += text;
+    let start = 0;
+    for (; at >= 0; at = held.indexOf('\n', start)) {
+      pass(held.slice(start, at));
+      start = at + 1;
+    }
+    held = held.slice(start);
+    while (held.length > max) {
+      let cut = max;
+      const last = held.charCodeAt(cut - 1);
+      // A pair's first half goes with its second: in this piece, or in the next one when it would be alone.
+      if (last >= 0xd800 && last <= 0xdbff) cut = cut > 1 ? cut - 1 : cut + 1;
+      handler(held.slice(0, cut));
+      held = held.slice(cut);
+      pieced = true;
+    }
+  };
+  return {
+    push: (chunk) => {
+      if (!ended) take(typeof chunk === 'string' ? chunk : decoder.write(chunk));
+    },
+    end: () => {
+      take(decoder.end());
+      ended = true;
+      if (held) pass(held);
+      held = '';
+    },
+  };
 }
 
 export function tail(s: string, n = 600): string {
