@@ -15,6 +15,8 @@ import {
   pinnedAt,
   pinnedConversations,
   revealIn,
+  searchThreadBucket,
+  searchThreadSections,
   settleMoves,
   undoMoves,
   type ConvNode,
@@ -319,5 +321,50 @@ describe("the CLIs' health at the sidebar's foot", () => {
     expect(readHealthNames(broken)).toBe(false);
     expect(() => writeHealthNames(true, broken)).not.toThrow();
     expect(readHealthNames(undefined)).toBe(false);
+  });
+});
+
+describe('search modal quick-switch thread sections', () => {
+  it('classifies each conversation into at most one quick-switch section by status priority', () => {
+    expect(searchThreadBucket(conv({ waiting: true, running: true }), 0)).toEqual({ key: 'needsReply', status: 'waiting' });
+    expect(searchThreadBucket(conv({ confirmTeam: true, running: true }), 0)).toEqual({ key: 'needsReply', status: 'confirm' });
+    expect(searchThreadBucket(conv({ asking: true, lastStatus: 'done' }), 100)).toEqual({ key: 'needsReply', status: 'answer' });
+    expect(searchThreadBucket(conv({ blocked: true, lastStatus: 'done' }), 100)).toEqual({ key: 'needsReply', status: 'blocked' });
+    expect(searchThreadBucket(conv({ handedBack: true, lastStatus: 'done' }), 100)).toEqual({ key: 'needsReply', status: 'handback' });
+    // Stale idle-only flags while running still belong in running, not needsReply.
+    expect(searchThreadBucket(conv({ asking: true, running: true }), 0)).toEqual({ key: 'running', status: 'running' });
+    expect(searchThreadBucket(conv({ blocked: true, running: true }), 0)).toEqual({ key: 'running', status: 'running' });
+    expect(searchThreadBucket(conv({ handedBack: true, running: true }), 0)).toEqual({ key: 'running', status: 'running' });
+    expect(searchThreadBucket(conv({ running: true, lastStatus: 'done' }), 0)).toEqual({ key: 'running', status: 'running' });
+    // Unseen finished replies (done or error) belong in unread; opening them clears them.
+    expect(searchThreadBucket(conv({ lastStatus: 'done' }), 50)).toEqual({ key: 'unread', status: 'unread' });
+    expect(searchThreadBucket(conv({ lastStatus: 'error' }), undefined)).toEqual({ key: 'unread', status: 'error' });
+    expect(searchThreadBucket(conv({ lastStatus: 'done' }), 100)).toBeUndefined();
+    expect(searchThreadBucket(conv({ lastStatus: 'error' }), 100)).toBeUndefined();
+    expect(searchThreadBucket(conv({ lastStatus: 'aborted' }), 50)).toBeUndefined();
+    expect(searchThreadBucket(conv({}), 0)).toBeUndefined();
+  });
+
+  it('groups conversations into Needs your reply, New replies and In progress, omitting empty sections and sorting each', () => {
+    const list = [
+      conv({ id: 'idle', updatedAt: 900, lastStatus: 'done' }),
+      conv({ id: 'run-old', updatedAt: 100, running: true }),
+      conv({ id: 'run-new', updatedAt: 500, running: true }),
+      conv({ id: 'unread-old', updatedAt: 200, lastStatus: 'done' }),
+      conv({ id: 'unread-err', updatedAt: 400, lastStatus: 'error' }),
+      conv({ id: 'handback', updatedAt: 600, handedBack: true, lastStatus: 'done' }),
+      conv({ id: 'answer', updatedAt: 300, asking: true, lastStatus: 'done' }),
+      conv({ id: 'waiting-old', updatedAt: 150, waiting: true, running: true }),
+      conv({ id: 'waiting-new', updatedAt: 450, waiting: true }),
+    ];
+    const sections = searchThreadSections(list, { idle: 900, 'unread-old': 50, 'unread-err': 50 });
+    expect(sections.map((s) => [s.key, s.items.map((i) => `${i.conv.id}:${i.status}`)])).toEqual([
+      ['needsReply', ['waiting-new:waiting', 'waiting-old:waiting', 'answer:answer', 'handback:handback']],
+      ['unread', ['unread-err:error', 'unread-old:unread']],
+      ['running', ['run-new:running', 'run-old:running']],
+    ]);
+    // Empty sections are omitted; all-idle returns empty array.
+    expect(searchThreadSections([conv({ id: 'r', running: true })], {}).map((s) => s.key)).toEqual(['running']);
+    expect(searchThreadSections([conv({ id: 'seen', updatedAt: 100, lastStatus: 'done' })], { seen: 100 })).toEqual([]);
   });
 });

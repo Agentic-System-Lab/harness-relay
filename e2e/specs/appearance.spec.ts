@@ -226,7 +226,8 @@ test.describe('the guided tour', () => {
     await expect(listed(page, 'Computer')).not.toContainText('Updated');
     await expect(listed(page, 'Common apps')).toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
-    await expect(tour(page)).toContainText('edit or delete in an idle, writable folder. Long commands run as jobs that wake members.');
+    await expect(tour(page)).toContainText('click Search to jump to waiting, new-reply or active chats.');
+    await expect(tour(page)).toContainText('Long commands run as jobs that wake members.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
     await expect(tour(page)).toContainText('interactive cards and canvases');

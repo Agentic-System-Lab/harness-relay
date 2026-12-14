@@ -71,8 +71,8 @@ interface Props {
 }
 
 /**
- * The new group's name field, which takes the place of the New group / Search buttons the way the
- * search field does: Enter creates the group, Escape or × closes it.
+ * The new group's name field, which takes the place of the entire New chat row (both New chat and ▾),
+ * leaving Search in place below: Enter creates the group, Escape or × closes it.
  */
 export function NewGroupBox({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
   const t = useT();
@@ -772,7 +772,7 @@ export function SidebarGroups({
  * its colour, or while agents reply, the app's loader (the Logo turning) in the dot's place. With a
  * `title` it says the state on hover; without one, the row says it.
  */
-function StatusDot({ status, title }: { status: ConvStatus; title?: string }) {
+export function StatusDot({ status, title }: { status: ConvStatus; title?: string }) {
   return (
     <span className={`status-dot ${status}`} title={title} aria-hidden={title === undefined ? true : undefined}>
       {status === 'running' && <LogoSpinner size={12} />}

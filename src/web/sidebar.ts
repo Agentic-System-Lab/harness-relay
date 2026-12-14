@@ -289,6 +289,64 @@ export function groupStatus(conversations: ConversationSummary[], seen: Record<s
   return best === undefined ? undefined : URGENCY[best];
 }
 
+/** The three quick-switch sections shown in the search dialog before a query is typed, in priority order. */
+export type SearchThreadSectionKey = 'needsReply' | 'unread' | 'running';
+
+export interface SearchThreadItem {
+  conv: ConversationSummary;
+  status: ConvStatus;
+}
+
+export interface SearchThreadSection {
+  key: SearchThreadSectionKey;
+  items: SearchThreadItem[];
+}
+
+const SEARCH_SECTION_ORDER: readonly SearchThreadSectionKey[] = ['needsReply', 'unread', 'running'];
+
+/**
+ * Which quick-switch section of the search dialog a conversation belongs to before typing a query:
+ * - `needsReply`: needs the user (`waiting`, `confirm`, `answer`, `blocked`, `handback`)
+ * - `unread`: finished with a new reply or error not yet opened (`unread`, `error`)
+ * - `running`: agents are currently replying (`running`)
+ * Idle, already-seen conversations return undefined. Each conversation belongs to at most one section,
+ * following `convStatus()` priority.
+ */
+export function searchThreadBucket(
+  c: ConversationSummary,
+  seenAt: number | undefined,
+): { key: SearchThreadSectionKey; status: ConvStatus } | undefined {
+  const status = convStatus(c, seenAt);
+  if (!status) return undefined;
+  if (status === 'running') return { key: 'running', status };
+  if (status === 'unread' || status === 'error') return { key: 'unread', status };
+  return { key: 'needsReply', status };
+}
+
+/**
+ * Active and unread conversations grouped into quick-switch sections for the search dialog, in priority
+ * order (`needsReply`, `unread`, `running`). Empty sections are omitted. Within `needsReply`, more urgent
+ * states come first (as `URGENCY`), then newest updated; within `unread` and `running`, newest updated
+ * comes first (id breaks ties).
+ */
+export function searchThreadSections(conversations: ConversationSummary[], seen: Record<string, number>): SearchThreadSection[] {
+  const buckets: Record<SearchThreadSectionKey, SearchThreadItem[]> = {
+    needsReply: [],
+    unread: [],
+    running: [],
+  };
+  for (const conv of conversations) {
+    const match = searchThreadBucket(conv, seen[conv.id]);
+    if (match) buckets[match.key].push({ conv, status: match.status });
+  }
+  const byRecency = (a: SearchThreadItem, b: SearchThreadItem) =>
+    b.conv.updatedAt - a.conv.updatedAt || (a.conv.id < b.conv.id ? -1 : a.conv.id > b.conv.id ? 1 : 0);
+  buckets.needsReply.sort((a, b) => URGENCY.indexOf(a.status) - URGENCY.indexOf(b.status) || byRecency(a, b));
+  buckets.unread.sort(byRecency);
+  buckets.running.sort(byRecency);
+  return SEARCH_SECTION_ORDER.flatMap((key) => (buckets[key].length ? [{ key, items: buckets[key] }] : []));
+}
+
 const COLLAPSED_GROUPS = 'relay:collapsedGroups';
 const COLLAPSED_BRANCHES = 'relay:collapsedBranches';
 
