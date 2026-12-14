@@ -1,5 +1,5 @@
 /**
- * Cost-to-Outcome Benchmark CLI (Phase 1 + Phase 2):
+ * Cost-to-Outcome Benchmark CLI (Phase 1 + Phase 2 + Phase 3):
  * - `offline-demo`: executes Phase 1 offline skeleton end-to-end (128 fake trials with fault
  *   injection, grading, cost rating, LogicalSlotResults, validated FrontierRelease, bench-l0/1,
  *   routing-profile/1, and LeadDigest) with 0 model spend.
@@ -8,13 +8,22 @@
  * - `drain-inbox`: drains `<storeDir>/requests/inbox/*.json` (`bench-request/1`) into SQLite Catalog.
  * - `smoke-relay`: spawns a real Harness Relay server + MeteringGatewayServer and runs a 1-trial
  *   smoke execution (supports `--provider`, `--bin`, `--upstream`, `--model`, `--api-key`, `--store`).
+ * - `materialize-suite`: deterministically materializes frozen bases B1–B6 git repos + `manifest.json`.
+ * - `verify-admission`: executes the Phase 3 governance, contamination, and 3/3 reference admission gate.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { serve } from '@hono/node-server';
 import { computeConfigBuildId, computeConfigId, sha256Object } from './contracts/hashing.ts';
-import type { ConfigBuildSpec, GradeRecord, HarnessProvider, LogicalSlotResult } from './contracts/types.ts';
+import {
+  SCENARIOS,
+  type ConfigBuildSpec,
+  type GradeRecord,
+  type HarnessProvider,
+  type LogicalSlotResult,
+  type ScenarioId,
+} from './contracts/types.ts';
 import { assembleLogicalSlotResult, computeExecutionCostRecord } from './cost/costEngine.ts';
 import { MeteringGatewayServer } from './cost/gatewayServer.ts';
 import { buildPilotSuiteV0, createDefaultCostPolicy, createDefaultRateCard } from './fixtures/pilotTasks.ts';
@@ -32,6 +41,9 @@ import { createLockedBatchPlan } from './runner/planner.ts';
 import { RelayPodDriver } from './runner/relayPodDriver.ts';
 import { ContentAddressableStore } from './store/cas.ts';
 import { BenchmarkCatalog } from './store/catalog.ts';
+import { runSuiteAdmission } from './suite/admission.ts';
+import { BASE_DEFINITIONS, BASE_IDS, materializeAllBases } from './suite/bases.ts';
+import { getPhase3PilotTasks } from './suite/tasks.ts';
 
 function parseArgs(argv: string[]): Record<string, string | boolean> {
   const out: Record<string, string | boolean> = {};
@@ -513,6 +525,119 @@ async function runSmokeRelay(args: Record<string, string | boolean>): Promise<vo
   }
 }
 
+function runMaterializeSuite(args: Record<string, string | boolean>): void {
+  const outDir = path.resolve(typeof args.out === 'string' ? args.out : path.resolve(import.meta.dirname, '../materialized-suite'));
+  const materialized = materializeAllBases(outDir);
+  const manifest = {
+    suite: 'relay-c2o',
+    suite_version: '0.1.0',
+    generated_at: new Date().toISOString(),
+    bases: Object.fromEntries(
+      BASE_IDS.map((baseId) => {
+        const m = materialized[baseId];
+        const def = BASE_DEFINITIONS[baseId];
+        return [
+          baseId,
+          {
+            base_id: baseId,
+            name: def.name,
+            scenarios: def.scenarios,
+            languages: def.languages,
+            relative_dir: baseId,
+            file_count: m.fileCount,
+            snapshot_commit: m.snapshotCommit,
+            expected_base_tree: m.expectedBaseTree,
+          },
+        ];
+      }),
+    ),
+  };
+
+  const manifestPath = path.join(outDir, 'manifest.json');
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+
+  console.log(`=== Materialized Pilot Suite v0 Bases (B1–B6) ===`);
+  console.log(`Output directory: ${outDir}`);
+  for (const baseId of BASE_IDS) {
+    const m = materialized[baseId];
+    console.log(
+      `  ${baseId} | files=${String(m.fileCount).padStart(2)} | commit=${m.snapshotCommit.slice(0, 12)} | tree=${m.expectedBaseTree.slice(0, 12)} | ${BASE_DEFINITIONS[baseId].name}`,
+    );
+  }
+  console.log(`Manifest written: ${manifestPath}`);
+}
+
+function runVerifyAdmission(args: Record<string, string | boolean>): void {
+  let scenarioFilter: ScenarioId | undefined;
+  if (typeof args.scenario === 'string') {
+    if (!SCENARIOS.includes(args.scenario as ScenarioId)) {
+      console.error(`Invalid --scenario '${args.scenario}'. Valid values: ${SCENARIOS.join(', ')}`);
+      process.exit(1);
+    }
+    scenarioFilter = args.scenario as ScenarioId;
+  }
+
+  const tasks = getPhase3PilotTasks();
+  const report = runSuiteAdmission(tasks, { scenario: scenarioFilter, runs: 3 });
+
+  console.log('=== Phase 3 Pilot Suite v0 Admission & Contamination Gate ===');
+  console.log(
+    `Governance Gate: ${report.governance.passed ? 'PASS' : 'FAIL'} (tasks=${report.governance.summary.totalTasks}, eng=${report.governance.summary.engineeringCount}, pro=${report.governance.summary.professionalCount}, anchors=${report.governance.summary.anchorCount})`,
+  );
+  for (const err of report.governance.errors) {
+    console.error(`  [GOV ERROR] ${err}`);
+  }
+  for (const warn of report.governance.warnings) {
+    console.warn(`  [GOV WARN]  ${warn}`);
+  }
+  console.log('');
+
+  const header = [
+    'Task ID'.padEnd(28),
+    'Scenario'.padEnd(22),
+    'Set'.padEnd(9),
+    'Base'.padEnd(5),
+    'BaseFail'.padEnd(9),
+    'Ref 3/3'.padEnd(8),
+    'ProtOK'.padEnd(7),
+    'Status',
+  ].join(' | ');
+  console.log(header);
+  console.log('-'.repeat(header.length));
+
+  for (const r of report.results) {
+    const row = [
+      r.task_id.padEnd(28),
+      r.scenario.padEnd(22),
+      r.set.padEnd(9),
+      r.baseId.padEnd(5),
+      (!r.basePasses ? 'YES' : 'NO').padEnd(9),
+      `${r.referencePasses}/${r.referenceTotal}`.padEnd(8),
+      (r.protectedViolations.length === 0 ? 'YES' : 'NO').padEnd(7),
+      `${r.passed ? 'PASS' : 'FAIL'} (${r.durationMs}ms)`,
+    ].join(' | ');
+    console.log(row);
+    if (!r.passed) {
+      if (r.basePasses) {
+        console.error(`    -> Unmodified base unexpectedly passed grading!`);
+      }
+      for (const detail of Object.values(r.lastReferenceOutcome.details)) {
+        if (!detail.passed) {
+          console.error(`    -> Ref check '${detail.id}' FAILED: ${detail.message}`);
+          if (detail.output) console.error(`       ${detail.output.split('\n').slice(0, 6).join('\n       ')}`);
+        }
+      }
+    }
+  }
+
+  console.log('');
+  const passedCount = report.results.filter((r) => r.passed).length;
+  console.log(`Admission Summary: ${passedCount}/${report.results.length} tasks passed | Overall: ${report.passed ? 'PASS' : 'FAIL'}`);
+  if (!report.passed) {
+    process.exit(1);
+  }
+}
+
 const cmd = process.argv[2] ?? 'offline-demo';
 const args = parseArgs(process.argv.slice(3));
 
@@ -528,7 +653,13 @@ if (cmd === 'offline-demo') {
   runDrainInbox(args);
 } else if (cmd === 'smoke-relay') {
   await runSmokeRelay(args);
+} else if (cmd === 'materialize-suite') {
+  runMaterializeSuite(args);
+} else if (cmd === 'verify-admission') {
+  runVerifyAdmission(args);
 } else {
-  console.error(`Unknown command: ${cmd}. Use "offline-demo", "serve-explorer", "gateway", "drain-inbox", or "smoke-relay".`);
+  console.error(
+    `Unknown command: ${cmd}. Use "offline-demo", "serve-explorer", "gateway", "drain-inbox", "smoke-relay", "materialize-suite", or "verify-admission".`,
+  );
   process.exit(1);
 }

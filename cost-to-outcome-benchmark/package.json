@@ -13,6 +13,8 @@
     "serve": "tsx src/cli.ts serve-explorer",
     "gateway": "tsx src/cli.ts gateway",
     "drain-inbox": "tsx src/cli.ts drain-inbox",
-    "smoke-relay": "tsx src/cli.ts smoke-relay"
+    "smoke-relay": "tsx src/cli.ts smoke-relay",
+    "materialize-suite": "tsx src/cli.ts materialize-suite",
+    "verify-admission": "tsx src/cli.ts verify-admission"
   }
 }

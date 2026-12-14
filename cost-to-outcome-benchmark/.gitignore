@@ -1,4 +1,5 @@
 dist/
 bench-store-demo/
 bench-store/
+materialized-suite/
 *.sqlite*

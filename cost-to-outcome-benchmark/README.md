@@ -1,4 +1,4 @@
-# Harness Relay Cost-to-Outcome Benchmark (Phase 1 + Phase 2)
+# Harness Relay Cost-to-Outcome Benchmark (Phase 1 + Phase 2 + Phase 3)
 
 Implementation of the **Harness Relay Cost-to-Outcome Benchmark** system, built directly from the finalized design suite:
 
@@ -20,6 +20,11 @@ Implementation of the **Harness Relay Cost-to-Outcome Benchmark** system, built 
   - **Judge & Budget Calibration (`src/stats/calibration.ts`)**: exact Clopper-Pearson one-sided 95% upper confidence bounds (Spec §5.2), quadratic-weighted Cohen's κ, repeat stability, and `smoke`/`dev` nearest-rank P90 budget baseline $b_d$ (Spec §8.8).
   - **Upstream Relay PR Plan (`docs/rb1-rb4-relay-pr-plan.md`)**: concrete line-referenced upstream spec for RB1–RB4 without mutating Relay's core DB schema on this branch.
   - **Phase 3 Suite Decisions (`docs/phase3-suite-decisions.md`)**: finalized Option A (Harness Relay snapshots restricted to `smoke`/`dev` only, never `frontier`) and Option 1 (balanced 4 software engineering + 4 zero-code professional domain scenarios: `legal_contract`, `finance_audit`, `regulatory_compliance`, `business_ops`).
+- **Phase 3 (Real Pilot Suite v0 Materializer, Frozen Bases B1–B6, Deterministic Graders & Admission Gate)** — Complete:
+  - **Deterministic Base Materializer (`src/suite/bases.ts`)**: zero-network, reproducible git repository materializers for all 6 independent private bases (**B1** TypeScript Order/Invoice API runnable via Node 24 `node --test`, **B2** Python 3/Shell Ops CLI, **B3** Frozen Commercial Contracts + Playbook, **B4** Frozen 3-Statement Financials + Footnotes + CSV ledgers, **B5** Frozen Clinical/Security Compliance Guidelines + Case Dossiers, **B6** Frozen Business Ops Corpus) with fixed UTC git timestamps for bit-identical `snapshotCommit` & `expectedBaseTree`.
+  - **Real Pilot Suite v0 Tasks & Reference Solutions (`src/suite/tasks.ts`)**: 16 concrete, runnable tasks spanning all 8 scenarios (1 `smoke` + 1 `frontier` per scenario, 50/50 engineering vs zero-code professional) with distinct `task_family_id`s, real prompts, `protected_paths`, hidden deterministic checks, and verified reference solutions.
+  - **Real Deterministic Graders (`src/suite/graders.ts`)**: post-trial hidden Node & Python test injection, regression suites, idempotency verification, `git diff` protected-path enforcement, and zero-code professional domain graders (`schema`, `recall`, `verbatim_quotes` zero-hallucination verification, `numeric_tolerance`).
+  - **Phase 3 Admission & Contamination Gate (`src/suite/admission.ts`)**: enforces Decision 1 Option A (no Harness Relay snapshots in `frontier`), Decision 3 contamination caps (no `public_anchor` in `frontier`, `<= 8` anchors total, `<= 1` per scenario), 50/50 8-scenario taxonomy balance, Spec §3.3 #7 required deterministic checks, and automated base-fails + 3/3 reference-passes admission verification.
 
 ## Authoritative Cross-Document Alignment (Spec v1.1)
 
@@ -40,6 +45,7 @@ Implementation of the **Harness Relay Cost-to-Outcome Benchmark** system, built 
 - `src/release/`: `releaseBuilder.ts`, `viewService.ts`, `requestInbox.ts`
 - `src/routing/`: `profileCompiler.ts`, `router.ts`
 - `src/fixtures/`: `pilotTasks.ts`, `syntheticRelease.ts`
+- `src/suite/`: `bases.ts`, `graders.ts`, `tasks.ts`, `admission.ts`
 - `src/ui/`: Standalone React 19 Benchmark Explorer
 - `docs/`: `rb1-rb4-relay-pr-plan.md`
 - `test/`: Unit and integration tests (Phase 1 offline invariants + Phase 2 real Harness Relay server & HTTP Metering Gateway integration)
@@ -57,4 +63,6 @@ npm --prefix cost-to-outcome-benchmark run serve
 npm --prefix cost-to-outcome-benchmark run gateway -- --upstream http://127.0.0.1:11434/v1
 npm --prefix cost-to-outcome-benchmark run drain-inbox -- --store ./bench-store-demo
 npm --prefix cost-to-outcome-benchmark run smoke-relay -- --provider claude --bin /path/to/claude
+npm --prefix cost-to-outcome-benchmark run materialize-suite -- --out ./materialized-suite
+npm --prefix cost-to-outcome-benchmark run verify-admission
 ```

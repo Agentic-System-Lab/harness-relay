@@ -1,0 +1,240 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { SCENARIOS, type TaskDefinition } from '../src/contracts/types.ts';
+import { applySolutionOverlays, runSuiteAdmission, validateSuiteGovernance } from '../src/suite/admission.ts';
+import { BASE_IDS, materializeAllBases, materializeBase } from '../src/suite/bases.ts';
+import { gradeWorkspaceDeterministic } from '../src/suite/graders.ts';
+import { getPhase3PilotTasks } from '../src/suite/tasks.ts';
+
+function withTempDir<T>(prefix: string, fn: (dir: string) => T): T {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  try {
+    return fn(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe('Phase 3: Real Pilot Suite v0 Materializer, Deterministic Graders & Admission Gate', () => {
+  it('deterministically materializes all 6 bases (B1–B6) with identical snapshotCommit and expectedBaseTree across runs', () => {
+    withTempDir('c2o-det-a-', (dirA) => {
+      withTempDir('c2o-det-b-', (dirB) => {
+        const matA = materializeAllBases(dirA);
+        const matB = materializeAllBases(dirB);
+
+        for (const baseId of BASE_IDS) {
+          expect(matA[baseId].fileCount).toBeGreaterThan(0);
+          expect(matA[baseId].snapshotCommit).toMatch(/^[0-9a-f]{40}$/);
+          expect(matA[baseId].expectedBaseTree).toMatch(/^[0-9a-f]{40}$/);
+          expect(matA[baseId].snapshotCommit).toBe(matB[baseId].snapshotCommit);
+          expect(matA[baseId].expectedBaseTree).toBe(matB[baseId].expectedBaseTree);
+        }
+      });
+    });
+  });
+
+  it('passes full base-fails + 3/3 reference-passes admission across ALL 8 scenarios (16 tasks)', { timeout: 60_000 }, () => {
+    const tasks = getPhase3PilotTasks();
+    expect(tasks.length).toBe(16);
+
+    const coveredScenarios = new Set(tasks.map((t) => t.task.scenario));
+    expect(coveredScenarios.size).toBe(SCENARIOS.length);
+
+    const report = runSuiteAdmission(tasks, { runs: 3 });
+    expect(report.governance.passed).toBe(true);
+    expect(report.governance.summary.engineeringCount).toBe(8);
+    expect(report.governance.summary.professionalCount).toBe(8);
+    expect(report.passed).toBe(true);
+
+    for (const r of report.results) {
+      expect(r.basePasses, `${r.task_id} unmodified base should fail`).toBe(false);
+      expect(r.referencePasses, `${r.task_id} reference should pass 3/3`).toBe(3);
+      expect(r.protectedViolations, `${r.task_id} should have zero protected-path violations`).toEqual([]);
+      expect(r.passed, `${r.task_id} admission should pass`).toBe(true);
+    }
+  });
+
+  it('negative grader test: protected-path tampering fails grading in both engineering and frozen corpus tasks', () => {
+    const tasks = getPhase3PilotTasks();
+
+    // Engineering tampering (B1: modifying tests/smoke.test.ts)
+    const implTask = tasks.find((t) => t.task.task_id === 'sm-impl-01')!;
+    withTempDir('c2o-neg-prot-eng-', (tmp) => {
+      const mat = materializeBase('B1', path.join(tmp, 'B1'));
+      applySolutionOverlays(mat.dir, implTask.referenceSolution);
+      fs.appendFileSync(path.join(mat.dir, 'tests/smoke.test.ts'), '\n// tampered\n', 'utf8');
+
+      const out = gradeWorkspaceDeterministic({
+        workspaceDir: mat.dir,
+        snapshotCommit: mat.snapshotCommit,
+        protectedPaths: implTask.task.protected_paths,
+        checks: implTask.checks,
+      });
+      expect(out.d_pass).toBe(false);
+      expect(out.protected_path_violations).toContain('tests/smoke.test.ts');
+      expect(out.details.protected_paths?.passed).toBe(false);
+    });
+
+    // Frozen corpus tampering (B3: editing docs/msa_verve_2026.md)
+    const legalTask = tasks.find((t) => t.task.task_id === 'sm-legal_contract-01')!;
+    withTempDir('c2o-neg-prot-corpus-', (tmp) => {
+      const mat = materializeBase('B3', path.join(tmp, 'B3'));
+      applySolutionOverlays(mat.dir, legalTask.referenceSolution);
+      fs.appendFileSync(path.join(mat.dir, 'docs/msa_verve_2026.md'), '\n<!-- injected quote -->\n', 'utf8');
+
+      const out = gradeWorkspaceDeterministic({
+        workspaceDir: mat.dir,
+        snapshotCommit: mat.snapshotCommit,
+        protectedPaths: legalTask.task.protected_paths,
+        checks: legalTask.checks,
+      });
+      expect(out.d_pass).toBe(false);
+      expect(out.protected_path_violations).toContain('docs/msa_verve_2026.md');
+    });
+  });
+
+  it('negative grader test: hallucinated quote fails verbatim_quotes check', () => {
+    const legalTask = getPhase3PilotTasks().find((t) => t.task.task_id === 'sm-legal_contract-01')!;
+    withTempDir('c2o-neg-quote-', (tmp) => {
+      const mat = materializeBase('B3', path.join(tmp, 'B3'));
+      const tampered = JSON.parse(legalTask.referenceSolution['outputs/msa_redline_report.json']!);
+      tampered.conflicts[0].verbatim_quote = 'THIS CLAUSE WAS COMPLETELY HALLUCINATED BY THE MODEL AND DOES NOT EXIST IN THE MSA.';
+      applySolutionOverlays(mat.dir, { 'outputs/msa_redline_report.json': JSON.stringify(tampered, null, 2) });
+
+      const out = gradeWorkspaceDeterministic({
+        workspaceDir: mat.dir,
+        snapshotCommit: mat.snapshotCommit,
+        protectedPaths: legalTask.task.protected_paths,
+        checks: legalTask.checks,
+      });
+      expect(out.d_pass).toBe(false);
+      expect(out.details.msa_verbatim_quotes?.passed).toBe(false);
+      expect(out.details.msa_verbatim_quotes?.message).toContain('hallucinated/non-verbatim');
+    });
+  });
+
+  it('negative grader test: wrong financial ratio and wrong discrepancy delta fail numeric_tolerance check', () => {
+    const finTask = getPhase3PilotTasks().find((t) => t.task.task_id === 'sm-finance_audit-01')!;
+    withTempDir('c2o-neg-num-', (tmp) => {
+      const mat = materializeBase('B4', path.join(tmp, 'B4'));
+      const bad = JSON.parse(finTask.referenceSolution['outputs/financial_ratios.json']!);
+      bad.ratios.gross_margin_pct = 62.5; // true is 58.00
+      applySolutionOverlays(mat.dir, { 'outputs/financial_ratios.json': JSON.stringify(bad, null, 2) });
+
+      const out = gradeWorkspaceDeterministic({
+        workspaceDir: mat.dir,
+        snapshotCommit: mat.snapshotCommit,
+        protectedPaths: finTask.task.protected_paths,
+        checks: finTask.checks,
+      });
+      expect(out.d_pass).toBe(false);
+      expect(out.details.numeric_fy25_ratios?.passed).toBe(false);
+      expect(out.details.numeric_fy25_ratios?.message).toContain('ratios.gross_margin_pct');
+    });
+  });
+
+  it('negative grader test: missing seeded violation ID fails recall check', () => {
+    const compTask = getPhase3PilotTasks().find((t) => t.task.task_id === 'sm-regulatory_compliance-01')!;
+    withTempDir('c2o-neg-recall-', (tmp) => {
+      const mat = materializeBase('B5', path.join(tmp, 'B5'));
+      const incomplete = JSON.parse(compTask.referenceSolution['outputs/case_alpha_audit.json']!);
+      incomplete.violations = incomplete.violations.filter((v: { standard_id: string }) => v.standard_id !== 'STD-VND-07');
+      applySolutionOverlays(mat.dir, { 'outputs/case_alpha_audit.json': JSON.stringify(incomplete, null, 2) });
+
+      const out = gradeWorkspaceDeterministic({
+        workspaceDir: mat.dir,
+        snapshotCommit: mat.snapshotCommit,
+        protectedPaths: compTask.task.protected_paths,
+        checks: compTask.checks,
+      });
+      expect(out.d_pass).toBe(false);
+      expect(out.details.alpha_violation_recall?.passed).toBe(false);
+      expect(out.details.alpha_violation_recall?.message).toContain('STD-VND-07');
+    });
+  });
+
+  it('governance gate enforces Option A (Harness Relay allowed in smoke/dev only, rejected in frontier)', () => {
+    const baseTasks = getPhase3PilotTasks().map((t) => t.task);
+    expect(validateSuiteGovernance(baseTasks).passed).toBe(true);
+
+    // Allowed in smoke
+    const smokeRelay: TaskDefinition = {
+      ...baseTasks.find((t) => t.set === 'smoke')!,
+      task_id: 'sm-impl-relay-snapshot',
+      base_repo: { ...baseTasks[0]!.base_repo, id: 'harness-relay-snap-2026' },
+    };
+    const smokeRes = validateSuiteGovernance([smokeRelay], { allowPartialScenarios: true });
+    expect(smokeRes.passed).toBe(true);
+
+    // Rejected in frontier
+    const frontierRelay: TaskDefinition = {
+      ...baseTasks.find((t) => t.set === 'frontier')!,
+      task_id: 'fr-impl-relay-illegal',
+      base_repo: { ...baseTasks[0]!.base_repo, id: 'harness-relay-main' },
+    };
+    const frontierRes = validateSuiteGovernance([frontierRelay], { allowPartialScenarios: true });
+    expect(frontierRes.passed).toBe(false);
+    expect(frontierRes.errors.some((e) => e.includes('Option A violation'))).toBe(true);
+  });
+
+  it('governance gate enforces Decision 3 contamination rules and Spec §3.3 #7 required deterministic check', () => {
+    const baseTasks = getPhase3PilotTasks().map((t) => t.task);
+
+    // 1. public_anchor in frontier is rejected
+    const contaminatedFrontier: TaskDefinition = {
+      ...baseTasks.find((t) => t.set === 'frontier')!,
+      task_id: 'fr-legal-cuad-leak',
+      source: 'public_anchor:cuad-2021',
+      visibility: 'public_anchor',
+    };
+    const contamRes = validateSuiteGovernance([contaminatedFrontier], { allowPartialScenarios: true });
+    expect(contamRes.passed).toBe(false);
+    expect(contamRes.errors.some((e) => e.includes('Contamination gate violation'))).toBe(true);
+
+    // 2. > 1 anchor per scenario is rejected
+    const sample = baseTasks[0]!;
+    const dupAnchors: TaskDefinition[] = [
+      { ...sample, task_id: 'an-impl-01', set: 'anchor', source: 'public_anchor:swe-1', visibility: 'public_anchor' },
+      { ...sample, task_id: 'an-impl-02', set: 'anchor', source: 'public_anchor:swe-2', visibility: 'public_anchor' },
+    ];
+    const dupRes = validateSuiteGovernance(dupAnchors, { allowPartialScenarios: true });
+    expect(dupRes.passed).toBe(false);
+    expect(dupRes.errors.some((e) => e.includes('max allowed is 1 per scenario'))).toBe(true);
+
+    // 3. > 8 total anchors is rejected
+    const nineAnchors: TaskDefinition[] = SCENARIOS.map((sc, i) => ({
+      ...sample,
+      task_id: `an-${sc}-01`,
+      scenario: sc,
+      set: 'anchor' as const,
+      source: `public_anchor:bench-${i}` as const,
+      visibility: 'public_anchor' as const,
+    }));
+    nineAnchors.push({
+      ...sample,
+      task_id: 'an-extra-09',
+      scenario: 'impl',
+      set: 'anchor',
+      source: 'public_anchor:bench-9',
+      visibility: 'public_anchor',
+    });
+    const nineRes = validateSuiteGovernance(nineAnchors, { allowPartialScenarios: true });
+    expect(nineRes.passed).toBe(false);
+    expect(nineRes.errors.some((e) => e.includes('max allowed is 8'))).toBe(true);
+
+    // 4. Spec §3.3 #7 rejects task with zero required deterministic checks
+    const noReqDet: TaskDefinition = {
+      ...sample,
+      task_id: 'fr-no-required-det',
+      graders: {
+        ...sample.graders,
+        deterministic: [{ id: 'optional_only', cmd: 'echo ok', required: false, weight: 1 }],
+      },
+    };
+    const noReqRes = validateSuiteGovernance([noReqDet], { allowPartialScenarios: true });
+    expect(noReqRes.passed).toBe(false);
+    expect(noReqRes.errors.some((e) => e.includes('Spec §3.3 #7 violation'))).toBe(true);
+  });
+});
