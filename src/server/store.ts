@@ -825,10 +825,14 @@ function toPart(r: PartRow): MessagePart {
       };
     }
     case 'html-widget': {
-      const d = parseJson<{ id?: unknown; title?: unknown; html?: unknown; file?: unknown; summary?: unknown }>(r.data, {});
+      const d = parseJson<{ id?: unknown; artifactId?: unknown; title?: unknown; html?: unknown; file?: unknown; summary?: unknown }>(
+        r.data,
+        {},
+      );
       return {
         type: 'html-widget',
         id: typeof d.id === 'string' && d.id ? d.id : 'widget_0',
+        ...(typeof d.artifactId === 'string' && d.artifactId ? { artifactId: d.artifactId } : {}),
         ...(typeof d.title === 'string' && d.title ? { title: d.title } : {}),
         ...(typeof d.html === 'string' ? { html: d.html } : {}),
         ...(typeof d.file === 'string' ? { file: d.file } : {}),

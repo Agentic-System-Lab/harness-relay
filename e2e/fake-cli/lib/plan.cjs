@@ -52,7 +52,8 @@ const DIRECTIVES = {
   math: 'answer with LaTeX math: inline (`$r$`, `\\(n\\)`), money that is not math (`$5 and $10`), a `$$…$$` line, a `\\[ … \\]` block and an inline formula with no place to break, wider than a phone',
   widecode: 'answer with a code block of one line far wider than a phone, which scrolls sideways',
   canvas:
-    'end the reply with a ```relay-html canvas, *Fake canvas* (an interactive view, its card in the reply, which **Expand to panel** opens in the panel beside the chat)',
+    'end the reply with a ```relay-html canvas, *Fake canvas* (an interactive view, its card in the reply, which **Expand to panel** opens in the panel beside the chat); `=v2` emits a second version of *Fake canvas*, `=err` emits a canvas that throws a runtime error',
+  svg: 'end the reply with a standalone ```svg illustration, *Fake badge* (rendered safely as an image and expandable to the side panel)',
   memory: "say the tool library's memory notes its briefing holds",
   env: 'say whether each variable named (`=NAME,OTHER`) is set in its environment, never its value',
   remember:
@@ -674,9 +675,22 @@ function plan(prompt, turn) {
       'The mean is $\\left(\\frac{a_1+a_2+a_3+a_4+a_5+a_6+a_7+a_8+a_9+a_{10}+a_{11}+a_{12}+a_{13}+a_{14}}{n}\\right)$ here.';
   }
   if (d.widecode) text += `\n\n\`\`\`js\nconst wide = '${'wide '.repeat(80).trim()}';\n\`\`\``;
-  if (d.canvas)
+  if (d.canvas) {
+    if (d.canvas === 'v2') {
+      text +=
+        '\n\n```relay-html title="Fake canvas"\n<!doctype html><h1>Fake canvas v2</h1><p>Updated iteration in its sandboxed frame.</p>\n```';
+    } else if (d.canvas === 'err') {
+      text +=
+        '\n\n```relay-html title="Broken canvas"\n<!doctype html><h1>Broken canvas</h1><script>throw new Error("Fake canvas boom");</script>\n```';
+    } else {
+      text +=
+        '\n\n```relay-html title="Fake canvas"\n<!doctype html><h1>Fake canvas</h1><p>Drawn by the fake in its sandboxed frame.</p>\n```';
+    }
+  }
+  if (d.svg) {
     text +=
-      '\n\n```relay-html title="Fake canvas"\n<!doctype html><h1>Fake canvas</h1><p>Drawn by the fake in its sandboxed frame.</p>\n```';
+      '\n\n```svg title="Fake badge"\n<svg viewBox="0 0 120 40"><rect width="120" height="40" rx="8" fill="#2563eb"/><text x="60" y="25" text-anchor="middle" fill="#fff">Badge</text></svg>\n```';
+  }
   if (typeof d.handoff === 'string' && d.handoff.toLowerCase() !== me.toLowerCase()) text += ` @${d.handoff}, over to you.`;
   if (d.ask) text += '\n\nWhich option do you prefer, A or B? [ASK_USER]';
   if (d.steps) {

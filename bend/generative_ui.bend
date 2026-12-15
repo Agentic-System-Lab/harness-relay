@@ -1,4 +1,5 @@
 import Base
+import ./permissions.bend as P
 
 # Formal model of Interactive replies (Generative UI):
 # - Declarative native UI (`relay-ui`) pause gating (`uiSpecAsks`, `takeGenerativeUi`)
@@ -50,8 +51,11 @@ type WidgetAction is Data:
   WidgetHeight{}
   WidgetPrefill{}
   WidgetPropose{}
+  WidgetError{}
+  WidgetSelect{}
 
-# A sandboxed HTML canvas can resize, prefill the composer, or propose an answer for host confirmation:
+# A sandboxed HTML canvas can resize, prefill the composer, propose an answer for host confirmation,
+# report bounded runtime/CSP errors, or report a user-selected region for host annotation:
 # it NEVER auto-sends a chat message without an explicit user click outside the iframe.
 def widget_bridge_auto_sends(action: WidgetAction) -> Bool:
   match action:
@@ -61,6 +65,10 @@ def widget_bridge_auto_sends(action: WidgetAction) -> Bool:
       False{}
     case WidgetPropose{}:
       False{}
+    case WidgetError{}:
+      False{}
+    case WidgetSelect{}:
+      False{}
 
 # Whether `GET /api/conversations/:id/messages/:messageId/widget-file` serves a local HTML file.
 def can_serve_widget_file(
@@ -69,3 +77,40 @@ def can_serve_widget_file(
   within_size_cap: Bool
 ) -> Bool:
   Bool.and(is_html_ext, Bool.and(inside_root, within_size_cap))
+
+# App Preview injected bridge message types (`previewFrameError` / `previewFrameSelect` in src/web/appPreview.ts).
+type PreviewBridgeAction is Data:
+  PreviewError{}
+  PreviewSelect{}
+
+# The host accepts a preview bridge message ONLY from the active iframe with the exact preview origin.
+def preview_bridge_accepts(source_matches: Bool, origin_matches: Bool) -> Bool:
+  Bool.and(source_matches, origin_matches)
+
+# An app preview bridge can report bounded errors or a user-selected region for host annotation:
+# it NEVER auto-sends a chat message without an explicit user click outside the preview iframe.
+def preview_bridge_auto_sends(action: PreviewBridgeAction) -> Bool:
+  match action:
+    case PreviewError{}:
+      False{}
+    case PreviewSelect{}:
+      False{}
+
+# App preview mode (`AppPreviewRequest['mode']` in src/shared/types.ts).
+type PreviewMode is Data:
+  PreviewStatic{}
+  PreviewBuild{}
+  PreviewServer{}
+  PreviewContainer{}
+
+# Whether an app preview may start or auto-refresh by itself without explicit user confirmation
+# (`startsByItself` in src/web/appPreview.ts): static/npm run offline, while container builds can
+# reach the network and require Full access.
+def preview_auto_refresh_allowed(mode: PreviewMode, perm: P.Permission) -> Bool:
+  match mode perm:
+    case PreviewContainer{} P.Full{}:
+      True{}
+    case PreviewContainer{} _:
+      False{}
+    case _ _:
+      True{}

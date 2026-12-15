@@ -730,13 +730,33 @@
   }
 }
 
-/* Sandboxed HTML canvas widget */
+/* Sandboxed HTML canvas widget & unified artifact side panel */
+.ui-widget-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .ui-widget-frame {
   width: 100%;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--bg);
   display: block;
+}
+
+.ui-code-wrap {
+  max-height: 420px;
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.ui-streaming-code {
+  max-height: 220px;
+  overflow: auto;
 }
 
 .ui-widget-propose {
@@ -752,6 +772,44 @@
   font-size: 13px;
 }
 
+.ui-widget-problems {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
+  background: color-mix(in srgb, var(--danger) 6%, var(--bg));
+  font-size: 12.5px;
+}
+
+.ui-widget-panel-body + .ui-widget-problems {
+  margin: 0 12px 12px;
+}
+
+.ui-widget-problems-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ui-widget-csp-note {
+  margin: 0;
+}
+
+.ui-widget-problems-list {
+  margin: 0;
+  padding-left: 18px;
+  max-height: 110px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
 /* The expanded canvas is an .app-preview panel: its width, border and place (beside the chat, or the
    whole screen below 1100px) are that panel's (styles.css), the width the chat's margin and the divider
    follow too. A width of its own here would leave a gap beside the chat, or stop the divider's drag. */
@@ -763,6 +821,77 @@
   gap: 8px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+
+.ui-widget-panel-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+}
+
+.ui-artifact-select,
+.ui-version-select {
+  max-width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.ui-artifact-select {
+  flex: 0 1 220px;
+}
+
+.ui-version-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ui-version-step {
+  min-width: 28px;
+  padding-inline: 6px;
+}
+
+.ui-widget-panel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  flex-wrap: wrap;
+}
+
+.ui-widget-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-inline-start: auto;
+}
+
+.ui-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.ui-zoom-readout {
+  font-family: var(--mono);
+  min-width: 48px;
+  text-align: center;
 }
 
 .ui-widget-panel-body {
@@ -771,6 +900,212 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
+}
+
+.ui-widget-stage {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  background: var(--bg);
+}
+
+.ui-widget-stage.framed {
+  align-items: center;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: auto;
+}
+
+.ui-widget-stage:fullscreen {
+  padding: 16px;
+  background: var(--bg);
+}
+
+.ui-widget-diagram-stage {
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.ui-widget-diagram-img {
+  max-width: 100%;
+  height: auto;
+  display: block;
+}
+
+.ui-widget-panel-code {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+/* Manual editor inside artifact panel */
+.ui-widget-editor-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ui-widget-editor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ui-widget-editor {
+  flex: 1;
+  min-height: 220px;
+  width: 100%;
+  resize: none;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  padding: 12px 14px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-y: auto;
+}
+
+/* Pinpoint region annotation & @member tagging */
+.ui-annotate-toggle.on {
+  border-color: var(--info);
+  color: var(--info);
+  background: color-mix(in srgb, var(--info) 10%, transparent);
+}
+
+.ui-annotate-hint {
+  margin: 0;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--info) 7%, var(--surface));
+}
+
+.ui-annot-img-wrap {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  user-select: none;
+}
+
+.ui-annot-img-wrap.annotating {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.ui-annot-box {
+  position: absolute;
+  pointer-events: none;
+  border: 2px solid var(--info);
+  background: color-mix(in srgb, var(--info) 16%, transparent);
+  border-radius: 4px;
+  box-sizing: border-box;
+}
+
+.ui-annotate-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--info);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.ui-annotate-panel-foot {
+  margin: 0 12px 12px;
+}
+
+.ui-annotate-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ui-annotate-target {
+  min-width: 0;
+  flex: 1;
+}
+
+.ui-annotate-target code {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--info);
+}
+
+.ui-member-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ui-member-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ui-member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ui-member-chip.on {
+  border-color: var(--info);
+  background: color-mix(in srgb, var(--info) 12%, var(--bg));
+  color: var(--info);
+}
+
+.ui-member-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.ui-annotate-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ui-annotate-row .ui-input {
+  flex: 1 1 180px;
+  min-width: 0;
 }
 
 /* The frame as in the reply's card: its own border all round and the theme's background, not the
@@ -783,6 +1118,12 @@
   background: var(--bg);
 }
 
+.ui-widget-panel-body + .ui-widget-propose,
+.ui-widget-problems + .ui-widget-propose,
+.ui-annotate-panel-foot + .ui-widget-propose {
+  margin: 0 12px 12px;
+}
+
 @media (max-width: 600px) {
   .ui-card {
     padding: 14px;
@@ -792,13 +1133,24 @@
   .ui-choice-grid {
     grid-template-columns: 1fr;
   }
+  .ui-widget-panel-head {
+    padding: 10px 12px;
+  }
+  .ui-widget-panel-bar {
+    padding: 8px 12px;
+  }
 }
 
 @media (pointer: coarse) {
   .ui-tab-btn,
   .ui-choice-card,
   .ui-input,
-  .ui-select {
+  .ui-select,
+  .ui-artifact-select,
+  .ui-version-select,
+  .ui-version-step,
+  .ui-member-chip,
+  .ui-widget-panel-bar button {
     min-height: 44px;
   }
 }

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import { downloadArtifactFile } from '../artifacts';
 import { useT } from '../i18n';
 import { useDarkTheme } from '../theme';
+import { artifactFilename } from '../widget';
 import { CopyButton } from './CopyButton';
 
 type MermaidApi = (typeof import('mermaid'))['default'];
@@ -18,7 +20,7 @@ let seq = 0;
  * The diagram as an <img> of its SVG. Agent output is untrusted, and an SVG shown as an image runs
  * no scripts and loads nothing from the network, whatever the diagram source says.
  */
-async function draw(code: string, dark: boolean): Promise<{ src: string; width: number } | undefined> {
+export async function renderMermaidSvg(code: string, dark: boolean): Promise<{ src: string; svg: string; width: number } | undefined> {
   const mermaid = await loadMermaid();
   mermaid.initialize({
     startOnLoad: false,
@@ -37,14 +39,15 @@ async function draw(code: string, dark: boolean): Promise<{ src: string; width: 
   el.setAttribute('height', String(Math.ceil(box.height)));
   el.style.removeProperty('max-width');
   const xml = new XMLSerializer().serializeToString(el);
-  return { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`, width: Math.ceil(box.width) };
+  return { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`, svg: xml, width: Math.ceil(box.width) };
 }
 
-type Drawn = { code: string; src: string; width: number } | { code: string; failed: true };
+type Drawn = { code: string; src: string; svg: string; width: number } | { code: string; failed: true };
 
 /** A ```mermaid code block, drawn as a diagram (its source a click away). */
-export function MermaidBlock({ code }: { code: string }) {
+export function MermaidBlock({ code, onExpand }: { code: string; onExpand?: () => void }) {
   const t = useT();
+  const g = t.generativeUi;
   // The page's theme: the system's, or the one chosen in Settings (theme.ts).
   const dark = useDarkTheme();
   const [drawn, setDrawn] = useState<Drawn>();
@@ -54,7 +57,7 @@ export function MermaidBlock({ code }: { code: string }) {
   useEffect(() => {
     let live = true;
     const timer = window.setTimeout(() => {
-      draw(code, dark)
+      renderMermaidSvg(code, dark)
         .then((d) => live && setDrawn(d ? { code, ...d } : { code, failed: true }))
         .catch(() => live && setDrawn({ code, failed: true }));
     }, SETTLE_MS);
@@ -85,6 +88,18 @@ export function MermaidBlock({ code }: { code: string }) {
           {source ? t.message.diagram : t.message.diagramSource}
         </button>
         <CopyButton text={() => code} className="mermaid-action" />
+        <button
+          type="button"
+          className="mermaid-action"
+          onClick={() => downloadArtifactFile(artifactFilename(t.message.diagram, 'svg'), diagram.svg, 'image/svg+xml;charset=utf-8')}
+        >
+          {g.download}
+        </button>
+        {onExpand && (
+          <button type="button" className="mermaid-action" onClick={onExpand}>
+            {g.expandPanel}
+          </button>
+        )}
       </div>
       {source ? (
         <pre>

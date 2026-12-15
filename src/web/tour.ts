@@ -4,7 +4,7 @@
 const DONE_KEY = 'relay:onboarded';
 /** The topics read, each at the revision it was read in, and the version a "Not now" answered. */
 const GUIDE_KEY = 'relay:guide';
-export const TOUR_VERSION = 65;
+export const TOUR_VERSION = 66;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
@@ -13,6 +13,7 @@ export const TOUR_STEPS = [
   { id: 'chat', revision: 64 }, // examples, meeting notes, More settings, per-member read-only cap in Team settings, attachments, local/cloud voice input
   { id: 'team', revision: 65 }, // replies as they come, Search modal quick-switch across active/new-reply/waiting chats, the Files panel, background jobs (their row)
   { id: 'replies', revision: 61, introduced: 47 }, // interactive cards & canvases, whoever answered alone answers next, skills picked with /, share through a reply, each stage's usage
+  { id: 'previews', revision: 66, introduced: 66 }, // unified interactive views (HTML, SVG, Mermaid) and live App Previews: version history, live editing, Point & ask @member tagging, auto-refresh
   { id: 'tasks', revision: 64, introduced: 55 }, // task groups: verified cards, project budget under Advanced settings, board and member requests
   { id: 'phone', revision: 23 },
   { id: 'automations', revision: 64 }, // scheduled/event tasks and optional soft budget limits in More settings

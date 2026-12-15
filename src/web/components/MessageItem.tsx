@@ -79,7 +79,8 @@ import { PROVIDER_COLOR, formatBytes, formatDuration, formatTokens, initials, le
 import { ChangesCard, type ApplyState } from './ChangesCard';
 import { StepsCard } from './StepsCard';
 import { RelayUiCard, StreamingUiCard } from './RelayUi';
-import { HtmlWidgetCard, type ExpandedWidget } from './HtmlWidget';
+import { htmlWidgetArtifactKey, inlineBlockArtifactKey } from '../artifacts';
+import { HtmlWidgetCard } from './HtmlWidget';
 import { HandoverCard } from './HandoverCard';
 import { JobCard } from './JobCard';
 import { ChecksCard } from './ChecksCard';
@@ -1057,8 +1058,10 @@ interface Props {
   onPreview?: (messageId: string, agentName: string, path: string) => void;
   /** Fill the composer with text suggested by an interactive card or canvas (never auto-sends). */
   onPrefill?: (text: string) => void;
-  /** Open a sandboxed HTML interactive canvas in the right-hand side panel. */
-  onExpandWidget?: (widget: ExpandedWidget) => void;
+  /** Open a conversation artifact (interactive canvas, SVG, or Mermaid diagram) in the right-hand side panel. */
+  onExpandArtifact?: (key: string) => void;
+  /** Per-part version badge info (`v2 / 3`) for `html-widget` parts in this message, when grouped. */
+  artifactVersions?: ReadonlyMap<string, { version: number; total: number }>;
   onDiff: (msg: ChatMessage, scope: 'turn' | 'agent') => void;
   /** Applies (or, `sharesTeam`, shares) a result; what became of it, to show on its card. */
   onApply: (agentId: string) => Promise<string | void>;
@@ -1996,7 +1999,8 @@ export const MessageItem = memo(function MessageItem({
   onBranch,
   onPreview,
   onPrefill,
-  onExpandWidget,
+  onExpandArtifact,
+  artifactVersions,
   marks,
   focus,
   onUseStep,
@@ -2120,7 +2124,8 @@ export const MessageItem = memo(function MessageItem({
       onBranch={onBranch}
       onPreview={onPreview}
       onPrefill={onPrefill}
-      onExpandWidget={onExpandWidget}
+      onExpandArtifact={onExpandArtifact}
+      artifactVersions={artifactVersions}
       marks={marks}
       focus={focus}
       onEditProposal={onEditProposal}
@@ -2193,7 +2198,8 @@ function AgentMessage({
   onBranch,
   onPreview,
   onPrefill,
-  onExpandWidget,
+  onExpandArtifact,
+  artifactVersions,
   marks,
   focus,
   onEditProposal,
@@ -2226,7 +2232,8 @@ function AgentMessage({
   | 'onBranch'
   | 'onPreview'
   | 'onPrefill'
-  | 'onExpandWidget'
+  | 'onExpandArtifact'
+  | 'artifactVersions'
   | 'marks'
   | 'focus'
   | 'onEditProposal'
@@ -2433,6 +2440,11 @@ function AgentMessage({
                             : undefined
                         }
                         onRetryUi={!running && !live ? () => void onRetry(msg.id) : undefined}
+                        onExpandArtifact={
+                          onExpandArtifact && !live
+                            ? (kind, code) => onExpandArtifact(inlineBlockArtifactKey(msg.id, kind, code))
+                            : undefined
+                        }
                       />
                     )}
                     {streamed.previews.map((preview, pIdx) => (
@@ -2526,8 +2538,10 @@ function AgentMessage({
                     part={s.part}
                     convId={convId}
                     messageId={msg.id}
+                    agentName={name}
+                    versionInfo={artifactVersions?.get(s.part.id)}
                     onPrefill={onPrefill}
-                    onExpand={onExpandWidget}
+                    onExpand={onExpandArtifact ? () => onExpandArtifact(htmlWidgetArtifactKey(msg.id, s.part.id)) : undefined}
                     onPreviewFile={previewFile}
                   />
                 );

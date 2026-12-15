@@ -2224,6 +2224,10 @@ def Laws.widget_bridge_never_auto_sends(action):
       {==}
     case GenUi.WidgetPropose{}:
       {==}
+    case GenUi.WidgetError{}:
+      {==}
+    case GenUi.WidgetSelect{}:
+      {==}
 
 def Laws.widget_file_rejects_non_html(root, cap):
   {==}
@@ -2242,6 +2246,41 @@ def Laws.widget_file_rejects_oversized(html, root):
     case True{} False{}:
       {==}
     case True{} True{}:
+      {==}
+
+def Laws.preview_bridge_never_auto_sends(action):
+  match action:
+    case GenUi.PreviewError{}:
+      {==}
+    case GenUi.PreviewSelect{}:
+      {==}
+
+def Laws.preview_bridge_requires_source(origin_ok):
+  {==}
+
+def Laws.preview_bridge_requires_origin(source_ok):
+  match source_ok:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.preview_auto_refresh_blocks_container_read_only():
+  {==}
+
+def Laws.preview_auto_refresh_blocks_container_edit():
+  {==}
+
+def Laws.preview_auto_refresh_allows_container_full():
+  {==}
+
+def Laws.preview_auto_refresh_allows_static(perm):
+  match perm:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
       {==}
 
 # --- 9. Meeting Notes & Voice Input (Local / Cloud) -------------------------

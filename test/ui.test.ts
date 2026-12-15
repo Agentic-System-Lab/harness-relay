@@ -255,10 +255,44 @@ describe('ui — declarative relay-ui & relay-html parsing and validation', () =
     expect(partial.title).toBe('Step by step');
     expect(partial.components).toHaveLength(1);
 
-    const htmlStreaming = 'See demo:\n\n```relay-html title="Live Canvas"\n<div>building...';
+    const htmlStreaming = 'See demo:\n\n```relay-html title="Live Canvas"\n<div>building...\n<p>step 2</p>';
     const htmlStripped = withoutGenerativeUiStreaming(htmlStreaming);
     expect(htmlStripped.text).toBe('See demo:');
-    expect(htmlStripped.previews).toEqual([{ kind: 'html', title: 'Live Canvas' }]);
+    expect(htmlStripped.previews).toEqual([
+      {
+        kind: 'html',
+        title: 'Live Canvas',
+        lineCount: 2,
+        byteCount: new TextEncoder().encode('<div>building...\n<p>step 2</p>').byteLength,
+        code: '<div>building...\n<p>step 2</p>',
+      },
+    ]);
+  });
+
+  it('extracts optional artifactId from relay-html info string or comment and forwards it in html_widget tags', () => {
+    const text = [
+      '```relay-html id="loan-calc" title="Loan Calculator"',
+      '<div>v1</div>',
+      '```',
+      '',
+      '```relay-html',
+      '<!-- id: sort-sim -->',
+      '<title>Sort Sim</title>',
+      '<div>v1</div>',
+      '```',
+    ].join('\n');
+    const out = splitHtmlWidgets(text);
+    expect(out.widgets[0]).toMatchObject({ artifactId: 'loan-calc', title: 'Loan Calculator' });
+    expect(out.widgets[1]).toMatchObject({ artifactId: 'sort-sim', title: 'Sort Sim' });
+    expect(
+      htmlWidgetForwardTag({
+        type: 'html-widget',
+        id: 'widget_0',
+        artifactId: 'loan-calc',
+        title: 'Loan Calculator',
+        html: '<div>v1</div>',
+      }),
+    ).toContain('artifact="loan-calc"');
   });
 
   it('validates user answers strictly against spec schema and rejects invalid inputs', () => {
