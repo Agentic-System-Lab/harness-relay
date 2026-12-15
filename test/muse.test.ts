@@ -138,15 +138,26 @@ const fetch = (url: string): MuseToolCall => ({ name: 'web_fetch', kind: 'fetch'
 describe("Muse Code's permission policy (its own sandbox runs the commands below full access)", () => {
   const shield = ['/work/browser/Cookies'];
 
-  it('read-only: runs reads (inside the working directory or not) and web fetches and searches, asks about every command, every write and anything else', () => {
+  it('read-only: runs reads, web fetches/searches and read-only commands, asks about other commands, writes and anything else', () => {
     expect(musePermissionDecision('read-only', read('/work/app/a.ts'), CWD)).toEqual({ run: 'allow' });
     expect(musePermissionDecision('read-only', read('/etc/hosts'), CWD)).toEqual({ run: 'allow' });
     expect(musePermissionDecision('read-only', fetch('http://example.com/'), CWD)).toEqual({ run: 'allow' });
     expect(musePermissionDecision('read-only', { name: 'web_search', title: 'web_search x', rawInput: { query: 'x' } }, CWD)).toEqual({
       run: 'allow',
     });
-    expect(musePermissionDecision('read-only', bash('cat a.txt'), CWD)).toEqual({ run: 'ask' });
-    expect(musePermissionDecision('read-only', bash('echo hi'), CWD)).toEqual({ run: 'ask' });
+    expect(musePermissionDecision('read-only', bash('cat a.txt'), CWD, [], [], 'linux')).toEqual({ run: 'allow' });
+    expect(musePermissionDecision('read-only', bash('echo hi'), CWD, [], [], 'linux')).toEqual({ run: 'allow' });
+    expect(musePermissionDecision('read-only', bash('touch x'), CWD, [], [], 'linux')).toEqual({ run: 'ask' });
+    expect(
+      musePermissionDecision(
+        'read-only',
+        { name: 'bash_input', kind: 'execute', rawInput: { command: 'cat a.txt' } },
+        CWD,
+        [],
+        [],
+        'linux',
+      ),
+    ).toEqual({ run: 'ask' });
     expect(musePermissionDecision('read-only', write('/work/app/a.ts'), CWD)).toEqual({ run: 'ask' });
     expect(
       musePermissionDecision(
@@ -1782,18 +1793,21 @@ describe.skipIf(process.platform === 'win32')(
 
       const cmd = run('ro-cmd', { permission: 'read-only', prompt: 'RUN: cat a.txt' }, () => ({ allow: true }));
       await withLang('en', () => museRunner.run(cmd.o));
-      expect(cmd.approvals).toEqual([{ kind: 'command', detail: 'cat a.txt', reason: 'Run the requested command' }]);
+      // Pure read-only `cat a.txt` runs inside Muse's sandbox without asking the user.
+      expect(cmd.approvals).toEqual([]);
       // Never "always allow": Muse would keep the rule for the workspace.
       expect(answers(cmd)).toEqual(['allow_once']);
       expect(ends(cmd)).toEqual([expect.objectContaining({ ok: true, output: 'hello' })]);
     });
 
     it('refuses once a request whose call Muse reports ended as it asks, never as the user’s refusal nor kept for the call', async () => {
-      const r = run(undefined, { permission: 'read-only', prompt: 'RUN: cat a.txt' });
+      const r = run(undefined, { permission: 'read-only', prompt: 'RUN: touch a.txt' });
       // Muse reports the call it asks about failed in the same breath (as OpenCode does with a call it refused):
       // read with the request, it is not asked; read just after, its card is withdrawn. Either way no answer
       // the user could give counts (the orchestrator answers no once it closed the card).
-      r.o.env.FAKE_MUSE_FIXTURE = endedAfterAsk(join(FIX, 'ro-cmd.jsonl'), join(r.home, 'ended.jsonl'));
+      const askFixture = join(r.home, 'ro-write-cmd.jsonl');
+      writeFileSync(askFixture, readFileSync(join(FIX, 'ro-cmd.jsonl'), 'utf8').replaceAll('cat a.txt', 'touch a.txt'));
+      r.o.env.FAKE_MUSE_FIXTURE = endedAfterAsk(askFixture, join(r.home, 'ended.jsonl'));
       const signals: AbortSignal[] = [];
       r.o.requestApproval = (_req, signal) => {
         signals.push(signal!);

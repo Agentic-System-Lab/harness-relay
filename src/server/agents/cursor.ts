@@ -8,6 +8,7 @@ import { t } from '../i18n';
 import { runProcess, tail } from '../process';
 import { cursorEffortOption, cursorOptionValues } from '../models';
 import { patternPath, agentProtectedReads, realPath, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
+import { allowReadOnlyCommand, extractCommandCwd } from '../readOnlyCommand';
 import {
   JsonRpcConnection,
   RpcError,
@@ -276,20 +277,41 @@ const inside = (cwd: string, path: string, dir = cwd) => {
 
 /**
  * Whether to approve a call Cursor asks about under this permission. It has no sandbox, so below full
- * access the permission covers only web fetches and searches, reads, and in edit mode a delete inside
- * the working directory (Cursor asks about every delete). Every command, MCP tool call and anything
- * else goes to the user, and so does a write: Cursor writes inside the workspace without asking, except
- * its protected files (`.git/hooks/**`, `.git/config`, `.vscode/**`, `.cursor/*.json`…), where a write
- * could make code run later, outside any sandbox.
+ * access the permission covers web fetches and searches, reads, workspace-contained pure file-reading
+ * POSIX shell commands (`allowReadOnlyCommand`, never touching protected paths), and in edit mode a
+ * delete inside the working directory (Cursor asks about every delete). Every other command, MCP tool
+ * call and anything else goes to the user, and so does a write Cursor asks about (protected files such
+ * as `.git/hooks/**`, `.git/config`, `.vscode/**`, `.cursor/*.json`… or writes outside the workspace).
  */
 export function cursorPermissionDecision(
   permission: Permission,
   call: CursorToolCall,
   cwd: string,
   addDirs: readonly string[] = [],
+  protectedPaths: readonly string[] = [],
+  readDirs: readonly string[] = [],
+  attachmentsDir?: string,
+  platform: NodeJS.Platform = process.platform,
 ): AcpDecision {
   if (permission === 'full') return { allow: true };
   if (isWeb(call) || call.kind === 'read') return { allow: true };
+  // Only inspect the raw command from rawInput — never auto-allow based on a display title fallback.
+  const rawCmd = typeof call.rawInput?.command === 'string' && call.rawInput.command ? call.rawInput.command : undefined;
+  if (
+    call.kind === 'execute' &&
+    allowReadOnlyCommand({
+      command: rawCmd,
+      sandboxed: false,
+      shell: 'posix',
+      cwd,
+      commandCwd: extractCommandCwd(call.rawInput),
+      readRoots: [...addDirs, ...readDirs, ...(attachmentsDir ? [attachmentsDir] : [])],
+      protectedPaths,
+      platform,
+    })
+  ) {
+    return { allow: true };
+  }
   // A delete in any of the conversation's working directories (each has the same access as `cwd`).
   if (permission === 'edit' && isDelete(call)) {
     const path = cursorPath(call);
@@ -727,7 +749,7 @@ export const cursorRunner: AgentRunner = {
       throw new AgentRunError(t().cursorConfigFailed((err as Error).message));
     }
     try {
-      return await cursorTurn(o, run.dir);
+      return await cursorTurn(o, run.dir, deny);
     } finally {
       run.done();
     }
@@ -735,7 +757,7 @@ export const cursorRunner: AgentRunner = {
 };
 
 /** One Cursor turn over ACP, with `configDir` as its config folder. */
-async function cursorTurn(o: RunOptions, configDir: string): Promise<RunResult> {
+async function cursorTurn(o: RunOptions, configDir: string, protectedPaths: readonly string[]): Promise<RunResult> {
   let child: ChildProcess | undefined;
   let sessionId: string | undefined;
   let userAborted = false;
@@ -773,8 +795,12 @@ async function cursorTurn(o: RunOptions, configDir: string): Promise<RunResult> 
     if (skip) return { outcome: { outcome: 'selected', optionId: skip } };
     const asked = (params?.toolCall ?? {}) as CursorToolCall;
     const known = asked.toolCallId ? updates.call(asked.toolCallId) : undefined;
-    const call: CursorToolCall = { ...known, ...asked, rawInput: asked.rawInput ?? known?.rawInput, kind: asked.kind ?? known?.kind };
-    let decision = cursorPermissionDecision(o.permission, call, o.cwd, o.addDirs);
+    const rawInput =
+      asked.rawInput && Object.keys(asked.rawInput).length
+        ? { ...known?.rawInput, ...asked.rawInput }
+        : (known?.rawInput ?? asked.rawInput);
+    const call: CursorToolCall = { ...known, ...asked, rawInput, kind: asked.kind ?? known?.kind };
+    let decision = cursorPermissionDecision(o.permission, call, o.cwd, o.addDirs, protectedPaths, o.readDirs, o.attachmentsDir);
     let label = t().cursorRefused;
     if (!decision.allow && o.requestApproval) {
       // Not asked, or withdrawn, when the CLI withdrew it (no answer goes) or reported its call ended:

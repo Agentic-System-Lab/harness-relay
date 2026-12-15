@@ -4517,3 +4517,58 @@ def Laws.search_empty_idle_without_need_is_none(unseen):
       {==}
     case True{}:
       {==}
+
+# --- 19. Pure File-Reading Shell Command Auto-Allow -------------------------
+
+def Laws.read_only_cmd_never_allows_outside_sandbox(net, posix, ro, sbx, contained):
+  {==}
+
+def Laws.read_only_cmd_never_allows_network(outside, posix, ro, sbx, contained):
+  match outside:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.read_only_cmd_never_allows_non_posix_or_windows(outside, net, ro, sbx, contained):
+  match outside net:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.read_only_cmd_never_allows_non_readonly(outside, net, posix, sbx, contained):
+  match outside net posix:
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+    case False{} True{} _:
+      {==}
+    case True{} _ _:
+      {==}
+
+def Laws.read_only_cmd_unsandboxed_requires_contained_paths(outside, net, posix, ro):
+  match outside net posix ro:
+    case False{} False{} True{} True{}:
+      {==}
+    case False{} False{} True{} False{}:
+      {==}
+    case False{} False{} False{} _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.read_only_cmd_allows_sandboxed_readonly(contained):
+  match contained:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.read_only_cmd_allows_unsandboxed_contained_readonly():
+  {==}

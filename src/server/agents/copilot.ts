@@ -19,6 +19,7 @@ import { versionBefore } from '../../shared/cliVersions';
 import { endpointRunModel, type EndpointModel } from '../backends';
 import { cliVersion } from '../cliVersion';
 import { isPublishCommand } from '../commands';
+import { allowReadOnlyCommand } from '../readOnlyCommand';
 import { t } from '../i18n';
 import { converse, runProcess, stripAnsi, tail } from '../process';
 import { patternPath, agentProtectedReads, realPath, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
@@ -1131,6 +1132,7 @@ export function copilotPermissionDecision(
   addDirs: readonly string[] = [],
   protectedPaths: readonly string[] = [],
   guard?: WriteGuard,
+  platform: NodeJS.Platform = process.platform,
 ): CopilotDecision {
   if (permission === 'full') return { run: 'allow' };
   const paths = copilotPaths(call);
@@ -1139,7 +1141,13 @@ export function copilotPermissionDecision(
   if (isWrite(call) && paths.some((path) => isGuarded(guard, resolve(cwd, path)))) return { run: 'refuse', reason: t().guardRefused };
   if (call.kind === 'fetch') return { run: 'allow' };
   if (call.kind === 'read' || call.kind === 'search') return { run: 'allow' };
-  if (permission === 'read-only') return { run: 'ask' };
+  if (permission === 'read-only') {
+    const command = typeof call.rawInput?.command === 'string' ? call.rawInput.command : undefined;
+    if (call.kind === 'execute' && allowReadOnlyCommand({ command, sandboxed: true, shell: 'posix', platform })) {
+      return { run: 'allow' };
+    }
+    return { run: 'ask' };
+  }
   if (call.kind === 'execute') return isPublishCommand(copilotCommand(call)) ? { run: 'ask' } : { run: 'allow' };
   if (isWrite(call)) {
     const fine =

@@ -998,6 +998,7 @@ describe('its approvals', () => {
     const conf = { toolCallId: 'confirmation-s', kind: 'other' };
     const info = (...calls: AcpToolCall[]) => acpCallInfo(conf, (c) => openhandsDescribeCall(c, undefined, calls));
     const ls = call({ kind: 'TerminalAction', command: 'ls' });
+    const touch = call({ kind: 'TerminalAction', command: 'touch x' });
     const view = call({ kind: 'FileEditorAction', command: 'view', path: '/p/a' });
     const publish = call({ kind: 'TerminalAction', command: 'npm publish --dry-run' });
     expect(openhandsDecide('edit', info(ls, view))).toEqual({ allow: true });
@@ -1007,7 +1008,8 @@ describe('its approvals', () => {
       ask: true,
       label: 'Pushing or publishing is not allowed with "Allow file changes"',
     });
-    expect(withLang('en', () => openhandsDecide('read-only', info(view, ls)))).toMatchObject({
+    if (process.platform !== 'win32') expect(openhandsDecide('read-only', info(view, ls))).toEqual({ allow: true });
+    expect(withLang('en', () => openhandsDecide('read-only', info(view, touch)))).toMatchObject({
       allow: false,
       ask: true,
       label: /read-only/,

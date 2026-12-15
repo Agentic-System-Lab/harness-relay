@@ -18,7 +18,7 @@ export const opencode: CliFacts = {
   testedOn: ['linux', 'darwin', 'win32'],
   listTool: 'glob',
   // Its rules ask about every command below full access; Harness Relay asks the user in read-only.
-  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'echo e2e-approval' },
+  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'env echo e2e-approval' },
   // The reason (the user's note) reaches the model through its own server, as the rejection's feedback.
   decline: 'passed',
   readOnlyWriteAsks: true,

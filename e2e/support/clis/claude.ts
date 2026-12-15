@@ -17,7 +17,7 @@ export const claude: CliFacts = {
   // on Windows it has no sandbox settings (`claudeSandboxSettings`).
   testedOn: ['linux', 'darwin', 'win32'],
   listTool: 'Bash',
-  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'echo e2e-approval' },
+  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'env echo e2e-approval' },
   decline: 'passed',
   // Read-only: it has no file tools at all, so nothing asks.
   readOnlyWriteAsks: false,

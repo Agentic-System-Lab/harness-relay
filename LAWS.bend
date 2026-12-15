@@ -3401,3 +3401,51 @@ law search_aborted_idle_without_need_is_none:
 law search_empty_idle_without_need_is_none:
   for unseen: Bool
   {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastNone{}) == Focus.SecNone{} : Focus.SearchSection}
+
+# --- 19. Pure File-Reading Shell Command Auto-Allow -------------------------
+
+law read_only_cmd_never_allows_outside_sandbox:
+  for net: Bool
+  for posix: Bool
+  for ro: Bool
+  for sbx: Bool
+  for contained: Bool
+  {Perm.allow_read_only_command(True{}, net, posix, ro, sbx, contained) == False{} : Bool}
+
+law read_only_cmd_never_allows_network:
+  for outside: Bool
+  for posix: Bool
+  for ro: Bool
+  for sbx: Bool
+  for contained: Bool
+  {Perm.allow_read_only_command(outside, True{}, posix, ro, sbx, contained) == False{} : Bool}
+
+law read_only_cmd_never_allows_non_posix_or_windows:
+  for outside: Bool
+  for net: Bool
+  for ro: Bool
+  for sbx: Bool
+  for contained: Bool
+  {Perm.allow_read_only_command(outside, net, False{}, ro, sbx, contained) == False{} : Bool}
+
+law read_only_cmd_never_allows_non_readonly:
+  for outside: Bool
+  for net: Bool
+  for posix: Bool
+  for sbx: Bool
+  for contained: Bool
+  {Perm.allow_read_only_command(outside, net, posix, False{}, sbx, contained) == False{} : Bool}
+
+law read_only_cmd_unsandboxed_requires_contained_paths:
+  for outside: Bool
+  for net: Bool
+  for posix: Bool
+  for ro: Bool
+  {Perm.allow_read_only_command(outside, net, posix, ro, False{}, False{}) == False{} : Bool}
+
+law read_only_cmd_allows_sandboxed_readonly:
+  for contained: Bool
+  {Perm.allow_read_only_command(False{}, False{}, True{}, True{}, True{}, contained) == True{} : Bool}
+
+law read_only_cmd_allows_unsandboxed_contained_readonly:
+  {Perm.allow_read_only_command(False{}, False{}, True{}, True{}, False{}, True{}) == True{} : Bool}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { approvalKeys, exactLineRule } from '../src/server/approvals';
 import { isPublishCommand, parseCommandLine, parseShellSyntax, unwrapShell, withoutHeredocBodies } from '../src/server/commands';
+import { isReadOnlyCommand, shellMask } from '../src/server/readOnlyCommand';
 import { opencodeWouldAsk, shellSegments } from '../src/server/agents/opencode';
 import { KINDS, longOf, readsLinearly, textsOf, type Reader } from './linearTime';
 import { stuck } from './timeouts';
@@ -17,6 +18,8 @@ const READERS: [name: string, read: Reader][] = [
   ['parseCommandLine', parseCommandLine],
   ['parseShellSyntax', parseShellSyntax],
   ['isPublishCommand', isPublishCommand],
+  ['shellMask', shellMask],
+  ['isReadOnlyCommand', isReadOnlyCommand],
   ['exactLineRule', exactLineRule],
   ['approvalKeys', (t) => approvalKeys('command', t)],
   ['shellSegments', shellSegments],

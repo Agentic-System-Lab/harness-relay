@@ -24,7 +24,7 @@ export const muse: CliFacts = {
   // Its `search` tool (a glob), of kind `search`, which the chat calls Search.
   listTool: 'Search',
   // Read-only is its `promptUnmatched` mode, in which every command asks (in edit mode `echo` runs in its sandbox unasked).
-  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'echo e2e-approval' },
+  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'env echo e2e-approval' },
   // It takes no message with a refusal: the model sees Muse's own "The user rejected this action".
   decline: 'dropped',
   // Read-only: `--disable-write` takes its file tools away, so nothing asks.
