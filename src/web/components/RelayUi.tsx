@@ -94,14 +94,23 @@ export function StreamingUiCard({
   const t = useT();
   const g = t.generativeUi;
   const emptyEnv = useMemo(() => new Map<string, ExprValue>(), []);
+  const [showLiveCode, setShowLiveCode] = useState(false);
   return (
     <section className="ui-card" aria-busy="true">
       <header className="ui-card-head">
         <div className="ui-card-titles">
           <h3 className="ui-card-title">{preview.title ?? (preview.kind === 'html' ? g.preparingCanvas : g.preparingCard)}</h3>
           {preview.subtitle && <p className="ui-card-sub">{preview.subtitle}</p>}
+          {preview.kind === 'html' && preview.lineCount ? <p className="ui-card-sub">{g.streamingProgress(preview.lineCount)}</p> : null}
         </div>
-        <LogoSpinner size={16} />
+        <div className="ui-card-tools">
+          {preview.kind === 'html' && preview.code && (
+            <button type="button" className="ghost small-button" onClick={() => setShowLiveCode((v) => !v)}>
+              {showLiveCode ? g.hideLiveCode : g.showLiveCode}
+            </button>
+          )}
+          <LogoSpinner size={16} />
+        </div>
       </header>
       {preview.components?.length ? (
         preview.components.map((c, idx) => (
@@ -118,6 +127,8 @@ export function StreamingUiCard({
             onPreview={onPreview}
           />
         ))
+      ) : preview.kind === 'html' && showLiveCode && preview.code ? (
+        <pre className="ui-plain-pre ui-streaming-code">{preview.code}</pre>
       ) : (
         <>
           <div className="ui-skel-row" />

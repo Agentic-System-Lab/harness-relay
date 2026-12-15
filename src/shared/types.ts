@@ -3448,6 +3448,8 @@ export type MessagePart =
   | {
       type: 'html-widget';
       id: string;
+      /** Stable identifier shared across iterations of the same canvas (`id="…"`), for version history. */
+      artifactId?: string;
       title?: string;
       html?: string;
       file?: string;

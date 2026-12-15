@@ -1,14 +1,19 @@
 import { localFilePath } from '../shared/media';
 import {
   PREVIEW_RECIPES,
+  TEAM_WORKTREE,
   inDependencies,
   isAppEntry,
   type AppPreviewRequest,
   type AppPreviewSession,
   type ChatMessage,
+  type Conversation,
+  type FileEntry,
+  type FileRoot,
   type Permission,
   type PreviewTerminalEvent,
 } from '../shared/types';
+import { parseRegionSelection, type WidgetRegionSelection } from './widget';
 
 /** The path was decoded by localFilePath (reply), or comes straight from a Files listing. */
 export function filePreviewTarget(path: string): AppPreviewRequest | undefined {
@@ -423,4 +428,237 @@ export function previewErrorDraft(heading: string, folder: string, issues: strin
     .map((line) => '    ' + line)
     .join('\n');
   return `${agentName ? '@' + agentName + ' ' : ''}${heading}\n<preview_console>\n\n${lines}\n\n</preview_console>`;
+}
+
+/** Validates an element or region selection posted by the app preview's injected bridge (never auto-sends). */
+export function previewFrameSelect(
+  event: { origin: string; source: unknown; data: unknown },
+  frame: unknown,
+  origin: string,
+): WidgetRegionSelection | undefined {
+  if (!frame || event.source !== frame || event.origin !== origin) return;
+  const data = event.data;
+  if (!data || typeof data !== 'object' || !('type' in data) || data.type !== 'relay-preview-select' || !('selection' in data)) return;
+  const parsed = parseRegionSelection(data.selection);
+  if (!parsed) return;
+  let host = '';
+  try {
+    host = new URL(origin).hostname;
+  } catch {
+    return;
+  }
+  const scrub = (s?: string) => (s ? s.replaceAll(origin, '').replaceAll(host, '[preview]').trim() || undefined : undefined);
+  const elements = parsed.elements?.map((item) => scrub(item)).filter((item): item is string => Boolean(item));
+  return {
+    ...parsed,
+    ...(parsed.text ? { text: scrub(parsed.text) } : {}),
+    ...(parsed.snippet ? { snippet: scrub(parsed.snippet) } : {}),
+    ...(parsed.pathname ? { pathname: scrub(parsed.pathname) } : {}),
+    ...(elements?.length ? { elements } : {}),
+  };
+}
+
+const escapePreviewXmlText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const indentPreviewCode = (s: string) =>
+  escapePreviewXmlText(s)
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => '    ' + line)
+    .join('\n');
+const previewMentionPrefix = (members: readonly string[]): string => {
+  const unique = [...new Set(members.map((m) => m.trim().replace(/^@+/, '')).filter(Boolean))];
+  return unique.length ? unique.map((m) => `@${m}`).join(' ') + ' ' : '';
+};
+
+/**
+ * Formats a user-selected region/element from an app preview into a safe chat message tagging the
+ * chosen Harness Relay members. All untrusted folder/entry/page data go inside the 4-space indented
+ * code block (with bare wrapper tags) so `@mentions` inside the previewed app or path can never
+ * hijack Markdown mention routing.
+ */
+export function previewAnnotationDraft(o: {
+  folder: string;
+  entry?: string;
+  selection: WidgetRegionSelection;
+  note: string;
+  members: readonly string[];
+  defaultPrompt: string;
+}): string {
+  const s = o.selection;
+  const x2 = Math.min(100, Math.round((s.x + s.width) * 10) / 10);
+  const y2 = Math.min(100, Math.round((s.y + s.height) * 10) / 10);
+  const details: string[] = [`Folder: ${o.folder}`, ...(o.entry ? [`Entry: ${o.entry}`] : [])];
+  if (s.pathname) details.push(`Page: ${s.pathname}`);
+  if (s.mode === 'element') {
+    const label = s.selector || s.tag || 'element';
+    details.push(`Target: ${label}${s.text ? ` ("${s.text}")` : ''}`);
+  } else {
+    details.push('Target: selected region');
+  }
+  const vp = s.viewportWidth && s.viewportHeight ? ` (viewport ${s.viewportWidth}x${s.viewportHeight})` : '';
+  details.push(`Area: x ${s.x}%-${x2}%, y ${s.y}%-${y2}%${vp}`);
+  if (s.elements?.length) details.push(`Elements in region: ${s.elements.join('; ')}`);
+  if (s.snippet) details.push(`Snippet: ${s.snippet}`);
+  const instruction = o.note.trim() || o.defaultPrompt;
+  return `${previewMentionPrefix(o.members)}${instruction}\n<preview_annotation>\n\n${indentPreviewCode(details.join('\n'))}\n\n</preview_annotation>`;
+}
+
+/**
+ * Formats a manual file edit made in App Preview into a safe message tagging the chosen members so
+ * the team can continue from the user's changes. All untrusted paths and code stay inside the
+ * 4-space indented code block so `@mentions` inside them can never hijack routing.
+ */
+export function previewEditDraft(o: {
+  folder: string;
+  file: string;
+  edited: string;
+  saved: boolean;
+  note?: string;
+  members: readonly string[];
+  heading: string;
+}): string {
+  const maxChars = 12_000;
+  const body = o.edited.length > maxChars ? `${o.edited.slice(0, maxChars)}\n... (truncated, ${o.edited.length} chars total)` : o.edited;
+  const lead = o.note?.trim() || o.heading;
+  const meta = [`Folder: ${o.folder}`, `File: ${o.file}`, `Saved: ${o.saved ? 'yes' : 'no'}`].join('\n');
+  return `${previewMentionPrefix(o.members)}${lead}\n<preview_edit>\n\n${indentPreviewCode(`${meta}\n\n${body}`)}\n\n</preview_edit>`;
+}
+
+function comparableFolderPath(path: string): string {
+  const slashes = path.replace(/\\/g, '/').replace(/\/+$/, '');
+  return /^[A-Za-z]:\//.test(slashes) || /^[A-Za-z]:$/.test(slashes) ? slashes.toLowerCase() : slashes;
+}
+
+/** Whether two preview folder paths name the same directory (case-insensitive on Windows drives). */
+export function samePreviewFolder(a?: string, b?: string): boolean {
+  if (!a || !b) return false;
+  return comparableFolderPath(a) === comparableFolderPath(b);
+}
+
+/**
+ * Whether a finished agent reply added, modified, or deleted any file inside the open app preview's
+ * `folder` (accounting for both working directories and isolated agent/team worktrees).
+ */
+export function replyTouchesPreviewFolder(
+  folder: string,
+  msg: Pick<ChatMessage, 'author' | 'changes'>,
+  worktrees?: Conversation['worktrees'],
+): boolean {
+  const target = comparableFolderPath(folder);
+  if (!target || !msg.changes?.length) return false;
+  const ownerKeys: string[] = [];
+  if (msg.author.kind === 'agent') ownerKeys.push(msg.author.agentId);
+  ownerKeys.push(TEAM_WORKTREE);
+  for (const set of msg.changes) {
+    if (!set.files.length) continue;
+    const bases: string[] = set.isolated ? [] : [comparableFolderPath(set.root)];
+    if (set.isolated && worktrees) {
+      const setRoot = comparableFolderPath(set.root);
+      for (const key of ownerKeys) {
+        for (const wt of worktrees[key] ?? []) {
+          if ((comparableFolderPath(wt.root) === setRoot || !wt.root) && (!set.branch || wt.branch === set.branch)) {
+            bases.push(comparableFolderPath(wt.path));
+          }
+        }
+      }
+    }
+    for (const base of bases) {
+      if (!base) continue;
+      for (const file of set.files) {
+        const rel = file.path.replace(/\\/g, '/').replace(/^\/+/, '');
+        if (!rel) continue;
+        const full = `${base}/${rel}`;
+        const cmpFull = /^[A-Za-z]:\//.test(full) ? full.toLowerCase() : full;
+        if (cmpFull === target || cmpFull.startsWith(target + '/')) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Maps an app preview's absolute folder path to the matching conversation FileRoot id and relative
+ * subfolder path (`''` when the preview folder is the root itself). Prefers the deepest matching root.
+ * Optional `canonical` matches a root's resolved realpath (`FileListing.canonicalRoot`) so symlinked
+ * working directories (e.g. macOS `/tmp` -> `/private/tmp`) resolve cleanly.
+ */
+export function locatePreviewFolder(
+  roots: readonly FileRoot[],
+  folder: string,
+  canonical?: { root: string; path: string },
+): { root: string; dir: string } | undefined {
+  const target = comparableFolderPath(folder);
+  if (!target) return undefined;
+  let best: { root: string; dir: string; depth: number; writableRank: number } | undefined;
+  const cleanFolder = folder.replace(/\\/g, '/').replace(/\/+$/, '');
+  const tryBase = (rootId: string, rawPath: string, agentId?: string) => {
+    const base = comparableFolderPath(rawPath);
+    if (!base) return;
+    const exact = target === base;
+    if (!exact && !target.startsWith(base + '/')) return;
+    const writableRank = agentId ? 0 : 1;
+    if (best && (base.length < best.depth || (base.length === best.depth && writableRank <= best.writableRank))) return;
+    const dir = exact ? '' : cleanFolder.slice(base.length + 1);
+    best = { root: rootId, dir, depth: base.length, writableRank };
+  };
+  for (const r of roots) {
+    tryBase(r.id, r.path, r.agentId);
+    if (canonical && canonical.root === r.id && canonical.path && canonical.path !== r.path) {
+      tryBase(r.id, canonical.path, r.agentId);
+    }
+  }
+  return best && { root: best.root, dir: best.dir };
+}
+
+const PREVIEW_TEXT_EXTS = new Set([
+  'html',
+  'htm',
+  'css',
+  'scss',
+  'less',
+  'js',
+  'mjs',
+  'cjs',
+  'jsx',
+  'ts',
+  'tsx',
+  'json',
+  'svg',
+  'xml',
+  'md',
+  'txt',
+  'py',
+  'rb',
+  'go',
+  'rs',
+  'java',
+  'sh',
+  'yaml',
+  'yml',
+  'toml',
+  'env',
+  'sql',
+]);
+
+/** Picks the best initial text file to open when the user switches to App Preview's Edit view. */
+export function pickPreviewEditFile(entries: readonly FileEntry[], entry?: string): string | undefined {
+  const files = entries.filter((e) => e.kind === 'file' && !e.link);
+  if (!files.length) return undefined;
+  const find = (name: string) => files.find((f) => f.name === name)?.name;
+  if (entry && /\.html?$/i.test(entry)) {
+    const exact = find(entry);
+    if (exact) return exact;
+  }
+  const index = files.find((f) => /^index\.html?$/i.test(f.name))?.name;
+  if (index) return index;
+  if (entry) {
+    const exact = find(entry);
+    if (exact) return exact;
+  }
+  const textFile = files.find((f) => {
+    if (/^(?:dockerfile|makefile)$/i.test(f.name)) return true;
+    const dot = f.name.lastIndexOf('.');
+    return dot > 0 && PREVIEW_TEXT_EXTS.has(f.name.slice(dot + 1).toLowerCase());
+  });
+  return textFile?.name;
 }

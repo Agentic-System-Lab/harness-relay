@@ -25,6 +25,7 @@ import { visit } from 'unist-util-visit';
 import { remarkMath } from '../../shared/math';
 import { fileName, isPlayable } from '../../shared/media';
 import { findMentions } from '../../shared/mentions';
+import { isSvgBlock } from '../artifacts';
 import { checkDownload, checkLater, fileClicks, type DownloadState } from '../download';
 import { filePreviewTarget } from '../appPreview';
 import { useT } from '../i18n';
@@ -35,6 +36,7 @@ import { DownloadIcon } from './icons';
 import { LocalMedia, MediaPlayer } from './LocalMedia';
 import { MathTex } from './MathTex';
 import { MermaidBlock } from './Mermaid';
+import { SvgBlock } from './SvgBlock';
 
 export { findMentions };
 export { rehypeCellLabels, remarkRelay } from '../markdownPlugins';
@@ -44,6 +46,17 @@ export function mermaidSource(pre: HtmlNode | undefined): string | undefined {
   const code = pre?.children?.find((c) => c.type === 'element');
   const classes = code?.tagName === 'code' ? code.properties?.className : undefined;
   return code && Array.isArray(classes) && classes.includes('language-mermaid') ? textOf(code) : undefined;
+}
+
+/** The source of a standalone ```svg (or `<svg>` ```xml) code block, given its <pre>. */
+export function svgSource(pre: HtmlNode | undefined): string | undefined {
+  const code = pre?.children?.find((c) => c.type === 'element');
+  const classes = code?.tagName === 'code' ? code.properties?.className : undefined;
+  if (!code || !Array.isArray(classes)) return undefined;
+  const raw = textOf(code);
+  if (classes.includes('language-svg') && isSvgBlock('svg', raw)) return raw;
+  if (classes.includes('language-xml') && isSvgBlock('xml', raw)) return raw;
+  return undefined;
 }
 
 /**
@@ -80,7 +93,18 @@ export function generativeUiFallbackSource(pre: HtmlNode | undefined): { kind: '
 const UiFallbackActions = createContext<{
   onFixUi?: (kind: 'relay-ui' | 'relay-html') => void;
   onRetryUi?: () => void;
+  onExpandArtifact?: (kind: 'svg' | 'mermaid', code: string) => void;
 }>({});
+
+function ExpandableMermaid({ code }: { code: string }) {
+  const { onExpandArtifact } = useContext(UiFallbackActions);
+  return <MermaidBlock code={code} onExpand={onExpandArtifact ? () => onExpandArtifact('mermaid', code) : undefined} />;
+}
+
+function ExpandableSvg({ code }: { code: string }) {
+  const { onExpandArtifact } = useContext(UiFallbackActions);
+  return <SvgBlock code={code} onExpand={onExpandArtifact ? () => onExpandArtifact('svg', code) : undefined} />;
+}
 
 function GenerativeUiFallback({ kind, code }: { kind: 'relay-ui' | 'relay-html'; code: string }) {
   const { onFixUi, onRetryUi } = useContext(UiFallbackActions);
@@ -288,7 +312,9 @@ export function makeComponents(
     },
     pre: ({ node, children, ...props }) => {
       const mermaid = mermaidSource(node as HtmlNode | undefined);
-      if (mermaid !== undefined) return <MermaidBlock code={mermaid} />;
+      if (mermaid !== undefined) return <ExpandableMermaid code={mermaid} />;
+      const svg = svgSource(node as HtmlNode | undefined);
+      if (svg !== undefined) return <ExpandableSvg code={svg} />;
       const math = mathSource(
         (node as HtmlNode | undefined)?.children?.find((c) => c.type === 'element'),
         true,
@@ -329,6 +355,7 @@ export const Markdown = memo(function Markdown({
   breaks = false,
   onFixUi,
   onRetryUi,
+  onExpandArtifact,
 }: {
   text: string;
   mentions?: string[];
@@ -339,13 +366,14 @@ export const Markdown = memo(function Markdown({
   breaks?: boolean;
   onFixUi?: (kind: 'relay-ui' | 'relay-html') => void;
   onRetryUi?: () => void;
+  onExpandArtifact?: (kind: 'svg' | 'mermaid', code: string) => void;
 }) {
   // The same components for as long as these stay the same: a new one mounts what it renders anew.
   const components = useMemo(
     () => makeComponents(mediaBase, downloadBase, onPreview, attachments),
     [mediaBase, downloadBase, onPreview, attachments],
   );
-  const actions = useMemo(() => ({ onFixUi, onRetryUi }), [onFixUi, onRetryUi]);
+  const actions = useMemo(() => ({ onFixUi, onRetryUi, onExpandArtifact }), [onFixUi, onRetryUi, onExpandArtifact]);
   const names = mentions.join('\u0000');
   const options = useMemo<MarkdownOptions>(
     () => ({ mentions, media: Boolean(mediaBase), files: Boolean(downloadBase), notebook: Boolean(attachments), breaks }),

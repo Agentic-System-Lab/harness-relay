@@ -53,6 +53,7 @@ import {
   STOP_HELD,
 } from '../src/shared/types';
 import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
+import { previewFrameError, previewFrameSelect, startsByItself } from '../src/web/appPreview';
 import { neverReviewed, nothingToReview, userMessages, userWords } from '../src/server/approvalReview';
 import {
   askersGoOn,
@@ -2422,6 +2423,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       ['WidgetHeight', { type: 'relay-widget-height', channel: 'c1', height: 240 }],
       ['WidgetPrefill', { type: 'relay-widget-prefill', channel: 'c1', text: 'draft' }],
       ['WidgetPropose', { type: 'relay-widget-propose', channel: 'c1', summary: 'Option A' }],
+      ['WidgetError', { type: 'relay-widget-error', channel: 'c1', message: 'ReferenceError: x is not defined', kind: 'runtime' }],
+      [
+        'WidgetSelect',
+        {
+          type: 'relay-widget-select',
+          channel: 'c1',
+          selection: { mode: 'element', selector: 'button#cta', tag: 'button', text: 'Go', x: 10, y: 20, width: 30, height: 10 },
+        },
+      ],
     ] as const) {
       const parsed = parseWidgetBridgeMessage(payload, 'c1');
       expect(parsed).toBeDefined();
@@ -2431,6 +2441,51 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(uiMod.can_serve_widget_file!(false, true, true)).toBe(false);
     expect(uiMod.can_serve_widget_file!(true, false, true)).toBe(false);
     expect(uiMod.can_serve_widget_file!(true, true, false)).toBe(false);
+
+    // App preview bridge requires exact active frame + exact preview origin, and never auto-sends
+    const frame = {};
+    const origin = 'http://p-demo.localhost:8787';
+    for (const [tag, payload, parse] of [
+      ['PreviewError', { type: 'relay-preview-error', message: 'Boom' }, previewFrameError],
+      [
+        'PreviewSelect',
+        {
+          type: 'relay-preview-select',
+          selection: { mode: 'element', selector: 'h1#title', tag: 'h1', text: 'Hello', x: 5, y: 5, width: 40, height: 10 },
+        },
+        previewFrameSelect,
+      ],
+    ] as const) {
+      expect(uiMod.preview_bridge_auto_sends!({ $: tag })).toBe(false);
+      for (const sourceOk of [false, true]) {
+        for (const originOk of [false, true]) {
+          const accepted = parse(
+            { source: sourceOk ? frame : {}, origin: originOk ? origin : 'http://evil.localhost:8787', data: payload },
+            frame,
+            origin,
+          );
+          expect(Boolean(accepted)).toBe(uiMod.preview_bridge_accepts!(sourceOk, originOk));
+        }
+      }
+    }
+
+    // App preview auto-refresh permission gate: exhaustively cross-check all 4 modes × 3 permissions against startsByItself().
+    const previewModes = [
+      ['static', { $: 'PreviewStatic' }],
+      ['build', { $: 'PreviewBuild' }],
+      ['server', { $: 'PreviewServer' }],
+      ['container', { $: 'PreviewContainer' }],
+    ] as const;
+    const previewPerms = [
+      ['read-only', { $: 'ReadOnly' }],
+      ['edit', { $: 'Edit' }],
+      ['full', { $: 'Full' }],
+    ] as const;
+    for (const [mode, bendMode] of previewModes) {
+      for (const [perm, bendPerm] of previewPerms) {
+        expect(uiMod.preview_auto_refresh_allowed!(bendMode, bendPerm)).toBe(startsByItself(mode, perm));
+      }
+    }
   });
 
   it('matches focus reading: which replies fold, what a fold hides, what needs the user, the review summary, and reading', async () => {

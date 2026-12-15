@@ -932,19 +932,19 @@ export function splitUi(
   };
 }
 
-/** Extracts title (from HTML `<title>` or leading comment) and splits fenced ```` ```relay-html ```` blocks. */
+/** Extracts title/id/summary (from info string, HTML `<title>`, or leading comment) and splits fenced ```` ```relay-html ```` blocks. */
 export function splitHtmlWidgets(
   text: string,
   budget: { maxWidgets?: number } = {},
 ): {
   text: string;
-  widgets: { title?: string; html: string; summary?: string }[];
+  widgets: { artifactId?: string; title?: string; html: string; summary?: string }[];
 } {
   if (!/relay-html/i.test(text)) return { text, widgets: [] };
   const maxWidgets = budget.maxWidgets ?? UI_LIMITS.maxWidgetsPerReply;
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   const kept: string[] = [];
-  const widgets: { title?: string; html: string; summary?: string }[] = [];
+  const widgets: { artifactId?: string; title?: string; html: string; summary?: string }[] = [];
 
   for (let i = 0; i < lines.length; i++) {
     const m = fenceOpen(lines[i]!);
@@ -966,9 +966,15 @@ export function splitHtmlWidgets(
           .join('\n')
           .trim();
         if (html && utf8Bytes(html) <= UI_LIMITS.htmlInlineBytes) {
+          const artifactId = (fenceAttr(info, 'id', 80) ?? commentField(html, 'id', 80))?.trim();
           const title = (fenceAttr(info, 'title', 140) ?? htmlTitle(html) ?? commentField(html, 'title', 140))?.trim();
           const summary = (fenceAttr(info, 'summary', 300) ?? commentField(html, 'summary', 300))?.trim();
-          widgets.push({ ...(title ? { title } : {}), html, ...(summary ? { summary } : {}) });
+          widgets.push({
+            ...(artifactId ? { artifactId } : {}),
+            ...(title ? { title } : {}),
+            html,
+            ...(summary ? { summary } : {}),
+          });
           i = close;
           continue;
         }
@@ -997,6 +1003,12 @@ export interface StreamingUiPreview {
   subtitle?: string;
   /** Already-closed top-level components parsed incrementally while the block streams. */
   components?: UiComponent[];
+  /** Number of lines streamed so far (for `relay-html` live progress). */
+  lineCount?: number;
+  /** UTF-8 bytes streamed so far (for `relay-html` live progress). */
+  byteCount?: number;
+  /** Bounded partial source streamed so far (for `relay-html` live code peek). */
+  code?: string;
 }
 
 /**
@@ -1048,8 +1060,18 @@ export function withoutGenerativeUiStreaming(text: string): { text: string; prev
     }
     const body = (close > i ? lines.slice(i + 1, close) : lines.slice(i + 1)).join('\n');
     if (lang === 'relay-html') {
-      const title = (fenceAttr(info, 'title', 140) ?? htmlTitle(body))?.trim();
-      previews.push({ kind: 'html', ...(title ? { title } : {}) });
+      const title = (fenceAttr(info, 'title', 140) ?? htmlTitle(body) ?? commentField(body, 'title', 140))?.trim();
+      const summary = (fenceAttr(info, 'summary', 300) ?? commentField(body, 'summary', 300))?.trim();
+      const trimmed = body.trim();
+      const lineCount = trimmed ? trimmed.split('\n').length : 0;
+      const byteCount = trimmed ? utf8Bytes(trimmed) : 0;
+      const code = trimmed.length > 24_000 ? trimmed.slice(-24_000) : trimmed;
+      previews.push({
+        kind: 'html',
+        ...(title ? { title } : {}),
+        ...(summary ? { subtitle: summary } : {}),
+        ...(lineCount ? { lineCount, byteCount, code } : {}),
+      });
     } else {
       previews.push(parseUiIncremental(body));
     }
@@ -1410,12 +1432,13 @@ export function uiForwardBlock(part: UiPart): string {
 /** Compact tag forwarded to teammates for a sandboxed HTML canvas (never dumping raw HTML). */
 export function htmlWidgetForwardTag(part: HtmlWidgetPart): string {
   const bytes = part.html ? utf8Bytes(part.html) : 0;
+  const artifact = part.artifactId ? ` artifact="${escapeXmlAttr(part.artifactId)}"` : '';
   const title = part.title ? ` title="${escapeXmlAttr(part.title)}"` : '';
   const file = part.file ? ` file="${escapeXmlAttr(part.file)}"` : '';
   const summary = part.summary ? `\n${neutralizePromptTags(part.summary)}\n` : '';
   return summary
-    ? `<html_widget id="${escapeXmlAttr(part.id)}"${title}${file} bytes="${bytes}">${summary}</html_widget>`
-    : `<html_widget id="${escapeXmlAttr(part.id)}"${title}${file} bytes="${bytes}"/>`;
+    ? `<html_widget id="${escapeXmlAttr(part.id)}"${artifact}${title}${file} bytes="${bytes}">${summary}</html_widget>`
+    : `<html_widget id="${escapeXmlAttr(part.id)}"${artifact}${title}${file} bytes="${bytes}"/>`;
 }
 
 /** All `ui` parts of a message. */

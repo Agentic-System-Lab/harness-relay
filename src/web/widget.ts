@@ -26,11 +26,40 @@ export interface WidgetThemeTokens {
 export const WIDGET_CSP =
   "default-src 'none'; base-uri 'none'; form-action 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:";
 
+/** Element or rectangular region selected inside an artifact for member annotation (never auto-sends). */
+export interface WidgetRegionSelection {
+  mode: 'element' | 'region';
+  selector?: string;
+  tag?: string;
+  text?: string;
+  snippet?: string;
+  elements?: string[];
+  /** Current page pathname (for multi-page or SPA app previews). */
+  pathname?: string;
+  /** Normalized 0–100 percentages relative to the viewport or image. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  viewportWidth?: number;
+  viewportHeight?: number;
+}
+
 /** Message sent from the widget iframe back to the host page over `postMessage`. */
 export type WidgetBridgeMessage =
   | { type: 'relay-widget-height'; channel: string; height: number }
   | { type: 'relay-widget-prefill'; channel: string; text: string }
-  | { type: 'relay-widget-propose'; channel: string; summary: string };
+  | { type: 'relay-widget-propose'; channel: string; summary: string }
+  | { type: 'relay-widget-error'; channel: string; message: string; kind: 'runtime' | 'csp' }
+  | { type: 'relay-widget-select'; channel: string; selection: WidgetRegionSelection };
+
+export const WIDGET_ERROR_MAX = 10;
+export const WIDGET_ERROR_MAX_CHARS = 500;
+
+export interface WidgetErrorItem {
+  message: string;
+  kind: 'runtime' | 'csp';
+}
 
 const cssVarBlock = (tokens: WidgetThemeTokens): string =>
   `:root[data-theme="${tokens.theme}"],:root{` +
@@ -73,7 +102,7 @@ export function prepareWidgetHtml(
     `const apply=t=>{if(!t)return;const r=document.documentElement;r.dataset.theme=t.theme==='dark'?'dark':'light';` +
     `const s=r.style;const map={bg:'--bg',surface:'--surface',border:'--border',text:'--text',muted:'--muted',primary:'--primary',primaryContrast:'--primary-contrast',info:'--info',ok:'--ok',warn:'--warn',danger:'--danger',font:'--font',mono:'--mono'};` +
     `for(const k in map)if(typeof t[k]==='string')s.setProperty(map[k],t[k]);s.colorScheme=r.dataset.theme};` +
-    `window.addEventListener('message',e=>{if(e.data&&e.data.type==='relay-widget-theme'&&e.data.channel===CH)apply(e.data.tokens)});` +
+    `window.addEventListener('message',e=>{if(!e.data||e.data.channel!==CH)return;if(e.data.type==='relay-widget-theme')apply(e.data.tokens);else if(e.data.type==='relay-widget-annotate')setAnnot(Boolean(e.data.active),Boolean(e.data.clear))});` +
     `const post=msg=>{try{parent.postMessage(msg,'*')}catch{}};` +
     `const clip=s=>String(s??'').trim().slice(0,MAX);` +
     `window.relay=Object.freeze({` +
@@ -81,7 +110,26 @@ export function prepareWidgetHtml(
     `send:text=>{const t=clip(text);if(t)post({type:'relay-widget-prefill',channel:CH,text:t})},` +
     `proposeAnswer:summary=>{const t=clip(summary);if(t)post({type:'relay-widget-propose',channel:CH,summary:t})}` +
     `});` +
+    // Host-toggled element / region picker for tagging Relay members (never auto-sends).
+    `let annotOn=false,annotBox=null,annotDrag=null,dragStart=null,suppressClick=0;` +
+    `const mkOverlay=id=>{const el=document.createElement('div');el.id=id;el.style.cssText='position:fixed;pointer-events:none;z-index:2147483647;border:2px solid var(--info,#2563eb);background:rgba(37,99,235,0.12);border-radius:4px;display:none;box-sizing:border-box';document.documentElement.appendChild(el);return el};` +
+    `const boxRect=(el,r)=>{el.style.display='block';el.style.left=r.left+'px';el.style.top=r.top+'px';el.style.width=Math.max(2,r.width)+'px';el.style.height=Math.max(2,r.height)+'px'};` +
+    `const cssPath=el=>{const parts=[];let cur=el;for(let d=0;cur&&cur.nodeType===1&&d<5;d++){let s=cur.tagName.toLowerCase();if(cur.id){s+='#'+cur.id.slice(0,40);parts.unshift(s);break}if(cur.classList&&cur.classList.length){s+='.'+[...cur.classList].slice(0,2).map(c=>c.slice(0,30)).join('.')}parts.unshift(s);cur=cur.parentElement}return parts.join(' > ').slice(0,200)};` +
+    `const pct=(n,den)=>den>0?Math.max(0,Math.min(100,Math.round((n/den)*1000)/10)):0;` +
+    `const clearAnnot=()=>{dragStart=null;if(annotBox)annotBox.style.display='none';if(annotDrag)annotDrag.style.display='none'};` +
+    `const setAnnot=(on,clear)=>{annotOn=on;if(clear||!on)clearAnnot();document.documentElement.style.cursor=on?'crosshair':'';if(on){if(!annotBox||!annotBox.isConnected)annotBox=mkOverlay('__relay_annot_box');if(!annotDrag||!annotDrag.isConnected)annotDrag=mkOverlay('__relay_annot_drag')}};` +
+    `const pickTarget=(x,y)=>{const el=document.elementFromPoint(x,y);if(!el||el===annotBox||el===annotDrag||el===document.documentElement)return null;return el};` +
+    `window.addEventListener('pointermove',e=>{if(!annotOn)return;if(dragStart){const l=Math.min(dragStart.x,e.clientX),t=Math.min(dragStart.y,e.clientY),w=Math.abs(e.clientX-dragStart.x),h=Math.abs(e.clientY-dragStart.y);if(w>=8||h>=8){if(annotBox)annotBox.style.display='none';if(annotDrag)boxRect(annotDrag,{left:l,top:t,width:w,height:h});return}}const el=pickTarget(e.clientX,e.clientY);if(el&&annotBox)boxRect(annotBox,el.getBoundingClientRect())},true);` +
+    `window.addEventListener('pointerdown',e=>{if(!annotOn||e.button!==0)return;e.preventDefault();e.stopPropagation();clearAnnot();dragStart={x:e.clientX,y:e.clientY,el:pickTarget(e.clientX,e.clientY)}},true);` +
+    `window.addEventListener('pointerup',e=>{if(!annotOn||!dragStart)return;e.preventDefault();e.stopPropagation();suppressClick=Date.now()+400;const st=dragStart;dragStart=null;const vw=Math.max(1,window.innerWidth||1),vh=Math.max(1,window.innerHeight||1);const l=Math.min(st.x,e.clientX),t=Math.min(st.y,e.clientY),w=Math.abs(e.clientX-st.x),h=Math.abs(e.clientY-st.y);if(w>=10&&h>=10){const els=[];try{for(const node of document.querySelectorAll('h1,h2,h3,h4,p,button,a,input,select,textarea,label,canvas,svg,table,section,li')){if(els.length>=5)break;const r=node.getBoundingClientRect();if(r.width<=0||r.height<=0)continue;if(r.right>=l&&r.left<=l+w&&r.bottom>=t&&r.top<=t+h){const txt=(node.innerText||node.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim().slice(0,50);els.push(cssPath(node)+(txt?' ("'+txt+'")':''))}}}catch{}post({type:'relay-widget-select',channel:CH,selection:{mode:'region',x:pct(l,vw),y:pct(t,vh),width:pct(w,vw),height:pct(h,vh),viewportWidth:vw,viewportHeight:vh,elements:els}});return}const el=st.el||pickTarget(e.clientX,e.clientY);if(!el)return;const r=el.getBoundingClientRect();if(annotBox)boxRect(annotBox,r);if(annotDrag)annotDrag.style.display='none';const txt=(el.innerText||el.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim().slice(0,160);const snip=(el.outerHTML||'').replace(/\\s+/g,' ').trim().slice(0,300);post({type:'relay-widget-select',channel:CH,selection:{mode:'element',selector:cssPath(el),tag:el.tagName.toLowerCase(),text:txt||undefined,snippet:snip||undefined,x:pct(r.left,vw),y:pct(r.top,vh),width:pct(r.width,vw),height:pct(r.height,vh),viewportWidth:vw,viewportHeight:vh}})},true);` +
+    `window.addEventListener('click',e=>{if(annotOn||Date.now()<suppressClick){e.preventDefault();e.stopPropagation()}},true);` +
     `let lastH=0;const report=()=>{const h=Math.ceil(Math.max(document.documentElement?.scrollHeight||0,document.body?.scrollHeight||0));if(h>0&&Math.abs(h-lastH)>2){lastH=h;post({type:'relay-widget-height',channel:CH,height:h})}};` +
+    // Bounded runtime, unhandled rejection, console.error, and CSP violation reporting (never auto-sends).
+    `const seenErr=new Set();const sendErr=(msg,kind)=>{const text=String(msg??'').replace(/\\s+/g,' ').trim().slice(0,${WIDGET_ERROR_MAX_CHARS});if(!text||seenErr.size>=${WIDGET_ERROR_MAX}||seenErr.has(text))return;seenErr.add(text);post({type:'relay-widget-error',channel:CH,message:text,kind:kind==='csp'?'csp':'runtime'})};` +
+    `window.addEventListener('error',e=>{const loc=e.lineno?' (line '+e.lineno+(e.colno?':'+e.colno:'')+')':'';const errObj=e.error&&typeof e.error==='object'&&'message'in e.error?(e.error.name?e.error.name+': ':'')+e.error.message:'';sendErr((errObj||e.message||'Script error')+loc,'runtime')});` +
+    `window.addEventListener('unhandledrejection',e=>{const r=e.reason;const m=r&&typeof r==='object'&&'message'in r?r.message:r;sendErr('Unhandled rejection: '+(m||'Unknown error'),'runtime')});` +
+    `document.addEventListener('securitypolicyviolation',e=>{const dir=e.effectiveDirective||e.violatedDirective||'policy';const uri=e.blockedURI&&e.blockedURI!=='inline'&&e.blockedURI!=='eval'?' ('+e.blockedURI+')':'';sendErr('Blocked by offline isolation ['+dir+']'+uri,'csp')});` +
+    `try{const origErr=console.error;if(typeof origErr==='function'){console.error=function(...args){try{const s=args.map(a=>{if(a instanceof Error)return a.message;if(typeof a==='string')return a;try{return JSON.stringify(a)}catch{return String(a)}}).join(' ');if(s)sendErr(s,'runtime')}catch{}return origErr.apply(this,args)}}}catch{}` +
     `window.addEventListener('DOMContentLoaded',()=>{report();if(typeof ResizeObserver!=='undefined'&&document.body){new ResizeObserver(report).observe(document.body)}});` +
     `window.addEventListener('load',report);` +
     `})()</script>`;
@@ -112,6 +160,61 @@ export function prepareWidgetHtml(
   return `<!doctype html><html><head>${injectedHead}</head><body>${sanitized}</body></html>`;
 }
 
+/** Validates and bounds an untrusted element/region selection payload from an iframe bridge. */
+export function parseRegionSelection(raw: unknown): WidgetRegionSelection | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const s = raw as Record<string, unknown>;
+  const mode = s.mode === 'element' || s.mode === 'region' ? s.mode : undefined;
+  const clampPct = (v: unknown) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v * 10) / 10)) : undefined;
+  const x = clampPct(s.x);
+  const y = clampPct(s.y);
+  const width = clampPct(s.width);
+  const height = clampPct(s.height);
+  if (!mode || x === undefined || y === undefined || width === undefined || height === undefined) return undefined;
+  const strClip = (v: unknown, max: number) =>
+    typeof v === 'string' && v.trim()
+      ? v
+          .replace(/[\x00-\x1f\x7f]+/g, ' ')
+          .trim()
+          .slice(0, max)
+      : undefined;
+  const posInt = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(10_000, Math.round(v)) : undefined);
+  const elements = Array.isArray(s.elements)
+    ? s.elements
+        .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+        .slice(0, 5)
+        .map((item) =>
+          item
+            .replace(/[\x00-\x1f\x7f]+/g, ' ')
+            .trim()
+            .slice(0, 140),
+        )
+    : undefined;
+  const selector = strClip(s.selector, 200);
+  const tag = strClip(s.tag, 40);
+  const text = strClip(s.text, 160);
+  const snippet = strClip(s.snippet, 300);
+  const pathname = strClip(s.pathname, 200);
+  const viewportWidth = posInt(s.viewportWidth);
+  const viewportHeight = posInt(s.viewportHeight);
+  return {
+    mode,
+    ...(selector ? { selector } : {}),
+    ...(tag ? { tag } : {}),
+    ...(text ? { text } : {}),
+    ...(snippet ? { snippet } : {}),
+    ...(elements?.length ? { elements } : {}),
+    ...(pathname ? { pathname } : {}),
+    x,
+    y,
+    width,
+    height,
+    ...(viewportWidth ? { viewportWidth } : {}),
+    ...(viewportHeight ? { viewportHeight } : {}),
+  };
+}
+
 /** Validates an incoming `postMessage` payload from a mounted widget iframe. */
 export function parseWidgetBridgeMessage(data: unknown, expectedChannel: string): WidgetBridgeMessage | undefined {
   if (!data || typeof data !== 'object') return undefined;
@@ -126,5 +229,121 @@ export function parseWidgetBridgeMessage(data: unknown, expectedChannel: string)
   if (d.type === 'relay-widget-propose' && typeof d.summary === 'string' && d.summary.trim()) {
     return { type: 'relay-widget-propose', channel: expectedChannel, summary: d.summary.trim().slice(0, UI_LIMITS.prefillMaxChars) };
   }
+  if (d.type === 'relay-widget-error' && typeof d.message === 'string' && d.message.trim()) {
+    const kind = d.kind === 'csp' ? 'csp' : 'runtime';
+    return {
+      type: 'relay-widget-error',
+      channel: expectedChannel,
+      message: d.message.trim().slice(0, WIDGET_ERROR_MAX_CHARS),
+      kind,
+    };
+  }
+  if (d.type === 'relay-widget-select') {
+    const selection = parseRegionSelection(d.selection);
+    if (selection) return { type: 'relay-widget-select', channel: expectedChannel, selection };
+  }
   return undefined;
+}
+
+const escapeXmlText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const indentCodeBlock = (s: string) =>
+  escapeXmlText(s)
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => '    ' + line)
+    .join('\n');
+
+const mentionPrefix = (members: readonly string[]): string => {
+  const unique = [...new Set(members.map((m) => m.trim().replace(/^@+/, '')).filter(Boolean))];
+  return unique.length ? unique.map((m) => `@${m}`).join(' ') + ' ' : '';
+};
+
+/**
+ * Formats a user-selected artifact region/element and optional note into a safe message tagging
+ * the chosen Harness Relay members. All untrusted artifact metadata and DOM data go inside the
+ * 4-space indented code block (with bare wrapper tags) so `@mentions` inside an artifact can never
+ * hijack Markdown mention routing.
+ */
+export function artifactAnnotationDraft(o: {
+  title: string;
+  version: number;
+  kind: 'html' | 'svg' | 'mermaid';
+  artifactId?: string;
+  selection: WidgetRegionSelection;
+  note: string;
+  members: readonly string[];
+  defaultPrompt: string;
+}): string {
+  const s = o.selection;
+  const x2 = Math.min(100, Math.round((s.x + s.width) * 10) / 10);
+  const y2 = Math.min(100, Math.round((s.y + s.height) * 10) / 10);
+  const details: string[] = [`Title: ${o.title}`, ...(o.artifactId ? [`ID: ${o.artifactId}`] : []), `Version: v${o.version} (${o.kind})`];
+  if (s.mode === 'element') {
+    const label = s.selector || s.tag || 'element';
+    details.push(`Target: ${label}${s.text ? ` ("${s.text}")` : ''}`);
+  } else {
+    details.push('Target: selected region');
+  }
+  const vp = s.viewportWidth && s.viewportHeight ? ` (viewport ${s.viewportWidth}x${s.viewportHeight})` : '';
+  details.push(`Area: x ${s.x}%-${x2}%, y ${s.y}%-${y2}%${vp}`);
+  if (s.elements?.length) details.push(`Elements in region: ${s.elements.join('; ')}`);
+  if (s.snippet) details.push(`Snippet: ${s.snippet}`);
+  const instruction = o.note.trim() || o.defaultPrompt;
+  const header = `${mentionPrefix(o.members)}${instruction}`;
+  return `${header}\n<artifact_annotation>\n\n${indentCodeBlock(details.join('\n'))}\n\n</artifact_annotation>`;
+}
+
+/**
+ * Formats a user's manual edit of an artifact into a safe message tagging the chosen Harness Relay
+ * members so the team can continue from the user's edited version. All untrusted metadata and code
+ * stay inside the 4-space indented code block so `@mentions` inside it can never hijack routing.
+ */
+export function artifactEditDraft(o: {
+  title: string;
+  version: number;
+  kind: 'html' | 'svg' | 'mermaid';
+  artifactId?: string;
+  edited: string;
+  note?: string;
+  members: readonly string[];
+  heading: string;
+}): string {
+  const maxChars = 12_000;
+  const body = o.edited.length > maxChars ? `${o.edited.slice(0, maxChars)}\n... (truncated, ${o.edited.length} chars total)` : o.edited;
+  const lead = o.note?.trim() || o.heading;
+  const meta = [`Title: ${o.title}`, ...(o.artifactId ? [`ID: ${o.artifactId}`] : []), `Version: v${o.version} (${o.kind})`].join('\n');
+  return `${mentionPrefix(o.members)}${lead}\n<artifact_edit>\n\n${indentCodeBlock(`${meta}\n\n${body}`)}\n\n</artifact_edit>`;
+}
+
+/** Appends a unique widget error up to `WIDGET_ERROR_MAX`. */
+export function recordWidgetError(problems: readonly WidgetErrorItem[], error: WidgetErrorItem): WidgetErrorItem[] {
+  if (problems.length >= WIDGET_ERROR_MAX || problems.some((p) => p.message === error.message)) return [...problems];
+  return [...problems, error];
+}
+
+/**
+ * Formats captured canvas errors into a safe composer draft for the authoring member (never auto-sent).
+ * Escapes tags and indents as Markdown code so `@mentions` inside diagnostics cannot address other members.
+ */
+export function widgetErrorDraft(heading: string, title: string, issues: readonly WidgetErrorItem[], agentName?: string): string {
+  const output = [title, ...issues.map((i) => i.message)].join('\n').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const lines = output
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => '    ' + line)
+    .join('\n');
+  return `${agentName ? '@' + agentName + ' ' : ''}${heading}\n<canvas_errors>\n\n${lines}\n\n</canvas_errors>`;
+}
+
+/** Cross-platform safe filename for downloading an artifact (`title` + `.ext`). */
+export function artifactFilename(title: string, ext: string): string {
+  const cleanExt = ext.replace(/^\.+/, '').toLowerCase() || 'txt';
+  const base = title
+    .trim()
+    .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, '-')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '')
+    .slice(0, 64);
+  return `${base || 'interactive-view'}.${cleanExt}`;
 }

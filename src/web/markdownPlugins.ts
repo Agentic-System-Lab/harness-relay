@@ -165,7 +165,7 @@ export function remarkRelay({
 }
 
 export const rehypePlugins: PluggableList = [
-  [rehypeHighlight, { detect: false, ignoreMissing: true, plainText: ['mermaid', 'math', 'relay-ui', 'relay-html'] }],
+  [rehypeHighlight, { detect: false, ignoreMissing: true, plainText: ['mermaid', 'math', 'svg', 'relay-ui', 'relay-html'] }],
   rehypeCellLabels,
 ];
 
