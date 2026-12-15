@@ -157,10 +157,13 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
       ...overrides,
     });
 
+  /** Single-quote a path for POSIX shell syntax so Windows backslashes (and spaces) stay literal. */
+  const shQuote = (p: string) => `'${p.replace(/'/g, "'\\''")}'`;
+
   it('allows workspace-contained file reads and searches when unsandboxed', () => {
     expect(check('cat README.md')).toBe(true);
     expect(check('cat src/app.ts')).toBe(true);
-    expect(check(`cat ${join(extra, 'lib.ts')}`)).toBe(true);
+    expect(check(`cat ${shQuote(join(extra, 'lib.ts'))}`)).toBe(true);
     expect(check('head -n 20 src/app.ts | wc -l')).toBe(true);
     expect(check("sed -n '1,10p' src/app.ts")).toBe(true);
     expect(check('rg -n export src')).toBe(true);
@@ -180,13 +183,13 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
   });
 
   it('blocks escapes outside readable roots, protected paths, ..-prefixed names in protected dirs, and recursive traversal over protected subtrees', () => {
-    expect(check(`cat ${join(outside, 'secret.txt')}`)).toBe(false);
+    expect(check(`cat ${shQuote(join(outside, 'secret.txt'))}`)).toBe(false);
     expect(check('cat ../outside/secret.txt')).toBe(false);
     expect(check('cat /etc/passwd')).toBe(false);
     expect(check('ls /etc')).toBe(false);
     expect(check('cat data/relay.db')).toBe(false);
-    expect(check(`cat ${protectedInWork}`)).toBe(false);
-    expect(check(`cat ${join(protectedOutside, 'Cookies')}`)).toBe(false);
+    expect(check(`cat ${shQuote(protectedInWork)}`)).toBe(false);
+    expect(check(`cat ${shQuote(join(protectedOutside, 'Cookies'))}`)).toBe(false);
     // `..`-prefixed filenames inside a protected directory must stay blocked (MEDIUM-6).
     expect(check('cat data/..secret', { protectedPaths: [protectedDirInWork] })).toBe(false);
     // Recursive readers over `.` would traverse `data/relay.db`, which is protected.
@@ -401,7 +404,7 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
         expect(await decideFor(cli, 'read-only', cmd), `${cli} read-only ${cmd}`).toBe(false);
       }
       if (cli === 'cursor' || cli === 'antigravity') {
-        const outsideCmd = `cat ${join(outside, 'secret.txt')}`;
+        const outsideCmd = `cat '${join(outside, 'secret.txt').replace(/'/g, "'\\''")}'`;
         expect(await decideFor(cli, 'read-only', outsideCmd), `${cli} read-only outside`).toBe(false);
         expect(await decideFor(cli, 'edit', outsideCmd), `${cli} edit outside`).toBe(false);
         expect(await decideFor(cli, 'edit', 'npm test'), `${cli} edit npm test`).toBe(false);

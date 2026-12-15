@@ -913,16 +913,28 @@ describe('what a Goose tool call is', () => {
     ['shell', { command: 'cat a.txt' }, { kind: 'read', command: undefined }],
     ['shell', {}, { kind: 'execute' }],
   ])('%s %j', (tool, rawInput, expected) => {
-    expect(gooseCallInfo({ kind: 'other', title: tool, rawInput }, { _meta: { goose: { toolCall: { toolName: tool } } } })).toMatchObject({
+    expect(
+      gooseCallInfo({ kind: 'other', title: tool, rawInput }, { _meta: { goose: { toolCall: { toolName: tool } } } }, 'linux'),
+    ).toMatchObject({
       tool,
       ...expected,
     });
   });
 
+  it('keeps shell read-only commands as execute on native Windows (fail closed)', () => {
+    expect(
+      gooseCallInfo(
+        { kind: 'other', title: 'shell', rawInput: { command: 'cat a.txt' } },
+        { _meta: { goose: { toolCall: { toolName: 'shell' } } } },
+        'win32',
+      ),
+    ).toMatchObject({ tool: 'shell', kind: 'execute', command: 'cat a.txt' });
+  });
+
   it('decides under each permission, and asks the user with the right card', () => {
-    const info = (tool: string, rawInput: Record<string, unknown>) => {
+    const info = (tool: string, rawInput: Record<string, unknown>, platform: NodeJS.Platform = 'linux') => {
       const call: AcpToolCall = { toolCallId: 'c', kind: 'other', title: `${tool} · x`, rawInput };
-      return acpCallInfo(call, (c) => gooseCallInfo(c, { _meta: { goose: { toolCall: { toolName: tool } } } }));
+      return acpCallInfo(call, (c) => gooseCallInfo(c, { _meta: { goose: { toolCall: { toolName: tool } } } }, platform));
     };
     const cases: [string, Record<string, unknown>, Permission, boolean][] = [
       ['shell', { command: 'cat hello.txt' }, 'read-only', true],
@@ -942,9 +954,13 @@ describe('what a Goose tool call is', () => {
       ['shell', { command: 'git push' }, 'full', true],
     ];
     for (const [tool, input, permission, allowed] of cases) {
-      const decision = withLang('en', () => acpPermissionDecision(permission, info(tool, input), 'Goose'));
+      const decision = withLang('en', () => acpPermissionDecision(permission, info(tool, input), 'Goose', 'linux'));
       expect([tool, input, permission, decision.allow]).toEqual([tool, input, permission, allowed]);
     }
+    expect(
+      withLang('en', () => acpPermissionDecision('read-only', info('shell', { command: 'cat hello.txt' }, 'win32'), 'Goose', 'win32'))
+        .allow,
+    ).toBe(false);
     expect(acpApprovalRequest(info('shell', { command: 'git push origin main' }), 'edit')).toEqual({
       kind: 'command',
       detail: 'git push origin main',
