@@ -1018,7 +1018,8 @@ describe('ACP pieces', () => {
     const info = (kind: string, rawInput: Record<string, any> = {}) => acpCallInfo({ kind, title: kind, rawInput });
     expect(acpPermissionDecision('read-only', info('read'), 'X')).toEqual({ allow: true });
     expect(acpPermissionDecision('read-only', info('fetch', { url: 'https://example.com' }), 'X')).toEqual({ allow: true });
-    expect(acpPermissionDecision('read-only', info('execute', { command: 'ls' }), 'X').allow).toBe(false);
+    expect(acpPermissionDecision('read-only', info('execute', { command: 'ls' }), 'X', 'linux').allow).toBe(true);
+    expect(acpPermissionDecision('read-only', info('execute', { command: 'touch x' }), 'X', 'linux').allow).toBe(false);
     expect(acpPermissionDecision('read-only', info('edit'), 'X').allow).toBe(false);
     expect(acpPermissionDecision('read-only', info('switch_mode'), 'X').allow).toBe(false);
     expect(acpPermissionDecision('edit', info('execute', { command: 'npm publish' }), 'X').allow).toBe(false);

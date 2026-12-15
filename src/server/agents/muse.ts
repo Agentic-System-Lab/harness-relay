@@ -32,6 +32,7 @@ import type { HookHandler, HookProgram } from '../gateway';
 import { HOOK_WAIT, commandHookHandler, shellWords, type HookResult, type TurnHooks } from '../hooks';
 import { t } from '../i18n';
 import { isPublishCommand } from '../commands';
+import { allowReadOnlyCommand } from '../readOnlyCommand';
 import { runProcess, tail } from '../process';
 import { patternPath, agentProtectedReads, realPath } from '../protect';
 import { DATA_DIR, MUSE_HOME_ENV, MUSE_KEY_ONLY_ENV } from '../settings';
@@ -788,6 +789,7 @@ export function musePermissionDecision(
   cwd: string,
   addDirs: readonly string[] = [],
   protectedPaths: readonly string[] = [],
+  platform: NodeJS.Platform = process.platform,
 ): MuseDecision {
   if (permission === 'full') return { run: 'allow' };
   const paths = musePaths(call);
@@ -795,7 +797,20 @@ export function musePermissionDecision(
   if (isWeb(call)) return { run: 'allow' };
   // A command's network: every host it would reach is the user's to allow, as Claude Code's sandbox asks.
   if (call.network && isCommand(call)) return { run: 'ask' };
-  if (isCommand(call)) return permission === 'edit' && !isPublishCommand(museCommand(call)) ? { run: 'allow' } : { run: 'ask' };
+  if (isCommand(call)) {
+    if (permission === 'edit' && !isPublishCommand(museCommand(call))) return { run: 'allow' };
+    const command = typeof call.rawInput?.command === 'string' ? call.rawInput.command : undefined;
+    if (
+      permission === 'read-only' &&
+      call.name !== 'bash_input' &&
+      call.name !== 'powershell' &&
+      call.name !== 'powershell_input' &&
+      allowReadOnlyCommand({ command, permission, sandboxed: true, network: Boolean(call.network), shell: 'posix', platform })
+    ) {
+      return { run: 'allow' };
+    }
+    return { run: 'ask' };
+  }
   if (isRead(call) && paths.length) return { run: 'allow' };
   if (permission === 'edit' && isWrite(call) && paths.length) {
     const fine = paths.every((path) => {

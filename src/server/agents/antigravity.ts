@@ -7,6 +7,7 @@ import type { Permission } from '../../shared/types';
 import { t } from '../i18n';
 import { converse, runProcess, runSync, tail } from '../process';
 import { agentProtectedReads, realPath } from '../protect';
+import { allowReadOnlyCommand, extractCommandCwd } from '../readOnlyCommand';
 import { googleOwnModel } from '../roleGuides';
 import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_KEY_ONLY_ENV } from '../settings';
 import {
@@ -752,6 +753,9 @@ export function antigravityPermissionDecision(
   addDirs: readonly string[] = [],
   protectedPaths: readonly string[] = [],
   guard?: WriteGuard,
+  readDirs: readonly string[] = [],
+  attachmentsDir?: string,
+  platform: NodeJS.Platform = process.platform,
 ): AntigravityDecision {
   if (permission === 'full') return { run: 'allow' };
   // Every path it names: a move or a call with several locations is about all of them.
@@ -761,6 +765,25 @@ export function antigravityPermissionDecision(
   if (isWrite(call) && paths.some((path) => isGuarded(guard, resolve(cwd, path)))) return { run: 'refuse', reason: t().guardRefused };
   if (isWeb(call)) return { run: 'allow' };
   if (isRead(call)) return { run: 'allow' };
+  if (call.kind === 'execute' || call.name === 'run_command') {
+    const rawCmd = call.rawInput?.CommandLine ?? call.rawInput?.command;
+    const command = typeof rawCmd === 'string' && rawCmd ? rawCmd : undefined;
+    if (
+      allowReadOnlyCommand({
+        command,
+        permission,
+        sandboxed: false,
+        shell: 'posix',
+        cwd,
+        commandCwd: extractCommandCwd(call.rawInput),
+        readRoots: [...addDirs, ...readDirs, ...(attachmentsDir ? [attachmentsDir] : [])],
+        protectedPaths,
+        platform,
+      })
+    ) {
+      return { run: 'allow' };
+    }
+  }
   if (permission === 'edit' && isWrite(call) && paths.length) {
     const fine = paths.every((path) => {
       const dir = [cwd, ...addDirs].find((d) => within(cwd, path, d));
@@ -1140,7 +1163,16 @@ async function antigravityTurn(o: RunOptions, runDir: string): Promise<RunResult
     if (method !== 'session/request_permission') throw new RpcError(-32601, `${method} is not supported`);
     const options: { optionId: string; kind: string }[] = Array.isArray(params?.options) ? params.options : [];
     const call = (params?.toolCall ?? {}) as AntigravityToolCall;
-    const verdict = antigravityPermissionDecision(o.permission, call, o.cwd, o.addDirs, protectedPaths, o.guard);
+    const verdict = antigravityPermissionDecision(
+      o.permission,
+      call,
+      o.cwd,
+      o.addDirs,
+      protectedPaths,
+      o.guard,
+      o.readDirs,
+      o.attachmentsDir,
+    );
     let decision: AcpDecision;
     let label = `${t().antigravityRefused}${t().antigravityEndsTurn}`;
     if (verdict.run === 'allow') decision = { allow: true };

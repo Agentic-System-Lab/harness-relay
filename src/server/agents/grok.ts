@@ -23,6 +23,7 @@ import { basename, dirname, join } from 'node:path';
 import { endpointEffort, PROVIDER_LABEL, type NativeOnPart, type NativePart, type Permission } from '../../shared/types';
 import { endpointKeyEnv, endpointRunModel, ENDPOINT_KEY_ENV } from '../backends';
 import { isPublishCommand } from '../commands';
+import { allowReadOnlyCommand } from '../readOnlyCommand';
 import { runProcess, tail } from '../process';
 import { commandPaths, patternPath, agentProtectedReads, realPath, relayTmpDir } from '../protect';
 import {
@@ -834,12 +835,23 @@ export type GrokDecision =
   | { allow: false; reason: string; label: string };
 
 /** Whether to approve a tool call grok asks about under this conversation's permission. */
-export function grokPermissionDecision(permission: Permission, call: GrokToolCall): GrokDecision {
+export function grokPermissionDecision(
+  permission: Permission,
+  call: GrokToolCall,
+  platform: NodeJS.Platform = process.platform,
+): GrokDecision {
   if (permission === 'full') return { allow: true };
   const tool = String(call._meta?.['x.ai/tool']?.name ?? '');
   const what = call.title || tool || 'this tool call';
   if (permission === 'read-only') {
     if (call.kind === 'fetch' || tool === 'web_fetch' || tool === 'web_search') return { allow: true };
+    const command = typeof call.rawInput?.command === 'string' ? call.rawInput.command : undefined;
+    if (
+      (call.kind === 'execute' || command !== undefined) &&
+      allowReadOnlyCommand({ command, permission, sandboxed: true, shell: 'posix', platform })
+    ) {
+      return { allow: true };
+    }
     return {
       allow: false,
       reason:

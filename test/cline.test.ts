@@ -599,7 +599,8 @@ describe('its tool calls', () => {
     expect(decide('read-only', 'search_codebase: x', 'search', { queries: ['x'] })).toBe(true);
     expect(decide('read-only', 'fetch_web_content: x', 'fetch', { requests: [{ url: 'https://e.x' }] })).toBe(true);
     expect(decide('read-only', 'skills: s', 'other', { skill: 's' })).toBe(true);
-    expect(decide('read-only', 'run_commands: ls', 'execute', { commands: ['ls'] })).toBe(false);
+    expect(decide('read-only', 'run_commands: ls', 'execute', { commands: ['ls'] })).toBe(process.platform !== 'win32');
+    expect(decide('read-only', 'run_commands: npm test', 'execute', { commands: ['npm test'] })).toBe(false);
     expect(decide('read-only', 'apply_patch: x', 'other', { input: '*** Update File: /p/a' })).toBe(false);
     expect(decide('read-only', 'relayecho__relay_echo: x', 'other', { text: 'x' })).toBe(false);
     expect(decide('edit', 'apply_patch: x', 'other', { input: '*** Update File: /p/a' })).toBe(true);
@@ -1023,11 +1024,18 @@ describe('a whole turn, replayed from the real CLI', () => {
     'answers a pending permission request cancelled when stopped, so the turn ends at once',
     async () => {
       let asked = 0;
-      const r = run({ FAKE_CLINE_FIXTURE: fixture('cancel-during-permission-openai') }, { permission: 'read-only' }, () => {
+      const r = run({}, { permission: 'read-only' }, () => {
         asked++;
         setTimeout(() => r.abort.abort(), 50);
         return new Promise<ApprovalAnswer>(() => undefined); // the user never answers
       });
+      mkdirSync(r.home, { recursive: true });
+      const askFixture = join(r.home, 'cancel-during-permission.jsonl');
+      writeFileSync(
+        askFixture,
+        readFileSync(fixture('cancel-during-permission-openai'), 'utf8').replaceAll('echo waiting', 'touch waiting'),
+      );
+      r.o.env.FAKE_CLINE_FIXTURE = askFixture;
       const t0 = Date.now();
       await expect(acpTurn(r.o, clineAcp, deps())).rejects.toMatchObject({ aborted: true });
       expect(asked).toBe(1);

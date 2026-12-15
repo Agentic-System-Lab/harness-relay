@@ -56,14 +56,27 @@ import { relayTmpDir } from '../src/server/protect';
 const CWD = '/work/app';
 
 describe('cursor permission policy (no sandbox)', () => {
-  it('read-only: runs web fetches and searches and reads, asks about everything else', () => {
+  it('read-only: runs web fetches, searches, reads and workspace read-only commands, asks about everything else', () => {
     expect(cursorPermissionDecision('read-only', { kind: 'fetch', title: 'Fetch https://example.com' }, CWD).allow).toBe(true);
     expect(
       cursorPermissionDecision('read-only', { kind: 'search', title: 'Web search: vitest', toolCallId: 'web_search_0' }, CWD).allow,
     ).toBe(true);
     expect(cursorPermissionDecision('read-only', { kind: 'read', title: 'Read `/etc/hosts`' }, CWD).allow).toBe(true);
+    expect(
+      cursorPermissionDecision(
+        'read-only',
+        { kind: 'execute', title: '`ls`', rawInput: { command: 'ls' } },
+        CWD,
+        [],
+        [],
+        [],
+        undefined,
+        'linux',
+      ).allow,
+    ).toBe(true);
     for (const call of [
-      { kind: 'execute', title: '`ls`', rawInput: { command: 'ls' } },
+      { kind: 'execute', title: '`npm test`', rawInput: { command: 'npm test' } },
+      { kind: 'execute', title: '`cat /etc/hosts`', rawInput: { command: 'cat /etc/hosts' } },
       { kind: 'edit', title: 'Write /work/app/x.txt' },
       { kind: 'edit', title: 'Delete `/work/app/x.txt`' },
       { kind: 'other', title: 'github: create_issue' },

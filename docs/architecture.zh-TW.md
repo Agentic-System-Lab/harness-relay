@@ -632,6 +632,21 @@ CLI 有這種上限時（`src/shared/types.ts` 的 `AGENT_LIMITS`），成員可
 
 完全存取以外，不論帳號的開關怎麼設，Codex、Grok、OpenCode、OpenHands 與 Cline 的 subagent 都會關閉（`SUBAGENTS_FULL_ACCESS_ONLY`；各自的原因與做法見 [Subagent 與 workflow](#subagent-與-workflow)）。其他 CLI 的 subagent 以啟動它的 agent 的權限與詢問方式執行。
 
+#### 純讀檔 shell 指令
+
+在完全存取以下（**唯讀**、**允許修改檔案**與**替我核准**，後者以 `edit` 執行 CLI），由單一共用規則 `src/server/readOnlyCommand.ts` 的 `allowReadOnlyCommand()`（對應 `bend/permissions.bend` 的 `allow_read_only_command` 並於 `PROOF.bend` 證明）統一放行純讀檔 POSIX shell 指令（`cat`、`head`、`tail`、`ls`、`rg`、`grep`、`find`、`wc`、`stat`、`diff`、`tree`、`jq`、`sed -n '<N>[,<M>|$]p'` 等，嚴格限定旗標白名單，且禁止重導向、展開、萬用字元、子 shell、賦值與包裝指令），不再向使用者彈出核准卡片，也不必在「替我核准」送交首席成員審查。`git` 刻意排除在外，因 `.git/config` 可能觸發外部程式（`core.fsmonitor`、diff 驅動、別名）。跳出沙箱的請求（`outsideSandbox`）、網路連線檢查（`network`）與非 POSIX／Windows shell 一律不會自動放行。對於沒有作業系統沙箱的 CLI（Cursor、Antigravity），每個檔案／目錄引數（與任何單指令 `cwd` 覆寫）都必須解析於本回合可讀根目錄（`cwd`、`addDirs`、`readDirs`、`attachmentsDir`）之內、不在受保護路徑內、不可透過跳出或懸空的符號連結，亦禁止間接檔案清單與追蹤符號連結的旗標；遞迴走訪時，目標目錄下也不可包含受保護路徑。
+
+| 入口點 | 檔案 | `allowReadOnlyCommand()` 的套用方式 |
+| --- | --- | --- |
+| Claude Code | `src/server/agents/claude.ts`（`claudeAutoAllowsReadOnly`） | 在 `read-only`、`edit`、`auto` 自動放行沙箱內的 POSIX `Bash` 純讀檔指令（`!outsideSandbox`）；`PowerShell`、`SandboxNetworkAccess` 與跳出沙箱仍會詢問 |
+| Codex | `src/server/agents/codex.ts` | 一般唯讀指令原就在 OS 沙箱內免問執行；透過 `requestApproval` 升級到沙箱外的請求絕不自動放行 |
+| Grok | `src/server/agents/grok.ts`（`grokPermissionDecision`） | 在 `read-only` 自動放行沙箱內純讀檔指令（`edit`／`auto` 原已放行非發佈指令） |
+| Cursor | `src/server/agents/cursor.ts`（`cursorPermissionDecision`） | 在 `read-only`、`edit`、`auto` 自動放行限於工作目錄內且不觸及受保護路徑的純讀檔指令（`sandboxed: false`）；越界與非讀檔指令仍會詢問 |
+| Antigravity | `src/server/agents/antigravity.ts`（`antigravityPermissionDecision`） | 在 `read-only`、`edit`、`auto` 自動放行限於工作目錄內且不觸及受保護路徑的純讀檔指令（`sandboxed: false`，僅依原始 `CommandLine`/`command`）；越界與非讀檔指令仍會詢問 |
+| Copilot | `src/server/agents/copilot.ts`（`copilotPermissionDecision`） | 在 `read-only` 自動放行沙箱內 POSIX 純讀檔指令（`edit`／`auto` 原已放行非發佈指令） |
+| Muse Code | `src/server/agents/muse.ts`（`musePermissionDecision`） | 在 `read-only` 自動放行沙箱內 POSIX `bash` 純讀檔指令（`!call.network`，絕不含 `bash_input` 與 PowerShell） |
+| 開源代理（OpenCode、Goose、Cline、OpenHands、Pi） | `src/server/agents/acpTurn.ts`（`acpPermissionDecision`）、`src/server/agents/goose.ts` | 在 `read-only` 自動放行 Relay 沙箱內的 POSIX 純讀檔指令（含 OpenHands 全唯讀批次與 Pi 的 `bash` 閘門） |
+
 #### 成員層級權限
 
 每位團隊成員皆可選填獨立的檔案權限上限（`AgentConfig.permission`：`'read-only' | 'edit' | 'full'`，存於 `conversation_agents.permission` 與 `preset_agents.permission`，schema 76）。所有回合的有效權限一律透過 `src/shared/types.ts` 中單一純函式 `effectiveMemberPermission(conv.settings.permission, agent.permission)` 計算，取 `read-only < edit < full` 之較嚴格者 `min(conv.permission, member.permission ?? conv.permission)`（對應 `bend/permissions.bend` 的 `effective_member_permission` 與 `perm_le`），並由 `effectiveMemberApprovals()` 在有效權限不是 `'edit'` 時關閉「替我核准」（`auto`）。成員**絕無法**高於對話權限；提高單一成員的有效權限（例如在 `edit` 對話中移除 `read-only` 上限）時，該成員會重設 session 並清空開源代理的狀態資料夾。在 `edit` 或 `full` 對話中設為唯讀的審查／評估成員仍可使用唯讀工具（含 `preview_observe`）並檢視隊友的 diff，但無法修改檔案。

@@ -93,14 +93,20 @@ describe('Antigravity permission policy (it has no sandbox Harness Relay uses)',
     rawInput: { Path: path, Content: 'x' },
     locations: [{ path }],
   });
-  const command: AntigravityToolCall = {
+  const readCmd: AntigravityToolCall = {
     name: 'run_command',
     kind: 'execute',
     title: 'ls',
     rawInput: { CommandLine: 'ls', toolSummary: 'List' },
   };
+  const command: AntigravityToolCall = {
+    name: 'run_command',
+    kind: 'execute',
+    title: 'npm test',
+    rawInput: { CommandLine: 'npm test', toolSummary: 'Run tests' },
+  };
 
-  it('read-only: runs reads (inside the working directory or not) and web searches, asks about writes, commands and anything else', () => {
+  it('read-only: runs reads, web searches and workspace read-only commands, asks about writes, other commands and anything else', () => {
     expect(antigravityPermissionDecision('read-only', read('/work/app/a.ts'), CWD)).toEqual({ run: 'allow' });
     expect(antigravityPermissionDecision('read-only', read('/etc/hosts'), CWD)).toEqual({ run: 'allow' });
     expect(
@@ -110,6 +116,22 @@ describe('Antigravity permission policy (it has no sandbox Harness Relay uses)',
         CWD,
       ),
     ).toEqual({ run: 'allow' });
+    expect(antigravityPermissionDecision('read-only', readCmd, CWD, [], [], undefined, [], undefined, 'linux')).toEqual({
+      run: 'allow',
+    });
+    expect(
+      antigravityPermissionDecision(
+        'read-only',
+        { name: 'run_command', kind: 'execute', title: 'cat /etc/hosts', rawInput: { CommandLine: 'cat /etc/hosts' } },
+        CWD,
+        [],
+        [],
+        undefined,
+        [],
+        undefined,
+        'linux',
+      ),
+    ).toEqual({ run: 'ask' });
     expect(antigravityPermissionDecision('read-only', write('/work/app/a.ts'), CWD)).toEqual({ run: 'ask' });
     expect(antigravityPermissionDecision('read-only', command, CWD)).toEqual({ run: 'ask' });
     expect(
@@ -174,6 +196,7 @@ describe('Antigravity permission policy (it has no sandbox Harness Relay uses)',
       expect(antigravityPermissionDecision('edit', write(`/work/app/${p}`), CWD), p).toEqual({ run: 'ask' });
     }
     expect(antigravityPermissionDecision('edit', write('/work/app/.git/objects/ab/cd'), CWD)).toEqual({ run: 'allow' });
+    expect(antigravityPermissionDecision('edit', readCmd, CWD, [], [], undefined, [], undefined, 'linux')).toEqual({ run: 'allow' });
     expect(antigravityPermissionDecision('edit', command, CWD)).toEqual({ run: 'ask' });
   });
 
@@ -247,8 +270,8 @@ describe('Antigravity permission policy (it has no sandbox Harness Relay uses)',
   it('describes what it asks about: a command runs outside any sandbox once allowed, and a write says why it asks', () => {
     expect(antigravityApprovalRequest('edit', command, CWD)).toEqual({
       kind: 'command',
-      detail: 'ls',
-      reason: 'List',
+      detail: 'npm test',
+      reason: 'Run tests',
       outsideSandbox: true,
     });
     expect(antigravityApprovalRequest('edit', write('/elsewhere/x.ts'), CWD)).toEqual({
@@ -884,11 +907,8 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
       ['model', 'gemini-3.8-flash'],
       ['thought_level', 'high'],
     ]);
-    // Commands asked (they run outside any sandbox), the write in the working directory ran without asking.
-    expect(r.approvals).toEqual([
-      { kind: 'command', detail: 'ls', reason: 'List the files', outsideSandbox: true },
-      { kind: 'command', detail: 'false', reason: 'Fail on purpose', outsideSandbox: true },
-    ]);
+    // Non-read commands asked (they run outside any sandbox); workspace read-only `ls` and the write in the working directory ran without asking.
+    expect(r.approvals).toEqual([{ kind: 'command', detail: 'false', reason: 'Fail on purpose', outsideSandbox: true }]);
     const answers = r
       .log()
       .filter((l) => l.result?.outcome)
@@ -902,17 +922,19 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
 
   it('refuses once a request whose call agy reports ended as it asks, never as the user’s refusal', async () => {
     const r = run(undefined, { model: 'gemini-3.8-flash', effort: 'high' });
-    // Its first command (`ls`) reported failed as it is asked about: not asked, or its card withdrawn; the
-    // second, still live, is asked and answered as usual.
-    r.o.env.FAKE_AGY_FIXTURE = endedAfterAsk(join(FIX, 'edit.jsonl'), join(r.home, 'ended.jsonl'));
+    // Its first command (`touch x`, rewritten from `ls` so it asks) reported failed as it is asked about:
+    // not asked, or its card withdrawn; the second (`false`), still live, is asked and answered as usual.
+    const askFirst = join(r.home, 'ask-first.jsonl');
+    writeFileSync(askFirst, readFileSync(join(FIX, 'edit.jsonl'), 'utf8').replaceAll('"ls"', '"touch x"'));
+    r.o.env.FAKE_AGY_FIXTURE = endedAfterAsk(askFirst, join(r.home, 'ended.jsonl'));
     const asked: { detail?: string; signal: AbortSignal }[] = [];
     r.o.requestApproval = (req, signal) => {
       asked.push({ detail: req.detail, signal: signal! });
-      if (req.detail !== 'ls') return Promise.resolve({ allow: true });
+      if (req.detail !== 'touch x') return Promise.resolve({ allow: true });
       return new Promise((resolve) => signal!.addEventListener('abort', () => resolve({ allow: false })));
     };
     await withLang('en', () => antigravityRunner.run(r.o)).catch(() => undefined);
-    expect(asked.filter((a) => a.detail === 'ls').every((a) => a.signal.aborted)).toBe(true);
+    expect(asked.filter((a) => a.detail === 'touch x').every((a) => a.signal.aborted)).toBe(true);
     expect(asked.map((a) => a.detail)).toContain('false');
     expect(r.log().find((l) => l.result?.outcome)!.result).toEqual({ outcome: { outcome: 'selected', optionId: 'deny' } });
     const declined = withLang('en', () => t().approvalDeclined);

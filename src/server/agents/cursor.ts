@@ -8,6 +8,7 @@ import { t } from '../i18n';
 import { runProcess, tail } from '../process';
 import { cursorEffortOption, cursorOptionValues } from '../models';
 import { patternPath, agentProtectedReads, realPath, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
+import { allowReadOnlyCommand, extractCommandCwd } from '../readOnlyCommand';
 import {
   JsonRpcConnection,
   RpcError,
@@ -287,9 +288,29 @@ export function cursorPermissionDecision(
   call: CursorToolCall,
   cwd: string,
   addDirs: readonly string[] = [],
+  protectedPaths: readonly string[] = [],
+  readDirs: readonly string[] = [],
+  attachmentsDir?: string,
+  platform: NodeJS.Platform = process.platform,
 ): AcpDecision {
   if (permission === 'full') return { allow: true };
   if (isWeb(call) || call.kind === 'read') return { allow: true };
+  if (
+    call.kind === 'execute' &&
+    allowReadOnlyCommand({
+      command: cursorCommand(call),
+      permission,
+      sandboxed: false,
+      shell: 'posix',
+      cwd,
+      commandCwd: extractCommandCwd(call.rawInput),
+      readRoots: [...addDirs, ...readDirs, ...(attachmentsDir ? [attachmentsDir] : [])],
+      protectedPaths,
+      platform,
+    })
+  ) {
+    return { allow: true };
+  }
   // A delete in any of the conversation's working directories (each has the same access as `cwd`).
   if (permission === 'edit' && isDelete(call)) {
     const path = cursorPath(call);
@@ -727,7 +748,7 @@ export const cursorRunner: AgentRunner = {
       throw new AgentRunError(t().cursorConfigFailed((err as Error).message));
     }
     try {
-      return await cursorTurn(o, run.dir);
+      return await cursorTurn(o, run.dir, deny);
     } finally {
       run.done();
     }
@@ -735,7 +756,7 @@ export const cursorRunner: AgentRunner = {
 };
 
 /** One Cursor turn over ACP, with `configDir` as its config folder. */
-async function cursorTurn(o: RunOptions, configDir: string): Promise<RunResult> {
+async function cursorTurn(o: RunOptions, configDir: string, protectedPaths: readonly string[]): Promise<RunResult> {
   let child: ChildProcess | undefined;
   let sessionId: string | undefined;
   let userAborted = false;
@@ -774,7 +795,7 @@ async function cursorTurn(o: RunOptions, configDir: string): Promise<RunResult> 
     const asked = (params?.toolCall ?? {}) as CursorToolCall;
     const known = asked.toolCallId ? updates.call(asked.toolCallId) : undefined;
     const call: CursorToolCall = { ...known, ...asked, rawInput: asked.rawInput ?? known?.rawInput, kind: asked.kind ?? known?.kind };
-    let decision = cursorPermissionDecision(o.permission, call, o.cwd, o.addDirs);
+    let decision = cursorPermissionDecision(o.permission, call, o.cwd, o.addDirs, protectedPaths, o.readDirs, o.attachmentsDir);
     let label = t().cursorRefused;
     if (!decision.allow && o.requestApproval) {
       // Not asked, or withdrawn, when the CLI withdrew it (no answer goes) or reported its call ended:

@@ -6,10 +6,21 @@ import { prepareProjectInputs, ProjectInputReaders } from '../src/server/project
 import { StartClaims } from '../src/server/durableRuns';
 import { projectInputsRoot, protectedReads, agentProtectedReads, realPath, signInFolders } from '../src/server/protect';
 import { CLAUDE_PROVIDER_SWITCHES, MODEL_KEY_VARS, ownKeyVars, type SignInProvider } from '../src/server/agentEnv';
-import { claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } from '../src/server/agents/claude';
+import { claudeAutoAllowsReadOnly, claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } from '../src/server/agents/claude';
+import { antigravityPermissionDecision } from '../src/server/agents/antigravity';
+import { cursorPermissionDecision } from '../src/server/agents/cursor';
+import { grokPermissionDecision } from '../src/server/agents/grok';
+import { musePermissionDecision } from '../src/server/agents/muse';
+import { acpPermissionDecision } from '../src/server/agents/acpTurn';
+import { allowReadOnlyCommand } from '../src/server/readOnlyCommand';
 import { codexProfile } from '../src/server/agents/codex';
 import { CLINE_SUBAGENT_TOOLS, clineGlobalSettings } from '../src/server/agents/cline';
-import { COPILOT_CREDIT_LIMIT_FROM, copilotProtectedPaths, copilotTurnStarts } from '../src/server/agents/copilot';
+import {
+  COPILOT_CREDIT_LIMIT_FROM,
+  copilotPermissionDecision,
+  copilotProtectedPaths,
+  copilotTurnStarts,
+} from '../src/server/agents/copilot';
 import { runProtectedPaths, runners } from '../src/server/agents/index';
 import { versionBefore } from '../src/shared/cliVersions';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
@@ -4377,5 +4388,142 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                     const appearances = sections.flatMap((s) => s.items.map((item) => s.key));
                     expect(appearances).toEqual(bucket ? [bucket.key] : []);
                   }
+  });
+
+  it('cross-checks allowReadOnlyCommand and CLI adapter entry points exhaustively against permissions.bend', async () => {
+    const permMod = await load('permissions');
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-rocmd-')));
+    const work = join(root, 'work');
+    const secret = join(root, 'secret');
+    mkdirSync(work, { recursive: true });
+    mkdirSync(secret, { recursive: true });
+    writeFileSync(join(work, 'a.txt'), 'ok');
+    writeFileSync(join(secret, 'key.txt'), 'nope');
+    try {
+      const bools = [false, true] as const;
+      for (const outsideSandbox of bools)
+        for (const network of bools)
+          for (const posixNonWin of bools)
+            for (const isReadOnly of bools)
+              for (const sandboxed of bools)
+                for (const pathsContained of bools) {
+                  const command = isReadOnly ? (pathsContained ? 'cat a.txt' : `cat ${join(secret, 'key.txt')}`) : 'touch a.txt';
+                  const actual = allowReadOnlyCommand({
+                    command,
+                    permission: 'read-only',
+                    sandboxed,
+                    outsideSandbox,
+                    network,
+                    shell: posixNonWin ? 'posix' : 'other',
+                    cwd: work,
+                    protectedPaths: [secret],
+                    platform: posixNonWin ? 'linux' : 'win32',
+                  });
+                  const bend = permMod.allow_read_only_command!(
+                    outsideSandbox,
+                    network,
+                    posixNonWin,
+                    isReadOnly,
+                    sandboxed,
+                    pathsContained,
+                  );
+                  expect(actual, JSON.stringify({ outsideSandbox, network, posixNonWin, isReadOnly, sandboxed, pathsContained })).toBe(
+                    bend,
+                  );
+                }
+
+      // Cross-check real adapter entry points against the Bend model on Linux POSIX.
+      const roInWork = 'cat a.txt';
+      const roOutside = `cat ${join(secret, 'key.txt')}`;
+      const writeCmd = 'touch a.txt';
+      expect(
+        claudeAutoAllowsReadOnly(
+          'Bash',
+          { command: roInWork },
+          { permission: 'read-only', outsideSandbox: false, sandboxed: true, cwd: work, platform: 'linux' },
+        ),
+      ).toBe(permMod.allow_read_only_command!(false, false, true, true, true, true));
+      expect(
+        claudeAutoAllowsReadOnly(
+          'Bash',
+          { command: roInWork },
+          { permission: 'edit', outsideSandbox: true, sandboxed: true, cwd: work, platform: 'linux' },
+        ),
+      ).toBe(permMod.allow_read_only_command!(true, false, true, true, true, true));
+      expect(
+        cursorPermissionDecision(
+          'read-only',
+          { kind: 'execute', rawInput: { command: roInWork } },
+          work,
+          [],
+          [secret],
+          [],
+          undefined,
+          'linux',
+        ).allow,
+      ).toBe(permMod.allow_read_only_command!(false, false, true, true, false, true));
+      expect(
+        cursorPermissionDecision('edit', { kind: 'execute', rawInput: { command: roOutside } }, work, [], [secret], [], undefined, 'linux')
+          .allow,
+      ).toBe(permMod.allow_read_only_command!(false, false, true, true, false, false));
+      expect(
+        antigravityPermissionDecision(
+          'read-only',
+          { name: 'run_command', kind: 'execute', rawInput: { CommandLine: roInWork } },
+          work,
+          [],
+          [secret],
+          undefined,
+          [],
+          undefined,
+          'linux',
+        ).run === 'allow',
+      ).toBe(permMod.allow_read_only_command!(false, false, true, true, false, true));
+      expect(
+        antigravityPermissionDecision(
+          'edit',
+          { name: 'run_command', kind: 'execute', rawInput: { CommandLine: roOutside } },
+          work,
+          [],
+          [secret],
+          undefined,
+          [],
+          undefined,
+          'linux',
+        ).run === 'allow',
+      ).toBe(permMod.allow_read_only_command!(false, false, true, true, false, false));
+      expect(grokPermissionDecision('read-only', { kind: 'execute', rawInput: { command: roInWork } }, 'linux').allow).toBe(
+        permMod.allow_read_only_command!(false, false, true, true, true, true),
+      );
+      expect(grokPermissionDecision('read-only', { kind: 'execute', rawInput: { command: writeCmd } }, 'linux').allow).toBe(
+        permMod.allow_read_only_command!(false, false, true, false, true, true),
+      );
+      expect(
+        copilotPermissionDecision('read-only', { kind: 'execute', rawInput: { command: roInWork } }, work, [], [secret], undefined, 'linux')
+          .run === 'allow',
+      ).toBe(permMod.allow_read_only_command!(false, false, true, true, true, true));
+      expect(
+        musePermissionDecision('read-only', { name: 'bash', kind: 'execute', rawInput: { command: roInWork } }, work, [], [secret], 'linux')
+          .run === 'allow',
+      ).toBe(permMod.allow_read_only_command!(false, false, true, true, true, true));
+      expect(
+        musePermissionDecision(
+          'read-only',
+          { name: 'bash', kind: 'execute', network: true, rawInput: { command: roInWork } },
+          work,
+          [],
+          [secret],
+          'linux',
+        ).run === 'allow',
+      ).toBe(permMod.allow_read_only_command!(false, true, true, true, true, true));
+      expect(acpPermissionDecision('read-only', { kind: 'execute', title: roInWork, command: roInWork }, 'OpenCode', 'linux').allow).toBe(
+        permMod.allow_read_only_command!(false, false, true, true, true, true),
+      );
+      expect(acpPermissionDecision('read-only', { kind: 'execute', title: writeCmd, command: writeCmd }, 'OpenCode', 'linux').allow).toBe(
+        permMod.allow_read_only_command!(false, false, true, false, true, true),
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
