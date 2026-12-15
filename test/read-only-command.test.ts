@@ -375,7 +375,7 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
         ).allow;
       }
       case 'openhands': {
-        const res = withLang('en', () => openhandsDecide(permission, { kind: 'execute', title: command, command }));
+        const res = withLang('en', () => openhandsDecide(permission, { kind: 'execute', title: command, command }, 'linux'));
         return res === undefined || res.allow;
       }
       case 'pi': {

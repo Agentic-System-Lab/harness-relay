@@ -245,6 +245,7 @@ test.describe('approvals', () => {
   });
 
   test('pure file-reading shell commands run without asking in read-only, edit, and Approve for me', async ({ page, relay }) => {
+    test.skip(process.platform === 'win32', 'POSIX read-only command auto-allow is disabled on Windows');
     for (const settings of [
       { permission: 'read-only' as const },
       { permission: 'edit' as const },
