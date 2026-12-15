@@ -13,9 +13,12 @@
  *                                                         (`obtain.ts`), records what the one checked says
  *                                                         here (`--record`), checks the new one against it
  *                                                         (`--against`), and writes the report
- *   npx tsx scripts/cli-check/ci.ts report <folder>       opens an issue only when a check found a failed
- *                                                         check or something removed, and posts that report
- *                                                         there, once. A clean check opens none
+ *   npx tsx scripts/cli-check/ci.ts report <folder>       opens (or comments on) an issue for every new
+ *                                                         version of a CLI with readable release notes,
+ *                                                         and for the others only when a check found a
+ *                                                         failed check or something removed, posting the
+ *                                                         report there once. A clean check for one of the
+ *                                                         others opens none
  *
  * Both versions run on the same system in the same way, so what differs between them is the CLI's,
  * not the system's: the shapes this repository keeps were recorded on another (docs/developer-guide.md,
@@ -28,6 +31,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHECKED_VERSIONS } from '../../src/shared/cliVersions';
 import { PROVIDERS, PROVIDER_LABEL, type Provider } from '../../src/shared/types';
+import { NOTES_SOURCES } from './changelog';
 import { runGh, type Gh } from './issues';
 import { obtain } from './obtain';
 import {
@@ -121,19 +125,39 @@ export function previousSeenRun(runs: unknown): number | undefined {
   return undefined;
 }
 
+/**
+ * Whether layer 4 can read this CLI's release notes (`NOTES_SOURCES[p].kind !== 'none'`).
+ * For these CLIs, every new version opens (or appends to) its issue so its notes are read and its
+ * checked version can move forward; the others (Grok, Cursor, Muse Code) open one only when layers 2
+ * and 3 find a failed check or something removed.
+ */
+export function hasReadableNotes(p: Provider): boolean {
+  return NOTES_SOURCES[p].kind !== 'none';
+}
+
+/**
+ * Bumped when what counts as worthy of an issue changes: an older `seen.json` without this policy
+ * drops entries whose policy widened (`hasReadableNotes`), so the next run checks them once and
+ * opens their issues, while keeping entries whose policy did not change.
+ */
+export const SEEN_POLICY = 2;
+
 /** The versions a previous run settled (`CLI_CHECK_SEEN`), or nothing when the file is missing or not one. */
 export function readSeen(path: string | undefined): Seen[] {
   if (!path || !existsSync(path)) return [];
   try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as { seen?: unknown };
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as { policy?: unknown; seen?: unknown };
     if (!Array.isArray(parsed?.seen)) return [];
+    const legacy = parsed.policy !== SEEN_POLICY;
     const out: Seen[] = [];
     for (const s of parsed.seen) {
       if (!s || typeof s !== 'object') continue;
       const cli = (s as { cli?: unknown }).cli;
       const version = (s as { version?: unknown }).version;
-      if (typeof cli === 'string' && (PROVIDERS as readonly string[]).includes(cli) && typeof version === 'string' && version)
+      if (typeof cli === 'string' && (PROVIDERS as readonly string[]).includes(cli) && typeof version === 'string' && version) {
+        if (legacy && hasReadableNotes(cli as Provider)) continue;
         out.push({ cli: cli as Provider, version });
+      }
     }
     return out;
   } catch {
@@ -146,7 +170,7 @@ export function seenText(seen: readonly Seen[]): string {
   const byCli = new Map<Provider, string>();
   for (const s of seen) if ((PROVIDERS as readonly string[]).includes(s.cli)) byCli.set(s.cli, s.version);
   const entries = PROVIDERS.filter((p) => byCli.has(p)).map((cli) => ({ cli, version: byCli.get(cli)! }));
-  return `${JSON.stringify({ seen: entries }, null, 2)}\n`;
+  return `${JSON.stringify({ policy: SEEN_POLICY, seen: entries }, null, 2)}\n`;
 }
 
 /** What `check` writes, and `report` posts. */
@@ -275,11 +299,14 @@ function verdictFor(r: Report, text: string): { lead: string; extra: string[] } 
 }
 
 /**
- * Whether a report is worth an issue. A failed check, something removed, a check that could not run
- * or did not finish, or an exit 1 the report does not explain: yes. Nothing new, only new fields, or
- * no saved shape: no. The release notes never decide it (`changelog` returns 0).
+ * Whether a report is worth an issue. Every new version of a CLI with readable release notes
+ * (`hasReadableNotes`) gets one so its notes are read and its checked version moves forward. For the
+ * others (Grok, Cursor, Muse Code), a failed check, something removed, a check that could not run or
+ * did not finish, or an exit 1 the report does not explain: yes; nothing new, only new fields, or no
+ * saved shape: no.
  */
-export function reportIsWorthy(r: Pick<Report, 'error' | 'exit' | 'text'>): boolean {
+export function reportIsWorthy(r: Pick<Report, 'error' | 'exit' | 'text'> & { cli?: Provider }): boolean {
+  if (r.cli && hasReadableNotes(r.cli)) return true;
   if (r.error) return true;
   if (r.exit === 0) return false;
   if (r.exit !== 1) return true;
@@ -303,11 +330,16 @@ export function fencedText(body: string): string | undefined {
 }
 
 /**
- * Whether a report comment already posted is worth leaving its issue open. The lines before its first
- * fence decide a comment this workflow wrote; an older comment is read from that fence. A marker with
- * no report stays open: there is nothing to classify it by.
+ * Whether a report comment already posted is worth leaving its issue open. A CLI with readable
+ * release notes (`hasReadableNotes`) always stays open until its checked version catches up (or it
+ * is closed by hand). For the others, the lines before the first fence decide a comment this
+ * workflow wrote; an older comment is read from that fence. A marker with no report stays open:
+ * there is nothing to classify it by.
  */
-export function commentIsWorthy(body: string): boolean {
+export function commentIsWorthy(body: string, cli?: Provider): boolean {
+  const markerProvider = /<!-- cli-check-report provider=([a-z]+) version=\S+ -->/.exec(body)?.[1];
+  const provider = cli ?? ((PROVIDERS as readonly string[]).includes(markerProvider ?? '') ? (markerProvider as Provider) : undefined);
+  if (provider && hasReadableNotes(provider)) return true;
   const head = body.split(/\n`+text\n/)[0] ?? body;
   if (/found nothing new|found only new fields|no saved shape/.test(head)) return false;
   if (/could not be checked|did not finish|stopped before it finished/.test(head)) return true;
@@ -340,10 +372,12 @@ export function reportComment(r: Report): string {
 const CLEAN_CLOSE = 'Layers 2 and 3 found nothing that needs a change, so this issue is closed.';
 
 /**
- * What `report` does with each check. A problem opens an issue (or comments on the open one) and posts
- * the report, once. A clean check opens none, and closes an open issue for that CLI without posting the
- * report. An issue whose posted report is not a problem is closed too, so the open list is only problems.
- * `seen` is every version this settled, with `prevSeen` kept where this run did not settle a newer one.
+ * What `report` does with each check. Every new version of a CLI with readable release notes, and any
+ * problem for the others, opens an issue (or appends a comment to the CLI's open issue) and posts the
+ * report, once. A clean check for a CLI without readable release notes opens none, and closes an open
+ * issue for that CLI without posting the report. An open issue for such a CLI whose posted report is
+ * not a problem is closed too. `seen` is every version this settled, with `prevSeen` kept where this
+ * run did not settle a newer one.
  */
 export async function postReports(
   reports: readonly Report[],
@@ -357,6 +391,7 @@ export async function postReports(
   const seen = new Map<Provider, string>(prevSeen.map((s) => [s.cli, s.version]));
   const fresh = new Set<Provider>();
   const closed = new Set<number>();
+  const opened = new Map<Provider, number>();
   // An older core never replaces a newer one (a source still naming the version before). The same
   // numbers with another build do: that build is the one just settled.
   const settleVersion = (cli: Provider, version: string) => {
@@ -391,13 +426,14 @@ export async function postReports(
       remember(r.cli, r.version);
       continue;
     }
-    let number = issue?.number;
+    let number = issue?.number ?? opened.get(r.cli);
     if (!number) {
       const row: VersionRow = { provider: r.cli, checked: r.checked, latest: r.version, status: 'behind' };
       const url = await gh(['issue', 'create', '--title', issueTitle(row), '--label', ISSUE_LABEL, '--body-file', '-'], issueBody(row));
       const created = /\/issues\/(\d+)/.exec(url);
       if (!created) throw new Error(`gh issue create for ${label} did not print an issue number`);
       number = Number(created[1]);
+      opened.set(r.cli, number);
       await gh(['issue', 'comment', String(number), '--body-file', '-'], reportComment(r));
       lines.push(`${label}: opened #${number}`);
     } else {
@@ -406,7 +442,7 @@ export async function postReports(
     }
     remember(r.cli, r.version);
   }
-  // Issues opened before a check could say, whose posted report is not a problem, are closed. A comment
+  // Issues opened before a check could say, whose posted report is not worthy, are closed. A comment
   // this call just posted is not in `issues` yet: `fresh` keeps that decision.
   for (const issue of issues) {
     if (closed.has(issue.number)) continue;
@@ -417,7 +453,7 @@ export async function postReports(
     const version = /<!-- cli-check-report provider=[a-z]+ version=(\S+) -->/.exec(last.body)?.[1];
     // A comment about an older version than the issue tells of is not a verdict on that version.
     const commentOlder = Boolean(version && newerCore(parsed.latest, version));
-    if (!commentIsWorthy(last.body) && !commentOlder) {
+    if (!commentIsWorthy(last.body, parsed.provider) && !commentOlder) {
       await gh(['issue', 'close', String(issue.number), '--comment', CLEAN_CLOSE]);
       lines.push(`${PROVIDER_LABEL[parsed.provider]}${version ? ` ${version}` : ''}: closed #${issue.number}`);
     }

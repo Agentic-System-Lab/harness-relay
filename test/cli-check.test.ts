@@ -24,9 +24,11 @@ import {
 import { parseArgs } from '../scripts/cli-check/args';
 import { cloudVar, envKeysOf, keptByOpenAgents, piEnvKeysFile } from '../scripts/cli-check/envKeys';
 import {
+  SEEN_POLICY,
   ciMatrix,
   commentIsWorthy,
   fenced,
+  hasReadableNotes,
   postReports,
   previousSeenRun,
   readSeen,
@@ -396,7 +398,7 @@ describe("layer 1: the CLI versions workflow's issues", () => {
       'issue close',
     ]);
     expect(calls[0]!.args).toContain('--force');
-    expect(calls[0]!.args).toContain('A new agent CLI version whose check found something to fix, or a Cua release to move to');
+    expect(calls[0]!.args).toContain('A new CLI version to review (readable release notes or Linux check issue), or a Cua release');
     expect(calls[2]!.args).toEqual(['issue', 'edit', '7', '--title', expect.stringContaining(NEWER), '--body-file', '-']);
     expect(parseMarker(calls[2]!.stdin!)?.latest).toBe(NEWER);
     expect(calls[3]!.stdin).toContain(`${NEWER} is out now`);
@@ -1915,69 +1917,117 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
 
   const cleanClose = 'Layers 2 and 3 found nothing that needs a change, so this issue is closed.';
 
-  it('opens an issue only when the check found a problem, and remembers a clean one', async () => {
+  it('opens (or appends to) an issue for CLIs with readable release notes, and only on problems for the others', async () => {
     const calls: { args: string[]; stdin?: string }[] = [];
-    const issues = [withComments(9, 'codex', '0.170.0'), withComments(7, 'claude', '2.1.337', [reportMarker('claude', '2.1.337')])];
+    const issues = [
+      withComments(9, 'codex', '0.170.0'),
+      withComments(8, 'grok', '1.0.80'),
+      withComments(7, 'claude', '2.1.337', [reportMarker('claude', '2.1.337')]),
+    ];
+    let nextIssue = 142;
     const gh = async (args: string[], stdin?: string) => {
       calls.push({ args, ...(stdin !== undefined ? { stdin } : {}) });
       if (args[1] === 'list') return JSON.stringify(issues);
-      if (args[1] === 'create') return 'https://github.com/Agentic-System-Lab/harness-relay/issues/142\n';
+      if (args[1] === 'create') return `https://github.com/Agentic-System-Lab/harness-relay/issues/${nextIssue++}\n`;
       return '';
     };
     const removed = report({
-      cli: 'copilot',
-      version: '1.0.114',
-      checked: '1.0.109',
+      cli: 'cursor',
+      version: '2026.11.20-aaaa',
+      checked: '2026.11.11-043ef28',
       exit: 1,
-      text: '== 2. Copilot\n      - flag --plain-diff (its help no longer lists it)\n== 3. Copilot\n  7 of 7 scenarios passed\n== 4. Copilot\n  ! - Removed the sandbox @someone\n',
+      text: '== 2. Cursor\n      - flag --plain-diff (its help no longer lists it)\n== 4. Cursor\n  ! - Removed the sandbox @someone\n',
     });
     const { lines, seen } = await postReports(
-      [report(), report({ cli: 'claude', version: '2.1.337' }), report({ cli: 'pi', version: '1.5.2' }), removed],
+      [
+        report(),
+        report({ cli: 'grok', version: '1.0.80', checked: '1.0.77' }),
+        report({ cli: 'claude', version: '2.1.337' }),
+        report({ cli: 'pi', version: '1.5.2' }),
+        report({ cli: 'muse', version: '1.4.29', checked: '1.4.28' }),
+        removed,
+      ],
       gh,
     );
     expect(lines).toEqual([
-      'Codex 0.170.0: closed #9',
+      'Codex 0.170.0: reported in #9',
+      'Grok 1.0.80: closed #8',
       'Claude Code 2.1.337: already reported in #7',
-      'Pi 1.5.2: no issue opened',
-      'Copilot 1.0.114: opened #142',
+      'Pi 1.5.2: opened #142',
+      'Muse Code 1.4.29: no issue opened',
+      'Cursor 2026.11.20-aaaa: opened #143',
     ]);
     expect(calls.map((c) => c.args.slice(0, 3).join(' '))).toEqual([
       'issue list --label',
-      'issue close 9',
+      'issue comment 9',
+      'issue close 8',
       'issue create --title',
       'issue comment 142',
+      'issue create --title',
+      'issue comment 143',
     ]);
-    expect(calls[1]!.args).toEqual(['issue', 'close', '9', '--comment', cleanClose]);
-    expect(calls[2]!.stdin).toContain('opens this issue only when the check on Linux finds a failed check or something removed');
-    expect(calls[3]!.stdin).toContain(reportMarker('copilot', '1.0.114'));
-    expect(calls[3]!.stdin).toContain('found something removed');
-    expect(calls[3]!.stdin!.split('@someone').length - 1).toBe(1);
+    expect(calls[1]!.stdin).toContain(reportMarker('codex', '0.170.0'));
+    expect(calls[2]!.args).toEqual(['issue', 'close', '8', '--comment', cleanClose]);
+    expect(calls[3]!.stdin).toContain('opens this issue for each new version of a CLI with readable release notes');
+    expect(calls[4]!.stdin).toContain(reportMarker('pi', '1.5.2'));
+    expect(calls[6]!.stdin).toContain(reportMarker('cursor', '2026.11.20-aaaa'));
+    expect(calls[6]!.stdin).toContain('found something removed');
+    expect(calls[6]!.stdin!.split('@someone').length - 1).toBe(1);
     expect(seen).toEqual([
       { cli: 'claude', version: '2.1.337' },
       { cli: 'codex', version: '0.170.0' },
-      { cli: 'copilot', version: '1.0.114' },
+      { cli: 'grok', version: '1.0.80' },
+      { cli: 'cursor', version: '2026.11.20-aaaa' },
+      { cli: 'muse', version: '1.4.29' },
       { cli: 'pi', version: '1.5.2' },
     ]);
     await expect(postReports([removed], async (args) => (args[1] === 'list' ? '[]' : ''))).rejects.toThrow('did not print an issue number');
   });
 
-  it('closes an open issue whose posted report found nothing to fix, and keeps one that did', async () => {
+  it('stacks multiple reports for the same coding agent onto one issue', async () => {
+    const calls: { args: string[]; stdin?: string }[] = [];
+    const gh = async (args: string[], stdin?: string) => {
+      calls.push({ args, ...(stdin !== undefined ? { stdin } : {}) });
+      if (args[1] === 'list') return '[]';
+      if (args[1] === 'create') return 'https://github.com/Agentic-System-Lab/harness-relay/issues/201\n';
+      return '';
+    };
+    const { lines } = await postReports([report({ cli: 'claude', version: '2.1.347' }), report({ cli: 'claude', version: '2.1.348' })], gh);
+    expect(lines).toEqual(['Claude Code 2.1.347: opened #201', 'Claude Code 2.1.348: reported in #201']);
+    expect(calls.map((c) => c.args.slice(0, 3).join(' '))).toEqual([
+      'issue list --label',
+      'issue create --title',
+      'issue comment 201',
+      'issue comment 201',
+    ]);
+  });
+
+  it('keeps open issues for CLIs with readable release notes, and closes clean ones for CLIs without', async () => {
     const calls: string[][] = [];
-    const old = (p: Provider, version: string, reportText: string, lead: string) =>
-      withComments(p === 'claude' ? 132 : 137, p, version, [
+    const old = (num: number, p: Provider, version: string, reportText: string, lead: string) =>
+      withComments(num, p, version, [
         `### ${p}\n\nChecked. ${lead}\n\n<details><summary>The report</summary>\n\n\`\`\`text\n${reportText}\n\`\`\`\n\n</details>\n\n${reportMarker(p, version)}`,
       ]);
     const issues = [
       old(
+        132,
         'claude',
         '2.1.338',
         '== 2. Claude\n      + config.x:boolean\n== 3. Claude\n  7 of 7 scenarios passed\n== 4. Claude\n  ! - Removed the sandbox @someone\n',
         'It found something to look at: the report says what, layer by layer.',
       ),
       old(
-        'copilot',
-        '1.0.114',
-        '== 2. Copilot\n      - flag --plain-diff (its help no longer lists it)\n== 3. Copilot\n  7 of 7 scenarios passed\n',
+        135,
+        'muse',
+        '1.4.29',
+        '== 2. Muse Code\n      + config.x:boolean\n== 3. Muse Code\n  7 of 7 scenarios passed\n',
+        'It found something to look at: the report says what, layer by layer.',
+      ),
+      old(
+        137,
+        'cursor',
+        '2026.11.20-aaaa',
+        '== 2. Cursor\n      - flag --plain-diff (its help no longer lists it)\n',
         'It found something to look at: the report says what, layer by layer.',
       ),
     ];
@@ -1985,16 +2035,18 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
       calls.push(args);
       return args[1] === 'list' ? JSON.stringify(issues) : '';
     };
-    expect(commentIsWorthy(issues[0]!.comments[0]!.body)).toBe(false);
-    expect(commentIsWorthy(issues[1]!.comments[0]!.body)).toBe(true);
-    expect(commentIsWorthy(reportMarker('claude', '2.1.337'))).toBe(true);
+    expect(commentIsWorthy(issues[0]!.comments[0]!.body)).toBe(true);
+    expect(commentIsWorthy(issues[1]!.comments[0]!.body)).toBe(false);
+    expect(commentIsWorthy(issues[2]!.comments[0]!.body)).toBe(true);
+    expect(commentIsWorthy(reportMarker('grok', '1.0.80'))).toBe(true);
     const { lines, seen } = await postReports([], gh, [{ cli: 'pi', version: '1.5.2' }]);
-    expect(lines).toEqual(['Claude Code 2.1.338: closed #132']);
-    expect(calls.map((c) => c.slice(0, 3).join(' '))).toEqual(['issue list --label', 'issue close 132']);
-    expect(calls[1]).toEqual(['issue', 'close', '132', '--comment', cleanClose]);
+    expect(lines).toEqual(['Muse Code 1.4.29: closed #135']);
+    expect(calls.map((c) => c.slice(0, 3).join(' '))).toEqual(['issue list --label', 'issue close 135']);
+    expect(calls[1]).toEqual(['issue', 'close', '135', '--comment', cleanClose]);
     expect(seen).toEqual([
       { cli: 'claude', version: '2.1.338' },
-      { cli: 'copilot', version: '1.0.114' },
+      { cli: 'cursor', version: '2026.11.20-aaaa' },
+      { cli: 'muse', version: '1.4.29' },
       { cli: 'pi', version: '1.5.2' },
     ]);
     // An older comment does not replace a version this run, or a previous run, already settled.
@@ -2005,24 +2057,24 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
   it('does not close an issue that tells of a newer version when a source names an older one', async () => {
     const calls: string[][] = [];
     const oldClean =
-      '### Copilot\n\nChecked. It found something to look at: the report says what, layer by layer.\n\n<details><summary>The report</summary>\n\n```text\n== 2. Copilot\n      + session/update:name=rubber-duck\n== 3. Copilot\n  7 of 7 scenarios passed\n```\n\n</details>\n\n' +
-      reportMarker('copilot', '1.0.112');
-    const issue = withComments(137, 'copilot', '1.0.114', [oldClean]);
+      '### Muse Code\n\nChecked. It found something to look at: the report says what, layer by layer.\n\n<details><summary>The report</summary>\n\n```text\n== 2. Muse Code\n      + session/update:name=rubber-duck\n== 3. Muse Code\n  7 of 7 scenarios passed\n```\n\n</details>\n\n' +
+      reportMarker('muse', '1.4.30');
+    const issue = withComments(137, 'muse', '1.4.31', [oldClean]);
     const gh = async (args: string[]) => {
       calls.push(args);
       return args[1] === 'list' ? JSON.stringify([issue]) : '';
     };
     const lagged = report({
-      cli: 'copilot',
-      version: '1.0.110',
-      checked: '1.0.109',
+      cli: 'muse',
+      version: '1.4.29',
+      checked: '1.4.28',
       exit: 0,
-      text: '== 2. Copilot\n  same shape\n== 3. Copilot\n  7 of 7 scenarios passed\n',
+      text: '== 2. Muse Code\n  same shape\n== 3. Muse Code\n  7 of 7 scenarios passed\n',
     });
-    const { lines, seen } = await postReports([lagged], gh, [{ cli: 'copilot', version: '1.0.114' }]);
-    expect(lines).toEqual(['Copilot 1.0.110: left #137, which tells of 1.0.114']);
+    const { lines, seen } = await postReports([lagged], gh, [{ cli: 'muse', version: '1.4.31' }]);
+    expect(lines).toEqual(['Muse Code 1.4.29: left #137, which tells of 1.4.31']);
     expect(calls.map((c) => c[1])).toEqual(['list']);
-    expect(seen).toEqual([{ cli: 'copilot', version: '1.0.114' }]);
+    expect(seen).toEqual([{ cli: 'muse', version: '1.4.31' }]);
     // The same numbers with another build replace the one remembered.
     const cursor = report({
       cli: 'cursor',
@@ -2054,14 +2106,30 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(previousSeenRun([{ event: 'schedule' }, { databaseId: 0, event: 'schedule' }, { databaseId: 4, event: 'schedule' }])).toBe(4);
   });
 
-  it('reads the settled versions, and nothing when the file is missing or not one', () => {
-    expect(reportIsWorthy(report())).toBe(false);
-    expect(reportIsWorthy(report({ exit: 1, text: '== 2. x\n      + config.a:boolean\n  7 of 7 scenarios passed\n' }))).toBe(false);
-    expect(reportIsWorthy(report({ exit: 1, text: '== 2. x\n    probe: none saved\n  7 of 7 scenarios passed\n' }))).toBe(false);
-    expect(reportIsWorthy(report({ exit: 1, text: '== 2. x\n      - flag --plain-diff\n' }))).toBe(true);
-    expect(reportIsWorthy(report({ exit: 1, text: '== 3. x\n  FAIL read-only-write\n' }))).toBe(true);
-    expect(reportIsWorthy(report({ error: 'HTTP 404', exit: undefined, text: '' }))).toBe(true);
-    expect(reportIsWorthy(report({ exit: undefined, text: '' }))).toBe(true);
+  it('classifies report worthiness and reads settled versions across policy changes', () => {
+    expect(hasReadableNotes('claude')).toBe(true);
+    expect(hasReadableNotes('codex')).toBe(true);
+    expect(hasReadableNotes('antigravity')).toBe(true);
+    expect(hasReadableNotes('grok')).toBe(false);
+    expect(hasReadableNotes('cursor')).toBe(false);
+    expect(hasReadableNotes('muse')).toBe(false);
+    // Readable release notes: every new version is worthy even when layers 2 and 3 are clean.
+    expect(reportIsWorthy(report({ cli: 'codex', exit: 0 }))).toBe(true);
+    expect(reportIsWorthy(report({ cli: 'pi', exit: 1, text: '== 2. x\n      + config.a:boolean\n  7 of 7 scenarios passed\n' }))).toBe(
+      true,
+    );
+    // No readable release notes (grok, cursor, muse): only failures, removals or errors are worthy.
+    expect(reportIsWorthy(report({ cli: 'grok', exit: 0 }))).toBe(false);
+    expect(reportIsWorthy(report({ cli: 'cursor', exit: 1, text: '== 2. x\n      + config.a:boolean\n  7 of 7 scenarios passed\n' }))).toBe(
+      false,
+    );
+    expect(reportIsWorthy(report({ cli: 'muse', exit: 1, text: '== 2. x\n    probe: none saved\n  7 of 7 scenarios passed\n' }))).toBe(
+      false,
+    );
+    expect(reportIsWorthy(report({ cli: 'grok', exit: 1, text: '== 2. x\n      - flag --plain-diff\n' }))).toBe(true);
+    expect(reportIsWorthy(report({ cli: 'muse', exit: 1, text: '== 3. x\n  FAIL read-only-write\n' }))).toBe(true);
+    expect(reportIsWorthy(report({ cli: 'cursor', error: 'HTTP 404', exit: undefined, text: '' }))).toBe(true);
+    expect(reportIsWorthy(report({ cli: 'cursor', exit: undefined, text: '' }))).toBe(true);
     const dir = mkdtempSync(join(tmpdir(), 'cli-check-seen-'));
     try {
       expect(readSeen(undefined)).toEqual([]);
@@ -2072,10 +2140,31 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
         join(dir, 'seen.json'),
         seenText([
           { cli: 'pi', version: '1.5.2' },
+          { cli: 'grok', version: '1.0.80' },
           { cli: 'nope' as Report['cli'], version: 'x' },
         ]),
       );
-      expect(readSeen(join(dir, 'seen.json'))).toEqual([{ cli: 'pi', version: '1.5.2' }]);
+      expect(JSON.parse(readFileSync(join(dir, 'seen.json'), 'utf8'))).toMatchObject({ policy: SEEN_POLICY });
+      expect(readSeen(join(dir, 'seen.json'))).toEqual([
+        { cli: 'grok', version: '1.0.80' },
+        { cli: 'pi', version: '1.5.2' },
+      ]);
+      // Legacy seen.json (before SEEN_POLICY): drops readable-notes CLIs once so they get checked and opened, keeps no-notes CLIs.
+      writeFileSync(
+        join(dir, 'legacy.json'),
+        JSON.stringify({
+          seen: [
+            { cli: 'claude', version: '2.1.348' },
+            { cli: 'grok', version: '1.0.80' },
+            { cli: 'cursor', version: '2026.12.14-b001b4d' },
+            { cli: 'pi', version: '1.10.0' },
+          ],
+        }),
+      );
+      expect(readSeen(join(dir, 'legacy.json'))).toEqual([
+        { cli: 'grok', version: '1.0.80' },
+        { cli: 'cursor', version: '2026.12.14-b001b4d' },
+      ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

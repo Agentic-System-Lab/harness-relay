@@ -15,9 +15,12 @@ name: CLI versions
 #   publish them, layers 2 to 4 of each, the new one compared with the one checked as it ran here
 #   (scripts/cli-check/ci.ts). It runs what it downloads, so it gets a token that reads only, and every
 #   CLI runs in scratch folders with none of the job's variables;
-# - report: an issue opened only when the check found a failed check or something removed, and the
-#   report posted there, once. A clean check opens none and closes an open issue for that CLI. The
-#   versions it settled are uploaded for the next run.
+# - report: for CLIs with readable release notes (NOTES_SOURCES[cli].kind !== 'none'), opens an issue
+#   (or comments on the CLI's open issue) for each new version and posts the report there once, so its
+#   release notes are reviewed and its checked version can move forward; for the others (Grok, Cursor,
+#   Muse Code), opens one only when the check found a failed check or something removed, and a clean
+#   check opens none and closes an open issue for that CLI. The versions it settled are uploaded for
+#   the next run (a manually closed issue is not reopened for the same version).
 # A pull request that changes the check runs the checks for every CLI's newest version, and posts nothing.
 on:
   schedule:

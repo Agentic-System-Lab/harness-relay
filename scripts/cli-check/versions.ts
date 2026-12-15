@@ -1,8 +1,9 @@
 /**
  * Layer 1 of `scripts/cli-check.ts`: the version each agent CLI was checked with (`CHECKED_VERSIONS`),
  * the newest its maker has published, and the one on this computer; and the issues the CLI versions
- * workflow (`.github/workflows/cli-versions.yml`) keeps: an open one only after the Linux check found
- * a failed check or something removed.
+ * workflow (`.github/workflows/cli-versions.yml`) keeps: opened after the Linux check for every new
+ * version of a CLI with readable release notes, and for the others only when it found a failed check
+ * or something removed.
  *
  * Where each maker says what its newest version is (`VERSION_SOURCES`) is read from the addresses its
  * own installer reads, never from a page meant for people: npm's registry, PyPI, GitHub's releases,
@@ -263,7 +264,7 @@ export function issueBody(r: VersionRow): string {
     'What each layer does and what to do when one finds something: [the developer guide, "Checking a CLI\'s new version"](https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/developer-guide.md#checking-a-clis-new-version).',
     "Once nothing is left to fix and its live tests ran, move the version forward in one commit with the shapes it saved (`--accept`), the user guide's line in both languages, and the other docs that say which version a behaviour was seen with, once tried again with it; close this issue from that pull request.",
     '',
-    'The CLI versions workflow (`.github/workflows/cli-versions.yml`) opens this issue only when the check on Linux finds a failed check or something removed. It says so here when a newer version comes out, and closes the issue once the version checked is the newest.',
+    'The CLI versions workflow (`.github/workflows/cli-versions.yml`) opens this issue for each new version of a CLI with readable release notes, and for the others (Grok, Cursor, Muse Code) only when the check on Linux finds a failed check or something removed. It updates this same issue when a newer version comes out, and closes it once the version checked is the newest. Closed by hand, it is opened again only for a newer version.',
     '',
     issueMarker(r.provider, r.latest!),
   ].join('\n');
@@ -287,7 +288,8 @@ export type IssueAction =
 
 /**
  * What the workflow does with the open issues it keeps (`open`, the label's). An issue is not opened
- * here: the Linux check opens one only when it finds a failed check or something removed (`ci.ts`).
+ * here: the report step opens one after the Linux check (`ci.ts`) for every new version of a CLI with
+ * readable release notes, and for the others only when it finds a failed check or something removed.
  * One that is open is updated when a newer version comes out or the version checked moved, and closed
  * once the version checked has caught up with the one the issue told of. A CLI whose source could not
  * be read is left as it is, and so is one not in `rows`. A source that names an older version again
