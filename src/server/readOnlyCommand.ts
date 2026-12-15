@@ -1,7 +1,6 @@
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
-import type { Permission } from '../shared/types';
-import { parseCommandLine, parseShellSyntax } from './commands';
+import { parseCommandLine, parseShellSyntax, type SimpleCommand } from './commands';
 import { canonicalPath } from './settings';
 
 /*
@@ -11,14 +10,16 @@ import { canonicalPath } from './settings';
  * A command line qualifies only when:
  * 1. It is not a sandbox escalation (`outsideSandbox`) or a network check (`network`).
  * 2. It runs in a POSIX shell on a non-Windows platform (POSIX grammar never governs PowerShell / cmd).
- * 3. Every command in the line passes `isReadOnlyCommand()`: no shell expansion, glob, brace, tilde,
- *    subshell, comment, redirection, background job, variable assignment, privileged wrapper or dynamic
- *    program; every program and every option is on the strict read-only allowlist.
+ * 3. Every command in the line passes `isReadOnlyCommand()`: only POSIX whitespace (` `, `\t`, `\n`),
+ *    no shell expansion, glob, brace, tilde, zsh `=cmd`, subshell, comment, redirection, background job,
+ *    variable assignment, privileged wrapper, dynamic program, or non-POSIX double-quote backslash escape;
+ *    every program and every option is on the strict read-only allowlist.
  * 4. If the CLI runs without an OS sandbox enforcing `protectedPaths` (Cursor, Antigravity), every
- *    file/directory operand (including implicit `.` for directory readers) resolves inside the turn's
- *    readable roots (`cwd`, `addDirs`, `readDirs`, `attachmentsDir`), outside every protected path,
- *    never through a dangling or escaping symlink, never using options that follow symlinks or read
- *    indirect path lists, and for recursive traversal never over a directory containing a protected path.
+ *    file/directory operand (and any per-command `cwd` override, which must be an existing directory with
+ *    no `~`) resolves inside the turn's readable roots (`cwd`, `addDirs`, `readDirs`, `attachmentsDir`),
+ *    outside every protected path, never through a dangling or escaping symlink, never using options or
+ *    programs (`jq`) that read arbitrary paths or follow symlinks, never passing directory operands to
+ *    `diff`, and for recursive traversal never over a directory containing a protected path.
  *
  * `git` is intentionally excluded: even its read subcommands can run programs configured in `.git/config`
  * (`core.fsmonitor`, diff drivers, `textconv`, aliases).
@@ -31,7 +32,8 @@ import { canonicalPath } from './settings';
  * (programs that have none that writes a file or runs another program — restricted further when unsandboxed).
  * Left out on purpose, among others: `sort -o/--output/--compress-program/-T`,
  * `find -exec/-execdir/-ok/-okdir/-delete/-fprint…/-fls`, `rg --pre/--pre-glob/-z/--search-zip/--hostname-bin`,
- * `tree -o/-R/-H`, `file -C`, `diff -l/--paginate`, `tail -f`.
+ * `tree -o/-R/-H`, `file -C`, `diff -l/--paginate`, `tail -f`, platform-ambiguous value flags (`ls -I/-D/-w`,
+ * `od -w`).
  */
 interface ReadOptions {
   flags?: string;
@@ -105,9 +107,10 @@ const READ_PROGRAMS: Record<string, ReadOptions> = {
   head: { flags: 'qvz', values: 'nc', numeric: true, long: ['lines=', 'bytes=', 'quiet', 'silent', 'verbose', 'zero-terminated'] },
   // Not -f / -F: they follow the file forever.
   tail: { flags: 'qvrz', values: 'nc', numeric: true, long: ['lines=', 'bytes=', 'quiet', 'silent', 'verbose', 'zero-terminated'] },
+  // Omit short -I/-D/-w from values: BSD `ls -I`/`-w` and GNU `ls -D` take no argument, so treating them as
+  // value-taking flags would skip the following operand or flag. Long `--ignore=` / `--width=` still work.
   ls: {
-    flags: '1@aAbBcCdeFfgGhHiklLmnOopqrRsStTuUvwWxX%,',
-    values: 'IDw',
+    flags: '1@aAbBcCdeFfgGhHiklLmnOopqrRsStTuUvWxX%,',
     long: [
       'all',
       'almost-all',
@@ -153,6 +156,7 @@ const READ_PROGRAMS: Record<string, ReadOptions> = {
     values: 'fF',
     long: ['brief', 'mime', 'mime-type', 'mime-encoding', 'dereference', 'no-dereference', 'keep-going', 'raw', 'special-files'],
   },
+  // `-f` is forbidden unsandboxed (GNU `stat -f` is boolean `--file-system` while BSD `stat -f` takes a format).
   stat: { flags: 'FLlnqrstx', values: 'fc', long: ['dereference', 'file-system', 'terse', 'format=', 'printf='] },
   du: {
     flags: 'acdhHkLmPsxgA',
@@ -319,9 +323,9 @@ const READ_PROGRAMS: Record<string, ReadOptions> = {
     long: ['canonicalize', 'canonicalize-existing', 'canonicalize-missing', 'no-newline', 'quiet', 'silent', 'verbose', 'zero'],
   },
   which: { flags: 'as' },
-  // Not -l / --paginate (runs pr).
+  // Not -l / --paginate (runs pr). `-S` takes a value (`--starting-file=`), so it stays in `values` only.
   diff: {
-    flags: 'abBcdeEfhHiNnpPqrsStTuwyZ',
+    flags: 'abBcdeEfhHiNnpPqrstTuwyZ',
     values: 'CUDFIxXSL',
     long: [
       'unified',
@@ -368,9 +372,10 @@ const READ_PROGRAMS: Record<string, ReadOptions> = {
   },
   id: { flags: 'aGgnPpru', long: ['groups', 'group', 'name', 'real', 'user', 'zero'] },
   column: { flags: 'tx', values: 'cs' },
-  // jq has no option that writes a file or runs a program; unsandboxed callers use JQ_UNSANDBOXED_OPTIONS.
+  // jq has no option that writes a file or runs a program; disallowed unsandboxed (filter `import`/`include`/`env`).
   jq: { any: true },
-  od: { flags: 'bcCdDeFfHhIiLlOosvXx', values: 'AjNtw' },
+  // Omit `-w` from values: GNU `od -w[BYTES]` takes an optional attached argument, not a separate word.
+  od: { flags: 'bcCdDeFfHhIiLlOosvXx', values: 'AjNt' },
   hexdump: { flags: 'bcCdovx', values: 'efns' },
   shasum: {
     flags: 'bcstUp0',
@@ -381,6 +386,23 @@ const READ_PROGRAMS: Record<string, ReadOptions> = {
   md5sum: SUMS,
   md5: { flags: 'pqrt', values: 's' },
 };
+
+/** Precomputed long-option lookup sets per program (avoids rebuilding Sets on every command check). */
+interface CompiledReadOptions extends ReadOptions {
+  longSet: Set<string>;
+  longValueSet: Set<string>;
+}
+
+const COMPILED_PROGRAMS: Record<string, CompiledReadOptions> = Object.fromEntries(
+  Object.entries(READ_PROGRAMS).map(([name, spec]) => [
+    name,
+    {
+      ...spec,
+      longSet: new Set((spec.long ?? []).map((l) => l.replace(/=$/, ''))),
+      longValueSet: new Set((spec.long ?? []).filter((l) => l.endsWith('=')).map((l) => l.slice(0, -1))),
+    },
+  ]),
+);
 
 /**
  * find's options and primaries that only read (an allowlist), and those of them that take a value (which
@@ -482,7 +504,8 @@ function parseReadOnlySed(args: readonly string[]): string[] | undefined {
   return files;
 }
 
-const isKnownReadProgram = (program: string): boolean => program === 'find' || program === 'sed' || Object.hasOwn(READ_PROGRAMS, program);
+const isKnownReadProgram = (program: string): boolean =>
+  program === 'find' || program === 'sed' || Object.hasOwn(COMPILED_PROGRAMS, program);
 
 /** Whether every option of a reading program's arguments is on its allowlist. */
 function readOptionsOk(program: string, args: readonly string[]): boolean {
@@ -496,19 +519,17 @@ function readOptionsOk(program: string, args: readonly string[]): boolean {
     }
     return true;
   }
-  const spec = READ_PROGRAMS[program];
+  const spec = COMPILED_PROGRAMS[program];
   if (!spec) return false;
   if (spec.any) return true;
-  const long = new Set((spec.long ?? []).map((l) => l.replace(/=$/, '')));
-  const longValue = new Set((spec.long ?? []).filter((l) => l.endsWith('=')).map((l) => l.slice(0, -1)));
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (a === '--') return true; // the rest are operands
     if (!a.startsWith('-') || a === '-') continue;
     if (a.startsWith('--')) {
       const name = a.slice(2).split('=')[0]!;
-      if (!long.has(name)) return false;
-      if (longValue.has(name) && !a.includes('=')) i++;
+      if (!spec.longSet.has(name)) return false;
+      if (spec.longValueSet.has(name) && !a.includes('=')) i++;
       continue;
     }
     if (spec.numeric && /^-\d+$/.test(a)) continue;
@@ -525,11 +546,15 @@ function readOptionsOk(program: string, args: readonly string[]): boolean {
 
 /**
  * The line as the shell sees its words, with quoted and escaped text masked (`_`); undefined when the
- * shell would rewrite a word before the program sees it: any `$` or backquote outside single quotes
- * (expansions, `$'…'` and `$"…"` quoting), and outside quotes a glob (`*`, `?`, `[`, so also `[[`), a
- * brace (`{`), a tilde, a comment (`#`), a parenthesis (subshells, `((…))`, functions), or an unclosed quote.
+ * shell would rewrite a word before the program sees it or could split words differently from our parser:
+ * any non-POSIX whitespace (`\r`, `\v`, `\f`, `\u00a0`, `\u2028`, `\u2029`) or NUL byte; any `$` or
+ * backquote outside single quotes (expansions, `$'…'` and `$"…"` quoting); any backslash inside double
+ * quotes other than POSIX `\"`, `\\`, or `\<newline>` (which would otherwise stay literal in bash);
+ * a trailing bare backslash; and outside quotes a glob (`*`, `?`, `[`, so also `[[`), a brace (`{`),
+ * a tilde, a comment (`#`), a parenthesis (subshells, `((…))`, functions), or an unclosed quote.
  */
 export function shellMask(line: string): string | undefined {
+  if (/[^\S \t\n]|\0/.test(line)) return undefined;
   let out = '';
   let quote: '"' | "'" | null = null;
   for (let i = 0; i < line.length; i++) {
@@ -541,6 +566,11 @@ export function shellMask(line: string): string | undefined {
     }
     if (ch === '$' || ch === '`') return undefined;
     if (ch === '\\') {
+      if (i + 1 >= line.length) return undefined;
+      const next = line[i + 1]!;
+      // Inside double quotes, POSIX sh/bash only treats `\"`, `\\`, `\<newline>` (and `$`/`backtick`,
+      // already rejected above) as escapes; any other `\X` (like `"\--"`) stays literal in the shell.
+      if (quote === '"' && next !== '"' && next !== '\\' && next !== '\n') return undefined;
       out += '__';
       i++;
       continue;
@@ -564,34 +594,45 @@ export function shellMask(line: string): string | undefined {
 }
 
 /**
- * A command line that only reads, as bash will run it: no word the shell rewrites (`shellMask`: no
- * expansion, glob, brace, tilde), no redirection or background job; each command begins with a reading
- * program named on its own (not `./cat`, not behind `xargs`, `env`, `nohup`, `eval`, a shell, a
- * variable set for it or on its own, a reserved word), and each of its options is on that program's
- * allowlist (`readOptionsOk`).
+ * Parse and validate a read-only command line, returning all parsed `SimpleCommand`s from both readings
+ * or `undefined` if any part fails validation.
  */
-export function isReadOnlyCommand(line: string): boolean {
+function parseVerifiedReadOnlyCommands(line: string): SimpleCommand[] | undefined {
   const masked = shellMask(line);
-  if (!masked?.trim() || /[<>]/.test(masked) || /(^|[^&])&([^&]|$)/.test(masked)) return false;
+  if (!masked?.trim() || /[<>]/.test(masked) || /(^|[^&])&([^&]|$)/.test(masked)) return undefined;
+  // Zsh `EQUALS` expansion: an unquoted word starting with `=` (`cat =ls`) expands to `/bin/ls` on macOS.
+  if (/(?:^|[ \t;\n|&])=/.test(masked)) return undefined;
   // Every command, as the shell splits them, starts with a reading program's own name.
   const firsts = masked
     .split(/[;&|\n]/)
-    .map((segment) => segment.trim().split(/\s+/)[0] ?? '')
+    .map((segment) => segment.trim().split(/[ \t]+/)[0] ?? '')
     .filter(Boolean);
-  if (!firsts.length || !firsts.every(isKnownReadProgram)) return false;
-  let commands;
+  if (!firsts.length || !firsts.every(isKnownReadProgram)) return undefined;
+  let commands: SimpleCommand[];
   try {
     commands = [...parseCommandLine(line), ...parseShellSyntax(line)]; // every command of both readings
   } catch {
-    return false;
+    return undefined;
   }
-  if (!commands.length) return false;
-  return commands.every((c) => {
+  if (!commands.length) return undefined;
+  const ok = commands.every((c) => {
     if (c.privileged.length || c.dynamic || c.exact || c.assignments.length) return false;
     const [program, ...args] = c.args;
     if (!program || !isKnownReadProgram(program)) return false;
     return readOptionsOk(program, args);
   });
+  return ok ? commands : undefined;
+}
+
+/**
+ * A command line that only reads, as bash will run it: no word the shell rewrites (`shellMask`: no
+ * expansion, glob, brace, tilde, zsh `=cmd`, non-POSIX whitespace, or ambiguous double-quote escape),
+ * no redirection or background job; each command begins with a reading program named on its own (not
+ * `./cat`, not behind `xargs`, `env`, `nohup`, `eval`, a shell, a variable set for it or on its own,
+ * a reserved word), and each of its options is on that program's allowlist (`readOptionsOk`).
+ */
+export function isReadOnlyCommand(line: string): boolean {
+  return parseVerifiedReadOnlyCommands(line) !== undefined;
 }
 
 // --- Unsandboxed path containment ----------------------------------------------------------------
@@ -599,10 +640,12 @@ export function isReadOnlyCommand(line: string): boolean {
 /** Programs that never open filesystem paths from their arguments. */
 const NO_PATH_PROGRAMS = new Set(['pwd', 'echo', 'printf', 'true', 'basename', 'dirname', 'whoami', 'uname', 'id', 'which']);
 
-/** Options that read indirect path lists or follow symlinks across directories: disallowed without a sandbox. */
+/** Options that read indirect path lists, follow symlinks, or vary across BSD/GNU: disallowed without a sandbox. */
 const UNSANDBOXED_FORBIDDEN: Record<string, { short?: string; long?: readonly string[] }> = {
   wc: { long: ['files0-from'] },
   file: { short: 'fF' },
+  stat: { short: 'f' },
+  hexdump: { short: 'f' },
   diff: { short: 'rX', long: ['recursive', 'exclude-from'] },
   realpath: { long: ['relative-to', 'relative-base'] },
   shasum: { short: 'c', long: ['check'] },
@@ -612,46 +655,33 @@ const UNSANDBOXED_FORBIDDEN: Record<string, { short?: string; long?: readonly st
   du: { short: 'LH', long: ['dereference'] },
   tree: { short: 'l' },
   rg: { short: 'fL', long: ['file', 'ignore-file', 'follow'] },
-  // On macOS, BSD `grep -r` follows symlinks by default; disallow recursive grep without a sandbox.
-  grep: { short: 'frR', long: ['file', 'recursive', 'dereference-recursive', 'exclude-from'] },
-  egrep: { short: 'frR', long: ['file', 'recursive', 'dereference-recursive', 'exclude-from'] },
-  fgrep: { short: 'frR', long: ['file', 'recursive', 'dereference-recursive', 'exclude-from'] },
+  // On macOS, BSD `grep -r` and `grep -d recurse` follow symlinks by default; disallow recursive/device grep without a sandbox.
+  grep: { short: 'fdDrR', long: ['file', 'recursive', 'dereference-recursive', 'exclude-from', 'directories', 'devices'] },
+  egrep: { short: 'fdDrR', long: ['file', 'recursive', 'dereference-recursive', 'exclude-from', 'directories', 'devices'] },
+  fgrep: { short: 'fdDrR', long: ['file', 'recursive', 'dereference-recursive', 'exclude-from', 'directories', 'devices'] },
 };
-
-/** Safe jq flags when running without an OS sandbox (excludes -f/--from-file, -L, --rawfile, --slurpfile, --argfile). */
-const JQ_UNSANDBOXED_FLAGS = new Set(['r', 'c', 'e', 'n', 's', 'S', 'M', 'C', 'a', 'R']);
-const JQ_UNSANDBOXED_LONG_FLAGS = new Set([
-  'raw-output',
-  'compact-output',
-  'exit-status',
-  'null-input',
-  'slurp',
-  'sort-keys',
-  'monochrome-output',
-  'color-output',
-  'ascii-output',
-  'raw-input',
-  'tab',
-]);
-const JQ_UNSANDBOXED_PAIR_LONG = new Set(['arg', 'argjson']);
 
 /** Leading find flags before path operands that never follow symlinks. */
 const FIND_SAFE_LEADING_FLAGS = new Set(['-P', '-E', '-X', '-d', '-s', '-x']);
-const FIND_UNSANDBOXED_FORBIDDEN = new Set(['-L', '-H', '-follow', '-samefile', '-newer', '-anewer', '-cnewer']);
+const FIND_UNSANDBOXED_FORBIDDEN = new Set(['-L', '-H', '-follow', '-xtype', '-samefile', '-newer', '-anewer', '-cnewer']);
 
 interface ExtractedPaths {
   paths: string[];
   /** Whether any listed directory may be traversed recursively (must not contain a protected path). */
   subtreeCheck: boolean;
+  /** Whether every non-stdin operand must be a regular file (prevents `diff dir1 dir2` symlink dereference). */
+  requireRegularFile?: boolean;
 }
 
 /**
  * Extract the filesystem path operands of a verified read-only command for unsandboxed containment checks.
- * Returns undefined if the command uses an option disallowed without a sandbox (e.g. symlink traversal
- * or indirect file lists).
+ * Returns undefined if the command uses a program (`jq`) or option disallowed without a sandbox (e.g.
+ * symlink traversal, indirect file lists, or module imports).
  */
 function extractUnsandboxedPaths(program: string, args: readonly string[]): ExtractedPaths | undefined {
   if (NO_PATH_PROGRAMS.has(program)) return { paths: [], subtreeCheck: false };
+  // `jq` filters can load arbitrary `.json`/`.jq` files via `import`/`include`/`modulemeta` and read `env`.
+  if (program === 'jq') return undefined;
   if (program === 'sed') {
     const files = parseReadOnlySed(args);
     return files ? { paths: files, subtreeCheck: false } : undefined;
@@ -680,41 +710,10 @@ function extractUnsandboxedPaths(program: string, args: readonly string[]): Extr
     }
     return { paths: paths.length ? paths : ['.'], subtreeCheck: true };
   }
-  if (program === 'jq') {
-    const positional: string[] = [];
-    let afterDoubleDash = false;
-    for (let i = 0; i < args.length; i++) {
-      const a = args[i]!;
-      if (!afterDoubleDash && a === '--') {
-        afterDoubleDash = true;
-        continue;
-      }
-      if (!afterDoubleDash && a.startsWith('-') && a !== '-') {
-        if (a.startsWith('--')) {
-          const name = a.slice(2);
-          if (JQ_UNSANDBOXED_LONG_FLAGS.has(name)) continue;
-          if (JQ_UNSANDBOXED_PAIR_LONG.has(name)) {
-            if (i + 2 >= args.length) return undefined;
-            i += 2;
-            continue;
-          }
-          return undefined;
-        }
-        for (let k = 1; k < a.length; k++) {
-          if (!JQ_UNSANDBOXED_FLAGS.has(a[k]!)) return undefined;
-        }
-        continue;
-      }
-      positional.push(a);
-    }
-    // Positional 0 is the jq filter; positional 1..N are input files (0 files reads stdin).
-    return { paths: positional.slice(1), subtreeCheck: false };
-  }
 
-  const spec = READ_PROGRAMS[program];
+  const spec = COMPILED_PROGRAMS[program];
   if (!spec || spec.any) return undefined;
   const forbidden = UNSANDBOXED_FORBIDDEN[program];
-  const longValue = new Set((spec.long ?? []).filter((l) => l.endsWith('=')).map((l) => l.slice(0, -1)));
   const positional: string[] = [];
   let afterDoubleDash = false;
   let hasExplicitPattern = false;
@@ -734,7 +733,7 @@ function extractUnsandboxedPaths(program: string, args: readonly string[]): Extr
         if (name === 'regexp') hasExplicitPattern = true;
         if (program === 'rg' && (name === 'files' || name === 'type-list')) rgFilesOnly = true;
         if (program === 'ls' && name === 'recursive') lsRecursive = true;
-        if (longValue.has(name) && !a.includes('=')) i++;
+        if (spec.longValueSet.has(name) && !a.includes('=')) i++;
         continue;
       }
       if (spec.numeric && /^-\d+$/.test(a)) continue;
@@ -770,22 +769,31 @@ function extractUnsandboxedPaths(program: string, args: readonly string[]): Extr
     return { paths: positional.length ? positional : ['.'], subtreeCheck: true };
   }
   if (program === 'diff') {
-    return { paths: positional, subtreeCheck: true };
+    // `diff dir1 dir2` / `diff file dir` dereferences symlinks inside directory operands by default.
+    return { paths: positional, subtreeCheck: true, requireRegularFile: true };
   }
   return { paths: positional, subtreeCheck: false };
 }
 
 const normCase = (p: string, platform: NodeJS.Platform): string => (platform === 'darwin' ? p.toLowerCase() : p);
 
-/** Whether `target` is equal to or inside `dir` (case-insensitive on macOS). */
+/** Whether `target` is equal to or inside `dir` (case-insensitive on macOS; handles `..`-prefixed filenames). */
 function isWithin(target: string, dir: string, platform: NodeJS.Platform): boolean {
   const rel = relative(normCase(dir, platform), normCase(target, platform));
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return rel === '' || (rel !== '..' && !rel.startsWith('../') && !rel.startsWith('..\\') && !isAbsolute(rel));
 }
 
 function isRegularFile(path: string): boolean {
   try {
     return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
   } catch {
     return false;
   }
@@ -799,6 +807,7 @@ function safeUnsandboxedPath(
   denied: readonly { lex: string; real: string }[],
   subtreeCheck: boolean,
   platform: NodeJS.Platform,
+  requireRegularFile = false,
 ): boolean {
   if (operand === '-') return true; // stdin
   if (!operand || operand.includes('\0')) return false;
@@ -818,6 +827,7 @@ function safeUnsandboxedPath(
   const real = canonicalPath(lex);
   if (!roots.some((r) => isWithin(real, r.real, platform))) return false;
   if (denied.some((d) => isWithin(real, d.real, platform) || isWithin(lex, d.lex, platform))) return false;
+  if (requireRegularFile && !isRegularFile(real)) return false;
   if (subtreeCheck && !isRegularFile(real)) {
     if (denied.some((d) => isWithin(d.real, real, platform) || isWithin(d.lex, lex, platform))) return false;
   }
@@ -850,8 +860,6 @@ export function extractCommandCwd(input: Record<string, unknown> | undefined): s
 export interface ReadOnlyCommandCheck {
   /** Shell command line as it will run. */
   command: string | undefined;
-  /** The turn's effective permission (`read-only`, `edit`, or `full`). */
-  permission: Permission;
   /**
    * Whether the command runs inside an OS sandbox that enforces `protectedPaths` (`denyRead`).
    * Unsandboxed callers (Cursor, Antigravity) require strict workspace path containment.
@@ -865,7 +873,7 @@ export interface ReadOnlyCommandCheck {
   shell?: 'posix' | 'other';
   /** Working directory for resolving relative operands when `!sandboxed`. */
   cwd?: string;
-  /** Per-command working directory override (`extractCommandCwd`): `null` fails closed. */
+  /** Per-command working directory override (`extractCommandCwd`): `null` or `~` fails closed. */
   commandCwd?: string | null;
   /** Additional readable directories (`addDirs`, `readDirs`, `attachmentsDir`) when `!sandboxed`. */
   readRoots?: readonly string[];
@@ -886,7 +894,9 @@ export function allowReadOnlyCommand(input: ReadOnlyCommandCheck): boolean {
   const platform = input.platform ?? process.platform;
   if (input.shell === 'other' || platform === 'win32') return false;
   const line = input.command;
-  if (!line || !isReadOnlyCommand(line)) return false;
+  if (!line) return false;
+  const commands = parseVerifiedReadOnlyCommands(line);
+  if (!commands) return false;
   if (input.sandboxed) return true;
 
   // Unsandboxed CLI: every operand of every command must stay inside the turn's readable roots
@@ -900,22 +910,20 @@ export function allowReadOnlyCommand(input: ReadOnlyCommandCheck): boolean {
 
   let effectiveCwd = input.cwd;
   if (input.commandCwd !== undefined) {
+    // Reject tilde overrides (`~/.ssh`) and non-existent or non-directory cwd overrides.
+    if (input.commandCwd === '~' || /^~[\\/]/.test(input.commandCwd)) return false;
     if (!safeUnsandboxedPath(input.commandCwd, input.cwd, roots, denied, false, platform)) return false;
     effectiveCwd = canonicalPath(resolve(input.cwd, input.commandCwd));
+    if (!isDirectory(effectiveCwd)) return false;
   }
 
-  let commands;
-  try {
-    commands = [...parseCommandLine(line), ...parseShellSyntax(line)];
-  } catch {
-    return false;
-  }
-  if (!commands.length) return false;
   return commands.every((c) => {
     const [program, ...args] = c.args;
     if (!program) return false;
     const extracted = extractUnsandboxedPaths(program, args);
     if (!extracted) return false;
-    return extracted.paths.every((p) => safeUnsandboxedPath(p, effectiveCwd, roots, denied, extracted.subtreeCheck, platform));
+    return extracted.paths.every((p) =>
+      safeUnsandboxedPath(p, effectiveCwd, roots, denied, extracted.subtreeCheck, platform, extracted.requireRegularFile),
+    );
   });
 }

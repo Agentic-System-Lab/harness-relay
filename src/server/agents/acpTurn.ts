@@ -356,7 +356,11 @@ export function acpPermissionDecision(
   const what = info.title || info.tool || 'this tool call';
   if (permission === 'read-only') {
     if (READ_KINDS.has(info.kind) && !info.command) return { allow: true };
-    if (info.command && allowReadOnlyCommand({ command: info.command, permission, sandboxed: true, shell: 'posix', platform })) {
+    if (
+      info.kind === 'execute' &&
+      info.command &&
+      allowReadOnlyCommand({ command: info.command, sandboxed: true, shell: 'posix', platform })
+    ) {
       return { allow: true };
     }
     return {

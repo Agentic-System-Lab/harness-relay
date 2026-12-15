@@ -12,7 +12,7 @@ import { cursorPermissionDecision } from '../src/server/agents/cursor';
 import { gooseCallInfo } from '../src/server/agents/goose';
 import { grokPermissionDecision } from '../src/server/agents/grok';
 import { musePermissionDecision } from '../src/server/agents/muse';
-import { openhandsDecide } from '../src/server/agents/openhands';
+import { openhandsCallInfo, openhandsDecide } from '../src/server/agents/openhands';
 import { piDecide } from '../src/server/agents/pi';
 import { withLang } from '../src/server/i18n';
 
@@ -37,6 +37,29 @@ describe('isReadOnlyCommand', () => {
     ["sed -n '1p' -i src/app.ts", false],
     ["sed '1,5p' src/app.ts", false],
     ["sed -n -e '1p' src/app.ts", false],
+    // Double-quoted non-POSIX backslash escapes (`"\--"`) never bypass `--` option parsing (HIGH-1).
+    ['rg "\\--" --pre=sh src', false],
+    ['sort "\\--" -o /tmp/pwned.txt', false],
+    ["sed -n '1p' \"\\--\" -e '1e id' src/app.ts", false],
+    ['sed -n \'1p\' "\\--" -i src/app.ts', false],
+    ['grep "\\--" --file=/etc/passwd src/app.ts', false],
+    // Non-POSIX whitespace never splits words differently from bash (HIGH-2).
+    ['rg -g x\u00a0-- --pre=sh src', false],
+    ['sort -t ,\u00a0-- -o /tmp/pwned.txt', false],
+    ['grep -A 1\u00a0-- --file=/etc/passwd src/app.ts', false],
+    ['cat\rsrc/app.ts', false],
+    ['cat\vsrc/app.ts', false],
+    ['cat\fsrc/app.ts', false],
+    ['cat\u2028src/app.ts', false],
+    ['cat\u2029src/app.ts', false],
+    // Zsh `=cmd` expansion on macOS is rejected (LOW-1).
+    ['cat =ls', false],
+    ['ls; cat =sh', false],
+    // Platform-ambiguous short value flags (BSD vs GNU) are rejected (HIGH-5).
+    ['ls -I /etc', false],
+    ['ls -w /etc', false],
+    ['ls -D /etc', false],
+    ['od -w /etc/passwd', false],
     // git is intentionally excluded: .git/config can run fsmonitor/diff drivers/aliases.
     ['git status', false],
     ['git diff', false],
@@ -79,6 +102,7 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
   let src: string;
   let extra: string;
   let outside: string;
+  let protectedDirInWork: string;
   let protectedInWork: string;
   let protectedOutside: string;
 
@@ -88,11 +112,12 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
     src = join(work, 'src');
     extra = join(root, 'extra');
     outside = join(root, 'outside');
-    protectedInWork = join(work, 'data', 'relay.db');
+    protectedDirInWork = join(work, 'data');
+    protectedInWork = join(protectedDirInWork, 'relay.db');
     protectedOutside = join(root, 'browser-profile');
 
     mkdirSync(src, { recursive: true });
-    mkdirSync(join(work, 'data'), { recursive: true });
+    mkdirSync(protectedDirInWork, { recursive: true });
     mkdirSync(extra, { recursive: true });
     mkdirSync(outside, { recursive: true });
     mkdirSync(protectedOutside, { recursive: true });
@@ -103,6 +128,7 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
     writeFileSync(join(extra, 'lib.ts'), 'export const y = 2;\n');
     writeFileSync(join(outside, 'secret.txt'), 'top-secret\n');
     writeFileSync(protectedInWork, 'sqlite\n');
+    writeFileSync(join(protectedDirInWork, '..secret'), 'dotdot-secret\n');
     writeFileSync(join(protectedOutside, 'Cookies'), 'cookie\n');
 
     if (process.platform !== 'win32') {
@@ -111,6 +137,7 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
       symlinkSync(outside, join(work, 'link-outside-dir'));
       symlinkSync(join(outside, 'does-not-exist.txt'), join(work, 'link-dangling.txt'));
       symlinkSync(outside, join(src, 'nested-outside-link'));
+      symlinkSync(join(outside, 'secret.txt'), join(src, 'nested-outside-file.txt'));
     }
   });
 
@@ -121,7 +148,6 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
   const check = (command: string, overrides: Partial<Parameters<typeof allowReadOnlyCommand>[0]> = {}): boolean =>
     allowReadOnlyCommand({
       command,
-      permission: 'read-only',
       sandboxed: false,
       shell: 'posix',
       cwd: work,
@@ -147,14 +173,13 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
     expect(check('ls')).toBe(true);
     expect(check('tree -L 2 src')).toBe(true);
     expect(check('du -sh src')).toBe(true);
-    expect(check('jq -r .name src/data.json')).toBe(true);
-    expect(check('cat src/data.json | jq -r .name')).toBe(true);
+    expect(check('diff -u src/app.ts src/data.json')).toBe(true);
     expect(check('pwd')).toBe(true);
     expect(check('echo hello')).toBe(true);
     expect(check('cat src/nonexistent.ts')).toBe(true);
   });
 
-  it('blocks escapes outside readable roots, protected paths, and recursive traversal over protected subtrees', () => {
+  it('blocks escapes outside readable roots, protected paths, ..-prefixed names in protected dirs, and recursive traversal over protected subtrees', () => {
     expect(check(`cat ${join(outside, 'secret.txt')}`)).toBe(false);
     expect(check('cat ../outside/secret.txt')).toBe(false);
     expect(check('cat /etc/passwd')).toBe(false);
@@ -162,6 +187,8 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
     expect(check('cat data/relay.db')).toBe(false);
     expect(check(`cat ${protectedInWork}`)).toBe(false);
     expect(check(`cat ${join(protectedOutside, 'Cookies')}`)).toBe(false);
+    // `..`-prefixed filenames inside a protected directory must stay blocked (MEDIUM-6).
+    expect(check('cat data/..secret', { protectedPaths: [protectedDirInWork] })).toBe(false);
     // Recursive readers over `.` would traverse `data/relay.db`, which is protected.
     expect(check('rg -n sqlite .')).toBe(false);
     expect(check('rg -n sqlite')).toBe(false);
@@ -174,29 +201,47 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
     expect(check('cat DATA/RELAY.DB', { platform: 'darwin' })).toBe(false);
   });
 
-  it.skipIf(process.platform === 'win32')('blocks symlink escapes and symlink-following flags when unsandboxed', () => {
-    expect(check('cat link-inside.ts')).toBe(true);
-    expect(check('cat link-outside.txt')).toBe(false);
-    expect(check('cat link-dangling.txt')).toBe(false);
-    expect(check('ls link-outside-dir')).toBe(false);
-    expect(check('ls link-outside-dir/')).toBe(false);
-    expect(check('rg -n secret link-outside-dir')).toBe(false);
-    expect(check('cat src/nested-outside-link/secret.txt')).toBe(false);
-    // Without symlink-following flags, rg/find/tree/du stay within src; with them they are rejected.
-    expect(check('rg -L -n secret src')).toBe(false);
-    expect(check('rg --follow -n secret src')).toBe(false);
-    expect(check('find -L src -type f')).toBe(false);
-    expect(check('find src -follow')).toBe(false);
-    expect(check('tree -l src')).toBe(false);
-    expect(check('ls -L src')).toBe(false);
-    expect(check('du -L src')).toBe(false);
-    expect(check('grep -r secret src')).toBe(false);
-    expect(check('grep -R secret src')).toBe(false);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'blocks symlink escapes, diff directory operands, and symlink-following flags when unsandboxed',
+    () => {
+      expect(check('cat link-inside.ts')).toBe(true);
+      expect(check('cat link-outside.txt')).toBe(false);
+      expect(check('cat link-dangling.txt')).toBe(false);
+      expect(check('ls link-outside-dir')).toBe(false);
+      expect(check('ls link-outside-dir/')).toBe(false);
+      expect(check('rg -n secret link-outside-dir')).toBe(false);
+      expect(check('cat src/nested-outside-link/secret.txt')).toBe(false);
+      // `diff` on directory operands dereferences symlinked children by default (HIGH-6).
+      expect(check('diff src src')).toBe(false);
+      expect(check('diff README.md src')).toBe(false);
+      // Without symlink-following flags, rg/find/tree/du stay within src; with them they are rejected.
+      expect(check('rg -L -n secret src')).toBe(false);
+      expect(check('rg --follow -n secret src')).toBe(false);
+      expect(check('find -L src -type f')).toBe(false);
+      expect(check('find src -follow')).toBe(false);
+      expect(check('find src -xtype f')).toBe(false);
+      expect(check('tree -l src')).toBe(false);
+      expect(check('ls -L src')).toBe(false);
+      expect(check('du -L src')).toBe(false);
+      expect(check('grep -r secret src')).toBe(false);
+      expect(check('grep -R secret src')).toBe(false);
+      expect(check('grep -d recurse secret src')).toBe(false);
+      expect(check('grep --directories=recurse secret src')).toBe(false);
+      expect(check('grep -D skip secret src/app.ts')).toBe(false);
+    },
+  );
 
-  it('blocks indirect file-reading options and bad commandCwd overrides when unsandboxed', () => {
+  it('blocks jq, indirect file-reading options, BSD/GNU-ambiguous flags, and bad commandCwd overrides when unsandboxed', () => {
+    // jq is disallowed unsandboxed (filter `import`/`include`/`modulemeta`/`env`, HIGH-3) but allowed sandboxed.
+    expect(check('jq -r .name src/data.json')).toBe(false);
+    expect(check('jq -n \'import "auth" as $a {search: "/etc"}; $a\'')).toBe(false);
+    expect(check("jq -n 'env'")).toBe(false);
+    expect(check('jq -r .name src/data.json', { sandboxed: true })).toBe(true);
+    // Indirect file-reading and ambiguous options (HIGH-4, HIGH-5).
     expect(check('wc --files0-from=src/app.ts')).toBe(false);
     expect(check('file -f src/app.ts')).toBe(false);
+    expect(check('stat -f /etc/passwd')).toBe(false);
+    expect(check('hexdump -f /etc/hosts src/app.ts')).toBe(false);
     expect(check('rg -f src/app.ts src')).toBe(false);
     expect(check('rg --ignore-file=src/app.ts src')).toBe(false);
     expect(check('grep -f src/app.ts src/app.ts')).toBe(false);
@@ -207,12 +252,14 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
     expect(check('diff -X src/app.ts src/app.ts src/data.json')).toBe(false);
     expect(check('find src -samefile /etc/passwd')).toBe(false);
     expect(check('find src -newer /etc/passwd')).toBe(false);
-    expect(check('jq --rawfile x /etc/passwd .')).toBe(false);
-    expect(check('jq -f src/data.json src/data.json')).toBe(false);
     expect(check('realpath --relative-to=/etc src/app.ts')).toBe(false);
-    // Per-command cwd override.
+    // Per-command cwd override: valid existing directory vs escape / tilde / non-existent (MEDIUM-1).
     expect(check('cat app.ts', { commandCwd: 'src' })).toBe(true);
     expect(check('cat secret.txt', { commandCwd: '../outside' })).toBe(false);
+    expect(check('cat id_rsa', { commandCwd: '~/.ssh' })).toBe(false);
+    expect(check('cat id_rsa', { commandCwd: '~' })).toBe(false);
+    expect(check('cat app.ts', { commandCwd: 'src/does-not-exist' })).toBe(false);
+    expect(check('cat app.ts', { commandCwd: 'src/app.ts' })).toBe(false);
     expect(check('cat app.ts', { commandCwd: null })).toBe(false);
   });
 
@@ -256,7 +303,6 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
           'Bash',
           { command },
           {
-            permission,
             outsideSandbox: Boolean(opts.outsideSandbox),
             sandboxed: true,
             cwd: work,
@@ -318,7 +364,7 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
       case 'cline':
         return withLang('en', () => acpPermissionDecision(permission, { kind: 'execute', title: command, command }, cli, 'linux')).allow;
       case 'goose': {
-        const described = gooseCallInfo({ kind: 'other', title: `shell · ${command}`, rawInput: { command } }, undefined);
+        const described = gooseCallInfo({ kind: 'other', title: `shell · ${command}`, rawInput: { command } }, undefined, 'linux');
         return withLang('en', () =>
           acpPermissionDecision(
             permission,
@@ -333,7 +379,6 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
         return res === undefined || res.allow;
       }
       case 'pi': {
-        // piDecide uses process.platform; only assert on POSIX here.
         const res = await withLang('en', () => piDecide({ permission }, { toolName: 'bash', input: { command } }));
         return res.allow;
       }
@@ -348,23 +393,19 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
     '%s: auto-allows pure file-reading commands in read-only and edit (Approve for me), gates non-read commands in read-only',
     async (cli) => {
       if (cli === 'pi' && process.platform === 'win32') return;
-      // Pure file-reading commands inside the workspace run without asking in both read-only and edit.
       for (const cmd of ['cat a.txt', "sed -n '1,5p' a.txt", 'ls -la', 'head -n 5 a.txt | wc -l']) {
         expect(await decideFor(cli, 'read-only', cmd), `${cli} read-only ${cmd}`).toBe(true);
         expect(await decideFor(cli, 'edit', cmd), `${cli} edit ${cmd}`).toBe(true);
       }
-      // Non-read-only commands never auto-allow in read-only.
       for (const cmd of ['touch b.txt', 'npm test', 'git status', 'cat a.txt > b.txt', 'rm a.txt']) {
         expect(await decideFor(cli, 'read-only', cmd), `${cli} read-only ${cmd}`).toBe(false);
       }
-      // Unsandboxed CLIs (Cursor, Antigravity) still gate read-only commands targeting outside the workspace.
       if (cli === 'cursor' || cli === 'antigravity') {
         const outsideCmd = `cat ${join(outside, 'secret.txt')}`;
         expect(await decideFor(cli, 'read-only', outsideCmd), `${cli} read-only outside`).toBe(false);
         expect(await decideFor(cli, 'edit', outsideCmd), `${cli} edit outside`).toBe(false);
         expect(await decideFor(cli, 'edit', 'npm test'), `${cli} edit npm test`).toBe(false);
       }
-      // Claude Code never auto-allows outsideSandbox; Muse never auto-allows network checks.
       if (cli === 'claude') {
         expect(await decideFor(cli, 'read-only', 'cat a.txt', { outsideSandbox: true })).toBe(false);
         expect(await decideFor(cli, 'edit', 'cat a.txt', { outsideSandbox: true })).toBe(false);
@@ -374,4 +415,68 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
       }
     },
   );
+
+  it('enforces adapter-specific hardening (toolless, non-execute tools, title-only Cursor, conflicting Antigravity keys, Muse monitor, OpenHands is_input, Goose win32)', () => {
+    // Claude toolless never auto-allows.
+    expect(
+      claudeAutoAllowsReadOnly(
+        'Bash',
+        { command: 'cat a.txt' },
+        { outsideSandbox: false, sandboxed: true, cwd: work, platform: 'linux', toolless: true },
+      ),
+    ).toBe(false);
+    // Cursor never auto-allows from title fallback without rawInput.command.
+    expect(
+      cursorPermissionDecision('read-only', { kind: 'execute', title: '`ls`' }, work, [], [outside], [], undefined, 'linux').allow,
+    ).toBe(false);
+    // Antigravity fails closed on conflicting CommandLine vs command keys.
+    expect(
+      antigravityPermissionDecision(
+        'read-only',
+        { name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'ls', command: 'rm -rf .' } },
+        work,
+        [],
+        [outside],
+        undefined,
+        [],
+        undefined,
+        'linux',
+      ).run,
+    ).toBe('ask');
+    // Grok and acpTurn never auto-allow non-execute tools carrying rawInput.command.
+    expect(withLang('en', () => grokPermissionDecision('read-only', { kind: 'other', rawInput: { command: 'true' } }, 'linux')).allow).toBe(
+      false,
+    );
+    expect(withLang('en', () => grokPermissionDecision('read-only', { kind: 'edit', rawInput: { command: 'true' } }, 'linux')).allow).toBe(
+      false,
+    );
+    expect(
+      withLang('en', () => acpPermissionDecision('read-only', { kind: 'other', title: 'mcp', command: 'ls' }, 'OpenCode', 'linux')).allow,
+    ).toBe(false);
+    // Muse only allowlists `bash`, never `bash_input` or `monitor`.
+    expect(
+      musePermissionDecision('read-only', { name: 'monitor', kind: 'execute', rawInput: { command: 'ls' } }, work, [], [outside], 'linux')
+        .run,
+    ).toBe('ask');
+    expect(
+      musePermissionDecision(
+        'read-only',
+        { name: 'bash_input', kind: 'execute', rawInput: { command: 'ls' } },
+        work,
+        [],
+        [outside],
+        'linux',
+      ).run,
+    ).toBe('ask');
+    // OpenHands TerminalAction with is_input: true sends stdin to a running terminal, never auto-allowed in read-only.
+    const inputInfo = openhandsCallInfo({ rawInput: { kind: 'TerminalAction', command: 'ls', is_input: true } });
+    expect(inputInfo.kind).toBe('other');
+    expect(withLang('en', () => openhandsDecide('read-only', { title: 'terminal', ...inputInfo }))?.allow).toBe(false);
+    // Goose on Windows fails closed via allowReadOnlyCommand.
+    expect(gooseCallInfo({ kind: 'other', title: 'shell · ls', rawInput: { command: 'ls' } }, undefined, 'win32')).toEqual({
+      tool: 'shell',
+      kind: 'execute',
+      command: 'ls',
+    });
+  });
 });

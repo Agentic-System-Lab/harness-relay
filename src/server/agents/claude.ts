@@ -1632,19 +1632,18 @@ export function claudeAutoAllowsReadOnly(
   tool: string,
   input: Record<string, any> = {},
   o: {
-    permission: Permission;
     outsideSandbox: boolean;
     sandboxed: boolean;
     cwd: string;
     readRoots?: readonly string[];
     protectedPaths?: readonly string[];
     platform?: NodeJS.Platform;
+    toolless?: boolean;
   },
 ): boolean {
-  if (tool !== 'Bash') return false;
+  if (o.toolless || tool !== 'Bash') return false;
   return allowReadOnlyCommand({
     command: typeof input.command === 'string' ? input.command : undefined,
-    permission: o.permission,
     sandboxed: o.sandboxed,
     outsideSandbox: o.outsideSandbox,
     shell: 'posix',
@@ -2385,14 +2384,15 @@ async function runClaudeTurn(
     const input = (req.request.input ?? {}) as Record<string, any>;
     const outside = claudeOutsideSandbox(req.request, writes);
     if (
+      !o.toolless &&
       o.permission !== 'full' &&
       claudeAutoAllowsReadOnly(tool, input, {
-        permission: o.permission,
         outsideSandbox: outside,
         sandboxed,
         cwd: o.cwd,
         readRoots: [...(o.addDirs ?? []), ...(o.readDirs ?? []), ...(o.attachmentsDir ? [o.attachmentsDir] : [])],
         protectedPaths: run.protectedPaths,
+        toolless: o.toolless,
       })
     ) {
       respond(req.requestId, { behavior: 'allow', updatedInput: input });

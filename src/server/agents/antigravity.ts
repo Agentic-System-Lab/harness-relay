@@ -740,11 +740,12 @@ const isRead = (call: AntigravityToolCall) =>
 export type AntigravityDecision = { run: 'allow' } | { run: 'ask' } | { run: 'refuse'; reason: string };
 
 /**
- * Whether to approve a call Antigravity asks about under this permission. Below full access it runs
- * no command without asking (it has no sandbox Harness Relay uses), so the permission covers reads (but
- * of the protected paths, which are refused), web searches and fetches, and in edit mode writes in the
- * conversation's working directories (but where a write could change how agents run, which go to the
- * user). Commands, MCP tool calls and anything else go to the user.
+ * Whether to approve a call Antigravity asks about under this permission. Below full access it has no
+ * sandbox Harness Relay uses, so the permission covers reads (except protected paths, which are
+ * refused), web searches and fetches, workspace-contained pure file-reading POSIX shell commands
+ * (`allowReadOnlyCommand`, outside protected paths), and in edit mode writes in the conversation's
+ * working directories (except where a write could change how agents run, which go to the user). Other
+ * commands, MCP tool calls and anything else go to the user.
  */
 export function antigravityPermissionDecision(
   permission: Permission,
@@ -766,12 +767,15 @@ export function antigravityPermissionDecision(
   if (isWeb(call)) return { run: 'allow' };
   if (isRead(call)) return { run: 'allow' };
   if (call.kind === 'execute' || call.name === 'run_command') {
-    const rawCmd = call.rawInput?.CommandLine ?? call.rawInput?.command;
+    const cmdLine = call.rawInput?.CommandLine;
+    const cmdAlt = call.rawInput?.command;
+    // Fail closed if both keys are present with conflicting values.
+    const conflict = cmdLine !== undefined && cmdAlt !== undefined && cmdLine !== cmdAlt;
+    const rawCmd = conflict ? undefined : (cmdLine ?? cmdAlt);
     const command = typeof rawCmd === 'string' && rawCmd ? rawCmd : undefined;
     if (
       allowReadOnlyCommand({
         command,
-        permission,
         sandboxed: false,
         shell: 'posix',
         cwd,

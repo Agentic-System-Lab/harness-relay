@@ -867,9 +867,10 @@ describe('what a Goose tool call is', () => {
   };
 
   it('reads Goose\'s own permission requests (kind "other") as what they are', () => {
-    // `echo` only prints: it counts as reading.
+    // `echo` only prints: it counts as reading (on POSIX).
     const [shell] = requests('permission-allow-openai');
-    expect(gooseCallInfo(shell!.call, shell!.earlier)).toEqual({ tool: 'shell', kind: 'read', command: undefined });
+    expect(gooseCallInfo(shell!.call, shell!.earlier, 'linux')).toEqual({ tool: 'shell', kind: 'read', command: undefined });
+    expect(gooseCallInfo(shell!.call, shell!.earlier, 'win32')).toEqual({ tool: 'shell', kind: 'execute', command: 'echo approved-run' });
     expect(gooseCallInfo({ ...shell!.call, rawInput: { command: 'npm test' } }, shell!.earlier)).toEqual({
       tool: 'shell',
       kind: 'execute',
@@ -884,7 +885,7 @@ describe('what a Goose tool call is', () => {
     expect(gooseCallInfo(delegate!.call, delegate!.earlier)).toMatchObject({ tool: 'delegate', kind: 'think' });
     // A subagent's call is only asked about, never announced: its title is all there is.
     expect(subagent!.earlier).toBeUndefined();
-    expect(gooseCallInfo(subagent!.call, undefined)).toEqual({ tool: 'shell', kind: 'read', command: undefined });
+    expect(gooseCallInfo(subagent!.call, undefined, 'linux')).toEqual({ tool: 'shell', kind: 'read', command: undefined });
     expect(gooseCallInfo({ ...subagent!.call, rawInput: { command: 'touch x' } }, undefined)).toEqual({
       tool: 'shell',
       kind: 'execute',

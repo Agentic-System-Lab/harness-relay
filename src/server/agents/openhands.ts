@@ -787,7 +787,13 @@ export function openhandsCallInfo(call: OpenhandsCall): Partial<AcpCallInfo> & {
   const path = typeof input.path === 'string' ? input.path : call.locations?.find((l) => typeof l?.path === 'string')?.path;
   switch (input.kind) {
     case 'TerminalAction':
-      return { kind: 'execute', tool: 'terminal', command: commandLine(input.command) ?? '', ...(title ? { title } : {}) };
+      // `is_input: true` sends stdin into an already-running terminal session, never a standalone read-only command.
+      return {
+        kind: input.is_input === true ? 'other' : 'execute',
+        tool: 'terminal',
+        command: commandLine(input.command) ?? '',
+        ...(title ? { title } : {}),
+      };
     case 'FileEditorAction':
       return {
         kind: (input.editor_command ?? input.command) === 'view' ? 'read' : 'edit',

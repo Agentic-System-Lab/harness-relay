@@ -4410,7 +4410,6 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   const command = isReadOnly ? (pathsContained ? 'cat a.txt' : `cat ${join(secret, 'key.txt')}`) : 'touch a.txt';
                   const actual = allowReadOnlyCommand({
                     command,
-                    permission: 'read-only',
                     sandboxed,
                     outsideSandbox,
                     network,
@@ -4432,23 +4431,25 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   );
                 }
 
+      // Decouple shell vs platform independently: either non-POSIX shell on Linux or POSIX shell on Windows fails closed.
+      for (const sandboxed of bools) {
+        expect(allowReadOnlyCommand({ command: 'cat a.txt', sandboxed, shell: 'posix', cwd: work, platform: 'win32' })).toBe(
+          permMod.allow_read_only_command!(false, false, false, true, sandboxed, true),
+        );
+        expect(allowReadOnlyCommand({ command: 'cat a.txt', sandboxed, shell: 'other', cwd: work, platform: 'linux' })).toBe(
+          permMod.allow_read_only_command!(false, false, false, true, sandboxed, true),
+        );
+      }
+
       // Cross-check real adapter entry points against the Bend model on Linux POSIX.
       const roInWork = 'cat a.txt';
       const roOutside = `cat ${join(secret, 'key.txt')}`;
       const writeCmd = 'touch a.txt';
       expect(
-        claudeAutoAllowsReadOnly(
-          'Bash',
-          { command: roInWork },
-          { permission: 'read-only', outsideSandbox: false, sandboxed: true, cwd: work, platform: 'linux' },
-        ),
+        claudeAutoAllowsReadOnly('Bash', { command: roInWork }, { outsideSandbox: false, sandboxed: true, cwd: work, platform: 'linux' }),
       ).toBe(permMod.allow_read_only_command!(false, false, true, true, true, true));
       expect(
-        claudeAutoAllowsReadOnly(
-          'Bash',
-          { command: roInWork },
-          { permission: 'edit', outsideSandbox: true, sandboxed: true, cwd: work, platform: 'linux' },
-        ),
+        claudeAutoAllowsReadOnly('Bash', { command: roInWork }, { outsideSandbox: true, sandboxed: true, cwd: work, platform: 'linux' }),
       ).toBe(permMod.allow_read_only_command!(true, false, true, true, true, true));
       expect(
         cursorPermissionDecision(

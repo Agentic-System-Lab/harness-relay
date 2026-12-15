@@ -847,8 +847,9 @@ export function grokPermissionDecision(
     if (call.kind === 'fetch' || tool === 'web_fetch' || tool === 'web_search') return { allow: true };
     const command = typeof call.rawInput?.command === 'string' ? call.rawInput.command : undefined;
     if (
-      (call.kind === 'execute' || command !== undefined) &&
-      allowReadOnlyCommand({ command, permission, sandboxed: true, shell: 'posix', platform })
+      (call.kind === 'execute' || call.kind === undefined) &&
+      command !== undefined &&
+      allowReadOnlyCommand({ command, sandboxed: true, shell: 'posix', platform })
     ) {
       return { allow: true };
     }

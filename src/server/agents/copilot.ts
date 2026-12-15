@@ -1143,7 +1143,7 @@ export function copilotPermissionDecision(
   if (call.kind === 'read' || call.kind === 'search') return { run: 'allow' };
   if (permission === 'read-only') {
     const command = typeof call.rawInput?.command === 'string' ? call.rawInput.command : undefined;
-    if (call.kind === 'execute' && allowReadOnlyCommand({ command, permission, sandboxed: true, shell: 'posix', platform })) {
+    if (call.kind === 'execute' && allowReadOnlyCommand({ command, sandboxed: true, shell: 'posix', platform })) {
       return { run: 'allow' };
     }
     return { run: 'ask' };

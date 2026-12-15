@@ -248,8 +248,8 @@ test.describe('team checks', () => {
 
     await send(page, 'Run it e2e:approve');
     const refused = await finishedReply(page, 'Claude');
-    await expect(refused).toContainText("The team's hook refused the command: not echo e2e-approval");
-    await expect(refused.locator('.msg-notice')).toContainText('refused `echo e2e-approval`');
+    await expect(refused).toContainText("The team's hook refused the command: not env echo e2e-approval");
+    await expect(refused.locator('.msg-notice')).toContainText('refused `env echo e2e-approval`');
     await settled(relay, id);
 
     await send(page, 'Write it e2e:write=notes.txt');

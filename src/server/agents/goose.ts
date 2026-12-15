@@ -38,7 +38,7 @@ import { API_BACKEND_HOST, backendLabel, urlHost, type BackendRun } from '../bac
 import { runLimits, SHORT_CONTEXT, toolOutputChars } from '../contextWindow';
 import type { TokenLimits } from '../../shared/types';
 import { commandLine } from '../commands';
-import { isReadOnlyCommand, shellMask } from '../readOnlyCommand';
+import { allowReadOnlyCommand, isReadOnlyCommand, shellMask } from '../readOnlyCommand';
 import { searchDirs } from '../executable';
 import { t } from '../i18n';
 import type { NativeProbe } from '../native';
@@ -1253,7 +1253,11 @@ export function gooseToolName(u: Record<string, any>): string {
 export { isReadOnlyCommand, shellMask };
 
 /** What a Goose tool call is, for the permission's decision and the approval card. */
-export function gooseCallInfo(call: AcpToolCall, earlier: AcpToolCall | undefined): Partial<AcpCallInfo> {
+export function gooseCallInfo(
+  call: AcpToolCall,
+  earlier: AcpToolCall | undefined,
+  platform: NodeJS.Platform = process.platform,
+): Partial<AcpCallInfo> {
   const tool = gooseToolOf(earlier) ?? gooseToolOf(call);
   const input = { ...earlier?.rawInput, ...call.rawInput } as Record<string, unknown>;
   const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
@@ -1262,7 +1266,8 @@ export function gooseCallInfo(call: AcpToolCall, earlier: AcpToolCall | undefine
   switch (tool) {
     case 'shell': {
       const command = commandLine(input.command);
-      if (command && isReadOnlyCommand(command)) return { ...base, kind: 'read', command: undefined };
+      if (command && allowReadOnlyCommand({ command, sandboxed: true, shell: 'posix', platform }))
+        return { ...base, kind: 'read', command: undefined };
       return { ...base, kind: 'execute', ...(command ? { command } : {}) };
     }
     case 'write':

@@ -277,11 +277,11 @@ const inside = (cwd: string, path: string, dir = cwd) => {
 
 /**
  * Whether to approve a call Cursor asks about under this permission. It has no sandbox, so below full
- * access the permission covers only web fetches and searches, reads, and in edit mode a delete inside
- * the working directory (Cursor asks about every delete). Every command, MCP tool call and anything
- * else goes to the user, and so does a write: Cursor writes inside the workspace without asking, except
- * its protected files (`.git/hooks/**`, `.git/config`, `.vscode/**`, `.cursor/*.json`…), where a write
- * could make code run later, outside any sandbox.
+ * access the permission covers web fetches and searches, reads, workspace-contained pure file-reading
+ * POSIX shell commands (`allowReadOnlyCommand`, never touching protected paths), and in edit mode a
+ * delete inside the working directory (Cursor asks about every delete). Every other command, MCP tool
+ * call and anything else goes to the user, and so does a write Cursor asks about (protected files such
+ * as `.git/hooks/**`, `.git/config`, `.vscode/**`, `.cursor/*.json`… or writes outside the workspace).
  */
 export function cursorPermissionDecision(
   permission: Permission,
@@ -295,11 +295,12 @@ export function cursorPermissionDecision(
 ): AcpDecision {
   if (permission === 'full') return { allow: true };
   if (isWeb(call) || call.kind === 'read') return { allow: true };
+  // Only inspect the raw command from rawInput — never auto-allow based on a display title fallback.
+  const rawCmd = typeof call.rawInput?.command === 'string' && call.rawInput.command ? call.rawInput.command : undefined;
   if (
     call.kind === 'execute' &&
     allowReadOnlyCommand({
-      command: cursorCommand(call),
-      permission,
+      command: rawCmd,
       sandboxed: false,
       shell: 'posix',
       cwd,
@@ -794,7 +795,11 @@ async function cursorTurn(o: RunOptions, configDir: string, protectedPaths: read
     if (skip) return { outcome: { outcome: 'selected', optionId: skip } };
     const asked = (params?.toolCall ?? {}) as CursorToolCall;
     const known = asked.toolCallId ? updates.call(asked.toolCallId) : undefined;
-    const call: CursorToolCall = { ...known, ...asked, rawInput: asked.rawInput ?? known?.rawInput, kind: asked.kind ?? known?.kind };
+    const rawInput =
+      asked.rawInput && Object.keys(asked.rawInput).length
+        ? { ...known?.rawInput, ...asked.rawInput }
+        : (known?.rawInput ?? asked.rawInput);
+    const call: CursorToolCall = { ...known, ...asked, rawInput, kind: asked.kind ?? known?.kind };
     let decision = cursorPermissionDecision(o.permission, call, o.cwd, o.addDirs, protectedPaths, o.readDirs, o.attachmentsDir);
     let label = t().cursorRefused;
     if (!decision.allow && o.requestApproval) {
