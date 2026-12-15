@@ -605,9 +605,7 @@ export function ChatView({
   const activeArtifactKey = useMemo(() => {
     if (!activeArtifact) return null;
     if (!activeArtifact.groupKey) {
-      const ver = artifacts.byKey.get(activeArtifact.key);
-      if (ver) return ver.key;
-      return activeArtifact.key;
+      return artifacts.byKey.has(activeArtifact.key) ? activeArtifact.key : null;
     }
     return followArtifactUpdate(activeArtifact, artifacts, pendingArtifactUpdate);
   }, [activeArtifact, artifacts, pendingArtifactUpdate]);

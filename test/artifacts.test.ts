@@ -185,6 +185,39 @@ describe('artifacts — collection, version grouping, SVG normalization, and aut
     expect(followArtifactUpdate({ key: v1.key, groupKey: v1.groupKey, wasLatest: true, knownLatestKey: v1.key }, renamed, null)).toBe(
       v1.key,
     );
+
+    // Multi-artifact conversation [A1, B1]: when user is viewing A1 and sends an annotation (afterKey = B1.key),
+    // must stay on A1 until a brand-new artifact actually arrives after B1.
+    const twoBefore = collectArtifacts(
+      [
+        agentMsg('m1', [{ type: 'html-widget', id: 'widget_0', title: 'Alpha', html: '<p>a1</p>' }]),
+        agentMsg('m2', [{ type: 'html-widget', id: 'widget_0', title: 'Beta', html: '<p>b1</p>' }]),
+      ],
+      DEFAULTS,
+    );
+    const a1 = twoBefore.versions[0]!;
+    const b1 = twoBefore.versions[1]!;
+    expect(
+      followArtifactUpdate({ key: a1.key, groupKey: a1.groupKey, wasLatest: true, knownLatestKey: a1.key }, twoBefore, {
+        kind: 'html',
+        afterKey: b1.key,
+      }),
+    ).toBe(a1.key);
+    const twoAfter = collectArtifacts(
+      [
+        agentMsg('m1', [{ type: 'html-widget', id: 'widget_0', title: 'Alpha', html: '<p>a1</p>' }]),
+        agentMsg('m2', [{ type: 'html-widget', id: 'widget_0', title: 'Beta', html: '<p>b1</p>' }]),
+        agentMsg('m3', [{ type: 'html-widget', id: 'widget_0', title: 'Alpha Revised', html: '<p>a2</p>' }]),
+      ],
+      DEFAULTS,
+    );
+    const a2 = twoAfter.versions[2]!;
+    expect(
+      followArtifactUpdate({ key: a1.key, groupKey: a1.groupKey, wasLatest: true, knownLatestKey: a1.key }, twoAfter, {
+        kind: 'html',
+        afterKey: b1.key,
+      }),
+    ).toBe(a2.key);
   });
 
   it('auto-opens only fresh HTML canvases on wide screens when no other panel is open', () => {

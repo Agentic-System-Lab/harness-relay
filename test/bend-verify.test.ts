@@ -53,7 +53,7 @@ import {
   STOP_HELD,
 } from '../src/shared/types';
 import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
-import { previewFrameError, previewFrameSelect } from '../src/web/appPreview';
+import { previewFrameError, previewFrameSelect, startsByItself } from '../src/web/appPreview';
 import { neverReviewed, nothingToReview, userMessages, userWords } from '../src/server/approvalReview';
 import {
   askersGoOn,
@@ -2466,6 +2466,24 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           );
           expect(Boolean(accepted)).toBe(uiMod.preview_bridge_accepts!(sourceOk, originOk));
         }
+      }
+    }
+
+    // App preview auto-refresh permission gate: exhaustively cross-check all 4 modes × 3 permissions against startsByItself().
+    const previewModes = [
+      ['static', { $: 'PreviewStatic' }],
+      ['build', { $: 'PreviewBuild' }],
+      ['server', { $: 'PreviewServer' }],
+      ['container', { $: 'PreviewContainer' }],
+    ] as const;
+    const previewPerms = [
+      ['read-only', { $: 'ReadOnly' }],
+      ['edit', { $: 'Edit' }],
+      ['full', { $: 'Full' }],
+    ] as const;
+    for (const [mode, bendMode] of previewModes) {
+      for (const [perm, bendPerm] of previewPerms) {
+        expect(uiMod.preview_auto_refresh_allowed!(bendMode, bendPerm)).toBe(startsByItself(mode, perm));
       }
     }
   });

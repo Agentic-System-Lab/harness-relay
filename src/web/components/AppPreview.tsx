@@ -228,10 +228,12 @@ export function AppPreview({
         setEntry(resolved.entry);
         setMode(resolved.mode);
         found = resolved.mode;
-        // Opened by Relay itself, it found another way to run than the chat looked up (a Dockerfile
-        // since): what may not start by itself waits for the user.
-        if (quiet && !startsByItself(resolved.mode, target.permission ?? 'read-only')) {
-          setHeld(true);
+        // Opened or auto-refreshed by Relay itself, it may have found another way to run (a Dockerfile
+        // added since): what may not start by itself waits for the user instead of running a build.
+        const effectivePerm = permission ?? target.permission ?? 'read-only';
+        if (quiet && !startsByItself(resolved.mode, effectivePerm)) {
+          if (active.current) setNeedsRebuild(true);
+          else setHeld(true);
           setPhase('idle');
           return;
         }
@@ -519,30 +521,45 @@ export function AppPreview({
     setEditTouched(false);
   }, [convId, folder]);
 
-  // Resolve the preview folder inside the conversation's FileRoots when Edit view is opened.
+  // Resolve the preview folder inside the conversation's FileRoots when Edit view is opened,
+  // matching both raw roots and canonicalized realpaths (e.g. macOS /tmp -> /private/tmp).
   useEffect(() => {
     if (view !== 'edit' || !folder || editPlace !== undefined) return;
     let live = true;
     setEditLoading(true);
     setEditProblem(null);
-    api
-      .listFiles(convId, 'cwd', '')
-      .then((listing) => {
+    void (async () => {
+      try {
+        const initialRoot = target.request.root || 'cwd';
+        const listing = await api.listFiles(convId, initialRoot, '');
         if (!live) return;
-        setEditPlace(locatePreviewFolder(listing.roots, folder) ?? null);
-      })
-      .catch((e: Error) => {
+        let found = locatePreviewFolder(listing.roots, folder, { root: listing.root, path: listing.canonicalRoot });
+        if (!found && listing.roots.length > 1) {
+          for (const root of listing.roots) {
+            if (root.id === listing.root) continue;
+            try {
+              const other = await api.listFiles(convId, root.id, '');
+              if (!live) return;
+              found = locatePreviewFolder(listing.roots, folder, { root: other.root, path: other.canonicalRoot });
+              if (found) break;
+            } catch {
+              /* try next root */
+            }
+          }
+        }
+        if (live) setEditPlace(found ?? null);
+      } catch (e) {
         if (!live) return;
-        setEditProblem({ changed: false, message: e.message });
+        setEditProblem({ changed: false, message: (e as Error).message });
         setEditPlace(null);
-      })
-      .finally(() => {
+      } finally {
         if (live) setEditLoading(false);
-      });
+      }
+    })();
     return () => {
       live = false;
     };
-  }, [view, convId, folder, editPlace]);
+  }, [view, convId, folder, editPlace, target.request.root]);
 
   // List the current subfolder inside the preview folder.
   useEffect(() => {
@@ -697,7 +714,9 @@ export function AppPreview({
       setNeedsRebuild(true);
       return;
     }
-    void ctx.change(true, false, ctx.view === 'edit' && !requested);
+    // Pass quiet=true so change() re-checks startsByItself(resolved.mode, effectivePerm) after
+    // target resolution and never starts a newly added Dockerfile/compose build below Full access.
+    void ctx.change(true, true, ctx.view === 'edit' && !requested);
   }, [latestFinishedReply?.id, target.permission]);
   // Stopping: no step under way (its status says so).
   const step =

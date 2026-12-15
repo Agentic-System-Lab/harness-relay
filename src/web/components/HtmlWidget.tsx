@@ -720,6 +720,8 @@ export function HtmlWidgetPanel({
     });
   };
 
+  const latestConversationKey = () => artifacts.versions[artifacts.versions.length - 1]?.key ?? active.key;
+
   const submitAnnotation = async () => {
     const draft = buildAnnotationText();
     if (!draft || !onSendMessage) return;
@@ -727,7 +729,7 @@ export function HtmlWidgetPanel({
     try {
       const ok = await onSendMessage(draft);
       if (ok) {
-        onMemberRequested?.(active.kind, active.key);
+        onMemberRequested?.(active.kind, latestConversationKey());
         resetSelection(false);
         if (narrow) onClose();
       }
@@ -744,7 +746,7 @@ export function HtmlWidgetPanel({
       try {
         const ok = await onSendMessage(draft);
         if (ok) {
-          onMemberRequested?.(active.kind, active.key);
+          onMemberRequested?.(active.kind, latestConversationKey());
           setEditNote('');
           if (narrow) onClose();
         }

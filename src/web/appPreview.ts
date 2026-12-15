@@ -459,10 +459,6 @@ export function previewFrameSelect(
 }
 
 const escapePreviewXmlText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const escapePreviewXmlAttr = (s: string) =>
-  escapePreviewXmlText(s)
-    .replace(/"/g, '&quot;')
-    .replace(/[\r\n]+/g, ' ');
 const indentPreviewCode = (s: string) =>
   escapePreviewXmlText(s)
     .replace(/\r\n?/g, '\n')
@@ -476,8 +472,9 @@ const previewMentionPrefix = (members: readonly string[]): string => {
 
 /**
  * Formats a user-selected region/element from an app preview into a safe chat message tagging the
- * chosen Harness Relay members. Untrusted page text is escaped and indented as code so `@mentions`
- * inside the previewed app can never hijack routing.
+ * chosen Harness Relay members. All untrusted folder/entry/page data go inside the 4-space indented
+ * code block (with bare wrapper tags) so `@mentions` inside the previewed app or path can never
+ * hijack Markdown mention routing.
  */
 export function previewAnnotationDraft(o: {
   folder: string;
@@ -490,7 +487,7 @@ export function previewAnnotationDraft(o: {
   const s = o.selection;
   const x2 = Math.min(100, Math.round((s.x + s.width) * 10) / 10);
   const y2 = Math.min(100, Math.round((s.y + s.height) * 10) / 10);
-  const details: string[] = [];
+  const details: string[] = [`Folder: ${o.folder}`, ...(o.entry ? [`Entry: ${o.entry}`] : [])];
   if (s.pathname) details.push(`Page: ${s.pathname}`);
   if (s.mode === 'element') {
     const label = s.selector || s.tag || 'element';
@@ -503,13 +500,13 @@ export function previewAnnotationDraft(o: {
   if (s.elements?.length) details.push(`Elements in region: ${s.elements.join('; ')}`);
   if (s.snippet) details.push(`Snippet: ${s.snippet}`);
   const instruction = o.note.trim() || o.defaultPrompt;
-  const entryAttr = o.entry ? ` entry="${escapePreviewXmlAttr(o.entry)}"` : '';
-  return `${previewMentionPrefix(o.members)}${instruction}\n<preview_annotation folder="${escapePreviewXmlAttr(o.folder)}"${entryAttr}>\n\n${indentPreviewCode(details.join('\n'))}\n\n</preview_annotation>`;
+  return `${previewMentionPrefix(o.members)}${instruction}\n<preview_annotation>\n\n${indentPreviewCode(details.join('\n'))}\n\n</preview_annotation>`;
 }
 
 /**
  * Formats a manual file edit made in App Preview into a safe message tagging the chosen members so
- * the team can continue from the user's changes.
+ * the team can continue from the user's changes. All untrusted paths and code stay inside the
+ * 4-space indented code block so `@mentions` inside them can never hijack routing.
  */
 export function previewEditDraft(o: {
   folder: string;
@@ -523,7 +520,8 @@ export function previewEditDraft(o: {
   const maxChars = 12_000;
   const body = o.edited.length > maxChars ? `${o.edited.slice(0, maxChars)}\n... (truncated, ${o.edited.length} chars total)` : o.edited;
   const lead = o.note?.trim() || o.heading;
-  return `${previewMentionPrefix(o.members)}${lead}\n<preview_edit folder="${escapePreviewXmlAttr(o.folder)}" file="${escapePreviewXmlAttr(o.file)}" saved="${o.saved ? 'true' : 'false'}">\n\n${indentPreviewCode(body)}\n\n</preview_edit>`;
+  const meta = [`Folder: ${o.folder}`, `File: ${o.file}`, `Saved: ${o.saved ? 'yes' : 'no'}`].join('\n');
+  return `${previewMentionPrefix(o.members)}${lead}\n<preview_edit>\n\n${indentPreviewCode(`${meta}\n\n${body}`)}\n\n</preview_edit>`;
 }
 
 function comparableFolderPath(path: string): string {
@@ -553,12 +551,12 @@ export function replyTouchesPreviewFolder(
   ownerKeys.push(TEAM_WORKTREE);
   for (const set of msg.changes) {
     if (!set.files.length) continue;
-    const bases = [comparableFolderPath(set.root)];
+    const bases: string[] = set.isolated ? [] : [comparableFolderPath(set.root)];
     if (set.isolated && worktrees) {
       const setRoot = comparableFolderPath(set.root);
       for (const key of ownerKeys) {
         for (const wt of worktrees[key] ?? []) {
-          if (comparableFolderPath(wt.root) === setRoot || !wt.root) {
+          if ((comparableFolderPath(wt.root) === setRoot || !wt.root) && (!set.branch || wt.branch === set.branch)) {
             bases.push(comparableFolderPath(wt.path));
           }
         }
@@ -581,21 +579,33 @@ export function replyTouchesPreviewFolder(
 /**
  * Maps an app preview's absolute folder path to the matching conversation FileRoot id and relative
  * subfolder path (`''` when the preview folder is the root itself). Prefers the deepest matching root.
+ * Optional `canonical` matches a root's resolved realpath (`FileListing.canonicalRoot`) so symlinked
+ * working directories (e.g. macOS `/tmp` -> `/private/tmp`) resolve cleanly.
  */
-export function locatePreviewFolder(roots: readonly FileRoot[], folder: string): { root: string; dir: string } | undefined {
+export function locatePreviewFolder(
+  roots: readonly FileRoot[],
+  folder: string,
+  canonical?: { root: string; path: string },
+): { root: string; dir: string } | undefined {
   const target = comparableFolderPath(folder);
   if (!target) return undefined;
   let best: { root: string; dir: string; depth: number; writableRank: number } | undefined;
   const cleanFolder = folder.replace(/\\/g, '/').replace(/\/+$/, '');
-  for (const r of roots) {
-    const base = comparableFolderPath(r.path);
-    if (!base) continue;
+  const tryBase = (rootId: string, rawPath: string, agentId?: string) => {
+    const base = comparableFolderPath(rawPath);
+    if (!base) return;
     const exact = target === base;
-    if (!exact && !target.startsWith(base + '/')) continue;
-    const writableRank = r.agentId ? 0 : 1;
-    if (best && (base.length < best.depth || (base.length === best.depth && writableRank <= best.writableRank))) continue;
+    if (!exact && !target.startsWith(base + '/')) return;
+    const writableRank = agentId ? 0 : 1;
+    if (best && (base.length < best.depth || (base.length === best.depth && writableRank <= best.writableRank))) return;
     const dir = exact ? '' : cleanFolder.slice(base.length + 1);
-    best = { root: r.id, dir, depth: base.length, writableRank };
+    best = { root: rootId, dir, depth: base.length, writableRank };
+  };
+  for (const r of roots) {
+    tryBase(r.id, r.path, r.agentId);
+    if (canonical && canonical.root === r.id && canonical.path && canonical.path !== r.path) {
+      tryBase(r.id, canonical.path, r.agentId);
+    }
   }
   return best && { root: best.root, dir: best.dir };
 }

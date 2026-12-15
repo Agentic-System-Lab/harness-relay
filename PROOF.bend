@@ -2265,6 +2265,24 @@ def Laws.preview_bridge_requires_origin(source_ok):
     case True{}:
       {==}
 
+def Laws.preview_auto_refresh_blocks_container_read_only():
+  {==}
+
+def Laws.preview_auto_refresh_blocks_container_edit():
+  {==}
+
+def Laws.preview_auto_refresh_allows_container_full():
+  {==}
+
+def Laws.preview_auto_refresh_allows_static(perm):
+  match perm:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
 # --- 9. Meeting Notes & Voice Input (Local / Cloud) -------------------------
 
 def Laws.meeting_single_recording_lock():

@@ -1,4 +1,5 @@
 import Base
+import ./permissions.bend as P
 
 # Formal model of Interactive replies (Generative UI):
 # - Declarative native UI (`relay-ui`) pause gating (`uiSpecAsks`, `takeGenerativeUi`)
@@ -94,3 +95,22 @@ def preview_bridge_auto_sends(action: PreviewBridgeAction) -> Bool:
       False{}
     case PreviewSelect{}:
       False{}
+
+# App preview mode (`AppPreviewRequest['mode']` in src/shared/types.ts).
+type PreviewMode is Data:
+  PreviewStatic{}
+  PreviewBuild{}
+  PreviewServer{}
+  PreviewContainer{}
+
+# Whether an app preview may start or auto-refresh by itself without explicit user confirmation
+# (`startsByItself` in src/web/appPreview.ts): static/npm run offline, while container builds can
+# reach the network and require Full access.
+def preview_auto_refresh_allowed(mode: PreviewMode, perm: P.Permission) -> Bool:
+  match mode perm:
+    case PreviewContainer{} P.Full{}:
+      True{}
+    case PreviewContainer{} _:
+      False{}
+    case _ _:
+      True{}

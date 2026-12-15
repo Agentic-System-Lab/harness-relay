@@ -117,7 +117,7 @@ export function prepareWidgetHtml(
     `const cssPath=el=>{const parts=[];let cur=el;for(let d=0;cur&&cur.nodeType===1&&d<5;d++){let s=cur.tagName.toLowerCase();if(cur.id){s+='#'+cur.id.slice(0,40);parts.unshift(s);break}if(cur.classList&&cur.classList.length){s+='.'+[...cur.classList].slice(0,2).map(c=>c.slice(0,30)).join('.')}parts.unshift(s);cur=cur.parentElement}return parts.join(' > ').slice(0,200)};` +
     `const pct=(n,den)=>den>0?Math.max(0,Math.min(100,Math.round((n/den)*1000)/10)):0;` +
     `const clearAnnot=()=>{dragStart=null;if(annotBox)annotBox.style.display='none';if(annotDrag)annotDrag.style.display='none'};` +
-    `const setAnnot=(on,clear)=>{annotOn=on;if(clear||!on)clearAnnot();document.documentElement.style.cursor=on?'crosshair':'';if(on){if(!annotBox)annotBox=mkOverlay('__relay_annot_box');if(!annotDrag)annotDrag=mkOverlay('__relay_annot_drag')}};` +
+    `const setAnnot=(on,clear)=>{annotOn=on;if(clear||!on)clearAnnot();document.documentElement.style.cursor=on?'crosshair':'';if(on){if(!annotBox||!annotBox.isConnected)annotBox=mkOverlay('__relay_annot_box');if(!annotDrag||!annotDrag.isConnected)annotDrag=mkOverlay('__relay_annot_drag')}};` +
     `const pickTarget=(x,y)=>{const el=document.elementFromPoint(x,y);if(!el||el===annotBox||el===annotDrag||el===document.documentElement)return null;return el};` +
     `window.addEventListener('pointermove',e=>{if(!annotOn)return;if(dragStart){const l=Math.min(dragStart.x,e.clientX),t=Math.min(dragStart.y,e.clientY),w=Math.abs(e.clientX-dragStart.x),h=Math.abs(e.clientY-dragStart.y);if(w>=8||h>=8){if(annotBox)annotBox.style.display='none';if(annotDrag)boxRect(annotDrag,{left:l,top:t,width:w,height:h});return}}const el=pickTarget(e.clientX,e.clientY);if(el&&annotBox)boxRect(annotBox,el.getBoundingClientRect())},true);` +
     `window.addEventListener('pointerdown',e=>{if(!annotOn||e.button!==0)return;e.preventDefault();e.stopPropagation();clearAnnot();dragStart={x:e.clientX,y:e.clientY,el:pickTarget(e.clientX,e.clientY)}},true);` +
@@ -246,10 +246,6 @@ export function parseWidgetBridgeMessage(data: unknown, expectedChannel: string)
 }
 
 const escapeXmlText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const escapeXmlAttr = (s: string) =>
-  escapeXmlText(s)
-    .replace(/"/g, '&quot;')
-    .replace(/[\r\n]+/g, ' ');
 const indentCodeBlock = (s: string) =>
   escapeXmlText(s)
     .replace(/\r\n?/g, '\n')
@@ -264,8 +260,9 @@ const mentionPrefix = (members: readonly string[]): string => {
 
 /**
  * Formats a user-selected artifact region/element and optional note into a safe message tagging
- * the chosen Harness Relay members. Untrusted artifact data is escaped and indented as code so
- * `@mentions` inside an artifact can never hijack routing.
+ * the chosen Harness Relay members. All untrusted artifact metadata and DOM data go inside the
+ * 4-space indented code block (with bare wrapper tags) so `@mentions` inside an artifact can never
+ * hijack Markdown mention routing.
  */
 export function artifactAnnotationDraft(o: {
   title: string;
@@ -280,7 +277,7 @@ export function artifactAnnotationDraft(o: {
   const s = o.selection;
   const x2 = Math.min(100, Math.round((s.x + s.width) * 10) / 10);
   const y2 = Math.min(100, Math.round((s.y + s.height) * 10) / 10);
-  const details: string[] = [];
+  const details: string[] = [`Title: ${o.title}`, ...(o.artifactId ? [`ID: ${o.artifactId}`] : []), `Version: v${o.version} (${o.kind})`];
   if (s.mode === 'element') {
     const label = s.selector || s.tag || 'element';
     details.push(`Target: ${label}${s.text ? ` ("${s.text}")` : ''}`);
@@ -293,13 +290,13 @@ export function artifactAnnotationDraft(o: {
   if (s.snippet) details.push(`Snippet: ${s.snippet}`);
   const instruction = o.note.trim() || o.defaultPrompt;
   const header = `${mentionPrefix(o.members)}${instruction}`;
-  const idAttr = o.artifactId ? ` id="${escapeXmlAttr(o.artifactId)}"` : '';
-  return `${header}\n<artifact_annotation title="${escapeXmlAttr(o.title)}"${idAttr} version="v${o.version}" kind="${o.kind}">\n\n${indentCodeBlock(details.join('\n'))}\n\n</artifact_annotation>`;
+  return `${header}\n<artifact_annotation>\n\n${indentCodeBlock(details.join('\n'))}\n\n</artifact_annotation>`;
 }
 
 /**
  * Formats a user's manual edit of an artifact into a safe message tagging the chosen Harness Relay
- * members so the team can continue from the user's edited version.
+ * members so the team can continue from the user's edited version. All untrusted metadata and code
+ * stay inside the 4-space indented code block so `@mentions` inside it can never hijack routing.
  */
 export function artifactEditDraft(o: {
   title: string;
@@ -314,8 +311,8 @@ export function artifactEditDraft(o: {
   const maxChars = 12_000;
   const body = o.edited.length > maxChars ? `${o.edited.slice(0, maxChars)}\n... (truncated, ${o.edited.length} chars total)` : o.edited;
   const lead = o.note?.trim() || o.heading;
-  const idAttr = o.artifactId ? ` id="${escapeXmlAttr(o.artifactId)}"` : '';
-  return `${mentionPrefix(o.members)}${lead}\n<artifact_edit title="${escapeXmlAttr(o.title)}"${idAttr} version="v${o.version}" kind="${o.kind}">\n\n${indentCodeBlock(body)}\n\n</artifact_edit>`;
+  const meta = [`Title: ${o.title}`, ...(o.artifactId ? [`ID: ${o.artifactId}`] : []), `Version: v${o.version} (${o.kind})`].join('\n');
+  return `${mentionPrefix(o.members)}${lead}\n<artifact_edit>\n\n${indentCodeBlock(`${meta}\n\n${body}`)}\n\n</artifact_edit>`;
 }
 
 /** Appends a unique widget error up to `WIDGET_ERROR_MAX`. */

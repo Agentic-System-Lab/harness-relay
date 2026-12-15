@@ -1853,6 +1853,19 @@ law preview_bridge_requires_origin:
   for source_ok: Bool
   {GenUi.preview_bridge_accepts(source_ok, False{}) == False{} : Bool}
 
+law preview_auto_refresh_blocks_container_read_only:
+  {GenUi.preview_auto_refresh_allowed(GenUi.PreviewContainer{}, Perm.ReadOnly{}) == False{} : Bool}
+
+law preview_auto_refresh_blocks_container_edit:
+  {GenUi.preview_auto_refresh_allowed(GenUi.PreviewContainer{}, Perm.Edit{}) == False{} : Bool}
+
+law preview_auto_refresh_allows_container_full:
+  {GenUi.preview_auto_refresh_allowed(GenUi.PreviewContainer{}, Perm.Full{}) == True{} : Bool}
+
+law preview_auto_refresh_allows_static:
+  for perm: Perm.Permission
+  {GenUi.preview_auto_refresh_allowed(GenUi.PreviewStatic{}, perm) == True{} : Bool}
+
 # --- 9. Meeting Notes & Voice Input (Local / Cloud) -------------------------
 
 law meeting_single_recording_lock:
