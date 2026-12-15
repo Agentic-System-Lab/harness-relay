@@ -74,7 +74,7 @@ describe("an MCP server's own sign-in in a turn", () => {
     expect(settings.tools.view().mcpServers[0]!.oauth?.status).toBe('reauth');
   });
 
-  it('keeps the note on a reply whose agent passed, and gives an Antigravity member no refresh, note or briefing line', async () => {
+  it('keeps the note on a reply whose agent passed, and notifies an Antigravity member without repeating the failed refresh', async () => {
     const server = await signedIn(['claude', 'antigravity']);
     auth!.refreshAnswer = { status: 400, body: { error: 'invalid_grant' } };
     settings.mcpOAuth.broker.forget(server.id);
@@ -92,9 +92,9 @@ describe("an MCP server's own sign-in in a turn", () => {
       const [alice, gina] = agentMessages(conv);
       expect(alice).toMatchObject({ passed: true, status: 'done' });
       expect(alice!.parts[0]).toMatchObject({ type: 'notice', text: expect.stringContaining('"linear" was left out of this turn') });
-      expect(gina!.parts.some((p) => p.type === 'notice')).toBe(false);
-      expect(calls.find((c) => c.name === 'Gina')!.systemPrompt).not.toContain('left out of this turn');
-      // One refresh, Alice's: none for Gina, whose CLI takes no HTTP MCP server.
+      expect(gina!.parts[0]).toMatchObject({ type: 'notice', text: expect.stringContaining('"linear" was left out of this turn') });
+      expect(calls.find((c) => c.name === 'Gina')!.systemPrompt).toContain('# Tool library: left out of this turn');
+      // One refresh, Alice's: it marked the server `reauth`, so Gina's turn does not retry it.
       expect(auth!.requests.filter((r) => r.path === '/tenant/token' && r.body.includes('grant_type=refresh_token'))).toHaveLength(1);
     } finally {
       runners.antigravity = saved;

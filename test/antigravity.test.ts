@@ -1228,13 +1228,39 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
     await antigravityRunner.run(r.o);
     const opened = sent(r, 'session/new')!.params;
     expect(opened.additionalDirectories).toEqual(['/work/lib']);
-    // HTTP MCP servers only go to an agent that advertises them, which agy does not over ACP.
+    // HTTP MCP servers only go to an agent that advertises them (agy 1.5.6 did not; 1.5.30+ does).
     expect(opened.mcpServers).toEqual([{ name: 'docs', command: 'node', args: ['s.js'], env: [{ name: 'TOKEN', value: 't' }] }]);
     expect(sent(r, 'session/prompt')!.params.prompt).toEqual([
       expect.objectContaining({ type: 'text' }),
       { type: 'image', data: 'iVBORw==', mimeType: 'image/png' },
     ]);
     expect(r.events.filter((e) => e.type === 'text').map((e) => (e as { text: string }).text)).toEqual(['hello']);
+  });
+
+  it('sends HTTP MCP servers with their headers when agy advertises mcpCapabilities.http', async () => {
+    const r = run(undefined, {
+      mcpServers: [
+        {
+          name: 'notion',
+          transport: 'http',
+          command: '',
+          args: [],
+          url: 'https://mcp.notion.com/mcp',
+          env: {},
+          headers: { Authorization: 'Bearer tok' },
+        },
+      ],
+    });
+    r.o.env.FAKE_AGY_CAPS = JSON.stringify({
+      loadSession: true,
+      promptCapabilities: { image: true },
+      sessionCapabilities: { resume: {} },
+      mcpCapabilities: { http: true },
+    });
+    await antigravityRunner.run(r.o);
+    expect(sent(r, 'session/new')!.params.mcpServers).toEqual([
+      { type: 'http', name: 'notion', url: 'https://mcp.notion.com/mcp', headers: [{ name: 'Authorization', value: 'Bearer tok' }] },
+    ]);
   });
 
   it('puts the briefing on top of the prompt when agy does not take it in its system prompt', async () => {

@@ -282,11 +282,12 @@ function agyStatic(argv) {
 
 // --- `agy acp` ------------------------------------------------------------------------------------
 
-/** What it says of itself at `initialize`: as agy 1.5.6 does (no `mcpCapabilities`: no HTTP MCP servers). */
+/** What it says of itself at `initialize`: as agy 1.5.30+ does (with `mcpCapabilities.http`). */
 const CAPABILITIES = {
   loadSession: true,
   promptCapabilities: { image: true, audio: false, embeddedContext: true },
   sessionCapabilities: { resume: {}, close: {}, load: {}, list: {}, additionalDirectories: {} },
+  mcpCapabilities: { http: true },
   auth: { logout: {} },
   _meta: { antigravity: { tier: true, systemPrompt: { append: true } } },
 };
