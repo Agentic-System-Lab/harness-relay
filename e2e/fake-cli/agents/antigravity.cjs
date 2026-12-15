@@ -1,6 +1,6 @@
 'use strict';
 /*
- * The fake Antigravity (`agy`, 1.5.6 as Harness Relay drives it): `agy acp` (ACP: sessions with the
+ * The fake Antigravity (`agy`, as Harness Relay drives it, including 1.5.30+ HTTP MCP): `agy acp` (ACP: sessions with the
  * briefing in `_meta.antigravity.systemPrompt.append`, config options `model`, `thought_level` and
  * `mode`, `session/request_permission` with allow-once and deny-once only, and `logout`),
  * `acp --login`, `--version`, `models`, `-p /skills|/hooks|/agents|/usage|/credits --output-format json`,

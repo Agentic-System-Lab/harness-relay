@@ -506,7 +506,7 @@ Against stand-ins for Render's and Neon's APIs on this computer (`support/cloud.
 | Scenario | CLI | What is checked |
 | --- | --- | --- |
 | An MCP server from the tool library, with its secret kept off the command line | each | The member names the server it got, and its secret value is in no argument the CLI was started with. |
-| An HTTP MCP server from the tool library, with its secret header kept off the command line | each but Antigravity | The CLI gets it as an HTTP server at its URL, with the `Authorization` header and its value, which is in no argument the CLI was started with. Antigravity's adapter gives it no HTTP servers, since agy says over ACP that it takes none. |
+| An HTTP MCP server from the tool library, with its secret header kept off the command line | each | The CLI gets it as an HTTP server at its URL, with the `Authorization` header and its value, which is in no argument the CLI was started with. |
 | An attached image | each but Cline | The image is attached in the composer, the reply says it got one image, and the prompt names the file for the agent's own tools. Cline takes no images over ACP (its model gets only their paths, in the prompt's text). |
 
 ## The tool library
@@ -1132,7 +1132,7 @@ The scenarios tried with each CLI (most of them as a test per CLI, the rest with
 | Writing there once the user allows it | ✓ | ✓ | — (its sandbox refuses it) | ✓ | ✓ | — (its sandbox refuses it, without asking) | — (it asks nothing there) |
 | Several working directories: a file in each | ✓ | ✓ | ✓ | ✓ (the second asks first) | ✓ | ✓ | ✓ |
 | An MCP server from the tool library, its secret off the command line | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| An HTTP MCP server and its header | ✓ | ✓ | ✓ | ✓ | — (none given) | ✓ | ✓ |
+| An HTTP MCP server and its header | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | A library HTTP MCP server's own sign-in (and its page on another host confirmed first), its access token in the server's `Authorization` header, and left out of a turn once its sign-in no longer works | ✓ | — | — | — | — | — | — |
 | Team checks: a protected file found and whose turn it was in, the waiting messages held, Skip, Check again, Ask a member to fix it, an app that cannot be previewed sent back by itself, commands (full access, and in Harness Relay's own sandbox), and a parallel result held back until applied anyway | ✓ | — | — | — | — | — | — |
 | Harness Relay's own tools through the gateway: a mail that waits in the outbox until the user's Send; below full access, the CLI's own question answered and the gateway's card for an act | ✓ | ✓ (over loopback HTTP, below full access) | — | — | — | ✓ (over loopback HTTP, below full access) | — |
