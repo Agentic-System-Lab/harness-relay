@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 67 個 spec 檔、842 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 68 個 spec 檔、845 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -49,6 +49,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [團隊檢查](#團隊檢查) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [使用者說明 → 團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[架構 → 團隊檢查](../docs/architecture.zh-TW.md#團隊檢查) |
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
 | [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 65 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
+| [側邊私下追問](#側邊私下追問) | [`side-follow-up.spec.ts`](specs/side-follow-up.spec.ts) | 3 | [使用者說明 → 追問一位成員](../docs/user-guide.zh-TW.md#追問一位成員)、[架構 → 側邊私下追問](../docs/architecture.zh-TW.md#側邊私下追問) |
 | [直接送進進行中的回合](#直接送進進行中的回合) | [`steer.spec.ts`](specs/steer.spec.ts) | 4 | [使用說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [要使用者做的步驟](#要使用者做的步驟) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [使用者說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [用 / 挑技能](#用--挑技能) | [`skills.spec.ts`](specs/skills.spec.ts) | 6 | [使用者說明 → 用 / 挑技能](../docs/user-guide.zh-TW.md#用--挑技能)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
@@ -285,7 +286,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 略過問題，團隊其他人繼續 | Claude Code、Grok | 按**略過，讓團隊繼續**（Skip, let the team go on），下一位成員回答。 |
 | 接力模式：成員把發言權交給它 @ 的隊友 | Claude Code、Codex | 第一位成員先回答並 @ 第二位，第二位接著回答；之後發言權交還給使用者（共兩則回答）。 |
 | @ 某位成員的訊息只由那位成員回答 | Claude Code、Codex、Grok | 只有 @Grok 回答。 |
-| 直接追問線索的作者，之後由單獨回答的成員接手，也能從回覆追問或改問全隊 | Claude Code、Codex | 兩位都回答後，輸入框上方寫著*The whole team answers next*；最後發言的是 Dev，只有 QA 回答關於先前錯誤碼的追問（*@QA answers next*）。QA 單獨回答後，預設由 QA 接手。在 Dev 回覆下方的 追問圖示（名稱「Ask @Dev a follow-up question」，不顯示文字）按 Enter，游標會移到輸入框，「為什麼？」交給 Dev（*@Dev answers next*）；Dev 單獨回答後，下一題預設仍交給 Dev；除非字句要問全隊（打 *Everyone, what do you think?* 就自己寫著 *The whole team answers next*），或按 **Ask the whole team**：草稿保留，寫著*The whole team answers next*，並提供 **Ask @Dev instead**；送出後兩位都回答。 |
+| 直接追問線索的作者，之後由單獨回答的成員接手，也能從回覆開啟側邊追問或改問全隊 | Claude Code、Codex | 兩位都回答後，輸入框上方寫著*The whole team answers next*；最後發言的是 Dev，只有 QA 回答關於先前錯誤碼的追問（*@QA answers next*）。QA 單獨回答後，預設由 QA 接手。在 Dev 回覆下方的追問圖示（名稱「Ask @Dev a follow-up question」，不顯示文字）按 Enter，會打開對話右側的私下追問面板，不影響主對話；在主輸入框裡，下一題預設仍交給 QA，除非字句要問全隊（打 *Everyone, what do you think?* 就自己寫著 *The whole team answers next*），或按 **Ask the whole team**：草稿保留，寫著 *The whole team answers next*，並提供 **Ask @QA instead**；送出後兩位都回答。 |
 | 之後的回合沒有補充的成員 PASS，提前結束 | Claude Code、Codex | 設定三輪：兩人都回答、兩人都 PASS，沒有第三輪。 |
 | 按下送出之後才按了停止的訊息不會送出，留在輸入框 | Claude Code | 一則慢慢的回答串流時送出訊息，瀏覽器讓它的送出暫停一下（它的請求的摘要），期間按**停止**：回答以「(stopped)」結束，訊息絕不會送出，顯示 *You pressed Stop after this: do it again to go on*，輸入框保留文字；再送一次就送出，輸入框清空。 |
 | 回答可以停止 | 各一 | 回答串流時按**停止**（Stop），回答以「(stopped)」結束，即時標籤與停止按鈕都消失。 |
@@ -301,6 +302,16 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 失敗的成員在回合結束後仍留在團隊進度列，附重試，按了會再問它一次 | Claude Code | `e2e:error`：回合結束後，進度列仍顯示 Claude 與「Couldn't finish.」和**重試**（Retry），按了會再送一次它的回合（Claude Code 收到第二個 prompt）。頭像的字母在圓的正中間（以前列本身的行高讓它偏下）。 |
 | 用完方案額度的成員，回覆說額度重置後會自己再回覆一次，團隊照常進行；按取消就不再回覆；320px 也一樣 | Claude Code、Codex | Claude 的用量說方案已用完（`E2E_EXHAUSTED_CLIS`），它的回合因額度失敗（`e2e:usagelimit@claude`）：Codex 照樣回答，回合結束；Claude 的回覆寫著 *@Claude answers again by itself at …, once the plan's limit has reset.* 和**取消**（Cancel），按鈕名稱是 *Cancel @Claude's answer once the limit resets*。在 320px，按鈕在句子下方、從句子的左緣開始，畫面不會左右捲動；在 1280px，按鈕在句子旁邊。按**取消**後這一行消失，重新載入頁面也不會再出現。幾小時後額度重置時再接著做的那一輪，由 `test/durable-runs.test.ts` 涵蓋。 |
 | 工作超過十秒後，一行字告訴使用者可以先去做別的；輸入框仍可用 | Claude Code | 頁面的時鐘由測試控制，慢的回覆（`e2e:slow=30`）一開始沒有這行字；過了十秒，輸入框上方出現「Still working on it. You can do something else meanwhile.」，輸入框仍能打草稿；按**停止**後這行字消失。 |
+
+## 側邊私下追問
+
+[`side-follow-up.spec.ts`](specs/side-follow-up.spec.ts)
+
+| 情境 | CLI | 檢查的內容 |
+| --- | --- | --- |
+| 針對整則回覆與選取文字的側邊追問與隊友隔離、顯示歷史提示，並在分享頁面上可用 | Claude Code、Codex | 點回覆下方的追問按鈕會打開右側面板（`.chat.previewing`），提供附件選擇與語音輸入按鈕，可附加檔案向該成員私下提問而不進主對話；關閉後按鈕變成 `.follow-up-has-history` 並顯示次數 `1`。在回覆裡選取文字會顯示浮動按鈕 `.selection-follow-up-trigger`，打開帶有引言的面板，回覆中的文字加上 `<mark class="side-follow-up-mark">` 色底，且同一則回覆支援多筆追問分頁切換與**在回覆中顯示**。後續主對話送給隊友的提示完全不包含私下追問。重新載入後按鈕與色底皆保留。在無 JS 的分享頁面中，變色按鈕與色底文字皆可透過 `:target` 打開唯讀追問面板（顯示附件與置中的 SVG 關閉圖示），且只分享到較早回覆時會排除後續回覆的側邊追問。 |
+| 在窄手機（320px）、手機（390px）、平板（768px）與桌面（1280px）皆正常顯示且無水平捲動 | Claude Code | 點色底文字在 320px、390px 與 768px 以滿版對話框（`role="dialog"`）開啟，在 1280px 以右側面板（`role="region"`）開啟，每個尺寸皆無水平捲動。 |
+| 在觸控手機上（繁體中文）完整適配畫面，所有操作目標皆 ≥ 44px | Claude Code | 在 Pixel 7（繁體中文、觸控）點擊追問按鈕會開啟滿版對話框，關閉、送出、變色歷史按鈕與浮動選取觸發鈕的高度皆 ≥ 44px，且畫面無水平捲動。 |
 
 ## 直接送進進行中的回合
 
@@ -330,7 +341,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| doctor 只列一次給首席成員（即使團隊不含首席 CLI）；`@mention` 只列該成員技能；doctor 與後續追問都只交給首席成員 | Claude Code / Codex | 在 Alice 與 Bob（兩位都是 Codex，首席成員是 Claude Code）的圓桌中，`/` 開啟 **Skills**：`/harness-relay-doctor` 只出現一列，排第一、**Built-in**、**Lead member**；說明以「…」結尾、不超過 90 個字，該列的 title 是完整說明；選單裡沒有東西比選單寬，選單無法左右捲動，97 個字的名稱在自己那一列內完整換行，只在 `_` 之後斷開，類別與對象都在選單內，doctor 的名稱則維持一行、旁邊顯示說明；**Escape** 會關閉它。`@Bob /har` 不開啟選單（Bob 沒有內建技能），`@Bob /al` 只列 Bob 的 `/alpha`。挑 `/har` 把 `/harness-relay-doctor ` 放進輸入框，上方那一行寫著 **/harness-relay-doctor goes straight to Lead member, with no team designed**。送出後訊息帶有標籤 **/harness-relay-doctor · Lead member**，由 Lead member 單獨回答（Alice 與 Bob 不回答），且下一則預設顯示 **Lead member answers next** 並直接追問 Lead member。再挑一次技能並按 **Cancel the skill**，輸入框就清空。 |
+| doctor 只列一次給首席成員（即使團隊不含首席 CLI）；`@mention` 只列該成員技能；doctor 與後續追問都只交給首席成員 | Claude Code / Codex | 在 Alice 與 Bob（兩位都是 Codex，首席成員是 Claude Code）的圓桌中，`/` 開啟 **Skills**：`/harness-relay-doctor` 只出現一列，排第一、**Built-in**、**Lead member**；說明以「…」結尾、不超過 90 個字，該列的 title 是完整說明；選單裡沒有東西比選單寬，選單無法左右捲動，97 個字的名稱在自己那一列內完整換行，只在 `_` 之後斷開，類別與對象都在選單內，doctor 的名稱則維持一行、旁邊顯示說明；**Escape** 會關閉它。`@Bob /har` 不開啟選單（Bob 沒有內建技能），`@Bob /al` 只列 Bob 的 `/alpha`。挑 `/har` 把 `/harness-relay-doctor ` 放進輸入框，上方那一行寫著 **/harness-relay-doctor goes straight to Lead member, with no team designed**。送出後訊息帶有標籤 **/harness-relay-doctor · Lead member**，由 Lead member 單獨回答（Alice 與 Bob 不回答），主輸入框的下一則預設顯示 **Lead member answers next** 並直接追問 Lead member；點該回覆下方的追問按鈕則會打開與 Lead member 的側邊私下追問面板，並在按鈕上顯示歷史次數 `1`。再挑一次技能並按 **Cancel the skill**，輸入框就清空。 |
 | 自己設定的團隊挑多個技能也經首席成員組隊；拒絕後每個技能交給選取時對應的成員 | Claude Code | Alice、Bob、Carol 的圓桌，工具庫有 `alpha` 與 `beta`，挑 Alice 的 `/alpha`；`/` 再開選單，不再列 `/alpha`；挑 Bob 的 `/beta` 後，輸入框是 `/alpha /beta `，那一行寫著 **/alpha, /beta go to the lead member, who designs the team and gives each to a member**。送出後訊息的標籤是 **/alpha · @Alice** 與 **/beta · @Bob**；首席 agent 的提示詞寫明 `alpha` 是從 @Alice 的技能挑的、`beta` 是從 @Bob 的，它的設計等待確認，卡片上它提議的成員旁列出 **/alpha** 與 **/beta**。按 **No, keep the current team**：卡片寫著由目前的團隊回答，團隊仍是 Alice、Bob、Carol，標籤不變，三位都回答，Alice 與 Bob 各只在自己的一個回合被告知自己的技能一次。 |
 | 新對話的問題挑多個技能，交給首席成員組隊 | Claude Code | 在新對話（立刻開始回答），`/` 只在 **Claude Code**（首席 CLI）下列出一次 `/harness-relay-doctor`，排第一，選單在輸入框下方的頁面裡；挑 `/alpha` 寫著 **直接交給 Claude Code，不經首席成員組隊**，再挑 `/beta` 寫著 **交給首席成員組隊，由它分配給成員**。帶著 `e2e:team=claude,claude` 送出後，訊息的標籤是 **/alpha · @Claude** 與 **/beta · @Claude2**，設計的 `skills` 指定的就是這兩位，每位被告知自己的技能一次。 |
 | 既有對話的自動任務存了多個技能，由首席成員為它組隊，之後每次執行都沿用 | Claude Code | Alice 與 Bob 的接力中，**Automation** 視窗的訊息挑 Alice 的 `/alpha` 與 Bob 的 `/beta`，寫著 **/alpha, /beta: once you save, the lead member designs the team for them and gives each to a member**。以「沒有固定時間」建立後，首席 agent 的設計在對話裡等待確認，它被告知這些技能是從誰的技能挑的，卡片列出 **/alpha** 與 **/beta**，此時還沒送出任何訊息。按 **Confirm team**：團隊換成它提議的成員，自動任務為那位成員保存兩個技能。按 **Run once now**：訊息的標籤指名那位成員，它回答，沒有再組一次隊，每個技能各被告知一次。之後視窗寫明 **/alpha, /beta** 每次執行都交給對話的團隊。表單有修改時 **Design the team again** 停用，改回原樣後恢復，按下會出現新的設計卡片。 |

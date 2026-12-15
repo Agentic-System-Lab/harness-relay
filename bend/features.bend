@@ -521,3 +521,96 @@ def copilot_turn_starts(on_endpoint: Bool, has_limit: Bool, cli: CreditLimitCli)
         case _:
           True{}
 
+# --- Isolated Side Follow-ups (`src/shared/sideFollowUp.ts`) ----------------
+
+# Side follow-up turns ALWAYS run read-only with approvals denied, regardless of the
+# conversation's or member's permission: private side Q&A never mutates files, prompts
+# approvals, takes folder locks, or leaks into the main conversation.
+def side_follow_up_settings(conv_perm: P.Permission, member_perm: P.Permission) -> P.PermSettings:
+  P.PermSettings{P.ReadOnly{}, P.Deny{}}
+
+def settings_requires_sandbox(s: P.PermSettings) -> Bool:
+  match s:
+    case P.PermSettings{perm, _}:
+      P.sandbox_required(perm, False{})
+
+def side_follow_up_requires_sandbox(conv_perm: P.Permission, member_perm: P.Permission) -> Bool:
+  settings_requires_sandbox(side_follow_up_settings(conv_perm, member_perm))
+
+# Side follow-up messages NEVER enter the main conversation history visible to teammates,
+# lead review, or future main-chat turns.
+def side_follow_up_visible_in_main(is_side_follow_up: Bool) -> Bool:
+  Bool.not(is_side_follow_up)
+
+# Single gate deciding whether a side follow-up question may start (`sideFollowUpMayStart()`).
+def side_follow_up_may_start(
+  conv_deleted: Bool,
+  budget_exceeded: Bool,
+  thread_busy: Bool,
+  reply_exists: Bool,
+  is_agent_reply: Bool,
+  is_done: Bool,
+  is_passed: Bool,
+  has_reply_text: Bool,
+  after_cutoff: Bool,
+  member_present: Bool,
+  has_question: Bool,
+  is_selection: Bool,
+  has_valid_quote: Bool
+) -> Bool:
+  match conv_deleted:
+    case True{}:
+      False{}
+    case False{}:
+      match budget_exceeded:
+        case True{}:
+          False{}
+        case False{}:
+          match thread_busy:
+            case True{}:
+              False{}
+            case False{}:
+              match reply_exists:
+                case False{}:
+                  False{}
+                case True{}:
+                  match is_agent_reply:
+                    case False{}:
+                      False{}
+                    case True{}:
+                      match is_done:
+                        case False{}:
+                          False{}
+                        case True{}:
+                          match is_passed:
+                            case True{}:
+                              False{}
+                            case False{}:
+                              match has_reply_text:
+                                case False{}:
+                                  False{}
+                                case True{}:
+                                  match after_cutoff:
+                                    case False{}:
+                                      False{}
+                                    case True{}:
+                                      match member_present:
+                                        case False{}:
+                                          False{}
+                                        case True{}:
+                                          match has_question:
+                                            case False{}:
+                                              False{}
+                                            case True{}:
+                                              match is_selection:
+                                                case False{}:
+                                                  True{}
+                                                case True{}:
+                                                  has_valid_quote
+
+# A side follow-up thread is included on a shared page only when its anchored reply is in
+# the shared range (`upTo`) and the thread has at least one message (`sideFollowUpShareIncluded()`).
+def side_follow_up_share_included(reply_in_range: Bool, has_messages: Bool) -> Bool:
+  Bool.and(reply_in_range, has_messages)
+
+

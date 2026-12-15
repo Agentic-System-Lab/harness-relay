@@ -114,26 +114,25 @@ test.describe('how members take turns', () => {
     await expect(followUp.locator('svg[aria-hidden="true"]')).toBeVisible();
     await followUp.focus();
     await followUp.press('Enter');
-    await expect(composer(page)).toBeFocused();
-    await expect(page.getByRole('status').filter({ hasText: '@Dev answers next' })).toBeVisible();
-    await send(page, 'Why?');
-    await expect(replies(page, 'Dev')).toHaveCount(2);
-    await settled(relay, id);
-    await expect(replies(page, 'QA')).toHaveCount(2);
-    // Dev answered alone: the next one goes to Dev without asking, the whole team only when asked: in the
-    // words themselves too ("everyone", a new task), the team then.
-    await expect(page.getByRole('status').filter({ hasText: '@Dev answers next' })).toBeVisible();
+    // Clicking a reply's follow-up button now opens a private side follow-up panel instead of routing the main composer.
+    const sidePanel = page.getByRole('region', { name: 'Follow up with @Dev' });
+    await expect(sidePanel).toBeVisible();
+    await sidePanel.getByRole('button', { name: 'Close' }).click();
+    await expect(sidePanel).toBeHidden();
+    // QA answered alone: the next main-chat message goes to QA without asking, the whole team only when asked:
+    // in the words themselves too ("everyone", a new task), or with "Ask the whole team".
+    await expect(page.getByRole('status').filter({ hasText: '@QA answers next' })).toBeVisible();
     await composer(page).fill('Everyone, what do you think?');
     await expect(page.getByRole('status').filter({ hasText: 'The whole team answers next' })).toBeVisible();
     await composer(page).fill('What do you think?');
-    await expect(page.getByRole('status').filter({ hasText: '@Dev answers next' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: '@QA answers next' })).toBeVisible();
     await page.getByRole('button', { name: 'Ask the whole team' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'The whole team answers next' })).toBeVisible();
-    // The draft stays, and Dev is one click away again.
+    // The draft stays, and QA is one click away again.
     await expect(composer(page)).toHaveValue('What do you think?');
-    await expect(page.getByRole('button', { name: 'Ask @Dev instead' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Ask @QA instead' })).toBeVisible();
     await send(page, 'What do you think?');
-    await expect(replies(page, 'Dev')).toHaveCount(3);
+    await expect(replies(page, 'Dev')).toHaveCount(2);
     await settled(relay, id);
     await expect(replies(page, 'QA')).toHaveCount(3);
   });

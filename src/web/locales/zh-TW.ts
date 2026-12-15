@@ -1682,6 +1682,7 @@ export const zhTW = {
     markdownPlain: '這段文字的格式太複雜，無法排版，因此以純文字顯示。',
     retry: '重試',
     followUp: (name: string, lead = false) => `追問 ${lead ? name : `@${name}`}`,
+    followUpHistory: (name: string, count: number, lead = false) => `查看與 ${lead ? name : `@${name}`} 的追問紀錄（${count} 次）`,
     retryTitle: '讓這位成員重新回答',
     limitRetry: (name: string, when: string) => `方案的額度重置後，@${name} 會在 ${when} 自己再回覆一次。`,
     limitRetryCancel: '取消',
@@ -5207,7 +5208,7 @@ export const zhTW = {
       },
       {
         title: '收到回覆後',
-        body: '回覆可附上互動卡片、試算器與視覺畫布。下一題預設由剛才單獨回答的成員接手，可改問全隊或點追問圖示換人；打 / 可挑技能交給成員，例如精簡設定的 harness-relay-doctor。可從回覆分享對話，或在提問下方展開「問題用量明細」比較 token 與費用。',
+        body: '點回覆的追問按鈕或選取文字，可在側邊面板私下追問該成員，不進主對話；歷史會標記並保留在分享頁。打 / 可挑技能，回覆也能附互動卡片與畫布。',
       },
       {
         title: '專案',
@@ -5391,6 +5392,31 @@ export const zhTW = {
     discardModalKeep: '已經產出的摘要檔案、成員工作紀錄與長期記憶不會一起刪除。',
     discardConfirm: '捨棄逐字稿',
     dismiss: '我知道了',
+  },
+
+  sideFollowUp: {
+    panelTitle: (name: string, lead = false) => `私下追問 ${lead ? name : `@${name}`}`,
+    privateNote: '私下追問 · 其他成員不會看到',
+    selectedText: '選取的文字',
+    aboutReply: '針對這則回覆',
+    wholeReplyTab: '整則回覆',
+    showInReply: '回到原文',
+    askSelection: (name: string, lead = false) => `追問 ${lead ? name : `@${name}`}`,
+    openSelectionHistory: (name: string, count: number, lead = false) =>
+      `查看與 ${lead ? name : `@${name}`} 針對這段文字的追問紀錄（${count} 次）`,
+    emptyMessage: (name: string, lead = false) =>
+      `針對這則回覆私下追問 ${lead ? name : `@${name}`}。這段問答只留在側邊面板，不會進入主對話，也不會讓其他成員看到。`,
+    emptySelection: (name: string, lead = false) =>
+      `針對選取的文字私下追問 ${lead ? name : `@${name}`}。這段問答只留在側邊面板，不會進入主對話，也不會讓其他成員看到。`,
+    placeholder: (name: string, lead = false) => `私下追問 ${lead ? name : `@${name}`}…`,
+    send: '送出',
+    stop: '停止',
+    stopped: '已停止。',
+    thinking: '思考中…',
+    readOnlyNote: '唯讀側邊追問',
+    memberUnavailable: '這位成員已不在團隊中，僅可查看過往追問紀錄。',
+    shareBadge: '私下追問',
+    shareClose: '關閉私下追問',
   },
 };
 

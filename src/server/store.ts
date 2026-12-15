@@ -63,6 +63,9 @@ import type {
   SkillUse,
   FixedCommandRun,
   StepItem,
+  SideFollowUpKind,
+  SideFollowUpMessage,
+  SideFollowUpThread,
   StepsAnswer,
   InteractiveSession,
   SearchResult,
@@ -1564,6 +1567,7 @@ export class Store {
       ).run();
       // Cut off by the server stopping, not by the user's Stop: the team carries on by itself (`resumeInterrupted()`).
       db.prepare("UPDATE messages SET status = 'aborted', interrupted = 1 WHERE status = 'streaming'").run();
+      db.prepare("UPDATE side_follow_up_messages SET status = 'aborted' WHERE status = 'streaming'").run();
       // A team checks command it was still running did not finish: the card can be checked again.
       const checking = db.prepare(`SELECT id, checks FROM messages WHERE checks LIKE '%"running"%'`).all() as {
         id: string;
@@ -1898,6 +1902,8 @@ export class Store {
       if (files.length) schedule.attachments = files;
     }
 
+    const sideFollowUps = this.loadSideFollowUps(id);
+
     return {
       id: c.id,
       title: c.title,
@@ -1927,7 +1933,182 @@ export class Store {
       ...(schedule ? { schedule } : {}),
       ...(parseBudget(c.budget) ? { budget: parseBudget(c.budget) } : {}),
       ...branchOf(c.branch),
+      ...(sideFollowUps.length ? { sideFollowUps } : {}),
     };
+  }
+
+  private loadSideFollowUps(convId: string): SideFollowUpThread[] {
+    const threadRows = this.db
+      .prepare(
+        `SELECT id, conversation_id, message_id, agent_id, agent_name, provider, kind, quote, quote_occurrence, created_at, updated_at
+         FROM side_follow_up_threads
+         WHERE conversation_id = ?
+         ORDER BY created_at, id`,
+      )
+      .all(convId) as {
+      id: string;
+      conversation_id: string;
+      message_id: string;
+      agent_id: string;
+      agent_name: string;
+      provider: Provider;
+      kind: SideFollowUpKind;
+      quote: string | null;
+      quote_occurrence: number | null;
+      created_at: number;
+      updated_at: number;
+    }[];
+    if (!threadRows.length) return [];
+    const msgRows = this.db
+      .prepare(
+        `SELECT id, thread_id, role, text, attachments_json, status, error, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+         FROM side_follow_up_messages
+         WHERE conversation_id = ?
+         ORDER BY thread_id, seq`,
+      )
+      .all(convId) as {
+      id: string;
+      thread_id: string;
+      role: 'user' | 'agent';
+      text: string;
+      attachments_json: string | null;
+      status: SideFollowUpMessage['status'];
+      error: string | null;
+      created_at: number;
+      duration_ms: number | null;
+      cost_usd: number | null;
+      input_tokens: number | null;
+      output_tokens: number | null;
+    }[];
+    const msgsByThread = new Map<string, SideFollowUpMessage[]>();
+    for (const r of msgRows) {
+      const meta =
+        r.duration_ms !== null || r.cost_usd !== null || r.input_tokens !== null || r.output_tokens !== null
+          ? {
+              ...(r.duration_ms !== null ? { durationMs: r.duration_ms } : {}),
+              ...(r.cost_usd !== null ? { costUsd: r.cost_usd } : {}),
+              ...(r.input_tokens !== null ? { inputTokens: r.input_tokens } : {}),
+              ...(r.output_tokens !== null ? { outputTokens: r.output_tokens } : {}),
+            }
+          : undefined;
+      const attachments = r.attachments_json ? parseJson<SideFollowUpMessage['attachments']>(r.attachments_json, undefined) : undefined;
+      const m: SideFollowUpMessage = {
+        id: r.id,
+        threadId: r.thread_id,
+        role: r.role,
+        text: r.text,
+        ...(attachments?.length ? { attachments } : {}),
+        createdAt: r.created_at,
+        status: r.status,
+        ...(r.error !== null ? { error: r.error } : {}),
+        ...(meta ? { meta } : {}),
+      };
+      const list = msgsByThread.get(r.thread_id);
+      if (list) list.push(m);
+      else msgsByThread.set(r.thread_id, [m]);
+    }
+    return threadRows.map((r) => ({
+      id: r.id,
+      conversationId: r.conversation_id,
+      messageId: r.message_id,
+      agentId: r.agent_id,
+      agentName: r.agent_name,
+      provider: r.provider,
+      kind: r.kind,
+      ...(r.quote !== null ? { quote: r.quote } : {}),
+      ...(r.quote_occurrence !== null ? { quoteOccurrence: r.quote_occurrence } : {}),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      messages: msgsByThread.get(r.id) ?? [],
+    }));
+  }
+
+  /** Reads a side follow-up thread's private CLI session id (server-only, never sent to the browser). */
+  getSideFollowUpSession(convId: string, threadId: string): string | undefined {
+    const row = this.db
+      .prepare('SELECT session_id FROM side_follow_up_threads WHERE conversation_id = ? AND id = ?')
+      .get(convId, threadId) as { session_id: string | null } | undefined;
+    return opt(row?.session_id ?? null);
+  }
+
+  /** Creates or updates a side follow-up thread's metadata (never touches `messages` or `agent_sessions`). */
+  saveSideFollowUpThread(thread: SideFollowUpThread, sessionId?: string): void {
+    if (this.deleted.has(thread.conversationId)) return;
+    this.db
+      .prepare(
+        `INSERT INTO side_follow_up_threads (
+           id, conversation_id, message_id, agent_id, agent_name, provider, kind, quote, quote_occurrence, session_id, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           agent_name = excluded.agent_name,
+           provider = excluded.provider,
+           updated_at = excluded.updated_at,
+           session_id = COALESCE(excluded.session_id, side_follow_up_threads.session_id)`,
+      )
+      .run(
+        thread.id,
+        thread.conversationId,
+        thread.messageId,
+        thread.agentId,
+        thread.agentName,
+        thread.provider,
+        thread.kind,
+        nul(thread.quote),
+        nul(thread.quoteOccurrence),
+        nul(sessionId),
+        thread.createdAt,
+        thread.updatedAt,
+      );
+  }
+
+  /** Updates a side follow-up thread's private CLI session id (or clears it with `undefined`). */
+  saveSideFollowUpSession(convId: string, threadId: string, sessionId: string | undefined): void {
+    if (this.deleted.has(convId)) return;
+    this.db
+      .prepare('UPDATE side_follow_up_threads SET session_id = ?, updated_at = MAX(updated_at, ?) WHERE conversation_id = ? AND id = ?')
+      .run(nul(sessionId), Date.now(), convId, threadId);
+  }
+
+  /** Saves or updates one message inside a side follow-up thread (`seq` is its 0-based order in `thread.messages`). */
+  saveSideFollowUpMessage(convId: string, msg: SideFollowUpMessage, seq: number): void {
+    if (this.deleted.has(convId)) return;
+    const m = msg.meta;
+    transaction(this.db, () => {
+      this.db
+        .prepare(
+          `INSERT INTO side_follow_up_messages (
+             id, thread_id, conversation_id, seq, role, text, attachments_json, status, error, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             text = excluded.text,
+             attachments_json = excluded.attachments_json,
+             status = excluded.status,
+             error = excluded.error,
+             duration_ms = excluded.duration_ms,
+             cost_usd = excluded.cost_usd,
+             input_tokens = excluded.input_tokens,
+             output_tokens = excluded.output_tokens`,
+        )
+        .run(
+          msg.id,
+          msg.threadId,
+          convId,
+          seq,
+          msg.role,
+          msg.text,
+          msg.attachments?.length ? JSON.stringify(msg.attachments) : null,
+          msg.status,
+          nul(msg.error),
+          msg.createdAt,
+          nul(m?.durationMs),
+          nul(m?.costUsd),
+          nul(m?.inputTokens),
+          nul(m?.outputTokens),
+        );
+      this.db
+        .prepare('UPDATE side_follow_up_threads SET updated_at = MAX(updated_at, ?) WHERE conversation_id = ? AND id = ?')
+        .run(Date.now(), convId, msg.threadId);
+    });
   }
 
   taskReceipt(request: TaskRequest) {
@@ -4021,10 +4202,17 @@ export class Store {
                 COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
                 SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
                 SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported
-         FROM messages
-         WHERE conversation_id = ? AND author_kind = 'agent'`,
+         FROM (
+           SELECT cost_usd, input_tokens, output_tokens
+           FROM messages
+           WHERE conversation_id = ? AND author_kind = 'agent'
+           UNION ALL
+           SELECT cost_usd, input_tokens, output_tokens
+           FROM side_follow_up_messages
+           WHERE conversation_id = ? AND role = 'agent'
+         )`,
       )
-      .get(convId) as
+      .get(convId, convId) as
       { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
     return this.usageRowToBudgetUsage(row);
   }
@@ -4034,15 +4222,23 @@ export class Store {
     if (this.dirty.size) this.flushAll();
     const row = this.db
       .prepare(
-        `SELECT COALESCE(SUM(m.cost_usd), 0) AS cost_usd,
-                COALESCE(SUM(COALESCE(m.input_tokens, 0) + COALESCE(m.output_tokens, 0)), 0) AS total_tokens,
-                SUM(CASE WHEN m.cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                SUM(CASE WHEN m.cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported
-         FROM messages m
-         JOIN conversations c ON c.id = m.conversation_id
-         WHERE c.group_id = ? AND m.author_kind = 'agent'`,
+        `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
+                COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
+                SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
+                SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported
+         FROM (
+           SELECT m.cost_usd, m.input_tokens, m.output_tokens
+           FROM messages m
+           JOIN conversations c ON c.id = m.conversation_id
+           WHERE c.group_id = ? AND m.author_kind = 'agent'
+           UNION ALL
+           SELECT s.cost_usd, s.input_tokens, s.output_tokens
+           FROM side_follow_up_messages s
+           JOIN conversations c ON c.id = s.conversation_id
+           WHERE c.group_id = ? AND s.role = 'agent'
+         )`,
       )
-      .get(groupId) as
+      .get(groupId, groupId) as
       { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
     return this.usageRowToBudgetUsage(row);
   }

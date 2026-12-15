@@ -11,7 +11,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { flushSync } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import {
   LEAD_SKILL_AGENT_ID,
   PROVIDER_LABEL,
@@ -32,8 +32,17 @@ import {
   type ProgressStatus,
   type ReviewHighlight,
   type ScheduleProposal,
+  type SideFollowUpThread,
 } from '../../shared/types';
 import { mostSerious, type ReplyMarks } from '../../shared/review';
+import { isValidSideFollowUpQuote, sideFollowUpQuestionCount } from '../../shared/sideFollowUp';
+import {
+  selectionOccurrenceInReply,
+  selectionPopoverPosition,
+  threadsForMessage,
+  type SideFollowUpHighlight,
+  type SideFollowUpTarget,
+} from '../sideFollowUp';
 import { splitAsk } from '../../shared/ask';
 import { withoutStepsTail } from '../../shared/steps';
 import { withoutGenerativeUiStreaming } from '../../shared/ui';
@@ -1122,8 +1131,14 @@ interface Props {
   focus?: boolean;
   /** Put a next step the lead agent suggests in the message box (lead review). */
   onUseStep?: (text: string) => void;
-  /** Branch the conversation from this reply: a new one with the messages up to and including it. */
-  onFollowUp?: (messageId: string) => void;
+  /** Open a private side follow-up panel for this reply (whole reply, selected text, or existing history). */
+  onSideFollowUp?: (target: SideFollowUpTarget) => void;
+  /** Whether new side follow-up questions (including text-selection follow-ups) can be started on this reply. */
+  canSideFollowUp?: boolean;
+  /** Existing private side follow-up threads anchored to this reply. */
+  sideFollowUps?: readonly SideFollowUpThread[];
+  /** Currently open side follow-up target (highlights the active button or passage). */
+  activeSideFollowUp?: SideFollowUpTarget | null;
   onBranch?: (messageId: string) => void;
   /** A team checks card: whether it is the conversation's latest result (only it offers anything). */
   latestChecks?: boolean;
@@ -1992,7 +2007,10 @@ export const MessageItem = memo(function MessageItem({
   answerLater,
   onSkipQuestion,
   onShare,
-  onFollowUp,
+  onSideFollowUp,
+  canSideFollowUp,
+  sideFollowUps,
+  activeSideFollowUp,
   onBranch,
   onPreview,
   onPrefill,
@@ -2116,7 +2134,10 @@ export const MessageItem = memo(function MessageItem({
       answerLater={answerLater}
       onSkipQuestion={onSkipQuestion}
       onShare={onShare}
-      onFollowUp={onFollowUp}
+      onSideFollowUp={onSideFollowUp}
+      canSideFollowUp={canSideFollowUp}
+      sideFollowUps={sideFollowUps}
+      activeSideFollowUp={activeSideFollowUp}
       onBranch={onBranch}
       onPreview={onPreview}
       onPrefill={onPrefill}
@@ -2189,7 +2210,10 @@ function AgentMessage({
   answerLater,
   onSkipQuestion,
   onShare,
-  onFollowUp,
+  onSideFollowUp,
+  canSideFollowUp,
+  sideFollowUps,
+  activeSideFollowUp,
   onBranch,
   onPreview,
   onPrefill,
@@ -2222,7 +2246,10 @@ function AgentMessage({
   | 'answerLater'
   | 'onSkipQuestion'
   | 'onShare'
-  | 'onFollowUp'
+  | 'onSideFollowUp'
+  | 'canSideFollowUp'
+  | 'sideFollowUps'
+  | 'activeSideFollowUp'
   | 'onBranch'
   | 'onPreview'
   | 'onPrefill'
@@ -2273,7 +2300,127 @@ function AgentMessage({
   const m = msg.meta;
   const copyable = !msg.passed && messageText(msg).length > 0;
   const isLead = agentId === LEAD_SKILL_AGENT_ID;
-  const followUpLabel = onFollowUp && t.message.followUp(agents.find((a) => a.id === agentId)?.name ?? name, isLead);
+  const targetName = agents.find((a) => a.id === agentId)?.name ?? name;
+  const { messageThread, selectionThreads } = useMemo(() => threadsForMessage(sideFollowUps, msg.id), [sideFollowUps, msg.id]);
+  const msgFollowUpCount = sideFollowUpQuestionCount(messageThread);
+  const showFollowUpButton = Boolean(
+    onSideFollowUp && copyable && !msg.passed && msg.status === 'done' && (canSideFollowUp || msgFollowUpCount > 0),
+  );
+  const followUpLabel =
+    msgFollowUpCount > 0 ? t.message.followUpHistory(targetName, msgFollowUpCount, isLead) : t.message.followUp(targetName, isLead);
+  const activeMessageFollowUp = Boolean(
+    activeSideFollowUp &&
+    activeSideFollowUp.messageId === msg.id &&
+    (messageThread ? activeSideFollowUp.threadId === messageThread.id : activeSideFollowUp.kind === 'message'),
+  );
+  const activeSelectionThreadId =
+    activeSideFollowUp && activeSideFollowUp.messageId === msg.id && activeSideFollowUp.kind === 'selection'
+      ? activeSideFollowUp.threadId
+      : undefined;
+
+  const sideFollowUpHighlights = useMemo<SideFollowUpHighlight[]>(
+    () =>
+      selectionThreads.flatMap((th) => {
+        if (!th.quote) return [];
+        const count = sideFollowUpQuestionCount(th);
+        return [
+          {
+            threadId: th.id,
+            quote: th.quote,
+            quoteOccurrence: th.quoteOccurrence ?? 0,
+            label: t.sideFollowUp.openSelectionHistory(targetName, count, isLead),
+            active: th.id === activeSelectionThreadId,
+          },
+        ];
+      }),
+    [selectionThreads, targetName, isLead, activeSelectionThreadId, t.sideFollowUp],
+  );
+
+  const openSelectionThread = useMemo(
+    () =>
+      onSideFollowUp
+        ? (threadId: string) => {
+            const th = selectionThreads.find((x) => x.id === threadId);
+            if (!th || !th.quote) return;
+            onSideFollowUp({
+              messageId: msg.id,
+              kind: 'selection',
+              quote: th.quote,
+              quoteOccurrence: th.quoteOccurrence ?? 0,
+              threadId: th.id,
+            });
+          }
+        : undefined,
+    [onSideFollowUp, selectionThreads, msg.id],
+  );
+
+  // Floating trigger when the user selects a passage of text inside this finished reply.
+  const [selectionPrompt, setSelectionPrompt] = useState<{
+    quote: string;
+    quoteOccurrence: number;
+    top: number;
+    left: number;
+  } | null>(null);
+  const canSelectText = Boolean(onSideFollowUp && canSideFollowUp && copyable && !msg.passed && msg.status === 'done' && !live);
+  useEffect(() => {
+    if (!canSelectText) {
+      setSelectionPrompt(null);
+      return;
+    }
+    const updateSelection = () => {
+      const el = body.current;
+      const sel = window.getSelection();
+      if (!el || !sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setSelectionPrompt(null);
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const startEl =
+        range.startContainer.nodeType === Node.ELEMENT_NODE ? (range.startContainer as Element) : range.startContainer.parentElement;
+      const endEl = range.endContainer.nodeType === Node.ELEMENT_NODE ? (range.endContainer as Element) : range.endContainer.parentElement;
+      const startMd = startEl?.closest('.markdown');
+      const endMd = endEl?.closest('.markdown');
+      if (!startMd || startMd !== endMd || !el.contains(startMd)) {
+        setSelectionPrompt(null);
+        return;
+      }
+      const quote = sel.toString().trim();
+      if (!isValidSideFollowUpQuote(quote)) {
+        setSelectionPrompt(null);
+        return;
+      }
+      const rect = range.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setSelectionPrompt(null);
+        return;
+      }
+      const pos = selectionPopoverPosition(
+        { top: rect.top, bottom: rect.bottom, left: rect.left, width: rect.width },
+        { width: window.innerWidth, height: window.innerHeight },
+      );
+      const quoteOccurrence = selectionOccurrenceInReply(el, range, quote);
+      setSelectionPrompt({ quote, quoteOccurrence, top: pos.top, left: pos.left });
+    };
+    const clear = () => setSelectionPrompt(null);
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectionPrompt(null);
+      else updateSelection();
+    };
+    document.addEventListener('selectionchange', updateSelection);
+    document.addEventListener('mouseup', updateSelection);
+    document.addEventListener('touchend', updateSelection);
+    document.addEventListener('keyup', onKey);
+    window.addEventListener('scroll', clear, true);
+    window.addEventListener('resize', clear);
+    return () => {
+      document.removeEventListener('selectionchange', updateSelection);
+      document.removeEventListener('mouseup', updateSelection);
+      document.removeEventListener('touchend', updateSelection);
+      document.removeEventListener('keyup', onKey);
+      window.removeEventListener('scroll', clear, true);
+      window.removeEventListener('resize', clear);
+    };
+  }, [canSelectText]);
 
   // Focus reading: the reply folds to its answer's opening (src/web/focus.ts). Everything stays in the page,
   // hidden by the stylesheet only under the chat's `focus-reading`, so a share and the review's marks have it all.
@@ -2433,6 +2580,8 @@ function AgentMessage({
                             : undefined
                         }
                         onRetryUi={!running && !live ? () => void onRetry(msg.id) : undefined}
+                        sideFollowUpHighlights={sideFollowUpHighlights}
+                        onOpenSideFollowUp={openSelectionThread}
                       />
                     )}
                     {streamed.previews.map((preview, pIdx) => (
@@ -2618,17 +2767,38 @@ function AgentMessage({
                 <RetryIcon size={16} />
               </button>
             )}
-            {onFollowUp && copyable && !msg.passed && msg.status === 'done' && (
-              <button
-                type="button"
-                className="msg-action icon-action"
-                title={followUpLabel}
-                aria-label={followUpLabel}
-                onClick={() => onFollowUp(msg.id)}
-              >
-                <FollowUpIcon size={16} />
-              </button>
-            )}
+            {showFollowUpButton &&
+              (msgFollowUpCount > 0 ? (
+                <button
+                  type="button"
+                  className={`msg-action follow-up-has-history${activeMessageFollowUp ? ' active' : ''}`}
+                  title={followUpLabel}
+                  aria-label={followUpLabel}
+                  aria-pressed={activeMessageFollowUp || undefined}
+                  data-side-follow-up-thread={messageThread?.id}
+                  onClick={() =>
+                    onSideFollowUp?.(
+                      messageThread
+                        ? { messageId: msg.id, kind: 'message', threadId: messageThread.id }
+                        : { messageId: msg.id, kind: 'message' },
+                    )
+                  }
+                >
+                  <FollowUpIcon size={15} />
+                  <span className="follow-up-history-count">{msgFollowUpCount}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={`msg-action icon-action${activeMessageFollowUp ? ' active' : ''}`}
+                  title={followUpLabel}
+                  aria-label={followUpLabel}
+                  aria-pressed={activeMessageFollowUp || undefined}
+                  onClick={() => onSideFollowUp?.({ messageId: msg.id, kind: 'message' })}
+                >
+                  <FollowUpIcon size={16} />
+                </button>
+              ))}
             {copyable && onShare && (
               <button
                 type="button"
@@ -2661,6 +2831,30 @@ function AgentMessage({
           </div>
         )}
       </div>
+      {selectionPrompt &&
+        createPortal(
+          <button
+            type="button"
+            className="selection-follow-up-trigger"
+            style={{ top: selectionPrompt.top, left: selectionPrompt.left }}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              const target = {
+                messageId: msg.id,
+                kind: 'selection' as const,
+                quote: selectionPrompt.quote,
+                quoteOccurrence: selectionPrompt.quoteOccurrence,
+              };
+              window.getSelection()?.removeAllRanges();
+              setSelectionPrompt(null);
+              onSideFollowUp?.(target);
+            }}
+          >
+            <FollowUpIcon size={15} />
+            <span>{t.sideFollowUp.askSelection(targetName, isLead)}</span>
+          </button>,
+          document.body,
+        )}
     </div>
   );
 }

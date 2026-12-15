@@ -89,7 +89,17 @@ import {
   memberInheritsConvAllowRules,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
-import type { DurableRunPhase, GatewayGroup, HandBackReason, JobPart, JobWake, Mode } from '../shared/types';
+import type {
+  DurableRunPhase,
+  GatewayGroup,
+  HandBackReason,
+  JobPart,
+  JobWake,
+  Mode,
+  SideFollowUpKind,
+  SideFollowUpMessage,
+  SideFollowUpThread,
+} from '../shared/types';
 import { JobManager, JobRefused, defaultJobDeps, jobEventText, jobLine, jobWakesInARow, type Job, type JobPlace } from './jobs';
 import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHandoffs, withoutHandoffBlocks } from '../shared/handoffs';
 import { askingReplies, splitAsk } from '../shared/ask';
@@ -134,6 +144,14 @@ import {
   topicCutoff,
   type FollowUpSource,
 } from '../shared/followUp';
+import {
+  SIDE_FOLLOW_UP_QUESTION_MAX,
+  findExistingSideFollowUp,
+  isValidSideFollowUpQuote,
+  sideFollowUpMayStart,
+  sideFollowUpSettings,
+  sideFollowUpTarget,
+} from '../shared/sideFollowUp';
 import { AgentRunError, runners, type AgentEvent, type RunResult } from './agents';
 import { appProblems } from './previewTarget';
 import { withSubModelTokens, type SubModelTokens } from './runCode';
@@ -239,17 +257,25 @@ import {
 } from './planner';
 import {
   attachmentsDir,
+  checkFolderNames,
   copyAttachments,
   copyShownFiles,
+  decodeAttachments,
   imageInputs,
   removeAttachments,
+  removeSideAttachments,
   saveAttachments,
+  sideAttachmentsDir,
+  sideImageInputs,
   writeAttachments,
+  writeAttachmentsIn,
   type AttachmentPart,
   type AttachmentUpload,
 } from './attachments';
 import {
   buildBriefing,
+  buildSideFollowUpBriefing,
+  buildSideFollowUpPrompt,
   buildSteerPrompt,
   buildTurnPrompt,
   canReadFiles,
@@ -1733,6 +1759,11 @@ export class Orchestrator {
   private revisions = new Map<string, Set<{ abort: AbortController; done: Promise<unknown> }>>();
   /** Branches being made, by the conversation they come from: deleting it, and shutdown, wait for them. */
   private branching = new Map<string, Set<Promise<Conversation>>>();
+  /** Active isolated side follow-up turns, keyed by `${convId}\0${threadId}`. */
+  private sideFollowUpRuns = new Map<
+    string,
+    { convId: string; threadId: string; messageId: string; abort: AbortController; done: Promise<void> }
+  >();
   /**
    * Each conversation's latest note of its schedule's skipped times (`noteSkipped()`): the note; the
    * schedule as the scheduler left it, which any save of the user's (and switching it off or on, and
@@ -2102,6 +2133,10 @@ export class Orchestrator {
       const revisions = [...(this.revisions.get(convId) ?? [])];
       for (const r of revisions) r.abort.abort();
       await Promise.all(revisions.map((r) => r.done.catch(() => undefined)));
+      // Stop any active private side follow-up turns on this conversation and wait for them to settle.
+      const sideRuns = [...this.sideFollowUpRuns.values()].filter((r) => r.convId === convId);
+      for (const r of sideRuns) r.abort.abort();
+      await Promise.all(sideRuns.map((r) => r.done.catch(() => undefined)));
       // Their folders go once they ended (results and logs alike).
       await jobsStopped;
       this.jobs.remove(convId);
@@ -2114,6 +2149,7 @@ export class Orchestrator {
           OPEN_PROVIDERS.flatMap((p) => this.settings.openAgentHomes(p)),
           convId,
           [...members],
+          (conv.sideFollowUps ?? []).map((th) => th.id),
         );
       }
       // A schedule that opened it no longer links to it.
@@ -2139,6 +2175,7 @@ export class Orchestrator {
     const all = Promise.allSettled([
       ...[...this.runs.values()].map((r) => r.done),
       ...[...this.revisions.values()].flatMap((set) => [...set].map((r) => r.done)),
+      ...[...this.sideFollowUpRuns.values()].map((r) => r.done),
       ...[...this.branching.values()].flatMap((set) => [...set]),
       ...this.checkWork,
       ...this.commandWork,
@@ -6607,6 +6644,19 @@ export class Orchestrator {
       conv.id,
       dropped.map((m) => m.id),
     );
+    // Abort and drop private side follow-ups attached to truncated replies (DB rows cascaded already).
+    const droppedIds = new Set(dropped.map((m) => m.id));
+    for (const r of this.sideFollowUpRuns.values()) {
+      if (r.convId === conv.id && droppedIds.has(r.messageId)) r.abort.abort();
+    }
+    if (conv.sideFollowUps?.length) {
+      const keptThreads: SideFollowUpThread[] = [];
+      for (const th of conv.sideFollowUps) {
+        if (droppedIds.has(th.messageId)) removeSideAttachments(conv.id, th.id);
+        else keptThreads.push(th);
+      }
+      conv.sideFollowUps = keptThreads.length ? keptThreads : undefined;
+    }
     // Their background jobs stop, nobody woken: the cards that followed them are gone. A job of theirs that ended
     // already has its end waiting in the queue, which goes too: nothing in the chat speaks of that job any more.
     const droppedJobs = new Set(dropped.flatMap((m) => m.parts.flatMap((p) => (p.type === 'job' ? [p.id] : []))));
@@ -8064,6 +8114,7 @@ export class Orchestrator {
     for (const r of this.runs.values()) r.abort.abort();
     for (const c of this.checking.values()) c.abort();
     for (const set of this.revisions.values()) for (const r of set) r.abort.abort();
+    for (const r of this.sideFollowUpRuns.values()) r.abort.abort();
     this.grouper.stopAll();
     this.drafts.stopAll();
     this.memory.stopAll();
@@ -13909,6 +13960,303 @@ export class Orchestrator {
     }
     this.emitConversation(conv);
     return message;
+  }
+
+  private sideFollowUpKey(convId: string, threadId: string): string {
+    return `${convId}\0${threadId}`;
+  }
+
+  /**
+   * Sends a private side follow-up question to the author of one finished agent reply (either about the
+   * whole reply or a specific selected passage). Runs strictly read-only with its own isolated CLI state
+   * and session, and NEVER writes into `conv.messages` or exposes anything to other team members.
+   */
+  async sendSideFollowUp(
+    convId: string,
+    input: {
+      messageId: string;
+      text: string;
+      attachments?: AttachmentUpload[];
+      threadId?: string;
+      kind?: SideFollowUpKind;
+      quote?: string;
+      quoteOccurrence?: number;
+    },
+  ): Promise<{ threadId: string; userMessageId: string; agentMessageId: string }> {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const convDeleted = this.deleting.has(convId);
+    const conv = convDeleted ? undefined : this.store.get(convId);
+    if (!conv) throw new HttpError(404, t().conversationNotFound);
+
+    const question = input.text.trim();
+    const decoded = decodeAttachments(input.attachments);
+    if (decoded.length) checkFolderNames(decoded);
+    if (!question && !decoded.length) throw new HttpError(400, t().sideFollowUpEmpty);
+    if (question.length > SIDE_FOLLOW_UP_QUESTION_MAX) throw new HttpError(400, t().sideFollowUpTooLong(SIDE_FOLLOW_UP_QUESTION_MAX));
+
+    const existingById = input.threadId ? conv.sideFollowUps?.find((th) => th.id === input.threadId) : undefined;
+    if (input.threadId && (!existingById || existingById.messageId !== input.messageId)) {
+      throw new HttpError(404, t().sideFollowUpNotFound);
+    }
+
+    const kind: SideFollowUpKind = existingById ? existingById.kind : (input.kind ?? 'message');
+    const quote = existingById ? existingById.quote : kind === 'selection' ? input.quote?.trim() : undefined;
+    const quoteOccurrence = existingById
+      ? existingById.quoteOccurrence
+      : kind === 'selection'
+        ? Number.isSafeInteger(input.quoteOccurrence) && (input.quoteOccurrence ?? 0) >= 0
+          ? input.quoteOccurrence
+          : 0
+        : undefined;
+    const validQuote = kind === 'selection' ? isValidSideFollowUpQuote(quote) : true;
+    if (kind === 'selection' && !validQuote) throw new HttpError(400, t().sideFollowUpInvalidQuote);
+
+    const existing = existingById ?? findExistingSideFollowUp(conv.sideFollowUps, input.messageId, kind, quote, quoteOccurrence);
+    const threadBusy = Boolean(existing && this.sideFollowUpRuns.has(this.sideFollowUpKey(convId, existing.id)));
+
+    const budgetHit = this.checkBudgetHit(conv);
+    const at = conv.messages.findIndex((m) => m.id === input.messageId);
+    const reply = at >= 0 ? conv.messages[at] : undefined;
+    const target = sideFollowUpTarget(conv, input.messageId, this.leadSkillMember());
+
+    const allowed = sideFollowUpMayStart({
+      replyExists: Boolean(reply),
+      isAgentReply: reply?.author.kind === 'agent',
+      isDone: reply?.status === 'done',
+      isPassed: Boolean(reply?.passed),
+      hasReplyText: Boolean(target?.text),
+      afterCutoff: at > topicCutoff(conv),
+      memberPresent: Boolean(target?.agent),
+      hasQuestion: question.length > 0 || decoded.length > 0,
+      isSelection: kind === 'selection',
+      hasValidQuote: validQuote,
+      threadBusy,
+      convDeleted,
+      budgetExceeded: Boolean(budgetHit),
+    });
+
+    if (budgetHit) throw new HttpError(409, t().budgetReached(budgetHit), BUDGET_EXCEEDED);
+    if (threadBusy) throw new HttpError(409, t().sideFollowUpBusy);
+    if (!allowed || !reply || !target) throw new HttpError(409, t().sideFollowUpUnavailable);
+
+    const now = this.clock();
+    const isNew = !existing;
+    const thread: SideFollowUpThread = existing ?? {
+      id: randomUUID(),
+      conversationId: conv.id,
+      messageId: reply.id,
+      agentId: target.agent.id,
+      agentName: target.agent.name,
+      provider: target.agent.provider,
+      kind,
+      ...(kind === 'selection' && quote !== undefined ? { quote, quoteOccurrence: quoteOccurrence ?? 0 } : {}),
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+    };
+    // Write isolated attachments before persisting the thread/message so any disk error leaves no orphan row.
+    const savedFiles = decoded.length ? writeAttachmentsIn(sideAttachmentsDir(conv.id, thread.id), decoded) : [];
+    if (isNew) {
+      conv.sideFollowUps = [...(conv.sideFollowUps ?? []), thread];
+      this.store.saveSideFollowUpThread(thread);
+      this.hub.emit(conv.id, { type: 'side_follow_up_thread', thread: { ...thread, messages: [...thread.messages] } });
+    } else {
+      thread.agentName = target.agent.name;
+      thread.provider = target.agent.provider;
+      thread.updatedAt = now;
+      this.store.saveSideFollowUpThread(thread);
+    }
+
+    const userMsg: SideFollowUpMessage = {
+      id: randomUUID(),
+      threadId: thread.id,
+      role: 'user',
+      text: question,
+      ...(savedFiles.length ? { attachments: savedFiles } : {}),
+      createdAt: now,
+      status: 'done',
+    };
+    const agentMsg: SideFollowUpMessage = {
+      id: randomUUID(),
+      threadId: thread.id,
+      role: 'agent',
+      text: '',
+      createdAt: now + 1,
+      status: 'streaming',
+    };
+    const userSeq = thread.messages.length;
+    const agentSeq = userSeq + 1;
+    thread.messages.push(userMsg, agentMsg);
+    thread.updatedAt = now + 1;
+    this.store.saveSideFollowUpMessage(conv.id, userMsg, userSeq);
+    this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
+    this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: userMsg });
+    this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: agentMsg });
+
+    const abort = new AbortController();
+    const runKey = this.sideFollowUpKey(conv.id, thread.id);
+    const done = this.runSideFollowUpTurn({
+      conv,
+      reply,
+      agent: target.agent,
+      thread,
+      userMsg,
+      agentMsg,
+      agentSeq,
+      abort,
+    }).finally(() => {
+      if (this.sideFollowUpRuns.get(runKey)?.abort === abort) this.sideFollowUpRuns.delete(runKey);
+    });
+    this.sideFollowUpRuns.set(runKey, { convId: conv.id, threadId: thread.id, messageId: reply.id, abort, done });
+    return { threadId: thread.id, userMessageId: userMsg.id, agentMessageId: agentMsg.id };
+  }
+
+  /** Stops an in-flight private side follow-up turn on one thread. */
+  stopSideFollowUp(convId: string, threadId: string): boolean {
+    const run = this.sideFollowUpRuns.get(this.sideFollowUpKey(convId, threadId));
+    if (!run) return false;
+    run.abort.abort();
+    return true;
+  }
+
+  private async runSideFollowUpTurn({
+    conv,
+    reply,
+    agent,
+    thread,
+    userMsg,
+    agentMsg,
+    agentSeq,
+    abort,
+  }: {
+    conv: Conversation;
+    reply: ChatMessage;
+    agent: AgentConfig;
+    thread: SideFollowUpThread;
+    userMsg: SideFollowUpMessage;
+    agentMsg: SideFollowUpMessage;
+    agentSeq: number;
+    abort: AbortController;
+  }): Promise<void> {
+    const started = this.clock();
+    const { permission } = sideFollowUpSettings(conv.settings.permission, agent.permission);
+    const account = agent.account ?? '';
+    const model = agent.model?.trim() || this.settings.defaultModel(agent.provider, account) || undefined;
+    const effort = agent.effort?.trim() || this.settings.defaultEffort(agent.provider, account) || undefined;
+    const limits = agentLimitsFor(agent.provider, agent.limits ?? this.settings.defaultLimits(agent.provider, account));
+    const nativeOff = this.settings.nativeOff(agent.provider, account);
+    const nativeItems = this.settings.nativeItems(agent.provider, account);
+    const prevSessionId = this.store.getSideFollowUpSession(conv.id, thread.id);
+    const systemPrompt = buildSideFollowUpBriefing(agent);
+    const denial = process.platform === 'win32' ? undefined : await this.projectDenials(conv, isOpenProvider(agent.provider));
+    const protectedPaths = [...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)(), ...(denial?.paths ?? [])];
+    const heartbeatMin = this.settings.limits().turnHeartbeatMinutes;
+    const timeoutMs = this.settings.limits().turnTimeoutMinutes * 60_000;
+    const stateKey = stateKeys.sideFollowUp(conv.id, thread.id);
+
+    const invoke = async (sessionId: string | undefined): Promise<RunResult> => {
+      const heartbeat = new TurnHeartbeat({ heartbeatMs: heartbeatMin * 60_000, now: this.clock });
+      const attemptSignal = AbortSignal.any([abort.signal, heartbeat.signal]);
+      const prompt = buildSideFollowUpPrompt({
+        conv,
+        reply,
+        thread,
+        question: userMsg.text,
+        attachments: userMsg.attachments,
+        currentUserMessageId: userMsg.id,
+        fresh: !sessionId,
+      });
+      const hasSideAttachments = thread.messages.some((m) => (m.attachments?.length ?? 0) > 0);
+      const userImages = userMsg.attachments?.length ? sideImageInputs(conv.id, thread.id, userMsg.attachments) : [];
+      const onEvent = (e: AgentEvent) => {
+        heartbeat.alive();
+        if (e.type === 'session' && e.sessionId) {
+          this.store.saveSideFollowUpSession(conv.id, thread.id, e.sessionId);
+        } else if (e.type === 'text' && e.text) {
+          agentMsg.text += e.text;
+          this.hub.emit(conv.id, { type: 'side_follow_up_delta', threadId: thread.id, messageId: agentMsg.id, text: e.text });
+        }
+      };
+      try {
+        return await withOutputActivity(
+          () => heartbeat.alive(),
+          () =>
+            runners[agent.provider].run({
+              bin: this.settings.bin(agent.provider),
+              env: this.settings.env(agent.provider, account),
+              backends: this.settings.backendsFor(agent.provider),
+              nativeOff,
+              nativeItems,
+              sandboxTerminal: this.settings.sandboxTerminal(agent.provider),
+              prompt,
+              systemPrompt,
+              sessionId,
+              cwd: conv.settings.cwd,
+              ...(conv.settings.extraCwds?.length ? { addDirs: conv.settings.extraCwds } : {}),
+              permission,
+              timeoutMs,
+              stateKey,
+              model,
+              effort,
+              ...(limits ? { limits } : {}),
+              signal: attemptSignal,
+              onEvent,
+              ...(userImages.length ? { images: userImages } : {}),
+              ...(hasSideAttachments ? { attachmentsDir: sideAttachmentsDir(conv.id, thread.id) } : {}),
+              protectedPaths,
+            }),
+        );
+      } finally {
+        heartbeat.dispose();
+      }
+    };
+
+    try {
+      let result: RunResult;
+      try {
+        result = await invoke(prevSessionId);
+      } catch (err) {
+        // Stale side-thread session: retry once fresh with full side-thread history if nothing streamed yet.
+        if (prevSessionId && !abort.signal.aborted && !agentMsg.text) {
+          this.store.saveSideFollowUpSession(conv.id, thread.id, undefined);
+          result = await invoke(undefined);
+        } else {
+          throw err;
+        }
+      }
+      if (result.sessionId) this.store.saveSideFollowUpSession(conv.id, thread.id, result.sessionId);
+      agentMsg.status = 'done';
+      agentMsg.meta = {
+        durationMs: this.clock() - started,
+        ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
+        ...(result.inputTokens !== undefined ? { inputTokens: result.inputTokens } : {}),
+        ...(result.outputTokens !== undefined ? { outputTokens: result.outputTokens } : {}),
+      };
+      thread.updatedAt = this.clock();
+      this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
+      this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+      if (this.budgetStatusesFor(conv).length) this.emitConversation(conv);
+    } catch (err) {
+      if (abort.signal.aborted) {
+        agentMsg.status = 'aborted';
+      } else {
+        agentMsg.status = 'error';
+        agentMsg.error = err instanceof Error ? err.message : String(err);
+      }
+      agentMsg.meta = {
+        durationMs: this.clock() - started,
+        ...(err instanceof AgentRunError && err.usage
+          ? {
+              ...(err.usage.costUsd !== undefined ? { costUsd: err.usage.costUsd } : {}),
+              ...(err.usage.inputTokens !== undefined ? { inputTokens: err.usage.inputTokens } : {}),
+              ...(err.usage.outputTokens !== undefined ? { outputTokens: err.usage.outputTokens } : {}),
+            }
+          : {}),
+      };
+      thread.updatedAt = this.clock();
+      this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
+      this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+    }
   }
 
   /** Record a sign-in expiry when no usable fallback account remains, emitting a deduplicated alert. */

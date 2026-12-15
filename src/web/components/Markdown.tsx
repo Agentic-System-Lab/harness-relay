@@ -31,6 +31,7 @@ import { useT } from '../i18n';
 import { attachmentImage } from '../notebook';
 import { ShownText, markdownGate, type MarkdownOptions, type Shown } from '../markdownGate';
 import { rehypePlugins, remarkRelay, textOf, type HtmlNode } from '../markdownPlugins';
+import { markSideFollowUpsInHast, type SideFollowUpHighlight } from '../sideFollowUp';
 import { DownloadIcon } from './icons';
 import { LocalMedia, MediaPlayer } from './LocalMedia';
 import { MathTex } from './MathTex';
@@ -80,7 +81,56 @@ export function generativeUiFallbackSource(pre: HtmlNode | undefined): { kind: '
 const UiFallbackActions = createContext<{
   onFixUi?: (kind: 'relay-ui' | 'relay-html') => void;
   onRetryUi?: () => void;
+  onOpenSideFollowUp?: (threadId: string) => void;
 }>({});
+
+function SideFollowUpMark({
+  threadId,
+  className,
+  role,
+  tabIndex,
+  title,
+  'aria-label': ariaLabel,
+  children,
+}: {
+  threadId: string;
+  className?: string;
+  role?: string;
+  tabIndex?: number;
+  title?: string;
+  'aria-label'?: string;
+  children?: ReactNode;
+}) {
+  const { onOpenSideFollowUp } = useContext(UiFallbackActions);
+  return (
+    <mark
+      className={className}
+      data-thread-id={threadId}
+      role={role}
+      tabIndex={tabIndex}
+      title={title}
+      aria-label={ariaLabel}
+      onClick={(e) => {
+        if (!onOpenSideFollowUp) return;
+        // Let the user drag a new text selection across an existing highlight without opening the old thread.
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+        e.stopPropagation();
+        onOpenSideFollowUp(threadId);
+      }}
+      onKeyDown={(e) => {
+        if (!onOpenSideFollowUp) return;
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          onOpenSideFollowUp(threadId);
+        }
+      }}
+    >
+      {children}
+    </mark>
+  );
+}
 
 function GenerativeUiFallback({ kind, code }: { kind: 'relay-ui' | 'relay-html'; code: string }) {
   const { onFixUi, onRetryUi } = useContext(UiFallbackActions);
@@ -310,6 +360,28 @@ export function makeComponents(
         <LocalMedia src={`${mediaBase}?path=${encodeURIComponent(path)}`} path={path} alt={alt ?? ''} />
       ) : null;
     },
+    mark: ({ node, children, className, role, tabIndex, title, ...props }) => {
+      const threadId = (node as HtmlNode | undefined)?.properties?.dataThreadId;
+      if (typeof threadId === 'string' && threadId) {
+        return (
+          <SideFollowUpMark
+            threadId={threadId}
+            className={className}
+            role={role}
+            tabIndex={tabIndex}
+            title={title}
+            aria-label={props['aria-label']}
+          >
+            {children}
+          </SideFollowUpMark>
+        );
+      }
+      return (
+        <mark className={className} title={title} {...props}>
+          {children}
+        </mark>
+      );
+    },
   };
 }
 
@@ -329,6 +401,8 @@ export const Markdown = memo(function Markdown({
   breaks = false,
   onFixUi,
   onRetryUi,
+  sideFollowUpHighlights,
+  onOpenSideFollowUp,
 }: {
   text: string;
   mentions?: string[];
@@ -339,19 +413,26 @@ export const Markdown = memo(function Markdown({
   breaks?: boolean;
   onFixUi?: (kind: 'relay-ui' | 'relay-html') => void;
   onRetryUi?: () => void;
+  sideFollowUpHighlights?: readonly SideFollowUpHighlight[];
+  onOpenSideFollowUp?: (threadId: string) => void;
 }) {
   // The same components for as long as these stay the same: a new one mounts what it renders anew.
   const components = useMemo(
     () => makeComponents(mediaBase, downloadBase, onPreview, attachments),
     [mediaBase, downloadBase, onPreview, attachments],
   );
-  const actions = useMemo(() => ({ onFixUi, onRetryUi }), [onFixUi, onRetryUi]);
+  const actions = useMemo(() => ({ onFixUi, onRetryUi, onOpenSideFollowUp }), [onFixUi, onRetryUi, onOpenSideFollowUp]);
   const names = mentions.join('\u0000');
   const options = useMemo<MarkdownOptions>(
     () => ({ mentions, media: Boolean(mediaBase), files: Boolean(downloadBase), notebook: Boolean(attachments), breaks }),
     // The names as text: a caller may pass a new list of the same names on every render.
     [names, mediaBase, downloadBase, attachments, breaks],
   );
+  const rehypeWithFollowUps = useMemo(() => {
+    if (!sideFollowUpHighlights?.length) return rehypePlugins;
+    const plugin = () => (tree: Root) => markSideFollowUpsInHast(tree, sideFollowUpHighlights);
+    return [...rehypePlugins, plugin];
+  }, [sideFollowUpHighlights]);
   const shown = useShownText(text, options);
   if (shown.as === 'plain') return <PlainText text={text} note />;
   if (shown.as === 'waiting') return <PlainText text={text} waiting />;
@@ -360,11 +441,11 @@ export const Markdown = memo(function Markdown({
       <div className="markdown">
         <UiFallbackActions.Provider value={actions}>
           {shown.as === 'tree' ? (
-            <DrawnTree tree={shown.tree} components={components} />
+            <DrawnTree tree={shown.tree} components={components} highlights={sideFollowUpHighlights} />
           ) : (
             <ReactMarkdown
               remarkPlugins={[remarkGfm, remarkMath, [remarkRelay, options]]}
-              rehypePlugins={rehypePlugins}
+              rehypePlugins={rehypeWithFollowUps}
               components={components}
             >
               {shown.text}
@@ -414,9 +495,18 @@ export function drawTree(tree: Root, components: Components): ReactElement {
   });
 }
 
-/** `drawTree()` once for each tree and set of components. */
-const DrawnTree = memo(function DrawnTree({ tree, components }: { tree: Root; components: Components }) {
-  return useMemo(() => drawTree(tree, components), [tree, components]);
+/** `drawTree()` once for each tree, set of components, and side follow-up highlights. */
+const DrawnTree = memo(function DrawnTree({
+  tree,
+  components,
+  highlights,
+}: {
+  tree: Root;
+  components: Components;
+  highlights?: readonly SideFollowUpHighlight[];
+}) {
+  const marked = useMemo(() => (highlights?.length ? markSideFollowUpsInHast(tree, highlights) : tree), [tree, highlights]);
+  return useMemo(() => drawTree(marked, components), [marked, components]);
 });
 
 /**

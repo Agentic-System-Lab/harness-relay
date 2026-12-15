@@ -203,18 +203,21 @@ test.describe('skills picked with /', () => {
     await expect(replies(page, 'Alice')).toHaveCount(0);
     await expect(replies(page, 'Bob')).toHaveCount(0);
 
-    // Explicit follow-up button on a Lead member reply also selects Lead member (after switching to whole team).
+    // Explicit follow-up button on a Lead member reply opens a private side follow-up panel without entering main chat.
     await page.getByRole('button', { name: 'Ask the whole team' }).click();
     await expect(page.locator('.follow-up-route')).not.toContainText('Lead member answers next');
     await leadReply.first().getByRole('button', { name: 'Ask Lead member a follow-up question' }).click();
-    await expect(page.locator('.follow-up-route')).toContainText('Lead member answers next');
-    await composer(page).fill('One more detail about hooks');
-    await composer(page).press('Enter');
-    await expect(leadReply).toHaveCount(3);
-    await expect(leadReply.last().locator('.live-tag')).toHaveCount(0);
-    await settled(relay, id);
+    const leadSide = page.getByRole('region', { name: 'Follow up with Lead member' });
+    await expect(leadSide).toBeVisible();
+    await leadSide.locator('textarea').fill('One more detail about hooks');
+    await leadSide.locator('textarea').press('Enter');
+    await expect(leadSide.locator('.side-follow-up-msg.agent')).toHaveCount(1);
+    await expect(leadSide.locator('.side-follow-up-msg.agent .typing')).toHaveCount(0);
+    await leadSide.getByRole('button', { name: 'Close' }).click();
+    await expect(leadReply).toHaveCount(2);
     await expect(replies(page, 'Alice')).toHaveCount(0);
     await expect(replies(page, 'Bob')).toHaveCount(0);
+    await expect(leadReply.first().getByRole('button', { name: 'View follow-up history with Lead member (1)' })).toBeVisible();
 
     // Cancelling a picked skill takes its name out of the box.
     await composer(page).fill('/har');

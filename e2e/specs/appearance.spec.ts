@@ -230,9 +230,9 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('Long commands run as jobs that wake members.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
-    await expect(tour(page)).toContainText('interactive cards and canvases');
-    await expect(tour(page)).toContainText('/ picks skills, like harness-relay-doctor');
-    await expect(tour(page)).toContainText('Share a reply, or expand Question usage for cost');
+    await expect(tour(page)).toContainText('ask that member privately in a side panel');
+    await expect(tour(page)).toContainText('past follow-ups stay clickable, including on shared pages');
+    await expect(tour(page)).toContainText('/ picks skills; replies can hold cards');
     await listed(page, 'Common apps').click();
     await expect(tour(page)).toContainText('Add MCP servers, skills and memory in the tool library under Advanced.');
     await expect(tour(page).getByRole('link', { name: 'Open Apps' })).toHaveAttribute('href', /#\/settings\/apps$/);

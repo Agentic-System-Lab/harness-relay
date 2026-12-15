@@ -390,7 +390,7 @@ describe('the app the team made', () => {
       const source = readFileSync(join('src', 'web', 'components', file), 'utf8');
       for (const m of source.matchAll(/className="app-preview ([\w-]+)"/g)) own.add(m[1]!);
     }
-    expect([...own].sort()).toEqual(['computer-panel', 'meeting-panel', 'ui-widget-panel']);
+    expect([...own].sort()).toEqual(['computer-panel', 'meeting-panel', 'side-follow-up-panel', 'ui-widget-panel']);
     const sizing =
       /^(?:(?:min-|max-)?(?:width|inline-size)|position|inset(?:-inline(?:-start|-end)?)?|left|right|z-index|margin(?:-inline(?:-start|-end)?|-left|-right)?|border(?:-inline(?:-start|-end)?|-left|-right)?)$/;
     const found: string[] = [];

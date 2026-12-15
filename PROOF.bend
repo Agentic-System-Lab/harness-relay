@@ -4478,3 +4478,46 @@ def Laws.search_empty_idle_without_need_is_none(unseen):
       {==}
     case True{}:
       {==}
+
+# --- 19. Isolated Side Follow-ups -------------------------------------------
+
+def Laws.side_follow_up_always_readonly_and_deny(cp, mp):
+  {==}
+
+def Laws.side_follow_up_always_requires_sandbox(cp, mp):
+  {==}
+
+def Laws.side_follow_up_never_visible_in_main():
+  {==}
+
+def Laws.side_follow_up_refused_when_deleted(b, tb, re, ia, id, ip, ht, ac, mp, hq, is_sel, hvq):
+  {==}
+
+def Laws.side_follow_up_refused_when_budget_exceeded(tb, re, ia, id, ip, ht, ac, mp, hq, is_sel, hvq):
+  {==}
+
+def Laws.side_follow_up_refused_when_thread_busy(re, ia, id, ip, ht, ac, mp, hq, is_sel, hvq):
+  {==}
+
+def Laws.side_follow_up_refused_when_not_done(ip, ht, ac, mp, hq, is_sel, hvq):
+  {==}
+
+def Laws.side_follow_up_refused_when_passed(ht, ac, mp, hq, is_sel, hvq):
+  {==}
+
+def Laws.side_follow_up_refused_before_cutoff(mp, hq, is_sel, hvq):
+  {==}
+
+def Laws.side_follow_up_selection_requires_valid_quote():
+  {==}
+
+def Laws.side_follow_up_share_excludes_out_of_range(hm):
+  {==}
+
+def Laws.side_follow_up_share_excludes_empty(ir):
+  match ir:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+

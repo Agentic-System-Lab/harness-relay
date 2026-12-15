@@ -10,13 +10,17 @@ import {
   SHARE_FILE_URL_MAX,
   SHARE_MAX_BYTES,
   PROVIDER_LABEL,
+  LEAD_SKILL_AGENT_ID,
   type ChatMessage,
   type Provider,
   type ReviewKind,
   type ShareFileInfo,
   type ShareFileRef,
   type SharedPage,
+  type SideFollowUpThread,
 } from '../shared/types';
+import { sideFollowUpElementId } from '../shared/sideFollowUp';
+import { PROVIDER_COLOR, initials } from './util';
 import { looksSecret, shareFileHref } from '../shared/share';
 export { looksSecret } from '../shared/share';
 import { messageText } from './copy';
@@ -216,6 +220,7 @@ export const SHARE_KEEP_BUTTONS = [
   'chat-title',
   'mermaid-zoom',
   'review-reply-link',
+  'follow-up-has-history',
   'ui-choice-card',
   'ui-tab-btn',
   'ui-chart-legend-btn',
@@ -394,7 +399,83 @@ export const SHARE_CSS = `
 .${SHARE_PLAN_FOLD.details} .plan-unfold { display: inline-flex; align-items: center; }
 .${SHARE_PLAN_FOLD.details}[open] .${SHARE_PLAN_FOLD.view},
 .${SHARE_PLAN_FOLD.details}:not([open]) .${SHARE_PLAN_FOLD.hide} { display: none; }
+.share-side-follow-up { display: none; }
+.share-side-follow-up:target { display: flex; }
 `;
+
+/**
+ * Pure-HTML `:target` side panel for one private side follow-up thread on a shared page (zero script).
+ * Clicking the reply's changed follow-up pill or a colored highlighted passage navigates to
+ * `#side-follow-up-<id>`, revealing this drawer; clicking Close or the scrim returns to `#msg-<replyId>`.
+ */
+export function shareSideFollowUpPanel(o: {
+  thread: SideFollowUpThread;
+  messagesHtml: {
+    role: 'user' | 'agent';
+    html: string;
+    attachmentsHtml?: string;
+    status: SideFollowUpThread['messages'][number]['status'];
+    error?: string;
+  }[];
+  badge: string;
+  selectedTextLabel: string;
+  closeLabel: string;
+  copyNote: string;
+  stoppedNote: string;
+}): string {
+  const { thread } = o;
+  const isLead = thread.agentId === LEAD_SKILL_AGENT_ID;
+  const displayName = isLead ? thread.agentName : `@${thread.agentName}`;
+  const closeHref = `#${replyElementId(thread.messageId)}`;
+  const closeIcon =
+    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">' +
+    '<path d="M4 4l8 8M12 4l-8 8" />' +
+    '</svg>';
+  const quoteBlock =
+    thread.kind === 'selection' && thread.quote
+      ? '<div class="side-follow-up-context selection">' +
+        `<div class="side-follow-up-context-head"><span class="side-follow-up-context-label">${escapeHtml(o.selectedTextLabel)}</span></div>` +
+        `<blockquote class="side-follow-up-quote">${escapeHtml(thread.quote)}</blockquote>` +
+        '</div>'
+      : '';
+  const body = o.messagesHtml
+    .map((m) => {
+      if (m.role === 'user') {
+        return `<div class="side-follow-up-msg user"><div class="side-follow-up-bubble">${m.attachmentsHtml ?? ''}${m.html}</div></div>`;
+      }
+      const extra =
+        m.status === 'error' && m.error
+          ? `<div class="msg-error">⚠ ${escapeHtml(m.error)}</div>`
+          : m.status === 'aborted'
+            ? `<p class="muted small">${escapeHtml(o.stoppedNote)}</p>`
+            : '';
+      return `<div class="side-follow-up-msg agent">${m.html}${extra}</div>`;
+    })
+    .join('');
+  return (
+    `<aside id="${escapeHtml(sideFollowUpElementId(thread.id))}" class="share-side-follow-up" aria-label="${escapeHtml(displayName)} · ${escapeHtml(o.badge)}">` +
+    `<a class="share-side-scrim" href="${escapeHtml(closeHref)}" aria-label="${escapeHtml(o.closeLabel)}"></a>` +
+    `<div class="share-side-drawer" style="--accent: ${PROVIDER_COLOR[thread.provider]}">` +
+    '<header class="side-follow-up-head">' +
+    '<div class="side-follow-up-identity">' +
+    `<span class="avatar side-follow-up-avatar" aria-hidden="true">${escapeHtml(initials(thread.agentName))}</span>` +
+    '<div class="side-follow-up-titles">' +
+    '<div class="side-follow-up-title-row">' +
+    `<strong class="ellipsis">${escapeHtml(displayName)}</strong>` +
+    `<span class="provider-tag">${escapeHtml(PROVIDER_LABEL[thread.provider])}</span>` +
+    '</div>' +
+    `<span class="side-follow-up-privacy">${escapeHtml(o.badge)}</span>` +
+    '</div>' +
+    '</div>' +
+    `<a class="share-side-close" href="${escapeHtml(closeHref)}" aria-label="${escapeHtml(o.closeLabel)}">${closeIcon}</a>` +
+    '</header>' +
+    quoteBlock +
+    `<div class="side-follow-up-messages">${body}</div>` +
+    `<footer class="share-side-foot">${escapeHtml(o.copyNote)}</footer>` +
+    '</div>' +
+    '</aside>'
+  );
+}
 
 /**
  * How images are made smaller, one step at a time, until the page fits in SHARE_MAX_BYTES: the

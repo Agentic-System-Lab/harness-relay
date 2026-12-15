@@ -1621,6 +1621,7 @@ export const en: Messages = {
     markdownPlain: 'This text is too complex to format, so it is shown as plain text.',
     retry: 'Retry',
     followUp: (name, lead = false) => `Ask ${lead ? name : `@${name}`} a follow-up question`,
+    followUpHistory: (name: string, count: number, lead = false) => `View follow-up history with ${lead ? name : `@${name}`} (${count})`,
     retryTitle: 'Let this member answer again',
     limitRetry: (name, when) => `@${name} answers again by itself at ${when}, once the plan's limit has reset.`,
     limitRetryCancel: 'Cancel',
@@ -5183,7 +5184,7 @@ export const en: Messages = {
       },
       {
         title: 'After a reply',
-        body: 'Replies can hold interactive cards and canvases. Whoever answered alone goes next; / picks skills, like harness-relay-doctor. Share a reply, or expand Question usage for cost.',
+        body: 'Follow up on a reply or select any text to ask that member privately in a side panel; past follow-ups stay clickable, including on shared pages. / picks skills; replies can hold cards.',
       },
       {
         title: 'Projects',
@@ -5380,5 +5381,30 @@ export const en: Messages = {
     discardModalKeep: 'Summary files already saved, member sessions and long-term memory notes remain.',
     discardConfirm: 'Discard transcript',
     dismiss: 'Got it',
+  },
+
+  sideFollowUp: {
+    panelTitle: (name: string, lead = false) => `Follow up with ${lead ? name : `@${name}`}`,
+    privateNote: 'Private side thread · Teammates won’t see this',
+    selectedText: 'Selected passage',
+    aboutReply: 'About this reply',
+    wholeReplyTab: 'Whole reply',
+    showInReply: 'Show in reply',
+    askSelection: (name: string, lead = false) => `Ask ${lead ? name : `@${name}`}`,
+    openSelectionHistory: (name: string, count: number, lead = false) =>
+      `View follow-up history on this passage with ${lead ? name : `@${name}`} (${count})`,
+    emptyMessage: (name: string, lead = false) =>
+      `Ask ${lead ? name : `@${name}`} about this reply. Questions and answers stay in this side panel and never enter the main conversation.`,
+    emptySelection: (name: string, lead = false) =>
+      `Ask ${lead ? name : `@${name}`} about the selected passage. Questions and answers stay in this side panel and never enter the main conversation.`,
+    placeholder: (name: string, lead = false) => `Ask ${lead ? name : `@${name}`} privately…`,
+    send: 'Send',
+    stop: 'Stop',
+    stopped: 'Stopped.',
+    thinking: 'Thinking…',
+    readOnlyNote: 'Read-only side thread',
+    memberUnavailable: 'This member is no longer in the team, so past follow-ups are read-only.',
+    shareBadge: 'Side follow-up',
+    shareClose: 'Close side follow-up',
   },
 };

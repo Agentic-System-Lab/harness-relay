@@ -108,17 +108,46 @@ export interface QuoteSpan {
 }
 
 /**
+ * Every occurrence of `quote` in `parts` (a reply's text nodes, in order; `breaks` as for `searchable`),
+ * non-overlapping, in document order.
+ */
+export function findAllQuotes(parts: readonly string[], quote: string, breaks?: readonly boolean[]): QuoteSpan[] {
+  const key = quoteKey(quote);
+  if (!key) return [];
+  const { text, part, offset, length } = searchable(parts, breaks, true);
+  const out: QuoteSpan[] = [];
+  let from = 0;
+  while (from <= text.length - key.length) {
+    const at = text.indexOf(key, from);
+    if (at < 0) break;
+    const last = at + key.length - 1;
+    out.push({ start: { part: part[at]!, offset: offset[at]! }, end: { part: part[last]!, offset: offset[last]! + length[last]! } });
+    from = at + key.length;
+  }
+  return out;
+}
+
+/**
+ * Where `quote` is in `parts` at 0-based match index `occurrence` (falling back to the first match if
+ * `occurrence` is out of range); undefined when `quote` is not there.
+ */
+export function findQuoteOccurrence(
+  parts: readonly string[],
+  quote: string,
+  breaks?: readonly boolean[],
+  occurrence = 0,
+): QuoteSpan | undefined {
+  const all = findAllQuotes(parts, quote, breaks);
+  if (!all.length) return undefined;
+  return all[occurrence >= 0 && occurrence < all.length ? occurrence : 0];
+}
+
+/**
  * Where `quote` first is in `parts` (a reply's text nodes, in order; `breaks` as for `searchable`);
  * undefined when it is not there.
  */
 export function findQuote(parts: readonly string[], quote: string, breaks?: readonly boolean[]): QuoteSpan | undefined {
-  const key = quoteKey(quote);
-  if (!key) return undefined;
-  const { text, part, offset, length } = searchable(parts, breaks, true);
-  const at = text.indexOf(key);
-  if (at < 0) return undefined;
-  const last = at + key.length - 1;
-  return { start: { part: part[at]!, offset: offset[at]! }, end: { part: part[last]!, offset: offset[last]! + length[last]! } };
+  return findQuoteOccurrence(parts, quote, breaks, 0);
 }
 
 /** A character for a numeric entity, or the entity as written when it names none. */
