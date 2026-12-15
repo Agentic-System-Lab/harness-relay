@@ -4234,6 +4234,7 @@ export const en: Messages = {
     editOutsideRoots: 'This folder is outside the conversation’s working directories and cannot be edited directly.',
     editHandoffHeading: 'I manually edited a file in the app preview — please continue from these changes:',
     annotateDefaultPrompt: 'Please adjust the selected region in the app preview:',
+    filesUpdated: 'Files in this folder were updated. Rebuild the preview to load the latest changes.',
   },
   publish: {
     button: 'Publish…',
@@ -5255,6 +5256,10 @@ export const en: Messages = {
       {
         title: 'After a reply',
         body: 'Replies can hold interactive cards and canvases. Whoever answered alone goes next; / picks skills, like harness-relay-doctor. Share a reply, or expand Question usage for cost.',
+      },
+      {
+        title: 'Views & app previews',
+        body: 'Inspect interactive views, SVGs, diagrams, and live app previews beside the chat. Switch versions, edit live, or pick any region to tag a member — open previews refresh automatically.',
       },
       {
         title: 'Projects',

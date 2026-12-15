@@ -29,7 +29,9 @@ import {
   previewFrameError,
   previewFrameSelect,
   recordPreviewError,
+  replyTouchesPreviewFolder,
   safePreviewSession,
+  samePreviewFolder,
   shownApp,
   sseMessages,
   terminalEvent,
@@ -310,6 +312,35 @@ describe('app preview frame reports', () => {
         'Dockerfile',
       ),
     ).toBe('Dockerfile');
+  });
+
+  it('detects when a finished reply modifies files inside the open app preview folder', () => {
+    expect(samePreviewFolder('/work/site/', '/work/site')).toBe(true);
+    expect(samePreviewFolder('C:\\Work\\Site', 'c:/work/site')).toBe(true);
+    expect(samePreviewFolder('/work/site', '/work/other')).toBe(false);
+
+    const msg = (files: string[], isolated = false): Pick<ChatMessage, 'author' | 'changes'> => ({
+      author: { kind: 'agent', agentId: 'a1' },
+      changes: [
+        {
+          root: '/work',
+          base: 'a',
+          head: 'b',
+          isolated,
+          files: files.map((path) => ({ path, status: 'M' as const, added: 1, deleted: 0 })),
+        },
+      ],
+    });
+    expect(replyTouchesPreviewFolder('/work/live-site', msg(['live-site/index.html']))).toBe(true);
+    expect(replyTouchesPreviewFolder('/work/live-site', msg(['live-site/css/style.css']))).toBe(true);
+    expect(replyTouchesPreviewFolder('/work/live-site', msg(['other-site/index.html']))).toBe(false);
+    expect(replyTouchesPreviewFolder('/work/live-site', msg(['live-site-2/index.html']))).toBe(false);
+    // Isolated parallel worktree edit matches the open worktree preview folder.
+    expect(
+      replyTouchesPreviewFolder('/tmp/wt/a1/live-site', msg(['live-site/index.html'], true), {
+        a1: [{ root: '/work', path: '/tmp/wt/a1', branch: 'relay/a1', base: 'a', needsReset: false }],
+      }),
+    ).toBe(true);
   });
 });
 

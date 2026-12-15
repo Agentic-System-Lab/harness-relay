@@ -282,6 +282,7 @@
                 <li><a href="#step-decide" aria-label="Decide whether to send it overview">Overview</a></li>
                 <li><a href="#lead-review">The lead member's review</a></li>
                 <li><a href="#focus-reading">Read the results first</a></li>
+                <li><a href="#interactive-views">Inspect and edit interactive views</a></li>
                 <li><a href="#app-preview">Try a page from a reply</a></li>
                 <li><a href="#follow-up">Ask one member a follow-up question</a></li>
                 <li><a href="#pick-skill">Pick skills with /</a></li>
@@ -640,8 +641,19 @@
             is there, and a shared page shows every reply whole. When you come back to a chat, a note says what came in
             since, and <b>Read from there</b> takes you to where you left off.
           </p>
+          <h3 id="interactive-views">Inspect and edit interactive views</h3>
+          <p>
+            When a member replies with a visual canvas, SVG, or Mermaid diagram, it opens in the side panel beside the chat
+            (and you can reopen it any time from <b>Views</b> in the chat menu). Switch between <b>Preview</b>,
+            syntax-highlighted <b>View code</b>, and <b>Edit</b> to tweak the markup live, reset to the original, or hand your
+            edits to a tagged member. Step through cross-turn versions (<code>v1</code>, <code>v2</code>…), test
+            <b>Tablet</b> and <b>Mobile</b> widths or diagram zoom, download HTML/SVG/PNG, or click <b>Select region</b> to
+            pick any element or drag a box and tag <code>@Member</code> directly—when they finish updating it, the open side
+            panel automatically advances to the latest version.
+            <a href="../conversations/#interactive-views">Interactive views and diagrams</a>
+          </p>
           <h3 id="app-preview">Try a page from a reply</h3>
-          <p>Choose <b>Preview app</b> beside the HTML link in the team’s reply. The page opens in the panel. Try a button, then choose <b>Refresh</b> to try it again in the same run. If it reports an error, choose <b>Add errors to message</b>, describe what you clicked and send the draft; members in the chat can also inspect the running preview read-only for logs, console errors and health checks (<a href="../tools/#per-member">read-only preview tools</a>). <a href="../conversations/#app-preview">Preview from Files, or a project with npm, a Dockerfile or a compose file</a>. When it works, <b>Publish</b> puts it online in your own free Render and Neon accounts. <a href="../conversations/#app-publish">Publish an app</a>.</p>
+          <p>Choose <b>Preview app</b> beside the HTML link in the team’s reply. The page opens in the panel. Try a button, switch to <b>Edit</b> to modify files in writable folders and save to refresh right away, or choose <b>Select region</b> to click an element or drag a box and tag <code>@Member</code> directly—when the member finishes updating files in the open preview folder, the preview refreshes automatically. If it reports an error, choose <b>Add errors to message</b>, describe what you clicked and send the draft; members in the chat can also inspect the running preview read-only for logs, console errors and health checks (<a href="../tools/#per-member">read-only preview tools</a>). <a href="../conversations/#app-preview">Preview from Files, or a project with npm, a Dockerfile or a compose file</a>. When it works, <b>Publish</b> puts it online in your own free Render and Neon accounts. <a href="../conversations/#app-publish">Publish an app</a>.</p>
           <h3 id="follow-up">Ask one member a follow-up question</h3>
           <p>
             When one member answered your last question alone, your next question goes to that member: above the box it says

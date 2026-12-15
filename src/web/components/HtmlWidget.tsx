@@ -366,9 +366,11 @@ export function HtmlWidgetPanel({
   artifacts,
   activeKey,
   agents = [],
+  latestReplyId,
   onSelectKey,
   onPrefill,
   onSendMessage,
+  onMemberRequested,
   onPreviewFile,
   onResize,
   onClose,
@@ -377,9 +379,13 @@ export function HtmlWidgetPanel({
   artifacts: ConversationArtifacts;
   activeKey: string;
   agents?: readonly AgentConfig[];
+  /** Newest finished agent reply ID: reloads file-backed HTML artifacts when a member finishes editing. */
+  latestReplyId?: string;
   onSelectKey: (key: string) => void;
   onPrefill?: (text: string) => void;
   onSendMessage?: (text: string) => Promise<boolean>;
+  /** Called once a region tag or manual edit is sent to members so the side panel follows the next update. */
+  onMemberRequested?: (kind: 'html' | 'svg' | 'mermaid', afterKey: string) => void;
   onPreviewFile?: (messageId: string, path: string) => void;
   onResize?: (width: number | undefined, final: boolean) => void;
   onClose: () => void;
@@ -443,7 +449,13 @@ export function HtmlWidgetPanel({
   // Reset per-artifact transient UI state only when switching to another artifact version.
   const agentsRef = useRef(agents);
   agentsRef.current = agents;
+  const prevActiveKeyRef = useRef<string | undefined>(active?.key);
   useEffect(() => {
+    const prevKey = prevActiveKeyRef.current;
+    prevActiveKeyRef.current = active?.key;
+    if (prevKey && active?.key && prevKey !== active.key) {
+      setView((cur) => (cur === 'edit' ? 'preview' : cur));
+    }
     setProposed(null);
     setProblems([]);
     setZoom(100);
@@ -458,7 +470,7 @@ export function HtmlWidgetPanel({
     }
   }, [active?.key, active?.agentName]);
 
-  // Load file-backed HTML when an artifact uses `part.file` (inline HTML uses `active.code` directly with zero lag).
+  // Load file-backed HTML when an artifact uses `part.file` (re-fetches when a new reply finishes so disk edits appear live).
   useEffect(() => {
     setLoadError('');
     if (!active || active.kind !== 'html' || active.code !== undefined) {
@@ -477,7 +489,7 @@ export function HtmlWidgetPanel({
     return () => {
       live = false;
     };
-  }, [convId, active?.key, active?.code, active?.file, active?.kind, active?.messageId]);
+  }, [convId, active?.key, active?.code, active?.file, active?.kind, active?.messageId, latestReplyId]);
 
   const baseSourceCode = active?.kind === 'html' ? (active.code ?? loadedHtml) : active?.code;
   const editedDraft = active && Object.hasOwn(edits, active.key) ? edits[active.key] : undefined;
@@ -686,6 +698,7 @@ export function HtmlWidgetPanel({
       title: active.title,
       version: active.version,
       kind: active.kind,
+      ...(active.artifactId ? { artifactId: active.artifactId } : {}),
       selection,
       note: annotNote,
       members: taggedMembers,
@@ -699,6 +712,7 @@ export function HtmlWidgetPanel({
       title: active.title,
       version: active.version,
       kind: active.kind,
+      ...(active.artifactId ? { artifactId: active.artifactId } : {}),
       edited: sourceCode,
       note: editNote,
       members: taggedMembers,
@@ -713,6 +727,7 @@ export function HtmlWidgetPanel({
     try {
       const ok = await onSendMessage(draft);
       if (ok) {
+        onMemberRequested?.(active.kind, active.key);
         resetSelection(false);
         if (narrow) onClose();
       }
@@ -729,6 +744,7 @@ export function HtmlWidgetPanel({
       try {
         const ok = await onSendMessage(draft);
         if (ok) {
+          onMemberRequested?.(active.kind, active.key);
           setEditNote('');
           if (narrow) onClose();
         }

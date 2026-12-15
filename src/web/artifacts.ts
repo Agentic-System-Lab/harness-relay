@@ -33,6 +33,8 @@ export interface ArtifactVersion {
   key: string;
   /** Grouping key shared across v1, v2, … iterations of the same artifact. */
   groupKey: string;
+  /** Optional stable author-supplied `id="…"` used for cross-turn versioning. */
+  artifactId?: string;
   /** 1-based version number inside its group. */
   version: number;
   kind: ArtifactKind;
@@ -323,6 +325,7 @@ export function collectArtifacts(
         push({
           key,
           groupKey,
+          ...(part.artifactId?.trim() ? { artifactId: part.artifactId.trim() } : {}),
           kind: 'html',
           title,
           explicitTitle,
@@ -348,6 +351,7 @@ export function collectArtifacts(
           push({
             key,
             groupKey,
+            ...(item.artifactId?.trim() ? { artifactId: item.artifactId.trim() } : {}),
             kind: item.kind,
             title,
             explicitTitle,
@@ -369,12 +373,16 @@ export function collectArtifacts(
  * after `artifacts` updates:
  * - If the group vanished (e.g. after edit/retry), returns `null` (close panel).
  * - If `current.wasLatest` is true OR a brand-new latest version just arrived in this group
- *   (`prevLatestKey` changed), advances immediately to `group.latest.key`.
+ *   (`knownLatestKey` changed), advances immediately to `group.latest.key`.
+ * - If `pendingUpdate` is set (user asked a member from this open artifact panel to modify it) and
+ *   a newer version of the same kind arrived after `pendingUpdate.afterKey` — even if the member
+ *   changed the title and started a new group — advances immediately to that newest version.
  * - Otherwise (user stepped back to an earlier version while no newer version arrived), keeps `current.key`.
  */
 export function followArtifactUpdate(
   current: { key: string; groupKey: string; wasLatest: boolean; knownLatestKey?: string } | null,
   artifacts: ConversationArtifacts,
+  pendingUpdate?: { kind: ArtifactKind; afterKey: string } | null,
 ): string | null {
   if (!current) return null;
   const group = artifacts.byGroup.get(current.groupKey);
@@ -382,8 +390,18 @@ export function followArtifactUpdate(
     // Group vanished (e.g. after edit/retry): close cleanly.
     return null;
   }
-  const newerArrived = current.knownLatestKey !== undefined && group.latest.key !== current.knownLatestKey;
-  if (current.wasLatest || newerArrived) return group.latest.key;
+  const newerInGroup = current.knownLatestKey !== undefined && group.latest.key !== current.knownLatestKey;
+  if (newerInGroup) return group.latest.key;
+  if (pendingUpdate) {
+    const afterIdx = artifacts.versions.findIndex((v) => v.key === pendingUpdate.afterKey);
+    if (afterIdx >= 0) {
+      for (let i = artifacts.versions.length - 1; i > afterIdx; i--) {
+        const candidate = artifacts.versions[i]!;
+        if (candidate.kind === pendingUpdate.kind) return candidate.key;
+      }
+    }
+  }
+  if (current.wasLatest) return group.latest.key;
   return artifacts.byKey.has(current.key) ? current.key : group.latest.key;
 }
 

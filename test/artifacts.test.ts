@@ -162,6 +162,29 @@ describe('artifacts — collection, version grouping, SVG normalization, and aut
     // Group removed after edit/retry -> closes (returns null)
     const empty = collectArtifacts([], DEFAULTS);
     expect(followArtifactUpdate({ key: col1.groups[0]!.latest.key, groupKey, wasLatest: true }, empty)).toBeNull();
+
+    // Pending panel update (user tagged a member from open artifact): follows a newly replied artifact
+    // of the same kind even if the member slightly changed its title (new group), but ignores other kinds.
+    const renamed = collectArtifacts(
+      [
+        agentMsg('m1', [{ type: 'html-widget', id: 'widget_0', title: 'Solar', html: '<p>v1</p>' }]),
+        agentMsg('m2', [{ type: 'text', text: '```svg\n<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>\n```' }]),
+        agentMsg('m3', [{ type: 'html-widget', id: 'widget_0', title: 'Solar (Updated)', html: '<p>v2</p>' }]),
+      ],
+      DEFAULTS,
+    );
+    const v1 = renamed.versions[0]!;
+    const v2Renamed = renamed.versions[2]!;
+    expect(
+      followArtifactUpdate({ key: v1.key, groupKey: v1.groupKey, wasLatest: true, knownLatestKey: v1.key }, renamed, {
+        kind: 'html',
+        afterKey: v1.key,
+      }),
+    ).toBe(v2Renamed.key);
+    // Without pending update, stays in v1's own group.
+    expect(followArtifactUpdate({ key: v1.key, groupKey: v1.groupKey, wasLatest: true, knownLatestKey: v1.key }, renamed, null)).toBe(
+      v1.key,
+    );
   });
 
   it('auto-opens only fresh HTML canvases on wide screens when no other panel is open', () => {

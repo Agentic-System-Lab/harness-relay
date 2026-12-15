@@ -560,12 +560,17 @@ export function ChatView({
     [state.conv?.messages, t.generativeUi.canvasTitle, t.generativeUi.svgTitle, t.message.diagram],
   );
 
+  /** User tagged a member from the open artifact panel: follow the next artifact of the same kind even if renamed. */
+  const [pendingArtifactUpdate, setPendingArtifactUpdate] = useState<{ kind: 'html' | 'svg' | 'mermaid'; afterKey: string } | null>(null);
+
   const closeArtifact = useCallback(() => {
     setActiveArtifact(null);
+    setPendingArtifactUpdate(null);
   }, []);
 
   const selectArtifact = useCallback(
     (key: string | null) => {
+      setPendingArtifactUpdate(null);
       if (!key) {
         setActiveArtifact(null);
         return;
@@ -604,8 +609,18 @@ export function ChatView({
       if (ver) return ver.key;
       return activeArtifact.key;
     }
-    return followArtifactUpdate(activeArtifact, artifacts);
-  }, [activeArtifact, artifacts]);
+    return followArtifactUpdate(activeArtifact, artifacts, pendingArtifactUpdate);
+  }, [activeArtifact, artifacts, pendingArtifactUpdate]);
+
+  const latestFinishedReply = useMemo(() => {
+    const msgs = state.conv?.messages;
+    if (!msgs) return undefined;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i]!;
+      if (m.author.kind === 'agent' && m.status === 'done') return m;
+    }
+    return undefined;
+  }, [state.conv?.messages]);
 
   const artifactVersionsByMsg = useMemo(() => {
     const map = new Map<string, Map<string, { version: number; total: number }>>();
@@ -647,8 +662,11 @@ export function ChatView({
         wasLatest: nextWasLatest,
         knownLatestKey: grp.latest.key,
       });
+      if (pendingArtifactUpdate && ver.key !== pendingArtifactUpdate.afterKey) {
+        setPendingArtifactUpdate(null);
+      }
     }
-  }, [activeArtifact, activeArtifactKey, artifacts]);
+  }, [activeArtifact, activeArtifactKey, artifacts, pendingArtifactUpdate]);
 
   useEffect(() => {
     const currentConv = state.conv;
@@ -2469,9 +2487,11 @@ export function ChatView({
           artifacts={artifacts}
           activeKey={activeArtifactKey}
           agents={conv.agents}
+          latestReplyId={latestFinishedReply?.id}
           onSelectKey={(key) => selectArtifact(key)}
           onPrefill={onUseStep}
           onSendMessage={connected ? (text) => send(text, []) : undefined}
+          onMemberRequested={(kind, afterKey) => setPendingArtifactUpdate({ kind, afterKey })}
           onPreviewFile={(messageId, path) => {
             const msg = conv.messages.find((m) => m.id === messageId);
             openReplyPreview(messageId, msg?.agentName ?? '', path);
@@ -2492,6 +2512,9 @@ export function ChatView({
             convId={conv.id}
             target={appPreview}
             agents={conv.agents}
+            latestFinishedReply={latestFinishedReply}
+            worktrees={conv.worktrees}
+            permission={conv.settings.permission}
             collapsed={previewHidden}
             onCollapse={setPreviewHidden}
             onResize={resizePreview}

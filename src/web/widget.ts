@@ -271,6 +271,7 @@ export function artifactAnnotationDraft(o: {
   title: string;
   version: number;
   kind: 'html' | 'svg' | 'mermaid';
+  artifactId?: string;
   selection: WidgetRegionSelection;
   note: string;
   members: readonly string[];
@@ -292,7 +293,8 @@ export function artifactAnnotationDraft(o: {
   if (s.snippet) details.push(`Snippet: ${s.snippet}`);
   const instruction = o.note.trim() || o.defaultPrompt;
   const header = `${mentionPrefix(o.members)}${instruction}`;
-  return `${header}\n<artifact_annotation title="${escapeXmlAttr(o.title)}" version="v${o.version}" kind="${o.kind}">\n\n${indentCodeBlock(details.join('\n'))}\n\n</artifact_annotation>`;
+  const idAttr = o.artifactId ? ` id="${escapeXmlAttr(o.artifactId)}"` : '';
+  return `${header}\n<artifact_annotation title="${escapeXmlAttr(o.title)}"${idAttr} version="v${o.version}" kind="${o.kind}">\n\n${indentCodeBlock(details.join('\n'))}\n\n</artifact_annotation>`;
 }
 
 /**
@@ -303,6 +305,7 @@ export function artifactEditDraft(o: {
   title: string;
   version: number;
   kind: 'html' | 'svg' | 'mermaid';
+  artifactId?: string;
   edited: string;
   note?: string;
   members: readonly string[];
@@ -311,7 +314,8 @@ export function artifactEditDraft(o: {
   const maxChars = 12_000;
   const body = o.edited.length > maxChars ? `${o.edited.slice(0, maxChars)}\n... (truncated, ${o.edited.length} chars total)` : o.edited;
   const lead = o.note?.trim() || o.heading;
-  return `${mentionPrefix(o.members)}${lead}\n<artifact_edit title="${escapeXmlAttr(o.title)}" version="v${o.version}" kind="${o.kind}">\n\n${indentCodeBlock(body)}\n\n</artifact_edit>`;
+  const idAttr = o.artifactId ? ` id="${escapeXmlAttr(o.artifactId)}"` : '';
+  return `${mentionPrefix(o.members)}${lead}\n<artifact_edit title="${escapeXmlAttr(o.title)}"${idAttr} version="v${o.version}" kind="${o.kind}">\n\n${indentCodeBlock(body)}\n\n</artifact_edit>`;
 }
 
 /** Appends a unique widget error up to `WIDGET_ERROR_MAX`. */

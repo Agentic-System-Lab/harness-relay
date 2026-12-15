@@ -1,11 +1,13 @@
 import { localFilePath } from '../shared/media';
 import {
   PREVIEW_RECIPES,
+  TEAM_WORKTREE,
   inDependencies,
   isAppEntry,
   type AppPreviewRequest,
   type AppPreviewSession,
   type ChatMessage,
+  type Conversation,
   type FileEntry,
   type FileRoot,
   type Permission,
@@ -527,6 +529,53 @@ export function previewEditDraft(o: {
 function comparableFolderPath(path: string): string {
   const slashes = path.replace(/\\/g, '/').replace(/\/+$/, '');
   return /^[A-Za-z]:\//.test(slashes) || /^[A-Za-z]:$/.test(slashes) ? slashes.toLowerCase() : slashes;
+}
+
+/** Whether two preview folder paths name the same directory (case-insensitive on Windows drives). */
+export function samePreviewFolder(a?: string, b?: string): boolean {
+  if (!a || !b) return false;
+  return comparableFolderPath(a) === comparableFolderPath(b);
+}
+
+/**
+ * Whether a finished agent reply added, modified, or deleted any file inside the open app preview's
+ * `folder` (accounting for both working directories and isolated agent/team worktrees).
+ */
+export function replyTouchesPreviewFolder(
+  folder: string,
+  msg: Pick<ChatMessage, 'author' | 'changes'>,
+  worktrees?: Conversation['worktrees'],
+): boolean {
+  const target = comparableFolderPath(folder);
+  if (!target || !msg.changes?.length) return false;
+  const ownerKeys: string[] = [];
+  if (msg.author.kind === 'agent') ownerKeys.push(msg.author.agentId);
+  ownerKeys.push(TEAM_WORKTREE);
+  for (const set of msg.changes) {
+    if (!set.files.length) continue;
+    const bases = [comparableFolderPath(set.root)];
+    if (set.isolated && worktrees) {
+      const setRoot = comparableFolderPath(set.root);
+      for (const key of ownerKeys) {
+        for (const wt of worktrees[key] ?? []) {
+          if (comparableFolderPath(wt.root) === setRoot || !wt.root) {
+            bases.push(comparableFolderPath(wt.path));
+          }
+        }
+      }
+    }
+    for (const base of bases) {
+      if (!base) continue;
+      for (const file of set.files) {
+        const rel = file.path.replace(/\\/g, '/').replace(/^\/+/, '');
+        if (!rel) continue;
+        const full = `${base}/${rel}`;
+        const cmpFull = /^[A-Za-z]:\//.test(full) ? full.toLowerCase() : full;
+        if (cmpFull === target || cmpFull.startsWith(target + '/')) return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**

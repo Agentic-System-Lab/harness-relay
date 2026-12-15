@@ -574,10 +574,15 @@ test('the artifact side panel supports Preview/Code, version history with auto-f
 
 test('users can manually edit an artifact live and select a region inside it to tag a team member', async ({ page, relay }) => {
   await page.setViewportSize({ width: 1400, height: 900 });
-  await openTeamChat(page, relay, [
-    { name: 'Claude', provider: 'claude' },
-    { name: 'Codex', provider: 'codex' },
-  ]);
+  await openTeamChat(
+    page,
+    relay,
+    [
+      { name: 'Claude', provider: 'claude' },
+      { name: 'Codex', provider: 'codex' },
+    ],
+    { permission: 'edit' },
+  );
 
   await send(page, '@Claude Draw v1 e2e:canvas');
   await finishedReply(page, 'Claude');
@@ -1039,10 +1044,15 @@ test('user can edit files live inside App Preview and select a region to tag a t
   writeFileSync(join(site, 'index.html'), '<!doctype html><title>Live</title><h1 id="hero">Hello v1</h1><button id="cta">Launch</button>');
   writeFileSync(join(site, 'style.css'), 'h1 { color: teal; }');
 
-  await openTeamChat(page, relay, [
-    { name: 'Claude', provider: 'claude' },
-    { name: 'Codex', provider: 'codex' },
-  ]);
+  await openTeamChat(
+    page,
+    relay,
+    [
+      { name: 'Claude', provider: 'claude' },
+      { name: 'Codex', provider: 'codex' },
+    ],
+    { permission: 'edit' },
+  );
 
   await chooseChatAction(page, 'Files');
   const files = page.getByRole('dialog', { name: 'Files' });
@@ -1085,17 +1095,19 @@ test('user can edit files live inside App Preview and select a region to tag a t
   await expect(frame.locator('#__relay_annot_box')).toBeHidden();
   await expect(frame.locator('#__relay_annot_drag')).toBeHidden();
 
-  // Pick again, tag @Codex, add a note, and send directly to the member.
+  // Pick again, tag @Codex to update live-site/index.html, and send directly to the member.
   await frame.locator('#cta').click();
   await expect(annotBar).toBeVisible();
   await annotBar.getByRole('button', { name: '@Codex' }).click();
-  await annotBar.locator('input.ui-input').fill('Make this CTA wider');
+  await annotBar.locator('input.ui-input').fill('Make this CTA wider e2e:write=live-site/index.html');
   await annotBar.getByRole('button', { name: 'Send', exact: true }).click();
 
-  // The routed message tags @Codex with <preview_annotation ...> and only Codex replies.
+  // The routed message tags @Codex with <preview_annotation ...>, only Codex replies,
+  // and the already-open App Preview automatically refreshes with Codex's updated page.
   await expect(page.locator('.msg-user').last()).toContainText('@Codex Make this CTA wider');
   await expect(page.locator('.msg-user').last()).toContainText('<preview_annotation');
   await expect(replies(page, 'Codex')).toHaveCount(1);
   await finishedReply(page, 'Codex');
   await expect(replies(page, 'Claude')).toHaveCount(0);
+  await expect(frame.locator('body')).toContainText('Written by Codex');
 });

@@ -5,8 +5,11 @@ import {
   type AgentConfig,
   type AppPreviewRequest,
   type AppPreviewSession,
+  type ChatMessage,
+  type Conversation,
   type FileListing,
   type FilePreview,
+  type Permission,
   type PreviewDockerView,
 } from '../../shared/types';
 import { api, ApiError } from '../api';
@@ -24,6 +27,7 @@ import {
   previewFrameSelect,
   previewStep,
   recordPreviewError,
+  replyTouchesPreviewFolder,
   safePreviewSession,
   startsByItself,
   terminalTail,
@@ -61,6 +65,9 @@ export function AppPreview({
   convId,
   target,
   agents = [],
+  latestFinishedReply,
+  worktrees,
+  permission,
   collapsed = false,
   onCollapse,
   onResize,
@@ -71,6 +78,10 @@ export function AppPreview({
   convId: string;
   target: PreviewSelection;
   agents?: readonly AgentConfig[];
+  /** Newest finished agent reply in this chat: refreshes the open preview when its folder changed. */
+  latestFinishedReply?: ChatMessage;
+  worktrees?: Conversation['worktrees'];
+  permission?: Permission;
   /** Hidden: from the chat's header, or on a phone while the user edits a report. It keeps running. */
   collapsed?: boolean;
   onCollapse?: (hidden: boolean) => void;
@@ -159,6 +170,12 @@ export function AppPreview({
   const [editTouched, setEditTouched] = useState(false);
   const [editNote, setEditNote] = useState('');
   const [editReloadSeq, setEditReloadSeq] = useState(0);
+  /** Files changed while a container preview runs below full access: wait for user's Rebuild click. */
+  const [needsRebuild, setNeedsRebuild] = useState(false);
+  /** The user just sent a region tag or manual edit from this open preview: refresh when the member finishes. */
+  const pendingMemberUpdate = useRef(false);
+  /** Last finished reply ID already processed by this open preview panel. */
+  const seenReplyId = useRef<string | undefined>(latestFinishedReply?.id);
 
   // A new preview, or none: the dialog was for the one before.
   useEffect(() => setPublishing(false), [session]);
@@ -195,6 +212,7 @@ export function AppPreview({
     setNotice('');
     setNoRecipe(false);
     setLaunching(false);
+    if (start) setNeedsRebuild(false);
     /** The mode found, and whether the start was asked for: the step a failure happened at. */
     let found: AppPreviewRequest['mode'] | undefined;
     let launched = false;
@@ -332,6 +350,9 @@ export function AppPreview({
     setEditSavedNow(false);
     setEditTouched(false);
     setEditNote('');
+    setNeedsRebuild(false);
+    pendingMemberUpdate.current = false;
+    seenReplyId.current = latestFinishedReply?.id;
     if (target.autoStart === false) void lookSelected.current();
     else void startSelected.current(true, target.auto);
     const release = () => {
@@ -479,6 +500,7 @@ export function AppPreview({
     });
     const ok = await deliverToMembers(text);
     if (ok) {
+      pendingMemberUpdate.current = true;
       stopAnnotating();
       if (narrow) onCollapse?.(true);
     }
@@ -637,11 +659,46 @@ export function AppPreview({
     });
     const ok = await deliverToMembers(text);
     if (ok) {
+      pendingMemberUpdate.current = true;
       setEditNote('');
       setEditTouched(false);
       if (narrow) onCollapse?.(true);
     }
   };
+
+  // Auto-refresh this open preview when a member finishes editing files in its folder (or finishes
+  // responding to a region tag / edit handoff sent from this preview panel).
+  const autoRefreshCtx = useRef({
+    folder,
+    mode,
+    session,
+    view,
+    editDirty,
+    worktrees,
+    permission,
+    change,
+  });
+  autoRefreshCtx.current = { folder, mode, session, view, editDirty, worktrees, permission, change };
+  useEffect(() => {
+    if (!latestFinishedReply || latestFinishedReply.id === seenReplyId.current) return;
+    seenReplyId.current = latestFinishedReply.id;
+    const ctx = autoRefreshCtx.current;
+    const touched = Boolean(ctx.folder && replyTouchesPreviewFolder(ctx.folder, latestFinishedReply, ctx.worktrees));
+    const requested = pendingMemberUpdate.current;
+    pendingMemberUpdate.current = false;
+    const shouldRefresh = touched || (requested && (ctx.mode === 'static' || !ctx.mode));
+    if (!shouldRefresh) return;
+    if (ctx.view === 'edit' && !ctx.editDirty) {
+      setEditReloadSeq((n) => n + 1);
+    }
+    if (!ctx.session) return;
+    const effectivePerm = ctx.permission ?? target.permission ?? 'read-only';
+    if (ctx.mode && !startsByItself(ctx.mode, effectivePerm)) {
+      setNeedsRebuild(true);
+      return;
+    }
+    void ctx.change(true, false, ctx.view === 'edit' && !requested);
+  }, [latestFinishedReply?.id, target.permission]);
   // Stopping: no step under way (its status says so).
   const step =
     phase === 'stopping'
@@ -936,6 +993,14 @@ export function AppPreview({
           <p className="muted small app-preview-partial" role="note">
             {p.partial}
           </p>
+        )}
+        {needsRebuild && session && (
+          <div className="app-preview-docker" role="status">
+            <p className="small">{p.filesUpdated}</p>
+            <button type="button" className="primary small-button" disabled={busy} onClick={() => void change(true)}>
+              {p.rebuild}
+            </button>
+          </div>
         )}
         {failure &&
           (noRecipe ? (
