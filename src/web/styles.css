@@ -14948,8 +14948,8 @@ mark.side-follow-up-mark:focus-visible {
 .side-follow-up-quote {
   margin: 0;
   padding: 6px 10px;
-  border-left: 3px solid rgb(14 165 233 / 0.8);
-  background: rgb(14 165 233 / 0.1);
+  border-left: 3px solid var(--side-mark-line);
+  background: var(--side-mark);
   border-radius: 0 8px 8px 0;
   font-size: 13.5px;
   line-height: 1.55;

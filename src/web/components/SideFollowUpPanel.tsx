@@ -185,6 +185,17 @@ export function SideFollowUpPanel({
 
   const showInReply = () => {
     if (narrow) onClose();
+    if (kind === 'selection' && thread) {
+      const host = document.getElementById(replyElementId(reply.id));
+      const mark = host?.querySelector<HTMLElement>(`mark.side-follow-up-mark[data-thread-id="${CSS.escape(thread.id)}"]`);
+      if (mark) {
+        mark.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+        mark.classList.remove('review-flash');
+        void mark.offsetWidth;
+        mark.classList.add('review-flash');
+        return;
+      }
+    }
     if (kind === 'selection' && quote) revealQuote(reply.id, quote);
     else revealMessage(replyElementId(reply.id));
   };

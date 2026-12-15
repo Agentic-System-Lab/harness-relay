@@ -2074,6 +2074,10 @@ export class Store {
     if (this.deleted.has(convId)) return;
     const m = msg.meta;
     transaction(this.db, () => {
+      // Guard against races where the parent reply was truncated/retried (cascade-deleting the thread) while a turn finished.
+      if (!this.db.prepare('SELECT 1 FROM side_follow_up_threads WHERE id = ? AND conversation_id = ?').get(msg.threadId, convId)) {
+        return;
+      }
       this.db
         .prepare(
           `INSERT INTO side_follow_up_messages (

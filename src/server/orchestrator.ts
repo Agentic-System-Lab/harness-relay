@@ -266,6 +266,7 @@ import {
   removeSideAttachments,
   saveAttachments,
   sideAttachmentsDir,
+  sideAttachmentsRoot,
   sideImageInputs,
   writeAttachments,
   writeAttachmentsIn,
@@ -6646,14 +6647,23 @@ export class Orchestrator {
     );
     // Abort and drop private side follow-ups attached to truncated replies (DB rows cascaded already).
     const droppedIds = new Set(dropped.map((m) => m.id));
+    const abortedByThread = new Map<string, Promise<void>>();
     for (const r of this.sideFollowUpRuns.values()) {
-      if (r.convId === conv.id && droppedIds.has(r.messageId)) r.abort.abort();
+      if (r.convId === conv.id && droppedIds.has(r.messageId)) {
+        r.abort.abort();
+        abortedByThread.set(r.threadId, r.done);
+      }
     }
     if (conv.sideFollowUps?.length) {
       const keptThreads: SideFollowUpThread[] = [];
       for (const th of conv.sideFollowUps) {
-        if (droppedIds.has(th.messageId)) removeSideAttachments(conv.id, th.id);
-        else keptThreads.push(th);
+        if (droppedIds.has(th.messageId)) {
+          const inflight = abortedByThread.get(th.id);
+          if (inflight) void inflight.finally(() => removeSideAttachments(conv.id, th.id));
+          else removeSideAttachments(conv.id, th.id);
+        } else {
+          keptThreads.push(th);
+        }
       }
       conv.sideFollowUps = keptThreads.length ? keptThreads : undefined;
     }
@@ -13017,7 +13027,8 @@ export class Orchestrator {
       // Harness Relay's own sandbox, which takes every path as a name: a secret file under `[projectId]` itself.
       const literal = isOpenProvider(agent.provider);
       const denial = permission === 'full' || process.platform === 'win32' ? undefined : await this.projectDenials(conv, literal);
-      const denied = denial?.paths ?? [];
+      const sideDeny = permission === 'full' || process.platform === 'win32' ? [] : [sideAttachmentsRoot(conv.id)];
+      const denied = [...(denial?.paths ?? []), ...sideDeny];
       // The project's folder, read as part of the project (never written: the team works in its worktree), where the
       // run's sandbox keeps its secret files from it whatever their spelling. The review is told only then.
       const projectRead = projectReadDirs(this.store.taskGroupOf(conv.id)?.task.root, denial?.paths);
@@ -14104,9 +14115,11 @@ export class Orchestrator {
       agentMsg,
       agentSeq,
       abort,
-    }).finally(() => {
-      if (this.sideFollowUpRuns.get(runKey)?.abort === abort) this.sideFollowUpRuns.delete(runKey);
-    });
+    })
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.sideFollowUpRuns.get(runKey)?.abort === abort) this.sideFollowUpRuns.delete(runKey);
+      });
     this.sideFollowUpRuns.set(runKey, { convId: conv.id, threadId: thread.id, messageId: reply.id, abort, done });
     return { threadId: thread.id, userMessageId: userMsg.id, agentMessageId: agentMsg.id };
   }
@@ -14139,13 +14152,21 @@ export class Orchestrator {
     abort: AbortController;
   }): Promise<void> {
     const started = this.clock();
+    const threadAlive = () => !this.deleting.has(conv.id) && Boolean(conv.sideFollowUps?.some((th) => th.id === thread.id));
     const { permission } = sideFollowUpSettings(conv.settings.permission, agent.permission);
     const account = agent.account ?? '';
     const model = agent.model?.trim() || this.settings.defaultModel(agent.provider, account) || undefined;
     const effort = agent.effort?.trim() || this.settings.defaultEffort(agent.provider, account) || undefined;
-    const limits = agentLimitsFor(agent.provider, agent.limits ?? this.settings.defaultLimits(agent.provider, account));
-    const nativeOff = this.settings.nativeOff(agent.provider, account);
-    const nativeItems = this.settings.nativeItems(agent.provider, account);
+    const baseLimits = agentLimitsFor(agent.provider, agent.limits) ?? this.settings.defaultLimits(agent.provider, account);
+    let limits = baseLimits;
+    if (agent.provider === 'claude') {
+      const effUsd = effectiveClaudeBudgetUsd(this.budgetEntries(conv), baseLimits?.usd, 0);
+      if (effUsd !== undefined && effUsd > 0) limits = { ...(baseLimits ?? {}), usd: effUsd };
+    }
+    const { nativeOff, nativeItems } =
+      agent.id === LEAD_SKILL_AGENT_ID
+        ? this.settings.leadSkillNative(agent.provider, account, permission)
+        : this.settings.runNative(agent.provider, account, permission);
     const prevSessionId = this.store.getSideFollowUpSession(conv.id, thread.id);
     const systemPrompt = buildSideFollowUpBriefing(agent);
     const denial = process.platform === 'win32' ? undefined : await this.projectDenials(conv, isOpenProvider(agent.provider));
@@ -14170,6 +14191,7 @@ export class Orchestrator {
       const userImages = userMsg.attachments?.length ? sideImageInputs(conv.id, thread.id, userMsg.attachments) : [];
       const onEvent = (e: AgentEvent) => {
         heartbeat.alive();
+        if (!threadAlive()) return;
         if (e.type === 'session' && e.sessionId) {
           this.store.saveSideFollowUpSession(conv.id, thread.id, e.sessionId);
         } else if (e.type === 'text' && e.text) {
@@ -14217,13 +14239,14 @@ export class Orchestrator {
         result = await invoke(prevSessionId);
       } catch (err) {
         // Stale side-thread session: retry once fresh with full side-thread history if nothing streamed yet.
-        if (prevSessionId && !abort.signal.aborted && !agentMsg.text) {
+        if (prevSessionId && !abort.signal.aborted && !agentMsg.text && threadAlive()) {
           this.store.saveSideFollowUpSession(conv.id, thread.id, undefined);
           result = await invoke(undefined);
         } else {
           throw err;
         }
       }
+      if (!threadAlive()) return;
       if (result.sessionId) this.store.saveSideFollowUpSession(conv.id, thread.id, result.sessionId);
       agentMsg.status = 'done';
       agentMsg.meta = {
@@ -14237,12 +14260,14 @@ export class Orchestrator {
       this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
       if (this.budgetStatusesFor(conv).length) this.emitConversation(conv);
     } catch (err) {
+      if (!threadAlive()) return;
       if (abort.signal.aborted) {
         agentMsg.status = 'aborted';
       } else {
         agentMsg.status = 'error';
         agentMsg.error = err instanceof Error ? err.message : String(err);
       }
+      const hasUsage = err instanceof AgentRunError && Boolean(err.usage);
       agentMsg.meta = {
         durationMs: this.clock() - started,
         ...(err instanceof AgentRunError && err.usage
@@ -14256,6 +14281,7 @@ export class Orchestrator {
       thread.updatedAt = this.clock();
       this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
       this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+      if (hasUsage && this.budgetStatusesFor(conv).length) this.emitConversation(conv);
     }
   }
 

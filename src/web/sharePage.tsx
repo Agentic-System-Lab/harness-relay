@@ -423,8 +423,8 @@ function linkReviewPoints(page: HTMLElement, messages: ChatMessage[], marked: Se
   }
 }
 
-/** Renders one side follow-up message's Markdown to static HTML (synchronous, no buttons/scripts) for a shared page. */
-function renderStaticMarkdown(text: string, breaks: boolean): string {
+/** Renders one side follow-up message's Markdown to static HTML (synchronous, no buttons/scripts, links sanitized via `anchorPlan`) for a shared page. */
+function renderStaticMarkdown(text: string, breaks: boolean, convId: string): string {
   if (!text.trim()) return '';
   const box = document.createElement('div');
   const root = createRoot(box);
@@ -449,6 +449,20 @@ function renderStaticMarkdown(text: string, breaks: boolean): string {
   );
   mathAsMathml(box);
   box.querySelectorAll('button, input, textarea, select, script, iframe').forEach((el) => el.remove());
+  // Enforce the exact same external-link policy as main shared messages (`anchorPlan`): local/app links become plain text.
+  for (const a of Array.from(box.querySelectorAll('a'))) {
+    const plan = anchorPlan(anchorOf(a, false), convId, []);
+    if (plan.as === 'link') {
+      a.setAttribute('href', plan.href);
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener noreferrer');
+    } else {
+      const span = document.createElement('span');
+      if (a.className) span.className = a.className;
+      span.append(...Array.from(a.childNodes));
+      a.replaceWith(span);
+    }
+  }
   const html = box.innerHTML;
   root.unmount();
   return html;
@@ -535,10 +549,11 @@ function attachSideFollowUps(page: HTMLElement, convId: string | undefined, thre
 
   // Append one zero-JS :target side panel per included thread.
   for (const thread of threads) {
+    const resolvedConvId = convId ?? thread.conversationId;
     const messagesHtml = thread.messages.map((m) => ({
       role: m.role,
-      html: m.text ? renderStaticMarkdown(m.text, m.role === 'user') : '',
-      attachmentsHtml: m.role === 'user' ? renderStaticSideAttachments(convId ?? thread.conversationId, m.attachments, t) : undefined,
+      html: m.text ? renderStaticMarkdown(m.text, m.role === 'user', resolvedConvId) : '',
+      attachmentsHtml: m.role === 'user' ? renderStaticSideAttachments(resolvedConvId, m.attachments, t) : undefined,
       status: m.status,
       error: m.error,
     }));

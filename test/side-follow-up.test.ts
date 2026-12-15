@@ -31,7 +31,19 @@ import { createApp } from '../src/server/app';
 import { attachmentsDir, sideAttachmentsDir } from '../src/server/attachments';
 import { Hub } from '../src/server/hub';
 import { ProviderService } from '../src/server/providers';
-import { Store, agentMessages, calls, conversation, db, fake, finish, orchestrator, settings, store } from './orchestrator-harness';
+import {
+  Store,
+  agentMessages,
+  calls,
+  conversation,
+  db,
+  fake,
+  finish,
+  orchestrator,
+  runners,
+  settings,
+  store,
+} from './orchestrator-harness';
 
 function parseHast(md: string): Root {
   const proc = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkRehype);
@@ -486,6 +498,71 @@ describe('side follow-up orchestrator, isolation, persistence, and HTTP API', ()
     await orchestrator.retry(conv.id, reply.id);
     await finish(conv.id);
     expect(existsSync(sideDir)).toBe(false);
+  });
+
+  it('handles retry while a side follow-up is in flight without FK crashes or unhandled rejections, and enforces runNative() read-only subagent policy', async () => {
+    const origCodex = runners.codex;
+    runners.codex = runners.claude;
+    try {
+      // 1. P1 #2 regression: codex subagents are full-access-only; a side follow-up on a full-access chat
+      // must still resolve nativeOff via runNative(..., 'read-only') and keep 'subagents' disabled.
+      const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'full' });
+      conv.agents = [{ id: 'dev', name: 'Dev', provider: 'codex', role: 'Engineer' }];
+      store.saveMeta(conv);
+      fake.reply = () => 'Codex full-access reply.';
+      await orchestrator.send(conv.id, 'Initial prompt');
+      await finish(conv.id);
+      const mainCall = calls.at(-1)!;
+      expect(mainCall.permission).toBe('full');
+      expect(mainCall.nativeOff ?? []).not.toContain('subagents');
+      const codexReply = agentMessages(conv)[0]!;
+      expect(codexReply).toBeDefined();
+
+      const first = await orchestrator.sendSideFollowUp(conv.id, { messageId: codexReply.id, text: 'Check subagent policy' });
+      await waitForSideDone(conv.id, first.threadId);
+      const sideCall = calls.at(-1)!;
+      expect(sideCall.permission).toBe('read-only');
+      expect(sideCall.nativeOff).toContain('subagents');
+
+      // 2. P1 #1 regression: retrying the parent reply WHILE a side follow-up turn (with an attachment) is in flight
+      // must abort cleanly without SQLITE_CONSTRAINT_FOREIGNKEY or unhandled Promise rejection, and clean up disk files.
+      let release!: () => void;
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const prevGate = fake.gate;
+      fake.gate = gate;
+      const rejections: unknown[] = [];
+      const onRejection = (reason: unknown) => rejections.push(reason);
+      process.on('unhandledRejection', onRejection);
+      let sideDir = '';
+      try {
+        const inflight = await orchestrator.sendSideFollowUp(conv.id, {
+          messageId: codexReply.id,
+          text: 'In-flight question during retry',
+          attachments: [{ name: 'inflight.txt', mimeType: 'text/plain', data: Buffer.from('temp').toString('base64') }],
+        });
+        sideDir = sideAttachmentsDir(conv.id, inflight.threadId);
+        expect(existsSync(sideDir)).toBe(true);
+
+        // Clear gate so the retry turn itself completes immediately, then release the aborted side turn.
+        fake.gate = Promise.resolve();
+        await orchestrator.retry(conv.id, codexReply.id);
+        release();
+        await finish(conv.id);
+        await orchestrator.settled(2_000);
+      } finally {
+        fake.gate = prevGate;
+        release();
+        process.off('unhandledRejection', onRejection);
+      }
+      expect(rejections).toEqual([]);
+      expect(conv.sideFollowUps ?? []).toHaveLength(0);
+      expect(new Store(db).get(conv.id)!.sideFollowUps ?? []).toHaveLength(0);
+      expect(existsSync(sideDir)).toBe(false);
+    } finally {
+      runners.codex = origCodex;
+    }
   });
 
   it('gate rejects every invalid precondition in sideFollowUpMayStart', () => {

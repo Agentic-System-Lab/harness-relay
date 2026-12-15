@@ -37,6 +37,7 @@ import {
 import { mostSerious, type ReplyMarks } from '../../shared/review';
 import { isValidSideFollowUpQuote, sideFollowUpQuestionCount } from '../../shared/sideFollowUp';
 import {
+  resolveSideFollowUpThread,
   selectionOccurrenceInReply,
   selectionPopoverPosition,
   threadsForMessage,
@@ -2315,7 +2316,7 @@ function AgentMessage({
   );
   const activeSelectionThreadId =
     activeSideFollowUp && activeSideFollowUp.messageId === msg.id && activeSideFollowUp.kind === 'selection'
-      ? activeSideFollowUp.threadId
+      ? (resolveSideFollowUpThread(sideFollowUps, activeSideFollowUp)?.id ?? activeSideFollowUp.threadId)
       : undefined;
 
   const sideFollowUpHighlights = useMemo<SideFollowUpHighlight[]>(

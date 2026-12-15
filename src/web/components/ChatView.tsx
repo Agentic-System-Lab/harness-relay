@@ -1385,7 +1385,7 @@ export function ChatView({
   /** The app the team just made cannot run in a preview: why (the server's sentence), and who made it. */
   const [notReady, setNotReady] = useState<PreviewSuggestion & { problem: string }>();
   const previewOpen = useRef(false);
-  previewOpen.current = appPreview !== null;
+  previewOpen.current = appPreview !== null || sideFollowUp !== null;
   const latest = useRef(state.conv);
   latest.current = state.conv;
   /** The finished replies the page has dealt with (see `DealtReplies`). */
