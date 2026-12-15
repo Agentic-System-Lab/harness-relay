@@ -321,7 +321,7 @@ describe("layer 1: the CLI versions workflow's issues", () => {
     expect(parseMarker(body)).toEqual({ provider: 'claude', latest: NEW });
   });
 
-  it('opens none for a CLI that is behind until the check finds a problem', () => {
+  it('leaves opening an issue for a behind CLI to the report step after checking', () => {
     expect(planIssues([behind('claude', NEW)], [])).toEqual([]);
   });
 
@@ -1806,10 +1806,16 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
       { cli: 'claude', version: past('claude') },
       { cli: 'codex', version: '0.170.0' },
     ]);
-    // No issue yet: still checked. The report step opens one only when the check found a problem.
+    // No issue yet: still checked. The report step opens one for CLIs with readable release notes,
+    // and only on a problem for the others.
     expect(ciMatrix([row('grok', '1.0.89')], [])).toEqual([{ cli: 'grok', version: '1.0.89' }]);
-    // A version already settled, clean or not, is not checked again.
+    // A version already settled (including a readable-notes CLI whose issue was closed by hand) is
+    // not checked again until a newer version comes out.
     expect(ciMatrix([row('grok', '1.0.89')], [], [{ cli: 'grok', version: '1.0.89' }])).toEqual([]);
+    expect(ciMatrix([row('claude', '2.1.348')], [], [{ cli: 'claude', version: '2.1.348' }])).toEqual([]);
+    expect(ciMatrix([row('claude', '2.1.349')], [], [{ cli: 'claude', version: '2.1.348' }])).toEqual([
+      { cli: 'claude', version: '2.1.349' },
+    ]);
     // A source that names an older version than the one remembered, or than the open issue tells of,
     // is not checked. Another build of the same numbers still is.
     expect(ciMatrix([row('copilot', '1.0.110')], [], [{ cli: 'copilot', version: '1.0.114' }])).toEqual([]);
@@ -1920,7 +1926,7 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
   it('opens (or appends to) an issue for CLIs with readable release notes, and only on problems for the others', async () => {
     const calls: { args: string[]; stdin?: string }[] = [];
     const issues = [
-      withComments(9, 'codex', '0.170.0'),
+      withComments(9, 'codex', '0.170.0', [reportMarker('codex', '0.169.0')]),
       withComments(8, 'grok', '1.0.80'),
       withComments(7, 'claude', '2.1.337', [reportMarker('claude', '2.1.337')]),
     ];
@@ -1984,21 +1990,40 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     await expect(postReports([removed], async (args) => (args[1] === 'list' ? '[]' : ''))).rejects.toThrow('did not print an issue number');
   });
 
-  it('stacks multiple reports for the same coding agent onto one issue', async () => {
+  it('stacks multiple reports for the same coding agent onto one issue, deduplicates same version, and never comments on a closed issue', async () => {
     const calls: { args: string[]; stdin?: string }[] = [];
+    let nextIssue = 201;
     const gh = async (args: string[], stdin?: string) => {
       calls.push({ args, ...(stdin !== undefined ? { stdin } : {}) });
-      if (args[1] === 'list') return '[]';
-      if (args[1] === 'create') return 'https://github.com/Agentic-System-Lab/harness-relay/issues/201\n';
+      if (args[1] === 'list') return JSON.stringify([withComments(8, 'grok', '1.0.80')]);
+      if (args[1] === 'create') return `https://github.com/Agentic-System-Lab/harness-relay/issues/${nextIssue++}\n`;
       return '';
     };
-    const { lines } = await postReports([report({ cli: 'claude', version: '2.1.347' }), report({ cli: 'claude', version: '2.1.348' })], gh);
-    expect(lines).toEqual(['Claude Code 2.1.347: opened #201', 'Claude Code 2.1.348: reported in #201']);
+    const { lines } = await postReports(
+      [
+        report({ cli: 'claude', version: '2.1.347' }),
+        report({ cli: 'claude', version: '2.1.347' }),
+        report({ cli: 'claude', version: '2.1.348' }),
+        report({ cli: 'grok', version: '1.0.80', checked: '1.0.77', exit: 0 }),
+        report({ cli: 'grok', version: '1.0.81', checked: '1.0.77', exit: 1, text: '== 2. Grok\n      - flag --old\n' }),
+      ],
+      gh,
+    );
+    expect(lines).toEqual([
+      'Claude Code 2.1.347: opened #201',
+      'Claude Code 2.1.347: already reported in #201',
+      'Claude Code 2.1.348: reported in #201',
+      'Grok 1.0.80: closed #8',
+      'Grok 1.0.81: opened #202',
+    ]);
     expect(calls.map((c) => c.args.slice(0, 3).join(' '))).toEqual([
       'issue list --label',
       'issue create --title',
       'issue comment 201',
       'issue comment 201',
+      'issue close 8',
+      'issue create --title',
+      'issue comment 202',
     ]);
   });
 
@@ -2039,6 +2064,11 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(commentIsWorthy(issues[1]!.comments[0]!.body)).toBe(false);
     expect(commentIsWorthy(issues[2]!.comments[0]!.body)).toBe(true);
     expect(commentIsWorthy(reportMarker('grok', '1.0.80'))).toBe(true);
+    // Modern clean reportComment ("found nothing new"): readable-notes CLIs stay open, no-notes CLIs close.
+    expect(commentIsWorthy(reportComment(report({ cli: 'codex', exit: 0 })))).toBe(true);
+    expect(commentIsWorthy(reportComment(report({ cli: 'grok', exit: 0 })))).toBe(false);
+    expect(commentIsWorthy('Checked. Layers 2 and 3 found nothing new.', 'claude')).toBe(true);
+    expect(commentIsWorthy('Checked. Layers 2 and 3 found nothing new.', 'grok')).toBe(false);
     const { lines, seen } = await postReports([], gh, [{ cli: 'pi', version: '1.5.2' }]);
     expect(lines).toEqual(['Muse Code 1.4.29: closed #135']);
     expect(calls.map((c) => c.slice(0, 3).join(' '))).toEqual(['issue list --label', 'issue close 135']);
@@ -2107,6 +2137,7 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
   });
 
   it('classifies report worthiness and reads settled versions across policy changes', () => {
+    expect(PROVIDERS.filter((p) => !hasReadableNotes(p))).toEqual(['grok', 'cursor', 'muse']);
     expect(hasReadableNotes('claude')).toBe(true);
     expect(hasReadableNotes('codex')).toBe(true);
     expect(hasReadableNotes('antigravity')).toBe(true);

@@ -9,7 +9,7 @@ name: CLI versions
 #   issue is opened here as soon as Cua releases a newer version, and closed once that version is the one
 #   installed (scripts/cli-check/cua.ts). A check that already settled
 #   is remembered from the previous successful run that was not a pull request (its cli-check-seen
-#   artifact), so a clean one is not run again. A pull request uploads no artifact, so its success
+#   artifact), so an already settled version is not run again. A pull request uploads no artifact, so its success
 #   is not that run;
 # - check: for each of them, the new version and the one checked, got apart from where their makers
 #   publish them, layers 2 to 4 of each, the new one compared with the one checked as it ran here

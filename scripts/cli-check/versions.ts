@@ -320,7 +320,9 @@ export function planIssues(rows: readonly VersionRow[], open: readonly OpenIssue
     const [first, ...extra] = mine;
     // What the source names now against what the issue told of: newer (or another build of the same
     // numbers), the same, or older (a source still serving the one before: the issue stays as it is).
-    // No issue yet: nothing is opened. The check opens one only when it finds a problem.
+    // No issue yet: nothing is opened here. The report step (`ci.ts`) opens one after the Linux
+    // check for every new version of a CLI with readable release notes, and only on a problem for
+    // the others.
     const told = first && normalizeVersion(r.provider, first.latest);
     const order = told ? compareVersions(versionCore(r.latest!), versionCore(told)) : 0;
     if (first && order < 0) {

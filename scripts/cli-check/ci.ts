@@ -2,7 +2,7 @@
  * The CLI versions workflow's checks (`.github/workflows/cli-versions.yml`), in three steps:
  *
  *   npx tsx scripts/cli-check/ci.ts matrix                which new versions to check: each CLI that is
- *                                                         behind and not yet checked (a clean check is
+ *                                                         behind and not yet checked (settled versions are
  *                                                         remembered), and whose open issue, if it has one,
  *                                                         holds no report of that version yet (on a pull
  *                                                         request: every CLI's newest, reported nowhere)
@@ -391,7 +391,6 @@ export async function postReports(
   const seen = new Map<Provider, string>(prevSeen.map((s) => [s.cli, s.version]));
   const fresh = new Set<Provider>();
   const closed = new Set<number>();
-  const opened = new Map<Provider, number>();
   // An older core never replaces a newer one (a source still naming the version before). The same
   // numbers with another build do: that build is the one just settled.
   const settleVersion = (cli: Provider, version: string) => {
@@ -405,7 +404,7 @@ export async function postReports(
   };
   for (const r of reports) {
     const label = `${PROVIDER_LABEL[r.cli]} ${r.version}`;
-    const issue = issues.find((i) => parseMarker(i.body)?.provider === r.cli);
+    const issue = issues.find((i) => !closed.has(i.number) && parseMarker(i.body)?.provider === r.cli);
     if (issue && reported(issue, r.cli, r.version)) {
       lines.push(`${label}: already reported in #${issue.number}`);
       settleVersion(r.cli, r.version);
@@ -426,19 +425,22 @@ export async function postReports(
       remember(r.cli, r.version);
       continue;
     }
-    let number = issue?.number ?? opened.get(r.cli);
-    if (!number) {
+    const comment = reportComment(r);
+    if (!issue) {
       const row: VersionRow = { provider: r.cli, checked: r.checked, latest: r.version, status: 'behind' };
-      const url = await gh(['issue', 'create', '--title', issueTitle(row), '--label', ISSUE_LABEL, '--body-file', '-'], issueBody(row));
+      const title = issueTitle(row);
+      const body = issueBody(row);
+      const url = await gh(['issue', 'create', '--title', title, '--label', ISSUE_LABEL, '--body-file', '-'], body);
       const created = /\/issues\/(\d+)/.exec(url);
       if (!created) throw new Error(`gh issue create for ${label} did not print an issue number`);
-      number = Number(created[1]);
-      opened.set(r.cli, number);
-      await gh(['issue', 'comment', String(number), '--body-file', '-'], reportComment(r));
+      const number = Number(created[1]);
+      await gh(['issue', 'comment', String(number), '--body-file', '-'], comment);
+      issues.push({ number, title, body, comments: [{ body: comment }] });
       lines.push(`${label}: opened #${number}`);
     } else {
-      await gh(['issue', 'comment', String(number), '--body-file', '-'], reportComment(r));
-      lines.push(`${label}: reported in #${number}`);
+      await gh(['issue', 'comment', String(issue.number), '--body-file', '-'], comment);
+      issue.comments.push({ body: comment });
+      lines.push(`${label}: reported in #${issue.number}`);
     }
     remember(r.cli, r.version);
   }
