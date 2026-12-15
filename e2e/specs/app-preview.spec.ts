@@ -505,6 +505,117 @@ test('an interactive view expanded beside the chat takes the preview’s width: 
   await expect(panel).toHaveCount(0);
 });
 
+test('the artifact side panel supports Preview/Code, version history with auto-follow, SVG switching, header reopen, and runtime error feedback', async ({
+  page,
+  relay,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+
+  // 1. First canvas auto-opens in the side panel on a wide desktop screen.
+  await send(page, 'Draw v1 e2e:canvas');
+  await finishedReply(page, 'Claude');
+  const panel = page.locator('aside.ui-widget-panel');
+  await expect(panel).toBeVisible();
+  await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Fake canvas');
+
+  // Toggle Preview -> Code (syntax highlighted CodeView) -> Preview.
+  await panel.getByRole('radio', { name: 'View code' }).click();
+  await expect(panel.locator('.code-view')).toContainText('<h1>Fake canvas</h1>');
+  await panel.getByRole('radio', { name: 'Preview' }).click();
+  await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Fake canvas');
+
+  // Switch responsive viewport widths (Tablet / Mobile / Fit) without moving the panel width.
+  await panel.getByRole('radio', { name: 'Mobile' }).click();
+  await expect(panel.locator('.ui-widget-stage.framed')).toBeVisible();
+  await panel.getByRole('radio', { name: 'Fit' }).click();
+
+  // 2. Second iteration of the same canvas auto-follows to v2 and offers v1/v2 navigation.
+  await send(page, 'Update it e2e:canvas=v2');
+  await finishedReply(page, 'Claude');
+  await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Fake canvas v2');
+  const versionSelect = panel.getByRole('combobox', { name: 'Select version' });
+  await expect(versionSelect).toBeVisible();
+  await panel.getByRole('button', { name: 'Previous version' }).click();
+  await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Fake canvas');
+  await panel.getByRole('button', { name: 'Next version' }).click();
+  await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Fake canvas v2');
+
+  // 3. Standalone SVG block renders safely as an image and joins the side-panel switcher.
+  await send(page, 'Also draw an illustration e2e:svg');
+  const svgReply = await finishedReply(page, 'Claude');
+  await expect(svgReply.locator('.svg-block img')).toBeVisible();
+  const switcher = panel.getByRole('combobox', { name: 'Switch interactive views and diagrams' });
+  await expect(switcher).toBeVisible();
+  await switcher.selectOption({ label: 'Fake badge' });
+  await expect(panel.locator('.ui-widget-diagram-img')).toBeVisible();
+
+  // Close panel and reopen from the chat header's Views button.
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await expect(panel).toHaveCount(0);
+  await (await openChatActions(page)).locator('.artifacts-head-button').click();
+  await expect(panel).toBeVisible();
+
+  // 4. Runtime error inside a canvas is captured and Ask @Claude to fix fills the composer (never auto-sends).
+  // WebKit masks synchronous ErrorEvent.message as "Script error." in opaque-origin srcdoc iframes; both report cleanly.
+  await send(page, 'Try broken script e2e:canvas=err');
+  await finishedReply(page, 'Claude');
+  await switcher.selectOption({ label: 'Broken canvas' });
+  const alert = panel.getByRole('alert');
+  await expect(alert).toContainText(/Fake canvas boom|Script error/);
+  await alert.getByRole('button', { name: 'Ask @Claude to fix' }).click();
+  await expect(composer(page)).toHaveValue(/@Claude[\s\S]*(?:Fake canvas boom|Script error)/);
+});
+
+test('users can manually edit an artifact live and select a region inside it to tag a team member', async ({ page, relay }) => {
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await openTeamChat(page, relay, [
+    { name: 'Claude', provider: 'claude' },
+    { name: 'Codex', provider: 'codex' },
+  ]);
+
+  await send(page, '@Claude Draw v1 e2e:canvas');
+  await finishedReply(page, 'Claude');
+  const panel = page.locator('aside.ui-widget-panel');
+  await expect(panel).toBeVisible();
+  await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Fake canvas');
+
+  // 1. Direct manual edit -> live preview updates -> reset restores original.
+  await panel.getByRole('radio', { name: 'Edit' }).click();
+  const editor = panel.getByRole('textbox', { name: 'Edit content' });
+  await editor.fill('<!doctype html><h1 id="hero">Hand edited</h1><p>Custom text</p>');
+  await expect(panel.locator('.ui-status-chip')).toHaveText('Edited');
+  await panel.getByRole('button', { name: 'Apply & preview' }).click();
+  await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Hand edited');
+
+  // Hand off manual edit to @Codex via composer prefill.
+  await panel.getByRole('radio', { name: 'Edit' }).click();
+  await panel.getByRole('button', { name: '@Codex' }).click();
+  await panel.getByRole('button', { name: 'Fill input box' }).click();
+  await expect(composer(page)).toHaveValue(/@Codex[\s\S]*<artifact_edit[\s\S]*Hand edited/);
+
+  // Reset restores original HTML.
+  await panel.getByRole('button', { name: 'Reset' }).click();
+  await panel.getByRole('button', { name: 'Apply & preview' }).click();
+  await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Fake canvas');
+
+  // 2. Pinpoint an element inside the HTML canvas, tag @Codex, and send directly to @Codex.
+  await panel.getByRole('button', { name: 'Select region' }).click();
+  await panel.frameLocator('iframe').getByRole('heading').click();
+  const annotForm = panel.getByRole('form', { name: 'Tag a member for the selected region' });
+  await expect(annotForm).toBeVisible();
+  await expect(annotForm).toContainText('h1');
+  // Uncheck default @Claude and tag @Codex.
+  await annotForm.getByRole('button', { name: '@Claude' }).click();
+  await annotForm.getByRole('button', { name: '@Codex' }).click();
+  await annotForm.getByRole('textbox').fill('Make this heading bold blue');
+  await annotForm.getByRole('button', { name: 'Send' }).click();
+  await expect(annotForm).toHaveCount(0);
+  // Codex receives the tagged annotation and replies.
+  const codexReply = await finishedReply(page, 'Codex');
+  await expect(codexReply).toContainText('Make this heading bold blue');
+});
+
 function writeLockfile(folder: string) {
   writeFileSync(join(folder, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { '': {} } }));
 }

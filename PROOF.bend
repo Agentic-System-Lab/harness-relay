@@ -2224,6 +2224,10 @@ def Laws.widget_bridge_never_auto_sends(action):
       {==}
     case GenUi.WidgetPropose{}:
       {==}
+    case GenUi.WidgetError{}:
+      {==}
+    case GenUi.WidgetSelect{}:
+      {==}
 
 def Laws.widget_file_rejects_non_html(root, cap):
   {==}

@@ -50,8 +50,11 @@ type WidgetAction is Data:
   WidgetHeight{}
   WidgetPrefill{}
   WidgetPropose{}
+  WidgetError{}
+  WidgetSelect{}
 
-# A sandboxed HTML canvas can resize, prefill the composer, or propose an answer for host confirmation:
+# A sandboxed HTML canvas can resize, prefill the composer, propose an answer for host confirmation,
+# report bounded runtime/CSP errors, or report a user-selected region for host annotation:
 # it NEVER auto-sends a chat message without an explicit user click outside the iframe.
 def widget_bridge_auto_sends(action: WidgetAction) -> Bool:
   match action:
@@ -60,6 +63,10 @@ def widget_bridge_auto_sends(action: WidgetAction) -> Bool:
     case WidgetPrefill{}:
       False{}
     case WidgetPropose{}:
+      False{}
+    case WidgetError{}:
+      False{}
+    case WidgetSelect{}:
       False{}
 
 # Whether `GET /api/conversations/:id/messages/:messageId/widget-file` serves a local HTML file.

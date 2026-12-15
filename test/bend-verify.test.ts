@@ -2422,6 +2422,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       ['WidgetHeight', { type: 'relay-widget-height', channel: 'c1', height: 240 }],
       ['WidgetPrefill', { type: 'relay-widget-prefill', channel: 'c1', text: 'draft' }],
       ['WidgetPropose', { type: 'relay-widget-propose', channel: 'c1', summary: 'Option A' }],
+      ['WidgetError', { type: 'relay-widget-error', channel: 'c1', message: 'ReferenceError: x is not defined', kind: 'runtime' }],
+      [
+        'WidgetSelect',
+        {
+          type: 'relay-widget-select',
+          channel: 'c1',
+          selection: { mode: 'element', selector: 'button#cta', tag: 'button', text: 'Go', x: 10, y: 20, width: 30, height: 10 },
+        },
+      ],
     ] as const) {
       const parsed = parseWidgetBridgeMessage(payload, 'c1');
       expect(parsed).toBeDefined();

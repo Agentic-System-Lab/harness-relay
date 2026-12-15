@@ -126,15 +126,17 @@ import {
   FolderIcon,
   MeetingIcon,
   MoreIcon,
+  PanelIcon,
   PinIcon,
   PreviewIcon,
   ShareIcon,
   UsersIcon,
 } from './icons';
 import { parseMeetingTime } from '../../shared/meeting';
+import { autoOpenHtmlArtifact, collectArtifacts, followArtifactUpdate } from '../artifacts';
 import { meetingManager } from '../meetingManager';
 import { MeetingCard } from './MeetingCard';
-import { HtmlWidgetPanel, type ExpandedWidget } from './HtmlWidget';
+import { HtmlWidgetPanel } from './HtmlWidget';
 import { MessageItem } from './MessageItem';
 import { QuestionUsage } from './QuestionUsage';
 import { questionUsage } from '../questionUsage';
@@ -530,6 +532,8 @@ export function ChatView({
   /** A schedule a reply proposed, opened in the schedule drawer to be changed before saving it. */
   const [proposalForm, setProposalForm] = useState<{ messageId: string; draft: ScheduleDraft }>();
   const [appPreview, setAppPreview] = useState<PreviewSelection | null>(null);
+  // Hidden by the header's Preview button: it keeps running until it is closed.
+  const [previewHidden, setPreviewHidden] = useState(false);
   // The chat's computer (Cua), in the panel the app preview takes: one or the other.
   const [computerOpen, setComputerOpen] = useState(false);
   // Local meeting notes side panel (shares the same right-hand slot with AppPreview, ComputerPanel and HtmlWidgetPanel).
@@ -538,22 +542,107 @@ export function ChatView({
   const [meetingSummaryToken, setMeetingSummaryToken] = useState(() => (openMeeting?.summarize ? openMeeting.token : 0));
   const [meetingJump, setMeetingJump] = useState<{ ms: number; token: number }>();
   const [attachFile, setAttachFile] = useState<{ file: File; token: number }>();
-  const [expandedWidget, setExpandedWidget] = useState<ExpandedWidget | null>(null);
-  const openExpandedWidget = useCallback((widget: ExpandedWidget) => {
-    setComputerOpen(false);
-    setMeetingOpen(false);
-    setPreviewHidden(true);
-    setExpandedWidget(widget);
+  const [activeArtifactKey, setActiveArtifactKey] = useState<string | null>(null);
+  const activeArtifactMeta = useRef<{ key: string; groupKey: string; wasLatest: boolean } | null>(null);
+  const artifactDealt = useRef<{ convId: string; seen: DealtReplies } | null>(null);
+
+  const artifacts = useMemo(
+    () =>
+      collectArtifacts(state.conv?.messages ?? [], {
+        html: t.generativeUi.canvasTitle,
+        svg: t.generativeUi.svgTitle,
+        mermaid: t.message.diagram,
+      }),
+    [state.conv?.messages, t.generativeUi.canvasTitle, t.generativeUi.svgTitle, t.message.diagram],
+  );
+
+  const closeArtifact = useCallback(() => {
+    activeArtifactMeta.current = null;
+    setActiveArtifactKey(null);
   }, []);
+
+  const selectArtifact = useCallback(
+    (key: string | null) => {
+      if (!key) {
+        closeArtifact();
+        return;
+      }
+      setActiveArtifactKey(key);
+      const ver = artifacts.byKey.get(key);
+      const grp = ver ? artifacts.byGroup.get(ver.groupKey) : undefined;
+      activeArtifactMeta.current = ver && grp ? { key: ver.key, groupKey: grp.groupKey, wasLatest: grp.latest.key === ver.key } : null;
+    },
+    [artifacts, closeArtifact],
+  );
+
+  const openArtifact = useCallback(
+    (key: string) => {
+      setComputerOpen(false);
+      setMeetingOpen(false);
+      setPreviewHidden(true);
+      selectArtifact(key);
+    },
+    [selectArtifact],
+  );
+
+  const artifactVersionsByMsg = useMemo(() => {
+    const map = new Map<string, Map<string, { version: number; total: number }>>();
+    for (const grp of artifacts.groups) {
+      if (grp.versions.length <= 1) continue;
+      for (const ver of grp.versions) {
+        if (!ver.partId) continue;
+        let inner = map.get(ver.messageId);
+        if (!inner) {
+          inner = new Map();
+          map.set(ver.messageId, inner);
+        }
+        inner.set(ver.partId, { version: ver.version, total: grp.versions.length });
+      }
+    }
+    return map;
+  }, [artifacts]);
+
+  // When a newer version of the currently open artifact arrives, advance automatically (if viewing latest).
+  useEffect(() => {
+    if (!activeArtifactMeta.current) return;
+    const next = followArtifactUpdate(activeArtifactMeta.current, artifacts);
+    if (!next) {
+      activeArtifactMeta.current = null;
+      setActiveArtifactKey(null);
+      return;
+    }
+    const ver = artifacts.byKey.get(next);
+    const grp = ver ? artifacts.byGroup.get(ver.groupKey) : undefined;
+    activeArtifactMeta.current = ver && grp ? { key: ver.key, groupKey: grp.groupKey, wasLatest: grp.latest.key === ver.key } : null;
+    setActiveArtifactKey((cur) => (cur === next ? cur : next));
+  }, [artifacts]);
+
+  useEffect(() => {
+    const currentConv = state.conv;
+    if (!currentConv) return;
+    const finished = finishedReplies(currentConv.messages);
+    if (artifactDealt.current?.convId !== currentConv.id) {
+      artifactDealt.current = { convId: currentConv.id, seen: new DealtReplies(finished) };
+      return;
+    }
+    const seen = artifactDealt.current.seen;
+    const candidate = autoOpenHtmlArtifact(artifacts, {
+      isFresh: (msgId) => seen.fresh(msgId),
+      panelOpen: Boolean((appPreview && !previewHidden) || computerOpen || meetingOpen || activeArtifactKey),
+      narrow: matchMedia('(max-width: 1100px)').matches,
+    });
+    seen.dealt(finished);
+    if (candidate) openArtifact(candidate.key);
+  }, [state.conv, artifacts, appPreview, previewHidden, computerOpen, meetingOpen, activeArtifactKey, openArtifact]);
 
   useEffect(() => {
     if (!openMeeting) return;
     setAppPreview(null);
     setComputerOpen(false);
-    setExpandedWidget(null);
+    closeArtifact();
     setMeetingOpen(true);
     if (openMeeting.summarize) setMeetingSummaryToken(openMeeting.token);
-  }, [openMeeting]);
+  }, [openMeeting, closeArtifact]);
 
   useEffect(() => {
     let live = true;
@@ -563,7 +652,7 @@ export function ChatView({
         setMeeting(r.meeting);
         meetingManager.syncFromMeeting(r.meeting);
         if (r.meeting && (r.meeting.status === 'recording' || r.meeting.status === 'paused')) {
-          setExpandedWidget(null);
+          closeArtifact();
           setMeetingOpen(true);
         }
       },
@@ -572,7 +661,7 @@ export function ChatView({
     return () => {
       live = false;
     };
-  }, [id]);
+  }, [id, closeArtifact]);
   useEffect(() => {
     if (meeting) meetingManager.syncFromMeeting(meeting);
   }, [meeting]);
@@ -581,24 +670,22 @@ export function ChatView({
       if ((e as CustomEvent<string>).detail !== id) return;
       setAppPreview(null);
       setMeetingOpen(false);
-      setExpandedWidget(null);
+      closeArtifact();
       setComputerOpen(true);
     };
     window.addEventListener(OPEN_COMPUTER, open);
     return () => window.removeEventListener(OPEN_COMPUTER, open);
-  }, [id]);
+  }, [id, closeArtifact]);
   useEffect(() => {
     if (appPreview) {
       setComputerOpen(false);
       setMeetingOpen(false);
-      setExpandedWidget(null);
+      closeArtifact();
     }
-  }, [appPreview]);
+  }, [appPreview, closeArtifact]);
   useEffect(() => {
-    setExpandedWidget(null);
-  }, [id]);
-  // Hidden by the header's Preview button: it keeps running until it is closed.
-  const [previewHidden, setPreviewHidden] = useState(false);
+    closeArtifact();
+  }, [id, closeArtifact]);
   const openFilePreview = useCallback((target: PreviewSelection) => {
     setFilesOpen(false);
     setPreviewHidden(false);
@@ -1649,7 +1736,7 @@ export function ChatView({
 
   return (
     <div
-      className={`${(appPreview && !previewHidden) || computerOpen || meetingOpen || expandedWidget ? 'chat previewing' : 'chat'}${focusOn ? ' focus-reading' : ''}`}
+      className={`${(appPreview && !previewHidden) || computerOpen || meetingOpen || activeArtifactKey ? 'chat previewing' : 'chat'}${focusOn ? ' focus-reading' : ''}`}
       ref={chatRef}
       style={previewWidth === undefined ? undefined : { ['--preview-width' as string]: `${previewWidth}px` }}
     >
@@ -1732,7 +1819,7 @@ export function ChatView({
               title={appPreview || ready ? t.appPreview.headTitle : t.appPreview.headNothing}
               onClick={openFromHead(() => {
                 if (appPreview) {
-                  if (previewHidden) setExpandedWidget(null);
+                  if (previewHidden) closeArtifact();
                   setPreviewHidden((hidden) => !hidden);
                 } else {
                   openReady();
@@ -1742,6 +1829,27 @@ export function ChatView({
               <PreviewIcon size={16} />
               <span className="button-label">{t.appPreview.headButton}</span>
             </button>
+            {artifacts.groups.length > 0 && (
+              <button
+                type="button"
+                className={`ghost small-button head-button artifacts-head-button ${activeArtifactKey ? 'on' : ''}`}
+                aria-pressed={Boolean(activeArtifactKey)}
+                title={t.generativeUi.panelHeadTitle}
+                onClick={openFromHead(() => {
+                  if (activeArtifactKey) {
+                    closeArtifact();
+                  } else {
+                    const latest = artifacts.groups[artifacts.groups.length - 1]?.latest;
+                    if (latest) openArtifact(latest.key);
+                  }
+                })}
+              >
+                <PanelIcon size={16} />
+                <span className="button-label">
+                  {artifacts.groups.length > 1 ? t.generativeUi.panelHeadCount(artifacts.groups.length) : t.generativeUi.panelHeadButton}
+                </span>
+              </button>
+            )}
             {(() => {
               const hasMeeting = Boolean(meeting || summary?.hasMeeting);
               const tip = hasMeeting ? t.meeting.headTitle : t.meeting.headDisabledHint;
@@ -1758,7 +1866,7 @@ export function ChatView({
                       if (!meetingOpen) {
                         setAppPreview(null);
                         setComputerOpen(false);
-                        setExpandedWidget(null);
+                        closeArtifact();
                       }
                       setMeetingOpen((open) => !open);
                     })}
@@ -1778,7 +1886,7 @@ export function ChatView({
                 if (!computerOpen) {
                   setAppPreview(null);
                   setMeetingOpen(false);
-                  setExpandedWidget(null);
+                  closeArtifact();
                 }
                 setComputerOpen((open) => !open);
               })}
@@ -1998,7 +2106,8 @@ export function ChatView({
                 running={running}
                 onPreview={openReplyPreview}
                 onPrefill={onUseStep}
-                onExpandWidget={openExpandedWidget}
+                onExpandArtifact={openArtifact}
+                artifactVersions={artifactVersionsByMsg.get(m.id)}
                 onDiff={onDiff}
                 onApply={onApply}
                 onOpenFile={openFileInPanel}
@@ -2321,8 +2430,22 @@ export function ChatView({
           />
         </Deferred>
       )}
-      {expandedWidget && (
-        <HtmlWidgetPanel widget={expandedWidget} onPrefill={onUseStep} onResize={resizePreview} onClose={() => setExpandedWidget(null)} />
+      {activeArtifactKey && (
+        <HtmlWidgetPanel
+          convId={conv.id}
+          artifacts={artifacts}
+          activeKey={activeArtifactKey}
+          agents={conv.agents}
+          onSelectKey={(key) => selectArtifact(key)}
+          onPrefill={onUseStep}
+          onSendMessage={connected ? (text) => send(text, []) : undefined}
+          onPreviewFile={(messageId, path) => {
+            const msg = conv.messages.find((m) => m.id === messageId);
+            openReplyPreview(messageId, msg?.agentName ?? '', path);
+          }}
+          onResize={resizePreview}
+          onClose={closeArtifact}
+        />
       )}
       {computerOpen && (
         <Deferred onClose={() => setComputerOpen(false)}>
