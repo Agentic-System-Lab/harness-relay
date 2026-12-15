@@ -920,6 +920,7 @@ export function HtmlWidgetPanel({
               type="button"
               className={`ghost small-button ui-annotate-toggle ${annotating ? 'on' : ''}`}
               aria-pressed={annotating}
+              title={g.annotatePanelLabel}
               onClick={() => {
                 if (annotating) {
                   resetSelection(false);

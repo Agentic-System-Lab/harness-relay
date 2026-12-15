@@ -46,9 +46,9 @@ test('Files previews a static site, rebuilds edits, stops it and copies errors t
   await expect(panel.getByRole('combobox')).toHaveCount(0);
   const frame = panel.frameLocator('iframe');
   await expect(frame.getByRole('heading')).toHaveText('First version');
-  // Its page open: the toolbar (Select region, Refresh, Open in new window, Publish), and the steps gone.
+  // Its page open: the toolbar (Point & ask, Refresh, Open in new window, Publish), and the steps gone.
   await expect(panel.locator('.app-preview-toolbar').getByRole('button')).toHaveText([
-    'Select region',
+    'Point & ask',
     'Refresh',
     'Open in new window',
     'Publish',
@@ -610,9 +610,9 @@ test('users can manually edit an artifact live and select a region inside it to 
   await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Fake canvas');
 
   // 2. Pinpoint an element inside the HTML canvas, verify Reselect clears all selection boxes and no Fill input box button exists.
-  await panel.getByRole('button', { name: 'Select region' }).click();
+  await panel.getByRole('button', { name: 'Point & ask' }).click();
   await panel.frameLocator('iframe').getByRole('heading').click();
-  const annotForm = panel.getByRole('form', { name: 'Tag a member for the selected region' });
+  const annotForm = panel.getByRole('form', { name: 'Select a region and ask a member to adjust it' });
   await expect(annotForm).toBeVisible();
   await expect(annotForm).toContainText('h1');
   await expect(annotForm.getByRole('button', { name: 'Fill input box' })).toHaveCount(0);
@@ -1076,7 +1076,7 @@ test('user can edit files live inside App Preview and select a region to tag a t
   expect(readFileSync(join(site, 'index.html'), 'utf8')).toContain('Hello Edited');
 
   // 2. Pinpoint region selection + @Member tagging inside the App Preview iframe.
-  const selectBtn = panel.getByRole('button', { name: 'Select region' });
+  const selectBtn = panel.getByRole('button', { name: 'Point & ask' });
   await expect(selectBtn).toBeEnabled();
   await selectBtn.click();
   await expect(selectBtn).toHaveAttribute('aria-pressed', 'true');

@@ -805,13 +805,14 @@ export function AppPreview({
         <header className="drawer-head">
           <h2>{p.title}</h2>
           <DialogClose onClick={onClose} />
-          {/* Once the page shows (design §10.3): Select region, Refresh, Open in new window, Publish, in a row under the title. */}
+          {/* Once the page shows (design §10.3): Point & ask, Refresh, Open in new window, Publish, in a row under the title. */}
           {pageShown && session && (
             <div className="app-preview-toolbar">
               <button
                 type="button"
                 className={`ghost small-button ui-annotate-toggle ${annotating ? 'on' : ''}`}
                 aria-pressed={annotating}
+                title={g.annotatePanelLabel}
                 disabled={!canAnnotate}
                 onClick={toggleAnnotating}
               >
@@ -1193,7 +1194,7 @@ export function AppPreview({
               <div className="app-preview-edit-readonly" role="note">
                 <span className="muted">{editListing.readOnly || p.readOnlyNotice}</span>
                 {canAnnotate && (
-                  <button type="button" className="ghost small-button" onClick={toggleAnnotating}>
+                  <button type="button" className="ghost small-button" title={g.annotatePanelLabel} onClick={toggleAnnotating}>
                     {g.selectRegion}
                   </button>
                 )}
