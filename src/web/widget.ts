@@ -34,6 +34,8 @@ export interface WidgetRegionSelection {
   text?: string;
   snippet?: string;
   elements?: string[];
+  /** Current page pathname (for multi-page or SPA app previews). */
+  pathname?: string;
   /** Normalized 0–100 percentages relative to the viewport or image. */
   x: number;
   y: number;
@@ -100,7 +102,7 @@ export function prepareWidgetHtml(
     `const apply=t=>{if(!t)return;const r=document.documentElement;r.dataset.theme=t.theme==='dark'?'dark':'light';` +
     `const s=r.style;const map={bg:'--bg',surface:'--surface',border:'--border',text:'--text',muted:'--muted',primary:'--primary',primaryContrast:'--primary-contrast',info:'--info',ok:'--ok',warn:'--warn',danger:'--danger',font:'--font',mono:'--mono'};` +
     `for(const k in map)if(typeof t[k]==='string')s.setProperty(map[k],t[k]);s.colorScheme=r.dataset.theme};` +
-    `window.addEventListener('message',e=>{if(!e.data||e.data.channel!==CH)return;if(e.data.type==='relay-widget-theme')apply(e.data.tokens);else if(e.data.type==='relay-widget-annotate')setAnnot(Boolean(e.data.active))});` +
+    `window.addEventListener('message',e=>{if(!e.data||e.data.channel!==CH)return;if(e.data.type==='relay-widget-theme')apply(e.data.tokens);else if(e.data.type==='relay-widget-annotate')setAnnot(Boolean(e.data.active),Boolean(e.data.clear))});` +
     `const post=msg=>{try{parent.postMessage(msg,'*')}catch{}};` +
     `const clip=s=>String(s??'').trim().slice(0,MAX);` +
     `window.relay=Object.freeze({` +
@@ -114,10 +116,11 @@ export function prepareWidgetHtml(
     `const boxRect=(el,r)=>{el.style.display='block';el.style.left=r.left+'px';el.style.top=r.top+'px';el.style.width=Math.max(2,r.width)+'px';el.style.height=Math.max(2,r.height)+'px'};` +
     `const cssPath=el=>{const parts=[];let cur=el;for(let d=0;cur&&cur.nodeType===1&&d<5;d++){let s=cur.tagName.toLowerCase();if(cur.id){s+='#'+cur.id.slice(0,40);parts.unshift(s);break}if(cur.classList&&cur.classList.length){s+='.'+[...cur.classList].slice(0,2).map(c=>c.slice(0,30)).join('.')}parts.unshift(s);cur=cur.parentElement}return parts.join(' > ').slice(0,200)};` +
     `const pct=(n,den)=>den>0?Math.max(0,Math.min(100,Math.round((n/den)*1000)/10)):0;` +
-    `const setAnnot=on=>{annotOn=on;dragStart=null;document.documentElement.style.cursor=on?'crosshair':'';if(on){if(!annotBox)annotBox=mkOverlay('__relay_annot_box');if(!annotDrag)annotDrag=mkOverlay('__relay_annot_drag')}else{if(annotBox)annotBox.style.display='none';if(annotDrag)annotDrag.style.display='none'}};` +
+    `const clearAnnot=()=>{dragStart=null;if(annotBox)annotBox.style.display='none';if(annotDrag)annotDrag.style.display='none'};` +
+    `const setAnnot=(on,clear)=>{annotOn=on;if(clear||!on)clearAnnot();document.documentElement.style.cursor=on?'crosshair':'';if(on){if(!annotBox)annotBox=mkOverlay('__relay_annot_box');if(!annotDrag)annotDrag=mkOverlay('__relay_annot_drag')}};` +
     `const pickTarget=(x,y)=>{const el=document.elementFromPoint(x,y);if(!el||el===annotBox||el===annotDrag||el===document.documentElement)return null;return el};` +
     `window.addEventListener('pointermove',e=>{if(!annotOn)return;if(dragStart){const l=Math.min(dragStart.x,e.clientX),t=Math.min(dragStart.y,e.clientY),w=Math.abs(e.clientX-dragStart.x),h=Math.abs(e.clientY-dragStart.y);if(w>=8||h>=8){if(annotBox)annotBox.style.display='none';if(annotDrag)boxRect(annotDrag,{left:l,top:t,width:w,height:h});return}}const el=pickTarget(e.clientX,e.clientY);if(el&&annotBox)boxRect(annotBox,el.getBoundingClientRect())},true);` +
-    `window.addEventListener('pointerdown',e=>{if(!annotOn||e.button!==0)return;e.preventDefault();e.stopPropagation();dragStart={x:e.clientX,y:e.clientY,el:pickTarget(e.clientX,e.clientY)}},true);` +
+    `window.addEventListener('pointerdown',e=>{if(!annotOn||e.button!==0)return;e.preventDefault();e.stopPropagation();clearAnnot();dragStart={x:e.clientX,y:e.clientY,el:pickTarget(e.clientX,e.clientY)}},true);` +
     `window.addEventListener('pointerup',e=>{if(!annotOn||!dragStart)return;e.preventDefault();e.stopPropagation();suppressClick=Date.now()+400;const st=dragStart;dragStart=null;const vw=Math.max(1,window.innerWidth||1),vh=Math.max(1,window.innerHeight||1);const l=Math.min(st.x,e.clientX),t=Math.min(st.y,e.clientY),w=Math.abs(e.clientX-st.x),h=Math.abs(e.clientY-st.y);if(w>=10&&h>=10){const els=[];try{for(const node of document.querySelectorAll('h1,h2,h3,h4,p,button,a,input,select,textarea,label,canvas,svg,table,section,li')){if(els.length>=5)break;const r=node.getBoundingClientRect();if(r.width<=0||r.height<=0)continue;if(r.right>=l&&r.left<=l+w&&r.bottom>=t&&r.top<=t+h){const txt=(node.innerText||node.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim().slice(0,50);els.push(cssPath(node)+(txt?' ("'+txt+'")':''))}}}catch{}post({type:'relay-widget-select',channel:CH,selection:{mode:'region',x:pct(l,vw),y:pct(t,vh),width:pct(w,vw),height:pct(h,vh),viewportWidth:vw,viewportHeight:vh,elements:els}});return}const el=st.el||pickTarget(e.clientX,e.clientY);if(!el)return;const r=el.getBoundingClientRect();if(annotBox)boxRect(annotBox,r);if(annotDrag)annotDrag.style.display='none';const txt=(el.innerText||el.getAttribute('aria-label')||'').replace(/\\s+/g,' ').trim().slice(0,160);const snip=(el.outerHTML||'').replace(/\\s+/g,' ').trim().slice(0,300);post({type:'relay-widget-select',channel:CH,selection:{mode:'element',selector:cssPath(el),tag:el.tagName.toLowerCase(),text:txt||undefined,snippet:snip||undefined,x:pct(r.left,vw),y:pct(r.top,vh),width:pct(r.width,vw),height:pct(r.height,vh),viewportWidth:vw,viewportHeight:vh}})},true);` +
     `window.addEventListener('click',e=>{if(annotOn||Date.now()<suppressClick){e.preventDefault();e.stopPropagation()}},true);` +
     `let lastH=0;const report=()=>{const h=Math.ceil(Math.max(document.documentElement?.scrollHeight||0,document.body?.scrollHeight||0));if(h>0&&Math.abs(h-lastH)>2){lastH=h;post({type:'relay-widget-height',channel:CH,height:h})}};` +
@@ -157,6 +160,61 @@ export function prepareWidgetHtml(
   return `<!doctype html><html><head>${injectedHead}</head><body>${sanitized}</body></html>`;
 }
 
+/** Validates and bounds an untrusted element/region selection payload from an iframe bridge. */
+export function parseRegionSelection(raw: unknown): WidgetRegionSelection | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const s = raw as Record<string, unknown>;
+  const mode = s.mode === 'element' || s.mode === 'region' ? s.mode : undefined;
+  const clampPct = (v: unknown) =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v * 10) / 10)) : undefined;
+  const x = clampPct(s.x);
+  const y = clampPct(s.y);
+  const width = clampPct(s.width);
+  const height = clampPct(s.height);
+  if (!mode || x === undefined || y === undefined || width === undefined || height === undefined) return undefined;
+  const strClip = (v: unknown, max: number) =>
+    typeof v === 'string' && v.trim()
+      ? v
+          .replace(/[\x00-\x1f\x7f]+/g, ' ')
+          .trim()
+          .slice(0, max)
+      : undefined;
+  const posInt = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(10_000, Math.round(v)) : undefined);
+  const elements = Array.isArray(s.elements)
+    ? s.elements
+        .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+        .slice(0, 5)
+        .map((item) =>
+          item
+            .replace(/[\x00-\x1f\x7f]+/g, ' ')
+            .trim()
+            .slice(0, 140),
+        )
+    : undefined;
+  const selector = strClip(s.selector, 200);
+  const tag = strClip(s.tag, 40);
+  const text = strClip(s.text, 160);
+  const snippet = strClip(s.snippet, 300);
+  const pathname = strClip(s.pathname, 200);
+  const viewportWidth = posInt(s.viewportWidth);
+  const viewportHeight = posInt(s.viewportHeight);
+  return {
+    mode,
+    ...(selector ? { selector } : {}),
+    ...(tag ? { tag } : {}),
+    ...(text ? { text } : {}),
+    ...(snippet ? { snippet } : {}),
+    ...(elements?.length ? { elements } : {}),
+    ...(pathname ? { pathname } : {}),
+    x,
+    y,
+    width,
+    height,
+    ...(viewportWidth ? { viewportWidth } : {}),
+    ...(viewportHeight ? { viewportHeight } : {}),
+  };
+}
+
 /** Validates an incoming `postMessage` payload from a mounted widget iframe. */
 export function parseWidgetBridgeMessage(data: unknown, expectedChannel: string): WidgetBridgeMessage | undefined {
   if (!data || typeof data !== 'object') return undefined;
@@ -180,48 +238,9 @@ export function parseWidgetBridgeMessage(data: unknown, expectedChannel: string)
       kind,
     };
   }
-  if (d.type === 'relay-widget-select' && d.selection && typeof d.selection === 'object') {
-    const s = d.selection as Record<string, unknown>;
-    const mode = s.mode === 'element' || s.mode === 'region' ? s.mode : undefined;
-    const clampPct = (v: unknown) =>
-      typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(100, Math.round(v * 10) / 10)) : undefined;
-    const x = clampPct(s.x);
-    const y = clampPct(s.y);
-    const width = clampPct(s.width);
-    const height = clampPct(s.height);
-    if (!mode || x === undefined || y === undefined || width === undefined || height === undefined) return undefined;
-    const strClip = (v: unknown, max: number) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : undefined);
-    const posInt = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(10_000, Math.round(v)) : undefined);
-    const elements = Array.isArray(s.elements)
-      ? s.elements
-          .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
-          .slice(0, 5)
-          .map((item) => item.trim().slice(0, 140))
-      : undefined;
-    const selector = strClip(s.selector, 200);
-    const tag = strClip(s.tag, 40);
-    const text = strClip(s.text, 160);
-    const snippet = strClip(s.snippet, 300);
-    const viewportWidth = posInt(s.viewportWidth);
-    const viewportHeight = posInt(s.viewportHeight);
-    return {
-      type: 'relay-widget-select',
-      channel: expectedChannel,
-      selection: {
-        mode,
-        ...(selector ? { selector } : {}),
-        ...(tag ? { tag } : {}),
-        ...(text ? { text } : {}),
-        ...(snippet ? { snippet } : {}),
-        ...(elements?.length ? { elements } : {}),
-        x,
-        y,
-        width,
-        height,
-        ...(viewportWidth ? { viewportWidth } : {}),
-        ...(viewportHeight ? { viewportHeight } : {}),
-      },
-    };
+  if (d.type === 'relay-widget-select') {
+    const selection = parseRegionSelection(d.selection);
+    if (selection) return { type: 'relay-widget-select', channel: expectedChannel, selection };
   }
   return undefined;
 }

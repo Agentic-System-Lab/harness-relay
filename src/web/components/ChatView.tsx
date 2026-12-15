@@ -542,8 +542,12 @@ export function ChatView({
   const [meetingSummaryToken, setMeetingSummaryToken] = useState(() => (openMeeting?.summarize ? openMeeting.token : 0));
   const [meetingJump, setMeetingJump] = useState<{ ms: number; token: number }>();
   const [attachFile, setAttachFile] = useState<{ file: File; token: number }>();
-  const [activeArtifactKey, setActiveArtifactKey] = useState<string | null>(null);
-  const activeArtifactMeta = useRef<{ key: string; groupKey: string; wasLatest: boolean } | null>(null);
+  const [activeArtifact, setActiveArtifact] = useState<{
+    key: string;
+    groupKey: string;
+    wasLatest: boolean;
+    knownLatestKey: string;
+  } | null>(null);
   const artifactDealt = useRef<{ convId: string; seen: DealtReplies } | null>(null);
 
   const artifacts = useMemo(
@@ -557,22 +561,29 @@ export function ChatView({
   );
 
   const closeArtifact = useCallback(() => {
-    activeArtifactMeta.current = null;
-    setActiveArtifactKey(null);
+    setActiveArtifact(null);
   }, []);
 
   const selectArtifact = useCallback(
     (key: string | null) => {
       if (!key) {
-        closeArtifact();
+        setActiveArtifact(null);
         return;
       }
-      setActiveArtifactKey(key);
       const ver = artifacts.byKey.get(key);
       const grp = ver ? artifacts.byGroup.get(ver.groupKey) : undefined;
-      activeArtifactMeta.current = ver && grp ? { key: ver.key, groupKey: grp.groupKey, wasLatest: grp.latest.key === ver.key } : null;
+      if (ver && grp) {
+        setActiveArtifact({
+          key: ver.key,
+          groupKey: grp.groupKey,
+          wasLatest: grp.latest.key === ver.key,
+          knownLatestKey: grp.latest.key,
+        });
+      } else {
+        setActiveArtifact({ key, groupKey: '', wasLatest: true, knownLatestKey: key });
+      }
     },
-    [artifacts, closeArtifact],
+    [artifacts],
   );
 
   const openArtifact = useCallback(
@@ -584,6 +595,17 @@ export function ChatView({
     },
     [selectArtifact],
   );
+
+  // Synchronously resolve the active key against the latest `artifacts` so the side panel never lags behind v2.
+  const activeArtifactKey = useMemo(() => {
+    if (!activeArtifact) return null;
+    if (!activeArtifact.groupKey) {
+      const ver = artifacts.byKey.get(activeArtifact.key);
+      if (ver) return ver.key;
+      return activeArtifact.key;
+    }
+    return followArtifactUpdate(activeArtifact, artifacts);
+  }, [activeArtifact, artifacts]);
 
   const artifactVersionsByMsg = useMemo(() => {
     const map = new Map<string, Map<string, { version: number; total: number }>>();
@@ -602,20 +624,31 @@ export function ChatView({
     return map;
   }, [artifacts]);
 
-  // When a newer version of the currently open artifact arrives, advance automatically (if viewing latest).
+  // Keep activeArtifact state aligned whenever a newer version arrives or the group disappears.
   useEffect(() => {
-    if (!activeArtifactMeta.current) return;
-    const next = followArtifactUpdate(activeArtifactMeta.current, artifacts);
-    if (!next) {
-      activeArtifactMeta.current = null;
-      setActiveArtifactKey(null);
+    if (!activeArtifact) return;
+    if (!activeArtifactKey) {
+      setActiveArtifact(null);
       return;
     }
-    const ver = artifacts.byKey.get(next);
+    const ver = artifacts.byKey.get(activeArtifactKey);
     const grp = ver ? artifacts.byGroup.get(ver.groupKey) : undefined;
-    activeArtifactMeta.current = ver && grp ? { key: ver.key, groupKey: grp.groupKey, wasLatest: grp.latest.key === ver.key } : null;
-    setActiveArtifactKey((cur) => (cur === next ? cur : next));
-  }, [artifacts]);
+    if (!ver || !grp) return;
+    const nextWasLatest = grp.latest.key === ver.key;
+    if (
+      activeArtifact.key !== ver.key ||
+      activeArtifact.groupKey !== grp.groupKey ||
+      activeArtifact.wasLatest !== nextWasLatest ||
+      activeArtifact.knownLatestKey !== grp.latest.key
+    ) {
+      setActiveArtifact({
+        key: ver.key,
+        groupKey: grp.groupKey,
+        wasLatest: nextWasLatest,
+        knownLatestKey: grp.latest.key,
+      });
+    }
+  }, [activeArtifact, activeArtifactKey, artifacts]);
 
   useEffect(() => {
     const currentConv = state.conv;
@@ -2458,6 +2491,7 @@ export function ChatView({
             key={JSON.stringify(appPreview.request)}
             convId={conv.id}
             target={appPreview}
+            agents={conv.agents}
             collapsed={previewHidden}
             onCollapse={setPreviewHidden}
             onResize={resizePreview}
@@ -2466,6 +2500,7 @@ export function ChatView({
               setPreviewHidden(false);
             }}
             onFeedback={onUseStep}
+            onSendMessage={connected ? (text) => send(text, []) : undefined}
           />
         </Deferred>
       )}

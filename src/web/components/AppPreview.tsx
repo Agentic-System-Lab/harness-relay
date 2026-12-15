@@ -1,13 +1,27 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { PREVIEW_NO_RECIPE, type AppPreviewRequest, type AppPreviewSession, type PreviewDockerView } from '../../shared/types';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  FILE_CHANGED,
+  PREVIEW_NO_RECIPE,
+  type AgentConfig,
+  type AppPreviewRequest,
+  type AppPreviewSession,
+  type FileListing,
+  type FilePreview,
+  type PreviewDockerView,
+} from '../../shared/types';
 import { api, ApiError } from '../api';
 import {
   NO_TERMINAL,
   PREVIEW_STEPS,
+  locatePreviewFolder,
   nextTerminalState,
   openPreviewTab,
+  pickPreviewEditFile,
+  previewAnnotationDraft,
+  previewEditDraft,
   previewErrorDraft,
   previewFrameError,
+  previewFrameSelect,
   previewStep,
   recordPreviewError,
   safePreviewSession,
@@ -18,14 +32,21 @@ import {
   type TerminalState,
 } from '../appPreview';
 import { STILL_WORKING_MS } from '../dialogs';
+import { editorText, isDirty, isSaveKey } from '../fileEdit';
+import { codeLanguage, joinPath, lineCount, parentPath } from '../files';
 import { useT } from '../i18n';
 import { isAppWindow } from '../update';
+import type { WidgetRegionSelection } from '../widget';
+import { CodeView } from './CodeView';
+import { CopyButton } from './CopyButton';
 import { Deferred, lazyPart } from './Deferred';
+import { MemberTagPicker } from './HtmlWidget';
 import { useDialog } from './useDialog';
 import { PreviewDockerDialog } from './PreviewDockerDialog';
 import { PanelDivider } from './PanelDivider';
 import { useAfter } from './useAfter';
 import '../dialogs.css';
+import '../generativeUi.css';
 
 // The publish dialog comes only when the user opens it.
 const PublishDialog = lazyPart(() => import('./PublishDialog').then((m) => m.PublishDialog));
@@ -39,14 +60,17 @@ const PreviewTerminal = lazyPart(() => import('./PreviewTerminal').then((m) => m
 export function AppPreview({
   convId,
   target,
+  agents = [],
   collapsed = false,
   onCollapse,
   onResize,
   onClose,
   onFeedback,
+  onSendMessage,
 }: {
   convId: string;
   target: PreviewSelection;
+  agents?: readonly AgentConfig[];
   /** Hidden: from the chat's header, or on a phone while the user edits a report. It keeps running. */
   collapsed?: boolean;
   onCollapse?: (hidden: boolean) => void;
@@ -54,11 +78,16 @@ export function AppPreview({
   onResize?: (width: number | undefined, final: boolean) => void;
   onClose: () => void;
   onFeedback: (text: string) => void;
+  onSendMessage?: (text: string) => Promise<boolean>;
 }) {
   const t = useT();
   const p = t.appPreview;
+  const g = t.generativeUi;
   const panel = useRef<HTMLElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
+  const annotInputRef = useRef<HTMLInputElement>(null);
+  const agentsRef = useRef(agents);
+  agentsRef.current = agents;
   const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 1100px)').matches);
   // Hidden, it keeps the frame and its backend state (on a phone, while the user edits a report).
   const hidden = collapsed;
@@ -74,6 +103,7 @@ export function AppPreview({
 
   const [mode, setMode] = useState<AppPreviewRequest['mode']>();
   const [folder, setFolder] = useState(target.folder);
+  const [entry, setEntry] = useState(target.request.entry);
   const pinnedFolder = useRef(target.folder);
   const [docker, setDocker] = useState<PreviewDockerView>();
   const [setupOpen, setSetupOpen] = useState(false);
@@ -98,7 +128,7 @@ export function AppPreview({
   const [held, setHeld] = useState(target.autoStart === false);
   // A container preview: its terminal, its page once it serves one, and the command it runs.
   const [term, setTerm] = useState<TerminalState>(NO_TERMINAL);
-  const [view, setView] = useState<'page' | 'terminal'>('terminal');
+  const [view, setView] = useState<'page' | 'terminal' | 'edit'>('page');
   const [framed, setFramed] = useState(false);
   const [commandLine, setCommandLine] = useState('');
   const [running, setRunning] = useState(false);
@@ -106,6 +136,30 @@ export function AppPreview({
   const [publishing, setPublishing] = useState(false);
   /** The page just opened: said for a moment (design §8.8, success in place). */
   const [openedNow, setOpenedNow] = useState(false);
+
+  // Pinpoint region/element selection & @Member tagging state.
+  const defaultTagged = () => (target.agentName && agentsRef.current.some((a) => a.name === target.agentName) ? [target.agentName] : []);
+  const [annotating, setAnnotating] = useState(false);
+  const [selection, setSelection] = useState<WidgetRegionSelection | null>(null);
+  const [annotNote, setAnnotNote] = useState('');
+  const [taggedMembers, setTaggedMembers] = useState<string[]>(defaultTagged);
+  const [sendingTag, setSendingTag] = useState(false);
+
+  // Live file editor state (backed by the safe Files API for the preview folder).
+  const [editPlace, setEditPlace] = useState<{ root: string; dir: string } | null | undefined>(undefined);
+  const [editSubdir, setEditSubdir] = useState('');
+  const [editListing, setEditListing] = useState<FileListing | null>(null);
+  const [editFile, setEditFile] = useState<string | undefined>(undefined);
+  const [filePreview, setFilePreview] = useState<FilePreview | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [editLoading, setEditLoading] = useState(false);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editProblem, setEditProblem] = useState<{ changed: boolean; message: string } | null>(null);
+  const [editSavedNow, setEditSavedNow] = useState(false);
+  const [editTouched, setEditTouched] = useState(false);
+  const [editNote, setEditNote] = useState('');
+  const [editReloadSeq, setEditReloadSeq] = useState(0);
+
   // A new preview, or none: the dialog was for the one before.
   useEffect(() => setPublishing(false), [session]);
 
@@ -116,13 +170,19 @@ export function AppPreview({
       if (error) {
         setProblems((old) => recordPreviewError(old, error));
         void api.appPreviewConsoleError(convId, session.id, error).catch(() => {});
+        return;
+      }
+      const picked = previewFrameSelect(event, frame.current?.contentWindow, session.origin);
+      if (picked) {
+        setSelection(picked);
+        setTimeout(() => annotInputRef.current?.focus(), 0);
       }
     };
     window.addEventListener('message', listen);
     return () => window.removeEventListener('message', listen);
-  }, [session]);
+  }, [convId, session]);
 
-  const change = async (start: boolean, quiet = false) => {
+  const change = async (start: boolean, quiet = false, stayInEdit = false) => {
     if (start && pending.current) return;
     if (start && !quiet) setHeld(false);
     looking.current?.abort();
@@ -147,6 +207,7 @@ export function AppPreview({
         if (operation.signal.aborted) return;
         pinnedFolder.current = resolved.folder;
         setFolder(resolved.folder);
+        setEntry(resolved.entry);
         setMode(resolved.mode);
         found = resolved.mode;
         // Opened by Relay itself, it found another way to run than the chat looked up (a Dockerfile
@@ -182,7 +243,7 @@ export function AppPreview({
         setProblems([]);
         setLoaded(false);
         setTerm(NO_TERMINAL);
-        setView('terminal');
+        if (!stayInEdit) setView(request.mode === 'container' ? 'terminal' : 'page');
         setFramed(false);
         setCommandLine('');
         terminalOutput.current = '';
@@ -227,6 +288,7 @@ export function AppPreview({
       if (operation.signal.aborted) return;
       pinnedFolder.current = resolved.folder;
       setFolder(resolved.folder);
+      setEntry(resolved.entry);
       setMode(resolved.mode);
     } catch (error) {
       if (!operation.signal.aborted) {
@@ -248,12 +310,28 @@ export function AppPreview({
   useEffect(() => {
     pinnedFolder.current = target.folder;
     setFolder(target.folder);
+    setEntry(target.request.entry);
     setMode(undefined);
     setDocker(undefined);
     setSetupOpen(false);
     setSession(undefined);
     setDetailsOpen(false);
     setHeld(target.autoStart === false);
+    setView('page');
+    setAnnotating(false);
+    setSelection(null);
+    setAnnotNote('');
+    setTaggedMembers(defaultTagged());
+    setEditPlace(undefined);
+    setEditSubdir('');
+    setEditListing(null);
+    setEditFile(undefined);
+    setFilePreview(null);
+    setEditDraft('');
+    setEditProblem(null);
+    setEditSavedNow(false);
+    setEditTouched(false);
+    setEditNote('');
     if (target.autoStart === false) void lookSelected.current();
     else void startSelected.current(true, target.auto);
     const release = () => {
@@ -317,7 +395,253 @@ export function AppPreview({
   const container = Boolean(session?.terminal);
   const broken = container && (term.phase === 'failed' || (term.phase === 'exited' && term.code !== 0));
   const issues = [failure, notice, ...problems, ...(broken ? [terminalTail(terminalOutput.current)] : [])].filter(Boolean);
-  const showPage = !container || view === 'page';
+  const showPage = view === 'page' && (!container || framed);
+  const showEdit = view === 'edit';
+  const canAnnotate = Boolean(session) && !busy && loaded && (!container || term.page);
+
+  // Sync host-toggled element/region annotation mode into the app preview iframe (origin-pinned).
+  const postAnnotate = (activeFlag: boolean, clearFlag: boolean) => {
+    if (!session || !loaded) return;
+    frame.current?.contentWindow?.postMessage({ type: 'relay-preview-annotate', active: activeFlag, clear: clearFlag }, session.origin);
+  };
+  useEffect(() => {
+    if (!session || !loaded) return;
+    postAnnotate(annotating && showPage, !annotating || !showPage);
+  }, [annotating, showPage, loaded, session]);
+
+  const stopAnnotating = () => {
+    setAnnotating(false);
+    setSelection(null);
+    setAnnotNote('');
+    postAnnotate(false, true);
+  };
+
+  const resetSelection = () => {
+    setSelection(null);
+    setAnnotNote('');
+    postAnnotate(true, true);
+  };
+
+  const toggleAnnotating = () => {
+    if (annotating) {
+      stopAnnotating();
+      return;
+    }
+    setView('page');
+    setSelection(null);
+    setAnnotNote('');
+    setTaggedMembers(defaultTagged());
+    setAnnotating(true);
+    postAnnotate(true, true);
+  };
+
+  // Esc exits region selection mode first without closing the preview dialog.
+  useEffect(() => {
+    if (!annotating) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        stopAnnotating();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [annotating, session, loaded]);
+
+  const toggleMember = (name: string) => {
+    setTaggedMembers((prev) => (prev.includes(name) ? prev.filter((m) => m !== name) : [...prev, name]));
+  };
+
+  const deliverToMembers = async (text: string): Promise<boolean> => {
+    if (onSendMessage) {
+      setSendingTag(true);
+      try {
+        return await onSendMessage(text);
+      } finally {
+        setSendingTag(false);
+      }
+    }
+    onFeedback(text);
+    return true;
+  };
+
+  const submitAnnotation = async () => {
+    if (!selection || sendingTag) return;
+    const where = folder || target.request.folder || '.';
+    const text = previewAnnotationDraft({
+      folder: where,
+      entry,
+      selection,
+      note: annotNote,
+      members: taggedMembers,
+      defaultPrompt: p.annotateDefaultPrompt,
+    });
+    const ok = await deliverToMembers(text);
+    if (ok) {
+      stopAnnotating();
+      if (narrow) onCollapse?.(true);
+    }
+  };
+
+  // Reset file-editor target whenever the previewed folder changes.
+  useEffect(() => {
+    setEditPlace(undefined);
+    setEditSubdir('');
+    setEditListing(null);
+    setEditFile(undefined);
+    setFilePreview(null);
+    setEditDraft('');
+    setEditProblem(null);
+    setEditSavedNow(false);
+    setEditTouched(false);
+  }, [convId, folder]);
+
+  // Resolve the preview folder inside the conversation's FileRoots when Edit view is opened.
+  useEffect(() => {
+    if (view !== 'edit' || !folder || editPlace !== undefined) return;
+    let live = true;
+    setEditLoading(true);
+    setEditProblem(null);
+    api
+      .listFiles(convId, 'cwd', '')
+      .then((listing) => {
+        if (!live) return;
+        setEditPlace(locatePreviewFolder(listing.roots, folder) ?? null);
+      })
+      .catch((e: Error) => {
+        if (!live) return;
+        setEditProblem({ changed: false, message: e.message });
+        setEditPlace(null);
+      })
+      .finally(() => {
+        if (live) setEditLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [view, convId, folder, editPlace]);
+
+  // List the current subfolder inside the preview folder.
+  useEffect(() => {
+    if (view !== 'edit' || !editPlace) return;
+    let live = true;
+    const dir = joinPath(editPlace.dir, editSubdir);
+    setEditLoading(true);
+    setEditProblem(null);
+    api
+      .listFiles(convId, editPlace.root, dir)
+      .then((listing) => {
+        if (!live) return;
+        setEditListing(listing);
+        setEditFile((cur) => {
+          if (cur && listing.entries.some((e) => e.kind === 'file' && e.name === cur)) return cur;
+          return pickPreviewEditFile(listing.entries, editSubdir === '' ? entry : undefined);
+        });
+      })
+      .catch((e: Error) => {
+        if (!live) return;
+        setEditListing(null);
+        setEditProblem({ changed: false, message: e.message });
+      })
+      .finally(() => {
+        if (live) setEditLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [view, convId, editPlace, editSubdir, entry, editReloadSeq]);
+
+  // Load the selected file's text + version for safe editing or read-only inspection.
+  useEffect(() => {
+    if (view !== 'edit' || !editPlace || !editFile) {
+      setFilePreview(null);
+      setEditDraft('');
+      return;
+    }
+    let live = true;
+    const relPath = joinPath(joinPath(editPlace.dir, editSubdir), editFile);
+    setEditLoading(true);
+    setEditProblem(null);
+    setEditTouched(false);
+    api
+      .previewFile(convId, editPlace.root, relPath)
+      .then((res) => {
+        if (!live) return;
+        setFilePreview(res);
+        setEditDraft(res.kind === 'text' ? editorText(res.text ?? '') : '');
+      })
+      .catch((e: Error) => {
+        if (!live) return;
+        setFilePreview(null);
+        setEditProblem({ changed: false, message: e.message });
+      })
+      .finally(() => {
+        if (live) setEditLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [view, convId, editPlace, editSubdir, editFile, editReloadSeq]);
+
+  useEffect(() => {
+    if (!editSavedNow) return;
+    const timer = setTimeout(() => setEditSavedNow(false), 2500);
+    return () => clearTimeout(timer);
+  }, [editSavedNow]);
+
+  const editOriginal = useMemo(() => (filePreview?.kind === 'text' ? editorText(filePreview.text ?? '') : ''), [filePreview]);
+  const editDirty = Boolean(filePreview?.kind === 'text' && isDirty(editOriginal, editDraft));
+  const canEditFile = Boolean(editListing?.writable && filePreview?.kind === 'text' && filePreview.version !== undefined);
+  const editRelPath = editFile ? joinPath(editSubdir, editFile) : undefined;
+  const editFullPath = editPlace && editFile ? joinPath(joinPath(editPlace.dir, editSubdir), editFile) : undefined;
+
+  const saveEdit = async (applyAndView: boolean) => {
+    if (!editPlace || !editFullPath || !canEditFile || !filePreview?.version || editSaving || !editDirty) return;
+    setEditSaving(true);
+    setEditProblem(null);
+    try {
+      const written = await api.saveFile(convId, {
+        root: editPlace.root,
+        path: editFullPath,
+        text: editDraft,
+        version: filePreview.version,
+      });
+      setFilePreview((cur) =>
+        cur ? { ...cur, text: editDraft, version: written.version, size: written.size, mtime: written.mtime } : cur,
+      );
+      setEditSavedNow(true);
+      setEditTouched(true);
+      if (applyAndView || mode === 'static') {
+        void change(true, false, !applyAndView);
+      }
+    } catch (e) {
+      const err = e as Error;
+      setEditProblem({ changed: err instanceof ApiError && err.code === FILE_CHANGED, message: err.message });
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const submitEditHandoff = async () => {
+    if (!editRelPath || sendingTag) return;
+    const where = folder || target.request.folder || '.';
+    const text = previewEditDraft({
+      folder: where,
+      file: editRelPath,
+      edited: editDraft,
+      saved: !editDirty,
+      note: editNote,
+      members: taggedMembers,
+      heading: p.editHandoffHeading,
+    });
+    const ok = await deliverToMembers(text);
+    if (ok) {
+      setEditNote('');
+      setEditTouched(false);
+      if (narrow) onCollapse?.(true);
+    }
+  };
   // Stopping: no step under way (its status says so).
   const step =
     phase === 'stopping'
@@ -405,9 +729,18 @@ export function AppPreview({
         <header className="drawer-head">
           <h2>{p.title}</h2>
           <DialogClose onClick={onClose} />
-          {/* Once the page shows (design §10.3): Refresh, Open in new window, Publish, in a row under the title. */}
+          {/* Once the page shows (design §10.3): Select region, Refresh, Open in new window, Publish, in a row under the title. */}
           {pageShown && session && (
             <div className="app-preview-toolbar">
+              <button
+                type="button"
+                className={`ghost small-button ui-annotate-toggle ${annotating ? 'on' : ''}`}
+                aria-pressed={annotating}
+                disabled={!canAnnotate}
+                onClick={toggleAnnotating}
+              >
+                {g.selectRegion}
+              </button>
               <button
                 type="button"
                 className="ghost small-button"
@@ -436,7 +769,7 @@ export function AppPreview({
             </div>
           )}
         </header>
-        {(collapsible || container) && (
+        {(collapsible || container || Boolean(folder)) && (
           <div className="app-preview-bar">
             {collapsible && (
               <button
@@ -453,27 +786,46 @@ export function AppPreview({
                 </span>
               </button>
             )}
-            {container && (
+            {(container || Boolean(folder)) && (
               <div className="segmented app-preview-views" role="radiogroup" aria-label={p.views}>
                 <button
                   type="button"
                   role="radio"
                   aria-checked={view === 'page'}
                   className={view === 'page' ? 'on' : ''}
-                  disabled={!framed}
+                  disabled={container && !framed}
                   onClick={() => setView('page')}
                 >
                   {p.page}
                 </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={view === 'terminal'}
-                  className={view === 'terminal' ? 'on' : ''}
-                  onClick={() => setView('terminal')}
-                >
-                  {p.terminal}
-                </button>
+                {container && (
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={view === 'terminal'}
+                    className={view === 'terminal' ? 'on' : ''}
+                    onClick={() => {
+                      if (annotating) stopAnnotating();
+                      setView('terminal');
+                    }}
+                  >
+                    {p.terminal}
+                  </button>
+                )}
+                {Boolean(folder) && (
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={view === 'edit'}
+                    className={view === 'edit' ? 'on' : ''}
+                    onClick={() => {
+                      if (annotating) stopAnnotating();
+                      setView('edit');
+                    }}
+                  >
+                    {p.edit}
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -627,6 +979,11 @@ export function AppPreview({
             </button>
           </div>
         )}
+        {annotating && showPage && !selection && (
+          <p className="muted small ui-annotate-hint" role="status">
+            {g.annotateHintHtml}
+          </p>
+        )}
         {session && (!container || framed) && (
           <iframe
             tabIndex={0}
@@ -640,6 +997,178 @@ export function AppPreview({
             referrerPolicy="no-referrer"
           />
         )}
+        {showEdit && (
+          <div className="app-preview-edit">
+            <div className="app-preview-edit-bar">
+              {editSubdir && (
+                <button
+                  type="button"
+                  className="ghost small-button"
+                  onClick={() => {
+                    setEditSubdir(parentPath(editSubdir));
+                    setEditFile(undefined);
+                  }}
+                >
+                  ↑ {p.upFolder}
+                </button>
+              )}
+              {editListing && (
+                <select
+                  className="app-preview-file-select"
+                  aria-label={p.editFileSelect}
+                  value={editFile ? `file:${editFile}` : ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val.startsWith('dir:')) {
+                      setEditSubdir(joinPath(editSubdir, val.slice(4)));
+                      setEditFile(undefined);
+                    } else if (val.startsWith('file:')) {
+                      setEditFile(val.slice(5));
+                    }
+                  }}
+                >
+                  {!editFile && <option value="">{editSubdir ? `${editSubdir}/` : p.editFileSelect}</option>}
+                  {editListing.entries
+                    .filter((entryItem) => entryItem.kind === 'dir' && !entryItem.link)
+                    .map((dirItem) => (
+                      <option key={`dir:${dirItem.name}`} value={`dir:${dirItem.name}`}>
+                        {dirItem.name}/
+                      </option>
+                    ))}
+                  {editListing.entries
+                    .filter((entryItem) => entryItem.kind === 'file')
+                    .map((fileItem) => (
+                      <option key={`file:${fileItem.name}`} value={`file:${fileItem.name}`}>
+                        {editSubdir ? `${editSubdir}/${fileItem.name}` : fileItem.name}
+                      </option>
+                    ))}
+                </select>
+              )}
+              <div className="app-preview-edit-status">
+                {filePreview?.kind === 'text' && <span className="muted small">{t.files.lines(lineCount(editDraft))}</span>}
+                {editDirty && <span className="ui-status-chip">{t.filesEdit.unsaved}</span>}
+                {editSavedNow && !editDirty && (
+                  <span className="ui-status-chip" role="status">
+                    {p.savedApplied}
+                  </span>
+                )}
+              </div>
+              {canEditFile && (
+                <>
+                  {editDirty && (
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      disabled={editSaving}
+                      onClick={() => {
+                        setEditDraft(editOriginal);
+                        setEditProblem(null);
+                      }}
+                    >
+                      {g.resetEdit}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="primary small-button"
+                    disabled={editSaving || !editDirty}
+                    onClick={() => void saveEdit(true)}
+                  >
+                    {editSaving ? t.filesEdit.saving : mode === 'static' || !mode ? p.saveAndApply : p.saveAndRebuild}
+                  </button>
+                </>
+              )}
+            </div>
+            {editProblem &&
+              (editProblem.changed && editFile ? (
+                <div className="warn-line file-editor-problem" role="alert">
+                  <span>{t.filesEdit.changed(editFile)}</span>
+                  <span className="file-editor-problem-actions">
+                    <CopyButton className="ghost small-button" label={t.filesEdit.copyMine} text={() => editDraft} />
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      onClick={() => {
+                        setEditProblem(null);
+                        setEditReloadSeq((n) => n + 1);
+                      }}
+                    >
+                      {t.common.reload}
+                    </button>
+                    <button type="button" className="ghost small-button" onClick={() => setEditProblem(null)}>
+                      {t.filesEdit.keepEditing}
+                    </button>
+                  </span>
+                </div>
+              ) : (
+                <p className="error-line small" role="alert">
+                  {editProblem.message}
+                </p>
+              ))}
+            {editListing && !editListing.writable && (
+              <div className="app-preview-edit-readonly" role="note">
+                <span className="muted">{editListing.readOnly || p.readOnlyNotice}</span>
+                {canAnnotate && (
+                  <button type="button" className="ghost small-button" onClick={toggleAnnotating}>
+                    {g.selectRegion}
+                  </button>
+                )}
+              </div>
+            )}
+            {editLoading ? (
+              <p className="muted small">{p.editLoading}</p>
+            ) : editPlace === null ? (
+              <p className="muted small">{p.editOutsideRoots}</p>
+            ) : !editFile ? (
+              <p className="muted small">{p.noEditableFiles}</p>
+            ) : canEditFile ? (
+              <textarea
+                className="ui-widget-editor"
+                value={editDraft}
+                onChange={(e) => {
+                  setEditDraft(e.target.value);
+                  setEditSavedNow(false);
+                }}
+                onKeyDown={(e) => {
+                  if (!isSaveKey(e)) return;
+                  e.preventDefault();
+                  void saveEdit(false);
+                }}
+                spellCheck={false}
+                aria-label={t.filesEdit.editorLabel(editFile)}
+              />
+            ) : filePreview?.kind === 'text' && filePreview.text !== undefined ? (
+              <div className="app-preview-edit-code">
+                <CodeView text={filePreview.text} language={codeLanguage(editFile)} />
+              </div>
+            ) : (
+              <p className="muted small">{p.cannotEditFile}</p>
+            )}
+            {canEditFile && editRelPath && (editDirty || editTouched) && (
+              <div className="ui-annotate-bar">
+                <MemberTagPicker agents={agents} selected={taggedMembers} onToggle={toggleMember} />
+                <div className="ui-annotate-row">
+                  <input
+                    type="text"
+                    className="ui-input"
+                    value={editNote}
+                    onChange={(e) => setEditNote(e.target.value)}
+                    placeholder={g.editNotePlaceholder}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        void submitEditHandoff();
+                      }
+                    }}
+                  />
+                  <button type="button" className="primary small-button" disabled={sendingTag} onClick={() => void submitEditHandoff()}>
+                    {g.sendToMember}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         {session?.terminal && (
           <Deferred inPage>
             <PreviewTerminal
@@ -651,6 +1180,57 @@ export function AppPreview({
               onEvent={(event) => setTerm((state) => nextTerminalState(state, event))}
             />
           </Deferred>
+        )}
+        {selection && showPage && (
+          <div className="ui-annotate-bar ui-annotate-panel-foot" role="region" aria-label={g.selectRegion}>
+            <div className="ui-annotate-bar-head">
+              <div className="ui-annotate-target">
+                <strong>{g.selectedTarget}</strong>{' '}
+                {selection.mode === 'element' ? (
+                  <>
+                    <code>{selection.selector || selection.tag}</code>
+                    {selection.text && <span className="muted small"> “{selection.text.slice(0, 60)}”</span>}
+                  </>
+                ) : (
+                  <span className="muted small">
+                    {g.regionCoords(
+                      selection.x,
+                      Math.min(100, Math.round((selection.x + selection.width) * 10) / 10),
+                      selection.y,
+                      Math.min(100, Math.round((selection.y + selection.height) * 10) / 10),
+                    )}
+                  </span>
+                )}
+                {selection.pathname && selection.pathname !== '/' && <span className="muted small"> · {selection.pathname}</span>}
+              </div>
+              <button type="button" className="ghost small-button" onClick={resetSelection}>
+                {g.reselect}
+              </button>
+            </div>
+            <MemberTagPicker agents={agents} selected={taggedMembers} onToggle={toggleMember} />
+            <div className="ui-annotate-row">
+              <input
+                ref={annotInputRef}
+                type="text"
+                className="ui-input"
+                value={annotNote}
+                onChange={(e) => setAnnotNote(e.target.value)}
+                placeholder={g.annotatePlaceholder}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void submitAnnotation();
+                  }
+                }}
+              />
+              <button type="button" className="primary small-button" disabled={sendingTag} onClick={() => void submitAnnotation()}>
+                {g.sendToMember}
+              </button>
+              <button type="button" className="ghost small-button" onClick={stopAnnotating}>
+                {t.common.cancel}
+              </button>
+            </div>
+          </div>
         )}
         {issues.length > 0 && (
           <div className="app-preview-problems">

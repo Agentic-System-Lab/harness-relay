@@ -316,7 +316,7 @@ function WidgetProblemsBar({
 }
 
 /** Toggleable Harness Relay `@Member` chips shared by Region Annotation and Manual Edit handoff. */
-function MemberTagPicker({
+export function MemberTagPicker({
   agents,
   selected,
   onToggle,
@@ -440,9 +440,10 @@ export function HtmlWidgetPanel({
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
 
-  // Load inline or file-backed HTML whenever the active artifact changes.
+  // Reset per-artifact transient UI state only when switching to another artifact version.
+  const agentsRef = useRef(agents);
+  agentsRef.current = agents;
   useEffect(() => {
-    setLoadError('');
     setProposed(null);
     setProblems([]);
     setZoom(100);
@@ -450,17 +451,18 @@ export function HtmlWidgetPanel({
     setAnnotNote('');
     setEditNote('');
     setDiagramDrag(null);
-    if (active?.agentName && agents.some((a) => a.name === active.agentName)) {
+    if (active?.agentName && agentsRef.current.some((a) => a.name === active.agentName)) {
       setTaggedMembers([active.agentName]);
     } else {
       setTaggedMembers([]);
     }
-    if (!active || active.kind !== 'html') {
+  }, [active?.key, active?.agentName]);
+
+  // Load file-backed HTML when an artifact uses `part.file` (inline HTML uses `active.code` directly with zero lag).
+  useEffect(() => {
+    setLoadError('');
+    if (!active || active.kind !== 'html' || active.code !== undefined) {
       setLoadedHtml(undefined);
-      return;
-    }
-    if (active.code !== undefined) {
-      setLoadedHtml(active.code);
       return;
     }
     if (!active.file) {
@@ -475,9 +477,9 @@ export function HtmlWidgetPanel({
     return () => {
       live = false;
     };
-  }, [convId, active?.key, active?.code, active?.file, active?.kind, active?.messageId, active?.agentName, agents]);
+  }, [convId, active?.key, active?.code, active?.file, active?.kind, active?.messageId]);
 
-  const baseSourceCode = active?.kind === 'html' ? loadedHtml : active?.code;
+  const baseSourceCode = active?.kind === 'html' ? (active.code ?? loadedHtml) : active?.code;
   const editedDraft = active && Object.hasOwn(edits, active.key) ? edits[active.key] : undefined;
   const sourceCode = editedDraft !== undefined ? editedDraft : baseSourceCode;
   const isEdited = editedDraft !== undefined && editedDraft !== baseSourceCode;
@@ -530,10 +532,24 @@ export function HtmlWidgetPanel({
     frameRef.current?.contentWindow?.postMessage({ type: 'relay-widget-theme', channel: channelId, tokens: readThemeTokens(dark) }, '*');
   }, [dark, channelId, srcdoc]);
 
+  const resetSelection = (keepAnnotating: boolean) => {
+    setSelection(null);
+    setAnnotNote('');
+    setDiagramDrag(null);
+    if (!keepAnnotating) setAnnotating(false);
+    frameRef.current?.contentWindow?.postMessage(
+      { type: 'relay-widget-annotate', channel: channelId, active: keepAnnotating, clear: true },
+      '*',
+    );
+  };
+
   // Sync annotation mode into the sandboxed HTML iframe.
   useEffect(() => {
     const activeInFrame = annotating && view === 'preview' && active?.kind === 'html';
-    frameRef.current?.contentWindow?.postMessage({ type: 'relay-widget-annotate', channel: channelId, active: activeInFrame }, '*');
+    frameRef.current?.contentWindow?.postMessage(
+      { type: 'relay-widget-annotate', channel: channelId, active: activeInFrame, clear: !activeInFrame },
+      '*',
+    );
   }, [annotating, view, active?.kind, channelId, srcdoc]);
 
   // Exit annotation mode on Escape key when panel has focus.
@@ -542,14 +558,12 @@ export function HtmlWidgetPanel({
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        setAnnotating(false);
-        setSelection(null);
-        setDiagramDrag(null);
+        resetSelection(false);
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [annotating]);
+  }, [annotating, channelId]);
 
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
@@ -692,29 +706,19 @@ export function HtmlWidgetPanel({
     });
   };
 
-  const submitAnnotation = async (sendNow: boolean) => {
+  const submitAnnotation = async () => {
     const draft = buildAnnotationText();
-    if (!draft) return;
-    if (sendNow && onSendMessage) {
-      setSendingTag(true);
-      try {
-        const ok = await onSendMessage(draft);
-        if (ok) {
-          setSelection(null);
-          setAnnotNote('');
-          setAnnotating(false);
-          if (narrow) onClose();
-        }
-      } finally {
-        setSendingTag(false);
+    if (!draft || !onSendMessage) return;
+    setSendingTag(true);
+    try {
+      const ok = await onSendMessage(draft);
+      if (ok) {
+        resetSelection(false);
+        if (narrow) onClose();
       }
-      return;
+    } finally {
+      setSendingTag(false);
     }
-    onPrefill?.(draft);
-    setSelection(null);
-    setAnnotNote('');
-    setAnnotating(false);
-    if (narrow) onClose();
   };
 
   const submitEditHandoff = async (sendNow: boolean) => {
@@ -899,13 +903,12 @@ export function HtmlWidgetPanel({
               className={`ghost small-button ui-annotate-toggle ${annotating ? 'on' : ''}`}
               aria-pressed={annotating}
               onClick={() => {
-                setAnnotating((on) => {
-                  if (on) {
-                    setSelection(null);
-                    setDiagramDrag(null);
-                  }
-                  return !on;
-                });
+                if (annotating) {
+                  resetSelection(false);
+                } else {
+                  setTaggedMembers(active.agentName && agents.some((a) => a.name === active.agentName) ? [active.agentName] : []);
+                  setAnnotating(true);
+                }
               }}
             >
               {g.selectRegion}
@@ -1138,14 +1141,14 @@ export function HtmlWidgetPanel({
             aria-label={g.annotatePanelLabel}
             onSubmit={(e) => {
               e.preventDefault();
-              void submitAnnotation(Boolean(onSendMessage));
+              void submitAnnotation();
             }}
           >
             <div className="ui-annotate-bar-head">
               <span className="ui-annotate-target ellipsis" title={activeSelectionSummary}>
                 <strong>{g.selectedTarget}</strong> <code>{activeSelectionSummary}</code>
               </span>
-              <button type="button" className="ghost small-button" onClick={() => setSelection(null)}>
+              <button type="button" className="ghost small-button" onClick={() => resetSelection(true)}>
                 {g.reselect}
               </button>
             </div>
@@ -1161,24 +1164,10 @@ export function HtmlWidgetPanel({
                 aria-label={g.annotatePlaceholder}
               />
               <div className="ui-card-tools">
-                {onPrefill && (
-                  <button type="button" className="ghost small-button" onClick={() => void submitAnnotation(false)}>
-                    {g.fillComposer}
-                  </button>
-                )}
-                {onSendMessage && (
-                  <button type="submit" className="primary small-button" disabled={sendingTag}>
-                    {sendingTag ? t.common.sending : g.sendToMember}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="ghost small-button"
-                  onClick={() => {
-                    setSelection(null);
-                    setAnnotating(false);
-                  }}
-                >
+                <button type="submit" className="primary small-button" disabled={sendingTag || !onSendMessage}>
+                  {sendingTag ? t.common.sending : g.sendToMember}
+                </button>
+                <button type="button" className="ghost small-button" onClick={() => resetSelection(false)}>
                   {t.common.cancel}
                 </button>
               </div>

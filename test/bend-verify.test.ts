@@ -53,6 +53,7 @@ import {
   STOP_HELD,
 } from '../src/shared/types';
 import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
+import { previewFrameError, previewFrameSelect } from '../src/web/appPreview';
 import { neverReviewed, nothingToReview, userMessages, userWords } from '../src/server/approvalReview';
 import {
   askersGoOn,
@@ -2440,6 +2441,33 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(uiMod.can_serve_widget_file!(false, true, true)).toBe(false);
     expect(uiMod.can_serve_widget_file!(true, false, true)).toBe(false);
     expect(uiMod.can_serve_widget_file!(true, true, false)).toBe(false);
+
+    // App preview bridge requires exact active frame + exact preview origin, and never auto-sends
+    const frame = {};
+    const origin = 'http://p-demo.localhost:8787';
+    for (const [tag, payload, parse] of [
+      ['PreviewError', { type: 'relay-preview-error', message: 'Boom' }, previewFrameError],
+      [
+        'PreviewSelect',
+        {
+          type: 'relay-preview-select',
+          selection: { mode: 'element', selector: 'h1#title', tag: 'h1', text: 'Hello', x: 5, y: 5, width: 40, height: 10 },
+        },
+        previewFrameSelect,
+      ],
+    ] as const) {
+      expect(uiMod.preview_bridge_auto_sends!({ $: tag })).toBe(false);
+      for (const sourceOk of [false, true]) {
+        for (const originOk of [false, true]) {
+          const accepted = parse(
+            { source: sourceOk ? frame : {}, origin: originOk ? origin : 'http://evil.localhost:8787', data: payload },
+            frame,
+            origin,
+          );
+          expect(Boolean(accepted)).toBe(uiMod.preview_bridge_accepts!(sourceOk, originOk));
+        }
+      }
+    }
   });
 
   it('matches focus reading: which replies fold, what a fold hides, what needs the user, the review summary, and reading', async () => {

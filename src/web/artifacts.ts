@@ -365,12 +365,15 @@ export function collectArtifacts(
 }
 
 /**
- * When the side panel is currently open on `current` (specifically on its group's previous latest
- * version), advances to the newly arrived latest version of that same group. If the user stepped
- * back to an earlier version manually, keeps their chosen version unless it disappeared.
+ * When the side panel is currently open on `current`, decides which version key it should show
+ * after `artifacts` updates:
+ * - If the group vanished (e.g. after edit/retry), returns `null` (close panel).
+ * - If `current.wasLatest` is true OR a brand-new latest version just arrived in this group
+ *   (`prevLatestKey` changed), advances immediately to `group.latest.key`.
+ * - Otherwise (user stepped back to an earlier version while no newer version arrived), keeps `current.key`.
  */
 export function followArtifactUpdate(
-  current: { key: string; groupKey: string; wasLatest: boolean } | null,
+  current: { key: string; groupKey: string; wasLatest: boolean; knownLatestKey?: string } | null,
   artifacts: ConversationArtifacts,
 ): string | null {
   if (!current) return null;
@@ -379,7 +382,8 @@ export function followArtifactUpdate(
     // Group vanished (e.g. after edit/retry): close cleanly.
     return null;
   }
-  if (current.wasLatest) return group.latest.key;
+  const newerArrived = current.knownLatestKey !== undefined && group.latest.key !== current.knownLatestKey;
+  if (current.wasLatest || newerArrived) return group.latest.key;
   return artifacts.byKey.has(current.key) ? current.key : group.latest.key;
 }
 

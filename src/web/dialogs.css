@@ -778,9 +778,74 @@
   margin: 6px 18px 12px;
 }
 
+.app-preview-edit {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.app-preview-edit-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.app-preview-file-select {
+  min-width: 140px;
+  max-width: 240px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
+.app-preview-edit-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.app-preview-edit-readonly {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.app-preview-edit-code {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.app-preview-edit-code pre {
+  margin: 0;
+}
+
 @media (pointer: coarse) {
   .app-preview-toolbar button,
-  .app-preview-docker button {
+  .app-preview-docker button,
+  .app-preview-edit-bar button,
+  .app-preview-file-select {
     min-height: 44px;
   }
 }

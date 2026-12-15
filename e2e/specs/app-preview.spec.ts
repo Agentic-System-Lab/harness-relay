@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '../fixtures';
 import {
@@ -46,8 +46,13 @@ test('Files previews a static site, rebuilds edits, stops it and copies errors t
   await expect(panel.getByRole('combobox')).toHaveCount(0);
   const frame = panel.frameLocator('iframe');
   await expect(frame.getByRole('heading')).toHaveText('First version');
-  // Its page open: the toolbar (Refresh, Open in new window, Publish), and the steps gone.
-  await expect(panel.locator('.app-preview-toolbar').getByRole('button')).toHaveText(['Refresh', 'Open in new window', 'Publish']);
+  // Its page open: the toolbar (Select region, Refresh, Open in new window, Publish), and the steps gone.
+  await expect(panel.locator('.app-preview-toolbar').getByRole('button')).toHaveText([
+    'Select region',
+    'Refresh',
+    'Open in new window',
+    'Publish',
+  ]);
   await expect(panel.locator('.preview-steps')).toHaveCount(0);
   const element = panel.locator('iframe');
   await expect(element).toHaveAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin');
@@ -599,21 +604,35 @@ test('users can manually edit an artifact live and select a region inside it to 
   await panel.getByRole('button', { name: 'Apply & preview' }).click();
   await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Fake canvas');
 
-  // 2. Pinpoint an element inside the HTML canvas, tag @Codex, and send directly to @Codex.
+  // 2. Pinpoint an element inside the HTML canvas, verify Reselect clears all selection boxes and no Fill input box button exists.
   await panel.getByRole('button', { name: 'Select region' }).click();
   await panel.frameLocator('iframe').getByRole('heading').click();
   const annotForm = panel.getByRole('form', { name: 'Tag a member for the selected region' });
   await expect(annotForm).toBeVisible();
   await expect(annotForm).toContainText('h1');
-  // Uncheck default @Claude and tag @Codex.
+  await expect(annotForm.getByRole('button', { name: 'Fill input box' })).toHaveCount(0);
+  await expect(panel.frameLocator('iframe').locator('#__relay_annot_box')).toBeVisible();
+
+  // Reselect clears both the annotation form and all highlight/selection boxes inside the iframe.
+  await annotForm.getByRole('button', { name: 'Reselect' }).click();
+  await expect(annotForm).toHaveCount(0);
+  await expect(panel.frameLocator('iframe').locator('#__relay_annot_box')).toBeHidden();
+  await expect(panel.frameLocator('iframe').locator('#__relay_annot_drag')).toBeHidden();
+
+  // Re-select, tag @Codex, and send a request that yields v2 -> right panel auto-syncs to v2!
+  await panel.frameLocator('iframe').getByRole('heading').click();
+  await expect(annotForm).toBeVisible();
   await annotForm.getByRole('button', { name: '@Claude' }).click();
   await annotForm.getByRole('button', { name: '@Codex' }).click();
-  await annotForm.getByRole('textbox').fill('Make this heading bold blue');
+  await annotForm.getByRole('textbox').fill('Make this heading bold blue e2e:canvas=v2');
   await annotForm.getByRole('button', { name: 'Send' }).click();
   await expect(annotForm).toHaveCount(0);
-  // Codex receives the tagged annotation and replies.
+  // Codex receives the tagged annotation, replies with v2, and the right side panel advances to v2 / 2 in sync.
   const codexReply = await finishedReply(page, 'Codex');
   await expect(codexReply).toContainText('Make this heading bold blue');
+  await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Fake canvas v2');
+  await expect(panel.getByRole('combobox', { name: 'Select version' }).locator('option:checked')).toContainText('v2 / 2');
+  await expect(panel.getByRole('button', { name: 'Next version' })).toBeDisabled();
 });
 
 function writeLockfile(folder: string) {
@@ -1012,4 +1031,71 @@ test('preview ignores proxy-injected Cloudflare beacon scripts while reporting r
   await expect(log).toContainText('Resource failed to load: <script> https://cdn.example.invalid/deck.js');
   await expect(log).toContainText('Resource failed to load: <img> ./missing.png');
   await expect(log).not.toContainText('cloudflareinsights');
+});
+
+test('user can edit files live inside App Preview and select a region to tag a team member', async ({ page, relay }) => {
+  const site = join(relay.workDir, 'live-site');
+  mkdirSync(site);
+  writeFileSync(join(site, 'index.html'), '<!doctype html><title>Live</title><h1 id="hero">Hello v1</h1><button id="cta">Launch</button>');
+  writeFileSync(join(site, 'style.css'), 'h1 { color: teal; }');
+
+  await openTeamChat(page, relay, [
+    { name: 'Claude', provider: 'claude' },
+    { name: 'Codex', provider: 'codex' },
+  ]);
+
+  await chooseChatAction(page, 'Files');
+  const files = page.getByRole('dialog', { name: 'Files' });
+  await files.getByRole('button', { name: 'live-site', exact: true }).click();
+  await files.getByRole('button', { name: 'Preview this folder' }).click();
+
+  const panel = page.getByLabel('App preview', { exact: true });
+  const frame = panel.frameLocator('iframe');
+  await expect(frame.locator('#hero')).toHaveText('Hello v1');
+
+  // 1. Live manual file edit: switch to Edit, modify index.html, save & refresh preview.
+  await panel.getByRole('radio', { name: 'Edit' }).click();
+  const editor = panel.locator('textarea.ui-widget-editor');
+  await expect(editor).toBeVisible();
+  await expect(editor).toHaveValue(/Hello v1/);
+  await editor.fill('<!doctype html><title>Live</title><h1 id="hero">Hello Edited</h1><button id="cta">Launch</button>');
+  await panel.getByRole('button', { name: 'Save & refresh' }).click();
+
+  // Preview refreshes automatically with the edited content and switches back to Page.
+  await expect(frame.locator('#hero')).toHaveText('Hello Edited');
+  expect(readFileSync(join(site, 'index.html'), 'utf8')).toContain('Hello Edited');
+
+  // 2. Pinpoint region selection + @Member tagging inside the App Preview iframe.
+  const selectBtn = panel.getByRole('button', { name: 'Select region' });
+  await expect(selectBtn).toBeEnabled();
+  await selectBtn.click();
+  await expect(selectBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel.locator('.ui-annotate-hint')).toBeVisible();
+
+  await frame.locator('#cta').click();
+  const annotBar = panel.locator('.ui-annotate-bar');
+  await expect(annotBar).toBeVisible();
+  await expect(annotBar).toContainText('button#cta');
+  // No "Fill input box" button in the region selection bar.
+  await expect(annotBar.getByRole('button', { name: 'Fill input box' })).toHaveCount(0);
+
+  // Clicking Reselect clears both the bar and every highlight box inside the preview iframe.
+  await annotBar.getByRole('button', { name: 'Reselect' }).click();
+  await expect(annotBar).toHaveCount(0);
+  await expect(frame.locator('#__relay_annot_box')).toBeHidden();
+  await expect(frame.locator('#__relay_annot_drag')).toBeHidden();
+
+  // Pick again, tag @Codex, add a note, and send directly to the member.
+  await frame.locator('#cta').click();
+  await expect(annotBar).toBeVisible();
+  await annotBar.getByRole('button', { name: '@Codex' }).click();
+  await annotBar.locator('input.ui-input').fill('Make this CTA wider');
+  await annotBar.getByRole('button', { name: 'Send', exact: true }).click();
+
+  // The routed message tags @Codex with <preview_annotation ...> and only Codex replies.
+  await expect(page.locator('.msg-user').last()).toContainText('@Codex Make this CTA wider');
+  await expect(page.locator('.msg-user').last()).toContainText('<preview_annotation');
+  await expect(replies(page, 'Codex')).toHaveCount(1);
+  await finishedReply(page, 'Codex');
+  await expect(replies(page, 'Claude')).toHaveCount(0);
 });

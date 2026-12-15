@@ -76,3 +76,21 @@ def can_serve_widget_file(
   within_size_cap: Bool
 ) -> Bool:
   Bool.and(is_html_ext, Bool.and(inside_root, within_size_cap))
+
+# App Preview injected bridge message types (`previewFrameError` / `previewFrameSelect` in src/web/appPreview.ts).
+type PreviewBridgeAction is Data:
+  PreviewError{}
+  PreviewSelect{}
+
+# The host accepts a preview bridge message ONLY from the active iframe with the exact preview origin.
+def preview_bridge_accepts(source_matches: Bool, origin_matches: Bool) -> Bool:
+  Bool.and(source_matches, origin_matches)
+
+# An app preview bridge can report bounded errors or a user-selected region for host annotation:
+# it NEVER auto-sends a chat message without an explicit user click outside the preview iframe.
+def preview_bridge_auto_sends(action: PreviewBridgeAction) -> Bool:
+  match action:
+    case PreviewError{}:
+      False{}
+    case PreviewSelect{}:
+      False{}

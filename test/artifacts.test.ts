@@ -136,10 +136,28 @@ describe('artifacts — collection, version grouping, SVG normalization, and aut
     const groupKey = col1.groups[0]!.groupKey;
 
     // Viewing latest (v1) when v2 arrives -> advances to v2
-    expect(followArtifactUpdate({ key: col1.groups[0]!.latest.key, groupKey, wasLatest: true }, col2)).toBe(col2.groups[0]!.latest.key);
+    expect(
+      followArtifactUpdate(
+        { key: col1.groups[0]!.latest.key, groupKey, wasLatest: true, knownLatestKey: col1.groups[0]!.latest.key },
+        col2,
+      ),
+    ).toBe(col2.groups[0]!.latest.key);
 
-    // Manually stepped back to v1 while v2 existed -> stays on v1 when v3 arrives
-    expect(followArtifactUpdate({ key: col1.groups[0]!.latest.key, groupKey, wasLatest: false }, col3)).toBe(col1.groups[0]!.latest.key);
+    // Manually stepped back to v1 while v2 already existed and NO newer version arrived -> stays on v1
+    expect(
+      followArtifactUpdate(
+        { key: col1.groups[0]!.latest.key, groupKey, wasLatest: false, knownLatestKey: col2.groups[0]!.latest.key },
+        col2,
+      ),
+    ).toBe(col1.groups[0]!.latest.key);
+
+    // Manually viewing v1 while v2 existed, then a brand-new v3 arrives -> advances to v3 so right panel stays synced with latest reply
+    expect(
+      followArtifactUpdate(
+        { key: col1.groups[0]!.latest.key, groupKey, wasLatest: false, knownLatestKey: col2.groups[0]!.latest.key },
+        col3,
+      ),
+    ).toBe(col3.groups[0]!.latest.key);
 
     // Group removed after edit/retry -> closes (returns null)
     const empty = collectArtifacts([], DEFAULTS);

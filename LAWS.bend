@@ -1841,6 +1841,18 @@ law widget_file_rejects_oversized:
   for root: Bool
   {GenUi.can_serve_widget_file(html, root, False{}) == False{} : Bool}
 
+law preview_bridge_never_auto_sends:
+  for action: GenUi.PreviewBridgeAction
+  {GenUi.preview_bridge_auto_sends(action) == False{} : Bool}
+
+law preview_bridge_requires_source:
+  for origin_ok: Bool
+  {GenUi.preview_bridge_accepts(False{}, origin_ok) == False{} : Bool}
+
+law preview_bridge_requires_origin:
+  for source_ok: Bool
+  {GenUi.preview_bridge_accepts(source_ok, False{}) == False{} : Bool}
+
 # --- 9. Meeting Notes & Voice Input (Local / Cloud) -------------------------
 
 law meeting_single_recording_lock:

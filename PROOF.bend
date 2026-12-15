@@ -2248,6 +2248,23 @@ def Laws.widget_file_rejects_oversized(html, root):
     case True{} True{}:
       {==}
 
+def Laws.preview_bridge_never_auto_sends(action):
+  match action:
+    case GenUi.PreviewError{}:
+      {==}
+    case GenUi.PreviewSelect{}:
+      {==}
+
+def Laws.preview_bridge_requires_source(origin_ok):
+  {==}
+
+def Laws.preview_bridge_requires_origin(source_ok):
+  match source_ok:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
 # --- 9. Meeting Notes & Voice Input (Local / Cloud) -------------------------
 
 def Laws.meeting_single_recording_lock():
