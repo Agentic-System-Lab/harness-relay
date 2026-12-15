@@ -15,7 +15,7 @@ import { enterSends, isTouchScreen } from '../chat';
 import { messageText, speaker } from '../copy';
 import { useT } from '../i18n';
 import { clip, plainLine } from '../plainText';
-import { revealMessage, revealQuote, replyElementId } from '../review';
+import { revealMessage, revealQuote, replyElementId, unfoldReply } from '../review';
 import { resolveSideFollowUpThread, threadsForMessage, type SideFollowUpTarget } from '../sideFollowUp';
 import { PROVIDER_COLOR, formatBytes, formatDuration, formatTokens, initials } from '../util';
 import { insertTranscript } from '../voice';
@@ -187,12 +187,15 @@ export function SideFollowUpPanel({
     if (narrow) onClose();
     if (kind === 'selection' && thread) {
       const host = document.getElementById(replyElementId(reply.id));
+      if (host) unfoldReply(host);
       const mark = host?.querySelector<HTMLElement>(`mark.side-follow-up-mark[data-thread-id="${CSS.escape(thread.id)}"]`);
       if (mark) {
         mark.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
-        mark.classList.remove('review-flash');
-        void mark.offsetWidth;
-        mark.classList.add('review-flash');
+        mark.classList.remove('flash');
+        requestAnimationFrame(() => {
+          mark.classList.add('flash');
+          setTimeout(() => mark.classList.remove('flash'), 1600);
+        });
         return;
       }
     }

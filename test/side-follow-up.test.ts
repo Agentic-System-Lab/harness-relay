@@ -28,7 +28,7 @@ import {
 } from '../src/web/sideFollowUp';
 import { SHARE_KEEP_BUTTONS, shareSideFollowUpPanel } from '../src/web/share';
 import { createApp } from '../src/server/app';
-import { attachmentsDir, sideAttachmentsDir } from '../src/server/attachments';
+import { attachmentsDir, sideAttachmentsDir, sideAttachmentsRoot } from '../src/server/attachments';
 import { Hub } from '../src/server/hub';
 import { ProviderService } from '../src/server/providers';
 import {
@@ -342,6 +342,8 @@ describe('side follow-up orchestrator, isolation, persistence, and HTTP API', ()
     fake.reply = () => 'Initial reply with alpha and beta.';
     await orchestrator.send(conv.id, 'Start');
     await finish(conv.id);
+    // Non-existent side root must not be added to protectedPaths (Linux sandboxes may refuse non-existent paths).
+    expect(calls.at(-1)!.protectedPaths ?? []).not.toContain(sideAttachmentsRoot(conv.id));
     const reply = agentMessages(conv)[0]!;
 
     fake.reply = () => 'First answer.';
@@ -429,6 +431,8 @@ describe('side follow-up orchestrator, isolation, persistence, and HTTP API', ()
     fake.reply = () => 'Initial reply for attachment test.';
     await orchestrator.send(conv.id, 'Start');
     await finish(conv.id);
+    // Non-existent side root must not be added to protectedPaths (Linux sandboxes may refuse non-existent paths).
+    expect(calls.at(-1)!.protectedPaths ?? []).not.toContain(sideAttachmentsRoot(conv.id));
     const reply = agentMessages(conv)[0]!;
 
     const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
@@ -485,13 +489,14 @@ describe('side follow-up orchestrator, isolation, persistence, and HTTP API', ()
     const reloaded = new Store(db).get(conv.id)!;
     expect(reloaded.sideFollowUps?.[0]?.messages[0]?.attachments?.map((a) => a.name)).toEqual(['screen.png', 'side-note.txt']);
 
-    // Main-chat turn does NOT receive the side attachments dir or names.
+    // Main-chat turn does NOT receive the side attachments dir or names, and protects existing side root on non-Windows.
     const beforeMain = calls.length;
     await orchestrator.send(conv.id, 'Main chat question');
     await finish(conv.id);
     for (const c of calls.slice(beforeMain)) {
       expect(c.attachmentsDir).not.toBe(sideDir);
       expect(c.prompt).not.toContain('side-note.txt');
+      if (process.platform !== 'win32') expect(c.protectedPaths).toContain(sideAttachmentsRoot(conv.id));
     }
 
     // Retrying the main reply removes the isolated side attachments directory from disk.

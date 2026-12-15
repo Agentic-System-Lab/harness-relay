@@ -13027,7 +13027,8 @@ export class Orchestrator {
       // Harness Relay's own sandbox, which takes every path as a name: a secret file under `[projectId]` itself.
       const literal = isOpenProvider(agent.provider);
       const denial = permission === 'full' || process.platform === 'win32' ? undefined : await this.projectDenials(conv, literal);
-      const sideDeny = permission === 'full' || process.platform === 'win32' ? [] : [sideAttachmentsRoot(conv.id)];
+      const sideRoot = sideAttachmentsRoot(conv.id);
+      const sideDeny = permission === 'full' || process.platform === 'win32' || !existsSync(sideRoot) ? [] : [sideRoot];
       const denied = [...(denial?.paths ?? []), ...sideDeny];
       // The project's folder, read as part of the project (never written: the team works in its worktree), where the
       // run's sandbox keeps its secret files from it whatever their spelling. The review is told only then.

@@ -7741,7 +7741,8 @@ summary + .checks-editor-body {
 
 /* A reply or review card the user jumped to from the other one. */
 .msg-agent.flash,
-.review-card.flash {
+.review-card.flash,
+mark.side-follow-up-mark.flash {
   border-radius: var(--radius);
   animation: review-flash 1.6s ease-out;
 }
