@@ -1006,7 +1006,7 @@ describe('sign-ins that fail', () => {
 });
 
 describe('a turn and the sign-in it replaces', () => {
-  it('gives no token to a member the server is not given to, nor to a CLI that takes no HTTP MCP server', async () => {
+  it('gives a token to Antigravity when granted, and none to a member the server is not given to', async () => {
     tools.saveServer('linear', {
       transport: 'http',
       url: fake.mcpUrl,
@@ -1015,17 +1015,16 @@ describe('a turn and the sign-in it replaces', () => {
       previousName: 'linear',
     });
     await signIn();
+    const agyOk = await mcp.forTurn(tools.forAgent({ provider: 'antigravity' }));
+    expect(agyOk.oauthServers).toHaveLength(1);
+    expect(agyOk.mcpServers[0]!.headers.Authorization).toMatch(/^Bearer /);
+    expect(agyOk.mcpServers[0]!.signedIn).toBe(true);
     now += 2 * 60 * MIN;
     fake.refreshAnswer = { status: 400, body: { error: 'invalid_grant' } };
     const before = tokenForms().length;
     const codex = await mcp.forTurn(tools.forAgent({ provider: 'codex' }));
     expect(codex.mcpServers).toEqual([]);
     expect(codex.oauthServers).toBeUndefined();
-    const agy = await mcp.forTurn(tools.forAgent({ provider: 'antigravity' }));
-    // Its CLI leaves HTTP servers out of its runs: no token, no refresh, no note.
-    expect(agy.oauthServers).toBeUndefined();
-    expect(agy.leftOut).toBeUndefined();
-    expect(agy.mcpServers[0]!.headers.Authorization).toBeUndefined();
     expect(tokenForms()).toHaveLength(before);
     expect(tools.view().mcpServers[0]!.oauth?.status).toBe('signed-in');
   });

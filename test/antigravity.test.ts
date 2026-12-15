@@ -1228,13 +1228,98 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
     await antigravityRunner.run(r.o);
     const opened = sent(r, 'session/new')!.params;
     expect(opened.additionalDirectories).toEqual(['/work/lib']);
-    // HTTP MCP servers only go to an agent that advertises them, which agy does not over ACP.
+    // HTTP MCP servers only go to an agent that advertises them (agy 1.5.6 did not; 1.5.30+ does),
+    // and leaving one out emits a user-visible notice so the drop is not silent.
     expect(opened.mcpServers).toEqual([{ name: 'docs', command: 'node', args: ['s.js'], env: [{ name: 'TOKEN', value: 't' }] }]);
+    expect(r.events.filter((e) => e.type === 'notice').map((e) => (e as { text: string }).text)).toEqual([expect.stringContaining('web')]);
     expect(sent(r, 'session/prompt')!.params.prompt).toEqual([
       expect.objectContaining({ type: 'text' }),
       { type: 'image', data: 'iVBORw==', mimeType: 'image/png' },
     ]);
     expect(r.events.filter((e) => e.type === 'text').map((e) => (e as { text: string }).text)).toEqual(['hello']);
+  });
+
+  it('sends HTTP MCP servers with their headers on session/new and session/resume when agy advertises mcpCapabilities.http', async () => {
+    const httpCaps = JSON.stringify({
+      loadSession: true,
+      promptCapabilities: { image: true },
+      sessionCapabilities: { resume: {} },
+      mcpCapabilities: { http: true },
+    });
+    const r = run(undefined, {
+      mcpServers: [
+        {
+          name: 'notion',
+          transport: 'http',
+          command: '',
+          args: [],
+          url: 'https://mcp.notion.com/mcp',
+          env: {},
+          headers: { Authorization: 'Bearer tok-1' },
+        },
+      ],
+    });
+    r.o.env.FAKE_AGY_CAPS = httpCaps;
+    await antigravityRunner.run(r.o);
+    expect(sent(r, 'session/new')!.params.mcpServers).toEqual([
+      { type: 'http', name: 'notion', url: 'https://mcp.notion.com/mcp', headers: [{ name: 'Authorization', value: 'Bearer tok-1' }] },
+    ]);
+    expect(r.events.filter((e) => e.type === 'notice')).toEqual([]);
+
+    const resumed = run(undefined, {
+      sessionId: 'sess-1',
+      mcpServers: [
+        {
+          name: 'notion',
+          transport: 'http',
+          command: '',
+          args: [],
+          url: 'https://mcp.notion.com/mcp',
+          env: {},
+          headers: { Authorization: 'Bearer tok-2' },
+        },
+      ],
+    });
+    resumed.o.env.FAKE_AGY_CAPS = httpCaps;
+    await antigravityRunner.run(resumed.o);
+    expect(sent(resumed, 'session/resume')!.params.mcpServers).toEqual([
+      { type: 'http', name: 'notion', url: 'https://mcp.notion.com/mcp', headers: [{ name: 'Authorization', value: 'Bearer tok-2' }] },
+    ]);
+    expect(resumed.events.filter((e) => e.type === 'notice')).toEqual([]);
+
+    // Older agy without mcpCapabilities.http on session/resume keeps stdio servers and notifies about omitted HTTP ones.
+    const older = run('resume', {
+      sessionId: 'sess-1',
+      mcpServers: [
+        { name: 'docs', transport: 'stdio', command: 'node', args: ['s.js'], url: '', env: {}, headers: {} },
+        {
+          name: 'notion',
+          transport: 'http',
+          command: '',
+          args: [],
+          url: 'https://mcp.notion.com/mcp',
+          env: {},
+          headers: { Authorization: 'Bearer tok-3' },
+        },
+      ],
+    });
+    await withLang('en', () => antigravityRunner.run(older.o));
+    expect(sent(older, 'session/resume')!.params.mcpServers).toEqual([{ name: 'docs', command: 'node', args: ['s.js'], env: [] }]);
+    expect(older.events.filter((e) => e.type === 'notice').map((e) => (e as { text: string }).text)).toEqual([
+      withLang('en', () => t().mcpHttpUnsupported('Antigravity', 'notion')),
+    ]);
+  });
+
+  it('asks before HTTP MCP tool calls below full access and allows them in full access', () => {
+    const mcpCall: AntigravityToolCall = {
+      name: 'mcp_notion_search',
+      kind: 'other',
+      title: 'Search Notion',
+      rawInput: { query: 'roadmap' },
+    };
+    expect(antigravityPermissionDecision('read-only', mcpCall, '/work/app', [])).toEqual({ run: 'ask' });
+    expect(antigravityPermissionDecision('edit', mcpCall, '/work/app', [])).toEqual({ run: 'ask' });
+    expect(antigravityPermissionDecision('full', mcpCall, '/work/app', [])).toEqual({ run: 'allow' });
   });
 
   it('puts the briefing on top of the prompt when agy does not take it in its system prompt', async () => {

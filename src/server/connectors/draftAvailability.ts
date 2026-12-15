@@ -11,7 +11,6 @@ import {
 import { belowFullAccessRefusal } from '../agents/open';
 import { openAgents } from '../agents/index';
 import { sandboxAvailable, type SandboxAvailability } from '../relaySandbox';
-import { NO_HTTP_MCP } from '../agents/acp';
 import { GATEWAY_FULL_ACCESS_ONLY, GATEWAY_OVER_HTTP } from '../gateway';
 import type { OAuthService } from '../oauth/service';
 import { agentFolderOptions } from '../protect';
@@ -102,7 +101,7 @@ export function draftAvailability(
     const official = (app: keyof typeof APP_SERVERS): Promise<DraftAppState> | DraftAppState => {
       const servers = tools.signedInAppServers(app);
       if (!servers.length) return 'needs-connection';
-      return assistant(servers.flat().filter((p) => !NO_HTTP_MCP.includes(p)));
+      return assistant(servers.flat());
     };
     const check = async (app: DraftApp): Promise<DraftAppState> => {
       switch (app) {

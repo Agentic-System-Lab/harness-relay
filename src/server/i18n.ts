@@ -1591,6 +1591,8 @@ const zhTW = {
   mcpLeftOutSignIn: (name: string, why: string) =>
     `這一輪沒有給 MCP 伺服器「${name}」：它的登入已經失效${why ? `（${why}）` : ''}。請到「設定 → 進階 → 工具庫 → MCP 伺服器」重新登入。`,
   mcpLeftOut: (name: string, why: string) => `這一輪沒有給 MCP 伺服器「${name}」：${why}`,
+  mcpHttpUnsupported: (cli: string, names: string) =>
+    `這一輪沒有給 HTTP MCP 伺服器（${names}）：目前安裝的 ${cli} 版本不支援透過 ACP 連線 HTTP MCP 伺服器，請更新 ${cli}。`,
   watchNoAccount: '找不到這個自動任務要檢查的郵件帳號：請到「設定 → App 連線 → 郵件」新增，或重新選一個',
   watchNoPassword: (name: string) => `讀不到郵件帳號「${name}」的密碼：請到「設定 → App 連線 → 郵件」重新輸入`,
   watchNoFolder: (folder: string, why: string) => `打不開資料夾「${folder}」：${why}`,
@@ -3541,6 +3543,8 @@ const en: ServerMessages = {
   mcpLeftOutSignIn: (name, why) =>
     `The MCP server "${name}" was left out of this turn: its sign-in no longer works${why ? ` (${why})` : ''}. Sign in to it again in Settings → Advanced → Tool library → MCP servers.`,
   mcpLeftOut: (name, why) => `The MCP server "${name}" was left out of this turn: ${why}`,
+  mcpHttpUnsupported: (cli, names) =>
+    `HTTP MCP server(s) left out of this turn (${names}): this ${cli} version does not support HTTP MCP servers over ACP. Update ${cli} to use them.`,
   watchNoAccount: 'The mail account this automation checks is gone: add one in Settings → Apps → Mail, or pick another',
   watchNoPassword: (name) => `The password of the mail account "${name}" cannot be read: type it again in Settings → Apps → Mail`,
   watchNoFolder: (folder, why) => `The folder "${folder}" cannot be opened: ${why}`,

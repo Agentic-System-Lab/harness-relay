@@ -1105,10 +1105,10 @@ function toolResult(r: GatewayResult): { content: unknown[]; isError: boolean } 
  * way: it takes only HTTP and SSE MCP servers over ACP ("Rejecting non-http/sse MCP server" in its log),
  * so the stdio program never reached it. The others stay as they are until the same check passes for them:
  * - Grok and Cursor pass it too, signed in (Grok in full access only, see `GATEWAY_SANDBOXED_MCP`), but
- *   start the stdio program for now. Antigravity (1.5.10) fails it: it writes an HTTP server's headers to
- *   its conversation database (`~/.gemini/antigravity-cli/conversations/<id>.db`), so it keeps the
- *   program, which is given the token file's path, never the token. Muse Code's is inconclusive: it
- *   opened no connection to the server without a prompt.
+ *   start the stdio program for now. Antigravity 1.5.10 failed it (writing an HTTP server's headers to
+ *   `~/.gemini/antigravity-cli/conversations/<id>.db`), while 1.5.30+ no longer persists them in that
+ *   database; it keeps the stdio program for now (like Cursor), which is given the token file's path,
+ *   never the token. Muse Code's is inconclusive: it opened no connection to the server without a prompt.
  * - Goose keeps the extensions a session was given, to start them again when it is loaded, in its
  *   session database: in its state folder, which its commands can read.
  * - OpenHands writes its MCP servers to `mcp.json` when it resumes a session.

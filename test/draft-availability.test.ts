@@ -182,8 +182,10 @@ describe('apps that can be selected in a new draft', () => {
     }
     settings.tools.ensureApp('notion');
     expect((await read('read-only', 'notion')).notion).toBe('needs-connection');
-    vi.spyOn(settings.tools, 'signedInAppServers').mockReturnValue([['antigravity']]);
+    vi.spyOn(settings.tools, 'signedInAppServers').mockReturnValue([[]]);
     expect((await read('edit', 'notion')).notion).toBe('needs-assistant');
+    vi.mocked(settings.tools.signedInAppServers).mockReturnValue([['antigravity']]);
+    expect((await read('edit', 'notion')).notion).toBe('ready');
     vi.mocked(settings.tools.signedInAppServers).mockReturnValue([['codex']]);
     expect((await read('edit', 'notion')).notion).toBe('ready');
   });

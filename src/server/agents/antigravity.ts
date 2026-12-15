@@ -1203,7 +1203,12 @@ async function antigravityTurn(o: RunOptions, runDir: string): Promise<RunResult
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
     });
     const caps = init?.agentCapabilities ?? {};
-    const mcpServers = acpMcpServers(o.mcpServers ?? [], Boolean(caps.mcpCapabilities?.http), 'antigravity');
+    const httpMcp = Boolean(caps.mcpCapabilities?.http);
+    const mcpServers = acpMcpServers(o.mcpServers ?? [], httpMcp, 'antigravity');
+    if (!httpMcp) {
+      const skipped = (o.mcpServers ?? []).filter((s) => s.transport === 'http' && !s.fallback).map((s) => s.name);
+      if (skipped.length) o.onEvent({ type: 'notice', text: t().mcpHttpUnsupported('Antigravity', skipped.join(', ')) });
+    }
     // The briefing goes into its system prompt when it says it takes one there, else on top of the prompt.
     const systemPrompt = Boolean(caps._meta?.antigravity?.systemPrompt?.append);
     const last = o.sessionId ? briefed.get(o.sessionId) : undefined;

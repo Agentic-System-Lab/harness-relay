@@ -1,6 +1,6 @@
 'use strict';
 /*
- * The fake Antigravity (`agy`, 1.5.6 as Harness Relay drives it): `agy acp` (ACP: sessions with the
+ * The fake Antigravity (`agy`, as Harness Relay drives it, including 1.5.30+ HTTP MCP): `agy acp` (ACP: sessions with the
  * briefing in `_meta.antigravity.systemPrompt.append`, config options `model`, `thought_level` and
  * `mode`, `session/request_permission` with allow-once and deny-once only, and `logout`),
  * `acp --login`, `--version`, `models`, `-p /skills|/hooks|/agents|/usage|/credits --output-format json`,
@@ -282,11 +282,12 @@ function agyStatic(argv) {
 
 // --- `agy acp` ------------------------------------------------------------------------------------
 
-/** What it says of itself at `initialize`: as agy 1.5.6 does (no `mcpCapabilities`: no HTTP MCP servers). */
+/** What it says of itself at `initialize`: as agy 1.5.30+ does (with `mcpCapabilities.http`). */
 const CAPABILITIES = {
   loadSession: true,
   promptCapabilities: { image: true, audio: false, embeddedContext: true },
   sessionCapabilities: { resume: {}, close: {}, load: {}, list: {}, additionalDirectories: {} },
+  mcpCapabilities: { http: true },
   auth: { logout: {} },
   _meta: { antigravity: { tier: true, systemPrompt: { append: true } } },
 };
