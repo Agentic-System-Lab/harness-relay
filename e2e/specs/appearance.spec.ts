@@ -130,7 +130,7 @@ test.describe('the guided tour', () => {
     await page.reload();
     await appShown(page);
     await expect(tour(page)).toHaveCount(0);
-    await expect(nudge(page)).toContainText('The guided tour has 7 topics you have not read. Take a look?');
+    await expect(nudge(page)).toContainText(`The guided tour has ${titles.length - 5} topics you have not read. Take a look?`);
   });
 
   test('asks on the home page about the topics left: Show me opens the first of them, Not now stops asking', async ({ page }) => {
@@ -184,7 +184,7 @@ test.describe('the guided tour', () => {
     await page.reload();
     await appShown(page);
     await expect(tour(page)).toHaveCount(0);
-    await expect(nudge(page)).toContainText('The guided tour has 11 topics you have not read. Take a look?');
+    await expect(nudge(page)).toContainText(`The guided tour has ${titles.length - 1} topics you have not read. Take a look?`);
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
     await expect(shown(page)).toHaveText('Get a member ready');
     await expect(checked(page)).toHaveText(['Meet Harness Relay', 'Get a member ready']);
@@ -206,7 +206,7 @@ test.describe('the guided tour', () => {
     });
     await page.reload();
     await appShown(page);
-    await expect(nudge(page)).toContainText('The guided tour has 10 topics you have not read.');
+    await expect(nudge(page)).toContainText(`The guided tour has ${titles.length - 2} topics you have not read.`);
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
     // Getting a member ready changed since: it tells of the lead member's long-term memory, suggestions and agent config, and Settings' search, now.
     await expect(shown(page)).toHaveText('Get a member ready');
@@ -218,6 +218,7 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('local or cloud voice input or attach files');
     await expect(listed(page, 'While the team works')).toContainText('Updated');
     await expect(listed(page, 'After a reply')).toContainText('Updated');
+    await expect(listed(page, 'Views & app previews')).not.toContainText('Updated');
     await expect(listed(page, 'Automations')).toContainText('Updated');
     await expect(listed(page, 'Labs')).not.toContainText('Updated');
     // Projects are new since then: unread, not updated.
@@ -230,9 +231,13 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('Long commands run as jobs that wake members.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
-    await expect(tour(page)).toContainText('interactive cards and canvases');
-    await expect(tour(page)).toContainText('/ picks skills, like harness-relay-doctor');
-    await expect(tour(page)).toContainText('Share a reply, or expand Question usage for cost');
+    await expect(tour(page)).toContainText('ask that member privately in a side panel');
+    await expect(tour(page)).toContainText('past follow-ups stay clickable, including on shared pages');
+    await expect(tour(page)).toContainText('/ picks skills; replies can hold cards');
+    // Views & app previews: dedicated topic for interactive views, SVGs, diagrams, live app previews, region tagging, and auto-refresh.
+    await listed(page, 'Views & app previews').click();
+    await expect(tour(page)).toContainText('interactive views, SVGs, diagrams, and live app previews');
+    await expect(tour(page)).toContainText('open previews refresh automatically');
     await listed(page, 'Common apps').click();
     await expect(tour(page)).toContainText('Add MCP servers, skills and memory in the tool library under Advanced.');
     await expect(tour(page).getByRole('link', { name: 'Open Apps' })).toHaveAttribute('href', /#\/settings\/apps$/);

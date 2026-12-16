@@ -18,7 +18,7 @@ export const grok: CliFacts = {
   testedOn: ['linux', 'win32'],
   unconfinedOn: ['win32'],
   listTool: 'list_dir',
-  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'echo e2e-approval' },
+  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'env echo e2e-approval' },
   decline: 'passed',
   readOnlyWriteAsks: true,
   // It asks, and its sandbox refuses the write even when the user allows it.

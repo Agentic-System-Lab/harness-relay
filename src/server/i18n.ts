@@ -1012,6 +1012,12 @@ const zhTW = {
   mediaNotFound: '找不到這個圖片、影片或音檔（只能顯示或播放資料夾裡的圖片、影片與音檔）',
   downloadNotFound: '找不到這個檔案（只能下載資料夾裡的檔案）',
   followUpUnavailable: '這則回覆目前無法追問。請重新選擇回覆或改問全隊。',
+  sideFollowUpUnavailable: '這則回覆目前無法開啟私下追問。',
+  sideFollowUpBusy: '這段追問正在回覆中，請等這一則完成或先停止。',
+  sideFollowUpEmpty: '請輸入想追問的問題。',
+  sideFollowUpTooLong: (max: number) => `追問內容不能超過 ${max} 個字元。`,
+  sideFollowUpInvalidQuote: '請選取一段有效的文字來追問。',
+  sideFollowUpNotFound: '找不到這段追問紀錄。',
   skillUnavailable:
     '這個技能現在無法使用：可能已被移除，或團隊正在回覆、正在等你回答，或還有訊息在佇列中等待。等團隊回覆完、佇列送出後，再用 / 重新選擇。',
   skillAloneRole: '你是這個對話唯一的成員，負責回答使用者在這裡提出的要求。',
@@ -1591,6 +1597,8 @@ const zhTW = {
   mcpLeftOutSignIn: (name: string, why: string) =>
     `這一輪沒有給 MCP 伺服器「${name}」：它的登入已經失效${why ? `（${why}）` : ''}。請到「設定 → 進階 → 工具庫 → MCP 伺服器」重新登入。`,
   mcpLeftOut: (name: string, why: string) => `這一輪沒有給 MCP 伺服器「${name}」：${why}`,
+  mcpHttpUnsupported: (cli: string, names: string) =>
+    `這一輪沒有給 HTTP MCP 伺服器（${names}）：目前安裝的 ${cli} 版本不支援透過 ACP 連線 HTTP MCP 伺服器，請更新 ${cli}。`,
   watchNoAccount: '找不到這個自動任務要檢查的郵件帳號：請到「設定 → App 連線 → 郵件」新增，或重新選一個',
   watchNoPassword: (name: string) => `讀不到郵件帳號「${name}」的密碼：請到「設定 → App 連線 → 郵件」重新輸入`,
   watchNoFolder: (folder: string, why: string) => `打不開資料夾「${folder}」：${why}`,
@@ -2929,6 +2937,12 @@ const en: ServerMessages = {
   mediaNotFound: "Image, video or audio file not found (only images, videos and audio in the chat's folders can be shown or played)",
   downloadNotFound: "File not found (only files in the chat's folders can be downloaded)",
   followUpUnavailable: 'That reply is unavailable for follow-up. Select a reply again or ask the whole team.',
+  sideFollowUpUnavailable: 'That reply is unavailable for a side follow-up.',
+  sideFollowUpBusy: 'This side follow-up is already answering. Wait for it to finish or stop it first.',
+  sideFollowUpEmpty: 'Enter a follow-up question first.',
+  sideFollowUpTooLong: (max: number) => `A side follow-up question can be at most ${max} characters.`,
+  sideFollowUpInvalidQuote: 'Select a valid passage of text to follow up on.',
+  sideFollowUpNotFound: 'Side follow-up thread not found.',
   skillUnavailable:
     'That skill cannot be used now: it may have been removed, the team is replying or waiting for your answer, or messages wait in the queue. Pick it again with / once the team is done and the queue is sent.',
   skillAloneRole: "You are this chat's only member, and you answer the user's requests here.",
@@ -3541,6 +3555,8 @@ const en: ServerMessages = {
   mcpLeftOutSignIn: (name, why) =>
     `The MCP server "${name}" was left out of this turn: its sign-in no longer works${why ? ` (${why})` : ''}. Sign in to it again in Settings → Advanced → Tool library → MCP servers.`,
   mcpLeftOut: (name, why) => `The MCP server "${name}" was left out of this turn: ${why}`,
+  mcpHttpUnsupported: (cli, names) =>
+    `HTTP MCP server(s) left out of this turn (${names}): this ${cli} version does not support HTTP MCP servers over ACP. Update ${cli} to use them.`,
   watchNoAccount: 'The mail account this automation checks is gone: add one in Settings → Apps → Mail, or pick another',
   watchNoPassword: (name) => `The password of the mail account "${name}" cannot be read: type it again in Settings → Apps → Mail`,
   watchNoFolder: (folder, why) => `The folder "${folder}" cannot be opened: ${why}`,

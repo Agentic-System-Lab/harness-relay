@@ -283,6 +283,7 @@
               <summary>Browse the files</summary>
               <ol>
                 <li><a href="#files" aria-label="Browse the files overview">Overview</a></li>
+                <li><a href="#interactive-views">Interactive views and diagrams</a></li>
                 <li><a href="#app-preview">Try an app the team made</a></li>
                 <li><a href="#app-publish">Publish an app</a></li>
               </ol>
@@ -646,6 +647,16 @@
             <li><b>Delete</b> (the bin on a row, before its size or arrow) deletes a file, or a folder with everything in it, once you agree. It cannot be undone; in a git repository, what was committed can be brought back with git.</li>
             <li>While the team writes in that folder, saving, uploading and deleting are refused until it is done (try again then), so each reply still shows only what its member changed. A member's own copy of the folder stays read-only: apply its result instead.</li>
           </ul>
+          <h3 id="interactive-views">Interactive views and diagrams</h3>
+          <p>
+            Single-file HTML canvases, standalone SVGs, and Mermaid diagrams from team replies open in a unified side panel
+            beside the chat (reopen any time from <b>⋯ → Views</b>). Switch between <b>Preview</b>, line-numbered
+            <b>View code</b>, and live <b>Edit</b> (with Reset and <code>@Member</code> handoff), step across versions
+            (<code>v1</code>, <code>v2</code>…) with automatic sync when a newer version arrives, test <b>Fit / Tablet / Mobile</b>
+            widths or diagram zoom, copy or download (HTML, SVG, or 2× PNG), and expand to <b>Fullscreen</b>. Click
+            <b>Point &amp; ask</b> to pick an element or drag a box and tag <code>@Member</code> directly (<b>Reselect</b> clears
+            all selection overlays); runtime or offline-isolation errors appear below with <b>Ask @Member to fix</b>.
+          </p>
           <h3 id="app-preview">Try an app the team made</h3>
           <p>Select an HTML page, a Node project’s <code>package.json</code>, or a <code>Dockerfile</code> or compose file and choose <b>Preview app</b>. The same button appears beside a file link in a reply. For a folder, choose <b>Preview this folder</b>. In parallel mode a reply opens the member’s own files.</p>
           <p>When a turn of the team changes files and makes or links an app, the panel opens by itself beside the conversation (not on a phone or tablet). A page or an npm project starts at once; a <code>Dockerfile</code> or compose app waits for <b>Start preview</b> unless the chat has Full access. Once the team has answered, a card after the last reply offers <b>Preview app</b>. For a new app that cannot run yet, the card says why instead, and <b>Ask @… to fix it</b> drafts a request to the member who wrote it. <b>⋯ → Preview</b> at the top right of the chat shows or hides the panel. <b>Open in new window</b>, under the panel's title, opens the page alone in a tab of its own (in the desktop app, a tab of your default browser). While a preview runs, its buttons fold into one row: click it to show them. Drag the line between the chat and the panel to resize them; a double-click puts the default width back.</p>
@@ -669,7 +680,7 @@
             </a>
             <figcaption>Choose Install Docker on the computer running Relay. The preview opens automatically when the engine is ready.</figcaption>
           </figure>
-          <p>Choose <b>Add errors to message</b> and describe what you clicked before sending. Agents in this conversation can also inspect the running preview read-only with <code>preview_observe</code> (status, snapshot version, recent logs, captured iframe console errors, and an optional read-only HTTP probe scoped strictly to this conversation’s preview, with secrets masked). Use <b>Refresh</b> to reload the app's page within its current run. After an edit, <b>Rebuild preview</b> loads a fresh copy. Reloading the Relay chat closes the preview. <b>Stop preview</b> closes the run and discards temporary backend data. Phones also need a <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#app-previews">dedicated HTTPS preview domain</a>.</p>
+          <p>Choose <b>Point &amp; ask</b> to click an element or drag a box on the running page and tag <code>@Member</code> directly with a note (<b>Reselect</b> clears the selection box); when the member finishes updating files in the open preview folder, the preview refreshes automatically (container previews below full access prompt you with <b>Rebuild preview</b> first). Switch to <b>Edit</b> to edit text files in writable preview folders and save to refresh or rebuild the preview right away, or hand your edits to a member (read-only folders and worktrees show read-only code and let you tag a member via <b>Point &amp; ask</b>). Choose <b>Add errors to message</b> and describe what you clicked before sending. Agents in this conversation can also inspect the running preview read-only with <code>preview_observe</code> (status, snapshot version, recent logs, captured iframe console errors, and an optional read-only HTTP probe scoped strictly to this conversation’s preview, with secrets masked). Use <b>Refresh</b> to reload the app's page within its current run. After an edit, <b>Rebuild preview</b> loads a fresh copy. Reloading the Relay chat closes the preview. <b>Stop preview</b> closes the run and discards temporary backend data. Phones also need a <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/remote-access.md#app-previews">dedicated HTTPS preview domain</a>.</p>
           <h3 id="app-publish">Publish an app</h3>
           <p>Once a preview works, <b>Publish</b> in the preview panel puts it online in your own free accounts: <a href="https://render.com">Render</a> runs the site or backend, and <a href="https://neon.com">Neon</a> keeps its PostgreSQL database. Set them up once in <b>Settings → Advanced → Publish to the cloud</b> with their API keys (step by step: <a href="#render-setup">Render</a>, <a href="#neon-setup">Neon</a>), and have the GitHub CLI (<code>gh</code>) signed in, as for sharing. Render builds each app from a private repository in your GitHub account, so let <a href="https://github.com/apps/render/installations/new">Render's GitHub app</a> access your repositories.</p>
           <figure class="doc-figure">
@@ -728,7 +739,9 @@
             The shared page opens with a bar that names the conversation, says when it was shared (<b>Shared on November
             29, 2026</b>, say) and that <b>This is a shared copy</b>. A card that was waiting for a decision shows in grey
             as <b>Was waiting for a decision</b>, and none of the page's buttons can be pressed: nothing on it is the
-            reader's to decide.
+            reader's to decide. Private side follow-ups attached to included replies still travel with the copy: the changed
+            follow-up history pill under a reply and any highlighted passage inside a reply can be clicked to open the
+            read-only side Q&amp;A drawer.
           </p>
           <p>
             Pasted in a chat app or a social network, the link shows a preview: the conversation's title, which agents

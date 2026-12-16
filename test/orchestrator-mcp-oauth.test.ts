@@ -2,8 +2,8 @@
  * A tool library HTTP MCP server's own sign-in in a turn (`McpOAuth.forTurn()` in the orchestrator's turn
  * setup): the member's run gets the server with an access token in its `Authorization` header, and one
  * whose sign-in no longer works is left out of the turn, with a note in the reply (the user's) and in the
- * briefing (the agent's), kept on a reply whose agent passed; a member whose CLI takes no HTTP server
- * (Antigravity) gets no refresh, note or briefing line; a note does not count as the agent's words when a
+ * briefing (the agent's), kept on a reply whose agent passed; Antigravity members receive OAuth tokens
+ * and refresh/left-out notices like other HTTP-MCP CLIs; a note does not count as the agent's words when a
  * resumed session fails and is started fresh. Against the stand-in MCP server and authorization server of
  * the MCP sign-in tests.
  *
@@ -74,7 +74,36 @@ describe("an MCP server's own sign-in in a turn", () => {
     expect(settings.tools.view().mcpServers[0]!.oauth?.status).toBe('reauth');
   });
 
-  it('keeps the note on a reply whose agent passed, and gives an Antigravity member no refresh, note or briefing line', async () => {
+  it('gives an Antigravity member a fresh OAuth access token and refreshes it on a later turn', async () => {
+    const server = await signedIn(['antigravity']);
+    const headers: Record<string, string>[] = [];
+    fake.inTurn = async (_name, o) => void headers.push(o.mcpServers?.find((s) => s.name === 'linear')?.headers ?? {});
+    const saved = runners.antigravity;
+    runners.antigravity = { ...runners.claude, provider: 'antigravity' };
+    try {
+      const conv = conversation({ mode: 'roundtable', permission: 'edit' });
+      conv.agents = [{ id: 'g', name: 'Gina', provider: 'antigravity', role: '' }];
+      store.saveMeta(conv);
+      await orchestrator.send(conv.id, 'first');
+      await finish(conv.id);
+      expect(calls[0]!.mcpServers).toEqual(['linear']);
+      expect(headers[0]!.Authorization).toMatch(/^Bearer mcp-access-/);
+      expect(auth!.accessTokens.get(headers[0]!.Authorization!.slice('Bearer '.length))).toBe(true);
+
+      // Force token refresh on the next turn: Antigravity refreshes and gets a new valid token.
+      settings.mcpOAuth.broker.forget(server.id);
+      await orchestrator.send(conv.id, 'second');
+      await finish(conv.id);
+      expect(calls[1]!.mcpServers).toEqual(['linear']);
+      expect(headers[1]!.Authorization).toMatch(/^Bearer mcp-access-/);
+      expect(headers[1]!.Authorization).not.toBe(headers[0]!.Authorization);
+      expect(auth!.requests.filter((r) => r.path === '/tenant/token' && r.body.includes('grant_type=refresh_token'))).toHaveLength(1);
+    } finally {
+      runners.antigravity = saved;
+    }
+  });
+
+  it('keeps the note on a reply whose agent passed, and notifies an Antigravity member without repeating the failed refresh', async () => {
     const server = await signedIn(['claude', 'antigravity']);
     auth!.refreshAnswer = { status: 400, body: { error: 'invalid_grant' } };
     settings.mcpOAuth.broker.forget(server.id);
@@ -92,9 +121,9 @@ describe("an MCP server's own sign-in in a turn", () => {
       const [alice, gina] = agentMessages(conv);
       expect(alice).toMatchObject({ passed: true, status: 'done' });
       expect(alice!.parts[0]).toMatchObject({ type: 'notice', text: expect.stringContaining('"linear" was left out of this turn') });
-      expect(gina!.parts.some((p) => p.type === 'notice')).toBe(false);
-      expect(calls.find((c) => c.name === 'Gina')!.systemPrompt).not.toContain('left out of this turn');
-      // One refresh, Alice's: none for Gina, whose CLI takes no HTTP MCP server.
+      expect(gina!.parts[0]).toMatchObject({ type: 'notice', text: expect.stringContaining('"linear" was left out of this turn') });
+      expect(calls.find((c) => c.name === 'Gina')!.systemPrompt).toContain('# Tool library: left out of this turn');
+      // One refresh, Alice's: it marked the server `reauth`, so Gina's turn does not retry it.
       expect(auth!.requests.filter((r) => r.path === '/tenant/token' && r.body.includes('grant_type=refresh_token'))).toHaveLength(1);
     } finally {
       runners.antigravity = saved;

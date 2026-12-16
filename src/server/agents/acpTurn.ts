@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { PROVIDER_LABEL, type Permission, type PlanEntry, type ToolCallKind } from '../../shared/types';
 import type { BackendRun } from '../backends';
 import { commandLine, isPublishCommand } from '../commands';
+import { allowReadOnlyCommand } from '../readOnlyCommand';
 import { t } from '../i18n';
 import { runProcess, tail } from '../process';
 import { RELAY_ROOT } from '../protect';
@@ -338,14 +339,27 @@ export type AcpDecision =
 /**
  * Whether a call the agent asks about runs under this permission without asking the user:
  * - full access: everything;
- * - read-only: reading, searching, thinking and the web; every edit and command asks;
+ * - read-only: reading, searching, thinking, the web, and pure file-reading shell commands
+ *   (`allowReadOnlyCommand`, inside the relay sandbox); every edit and other command asks;
  * - edit: everything but pushing and publishing (`isPublishCommand`), which asks.
  */
-export function acpPermissionDecision(permission: Permission, info: AcpCallInfo, cli: string): AcpDecision {
+export function acpPermissionDecision(
+  permission: Permission,
+  info: AcpCallInfo,
+  cli: string,
+  platform: NodeJS.Platform = process.platform,
+): AcpDecision {
   if (permission === 'full') return { allow: true };
   const what = info.title || info.tool || 'this tool call';
   if (permission === 'read-only') {
     if (READ_KINDS.has(info.kind) && !info.command) return { allow: true };
+    if (
+      info.kind === 'execute' &&
+      info.command &&
+      allowReadOnlyCommand({ command: info.command, sandboxed: true, shell: 'posix', platform })
+    ) {
+      return { allow: true };
+    }
     return {
       allow: false,
       reason:

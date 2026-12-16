@@ -19,13 +19,13 @@ export const antigravity: CliFacts = {
   testedOn: ['linux', 'win32'],
   // Its `list_dir` is of kind `read`, which the chat calls Read.
   listTool: 'Read',
-  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'echo e2e-approval' },
+  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'env echo e2e-approval' },
   decline: 'ends-turn',
   readOnlyWriteAsks: true,
   outsideWrite: { asks: true, writtenOnceAllowed: true },
   otherCwdWriteAsks: false,
-  // agy 1.5.6 does not say it takes HTTP MCP servers (no `mcpCapabilities`), so they are left out of its runs.
-  mcpHttp: false,
+  // agy 1.5.30+ advertises `mcpCapabilities.http`, so HTTP MCP servers reach its runs.
+  mcpHttp: true,
   images: true,
   // Medium is a thinking level of this model only: set once the model is.
   pickModel: { model: 'gemini-fake-flash', effort: 'medium' },

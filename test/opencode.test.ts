@@ -365,7 +365,6 @@ describe('OpenCode turns replayed from the real CLI', () => {
       await runTurn(r);
       expect(r.approvals).toEqual([
         { kind: 'edit', detail: '/home/user/project/notes.txt', reason: '/home/user/project/notes.txt', readOnlySandbox: true },
-        { kind: 'command', detail: 'ls -1', reason: 'ls -1', readOnlySandbox: true },
       ]);
       // Allowed once each; the write it asks the client to do is answered null and not done.
       const a = answers(r);
@@ -588,11 +587,14 @@ describe('OpenCode turns replayed from the real CLI', () => {
     expect(sent(r, 'session/prompt')).toEqual([]);
   });
 
-  it.skipIf(process.platform === 'win32')('read-only without asking the user (approvals refused): refused at once', async () => {
-    const r = turn('edit-mode-config', { permission: 'read-only' });
-    await runTurn(r);
-    expect(answers(r).map((x) => x.result?.outcome?.optionId)).toEqual(['reject', 'reject']);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'read-only without asking the user (approvals refused): writes refused at once, read-only shell command allowed',
+    async () => {
+      const r = turn('edit-mode-config', { permission: 'read-only' });
+      await runTurn(r);
+      expect(answers(r).map((x) => x.result?.outcome?.optionId)).toEqual(['reject', 'once']);
+    },
+  );
 
   it.skipIf(process.platform === 'win32')('stops: session/cancel, and the turn ends as stopped', async () => {
     const r = turn('cancel-then-next-prompt', { onEvent: (e) => (r.events.push(e), e.type === 'text' && r.abort.abort()) });

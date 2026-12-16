@@ -133,6 +133,8 @@ import {
   decodeAttachments,
   isInlineImage,
   safeFileName,
+  sideAttachmentPath,
+  sideAttachmentsDir,
   type AttachmentPart,
   type AttachmentUpload,
 } from './attachments';
@@ -3401,6 +3403,48 @@ export function createApp({
     return c.json({ ok: true, queued }, 202);
   });
 
+  // Private side follow-up on one finished agent reply (whole reply or selected text): never enters the main conversation.
+  app.post('/api/conversations/:id/side-follow-ups', async (c) => {
+    const b = await body<{
+      messageId?: unknown;
+      text?: unknown;
+      attachments?: AttachmentUpload[];
+      threadId?: unknown;
+      kind?: unknown;
+      quote?: unknown;
+      quoteOccurrence?: unknown;
+    }>(c);
+    if (typeof b.messageId !== 'string' || !b.messageId) throw new HttpError(400, t().sideFollowUpUnavailable);
+    if (b.text !== undefined && typeof b.text !== 'string') throw new HttpError(400, t().sideFollowUpEmpty);
+    if (b.threadId !== undefined && (typeof b.threadId !== 'string' || !b.threadId)) throw new HttpError(400, t().sideFollowUpNotFound);
+    if (b.kind !== undefined && b.kind !== 'message' && b.kind !== 'selection') throw new HttpError(400, t().invalidField('kind'));
+    if (b.quote !== undefined && typeof b.quote !== 'string') throw new HttpError(400, t().sideFollowUpInvalidQuote);
+    if (
+      b.quoteOccurrence !== undefined &&
+      (typeof b.quoteOccurrence !== 'number' || !Number.isSafeInteger(b.quoteOccurrence) || b.quoteOccurrence < 0)
+    ) {
+      throw new HttpError(400, t().invalidField('quoteOccurrence'));
+    }
+    const res = await orchestrator.sendSideFollowUp(c.req.param('id'), {
+      messageId: b.messageId,
+      text: typeof b.text === 'string' ? b.text : '',
+      ...(b.attachments !== undefined ? { attachments: b.attachments } : {}),
+      ...(b.threadId ? { threadId: b.threadId } : {}),
+      ...(b.kind ? { kind: b.kind } : {}),
+      ...(b.quote !== undefined ? { quote: b.quote } : {}),
+      ...(b.quoteOccurrence !== undefined ? { quoteOccurrence: b.quoteOccurrence } : {}),
+    });
+    return c.json({ ok: true, ...res }, 202);
+  });
+
+  // Stop an active private side follow-up turn.
+  app.post('/api/conversations/:id/side-follow-ups/:threadId/stop', (c) => {
+    const id = c.req.param('id');
+    getConv(id);
+    const stopped = orchestrator.stopSideFollowUp(id, c.req.param('threadId'));
+    return c.json({ ok: true, stopped });
+  });
+
   // The message box's `/` menu: the skills of the agents a message can be for (`Orchestrator.skillMenu()`).
   app.get('/api/conversations/:id/skills', async (c) => c.json(await orchestrator.skillMenu(getConv(c.req.param('id')).id)));
 
@@ -3454,15 +3498,28 @@ export function createApp({
   app.get('/api/conversations/:id/attachments/:attachmentId', async (c) => {
     const conv = getConv(c.req.param('id'));
     const id = c.req.param('attachmentId');
-    // Messages waiting in the queue show their files too.
-    const part = [...conv.messages, ...(conv.queue ?? [])]
+    // Messages waiting in the queue show their files too; private side follow-ups serve from their isolated thread folder.
+    let part = [...conv.messages, ...(conv.queue ?? [])]
       .flatMap((m) => m.parts)
       .find((p): p is AttachmentPart => p.type === 'attachment' && p.id === id);
+    let sideThreadId: string | undefined;
+    if (!part && conv.sideFollowUps?.length) {
+      for (const th of conv.sideFollowUps) {
+        const hit = th.messages.flatMap((m) => m.attachments ?? []).find((p) => p.id === id);
+        if (hit) {
+          part = hit;
+          sideThreadId = th.id;
+          break;
+        }
+      }
+    }
     if (!part) throw new HttpError(404, t().attachmentNotFound);
+    const rootDir = sideThreadId ? sideAttachmentsDir(conv.id, sideThreadId) : attachmentsDir(conv.id);
+    const filePath = sideThreadId ? sideAttachmentPath(conv.id, sideThreadId, part) : attachmentPath(conv.id, part);
     if (isFolderAttachment(part)) {
       let plan: ZipPlan | null;
       try {
-        plan = await zipPlan(join(attachmentsDir(conv.id), part.id), safeFileName(part.name));
+        plan = await zipPlan(join(rootDir, part.id), safeFileName(part.name));
       } catch {
         throw new HttpError(404, t().attachmentNotFound);
       }
@@ -3480,7 +3537,7 @@ export function createApp({
     }
     let data: Buffer;
     try {
-      data = await readFile(attachmentPath(conv.id, part));
+      data = await readFile(filePath);
     } catch {
       throw new HttpError(404, t().attachmentNotFound);
     }

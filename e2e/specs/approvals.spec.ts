@@ -212,7 +212,7 @@ test.describe('approvals', () => {
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'read-only' });
     await send(page, 'Start the job e2e:bgask');
     const card = page.getByRole('region', { name: '@Claude wants to run a command' });
-    await expect(card.locator('.approval-detail')).toContainText('echo e2e-approval');
+    await expect(card.locator('.approval-detail')).toContainText('env echo e2e-approval');
     // The turn has its reply meanwhile, and the request still waits for the user (Claude Code's input stays open).
     await expect(replies(page, 'Claude').last()).toContainText('Started a background job.');
     await page.waitForTimeout(1500);
@@ -236,12 +236,28 @@ test.describe('approvals', () => {
     const reply = await finishedReply(page, 'Claude');
     await expect(page.locator('.approval-card')).toHaveCount(0);
     const line = reply.locator('.approval-done.withdrawn');
-    await expect(line).toContainText('echo e2e-approval');
+    await expect(line).toContainText('env echo e2e-approval');
     await expect(line).toContainText('Withdrawn: the member stopped waiting for your answer, and an answer no longer reaches it');
     await expect(line).not.toContainText('Approved for you');
     await expect(line.locator('.approval-mark')).toHaveText('↩');
     await expect(reply).toContainText('It stopped waiting for an answer and decided by its own rule. The command ran: e2e-approval.');
     await expect(page.locator('.conv-item.active .conv-status', { hasText: 'Needs your decision' })).toHaveCount(0);
+  });
+
+  test('pure file-reading shell commands run without asking in read-only, edit, and Approve for me', async ({ page, relay }) => {
+    test.skip(process.platform === 'win32', 'POSIX read-only command auto-allow is disabled on Windows');
+    for (const settings of [
+      { permission: 'read-only' as const },
+      { permission: 'edit' as const },
+      { permission: 'edit' as const, approvals: 'auto' as const },
+    ]) {
+      await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], settings);
+      await send(page, 'Inspect without asking e2e:approve=readonly');
+      const reply = await finishedReply(page, 'Claude');
+      await expect(reply).toContainText('The command ran: e2e-approval.');
+      await expect(page.locator('.approval-card')).toHaveCount(0);
+      await expect(reply.locator('.approval-done')).toHaveCount(0);
+    }
   });
 
   test('a long command, once answered, shows its first line, how many lines follow and the answer, and opens to all of it', async ({

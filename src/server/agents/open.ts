@@ -338,9 +338,15 @@ export function startStateOver(ctx: Pick<OpenRunContext, 'o' | 'home'>, err: Err
  * and the lead agent's (designing, changing and reviewing) and the group sorter's (`homes`: each open
  * agent's home). A failure is logged.
  */
-export function removeConversationState(homes: readonly string[], conversationId: string, agentIds: readonly string[]): void {
+export function removeConversationState(
+  homes: readonly string[],
+  conversationId: string,
+  agentIds: readonly string[],
+  sideThreadIds: readonly string[] = [],
+): void {
   const keys = [
     ...agentIds.map((a) => stateKeys.member(conversationId, a)),
+    ...sideThreadIds.map((id) => stateKeys.sideFollowUp(conversationId, id)),
     stateKeys.lead(conversationId),
     stateKeys.revise(conversationId),
     stateKeys.sort(conversationId),

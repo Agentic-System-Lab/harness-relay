@@ -165,7 +165,7 @@ export function remarkRelay({
 }
 
 export const rehypePlugins: PluggableList = [
-  [rehypeHighlight, { detect: false, ignoreMissing: true, plainText: ['mermaid', 'math', 'relay-ui', 'relay-html'] }],
+  [rehypeHighlight, { detect: false, ignoreMissing: true, plainText: ['mermaid', 'math', 'svg', 'relay-ui', 'relay-html'] }],
   rehypeCellLabels,
 ];
 
@@ -195,7 +195,14 @@ export interface HtmlNode {
   type: string;
   tagName?: string;
   value?: string;
-  properties?: { className?: unknown; dataMedia?: unknown; dataFile?: unknown; dataAttachment?: unknown; dataLabel?: unknown };
+  properties?: {
+    className?: unknown;
+    dataMedia?: unknown;
+    dataFile?: unknown;
+    dataAttachment?: unknown;
+    dataLabel?: unknown;
+    dataThreadId?: unknown;
+  };
   children?: HtmlNode[];
 }
 

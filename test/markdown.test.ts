@@ -11,6 +11,7 @@ import {
   drawTree,
   findMentions,
   generativeUiFallbackSource,
+  svgSource,
   makeComponents,
   mathSource,
   mermaidSource,
@@ -251,6 +252,12 @@ describe('generative UI fallback blocks', () => {
       code: '<div>hi</div>',
     });
     expect(generativeUiFallbackSource(pre(['language-json'], '{"a":1}'))).toBeUndefined();
+
+    const svg = '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>';
+    expect(svgSource(pre(['language-svg'], svg))).toBe(svg);
+    expect(svgSource(pre(['language-xml'], `<?xml version="1.0"?>${svg}`))).toBe(`<?xml version="1.0"?>${svg}`);
+    expect(svgSource(pre(['language-xml'], '<note>plain xml</note>'))).toBeUndefined();
+    expect(svgSource(pre(['language-html'], svg))).toBeUndefined();
 
     const out = renderToStaticMarkup(
       createElement(

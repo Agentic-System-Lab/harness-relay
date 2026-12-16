@@ -24,7 +24,6 @@ import {
   type ToolLibraryView,
 } from '../shared/types';
 import { APP_SERVERS, isSlackMcp } from '../shared/apps';
-import { NO_HTTP_MCP } from './agents/acp';
 import type { McpServerSpec } from './agents/types';
 import type { Database } from './db';
 import { HttpError } from './errors';
@@ -805,10 +804,7 @@ export class ToolLibrary {
     const given = this.data.mcpServers.filter(
       (s) => (!s.app || s.oauth) && !this.unreadable.has(s.id) && on(toolKey('mcp', s.id), s.providers),
     );
-    // Not for a CLI that takes no HTTP MCP server (they are left out of its runs): no token, no refresh, no note.
-    const oauthServers = NO_HTTP_MCP.includes(agent.provider)
-      ? []
-      : given.filter((s) => s.transport === 'http' && s.oauth).map((s) => ({ name: s.name, id: s.id }));
+    const oauthServers = given.filter((s) => s.transport === 'http' && s.oauth).map((s) => ({ name: s.name, id: s.id }));
     const mcpServers = given.map<McpServerSpec>((s) => {
       const secrets = this.secrets.get(s.id) ?? { env: {}, headers: {} };
       return {

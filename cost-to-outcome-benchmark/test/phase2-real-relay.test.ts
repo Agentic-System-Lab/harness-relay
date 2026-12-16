@@ -153,10 +153,10 @@ rl.on('line', async (line) => {
     if (body && body.model) resolvedModel = body.model;
   }
 
-  // 2. Request a real approval via can_use_tool (read-safe Bash command inside workspace)
+  // 2. Request a real approval via can_use_tool (non-read-only Bash command that requires user approval)
   const reqId = 'perm_' + process.pid;
   const toolId = 'toolu_' + process.pid;
-  const bashInput = { command: 'echo phase2-check', description: 'Run workspace check' };
+  const bashInput = { command: 'npm test', description: 'Run workspace test suite' };
   out({
     type: 'assistant',
     session_id: sessionId,

@@ -492,8 +492,9 @@ function skillRule(o: Pick<RunOptions, 'nativeOff' | 'nativeItems'>): string | R
  * OpenCode's permission rules for the conversation's permission. Its own default allows nearly
  * everything; the last rule that matches wins, so `"*"` comes first.
  * - full access: everything allowed (so nothing asks, a subagent's requests included);
- * - read-only: reading, searching, the web and its to-do list run; every edit, command, MCP tool and
- *   folder outside the project asks (and Harness Relay decides: `acpPermissionDecision`);
+ * - read-only: reading, searching, the web and its to-do list run; edits, commands, MCP tools and
+ *   folders outside the project ask (and Harness Relay decides via `acpPermissionDecision`, letting pure
+ *   file-reading POSIX commands run without asking);
  * - edit: edits run too; every command asks, and Harness Relay lets all but pushing and publishing run.
  * Below full access its subagents (`task`) are off: their permission requests never reach the ACP
  * client (OpenCode only asks for the sessions ACP opened), so a subagent that had to ask would hang.

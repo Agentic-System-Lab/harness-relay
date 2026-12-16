@@ -9,6 +9,7 @@ import { converse, runProcess, runSync, tail } from '../process';
 import { agentProtectedReads, realPath } from '../protect';
 import { addUsageBuckets } from '../../shared/turnTelemetry';
 import type { MessageUsageBuckets } from '../../shared/types';
+import { allowReadOnlyCommand, extractCommandCwd } from '../readOnlyCommand';
 import { googleOwnModel } from '../roleGuides';
 import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_KEY_ONLY_ENV } from '../settings';
 import {
@@ -742,11 +743,12 @@ const isRead = (call: AntigravityToolCall) =>
 export type AntigravityDecision = { run: 'allow' } | { run: 'ask' } | { run: 'refuse'; reason: string };
 
 /**
- * Whether to approve a call Antigravity asks about under this permission. Below full access it runs
- * no command without asking (it has no sandbox Harness Relay uses), so the permission covers reads (but
- * of the protected paths, which are refused), web searches and fetches, and in edit mode writes in the
- * conversation's working directories (but where a write could change how agents run, which go to the
- * user). Commands, MCP tool calls and anything else go to the user.
+ * Whether to approve a call Antigravity asks about under this permission. Below full access it has no
+ * sandbox Harness Relay uses, so the permission covers reads (except protected paths, which are
+ * refused), web searches and fetches, workspace-contained pure file-reading POSIX shell commands
+ * (`allowReadOnlyCommand`, outside protected paths), and in edit mode writes in the conversation's
+ * working directories (except where a write could change how agents run, which go to the user). Other
+ * commands, MCP tool calls and anything else go to the user.
  */
 export function antigravityPermissionDecision(
   permission: Permission,
@@ -755,6 +757,9 @@ export function antigravityPermissionDecision(
   addDirs: readonly string[] = [],
   protectedPaths: readonly string[] = [],
   guard?: WriteGuard,
+  readDirs: readonly string[] = [],
+  attachmentsDir?: string,
+  platform: NodeJS.Platform = process.platform,
 ): AntigravityDecision {
   if (permission === 'full') return { run: 'allow' };
   // Every path it names: a move or a call with several locations is about all of them.
@@ -764,6 +769,28 @@ export function antigravityPermissionDecision(
   if (isWrite(call) && paths.some((path) => isGuarded(guard, resolve(cwd, path)))) return { run: 'refuse', reason: t().guardRefused };
   if (isWeb(call)) return { run: 'allow' };
   if (isRead(call)) return { run: 'allow' };
+  if (call.kind === 'execute' || call.name === 'run_command') {
+    const cmdLine = call.rawInput?.CommandLine;
+    const cmdAlt = call.rawInput?.command;
+    // Fail closed if both keys are present with conflicting values.
+    const conflict = cmdLine !== undefined && cmdAlt !== undefined && cmdLine !== cmdAlt;
+    const rawCmd = conflict ? undefined : (cmdLine ?? cmdAlt);
+    const command = typeof rawCmd === 'string' && rawCmd ? rawCmd : undefined;
+    if (
+      allowReadOnlyCommand({
+        command,
+        sandboxed: false,
+        shell: 'posix',
+        cwd,
+        commandCwd: extractCommandCwd(call.rawInput),
+        readRoots: [...addDirs, ...readDirs, ...(attachmentsDir ? [attachmentsDir] : [])],
+        protectedPaths,
+        platform,
+      })
+    ) {
+      return { run: 'allow' };
+    }
+  }
   if (permission === 'edit' && isWrite(call) && paths.length) {
     const fine = paths.every((path) => {
       const dir = [cwd, ...addDirs].find((d) => within(cwd, path, d));
@@ -1143,7 +1170,16 @@ async function antigravityTurn(o: RunOptions, runDir: string): Promise<RunResult
     if (method !== 'session/request_permission') throw new RpcError(-32601, `${method} is not supported`);
     const options: { optionId: string; kind: string }[] = Array.isArray(params?.options) ? params.options : [];
     const call = (params?.toolCall ?? {}) as AntigravityToolCall;
-    const verdict = antigravityPermissionDecision(o.permission, call, o.cwd, o.addDirs, protectedPaths, o.guard);
+    const verdict = antigravityPermissionDecision(
+      o.permission,
+      call,
+      o.cwd,
+      o.addDirs,
+      protectedPaths,
+      o.guard,
+      o.readDirs,
+      o.attachmentsDir,
+    );
     let decision: AcpDecision;
     let label = `${t().antigravityRefused}${t().antigravityEndsTurn}`;
     if (verdict.run === 'allow') decision = { allow: true };
@@ -1206,7 +1242,12 @@ async function antigravityTurn(o: RunOptions, runDir: string): Promise<RunResult
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
     });
     const caps = init?.agentCapabilities ?? {};
-    const mcpServers = acpMcpServers(o.mcpServers ?? [], Boolean(caps.mcpCapabilities?.http), 'antigravity');
+    const httpMcp = Boolean(caps.mcpCapabilities?.http);
+    const mcpServers = acpMcpServers(o.mcpServers ?? [], httpMcp, 'antigravity');
+    if (!httpMcp) {
+      const skipped = (o.mcpServers ?? []).filter((s) => s.transport === 'http' && !s.fallback).map((s) => s.name);
+      if (skipped.length) o.onEvent({ type: 'notice', text: t().mcpHttpUnsupported('Antigravity', skipped.join(', ')) });
+    }
     // The briefing goes into its system prompt when it says it takes one there, else on top of the prompt.
     const systemPrompt = Boolean(caps._meta?.antigravity?.systemPrompt?.append);
     const last = o.sessionId ? briefed.get(o.sessionId) : undefined;

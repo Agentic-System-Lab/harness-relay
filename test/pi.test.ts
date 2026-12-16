@@ -731,8 +731,9 @@ describe('Pi: the gate', () => {
     expect((await decide('read-only', 'grep', { pattern: 'a' })).decision).toEqual({ allow: true });
     expect((await decide('edit', 'bash', { command: 'npm test' })).decision).toEqual({ allow: true });
     expect((await decide('edit', 'mcp__x__y', {})).decision).toEqual({ allow: true });
-    // Read-only: a command is refused when the conversation refuses on its own…
-    const refused = await decide('read-only', 'bash', { command: 'ls' });
+    // Read-only: pure file-reading shell commands run in the relay sandbox; other commands are refused when the conversation refuses on its own…
+    if (process.platform !== 'win32') expect((await decide('read-only', 'bash', { command: 'ls' })).decision).toEqual({ allow: true });
+    const refused = await decide('read-only', 'bash', { command: 'touch x' });
     expect(refused.decision).toMatchObject({
       allow: false,
       reason: expect.stringMatching(/read-only/),

@@ -229,6 +229,8 @@ export type SteerTurn = (text: string) => Promise<boolean>;
 export const stateKeys = {
   /** A member of a conversation. */
   member: (conversationId: string, agentId: string): string => `conv.${conversationId}.${agentId}`,
+  /** An isolated side follow-up thread on a reply (never shares state or session with the main conversation). */
+  sideFollowUp: (conversationId: string, threadId: string): string => `side.${conversationId}.${threadId}`,
   /** The lead agent designing a conversation's team. */
   lead: (conversationId: string): string => `lead.${conversationId}`,
   /** The lead agent changing a conversation's team at the user's request. */

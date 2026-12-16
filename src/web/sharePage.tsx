@@ -5,9 +5,26 @@
 
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { PROVIDER_LABEL, SHARE_MAX_BYTES, type ChatMessage, type ReviewKind, type ShareFileRef } from '../shared/types';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import {
+  PROVIDER_LABEL,
+  SHARE_MAX_BYTES,
+  isFolderAttachment,
+  isInlineImage,
+  type ChatMessage,
+  type ReviewKind,
+  type ShareFileRef,
+  type SideFollowUpMessage,
+  type SideFollowUpThread,
+} from '../shared/types';
+import { api } from './api';
+import { formatBytes } from './util';
+import { remarkMath } from '../shared/math';
+import { sideFollowUpElementId, sideFollowUpShareThreads } from '../shared/sideFollowUp';
 import { Logo } from './components/Logo';
 import { LinkIcon } from './components/icons';
+import { rehypePlugins, remarkRelay } from './markdownPlugins';
 import type { Messages } from './i18n';
 import { markdownSettled } from './markdownGate';
 import { formulaOf, quoteFinder, replyElementId, reviewElementId } from './review';
@@ -38,6 +55,7 @@ import {
   shareQuotes,
   shareReviewLinks,
   shareRoleFolds,
+  shareSideFollowUpPanel,
   shareSummary,
 } from './share';
 
@@ -87,6 +105,10 @@ function toSpan(el: Element): void {
   const span = document.createElement('span');
   const cls = el.getAttribute('class');
   if (cls) span.className = cls;
+  const sideThread = el.getAttribute('data-side-follow-up-thread');
+  if (sideThread) span.setAttribute('data-side-follow-up-thread', sideThread);
+  const ariaLabel = el.getAttribute('aria-label');
+  if (sideThread && ariaLabel) span.setAttribute('aria-label', ariaLabel);
   span.append(...Array.from(el.childNodes));
   el.replaceWith(span);
 }
@@ -401,6 +423,155 @@ function linkReviewPoints(page: HTMLElement, messages: ChatMessage[], marked: Se
   }
 }
 
+/** Renders one side follow-up message's Markdown to static HTML (synchronous, no buttons/scripts, links sanitized via `anchorPlan`) for a shared page. */
+function renderStaticMarkdown(text: string, breaks: boolean, convId: string): string {
+  if (!text.trim()) return '';
+  const box = document.createElement('div');
+  const root = createRoot(box);
+  flushSync(() =>
+    root.render(
+      <div className="markdown">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, remarkMath, [remarkRelay, { mentions: [], breaks }]]}
+          rehypePlugins={rehypePlugins}
+          components={{
+            a: ({ href, children, className }) => (
+              <a href={href} className={className} target="_blank" rel="noopener noreferrer">
+                {children}
+              </a>
+            ),
+          }}
+        >
+          {text}
+        </ReactMarkdown>
+      </div>,
+    ),
+  );
+  mathAsMathml(box);
+  box.querySelectorAll('button, input, textarea, select, script, iframe').forEach((el) => el.remove());
+  // Enforce the exact same external-link policy as main shared messages (`anchorPlan`): local/app links become plain text.
+  for (const a of Array.from(box.querySelectorAll('a'))) {
+    const plan = anchorPlan(anchorOf(a, false), convId, []);
+    if (plan.as === 'link') {
+      a.setAttribute('href', plan.href);
+      a.setAttribute('target', '_blank');
+      a.setAttribute('rel', 'noopener noreferrer');
+    } else {
+      const span = document.createElement('span');
+      if (a.className) span.className = a.className;
+      span.append(...Array.from(a.childNodes));
+      a.replaceWith(span);
+    }
+  }
+  const html = box.innerHTML;
+  root.unmount();
+  return html;
+}
+
+function renderStaticSideAttachments(
+  convId: string,
+  files: NonNullable<SideFollowUpMessage['attachments']> | undefined,
+  t: Messages,
+): string {
+  if (!files?.length) return '';
+  const box = document.createElement('div');
+  const root = createRoot(box);
+  const images = files.filter((f) => isInlineImage(f.mimeType));
+  const others = files.filter((f) => !isInlineImage(f.mimeType));
+  flushSync(() =>
+    root.render(
+      <div className="msg-attachments">
+        {images.length > 0 && (
+          <div className="msg-images">
+            {images.map((f) => (
+              <img key={f.id} src={api.attachmentUrl(convId, f.id)} alt={f.name} />
+            ))}
+          </div>
+        )}
+        {others.map((f) => (
+          <span key={f.id} className="file-chip">
+            <span className="ellipsis">{f.name}</span>
+            <span className="muted">
+              {isFolderAttachment(f) ? t.composer.folderSize(f.files ?? 0, formatBytes(f.size)) : formatBytes(f.size)}
+            </span>
+          </span>
+        ))}
+      </div>,
+    ),
+  );
+  const html = box.innerHTML;
+  root.unmount();
+  return html;
+}
+
+/**
+ * Turns kept message-level follow-up pills and colored selection-follow-up `<mark>` spans into
+ * zero-JS `#side-follow-up-<id>` links and appends their `:target` side-drawer panels to `page`.
+ */
+function attachSideFollowUps(page: HTMLElement, convId: string | undefined, threads: readonly SideFollowUpThread[], t: Messages): void {
+  const byId = new Map(threads.map((th) => [th.id, th]));
+
+  // Message-level follow-up history buttons (preserved as <span class="msg-action follow-up-has-history"> by strip()).
+  page.querySelectorAll('span.follow-up-has-history[data-side-follow-up-thread]').forEach((span) => {
+    const threadId = span.getAttribute('data-side-follow-up-thread') ?? '';
+    if (!byId.has(threadId)) {
+      span.remove();
+      return;
+    }
+    const a = document.createElement('a');
+    a.className = `${span.className.replace(/\bactive\b/g, '').trim()} share-follow-up-link`;
+    a.setAttribute('href', `#${sideFollowUpElementId(threadId)}`);
+    const label = span.getAttribute('aria-label');
+    if (label) a.setAttribute('aria-label', label);
+    a.append(...Array.from(span.childNodes));
+    span.replaceWith(a);
+  });
+
+  // Colored selection-follow-up <mark> spans inside reply text.
+  page.querySelectorAll('mark.side-follow-up-mark[data-thread-id]').forEach((mark) => {
+    const threadId = mark.getAttribute('data-thread-id') ?? '';
+    mark.classList.remove('active');
+    mark.removeAttribute('role');
+    mark.removeAttribute('tabindex');
+    mark.removeAttribute('aria-label');
+    if (!byId.has(threadId)) {
+      // Unwrap highlight if its thread was excluded.
+      mark.replaceWith(...Array.from(mark.childNodes));
+      return;
+    }
+    if (mark.closest('a')) return;
+    const a = document.createElement('a');
+    a.className = 'share-follow-up-mark-link';
+    a.setAttribute('href', `#${sideFollowUpElementId(threadId)}`);
+    a.append(...Array.from(mark.childNodes));
+    mark.append(a);
+  });
+
+  // Append one zero-JS :target side panel per included thread.
+  for (const thread of threads) {
+    const resolvedConvId = convId ?? thread.conversationId;
+    const messagesHtml = thread.messages.map((m) => ({
+      role: m.role,
+      html: m.text ? renderStaticMarkdown(m.text, m.role === 'user', resolvedConvId) : '',
+      attachmentsHtml: m.role === 'user' ? renderStaticSideAttachments(resolvedConvId, m.attachments, t) : undefined,
+      status: m.status,
+      error: m.error,
+    }));
+    page.insertAdjacentHTML(
+      'beforeend',
+      shareSideFollowUpPanel({
+        thread,
+        messagesHtml,
+        badge: t.sideFollowUp.shareBadge,
+        selectedTextLabel: t.sideFollowUp.selectedText,
+        closeLabel: t.sideFollowUp.shareClose,
+        copyNote: t.share.page.copy,
+        stoppedNote: t.sideFollowUp.stopped,
+      }),
+    );
+  }
+}
+
 /** The messages a share holds, as ChatView shows them (each MessageItem is one element, in order); undefined when they cannot be told. */
 function shownItems(chat: HTMLElement, messages: ChatMessage[], upTo?: string): Element[] | undefined {
   const range = messagesUpTo(messages, upTo);
@@ -458,6 +629,7 @@ function encode(img: HTMLImageElement, step: { max: number; quality: number }): 
 export async function sharePage(o: {
   chat: HTMLElement;
   messages: ChatMessage[];
+  sideFollowUps?: readonly SideFollowUpThread[];
   title: string;
   upTo?: string;
   t: Messages;
@@ -505,6 +677,10 @@ export async function sharePage(o: {
   const room = strip(page, t, o.convId, o.files, rolesTooLong(copies, css, o.lang));
   // After strip(), which leaves links into the page as text.
   linkReviewPoints(page, range, marked);
+  const includedSideFollowUps = sideFollowUpShareThreads(o.sideFollowUps, new Set(range.map((m) => m.id)));
+  if (includedSideFollowUps.length || page.querySelector('.follow-up-has-history, mark.side-follow-up-mark')) {
+    attachSideFollowUps(page, o.convId, includedSideFollowUps, t);
+  }
   const limit = SHARE_MAX_BYTES - room;
 
   const now = new Date();

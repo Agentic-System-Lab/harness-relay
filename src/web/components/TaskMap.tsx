@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { dependsGraph } from '../../shared/taskDepends';
 import { TASK_CARD_STATUSES, type ConversationSummary, type TaskBoard, type TaskCardStatus } from '../../shared/types';
 import { useI18n } from '../i18n';
+import { scrollInContainer } from '../scroll';
 import { boardProgress, cardsByThread, previewCardCount, taskDecision, taskFinished } from '../taskGroups';
 import {
   hasUnshared,
@@ -161,7 +162,7 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
     const el = details.current;
     if (!el) return;
     if (then === 'focus') el.querySelector<HTMLElement>('.task-thread-title')?.focus();
-    else if (then === 'show') (el.querySelector('.task-thread') ?? el).scrollIntoView({ block: 'nearest', behavior: motion() });
+    else if (then === 'show') scrollInContainer(el.querySelector('.task-thread') ?? el, { block: 'nearest', behavior: motion() });
   }, [chosen]);
   // Whether the press that ends in a click was a finger's (or a pen's), not a mouse's; a key's click has none.
   const tapped = useRef(false);

@@ -284,6 +284,60 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
     </svg>
   ),
 
+  // Interactive views and app previews beside the chat: a side panel with tabs, a highlighted region
+  // tagged to a member, and a live update check.
+  previews: () => (
+    <svg viewBox="0 0 400 280" focusable="false">
+      {/* Left: chat conversation with two members */}
+      <g className="enter">
+        <rect className="tour-art-card surface" x="20" y="28" width="132" height="58" rx="12" />
+        <circle cx="42" cy="49" r="8" fill="var(--claude)" />
+        <rect className="line" x="58" y="45" width="76" height="7" rx="3.5" />
+        <rect className="line faint" x="34" y="66" width="102" height="7" rx="3.5" />
+      </g>
+      <g className="enter" style={at(0.35)}>
+        <rect className="tour-art-card" x="20" y="102" width="132" height="64" rx="12" />
+        <circle cx="42" cy="124" r="8" fill="var(--codex)" />
+        <rect className="line" x="58" y="120" width="68" height="7" rx="3.5" />
+        <rect className="line faint" x="34" y="142" width="96" height="7" rx="3.5" />
+      </g>
+      {/* Connector from chat to side preview panel */}
+      <path className="edge" pathLength={1} d="M156 134H180" style={at(0.55)} />
+      {/* Right: unified preview / edit side panel */}
+      <g className="enter" style={from(0.5, 'translateX(10px)')}>
+        <rect className="tour-art-card" x="184" y="20" width="196" height="240" rx="14" />
+        {/* Panel segmented toolbar pills */}
+        <rect className="line" x="198" y="34" width="38" height="12" rx="6" />
+        <rect className="line faint" x="242" y="34" width="38" height="12" rx="6" />
+        <rect className="line faint" x="286" y="34" width="38" height="12" rx="6" />
+        <path className="divider" d="M196 56h172" />
+        {/* Preview canvas content */}
+        <rect className="tour-art-card surface" x="198" y="68" width="168" height="122" rx="10" />
+        <rect className="line" x="212" y="84" width="84" height="9" rx="4.5" />
+        <rect className="line faint" x="212" y="102" width="136" height="7" rx="3.5" />
+        <rect className="line faint" x="212" y="118" width="108" height="7" rx="3.5" />
+        {/* Highlighted region selection box */}
+        <rect
+          x="210"
+          y="138"
+          width="92"
+          height="36"
+          rx="6"
+          fill="color-mix(in srgb, var(--info) 16%, transparent)"
+          stroke="var(--info)"
+          strokeWidth="2"
+          strokeDasharray="4 3"
+        />
+        <rect className="line" x="222" y="152" width="68" height="8" rx="4" />
+        {/* Member tag bar at bottom of panel */}
+        <rect className="tour-art-card surface" x="198" y="202" width="168" height="44" rx="10" />
+        <circle cx="218" cy="224" r="8" fill="var(--codex)" />
+        <rect className="line" x="234" y="220" width="82" height="8" rx="4" />
+      </g>
+      <Check cx={354} cy={224} r={13} start={1.25} />
+    </svg>
+  ),
+
   // A task group: three chats, each with its own member, passing a message between them, and the board
   // they share, a card moving into its last column.
   tasks: () => (

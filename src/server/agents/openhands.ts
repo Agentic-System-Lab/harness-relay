@@ -787,7 +787,13 @@ export function openhandsCallInfo(call: OpenhandsCall): Partial<AcpCallInfo> & {
   const path = typeof input.path === 'string' ? input.path : call.locations?.find((l) => typeof l?.path === 'string')?.path;
   switch (input.kind) {
     case 'TerminalAction':
-      return { kind: 'execute', tool: 'terminal', command: commandLine(input.command) ?? '', ...(title ? { title } : {}) };
+      // `is_input: true` sends stdin into an already-running terminal session, never a standalone read-only command.
+      return {
+        kind: input.is_input === true ? 'other' : 'execute',
+        tool: 'terminal',
+        command: commandLine(input.command) ?? '',
+        ...(title ? { title } : {}),
+      };
     case 'FileEditorAction':
       return {
         kind: (input.editor_command ?? input.command) === 'view' ? 'read' : 'edit',
@@ -940,7 +946,11 @@ const UNKNOWN_REASON =
  * request whose calls cannot be told (it came without the calls announced before it, as for an action
  * left from an earlier turn, or those are not the actions OpenHands holds waiting) is never allowed by itself.
  */
-export function openhandsDecide(permission: Permission, info: OpenhandsCallInfo): AcpDecision | undefined {
+export function openhandsDecide(
+  permission: Permission,
+  info: OpenhandsCallInfo,
+  platform: NodeJS.Platform = process.platform,
+): AcpDecision | undefined {
   if (permission === 'full') return undefined;
   const calls: OpenhandsCoveredCall[] = info.calls ?? [info];
   // Each row of a batch says why it did not run: its own reason, or that another one held the batch back.
@@ -960,7 +970,7 @@ export function openhandsDecide(permission: Permission, info: OpenhandsCallInfo)
     };
   }
   if (!calls.length || info.unsure) return { allow: false, ask: true, reason: UNKNOWN_REASON, label: t().openhandsUnknownAction };
-  const decisions = calls.map((c) => acpPermissionDecision(permission, { title: c.title ?? c.tool ?? 'tool', ...c }, CLI));
+  const decisions = calls.map((c) => acpPermissionDecision(permission, { title: c.title ?? c.tool ?? 'tool', ...c }, CLI, platform));
   const refused = decisions.find((d) => !d.allow);
   if (!refused || refused.allow) return { allow: true };
   return {

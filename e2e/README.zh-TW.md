@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 67 個 spec 檔、842 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 68 個 spec 檔、850 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -49,17 +49,18 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [團隊檢查](#團隊檢查) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [使用者說明 → 團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[架構 → 團隊檢查](../docs/architecture.zh-TW.md#團隊檢查) |
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
 | [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 65 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
+| [側邊私下追問](#側邊私下追問) | [`side-follow-up.spec.ts`](specs/side-follow-up.spec.ts) | 3 | [使用者說明 → 追問一位成員](../docs/user-guide.zh-TW.md#追問一位成員)、[架構 → 側邊私下追問](../docs/architecture.zh-TW.md#側邊私下追問) |
 | [直接送進進行中的回合](#直接送進進行中的回合) | [`steer.spec.ts`](specs/steer.spec.ts) | 4 | [使用說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [要使用者做的步驟](#要使用者做的步驟) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [使用者說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [用 / 挑技能](#用--挑技能) | [`skills.spec.ts`](specs/skills.spec.ts) | 6 | [使用者說明 → 用 / 挑技能](../docs/user-guide.zh-TW.md#用--挑技能)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [agent 回答前做了什麼](#agent-回答前做了什麼) | [`activity.spec.ts`](specs/activity.spec.ts) | 15 | [架構 → agent 活動](../docs/architecture.zh-TW.md#agent-活動) |
 | [太複雜而無法排版的回答](#太複雜而無法排版的回答) | [`markdown-limits.spec.ts`](specs/markdown-limits.spec.ts) | 2 | [架構 → 顯示 Markdown](../docs/architecture.zh-TW.md#顯示-markdown) |
 | [捲動對話](#捲動對話) | [`scroll.spec.ts`](specs/scroll.spec.ts) | 3 | [使用手冊 → 對話](../docs/user-guide.zh-TW.md#4-對話) |
-| [核准](#核准) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 45 | [使用者說明 → 核准](../docs/user-guide.zh-TW.md#核准)、[架構 → 核准](../docs/architecture.zh-TW.md#核准)、[權限對應](../docs/architecture.zh-TW.md#權限對應) |
+| [核准](#核准) | [`approvals.spec.ts`](specs/approvals.spec.ts) | 46 | [使用者說明 → 核准](../docs/user-guide.zh-TW.md#核准)、[架構 → 核准](../docs/architecture.zh-TW.md#核准)、[權限對應](../docs/architecture.zh-TW.md#權限對應) |
 | [使用者自己執行的指令](#使用者自己執行的指令) | [`interactive.spec.ts`](specs/interactive.spec.ts) | 3 | [使用者說明 → 你自己執行的指令](../docs/user-guide.zh-TW.md#你自己執行的指令)、[架構 → 互動指令](../docs/architecture.zh-TW.md#互動指令) |
 | [背景工作](#背景工作) | [`jobs.spec.ts`](specs/jobs.spec.ts) | 3 | [使用說明 → 背景工作](../docs/user-guide.zh-TW.md#背景工作)、[架構 → 背景工作](../docs/architecture.zh-TW.md#背景工作) |
 | [檔案與修改](#檔案與修改) | [`files.spec.ts`](specs/files.spec.ts) | 33 | [使用者說明 → 檢視與套用修改](../docs/user-guide.zh-TW.md#檢視與套用修改)、[瀏覽檔案](../docs/user-guide.zh-TW.md#瀏覽檔案)、[架構 → 修改檔案](../docs/architecture.zh-TW.md#修改檔案)、[架構 → 工作區與檔案修改](../docs/architecture.zh-TW.md#工作區與檔案修改) |
-| [應用程式預覽](#應用程式預覽) | [`app-preview.spec.ts`](specs/app-preview.spec.ts)、[`app-preview-docker.spec.ts`](specs/app-preview-docker.spec.ts) | 25 | [使用者說明 → 預覽應用程式](../docs/user-guide.zh-TW.md#預覽應用程式) |
+| [應用程式預覽](#應用程式預覽) | [`app-preview.spec.ts`](specs/app-preview.spec.ts)、[`app-preview-docker.spec.ts`](specs/app-preview-docker.spec.ts) | 28 | [使用者說明 → 預覽應用程式](../docs/user-guide.zh-TW.md#預覽應用程式) |
 | [發布應用程式](#發布應用程式) | [`app-publish.spec.ts`](specs/app-publish.spec.ts) | 2 | [使用者說明 → 發布應用程式](../docs/user-guide.zh-TW.md#發布應用程式)、[架構 → 發布應用程式](../docs/architecture.zh-TW.md#發布應用程式) |
 | [工作目錄與其他資料夾](#工作目錄與其他資料夾) | [`folders.spec.ts`](specs/folders.spec.ts) | 34 | [架構 → 多個工作目錄](../docs/architecture.zh-TW.md#多個工作目錄)、[各平台的作業系統沙箱](../docs/sandboxing.zh-TW.md) |
 | [Harness Relay 自己的沙箱](#harness-relay-自己的沙箱) | [`sandbox.spec.ts`](specs/sandbox.spec.ts) | 18 | [各平台的作業系統沙箱 → Harness Relay 自己的沙箱](../docs/sandboxing.zh-TW.md#harness-relay-自己的沙箱)、[開源 agent → Harness Relay 的沙箱](../docs/open-agents.zh-TW.md#harness-relay-的沙箱) |
@@ -257,7 +258,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 團隊設定重新載入後保留新版規則 | — | 清單打開在摘要。另一個工作階段更新受保護路徑：重新載入的摘要寫出新路徑，在**詳細設定**修改 commit 格式並儲存會保留新版路徑。 |
 | 記憶下方的 Hooks 與團隊檢查預設分別驗證、儲存 | — | 在**設定 → 進階 → 工具庫**中，**Hooks** 在**記憶**與**背景工作**之後（長期記憶屬於首席成員，在**設定 → 成員 → 首席成員**）；展開 **Hooks** 與**團隊檢查預設**才會顯示各自的編輯欄位；**團隊檢查預設**沒有自己的收合、也沒有 hook，欄位在第一步的**詳細設定**裡。兩區各自驗證資料夾與時限。收合團隊檢查並儲存 hook 後，再展開團隊檢查時，草稿指令及無效的資料夾仍在。儲存團隊檢查也會保留 hook 的草稿。重新載入可看到已儲存的值：團隊檢查打開在摘要，寫著沒過時交回剛剛回答的成員（預設），存下的清單有它的指令和 `autoFix`。在桌面與 320 px 寬的畫面上，移除按鈕都在 hook 卡片右上角。移除最後一個 hook 也會保留已儲存的指令。 |
 | 團隊設定要求有效的 hook 資料夾和時限 | — | 在**詳細設定**裡，資料夾或時限無效時不可儲存。修正後，儲存按鈕重新啟用。 |
-| 在團隊設定設的 hook 在成員的呼叫前後執行：「執行前」的 hook 拒絕指令，「執行後」的 hook 沒通過時交回給它 | Claude Code | 在完整權限的對話裡，**Team settings** 在**詳細設定**加上兩個 hook，第一步隨即寫成句子（*Before a member runs a command, run … first*、*After a member changes a file, run …*）：**Before**、**Commands**，印出指令後失敗；**After**、**File changes**，印出檔名後失敗（對話設定裡兩個都有）。執行 `echo e2e-approval` 的回覆說團隊的 hook 拒絕了它，附上 hook 的話，回覆裡的註記說 hook 拒絕了 `` `echo e2e-approval` ``；寫入 `notes.txt` 的回覆說出「執行後」hook 的話（`lint: notes.txt has 1 problem`），註記說它沒有通過，檔案也寫入了（「執行後」的 hook 不會撤銷任何事）。Windows 上略過（那裡還不能執行 hook）。 |
+| 在團隊設定設的 hook 在成員的呼叫前後執行：「執行前」的 hook 拒絕指令，「執行後」的 hook 沒通過時交回給它 | Claude Code | 在完整權限的對話裡，**Team settings** 在**詳細設定**加上兩個 hook，第一步隨即寫成句子（*Before a member runs a command, run … first*、*After a member changes a file, run …*）：**Before**、**Commands**，印出指令後失敗；**After**、**File changes**，印出檔名後失敗（對話設定裡兩個都有）。執行 `env echo e2e-approval` 的回覆說團隊的 hook 拒絕了它，附上 hook 的話，回覆裡的註記說 hook 拒絕了 `` `env echo e2e-approval` ``；寫入 `notes.txt` 的回覆說出「執行後」hook 的話（`lint: notes.txt has 1 problem`），註記說它沒有通過，檔案也寫入了（「執行後」的 hook 不會撤銷任何事）。Windows 上略過（那裡還不能執行 hook）。 |
 | 唯讀對話不檢查 | Claude Code | 唯讀對話設了同樣的清單，想寫入的回覆不會有卡片。 |
 | 未通過的指令顯示它怎麼結束和它的輸出；團隊設定可以試跑指令 | Claude Code | 在完整權限的對話裡，指令在 `broken.txt` 存在時會失敗；寫入它的回覆後，卡片顯示 **Failed**、指令列、「exit 3」、沒有在沙箱裡執行，以及 **Output (the end)** 裡它印出的內容。在 **Team settings**，清單打開在摘要；在第一步的**詳細設定**按 **Add a command**、再按 **Try it**，顯示 **Passed**；存檔後對話有兩條指令。Windows 上略過（那裡還不能執行指令）。 |
 | 低於完整權限時，指令在 Harness Relay 自己的沙箱裡執行，不能寫到工作目錄以外 | Claude Code | 在編輯對話裡，寫入工作目錄的指令通過，並說明它自己改了 `inside.txt`；寫到家目錄的指令無法執行（被沙箱擋下），整份結果也是無法執行，絕不是 **Failed**。Harness Relay 自己的沙箱不能用的地方略過。 |
@@ -285,7 +286,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 略過問題，團隊其他人繼續 | Claude Code、Grok | 按**略過，讓團隊繼續**（Skip, let the team go on），下一位成員回答。 |
 | 接力模式：成員把發言權交給它 @ 的隊友 | Claude Code、Codex | 第一位成員先回答並 @ 第二位，第二位接著回答；之後發言權交還給使用者（共兩則回答）。 |
 | @ 某位成員的訊息只由那位成員回答 | Claude Code、Codex、Grok | 只有 @Grok 回答。 |
-| 直接追問線索的作者，之後由單獨回答的成員接手，也能從回覆追問或改問全隊 | Claude Code、Codex | 兩位都回答後，輸入框上方寫著*The whole team answers next*；最後發言的是 Dev，只有 QA 回答關於先前錯誤碼的追問（*@QA answers next*）。QA 單獨回答後，預設由 QA 接手。在 Dev 回覆下方的 追問圖示（名稱「Ask @Dev a follow-up question」，不顯示文字）按 Enter，游標會移到輸入框，「為什麼？」交給 Dev（*@Dev answers next*）；Dev 單獨回答後，下一題預設仍交給 Dev；除非字句要問全隊（打 *Everyone, what do you think?* 就自己寫著 *The whole team answers next*），或按 **Ask the whole team**：草稿保留，寫著*The whole team answers next*，並提供 **Ask @Dev instead**；送出後兩位都回答。 |
+| 直接追問線索的作者，之後由單獨回答的成員接手，也能從回覆開啟側邊追問或改問全隊 | Claude Code、Codex | 兩位都回答後，輸入框上方寫著*The whole team answers next*；最後發言的是 Dev，只有 QA 回答關於先前錯誤碼的追問（*@QA answers next*）。QA 單獨回答後，預設由 QA 接手。在 Dev 回覆下方的追問圖示（名稱「Ask @Dev a follow-up question」，不顯示文字）按 Enter，會打開對話右側的私下追問面板，不影響主對話；在主輸入框裡，下一題預設仍交給 QA，除非字句要問全隊（打 *Everyone, what do you think?* 就自己寫著 *The whole team answers next*），或按 **Ask the whole team**：草稿保留，寫著 *The whole team answers next*，並提供 **Ask @QA instead**；送出後兩位都回答。 |
 | 之後的回合沒有補充的成員 PASS，提前結束 | Claude Code、Codex | 設定三輪：兩人都回答、兩人都 PASS，沒有第三輪。 |
 | 按下送出之後才按了停止的訊息不會送出，留在輸入框 | Claude Code | 一則慢慢的回答串流時送出訊息，瀏覽器讓它的送出暫停一下（它的請求的摘要），期間按**停止**：回答以「(stopped)」結束，訊息絕不會送出，顯示 *You pressed Stop after this: do it again to go on*，輸入框保留文字；再送一次就送出，輸入框清空。 |
 | 回答可以停止 | 各一 | 回答串流時按**停止**（Stop），回答以「(stopped)」結束，即時標籤與停止按鈕都消失。 |
@@ -301,6 +302,16 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 失敗的成員在回合結束後仍留在團隊進度列，附重試，按了會再問它一次 | Claude Code | `e2e:error`：回合結束後，進度列仍顯示 Claude 與「Couldn't finish.」和**重試**（Retry），按了會再送一次它的回合（Claude Code 收到第二個 prompt）。頭像的字母在圓的正中間（以前列本身的行高讓它偏下）。 |
 | 用完方案額度的成員，回覆說額度重置後會自己再回覆一次，團隊照常進行；按取消就不再回覆；320px 也一樣 | Claude Code、Codex | Claude 的用量說方案已用完（`E2E_EXHAUSTED_CLIS`），它的回合因額度失敗（`e2e:usagelimit@claude`）：Codex 照樣回答，回合結束；Claude 的回覆寫著 *@Claude answers again by itself at …, once the plan's limit has reset.* 和**取消**（Cancel），按鈕名稱是 *Cancel @Claude's answer once the limit resets*。在 320px，按鈕在句子下方、從句子的左緣開始，畫面不會左右捲動；在 1280px，按鈕在句子旁邊。按**取消**後這一行消失，重新載入頁面也不會再出現。幾小時後額度重置時再接著做的那一輪，由 `test/durable-runs.test.ts` 涵蓋。 |
 | 工作超過十秒後，一行字告訴使用者可以先去做別的；輸入框仍可用 | Claude Code | 頁面的時鐘由測試控制，慢的回覆（`e2e:slow=30`）一開始沒有這行字；過了十秒，輸入框上方出現「Still working on it. You can do something else meanwhile.」，輸入框仍能打草稿；按**停止**後這行字消失。 |
+
+## 側邊私下追問
+
+[`side-follow-up.spec.ts`](specs/side-follow-up.spec.ts)
+
+| 情境 | CLI | 檢查的內容 |
+| --- | --- | --- |
+| 針對整則回覆與選取文字的側邊追問與隊友隔離、顯示歷史提示，並在分享頁面上可用 | Claude Code、Codex | 點回覆下方的追問按鈕會打開右側面板（`.chat.previewing`），提供附件選擇與語音輸入按鈕，可附加檔案向該成員私下提問而不進主對話；關閉後按鈕變成 `.follow-up-has-history` 並顯示次數 `1`。在回覆裡選取文字會顯示浮動按鈕 `.selection-follow-up-trigger`，打開帶有引言的面板，回覆中的文字加上 `<mark class="side-follow-up-mark">` 色底，且同一則回覆支援多筆追問分頁切換與**在回覆中顯示**。後續主對話送給隊友的提示完全不包含私下追問。重新載入後按鈕與色底皆保留。在無 JS 的分享頁面中，變色按鈕與色底文字皆可透過 `:target` 打開唯讀追問面板（顯示附件與置中的 SVG 關閉圖示），且只分享到較早回覆時會排除後續回覆的側邊追問。 |
+| 在窄手機（320px）、手機（390px）、平板（768px）與桌面（1280px）皆正常顯示且無水平捲動 | Claude Code | 點色底文字在 320px、390px 與 768px 以滿版對話框（`role="dialog"`）開啟，在 1280px 以右側面板（`role="region"`）開啟，每個尺寸皆無水平捲動。 |
+| 在觸控手機上（繁體中文）完整適配畫面，所有操作目標皆 ≥ 44px | Claude Code | 在 Pixel 7（繁體中文、觸控）點擊追問按鈕會開啟滿版對話框，關閉、送出、變色歷史按鈕與浮動選取觸發鈕的高度皆 ≥ 44px，且畫面無水平捲動。 |
 
 ## 直接送進進行中的回合
 
@@ -330,7 +341,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
-| doctor 只列一次給首席成員（即使團隊不含首席 CLI）；`@mention` 只列該成員技能；doctor 與後續追問都只交給首席成員 | Claude Code / Codex | 在 Alice 與 Bob（兩位都是 Codex，首席成員是 Claude Code）的圓桌中，`/` 開啟 **Skills**：`/harness-relay-doctor` 只出現一列，排第一、**Built-in**、**Lead member**；說明以「…」結尾、不超過 90 個字，該列的 title 是完整說明；選單裡沒有東西比選單寬，選單無法左右捲動，97 個字的名稱在自己那一列內完整換行，只在 `_` 之後斷開，類別與對象都在選單內，doctor 的名稱則維持一行、旁邊顯示說明；**Escape** 會關閉它。`@Bob /har` 不開啟選單（Bob 沒有內建技能），`@Bob /al` 只列 Bob 的 `/alpha`。挑 `/har` 把 `/harness-relay-doctor ` 放進輸入框，上方那一行寫著 **/harness-relay-doctor goes straight to Lead member, with no team designed**。送出後訊息帶有標籤 **/harness-relay-doctor · Lead member**，由 Lead member 單獨回答（Alice 與 Bob 不回答），且下一則預設顯示 **Lead member answers next** 並直接追問 Lead member。再挑一次技能並按 **Cancel the skill**，輸入框就清空。 |
+| doctor 只列一次給首席成員（即使團隊不含首席 CLI）；`@mention` 只列該成員技能；doctor 與後續追問都只交給首席成員 | Claude Code / Codex | 在 Alice 與 Bob（兩位都是 Codex，首席成員是 Claude Code）的圓桌中，`/` 開啟 **Skills**：`/harness-relay-doctor` 只出現一列，排第一、**Built-in**、**Lead member**；說明以「…」結尾、不超過 90 個字，該列的 title 是完整說明；選單裡沒有東西比選單寬，選單無法左右捲動，97 個字的名稱在自己那一列內完整換行，只在 `_` 之後斷開，類別與對象都在選單內，doctor 的名稱則維持一行、旁邊顯示說明；**Escape** 會關閉它。`@Bob /har` 不開啟選單（Bob 沒有內建技能），`@Bob /al` 只列 Bob 的 `/alpha`。挑 `/har` 把 `/harness-relay-doctor ` 放進輸入框，上方那一行寫著 **/harness-relay-doctor goes straight to Lead member, with no team designed**。送出後訊息帶有標籤 **/harness-relay-doctor · Lead member**，由 Lead member 單獨回答（Alice 與 Bob 不回答），主輸入框的下一則預設顯示 **Lead member answers next** 並直接追問 Lead member；點該回覆下方的追問按鈕則會打開與 Lead member 的側邊私下追問面板，並在按鈕上顯示歷史次數 `1`。再挑一次技能並按 **Cancel the skill**，輸入框就清空。 |
 | 自己設定的團隊挑多個技能也經首席成員組隊；拒絕後每個技能交給選取時對應的成員 | Claude Code | Alice、Bob、Carol 的圓桌，工具庫有 `alpha` 與 `beta`，挑 Alice 的 `/alpha`；`/` 再開選單，不再列 `/alpha`；挑 Bob 的 `/beta` 後，輸入框是 `/alpha /beta `，那一行寫著 **/alpha, /beta go to the lead member, who designs the team and gives each to a member**。送出後訊息的標籤是 **/alpha · @Alice** 與 **/beta · @Bob**；首席 agent 的提示詞寫明 `alpha` 是從 @Alice 的技能挑的、`beta` 是從 @Bob 的，它的設計等待確認，卡片上它提議的成員旁列出 **/alpha** 與 **/beta**。按 **No, keep the current team**：卡片寫著由目前的團隊回答，團隊仍是 Alice、Bob、Carol，標籤不變，三位都回答，Alice 與 Bob 各只在自己的一個回合被告知自己的技能一次。 |
 | 新對話的問題挑多個技能，交給首席成員組隊 | Claude Code | 在新對話（立刻開始回答），`/` 只在 **Claude Code**（首席 CLI）下列出一次 `/harness-relay-doctor`，排第一，選單在輸入框下方的頁面裡；挑 `/alpha` 寫著 **直接交給 Claude Code，不經首席成員組隊**，再挑 `/beta` 寫著 **交給首席成員組隊，由它分配給成員**。帶著 `e2e:team=claude,claude` 送出後，訊息的標籤是 **/alpha · @Claude** 與 **/beta · @Claude2**，設計的 `skills` 指定的就是這兩位，每位被告知自己的技能一次。 |
 | 既有對話的自動任務存了多個技能，由首席成員為它組隊，之後每次執行都沿用 | Claude Code | Alice 與 Bob 的接力中，**Automation** 視窗的訊息挑 Alice 的 `/alpha` 與 Bob 的 `/beta`，寫著 **/alpha, /beta: once you save, the lead member designs the team for them and gives each to a member**。以「沒有固定時間」建立後，首席 agent 的設計在對話裡等待確認，它被告知這些技能是從誰的技能挑的，卡片列出 **/alpha** 與 **/beta**，此時還沒送出任何訊息。按 **Confirm team**：團隊換成它提議的成員，自動任務為那位成員保存兩個技能。按 **Run once now**：訊息的標籤指名那位成員，它回答，沒有再組一次隊，每個技能各被告知一次。之後視窗寫明 **/alpha, /beta** 每次執行都交給對話的團隊。表單有修改時 **Design the team again** 停用，改回原樣後恢復，按下會出現新的設計卡片。 |
@@ -369,7 +380,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 核准
 
-[`approvals.spec.ts`](specs/approvals.spec.ts)：在會詢問使用者的對話中，agent 想執行指令（`echo e2e-approval`）。除了 Pi 與 Copilot 之外都是唯讀對話：Pi 在唯讀時沒有執行指令的工具，Copilot 不詢問就執行 `echo`（它把它當成唯讀指令），所以它們在編輯模式下，針對那裡唯一會詢問的那種指令詢問（`npm publish e2e-approval`，用 `e2e:approve=publish`）。Goose 要求執行的是 `env echo e2e-approval`，因為在唯讀時 Harness Relay 讓它不詢問就執行 `echo` 這類單純讀取的指令。回答會交給各 CLI 自己的請求：Claude Code 的 `can_use_tool`、Codex 的核准請求、ACP agent 的 `session/request_permission`（Grok、Cursor、Antigravity、Copilot、Muse Code、OpenCode、Goose、Cline、OpenHands），以及 Pi 的 gate 擴充功能的對話框。選 **替我核准** 時，假的首席 agent 會核准它審查的每個請求，除非使用者最新的訊息寫了 `e2e:flag`（`e2e:slowapprove=<秒數>` 讓它審查那麼久）。加上 `e2e:withdraw=<秒數>` 時，假的 Claude Code 在那段時間後就不再等回答（`control_cancel_request`），照樣執行指令，就像它自己的規則或 hook 先做了決定；加上 `e2e:bgask` 時，它的背景子代理會在這一輪回答時要求執行 `echo e2e-approval`，再用它自己的一輪說明有沒有執行（輸入先結束的話，請求會被拒絕，和 Claude Code 一樣）。`e2e:approve=long` 要求執行一段六行、179 個字元的 Python heredoc，回答之後會摺起來。
+[`approvals.spec.ts`](specs/approvals.spec.ts)：在會詢問使用者的對話中，agent 想執行指令（`env echo e2e-approval`，因完全存取以下 Harness Relay 會直接放行 `echo` 這類純讀檔指令）。除了 Pi 與 Copilot 之外都是唯讀對話：Pi 在唯讀時沒有執行指令的工具，Copilot 則在編輯模式下針對 `npm publish e2e-approval`（`e2e:approve=publish`）詢問；`e2e:approve=readonly` 執行 `echo e2e-approval` 以驗證純讀檔指令免問執行。回答會交給各 CLI 自己的請求：Claude Code 的 `can_use_tool`、Codex 的核准請求、ACP agent 的 `session/request_permission`（Grok、Cursor、Antigravity、Copilot、Muse Code、OpenCode、Goose、Cline、OpenHands），以及 Pi 的 gate 擴充功能的對話框。選 **替我核准** 時，假的首席 agent 會核准它審查的每個請求，除非使用者最新的訊息寫了 `e2e:flag`（`e2e:slowapprove=<秒數>` 讓它審查那麼久）。加上 `e2e:withdraw=<秒數>` 時，假的 Claude Code 在那段時間後就不再等回答（`control_cancel_request`），照樣執行指令，就像它自己的規則或 hook 先做了決定；加上 `e2e:bgask` 時，它的背景子代理會在這一輪回答時要求執行 `env echo e2e-approval`，再用它自己的一輪說明有沒有執行（輸入先結束的話，請求會被拒絕，和 Claude Code 一樣）。`e2e:approve=long` 要求執行一段六行、179 個字元的 Python heredoc，回答之後會摺起來。
 
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
@@ -383,8 +394,9 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 自動拒絕的對話不詢問就拒絕 | Claude Code | 指令被拒絕，沒有卡片。 |
 | 在團隊設定選「替我核准」：首席 agent 放行一個指令，把它標記的那個留給使用者 | Claude Code | 在可編輯的對話中，於團隊設定選 **替我核准**：顯示它的說明，權限範圍以外的動作那個選項消失，標頭的標籤顯示 **替我核准**，對話存成可編輯加上 `approvals: "auto"`。假的首席 agent 核准第一個指令：它直接執行，沒有等待的卡片，那一行顯示 **首席成員已替你核准** 與理由。被要求標記第二個（`e2e:flag`）時，它把指令留給使用者：卡片附上首席 agent 的理由等待，不提供 **本對話都允許**，並說明只能允許這一次，側邊欄顯示 **需要你決定**，按 **允許** 後執行。 |
 | 「替我核准」：首席 agent 審查時不等任何人，使用者可以先回答；推送一律不送審 | Claude Code | 假的首席 agent 慢慢審查時（`e2e:slowapprove`），卡片顯示 **首席成員審查中…**，說明接下來會怎樣、也可以現在就決定，而且看起來不像等使用者的卡片（logo 轉動、按鈕是次要樣式、沒有留言欄），輸入框上方沒有提醒，也沒有 **需要你決定**；按 **不等審查，直接允許** 後指令執行，那一行顯示 **已允許**（使用者的回答）。`npm publish`（`e2e:approve=publish`）立即等使用者決定，卡片說明推送與發佈一律由使用者決定，輸入框上方的提醒（*1 thing needs your decision*）會帶回這張卡片並聚焦；按 **拒絕** 後被拒絕。 |
-| 背景子代理在這一輪回答時提出的請求，回覆出來之後仍然可以回答 | Claude Code | 在唯讀對話中，假的 Claude Code 開了一個背景子代理，它在這一輪回答時要求執行 `echo e2e-approval`（`e2e:bgask`）。回覆出來、又過了一下之後，卡片仍顯示 **需要你決定**；按 **允許** 後回答送到子代理，它執行了指令，Claude Code 之後自己的一輪（「The background job's command ran: e2e-approval.」）也接在同一則回覆裡，那一行顯示 **已允許**。 |
+| 背景子代理在這一輪回答時提出的請求，回覆出來之後仍然可以回答 | Claude Code | 在唯讀對話中，假的 Claude Code 開了一個背景子代理，它在這一輪回答時要求執行 `env echo e2e-approval`（`e2e:bgask`）。回覆出來、又過了一下之後，卡片仍顯示 **需要你決定**；按 **允許** 後回答送到子代理，它執行了指令，Claude Code 之後自己的一輪（「The background job's command ran: e2e-approval.」）也接在同一則回覆裡，那一行顯示 **已允許**。 |
 | 首席 agent 審查期間 CLI 就不再等待的請求會立即標明，回覆照樣繼續 | Claude Code | 在 **替我核准** 的對話中，假的首席 agent 還在審查（`e2e:slowapprove`）時，假的 Claude Code 撤回了它的請求（`e2e:withdraw=2`）：卡片立即消失，那一行顯示 **已撤回**（它的 CLI 不再等使用者回答）和它自己的標記，絕不顯示 **首席成員已替你核准**，對話也不會顯示 **需要你決定**，回覆照樣繼續（指令執行了）。 |
+| 在唯讀、允許修改檔案與替我核准模式下，純讀檔 shell 指令不詢問直接執行 | Claude Code | 在唯讀、允許修改檔案與 **替我核准** 對話中，`echo e2e-approval`（`e2e:approve=readonly`）直接完成執行，沒有核准卡片，回覆裡也沒有核准列。Windows 上略過（該平台停用 POSIX 純讀檔指令自動放行）。 |
 
 ## 使用者自己執行的指令
 
@@ -448,6 +460,9 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 團隊做出的應用程式無法在預覽中執行 | Claude Code | 假 CLI 寫出 `snake/main.py`，沒有能執行它的東西：面板不會打開，頂端的 **預覽** 維持停用；卡片寫著「The app in snake cannot be previewed yet」和原因，按 **Ask @Claude to fix it** 會把請求放進訊息框。送出後卡片就消失。 |
 | 聊天與面板之間的分隔線 | Claude Code | 在網頁的 frame 上拖曳時，面板縮小相同的寬度，聊天跟著調整；向左方向鍵會加寬；聊天至少保留 360 像素，此時有每日自動任務的對話仍可點開 ⋯ 選單；寬度在重新載入後保留，按兩下恢復預設寬度。 |
 | 在對話旁展開的互動畫面和預覽面板一樣寬，窄螢幕上是對話框 | Claude Code | 回覆裡的畫布（`e2e:canvas`）按 **Expand to panel**：在 1600px，面板（region）以預覽的預設寬度打開，畫面已畫出，和聊天之間沒有空隙；把它的分隔線拖過聊天的 360 像素，其餘寬度全給面板（超過 55vw；以前停在 55vw，聊天卻照樣讓出空間，兩者之間留下一塊空白），分隔線留在面板邊上；再往右拖，面板縮小相同寬度，向左方向鍵會加寬，聊天每次都跟著調整；寬度在重新載入後保留（對話旁的面板共用同一個寬度），按兩下恢復預設寬度。在 800px 它是占滿整個視窗的對話框，沒有分隔線，**Close** 在畫面內，按 Escape 關閉。拖曳都沿著輸入框那一行，不經過任何 frame。 |
+| 互動畫面側邊面板支援預覽／程式碼切換、版本歷史自動跟進、SVG 切換、頂列重開與執行錯誤回報 | Claude Code | 新回覆的 `e2e:canvas` 在寬螢幕自動開啟側邊面板，可切換 **Preview**／**View code**（語法上色）與 **Mobile**／**Fit** 寬度；第二版（`e2e:canvas=v2`）自動跟進至 v2 並以前後版本按鈕在 v1／v2 間切換；獨立的 `e2e:svg` 安全渲染為圖片並加入側邊面板切換選單；關閉後可由標題列 **Views** 重新開啟；拋出執行錯誤的畫布（`e2e:canvas=err`）顯示錯誤列，按 **Ask @Claude to fix** 將錯誤填入輸入框而不自動送出。 |
+| 使用者可直接手動編輯互動畫面並框選內部區域標記團隊成員處理 | Claude Code、Codex | 切到側邊面板 **Edit** 直接編輯 HTML，顯示 **Edited** 並即時套用到 **Preview**，可將修改（`<artifact_edit>`）填入輸入框交給標記成員並用 **Reset** 還原原版；按 **Point & ask** 點選沙盒畫布內的元件（不顯示填入輸入框按鈕），按 **Reselect** 會清除畫面內所有選取框，重新選取並標記 `@Codex` 送出 `<artifact_annotation>` 後由 `@Codex` 回覆 v2 且側邊面板同步切至 `v2 / 2`。 |
+| 使用者可在應用程式預覽直接編輯檔案並圈選請成員調整標記團隊成員處理 | Claude Code、Codex | 在應用程式預覽切到 **Edit** 直接編輯 `index.html`，透過版本檢核寫檔 API 儲存並自動重新建立快照更新預覽；按 **Point & ask** 點選 `p-*.localhost` 預覽 iframe 內元件（不顯示填入輸入框按鈕），按 **Reselect** 清除畫面內所有選取框，標記 `@Codex` 送出 `<preview_annotation>` 後由 `@Codex` 寫入更新後的網頁，已開啟的應用程式預覽會自動重新整理顯示最新結果。 |
 | 從回覆開啟 npm 專案 | Claude Code | 自動啟動後端。Relay 在檢查 Docker 前就會指出缺少的 lockfile：準備沒有完成，在步驟上標出，附上**重試**，原因收在**詳細資訊**；可將錯誤放入草稿並標註該成員。關閉正在啟動的預覽會清除遲到的結果。 |
 | 建置時缺少 Docker | Claude Code | 取消設定後預覽仍為停止狀態，原處說這個預覽需要 Docker，旁邊有**設定 Docker**。選擇安裝 Docker 才會啟動安裝。模擬的引擎就緒後，預覽只會啟動一次建置。 |
 | 團隊做出的 npm 專案，缺少 Docker | Claude Code | 假 CLI 在有建置指令的專案底下寫出 `web/public/index.html`：面板開啟這個專案（`web`），提供 **設定 Docker**，在使用者要求前不打開它的對話框，也不開始任何東西。 |
@@ -508,7 +523,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 情境 | CLI | 檢查的內容 |
 | --- | --- | --- |
 | 工具庫的 MCP 伺服器，其秘密不會出現在命令列上 | 各一 | 成員說出它拿到的伺服器，而秘密的值不在 CLI 啟動的任何參數裡。 |
-| 工具庫的 HTTP MCP 伺服器，其秘密標頭不會出現在命令列上 | Antigravity 以外各一 | CLI 以 HTTP 伺服器的形式拿到它的網址、`Authorization` 標頭與它的值，而值不在 CLI 啟動的任何參數裡。Antigravity 的轉接器不給它 HTTP 伺服器，因為 agy 透過 ACP 表示它不接受。 |
+| 工具庫的 HTTP MCP 伺服器，其秘密標頭不會出現在命令列上 | 各一 | CLI 以 HTTP 伺服器的形式拿到它的網址、`Authorization` 標頭與它的值，而值不在 CLI 啟動的任何參數裡。 |
 | 附加的圖片 | Cline 以外各一 | 圖片附加在輸入框中，回答說收到一張圖片，prompt 也寫出檔案名稱，讓 agent 能用自己的工具讀取。Cline 透過 ACP 不接受圖片（它的模型只在 prompt 的文字裡拿到圖片的路徑）。 |
 
 ## 工具庫
@@ -1134,7 +1149,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 使用者允許後寫到那裡 | ✓ | ✓ | —（它的沙箱會拒絕） | ✓ | ✓ | —（它的沙箱不詢問就拒絕） | —（它在那裡什麼都不詢問） |
 | 多個工作目錄：每個都寫一個檔案 | ✓ | ✓ | ✓ | ✓（第二個先詢問） | ✓ | ✓ | ✓ |
 | 工具庫的 MCP 伺服器，秘密不在命令列上 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| HTTP MCP 伺服器與它的標頭 | ✓ | ✓ | ✓ | ✓ | —（不提供） | ✓ | ✓ |
+| HTTP MCP 伺服器與它的標頭 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | 工具庫 HTTP MCP 伺服器自己的登入（登入頁面在另一台主機時先經過確認）：存取權杖放在伺服器的 `Authorization` 標頭，登入失效後那一回合不給它 | ✓ | — | — | — | — | — | — |
 | 團隊檢查：找出受保護檔案和是誰發言時改的、擋住等待的訊息、略過、重新檢查、請成員修正、無法預覽的應用程式自動交回，指令（完整權限，和在 Harness Relay 自己的沙箱裡），以及平行模式的結果在仍要套用前不套用 | ✓ | — | — | — | — | — | — |
 | 接手瀏覽器（`browser_hand_over`）：用滑鼠、按鍵與觸控操作畫面串流、婉拒，以及從它的視窗（無頭模式）交回 | ✓ | — | — | — | — | — | — |

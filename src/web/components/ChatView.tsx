@@ -25,6 +25,7 @@ import {
   type SkillRequest,
 } from '../../shared/types';
 import { api, ApiError, orCreateCwd, type AttachmentUpload } from '../api';
+import { prefersReducedMotion, scrollInContainer } from '../scroll';
 import { sendsAgainPlain } from '../followUpRoute';
 import {
   DealtReplies,
@@ -126,15 +127,19 @@ import {
   FolderIcon,
   MeetingIcon,
   MoreIcon,
+  PanelIcon,
   PinIcon,
   PreviewIcon,
   ShareIcon,
   UsersIcon,
 } from './icons';
 import { parseMeetingTime } from '../../shared/meeting';
+import { autoOpenHtmlArtifact, collectArtifacts, followArtifactUpdate } from '../artifacts';
 import { meetingManager } from '../meetingManager';
 import { MeetingCard } from './MeetingCard';
-import { HtmlWidgetPanel, type ExpandedWidget } from './HtmlWidget';
+import { HtmlWidgetPanel } from './HtmlWidget';
+import { SideFollowUpPanel } from './SideFollowUpPanel';
+import { appendSideFollowUpDelta, upsertSideFollowUpMessage, upsertSideFollowUpThread, type SideFollowUpTarget } from '../sideFollowUp';
 import { MessageItem } from './MessageItem';
 import { QuestionUsage } from './QuestionUsage';
 import { questionUsage } from '../questionUsage';
@@ -233,6 +238,15 @@ function reducer(s: State, e: ServerEvent): State {
           budget: e.budget,
           budgetStatuses: e.budgetStatuses,
         },
+      };
+    case 'side_follow_up_thread':
+      return { ...s, conv: { ...s.conv, sideFollowUps: upsertSideFollowUpThread(s.conv.sideFollowUps, e.thread) } };
+    case 'side_follow_up_message':
+      return { ...s, conv: { ...s.conv, sideFollowUps: upsertSideFollowUpMessage(s.conv.sideFollowUps, e.threadId, e.message) } };
+    case 'side_follow_up_delta':
+      return {
+        ...s,
+        conv: { ...s.conv, sideFollowUps: appendSideFollowUpDelta(s.conv.sideFollowUps, e.threadId, e.messageId, e.text) },
       };
   }
   return s;
@@ -530,6 +544,8 @@ export function ChatView({
   /** A schedule a reply proposed, opened in the schedule drawer to be changed before saving it. */
   const [proposalForm, setProposalForm] = useState<{ messageId: string; draft: ScheduleDraft }>();
   const [appPreview, setAppPreview] = useState<PreviewSelection | null>(null);
+  // Hidden by the header's Preview button: it keeps running until it is closed.
+  const [previewHidden, setPreviewHidden] = useState(false);
   // The chat's computer (Cua), in the panel the app preview takes: one or the other.
   const [computerOpen, setComputerOpen] = useState(false);
   // Local meeting notes side panel (shares the same right-hand slot with AppPreview, ComputerPanel and HtmlWidgetPanel).
@@ -538,22 +554,169 @@ export function ChatView({
   const [meetingSummaryToken, setMeetingSummaryToken] = useState(() => (openMeeting?.summarize ? openMeeting.token : 0));
   const [meetingJump, setMeetingJump] = useState<{ ms: number; token: number }>();
   const [attachFile, setAttachFile] = useState<{ file: File; token: number }>();
-  const [expandedWidget, setExpandedWidget] = useState<ExpandedWidget | null>(null);
-  const openExpandedWidget = useCallback((widget: ExpandedWidget) => {
-    setComputerOpen(false);
-    setMeetingOpen(false);
-    setPreviewHidden(true);
-    setExpandedWidget(widget);
+  const [sideFollowUp, setSideFollowUp] = useState<SideFollowUpTarget | null>(null);
+  const [activeArtifact, setActiveArtifact] = useState<{
+    key: string;
+    groupKey: string;
+    wasLatest: boolean;
+    knownLatestKey: string;
+  } | null>(null);
+  const artifactDealt = useRef<{ convId: string; seen: DealtReplies } | null>(null);
+
+  const artifacts = useMemo(
+    () =>
+      collectArtifacts(state.conv?.messages ?? [], {
+        html: t.generativeUi.canvasTitle,
+        svg: t.generativeUi.svgTitle,
+        mermaid: t.message.diagram,
+      }),
+    [state.conv?.messages, t.generativeUi.canvasTitle, t.generativeUi.svgTitle, t.message.diagram],
+  );
+
+  /** User tagged a member from the open artifact panel: follow the next artifact of the same kind even if renamed. */
+  const [pendingArtifactUpdate, setPendingArtifactUpdate] = useState<{ kind: 'html' | 'svg' | 'mermaid'; afterKey: string } | null>(null);
+
+  const closeArtifact = useCallback(() => {
+    setActiveArtifact(null);
+    setPendingArtifactUpdate(null);
   }, []);
+  const openSideFollowUp = useCallback(
+    (target: SideFollowUpTarget) => {
+      setComputerOpen(false);
+      setMeetingOpen(false);
+      closeArtifact();
+      setPreviewHidden(true);
+      setSideFollowUp(target);
+    },
+    [closeArtifact],
+  );
+
+  const selectArtifact = useCallback(
+    (key: string | null) => {
+      setPendingArtifactUpdate(null);
+      if (!key) {
+        setActiveArtifact(null);
+        return;
+      }
+      const ver = artifacts.byKey.get(key);
+      const grp = ver ? artifacts.byGroup.get(ver.groupKey) : undefined;
+      if (ver && grp) {
+        setActiveArtifact({
+          key: ver.key,
+          groupKey: grp.groupKey,
+          wasLatest: grp.latest.key === ver.key,
+          knownLatestKey: grp.latest.key,
+        });
+      } else {
+        setActiveArtifact({ key, groupKey: '', wasLatest: true, knownLatestKey: key });
+      }
+    },
+    [artifacts],
+  );
+
+  const openArtifact = useCallback(
+    (key: string) => {
+      setComputerOpen(false);
+      setMeetingOpen(false);
+      setSideFollowUp(null);
+      setPreviewHidden(true);
+      selectArtifact(key);
+    },
+    [selectArtifact],
+  );
+
+  // Synchronously resolve the active key against the latest `artifacts` so the side panel never lags behind v2.
+  const activeArtifactKey = useMemo(() => {
+    if (!activeArtifact) return null;
+    if (!activeArtifact.groupKey) {
+      return artifacts.byKey.has(activeArtifact.key) ? activeArtifact.key : null;
+    }
+    return followArtifactUpdate(activeArtifact, artifacts, pendingArtifactUpdate);
+  }, [activeArtifact, artifacts, pendingArtifactUpdate]);
+
+  const latestFinishedReply = useMemo(() => {
+    const msgs = state.conv?.messages;
+    if (!msgs) return undefined;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i]!;
+      if (m.author.kind === 'agent' && m.status === 'done') return m;
+    }
+    return undefined;
+  }, [state.conv?.messages]);
+
+  const artifactVersionsByMsg = useMemo(() => {
+    const map = new Map<string, Map<string, { version: number; total: number }>>();
+    for (const grp of artifacts.groups) {
+      if (grp.versions.length <= 1) continue;
+      for (const ver of grp.versions) {
+        if (!ver.partId) continue;
+        let inner = map.get(ver.messageId);
+        if (!inner) {
+          inner = new Map();
+          map.set(ver.messageId, inner);
+        }
+        inner.set(ver.partId, { version: ver.version, total: grp.versions.length });
+      }
+    }
+    return map;
+  }, [artifacts]);
+
+  // Keep activeArtifact state aligned whenever a newer version arrives or the group disappears.
+  useEffect(() => {
+    if (!activeArtifact) return;
+    if (!activeArtifactKey) {
+      setActiveArtifact(null);
+      return;
+    }
+    const ver = artifacts.byKey.get(activeArtifactKey);
+    const grp = ver ? artifacts.byGroup.get(ver.groupKey) : undefined;
+    if (!ver || !grp) return;
+    const nextWasLatest = grp.latest.key === ver.key;
+    if (
+      activeArtifact.key !== ver.key ||
+      activeArtifact.groupKey !== grp.groupKey ||
+      activeArtifact.wasLatest !== nextWasLatest ||
+      activeArtifact.knownLatestKey !== grp.latest.key
+    ) {
+      setActiveArtifact({
+        key: ver.key,
+        groupKey: grp.groupKey,
+        wasLatest: nextWasLatest,
+        knownLatestKey: grp.latest.key,
+      });
+      if (pendingArtifactUpdate && ver.key !== pendingArtifactUpdate.afterKey) {
+        setPendingArtifactUpdate(null);
+      }
+    }
+  }, [activeArtifact, activeArtifactKey, artifacts, pendingArtifactUpdate]);
+
+  useEffect(() => {
+    const currentConv = state.conv;
+    if (!currentConv) return;
+    const finished = finishedReplies(currentConv.messages);
+    if (artifactDealt.current?.convId !== currentConv.id) {
+      artifactDealt.current = { convId: currentConv.id, seen: new DealtReplies(finished) };
+      return;
+    }
+    const seen = artifactDealt.current.seen;
+    const candidate = autoOpenHtmlArtifact(artifacts, {
+      isFresh: (msgId) => seen.fresh(msgId),
+      panelOpen: Boolean((appPreview && !previewHidden) || computerOpen || meetingOpen || activeArtifactKey || sideFollowUp),
+      narrow: matchMedia('(max-width: 1100px)').matches,
+    });
+    seen.dealt(finished);
+    if (candidate) openArtifact(candidate.key);
+  }, [state.conv, artifacts, appPreview, previewHidden, computerOpen, meetingOpen, activeArtifactKey, sideFollowUp, openArtifact]);
 
   useEffect(() => {
     if (!openMeeting) return;
     setAppPreview(null);
     setComputerOpen(false);
-    setExpandedWidget(null);
+    closeArtifact();
+    setSideFollowUp(null);
     setMeetingOpen(true);
     if (openMeeting.summarize) setMeetingSummaryToken(openMeeting.token);
-  }, [openMeeting]);
+  }, [openMeeting, closeArtifact]);
 
   useEffect(() => {
     let live = true;
@@ -563,7 +726,8 @@ export function ChatView({
         setMeeting(r.meeting);
         meetingManager.syncFromMeeting(r.meeting);
         if (r.meeting && (r.meeting.status === 'recording' || r.meeting.status === 'paused')) {
-          setExpandedWidget(null);
+          closeArtifact();
+          setSideFollowUp(null);
           setMeetingOpen(true);
         }
       },
@@ -572,7 +736,7 @@ export function ChatView({
     return () => {
       live = false;
     };
-  }, [id]);
+  }, [id, closeArtifact]);
   useEffect(() => {
     if (meeting) meetingManager.syncFromMeeting(meeting);
   }, [meeting]);
@@ -581,24 +745,25 @@ export function ChatView({
       if ((e as CustomEvent<string>).detail !== id) return;
       setAppPreview(null);
       setMeetingOpen(false);
-      setExpandedWidget(null);
+      closeArtifact();
+      setSideFollowUp(null);
       setComputerOpen(true);
     };
     window.addEventListener(OPEN_COMPUTER, open);
     return () => window.removeEventListener(OPEN_COMPUTER, open);
-  }, [id]);
+  }, [id, closeArtifact]);
   useEffect(() => {
     if (appPreview) {
       setComputerOpen(false);
       setMeetingOpen(false);
-      setExpandedWidget(null);
+      closeArtifact();
+      setSideFollowUp(null);
     }
-  }, [appPreview]);
+  }, [appPreview, closeArtifact]);
   useEffect(() => {
-    setExpandedWidget(null);
-  }, [id]);
-  // Hidden by the header's Preview button: it keeps running until it is closed.
-  const [previewHidden, setPreviewHidden] = useState(false);
+    closeArtifact();
+    setSideFollowUp(null);
+  }, [id, closeArtifact]);
   const openFilePreview = useCallback((target: PreviewSelection) => {
     setFilesOpen(false);
     setPreviewHidden(false);
@@ -947,8 +1112,7 @@ export function ChatView({
     const el = scroller.current;
     if (!el) return;
     stick.current = true;
-    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    el.scrollTo({ top: el.scrollHeight, behavior: still ? 'auto' : 'smooth' });
+    el.scrollTo({ top: el.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     settle(el);
     if (document.activeElement === e.currentTarget) {
       chatRef.current?.querySelector<HTMLTextAreaElement>('.composer-row textarea')?.focus({ preventScroll: true });
@@ -1334,6 +1498,25 @@ export function ChatView({
     await api.fixChecks(c.id, messageId, agentId);
   }, []);
 
+  const sideFollowUpsByMsg = useMemo(() => {
+    const map = new Map<string, NonNullable<Conversation['sideFollowUps']>>();
+    for (const th of state.conv?.sideFollowUps ?? []) {
+      const list = map.get(th.messageId);
+      if (list) list.push(th);
+      else map.set(th.messageId, [th]);
+    }
+    return map;
+  }, [state.conv?.sideFollowUps]);
+
+  const sideFollowUpReply = useMemo(
+    () => (sideFollowUp && state.conv ? state.conv.messages.find((m) => m.id === sideFollowUp.messageId) : undefined),
+    [sideFollowUp, state.conv],
+  );
+  // Close the side follow-up panel automatically if its anchored reply was deleted (e.g. resend/retry).
+  useEffect(() => {
+    if (sideFollowUp && state.conv && !sideFollowUpReply) setSideFollowUp(null);
+  }, [sideFollowUp, state.conv, sideFollowUpReply]);
+
   // The app the team made last (see `previewSuggestion`), once the server says it runs: the card,
   // the header's button, and the panel opening by itself.
   const suggestion = useMemo(() => (state.conv ? previewSuggestion(state.conv.messages) : undefined), [state.conv]);
@@ -1341,7 +1524,7 @@ export function ChatView({
   /** The app the team just made cannot run in a preview: why (the server's sentence), and who made it. */
   const [notReady, setNotReady] = useState<PreviewSuggestion & { problem: string }>();
   const previewOpen = useRef(false);
-  previewOpen.current = appPreview !== null;
+  previewOpen.current = appPreview !== null || sideFollowUp !== null;
   const latest = useRef(state.conv);
   latest.current = state.conv;
   /** The finished replies the page has dealt with (see `DealtReplies`). */
@@ -1482,8 +1665,7 @@ export function ChatView({
     if (!el) return;
     // Stop following first: another agent's output would pull the list back down mid-scroll.
     stopFollowing();
-    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    el.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' });
+    scrollInContainer(el, { behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center', container: scroller.current });
     if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
     el.focus({ preventScroll: true });
   };
@@ -1649,7 +1831,7 @@ export function ChatView({
 
   return (
     <div
-      className={`${(appPreview && !previewHidden) || computerOpen || meetingOpen || expandedWidget ? 'chat previewing' : 'chat'}${focusOn ? ' focus-reading' : ''}`}
+      className={`${(appPreview && !previewHidden) || computerOpen || meetingOpen || activeArtifactKey || (sideFollowUp && sideFollowUpReply) ? 'chat previewing' : 'chat'}${focusOn ? ' focus-reading' : ''}`}
       ref={chatRef}
       style={previewWidth === undefined ? undefined : { ['--preview-width' as string]: `${previewWidth}px` }}
     >
@@ -1732,7 +1914,10 @@ export function ChatView({
               title={appPreview || ready ? t.appPreview.headTitle : t.appPreview.headNothing}
               onClick={openFromHead(() => {
                 if (appPreview) {
-                  if (previewHidden) setExpandedWidget(null);
+                  if (previewHidden) {
+                    closeArtifact();
+                    setSideFollowUp(null);
+                  }
                   setPreviewHidden((hidden) => !hidden);
                 } else {
                   openReady();
@@ -1742,6 +1927,27 @@ export function ChatView({
               <PreviewIcon size={16} />
               <span className="button-label">{t.appPreview.headButton}</span>
             </button>
+            {artifacts.groups.length > 0 && (
+              <button
+                type="button"
+                className={`ghost small-button head-button artifacts-head-button ${activeArtifactKey ? 'on' : ''}`}
+                aria-pressed={Boolean(activeArtifactKey)}
+                title={t.generativeUi.panelHeadTitle}
+                onClick={openFromHead(() => {
+                  if (activeArtifactKey) {
+                    closeArtifact();
+                  } else {
+                    const latest = artifacts.groups[artifacts.groups.length - 1]?.latest;
+                    if (latest) openArtifact(latest.key);
+                  }
+                })}
+              >
+                <PanelIcon size={16} />
+                <span className="button-label">
+                  {artifacts.groups.length > 1 ? t.generativeUi.panelHeadCount(artifacts.groups.length) : t.generativeUi.panelHeadButton}
+                </span>
+              </button>
+            )}
             {(() => {
               const hasMeeting = Boolean(meeting || summary?.hasMeeting);
               const tip = hasMeeting ? t.meeting.headTitle : t.meeting.headDisabledHint;
@@ -1758,7 +1964,8 @@ export function ChatView({
                       if (!meetingOpen) {
                         setAppPreview(null);
                         setComputerOpen(false);
-                        setExpandedWidget(null);
+                        closeArtifact();
+                        setSideFollowUp(null);
                       }
                       setMeetingOpen((open) => !open);
                     })}
@@ -1778,7 +1985,8 @@ export function ChatView({
                 if (!computerOpen) {
                   setAppPreview(null);
                   setMeetingOpen(false);
-                  setExpandedWidget(null);
+                  closeArtifact();
+                  setSideFollowUp(null);
                 }
                 setComputerOpen((open) => !open);
               })}
@@ -1898,7 +2106,7 @@ export function ChatView({
               onClick={() => {
                 // At once, before the note goes: the list grows as it goes, and from its end would follow new output again.
                 stopFollowing();
-                document.getElementById(REVISIT_LINE)?.scrollIntoView({ block: 'start' });
+                scrollInContainer(document.getElementById(REVISIT_LINE), { block: 'start', container: scroller.current });
                 setRevisitNote(false);
               }}
             >
@@ -1957,6 +2165,8 @@ export function ChatView({
               onOpenPanel={() => {
                 setAppPreview(null);
                 setComputerOpen(false);
+                closeArtifact();
+                setSideFollowUp(null);
                 setMeetingOpen(true);
               }}
               onPauseToggle={() => {
@@ -1965,12 +2175,16 @@ export function ChatView({
                 } else {
                   setAppPreview(null);
                   setComputerOpen(false);
+                  closeArtifact();
+                  setSideFollowUp(null);
                   setMeetingOpen(true);
                 }
               }}
               onRequestSummarize={() => {
                 setAppPreview(null);
                 setComputerOpen(false);
+                closeArtifact();
+                setSideFollowUp(null);
                 setMeetingOpen(true);
                 setMeetingSummaryToken(Date.now());
               }}
@@ -1998,7 +2212,8 @@ export function ChatView({
                 running={running}
                 onPreview={openReplyPreview}
                 onPrefill={onUseStep}
-                onExpandWidget={openExpandedWidget}
+                onExpandArtifact={openArtifact}
+                artifactVersions={artifactVersionsByMsg.get(m.id)}
                 onDiff={onDiff}
                 onApply={onApply}
                 onOpenFile={openFileInPanel}
@@ -2018,15 +2233,17 @@ export function ChatView({
                 othersWaiting={askIds.has(m.id) ? othersWaiting(m.id) : undefined}
                 answerLater={answerLaterIds.has(m.id)}
                 onSkipQuestion={onSkipQuestion}
-                onFollowUp={
-                  canFollowUp &&
+                onSideFollowUp={openSideFollowUp}
+                canSideFollowUp={
                   i > cutoff &&
                   m.author.kind === 'agent' &&
+                  m.status === 'done' &&
+                  !m.passed &&
                   (memberIds.has(m.author.agentId) || m.author.agentId === LEAD_SKILL_AGENT_ID) &&
                   m.parts.some((p) => p.type === 'text' && p.text.trim())
-                    ? chooseFollowUp
-                    : undefined
                 }
+                sideFollowUps={sideFollowUpsByMsg.get(m.id)}
+                activeSideFollowUp={sideFollowUp && sideFollowUp.messageId === m.id ? sideFollowUp : null}
                 onShare={onShare}
                 onBranch={onBranch}
                 marks={marks.get(m.id)}
@@ -2138,7 +2355,11 @@ export function ChatView({
             className="approval-banner"
             onClick={() => {
               stopFollowing();
-              document.getElementById(`ask-${questions[0]!.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              scrollInContainer(document.getElementById(`ask-${questions[0]!.id}`), {
+                behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+                block: 'center',
+                container: scroller.current,
+              });
             }}
           >
             {stepsOnly ? `☑ ${t.stepCard.banner(askers)}` : `❓ ${t.chat.asking(askers)}`}
@@ -2321,8 +2542,44 @@ export function ChatView({
           />
         </Deferred>
       )}
-      {expandedWidget && (
-        <HtmlWidgetPanel widget={expandedWidget} onPrefill={onUseStep} onResize={resizePreview} onClose={() => setExpandedWidget(null)} />
+      {activeArtifactKey && (
+        <HtmlWidgetPanel
+          convId={conv.id}
+          artifacts={artifacts}
+          activeKey={activeArtifactKey}
+          agents={conv.agents}
+          latestReplyId={latestFinishedReply?.id}
+          onSelectKey={(key) => selectArtifact(key)}
+          onPrefill={onUseStep}
+          onSendMessage={connected ? (text) => send(text, []) : undefined}
+          onMemberRequested={(kind, afterKey) => setPendingArtifactUpdate({ kind, afterKey })}
+          onPreviewFile={(messageId, path) => {
+            const msg = conv.messages.find((m) => m.id === messageId);
+            openReplyPreview(messageId, msg?.agentName ?? '', path);
+          }}
+          onResize={resizePreview}
+          onClose={closeArtifact}
+        />
+      )}
+      {sideFollowUp && sideFollowUpReply && (
+        <SideFollowUpPanel
+          convId={conv.id}
+          target={sideFollowUp}
+          reply={sideFollowUpReply}
+          agents={conv.agents}
+          threads={conv.sideFollowUps}
+          canSend={
+            conv.messages.findIndex((m) => m.id === sideFollowUpReply.id) > cutoff &&
+            sideFollowUpReply.author.kind === 'agent' &&
+            sideFollowUpReply.status === 'done' &&
+            !sideFollowUpReply.passed &&
+            (memberIds.has(sideFollowUpReply.author.agentId) || sideFollowUpReply.author.agentId === LEAD_SKILL_AGENT_ID)
+          }
+          connected={connected}
+          onSelectTarget={setSideFollowUp}
+          onResize={resizePreview}
+          onClose={() => setSideFollowUp(null)}
+        />
       )}
       {computerOpen && (
         <Deferred onClose={() => setComputerOpen(false)}>
@@ -2335,6 +2592,10 @@ export function ChatView({
             key={JSON.stringify(appPreview.request)}
             convId={conv.id}
             target={appPreview}
+            agents={conv.agents}
+            latestFinishedReply={latestFinishedReply}
+            worktrees={conv.worktrees}
+            permission={conv.settings.permission}
             collapsed={previewHidden}
             onCollapse={setPreviewHidden}
             onResize={resizePreview}
@@ -2343,6 +2604,7 @@ export function ChatView({
               setPreviewHidden(false);
             }}
             onFeedback={onUseStep}
+            onSendMessage={connected ? (text) => send(text, []) : undefined}
           />
         </Deferred>
       )}
@@ -2507,8 +2769,8 @@ function TeamDrawer({
   useEffect(() => {
     if (!focusBudget) return;
     requestAnimationFrame(() => {
-      budgetInputRef.current?.scrollIntoView({ block: 'center' });
-      budgetInputRef.current?.focus();
+      scrollInContainer(budgetInputRef.current, { block: 'center' });
+      budgetInputRef.current?.focus({ preventScroll: true });
     });
   }, [focusBudget]);
 

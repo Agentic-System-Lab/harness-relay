@@ -370,7 +370,7 @@ describe('Upstream RB1–RB4 per-turn telemetry', () => {
     expect(meta.runConfig?.fallbackSwitchCount).toBe(1);
   });
 
-  it('round-trips RB1–RB4 MessageMeta through SQLite schema 79 and safely ignores corrupt meta_extra JSON', () => {
+  it('round-trips RB1–RB4 MessageMeta through SQLite schema 80 and safely ignores corrupt meta_extra JSON', () => {
     const conv = makeConv({ mode: 'roundtable', permission: 'read-only' }, [
       { id: 'a1', name: 'Copilot', provider: 'copilot', model: 'claude-sonnet-4-6', role: 'Dev' },
     ]);
@@ -417,7 +417,7 @@ describe('Upstream RB1–RB4 per-turn telemetry', () => {
     };
     conv.messages.push(msg);
     store.saveMessage(conv.id, msg, true);
-    // Re-open Store over the same SQLite database to prove genuine JSON round-trip persistence via schema 79 `messages.meta_extra`.
+    // Re-open Store over the same SQLite database to prove genuine JSON round-trip persistence via schema 80 `messages.meta_extra`.
     const reloadedStore = new Store(db);
     const loaded = reloadedStore.get(conv.id)?.messages.find((m) => m.id === 'm-rb14');
     expect(loaded?.meta).toEqual(msg.meta);

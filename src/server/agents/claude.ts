@@ -42,6 +42,7 @@ import { overlaps, patternPath, agentProtectedReads, relayTmpDir, RUN_TMP_PREFIX
 import { CLAUDE_PROVIDER_SWITCHES, claudeProviderSwitch } from '../agentEnv';
 import { HOOK_WAIT, type HookCall, type TurnHooks } from '../hooks';
 import { guardGlobs, guardedNow, type WriteGuard } from '../writeGuard';
+import { allowReadOnlyCommand } from '../readOnlyCommand';
 import { antigravityProjectFingerprint } from './antigravity';
 
 /*
@@ -1678,6 +1679,37 @@ function todoEntries(input: any): PlanEntry[] | undefined {
   }));
 }
 
+/**
+ * Whether a `can_use_tool` request is a pure file-reading Bash command that runs without asking
+ * below full access (`read-only`, `edit`, and Approve-for-me). Sandbox escapes (`outsideSandbox`),
+ * PowerShell, network checks and non-Bash tools always go through the usual approval path.
+ */
+export function claudeAutoAllowsReadOnly(
+  tool: string,
+  input: Record<string, any> = {},
+  o: {
+    outsideSandbox: boolean;
+    sandboxed: boolean;
+    cwd: string;
+    readRoots?: readonly string[];
+    protectedPaths?: readonly string[];
+    platform?: NodeJS.Platform;
+    toolless?: boolean;
+  },
+): boolean {
+  if (o.toolless || tool !== 'Bash') return false;
+  return allowReadOnlyCommand({
+    command: typeof input.command === 'string' ? input.command : undefined,
+    sandboxed: o.sandboxed,
+    outsideSandbox: o.outsideSandbox,
+    shell: 'posix',
+    cwd: o.cwd,
+    readRoots: o.readRoots,
+    protectedPaths: o.protectedPaths,
+    platform: o.platform,
+  });
+}
+
 /** What to show the user for a `can_use_tool` request. */
 export function claudeApprovalRequest(
   tool: string,
@@ -2406,12 +2438,27 @@ async function runClaudeTurn(
     }
     const tool = String(req.request.tool_name ?? '');
     const input = (req.request.input ?? {}) as Record<string, any>;
+    const outside = claudeOutsideSandbox(req.request, writes);
+    if (
+      !o.toolless &&
+      o.permission !== 'full' &&
+      claudeAutoAllowsReadOnly(tool, input, {
+        outsideSandbox: outside,
+        sandboxed,
+        cwd: o.cwd,
+        readRoots: [...(o.addDirs ?? []), ...(o.readDirs ?? []), ...(o.attachmentsDir ? [o.attachmentsDir] : [])],
+        protectedPaths: run.protectedPaths,
+        toolless: o.toolless,
+      })
+    ) {
+      respond(req.requestId, { behavior: 'allow', updatedInput: input });
+      return;
+    }
     const ask = o.requestApproval;
     if (!ask) {
       respond(req.requestId, { behavior: 'deny', message: 'Not allowed in this conversation.' });
       return;
     }
-    const outside = claudeOutsideSandbox(req.request, writes);
     // Withdrawn by Claude Code meanwhile (`control_cancel_request`): no answer goes.
     const withdrawn = hold.ask(req.requestId);
     void ask(claudeApprovalRequest(tool, input, req.request.description, outside), withdrawn).then(
