@@ -20,6 +20,7 @@ import { checkBudgetScope, emptyBudgetUsage } from '../../shared/budget';
 import { OPEN_ADJUSTMENTS } from '../alerts';
 import { useI18n, useT } from '../i18n';
 import { hashFor, type ProjectSection } from '../route';
+import { prefersReducedMotion, scrollInContainer } from '../scroll';
 import { siteDocUrl } from '../siteDocs';
 import {
   CARD_SORTS,
@@ -260,8 +261,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     const panel = document.getElementById(`${id}-adjustments`);
     if (!panel || panel.hidden) return;
     jumpedReviewSeq.current = reviewJumpSeq;
-    const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    panel.scrollIntoView({ block: 'start', behavior: reduced ? 'instant' : 'smooth' });
+    const reduced = prefersReducedMotion();
+    scrollInContainer(panel, { block: 'start', behavior: reduced ? 'instant' : 'smooth' });
     panel.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
   }, [hasBoard, reviewOpen, reviewJumpSeq, id]);
 
@@ -1237,8 +1238,8 @@ function CardBrowser({
     const frame = requestAnimationFrame(() => {
       const el = document.getElementById(`task-card-${jumpTarget.cardId}`);
       if (el) {
-        const behavior: ScrollBehavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-        el.scrollIntoView({ block: 'center', inline: 'nearest', behavior });
+        const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth';
+        scrollInContainer(el, { block: 'center', inline: 'nearest', behavior });
         el.focus({ preventScroll: true });
       }
       onJumped();

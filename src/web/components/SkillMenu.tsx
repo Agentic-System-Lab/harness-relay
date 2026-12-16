@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNo
 import { SKILL_MENU_LIMITS, type ConversationSettings, type SkillMenu, type SkillMenuGroup } from '../../shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
+import { scrollInContainer } from '../scroll';
 import {
   addPick,
   insertSkill,
@@ -130,7 +131,7 @@ export function useSkillMenu({ box, text, caret, blocked = false, target, apply 
   };
   const listRef = useRef<HTMLUListElement>(null);
   useEffect(() => {
-    listRef.current?.querySelector('li.on')?.scrollIntoView({ block: 'nearest' });
+    scrollInContainer(listRef.current?.querySelector('li.on'), { block: 'nearest', container: listRef.current });
   }, [pick, open]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {

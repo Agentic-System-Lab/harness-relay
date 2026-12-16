@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { FLOW_STEPS, type FlowStep } from '../flows';
 import { useT } from '../i18n';
+import { scrollInContainer } from '../scroll';
 import '../flows.css';
 
 /*
@@ -21,7 +22,7 @@ export function FlowHead({ step, title, level = 2, action }: { step: FlowStep; t
     if (shown.current === step) return;
     shown.current = step;
     heading.current?.focus({ preventScroll: true });
-    heading.current?.scrollIntoView({ block: 'nearest' });
+    scrollInContainer(heading.current, { block: 'nearest' });
   }, [step]);
   const Heading = `h${level}` as 'h2';
   return (

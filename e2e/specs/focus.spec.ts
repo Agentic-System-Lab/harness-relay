@@ -486,6 +486,107 @@ test.describe('coming back', () => {
     await banner.getByRole('button', { name: 'Dismiss this note' }).click();
     await expect(banner).toHaveCount(0);
   });
+
+  test('Read from there scrolls only the messages pane, never shifting the app shell or sidebar off-screen', async ({ page, relay }) => {
+    const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await send(page, 'First e2e:long');
+    const first = await finishedReply(page, 'Claude');
+    const firstId = (await first.getAttribute('id'))!.replace(/^msg-/, '');
+    await page.locator('.messages').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await expect.poll(() => page.evaluate((id) => JSON.parse(localStorage.getItem('relay:readUpTo') ?? '{}')[id]?.id, id)).toBe(firstId);
+
+    // Away from the chat, a single short reply arrives so "Where you left off" sits near the bottom of `.messages`
+    // and `.messages` cannot scroll it all the way to the top.
+    await page.goto(`${relay.base}/#/`);
+    await relay.api(`/api/conversations/${id}/messages`, { body: { text: 'Short follow up' } });
+    await settled(relay, id);
+
+    await page.goto(`${relay.base}/#/c/${id}`);
+    const banner = page.locator('.revisit-banner');
+    await expect(banner).toBeVisible();
+    const line = page.locator('.revisit-divider');
+    await expect(line).toBeVisible();
+
+    // Inject tall nodes in both `document.body` (e.g. a browser extension or portal) and inside `.app`
+    // to prove neither `scrollIntoView` nor outer overflow can shift `.app` or the document viewport.
+    await page.evaluate(() => {
+      const ext = document.createElement('div');
+      ext.id = 'e2e-body-overflow';
+      ext.style.cssText = 'position:absolute;top:2400px;left:0;width:1px;height:1px;pointer-events:none;';
+      document.body.appendChild(ext);
+      const inner = document.createElement('div');
+      inner.id = 'e2e-app-overflow';
+      inner.style.cssText = 'position:absolute;top:2400px;left:0;width:1px;height:1px;pointer-events:none;';
+      document.querySelector('.main')?.appendChild(inner);
+    });
+
+    await banner.getByRole('button', { name: 'Read from there' }).click();
+    await expect(banner).toHaveCount(0);
+    await expect(line).toBeInViewport();
+
+    const shell = await page.evaluate(() => {
+      const app = document.querySelector('.app')!;
+      const head = document.querySelector('.chat-head')!.getBoundingClientRect();
+      const sidebar = document.querySelector('.sidebar')!.getBoundingClientRect();
+      const messages = document.querySelector('.messages')!.getBoundingClientRect();
+      const divider = document.getElementById('revisit-line')!.getBoundingClientRect();
+      return {
+        winY: Math.round(window.scrollY),
+        winX: Math.round(window.scrollX),
+        appTop: Math.round(app.scrollTop),
+        appLeft: Math.round(app.scrollLeft),
+        headTop: Math.round(head.top),
+        sidebarTop: Math.round(sidebar.top),
+        sidebarBottom: Math.round(sidebar.bottom),
+        innerHeight: window.innerHeight,
+        dividerInsideMessages: divider.top >= messages.top - 1 && divider.bottom <= messages.bottom + 1,
+      };
+    });
+    expect(shell.winY).toBe(0);
+    expect(shell.winX).toBe(0);
+    expect(shell.appTop).toBe(0);
+    expect(shell.appLeft).toBe(0);
+    expect(shell.headTop).toBe(0);
+    expect(shell.sidebarTop).toBe(0);
+    expect(shell.sidebarBottom).toBe(shell.innerHeight);
+    expect(shell.dividerInsideMessages).toBe(true);
+
+    // Also verify when the divider starts above the viewport (a long new reply below it): `.messages` scrolls
+    // it to its 16px scroll-margin-top while the app shell stays pinned.
+    await page.goto(`${relay.base}/#/`);
+    await relay.api(`/api/conversations/${id}/messages`, { body: { text: 'Long follow up e2e:long' } });
+    await settled(relay, id);
+    await page.goto(`${relay.base}/#/c/${id}`);
+    await expect(banner).toBeVisible();
+    await page.locator('.messages').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await expect(line).not.toBeInViewport();
+
+    await page.evaluate(() => {
+      const ext = document.createElement('div');
+      ext.style.cssText = 'position:absolute;top:2400px;left:0;width:1px;height:1px;pointer-events:none;';
+      document.body.appendChild(ext);
+    });
+    await banner.getByRole('button', { name: 'Read from there' }).click();
+    await expect(banner).toHaveCount(0);
+    await expect(line).toBeInViewport();
+
+    const aligned = await page.evaluate(() => {
+      const app = document.querySelector('.app')!;
+      const head = document.querySelector('.chat-head')!.getBoundingClientRect();
+      const messages = document.querySelector('.messages')!.getBoundingClientRect();
+      const divider = document.getElementById('revisit-line')!.getBoundingClientRect();
+      return {
+        winY: Math.round(window.scrollY),
+        appTop: Math.round(app.scrollTop),
+        headTop: Math.round(head.top),
+        offsetInMessages: Math.round(divider.top - messages.top),
+      };
+    });
+    expect(aligned.winY).toBe(0);
+    expect(aligned.appTop).toBe(0);
+    expect(aligned.headTop).toBe(0);
+    expect(Math.abs(aligned.offsetInMessages - 16)).toBeLessThanOrEqual(2);
+  });
 });
 
 // On a phone the note does not fit on one line. Its words wrap beside Read from there and ×, keeping about ten

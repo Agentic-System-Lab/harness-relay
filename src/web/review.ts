@@ -1,5 +1,6 @@
 import type { ReviewHighlight, ReviewKind } from '../shared/types';
 import { findQuote, texText } from '../shared/review';
+import { findScrollContainer, prefersReducedMotion, scrollInContainer } from './scroll';
 
 /*
  * The lead agent's review marks the words it quotes in the replies they come from, with the CSS Custom
@@ -111,7 +112,7 @@ export function markQuotes(root: HTMLElement, marks: readonly ReviewHighlight[])
 }
 
 /** Whether to move at once: for those who asked for less motion (the flash is turned off for them by the stylesheet). */
-const still = () => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+const still = prefersReducedMotion;
 
 /** Focus goes along to what a jump brings into view, for keyboards and screen readers (the scroll places it). */
 function focusQuietly(el: HTMLElement): void {
@@ -132,18 +133,9 @@ function flash(el: HTMLElement): void {
 export function revealMessage(elementId: string): void {
   const el = document.getElementById(elementId);
   if (!el) return;
-  el.scrollIntoView({ behavior: still() ? 'auto' : 'smooth', block: 'center' });
+  scrollInContainer(el, { behavior: still() ? 'auto' : 'smooth', block: 'center' });
   focusQuietly(el);
   flash(el);
-}
-
-/** The nearest ancestor of `el` that scrolls up and down (the chat's message list), else the page. */
-function scrollerOf(el: Element): Element {
-  for (let p = el.parentElement; p; p = p.parentElement) {
-    const y = getComputedStyle(p).overflowY;
-    if ((y === 'auto' || y === 'scroll') && p.scrollHeight > p.clientHeight) return p;
-  }
-  return document.scrollingElement ?? document.documentElement;
 }
 
 /**
@@ -169,11 +161,15 @@ export function revealQuote(messageId: string, quote?: string): void {
   if (el && quote) unfoldReply(el);
   const range = el && quote ? quoteFinder(el)(quote) : undefined;
   if (!el || !range) return revealMessage(replyElementId(messageId));
-  const scroller = scrollerOf(el);
-  const page = scroller === document.scrollingElement || scroller === document.documentElement;
-  const box = page ? { top: 0, height: window.innerHeight } : scroller.getBoundingClientRect();
-  const rect = range.getBoundingClientRect();
-  scroller.scrollBy({ top: scrollToCenter(rect, box), behavior: still() ? 'auto' : 'smooth' });
+  const scroller = findScrollContainer(el, 'y');
+  if (scroller) {
+    const page = scroller === document.scrollingElement || scroller === document.documentElement || scroller === document.body;
+    const box = page ? { top: 0, height: window.innerHeight } : scroller.getBoundingClientRect();
+    const rect = range.getBoundingClientRect();
+    const delta = scrollToCenter(rect, box);
+    if (page) window.scrollBy({ top: delta, behavior: still() ? 'auto' : 'smooth' });
+    else scroller.scrollBy({ top: delta, behavior: still() ? 'auto' : 'smooth' });
+  }
   focusQuietly(el);
   const h = highlightFor('focus');
   // Without the Highlight API the words cannot be shown apart: the reply flashes as a whole.

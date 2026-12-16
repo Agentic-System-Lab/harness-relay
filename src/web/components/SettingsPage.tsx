@@ -50,6 +50,7 @@ import {
   type KeptLeadNative,
 } from '../leadCard';
 import { useLimits } from '../limits';
+import { scrollInContainer } from '../scroll';
 import { setThemeChoice, THEMES, useThemeChoice } from '../theme';
 import {
   SETTINGS_CATEGORIES,
@@ -278,7 +279,7 @@ export function SettingsPage({
       const where = `${offset}:${layout.offsetHeight}`;
       if (where === previous) return;
       previous = where;
-      target.scrollIntoView({ block: 'start', behavior: 'instant' });
+      scrollInContainer(target, { block: 'start', behavior: 'instant' });
     };
     align();
     if (typeof ResizeObserver === 'undefined') return;

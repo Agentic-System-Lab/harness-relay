@@ -35,6 +35,7 @@ import {
   type SideFollowUpThread,
 } from '../../shared/types';
 import { mostSerious, type ReplyMarks } from '../../shared/review';
+import { scrollInContainer } from '../scroll';
 import { isValidSideFollowUpQuote, sideFollowUpQuestionCount } from '../../shared/sideFollowUp';
 import {
   resolveSideFollowUpThread,
@@ -1778,7 +1779,7 @@ function UserBubble({ text, mentions }: { text: string; mentions: string[] }) {
   const toggle = () => {
     setOpen((o) => !o);
     // Folding a long message back: keep it in view instead of leaving the reader far below it.
-    if (open) requestAnimationFrame(() => body.current?.closest('.msg-user')?.scrollIntoView({ block: 'nearest' }));
+    if (open) requestAnimationFrame(() => scrollInContainer(body.current?.closest('.msg-user'), { block: 'nearest' }));
   };
 
   return (
@@ -2515,7 +2516,7 @@ function AgentMessage({
   };
   const toggleFold = () => {
     // Folding it back: keep its start in view instead of leaving the reader far below it.
-    if (opened) requestAnimationFrame(() => root.current?.scrollIntoView({ block: 'nearest' }));
+    if (opened) requestAnimationFrame(() => scrollInContainer(root.current, { block: 'nearest' }));
     setOpened((o) => !o);
   };
   const foldButton = focus && (folds || opened) && (hidesDetail || lead !== undefined) && (

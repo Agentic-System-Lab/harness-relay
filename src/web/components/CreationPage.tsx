@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useT } from '../i18n';
+import { scrollInContainer } from '../scroll';
 import { ArrowDownIcon } from './icons';
 
 /** Keep the submit button at the bottom of the card while its fields scroll. */
@@ -58,7 +59,7 @@ export function CreationPage({
   }, []);
 
   useLayoutEffect(() => {
-    if (error) alert.current?.scrollIntoView({ block: 'nearest' });
+    if (error) scrollInContainer(alert.current, { block: 'nearest', container: scroll.current });
   }, [error]);
 
   const scrollDown = () => {

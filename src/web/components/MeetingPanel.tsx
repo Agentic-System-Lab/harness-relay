@@ -20,6 +20,7 @@ import { captureFailure, detectCaptureEnvironment, systemAudioDeniedHint } from 
 import { installsDiarizationWithVoice, meetingSetupAsks, warmsSpeechEngines } from '../meetingSetup';
 import { meetingManager, type MeetingClientSnapshot } from '../meetingManager';
 import { settingsHref } from '../route';
+import { prefersReducedMotion, scrollInContainer } from '../scroll';
 import { formatBytes } from '../util';
 import { useVoiceStatus } from '../useVoice';
 import { DialogClose, DialogShell } from './DialogShell';
@@ -177,7 +178,10 @@ export function MeetingPanel({
     if (!target) return;
     setFlashSegId(target.id);
     requestAnimationFrame(() => {
-      document.getElementById(`meeting-seg-${target.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      scrollInContainer(document.getElementById(`meeting-seg-${target.id}`), {
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        block: 'center',
+      });
     });
     const timer = window.setTimeout(() => setFlashSegId(undefined), 1700);
     return () => clearTimeout(timer);
