@@ -1038,6 +1038,43 @@ const MIGRATIONS: string[] = [
   // configured in Settings → Members and inherited when a member sets no override of its own.
   `ALTER TABLE provider_settings ADD COLUMN default_limits TEXT NOT NULL DEFAULT '';
   ALTER TABLE provider_accounts ADD COLUMN default_limits TEXT NOT NULL DEFAULT '';`,
+  // 79: isolated side follow-up threads (whole-reply or selected-text) anchored to finished agent replies,
+  // stored outside `messages` so they never enter the main conversation or become visible to teammates.
+  `CREATE TABLE IF NOT EXISTS side_follow_up_threads (
+    id               TEXT PRIMARY KEY,
+    conversation_id  TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    message_id       TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    agent_id         TEXT NOT NULL,
+    agent_name       TEXT NOT NULL,
+    provider         TEXT NOT NULL,
+    kind             TEXT NOT NULL CHECK (kind IN ('message', 'selection')),
+    quote            TEXT,
+    quote_occurrence INTEGER,
+    session_id       TEXT,
+    created_at       INTEGER NOT NULL,
+    updated_at       INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS side_follow_up_threads_by_conv ON side_follow_up_threads(conversation_id, created_at);
+  CREATE INDEX IF NOT EXISTS side_follow_up_threads_by_msg ON side_follow_up_threads(message_id, created_at);
+
+  CREATE TABLE IF NOT EXISTS side_follow_up_messages (
+    id               TEXT PRIMARY KEY,
+    thread_id        TEXT NOT NULL REFERENCES side_follow_up_threads(id) ON DELETE CASCADE,
+    conversation_id  TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    seq              INTEGER NOT NULL,
+    role             TEXT NOT NULL CHECK (role IN ('user', 'agent')),
+    text             TEXT NOT NULL,
+    attachments_json TEXT,
+    status           TEXT NOT NULL,
+    error            TEXT,
+    created_at       INTEGER NOT NULL,
+    duration_ms      INTEGER,
+    cost_usd         REAL,
+    input_tokens     INTEGER,
+    output_tokens    INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS side_follow_up_messages_by_thread ON side_follow_up_messages(thread_id, seq);
+  CREATE INDEX IF NOT EXISTS side_follow_up_messages_by_conv ON side_follow_up_messages(conversation_id, thread_id, seq);`,
 ];
 
 /**
@@ -1097,6 +1134,11 @@ function migrate(db: Database): void {
       db.exec(MIGRATIONS[v]!);
       db.exec(`PRAGMA user_version = ${v + 1}`);
     });
+  }
+  // Unreleased schema-79 databases created before side follow-up attachments were added lack `attachments_json`.
+  const hasSideTable = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'side_follow_up_messages'").get());
+  if (hasSideTable && !db.prepare("SELECT 1 FROM pragma_table_info('side_follow_up_messages') WHERE name = 'attachments_json'").get()) {
+    db.exec('ALTER TABLE side_follow_up_messages ADD COLUMN attachments_json TEXT');
   }
 }
 

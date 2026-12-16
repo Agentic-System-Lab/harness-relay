@@ -92,6 +92,13 @@ import { handBackOf, handedBack, pendingJobHandBack, relayMade } from '../src/sh
 import { checkBudgetHierarchy, checkBudgetScope, effectiveClaudeBudgetUsd, remainingBudgetUsd } from '../src/shared/budget';
 import { authAlertDecision, authStateAfterEvent } from '../src/shared/authAlert';
 import { jobWakesInARow } from '../src/server/jobs';
+import {
+  sideFollowUpMayStart,
+  sideFollowUpSettings,
+  sideFollowUpShareIncluded,
+  sideFollowUpShareThreads,
+  sideFollowUpVisibleInMain,
+} from '../src/shared/sideFollowUp';
 
 import { decidePlan, decideRevision, type PlannerContext } from '../src/server/planner';
 import { checkReorganize } from '../src/server/grouping';
@@ -4443,6 +4450,75 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                     const appearances = sections.flatMap((s) => s.items.map((item) => s.key));
                     expect(appearances).toEqual(bucket ? [bucket.key] : []);
                   }
+  });
+
+  it('cross-checks isolated side follow-up permissions, start gate, isolation, and share filtering against features.bend', async () => {
+    const feat = await load('features');
+    const perms: readonly [Permission, string][] = [
+      ['read-only', 'ReadOnly'],
+      ['edit', 'Edit'],
+      ['full', 'Full'],
+    ];
+    const permTag = (p: Permission) => (p === 'read-only' ? 'ReadOnly' : p === 'edit' ? 'Edit' : 'Full');
+    const appTag = (a: string | undefined) => (a === 'auto' ? 'Auto' : a === 'deny' ? 'Deny' : 'Ask');
+    for (const [cp, cTag] of perms) {
+      for (const [mp, mTag] of perms) {
+        const ts = sideFollowUpSettings(cp, mp);
+        const bend = feat.side_follow_up_settings!({ $: cTag }, { $: mTag }) as { perm: { $: string }; approvals: { $: string } };
+        expect(permTag(ts.permission)).toBe(bend.perm.$);
+        expect(appTag(ts.approvals)).toBe(bend.approvals.$);
+        expect(ts.permission).toBe('read-only');
+        expect(ts.approvals).toBe('deny');
+        expect(feat.side_follow_up_requires_sandbox!({ $: cTag }, { $: mTag })).toBe(true);
+      }
+    }
+    for (const isSide of [false, true]) {
+      expect(sideFollowUpVisibleInMain(isSide)).toBe(feat.side_follow_up_visible_in_main!(isSide));
+    }
+    // Exhaustive cross-check over all 2^13 = 8192 boolean combinations of the side follow-up start gate.
+    const bools = [false, true] as const;
+    for (let mask = 0; mask < 1 << 13; mask++) {
+      const b = (i: number) => Boolean((mask >> i) & 1);
+      const args = [b(0), b(1), b(2), b(3), b(4), b(5), b(6), b(7), b(8), b(9), b(10), b(11), b(12)] as const;
+      const ts = sideFollowUpMayStart({
+        convDeleted: args[0],
+        budgetExceeded: args[1],
+        threadBusy: args[2],
+        replyExists: args[3],
+        isAgentReply: args[4],
+        isDone: args[5],
+        isPassed: args[6],
+        hasReplyText: args[7],
+        afterCutoff: args[8],
+        memberPresent: args[9],
+        hasQuestion: args[10],
+        isSelection: args[11],
+        hasValidQuote: args[12],
+      });
+      expect(ts).toBe(feat.side_follow_up_may_start!(...args));
+    }
+    // Share page inclusion filter.
+    for (const inRange of bools) {
+      for (const hasMessages of bools) {
+        expect(sideFollowUpShareIncluded(inRange, hasMessages)).toBe(feat.side_follow_up_share_included!(inRange, hasMessages));
+        const dummyThread = {
+          id: 'th-1',
+          conversationId: 'c1',
+          messageId: 'm-1',
+          agentId: 'a1',
+          agentName: 'Alice',
+          provider: 'claude' as const,
+          kind: 'message' as const,
+          createdAt: 1,
+          updatedAt: 1,
+          messages: hasMessages
+            ? [{ id: 'sm-1', threadId: 'th-1', role: 'user' as const, text: 'Why?', createdAt: 1, status: 'done' as const }]
+            : [],
+        };
+        const kept = sideFollowUpShareThreads([dummyThread], new Set(inRange ? ['m-1'] : ['m-other']));
+        expect(kept.length === 1).toBe(feat.side_follow_up_share_included!(inRange, hasMessages));
+      }
+    }
   });
 
   it('cross-checks allowReadOnlyCommand and CLI adapter entry points exhaustively against permissions.bend', async () => {

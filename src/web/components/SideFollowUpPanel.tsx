@@ -1,0 +1,483 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  LEAD_SKILL_AGENT_ID,
+  PROVIDER_LABEL,
+  isFolderAttachment,
+  isInlineImage,
+  type AgentConfig,
+  type ChatMessage,
+  type SideFollowUpMessage,
+  type SideFollowUpThread,
+} from '../../shared/types';
+import { sideFollowUpQuestionCount } from '../../shared/sideFollowUp';
+import { api } from '../api';
+import { enterSends, isTouchScreen } from '../chat';
+import { messageText, speaker } from '../copy';
+import { useT } from '../i18n';
+import { clip, plainLine } from '../plainText';
+import { revealMessage, revealQuote, replyElementId, unfoldReply } from '../review';
+import { resolveSideFollowUpThread, threadsForMessage, type SideFollowUpTarget } from '../sideFollowUp';
+import { PROVIDER_COLOR, formatBytes, formatDuration, formatTokens, initials } from '../util';
+import { insertTranscript } from '../voice';
+import { CopyButton } from './CopyButton';
+import { DialogClose } from './DialogShell';
+import { CopyIcon, FolderIcon, FollowUpIcon, PaperclipIcon } from './icons';
+import { LogoSpinner } from './Logo';
+import { Markdown } from './Markdown';
+import { AttachmentPicker, AttachmentTray, readUploads, useMessageFiles, type PendingFile } from './MessageFiles';
+import { PanelDivider } from './PanelDivider';
+import { VoiceButton } from './VoiceInput';
+import { useDialog } from './useDialog';
+
+interface Props {
+  convId: string;
+  target: SideFollowUpTarget;
+  reply: ChatMessage;
+  agents: AgentConfig[];
+  threads: readonly SideFollowUpThread[] | undefined;
+  /** Whether a new question can be sent to this reply's author now (false for archived/removed members). */
+  canSend: boolean;
+  connected: boolean;
+  onSelectTarget: (target: SideFollowUpTarget) => void;
+  onResize?: (width: number | undefined, final: boolean) => void;
+  onClose: () => void;
+}
+
+/**
+ * Isolated side follow-up panel sharing the right-hand `.app-preview` slot (with `PanelDivider` on wide
+ * screens and full-screen modal dialog below 1100px). Questions and answers here stay private to this
+ * side thread and never enter the main conversation.
+ */
+export function SideFollowUpPanel({
+  convId,
+  target,
+  reply,
+  agents,
+  threads,
+  canSend,
+  connected,
+  onSelectTarget,
+  onResize,
+  onClose,
+}: Props) {
+  const t = useT();
+  const s = t.sideFollowUp;
+  const panelRef = useRef<HTMLElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 1100px)').matches);
+  useEffect(() => {
+    const media = matchMedia('(max-width: 1100px)');
+    const changed = () => setNarrow(media.matches);
+    media.addEventListener('change', changed);
+    return () => media.removeEventListener('change', changed);
+  }, []);
+  useDialog(panelRef, onClose, narrow);
+
+  const thread = useMemo(() => resolveSideFollowUpThread(threads, target), [threads, target]);
+  const replyThreads = useMemo(() => threadsForMessage(threads, reply.id), [threads, reply.id]);
+
+  const who = speaker(reply, agents);
+  const agentId = reply.author.kind === 'agent' ? reply.author.agentId : '';
+  const isLead = agentId === LEAD_SKILL_AGENT_ID;
+  const name = thread?.agentName ?? who.name;
+  const provider = thread?.provider ?? who.provider ?? 'claude';
+  const kind = thread?.kind ?? target.kind;
+  const quote = thread?.quote ?? (target.kind === 'selection' ? target.quote : undefined);
+  const quoteOccurrence = thread?.quoteOccurrence ?? (target.kind === 'selection' ? target.quoteOccurrence : 0);
+  const replyExcerpt = useMemo(() => clip(plainLine(messageText(reply)), 180), [reply]);
+
+  const messages = thread?.messages ?? [];
+  const streaming = messages.some((m) => m.status === 'streaming');
+
+  const [draft, setDraft] = useState('');
+  const [files, setFiles] = useState<PendingFile[]>([]);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, setFiles, setError);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  // Clear stale error/files and focus composer when switching targets (desktop: focus input directly).
+  const targetKey = `${target.messageId}:${target.threadId ?? ''}:${target.kind}:${target.kind === 'selection' ? `${target.quote}:${target.quoteOccurrence}` : ''}`;
+  useEffect(() => {
+    setError('');
+    setFiles([]);
+    if (!narrow && canSend) {
+      requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
+    }
+  }, [targetKey, narrow, canSend]);
+
+  // Auto-resize textarea height cleanly.
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(144, el.scrollHeight)}px`;
+  }, [draft]);
+
+  // Keep the latest side follow-up answer visible as messages arrive or stream.
+  const lastMsg = messages.at(-1);
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [messages.length, lastMsg?.text.length, lastMsg?.status]);
+
+  const busy = sending || streaming;
+  const canSubmit = (Boolean(draft.trim()) || files.length > 0) && !busy && canSend && connected;
+
+  const insertVoice = (spoken: string) => {
+    const el = inputRef.current;
+    const from = el?.selectionStart ?? draftRef.current.length;
+    const to = el?.selectionEnd ?? from;
+    const next = insertTranscript(draftRef.current, from, to, spoken);
+    setDraft(next.text);
+    setError('');
+    requestAnimationFrame(() => {
+      el?.focus({ preventScroll: true });
+      el?.setSelectionRange(next.caret, next.caret);
+    });
+  };
+
+  const submit = async () => {
+    const text = draft.trim();
+    if ((!text && !files.length) || busy || !canSend || !connected) return;
+    setError('');
+    setSending(true);
+    try {
+      const uploads = files.length ? await readUploads(files, t.composer.readFailed) : undefined;
+      const res = await api.sendSideFollowUp(convId, {
+        messageId: reply.id,
+        text,
+        ...(uploads?.length ? { attachments: uploads } : {}),
+        ...(thread ? { threadId: thread.id } : {}),
+        kind,
+        ...(kind === 'selection' && quote ? { quote, quoteOccurrence } : {}),
+      });
+      setDraft('');
+      setFiles([]);
+      // Bind target to the persisted threadId so subsequent turns stay pinned to this thread.
+      if (!thread || target.threadId !== res.threadId) {
+        onSelectTarget(
+          kind === 'selection' && quote
+            ? { messageId: reply.id, kind: 'selection', quote, quoteOccurrence, threadId: res.threadId }
+            : { messageId: reply.id, kind: 'message', threadId: res.threadId },
+        );
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const stop = async () => {
+    if (!thread) return;
+    setError('');
+    try {
+      await api.stopSideFollowUp(convId, thread.id);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const showInReply = () => {
+    if (narrow) onClose();
+    if (kind === 'selection' && thread) {
+      const host = document.getElementById(replyElementId(reply.id));
+      if (host) unfoldReply(host);
+      const mark = host?.querySelector<HTMLElement>(`mark.side-follow-up-mark[data-thread-id="${CSS.escape(thread.id)}"]`);
+      if (mark) {
+        mark.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+        mark.classList.remove('flash');
+        requestAnimationFrame(() => {
+          mark.classList.add('flash');
+          setTimeout(() => mark.classList.remove('flash'), 1600);
+        });
+        return;
+      }
+    }
+    if (kind === 'selection' && quote) revealQuote(reply.id, quote);
+    else revealMessage(replyElementId(reply.id));
+  };
+
+  const showSwitcher = replyThreads.all.length > 1 || (replyThreads.all.length === 1 && !thread);
+
+  return (
+    <>
+      {!narrow && onResize && (
+        <PanelDivider panel={panelRef} onResize={onResize} label={t.appPreview.resize} title={t.appPreview.resizeTitle} />
+      )}
+      <aside
+        ref={panelRef}
+        className="app-preview side-follow-up-panel"
+        role={narrow ? 'dialog' : 'region'}
+        aria-modal={narrow || undefined}
+        aria-label={s.panelTitle(name, isLead)}
+        tabIndex={-1}
+        style={{ ['--accent' as string]: PROVIDER_COLOR[provider] }}
+      >
+        <header className="side-follow-up-head">
+          <div className="side-follow-up-identity">
+            <span className="avatar side-follow-up-avatar" aria-hidden="true">
+              {initials(name)}
+            </span>
+            <div className="side-follow-up-titles">
+              <div className="side-follow-up-title-row">
+                <strong className="ellipsis">{isLead ? name : `@${name}`}</strong>
+                <span className="provider-tag">{PROVIDER_LABEL[provider]}</span>
+              </div>
+              <span className="side-follow-up-privacy">{s.privateNote}</span>
+            </div>
+          </div>
+          <DialogClose onClick={onClose} />
+        </header>
+
+        {showSwitcher && (
+          <nav className="side-follow-up-switcher" aria-label={s.panelTitle(name, isLead)}>
+            {replyThreads.messageThread && (
+              <button
+                type="button"
+                className={`side-follow-up-tab${thread?.id === replyThreads.messageThread.id ? ' on' : ''}`}
+                aria-current={thread?.id === replyThreads.messageThread.id ? 'true' : undefined}
+                onClick={() => onSelectTarget({ messageId: reply.id, kind: 'message', threadId: replyThreads.messageThread!.id })}
+              >
+                <FollowUpIcon size={13} />
+                <span>{s.wholeReplyTab}</span>
+                <span className="side-follow-up-tab-count">{sideFollowUpQuestionCount(replyThreads.messageThread)}</span>
+              </button>
+            )}
+            {replyThreads.selectionThreads.map((th) => (
+              <button
+                key={th.id}
+                type="button"
+                className={`side-follow-up-tab${thread?.id === th.id ? ' on' : ''}`}
+                aria-current={thread?.id === th.id ? 'true' : undefined}
+                title={th.quote}
+                onClick={() =>
+                  onSelectTarget({
+                    messageId: reply.id,
+                    kind: 'selection',
+                    quote: th.quote ?? '',
+                    quoteOccurrence: th.quoteOccurrence ?? 0,
+                    threadId: th.id,
+                  })
+                }
+              >
+                <span className="side-follow-up-tab-quote">“{clip(plainLine(th.quote ?? ''), 28)}”</span>
+                <span className="side-follow-up-tab-count">{sideFollowUpQuestionCount(th)}</span>
+              </button>
+            ))}
+          </nav>
+        )}
+
+        <div className={`side-follow-up-context ${kind}`}>
+          <div className="side-follow-up-context-head">
+            <span className="side-follow-up-context-label">{kind === 'selection' ? s.selectedText : s.aboutReply}</span>
+            <button type="button" className="link-button side-follow-up-jump" onClick={showInReply}>
+              {s.showInReply}
+            </button>
+          </div>
+          {kind === 'selection' && quote ? (
+            <blockquote className="side-follow-up-quote">{quote}</blockquote>
+          ) : (
+            <p className="side-follow-up-excerpt">{replyExcerpt}</p>
+          )}
+        </div>
+
+        <div className="side-follow-up-messages" ref={listRef}>
+          {messages.length === 0 ? (
+            <p className="side-follow-up-empty">{kind === 'selection' ? s.emptySelection(name, isLead) : s.emptyMessage(name, isLead)}</p>
+          ) : (
+            messages.map((m) =>
+              m.role === 'user' ? (
+                <div key={m.id} className="side-follow-up-msg user">
+                  <div className="side-follow-up-bubble">
+                    {m.attachments?.length ? <SideAttachments files={m.attachments} convId={convId} /> : null}
+                    {m.text ? <Markdown text={m.text} breaks /> : null}
+                  </div>
+                </div>
+              ) : (
+                <div key={m.id} className="side-follow-up-msg agent">
+                  {m.text ? (
+                    <Markdown text={m.text} />
+                  ) : m.status === 'streaming' ? (
+                    <div className="typing" aria-label={s.thinking}>
+                      <LogoSpinner size={16} />
+                    </div>
+                  ) : null}
+                  {m.status === 'streaming' && m.text && (
+                    <div className="typing" aria-label={s.thinking}>
+                      <LogoSpinner size={14} />
+                    </div>
+                  )}
+                  {m.status === 'error' && <div className="msg-error">⚠ {m.error}</div>}
+                  {m.status === 'aborted' && <p className="muted small">{s.stopped}</p>}
+                  {m.status !== 'streaming' && (m.text || m.meta) && (
+                    <div className="side-follow-up-msg-foot">
+                      {m.text && (
+                        <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />
+                      )}
+                      {m.meta && (
+                        <span className="meta">
+                          {[
+                            m.meta.durationMs !== undefined ? formatDuration(m.meta.durationMs) : '',
+                            m.meta.inputTokens !== undefined ? t.message.tokensIn(formatTokens(m.meta.inputTokens)) : '',
+                            m.meta.outputTokens !== undefined ? t.message.tokensOut(formatTokens(m.meta.outputTokens)) : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ),
+            )
+          )}
+        </div>
+
+        <footer className={`side-follow-up-composer${dragging ? ' dragging' : ''}`} {...(canSend ? dropZone : {})}>
+          {error && (
+            <div className="error-line" role="alert">
+              <span>{error}</span>
+              <button
+                type="button"
+                className="icon-button side-follow-up-alert-close"
+                onClick={() => setError('')}
+                aria-label={t.common.close}
+              >
+                <svg
+                  width={14}
+                  height={14}
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M4 4l8 8M12 4l-8 8" />
+                </svg>
+              </button>
+            </div>
+          )}
+          {!canSend ? (
+            <p className="muted small side-follow-up-readonly">{s.memberUnavailable}</p>
+          ) : (
+            <div className={`side-follow-up-input-box${dragging ? ' dragging' : ''}`}>
+              <AttachmentTray files={files} removeFile={removeFile} />
+              <div className="side-follow-up-input-row">
+                <AttachmentPicker addFiles={addFiles} onNotice={setError} />
+                <textarea
+                  ref={inputRef}
+                  rows={1}
+                  value={draft}
+                  disabled={!connected}
+                  readOnly={sending}
+                  placeholder={s.placeholder(name, isLead)}
+                  aria-label={s.panelTitle(name, isLead)}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onPaste={onPaste}
+                  onKeyDown={(e) => {
+                    if (enterSends(e, isTouchScreen())) {
+                      e.preventDefault();
+                      void submit();
+                    }
+                  }}
+                />
+                <div className="side-follow-up-actions">
+                  <VoiceButton onText={insertVoice} onError={setError} />
+                  {streaming && thread ? (
+                    <button
+                      type="button"
+                      className="danger side-follow-up-send"
+                      aria-label={s.stop}
+                      title={s.stop}
+                      onClick={() => void stop()}
+                    >
+                      <svg width={14} height={14} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                        <rect x="3" y="3" width="10" height="10" rx="2" />
+                      </svg>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="primary side-follow-up-send"
+                      disabled={!canSubmit}
+                      aria-label={s.send}
+                      title={s.send}
+                      onClick={() => void submit()}
+                    >
+                      {sending ? (
+                        <LogoSpinner size={14} />
+                      ) : (
+                        <svg
+                          width={16}
+                          height={16}
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <path d="M12 19V5" />
+                          <path d="M5 12l7-7 7 7" />
+                        </svg>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </footer>
+      </aside>
+    </>
+  );
+}
+
+/** Files and inline images attached to a user's private side follow-up message. */
+function SideAttachments({ files, convId }: { files: NonNullable<SideFollowUpMessage['attachments']>; convId: string }) {
+  const t = useT();
+  const images = files.filter((f) => isInlineImage(f.mimeType));
+  const others = files.filter((f) => !isInlineImage(f.mimeType));
+  return (
+    <div className="msg-attachments">
+      {images.length > 0 && (
+        <div className="msg-images">
+          {images.map((f) => (
+            <a key={f.id} href={api.attachmentUrl(convId, f.id)} target="_blank" rel="noreferrer" title={t.message.openImage(f.name)}>
+              <img src={api.attachmentUrl(convId, f.id)} alt={f.name} loading="lazy" />
+            </a>
+          ))}
+        </div>
+      )}
+      {others.map((f) =>
+        isFolderAttachment(f) ? (
+          <a
+            key={f.id}
+            className="file-chip"
+            href={api.attachmentUrl(convId, f.id)}
+            download={`${f.name}.zip`}
+            title={t.message.downloadFolder(f.name)}
+          >
+            <FolderIcon size={14} />
+            <span className="ellipsis">{f.name}</span>
+            <span className="muted">{t.composer.folderSize(f.files ?? 0, formatBytes(f.size))}</span>
+          </a>
+        ) : (
+          <a key={f.id} className="file-chip" href={api.attachmentUrl(convId, f.id)} download={f.name} title={t.message.download(f.name)}>
+            <PaperclipIcon size={14} />
+            <span className="ellipsis">{f.name}</span>
+            <span className="muted">{formatBytes(f.size)}</span>
+          </a>
+        ),
+      )}
+    </div>
+  );
+}

@@ -4559,6 +4559,45 @@ export interface Conversation {
   budgetStatuses?: BudgetStatus[];
   /** It was branched from another conversation (see `ConversationBranch`). */
   branch?: ConversationBranch;
+  /**
+   * Private side follow-up threads anchored to specific agent replies (whole-reply or selected text).
+   * Stored outside `messages` so they never enter the main conversation or become visible to other members.
+   */
+  sideFollowUps?: SideFollowUpThread[];
+}
+
+export type SideFollowUpKind = 'message' | 'selection';
+
+export interface SideFollowUpMessage {
+  id: string;
+  threadId: string;
+  role: 'user' | 'agent';
+  text: string;
+  /** Files or folders attached to a user side follow-up message (metadata only; kept isolated from main chat). */
+  attachments?: Extract<MessagePart, { type: 'attachment' }>[];
+  createdAt: number;
+  status: 'streaming' | 'done' | 'error' | 'aborted';
+  error?: string;
+  meta?: MessageMeta;
+}
+
+export interface SideFollowUpThread {
+  id: string;
+  conversationId: string;
+  /** The main-conversation agent reply this side follow-up is anchored to. */
+  messageId: string;
+  /** Target member id (or `LEAD_SKILL_AGENT_ID`). */
+  agentId: string;
+  agentName: string;
+  provider: Provider;
+  kind: SideFollowUpKind;
+  /** Selected passage from the reply when `kind === 'selection'`. */
+  quote?: string;
+  /** 0-based match index of `quote` in the reply's searchable text to disambiguate repeated phrases. */
+  quoteOccurrence?: number;
+  createdAt: number;
+  updatedAt: number;
+  messages: SideFollowUpMessage[];
 }
 
 /**
@@ -5317,7 +5356,10 @@ export type ServerEvent =
       budgetStatuses?: BudgetStatus[];
     }
   | { type: 'meeting'; meeting: MeetingView | null }
-  | { type: 'meeting-segment'; meetingId: string; segment: MeetingSegment };
+  | { type: 'meeting-segment'; meetingId: string; segment: MeetingSegment }
+  | { type: 'side_follow_up_thread'; thread: SideFollowUpThread }
+  | { type: 'side_follow_up_message'; threadId: string; message: SideFollowUpMessage }
+  | { type: 'side_follow_up_delta'; threadId: string; messageId: string; text: string };
 
 // ---------------------------------------------------------------------------
 // Provider settings, health and login

@@ -705,6 +705,30 @@ export const api = {
   cancelLimitRetry: (id: string, messageId: string) =>
     request<{ ok: true }>('DELETE', `/api/conversations/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/limit-retry`),
   reviewAgain: (id: string, messageId: string) => request<{ ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/review`),
+  /** Send a private side follow-up question on one finished agent reply (whole reply or selected text). */
+  sendSideFollowUp: (
+    id: string,
+    b: {
+      messageId: string;
+      text: string;
+      attachments?: AttachmentUpload[];
+      threadId?: string;
+      kind?: 'message' | 'selection';
+      quote?: string;
+      quoteOccurrence?: number;
+    },
+  ) =>
+    request<{ ok: true; threadId: string; userMessageId: string; agentMessageId: string }>(
+      'POST',
+      `/api/conversations/${encodeURIComponent(id)}/side-follow-ups`,
+      b,
+    ),
+  /** Stop an active private side follow-up turn. */
+  stopSideFollowUp: (id: string, threadId: string) =>
+    request<{ ok: true; stopped: boolean }>(
+      'POST',
+      `/api/conversations/${encodeURIComponent(id)}/side-follow-ups/${encodeURIComponent(threadId)}/stop`,
+    ),
   /** A new conversation with the messages up to and including this agent reply; returns it. */
   branchPoint: (id: string, messageId?: string) =>
     request<BranchPoint | null>(

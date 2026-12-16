@@ -29,6 +29,7 @@ import {
   type Permission,
   type Provider,
   type RunErrorKind,
+  type SideFollowUpThread,
   type TaskCard,
   type TaskCardStatus,
   type TaskMessage,
@@ -47,7 +48,7 @@ import { stepsBlock, stepsOfMessage } from '../shared/steps';
 import { htmlWidgetForwardTag, uiForwardBlock } from '../shared/ui';
 import { checksFailed, hasChecks, needsFix, protectedPatterns } from '../shared/checks';
 import { mentionsInMarkdown } from '../shared/mentions';
-import { attachmentPath } from './attachments';
+import { attachmentPath, sideAttachmentPath, type AttachmentPart } from './attachments';
 import { dataAttr, dataBody, dataLine } from './gateway';
 import type { AgentTools } from './tools';
 import { runForAgent } from './i18n';
@@ -1244,22 +1245,26 @@ export function senderName(conv: Conversation, m: ChatMessage): string {
   return conv.agents.find((a) => a.id === agentId)?.name ?? m.agentName ?? 'agent';
 }
 
-/** The files and folders attached to a user message, with the paths an agent can read them from. */
-function attachmentList(conv: Conversation, m: ChatMessage): string {
-  const files = m.parts.flatMap((p) => (p.type === 'attachment' ? [p] : []));
+function formatAttachmentList(files: readonly AttachmentPart[], pathOf: (f: AttachmentPart) => string): string {
   if (!files.length) return '';
   const lines = files.map((f) => {
     if (isFolderAttachment(f)) {
       const count = `${f.files ?? 0} file${f.files === 1 ? '' : 's'}`;
-      return `- ${f.name}/ (a folder of ${count}, ${formatSize(f.size)} in all): ${attachmentPath(conv.id, f)}`;
+      return `- ${f.name}/ (a folder of ${count}, ${formatSize(f.size)} in all): ${pathOf(f)}`;
     }
     const shown = isInlineImage(f.mimeType) ? ', also shown to you as an image' : '';
-    return `- ${f.name} (${f.mimeType}, ${formatSize(f.size)}${shown}): ${attachmentPath(conv.id, f)}`;
+    return `- ${f.name} (${f.mimeType}, ${formatSize(f.size)}${shown}): ${pathOf(f)}`;
   });
   const what = files.some(isFolderAttachment)
     ? 'these files and folders; read them from these paths with your file tools (list a folder to see its files)'
     : 'these files; read them from these paths with your file tools';
   return `<attachments>\nThe user attached ${what}:\n${lines.join('\n')}\n</attachments>`;
+}
+
+/** The files and folders attached to a user message, with the paths an agent can read them from. */
+function attachmentList(conv: Conversation, m: ChatMessage): string {
+  const files = m.parts.flatMap((p) => (p.type === 'attachment' ? [p] : []));
+  return formatAttachmentList(files, (f) => attachmentPath(conv.id, f));
 }
 
 function formatSize(bytes: number): string {
@@ -1656,4 +1661,111 @@ export function isPass(text: string): boolean {
       .replace(/[.。!！]$/, '')
       .toUpperCase() === PASS_TOKEN
   );
+}
+
+const SIDE_FOLLOW_UP_CONTEXT_CHARS = 24_000;
+const SIDE_FOLLOW_UP_HISTORY_CHARS = 12_000;
+
+/**
+ * System briefing for an isolated side follow-up turn.
+ * Always read-only and private to this side thread: never writes files, never hands off to teammates,
+ * and never emits Harness Relay action blocks for the main conversation.
+ */
+export function buildSideFollowUpBriefing(agent: AgentConfig): string {
+  const who = agent.id === LEAD_SKILL_AGENT_ID ? agent.name : `@${agent.name}`;
+  const lines = [
+    `You are ${who} in a Harness Relay conversation.`,
+    ...(agent.role.trim() ? [`Your role: ${agent.role.trim()}`] : []),
+    '',
+    'This is a private side follow-up between you and the user about one of your earlier replies.',
+    '- Other team members will NOT see this side follow-up, and it does NOT enter the main conversation.',
+    '- Answer directly, clearly, and concisely in plain Markdown.',
+    '- You are in read-only mode: do not edit files, run destructive commands, hand off to teammates, or emit Harness Relay structured action blocks (<task-card>, <task-message>, <schedule>, <memory>, <relay-steps>, <relay-ui>, <relay-html>).',
+  ];
+  return lines.join('\n');
+}
+
+/**
+ * Prompt for one turn inside a private side follow-up thread.
+ * On a fresh session (`fresh: true`), includes bounded main-chat context up to the target reply (never
+ * messages after it and never other side follow-ups), the target reply itself, any selected excerpt,
+ * and earlier turns of THIS side thread. On a resumed session (`fresh: false`), sends only the new
+ * question (plus a short excerpt reminder for selection threads).
+ */
+export function buildSideFollowUpPrompt({
+  conv,
+  reply,
+  thread,
+  question,
+  attachments,
+  currentUserMessageId,
+  fresh,
+}: {
+  conv: Conversation;
+  reply: ChatMessage;
+  thread: SideFollowUpThread;
+  question: string;
+  attachments?: readonly AttachmentPart[];
+  currentUserMessageId: string;
+  fresh: boolean;
+}): string {
+  const sidePath = (f: AttachmentPart) => sideAttachmentPath(conv.id, thread.id, f);
+  const currentAttach = attachments?.length ? formatAttachmentList(attachments, sidePath) : '';
+  const questionBody = [question, currentAttach].filter(Boolean).join('\n\n');
+  const excerptBlock = thread.kind === 'selection' && thread.quote ? `\n<selected_excerpt>\n${thread.quote}\n</selected_excerpt>` : '';
+  if (!fresh) {
+    return (
+      `The user asks another private follow-up question in this side thread.${excerptBlock}\n` +
+      `<user_question>\n${questionBody}\n</user_question>\n\n` +
+      'Answer directly.'
+    );
+  }
+  const at = conv.messages.findIndex((m) => m.id === reply.id);
+  const upTo = at >= 0 ? conv.messages.slice(0, at) : [];
+  const contextLines: string[] = [];
+  let contextChars = 0;
+  for (let i = upTo.length - 1; i >= 0; i--) {
+    const rendered = renderMessage(conv, upTo[i]!);
+    if (contextChars + rendered.length > SIDE_FOLLOW_UP_CONTEXT_CHARS && contextLines.length > 0) break;
+    contextLines.unshift(rendered);
+    contextChars += rendered.length + 1;
+  }
+  const replyText = renderMessage(conv, reply);
+
+  const priorSide = thread.messages.filter(
+    (m) => m.id !== currentUserMessageId && m.status !== 'streaming' && (m.text.trim() || m.attachments?.length),
+  );
+  const sideLines: string[] = [];
+  let sideChars = 0;
+  for (let i = priorSide.length - 1; i >= 0; i--) {
+    const m = priorSide[i]!;
+    const tag = m.role === 'user' ? 'User' : thread.agentName;
+    const attach = m.attachments?.length ? formatAttachmentList(m.attachments, sidePath) : '';
+    const body = [m.text, attach].filter(Boolean).join('\n');
+    const entry = `[${tag}]: ${body}`;
+    if (sideChars + entry.length > SIDE_FOLLOW_UP_HISTORY_CHARS && sideLines.length > 0) break;
+    sideLines.unshift(entry);
+    sideChars += entry.length + 1;
+  }
+
+  const sections: string[] = [];
+  if (contextLines.length) {
+    sections.push(`Earlier messages in the main conversation (context only):\n<chat_context>\n${contextLines.join('\n')}\n</chat_context>`);
+  }
+  sections.push(`Your reply that the user is following up on:\n<target_reply>\n${replyText}\n</target_reply>`);
+  if (thread.kind === 'selection' && thread.quote) {
+    sections.push(`The specific passage the user selected from your reply:\n<selected_excerpt>\n${thread.quote}\n</selected_excerpt>`);
+  }
+  if (sideLines.length) {
+    sections.push(
+      `Earlier messages in this private side follow-up:\n<side_follow_up_history>\n${sideLines.join('\n')}\n</side_follow_up_history>`,
+    );
+  }
+  sections.push(`User's private follow-up question:\n<user_question>\n${questionBody}\n</user_question>`);
+  sections.push(
+    thread.kind === 'selection'
+      ? 'Focus specifically on the selected passage above and answer the user directly.'
+      : 'Answer the user directly about your reply above.',
+  );
+  return sections.join('\n\n');
 }

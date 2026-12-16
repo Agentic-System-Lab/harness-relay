@@ -29,6 +29,23 @@ export function attachmentsDir(convId: string): string {
   return join(DATA_DIR, 'attachments', convId);
 }
 
+/**
+ * Isolated root for a conversation's private side follow-up attachments: kept outside `attachmentsDir(convId)`
+ * so main-chat turns and teammates can never list or read files uploaded in a private side follow-up.
+ */
+export function sideAttachmentsRoot(convId: string): string {
+  return join(DATA_DIR, 'attachments', `${convId}.side`);
+}
+
+/** Attachments directory for one private side follow-up thread. */
+export function sideAttachmentsDir(convId: string, threadId: string): string {
+  return join(sideAttachmentsRoot(convId), threadId);
+}
+
+export function sideAttachmentPath(convId: string, threadId: string, a: Pick<AttachmentPart, 'id' | 'name'>): string {
+  return join(sideAttachmentsDir(convId, threadId), a.id, safeFileName(a.name));
+}
+
 /** A file name that is safe to put on disk (no directories, no control characters). */
 export function safeFileName(name: string): string {
   const clean = basename(name.replace(/\\/g, '/'))
@@ -321,14 +338,25 @@ export async function copyShownFiles(fromConvId: string, toConvId: string, messa
 export function removeAttachments(convId: string, parts?: AttachmentPart[]): void {
   if (!parts) {
     rmSync(attachmentsDir(convId), { recursive: true, force: true });
+    rmSync(sideAttachmentsRoot(convId), { recursive: true, force: true });
     return;
   }
   for (const p of parts) rmSync(join(attachmentsDir(convId), p.id), { recursive: true, force: true });
 }
 
+export function removeSideAttachments(convId: string, threadId?: string): void {
+  rmSync(threadId ? sideAttachmentsDir(convId, threadId) : sideAttachmentsRoot(convId), { recursive: true, force: true });
+}
+
 /** Images an agent can be shown directly (in the formats every CLI accepts). */
 export function imageInputs(convId: string, parts: AttachmentPart[]): { path: string; mimeType: string }[] {
   return parts.filter((p) => isInlineImage(p.mimeType)).map((p) => ({ path: attachmentPath(convId, p), mimeType: p.mimeType }));
+}
+
+export function sideImageInputs(convId: string, threadId: string, parts: AttachmentPart[]): { path: string; mimeType: string }[] {
+  return parts
+    .filter((p) => isInlineImage(p.mimeType))
+    .map((p) => ({ path: sideAttachmentPath(convId, threadId, p), mimeType: p.mimeType }));
 }
 
 export { isInlineImage };

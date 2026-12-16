@@ -22,6 +22,12 @@
   --star-edge: #d29a00;
   /* A lead review's point where members disagree: violet, readable as small text in either theme. */
   --conflict: #7c3aed;
+  /* Side follow-up selection highlight tokens (light and dark paired in the single dark block below). */
+  --side-mark: rgb(14 165 233 / 0.18);
+  --side-mark-hover: rgb(14 165 233 / 0.28);
+  --side-mark-active: rgb(14 165 233 / 0.34);
+  --side-mark-line: rgb(14 165 233 / 0.55);
+  --side-mark-line-active: rgb(14 165 233 / 0.9);
 
   --claude: #d97757;
   --codex: #10a37f;
@@ -63,6 +69,11 @@
     --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 28px rgb(0 0 0 / 0.35);
     --mark: rgb(250 204 21 / 0.28);
     --conflict: #a78bfa;
+    --side-mark: rgb(56 189 248 / 0.22);
+    --side-mark-hover: rgb(56 189 248 / 0.32);
+    --side-mark-active: rgb(56 189 248 / 0.4);
+    --side-mark-line: rgb(56 189 248 / 0.65);
+    --side-mark-line-active: rgb(56 189 248);
     color-scheme: dark;
   }
 }
@@ -84,6 +95,11 @@
   --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 28px rgb(0 0 0 / 0.35);
   --mark: rgb(250 204 21 / 0.28);
   --conflict: #a78bfa;
+  --side-mark: rgb(56 189 248 / 0.22);
+  --side-mark-hover: rgb(56 189 248 / 0.32);
+  --side-mark-active: rgb(56 189 248 / 0.4);
+  --side-mark-line: rgb(56 189 248 / 0.65);
+  --side-mark-line-active: rgb(56 189 248);
   color-scheme: dark;
 }
 
@@ -3387,7 +3403,8 @@ details.sub .model-picker {
 /* By touch, a finger's height (44px) to tap a reply's icons, without making their row taller: down and up
    over the row's own room, and sideways to half the gap between them. */
 @media (pointer: coarse) {
-  .msg-action.icon-action::after {
+  .msg-action.icon-action::after,
+  .msg-action.follow-up-has-history::after {
     content: '';
     position: absolute;
     top: -8px;
@@ -3398,7 +3415,8 @@ details.sub .model-picker {
 
   /* The last message's reach up only: the list scrolls as far as anything in it reaches, and a reach past
      its last row would leave room under the messages, pushing the line over the box away from them. */
-  .messages-inner > :last-child .msg-action.icon-action::after {
+  .messages-inner > :last-child .msg-action.icon-action::after,
+  .messages-inner > :last-child .msg-action.follow-up-has-history::after {
     top: -16px;
     bottom: 0;
   }
@@ -3407,6 +3425,7 @@ details.sub .model-picker {
      file's link, Play beside it, the player under it) take the tap, and the icons the rest. */
   .msg-body .markdown a,
   .msg-body .markdown .link-button,
+  .msg-body .markdown mark.side-follow-up-mark,
   .msg-body .markdown audio,
   .msg-body .markdown video {
     position: relative;
@@ -7722,7 +7741,8 @@ summary + .checks-editor-body {
 
 /* A reply or review card the user jumped to from the other one. */
 .msg-agent.flash,
-.review-card.flash {
+.review-card.flash,
+mark.side-follow-up-mark.flash {
   border-radius: var(--radius);
   animation: review-flash 1.6s ease-out;
 }
@@ -14670,4 +14690,557 @@ summary:focus-visible,
 
 .budget-badge {
   white-space: nowrap;
+}
+
+/* --- Private side follow-ups (reply button, selection highlight, floating trigger, side panel, share view) --- */
+
+/* Follow-up button on a reply that already has whole-reply follow-up history: tinted pill with count. */
+.msg-action.follow-up-has-history {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--info) 38%, var(--border));
+  background: color-mix(in srgb, var(--info) 11%, transparent);
+  color: var(--info);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.msg-action.follow-up-has-history:hover:not(:disabled),
+.msg-action.follow-up-has-history.active,
+.msg-action.icon-action.active {
+  background: color-mix(in srgb, var(--info) 18%, transparent);
+  border-color: color-mix(in srgb, var(--info) 58%, var(--border));
+  color: var(--info);
+}
+
+.follow-up-history-count {
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+/* Colored background highlight on reply text that has a text-selection side follow-up. */
+mark.side-follow-up-mark {
+  color: inherit;
+  background-color: var(--side-mark);
+  border-radius: 3px;
+  padding: 0 1px;
+  text-decoration: underline 1.5px var(--side-mark-line);
+  text-underline-offset: 3px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 0.12s ease;
+}
+
+mark.side-follow-up-mark:hover {
+  background-color: var(--side-mark-hover);
+}
+
+mark.side-follow-up-mark.active {
+  background-color: var(--side-mark-active);
+  text-decoration: underline 2px var(--side-mark-line-active);
+}
+
+mark.side-follow-up-mark:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 1px;
+}
+
+@media (forced-colors: active) {
+  mark.side-follow-up-mark {
+    forced-color-adjust: none;
+    background-color: Mark;
+    color: MarkText;
+  }
+}
+
+/* Floating trigger pill shown above/below selected text inside an agent reply. */
+.selection-follow-up-trigger {
+  position: fixed;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  max-width: calc(100vw - 16px);
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--info) 45%, var(--border));
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.selection-follow-up-trigger svg {
+  color: var(--info);
+  flex: none;
+}
+
+.selection-follow-up-trigger:hover {
+  background: var(--surface);
+  border-color: var(--info);
+}
+
+@media (pointer: coarse) {
+  .selection-follow-up-trigger {
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: 14px;
+  }
+}
+
+/* Side follow-up panel (shares the right-hand .app-preview slot). */
+.side-follow-up-panel {
+  overflow: hidden;
+}
+
+.side-follow-up-panel:focus {
+  outline: none;
+}
+
+.side-follow-up-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.side-follow-up-identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.side-follow-up-avatar {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  font-size: 12px;
+}
+
+.side-follow-up-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.side-follow-up-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.side-follow-up-privacy {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.side-follow-up-switcher {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.side-follow-up-tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  max-width: 220px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.side-follow-up-tab:hover {
+  color: var(--text);
+  background: var(--surface);
+}
+
+.side-follow-up-tab.on {
+  border-color: color-mix(in srgb, var(--info) 55%, var(--border));
+  background: color-mix(in srgb, var(--info) 12%, transparent);
+  color: var(--info);
+  font-weight: 600;
+}
+
+.side-follow-up-tab-quote {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-follow-up-tab-count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+@media (pointer: coarse) {
+  .side-follow-up-head > button {
+    min-width: 44px;
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .side-follow-up-tab {
+    min-height: 44px;
+    padding: 6px 12px;
+  }
+}
+
+.side-follow-up-context {
+  flex: none;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.side-follow-up-context-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.side-follow-up-context-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.side-follow-up-jump {
+  font-size: 12px;
+  color: var(--info);
+}
+
+.side-follow-up-quote {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--side-mark-line);
+  background: var(--side-mark);
+  border-radius: 0 8px 8px 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  max-height: 120px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.side-follow-up-excerpt {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.side-follow-up-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.side-follow-up-empty {
+  margin: auto 0;
+  padding: 18px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.side-follow-up-msg.user {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.side-follow-up-bubble {
+  max-width: 88%;
+  padding: 9px 13px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.side-follow-up-bubble .markdown > :first-child {
+  margin-top: 0;
+}
+
+.side-follow-up-bubble .markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.side-follow-up-msg.agent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14.5px;
+  line-height: 1.65;
+  min-width: 0;
+}
+
+.side-follow-up-msg-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.side-follow-up-msg-foot .msg-action {
+  opacity: 1;
+}
+
+.side-follow-up-composer {
+  flex: none;
+  padding: 10px 14px max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.side-follow-up-alert-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.side-follow-up-alert-close svg {
+  display: block;
+}
+
+.side-follow-up-input-box {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  transition: border-color 0.12s ease;
+}
+
+.side-follow-up-input-box:focus-within,
+.side-follow-up-input-box.dragging {
+  border-color: var(--info);
+}
+
+.side-follow-up-input-box .attach-tray {
+  padding: 8px 10px 0;
+}
+
+.side-follow-up-input-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 6px 8px 6px 6px;
+}
+
+.side-follow-up-input-row textarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 1.5;
+  padding: 5px 4px;
+  max-height: 144px;
+}
+
+.side-follow-up-input-row textarea:focus {
+  outline: none;
+}
+
+.side-follow-up-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.side-follow-up-input-row .attach-button,
+.side-follow-up-input-row .mic-button {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.side-follow-up-send {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 9px;
+}
+
+.side-follow-up-bubble .msg-attachments {
+  margin-bottom: 6px;
+}
+
+.side-follow-up-bubble .msg-attachments:last-child {
+  margin-bottom: 0;
+}
+
+@media (pointer: coarse) {
+  .side-follow-up-input-row .attach-button,
+  .side-follow-up-input-row .mic-button,
+  .side-follow-up-send {
+    width: 44px;
+    height: 44px;
+  }
+  .side-follow-up-jump {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
+.side-follow-up-readonly {
+  margin: 0;
+  text-align: center;
+}
+
+@media (max-width: 560px) {
+  .side-follow-up-head {
+    padding: 10px 12px;
+  }
+  .side-follow-up-context,
+  .side-follow-up-messages {
+    padding-inline: 12px;
+  }
+  .side-follow-up-composer {
+    padding: 8px 12px max(12px, env(safe-area-inset-bottom));
+  }
+}
+
+/* Shared page: zero-JS :target side follow-up panels and inline links. */
+.share-page a.share-follow-up-mark-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.share-side-follow-up {
+  display: none;
+}
+
+.share-side-follow-up:target {
+  display: flex;
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  justify-content: flex-end;
+}
+
+.share-side-scrim {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 0.28);
+  text-decoration: none;
+}
+
+.share-side-drawer {
+  position: relative;
+  z-index: 1;
+  width: min(460px, 100%);
+  height: 100%;
+  background: var(--bg);
+  border-inline-start: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.share-side-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  color: var(--text);
+  text-decoration: none;
+  flex: none;
+}
+
+.share-side-close svg {
+  display: block;
+}
+
+.share-side-close:hover {
+  background: var(--surface);
+}
+
+.share-side-foot {
+  flex: none;
+  padding: 10px 16px max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+@media (max-width: 1100px) {
+  .share-side-drawer {
+    width: 100%;
+    border-inline-start: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .share-side-close {
+    width: 44px;
+    height: 44px;
+  }
 }

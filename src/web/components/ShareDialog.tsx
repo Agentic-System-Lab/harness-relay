@@ -144,7 +144,17 @@ export function ShareDialog({ conv, upTo: replyId, chat, onClose }: Props) {
     setPhase('preparing');
     try {
       const take = files && !files.error ? chosenFileRefs(files.refs, files.list, files.chosen) : [];
-      const page = await sharePage({ chat: el, messages: conv.messages, title: conv.title, upTo, t, lang, convId: conv.id, files: take });
+      const page = await sharePage({
+        chat: el,
+        messages: conv.messages,
+        sideFollowUps: conv.sideFollowUps,
+        title: conv.title,
+        upTo,
+        t,
+        lang,
+        convId: conv.id,
+        files: take,
+      });
       const said: string[] = [];
       if (page.shrunk) said.push(t.share.shrunk(shareSize(SHARE_MAX_BYTES)));
       if (page.dropped > 0) said.push(t.share.dropped(page.dropped, shareSize(SHARE_MAX_BYTES)));

@@ -3449,3 +3449,97 @@ law read_only_cmd_allows_sandboxed_readonly:
 
 law read_only_cmd_allows_unsandboxed_contained_readonly:
   {Perm.allow_read_only_command(False{}, False{}, True{}, True{}, False{}, True{}) == True{} : Bool}
+
+# --- 20. Isolated Side Follow-ups -------------------------------------------
+
+law side_follow_up_always_readonly_and_deny:
+  for cp: Perm.Permission
+  for mp: Perm.Permission
+  {Feat.side_follow_up_settings(cp, mp) == Perm.PermSettings{Perm.ReadOnly{}, Perm.Deny{}} : Perm.PermSettings}
+
+law side_follow_up_always_requires_sandbox:
+  for cp: Perm.Permission
+  for mp: Perm.Permission
+  {Feat.side_follow_up_requires_sandbox(cp, mp) == True{} : Bool}
+
+law side_follow_up_never_visible_in_main:
+  {Feat.side_follow_up_visible_in_main(True{}) == False{} : Bool}
+
+law side_follow_up_refused_when_deleted:
+  for b: Bool
+  for tb: Bool
+  for re: Bool
+  for ia: Bool
+  for id: Bool
+  for ip: Bool
+  for ht: Bool
+  for ac: Bool
+  for mp: Bool
+  for hq: Bool
+  for is_sel: Bool
+  for hvq: Bool
+  {Feat.side_follow_up_may_start(True{}, b, tb, re, ia, id, ip, ht, ac, mp, hq, is_sel, hvq) == False{} : Bool}
+
+law side_follow_up_refused_when_budget_exceeded:
+  for tb: Bool
+  for re: Bool
+  for ia: Bool
+  for id: Bool
+  for ip: Bool
+  for ht: Bool
+  for ac: Bool
+  for mp: Bool
+  for hq: Bool
+  for is_sel: Bool
+  for hvq: Bool
+  {Feat.side_follow_up_may_start(False{}, True{}, tb, re, ia, id, ip, ht, ac, mp, hq, is_sel, hvq) == False{} : Bool}
+
+law side_follow_up_refused_when_thread_busy:
+  for re: Bool
+  for ia: Bool
+  for id: Bool
+  for ip: Bool
+  for ht: Bool
+  for ac: Bool
+  for mp: Bool
+  for hq: Bool
+  for is_sel: Bool
+  for hvq: Bool
+  {Feat.side_follow_up_may_start(False{}, False{}, True{}, re, ia, id, ip, ht, ac, mp, hq, is_sel, hvq) == False{} : Bool}
+
+law side_follow_up_refused_when_not_done:
+  for ip: Bool
+  for ht: Bool
+  for ac: Bool
+  for mp: Bool
+  for hq: Bool
+  for is_sel: Bool
+  for hvq: Bool
+  {Feat.side_follow_up_may_start(False{}, False{}, False{}, True{}, True{}, False{}, ip, ht, ac, mp, hq, is_sel, hvq) == False{} : Bool}
+
+law side_follow_up_refused_when_passed:
+  for ht: Bool
+  for ac: Bool
+  for mp: Bool
+  for hq: Bool
+  for is_sel: Bool
+  for hvq: Bool
+  {Feat.side_follow_up_may_start(False{}, False{}, False{}, True{}, True{}, True{}, True{}, ht, ac, mp, hq, is_sel, hvq) == False{} : Bool}
+
+law side_follow_up_refused_before_cutoff:
+  for mp: Bool
+  for hq: Bool
+  for is_sel: Bool
+  for hvq: Bool
+  {Feat.side_follow_up_may_start(False{}, False{}, False{}, True{}, True{}, True{}, False{}, True{}, False{}, mp, hq, is_sel, hvq) == False{} : Bool}
+
+law side_follow_up_selection_requires_valid_quote:
+  {Feat.side_follow_up_may_start(False{}, False{}, False{}, True{}, True{}, True{}, False{}, True{}, True{}, True{}, True{}, True{}, False{}) == False{} : Bool}
+
+law side_follow_up_share_excludes_out_of_range:
+  for hm: Bool
+  {Feat.side_follow_up_share_included(False{}, hm) == False{} : Bool}
+
+law side_follow_up_share_excludes_empty:
+  for ir: Bool
+  {Feat.side_follow_up_share_included(ir, False{}) == False{} : Bool}

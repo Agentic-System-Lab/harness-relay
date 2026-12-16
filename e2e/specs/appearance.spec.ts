@@ -231,9 +231,9 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('Long commands run as jobs that wake members.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
-    await expect(tour(page)).toContainText('interactive cards and canvases');
-    await expect(tour(page)).toContainText('/ picks skills, like harness-relay-doctor');
-    await expect(tour(page)).toContainText('Share a reply, or expand Question usage for cost');
+    await expect(tour(page)).toContainText('ask that member privately in a side panel');
+    await expect(tour(page)).toContainText('past follow-ups stay clickable, including on shared pages');
+    await expect(tour(page)).toContainText('/ picks skills; replies can hold cards');
     // Views & app previews: dedicated topic for interactive views, SVGs, diagrams, live app previews, region tagging, and auto-refresh.
     await listed(page, 'Views & app previews').click();
     await expect(tour(page)).toContainText('interactive views, SVGs, diagrams, and live app previews');

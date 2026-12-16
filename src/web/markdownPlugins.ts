@@ -195,7 +195,14 @@ export interface HtmlNode {
   type: string;
   tagName?: string;
   value?: string;
-  properties?: { className?: unknown; dataMedia?: unknown; dataFile?: unknown; dataAttachment?: unknown; dataLabel?: unknown };
+  properties?: {
+    className?: unknown;
+    dataMedia?: unknown;
+    dataFile?: unknown;
+    dataAttachment?: unknown;
+    dataLabel?: unknown;
+    dataThreadId?: unknown;
+  };
   children?: HtmlNode[];
 }
 
