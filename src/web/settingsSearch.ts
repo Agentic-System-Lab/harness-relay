@@ -161,6 +161,9 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
   }
   card('backends', s.backends.title, s.backends.hint, 'backends');
 
+  // Teams: saved and built-in team templates.
+  card('templates', s.templates, t.newChat.templatesHint, 'templates');
+
   // Apps: Common apps, its rows group by group, and the sign-in settings at its bottom.
   card('apps', t.apps.title, s.categoryLead.apps, 'apps');
   const a = t.apps;

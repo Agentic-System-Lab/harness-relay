@@ -140,6 +140,18 @@ describe('settings search: ranking', () => {
     expect(first('en', 'RELAY_MAX_TEAM_AGENTS')).toBe('limits');
     expect(first('zh-TW', '執行上限')).toBe('limits');
     expect(first('zh-TW', '客製化')).toBe('limits');
+    expect(first('en', 'team templates')).toBe('templates');
+    expect(first('en', 'manage team templates')).toBe('templates');
+    expect(first('en', 'templates')).toBe('templates');
+    expect(first('en', 'teams')).toBe('templates');
+    expect(first('en', 'Microsoft Teams')).toBe('teams');
+    expect(first('zh-TW', '團隊範本')).toBe('templates');
+    expect(first('zh-TW', '管理團隊範本')).toBe('templates');
+    expect(first('zh-TW', '團隊')).toBe('templates');
+    expect(first('zh-TW', '範本')).toBe('templates');
+    expect(entries.en.find((e) => e.id === 'templates')!.where).toEqual(['Teams']);
+    expect(entries['zh-TW'].find((e) => e.id === 'templates')!.where).toEqual(['團隊']);
+    expect(entryHref(entries.en.find((e) => e.id === 'templates')!)).toBe('#/settings/templates');
   });
 
   it('needs every word to match somewhere in the same setting', () => {

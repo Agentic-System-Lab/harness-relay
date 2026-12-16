@@ -2166,9 +2166,15 @@ test.describe('on a phone', () => {
     // line of its own.
     const widths = [320, 280];
     await page.getByRole('button', { name: 'Open menu' }).tap();
-    await page.getByRole('button', { name: 'New chat' }).first().tap();
-    await openMoreSettings(page);
-    await page.locator('.template-library > summary').tap();
+    await page.getByRole('link', { name: 'Settings', exact: true }).tap();
+    await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Teams', exact: true }).tap();
+    await expect(page.locator('#settings-templates .preset-row')).toBeVisible();
+    // Settings → Teams itself does not scroll sideways on narrow phones or tablets, and its controls keep touch targets.
+    for (const width of [320, 280, 390, 768, 1024]) {
+      await page.setViewportSize({ width, height: 640 });
+      expect(await sideways('.settings-page'), `Settings → Teams at ${width}px`).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize(viewport);
     // A relay template: its rules have the hand-off limit, a number box with its unit.
     await page.locator('.preset-card', { hasText: 'Architect → Builder → Reviewer' }).locator('.preset-main').tap();
     const editor = page.getByRole('dialog');
@@ -2307,17 +2313,15 @@ test.describe('on a phone', () => {
           }
         }
       }
-      // The third: the summary, and the templates under More settings.
+      // The third: the summary, and More settings without team templates (now in Settings → Teams).
       await page.setViewportSize(viewport);
       await page.getByRole('radio', { name: s.flow.choices.daily.label, exact: true }).tap();
       await page.getByRole('button', { name: messages.flow.next, exact: true }).tap();
       await page.setViewportSize({ width: 250, height: 640 });
       expect(await sideways(), `${lang}, the summary`).toEqual([]);
       await openFlowMore(page, messages.flow.more);
-      const library = page.locator('.creation-fields .template-library');
-      await library.locator('summary').tap();
-      await expect(library.locator('.preset-card').first()).toBeVisible();
-      expect(await sideways(), `${lang}, expanded team templates`).toEqual([]);
+      await expect(page.locator('.creation-fields .template-library')).toHaveCount(0);
+      expect(await sideways(), `${lang}, expanded more settings`).toEqual([]);
     }
 
     // A chat's Automation drawer, with the week's days.

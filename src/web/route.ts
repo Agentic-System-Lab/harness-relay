@@ -35,10 +35,10 @@ export interface SettingsReturn {
 }
 
 /**
- * Settings' five categories, in the order the page lists them on its left (a row on a phone): clicking one
+ * Settings' six categories, in the order the page lists them on its left (a row on a phone): clicking one
  * shows its cards alone. Each category's own name leads to its top (#/settings/members).
  */
-export const SETTINGS_CATEGORIES = ['members', 'apps', 'notifications', 'appearance', 'advanced'] as const;
+export const SETTINGS_CATEGORIES = ['members', 'teams', 'apps', 'notifications', 'appearance', 'advanced'] as const;
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 
 /**
@@ -48,6 +48,7 @@ export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
  */
 export const CATEGORY_SECTIONS = {
   members: ['members', 'overview', 'lead', ...PROVIDERS.filter((p) => !isOpenProvider(p)), ...OPEN_PROVIDERS, 'backends'],
+  teams: ['teams', 'templates'],
   apps: ['apps'],
   notifications: ['notifications', 'home-screen'],
   appearance: ['appearance', 'language', 'theme', 'tour'],

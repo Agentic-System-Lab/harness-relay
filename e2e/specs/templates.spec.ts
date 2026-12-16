@@ -10,6 +10,7 @@ import {
   openFlowMore,
   openMoreSettings,
   openNewChat,
+  openTeamTemplates,
   proposedTeam,
   replies,
   settled,
@@ -38,16 +39,14 @@ test.describe('templates on the CLIs that can run here', () => {
     // The page reloaded and the template opened while the statuses were still on their way.
     let release = () => {};
     let held = Promise.resolve();
-    await page.route(/\/api\/providers$/, async (route) => {
+    await page.route(/\/api\/providers(\?.*)?$/, async (route) => {
       await held;
       await route.continue();
     });
     const openHeld = async () => {
       held = new Promise<void>((resolve) => (release = resolve));
       await page.reload();
-      await openNewChat(page);
-      await openMoreSettings(page);
-      await page.locator('.template-library > summary').click();
+      await openTeamTemplates(page);
       await page.locator('.preset-card.new-template .preset-main').click();
     };
     await openHeld();
@@ -82,9 +81,7 @@ test.describe('templates on the CLIs that can run here', () => {
     test("a template's member on a CLI not installed here moves to one that is, says so, and the template can be saved so", async ({
       page,
     }) => {
-      await openNewChat(page);
-      await openMoreSettings(page);
-      await page.locator('.template-library > summary').click();
+      await openTeamTemplates(page);
       // A new template: only the two installed.
       await page.locator('.preset-card.new-template .preset-main').click();
       const editor = page.getByRole('dialog');
@@ -107,7 +104,14 @@ test.describe('templates on the CLIs that can run here', () => {
 });
 
 test.describe('templates', () => {
-  test('a template saved from New automation is shared with New chat and the automation draft survives', async ({ page }) => {
+  test('team templates live only under Settings → Teams (not in New chat or New automation), can be saved and deleted, and the automation draft survives', async ({
+    page,
+  }) => {
+    // New chat and New automation no longer embed template management under More settings.
+    await openNewChat(page);
+    await openMoreSettings(page);
+    await expect(page.locator('.template-library')).toHaveCount(0);
+
     await openNewAutomation(page);
     const task = page.getByRole('textbox', { name: en.newSchedule.task });
     const goal = page.getByRole('textbox', { name: en.schedule.goal });
@@ -117,34 +121,30 @@ test.describe('templates', () => {
     await flowNext(page).click();
     await chooseWhen(page, 'On certain days');
     await flowNext(page).click();
-    // New automation's under its summary's More settings, and New chat's under More settings.
     await openMoreSettings(page);
-    const library = page.locator('.creation-fields .template-library');
-    // The cards keep room above what follows them, the team checks.
-    const checkRoomBelow = async () => {
-      await page.locator('.new-chat-body').evaluate((pane) => pane.scrollTo(0, pane.scrollHeight));
-      const [cards, checks] = await Promise.all([
-        library.locator('.preset-row').boundingBox(),
-        page.locator('.creation-fields .template-library + .team-editor').boundingBox(),
-      ]);
-      expect(checks!.y - (cards!.y + cards!.height)).toBeGreaterThanOrEqual(23);
-    };
-    await expect(library).toBeVisible();
-    await library.locator('summary').click();
-    await expect(library.locator('.preset-row')).toBeVisible();
-    await checkRoomBelow();
+    await expect(page.locator('.template-library')).toHaveCount(0);
+
+    // Manage team templates in Settings → Teams.
+    const library = await openTeamTemplates(page);
+    await expect(page).toHaveURL(/#\/settings\/teams$/);
     await library.getByRole('button', { name: /Three-way debate/ }).click();
     const editor = page.getByRole('dialog');
     await editor.getByRole('textbox', { name: en.template.name, exact: true }).fill('Triage crew');
     await editor.getByRole('button', { name: en.template.saveCopy }).click();
     await expect(editor).toBeHidden();
-    await expect(library.getByRole('button', { name: /Triage crew/ })).toBeVisible();
+    const customCard = library.locator('.preset-card', { hasText: 'Triage crew' });
+    await expect(customCard).toBeVisible();
+
+    // Custom templates can be deleted from Settings → Teams.
+    page.once('dialog', (d) => void d.accept());
+    await customCard.getByRole('button', { name: en.newChat.deleteTemplate }).click();
+    await expect(customCard).toHaveCount(0);
+
+    // Returning to New automation via Settings' return link keeps the draft in place.
+    await page.getByRole('link', { name: en.newSchedule.returnToDraft }).click();
+    await expect(page.locator('.flow-summary')).toContainText('Weekdays at 09:00');
+    // Leaving for New chat, then returning to New automation: the unfinished draft is offered first, then continues where it was.
     await openNewChat(page);
-    await openMoreSettings(page);
-    await library.locator('summary').click();
-    await expect(library.getByRole('button', { name: /Triage crew/ })).toBeVisible();
-    await checkRoomBelow();
-    // Left for New chat: the automation's draft is offered first, then continues where it was.
     await openNewAutomation(page);
     await expect(page.getByRole('region', { name: en.flow.draftKept })).toContainText('Review incoming work');
     await page.getByRole('button', { name: en.flow.resume }).click();
@@ -155,10 +155,8 @@ test.describe('templates', () => {
   });
 
   test('a template closed with changes is kept as a draft, which the library offers to continue or discard', async ({ page }) => {
-    await openNewChat(page);
-    await openMoreSettings(page);
-    await page.locator('.template-library > summary').click();
-    await page.locator('.preset-card.new-template .preset-main').click();
+    const library = await openTeamTemplates(page);
+    await library.locator('.preset-card.new-template .preset-main').click();
     const editor = page.getByRole('dialog', { name: 'New template' });
     // An example says what the team does, and gives the members their roles in order.
     await editor.getByRole('button', { name: en.template.flow.examples[1].label }).click();
@@ -173,8 +171,6 @@ test.describe('templates', () => {
     // Closed without asking: kept.
     await page.keyboard.press('Escape');
     await expect(editor).toBeHidden();
-    const library = page.locator('.template-library');
-    await expect(library.locator('> summary')).toContainText(en.flow.draftKept);
     const draft = library.getByRole('region', { name: en.flow.draftKept });
     await expect(draft).toContainText('Draft pair');
     await expect(draft).toContainText(en.flow.stoppedAt(3, en.template.flow.confirmTitle));
@@ -200,9 +196,7 @@ test.describe('templates', () => {
   });
 
   test('the built-in templates are listed, and one opens to show its members', async ({ page }) => {
-    await openNewChat(page);
-    await openMoreSettings(page);
-    await page.locator('.template-library > summary').click();
+    await openTeamTemplates(page);
     const card = page.locator('.preset-card', { hasText: 'Three-way debate' });
     await expect(card).toBeVisible();
     await expect(card).toContainText('Built-in');
@@ -219,9 +213,7 @@ test.describe('templates', () => {
   test("a template's members are rows: Move up and Move down (or Alt + arrows) change the order, and Add a member lists every program", async ({
     page,
   }) => {
-    await openNewChat(page);
-    await openMoreSettings(page);
-    await page.locator('.template-library > summary').click();
+    await openTeamTemplates(page);
     await page.locator('.preset-card', { hasText: 'Architect → Builder → Reviewer' }).locator('.preset-main').click();
     const editor = page.getByRole('dialog');
     await changeStep(editor, en.template.flow.who);
@@ -301,9 +293,7 @@ test.describe('templates', () => {
     await plan.getByRole('button', { name: 'Save as template' }).click();
     await expect(plan).toContainText('Saved as the template "Release crew"');
 
-    await page.getByRole('button', { name: 'New chat' }).first().click();
-    await openMoreSettings(page);
-    await page.locator('.template-library > summary').click();
+    await openTeamTemplates(page);
     await expect(page.locator('.preset-card', { hasText: 'Release crew' })).toBeVisible();
   });
 });

@@ -66,6 +66,8 @@ describe('guided tour', () => {
     expect(TOPIC_LINKS.labs).toEqual({ href: '#/settings/labs', section: 'labs' });
     // Customize settings (the last topic): Tool library and Runtime limits under Settings → Advanced.
     expect(TOUR_STEPS.at(-1)!.id).toBe('customize');
+    expect(en.tour.steps.at(-1)!.body).toContain('Settings → Teams');
+    expect(zhTW.tour.steps.at(-1)!.body).toContain('設定 → 團隊');
     expect(TOPIC_LINKS.customize).toEqual([
       { href: '#/settings/tools', section: 'tools' },
       { href: '#/settings/limits', section: 'limits' },
@@ -290,6 +292,6 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 67, fingerprint: '2b020270f2af' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 68, fingerprint: '75f956b92594' });
   });
 });

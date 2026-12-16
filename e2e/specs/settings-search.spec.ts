@@ -113,6 +113,16 @@ test('Settings’ search finds a setting by its name or other words and opens it
   await expect(page).toHaveURL(/#\/settings\/tour$/);
   await expect(page.locator('#settings-tour').getByRole('button')).toBeFocused();
 
+  // Team templates live under Settings → Teams and open directly from Search settings.
+  await s.field.fill('team templates');
+  await expect(s.rows.first().locator('.settings-result-title')).toHaveText('Team templates');
+  await expect(s.rows.first().locator('.settings-result-where')).toHaveText('Teams');
+  await s.field.press('Enter');
+  await expect(page).toHaveURL(/#\/settings\/templates$/);
+  await expect(s.category('Teams')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#settings-templates .section-title a')).toBeFocused();
+  await expect(page.locator('#settings-templates .preset-row')).toBeVisible();
+
   // Every word must match: none here, which says so and how to go on.
   await s.field.fill('mail zzzz');
   await expect(s.status).toHaveText('No settings match “mail zzzz”. Try another word, or pick a category.');
@@ -123,7 +133,7 @@ test('Settings’ search finds a setting by its name or other words and opens it
   await expect(s.field).toHaveValue('');
   await expect(s.results).toHaveCount(0);
   await expect(s.status).toHaveText('');
-  await expect(s.category('Appearance')).toHaveAttribute('aria-current', 'page');
+  await expect(s.category('Teams')).toHaveAttribute('aria-current', 'page');
 
   // A category clicked while searching shows that category, the search cleared; so does the one shown before.
   await s.field.fill('voice');
@@ -252,6 +262,9 @@ test.describe('in Chinese', () => {
     // English words people type in a Chinese interface.
     await s.field.fill('dark');
     await expect(s.rows.first().locator('.settings-result-title')).toHaveText('外觀');
+    await s.field.fill('管理團隊範本');
+    await expect(s.rows.first().locator('.settings-result-title')).toHaveText('團隊範本');
+    await expect(s.rows.first().locator('.settings-result-where')).toHaveText('團隊');
     await s.field.fill('Gmail');
     await expect(s.rows.first().locator('.settings-result-title')).toHaveText('郵件');
     await expect(s.rows.first().locator('.settings-result-where')).toHaveText('App 連線 › 郵件與行事曆');

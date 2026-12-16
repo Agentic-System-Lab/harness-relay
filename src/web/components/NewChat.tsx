@@ -22,7 +22,6 @@ import { leadLabel } from '../util';
 import { folderName } from '../memory';
 import { readUploads, type PendingFile } from './MessageFiles';
 import { TaskInput } from './TaskInput';
-import { TemplateLibrary } from './TemplateLibrary';
 import { CreationPage } from './CreationPage';
 import { CreationChecks, CreationOptions, CreationTeamOptions } from './CreationOptions';
 import { teamProblems, type Team } from './TeamEditor';
@@ -273,14 +272,13 @@ export function NewChat({
           checksApart
           inProject={Boolean(project?.task?.root)}
         />
-        {/* How the team starts and its review, then soft budget, then templates, then team checks. */}
+        {/* How the team starts and its review, then soft budget, then team checks. */}
         <CreationTeamOptions
           team={team}
           onTeam={(next) => onDraft({ ...draft, team: next, teamFor: teamKey })}
           automaticLabel={t.newChat.startImmediately}
         />
         <BudgetFields value={budgetDraft} onChange={(budget) => update({ budget })} disabled={busy} error={parsedBudget.error} />
-        <TemplateLibrary providers={providers} catalog={catalog} />
         <CreationChecks
           team={team}
           onTeam={(next) => update({ team: next, teamFor: teamKey })}

@@ -451,7 +451,7 @@ test.describe('settings', () => {
     await expect(overview).toBeInViewport();
   });
 
-  test("Settings' five categories show one at a time, each with its first sentence, kept on the left as the page scrolls; a card's address opens its category", async ({
+  test("Settings' six categories show one at a time, each with its first sentence, kept on the left as the page scrolls; a card's address opens its category", async ({
     page,
     relay,
   }) => {
@@ -459,7 +459,7 @@ test.describe('settings', () => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const nav = page.getByRole('navigation', { name: 'Settings categories' });
     const category = (name: string) => nav.getByRole('link', { name, exact: true });
-    await expect(nav.getByRole('link')).toHaveText(['Members', 'Apps', 'Notifications', 'Appearance', 'Advanced']);
+    await expect(nav.getByRole('link')).toHaveText(['Members', 'Teams', 'Apps', 'Notifications', 'Appearance', 'Advanced']);
     // Members first: the members who can start, then the lead member.
     await expect(category('Members')).toHaveAttribute('aria-current', 'page');
     const members = page.getByRole('region', { name: 'Members', exact: true });
@@ -491,7 +491,7 @@ test.describe('settings', () => {
     await expect(category('Advanced')).toBeInViewport();
     // Each category, picked with the page scrolled down, shows from its top: its name and first sentence in
     // view (Apps and Notifications too, whose address is also their first card's).
-    for (const name of ['Apps', 'Notifications', 'Appearance', 'Members', 'Advanced']) {
+    for (const name of ['Teams', 'Apps', 'Notifications', 'Appearance', 'Members', 'Advanced']) {
       await page.locator('.settings-page').evaluate((el) => el.scrollTo(0, el.scrollHeight));
       await category(name).click();
       await expect(category(name)).toHaveAttribute('aria-current', 'page');
@@ -500,6 +500,10 @@ test.describe('settings', () => {
       await expect.poll(() => page.locator('.settings-page').evaluate((el) => el.scrollTop)).toBe(0);
     }
     // A card's address: its category, the card at the top.
+    await page.goto(relay.base + '/#/settings/templates');
+    await expect(category('Teams')).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('#settings-templates')).toBeInViewport();
+    await expect(page.locator('#settings-templates .preset-row')).toBeVisible();
     await page.goto(relay.base + '/#/settings/voice');
     await expect(category('Advanced')).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('#settings-voice')).toBeInViewport();
@@ -535,7 +539,7 @@ test.describe('settings', () => {
     await page.goto(relay.base + '/#/settings');
     const nav = page.getByRole('navigation', { name: 'Settings categories' });
     const links = nav.getByRole('link');
-    await expect(links).toHaveCount(5);
+    await expect(links).toHaveCount(6);
     const boxes = await links.evaluateAll((all) =>
       all.map((a) => a.getBoundingClientRect()).map((r) => ({ top: r.top, height: r.height })),
     );
@@ -558,7 +562,7 @@ test.describe('settings', () => {
     await page.reload();
     await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
     const nav = page.getByRole('navigation', { name: '設定分類' });
-    await expect(nav.getByRole('link')).toHaveText(['成員', 'App 連線', '通知', '外觀', '進階']);
+    await expect(nav.getByRole('link')).toHaveText(['成員', '團隊', 'App 連線', '通知', '外觀', '進階']);
     await page.goto(relay.base + '/#/settings/backends');
     const title = page.locator('#settings-backends .section-title');
     await expect(title).toHaveAccessibleName('模型連線');
@@ -570,6 +574,7 @@ test.describe('settings', () => {
     await expect(page.getByRole('heading', { name: 'Settings', exact: true, level: 1 })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link')).toHaveText([
       'Members',
+      'Teams',
       'Apps',
       'Notifications',
       'Appearance',

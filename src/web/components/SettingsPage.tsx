@@ -109,6 +109,7 @@ import { SharesCard } from './SharesSettings';
 import { SuggestionsSection } from './SuggestionsSection';
 import { PublishCard } from './PublishSettings';
 import { HandoffsCard } from './HandoffsSettings';
+import { TemplateLibrary } from './TemplateLibrary';
 import { LibraryCategory, ToolsCard, useToolLibrary } from './ToolsSettings';
 import { VersionCard } from './VersionSettings';
 import { VoiceCard } from './VoiceSettings';
@@ -559,6 +560,10 @@ export function SettingsPage({
               </div>
             </CategoryPanel>
 
+            <CategoryPanel category="teams" shown={shownCategory}>
+              <TemplateLibrary providers={providers} catalog={catalog} active={category === 'teams'} />
+            </CategoryPanel>
+
             <CategoryPanel category="apps" shown={shownCategory}>
               <ToolsCard part="apps" tools={tools} activeApps={section === 'apps'} settings={settings} />
             </CategoryPanel>
@@ -665,7 +670,7 @@ export function SettingsPage({
 }
 
 /**
- * One of Settings' five categories: its name, its first sentence and its cards. Every category stays on the
+ * One of Settings' six categories: its name, its first sentence and its cards. Every category stays on the
  * page, the others hidden, so that what is typed in one is kept while another is read (or while searching,
  * when none shows).
  */
