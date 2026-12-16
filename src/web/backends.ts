@@ -189,15 +189,18 @@ export function endpointUpdate(d: EndpointDraft): ModelEndpointUpdate {
 }
 
 /**
- * Whether picking `model` (or inheriting `catalog.defaultModel` when empty) runs on a custom
- * endpoint whose context window this CLI ignores (`endpointContextIgnored()`, currently Cline over ACP).
+ * Whether picking `model` (or falling back to `inheritedModel`, which defaults to `catalog.defaultModel`)
+ * runs on a custom endpoint whose context window this CLI ignores (`endpointContextIgnored()`, currently
+ * Cline over ACP). Settings' own default-model editors pass `catalog.cliDefaultModel ?? ''` so switching
+ * back to "No default" clears the note instead of falling back to the previously saved Relay default.
  */
 export function showsEndpointContextWarning(
   catalog: Pick<ProviderModels, 'provider' | 'models' | 'defaultModel'> | undefined,
   model: string,
+  inheritedModel: string | undefined = catalog?.defaultModel,
 ): boolean {
   if (!catalog || !endpointContextIgnored(catalog.provider)) return false;
-  const effective = model.trim() || catalog.defaultModel?.trim() || '';
+  const effective = model.trim() || inheritedModel?.trim() || '';
   if (!effective) return false;
   const known = catalog.models.find((m) => m.id === effective);
   if (known?.endpoint) return true;

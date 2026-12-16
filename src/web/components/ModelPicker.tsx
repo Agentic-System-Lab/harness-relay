@@ -13,16 +13,22 @@ interface Props {
   /** Text for the "inherit" option of each select, e.g. "預設（gpt-6.1-sol）". */
   inheritModelLabel: string;
   inheritEffortLabel: (model: string) => string;
+  /**
+   * Model effective when `model` is empty (defaults to `catalog?.defaultModel`).
+   * Settings' account-default pickers pass `catalog?.cliDefaultModel ?? ''` so clearing the Relay
+   * default does not treat the previously saved default as still active.
+   */
+  inheritedModel?: string;
 }
 
 /** Model + reasoning-effort selects driven by the models each CLI reports. */
-export function ModelPicker({ catalog, model, effort, onChange, inheritModelLabel, inheritEffortLabel }: Props) {
+export function ModelPicker({ catalog, model, effort, onChange, inheritModelLabel, inheritEffortLabel, inheritedModel }: Props) {
   const t = useT();
   const models = catalog?.models ?? [];
   // The CLI's own models, then those of the user's own endpoints (Claude Code, Codex, Grok and Copilot), apart.
   const own = models.filter((m) => !m.endpoint);
   const onEndpoints = models.filter((m) => m.endpoint);
-  const endpointContextWarning = showsEndpointContextWarning(catalog, model);
+  const endpointContextWarning = showsEndpointContextWarning(catalog, model, inheritedModel);
   const option = (m: (typeof models)[number]) => (
     <option key={m.id} value={m.id}>
       {(m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id) + (m.latest ? ` · ${t.models.latest}` : '')}

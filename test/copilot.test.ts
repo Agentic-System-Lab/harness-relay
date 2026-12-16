@@ -1025,6 +1025,26 @@ describe("Copilot's home and settings for one run", () => {
     expect(
       copilotEnv({ COPILOT_PROVIDER_API_KEY: 'stale' }, '/run', [], { ...endpoint, endpoint: { ...endpoint.endpoint, apiKey: undefined } }),
     ).not.toHaveProperty('COPILOT_PROVIDER_API_KEY');
+    // Unlisted/future `COPILOT_PROVIDER_*` keys and mixed-case Windows keys are also cleared on endpoint runs.
+    const stripped = copilotEnv(
+      {
+        COPILOT_PROVIDER_FUTURE_FLAG: '1',
+        copilot_provider_max_prompt_tokens: '999',
+        copilot_model: 'old-model',
+        COPILOT_PROVIDERS_CONFIG: '/stale.json',
+      },
+      '/run',
+      [],
+      endpoint,
+    );
+    expect(stripped).not.toHaveProperty('COPILOT_PROVIDER_FUTURE_FLAG');
+    expect(stripped).not.toHaveProperty('copilot_provider_max_prompt_tokens');
+    expect(stripped).not.toHaveProperty('copilot_model');
+    expect(stripped).not.toHaveProperty('COPILOT_PROVIDERS_CONFIG');
+    // Non-endpoint runs leave user-configured `COPILOT_PROVIDER_*` variables intact.
+    expect(copilotEnv({ COPILOT_PROVIDER_BASE_URL: 'https://custom.example' }, '/run')).toMatchObject({
+      COPILOT_PROVIDER_BASE_URL: 'https://custom.example',
+    });
     expect(COPILOT_PROVIDER_VARS).toContain('COPILOT_PROVIDER_MAX_PROMPT_TOKENS');
     expect(COPILOT_PROVIDER_VARS).toContain('COPILOT_PROVIDER_MAX_OUTPUT_TOKENS');
   });
@@ -1060,6 +1080,16 @@ describe("Copilot's home and settings for one run", () => {
     // Output limit alone: only max output tokens.
     expect(copilotEndpointLimitsEnv({ ...base, endpoint: { ...base.endpoint, limits: { gemma4: { output: 2048 } } } })).toEqual({
       COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: '2048',
+    });
+    // Output >= context: omits COPILOT_PROVIDER_MAX_PROMPT_TOKENS rather than emitting a non-positive prompt budget.
+    expect(
+      copilotEndpointLimitsEnv({ ...base, endpoint: { ...base.endpoint, limits: { gemma4: { context: 4096, output: 4096 } } } }),
+    ).toEqual({
+      COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: '4096',
+    });
+    // Synthetic tiny context < 4: never emits `'0'` for max output tokens.
+    expect(copilotEndpointLimitsEnv({ ...base, endpoint: { ...base.endpoint, limits: { gemma4: { context: 3 } } } })).toEqual({
+      COPILOT_PROVIDER_MAX_PROMPT_TOKENS: '3',
     });
   });
 

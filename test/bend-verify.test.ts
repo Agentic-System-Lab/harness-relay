@@ -4676,10 +4676,17 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const args = npmInstallArgs([], '/tmp/cli', '/tmp/cache', recipe);
       expect(args, provider).toContain('--strict-allow-scripts=false');
       expect(args, provider).not.toContain('--dangerously-allow-all-scripts');
-      const allowedSet = new Set(args.filter((a) => a.startsWith('--allow-scripts=')).map((a) => a.slice('--allow-scripts='.length)));
+      expect(args, provider).not.toContain('--dangerously-allow-all-scripts=true');
+      if (hasAllow) expect(args, provider).toContain('--dangerously-allow-all-scripts=false');
+      const allowedList = args.filter((a) => a.startsWith('--allow-scripts=')).map((a) => a.slice('--allow-scripts='.length));
+      const allowedSet = new Set(allowedList);
       const ignoresAll = args.includes('--ignore-scripts');
+      const exactAllowlist = hasAllow
+        ? allowedSet.size === recipe.allowScripts!.length && recipe.allowScripts!.every((pkg) => allowedSet.has(pkg))
+        : allowedSet.size === 0;
+      expect(exactAllowlist, `${provider} exactAllowlist`).toBe(true);
       const allowsOwn = hasAllow && !ignoresAll && recipe.allowScripts!.every((pkg) => allowedSet.has(pkg));
-      const allowsUnlisted = !ignoresAll && allowedSet.has('unrelated-transitive-dep');
+      const allowsUnlisted = !ignoresAll && allowedList.some((pkg) => !recipe.allowScripts?.includes(pkg));
       expect(allowsOwn, `${provider} own`).toBe(secMod.npm_script_runs_for!(policy, true));
       expect(allowsUnlisted, `${provider} unlisted`).toBe(secMod.npm_script_runs_for!(policy, false));
       expect(ignoresAll, `${provider} ignoresAll`).toBe(!hasAllow);
@@ -4704,15 +4711,17 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(Object.hasOwn(cleaned, k), k).toBe(secMod.installer_env_keeps!({ $: kind }));
     }
 
-    // 3. `copilotEnv()` clears every inherited `COPILOT_PROVIDER_*` and `COPILOT_MODEL` on endpoint runs.
-    const inheritedByok = Object.fromEntries(COPILOT_PROVIDER_VARS.map((k) => [k, `inherited-${k}`]));
+    // 3. `copilotEnv()` clears every inherited `COPILOT_PROVIDER_*` (including unlisted and mixed-case) and `COPILOT_MODEL` on endpoint runs.
+    const extraByokVars = ['COPILOT_PROVIDER_FUTURE_FLAG', 'copilot_provider_max_prompt_tokens', 'copilot_model'] as const;
+    const allInheritedByokKeys = [...COPILOT_PROVIDER_VARS, ...extraByokVars];
+    const inheritedByok = Object.fromEntries(allInheritedByokKeys.map((k) => [k, `inherited-${k}`]));
     const endpoint = {
       id: 'lab/qwen',
       model: 'qwen',
       endpoint: { id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:11434/v1', models: ['qwen'] },
     };
     const epEnv = copilotEnv({ ...inheritedByok, PATH: '/usr/bin' }, '/run', [], endpoint);
-    for (const k of COPILOT_PROVIDER_VARS) {
+    for (const k of allInheritedByokKeys) {
       const keptInherited = epEnv[k] === `inherited-${k}`;
       const cls =
         k === 'COPILOT_PROVIDER_BASE_URL' || k === 'COPILOT_PROVIDER_TYPE' || k === 'COPILOT_PROVIDER_WIRE_API' || k === 'COPILOT_MODEL'

@@ -1672,8 +1672,10 @@ describe('the endpoint form (Settings → Members → Model connections)', () =>
     expect(showsEndpointContextWarning(clineCatalog, 'homelab/qwen3')).toBe(true);
     // Manually typed custom endpoint model on Cline also warns.
     expect(showsEndpointContextWarning(clineCatalog, 'homelab/unlisted')).toBe(true);
-    // Inheriting a default model that lives on an endpoint warns too.
+    // Inheriting a default model that lives on an endpoint warns (LeadCard / TeamEditor).
     expect(showsEndpointContextWarning({ ...clineCatalog, defaultModel: 'homelab/qwen3' }, '')).toBe(true);
+    // Clearing Cline's saved default in Settings (passing `inheritedModel = ''`) hides the warning immediately.
+    expect(showsEndpointContextWarning({ ...clineCatalog, defaultModel: 'homelab/qwen3' }, '', '')).toBe(false);
     // CLIs that honor endpoint context windows do not warn.
     for (const provider of ['copilot', 'grok', 'opencode', 'goose', 'openhands', 'pi', 'claude', 'codex'] as const) {
       expect(showsEndpointContextWarning({ ...clineCatalog, provider }, 'homelab/qwen3'), provider).toBe(false);

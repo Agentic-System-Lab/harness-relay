@@ -629,6 +629,9 @@ export const COPILOT_PROVIDER_VARS = [
   'COPILOT_MODEL',
 ] as const;
 
+/** Matches any inherited Copilot BYOK variable (including mixed-case Windows keys and future `COPILOT_PROVIDER_*` vars). */
+const COPILOT_BYOK_KEY = /^(COPILOT_PROVIDER_|COPILOT_PROVIDERS_CONFIG$|COPILOT_MODEL$)/i;
+
 /** The most tokens a Copilot endpoint run keeps for one answer when Settings sets no output limit (`outputReserve()`). */
 export const COPILOT_OUTPUT_MAX = 32_000;
 
@@ -648,7 +651,7 @@ export function copilotEndpointLimitsEnv(run: EndpointModel): Record<string, str
     const prompt = l.context - output;
     return {
       ...(prompt > 0 ? { COPILOT_PROVIDER_MAX_PROMPT_TOKENS: String(prompt) } : {}),
-      COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: String(output),
+      ...(output > 0 ? { COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: String(output) } : {}),
     };
   }
   return l.output ? { COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: String(l.output) } : {};
@@ -685,7 +688,7 @@ export function copilotEnv(
   }
   if (nativeOff.includes('plugins')) out.COPILOT_PLUGIN_DIR_ONLY = 'true';
   if (endpoint) {
-    for (const k of COPILOT_PROVIDER_VARS) delete out[k];
+    for (const k of Object.keys(out)) if (COPILOT_BYOK_KEY.test(k)) delete out[k];
     out.COPILOT_PROVIDER_BASE_URL = endpoint.endpoint.baseUrl.trim().replace(/\/+$/, '');
     out.COPILOT_PROVIDER_TYPE = 'openai';
     out.COPILOT_PROVIDER_WIRE_API = 'completions';

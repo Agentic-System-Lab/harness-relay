@@ -783,6 +783,18 @@ test.describe('settings', () => {
         expect(overflow, `width ${width}`).toBeLessThanOrEqual(0);
       }
 
+      // Save Cline's endpoint default, then confirm clearing back to "No default" hides the note immediately (even before Save),
+      // while Lead member inherits Cline's saved endpoint default and shows the note.
+      await cline.locator('details.sub').first().getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(cline.locator('details.sub > summary').first()).toContainText(endpointModel);
+      await select.selectOption('');
+      await expect(note).toHaveCount(0);
+
+      const lead = page.locator('#settings-lead');
+      await lead.getByRole('radio', { name: 'Cline', exact: true }).click();
+      await expect(lead.locator('.model-picker-note')).toBeVisible();
+      await expect(lead.locator('.model-picker-note')).toContainText("Cline does not use this endpoint's context window");
+
       // Copilot uses the endpoint's context window and shows no warning.
       await page.goto(relay.base + '/#/settings/copilot');
       const copilot = page.locator('#settings-copilot');

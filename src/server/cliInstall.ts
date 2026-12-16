@@ -420,7 +420,8 @@ const scriptCommand = (s: ScriptInstaller) => (s.shell === 'powershell' ? `irm $
  * - Always passes `--strict-allow-scripts=false` so a user's `strict-allow-scripts=true` in `~/.npmrc`
  *   neither aborts on unrelated transitive deps nor triggers npm 11/12's pre-flight `lstat(<prefix>/lib)` failure.
  * - Recipes with `allowScripts` (packages whose own postinstall puts their native binary in place) pass
- *   `--ignore-scripts=false` and `--allow-scripts=<pkg>` for only those packages (never allowing all scripts).
+ *   `--ignore-scripts=false`, `--dangerously-allow-all-scripts=false` (so `~/.npmrc` cannot bypass the
+ *   allowlist), and `--allow-scripts=<pkg>` for only those packages.
  * - Recipes without `allowScripts` pass `--ignore-scripts` so no transitive dependency script runs.
  */
 export function npmInstallArgs(
@@ -430,7 +431,12 @@ export function npmInstallArgs(
   recipe: Extract<CliRecipe, { method: 'npm' }>,
 ): string[] {
   const scripts = recipe.allowScripts?.length
-    ? ['--ignore-scripts=false', '--strict-allow-scripts=false', ...recipe.allowScripts.map((name) => `--allow-scripts=${name}`)]
+    ? [
+        '--ignore-scripts=false',
+        '--strict-allow-scripts=false',
+        '--dangerously-allow-all-scripts=false',
+        ...recipe.allowScripts.map((name) => `--allow-scripts=${name}`),
+      ]
     : ['--strict-allow-scripts=false', '--ignore-scripts'];
   return [
     ...npmArgs,

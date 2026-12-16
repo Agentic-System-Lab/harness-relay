@@ -330,12 +330,14 @@ describe('the recipes', () => {
       '--no-update-notifier',
       '--ignore-scripts=false',
       '--strict-allow-scripts=false',
+      '--dangerously-allow-all-scripts=false',
       '--allow-scripts=opencode-ai',
       `opencode-ai@${CHECKED_VERSIONS.opencode}`,
     ]);
     const claudeArgs = npmInstallArgs(['/npm-cli.js'], dir, cache, CLI_RECIPES.claude as Extract<CliRecipe, { method: 'npm' }>);
     expect(claudeArgs).toContain('--ignore-scripts=false');
     expect(claudeArgs).toContain('--strict-allow-scripts=false');
+    expect(claudeArgs).toContain('--dangerously-allow-all-scripts=false');
     expect(claudeArgs).toContain('--allow-scripts=@anthropic-ai/claude-code');
     expect(claudeArgs).not.toContain('--dangerously-allow-all-scripts');
     const piArgs = npmInstallArgs([], dir, cache, CLI_RECIPES.pi as Extract<CliRecipe, { method: 'npm' }>);
