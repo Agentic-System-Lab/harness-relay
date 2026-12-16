@@ -3543,3 +3543,42 @@ law side_follow_up_share_excludes_out_of_range:
 law side_follow_up_share_excludes_empty:
   for ir: Bool
   {Feat.side_follow_up_share_included(ir, False{}) == False{} : Bool}
+
+# --- 21. CLI Installer npm Script Policy & Endpoint Context Window -----------
+
+law npm_cli_never_allows_unlisted_scripts:
+  for has_allow: Bool
+  {Sec.npm_script_runs_for(Sec.npm_install_script_policy(has_allow), False{}) == False{} : Bool}
+
+law npm_cli_without_allowlist_ignores_all_scripts:
+  for listed: Bool
+  {Sec.npm_script_runs_for(Sec.npm_install_script_policy(False{}), listed) == False{} : Bool}
+
+law npm_cli_with_allowlist_runs_listed_script:
+  {Sec.npm_script_runs_for(Sec.npm_install_script_policy(True{}), True{}) == True{} : Bool}
+
+law installer_strips_npm_script_and_prefix_overrides:
+  {Sec.installer_env_keeps(Sec.InstallerNpmScriptOrPrefixOverride{}) == False{} : Bool}
+
+law installer_strips_nesting:
+  {Sec.installer_env_keeps(Sec.InstallerNesting{}) == False{} : Bool}
+
+law installer_strips_npm_lifecycle:
+  {Sec.installer_env_keeps(Sec.InstallerNpmLifecycle{}) == False{} : Bool}
+
+law copilot_endpoint_clears_inherited_byok_vars:
+  {Sec.copilot_endpoint_keeps_inherited(Sec.CopilotByokSetByRun{}) == False{} : Bool}
+
+law copilot_endpoint_clears_other_byok_vars:
+  {Sec.copilot_endpoint_keeps_inherited(Sec.CopilotByokOther{}) == False{} : Bool}
+
+law endpoint_context_warning_shown_when_ignored_on_endpoint:
+  {Sec.endpoint_context_warning_shown(True{}, True{}) == True{} : Bool}
+
+law endpoint_context_warning_silent_when_supported:
+  for ep: Bool
+  {Sec.endpoint_context_warning_shown(False{}, ep) == False{} : Bool}
+
+law endpoint_context_warning_silent_for_non_endpoint:
+  for ign: Bool
+  {Sec.endpoint_context_warning_shown(ign, False{}) == False{} : Bool}

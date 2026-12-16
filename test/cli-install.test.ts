@@ -42,6 +42,7 @@ import {
   installsVersion,
   linkFolders,
   nodeBuildFor,
+  npmInstallArgs,
   npmLaunch,
   pathFirst,
   scriptEnv,
@@ -266,6 +267,13 @@ describe('the recipes', () => {
 
   it('says what each runs, as one would type it', () => {
     expect(installCommand(CLI_RECIPES.codex)).toBe(`npm install -g ${CODEX}`);
+    expect(installCommand(CLI_RECIPES.claude)).toBe(`npm install -g --allow-scripts=@anthropic-ai/claude-code ${CLAUDE}`);
+    expect(installCommand(CLI_RECIPES.opencode)).toBe(
+      `npm install -g --allow-scripts=opencode-ai opencode-ai@${CHECKED_VERSIONS.opencode}`,
+    );
+    expect(installCommand(CLI_RECIPES.cline)).toBe(`npm install -g --allow-scripts=cline cline@${CHECKED_VERSIONS.cline}`);
+    expect(installCommand(CLI_RECIPES.copilot)).toBe(`npm install -g @github/copilot@${CHECKED_VERSIONS.copilot}`);
+    expect(installCommand(CLI_RECIPES.pi)).toBe(`npm install -g @earendil-works/pi-coding-agent@${CHECKED_VERSIONS.pi}`);
     expect(installCommand(CLI_RECIPES.openhands, 'linux')).toBe('uv tool install --with authlib==1.9.10 openhands==1.16.0');
     // Without uv, uv's own installer first.
     expect(installCommand(CLI_RECIPES.openhands, 'darwin', true)).toBe(
@@ -305,6 +313,35 @@ describe('the recipes', () => {
     expect(installedProgram(CLI_RECIPES.muse, d, 'win32')).toBe(join(d, 'bin', 'muse.cmd'));
     expect(installedProgram(CLI_RECIPES.goose, d, 'win32')).toBe(join(d, 'bin', 'goose.exe'));
     expect(join(d, ...UV_INSTALLERS.windows.bin)).toBe(join(d, 'uv', 'bin', 'uv.exe'));
+  });
+  it('passes explicit --allow-scripts only for recipes that need postinstall, and --ignore-scripts for the rest', () => {
+    const dir = join(root, 'p');
+    const cache = join(dir, INSTALL_CACHE, 'npm');
+    const opencodeArgs = npmInstallArgs([], dir, cache, CLI_RECIPES.opencode as Extract<CliRecipe, { method: 'npm' }>);
+    expect(opencodeArgs).toEqual([
+      'install',
+      '--global',
+      '--prefix',
+      dir,
+      '--cache',
+      cache,
+      '--no-audit',
+      '--no-fund',
+      '--no-update-notifier',
+      '--ignore-scripts=false',
+      '--strict-allow-scripts=false',
+      '--allow-scripts=opencode-ai',
+      `opencode-ai@${CHECKED_VERSIONS.opencode}`,
+    ]);
+    const claudeArgs = npmInstallArgs(['/npm-cli.js'], dir, cache, CLI_RECIPES.claude as Extract<CliRecipe, { method: 'npm' }>);
+    expect(claudeArgs).toContain('--ignore-scripts=false');
+    expect(claudeArgs).toContain('--strict-allow-scripts=false');
+    expect(claudeArgs).toContain('--allow-scripts=@anthropic-ai/claude-code');
+    expect(claudeArgs).not.toContain('--dangerously-allow-all-scripts');
+    const piArgs = npmInstallArgs([], dir, cache, CLI_RECIPES.pi as Extract<CliRecipe, { method: 'npm' }>);
+    expect(piArgs).toContain('--strict-allow-scripts=false');
+    expect(piArgs).toContain('--ignore-scripts');
+    expect(piArgs.some((a) => a.startsWith('--allow-scripts'))).toBe(false);
   });
 });
 
@@ -430,6 +467,11 @@ describe('the installers’ environment', () => {
       npm_lifecycle_event: 'start',
       npm_package_name: 'harness-relay',
       npm_config_local_prefix: '/repo',
+      npm_config_ignore_scripts: 'true',
+      NPM_CONFIG_IGNORE_SCRIPTS: 'true',
+      npm_config_strict_allow_scripts: 'true',
+      npm_config_allow_scripts: 'other-pkg',
+      npm_config_dangerously_allow_all_scripts: 'true',
       INIT_CWD: '/repo',
       npm_config_registry: 'https://r',
       PATH: '/bin',
@@ -580,7 +622,20 @@ describe('CliInstaller', () => {
     expect(calls[0]).toMatchObject({
       bin: '/fake/bin/npm',
       cwd: dir,
-      args: ['install', '--global', '--prefix', dir, '--cache', cache, '--no-audit', '--no-fund', '--no-update-notifier', CODEX],
+      args: [
+        'install',
+        '--global',
+        '--prefix',
+        dir,
+        '--cache',
+        cache,
+        '--no-audit',
+        '--no-fund',
+        '--no-update-notifier',
+        '--strict-allow-scripts=false',
+        '--ignore-scripts',
+        CODEX,
+      ],
     });
     // npm's cache was the install's alone: not in the user's ~/.npm, and gone once it is done.
     expect(existsSync(join(dir, INSTALL_CACHE))).toBe(false);
@@ -1078,6 +1133,8 @@ describe('CliInstaller', () => {
       '--no-audit',
       '--no-fund',
       '--no-update-notifier',
+      '--strict-allow-scripts=false',
+      '--ignore-scripts',
       CODEX,
     ]);
     expect(v.job?.log).toContain(`npm is not on the PATH: Node.js 26.0.0, with its npm, goes into ${dir} first`);
@@ -1147,7 +1204,10 @@ describe('CliInstaller', () => {
     expect(installer({ tools: ['/fake/bin/tar'], nodeBuild: build }).clis.view('copilot').blocked).toBe('curl');
     // No build for this computer: npm it is, as for the open agents.
     const none = installer({ tools: ['/fake/bin/curl', '/fake/bin/tar'], nodeBuild: () => undefined }).clis;
-    expect(none.view('claude')).toMatchObject({ blocked: 'npm', command: `npm install -g ${CLAUDE}` });
+    expect(none.view('claude')).toMatchObject({
+      blocked: 'npm',
+      command: `npm install -g --allow-scripts=@anthropic-ai/claude-code ${CLAUDE}`,
+    });
     expect(none.view('claude').node).toBeUndefined();
     expect(installer({ tools: ['/fake/bin/curl', '/fake/bin/tar'], nodeBuild: build }).clis.view('pi').blocked).toBe('npm');
     // The default build follows the computer's system and processor.

@@ -486,8 +486,11 @@ describe('the run home and settings', () => {
     expect(JSON.stringify(settings)).not.toContain('max_input_tokens');
     expect(openhandsCondenserTokens({ context: 32768 })).toBe(16384);
     expect(openhandsCondenserTokens({ context: 131072 })).toBe(82688);
+    // A large output limit still leaves a positive condenser budget (never silently disables condensing).
+    expect(openhandsCondenserTokens({ context: 32768, output: 24576 })).toBe(4096);
+    expect(openhandsCondenserTokens({ context: 1024, output: 1000 })).toBe(12);
     expect(openhandsCondenserTokens({ output: 100 })).toBeUndefined();
-    expect(openhandsCondenserTokens({ context: 1024, output: 1000 })).toBeUndefined();
+    expect(openhandsCondenserTokens({ context: 1024, output: 1024 })).toBeUndefined();
     // An API backend's model has none of this.
     expect((openhandsAgentSettings(api, null, 'full') as any).condenser).not.toHaveProperty('max_tokens');
     // The filter keeps every tool but the subagents (MCP tools too).

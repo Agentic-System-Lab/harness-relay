@@ -11,7 +11,8 @@ set -euo pipefail
 # (the global prefix and its cache), which nothing below touches. Its output is kept apart and shown
 # once it is done, so that the log reads in order; it is stopped if anything else fails.
 npm_log="$(mktemp)"
-npm install -g @anthropic-ai/claude-code @openai/codex @github/copilot > "$npm_log" 2>&1 &
+# Allow Claude Code's postinstall script so npm 12+ installs its native binary in place of the stub.
+npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code @openai/codex @github/copilot > "$npm_log" 2>&1 &
 npm_pid=$!
 trap 'kill "$npm_pid" 2>/dev/null || true; rm -f "$npm_log"' EXIT
 

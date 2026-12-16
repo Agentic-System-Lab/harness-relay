@@ -190,3 +190,60 @@ def preview_observe_allowed(same_conversation: Bool, tier: GatewayTier, session_
       True{}
     case _ _ _:
       False{}
+
+# npm CLI installer script policy (`src/server/cliInstall.ts`: `npmInstallArgs()` and `installerEnv()`).
+# Only recipes with an explicit `allowScripts` list run install scripts, and only for their listed package(s);
+# recipes without `allowScripts` always pass `--ignore-scripts`. Inherited npm script/prefix overrides are stripped.
+type NpmScriptPolicy is Data:
+  NpmIgnoreAll{}
+  NpmAllowListed{}
+  NpmAllowAll{}
+
+def npm_install_script_policy(has_allow_scripts: Bool) -> NpmScriptPolicy:
+  match has_allow_scripts:
+    case True{}:
+      NpmAllowListed{}
+    case False{}:
+      NpmIgnoreAll{}
+
+def npm_script_runs_for(policy: NpmScriptPolicy, is_allowlisted: Bool) -> Bool:
+  match policy is_allowlisted:
+    case NpmIgnoreAll{} _:
+      False{}
+    case NpmAllowListed{} True{}:
+      True{}
+    case NpmAllowListed{} False{}:
+      False{}
+    case NpmAllowAll{} _:
+      True{}
+
+type InstallerEnvVar is Data:
+  InstallerNesting{}
+  InstallerNpmLifecycle{}
+  InstallerNpmScriptOrPrefixOverride{}
+  InstallerPlainVar{}
+
+def installer_env_keeps(v: InstallerEnvVar) -> Bool:
+  match v:
+    case InstallerPlainVar{}:
+      True{}
+    case _:
+      False{}
+
+# Copilot BYOK provider variable isolation on endpoint turns (`copilotEnv()`, `src/server/agents/copilot.ts`).
+type CopilotByokVar is Data:
+  CopilotByokSetByRun{}
+  CopilotByokOther{}
+  CopilotNonByok{}
+
+def copilot_endpoint_keeps_inherited(v: CopilotByokVar) -> Bool:
+  match v:
+    case CopilotNonByok{}:
+      True{}
+    case _:
+      False{}
+
+# Model picker warning when a CLI runs on a custom endpoint whose context window it ignores
+# (`showsEndpointContextWarning()`, `src/web/backends.ts`, `ENDPOINT_CONTEXT_IGNORED`, `src/shared/types.ts`).
+def endpoint_context_warning_shown(cli_ignores_context: Bool, model_is_endpoint: Bool) -> Bool:
+  Bool.and(cli_ignores_context, model_is_endpoint)

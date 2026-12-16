@@ -17,6 +17,7 @@ import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } fr
 import { agentLimitsFor, endpointEffort, PROVIDER_LABEL, type NativeItemsOff, type NativePart, type Permission } from '../../shared/types';
 import { versionBefore } from '../../shared/cliVersions';
 import { endpointRunModel, type EndpointModel } from '../backends';
+import { outputReserve, runLimits } from '../contextWindow';
 import { cliVersion } from '../cliVersion';
 import { isPublishCommand } from '../commands';
 import { allowReadOnlyCommand } from '../readOnlyCommand';
@@ -609,7 +610,7 @@ export function copilotGuardArgs(g: WriteGuard | undefined): string[] {
 const DROPPED_VARS = ['COPILOT_ALLOW_ALL', 'COPILOT_ASSISTED_APPROVAL'] as const;
 
 /** Copilot's BYOK variables, all of which a run on an endpoint sets or clears. */
-const PROVIDER_VARS = [
+export const COPILOT_PROVIDER_VARS = [
   'COPILOT_PROVIDER_BASE_URL',
   'COPILOT_PROVIDER_TYPE',
   'COPILOT_PROVIDER_API_KEY',
@@ -617,18 +618,48 @@ const PROVIDER_VARS = [
   'COPILOT_PROVIDER_BEARER_TOKEN',
   'COPILOT_PROVIDER_WIRE_API',
   'COPILOT_PROVIDER_TRANSPORT',
+  'COPILOT_PROVIDER_AZURE_API_VERSION',
   'COPILOT_PROVIDER_MODEL_ID',
   'COPILOT_PROVIDER_WIRE_MODEL',
+  'COPILOT_PROVIDER_MAX_PROMPT_TOKENS',
+  'COPILOT_PROVIDER_MAX_OUTPUT_TOKENS',
+  'COPILOT_PROVIDER_VISION',
   'COPILOT_PROVIDER_HEADERS',
   'COPILOT_PROVIDERS_CONFIG',
   'COPILOT_MODEL',
 ] as const;
 
+/** The most tokens a Copilot endpoint run keeps for one answer when Settings sets no output limit (`outputReserve()`). */
+export const COPILOT_OUTPUT_MAX = 32_000;
+
+/**
+ * A model of the user's own endpoint whose limits Settings knows:
+ * - `COPILOT_PROVIDER_MAX_PROMPT_TOKENS`: Copilot treats this as the prompt-only budget (separate from
+ *   `COPILOT_PROVIDER_MAX_OUTPUT_TOKENS`, checked with copilot 1.0.125), so it is set to the context
+ *   window less what one answer reserves (`outputReserve()`), keeping `prompt + max_tokens <= context`;
+ * - `COPILOT_PROVIDER_MAX_OUTPUT_TOKENS`: sent as `max_tokens`, the output limit else `outputReserve()`.
+ * Empty without limits.
+ */
+export function copilotEndpointLimitsEnv(run: EndpointModel): Record<string, string> {
+  const l = runLimits(run.endpoint, run.model);
+  if (!l) return {};
+  if (l.context) {
+    const output = outputReserve({ ...l, context: l.context }, COPILOT_OUTPUT_MAX);
+    const prompt = l.context - output;
+    return {
+      ...(prompt > 0 ? { COPILOT_PROVIDER_MAX_PROMPT_TOKENS: String(prompt) } : {}),
+      COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: String(output),
+    };
+  }
+  return l.output ? { COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: String(l.output) } : {};
+}
+
 /**
  * The environment of a run: the account's, with the run's own home, none of the variables that would
  * let it run everything without asking, plugins found only where the run puts them when they are left
  * out, the skills in `~/.agents/skills` for an account in Copilot's usual home (below), and on an
- * endpoint Copilot's BYOK variables for it (chat completions at its base URL, its key), offline.
+ * endpoint Copilot's BYOK variables for it (chat completions at its base URL, its key, and its context
+ * window and output limit when Settings knows them), offline.
  */
 export function copilotEnv(
   env: NodeJS.ProcessEnv,
@@ -654,12 +685,13 @@ export function copilotEnv(
   }
   if (nativeOff.includes('plugins')) out.COPILOT_PLUGIN_DIR_ONLY = 'true';
   if (endpoint) {
-    for (const k of PROVIDER_VARS) delete out[k];
+    for (const k of COPILOT_PROVIDER_VARS) delete out[k];
     out.COPILOT_PROVIDER_BASE_URL = endpoint.endpoint.baseUrl.trim().replace(/\/+$/, '');
     out.COPILOT_PROVIDER_TYPE = 'openai';
     out.COPILOT_PROVIDER_WIRE_API = 'completions';
     out.COPILOT_MODEL = endpoint.model;
     if (endpoint.endpoint.apiKey) out.COPILOT_PROVIDER_API_KEY = endpoint.endpoint.apiKey;
+    Object.assign(out, copilotEndpointLimitsEnv(endpoint));
     // Nothing from GitHub on the user's own model (see the top of this file).
     out.COPILOT_OFFLINE = 'true';
   }

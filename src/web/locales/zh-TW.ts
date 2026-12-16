@@ -663,6 +663,8 @@ export const zhTW = {
     effort: '推理強度',
     latest: '最新',
     endpointModels: '你自己的端點（設定 → 成員 → 模型連線）',
+    endpointContextIgnored: (name: string) =>
+      `${name} 不會套用這個端點的上下文長度（它在 ACP 下無法壓縮對話）。上下文較短的模型請改用其他成員。`,
   },
 
   chat: {
@@ -4753,7 +4755,7 @@ export const zhTW = {
         goose:
           '用 goose acp 執行。「唯讀」與「允許修改檔案」時，Goose 每個工具呼叫都會先問 Harness Relay；Goose 用 shell 讀檔，唯讀模式下單純讀取的指令（cat、ls、rg…）不會詢問。完全存取用它的 auto 模式。',
         cline:
-          'Cline 透過 ACP（cline --acp）執行，每個工具呼叫都會先問 Harness Relay：讀取與搜尋依權限直接執行，其他的照權限決定或問你。你拒絕時，Cline 的模型只看到它自己固定的「使用者拒絕」訊息，你的說明只顯示在對話裡。它會載入專案的 AGENTS.md、.clinerules、.cline/rules、skill、hook 與 plugin（hook 與 plugin 的程式會執行），以及你家目錄 ~/.agents 裡的 skill。用量由 Cline 的 session 紀錄讀出。',
+          'Cline 透過 ACP（cline --acp）執行，每個工具呼叫都會先問 Harness Relay：讀取與搜尋依權限直接執行，其他的照權限決定或問你。你拒絕時，Cline 的模型只看到它自己固定的「使用者拒絕」訊息，你的說明只顯示在對話裡。它會載入專案的 AGENTS.md、.clinerules、.cline/rules、skill、hook 與 plugin（hook 與 plugin 的程式會執行），以及你家目錄 ~/.agents 裡的 skill。用量由 Cline 的 session 紀錄讀出。它在 ACP 下無法壓縮對話，也不會套用自訂端點的上下文長度。',
         openhands:
           'OpenHands 每次執行都用 Harness Relay 寫的一份設定（模型、推理強度、角色說明），不讀你的 ~/.openhands；它從 GitHub 抓公開 skill 與 LiteLLM 價格表的動作都關掉。完全存取以外，它每個動作都會先問，也不提供會不經詢問執行指令的 subagent（task 工具）。專案裡的 AGENTS.md、.agents/skills 與 .openhands/hooks.json 一定會載入，無法關閉。',
         pi: 'Pi 自己不會詢問權限：完全存取以外，Harness Relay 的 gate 擴充功能會在它的每個工具呼叫（包括 MCP 工具）執行前詢問，拒絕的原因與你的留言會交給模型。唯讀時它只有讀取的工具（再加上工具庫的 MCP 工具）。它會載入資料夾往上每一層的 AGENTS.md / CLAUDE.md；它自己的 skill、擴充功能與專案的 .pi 資料夾都不會載入。',
@@ -4804,7 +4806,7 @@ export const zhTW = {
       forgotten: (id: string) => `已忘掉「${id}」`,
       limitsTitle: '上下文長度與輸出上限',
       limitsHint:
-        '每個模型一次能容納多少 token（上下文長度，回答也算在內），以及一次回答最多幾個 token。儲存時會從伺服器讀取上下文長度（vLLM 與 llama.cpp 會回報）；你填的數字優先。開源成員會依它及早壓縮對話，RLM 子模型的提問也不會超過它。',
+        '每個模型一次能容納多少 token（上下文長度，回答也算在內），以及一次回答最多幾個 token。儲存時會從伺服器讀取上下文長度（vLLM 與 llama.cpp 會回報）；你填的數字優先。OpenCode、Goose、Pi、OpenHands、Claude Code、Codex、Grok 與 GitHub Copilot 會套用它，RLM 子模型的提問也不會超過它；Cline 在 ACP 下無法壓縮對話，不會套用這項設定。',
       contextWindow: '上下文長度（token）',
       outputLimit: '輸出上限（token）',
       fromServer: (n: string) => `${n}（伺服器回報）`,

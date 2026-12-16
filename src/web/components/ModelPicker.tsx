@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { effortsFor, type ProviderModels } from '../../shared/types';
+import { effortsFor, PROVIDER_LABEL, type ProviderModels } from '../../shared/types';
+import { showsEndpointContextWarning } from '../backends';
 import { useT } from '../i18n';
 
 const CUSTOM = '__custom__';
@@ -18,9 +19,10 @@ interface Props {
 export function ModelPicker({ catalog, model, effort, onChange, inheritModelLabel, inheritEffortLabel }: Props) {
   const t = useT();
   const models = catalog?.models ?? [];
-  // The CLI's own models, then those of the user's own endpoints (Claude Code, Codex and Grok), apart.
+  // The CLI's own models, then those of the user's own endpoints (Claude Code, Codex, Grok and Copilot), apart.
   const own = models.filter((m) => !m.endpoint);
   const onEndpoints = models.filter((m) => m.endpoint);
+  const endpointContextWarning = showsEndpointContextWarning(catalog, model);
   const option = (m: (typeof models)[number]) => (
     <option key={m.id} value={m.id}>
       {(m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id) + (m.latest ? ` · ${t.models.latest}` : '')}
@@ -76,6 +78,11 @@ export function ModelPicker({ catalog, model, effort, onChange, inheritModelLabe
           ))}
         </select>
       </label>
+      {endpointContextWarning && catalog && (
+        <p className="warn-line model-picker-note" role="note">
+          {t.models.endpointContextIgnored(PROVIDER_LABEL[catalog.provider])}
+        </p>
+      )}
     </div>
   );
 }

@@ -23,6 +23,7 @@ import {
   limitsTyped,
   normalizedBaseUrl,
   parseModelList,
+  showsEndpointContextWarning,
   tokenCount,
   tokensTyped,
   validBaseUrl,
@@ -1651,5 +1652,31 @@ describe('the endpoint form (Settings → Members → Model connections)', () =>
     ])
       expect(endpointProblems({ ...cleared, limits: withLimit(cleared, 'm1', bad) }, []), JSON.stringify(bad)).toEqual(['limits']);
     expect(limitsTyped({ limits: { m9: { context: 'x', output: '' } } }, ['m1'])).toEqual({});
+  });
+
+  it('warns only when picking an endpoint model on a CLI that ignores endpoint context windows', () => {
+    // Open-agent catalogs identify custom endpoints by their `<backend>/<model>` prefix (no `endpoint` field on options).
+    const clineCatalog = {
+      provider: 'cline' as const,
+      models: [
+        { id: 'openai/gpt-5', label: 'GPT-5' },
+        { id: 'homelab/qwen3', label: 'qwen3' },
+      ],
+      defaultModel: 'openai/gpt-5',
+      fetchedAt: 0,
+    };
+    expect(showsEndpointContextWarning(undefined, 'homelab/qwen3')).toBe(false);
+    expect(showsEndpointContextWarning(clineCatalog, '')).toBe(false);
+    expect(showsEndpointContextWarning(clineCatalog, 'openai/gpt-5')).toBe(false);
+    expect(showsEndpointContextWarning(clineCatalog, 'openai/custom-model')).toBe(false);
+    expect(showsEndpointContextWarning(clineCatalog, 'homelab/qwen3')).toBe(true);
+    // Manually typed custom endpoint model on Cline also warns.
+    expect(showsEndpointContextWarning(clineCatalog, 'homelab/unlisted')).toBe(true);
+    // Inheriting a default model that lives on an endpoint warns too.
+    expect(showsEndpointContextWarning({ ...clineCatalog, defaultModel: 'homelab/qwen3' }, '')).toBe(true);
+    // CLIs that honor endpoint context windows do not warn.
+    for (const provider of ['copilot', 'grok', 'opencode', 'goose', 'openhands', 'pi', 'claude', 'codex'] as const) {
+      expect(showsEndpointContextWarning({ ...clineCatalog, provider }, 'homelab/qwen3'), provider).toBe(false);
+    }
   });
 });

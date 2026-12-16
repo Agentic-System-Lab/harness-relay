@@ -20,8 +20,9 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { endpointEffort, PROVIDER_LABEL, type NativeOnPart, type NativePart, type Permission } from '../../shared/types';
+import { endpointEffort, PROVIDER_LABEL, type NativeOnPart, type NativePart, type Permission, type TokenLimits } from '../../shared/types';
 import { endpointKeyEnv, endpointRunModel, ENDPOINT_KEY_ENV } from '../backends';
+import { outputReserve, runLimits } from '../contextWindow';
 import { isPublishCommand } from '../commands';
 import { allowReadOnlyCommand } from '../readOnlyCommand';
 import { runProcess, tail } from '../process';
@@ -709,26 +710,43 @@ const MODELS_SECTION = /^# >>> harness-relay models\r?\n[\s\S]*?^# <<< harness-r
 const MODELS_NOTE = '# Your endpoints from Harness Relay Settings → Members → Model connections. Relay replaces this block.';
 const MODELS_END = '# <<< harness-relay models';
 
+/** The most tokens a Grok endpoint run keeps for one answer when Settings sets no output limit (`outputReserve()`). */
+export const GROK_OUTPUT_MAX = 32_000;
+
+/**
+ * An endpoint model's `context_window` and `max_completion_tokens` in Grok's `[model."…"]` table
+ * (accepted by grok 1.0.77 and later): `context_window` when known, and `max_completion_tokens` from
+ * the output limit else `outputReserve()`. Empty without limits.
+ */
+export function grokModelLimits(l: TokenLimits | undefined): { context_window?: number; max_completion_tokens?: number } {
+  if (l?.context) return { context_window: l.context, max_completion_tokens: outputReserve({ ...l, context: l.context }, GROK_OUTPUT_MAX) };
+  return l?.output ? { max_completion_tokens: l.output } : {};
+}
+
 /**
  * The block of Grok's `config.toml` that defines the models of the user's own endpoints, one table each
  * (`[model."<grokEndpointModelId>"]`): its base URL and model name, Chat Completions (Grok's default
- * API, `/v1/chat/completions`), hidden from Grok's own model picker (a run still selects it), and its
+ * API, `/v1/chat/completions`), hidden from Grok's own model picker (a run still selects it), its
+ * `context_window` and `max_completion_tokens` when Settings knows them, and its
  * key from `ENDPOINT_KEY_ENV`: with that variable unset Grok sends no key, never the user's Grok sign-in
  * (checked with grok 1.0.77). Empty without endpoint models.
  */
 export function grokModelsBlock(endpoints: readonly RunEndpoint[]): string {
   const toml = (v: string) => JSON.stringify(v).replace(/\u007f/g, '\\u007F');
   const tables = endpoints.flatMap((e) =>
-    e.models.map((model) =>
-      [
+    e.models.map((model) => {
+      const limits = grokModelLimits(runLimits(e, model));
+      return [
         `[model.${toml(grokEndpointModelId(e.id, model))}]`,
         `model = ${toml(model)}`,
         `base_url = ${toml(e.baseUrl)}`,
         `name = ${toml(`${model} · ${e.name || e.id}`)}`,
         `env_key = ${toml(ENDPOINT_KEY_ENV)}`,
         'hidden = true',
-      ].join('\n'),
-    ),
+        ...(limits.context_window ? [`context_window = ${limits.context_window}`] : []),
+        ...(limits.max_completion_tokens ? [`max_completion_tokens = ${limits.max_completion_tokens}`] : []),
+      ].join('\n');
+    }),
   );
   return tables.length ? [MODELS_BEGIN, MODELS_NOTE, tables.join('\n\n'), MODELS_END].join('\n') : '';
 }

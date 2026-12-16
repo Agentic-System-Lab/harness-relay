@@ -23,6 +23,7 @@ import {
   grokEndpointModelId,
   grokEnv,
   grokHome,
+  grokModelLimits,
   grokModelsBlock,
   grokBlockEndpoints,
   grokRunner,
@@ -961,6 +962,58 @@ describe("Grok on the user's own endpoints", () => {
     expect(block.split('\n')[0]).toMatch(/^# >>> harness-relay models/);
     expect(grokModelsBlock([])).toBe('');
     expect(grokModelsBlock([{ ...lab, models: [] }])).toBe('');
+  });
+
+  it('writes context_window and max_completion_tokens for endpoint models whose limits Settings knows', () => {
+    expect(grokModelLimits(undefined)).toEqual({});
+    expect(grokModelLimits({ context: 32768 })).toEqual({ context_window: 32768, max_completion_tokens: 8192 });
+    expect(grokModelLimits({ context: 200000 })).toEqual({ context_window: 200000, max_completion_tokens: 32000 });
+    expect(grokModelLimits({ context: 32768, output: 4096 })).toEqual({ context_window: 32768, max_completion_tokens: 4096 });
+    expect(grokModelLimits({ output: 2048 })).toEqual({ max_completion_tokens: 2048 });
+
+    const block = grokModelsBlock([
+      {
+        ...lab,
+        models: ['gemma4:e4b', 'qwen/qwen3', 'plain'],
+        limits: {
+          'gemma4:e4b': { context: 32768, output: 4096 },
+          'qwen/qwen3': { output: 2048 },
+        },
+      },
+    ]);
+    expect(block).toContain(
+      [
+        '[model."harness-relay/homelab/gemma4:e4b"]',
+        'model = "gemma4:e4b"',
+        'base_url = "http://10.0.0.5:11434/v1"',
+        'name = "gemma4:e4b · Homelab"',
+        'env_key = "HARNESS_RELAY_ENDPOINT_API_KEY"',
+        'hidden = true',
+        'context_window = 32768',
+        'max_completion_tokens = 4096',
+      ].join('\n'),
+    );
+    expect(block).toContain(
+      [
+        '[model."harness-relay/homelab/qwen/qwen3"]',
+        'model = "qwen/qwen3"',
+        'base_url = "http://10.0.0.5:11434/v1"',
+        'name = "qwen/qwen3 · Homelab"',
+        'env_key = "HARNESS_RELAY_ENDPOINT_API_KEY"',
+        'hidden = true',
+        'max_completion_tokens = 2048',
+      ].join('\n'),
+    );
+    expect(block).toContain(
+      [
+        '[model."harness-relay/homelab/plain"]',
+        'model = "plain"',
+        'base_url = "http://10.0.0.5:11434/v1"',
+        'name = "plain · Homelab"',
+        'env_key = "HARNESS_RELAY_ENDPOINT_API_KEY"',
+        'hidden = true',
+      ].join('\n'),
+    );
   });
 
   it("goes after the user's own settings, is replaced in place, and comes out with the last endpoint", () => {

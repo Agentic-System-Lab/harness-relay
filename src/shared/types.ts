@@ -47,13 +47,24 @@ export const ENDPOINT_CLI: Record<EndpointCli, { path: string; efforts: string[]
 };
 
 /**
- * The effort a run of Claude Code, Codex or Grok on an endpoint sends: the one given when its
+ * The effort a run of Claude Code, Codex, Grok or Copilot on an endpoint sends: the one given when its
  * endpoint models offer it, else the CLI's `fallbackEffort` when one was given, else none.
  */
 export function endpointEffort(p: EndpointCli, effort: string | undefined): string | undefined {
   const e = effort?.trim();
   if (!e) return undefined;
   return ENDPOINT_CLI[p].efforts.includes(e) ? e : ENDPOINT_CLI[p].fallbackEffort;
+}
+
+/**
+ * CLIs that run on the user's own endpoints but do not apply an endpoint model's context window
+ * (Cline does not compact over ACP; docs/open-agents.md, "Context windows"). Used by the UI to warn
+ * when picking an endpoint model for one of them.
+ */
+export const ENDPOINT_CONTEXT_IGNORED: readonly Provider[] = ['cline'];
+
+export function endpointContextIgnored(p: Provider): boolean {
+  return ENDPOINT_CONTEXT_IGNORED.includes(p);
 }
 
 /** The error `code` (with a 404) for a working directory that does not exist; resend with `createCwd: true` to create it. */

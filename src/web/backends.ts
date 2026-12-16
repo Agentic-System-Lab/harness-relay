@@ -1,5 +1,15 @@
-import { BACKEND_LIMITS, ENDPOINT_ID_RE, isApiBackend, type ModelEndpointUpdate, type ModelEndpointView } from '../shared/types';
-import type { TokenLimits } from '../shared/types';
+import {
+  BACKEND_LIMITS,
+  ENDPOINT_ID_RE,
+  endpointContextIgnored,
+  isApiBackend,
+  isOpenProvider,
+  parseBackendModel,
+  type ModelEndpointUpdate,
+  type ModelEndpointView,
+  type ProviderModels,
+  type TokenLimits,
+} from '../shared/types';
 import { validContext, validOutput } from '../shared/modelLimits';
 
 /** Settings → Members → Model connections: the endpoint form's logic, kept out of the component so it can be tested without a DOM. */
@@ -176,4 +186,24 @@ export function endpointUpdate(d: EndpointDraft): ModelEndpointUpdate {
     // Always sent, so that a value taken out is taken out (a model with none gets the server's figure).
     limits: limitsTyped(d, [...new Set(d.models)]) ?? {},
   };
+}
+
+/**
+ * Whether picking `model` (or inheriting `catalog.defaultModel` when empty) runs on a custom
+ * endpoint whose context window this CLI ignores (`endpointContextIgnored()`, currently Cline over ACP).
+ */
+export function showsEndpointContextWarning(
+  catalog: Pick<ProviderModels, 'provider' | 'models' | 'defaultModel'> | undefined,
+  model: string,
+): boolean {
+  if (!catalog || !endpointContextIgnored(catalog.provider)) return false;
+  const effective = model.trim() || catalog.defaultModel?.trim() || '';
+  if (!effective) return false;
+  const known = catalog.models.find((m) => m.id === effective);
+  if (known?.endpoint) return true;
+  if (isOpenProvider(catalog.provider)) {
+    const parsed = parseBackendModel(effective);
+    return Boolean(parsed && !isApiBackend(parsed.backend));
+  }
+  return false;
 }
