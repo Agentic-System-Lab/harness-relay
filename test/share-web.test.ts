@@ -94,8 +94,10 @@ describe('what a shared page holds', () => {
       'plan-card checks-card',
     ];
     for (const preview of ['preview-ready', 'preview-ready not-ready']) {
-      // Nor focus reading's line where the user left off, nor its digest after the round (src/web/focus.ts).
+      // Nor focus reading's line where the user left off, nor its digest after the round (src/web/focus.ts),
+      // nor a project task's purpose note above the messages (ChatView).
       const items = [
+        'msg-system task-purpose-note',
         messages[0]!,
         'question-usage',
         ...messages.slice(1, 3),

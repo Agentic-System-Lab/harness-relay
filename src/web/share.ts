@@ -169,9 +169,11 @@ export function shareSummary(messages: readonly ChatMessage[], words: Messages['
 /** MessageItem's roots. Plans, reviews and checks are system messages rendered as plan cards. */
 const MESSAGE_CLASSES = ['msg-user', 'msg-agent', 'msg-system', 'plan-card'];
 
-/** Only the messages, in order, even when ChatView puts a preview card or other controls alongside them. */
+/** Only the messages, in order, even when ChatView puts a preview card, task purpose note or other controls alongside them. */
 export function messageElements<T extends { classList: { contains(name: string): boolean } }>(children: T[]): T[] {
-  return children.filter((el) => MESSAGE_CLASSES.some((name) => el.classList.contains(name)));
+  return children.filter(
+    (el) => MESSAGE_CLASSES.some((name) => el.classList.contains(name)) && !el.classList.contains('task-purpose-note'),
+  );
 }
 
 /**

@@ -729,6 +729,7 @@ const BANK = 'notices@harbourbank.example';
 
 /** The mail before the first run: one invoice paid, one client asking for a plan, one silent, and one mail about something else. */
 export function studioMailbox(lang: DemoLang): { uid: number; raw: string }[] {
+  const secondHalf = dayInText(14, lang);
   const en: Mail[] = [
     {
       from: ['Harbour Bank', BANK],
@@ -739,7 +740,7 @@ export function studioMailbox(lang: DemoLang): { uid: number; raw: string }[] {
     {
       from: ['Tom Becker', 'tom@baysidedental.example'],
       subject: 'Re: Invoice INV-1043',
-      body: 'Hi Alex,\n\nSorry this is late: our new clinic opened last month and money is tight. Could we pay half now and the other half on 30 November?\n\nTom\nBayside Dental',
+      body: `Hi Alex,\n\nSorry this is late: our new clinic opened last month and money is tight. Could we pay half now and the other half on ${secondHalf}?\n\nTom\nBayside Dental`,
       sent: at(-1, 18, 40),
     },
     {
@@ -759,7 +760,7 @@ export function studioMailbox(lang: DemoLang): { uid: number; raw: string }[] {
     {
       from: ['白湯姆', 'tom@baysidedental.example'],
       subject: 'Re: 發票 INV-1043',
-      body: 'Alex 你好：\n\n抱歉晚了：我們上個月新診所開幕，資金比較緊。可以先付一半，另一半 11 月 30 日再付嗎？\n\n湯姆\n海灣牙醫',
+      body: `Alex 你好：\n\n抱歉晚了：我們上個月新診所開幕，資金比較緊。可以先付一半，另一半 ${secondHalf} 再付嗎？\n\n湯姆\n海灣牙醫`,
       sent: at(-1, 18, 40),
     },
     {
@@ -897,7 +898,7 @@ export function renewals(lang: DemoLang): Record<string, string> {
         'Four family clinics in Portland. A Brightdesk customer since December 2024: their front desks answer patients’ messages and calls in it.',
         '',
         '- **Plan**: Team, 42 seats at USD 37.50 per seat a month, billed yearly (USD 18,900 a year)',
-        '- **Renews**: 15 December 2026, for one year, at the new list price unless we agree otherwise',
+        `- **Renews**: ${dayInText(14, 'en')}, for one year, at the new list price unless we agree otherwise`,
         `- **People**: Dana Ortiz, operations lead, our champion (${DANA}); Sam Whitaker, CFO, who signs (${SAM})`,
         '- **Open tickets**: #4471 SSO with their Microsoft 365; #4502 the monthly reports export times out',
         '',
@@ -913,7 +914,7 @@ export function renewals(lang: DemoLang): Record<string, string> {
         '台北四家家醫科診所。2024 年 12 月起使用 Brightdesk：各診所櫃台用它回覆病患的訊息和電話。',
         '',
         '- **方案**：Team，42 席，每席每月 NT$1,250，年繳（每年 NT$630,000）',
-        '- **續約**：2026 年 12 月 15 日，一年，除非另有約定，否則用新的牌價',
+        `- **續約**：${dayInText(14, 'zh-TW')}，一年，除非另有約定，否則用新的牌價`,
         `- **聯絡人**：陳怡君，營運主管，最支持我們的人（${DANA}）；黃志明，財務長，簽約的人（${SAM}）`,
         '- **未結案工單**：#4471 用他們的 Microsoft 365 做 SSO；#4502 每月報表匯出逾時',
         '',
@@ -951,7 +952,7 @@ export function renewalMailbox(lang: DemoLang): { uid: number; raw: string }[] {
       from: ['Sam Whitaker', SAM],
       cc: [['Dana Ortiz', DANA]],
       subject: 'Brightdesk renewal: our position',
-      body: 'Jordan,\n\nOur numbers show 31 people using Brightdesk each week, not 42. We would like to renew 30 seats at this year’s price.\n\nIf that is not possible, we will look at other options before 15 December.\n\nSam Whitaker\nCFO, Harbor & Pine Clinics',
+      body: `Jordan,\n\nOur numbers show 31 people using Brightdesk each week, not 42. We would like to renew 30 seats at this year’s price.\n\nIf that is not possible, we will look at other options before ${dayInText(14, 'en')}.\n\nSam Whitaker\nCFO, Harbor & Pine Clinics`,
       sent: at(-8, 16, 3),
     },
     {
@@ -978,7 +979,7 @@ export function renewalMailbox(lang: DemoLang): { uid: number; raw: string }[] {
       from: ['黃志明', SAM],
       cc: [['陳怡君', DANA]],
       subject: 'Brightdesk 續約：我們的立場',
-      body: 'Jordan：\n\n我們的數字顯示，每週使用 Brightdesk 的是 31 人，不是 42 人。我們希望用今年的價格續約 30 席。\n\n如果做不到，我們會在 12 月 15 日之前看看其他選擇。\n\n黃志明\n港松診所 財務長',
+      body: `Jordan：\n\n我們的數字顯示，每週使用 Brightdesk 的是 31 人，不是 42 人。我們希望用今年的價格續約 30 席。\n\n如果做不到，我們會在 ${dayInText(14, 'zh-TW')} 之前看看其他選擇。\n\n黃志明\n港松診所 財務長`,
       sent: at(-8, 16, 3),
     },
     {
@@ -1072,7 +1073,7 @@ export function renewalCall(lang: DemoLang): string {
     start: new Date(Math.ceil((Date.now() + 24 * 60_000) / 300_000) * 300_000),
     minutes: 30,
     location: by(lang, 'Video call', '視訊會議'),
-    description: by(lang, 'Renewal on 15 December: seats, price, SSO.', '12 月 15 日續約：席次、價格、SSO。'),
+    description: by(lang, `Renewal on ${dayInText(14, 'en')}: seats, price, SSO.`, `${dayInText(14, 'zh-TW')} 續約：席次、價格、SSO。`),
     attendees: [DANA, SAM, REP.address],
   });
 }
@@ -1113,81 +1114,90 @@ export function researchBrief(lang: DemoLang): Record<string, string> {
   };
 }
 
-// --- A quiz: the chapter a teacher attaches -------------------------------------------------------
+// --- A multi-task project: Pulse v2 launch --------------------------------------------------------
 
-/** The class's folder. */
-export function classNotes(lang: DemoLang): Record<string, string> {
-  return {
+/** A git repository for the Pulse v2 release project, committed cleanly before tasks start. */
+export function releaseProject(dir: string, lang: DemoLang): void {
+  init(dir);
+  commit(dir, 'Initial Pulse v2 spec', ANA('2026-12-10T10:00:00Z'), {
     'README.md': by(
       lang,
-      '# Science, class 8B\n\nQuizzes and answer keys for this term go in this folder.\n',
-      '# 自然科，八年二班\n\n這學期的小考和解答都放在這個資料夾。\n',
+      '# Pulse v2 Launch\n\nRelease assets for Pulse v2 live in this folder.\n',
+      '# Pulse v2 上線準備\n\nPulse v2 的上線文件與頁面放在這個資料夾。\n',
     ),
-  };
+    'SPEC.md': by(
+      lang,
+      [
+        '# Pulse v2 — Release Spec',
+        '',
+        'Pulse is a local-first uptime and incident monitor for engineering teams.',
+        '',
+        '## What is new in v2 (shipping 15 January 2027)',
+        '- **Instant incident timelines**: every alert groups log bursts, deploy markers and status updates into one shareable timeline.',
+        '- **Multi-region checks**: monitor HTTP and TCP endpoints from 6 regions (Tokyo, Singapore, Frankfurt, London, Virginia, Oregon) with 10-second intervals.',
+        '- **Slack & webhook digests**: send a single bundled incident summary instead of 20 separate alerts.',
+        '- **Self-hosted Docker image**: run the collector inside your own VPC with zero cloud telemetry.',
+        '',
+        '## Pricing & migration',
+        '- **Starter**: Free forever, up to 10 monitors, 60-second checks, 3 seats.',
+        '- **Pro**: $19/seat/month (or $15/seat/month billed annually), unlimited monitors, 10-second multi-region checks, Slack/webhook digests.',
+        '- **v1 migration**: existing v1 accounts keep their current pricing for 60 days; one-command CLI migration (`pulse migrate --v2`) preserves all monitor history.',
+        '- **API limits**: 600 requests/minute per workspace token (up from 120 in v1); burst up to 1,200 req/min for 30 seconds.',
+        '',
+      ],
+      [
+        '# Pulse v2 — 發佈規格',
+        '',
+        'Pulse 是給工程團隊使用的本機優先服務監控與事件時間軸工具。',
+        '',
+        '## v2 新功能（2027 年 1 月 15 日上線）',
+        '- **即時事件時間軸**：自動把告警、異常 log、部署標記與處理進度彙整成一條可分享的時間軸。',
+        '- **多區域偵測**：支援東京、新加坡、法蘭克福、倫敦、維吉尼亞、奧勒岡共 6 個節點，每 10 秒檢查 HTTP 與 TCP。',
+        '- **Slack 與 Webhook 摘要**：把同一場事件的連續告警合併成一則摘要，不再洗版。',
+        '- **自架 Docker 映像檔**：可在自己的內網執行收集器，不回傳任何雲端遙測資料。',
+        '',
+        '## 方案與升級',
+        '- **Starter**：永久免費，最多 10 個監控項目、60 秒檢查、3 個席次。',
+        '- **Pro**：每人每月 NT$590（年繳 NT$470），不限監控項目、10 秒多區域偵測、Slack 與 Webhook 摘要。',
+        '- **v1 升級**：既有 v1 帳號保留原價 60 天；執行一行指令 `pulse migrate --v2` 即可無痛保留所有歷史紀錄。',
+        '- **API 上限**：每個工作區 token 每分鐘 600 次請求（v1 為 120 次），短時間突發可達 1,200 次／分鐘（維持 30 秒）。',
+        '',
+      ],
+    ).join('\n'),
+  });
 }
 
-/** Chapter 5 of the science course, as the teacher attaches it: file name → text. */
-export function chapter(lang: DemoLang): Record<string, string> {
-  const en = [
-    '# Chapter 5: Photosynthesis',
-    '',
-    'Plants make their own food. In **photosynthesis**, a plant uses the energy of light to turn carbon dioxide',
-    'and water into glucose, a sugar, and gives off oxygen:',
-    '',
-    '> carbon dioxide + water → (light) → glucose + oxygen',
-    '',
-    '## Where it happens',
-    '',
-    'Photosynthesis happens in **chloroplasts**, mostly in the cells of leaves. Chloroplasts hold **chlorophyll**,',
-    'a green pigment that absorbs red and blue light and reflects green light, which is why leaves look green.',
-    '',
-    'Carbon dioxide enters the leaf through tiny openings called **stomata**, usually on the underside of the',
-    'leaf. Water comes up from the roots through the stem in tubes called **xylem**.',
-    '',
-    '## What the plant does with glucose',
-    '',
-    'A plant uses some glucose at once for energy, in **respiration**, which goes on day and night. It builds',
-    'the rest into **starch** to store, and into cellulose for its cell walls.',
-    '',
-    '## What changes the rate',
-    '',
-    'Photosynthesis goes faster with more light, more carbon dioxide and a warmer temperature, but only up to a',
-    'point: when one of them runs short, it limits the rate however much there is of the others. Above about',
-    '40 °C the enzymes that do the work stop working well, and the rate falls.',
-    '',
-    '## Why it matters',
-    '',
-    'Almost every food chain starts with photosynthesis, and it puts back into the air the oxygen that animals',
-    'and plants use in respiration.',
-    '',
-  ];
-  const zh = [
-    '# 第五章　光合作用',
-    '',
-    '植物會自己製造養分。在**光合作用**中，植物利用光的能量，把二氧化碳和水變成葡萄糖（一種糖），並放出氧氣：',
-    '',
-    '> 二氧化碳 + 水 →（光）→ 葡萄糖 + 氧氣',
-    '',
-    '## 在哪裡進行',
-    '',
-    '光合作用在**葉綠體**中進行，大多在葉子的細胞裡。葉綠體含有**葉綠素**，這種綠色色素會吸收紅光和藍光、反射綠光，所以葉子看起來是綠色的。',
-    '',
-    '二氧化碳從葉子上叫做**氣孔**的小開口進入，氣孔通常在葉子背面。水從根部經由莖裡叫做**木質部**的管子往上運送。',
-    '',
-    '## 植物怎麼使用葡萄糖',
-    '',
-    '植物會立刻用掉一部分葡萄糖，透過**呼吸作用**取得能量；呼吸作用白天晚上都在進行。其餘的葡萄糖會合成**澱粉**儲存起來，或做成構成細胞壁的纖維素。',
-    '',
-    '## 什麼會改變速率',
-    '',
-    '光越強、二氧化碳越多、溫度越高，光合作用就越快，但只到某個程度：其中一項不足時，其他再多也會被它限制住。溫度超過約 40 °C，負責反應的酵素就無法正常運作，速率會下降。',
-    '',
-    '## 為什麼重要',
-    '',
-    '幾乎每一條食物鏈都從光合作用開始，它也把動植物呼吸作用用掉的氧氣補回空氣中。',
-    '',
-  ];
-  return { [by(lang, 'chapter-5-photosynthesis.md', '第五章-光合作用.md')]: by(lang, en, zh).join('\n') };
+// --- A live prototype: Fernway sign-up screen brief -----------------------------------------------
+
+/** The brand brief for rebuilding Fernway's sign-up screen as a live interactive prototype. */
+export function prototypeBrief(lang: DemoLang): Record<string, string> {
+  return {
+    'BRIEF.md': by(
+      lang,
+      [
+        '# Fernway — Sign-up Prototype Brief',
+        '',
+        'Fernway is a plant-care app. Thursday’s usability test uses an interactive prototype built from the attached screenshots.',
+        '',
+        '## Goals',
+        '- Fix accessibility and hierarchy problems: visible labels above every input, WCAG AA contrast (at least 4.5:1), clear focus rings, and plain-English inline validation.',
+        '- Keep the brand accent green (`#2f7d4a`) with a clean white card surface and balanced secondary actions.',
+        '- Deliver a single self-contained file at `prototype/index.html` (inline CSS and JS, no external URLs) with a working email/password form and a clear primary `<button type="submit">` so it opens immediately in App Preview.',
+        '',
+      ],
+      [
+        '# Fernway — 註冊頁原型需求',
+        '',
+        'Fernway 是一款植栽照護 app。星期四的易用性測試需要一份可直接互動的網頁原型，用來改善附件三張截圖裡的問題。',
+        '',
+        '## 目標',
+        '- 修正無障礙與視覺層次問題：每個欄位都要有明確標籤、文字與按鈕達 WCAG AA 對比度（至少 4.5:1）、清楚的焦點外框，以及看得懂的即時表單錯誤提示。',
+        '- 維持品牌綠色（`#2f7d4a`）、乾淨的白色卡片版面，以及一致的次要按鈕樣式。',
+        '- 產出單一獨立檔案 `prototype/index.html`（內嵌 CSS 與 JS、不連外部網址），包含可實際測試的電子郵件與密碼表單以及明確的主要 `<button type="submit">` 按鈕，方便直接在應用程式預覽開啟。',
+        '',
+      ],
+    ).join('\n'),
+  };
 }
 
 // --- A contract review: a vendor's draft, and the company's playbook ------------------------------

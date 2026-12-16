@@ -29,6 +29,8 @@ import {
   fernwayStrings,
   interviews,
   launchBrief,
+  prototypeBrief,
+  releaseProject,
   renewalCalendar,
   renewalCall,
   renewalMailbox,
@@ -78,7 +80,9 @@ function timelineFor(slug: string): Timeline {
     name,
     video: i * 5,
     ...(teams.includes(name) ? team : {}),
-    ...(name === 'approval' || name === 'asked-user' ? { agent: 'Checker', provider: 'grok' } : {}),
+    ...(name === 'approval' || name === 'asked-user' || name === 'side-followup' || name === 'side-selection'
+      ? { agent: 'Checker', provider: 'grok' }
+      : {}),
     ...(['diff', 'apply', 'redline'].includes(name) ? { agent: 'Codex', provider: 'codex' } : {}),
   }));
   return { speed: 3, length: 120, marks };
@@ -118,17 +122,17 @@ describe('the use cases', () => {
   it('are twelve, each with a slug of its own, the CLIs it needs and what it types in both languages', () => {
     expect(USE_CASES.map((u) => u.slug)).toEqual([
       'fix-a-bug',
+      'ship-a-project',
+      'prototype-a-screen',
       'product-spec',
-      'launch-copy',
       'reconcile-accounts',
       'collect-payments',
-      'call-brief',
+      'launch-copy',
       'literature-review',
-      'write-a-quiz',
-      'contract-review',
+      'call-brief',
       'triage-an-alert',
-      'design-review',
       'translate-strings',
+      'contract-review',
     ]);
     for (const uc of USE_CASES) {
       expect(uc.slug, uc.slug).toMatch(/^[a-z]+(-[a-z]+)*$/);
@@ -165,11 +169,14 @@ describe('the use cases', () => {
     }
     // Their agents need Harness Relay's browser or mail tools, which Grok gets in full access only.
     expect(useCase('launch-copy').providers).toEqual(['cursor', 'codex']);
-    expect(useCase('collect-payments').providers).toEqual(['cursor', 'codex']);
+    expect(useCase('collect-payments').providers).toEqual(['claude', 'codex']);
     // The call brief's Grok gets no tools there: it argues from what the others found.
     expect(useCase('call-brief').providers).toEqual(['antigravity', 'codex', 'grok']);
     // Cursor translates (the recording was made with Cursor, Grok and Antigravity).
     expect(useCase('translate-strings').providers).toEqual(['cursor', 'grok', 'antigravity']);
+    // Prototype and project runs use their named CLIs.
+    expect(useCase('ship-a-project').providers).toEqual(['claude', 'codex', 'grok']);
+    expect(useCase('prototype-a-screen').providers).toEqual(['cursor', 'codex', 'antigravity']);
     // What each one quotes on the page: the question, or an automation's message.
     for (const uc of USE_CASES) for (const lang of LANGS) expect(uc.text[lang].question ?? uc.text[lang].message, uc.slug).toBeTruthy();
   });
@@ -205,7 +212,7 @@ describe('the use cases', () => {
   });
 
   it('take the poster from their mark, or the answers when it never came, inside the video', () => {
-    const uc = useCase('reconcile-accounts');
+    const uc = useCase('literature-review');
     const t: Timeline = {
       speed: 3,
       length: 70,
@@ -513,10 +520,24 @@ describe('the use cases’ workspaces', { timeout: stuck(30_000) }, () => {
     expect(checkoutAlert()).toMatchObject({ alert: 'CheckoutErrorRate', status: 'firing' });
   });
 
-  it('the sign-up screens: three pages, the same in both languages but for their words', () => {
+  it('the sign-up screens and prototype brief: three pages and brand brief in both languages', () => {
     const [en, zh] = [signupScreens('en'), signupScreens('zh-TW')];
     expect(Object.keys(en)).toHaveLength(3);
     expect(Object.keys(zh)).toHaveLength(3);
     for (const html of [...Object.values(en), ...Object.values(zh)]) expect(html).not.toMatch(/<script|https?:/i);
+    for (const lang of LANGS) {
+      const brief = prototypeBrief(lang)['BRIEF.md']!;
+      expect(brief, lang).toContain('prototype/index.html');
+    }
+  });
+
+  it('pulse-v2: a clean git repository with SPEC.md and README.md for the multi-task project', () => {
+    for (const lang of LANGS) {
+      const dir = join(scratch(), `pulse-v2-${lang}`);
+      releaseProject(dir, lang);
+      expect(git(dir, ['ls-files']).split('\n')).toEqual(['README.md', 'SPEC.md']);
+      expect(git(dir, ['status', '--porcelain'])).toBe('');
+      expect(readFileSync(join(dir, 'SPEC.md'), 'utf8')).toContain('Pulse v2');
+    }
   });
 });

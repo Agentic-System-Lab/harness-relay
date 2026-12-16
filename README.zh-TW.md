@@ -35,20 +35,20 @@
 
 ## 使用情境
 
-和 AI 一起打造作品不只限於寫程式。這十二個實際執行的範例橫跨工程、產品規格、行銷上市、營運、研究與教學——帶著你自己的專案，看看團隊還能一起做出什麼。每個範例都有實際執行的錄影，可到[官網](https://harnessrelay.app/zh-TW/use-cases/)依章節觀看。
+和 AI 一起打造作品不只限於寫程式。這十二個實際執行的範例橫跨工程、多任務專案、互動原型、產品規格、帳務、行銷、研究與日常營運——帶著你自己的專案，看看團隊還能一起做出什麼。每個範例都有實際執行的錄影，可到[官網](https://harnessrelay.app/zh-TW/use-cases/)依章節觀看。
 
-- **[一個 bug 三種修法，留下最好的](https://harnessrelay.app/zh-TW/use-cases/#fix-a-bug)**：在平行模式下，Cursor、Codex 和 Grok 各在自己的 git worktree 裡修好失敗的測試；你看過差異，把其中一個套用到工作目錄。
-- **[把客戶訪談變成產品規格](https://harnessrelay.app/zh-TW/use-cases/#product-spec)**：附上五份客戶訪談；在接力模式下，一位整理痛點，下一位寫 PRD，最後一位挑戰它；動筆之前，他們會先問你要先為哪一群客戶做。
-- **[讀完競品，再寫上市文案](https://harnessrelay.app/zh-TW/use-cases/#launch-copy)**：在唯讀模式下，agent 用 Harness Relay 自己的瀏覽器讀三家競品的價格頁，輪流寫出標語和上市貼文；再分支對話試另一種語氣。
-- **[月結對帳：三份各自對，再比對](https://harnessrelay.app/zh-TW/use-cases/#reconcile-accounts)**：附上銀行對帳單和現金帳；在平行模式下，三位 agent 各自唯讀對帳，首席 agent 審閱比對每位的結果，標出該由你親自確認的事。
+- **[一個 bug 三種修法，留下最好的](https://harnessrelay.app/zh-TW/use-cases/#fix-a-bug)**：在平行模式下，Claude Code、Codex 和 Grok 各在自己的 git worktree 裡修好失敗的測試；你看過差異、套用其中一個到工作目錄，再展開問題用量明細比較 token 與費用。
+- **[把一次發佈拆成多任務專案](https://harnessrelay.app/zh-TW/use-cases/#ship-a-project)**：建立新專案讓首席成員規劃具相依關係的關聯圖；平行任務在各自 worktree 執行、互傳訊息交棒，最後把成品一起分享回專案資料夾。
+- **[做出可互動原型，點畫面就能改](https://harnessrelay.app/zh-TW/use-cases/#prototype-a-screen)**：附上三張註冊畫面截圖；接力模式下團隊完成無障礙審查並做出可即時操作的應用程式預覽原型，點「圈選請成員調整」標註成員微調後預覽自動重整。
+- **[把客戶訪談變成產品規格](https://harnessrelay.app/zh-TW/use-cases/#product-spec)**：附上五份客戶訪談；在接力模式下，一位整理痛點，下一位寫 PRD，最後一位挑戰它；動筆前會先問你要先為哪一群客戶做，完成後還能在側欄私下追問最關鍵的風險。
+- **[月結對帳：互動報表與首席審閱](https://harnessrelay.app/zh-TW/use-cases/#reconcile-accounts)**：附上銀行對帳單和現金帳；在平行模式下，三位 agent 各自獨立對帳並回傳含指標、圖表與可排序差異表的互動式卡片，再由首席 agent 審閱比對每筆數字。
 - **[追逾期帳款，追到收齊為止](https://harnessrelay.app/zh-TW/use-cases/#collect-payments)**：每個工作日 09:00 的自動任務，設定了要追蹤的目標，用 Harness Relay 自己的工具讀你的信、寫提醒信，信在待送出匣等你按「送出」；每張發票都處理完，它就停下。
-- **[每場客戶會議，都有備而來](https://harnessrelay.app/zh-TW/use-cases/#call-brief)**：行事曆上每場客戶會議開始前半小時，自動任務開一段新對話，把活動當作資料交給團隊；agent 唯讀地用 Harness Relay 自己的工具讀上次會議的紀錄和客戶的信，算出使用量，其中一位扮演客戶的財務長。
-- **[研究怎麼說，每個來源都附上](https://harnessrelay.app/zh-TW/use-cases/#literature-review)**：在唯讀模式下，agent 上網搜尋、讀研究，以圓桌辯論證據，寫出每個來源都附連結的摘要；首席 agent 審閱會標出意見不同之處。
-- **[出一份小考，先讓學生試考](https://harnessrelay.app/zh-TW/use-cases/#write-a-quiz)**：附上課文；在接力模式下，一位寫考卷和解答，下一位像學生一樣作答，最後一位批改，不清楚的題目會退回改寫。
-- **[用自己的模型伺服器修訂合約](https://harnessrelay.app/zh-TW/use-cases/#contract-review)**：每位 agent，連首席 agent 在內，都跑在你自己 vLLM 上的 Qwen3.8 27B；在接力模式下，一位改掉廠商草稿中每一條偏離審閱準則的條款，下一位檢查每處修改，最後一位寫說明，回覆的差異就是修訂紀錄。
-- **[告警一響，就開始排查](https://harnessrelay.app/zh-TW/use-cases/#triage-an-alert)**：有 webhook 的自動任務，每次監控系統呼叫就開一段新對話；agent 唯讀地讀告警、log 和部署紀錄，找出最可能的原因，完成時鈴鐺會通知你。
-- **[易用性測試前，先審一輪畫面](https://harnessrelay.app/zh-TW/use-cases/#design-review)**：附上三張截圖；在平行模式下，每位 agent 從自己的角度（無障礙、版面、文字）唯讀審查，列出最該先改的問題。
+- **[讀完競品，再寫上市文案](https://harnessrelay.app/zh-TW/use-cases/#launch-copy)**：agent 用 Harness Relay 自己的瀏覽器讀三家競品的價格頁，輪流寫出標語和上市貼文而不修改檔案；再分支對話試另一種語氣。
+- **[研究怎麼說，每個來源都附上](https://harnessrelay.app/zh-TW/use-cases/#literature-review)**：三位 agent 獨立上網搜尋、讀研究並跨輪辯論證據，寫出每個來源都附連結的摘要；首席審閱可直跳引用原文，選取文字就能在側欄私下追問。
+- **[每場客戶會議，都有備而來](https://harnessrelay.app/zh-TW/use-cases/#call-brief)**：行事曆上每場客戶會議開始前半小時，自動任務開一段新對話，把活動當作資料交給團隊；成員在唯讀上限下用 Harness Relay 自己的工具讀上次會議的紀錄和客戶的信，算出使用量，其中一位扮演客戶的財務長。
+- **[告警一響，就開始排查](https://harnessrelay.app/zh-TW/use-cases/#triage-an-alert)**：有 webhook 的自動任務，每次監控系統呼叫就開一段新對話；成員在唯讀上限下讀告警、log 和部署紀錄，找出最可能的原因，完成時鈴鐺會通知你。
 - **[英文一改，譯文就跟上](https://harnessrelay.app/zh-TW/use-cases/#translate-strings)**：自動任務等 `locales/en.json` 變動；在接力模式下，Cursor 把新字串翻成繁體中文和日文，Grok 不看英文把它們翻回英文，Antigravity 對照檢查，你在回覆中途補充的訊息也會送到他們手上。
+- **[用自己的模型伺服器修訂合約](https://harnessrelay.app/zh-TW/use-cases/#contract-review)**：每位 agent，連首席 agent 在內，都跑在你自己 vLLM 上的 Qwen3.8 27B；在接力模式下，一位改掉廠商草稿中每一條偏離審閱準則的條款，下一位檢查每處修改，最後一位寫說明，回覆的差異就是修訂紀錄。
 
 ## 功能
 

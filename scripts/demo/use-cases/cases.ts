@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { chromium, type Locator } from 'playwright-core';
-import type { ChatMessage, Conversation, ConversationSummary, Permission, Provider, TeamPlan } from '../../../src/shared/types';
+import type { ChatMessage, Conversation, ConversationSummary, Permission, Provider, TaskBoard, TeamPlan } from '../../../src/shared/types';
 import { PROVIDER_LABEL } from '../../../src/shared/types';
 import { FLOW_STEPS } from '../../../src/web/flows';
 import type { ChapterSpec } from '../chapters';
@@ -26,16 +26,16 @@ import {
   bakeryBooks,
   bakeryNotes,
   billSplit,
-  chapter,
   checkoutAlert,
   checkoutService,
-  classNotes,
   competitorPage,
   fernwayStrings,
   interviews,
   invoices,
   launchBrief,
   productNotes,
+  prototypeBrief,
+  releaseProject,
   renewalCalendar,
   renewalCall,
   renewalMailbox,
@@ -115,26 +115,34 @@ function uploads(cwd: string, files: Record<string, string | Buffer>): string[] 
 
 /** Opens a folded part (More settings, Custom endpoints), unless open already. */
 async function unfold(s: Session, more: Locator): Promise<void> {
-  if (!(await more.evaluate((d) => (d as HTMLDetailsElement).open))) await s.moveClick(more.locator(':scope > summary'), { after: 500 });
+  if (await more.evaluate((d) => (d as HTMLDetailsElement).open)) return;
+  const summary = more.locator(':scope > summary');
+  const title = summary.locator('strong').first();
+  await s.moveClick((await title.count()) ? title : summary, { after: 500 });
+  if (!(await more.evaluate((d) => (d as HTMLDetailsElement).open))) {
+    await summary.click();
+    await sleep(400);
+  }
 }
 
 /** Sends the first question and any files from the New chat page. Returns the chat id. */
 async function startChat(
   s: Session,
   question: string,
-  o: { permission: Permission; leadReview: boolean; files?: string[] },
+  o: { permission?: Permission; leadReview: boolean; files?: string[] },
 ): Promise<string> {
   const { page, moveClick, mark } = s;
   const T = M(s);
   await s.moveTo(700, 420, 300);
   await sleep(1200);
-  // The file permission and lead review are under More settings, folded: opened for them, then folded
-  // again, its line saying what is set. The team waits to be confirmed (the recorder's browser keeps that
-  // choice), and lead review is off in every new chat.
-  if (o.permission !== 'read-only' || o.leadReview) {
+  // The file permission (Approve for me by default; omit `permission` to keep it) and lead review are
+  // under More settings, folded: opened when changing either, then folded again, its line saying what is
+  // set. The team waits to be confirmed (the recorder's browser keeps that choice), and lead review is
+  // off in every new chat.
+  if (o.permission || o.leadReview) {
     const more = page.locator('.new-chat-page details.chat-options');
     await unfold(s, more);
-    if (o.permission !== 'read-only') {
+    if (o.permission) {
       await moveClick(more.getByRole('button', { name: T.permissions[o.permission].label, exact: true }), { after: 900 });
       mark('permission', { permission: o.permission });
     }
@@ -376,11 +384,10 @@ async function newAutomation(
   // 3. The summary to confirm; the chat's settings and how it runs under its More settings.
   await sleep(1200);
   const more = form.locator('details.chat-options');
-  const editLevel = o.permission && o.permission !== 'read-only' ? o.permission : undefined;
-  if (editLevel || o.webhook || o.newChat || o.askUnwatched) await unfold(s, more);
-  if (editLevel) {
-    await moveClick(more.getByRole('button', { name: T.permissions[editLevel].label, exact: true }), { after: 900 });
-    mark('permission', { permission: editLevel });
+  if (o.permission || o.webhook || o.newChat || o.askUnwatched) await unfold(s, more);
+  if (o.permission) {
+    await moveClick(more.getByRole('button', { name: T.permissions[o.permission].label, exact: true }), { after: 900 });
+    mark('permission', { permission: o.permission });
   }
   if (o.webhook) {
     await moveClick(more.locator('label.check-row', { hasText: T.newSchedule.withHook }).locator('input'), { after: 700 });
@@ -512,13 +519,137 @@ async function sendOutbox(s: Session, max: number): Promise<number> {
   return sent;
 }
 
+/** Expands the Question usage breakdown under the first question and holds on the table. */
+async function expandQuestionUsage(s: Session): Promise<boolean> {
+  const usage = s.page.locator('details.question-usage > summary').first();
+  if (!(await usage.count())) return false;
+  await s.scrollToElement(usage, 1400, 120);
+  await sleep(600);
+  await s.moveClick(usage, { after: 1000 });
+  s.mark('usage');
+  await sleep(3200);
+  return true;
+}
+
+/** Opens the private side follow-up panel on one reply, asks a question, waits for the answer, then closes it. */
+async function askSideFollowUp(
+  s: Session,
+  id: string,
+  preferred: Provider | undefined,
+  question: string,
+  markName: string,
+): Promise<boolean> {
+  const { page, moveClick, mark } = s;
+  const T = M(s);
+  const c = await s.conversation(id);
+  const done = c.messages.filter((m) => m.author.kind === 'agent' && m.status === 'done' && !m.passed);
+  const target = (preferred ? [...done].reverse().find((m) => m.provider === preferred) : undefined) ?? done.at(-1);
+  if (!target?.agentName) return false;
+  const reply = page.locator(`[id="msg-${target.id}"]`);
+  const btn = reply.getByRole('button', { name: T.message.followUp(target.agentName, false), exact: true });
+  if (!(await btn.count())) return false;
+  await s.scrollToElement(btn, 1400, 220);
+  await sleep(800);
+  await moveClick(btn, { after: 800 });
+  const panel = page.locator('.side-follow-up-panel');
+  await panel.waitFor({ timeout: 15_000 });
+  const box = panel.locator('textarea').first();
+  await moveClick(box, { after: 250 });
+  await s.typeSlow(question, 26);
+  await sleep(500);
+  await page.keyboard.press('Enter');
+  s.setFast(true);
+  const until = Date.now() + 4 * 60_000;
+  while (Date.now() < until) {
+    const count = await panel.locator('.side-follow-up-msg.agent').count();
+    const typing = await panel.locator('.side-follow-up-msg.agent .typing').count();
+    if (count >= 1 && typing === 0) break;
+    await sleep(600);
+  }
+  s.setFast(false);
+  mark(markName, { agent: target.agentName, provider: target.provider });
+  await sleep(3800);
+  await moveClick(panel.getByRole('button', { name: T.common.close, exact: true }), { after: 900 });
+  await sleep(1400);
+  return true;
+}
+
+/** Highlights a phrase inside a finished reply to start a text-selection private side follow-up. */
+async function askSelectionSideFollowUp(s: Session, id: string, question: string, markName: string): Promise<boolean> {
+  const { page, moveClick, mark } = s;
+  const T = M(s);
+  const c = await s.conversation(id);
+  const done = c.messages.filter((m) => m.author.kind === 'agent' && m.status === 'done' && !m.passed);
+  const target = done.at(-1);
+  if (!target?.agentName) return false;
+  const reply = page.locator(`[id="msg-${target.id}"]`);
+  const md = reply.locator('.markdown').first();
+  if (!(await md.count())) return false;
+  await s.scrollToElement(md, 1400, 140);
+  await sleep(900);
+  const picked = await md.evaluate((el) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const parent = n.parentElement;
+      if (!parent || parent.closest('a, code, pre, button, mark')) continue;
+      const text = (n as Text).data;
+      const clean = text.trim();
+      if (clean.length < 18) continue;
+      // Pick a tidy phrase inside this paragraph (about 20–36 characters, ending on a word boundary for Latin text).
+      const start = text.indexOf(clean);
+      let end = Math.min(text.length, start + 30);
+      if (/[a-zA-Z]/.test(clean)) {
+        const space = text.indexOf(' ', start + 18);
+        if (space > start + 12 && space <= start + 42) end = space;
+      }
+      const range = document.createRange();
+      range.setStart(n, start);
+      range.setEnd(n, end);
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+      return text.slice(start, end).trim();
+    }
+    return '';
+  });
+  if (!picked) return false;
+  const trigger = page.locator('.selection-follow-up-trigger');
+  await trigger.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => {});
+  if (!(await trigger.isVisible())) return false;
+  await sleep(1100);
+  await moveClick(trigger, { after: 800 });
+  const panel = page.locator('.side-follow-up-panel');
+  await panel.waitFor({ timeout: 15_000 });
+  const box = panel.locator('textarea').first();
+  await moveClick(box, { after: 250 });
+  await s.typeSlow(question, 26);
+  await sleep(500);
+  await page.keyboard.press('Enter');
+  s.setFast(true);
+  const until = Date.now() + 4 * 60_000;
+  while (Date.now() < until) {
+    const count = await panel.locator('.side-follow-up-msg.agent').count();
+    const typing = await panel.locator('.side-follow-up-msg.agent .typing').count();
+    if (count >= 1 && typing === 0) break;
+    await sleep(600);
+  }
+  s.setFast(false);
+  mark(markName, { agent: target.agentName, provider: target.provider, quote: picked });
+  await sleep(3800);
+  await moveClick(panel.getByRole('button', { name: T.common.close, exact: true }), { after: 900 });
+  // Keep the highlighted passage visible for a moment after closing the panel.
+  await sleep(1800);
+  return true;
+}
+
 // --- 1. Software engineer: fix a bug three ways ---------------------------------------------------
 
 const fixABug: UseCase = {
   slug: 'fix-a-bug',
-  providers: ['cursor', 'codex', 'grok'],
+  providers: ['claude', 'codex', 'grok'],
   approvals: 'allow',
-  length: 75,
+  length: 80,
   poster: { at: 'diff', offset: 2.4, fallback: 'q1-answered' },
   async prepare(lang, root) {
     const cwd = fresh(join(root, 'bill-split'));
@@ -529,11 +660,11 @@ const fixABug: UseCase = {
   text: {
     en: {
       question:
-        'The tests fail: splitBill gains or loses a cent when the bill doesn’t divide evenly. Have Cursor, Codex and Grok each fix it in parallel, each in the git worktree Harness Relay gives it, and run npm test there.',
+        'The tests fail: splitBill gains or loses a cent when the bill doesn’t divide evenly. Have Claude Code, Codex and Grok each fix it in parallel, each in the git worktree Harness Relay gives it, and run npm test there.',
     },
     'zh-TW': {
       question:
-        '測試沒過：帳單無法整除時，splitBill 會多算或少算一分錢。請 Cursor、Codex 和 Grok 平行修好它，每位在 Harness Relay 給它的 git worktree 裡修，並在那裡跑 npm test。',
+        '測試沒過：帳單無法整除時，splitBill 會多算或少算一分錢。請 Claude Code、Codex 和 Grok 平行修好它，每位在 Harness Relay 給它的 git worktree 裡修，並在那裡跑 npm test。',
     },
   },
   async drive(s) {
@@ -569,7 +700,8 @@ const fixABug: UseCase = {
       .first()
       .waitFor({ timeout: 20_000 })
       .catch(() => {});
-    await sleep(2500);
+    await sleep(1800);
+    await expandQuestionUsage(s);
     return id;
   },
   rail: {
@@ -594,6 +726,7 @@ const fixABug: UseCase = {
         kind: 'you',
         say: 'Apply it to the folder, uncommitted; the other results’ cards then say one of them was applied.',
       },
+      { at: 'usage', kind: 'you', say: 'Expand Question usage to compare tokens and cost across planning and each member.' },
     ],
     'zh-TW': [
       { at: 'start', kind: 'you', say: '在 bill-split 開新對話，權限選「允許修改檔案」，成員才能改檔案、跑測試。' },
@@ -604,18 +737,419 @@ const fixABug: UseCase = {
       { at: 'q1-answered', kind: 'team', team: 'q1', say: '三種修法並排，各自列出改了哪些檔案。' },
       { at: 'diff', kind: 'you', say: '打開改動最小的修法：@{diff:agent} 的差異。' },
       { at: 'apply', kind: 'you', say: '套用到資料夾，不會自動 commit；其他結果的卡片隨即註明已套用其中一份。' },
+      { at: 'usage', kind: 'you', say: '展開「問題用量明細」，比較組隊與每位成員的 token 和費用。' },
     ],
   },
 };
 
-// --- 2. Product manager: from interviews to a spec ------------------------------------------------
+// --- 2. Product & engineering leads: split a release into a multi-task project --------------------
+
+const PROJECT_NAME: Record<DemoLang, string> = {
+  en: 'Pulse v2 launch',
+  'zh-TW': 'Pulse v2 上線準備',
+};
+
+const shipAProject: UseCase = {
+  slug: 'ship-a-project',
+  providers: ['claude', 'codex', 'grok'],
+  approvals: 'allow',
+  length: 85,
+  poster: { at: 'map', offset: 1.5, fallback: 'started' },
+  async prepare(lang, root) {
+    const cwd = fresh(join(root, 'pulse-v2'));
+    releaseProject(cwd, lang);
+    return { cwd };
+  },
+  start: NEW_CHAT,
+  text: {
+    en: {
+      message:
+        'Prepare the Pulse v2 launch in this folder based on SPEC.md. Split this into three tasks with dependencies: (1) "Build changelog and notes" writes RELEASE-NOTES.md from SPEC.md and sends the key highlights to the launch page task; (2) "Draft customer FAQ" writes FAQ.md covering pricing, migration and limits and sends the top 3 questions to the launch page task; (3) "Assemble launch page" (depends on both) builds launch.html combining the highlights and FAQ into a clean one-page announcement. Use Claude Code, Codex and Grok across the tasks.',
+    },
+    'zh-TW': {
+      message:
+        '依這個資料夾的 SPEC.md 準備 Pulse v2 上線。請拆成三個有相依關係的任務：（1）「撰寫更新說明」依 SPEC.md 寫出 RELEASE-NOTES.md，並把重點傳給上線頁任務；（2）「撰寫客戶 FAQ」寫出涵蓋方案、升級與上限的 FAQ.md，並把前三個常見問題傳給上線頁任務；（3）「組裝上線頁」（相依前兩項）整合重點與 FAQ 寫出單頁公告 launch.html。任務成員請用 Claude Code、Codex 與 Grok。',
+    },
+  },
+  async drive(s, p) {
+    const { page, moveClick, mark, typeSlow } = s;
+    const T = M(s);
+    const k = T.taskGroup;
+    await s.moveTo(700, 420, 300);
+    await sleep(900);
+    await moveClick('.sidebar .new-more', { after: 300 });
+    await moveClick(page.getByRole('menuitem', { name: T.sidebar.newProject }), { after: 900 });
+    await page.waitForSelector('.new-project-fields');
+    await sleep(900);
+
+    await moveClick(page.getByRole('textbox', { name: k.nameLabel }), { after: 200 });
+    await typeSlow(PROJECT_NAME[s.lang], 45);
+    await sleep(500);
+    await moveClick(page.getByRole('textbox', { name: k.goalLabel }), { after: 200 });
+    await typeSlow(this.text[s.lang]!.message!, 20);
+    await sleep(600);
+
+    // Point the project folder at the prepared workspace, then close CwdInput's autocomplete popup.
+    const rootInput = page.locator('#project-root');
+    await moveClick(rootInput, { after: 200 });
+    await rootInput.fill(p.cwd);
+    await page.keyboard.press('Escape');
+    await sleep(500);
+
+    // More settings: keep Approve for me (default) and let tasks flow automatically once done.
+    const more = page.locator('details.chat-options.more-settings');
+    await unfold(s, more);
+    const autoReview = more.locator('.task-review-choice input[type="radio"][value="auto"]');
+    await autoReview.scrollIntoViewIfNeeded();
+    await moveClick(autoReview, { after: 700 });
+    await s.dryShot('project-options');
+    await s.dryStop();
+
+    await moveClick('.start-bar .primary', { after: 900 });
+    await page.waitForURL(/#\/task\//, { timeout: 30_000 });
+    const projectId = decodeURIComponent(/#\/task\/([^/?]+)/.exec(page.url())?.[1] ?? '');
+    s.log('project', projectId);
+    mark('created', { project: PROJECT_NAME[s.lang] });
+
+    // Wait for the lead member's project plan to arrive on the project board.
+    s.setFast(true);
+    await page.locator('.task-plan:not(.working) .task-plan-threads').waitFor({ timeout: 5 * 60_000 });
+    s.setFast(false);
+    const planEl = page.locator('.task-plan').first();
+    await planEl.scrollIntoViewIfNeeded().catch(() => {});
+    mark('plan');
+    await sleep(3800);
+
+    // Start all planned tasks.
+    const startBtn = planEl.locator('.task-plan-actions .primary');
+    await moveClick(startBtn, { after: 1200 });
+    mark('started');
+    await page
+      .locator('.task-map-node')
+      .first()
+      .waitFor({ timeout: 30_000 })
+      .catch(() => {});
+    await sleep(1600);
+
+    // Watch the Task Map while all project tasks run, approving any beyond-permission command automatically.
+    s.setFast(true);
+    const until = Date.now() + 20 * 60_000;
+    let quiet = 0;
+    let taskConvs: ConversationSummary[] = [];
+    while (Date.now() < until) {
+      const all = await api<ConversationSummary[]>(s.base, '/api/conversations');
+      taskConvs = all.filter((c) => c.groupId === projectId);
+      let anyBusy = false;
+      let anyDone = false;
+      for (const tc of taskConvs) {
+        if (tc.waiting) {
+          const full = await s.conversation(tc.id);
+          for (const m of full.messages) {
+            for (const part of m.parts) {
+              if (part.type === 'approval' && part.status === 'pending') {
+                s.log('project task approval allowed', tc.title, part.tool);
+                await api(s.base, `/api/conversations/${tc.id}/approvals/${part.id}`, { decision: 'allow-session' }, 'POST').catch(
+                  () => {},
+                );
+              }
+            }
+          }
+          anyBusy = true;
+        }
+        if (tc.asking && !tc.running) {
+          await api(
+            s.base,
+            `/api/conversations/${tc.id}/messages`,
+            { text: s.lang === 'en' ? 'Proceed with your best judgment based on SPEC.md.' : '請依 SPEC.md 自行判斷並繼續完成。' },
+            'POST',
+          ).catch(() => {});
+          anyBusy = true;
+        }
+        if (tc.running || tc.confirmTeam) anyBusy = true;
+        if (tc.lastStatus === 'done') anyDone = true;
+      }
+      const board = await api<TaskBoard>(s.base, `/api/groups/${projectId}/task`).catch(() => undefined);
+      if (board?.threads.some((th) => th.held)) anyBusy = true;
+      if (taskConvs.length > 0 && !anyBusy && anyDone) {
+        quiet++;
+        if (quiet >= 4) break;
+      } else {
+        quiet = 0;
+      }
+      await sleep(1200);
+    }
+    // If any finished task kept unshared changes in its worktree, share them into the project folder so Project Files shows everything.
+    const finalBoard = await api<TaskBoard>(s.base, `/api/groups/${projectId}/task`).catch(() => undefined);
+    for (const th of finalBoard?.threads ?? []) {
+      if (th.folder && th.unshared) {
+        await api(s.base, `/api/conversations/${th.id}/task-share`, {}, 'POST').catch(() => {});
+      }
+    }
+    s.setFast(false);
+
+    // Collect the agents that worked across the project's tasks so chapter pills reflect the real run.
+    const seen = new Map<string, Provider>();
+    const fullConvs: Conversation[] = [];
+    for (const tc of taskConvs) {
+      const full = await s.conversation(tc.id);
+      fullConvs.push(full);
+      for (const a of full.agents) {
+        if (!seen.has(a.name)) seen.set(a.name, a.provider);
+      }
+    }
+    const agents: [string, Provider][] = seen.size
+      ? [...seen.entries()].slice(0, 4)
+      : [
+          ['Claude', 'claude'],
+          ['Codex', 'codex'],
+          ['Grok', 'grok'],
+        ];
+    mark('q1-confirmed', {
+      source: 'custom',
+      team: PROJECT_NAME[s.lang],
+      lead: 'codex',
+      mode: 'parallel',
+      rounds: 1,
+      agents,
+    });
+
+    // Show the completed Task Map (poster frame!), Project messages, and shared Project Files.
+    const mapSection = page.locator('.task-map-view').first();
+    if (await mapSection.count()) {
+      await mapSection.scrollIntoViewIfNeeded().catch(() => {});
+      await sleep(900);
+      mark('map', { tasks: taskConvs.length });
+      await sleep(3600);
+    }
+    const messagesSection = page.locator('.project-messages').first();
+    if (await messagesSection.count()) {
+      await messagesSection.scrollIntoViewIfNeeded().catch(() => {});
+      mark('messages');
+      await sleep(3000);
+    }
+    const filesBtn = page.locator('button.task-files').first();
+    if (await filesBtn.count()) {
+      await filesBtn.scrollIntoViewIfNeeded().catch(() => {});
+      await moveClick(filesBtn, { after: 1000 });
+      await page.waitForSelector('.file-browser').catch(() => {});
+      mark('files');
+      await sleep(3000);
+      await page.keyboard.press('Escape');
+      await sleep(700);
+    }
+
+    // Open the final (dependent) task chat so viewers see the finished deliverable and Share shares it cleanly.
+    const finalConv =
+      fullConvs.find((c) => /launch|上線頁|組裝/i.test(c.title)) ??
+      fullConvs.find((c) => c.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')) ??
+      fullConvs[0];
+    if (!finalConv) throw new Error('No task conversation created in the project');
+    const finalLink = page.locator(`.task-map-node a[href="#/c/${finalConv.id}"], .conv-item a[href="#/c/${finalConv.id}"]`).first();
+    if (await finalLink.count()) {
+      await moveClick(finalLink, { after: 1200 });
+    } else {
+      await page.evaluate((cid) => (window.location.hash = `#/c/${cid}`), finalConv.id);
+      await sleep(1200);
+    }
+    await page.waitForSelector('.messages', { timeout: 15_000 }).catch(() => {});
+    mark('q1-answered');
+    await sleep(3000);
+    return finalConv.id;
+  },
+  rail: {
+    en: [
+      { at: 'start', kind: 'you', say: 'Open New project, give it a name, goal and folder, with Approve for me.' },
+      { at: 'created', kind: 'you', say: 'Create the project: its page opens while the lead member splits the goal into tasks.' },
+      {
+        at: 'plan',
+        kind: 'lead',
+        team: 'q1',
+        say: 'Proposes three tasks with dependencies: changelog and FAQ in parallel, then the launch page.',
+      },
+      { at: 'started', kind: 'you', say: 'Start the tasks: each opens its own chat and isolated worktree.' },
+      { at: 'map', kind: 'team', team: 'q1', say: 'The Task Map shows every task done, with dependencies feeding into the launch page.' },
+      { at: 'messages', kind: 'team', team: 'q1', say: 'Project messages record the highlights and FAQ sent from the first two tasks.' },
+      { at: 'files', kind: 'you', say: 'Open Files on the project: RELEASE-NOTES.md, FAQ.md and launch.html are shared into the folder.' },
+      { at: 'q1-answered', kind: 'you', say: 'Open the final launch-page task to read the combined handoff.' },
+    ],
+    'zh-TW': [
+      { at: 'start', kind: 'you', say: '打開「新專案」，填上名稱、目標和資料夾，權限維持「替我核准」。' },
+      { at: 'created', kind: 'you', say: '建立專案後進入專案頁，首席成員開始把目標拆成子任務。' },
+      { at: 'plan', kind: 'lead', team: 'q1', say: '規劃出三個有相依關係的任務：更新說明與 FAQ 平行，完成後再組裝上線頁。' },
+      { at: 'started', kind: 'you', say: '開始任務：每個任務各自開一段對話與獨立 worktree。' },
+      { at: 'map', kind: 'team', team: 'q1', say: '關聯圖顯示三個子任務皆已產出，前兩項的相依箭頭都指向最後的上線頁。' },
+      { at: 'messages', kind: 'team', team: 'q1', say: '專案訊息保留前兩個任務傳給上線頁的重點與常見問題。' },
+      { at: 'files', kind: 'you', say: '打開專案的「檔案」：RELEASE-NOTES.md、FAQ.md 與 launch.html 已一起分享進專案資料夾。' },
+      { at: 'q1-answered', kind: 'you', say: '點進最後的上線頁任務，查看整合後的成果。' },
+    ],
+  },
+};
+
+// --- 3. Designer & builder: live App Preview + Point & ask region tagging -------------------------
+
+const prototypeAScreen: UseCase = {
+  slug: 'prototype-a-screen',
+  providers: ['cursor', 'codex', 'antigravity'],
+  approvals: 'allow',
+  length: 85,
+  poster: { at: 'point-ask', offset: 1.5, fallback: 'preview' },
+  async prepare(lang, root) {
+    const cwd = fresh(join(root, 'fernway'));
+    writeAll(cwd, prototypeBrief(lang));
+    const browser = await chromium.launch({ executablePath: process.env.DEMO_CHROME || undefined });
+    const shots: Record<string, Buffer> = {};
+    try {
+      const page = await browser.newPage({ viewport: SCREEN, deviceScaleFactor: 2 });
+      for (const [name, html] of Object.entries(signupScreens(lang))) {
+        await page.setContent(html);
+        shots[name] = await page.screenshot({ type: 'png' });
+      }
+    } finally {
+      await browser.close();
+    }
+    return { cwd, attach: uploads(cwd, shots) };
+  },
+  start: NEW_CHAT,
+  text: {
+    en: {
+      question:
+        'Attached are our three current sign-up screens before Thursday’s usability test; BRIEF.md has our brand goals. As a relay: Antigravity lists the top accessibility, hierarchy and copy issues; Cursor builds a single self-contained interactive HTML prototype in prototype/index.html fixing them; Codex verifies the layout and inline form validation.',
+      tweak: 'Add a short "No credit card required" reassuring note right below this primary button and strengthen its hover contrast.',
+    },
+    'zh-TW': {
+      question:
+        '附件是星期四易用性測試前目前的註冊畫面，BRIEF.md 有品牌與設計目標。請用接力的方式：Antigravity 先列出最主要的無障礙、視覺層次與文案問題；Cursor 在 prototype/index.html 做出單檔可互動的改良原型；Codex 檢查版面與即時表單驗證。',
+      tweak: '在這顆主要按鈕正下方補上一行「不需要綁定信用卡」的安心提示，並加強滑鼠移上去時的按鈕對比度。',
+    },
+  },
+  async drive(s, p) {
+    const { page, moveClick, mark } = s;
+    const T = M(s);
+    const id = await startChat(s, this.text[s.lang]!.question!, { permission: 'edit', leadReview: false, files: p.attach });
+    await page
+      .locator('.msg-attachments img')
+      .first()
+      .waitFor({ timeout: 10_000 })
+      .catch(() => {});
+    await sleep(2200);
+    await confirmAndWait(s, id, { replies: allOf });
+    await readBack(s, 1400);
+    mark('q1-read');
+
+    // Open App Preview for prototype/index.html if Harness Relay did not auto-open it already.
+    const panel = page.locator('.app-preview').first();
+    if (!(await panel.isVisible().catch(() => false))) {
+      await chatAction(s, T.chat.files);
+      await page.waitForSelector('.file-browser');
+      const protoDir = page.locator('.file-list .file-name', { hasText: /^prototype$/ });
+      if (await protoDir.count()) {
+        await moveClick(protoDir, { after: 800 });
+      }
+      const openBtn = page.getByRole('button', { name: T.appPreview.openFolder, exact: true }).first();
+      await moveClick(openBtn, { after: 1200 });
+    }
+    await panel.locator('iframe').waitFor({ timeout: 25_000 });
+    await sleep(2600);
+    mark('preview');
+
+    // Point & ask: turn on region annotation, click the primary CTA button inside the iframe, tag a member, and send.
+    const selectBtn = panel.locator('button.ui-annotate-toggle').first();
+    if (await selectBtn.isEnabled().catch(() => false)) {
+      await moveClick(selectBtn, { after: 800 });
+      const frame = panel.frameLocator('iframe');
+      const primaryTarget = frame
+        .locator('button.btn-primary, button.primary, button[type="submit"], button[id*="start"], button[id*="create"]')
+        .first();
+      const target = (await primaryTarget.count()) ? primaryTarget : frame.locator('button, h1').first();
+      const box = await target.boundingBox().catch(() => null);
+      if (box) {
+        await s.moveTo(box.x + box.width / 2, box.y + box.height / 2, 650);
+        await sleep(250);
+      }
+      await target.click({ timeout: 10_000 }).catch(() => {});
+      const annotBar = panel.locator('.ui-annotate-bar');
+      if (
+        await annotBar.waitFor({ timeout: 10_000 }).then(
+          () => true,
+          () => false,
+        )
+      ) {
+        await sleep(900);
+        // Ensure a member chip is selected (App Preview pre-selects the page's author if auto-opened: don't toggle it off!).
+        const anyOn = annotBar.locator('.ui-member-chip[aria-pressed="true"]');
+        if (!(await anyOn.count())) {
+          const memberBtn = annotBar.locator('.ui-member-chip', { hasText: /Cursor|Codex/i }).first();
+          const fallbackBtn = annotBar.locator('.ui-member-chip').first();
+          const pick = (await memberBtn.count()) ? memberBtn : fallbackBtn;
+          if (await pick.count()) await moveClick(pick, { after: 500 });
+        }
+        const input = annotBar.locator('input.ui-input');
+        await moveClick(input, { after: 250 });
+        await s.typeSlow(this.text[s.lang]!.tweak!, 24);
+        await sleep(900);
+        mark('point-ask');
+        const before = s.agentReplies(await s.conversation(id));
+        await moveClick(annotBar.locator('button.primary'), { after: 900 });
+        await s.waitAnswered(id, 'q2', before + 1);
+        await sleep(3200);
+        mark('refreshed');
+      }
+    }
+    return id;
+  },
+  rail: {
+    en: [
+      { at: 'start', kind: 'you', say: 'Start a new conversation with Allow file changes, so the team can build the prototype.' },
+      { at: 'attached', kind: 'you', say: 'Attach the three sign-up screenshots and ask for an improved interactive prototype.' },
+      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, in relay, and says why.' },
+      {
+        at: 'q1-confirmed',
+        kind: 'team',
+        team: 'q1',
+        say: 'Antigravity audits the screens, Cursor builds prototype/index.html, and Codex verifies validation.',
+      },
+      { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
+      { at: 'q1-answered', kind: 'team', team: 'q1', say: 'The accessibility audit and the new self-contained prototype are ready.' },
+      { at: 'preview', kind: 'you', say: 'Open the live prototype right beside the chat in App Preview.' },
+      {
+        at: 'point-ask',
+        kind: 'you',
+        say: 'Click Point & ask, pick the primary button on the preview, tag a member, and ask for a tweak.',
+      },
+      {
+        at: 'refreshed',
+        kind: 'team',
+        team: 'q1',
+        say: 'The tagged member updates prototype/index.html and App Preview refreshes automatically.',
+      },
+    ],
+    'zh-TW': [
+      { at: 'start', kind: 'you', say: '開新對話，權限選「允許修改檔案」，讓團隊能做出原型。' },
+      { at: 'attached', kind: 'you', say: '附上三張目前的註冊截圖，請團隊做出改良後的可互動原型。' },
+      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，以接力進行，並說明原因。' },
+      {
+        at: 'q1-confirmed',
+        kind: 'team',
+        team: 'q1',
+        say: 'Antigravity 先找出問題，Cursor 做出 prototype/index.html，Codex 檢查驗證邏輯。',
+      },
+      { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
+      { at: 'q1-answered', kind: 'team', team: 'q1', say: '無障礙檢視與改良後的單檔互動原型都已完成。' },
+      { at: 'preview', kind: 'you', say: '在對話右側的「應用程式預覽」直接操作新的原型畫面。' },
+      { at: 'point-ask', kind: 'you', say: '點「圈選請成員調整」，直接點畫面上的主要按鈕並標註成員提出修改。' },
+      { at: 'refreshed', kind: 'team', team: 'q1', say: '被標註的成員更新 prototype/index.html，右側預覽隨即自動重新整理。' },
+    ],
+  },
+};
+
+// --- 4. Product manager: from interviews to a spec ------------------------------------------------
 
 const productSpec: UseCase = {
   slug: 'product-spec',
-  providers: ['cursor', 'codex', 'grok'],
+  providers: ['claude', 'codex', 'grok'],
   approvals: 'allow',
-  length: 80,
-  poster: { at: 'files', offset: 4, fallback: 'q1-answered' },
+  length: 85,
+  poster: { at: 'side-followup', offset: 1.5, fallback: 'files' },
   async prepare(lang, root) {
     const cwd = fresh(join(root, 'shiftbell'));
     writeAll(cwd, productNotes(lang));
@@ -625,13 +1159,15 @@ const productSpec: UseCase = {
   text: {
     en: {
       question:
-        'Attached are five customer interviews; PRODUCT.md says who our customers are. Write a one-page PRD for next quarter’s feature in PRD.md, as a relay: Cursor pulls out the pain points with quotes, Codex writes the PRD, Grok challenges its assumptions. Before anyone writes the PRD, ask me which customers to build for first.',
+        'Attached are five customer interviews; PRODUCT.md says who our customers are. Write a one-page PRD for next quarter’s feature in PRD.md, as a relay: Claude Code pulls out the pain points with quotes, Codex writes the PRD, Grok challenges its assumptions. Before anyone writes the PRD, ask me which customers to build for first.',
       answer: 'Restaurants and cafés first: they are 141 of our 182 customers, and they leave four times as often as clinics.',
+      sideQuestion: 'Privately, which single assumption you challenged is riskiest if we only have six weeks to ship?',
     },
     'zh-TW': {
       question:
-        '附件是五份客戶訪談，PRODUCT.md 寫了我們的客戶是誰。請用接力的方式，為下一季的功能寫一頁 PRD，存成 PRD.md：Cursor 整理痛點並附上原話，Codex 寫 PRD，Grok 挑戰其中的假設。寫 PRD 之前，先問我要先為哪一群客戶做。',
+        '附件是五份客戶訪談，PRODUCT.md 寫了我們的客戶是誰。請用接力的方式，為下一季的功能寫一頁 PRD，存成 PRD.md：Claude Code 整理痛點並附上原話，Codex 寫 PRD，Grok 挑戰其中的假設。寫 PRD 之前，先問我要先為哪一群客戶做。',
       answer: '先做餐廳和咖啡店：182 家客戶裡有 141 家是他們，而且他們流失的比例是診所的四倍。',
+      sideQuestion: '私下請教一下：如果我們只有六週能上線，你剛才挑戰的這些假設裡，哪一個風險最高、最需要先驗證？',
     },
   },
   async drive(s, p) {
@@ -640,6 +1176,7 @@ const productSpec: UseCase = {
     await confirmAndWait(s, id, { replies: allOf, answer: this.text[s.lang]!.answer });
     await readBack(s, 1800);
     mark('q1-read');
+    await askSideFollowUp(s, id, 'grok', this.text[s.lang]!.sideQuestion!, 'side-followup');
     const prd = changedFile(await s.conversation(id), /PRD\.md$/i) ?? 'PRD.md';
     mark('files', { file: prd });
     await openFile(s, prd.split('/'), 3000);
@@ -661,6 +1198,11 @@ const productSpec: UseCase = {
         team: 'q1',
         say: 'The PRD is written for your answer, challenged assumption by assumption, then revised.',
       },
+      {
+        at: 'side-followup',
+        kind: 'you',
+        say: 'Open a private side follow-up on @{side-followup:agent}’s critique without cluttering the main chat.',
+      },
       { at: 'files', kind: 'you', say: 'Open PRD.md in Files, rendered as it will read.' },
     ],
     'zh-TW': [
@@ -671,6 +1213,7 @@ const productSpec: UseCase = {
       { at: 'asked-user', kind: 'agent', say: '依你的要求停下來問你：要先為哪一群客戶做。' },
       { at: 'answered-user', kind: 'you', say: '在訊息框回答：先做餐廳和咖啡店，並說明原因。' },
       { at: 'q1-answered', kind: 'team', team: 'q1', say: '依你的回答寫出 PRD，逐一挑戰其中的假設，再修訂一版。' },
+      { at: 'side-followup', kind: 'you', say: '在右側面板私下追問 @{side-followup:agent} 哪個風險最高，不影響主對話與其他隊友。' },
       { at: 'files', kind: 'you', say: '在「檔案」打開 PRD.md，看排版後的樣子。' },
     ],
   },
@@ -725,7 +1268,7 @@ const launchCopy: UseCase = {
   async drive(s) {
     const { page, moveClick, mark } = s;
     const T = M(s);
-    const id = await startChat(s, this.text[s.lang]!.question!, { permission: 'read-only', leadReview: false });
+    const id = await startChat(s, this.text[s.lang]!.question!, { leadReview: false });
     await confirmAndWait(s, id);
     await readBack(s, 1800);
     mark('q1-read');
@@ -770,7 +1313,11 @@ const launchCopy: UseCase = {
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'Start a new conversation, read-only: the members only read pages and write in the chat.' },
+      {
+        at: 'start',
+        kind: 'you',
+        say: 'Start a new conversation in plotline: the members read the brief and competitors’ pages without editing files.',
+      },
       { at: 'chat-open', kind: 'you', say: 'Ask for three taglines and a launch post, from the competitors’ pricing pages.' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, {rounds}, and says why.' },
       {
@@ -787,7 +1334,7 @@ const launchCopy: UseCase = {
       { at: 'sidebar', kind: 'you', say: 'In the sidebar the branch sits under the conversation it came from.' },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '開新對話，權限維持唯讀：成員只讀網頁、在對話裡寫。' },
+      { at: 'start', kind: 'you', say: '在 plotline 開新對話：成員只讀簡報與網頁，不修改檔案。' },
       { at: 'chat-open', kind: 'you', say: '請他們根據競品的價格頁，寫三句標語和一篇上市貼文。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，{rounds}，並說明原因。' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '他們用 Harness Relay 自己的瀏覽器打開每個價格頁讀完，再輪流寫。' },
@@ -807,8 +1354,8 @@ const reconcile: UseCase = {
   slug: 'reconcile-accounts',
   providers: ['antigravity', 'codex', 'grok'],
   approvals: 'allow',
-  length: 75,
-  poster: { at: 'review', offset: 2, fallback: 'q1-answered' },
+  length: 80,
+  poster: { at: 'interactive', offset: 1.5, fallback: 'review' },
   async prepare(lang, root) {
     const cwd = fresh(join(root, 'harbor-bakery'));
     writeAll(cwd, bakeryNotes(lang));
@@ -818,24 +1365,34 @@ const reconcile: UseCase = {
   text: {
     en: {
       question:
-        'Close October for Harbor Bakery: reconcile the attached bank statement against the cash ledger. Have Antigravity, Codex and Grok each reconcile it on their own, then list every difference with its amount, whether it is a timing difference or an error, and the entry that fixes it.',
+        'Close October for Harbor Bakery: reconcile the attached bank statement against the cash ledger. Have Antigravity, Codex and Grok each reconcile it on their own, list every difference with its amount, whether it is a timing difference or an error, and the adjusting entry, and include an interactive summary card (relay-ui) with key metrics, a balance comparison chart and a sortable table of differences.',
     },
     'zh-TW': {
       question:
-        '幫港邊烘焙坊做 10 月的月結：把附件的銀行對帳單和現金帳對起來。請 Antigravity、Codex 和 Grok 各自獨立對帳，再列出每一筆差異：金額、是時間差還是錯誤，以及要做的調整分錄。',
+        '幫港邊烘焙坊做 10 月的月結：把附件的銀行對帳單和現金帳對起來。請 Antigravity、Codex 和 Grok 各自獨立對帳，列出每一筆差異（金額、是時間差還是錯誤，以及調整分錄），並附上一張互動式摘要卡片（relay-ui），呈現關鍵指標、餘額對照圖表與可排序的差異表。',
     },
   },
   async drive(s, p) {
-    const id = await startChat(s, this.text[s.lang]!.question!, { permission: 'read-only', leadReview: true, files: p.attach });
+    const id = await startChat(s, this.text[s.lang]!.question!, { leadReview: true, files: p.attach });
     await confirmAndWait(s, id);
     await readBack(s, 2200);
     s.mark('q1-read');
+    // Scroll to the first native interactive card (relay-ui) and click a sortable table header if present.
+    const card = s.page.locator('.ui-card').first();
+    if (await card.count()) {
+      await s.scrollToElement(card, 1600, 80);
+      await sleep(900);
+      s.mark('interactive');
+      const sortBtn = card.locator('th button').first();
+      if (await sortBtn.count()) await s.moveClick(sortBtn, { after: 1200 });
+      await sleep(2800);
+    }
     await showReview(s);
     return id;
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'Start a new conversation, read-only, and turn on the lead member’s review under More settings.' },
+      { at: 'start', kind: 'you', say: 'Start a new conversation and turn on the lead member’s review under More settings.' },
       { at: 'attached', kind: 'you', say: 'Attach the bank statement and the cash ledger, and ask for October’s reconciliation.' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, each on its own, and says why.' },
       {
@@ -844,45 +1401,46 @@ const reconcile: UseCase = {
         team: 'q1',
         say: 'Each matches the two files line by line with scripts of its own, without seeing the others.',
       },
-      { at: 'approval', kind: 'agent', say: 'Asks before running a command read-only does not cover by itself: you allow it.' },
+      { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
       {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: 'Three reconciliations: each difference, timing or error, and its adjusting entry. In round two they check each other’s.',
+        say: 'Three reconciliations: each difference, timing or error, and its adjusting entry.',
+      },
+      {
+        at: 'interactive',
+        kind: 'you',
+        say: 'Inspect the interactive summary card right in the chat: key metrics, comparison chart and sortable discrepancy table.',
       },
       {
         at: 'review',
         kind: 'lead',
         team: 'q1',
-        say: 'Notes that all three found the same six differences and 25,821.28, and flags what to check before you post: the accounts the vendor corrections hit, and a miscounted row.',
+        say: 'Compares all three reconciliations and flags anything to verify before you post the entries.',
       },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '開新對話，權限維持唯讀，在「更多設定」打開首席成員審閱。' },
+      { at: 'start', kind: 'you', say: '開新對話，在「更多設定」打開首席成員審閱。' },
       { at: 'attached', kind: 'you', say: '附上銀行對帳單和現金帳，請他們做 10 月的銀行調節。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，各自處理，並說明原因。' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '每位自己寫程式逐筆比對兩份檔案，看不到其他人的結果。' },
-      { at: 'approval', kind: 'agent', say: '要執行唯讀權限本身不涵蓋的指令前先問你：你選擇允許。' },
-      { at: 'q1-answered', kind: 'team', team: 'q1', say: '三份調節表：每筆差異、是時間差還是錯誤，以及調整分錄；第二輪互相核對。' },
-      {
-        at: 'review',
-        kind: 'lead',
-        team: 'q1',
-        say: '三位成員都列出六項差異，調整後餘額都是 258,216 元。首席成員指出哪幾筆還要用原始憑證核對。',
-      },
+      { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
+      { at: 'q1-answered', kind: 'team', team: 'q1', say: '三份調節表：每筆差異、是時間差還是錯誤，以及調整分錄。' },
+      { at: 'interactive', kind: 'you', say: '直接在對話中查看互動式摘要卡片：關鍵指標、餘額對照圖與可排序差異表。' },
+      { at: 'review', kind: 'lead', team: 'q1', say: '首席成員比對三份結果，標出過帳前還要再確認的項目。' },
     ],
   },
 };
 
-// --- 5. Business owner: follow up on overdue invoices until they are settled ----------------------
+// --- 6. Business owner: follow up on overdue invoices until they are settled ----------------------
 
 /** Where each run's stand-in mail servers listen, by its working directory. */
 const mailServers = new Map<string, { imap: number; smtp: number }>();
 
 const collectPayments: UseCase = {
   slug: 'collect-payments',
-  providers: ['cursor', 'codex'],
+  providers: ['claude', 'codex'],
   approvals: 'allow',
   length: 90,
   poster: { at: 'progress', offset: 1.5, fallback: 'q1-answered' },
@@ -929,18 +1487,18 @@ const collectPayments: UseCase = {
       },
       'PUT',
     );
-    await api(base, '/api/tools', { relayTools: { mail: ['cursor', 'codex'] } }, 'PUT');
+    await api(base, '/api/tools', { relayTools: { mail: ['claude', 'codex'] } }, 'PUT');
   },
   start: NEW_CHAT,
   text: {
     en: {
       message:
-        'Every weekday at 09:00, with Harness Relay’s mail tools: check the mail since the last run for payments and replies about the overdue invoices in INVOICES.md. Write each client whose invoice is still unpaid, with no date agreed, a short and friendly reminder with mail_send; answer any client who proposed a plan, agreeing to it. Each mail waits in my outbox until I press Send. Cursor reads the mail, Codex keeps the tally against INVOICES.md.',
+        'Every weekday at 09:00, with Harness Relay’s mail tools: check the mail since the last run for payments and replies about the overdue invoices in INVOICES.md. Write each client whose invoice is still unpaid, with no date agreed, a short and friendly reminder with mail_send; answer any client who proposed a plan, agreeing to it. Each mail waits in my outbox until I press Send. Claude Code reads the mail, Codex keeps the tally against INVOICES.md.',
       goal: 'Each overdue invoice in INVOICES.md is paid in full, or its client agreed in writing to a date to pay it.',
     },
     'zh-TW': {
       message:
-        '每個工作日 09:00，用 Harness Relay 的郵件工具：從上次執行以來的信裡，找 INVOICES.md 裡逾期發票的入帳通知和客戶回覆。還沒付款、也還沒約好日期的客戶，用 mail_send 寫一封簡短友善的提醒；有客戶提出付款方式的，回信同意。每封信都在我的待送出匣等我按「送出」。Cursor 讀信，Codex 對照 INVOICES.md 記帳。',
+        '每個工作日 09:00，用 Harness Relay 的郵件工具：從上次執行以來的信裡，找 INVOICES.md 裡逾期發票的入帳通知和客戶回覆。還沒付款、也還沒約好日期的客戶，用 mail_send 寫一封簡短友善的提醒；有客戶提出付款方式的，回信同意。每封信都在我的待送出匣等我按「送出」。Claude Code 讀信，Codex 對照 INVOICES.md 記帳。',
       goal: 'INVOICES.md 裡的每張逾期發票都已經付清，或是客戶已經用書面同意了付款的日期。',
     },
   },
@@ -984,7 +1542,7 @@ const collectPayments: UseCase = {
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'New automation: what to send the team every weekday at 09:00, read-only.' },
+      { at: 'start', kind: 'you', say: 'New automation: what to send the team every weekday at 09:00.' },
       { at: 'goal', kind: 'you', say: 'And the goal to track: every overdue invoice paid, or a date agreed in writing.' },
       { at: 'created', kind: 'you', say: 'Create it: a conversation opens for it, and nothing runs yet.' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: 'Designs the team for the message: {names}, and says why.' },
@@ -1012,7 +1570,7 @@ const collectPayments: UseCase = {
       { at: 'progress', kind: 'you', say: 'The automation’s progress, run by run: the goal is reached, so the automation pauses.' },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '新自動任務：每個工作日 09:00 要交給團隊的事，權限唯讀。' },
+      { at: 'start', kind: 'you', say: '新自動任務：每個工作日 09:00 要交給團隊的事。' },
       { at: 'goal', kind: 'you', say: '再寫上要追蹤的目標：每張逾期發票都付清，或已書面約好日期。' },
       { at: 'created', kind: 'you', say: '建立後會開一段它的對話，這時還不會執行。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '為這則訊息設計團隊：{names}，並說明原因。' },
@@ -1025,7 +1583,7 @@ const collectPayments: UseCase = {
         at: 'q2-answered',
         kind: 'team',
         team: 'q1',
-        say: '海灣牙醫付了第一期，紙燈籠書店也書面約好付款日：沒有要追的了，這次不用寫信。',
+        say: '海灣牙醫付了第一期，紙燈籠書店也書面約好付款日：目標達成，僅留一封確認信在待送出匣。',
       },
       { at: 'progress', kind: 'you', say: '自動任務每次執行的進度：目標已達成，自動任務隨之暫停。' },
     ],
@@ -1105,6 +1663,7 @@ const callBrief: UseCase = {
       message: this.text[s.lang]!.message!,
       calendar: { minutes: 30, title: CALL_TITLE[s.lang] },
       newChat: true,
+      askUnwatched: true,
     });
     const plan = await s.designAndConfirm(id, 'q1');
     await sleep(1500);
@@ -1139,14 +1698,14 @@ const callBrief: UseCase = {
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'New automation: what to hand the team before each customer call, read-only.' },
+      { at: 'start', kind: 'you', say: 'New automation: what to hand the team before each customer call.' },
       { at: 'when', kind: 'you', say: 'It waits for the calendar: 30 minutes before each event whose title has “Customer call”.' },
       { at: 'new-chat-each', kind: 'you', say: 'A new chat for each call, so that each brief starts afresh.' },
       {
         at: 'q1-plan',
         kind: 'lead',
         team: 'q1',
-        say: 'Designs the team for the message: {names}, in relay, and says why.',
+        say: 'Designs the team for the message: {names}, {rounds}, and says why.',
       },
       { at: 'first-check', kind: 'you', say: 'Check now: the first check only notes what is about to begin, so nothing starts.' },
       { at: 'call-soon', kind: 'you', say: 'Later: the renewal call with Harbor & Pine is less than half an hour away. Check again.' },
@@ -1158,7 +1717,7 @@ const callBrief: UseCase = {
         team: 'q1',
         say: 'They read the last meeting’s notes and the mail with Harness Relay’s tools, then the notes and the usage.',
       },
-      { at: 'approval', kind: 'agent', say: 'Asks before running a command read-only does not cover by itself: you allow it.' },
+      { at: 'approval', kind: 'agent', say: 'Asks before reading your calendar through Harness Relay’s tools: you allow it.' },
       {
         at: 'q1-answered',
         kind: 'team',
@@ -1167,10 +1726,10 @@ const callBrief: UseCase = {
       },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '新自動任務：每場客戶會議之前要交給團隊的事，權限唯讀。' },
+      { at: 'start', kind: 'you', say: '新自動任務：每場客戶會議之前要交給團隊的事。' },
       { at: 'when', kind: 'you', say: '它等行事曆：標題有「客戶會議」的活動，開始前 30 分鐘。' },
       { at: 'new-chat-each', kind: 'you', say: '每場會議都開新對話，每份簡報都從頭開始。' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '為這則訊息設計團隊：{names}，以接力進行，並說明原因。' },
+      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '為這則訊息設計團隊：{names}，{rounds}，並說明原因。' },
       { at: 'first-check', kind: 'you', say: '按「立即檢查」：第一次檢查只記下快開始的活動，不會啟動。' },
       { at: 'call-soon', kind: 'you', say: '稍後：和港松診所的續約會議不到半小時就要開始。再檢查一次。' },
       { at: 'opened', kind: 'you', say: '檢查找到這場會議，為它開一段新對話：從側邊欄打開。' },
@@ -1181,7 +1740,7 @@ const callBrief: UseCase = {
         team: 'q1',
         say: '他們用 Harness Relay 的工具讀上次會議的紀錄和往來的信，再讀筆記和使用量。',
       },
-      { at: 'approval', kind: 'agent', say: '要執行唯讀權限本身不涵蓋的指令前先問你：你選擇允許。' },
+      { at: 'approval', kind: 'agent', say: '要透過 Harness Relay 的工具讀取行事曆前先問你：你選擇允許。' },
       {
         at: 'q1-answered',
         kind: 'team',
@@ -1198,7 +1757,7 @@ const literatureReview: UseCase = {
   slug: 'literature-review',
   providers: ['cursor', 'codex', 'grok'],
   approvals: 'allow',
-  length: 75,
+  length: 80,
   poster: { at: 'review', offset: 2, fallback: 'q1-answered' },
   async prepare(lang, root) {
     const cwd = fresh(join(root, 'four-day-week'));
@@ -1210,15 +1769,17 @@ const literatureReview: UseCase = {
     en: {
       question:
         'Read BRIEF.md. What does the research say about four-day weeks: output, burnout and teams that serve customers every day? Have Cursor, Codex and Grok each find the trials and studies themselves, debate how strong the evidence is, and give leadership a one-page summary with a link to every source.',
+      sideQuestion: 'Privately: what is the biggest methodological weakness or sample-size caveat behind this specific point?',
     },
     'zh-TW': {
       question:
         '先讀 BRIEF.md。關於四天工作週的產出、過勞，以及每天服務客戶的團隊，研究怎麼說？請 Cursor、Codex 和 Grok 各自找試行計畫和研究，辯論證據有多可靠，再給主管一頁摘要，每個來源都附上連結。',
+      sideQuestion: '私下請教：關於這一段論點，背後最主要的研究方法限制或樣本數盲點是什麼？請簡短整理給我。',
     },
   },
   async drive(s) {
     const { moveClick, mark } = s;
-    const id = await startChat(s, this.text[s.lang]!.question!, { permission: 'read-only', leadReview: true });
+    const id = await startChat(s, this.text[s.lang]!.question!, { leadReview: true });
     await confirmAndWait(s, id);
     await readBack(s, 2200);
     mark('q1-read');
@@ -1230,13 +1791,14 @@ const literatureReview: UseCase = {
       await sleep(600);
       mark('jump');
       await moveClick(link, { after: 1200 });
-      await sleep(3500);
+      await sleep(2600);
     }
+    await askSelectionSideFollowUp(s, id, this.text[s.lang]!.sideQuestion!, 'side-selection');
     return id;
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'Start a new conversation, read-only, and turn on the lead member’s review under More settings.' },
+      { at: 'start', kind: 'you', say: 'Start a new conversation and turn on the lead member’s review under More settings.' },
       { at: 'chat-open', kind: 'you', say: 'Ask what the research says about four-day weeks, with a link to every source.' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, {rounds}, and says why.' },
       {
@@ -1250,18 +1812,23 @@ const literatureReview: UseCase = {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: 'Cursor writes the one-page summary: the evidence is stronger for less burnout than for output or support coverage. Codex and Grok send corrections.',
+        say: 'A one-page executive summary weighing the trial evidence across output, burnout and support teams, with source links.',
       },
       {
         at: 'review',
         kind: 'lead',
         team: 'q1',
-        say: 'Notes that Codex’s and Grok’s last corrections are not in the summary yet, Scotland’s falling on-time share among them, and asks for one more revision.',
+        say: 'Reviews the replies and flags claims, numbers or disagreements to double-check before sharing.',
       },
       { at: 'jump', kind: 'you', say: 'Click a point of the review: the reply opens at the words it quotes, marked.' },
+      {
+        at: 'side-selection',
+        kind: 'you',
+        say: 'Highlight a passage to ask @{side-selection:agent} privately in a side panel; the passage stays highlighted.',
+      },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '開新對話，權限維持唯讀，在「更多設定」打開首席成員審閱。' },
+      { at: 'start', kind: 'you', say: '開新對話，在「更多設定」打開首席成員審閱。' },
       { at: 'chat-open', kind: 'you', say: '提問：四天工作週的研究怎麼說？每個來源都要附連結。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，{rounds}，並說明原因。' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '每位上網搜尋、讀研究，再回應其他人的論點。' },
@@ -1270,97 +1837,16 @@ const literatureReview: UseCase = {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: 'Cursor 交出附來源的主管摘要：倦怠下降的證據中等，產出和客服人力的證據都弱，建議分批試行、事先寫好停損條件。',
+        say: '交出附來源連結的一頁主管摘要，權衡產出、倦怠與客服團隊的研究證據。',
       },
-      {
-        at: 'review',
-        kind: 'lead',
-        team: 'q1',
-        say: '首席成員指出摘要裡一個數字標錯了出處，「少 20% 工時」也假設了 BRIEF 沒寫的每週 40 小時。',
-      },
+      { at: 'review', kind: 'lead', team: 'q1', say: '首席成員審閱回覆，標出分享前要再核實的數字或分歧。' },
       { at: 'jump', kind: 'you', say: '點審閱裡的一點：回覆隨即捲到它引用的文字，並標示出來。' },
+      { at: 'side-selection', kind: 'you', say: '選取一段文字私下追問 @{side-selection:agent}，追問結束後該段文字會留有標記。' },
     ],
   },
 };
 
-// --- 8. Teacher: a quiz, tried out on a student first ---------------------------------------------
-
-const writeAQuiz: UseCase = {
-  slug: 'write-a-quiz',
-  providers: ['antigravity', 'codex', 'grok'],
-  approvals: 'allow',
-  length: 80,
-  poster: { at: 'files', offset: 4, fallback: 'q1-answered' },
-  async prepare(lang, root) {
-    const cwd = fresh(join(root, 'class-8b'));
-    writeAll(cwd, classNotes(lang));
-    return { cwd, attach: uploads(cwd, chapter(lang)) };
-  },
-  start: NEW_CHAT,
-  text: {
-    en: {
-      question:
-        'Attached is chapter 5 for my grade 8 class. Make a 10-question quiz from it, as a relay: Antigravity writes quiz.md (4 easy, 4 medium, 2 hard) and answer-key.md; Grok takes the quiz as a student would, without opening the answer key; Codex marks Grok’s answers and sends any question a student could misread back to Antigravity to rewrite.',
-    },
-    'zh-TW': {
-      question:
-        '附件是我八年級班上的第五章。請用接力的方式出一份 10 題的小考：Antigravity 寫 quiz.md（4 題簡單、4 題中等、2 題難）和 answer-key.md；Grok 像學生一樣作答，不打開解答；Codex 批改 Grok 的答案，學生可能誤解的題目退回給 Antigravity 改寫。',
-    },
-  },
-  async drive(s, p) {
-    const { page, moveClick, mark } = s;
-    const id = await startChat(s, this.text[s.lang]!.question!, { permission: 'edit', leadReview: false, files: p.attach });
-    await confirmAndWait(s, id, { replies: allOf });
-    await readBack(s, 1800);
-    mark('q1-read');
-    const quiz = changedFile(await s.conversation(id), /quiz\.md$/i) ?? 'quiz.md';
-    mark('files', { file: quiz });
-    await openFile(s, quiz.split('/'), 3000);
-    await readMarkdown(s, 90);
-    await sleep(1500);
-    // The whole folder, quiz and answer key, as one ZIP file.
-    const zip = page.getByRole('button', { name: new RegExp(`^${re(M(s).files.downloadFolder('\u0000')).replace('\u0000', '.+')}$`) });
-    if (await zip.count()) {
-      mark('zip');
-      await moveClick(zip.first(), { after: 2500 });
-    }
-    return id;
-  },
-  rail: {
-    en: [
-      { at: 'start', kind: 'you', say: 'Start a new conversation with Allow file changes, so the members may write the quiz and its key.' },
-      { at: 'attached', kind: 'you', say: 'Attach the chapter, and ask for a 10-question quiz, tried on a student first.' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, in relay, and says why.' },
-      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: 'One writes the quiz, one takes it as a student would, one marks it.' },
-      { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
-      {
-        at: 'q1-answered',
-        kind: 'team',
-        team: 'q1',
-        say: 'Grok scores 10 out of 10. Codex still sends back two questions a student could misread; Antigravity rewrites them and the answer key.',
-      },
-      { at: 'files', kind: 'you', say: 'Open quiz.md in Files, rendered as the class will read it.' },
-      { at: 'zip', kind: 'you', say: 'Download the folder as a ZIP file: the quiz and its answer key together.' },
-    ],
-    'zh-TW': [
-      { at: 'start', kind: 'you', say: '開新對話，權限選「允許修改檔案」，成員才能寫考卷和解答。' },
-      { at: 'attached', kind: 'you', say: '附上課文，請他們出一份 10 題的小考，先讓「學生」試考。' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，以接力進行，並說明原因。' },
-      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '一位出題、一位像學生一樣作答、一位批改。' },
-      { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
-      {
-        at: 'q1-answered',
-        kind: 'team',
-        team: 'q1',
-        say: 'Grok 拿到 100 分，但對第 7 題的措辭有疑問。Codex 退回第 6、7 題；Antigravity 改寫、Grok 重答後，Codex 再抓出解答表漏改一處。',
-      },
-      { at: 'files', kind: 'you', say: '在「檔案」打開 quiz.md，看學生拿到時的樣子。' },
-      { at: 'zip', kind: 'you', say: '把資料夾下載成 ZIP 檔：考卷和解答一起帶走。' },
-    ],
-  },
-};
-
-// --- 9. Lawyer: redline a contract on your own model server -------------------------------------
+// --- 12. Lawyer: redline a contract on your own model server (skipped without local endpoint) ----
 
 /**
  * The model server the contract review runs on, every agent and the lead agent: an OpenAI-compatible
@@ -1523,7 +2009,7 @@ const contractReview: UseCase = {
 
 const triageAlert: UseCase = {
   slug: 'triage-an-alert',
-  providers: ['cursor', 'codex', 'grok'],
+  providers: ['claude', 'codex', 'grok'],
   approvals: 'allow',
   length: 80,
   poster: { at: 'inbox', offset: 1.5, fallback: 'q1-answered' },
@@ -1536,11 +2022,11 @@ const triageAlert: UseCase = {
   text: {
     en: {
       message:
-        'Our monitoring calls this automation’s webhook when an alert fires. Read the alert, then logs/, DEPLOYS.md and RUNBOOK.md, and tell the on-call engineer the likely cause, how sure you are, and the first thing to do. Cursor reads the logs, Codex checks the deploys, Grok argues against their conclusion before they settle on one.',
+        'Our monitoring calls this automation’s webhook when an alert fires. Read the alert, then logs/, DEPLOYS.md and RUNBOOK.md, and tell the on-call engineer the likely cause, how sure you are, and the first thing to do. Claude Code reads the logs, Codex checks the deploys, Grok argues against their conclusion before they settle on one.',
     },
     'zh-TW': {
       message:
-        '告警觸發時，我們的監控系統會呼叫這個自動任務的 webhook。請讀告警內容，再讀 logs/、DEPLOYS.md 和 RUNBOOK.md，告訴值班工程師最可能的原因、有多確定，以及第一步該做什麼。Cursor 讀 log，Codex 查部署紀錄，Grok 在他們定案前先唱反調。',
+        '告警觸發時，我們的監控系統會呼叫這個自動任務的 webhook。請讀告警內容，再讀 logs/、DEPLOYS.md 和 RUNBOOK.md，告訴值班工程師最可能的原因、有多確定，以及第一步該做什麼。Claude Code 讀 log，Codex 查部署紀錄，Grok 在他們定案前先唱反調。',
     },
   },
   async drive(s) {
@@ -1592,7 +2078,7 @@ const triageAlert: UseCase = {
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'New automation with no set times: what to tell the team when an alert fires, read-only.' },
+      { at: 'start', kind: 'you', say: 'New automation with no set times: what to tell the team when an alert fires.' },
       { at: 'webhook-on', kind: 'you', say: 'Let another program start it: a webhook, and a new chat for each alert.' },
       { at: 'token', kind: 'you', say: 'Its address and token, shown this once, with a command to call it.' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: 'Designs the team for the message: {names}, and says why.' },
@@ -1603,7 +2089,7 @@ const triageAlert: UseCase = {
       { at: 'opened', kind: 'team', team: 'q1', say: 'The likely cause, how sure they are, and the first step from the runbook.' },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '新自動任務，不設時間：告警觸發時要交給團隊的事，權限唯讀。' },
+      { at: 'start', kind: 'you', say: '新自動任務，不設時間：告警觸發時要交給團隊的事。' },
       { at: 'webhook-on', kind: 'you', say: '讓別的程式啟動它：建立 webhook，每次告警都開新對話。' },
       { at: 'token', kind: 'you', say: '它的網址和 token 只顯示這一次，附上呼叫它的指令。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '為這則訊息設計團隊：{names}，並說明原因。' },
@@ -1616,93 +2102,7 @@ const triageAlert: UseCase = {
   },
 };
 
-// --- 11. Designer: review the screens before the usability test ----------------------------------
-
-const designReview: UseCase = {
-  slug: 'design-review',
-  providers: ['antigravity', 'codex', 'grok'],
-  approvals: 'allow',
-  length: 75,
-  poster: { at: 'asked', offset: 2, fallback: 'q1-answered' },
-  async prepare(lang, root) {
-    const cwd = fresh(join(root, 'fernway'));
-    writeAll(cwd, {
-      'README.md':
-        lang === 'en'
-          ? '# Fernway\n\nThe sign-up flow, before Thursday’s usability test.\n'
-          : '# Fernway\n\n註冊流程，星期四易用性測試之前。\n',
-    });
-    // The three screens, drawn by a headless browser at a phone's size.
-    const browser = await chromium.launch({ executablePath: process.env.DEMO_CHROME || undefined });
-    const shots: Record<string, Buffer> = {};
-    try {
-      const page = await browser.newPage({ viewport: SCREEN, deviceScaleFactor: 2 });
-      for (const [name, html] of Object.entries(signupScreens(lang))) {
-        await page.setContent(html);
-        shots[name] = await page.screenshot({ type: 'png' });
-      }
-    } finally {
-      await browser.close();
-    }
-    return { cwd, attach: uploads(cwd, shots) };
-  },
-  start: NEW_CHAT,
-  text: {
-    en: {
-      question:
-        'Here are the three sign-up screens of our app, before Thursday’s usability test. Have Antigravity look at accessibility, Codex at layout and visual hierarchy, and Grok at the words on screen, each on its own; then give me the five issues to fix first, each with its screen and a fix.',
-    },
-    'zh-TW': {
-      question:
-        '這是我們 app 的三張註冊畫面，星期四要做易用性測試。請 Antigravity 看無障礙、Codex 看版面與視覺層次、Grok 看畫面上的文字，各自獨立看；最後給我最該先改的五個問題，每個都標出是哪張畫面，並附上改法。',
-    },
-  },
-  async drive(s, p) {
-    const { page, mark } = s;
-    const id = await startChat(s, this.text[s.lang]!.question!, { permission: 'read-only', leadReview: false, files: p.attach });
-    // The screens, as they went with the question: on screen while the lead agent designs the team.
-    await page
-      .locator('.msg-attachments img')
-      .first()
-      .waitFor({ timeout: 10_000 })
-      .catch(() => {});
-    await sleep(3000);
-    const plan = await s.designAndConfirm(id, 'q1', { poster: false });
-    await s.waitAnswered(id, 'q1', firstRound(plan));
-    await sleep(800);
-    await readBack(s, 2200);
-    mark('q1-read');
-    await sleep(1500);
-    return id;
-  },
-  rail: {
-    en: [
-      { at: 'start', kind: 'you', say: 'Start a new conversation, read-only: the members only look and answer.' },
-      { at: 'attached', kind: 'you', say: 'Attach the three sign-up screens, and ask for a review from three angles.' },
-      { at: 'asked', offset: 1, kind: 'you', say: 'The screenshots go with the question, as images each member sees.' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, each on its own, and says why.' },
-      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: 'Each looks at the screens for its own angle, without seeing the others.' },
-      { at: 'approval', kind: 'agent', say: 'Asks before running a command read-only does not cover by itself: you allow it.' },
-      {
-        at: 'q1-answered',
-        kind: 'team',
-        team: 'q1',
-        say: 'Three reviews side by side, then the five issues to fix first, each with its screen and a fix.',
-      },
-    ],
-    'zh-TW': [
-      { at: 'start', kind: 'you', say: '開新對話，權限維持唯讀：成員只看、只回答。' },
-      { at: 'attached', kind: 'you', say: '附上三張註冊畫面，請他們從三個角度審查。' },
-      { at: 'asked', offset: 1, kind: 'you', say: '截圖隨問題一起送出，每位成員都看得到圖。' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，各自處理，並說明原因。' },
-      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '每位從自己的角度看畫面，看不到其他人的答案。' },
-      { at: 'approval', kind: 'agent', say: '要執行唯讀權限本身不涵蓋的指令前先問你：你選擇允許。' },
-      { at: 'q1-answered', kind: 'team', team: 'q1', say: '三份審查並排，再合併成最該先改的五個問題，每個都標出畫面並附上改法。' },
-    ],
-  },
-};
-
-// --- 12. Localization: translate the strings the moment the English changes ---------------------
+// --- 11. Localization: translate the strings the moment the English changes ---------------------
 
 const translateStrings: UseCase = {
   slug: 'translate-strings',
@@ -1798,7 +2198,7 @@ const translateStrings: UseCase = {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: 'Translated, translated back without the English, then checked: your note fixes Snooze, and Antigravity sends two Japanese strings back.',
+        say: 'Translated, back-translated blind, then checked: Antigravity sends three strings back (including Snooze from your note), Cursor fixes them, and all seven pass.',
       },
       { at: 'diff', kind: 'you', say: 'Open @{diff:agent}’s diff: only the new strings, each placeholder kept.' },
     ],
@@ -1816,7 +2216,7 @@ const translateStrings: UseCase = {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: 'Grok 回譯後，Antigravity 退回三個字串，包括 Snooze 的繁中用詞；Cursor 修正後，七個字串全部通過。',
+        say: 'Grok 盲測回譯後，Antigravity 退回四組字串（含你補充的 Snooze 用詞）；Cursor 修正並重驗後，七個字串全部通過。',
       },
       { at: 'diff', kind: 'you', say: '打開 @{diff:agent} 的差異：只動了新字串，每個 placeholder 都保留。' },
     ],
@@ -1825,17 +2225,17 @@ const translateStrings: UseCase = {
 
 export const USE_CASES: readonly UseCase[] = [
   fixABug,
+  shipAProject,
+  prototypeAScreen,
   productSpec,
-  launchCopy,
   reconcile,
   collectPayments,
-  callBrief,
+  launchCopy,
   literatureReview,
-  writeAQuiz,
-  contractReview,
+  callBrief,
   triageAlert,
-  designReview,
   translateStrings,
+  contractReview,
 ];
 
 export function useCase(slug: string): UseCase {
