@@ -883,18 +883,21 @@ export const en: Messages = {
     settings: {
       open: 'Project settings',
       intro: (name) =>
-        `The name, goal, file permission, how it starts and task review of “${name}”. Below each: what changing it does to the tasks that follow.`,
+        `The name, goal, file permission, lead review, how it starts and task review of “${name}”. Below each: what changing it does to the tasks that follow.`,
       nameHelp: 'Renaming interrupts no task: each task’s members see the new name from their next turn.',
       goalHelp:
         'Saving a new goal asks the lead member to review the current division of work once and suggest changes for you to decide on; tasks at work aren’t interrupted, and their members see the new goal from their next turn.',
       goalHelpNoTasks: 'No tasks yet: the lead member plans them for the new goal.',
       permissionHelp: 'Applies only to tasks started from now on; tasks already started keep their own.',
+      leadReviewHelp: 'Applies only to tasks started from now on; tasks already started keep their own.',
       startHelp:
         'Change how it starts and save, and the lead member plans tasks for the current goal; when the project already has tasks, it suggests changes for you to decide on instead.',
       reviewToAuto: 'Switching to going on automatically approves every task waiting for your review, and the project goes on at once.',
       reviewToManual: 'Switching to reviewing applies from the next task that’s done; tasks already done aren’t affected.',
       reviewHelp: 'Affects only tasks done from now on; switching to going on automatically approves every task waiting for your review.',
       permissionTerm: 'File permission',
+      leadReviewTerm: 'Lead review',
+      leadReviewValue: { on: 'On', off: 'Off' },
       reviewTerm: 'Task review',
       reviewValue: { manual: 'Waits for your review when done', auto: 'Goes on automatically when done' },
       saveFailed: (reason) => `Couldn’t save: ${reason}`,

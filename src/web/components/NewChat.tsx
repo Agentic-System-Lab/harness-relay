@@ -103,7 +103,8 @@ export function NewChat({
   const root = project?.task?.root;
   const projectId = project?.id;
   const projectPermission = project?.task?.permission;
-  const teamKey = projectId ? `${projectId}:${root ?? ''}:${projectPermission ?? ''}` : undefined;
+  const projectLeadReview = Boolean(project?.task?.leadReview);
+  const teamKey = projectId ? `${projectId}:${root ?? ''}:${projectPermission ?? ''}:${projectLeadReview ? '1' : '0'}` : undefined;
   const team = draft.team && draft.teamFor === teamKey ? draft.team : defaults;
   const appChoices = useDraftApps(appStatus, draft.apps ?? [], (apps) => onDraft({ ...draft, apps }), team?.settings.permission);
 
@@ -123,6 +124,7 @@ export function NewChat({
             settings.checksDefault,
             editRefused,
             projectId && !editRefused ? (projectPermission ?? (root ? 'auto' : undefined)) : undefined,
+            projectId ? projectLeadReview : false,
           ),
         );
       })
@@ -132,7 +134,7 @@ export function NewChat({
     return () => {
       current = false;
     };
-  }, [lang, root, projectId, projectPermission]);
+  }, [lang, root, projectId, projectPermission, projectLeadReview]);
 
   if (!team || !lead) return <div className="page-center muted">{loadError || <Loading page />}</div>;
 

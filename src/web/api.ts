@@ -587,7 +587,7 @@ export const api = {
     createRoot = false,
     attachments?: AttachmentUpload[],
     permission?: PermissionLevel,
-    more: { review?: TaskReview; start?: ProjectStart; budget?: BudgetLimit | null } = {},
+    more: { leadReview?: boolean; review?: TaskReview; start?: ProjectStart; budget?: BudgetLimit | null } = {},
   ) =>
     request<ConversationGroup>('PUT', `/api/groups/${encodeURIComponent(id)}/task`, {
       task,
@@ -595,6 +595,7 @@ export const api = {
       ...(attachments?.length ? { attachments } : {}),
       ...(root ? { root, ...(createRoot ? { createRoot } : {}) } : {}),
       ...(permission !== undefined ? { permission } : {}),
+      ...(more.leadReview !== undefined ? { leadReview: more.leadReview } : {}),
       ...(more.review !== undefined ? { review: more.review } : {}),
       ...(more.start !== undefined ? { start: more.start } : {}),
       ...(more.budget !== undefined ? { budget: more.budget } : {}),

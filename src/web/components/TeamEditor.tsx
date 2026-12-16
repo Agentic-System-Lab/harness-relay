@@ -126,18 +126,41 @@ export function teamProblems(team: Team, t: Messages, opts: { members?: boolean;
   return out;
 }
 
-export function LeadReviewOption({ enabled, onChange }: { enabled: boolean; onChange: (on: boolean) => void }) {
+export function LeadReviewOption({
+  enabled,
+  disabled,
+  help,
+  onChange,
+}: {
+  enabled: boolean;
+  disabled?: boolean;
+  /** What a change does, said below the option's own hint (Project settings). */
+  help?: string;
+  onChange: (on: boolean) => void;
+}) {
   const t = useT();
   const hint = useId();
+  const helpId = useId();
   return (
     <div className="field auto-team lead-review">
       <label className="check-row">
-        <input type="checkbox" aria-describedby={hint} checked={enabled} onChange={(e) => onChange(e.target.checked)} />
+        <input
+          type="checkbox"
+          aria-describedby={help ? `${hint} ${helpId}` : hint}
+          checked={enabled}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.checked)}
+        />
         <span>{t.team.leadReview}</span>
       </label>
       <span className="small muted" id={hint}>
         {enabled ? t.team.leadReviewHint.on : t.team.leadReviewHint.off}
       </span>
+      {help && (
+        <span className="small muted" id={helpId}>
+          {help}
+        </span>
+      )}
     </div>
   );
 }

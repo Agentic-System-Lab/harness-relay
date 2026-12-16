@@ -16,6 +16,7 @@ import { CreationPage } from './CreationPage';
 import { readUploads, type PendingFile } from './MessageFiles';
 import { newChatSkills } from './SkillMenu';
 import { PermissionField, ProjectFolderField, ReviewField, StartField } from './TaskDialogs';
+import { LeadReviewOption } from './TeamEditor';
 import { TaskInput } from './TaskInput';
 import { BudgetFields } from './BudgetFields';
 import { budgetToDraft, formatBudgetSummary, parseBudgetDraft, type BudgetDraft } from '../budget';
@@ -30,6 +31,8 @@ export interface NewProjectDraft {
   /** The folder the user chose (none, once cleared); until then, the server's suggestion for the name. */
   root?: string[];
   permission: PermissionLevel;
+  /** Whether new tasks started in this project default to having the lead member review the team's replies. */
+  leadReview: boolean;
   /** Optional soft spending limit draft for the project. */
   budget?: BudgetDraft;
   /** How it starts: the lead member plans its chats for review first, by default. */
@@ -43,7 +46,15 @@ export interface NewProjectDraft {
   /** Being made: kept with the draft, so that the page, left and opened again meanwhile, makes no second one. */
   creating?: boolean;
 }
-export const emptyProjectDraft: NewProjectDraft = { name: '', goal: '', files: [], permission: 'auto', start: 'review', review: 'manual' };
+export const emptyProjectDraft: NewProjectDraft = {
+  name: '',
+  goal: '',
+  files: [],
+  permission: 'auto',
+  leadReview: false,
+  start: 'review',
+  review: 'manual',
+};
 
 /**
  * New project (the ▾ beside New chat, here or on the home page), a page as New chat and New automation are (design
@@ -141,6 +152,7 @@ export function NewProject({
             update({ made: { id, name: named } });
           }
           return api.setTaskGroup(id, true, keptGoal, folder, create || !chosen, attachments, draft.permission, {
+            leadReview: draft.leadReview,
             review: draft.review,
             start: skilled ? 'manual' : draft.start,
             ...(parsedBudget.value ? { budget: parsedBudget.value } : {}),
@@ -161,7 +173,7 @@ export function NewProject({
       // Its first task, in its folder as New task starts one there, the goal sent with the skills picked.
       try {
         const settings = await api.getSettings();
-        const team = autoTeam([folder], lastAutoConfirm(), settings.checksDefault, false, draft.permission);
+        const team = autoTeam([folder], lastAutoConfirm(), settings.checksDefault, false, draft.permission, draft.leadReview);
         const skills = skillRequests(fullGoal, picks);
         const chat = await api.createConversation({
           firstMessage: fullGoal,
@@ -248,6 +260,7 @@ export function NewProject({
             <span className="muted small">
               {[
                 t.permissions[draft.permission].label,
+                draft.leadReview ? t.team.leadReviewLine.on : t.team.leadReviewLine.off,
                 ...(budgetSummary ? [budgetSummary] : []),
                 ...(skilled ? [] : [k.start[draft.start].label]),
                 k.review[draft.review].label,
@@ -256,6 +269,7 @@ export function NewProject({
           </summary>
           <div className="new-project-more-fields">
             <PermissionField value={draft.permission} disabled={busy} onChange={(permission) => edit({ permission })} />
+            <LeadReviewOption enabled={draft.leadReview} disabled={busy} onChange={(leadReview) => edit({ leadReview })} />
             <BudgetFields value={budgetDraft} disabled={busy} error={parsedBudget.error} onChange={(budget) => edit({ budget })} />
             {skilled ? (
               <p className="muted small task-start-skills" role="note">

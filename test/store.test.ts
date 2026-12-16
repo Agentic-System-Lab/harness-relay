@@ -49,9 +49,10 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 78 takes away: its columns, which cannot be added twice. */
-const UNDO_SCHEMA_78 =
-  'ALTER TABLE provider_settings DROP COLUMN default_limits; ALTER TABLE provider_accounts DROP COLUMN default_limits;';
+/** What a rewind to before schema 80 takes away: its column, which cannot be added twice. */
+const UNDO_SCHEMA_80 = 'ALTER TABLE conversation_groups DROP COLUMN task_lead_review;';
+/** What a rewind to before schema 78 takes away: its columns, and what came after (80), which cannot be added twice. */
+const UNDO_SCHEMA_78 = `${UNDO_SCHEMA_80} ALTER TABLE provider_settings DROP COLUMN default_limits; ALTER TABLE provider_accounts DROP COLUMN default_limits;`;
 /** What a rewind to before schema 77 takes away: its columns and index, and what came after (78), which cannot be added twice. */
 const UNDO_SCHEMA_77 = `${UNDO_SCHEMA_78} DROP INDEX IF EXISTS messages_by_schedule; ALTER TABLE conversations DROP COLUMN budget; ALTER TABLE conversation_groups DROP COLUMN task_budget; ALTER TABLE schedules DROP COLUMN budget; ALTER TABLE messages DROP COLUMN schedule_id;`;
 /** What a rewind to before schema 76 takes away: its columns, and what came after (77), which cannot be added twice. */
@@ -702,6 +703,31 @@ describe('Store (SQLite)', () => {
     db.prepare('UPDATE conversation_groups SET task_permission = ? WHERE id = ?').run('bogus', 'perm');
     store = new Store(reopen());
     expect(store.getGroup('perm')?.keptPermission).toBeUndefined();
+  });
+
+  it('persists a project default leadReview toggle across reopening and keeps it when demoted', () => {
+    let store = new Store(db);
+    store.createGroup({ id: 'lr', name: 'Reviewed Project' });
+    store.setTaskGroup('lr', true, 'Ship safely', 1000, { leadReview: true });
+    expect(store.getGroup('lr')?.task?.leadReview).toBe(true);
+    expect(store.taskBoard('lr')?.leadReview).toBe(true);
+
+    // Goal-only update preserves leadReview.
+    store.setTaskGroup('lr', true, 'Ship very safely', 2000);
+    store = new Store(reopen());
+    expect(store.getGroup('lr')?.task?.leadReview).toBe(true);
+    expect(store.taskBoard('lr')?.leadReview).toBe(true);
+
+    // Demoting keeps keptLeadReview for re-promotion.
+    store.setTaskGroup('lr', false);
+    store = new Store(reopen());
+    expect(store.getGroup('lr')).toMatchObject({ keptGoal: 'Ship very safely', keptLeadReview: true });
+
+    // Re-promoting with leadReview: false clears it cleanly.
+    store.setTaskGroup('lr', true, 'Ship very safely', 3000, { leadReview: false });
+    store = new Store(reopen());
+    expect(store.getGroup('lr')?.task?.leadReview).toBeUndefined();
+    expect(store.taskBoard('lr')?.leadReview).toBeUndefined();
   });
 
   it('backfills project activity from creation, cards, messages, plans and chats on upgrade', () => {
@@ -4356,5 +4382,28 @@ describe('Store schedules', () => {
     const cleared = new SettingsStore(reopen());
     expect(cleared.defaultLimits('claude', '')).toBeUndefined();
     expect(cleared.defaultLimits('claude', extraId)).toEqual({ usd: 10 });
+  });
+
+  it('upgrades cleanly from schema 79 to schema 80 and defaults existing projects to leadReview off', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'pre80', name: 'Legacy Project' });
+    store.setTaskGroup('pre80', true, 'Legacy goal', 1000, { permission: 'edit' });
+
+    // Rewind to schema 79 (dropping migration 80 column).
+    db.exec(`${UNDO_SCHEMA_80} PRAGMA user_version = 79;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(79);
+
+    // Reopen to trigger migration 79 -> 80.
+    const upgraded = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(80);
+    expect(upgraded.getGroup('pre80')?.task?.permission).toBe('edit');
+    expect(upgraded.getGroup('pre80')?.task?.leadReview).toBeUndefined();
+    expect(upgraded.taskBoard('pre80')?.leadReview).toBeUndefined();
+
+    // New task_lead_review column round-trips cleanly after migration.
+    upgraded.setTaskGroup('pre80', true, undefined, 2000, { leadReview: true });
+    const reloaded = new Store(reopen());
+    expect(reloaded.getGroup('pre80')?.task?.leadReview).toBe(true);
+    expect(reloaded.taskBoard('pre80')?.leadReview).toBe(true);
   });
 });

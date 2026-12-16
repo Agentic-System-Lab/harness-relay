@@ -2483,4 +2483,52 @@ test.describe('on a phone', () => {
       .poll(async () => (await relay.api<{ id: string; running: boolean }[]>('/api/conversations')).find((c) => c.id === askId)?.running)
       .toBe(false);
   });
+
+  test('New project lead review checkbox sits under File permission with 44px touch targets and zero overflow across phone and tablet widths', async ({
+    page,
+    relay,
+  }) => {
+    for (const lang of ['en', 'zh-TW'] as const) {
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.goto(`${relay.base}/#/new-project`);
+      await page.reload();
+      const more = page.locator('details.chat-options.more-settings');
+      const summary = more.locator('> summary');
+      await expect(summary).toBeVisible();
+      await summary.tap();
+      const checkboxLabel = more.locator('.lead-review .check-row');
+      await expect(checkboxLabel).toBeVisible();
+
+      for (const width of [320, 390, 768, 1024]) {
+        await page.setViewportSize({ width, height: 800 });
+        const check = await more.evaluate((el) => {
+          const perm = el.querySelector<HTMLElement>('.segmented.levels')!.closest('.task-dialog-field')!;
+          const lr = el.querySelector<HTMLElement>('.lead-review')!;
+          const row = lr.querySelector<HTMLElement>('.check-row')!;
+          const budget = el.querySelector<HTMLElement>('.budget-fields')!;
+          const pRect = perm.getBoundingClientRect();
+          const lRect = lr.getBoundingClientRect();
+          const bRect = budget.getBoundingClientRect();
+          return {
+            pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            moreOverflow: el.scrollWidth - el.clientWidth,
+            rowHeight: row.getBoundingClientRect().height,
+            belowPerm: pRect.bottom <= lRect.top + 1,
+            aboveBudget: lRect.bottom <= bRect.top + 1,
+          };
+        });
+        expect(check.pageOverflow, `${lang} ${width}px page`).toBe(0);
+        expect(check.moreOverflow, `${lang} ${width}px more`).toBe(0);
+        expect(check.rowHeight, `${lang} ${width}px checkbox row`).toBeGreaterThanOrEqual(44);
+        expect(check.belowPerm, `${lang} ${width}px below permission`).toBe(true);
+        expect(check.aboveBudget, `${lang} ${width}px above budget`).toBe(true);
+      }
+
+      await page.setViewportSize(viewport);
+      const input = checkboxLabel.locator('input[type="checkbox"]');
+      await expect(input).not.toBeChecked();
+      await checkboxLabel.tap();
+      await expect(input).toBeChecked();
+    }
+  });
 });
