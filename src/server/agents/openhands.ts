@@ -258,14 +258,17 @@ function llmSettings(run: BackendRun, effort: string | null, usageId: 'agent' | 
  * its history to half as many tokens (counted by LiteLLM, `get_total_token_count()`, OpenHands 1.16.0).
  * What it counts leaves out the tools' definitions (several thousand tokens of OpenHands' own; MCP
  * servers add theirs) and the answer, so the budget is the window less
- * `outputReserve()` and less a quarter of the window, at most 16,384, for those definitions: 16,384 of a
- * 32,768 window, 82,688 of 131,072. It still condenses after 80 events (`max_size`). Not
+ * `outputReserve()` and less a quarter of the window, at most 16,384, for those definitions (capped at
+ * half the tokens left after the answer, so a large output limit never drops token-based condensing):
+ * 16,384 of a 32,768 window, 82,688 of 131,072. It still condenses after 80 events (`max_size`). Not
  * `max_input_tokens`, which OpenHands refuses under 16,384 tokens and does not use otherwise.
  */
 export function openhandsCondenserTokens(l: TokenLimits | undefined): number | undefined {
   if (!l?.context) return undefined;
-  const budget = l.context - outputReserve({ ...l, context: l.context }, 32_000) - Math.min(16_384, Math.floor(l.context / 4));
-  return budget > 0 ? budget : undefined;
+  const available = l.context - outputReserve({ ...l, context: l.context }, 32_000);
+  if (available <= 0) return undefined;
+  const tools = Math.min(16_384, Math.floor(l.context / 4), Math.floor(available / 2));
+  return Math.max(1, available - tools);
 }
 
 /** The whole `agent_settings.json` of one run: its model, effort and tools (no key in it). */

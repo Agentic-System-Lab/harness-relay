@@ -4614,3 +4614,54 @@ def Laws.side_follow_up_share_excludes_empty(ir):
       {==}
     case True{}:
       {==}
+
+# --- 21. CLI Installer npm Script Policy & Endpoint Context Window -----------
+
+def Laws.npm_cli_never_allows_unlisted_scripts(has_allow):
+  match has_allow:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.npm_cli_without_allowlist_ignores_all_scripts(listed):
+  match listed:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.npm_cli_with_allowlist_runs_listed_script():
+  {==}
+
+def Laws.installer_strips_npm_script_and_prefix_overrides():
+  {==}
+
+def Laws.installer_strips_nesting():
+  {==}
+
+def Laws.installer_strips_npm_lifecycle():
+  {==}
+
+def Laws.copilot_endpoint_clears_inherited_byok_vars():
+  {==}
+
+def Laws.copilot_endpoint_clears_other_byok_vars():
+  {==}
+
+def Laws.endpoint_context_warning_shown_when_ignored_on_endpoint():
+  {==}
+
+def Laws.endpoint_context_warning_silent_when_supported(ep):
+  match ep:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.endpoint_context_warning_silent_for_non_endpoint(ign):
+  match ign:
+    case False{}:
+      {==}
+    case True{}:
+      {==}

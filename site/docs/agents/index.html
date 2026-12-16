@@ -673,8 +673,9 @@
             <p>
               Under <b>Context windows and output limits</b>, each model you chose on an endpoint has the most tokens it can hold
               at once and the most one answer may have. <b>Save</b> reads the context window from the server where it reports
-              one (vLLM and llama.cpp do); a number you type wins. The open-source members then compact their conversation before
-              a small model's window is full, and keep long tool results within it.
+              one (vLLM and llama.cpp do); a number you type wins. OpenCode, Goose, Pi, OpenHands, Claude Code, Codex, Grok and
+              GitHub Copilot then keep within that window and compact before it fills; Cline cannot compact over ACP and does
+              not use this setting, and the model menu notes this when you pick an endpoint model for it.
             </p>
             <figure class="doc-figure">
               <img

@@ -206,7 +206,7 @@ src/
     voice.ts               語音輸入：安裝 whisper.cpp 引擎與模型（固定版本、檢查 SHA-256）、引擎程序、語音轉文字
     meetings.ts            會議筆記（MeetingService）：伺服器上一次只錄一場，分頁不見時暫停，每個音訊串流依序交給 VoiceService 轉錄，存進 SQLite、經 SSE 送出；綁定所屬對話的 meeting_transcript 工具
     diarization.ts         會議筆記可選的本機多人語者區分（sherpa-onnx，模型固定版本並檢查 checksum，需要時才下載），一場會議各段之間的說話者只在記憶體裡對應
-    cliInstall.ts          從設定頁把 CLI 裝進專屬的資料夾（資料資料夾中的 clis/<provider>）：用 npm（Claude Code、Codex 與 Copilot 沒有 npm 時，先把 Node.js 官方版本放進資料夾，核對過檢查碼）、官方腳本（bash，或 Windows 上的 PowerShell 或 Git Bash，以那個資料夾當家目錄）或 uv（缺少時先裝進資料夾）（CLI_RECIPES），在背景安裝、確認能執行、拿掉它在資料夾外留下指向資料夾的連結（Windows 上則把使用者的 PATH 還原成腳本執行前的樣子），能在原處更新（新版能執行前把資料夾移到旁邊，不能執行就移回來；被換下的那份留著供退回，退回時放回它並刪掉較新的那份），也能再移除
+    cliInstall.ts          從設定頁把 CLI 裝進專屬的資料夾（資料資料夾中的 clis/<provider>）：用 npm（僅對需要的配方以 `--allow-scripts` 明確允許其安裝腳本，其餘一律停用腳本，並清除繼承的 `npm_config_*` 腳本與 prefix 覆寫；Claude Code、Codex 與 Copilot 沒有 npm 時，先把 Node.js 官方版本放進資料夾，核對過檢查碼）、官方腳本（bash，或 Windows 上的 PowerShell 或 Git Bash，以那個資料夾當家目錄）或 uv（缺少時先裝進資料夾）（CLI_RECIPES），在背景安裝、確認能執行、拿掉它在資料夾外留下指向資料夾的連結（Windows 上則把使用者的 PATH 還原成腳本執行前的樣子），能在原處更新（新版能執行前把資料夾移到旁邊，不能執行就移回來；被換下的那份留著供退回，退回時放回它並刪掉較新的那份），也能再移除
     cliReplacing.ts        設定正在替換程式的 CLI（更新，或換回保留的那份）：替換期間不會用它開始執行
     sandboxSetup.ts        agent 的作業系統沙箱在這台電腦上缺什麼（用套件管理工具裝的 Linux 套件、Ubuntu 給 bwrap 的 AppArmor 設定檔、桌面 app 給 Harness Relay 自己沙箱用的 Node.js），以系統管理員權限（root、sudo -n、pkexec）執行一次固定的腳本來安裝，不行時給出要自己執行的指令
     gitInstall.ts          依使用者要求安裝 Git，使用 Apple 命令列工具、WinGet，或與沙箱設定共用的 Linux 套件安裝程式
@@ -261,7 +261,7 @@ src/
     handoffs.css           這些卡片，以及設定 →「密鑰與固定指令」的樣式
     handover.ts            交出瀏覽器的純邏輯（HandoverCard）：畫面串流的座標與按鍵、網頁的主機
     computer.ts            電腦面板的純邏輯（ComputerPanel）：按鍵變成什麼、點擊、連按兩下或拖曳、滾輪的行數、合併的輸入、串流的事件、Cua 檢視器能在哪裡開
-    backends.ts            設定 → 成員 → 模型連線：端點表單的純邏輯（從名稱產生 id、選取或手動輸入的模型 ID、每個模型輸入的上下文長度與輸出上限、表單的問題）
+    backends.ts            設定 → 成員 → 模型連線：端點表單的純邏輯（從名稱產生 id、選取或手動輸入的模型 ID、每個模型輸入的上下文長度與輸出上限、表單的問題，以及選取端點模型時是否顯示忽略上下文長度提示）
     labs.ts                設定 → 進階 → 實驗室：它的純邏輯（子模型能用的模型連線、能透過哪些 CLI 帳號問與它們的模型、模型欄位的建議、儲存時送出什麼或為什麼還不能存、有沒有東西可存）
     memberLimits.ts        團隊編輯器中成員自己的上限：哪些 CLI 有、它的單位與範圍、讀取輸入的值
     budget.ts              軟預算表單草稿、驗證與標記格式（`components/BudgetFields.tsx`：`BudgetFields`、`BudgetBadge`）
@@ -1133,7 +1133,7 @@ Harness Relay 在 `bend/` 用 Bend 2 建模十一個範圍：權限（包括誰�
 **哪些改動必須補上或更新 Bend：**
 
 - 權限等級、「替我核准」規則、`allowRules`、沙箱強制條件、受保護資料夾（執行讀得到哪些登入資料夾：`run_may_read_sign_in_folder`）或 worktree 隔離（`bend/permissions.bend`、`bend/projects.bend`）。
-- 每個 agent CLI 帳號的執行拿到伺服器環境變數的哪些，以及 Claude Code 回合連到哪個模型供應商（`bend/security.bend` 的 `account_env_keeps`、`endpoint_turn_switch`）；CLI 版本守不住的成員上限（`bend/features.bend` 的 `copilot_turn_starts`）。
+- 每個 agent CLI 帳號的執行拿到伺服器環境變數的哪些、Claude Code 回合連到哪個模型供應商、Copilot 的 BYOK 端點環境變數隔離、npm CLI 安裝程式的腳本白名單與環境變數清除，以及端點上下文長度提示（`bend/security.bend` 的 `account_env_keeps`、`endpoint_turn_switch`、`copilot_endpoint_keeps_inherited`、`npm_install_script_policy`、`installer_env_keeps`、`endpoint_context_warning_shown`）；CLI 版本守不住的成員上限（`bend/features.bend` 的 `copilot_turn_starts`）。
 - HTTP 登入／Host／Origin／JSON／`BROWSER_LOADS` 閘門、推播／OAuth／webhook 驗證、固定指令釘選與密鑰、密鑰掃描與遮蔽，或路徑／`.git`／符號連結隔離（`bend/security.bend`、`bend/projects.bend`）。
 - Harness Relay 自行產生的訊息來源（`scheduled`、`job`、`autoFix`、`taskWake`、`suggested`）、`byUser`／`userMessages` 規則，或連續喚醒／重試／自動修復上限（`bend/permissions.bend`、`bend/projects.bend`、`bend/orchestrator.bend`、`bend/automations.bend`）。
 - 多實體狀態機、專案的加入方式與 `confirmTask` 移動界線、lead 自動分類與重新整理的限制、使用者與 agent 的擁有權不變量（`task_purpose`、卡片 `notes`、長期記憶筆記）、原子還原與先驗證再產生副作用的保證、回合排程／引導／佇列／暫停／`<steps>`／`[PASS]` 規則、團隊檢查狀態與設定閘門，或通知／發布轉換規則（`bend/projects.bend`、`bend/orchestrator.bend`、`bend/checks.bend`、`bend/features.bend`）。

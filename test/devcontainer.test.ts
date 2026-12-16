@@ -96,7 +96,8 @@ const INSTALLERS = [
   'https://antigravity.google/cli/install.sh',
   'https://dev.meta.ai/install.sh',
 ];
-const NPM_INSTALL = 'npm install -g @anthropic-ai/claude-code @openai/codex @github/copilot';
+const NPM_INSTALL =
+  'npm install -g --ignore-scripts=false --strict-allow-scripts=false --dangerously-allow-all-scripts=false --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code @openai/codex @github/copilot';
 
 /**
  * Stand-ins for what setup.sh runs, each noting its arguments in `STUB_CALLS`:

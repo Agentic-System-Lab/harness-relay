@@ -562,8 +562,8 @@
             <h3 id="context-windows">你自己模型的上下文長度</h3>
             <p>
               在<b>上下文長度與輸出上限</b>底下，你在端點勾選的每個模型都有一次能容納的 token 數，以及一次回答最多的 token 數。
-              <b>儲存</b>時會從伺服器讀取上下文長度（vLLM 與 llama.cpp 會回報）；你填的數字優先。開源成員會依它在小模型的上下文填滿之前就壓縮對話，
-              也讓很長的工具結果不超過它。
+              <b>儲存</b>時會從伺服器讀取上下文長度（vLLM 與 llama.cpp 會回報）；你填的數字優先。OpenCode、Goose、Pi、OpenHands、Claude Code、Codex、Grok 與
+              GitHub Copilot 會依它在上下文填滿之前就壓縮對話並守住上限；Cline 在 ACP 下無法壓縮對話，不會套用這項設定，替它選端點模型時選單會顯示提示。
             </p>
             <figure class="doc-figure">
               <img

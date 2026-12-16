@@ -17,10 +17,14 @@ import { codexProfile } from '../src/server/agents/codex';
 import { CLINE_SUBAGENT_TOOLS, clineGlobalSettings } from '../src/server/agents/cline';
 import {
   COPILOT_CREDIT_LIMIT_FROM,
+  COPILOT_PROVIDER_VARS,
+  copilotEnv,
   copilotPermissionDecision,
   copilotProtectedPaths,
   copilotTurnStarts,
 } from '../src/server/agents/copilot';
+import { CLI_RECIPES, installerEnv, npmInstallArgs } from '../src/server/cliInstall';
+import { showsEndpointContextWarning } from '../src/web/backends';
 import { runProtectedPaths, runners } from '../src/server/agents/index';
 import { versionBefore } from '../src/shared/cliVersions';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
@@ -62,6 +66,8 @@ import {
   type TaskEvidenceKind,
   type TaskUndone,
   STOP_HELD,
+  ENDPOINT_CONTEXT_IGNORED,
+  endpointContextIgnored,
 } from '../src/shared/types';
 import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
 import { previewFrameError, previewFrameSelect, startsByItself } from '../src/web/appPreview';
@@ -4656,6 +4662,91 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       );
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks Bend npm CLI installer script policy, Copilot BYOK isolation, and endpoint context warnings against real TS code', async () => {
+    const secMod = await load('security');
+
+    // 1. npm CLI installer script policy (`CLI_RECIPES` + `npmInstallArgs`).
+    for (const [provider, recipe] of Object.entries(CLI_RECIPES)) {
+      if (recipe.method !== 'npm') continue;
+      const hasAllow = Boolean(recipe.allowScripts?.length);
+      const policy = secMod.npm_install_script_policy!(hasAllow);
+      const args = npmInstallArgs([], '/tmp/cli', '/tmp/cache', recipe);
+      expect(args, provider).toContain('--strict-allow-scripts=false');
+      expect(args, provider).not.toContain('--dangerously-allow-all-scripts');
+      expect(args, provider).not.toContain('--dangerously-allow-all-scripts=true');
+      if (hasAllow) expect(args, provider).toContain('--dangerously-allow-all-scripts=false');
+      const allowedList = args.filter((a) => a.startsWith('--allow-scripts=')).map((a) => a.slice('--allow-scripts='.length));
+      const allowedSet = new Set(allowedList);
+      const ignoresAll = args.includes('--ignore-scripts');
+      const exactAllowlist = hasAllow
+        ? allowedSet.size === recipe.allowScripts!.length && recipe.allowScripts!.every((pkg) => allowedSet.has(pkg))
+        : allowedSet.size === 0;
+      expect(exactAllowlist, `${provider} exactAllowlist`).toBe(true);
+      const allowsOwn = hasAllow && !ignoresAll && recipe.allowScripts!.every((pkg) => allowedSet.has(pkg));
+      const allowsUnlisted = !ignoresAll && allowedList.some((pkg) => !recipe.allowScripts?.includes(pkg));
+      expect(allowsOwn, `${provider} own`).toBe(secMod.npm_script_runs_for!(policy, true));
+      expect(allowsUnlisted, `${provider} unlisted`).toBe(secMod.npm_script_runs_for!(policy, false));
+      expect(ignoresAll, `${provider} ignoresAll`).toBe(!hasAllow);
+    }
+
+    // 2. `installerEnv()` strips nesting markers, npm lifecycle vars, and npm script/prefix overrides.
+    const sampleInstallerEnv: Record<string, { value: string; kind: string }> = {
+      CLAUDECODE: { value: '1', kind: 'InstallerNesting' },
+      npm_lifecycle_event: { value: 'start', kind: 'InstallerNpmLifecycle' },
+      npm_config_prefix: { value: '/bad', kind: 'InstallerNpmScriptOrPrefixOverride' },
+      npm_config_ignore_scripts: { value: 'true', kind: 'InstallerNpmScriptOrPrefixOverride' },
+      NPM_CONFIG_IGNORE_SCRIPTS: { value: 'true', kind: 'InstallerNpmScriptOrPrefixOverride' },
+      npm_config_strict_allow_scripts: { value: 'true', kind: 'InstallerNpmScriptOrPrefixOverride' },
+      npm_config_allow_scripts: { value: 'evil-pkg', kind: 'InstallerNpmScriptOrPrefixOverride' },
+      npm_config_dangerously_allow_all_scripts: { value: 'true', kind: 'InstallerNpmScriptOrPrefixOverride' },
+      npm_config_registry: { value: 'https://registry.example', kind: 'InstallerPlainVar' },
+      PATH: { value: '/usr/bin', kind: 'InstallerPlainVar' },
+    };
+    const rawEnv = Object.fromEntries(Object.entries(sampleInstallerEnv).map(([k, v]) => [k, v.value]));
+    const cleaned = installerEnv(rawEnv);
+    for (const [k, { kind }] of Object.entries(sampleInstallerEnv)) {
+      expect(Object.hasOwn(cleaned, k), k).toBe(secMod.installer_env_keeps!({ $: kind }));
+    }
+
+    // 3. `copilotEnv()` clears every inherited `COPILOT_PROVIDER_*` (including unlisted and mixed-case) and `COPILOT_MODEL` on endpoint runs.
+    const extraByokVars = ['COPILOT_PROVIDER_FUTURE_FLAG', 'copilot_provider_max_prompt_tokens', 'copilot_model'] as const;
+    const allInheritedByokKeys = [...COPILOT_PROVIDER_VARS, ...extraByokVars];
+    const inheritedByok = Object.fromEntries(allInheritedByokKeys.map((k) => [k, `inherited-${k}`]));
+    const endpoint = {
+      id: 'lab/qwen',
+      model: 'qwen',
+      endpoint: { id: 'lab', name: 'Lab', baseUrl: 'http://127.0.0.1:11434/v1', models: ['qwen'] },
+    };
+    const epEnv = copilotEnv({ ...inheritedByok, PATH: '/usr/bin' }, '/run', [], endpoint);
+    for (const k of allInheritedByokKeys) {
+      const keptInherited = epEnv[k] === `inherited-${k}`;
+      const cls =
+        k === 'COPILOT_PROVIDER_BASE_URL' || k === 'COPILOT_PROVIDER_TYPE' || k === 'COPILOT_PROVIDER_WIRE_API' || k === 'COPILOT_MODEL'
+          ? 'CopilotByokSetByRun'
+          : 'CopilotByokOther';
+      expect(keptInherited, k).toBe(secMod.copilot_endpoint_keeps_inherited!({ $: cls }));
+    }
+    expect(epEnv.PATH === '/usr/bin').toBe(secMod.copilot_endpoint_keeps_inherited!({ $: 'CopilotNonByok' }));
+
+    // 4. `showsEndpointContextWarning()` matches Bend's `endpoint_context_warning_shown` across every provider.
+    for (const p of PROVIDERS) {
+      const catalog = {
+        provider: p,
+        models: [
+          { id: 'openai/gpt-5', label: 'GPT-5' },
+          { id: 'lab/qwen', label: 'qwen', ...(isOpenProvider(p) ? {} : { endpoint: 'lab' }) },
+        ],
+        fetchedAt: 0,
+      };
+      const ignores = endpointContextIgnored(p);
+      expect(ENDPOINT_CONTEXT_IGNORED.includes(p), p).toBe(ignores);
+      expect(showsEndpointContextWarning(catalog, 'lab/qwen'), `${p} endpoint`).toBe(secMod.endpoint_context_warning_shown!(ignores, true));
+      expect(showsEndpointContextWarning(catalog, 'openai/gpt-5'), `${p} non-endpoint`).toBe(
+        secMod.endpoint_context_warning_shown!(ignores, false),
+      );
     }
   });
 });

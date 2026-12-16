@@ -157,9 +157,11 @@ export type CliRecipe =
   /**
    * `command`: the program the package links in the prefix's `bin` folder (on Windows, its `.cmd` in
    * the prefix); `withNode`: without npm on the PATH, Node.js's own build goes into the folder first
-   * (`nodeBuildFor`), and its npm installs the package.
+   * (`nodeBuildFor`), and its npm installs the package; `allowScripts`: exact package names whose own
+   * install scripts are required (npm 12 blocks install scripts by default, and packages without this
+   * run with `--ignore-scripts`).
    */
-  | { method: 'npm'; package: string; command: string; withNode?: true }
+  | { method: 'npm'; package: string; command: string; withNode?: true; allowScripts?: readonly string[] }
   /**
    * `command`: the program `uv tool install` links in its bin folder; `windowsPython`: the Python it
    * runs on, on Windows; `with`: packages it needs that its own do not ask for (`uvInstallArgs`).
@@ -194,7 +196,14 @@ export const UV_INSTALLERS: Record<'posix' | 'windows', ScriptInstaller> = {
 
 /** How each CLI is installed (see the top of this file). */
 export const CLI_RECIPES: Record<Provider, CliRecipe> = {
-  claude: { method: 'npm', package: `@anthropic-ai/claude-code@${CHECKED_VERSIONS.claude}`, command: 'claude', withNode: true },
+  claude: {
+    method: 'npm',
+    package: `@anthropic-ai/claude-code@${CHECKED_VERSIONS.claude}`,
+    command: 'claude',
+    withNode: true,
+    // Its postinstall (`install.cjs`) replaces the placeholder stub with its platform native binary.
+    allowScripts: ['@anthropic-ai/claude-code'],
+  },
   codex: { method: 'npm', package: `@openai/codex@${CHECKED_VERSIONS.codex}`, command: 'codex', withNode: true },
   // Its program in ~/.grok/downloads, linked (on Windows copied) into GROK_BIN_DIR.
   grok: {
@@ -251,7 +260,13 @@ export const CLI_RECIPES: Record<Provider, CliRecipe> = {
       env: (dir) => ({ MUSE_INSTALL_DIR: join(dir, 'bin'), MUSE_NO_MODIFY_PATH: '1' }),
     },
   },
-  opencode: { method: 'npm', package: `opencode-ai@${CHECKED_VERSIONS.opencode}`, command: 'opencode' },
+  opencode: {
+    method: 'npm',
+    package: `opencode-ai@${CHECKED_VERSIONS.opencode}`,
+    command: 'opencode',
+    // Its postinstall (`postinstall.mjs`) replaces the placeholder stub with its platform native binary.
+    allowScripts: ['opencode-ai'],
+  },
   // Goose's own installer, of the version checked (Homebrew's formula would go outside the folder);
   // on Windows the same script, which supports Git for Windows' bash, makes `goose.exe`.
   goose: {
@@ -260,7 +275,13 @@ export const CLI_RECIPES: Record<Provider, CliRecipe> = {
     posix: { url: GOOSE_SCRIPT, shell: 'bash', bin: ['bin', 'goose'], env: gooseEnv, programs: ['bzip2'] },
     windows: { url: GOOSE_SCRIPT, shell: 'bash', bin: ['bin', 'goose.exe'], env: gooseEnv },
   },
-  cline: { method: 'npm', package: `cline@${CHECKED_VERSIONS.cline}`, command: 'cline' },
+  cline: {
+    method: 'npm',
+    package: `cline@${CHECKED_VERSIONS.cline}`,
+    command: 'cline',
+    // Its postinstall (`postinstall.mjs`) caches its platform binary at `bin/.cline` and shields hub discovery.
+    allowScripts: ['cline'],
+  },
   // On Windows on the x64 Python 3.12 (the only one it runs on), also on Arm: some of its packages
   // (tiktoken) have no wheels for Windows on Arm, and building them takes Rust. Windows runs it
   // emulated there; on an x64 computer it is the Python uv would pick anyway.
@@ -325,10 +346,10 @@ export function uvInstallArgs(r: Extract<CliRecipe, { method: 'uv' }>, platform:
  * The Node.js `withNode` recipes install with when npm is not on the PATH: a release of its current
  * long-term support line, from nodejs.org, checked against these SHA-256 checksums (its release's
  * `SHASUMS256.txt`, whose signature by a Node.js releaser was checked). To move to a newer release,
- * change both, from that release's `SHASUMS256.txt` once its signature checks. Its npm (11.21) runs a
- * package's install scripts, warning only that `allowScripts` does not cover them yet: Claude Code's
- * postinstall puts its native binary in place of a stub that only says it is missing, so check that
- * a newer npm still does before moving to it.
+ * change both, from that release's `SHASUMS256.txt` once its signature checks. `npmInstallArgs()`
+ * passes `--allow-scripts=<pkg>` for recipes whose postinstall is required (`allowScripts`, such as
+ * Claude Code's and OpenCode's native binary install) and `--ignore-scripts` for all others, so both
+ * npm 11 and npm 12+ install cleanly.
  */
 export const NODE_VERSION = '26.15.0';
 const NODE_SHA256: Readonly<Record<string, string>> = {
@@ -395,11 +416,53 @@ export function folderNpm(dir: string, platform: NodeJS.Platform): { bin: string
 const scriptCommand = (s: ScriptInstaller) => (s.shell === 'powershell' ? `irm ${s.url} | iex` : `curl -fsSL ${s.url} | bash`);
 
 /**
+ * `npm`'s arguments for installing an npm recipe into `dir`:
+ * - Always passes `--strict-allow-scripts=false` so a user's `strict-allow-scripts=true` in `~/.npmrc`
+ *   neither aborts on unrelated transitive deps nor triggers npm 11/12's pre-flight `lstat(<prefix>/lib)` failure.
+ * - Recipes with `allowScripts` (packages whose own postinstall puts their native binary in place) pass
+ *   `--ignore-scripts=false`, `--dangerously-allow-all-scripts=false` (so `~/.npmrc` cannot bypass the
+ *   allowlist), and `--allow-scripts=<pkg>` for only those packages.
+ * - Recipes without `allowScripts` pass `--ignore-scripts` so no transitive dependency script runs.
+ */
+export function npmInstallArgs(
+  npmArgs: readonly string[],
+  dir: string,
+  cache: string,
+  recipe: Extract<CliRecipe, { method: 'npm' }>,
+): string[] {
+  const scripts = recipe.allowScripts?.length
+    ? [
+        '--ignore-scripts=false',
+        '--strict-allow-scripts=false',
+        '--dangerously-allow-all-scripts=false',
+        ...recipe.allowScripts.map((name) => `--allow-scripts=${name}`),
+      ]
+    : ['--strict-allow-scripts=false', '--ignore-scripts'];
+  return [
+    ...npmArgs,
+    'install',
+    '--global',
+    '--prefix',
+    dir,
+    '--cache',
+    cache,
+    '--no-audit',
+    '--no-fund',
+    '--no-update-notifier',
+    ...scripts,
+    recipe.package,
+  ];
+}
+
+/**
  * What an install runs on `platform`, as one would type it; `withUv`: uv's own installer first (uv is
  * not on the PATH); `node`: Node.js's build first, for its npm (npm is not on the PATH).
  */
 export function installCommand(r: CliRecipe, platform: NodeJS.Platform = process.platform, withUv = false, node?: NodeBuild): string {
-  if (r.method === 'npm') return `${node ? `curl -fsSLO ${node.url}; tar -xf ${node.file}; ` : ''}npm install -g ${r.package}`;
+  if (r.method === 'npm') {
+    const allow = r.allowScripts?.length ? ` ${r.allowScripts.map((name) => `--allow-scripts=${name}`).join(' ')}` : '';
+    return `${node ? `curl -fsSLO ${node.url}; tar -xf ${node.file}; ` : ''}npm install -g${allow} ${r.package}`;
+  }
   if (r.method === 'uv') {
     const uv = withUv ? uvInstallerFor(platform) : undefined;
     return `${uv ? `${scriptCommand(uv)}; ` : ''}uv ${uvInstallArgs(r, platform).join(' ')}`;
@@ -478,8 +541,10 @@ const uvDirs = (home: string, platform: NodeJS.Platform) =>
 const SYSTEM_DIRS = ['/usr/bin', '/bin'];
 
 /** Variables of the server's environment no installer is given: Claude Code's nesting markers, and npm's own of the run that started the server (`npm start`). */
-const NOT_FOR_INSTALLERS =
-  /^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_PID|AI_AGENT|npm_lifecycle_.*|npm_package_.*|npm_config_(local_prefix|global_prefix|prefix)|INIT_CWD)$/;
+const NOT_FOR_INSTALLERS = /^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_PID|AI_AGENT|npm_lifecycle_.*|npm_package_.*|INIT_CWD)$/;
+/** npm config environment variables (case-insensitive in npm) that would redirect the prefix or override the recipe's install-script policy. */
+const NPM_CONFIG_OVERRIDES =
+  /^npm_config_(local_prefix|global_prefix|prefix|ignore_scripts|strict_allow_scripts|allow_scripts|dangerously_allow_all_scripts)$/i;
 
 /** Variables that would move a maker's installer out of the folder it is given as its home. */
 const HOME_MOVERS = ['ZDOTDIR', 'CURSOR_CONFIG_DIR', 'GROK_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'COPILOT_HOME', 'BASH_ENV', 'ENV'];
@@ -487,7 +552,7 @@ const HOME_MOVERS = ['ZDOTDIR', 'CURSOR_CONFIG_DIR', 'GROK_HOME', 'CODEX_HOME', 
 /** The environment an installer starts from: the server's, without what is not for it. */
 export function installerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(env)) if (!NOT_FOR_INSTALLERS.test(k)) out[k] = v;
+  for (const [k, v] of Object.entries(env)) if (!NOT_FOR_INSTALLERS.test(k) && !NPM_CONFIG_OVERRIDES.test(k)) out[k] = v;
   out.NO_COLOR = '1';
   return out;
 }
@@ -1489,23 +1554,12 @@ export class CliInstaller {
       }
       // Its cache (and the logs it writes there) in the folder, not the user's `~/.npm`.
       const cache = join(dir, INSTALL_CACHE, 'npm');
-      const args = [
-        ...npm.args,
-        'install',
-        '--global',
-        '--prefix',
-        dir,
-        '--cache',
-        cache,
-        '--no-audit',
-        '--no-fund',
-        '--no-update-notifier',
-        recipe.package,
-      ];
+      const args = npmInstallArgs(npm.args, dir, cache, recipe);
       // npm's folder first on the PATH: the Node beside it runs npm's script (`#!/usr/bin/env node`),
       // and the packages' install scripts, also when that folder is not on the PATH (Homebrew's).
       const env = pathFirst(base, nodeDir!, this.host.platform);
-      await this.step(job, `npm install -g --prefix ${dir} ${recipe.package}`, { bin: npm.bin, args, env, cwd: dir });
+      const allow = recipe.allowScripts?.length ? ` ${recipe.allowScripts.map((name) => `--allow-scripts=${name}`).join(' ')}` : '';
+      await this.step(job, `npm install -g --prefix ${dir}${allow} ${recipe.package}`, { bin: npm.bin, args, env, cwd: dir });
       return;
     }
     const { platform } = this.host;

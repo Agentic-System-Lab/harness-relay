@@ -2303,6 +2303,11 @@ p {
   margin-top: 2px;
 }
 
+.model-picker-note {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 /* In narrow member cards, each model field uses its own row. */
 .agent-card .model-picker {
   grid-template-columns: minmax(0, 1fr);

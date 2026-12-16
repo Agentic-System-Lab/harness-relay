@@ -594,6 +594,8 @@ export const en: Messages = {
     effort: 'Reasoning effort',
     latest: 'latest',
     endpointModels: 'Your own endpoints (Settings → Members → Model connections)',
+    endpointContextIgnored: (name) =>
+      `${name} does not use this endpoint's context window (it cannot compact over ACP). For a model with a short window, use another member.`,
   },
 
   chat: {
@@ -4727,7 +4729,7 @@ export const en: Messages = {
         goose:
           'Runs as goose acp. In Read-only and Allow file changes, Goose asks Harness Relay about every tool call; it reads files with its shell, and in read-only plain reading commands (cat, ls, rg…) run without asking. Full access uses its auto mode.',
         cline:
-          "Cline runs over ACP (cline --acp) and asks Harness Relay about every tool call: reading and searching run as the permission allows, everything else follows the permission or asks you. When you decline a call, Cline's model only sees its own fixed \"user rejected\" text; your note is shown in the chat. It loads the project's AGENTS.md, .clinerules, .cline/rules, skills, hooks and plugins (hooks and plugins run code), and the skills in your home folder's ~/.agents. Usage is read from Cline's session record.",
+          "Cline runs over ACP (cline --acp) and asks Harness Relay about every tool call: reading and searching run as the permission allows, everything else follows the permission or asks you. When you decline a call, Cline's model only sees its own fixed \"user rejected\" text; your note is shown in the chat. It loads the project's AGENTS.md, .clinerules, .cline/rules, skills, hooks and plugins (hooks and plugins run code), and the skills in your home folder's ~/.agents. Usage is read from Cline's session record. It cannot compact over ACP and does not use a custom endpoint's context window.",
         openhands:
           "Each OpenHands run gets settings of its own from Harness Relay (model, effort, role briefing) and never reads your ~/.openhands; its downloads of public skills from GitHub and of LiteLLM's price list are turned off. Below full access it asks about every action, and its subagents (the task tool), which run commands without asking, are not offered. The project's AGENTS.md, .agents/skills and .openhands/hooks.json always load and cannot be turned off.",
         pi: "Pi does not ask about permissions by itself: below full access, Harness Relay's gate extension asks before each of its tool calls (MCP tools too), and a refusal's reason, with your note, goes to the model. In read-only it has only reading tools (and the tool library's MCP tools). It loads every AGENTS.md / CLAUDE.md from the folder up; its own skills, extensions and a project's .pi folder are never loaded.",
@@ -4778,7 +4780,7 @@ export const en: Messages = {
       forgotten: (id) => `Forgot "${id}"`,
       limitsTitle: 'Context windows and output limits',
       limitsHint:
-        "How many tokens each model can hold at once (its context window, the answer's included), and the most one answer may have. Save reads the context window from the server where it reports one (vLLM and llama.cpp do); a number you type wins. The open-source members compact their conversation in time with it, and the RLM sub-model's questions stay within it.",
+        "How many tokens each model can hold at once (its context window, the answer's included), and the most one answer may have. Save reads the context window from the server where it reports one (vLLM and llama.cpp do); a number you type wins. OpenCode, Goose, Pi, OpenHands, Claude Code, Codex, Grok and GitHub Copilot apply it, and the RLM sub-model's questions stay within it; Cline cannot compact over ACP and does not use it.",
       contextWindow: 'Context window (tokens)',
       outputLimit: 'Output limit (tokens)',
       fromServer: (n) => `${n} (from the server)`,

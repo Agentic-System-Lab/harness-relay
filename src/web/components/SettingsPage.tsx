@@ -1743,6 +1743,7 @@ function AccountDefaults({
           catalog={catalog}
           model={model}
           effort={effort}
+          inheritedModel={catalog?.cliDefaultModel ?? ''}
           onChange={(v) => {
             setModel(v.model);
             setEffort(v.effort);
@@ -1986,6 +1987,7 @@ function OpenAgentCard({
             catalog={catalog}
             model={model}
             effort={effort}
+            inheritedModel={catalog?.cliDefaultModel ?? ''}
             onChange={(v) => {
               setModel(v.model);
               setEffort(v.effort);

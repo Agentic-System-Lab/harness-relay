@@ -752,6 +752,58 @@ test.describe('settings', () => {
     expect(saved?.limits).toEqual({ [first]: { context: 16384, output: 2048 }, [second]: { reported: { context: 32768 } } });
   });
 
+  test.describe('endpoint context window warning', () => {
+    withClis('cline', 'copilot');
+
+    test('warns in the model picker when picking an endpoint model for Cline (not Copilot), with no overflow across viewports', async ({
+      page,
+      relay,
+    }) => {
+      const endpointModel = `e2e/${relay.fakeEndpoint.models[0]}`;
+      await page.goto(relay.base + '/#/settings/backends');
+      const backends = page.locator('#settings-backends');
+      await backends.locator('summary', { hasText: 'Custom endpoints' }).click();
+      await backends.getByRole('button', { name: 'Edit' }).first().click();
+      await backends.locator('summary', { hasText: 'Context windows and output limits' }).click();
+      await expect(backends).toContainText('Cline cannot compact over ACP and does not use it');
+
+      await page.goto(relay.base + '/#/settings/cline');
+      const cline = page.locator('#settings-cline');
+      await cline.locator('summary', { hasText: 'Default model and reasoning effort' }).click();
+      const select = cline.getByRole('combobox', { name: 'Model', exact: true });
+      await select.selectOption(endpointModel);
+      const note = cline.locator('.model-picker-note');
+      await expect(note).toBeVisible();
+      await expect(note).toContainText("Cline does not use this endpoint's context window (it cannot compact over ACP).");
+
+      for (const width of [320, 390, 768, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await expect(note).toBeVisible();
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow, `width ${width}`).toBeLessThanOrEqual(0);
+      }
+
+      // Save Cline's endpoint default, then confirm clearing back to "No default" hides the note immediately (even before Save),
+      // while Lead member inherits Cline's saved endpoint default and shows the note.
+      await cline.locator('details.sub').first().getByRole('button', { name: 'Save', exact: true }).click();
+      await expect(cline.locator('details.sub > summary').first()).toContainText(endpointModel);
+      await select.selectOption('');
+      await expect(note).toHaveCount(0);
+
+      const lead = page.locator('#settings-lead');
+      await lead.getByRole('radio', { name: 'Cline', exact: true }).click();
+      await expect(lead.locator('.model-picker-note')).toBeVisible();
+      await expect(lead.locator('.model-picker-note')).toContainText("Cline does not use this endpoint's context window");
+
+      // Copilot uses the endpoint's context window and shows no warning.
+      await page.goto(relay.base + '/#/settings/copilot');
+      const copilot = page.locator('#settings-copilot');
+      await copilot.locator('summary', { hasText: 'Default model and reasoning effort' }).click();
+      await copilot.getByRole('combobox', { name: 'Model', exact: true }).selectOption(endpointModel);
+      await expect(copilot.locator('.model-picker-note')).toHaveCount(0);
+    });
+  });
+
   test('settings subheadings stay close to the first field or description on desktop and phone', async ({ page, relay }) => {
     await relay.api('/api/backends/endpoints/e2e', { method: 'DELETE', body: {} });
     await page.goto(relay.base + '/#/settings/backends');

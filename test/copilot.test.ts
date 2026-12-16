@@ -46,6 +46,8 @@ import {
   copilotToollessReply,
   copilotStartsSomething,
   copilotEffortRefusal,
+  COPILOT_PROVIDER_VARS,
+  copilotEndpointLimitsEnv,
   copilotEnv,
   copilotExitCode,
   copilotHome,
@@ -995,7 +997,15 @@ describe("Copilot's home and settings for one run", () => {
     const home = join('/', 'home', 'u');
     expect(
       copilotEnv(
-        { COPILOT_PROVIDERS_CONFIG: '/p.json', COPILOT_PROVIDER_HEADERS: 'X: 1', COPILOT_MODEL: 'old' },
+        {
+          COPILOT_PROVIDERS_CONFIG: '/p.json',
+          COPILOT_PROVIDER_HEADERS: 'X: 1',
+          COPILOT_PROVIDER_MAX_PROMPT_TOKENS: '999',
+          COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: '111',
+          COPILOT_PROVIDER_VISION: 'true',
+          COPILOT_PROVIDER_AZURE_API_VERSION: '2024-10-21',
+          COPILOT_MODEL: 'old',
+        },
         '/run',
         [],
         endpoint,
@@ -1015,6 +1025,72 @@ describe("Copilot's home and settings for one run", () => {
     expect(
       copilotEnv({ COPILOT_PROVIDER_API_KEY: 'stale' }, '/run', [], { ...endpoint, endpoint: { ...endpoint.endpoint, apiKey: undefined } }),
     ).not.toHaveProperty('COPILOT_PROVIDER_API_KEY');
+    // Unlisted/future `COPILOT_PROVIDER_*` keys and mixed-case Windows keys are also cleared on endpoint runs.
+    const stripped = copilotEnv(
+      {
+        COPILOT_PROVIDER_FUTURE_FLAG: '1',
+        copilot_provider_max_prompt_tokens: '999',
+        copilot_model: 'old-model',
+        COPILOT_PROVIDERS_CONFIG: '/stale.json',
+      },
+      '/run',
+      [],
+      endpoint,
+    );
+    expect(stripped).not.toHaveProperty('COPILOT_PROVIDER_FUTURE_FLAG');
+    expect(stripped).not.toHaveProperty('copilot_provider_max_prompt_tokens');
+    expect(stripped).not.toHaveProperty('copilot_model');
+    expect(stripped).not.toHaveProperty('COPILOT_PROVIDERS_CONFIG');
+    // Non-endpoint runs leave user-configured `COPILOT_PROVIDER_*` variables intact.
+    expect(copilotEnv({ COPILOT_PROVIDER_BASE_URL: 'https://custom.example' }, '/run')).toMatchObject({
+      COPILOT_PROVIDER_BASE_URL: 'https://custom.example',
+    });
+    expect(COPILOT_PROVIDER_VARS).toContain('COPILOT_PROVIDER_MAX_PROMPT_TOKENS');
+    expect(COPILOT_PROVIDER_VARS).toContain('COPILOT_PROVIDER_MAX_OUTPUT_TOKENS');
+  });
+
+  it('writes an endpoint model’s prompt and output token limits to Copilot BYOK variables', () => {
+    const base = {
+      id: 'homelab/gemma4',
+      model: 'gemma4',
+      endpoint: { id: 'homelab', name: 'Homelab', baseUrl: 'http://10.0.0.2:11434/v1', models: ['gemma4'] },
+    };
+    // Without limits: nothing set.
+    expect(copilotEndpointLimitsEnv(base)).toEqual({});
+    // Context window alone: reserves a quarter (capped at 32k) for output and gives the rest to prompt.
+    expect(copilotEndpointLimitsEnv({ ...base, endpoint: { ...base.endpoint, limits: { gemma4: { context: 65536 } } } })).toEqual({
+      COPILOT_PROVIDER_MAX_PROMPT_TOKENS: '49152',
+      COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: '16384',
+    });
+    // Large window: output capped at 32,000.
+    expect(copilotEndpointLimitsEnv({ ...base, endpoint: { ...base.endpoint, limits: { gemma4: { context: 200000 } } } })).toEqual({
+      COPILOT_PROVIDER_MAX_PROMPT_TOKENS: '168000',
+      COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: '32000',
+    });
+    // Explicit output limit: prompt = context - output.
+    const withBoth = { ...base, endpoint: { ...base.endpoint, limits: { gemma4: { context: 32768, output: 4096 } } } };
+    expect(copilotEndpointLimitsEnv(withBoth)).toEqual({
+      COPILOT_PROVIDER_MAX_PROMPT_TOKENS: '28672',
+      COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: '4096',
+    });
+    expect(copilotEnv({}, '/run', [], withBoth)).toMatchObject({
+      COPILOT_PROVIDER_MAX_PROMPT_TOKENS: '28672',
+      COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: '4096',
+    });
+    // Output limit alone: only max output tokens.
+    expect(copilotEndpointLimitsEnv({ ...base, endpoint: { ...base.endpoint, limits: { gemma4: { output: 2048 } } } })).toEqual({
+      COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: '2048',
+    });
+    // Output >= context: omits COPILOT_PROVIDER_MAX_PROMPT_TOKENS rather than emitting a non-positive prompt budget.
+    expect(
+      copilotEndpointLimitsEnv({ ...base, endpoint: { ...base.endpoint, limits: { gemma4: { context: 4096, output: 4096 } } } }),
+    ).toEqual({
+      COPILOT_PROVIDER_MAX_OUTPUT_TOKENS: '4096',
+    });
+    // Synthetic tiny context < 4: never emits `'0'` for max output tokens.
+    expect(copilotEndpointLimitsEnv({ ...base, endpoint: { ...base.endpoint, limits: { gemma4: { context: 3 } } } })).toEqual({
+      COPILOT_PROVIDER_MAX_PROMPT_TOKENS: '3',
+    });
   });
 
   it("gives the default account's runs the skills in ~/.agents/skills, which Copilot reads only in its usual home", () => {
