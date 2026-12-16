@@ -960,18 +960,21 @@ export const zhTW = {
     settings: {
       open: '專案設定',
       intro: (name: string) =>
-        `「${name}」的名稱、目標、檔案權限、怎麼開始與任務人工審核。每一項下面說明改了之後，接下來的任務會怎麼進行。`,
+        `「${name}」的名稱、目標、檔案權限、首席成員審閱、怎麼開始與任務人工審核。每一項下面說明改了之後，接下來的任務會怎麼進行。`,
       nameHelp: '改名不會打斷進行中的任務：各任務的成員從下一回合起看到新名稱。',
       goalHelp:
         '儲存新目標後，首席成員會檢視一次目前的任務分工，提出調整建議等你決定；進行中的任務不會被打斷，成員從下一回合起看到新目標。',
       goalHelpNoTasks: '還沒有任務：首席成員之後規劃任務時照新目標。',
       permissionHelp: '只套用到之後開始的任務；已經開始的任務維持各自的權限。',
+      leadReviewHelp: '只套用到之後開始的任務；已經開始的任務維持各自的審閱設定。',
       startHelp: '改了怎麼開始並儲存後，首席成員會依目前的目標規劃任務；已有任務時，改為提出調整建議等你決定。',
       reviewToAuto: '改成自動往下進行後，正在等你審核的任務都會當作已確認，專案立刻往下進行。',
       reviewToManual: '改成先通知你審核後，從下一個完成的任務起才等你審核；已經完成的任務不受影響。',
       reviewHelp: '只影響之後完成的任務；改成自動往下進行時，正在等你審核的任務都會當作已確認。',
       /** The page's line of what the project's settings are, beside its dates. */
       permissionTerm: '檔案權限',
+      leadReviewTerm: '首席成員審閱',
+      leadReviewValue: { on: '開啟', off: '關閉' } as Record<'on' | 'off', string>,
       reviewTerm: '任務人工審核',
       reviewValue: { manual: '完成後先等你審核', auto: '完成就自動往下進行' } as Record<'manual' | 'auto', string>,
       saveFailed: (reason: string) => `沒能儲存：${reason}`,

@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 68 個 spec 檔、851 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 68 個 spec 檔、856 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -79,7 +79,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [需要登入的 MCP 伺服器](#需要登入的-mcp-伺服器) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 自己登入的 MCP 伺服器](../docs/architecture.zh-TW.md#自己登入的-mcp-伺服器) |
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
 | [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 23 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
-| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts) | 39 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
+| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts) | 41 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
 | [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts) | 15 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
@@ -101,7 +101,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 7 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 46 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 47 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -772,11 +772,12 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | --- | --- | --- |
 | [太長、送不出去的訊息會在同一則回覆裡再問一次；卡片寫出原因，並把它寫的內容收起來](specs/task-groups.spec.ts) | Claude Code | 在（透過 API 建立的）專案裡，Hooks 給 Compare 寫了一則約 5,600 字的訊息（`e2e:tasklong=Compare`）；看板只知道一則指名傳送的訊息，也就是重送的短訊息。回覆寫出 Harness Relay 已請 @Claude 重寫；它的卡片有兩行：*Not sent to "Compare": 5,6xx characters, over the 4,000 a message holds (a message is never sent cut)*，接著是 *Sent to "Compare"* 和那則短訊息；回覆的文字裡沒有 `<task-message`。它寫的內容收在 *Show what it wrote (5,6xx characters)* 底下：展開後顯示，最高 260、在框內捲動，頁面不會左右捲動。 |
 | [檢視與套用專案調整建議](specs/project-adjustments.spec.ts) | — | 在任務區查看每項建議並選擇要採用的變更，涵蓋檢視失敗、資料已變動及分頁版本過期時的操作。調整建議也會出現在通知收件匣（琥珀色需要你圓點，點擊會開啟 `#/task/<id>/adjustments` 展開並標為已讀）與 **待我處理**（附 **檢視建議** 按鈕展開並聚焦面板，於 320px 與 1280px 驗證無橫向捲動，略過後即清除）。建議的新任務寫出 *Depends on: Write the summary*，套用後它的那一列也寫出來，伺服器上它依賴那個任務。亦驗證把已有對話、專案資料夾檔案與目標附件的一般群組轉成專案：對話框提醒對話裡的內容可能被其他對話的成員讀到（空群組不提醒），提供先檢視再套用或自行管理（不提供直接開始），確認後打開 `#/task/<id>/adjustments`，首席成員會收到目標、專案資料夾、目標附件與既有對話摘要，並可套用既有任務分工與依賴它的後續新任務；亦驗證空群組與非空群組選擇自行管理時不會觸發規劃／檢視，且初始檢視失敗後按重試會保留 `initial: true`。 |
-| [新專案和新對話一樣是一頁，並問任務完成後怎麼往下進行，預設逐一審核](specs/task-review.spec.ts) | — | **新專案** 打開 `#/new-project`，標題 **新專案**，沒有對話框，也不列群組對話會有什麼改變；**更換首席成員 →** 打開設定的首席成員，設定頁的 **返回新專案草稿** 回到原頁，打過的名稱還在。**檔案權限**、**軟預算上限**、**怎麼開始**與**任務人工審核**依序收在預設收合的**更多設定**裡，摘要行顯示權限、已設的軟預算上限、開始方式與審核選項；預設勾選「每個任務完成先通知我審核」並顯示說明；在 390×700 時，按鈕列左端的圓形 ↓ 往下捲動欄位，直到最後一欄露出後消失；「成員可能把自己對話裡的內容寫進專案」的提醒已拿掉；專案以 `review: manual`、`start: manual` 與 `budget: { maxCostUsd: 12 }` 建立。 |
+| [新專案和新對話一樣是一頁，並問任務完成後怎麼往下進行，預設逐一審核](specs/task-review.spec.ts) | — | **新專案** 打開 `#/new-project`，標題 **新專案**，沒有對話框，也不列群組對話會有什麼改變；**更換首席成員 →** 打開設定的首席成員，設定頁的 **返回新專案草稿** 回到原頁，打過的名稱還在。**檔案權限**、**團隊回答後，請首席成員審閱回覆**（預設不勾選）、**軟預算上限**、**怎麼開始**與**任務人工審核**依序收在預設收合的**更多設定**裡，摘要行顯示權限、首席成員審閱設定、已設的軟預算上限、開始方式與審核選項；預設勾選「每個任務完成先通知我審核」並顯示說明；在 390×700 時，按鈕列左端的圓形 ↓ 往下捲動欄位，直到最後一欄露出後消失；「成員可能把自己對話裡的內容寫進專案」的提醒已拿掉；專案以 `leadReview: true`、`review: manual`、`start: manual` 與 `budget: { maxCostUsd: 12 }` 建立。 |
 | [任務完成後等我審核，訊息先保留，確認後才往下進行](specs/task-review.spec.ts) | Claude Code | 在使用者審核的專案（經 API 建立）裡，Schema 指名傳訊息給 API（`e2e:taskmsg=API`）：回覆的卡片寫 *等你審核後送出*，Relay 的說明寫任務在等審核，旁邊有 **確認，往下進行**；看板的 **待我處理** 列出它（*前往審核*），任務列狀態是 *等你審核*，訊息標示保留，API 沒有待讀訊息。從待我處理確認後清單清空，API 開始一回合（*Relay, for project messages 1/3*）；API 自己完成後也等審核，從它的說明確認，說明改寫成已確認。 |
 | [任務的回覆有內容沒傳出去時，在每個能確認的地方，「確認，往下進行」旁邊都會說](specs/task-review.spec.ts) | Claude Code | 在使用者審核的專案裡，Schema 傳訊息給專案沒有的任務（`e2e:taskmsg=Nobody`）：被拒絕，再請它寫一次時假 CLI 回 `[PASS]`。Relay 的說明寫有一項它寫的內容沒有送出或套用、確認後會在沒有它的情況下往下進行；**待我處理**和任務列都在自己的一行說明這件事，也是它們 **確認，往下進行** 的說明，在按鈕上方，320px 也完整顯示。確認後兩處的這行都消失。 |
 | [等待其他任務的規劃任務在關聯圖與列表上都說明，按現在開始就立刻開始](specs/task-review.spec.ts) | Claude Code | 新專案，首席成員的規劃直接開始（`Write the rules`，以及依賴它的 `Build the page`）：規則完成、等使用者審核時，關聯圖上 Build the page 顯示 *等待開始*，它那一列寫 *等你審核「Write the rules」後開始*，對話裡還沒有訊息。按 **現在開始** 會在審核前送出規劃的第一則訊息：那一列與關聯圖不再說它在等，團隊回覆，規則仍在等審核。 |
-| [專案設定和對話的團隊設定一樣是抽屜，一起修改名稱、目標、權限、開始方式與審核](specs/task-review.spec.ts) | — | 頁首在日期旁顯示檔案權限與任務審核；**專案設定** 從側邊打開抽屜（不是置中的對話框），有一句說明，焦點在名稱，每一欄都以修改的影響作為說明（審核那一行一直都在）；打了名稱後按 Esc 會先問，按 **繼續編輯** 留著；沒有修改時「儲存」停用；審核改成自動往下進行時說明切換的後果（role=status）；儲存後頁首顯示新名稱、目標、權限與審核，焦點回到按鈕，專案有新的目標、權限，不再審核。 |
+| [專案設定和對話的團隊設定一樣是抽屜，一起修改名稱、目標、權限、開始方式與審核](specs/task-review.spec.ts) | — | 頁首在日期旁顯示檔案權限、首席成員審閱與任務審核；**專案設定** 從側邊打開抽屜（不是置中的對話框），有一句說明，焦點在名稱，每一欄都以修改的影響作為說明（包含位於檔案權限下方的**團隊回答後，請首席成員審閱回覆**，以及一直都在的審核那一行）；打了名稱後按 Esc 會先問，按 **繼續編輯** 留著；沒有修改時「儲存」停用；審核改成自動往下進行時說明切換的後果（role=status）；儲存後頁首顯示新名稱、目標、權限、首席成員審閱與審核，焦點回到按鈕，專案有新的目標、權限、首席成員審閱，不再審核。 |
+| [啟用首席成員審閱的專案會審閱規劃出的任務並預勾新任務，關閉時不影響既有任務](specs/task-review.spec.ts) | Claude Code | 建立新專案時勾選**團隊回答後，請首席成員審閱回覆**並選擇規劃後直接開始，規劃出的任務會帶 `settings.leadReview: true` 並在團隊回覆後產生首席審閱卡片；點選**新任務**會在更多設定中預先勾選首席成員審閱；在**專案設定**取消勾選並儲存後，已開始的任務維持原審閱設定，之後的新任務則回到預設不勾選。同時驗證**轉成專案**對話框將該選項置於**檔案權限**下方、勾選後按 Esc 會詢問放棄、儲存 `leadReview: true`、改回一般群組再開啟時自動帶入 `keptLeadReview`，以及取消勾選後清除。 |
 | [新專案目標的輸入工具](specs/project-goal.spec.ts) | — | 用模擬麥克風輸入目標，加入檔案、資料夾與已連線的 App，確認目標長度、離開頁面再回來時表單內容還在、重試及儲存結果。 |
 | 搜尋較早的專案訊息並查看前後文 | — | 目前看板的 100 則預覽之外仍能以中文字串或不分大小寫的英文搜尋，依傳送者與收件任務篩選，點選命中項目可查看相鄰訊息，返回後保留查詢。 |
 | 任務等使用者允許指令時列在待我處理，直到做出決定 | Claude Code | 專案任務的成員要求執行指令時，任務顯示 **需要你決定**，**待我處理** 數量為 1 並以任務名稱列出它；它的 **前往決定**（Review decision）連結打開對話，在那裡按 **允許** 後回到看板（不重新載入）就顯示「目前沒有待處理事項」（Nothing to handle）。 |
@@ -1126,6 +1127,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 首頁的標語變小，每一行都不換行，點 logo 會收起側邊欄 | — | 標語小於 22px，英文和中文都是一行，頁面不會左右捲動；在首頁點側邊欄的 **Harness Relay** 會收起側邊欄。 |
 | 觸控裝置上（320px 起）新群組覆蓋新對話，搜尋對話框快速切換對話 | Claude Code | 在手機抽屜裡選**新群組**會覆蓋整個**新對話**列，下方的**搜尋**留在原位（觸控目標皆 ≥ 44px）；點**搜尋**從底部滑出模態對話框，列出**需要你回覆**與**正在進行中**區塊，在 320px、390px 與 768px 皆無橫向捲動且觸控高度 ≥ 44px；點任一對話同時關閉對話框與側邊欄並開啟該對話。 |
 | 有對話在等你決定時，選單按鈕帶琥珀色小點；抽屜寬為螢幕的 85% | Claude Code | 有核准請求在等（`e2e:approve`）時，選單按鈕的名稱是**開啟選單，還有 1 件事等你決定**（Open menu, 1 thing needs your decision），上面有琥珀色小點；抽屜寬度是螢幕的 85%（最多 320px），那個對話的列寫著**需要你決定**；點遮罩會收起抽屜，按**允許**後按鈕回到**開啟選單**，沒有小點。 |
+| 新專案頁的首席成員審閱勾選框位於檔案權限下方，在手機與平板寬度具 44px 觸控高度且無橫向捲動 | — | 於 `#/new-project` 在英文與繁體中文介面展開**更多設定**，確認首席成員審閱勾選框緊鄰**檔案權限**下方與**軟預算上限**上方，在 320px、390px、768px 與 1024px 寬度下觸控列高度 ≥ 44px、標籤與說明文字無重疊且完全無橫向捲動；點擊可正常切換勾選狀態。 |
 
 ## 各 CLI 一覽
 

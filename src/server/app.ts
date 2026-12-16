@@ -1941,6 +1941,7 @@ export function createApp({
       root?: unknown;
       createRoot?: unknown;
       permission?: unknown;
+      leadReview?: unknown;
       review?: unknown;
       start?: unknown;
       budget?: unknown;
@@ -1961,6 +1962,15 @@ export function createApp({
     if (b.task && !(goal ?? group.task?.goal)) throw new HttpError(400, t().taskGoalRequired);
     if (!b.task && b.attachments !== undefined) throw new HttpError(400, t().invalidField('attachments'));
     if (!b.task && b.permission !== undefined) throw new HttpError(400, t().invalidField('permission'));
+    if (!b.task && b.leadReview !== undefined) throw new HttpError(400, t().invalidField('leadReview'));
+    const leadReview =
+      b.leadReview === undefined
+        ? undefined
+        : typeof b.leadReview === 'boolean'
+          ? b.leadReview
+          : (() => {
+              throw new HttpError(400, t().invalidField('leadReview'));
+            })();
     const permission: PermissionLevel | undefined =
       b.permission === undefined
         ? undefined
@@ -2010,6 +2020,7 @@ export function createApp({
       !store.setTaskGroup(group.id, b.task, goal, Date.now(), {
         root,
         permission,
+        leadReview,
         review,
         start,
         ...(b.budget !== undefined ? { budget: budget ?? null } : {}),

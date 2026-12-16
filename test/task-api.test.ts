@@ -1077,6 +1077,62 @@ describe('task groups API', () => {
     expect(store.get(ro.ids[0]!)!.settings.permission).toBe('read-only');
   });
 
+  it('validates and persists project default leadReview and applies it only to tasks started from then on', async () => {
+    const group = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'LeadReviewProj' }));
+    const badRoot = join(root, 'lead-review-bad-root');
+    // Non-boolean leadReview or leadReview on task: false is refused before creating any folder.
+    expect(
+      (await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Ship', root: badRoot, createRoot: true, leadReview: 'yes' }))
+        .status,
+    ).toBe(400);
+    expect(existsSync(badRoot)).toBe(false);
+    expect((await send('PUT', `/api/groups/${group.id}/task`, { task: false, leadReview: true })).status).toBe(400);
+
+    const projectDir = join(root, 'lead-review-proj-root');
+    const saved = await json<ConversationGroup>(
+      await send('PUT', `/api/groups/${group.id}/task`, {
+        task: true,
+        goal: 'Ship with review',
+        root: projectDir,
+        createRoot: true,
+        permission: 'edit',
+        leadReview: true,
+      }),
+    );
+    expect(saved.task?.leadReview).toBe(true);
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).leadReview).toBe(true);
+
+    // Goal-only update preserves leadReview.
+    await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Ship with thorough review' }));
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).leadReview).toBe(true);
+
+    // Planned tasks started in this project inherit leadReview: true.
+    const first = await json<{ ids: string[] }>(
+      await send('POST', `/api/groups/${group.id}/task/plan/start`, {
+        threads: [{ title: 'ReviewedTask', purpose: 'Work with review', message: 'Do the work' }],
+      }),
+    );
+    expect(store.get(first.ids[0]!)!.settings.leadReview).toBe(true);
+
+    // Turning leadReview off affects only subsequent tasks; already-started tasks keep their own setting.
+    const updated = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, leadReview: false }));
+    expect(updated.task?.leadReview).toBeUndefined();
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).leadReview).toBeUndefined();
+    expect(store.get(first.ids[0]!)!.settings.leadReview).toBe(true);
+
+    const second = await json<{ ids: string[] }>(
+      await send('POST', `/api/groups/${group.id}/task/plan/start`, {
+        threads: [{ title: 'UnreviewedTask', purpose: 'Work without review', message: 'Do more work' }],
+      }),
+    );
+    expect(store.get(second.ids[0]!)!.settings.leadReview).toBeUndefined();
+
+    // Re-enabling and demoting preserves keptLeadReview.
+    await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, leadReview: true }));
+    const plain = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: false }));
+    expect(plain.keptLeadReview).toBe(true);
+  });
+
   it('keeps a project’s task review and how it started, refused on a plain group or when unknown, and sends what waited on when it stops asking', async () => {
     const group = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Reviewed' }));
     const path = `/api/groups/${group.id}/task`;

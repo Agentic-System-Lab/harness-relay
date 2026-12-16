@@ -1373,6 +1373,32 @@ a.task-badge span {
   margin-top: 0;
 }
 
+.new-project-more-fields .lead-review,
+.project-settings-drawer .lead-review,
+.task-dialog .lead-review {
+  margin: 0;
+}
+
+.new-project-more-fields .lead-review .check-row,
+.project-settings-drawer .lead-review .check-row,
+.task-dialog .lead-review .check-row {
+  font-weight: 500;
+}
+
+@media (pointer: coarse) {
+  .new-project-more-fields .lead-review,
+  .project-settings-drawer .lead-review,
+  .task-dialog .lead-review {
+    gap: 4px;
+  }
+
+  .new-project-more-fields .lead-review .check-row,
+  .project-settings-drawer .lead-review .check-row,
+  .task-dialog .lead-review .check-row {
+    min-height: 44px;
+  }
+}
+
 /* New project's choice of how it starts: a radio, its label and a line under it, each. */
 .task-start-choice {
   border: 0;

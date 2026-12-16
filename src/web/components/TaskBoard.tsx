@@ -433,6 +433,10 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 <dd>{t.permissions[board.permission ?? 'auto'].label}</dd>
               </div>
               <div>
+                <dt>{k.settings.leadReviewTerm}</dt>
+                <dd>{k.settings.leadReviewValue[board.leadReview ? 'on' : 'off']}</dd>
+              </div>
+              <div>
                 <dt>{k.settings.reviewTerm}</dt>
                 <dd>{k.settings.reviewValue[board.review ?? 'auto']}</dd>
               </div>

@@ -547,11 +547,14 @@ describe('project overview automations & goal copy', () => {
     expect(en.taskGroup.start.review.hint.toLowerCase()).toContain('edit');
   });
 
-  it('autoTeam honors an explicit project permission level', () => {
+  it('autoTeam honors an explicit project permission level and leadReview default', () => {
     expect(autoTeam(['/tmp/p'], true, undefined, false).settings).toMatchObject({ permission: 'edit', approvals: 'auto' });
+    expect(autoTeam(['/tmp/p'], true, undefined, false).settings.leadReview).toBeUndefined();
     expect(autoTeam(['/tmp/p'], true, undefined, false, 'read-only').settings).toMatchObject({ permission: 'read-only' });
     expect(autoTeam(['/tmp/p'], true, undefined, false, 'edit').settings.approvals).toBeUndefined();
     expect(autoTeam(['/tmp/p'], true, undefined, false, 'full').settings).toMatchObject({ permission: 'full' });
+    expect(autoTeam(['/tmp/p'], true, undefined, false, 'auto', true).settings.leadReview).toBe(true);
+    expect(autoTeam(['/tmp/p'], true, undefined, false, 'read-only', false).settings.leadReview).toBeUndefined();
   });
 
   it('restricts group-to-project start choices to review or manual when the group already has conversations', () => {

@@ -5856,6 +5856,7 @@ export class Orchestrator {
       maxHops: 8,
       autoTeam: true,
       autoConfirm: true,
+      ...(task?.leadReview ? { leadReview: true } : {}),
       ...(checks ? { checks: { ...structuredClone(checks), fromDefault: true } } : {}),
     };
     const level = task?.permission ?? 'auto';
