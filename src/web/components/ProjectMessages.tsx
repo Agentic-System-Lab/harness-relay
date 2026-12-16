@@ -3,6 +3,7 @@ import { snippetAround } from '../../shared/search';
 import { TASK_LIMITS, type TaskMessage } from '../../shared/types';
 import { api } from '../api';
 import { useI18n, useT } from '../i18n';
+import { scrollInContainer } from '../scroll';
 import { messageDays, messageParties, messageRows, NO_THREAD, USER_RECIPIENT, searchMessages, type MessageRow } from '../projectMessages';
 import { Highlight } from './Highlight';
 
@@ -59,7 +60,7 @@ export function ProjectMessages({ id, recent, pending, titleOf, children }: Prop
     const target = document.getElementById(nextFocus.current) ?? document.getElementById(searchField);
     nextFocus.current = '';
     target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: 'nearest' });
+    scrollInContainer(target, { block: 'nearest' });
   });
 
   function showResults() {

@@ -16,6 +16,7 @@ import { messageText, speaker } from '../copy';
 import { useT } from '../i18n';
 import { clip, plainLine } from '../plainText';
 import { revealMessage, revealQuote, replyElementId, unfoldReply } from '../review';
+import { prefersReducedMotion, scrollInContainer } from '../scroll';
 import { resolveSideFollowUpThread, threadsForMessage, type SideFollowUpTarget } from '../sideFollowUp';
 import { PROVIDER_COLOR, formatBytes, formatDuration, formatTokens, initials } from '../util';
 import { insertTranscript } from '../voice';
@@ -190,7 +191,7 @@ export function SideFollowUpPanel({
       if (host) unfoldReply(host);
       const mark = host?.querySelector<HTMLElement>(`mark.side-follow-up-mark[data-thread-id="${CSS.escape(thread.id)}"]`);
       if (mark) {
-        mark.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+        scrollInContainer(mark, { behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
         mark.classList.remove('flash');
         requestAnimationFrame(() => {
           mark.classList.add('flash');

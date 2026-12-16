@@ -119,6 +119,15 @@ html {
   touch-action: pan-x pan-y;
 }
 
+/* Inside the app shell, every view scrolls in its own pane (.messages, .conv-list, .page.scroll):
+   clip the root and shell rather than making them scroll containers, so focus, find-in-page,
+   scrollIntoView or an injected node extending past the viewport can never push the app off-screen. */
+html:has(> body > #root > .app),
+body:has(> #root > .app),
+#root:has(> .app) {
+  overflow: clip;
+}
+
 body {
   background: var(--bg);
   color: var(--text);
@@ -315,7 +324,9 @@ p {
 .app {
   display: flex;
   height: 100dvh;
-  overflow: hidden;
+  /* Clip, not hidden: hidden still makes .app a programmatic scroll container whose scrollTop can be
+     shifted off-screen with no scrollbar to recover. */
+  overflow: clip;
   /* viewport-fit=cover (index.html): keep clear of a notch in landscape and a translucent status bar. */
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
 }
@@ -2660,7 +2671,7 @@ details.sub .model-picker {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow: clip;
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
@@ -7797,7 +7808,7 @@ mark.side-follow-up-mark.flash {
   box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: clip;
 }
 
 .tour-head {
@@ -14802,7 +14813,7 @@ mark.side-follow-up-mark:focus-visible {
 
 /* Side follow-up panel (shares the right-hand .app-preview slot). */
 .side-follow-up-panel {
-  overflow: hidden;
+  overflow: clip;
 }
 
 .side-follow-up-panel:focus {

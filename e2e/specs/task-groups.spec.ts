@@ -2153,6 +2153,55 @@ test.describe('projects', () => {
     await expect(docsRow.locator('.task-thread-cards')).toHaveCount(0);
   });
 
+  test('jumping to a card inside an overflowing column scrolls both the column and the project page, never the app shell', async ({
+    page,
+    relay,
+  }) => {
+    const { id, chats } = await projectWithChats(relay, 'NestedScroll', ['Backend']);
+    const titles = ['Todo card 1', 'Todo card 2', 'Todo card 3', 'Todo card 4', 'Todo card 5'];
+    let lastCardId = '';
+    for (const title of titles) {
+      const res = await relay.api<{ id: string }>(`/api/groups/${id}/task/cards`, {
+        body: { title, status: 'todo', threadId: chats.Backend! },
+      });
+      lastCardId = res.id;
+    }
+
+    await page.setViewportSize({ width: 1280, height: 640 });
+    await page.goto(`${relay.base}/#/task/${id}`);
+    await mapNode(page, 'Backend').click();
+    const details = page.getByRole('region', { name: 'Backend', exact: true });
+
+    // Ensure the project page starts at the top and both `.task-page` and `.task-column-cards` overflow.
+    const todoList = page.getByRole('region', { name: 'To do', exact: true }).locator('.task-column-cards');
+    await expect.poll(() => todoList.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+    await expect.poll(() => page.locator('.task-page').evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+    await page.locator('.task-page').evaluate((el) => el.scrollTo(0, 0));
+    await todoList.evaluate((el) => el.scrollTo(0, 0));
+
+    await details.getByRole('button', { name: 'Jump to card "Todo card 5" (To do) on the board' }).click();
+    const targetCard = page.locator(`#task-card-${lastCardId}`);
+    await expect(targetCard).toBeInViewport();
+    await expect(targetCard).toBeFocused();
+
+    const state = await page.evaluate((cardId) => {
+      const app = document.querySelector('.app')!;
+      const taskPage = document.querySelector('.task-page')!;
+      const card = document.getElementById(`task-card-${cardId}`)!;
+      const col = card.closest('.task-column-cards')!;
+      return {
+        winY: Math.round(window.scrollY),
+        appTop: Math.round(app.scrollTop),
+        pageTop: Math.round(taskPage.scrollTop),
+        colTop: Math.round(col.scrollTop),
+      };
+    }, lastCardId);
+    expect(state.winY).toBe(0);
+    expect(state.appTop).toBe(0);
+    expect(state.pageTop).toBeGreaterThan(0);
+    expect(state.colTop).toBeGreaterThan(0);
+  });
+
   test('messages waiting for a task whose cards are all done are said quietly, as kept for its next turn, on its box and its row', async ({
     page,
     relay,

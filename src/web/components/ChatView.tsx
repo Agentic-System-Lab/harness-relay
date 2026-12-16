@@ -25,6 +25,7 @@ import {
   type SkillRequest,
 } from '../../shared/types';
 import { api, ApiError, orCreateCwd, type AttachmentUpload } from '../api';
+import { prefersReducedMotion, scrollInContainer } from '../scroll';
 import { sendsAgainPlain } from '../followUpRoute';
 import {
   DealtReplies,
@@ -1111,8 +1112,7 @@ export function ChatView({
     const el = scroller.current;
     if (!el) return;
     stick.current = true;
-    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    el.scrollTo({ top: el.scrollHeight, behavior: still ? 'auto' : 'smooth' });
+    el.scrollTo({ top: el.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     settle(el);
     if (document.activeElement === e.currentTarget) {
       chatRef.current?.querySelector<HTMLTextAreaElement>('.composer-row textarea')?.focus({ preventScroll: true });
@@ -1665,8 +1665,7 @@ export function ChatView({
     if (!el) return;
     // Stop following first: another agent's output would pull the list back down mid-scroll.
     stopFollowing();
-    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    el.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' });
+    scrollInContainer(el, { behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center', container: scroller.current });
     if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
     el.focus({ preventScroll: true });
   };
@@ -2107,7 +2106,7 @@ export function ChatView({
               onClick={() => {
                 // At once, before the note goes: the list grows as it goes, and from its end would follow new output again.
                 stopFollowing();
-                document.getElementById(REVISIT_LINE)?.scrollIntoView({ block: 'start' });
+                scrollInContainer(document.getElementById(REVISIT_LINE), { block: 'start', container: scroller.current });
                 setRevisitNote(false);
               }}
             >
@@ -2356,7 +2355,11 @@ export function ChatView({
             className="approval-banner"
             onClick={() => {
               stopFollowing();
-              document.getElementById(`ask-${questions[0]!.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              scrollInContainer(document.getElementById(`ask-${questions[0]!.id}`), {
+                behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+                block: 'center',
+                container: scroller.current,
+              });
             }}
           >
             {stepsOnly ? `☑ ${t.stepCard.banner(askers)}` : `❓ ${t.chat.asking(askers)}`}
@@ -2766,8 +2769,8 @@ function TeamDrawer({
   useEffect(() => {
     if (!focusBudget) return;
     requestAnimationFrame(() => {
-      budgetInputRef.current?.scrollIntoView({ block: 'center' });
-      budgetInputRef.current?.focus();
+      scrollInContainer(budgetInputRef.current, { block: 'center' });
+      budgetInputRef.current?.focus({ preventScroll: true });
     });
   }, [focusBudget]);
 

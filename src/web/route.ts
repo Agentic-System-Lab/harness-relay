@@ -4,6 +4,7 @@
 // #/settings/tools/<item> for one row of Apps and tools.
 
 import { OPEN_PROVIDERS, PROVIDERS, isOpenProvider, type Provider } from '../shared/types';
+import { prefersReducedMotion, scrollInContainer } from './scroll';
 
 /** `section`: the card of the settings page to scroll to; `item`: the row of Apps and tools in it, opened. */
 export type Route =
@@ -204,7 +205,7 @@ export const sectionId = (section: SettingsSection) => `settings-${settingsCard(
 export function scrollToSection(section: SettingsSection, focusTitle = false): void {
   const card = document.getElementById(sectionId(section));
   if (focusTitle) card?.querySelector<HTMLElement>('.section-title a')?.focus({ preventScroll: true });
-  card?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  scrollInContainer(card, { block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
 }
 
 /**
@@ -268,5 +269,5 @@ function flash(element: HTMLElement): void {
 
 /** Opens a row of Apps and tools and scrolls to it, for a link whose address may be the one shown already. */
 export function revealItem(item: SettingsItem): void {
-  openItem(item)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  scrollInContainer(openItem(item), { block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
 }
