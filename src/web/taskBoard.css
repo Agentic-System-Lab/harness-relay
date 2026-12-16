@@ -1389,14 +1389,13 @@ a.task-badge span {
   .new-project-more-fields .lead-review,
   .project-settings-drawer .lead-review,
   .task-dialog .lead-review {
-    gap: 2px;
+    gap: 4px;
   }
 
   .new-project-more-fields .lead-review .check-row,
   .project-settings-drawer .lead-review .check-row,
   .task-dialog .lead-review .check-row {
     min-height: 44px;
-    margin-block: -6px;
   }
 }
 

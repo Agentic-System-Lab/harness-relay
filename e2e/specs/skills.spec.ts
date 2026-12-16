@@ -442,9 +442,10 @@ test.describe('skills picked with /', () => {
     await goal.press('Backspace');
     await pickSkill(page, goal, 'alpha');
     await goal.pressSequentially('ship the site');
-    // In place of how it starts: one task that sends the goal with the skill.
+    // In place of how it starts: one task that sends the goal with the skill (inheriting leadReview too).
     await expect(more.getByRole('group', { name: en.taskGroup.start.legend })).toHaveCount(0);
     await expect(more.getByRole('note').filter({ hasText: en.taskGroup.start.skills })).toBeVisible();
+    await more.getByRole('checkbox', { name: en.team.leadReview }).check();
     await dialog.getByRole('button', { name: en.taskGroup.create }).click();
     await page.waitForURL(/#\/c\//);
     const sent = page.locator('.msg-user').filter({ hasText: 'ship the site' });
@@ -453,8 +454,10 @@ test.describe('skills picked with /', () => {
     const chat = await settled(relay, id);
     const groups = await relay.api<ConversationGroup[]>('/api/groups');
     const project = groups.find((g) => g.name === 'Skilled');
-    // The goal is kept without the skill's name; the task is the project's.
+    // The goal is kept without the skill's name; the task is the project's and inherits leadReview.
     expect(project?.task?.goal).toBe('ship the site');
+    expect(project?.task?.leadReview).toBe(true);
+    expect(chat.settings.leadReview).toBe(true);
     expect(chat.agents).toHaveLength(1);
     expect(skillTurns(relay, 'alpha')).toHaveLength(1);
   });

@@ -2505,16 +2505,22 @@ test.describe('on a phone', () => {
           const perm = el.querySelector<HTMLElement>('.segmented.levels')!.closest('.task-dialog-field')!;
           const lr = el.querySelector<HTMLElement>('.lead-review')!;
           const row = lr.querySelector<HTMLElement>('.check-row')!;
+          const rowText = row.querySelector<HTMLElement>('span')!;
+          const hint = lr.querySelector<HTMLElement>('.small.muted')!;
           const budget = el.querySelector<HTMLElement>('.budget-fields')!;
           const pRect = perm.getBoundingClientRect();
           const lRect = lr.getBoundingClientRect();
+          const rowRect = row.getBoundingClientRect();
+          const textRect = rowText.getBoundingClientRect();
+          const hintRect = hint.getBoundingClientRect();
           const bRect = budget.getBoundingClientRect();
           return {
             pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
             moreOverflow: el.scrollWidth - el.clientWidth,
-            rowHeight: row.getBoundingClientRect().height,
+            rowHeight: rowRect.height,
             belowPerm: pRect.bottom <= lRect.top + 1,
             aboveBudget: lRect.bottom <= bRect.top + 1,
+            noHintOverlap: rowRect.bottom <= hintRect.top + 0.5 && textRect.bottom <= hintRect.top + 0.5,
           };
         });
         expect(check.pageOverflow, `${lang} ${width}px page`).toBe(0);
@@ -2522,6 +2528,7 @@ test.describe('on a phone', () => {
         expect(check.rowHeight, `${lang} ${width}px checkbox row`).toBeGreaterThanOrEqual(44);
         expect(check.belowPerm, `${lang} ${width}px below permission`).toBe(true);
         expect(check.aboveBudget, `${lang} ${width}px above budget`).toBe(true);
+        expect(check.noHintOverlap, `${lang} ${width}px label and hint do not overlap`).toBe(true);
       }
 
       await page.setViewportSize(viewport);

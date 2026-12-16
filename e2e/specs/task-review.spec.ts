@@ -1,7 +1,7 @@
 import type { Conversation, ConversationGroup, TaskBoard } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
 import { expect, test } from '../fixtures';
-import { chooseToCreate, finishedReply, send, showTaskList, TURN_MS, newProjectPage } from '../support/app';
+import { chooseToCreate, finishedReply, rowMenu, send, showTaskList, TURN_MS, newProjectPage } from '../support/app';
 import type { RelayServer } from '../support/relay';
 
 /*
@@ -338,4 +338,43 @@ test('a project with lead review enabled reviews planned tasks and pre-checks ne
   await expect(afterMore.locator('> summary')).toContainText(en.team.leadReviewLine.off);
   await afterMore.locator('> summary').click();
   await expect(afterMore.getByRole('checkbox', { name: en.team.leadReview })).not.toBeChecked();
+
+  // Make it a project dialog also places lead review under File permission, guards unsaved toggles,
+  // persists leadReview, restores keptLeadReview after demotion, and clears it when unticked.
+  const plain = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Converted' } });
+  await page.reload();
+  const groupRow = page.locator('.conv-group', { hasText: 'Converted' });
+  await (await rowMenu(page, groupRow)).getByRole('menuitem', { name: en.taskGroup.make }).click();
+  const makeDialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Converted') });
+  const makePerm = makeDialog.getByRole('group', { name: en.team.permission });
+  const makeLrBlock = makeDialog.locator('.lead-review');
+  const makeLr = makeLrBlock.getByRole('checkbox', { name: en.team.leadReview });
+  await expect(makeLr).not.toBeChecked();
+  const [makePermBox, makeLrBox] = await Promise.all([makePerm.boundingBox(), makeLrBlock.boundingBox()]);
+  expect(makePermBox!.y + makePermBox!.height).toBeLessThanOrEqual(makeLrBox!.y + 1);
+  // Toggling lead review alone marks the dialog dirty; Escape prompts and Keep editing preserves it.
+  await makeLr.check();
+  await page.keyboard.press('Escape');
+  const makeDiscard = page.getByRole('alertdialog', { name: en.dialogs.discardTitle });
+  await makeDiscard.getByRole('button', { name: en.dialogs.keepEditing }).click();
+  await expect(makeLr).toBeChecked();
+  await makeDialog.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Audit API');
+  await makeDialog.getByRole('radio', { name: /start the tasks myself/ }).check();
+  await makeDialog.getByRole('button', { name: en.taskGroup.make }).click();
+  await expect(makeDialog).toHaveCount(0);
+  expect((await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.id === plain.id)?.task?.leadReview).toBe(true);
+
+  // Demote and reopen Make it a project: keptLeadReview restores the checkbox as ticked; unchecking clears it.
+  await relay.api(`/api/groups/${plain.id}/task`, { method: 'PUT', body: { task: false } });
+  await page.reload();
+  const demotedRow = page.locator('.conv-group', { hasText: 'Converted' });
+  await (await rowMenu(page, demotedRow)).getByRole('menuitem', { name: en.taskGroup.make }).click();
+  const reopenDialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Converted') });
+  const reopenLr = reopenDialog.getByRole('checkbox', { name: en.team.leadReview });
+  await expect(reopenLr).toBeChecked();
+  await reopenLr.uncheck();
+  await reopenDialog.getByRole('radio', { name: /start the tasks myself/ }).check();
+  await reopenDialog.getByRole('button', { name: en.taskGroup.make }).click();
+  await expect(reopenDialog).toHaveCount(0);
+  expect((await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.id === plain.id)?.task?.leadReview).toBeUndefined();
 });
