@@ -17,7 +17,7 @@ export const codex: CliFacts = {
   // permission profile, in the legacy sandbox mode (`codexProfile`).
   testedOn: ['linux', 'win32'],
   listTool: 'Shell',
-  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'echo e2e-approval' },
+  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'env echo e2e-approval' },
   decline: 'dropped',
   readOnlyWriteAsks: true,
   outsideWrite: { asks: true, writtenOnceAllowed: true },

@@ -666,7 +666,7 @@ async function claudeTurn(steps, o) {
         tool_use_result: { status: 'async_launched' },
       });
       void (async () => {
-        const input = { command: 'echo e2e-approval', description: 'Print a line (an e2e check)' };
+        const input = { command: 'env echo e2e-approval', description: 'Print a line (an e2e check)' };
         const call = `toolu_bgcall_${++n}_${process.pid}`;
         out({
           type: 'assistant',

@@ -1841,6 +1841,31 @@ law widget_file_rejects_oversized:
   for root: Bool
   {GenUi.can_serve_widget_file(html, root, False{}) == False{} : Bool}
 
+law preview_bridge_never_auto_sends:
+  for action: GenUi.PreviewBridgeAction
+  {GenUi.preview_bridge_auto_sends(action) == False{} : Bool}
+
+law preview_bridge_requires_source:
+  for origin_ok: Bool
+  {GenUi.preview_bridge_accepts(False{}, origin_ok) == False{} : Bool}
+
+law preview_bridge_requires_origin:
+  for source_ok: Bool
+  {GenUi.preview_bridge_accepts(source_ok, False{}) == False{} : Bool}
+
+law preview_auto_refresh_blocks_container_read_only:
+  {GenUi.preview_auto_refresh_allowed(GenUi.PreviewContainer{}, Perm.ReadOnly{}) == False{} : Bool}
+
+law preview_auto_refresh_blocks_container_edit:
+  {GenUi.preview_auto_refresh_allowed(GenUi.PreviewContainer{}, Perm.Edit{}) == False{} : Bool}
+
+law preview_auto_refresh_allows_container_full:
+  {GenUi.preview_auto_refresh_allowed(GenUi.PreviewContainer{}, Perm.Full{}) == True{} : Bool}
+
+law preview_auto_refresh_allows_static:
+  for perm: Perm.Permission
+  {GenUi.preview_auto_refresh_allowed(GenUi.PreviewStatic{}, perm) == True{} : Bool}
+
 # --- 9. Meeting Notes & Voice Input (Local / Cloud) -------------------------
 
 law meeting_single_recording_lock:
@@ -3377,7 +3402,55 @@ law search_empty_idle_without_need_is_none:
   for unseen: Bool
   {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastNone{}) == Focus.SecNone{} : Focus.SearchSection}
 
-# --- 19. Isolated Side Follow-ups -------------------------------------------
+# --- 19. Pure File-Reading Shell Command Auto-Allow -------------------------
+
+law read_only_cmd_never_allows_outside_sandbox:
+  for net: Bool
+  for posix: Bool
+  for ro: Bool
+  for sbx: Bool
+  for contained: Bool
+  {Perm.allow_read_only_command(True{}, net, posix, ro, sbx, contained) == False{} : Bool}
+
+law read_only_cmd_never_allows_network:
+  for outside: Bool
+  for posix: Bool
+  for ro: Bool
+  for sbx: Bool
+  for contained: Bool
+  {Perm.allow_read_only_command(outside, True{}, posix, ro, sbx, contained) == False{} : Bool}
+
+law read_only_cmd_never_allows_non_posix_or_windows:
+  for outside: Bool
+  for net: Bool
+  for ro: Bool
+  for sbx: Bool
+  for contained: Bool
+  {Perm.allow_read_only_command(outside, net, False{}, ro, sbx, contained) == False{} : Bool}
+
+law read_only_cmd_never_allows_non_readonly:
+  for outside: Bool
+  for net: Bool
+  for posix: Bool
+  for sbx: Bool
+  for contained: Bool
+  {Perm.allow_read_only_command(outside, net, posix, False{}, sbx, contained) == False{} : Bool}
+
+law read_only_cmd_unsandboxed_requires_contained_paths:
+  for outside: Bool
+  for net: Bool
+  for posix: Bool
+  for ro: Bool
+  {Perm.allow_read_only_command(outside, net, posix, ro, False{}, False{}) == False{} : Bool}
+
+law read_only_cmd_allows_sandboxed_readonly:
+  for contained: Bool
+  {Perm.allow_read_only_command(False{}, False{}, True{}, True{}, True{}, contained) == True{} : Bool}
+
+law read_only_cmd_allows_unsandboxed_contained_readonly:
+  {Perm.allow_read_only_command(False{}, False{}, True{}, True{}, False{}, True{}) == True{} : Bool}
+
+# --- 20. Isolated Side Follow-ups -------------------------------------------
 
 law side_follow_up_always_readonly_and_deny:
   for cp: Perm.Permission
@@ -3470,4 +3543,3 @@ law side_follow_up_share_excludes_out_of_range:
 law side_follow_up_share_excludes_empty:
   for ir: Bool
   {Feat.side_follow_up_share_included(ir, False{}) == False{} : Bool}
-

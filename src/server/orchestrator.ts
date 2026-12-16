@@ -1564,6 +1564,7 @@ function takeGenerativeUi(msg: ChatMessage): boolean {
       nextParts.push({
         type: 'html-widget',
         id: `widget_${widgetIdx++}`,
+        ...(w.artifactId ? { artifactId: w.artifactId } : {}),
         ...(w.title ? { title: w.title } : {}),
         html: w.html,
         ...(w.summary ? { summary: w.summary } : {}),

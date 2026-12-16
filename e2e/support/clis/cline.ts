@@ -23,7 +23,7 @@ export const cline: CliFacts = {
   // still starts it there, through npm's shim.
   testedOn: ['linux', 'darwin'],
   listTool: 'read_files',
-  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'echo e2e-approval' },
+  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'env echo e2e-approval' },
   decline: 'dropped',
   readOnlyWriteAsks: true,
   // Edit mode lets it write without asking; the sandbox refuses a folder the chat was not given.

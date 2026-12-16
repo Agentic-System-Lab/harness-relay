@@ -2224,6 +2224,10 @@ def Laws.widget_bridge_never_auto_sends(action):
       {==}
     case GenUi.WidgetPropose{}:
       {==}
+    case GenUi.WidgetError{}:
+      {==}
+    case GenUi.WidgetSelect{}:
+      {==}
 
 def Laws.widget_file_rejects_non_html(root, cap):
   {==}
@@ -2242,6 +2246,41 @@ def Laws.widget_file_rejects_oversized(html, root):
     case True{} False{}:
       {==}
     case True{} True{}:
+      {==}
+
+def Laws.preview_bridge_never_auto_sends(action):
+  match action:
+    case GenUi.PreviewError{}:
+      {==}
+    case GenUi.PreviewSelect{}:
+      {==}
+
+def Laws.preview_bridge_requires_source(origin_ok):
+  {==}
+
+def Laws.preview_bridge_requires_origin(source_ok):
+  match source_ok:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.preview_auto_refresh_blocks_container_read_only():
+  {==}
+
+def Laws.preview_auto_refresh_blocks_container_edit():
+  {==}
+
+def Laws.preview_auto_refresh_allows_container_full():
+  {==}
+
+def Laws.preview_auto_refresh_allows_static(perm):
+  match perm:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
       {==}
 
 # --- 9. Meeting Notes & Voice Input (Local / Cloud) -------------------------
@@ -4479,7 +4518,62 @@ def Laws.search_empty_idle_without_need_is_none(unseen):
     case True{}:
       {==}
 
-# --- 19. Isolated Side Follow-ups -------------------------------------------
+# --- 19. Pure File-Reading Shell Command Auto-Allow -------------------------
+
+def Laws.read_only_cmd_never_allows_outside_sandbox(net, posix, ro, sbx, contained):
+  {==}
+
+def Laws.read_only_cmd_never_allows_network(outside, posix, ro, sbx, contained):
+  match outside:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.read_only_cmd_never_allows_non_posix_or_windows(outside, net, ro, sbx, contained):
+  match outside net:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.read_only_cmd_never_allows_non_readonly(outside, net, posix, sbx, contained):
+  match outside net posix:
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+    case False{} True{} _:
+      {==}
+    case True{} _ _:
+      {==}
+
+def Laws.read_only_cmd_unsandboxed_requires_contained_paths(outside, net, posix, ro):
+  match outside net posix ro:
+    case False{} False{} True{} True{}:
+      {==}
+    case False{} False{} True{} False{}:
+      {==}
+    case False{} False{} False{} _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.read_only_cmd_allows_sandboxed_readonly(contained):
+  match contained:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.read_only_cmd_allows_unsandboxed_contained_readonly():
+  {==}
+
+# --- 20. Isolated Side Follow-ups -------------------------------------------
 
 def Laws.side_follow_up_always_readonly_and_deny(cp, mp):
   {==}
@@ -4520,4 +4614,3 @@ def Laws.side_follow_up_share_excludes_empty(ir):
       {==}
     case True{}:
       {==}
-

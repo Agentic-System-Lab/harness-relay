@@ -320,8 +320,12 @@ function words(segment: string, io?: { here: string[]; input: boolean }): string
     const ch = segment[i]!;
     if (quote) {
       if (ch === quote) quote = null;
-      else if (ch === '\\' && quote === '"' && i + 1 < segment.length) cur += segment[++i];
-      else cur += ch;
+      else if (ch === '\\' && quote === '"' && i + 1 < segment.length) {
+        // POSIX double quotes: `\` only escapes `$`, `` ` ``, `"`, `\`, and newline; before any other char it stays literal.
+        const next = segment[i + 1]!;
+        if (next === '$' || next === '`' || next === '"' || next === '\\' || next === '\n') cur += segment[++i];
+        else cur += ch;
+      } else cur += ch;
     } else if (ch === '\\' && i + 1 < segment.length) {
       cur += segment[++i];
       started = true;

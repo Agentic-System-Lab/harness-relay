@@ -841,4 +841,142 @@ describe('preview proxy headers and bridge error reporting', () => {
       'Console err',
     ]);
   });
+
+  it('handles preview region selection messages only from the parent origin and clears overlays on reset', async () => {
+    const service = new AppPreviews('relay', async () => ({
+      request: async () => new Response('<!doctype html><button id="buy">Buy</button>', { headers: { 'content-type': 'text/html' } }),
+      stop: async () => {},
+    }));
+    const url = new URL((await service.start('chat', target, address(), parent, new AbortController().signal)).url);
+    let script = '';
+    try {
+      const entry = await view(service, url, url.pathname);
+      const cookie = entry.headers.get('set-cookie')!.split(';')[0]!;
+      const html = await (await view(service, url, '/pricing', { headers: { cookie, 'sec-fetch-site': 'same-origin' } })).text();
+      script = html.match(/^<!doctype html><script>([\s\S]*?)<\/script>/)?.[1] ?? '';
+    } finally {
+      await service.close();
+    }
+    expect(script).not.toBe('');
+
+    const listeners = new Map<string, ((event: unknown) => void)[]>();
+    const posted: { data: unknown; origin: string }[] = [];
+    const created: Record<string, { id: string; style: Record<string, string>; isConnected: boolean }> = {};
+    const parentWin = { postMessage: (data: unknown, origin: string) => void posted.push({ data, origin }) };
+    const button = {
+      nodeType: 1,
+      tagName: 'BUTTON',
+      id: 'buy',
+      classList: ['cta'],
+      innerText: 'Buy now',
+      outerHTML: '<button id="buy" class="cta">Buy now</button>',
+      getAttribute: () => null,
+      getBoundingClientRect: () => ({ left: 100, top: 80, right: 220, bottom: 120, width: 120, height: 40 }),
+    };
+    const docRoot = {
+      style: {} as Record<string, string>,
+      appendChild: (el: { id: string; isConnected: boolean }) => {
+        el.isConnected = true;
+        created[el.id] = el as { id: string; style: Record<string, string>; isConnected: boolean };
+        return el;
+      },
+    };
+    const ctx: Record<string, unknown> = {
+      URL,
+      innerWidth: 1000,
+      innerHeight: 500,
+      location: { href: url.origin + '/pricing', origin: url.origin, pathname: '/pricing', reload: vi.fn() },
+      parent: parentWin,
+      console: { error: vi.fn() },
+      document: {
+        documentElement: docRoot,
+        createElement: () => ({ id: '', style: {} as Record<string, string>, isConnected: false }),
+        elementFromPoint: () => button,
+        querySelectorAll: () => [button],
+      },
+      addEventListener: (type: string, fn: (event: unknown) => void) => {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+    };
+    ctx.window = ctx;
+    runInNewContext(script, ctx);
+
+    const emit = (type: string, event: unknown) => {
+      for (const fn of listeners.get(type) ?? []) fn(event);
+    };
+    const ptr = (x: number, y: number) => ({
+      button: 0,
+      clientX: x,
+      clientY: y,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    });
+
+    // Wrong source or wrong origin cannot enable annotation mode.
+    emit('message', { source: {}, origin: parent, data: { type: 'relay-preview-annotate', active: true } });
+    emit('message', { source: parentWin, origin: 'http://evil.example', data: { type: 'relay-preview-annotate', active: true } });
+    expect(docRoot.style.cursor).toBeUndefined();
+
+    // Valid parent activates annotation mode and attaches overlays.
+    emit('message', { source: parentWin, origin: parent, data: { type: 'relay-preview-annotate', active: true } });
+    expect(docRoot.style.cursor).toBe('crosshair');
+    expect(created.__relay_annot_box).toBeDefined();
+    expect(created.__relay_annot_drag).toBeDefined();
+
+    // Click selects an element and posts relay-preview-select only to parent origin.
+    emit('pointerdown', ptr(150, 100));
+    emit('pointerup', ptr(150, 100));
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toEqual({
+      origin: parent,
+      data: {
+        type: 'relay-preview-select',
+        selection: {
+          mode: 'element',
+          selector: 'button#buy',
+          tag: 'button',
+          text: 'Buy now',
+          snippet: '<button id="buy" class="cta">Buy now</button>',
+          x: 10,
+          y: 16,
+          width: 12,
+          height: 8,
+          viewportWidth: 1000,
+          viewportHeight: 500,
+          pathname: '/pricing',
+        },
+      },
+    });
+    expect(created.__relay_annot_box!.style.display).toBe('block');
+
+    // Dragging selects a region and collects overlapping elements.
+    emit('pointerdown', ptr(80, 60));
+    emit('pointermove', ptr(260, 160));
+    expect(created.__relay_annot_drag!.style.display).toBe('block');
+    emit('pointerup', ptr(260, 160));
+    expect(posted).toHaveLength(2);
+    expect(posted[1]!.data).toMatchObject({
+      type: 'relay-preview-select',
+      selection: {
+        mode: 'region',
+        x: 8,
+        y: 12,
+        width: 18,
+        height: 20,
+        pathname: '/pricing',
+        elements: ['button#buy ("Buy now")'],
+      },
+    });
+
+    // Clear resets both overlay boxes while keeping annotation mode active; deactivating resets cursor.
+    emit('message', { source: parentWin, origin: parent, data: { type: 'relay-preview-annotate', active: true, clear: true } });
+    expect(created.__relay_annot_box!.style.display).toBe('none');
+    expect(created.__relay_annot_drag!.style.display).toBe('none');
+    expect(docRoot.style.cursor).toBe('crosshair');
+
+    emit('message', { source: parentWin, origin: parent, data: { type: 'relay-preview-annotate', active: false } });
+    expect(docRoot.style.cursor).toBe('');
+  });
 });

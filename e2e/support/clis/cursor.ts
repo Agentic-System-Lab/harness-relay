@@ -20,7 +20,7 @@ export const cursor: CliFacts = {
   // junction (`prepareCursorRun`).
   testedOn: ['linux', 'win32'],
   listTool: 'Read',
-  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'echo e2e-approval' },
+  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'env echo e2e-approval' },
   // It takes no message with a refusal: the model sees "Rejected: User rejected".
   decline: 'dropped',
   // Read-only: its own deny rule (`Write(**)`) refuses a write without a card.

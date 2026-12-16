@@ -319,3 +319,27 @@ def normalize_planned_member_permission(conv_perm: Permission, proposed: MemberP
     case Full{} _:
       InheritConv{}
 
+# Pure file-reading shell command auto-allow gate (`allowReadOnlyCommand()` in src/server/readOnlyCommand.ts).
+# Never auto-allows sandbox escalations (`outside_sandbox`), network checks (`network`),
+# non-POSIX / Windows shells (`posix_non_win = False{}`), non-read-only commands (`is_read_only = False{}`),
+# or unsandboxed commands whose operands escape readable roots or touch/enclose protected paths (`paths_contained = False{}`).
+def allow_read_only_command(
+  outside_sandbox: Bool,
+  network: Bool,
+  posix_non_win: Bool,
+  is_read_only: Bool,
+  sandboxed: Bool,
+  paths_contained: Bool
+) -> Bool:
+  match outside_sandbox network posix_non_win is_read_only:
+    case False{} False{} True{} True{}:
+      match sandboxed paths_contained:
+        case True{} _:
+          True{}
+        case False{} True{}:
+          True{}
+        case False{} False{}:
+          False{}
+    case _ _ _ _:
+      False{}
+

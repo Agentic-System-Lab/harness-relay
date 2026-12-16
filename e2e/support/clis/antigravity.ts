@@ -19,7 +19,7 @@ export const antigravity: CliFacts = {
   testedOn: ['linux', 'win32'],
   // Its `list_dir` is of kind `read`, which the chat calls Read.
   listTool: 'Read',
-  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'echo e2e-approval' },
+  approve: { permission: 'read-only', directive: 'e2e:approve', command: 'env echo e2e-approval' },
   decline: 'ends-turn',
   readOnlyWriteAsks: true,
   outsideWrite: { asks: true, writtenOnceAllowed: true },

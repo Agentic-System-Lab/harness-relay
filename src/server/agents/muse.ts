@@ -32,6 +32,7 @@ import type { HookHandler, HookProgram } from '../gateway';
 import { HOOK_WAIT, commandHookHandler, shellWords, type HookResult, type TurnHooks } from '../hooks';
 import { t } from '../i18n';
 import { isPublishCommand } from '../commands';
+import { allowReadOnlyCommand } from '../readOnlyCommand';
 import { runProcess, tail } from '../process';
 import { patternPath, agentProtectedReads, realPath } from '../protect';
 import { DATA_DIR, MUSE_HOME_ENV, MUSE_KEY_ONLY_ENV } from '../settings';
@@ -775,12 +776,13 @@ export type MuseDecision = { run: 'allow' } | { run: 'ask' } | { run: 'refuse'; 
  * Whether to approve a call Muse asks about under this permission. Muse asks only about what its
  * profile, mode and sandbox do not let run, so below full access: web searches and fetches run; a
  * read of a protected path is refused (its deny rules keep those anyway), other reads run; a
- * command's network (`MuseToolCall.network`) goes to the user. In
- * read-only every command goes to the user. In edit mode a command runs (it stays in the sandbox,
- * which keeps its writes in the working directories), but pushing and publishing and a shell running
- * what it reads on standard input (`isPublishCommand`), which go to the user; and a write in the
- * working directories runs but where it could change how agents run later (`agentConfigPath`).
- * Everything else goes to the user.
+ * command's network (`MuseToolCall.network`) goes to the user. In read-only, pure file-reading POSIX
+ * `bash` commands run (`allowReadOnlyCommand`, never `bash_input` or `monitor`); every other command
+ * goes to the user. In edit mode a command runs (it stays in the sandbox, which keeps its writes in
+ * the working directories), except pushing and publishing and a shell running what it reads on
+ * standard input (`isPublishCommand`), which go to the user; and a write in the working directories
+ * runs except where it could change how agents run later (`agentConfigPath`). Everything else goes
+ * to the user.
  */
 export function musePermissionDecision(
   permission: Permission,
@@ -788,6 +790,7 @@ export function musePermissionDecision(
   cwd: string,
   addDirs: readonly string[] = [],
   protectedPaths: readonly string[] = [],
+  platform: NodeJS.Platform = process.platform,
 ): MuseDecision {
   if (permission === 'full') return { run: 'allow' };
   const paths = musePaths(call);
@@ -795,7 +798,18 @@ export function musePermissionDecision(
   if (isWeb(call)) return { run: 'allow' };
   // A command's network: every host it would reach is the user's to allow, as Claude Code's sandbox asks.
   if (call.network && isCommand(call)) return { run: 'ask' };
-  if (isCommand(call)) return permission === 'edit' && !isPublishCommand(museCommand(call)) ? { run: 'allow' } : { run: 'ask' };
+  if (isCommand(call)) {
+    if (permission === 'edit' && !isPublishCommand(museCommand(call))) return { run: 'allow' };
+    const command = typeof call.rawInput?.command === 'string' ? call.rawInput.command : undefined;
+    if (
+      permission === 'read-only' &&
+      (call.name === 'bash' || call.name === undefined) &&
+      allowReadOnlyCommand({ command, sandboxed: true, network: Boolean(call.network), shell: 'posix', platform })
+    ) {
+      return { run: 'allow' };
+    }
+    return { run: 'ask' };
+  }
   if (isRead(call) && paths.length) return { run: 'allow' };
   if (permission === 'edit' && isWrite(call) && paths.length) {
     const fine = paths.every((path) => {
