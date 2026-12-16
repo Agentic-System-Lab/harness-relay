@@ -10,11 +10,11 @@
 
 ---
 
-[![Harness Relay in 83 seconds: a task assistant whose members are the AI CLIs you use. The lead agent designs a team of Claude Code, Codex and Grok for a question and they answer, you branch from a reply, the lead sorts the chats into a group, you turn the group into a project whose tasks message each other, you message a task to change course, and the free desktop app for macOS, Windows and Linux opens on your phone too](docs/media/intro-en.webp)](docs/media/intro-en.mp4)
+[![Harness Relay in 83 seconds: a local AI team workspace built for AI-native users, powered by the AI CLIs you use. The lead agent designs a team of Claude Code, Codex and Grok for a question and they answer, you branch from a reply, the lead sorts the chats into a group, you turn the group into a project whose tasks message each other, you message a task to change course, and the free desktop app for macOS, Windows and Linux opens on your phone too](docs/media/intro-en.webp)](docs/media/intro-en.mp4)
 
-A local task assistant: the real **Claude Code, Codex, Grok, Cursor, Antigravity, Copilot and Muse Code** CLIs, and five open-source coding agents (**OpenCode, Goose, Cline, OpenHands and Pi**) on the model backends you choose, make up your team. Give each a role, choose how they take turns, and they work on your code, or any question, and answer each other.
+**Built for AI-native users.** A local workspace where the real **Claude Code, Codex, Grok, Cursor, Antigravity, Copilot and Muse Code** CLIs, and five open-source coding agents (**OpenCode, Goose, Cline, OpenHands and Pi**) on the model backends you choose, work together as your team. Whether you work on code, product specs, launch copy, research, lessons or everyday ops, give each member a role, choose how they take turns, and run everything on your own machine. Anything outside what you allow waits for your approval.
 
-For each question, a lead agent picks the team from your templates (or adapts one, or designs a new one); the team answers right away, or after you confirm it if you ask to. Harness Relay then runs the CLIs with your own sign-ins and tools, passes each agent the messages it hasn't seen yet, and streams everything into one chat.
+For each task or question, a lead agent picks a team from your templates (or adapts one, or designs a new one); the team starts right away, or waits for your confirmation if you prefer. Harness Relay runs the real CLIs with your own sign-ins and tools, passes each agent the messages it hasn't seen yet, and streams everything into one chat.
 
 ## Contents
 
@@ -35,7 +35,7 @@ For each question, a lead agent picks the team from your templates (or adapts on
 
 ## Use cases
 
-These twelve examples are just a starting point. Bring your curiosity and a task of your own, and see what else your team can do. Each example has a recording of the real run, with chapters, on the [website](https://harnessrelay.app/use-cases/).
+Building with AI goes beyond code. These twelve real runs span engineering, product, marketing, operations, research and teaching—bring a project of your own and see what your team can create. Each example has a recording of the real run, with chapters, on the [website](https://harnessrelay.app/use-cases/).
 
 - **[Fix a bug three ways, keep the best one](https://harnessrelay.app/use-cases/#fix-a-bug)**: in parallel mode, Cursor, Codex and Grok each fix a failing test in a git worktree of its own; you read the diffs and apply one to your working directory.
 - **[Turn customer interviews into a spec](https://harnessrelay.app/use-cases/#product-spec)**: attach five customer interviews; in relay mode one agent pulls out the pain points, the next writes the PRD, the last challenges it, and before the PRD is written they ask you which customers come first.
@@ -52,7 +52,7 @@ These twelve examples are just a starting point. Bring your curiosity and a task
 
 ## Features
 
-- **Twelve coding agents, one task assistant**: the CLIs you already have, with their own tools, sessions and sign-ins, and the open-source ones on your API keys or your own OpenAI-compatible server; mix them in one team. ([Signing in](docs/user-guide.md#2-sign-in-to-each-agent--settings), [API keys and endpoints](docs/user-guide.md#model-connections))
+- **Twelve coding agents, one local workspace**: the CLIs you already have, with their own tools, sessions and sign-ins, and the open-source ones on your API keys or your own OpenAI-compatible server; mix them in one customizable team. ([Signing in](docs/user-guide.md#2-sign-in-to-each-agent--settings), [API keys and endpoints](docs/user-guide.md#model-connections))
 - **A team for every question**: the lead agent picks or designs the team (roles, models, reasoning effort, turn order) from your templates; the team answers right away, or after you confirm it if you ask to, and, when you turn it on, the lead agent reviews the replies and marks what needs your attention. ([Auto team](docs/user-guide.md#auto-team), [templates](docs/user-guide.md#templates), [lead review](docs/user-guide.md#lead-review))
 - **Results first**: focus reading folds each finished reply to its conclusion and gathers, after the round, what needs you, a summary of the lead review (whose card comes right under it) and each member's first sentence; coming back to a chat says what came in since you left. ([Focus reading](docs/user-guide.md#focus-reading))
 - **Team checks**: set protected paths, a commit format, commands such as `npm test` and that the app opens in the preview for your whole team in Edit and Full access chats. Harness Relay checks the work itself, can send what fails back to the team, and runs hooks around supported tool calls. ([Team checks](docs/user-guide.md#team-checks))

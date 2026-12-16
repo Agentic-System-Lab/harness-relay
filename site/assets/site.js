@@ -49,6 +49,18 @@ if (header) {
   window.addEventListener('scroll', onScroll, { passive: true });
 }
 
+// ---------- Use cases: show the first 6 on desktop until expanded ----------
+
+const casesGrid = document.querySelector('[data-cases]');
+const casesToggle = document.querySelector('[data-cases-toggle]');
+if (casesGrid && casesToggle) {
+  casesToggle.addEventListener('click', () => {
+    const expanded = casesGrid.classList.toggle('is-expanded');
+    casesToggle.setAttribute('aria-expanded', String(expanded));
+    casesToggle.textContent = expanded ? casesToggle.dataset.less : casesToggle.dataset.more;
+  });
+}
+
 // ---------- Copy buttons ----------
 
 for (const button of document.querySelectorAll('[data-copy]')) {
@@ -534,14 +546,6 @@ function initTabbedDiagrams({ sectionId, tabSelector, panelSelector, svgSelector
   }
   reduceMotion.addEventListener?.('change', () => select(Math.max(0, active), false));
 }
-
-initTabbedDiagrams({
-  sectionId: 'modes',
-  tabSelector: '.modes-tabs [role="tab"]',
-  panelSelector: '.mode-panel',
-  svgSelector: '.mode-svg',
-  threshold: 0.2,
-});
 
 initTabbedDiagrams({
   sectionId: 'more',

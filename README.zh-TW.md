@@ -10,11 +10,11 @@
 
 ---
 
-[![Harness Relay 83 秒介紹：成員是你手上 AI CLI 的任務助理。首席 agent 為問題設計 Claude Code、Codex 與 Grok 的團隊並回答，從回覆開分支，首席 agent 把對話分進群組，群組轉成專案、任務之間互傳訊息，你傳訊息給任務調整方向，最後是免費的 macOS、Windows、Linux 桌面版，手機也能打開](docs/media/intro-zh-TW.webp)](docs/media/intro-zh-TW.mp4)
+[![Harness Relay 83 秒介紹：專為 AI-native user 打造的本機 AI 團隊工作區，成員是你手上的 AI CLI。首席 agent 為問題設計 Claude Code、Codex 與 Grok 的團隊並回答，從回覆開分支，首席 agent 把對話分進群組，群組轉成專案、任務之間互傳訊息，你傳訊息給任務調整方向，最後是免費的 macOS、Windows、Linux 桌面版，手機也能打開](docs/media/intro-zh-TW.webp)](docs/media/intro-zh-TW.mp4)
 
-一個在本機執行的任務助理，讓真正的 **Claude Code、Codex、Grok、Cursor、Antigravity、Copilot 和 Muse Code** CLI，以及五個用你選的模型來源執行的開源 coding agent（**OpenCode、Goose、Cline、OpenHands 與 Pi**）組成團隊：替每個 agent 安排角色、決定輪流發言的方式，它們就會處理你的程式碼或任何問題，並且互相回應。
+**專為 AI-native user 打造。** 在自己電腦上執行的 AI 團隊工作區，讓真正的 **Claude Code、Codex、Grok、Cursor、Antigravity、Copilot 和 Muse Code** CLI，以及五個用你選的模型來源執行的開源 coding agent（**OpenCode、Goose、Cline、OpenHands 與 Pi**）在同一個地方合作。不管你做的是寫程式、寫規格、行銷文案、研究、教材還是日常營運，幫每位成員定好角色和分工，讓團隊在你的電腦上把事做完；超出你允許的範圍，都會先問你。
 
-每個問題都由首席 agent 從你的範本挑選團隊（或依範本調整、重新設計），團隊可以直接開始回答，也可以等你確認。Harness Relay 會用你自己的登入與工具執行這些 CLI，把每個 agent 還沒看過的訊息交給它，並把所有內容即時串流到同一個聊天畫面。
+每個任務或問題都由首席 agent 從你的範本挑選團隊（或依範本調整、重新設計），團隊可以直接開始，也可以等你確認。Harness Relay 會用你自己的登入與工具執行這些 CLI，把每個 agent 還沒看過的訊息交給它，並把所有內容即時串流到同一個聊天畫面。
 
 ## 目錄
 
@@ -35,7 +35,7 @@
 
 ## 使用情境
 
-這十二個範例只是起點。帶著好奇心，把自己想解決的問題交給團隊，探索更多可能性。每個範例都有實際執行的錄影，可到[官網](https://harnessrelay.app/zh-TW/use-cases/)依章節觀看。
+和 AI 一起打造作品不只限於寫程式。這十二個實際執行的範例橫跨工程、產品規格、行銷上市、營運、研究與教學——帶著你自己的專案，看看團隊還能一起做出什麼。每個範例都有實際執行的錄影，可到[官網](https://harnessrelay.app/zh-TW/use-cases/)依章節觀看。
 
 - **[一個 bug 三種修法，留下最好的](https://harnessrelay.app/zh-TW/use-cases/#fix-a-bug)**：在平行模式下，Cursor、Codex 和 Grok 各在自己的 git worktree 裡修好失敗的測試；你看過差異，把其中一個套用到工作目錄。
 - **[把客戶訪談變成產品規格](https://harnessrelay.app/zh-TW/use-cases/#product-spec)**：附上五份客戶訪談；在接力模式下，一位整理痛點，下一位寫 PRD，最後一位挑戰它；動筆之前，他們會先問你要先為哪一群客戶做。
@@ -52,7 +52,7 @@
 
 ## 功能
 
-- **十二個 coding agent，同一個任務助理**：直接使用你已安裝的 CLI，保有它們各自的工具、session 與登入；開源 agent 則用你的 API key 或你自己的 OpenAI 相容伺服器執行；同一個團隊裡可以混搭。（[登入](docs/user-guide.zh-TW.md#2-分別登入各個-agent設定)、[模型來源](docs/user-guide.zh-TW.md#模型連線)）
+- **十二個 coding agent，同一個本機工作區**：直接使用你已安裝的 CLI，保有它們各自的工具、session 與登入；開源 agent 則用你的 API key 或你自己的 OpenAI 相容伺服器執行；在同一個客製化團隊裡任意混搭。（[登入](docs/user-guide.zh-TW.md#2-分別登入各個-agent設定)、[模型來源](docs/user-guide.zh-TW.md#模型連線)）
 - **每個問題都有自己的團隊**：首席 agent 從你的範本挑選或設計團隊（角色、模型、推理強度、發言順序），團隊會直接開始回答，你也可以要求先等你確認；開啟審閱時，團隊回答完它會審閱回覆，標出需要你注意的地方。（[自動組隊](docs/user-guide.zh-TW.md#自動組隊)、[範本](docs/user-guide.zh-TW.md#範本)、[首席 agent 審閱](docs/user-guide.zh-TW.md#首席成員審閱)）
 - **先看結果**：重點閱讀把每則完成的回覆收合到結論，並在一輪結束後整理出需要你處理的事、首席審閱的摘要（審閱卡片就在它下面）與每位成員的第一句話；回到對話時也會告訴你離開後新增了什麼。（[重點閱讀](docs/user-guide.zh-TW.md#重點閱讀)）
 - **agent 之間互相溝通**：圓桌、平行或接力三種模式，也能用 `@` 指定成員。（[對話規則](docs/user-guide.zh-TW.md#對話規則)）

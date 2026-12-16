@@ -36,11 +36,9 @@ describe('search over the docs', () => {
     const overview = catalog.find((page) => page.file === 'site/docs/index.html')!;
     expect(overview.title).toBe('Start with one thing');
     expect(overview.sections.find((section) => section.id === 'words')?.text).toContain('Folder');
-    const details = overview.sections.find((section) => section.heading === 'Technical details');
-    expect(details?.text).toContain('Architecture');
-    expect(searchDocs(inLang('en'), 'Architecture')).toEqual([
-      expect.objectContaining({ title: 'Start with one thing', heading: 'Technical details', id: '' }),
-    ]);
+    expect(searchDocs(inLang('en'), 'Words you will see')[0]).toEqual(
+      expect.objectContaining({ title: 'Start with one thing', heading: 'Words you will see', id: 'words' }),
+    );
   });
 
   it('matches every word, keeps one section per page, and ranks a heading above an earlier mention', () => {
@@ -271,7 +269,6 @@ describe('a docs page as Markdown', () => {
     );
     expect(overview).toContain('[Install](https://harnessrelay.app/docs/install/)');
     expect(overview).toContain('**Folder**');
-    expect(overview).toContain('## Technical details');
 
     const permissions = pageToMarkdown(read('site/docs/permissions/index.html'), 'https://harnessrelay.app/docs/permissions/');
     expect(permissions).toContain('| Level | What members do without asking |');

@@ -283,10 +283,13 @@ describe("the landing page's definition and common questions", () => {
   it('says what Harness Relay is in the sentence under the headline, after who it is for', () => {
     const said = {
       en: {
-        reader: 'For power users of agents',
-        lead: 'Harness Relay is a highly customizable task assistant built from your agents:',
+        reader: 'Built for AI-native users',
+        lead: 'Harness Relay is a local workspace built for AI-native users:',
       },
-      'zh-TW': { reader: '給已經在用 agent 的進階使用者', lead: 'Harness Relay 是可以高度客製化 agent 的任務助理：' },
+      'zh-TW': {
+        reader: '專為 AI-native user 打造',
+        lead: 'Harness Relay 是專為 AI-native user 打造的本機工作區：',
+      },
     };
     for (const { file, lang } of PAGES) {
       const hero = read(file).match(/<section class="hero"[\s\S]*?<form class="ask"/)![0];
@@ -301,7 +304,9 @@ describe("the landing page's definition and common questions", () => {
       expect(text('hero-story').startsWith(said[lang as 'en'].lead), file).toBe(true);
       // The meta description defines it the same way.
       expect(page(file).description, file).toMatch(
-        lang === 'en' ? /^Harness Relay is a highly customizable task assistant / : /^Harness Relay 是.*可以高度客製化的任務助理/,
+        lang === 'en'
+          ? /^Harness Relay is a local workspace built for AI-native users:/
+          : /^Harness Relay 是專為 AI-native user 打造的本機工作區：/,
       );
     }
   });

@@ -429,15 +429,15 @@ describe('the docs', () => {
       if (last) expect(text(next![2]), page.file).toBe(w.back);
       else expect(text(next![2]).startsWith(w.next), page.file).toBe(true);
       // The steps are every section before it (numbered by the stylesheet); the fold, when there is one,
-      // follows the link and holds the rest, before the technical docs.
+      // follows the link and holds the rest, before the pager.
       const fold = page.article.indexOf('<details class="doc-advanced">');
-      const rest = after.slice(0, fold >= 0 ? after.indexOf('<details class="doc-advanced">') : after.indexOf('<aside class="doc-more"'));
+      const rest = after.slice(0, fold >= 0 ? after.indexOf('<details class="doc-advanced">') : after.indexOf('<nav class="doc-pager"'));
       expect(rest, page.file).not.toContain('<section');
       if (fold >= 0) {
         expect(fold, page.file).toBeGreaterThan(page.article.indexOf('<p class="doc-next">'));
-        expect(fold, page.file).toBeLessThan(page.article.indexOf('<aside class="doc-more"'));
+        expect(fold, page.file).toBeLessThan(page.article.indexOf('<nav class="doc-pager"'));
         expect(page.article.slice(fold), page.file).toMatch(new RegExp(`^<details class="doc-advanced">\\s*<summary>${w.fold}</summary>`));
-        const inFold = page.article.slice(fold, page.article.indexOf('</details>\n\n        <aside class="doc-more"'));
+        const inFold = page.article.slice(fold, page.article.indexOf('</details>\n\n        <nav class="doc-pager"'));
         expect(inFold.match(/<section\b/g)?.length ?? 0, page.file).toBeGreaterThan(0);
         expect(page.article.slice(fold).indexOf('<section id="trouble"'), page.file).toBe(-1);
       }
@@ -450,16 +450,11 @@ describe('the docs', () => {
     expect(css).toContain('.doc-body > section:not(#trouble) > h2::before {\n  content: counter(doc-step);');
   });
 
-  it('end on the technical docs on GitHub and the pages before and after, never on a dead end', () => {
+  it('end on the pages before and after, never on a dead end', () => {
     for (const page of docs) {
-      const more = slice(page.article, '<aside class="doc-more"', '</aside>');
-      expect(more, page.file).toContain(`aria-label="${page.lang === 'en' ? 'Technical details' : '技術細節'}"`);
-      expect(links(more, page.url).length, page.file).toBeGreaterThan(0);
-      for (const link of links(more, page.url))
-        expect(link.href.startsWith(BLOB) || link.href.startsWith(`${REPO}#`), link.href).toBe(true);
-      // The pager comes last, after the technical docs.
+      expect(page.article, page.file).not.toContain('class="doc-more"');
       const pager = page.article.slice(page.article.indexOf('<nav class="doc-pager"'));
-      expect(page.article.indexOf('<nav class="doc-pager"'), page.file).toBeGreaterThan(page.article.indexOf('<aside class="doc-more"'));
+      expect(page.article.indexOf('<nav class="doc-pager"'), page.file).toBeGreaterThan(0);
       const order = DOC_PAGES.filter((p) => p.lang === page.lang);
       const at = order.findIndex((p) => p.url === page.url);
       const label = (p: SitePage) => links(page.menu, page.url).find((l) => l.href === p.url)!.words;
