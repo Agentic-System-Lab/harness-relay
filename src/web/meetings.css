@@ -141,7 +141,7 @@
 
 /* Right-hand meeting side panel: inherits .app-preview positioning, --preview-w width and <= 1100px mobile overlay. */
 .meeting-panel {
-  overflow: hidden;
+  overflow: clip;
 }
 
 .meeting-panel-head h2 {

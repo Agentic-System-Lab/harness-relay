@@ -1112,8 +1112,7 @@ export function ChatView({
     const el = scroller.current;
     if (!el) return;
     stick.current = true;
-    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    el.scrollTo({ top: el.scrollHeight, behavior: still ? 'auto' : 'smooth' });
+    el.scrollTo({ top: el.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     settle(el);
     if (document.activeElement === e.currentTarget) {
       chatRef.current?.querySelector<HTMLTextAreaElement>('.composer-row textarea')?.focus({ preventScroll: true });

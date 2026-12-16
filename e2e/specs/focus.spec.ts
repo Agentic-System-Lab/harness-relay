@@ -528,6 +528,7 @@ test.describe('coming back', () => {
       const app = document.querySelector('.app')!;
       const head = document.querySelector('.chat-head')!.getBoundingClientRect();
       const sidebar = document.querySelector('.sidebar')!.getBoundingClientRect();
+      const dock = document.querySelector('.composer-dock')!.getBoundingClientRect();
       const messages = document.querySelector('.messages')!.getBoundingClientRect();
       const divider = document.getElementById('revisit-line')!.getBoundingClientRect();
       return {
@@ -538,6 +539,7 @@ test.describe('coming back', () => {
         headTop: Math.round(head.top),
         sidebarTop: Math.round(sidebar.top),
         sidebarBottom: Math.round(sidebar.bottom),
+        dockBottom: Math.round(dock.bottom),
         innerHeight: window.innerHeight,
         dividerInsideMessages: divider.top >= messages.top - 1 && divider.bottom <= messages.bottom + 1,
       };
@@ -549,6 +551,7 @@ test.describe('coming back', () => {
     expect(shell.headTop).toBe(0);
     expect(shell.sidebarTop).toBe(0);
     expect(shell.sidebarBottom).toBe(shell.innerHeight);
+    expect(shell.dockBottom).toBe(shell.innerHeight);
     expect(shell.dividerInsideMessages).toBe(true);
 
     // Also verify when the divider starts above the viewport (a long new reply below it): `.messages` scrolls
@@ -562,9 +565,12 @@ test.describe('coming back', () => {
     await expect(line).not.toBeInViewport();
 
     await page.evaluate(() => {
-      const ext = document.createElement('div');
-      ext.style.cssText = 'position:absolute;top:2400px;left:0;width:1px;height:1px;pointer-events:none;';
-      document.body.appendChild(ext);
+      if (!document.getElementById('e2e-body-overflow')) {
+        const ext = document.createElement('div');
+        ext.id = 'e2e-body-overflow';
+        ext.style.cssText = 'position:absolute;top:2400px;left:0;width:1px;height:1px;pointer-events:none;';
+        document.body.appendChild(ext);
+      }
     });
     await banner.getByRole('button', { name: 'Read from there' }).click();
     await expect(banner).toHaveCount(0);
@@ -573,18 +579,22 @@ test.describe('coming back', () => {
     const aligned = await page.evaluate(() => {
       const app = document.querySelector('.app')!;
       const head = document.querySelector('.chat-head')!.getBoundingClientRect();
+      const dock = document.querySelector('.composer-dock')!.getBoundingClientRect();
       const messages = document.querySelector('.messages')!.getBoundingClientRect();
       const divider = document.getElementById('revisit-line')!.getBoundingClientRect();
       return {
         winY: Math.round(window.scrollY),
         appTop: Math.round(app.scrollTop),
         headTop: Math.round(head.top),
+        dockBottom: Math.round(dock.bottom),
+        innerHeight: window.innerHeight,
         offsetInMessages: Math.round(divider.top - messages.top),
       };
     });
     expect(aligned.winY).toBe(0);
     expect(aligned.appTop).toBe(0);
     expect(aligned.headTop).toBe(0);
+    expect(aligned.dockBottom).toBe(aligned.innerHeight);
     expect(Math.abs(aligned.offsetInMessages - 16)).toBeLessThanOrEqual(2);
   });
 });
@@ -673,6 +683,54 @@ test.describe('coming back on a phone', () => {
         await expect(banner).toHaveCount(0);
       });
     });
+
+  test.describe('zh-TW, 390px, Read from there', () => {
+    test.use({ viewport: { width: 390, height: 800 }, userAgent, deviceScaleFactor, isMobile, hasTouch, lang: 'zh-TW' });
+
+    test('tapping 從那裡讀 keeps the phone shell and composer pinned even when body overflows', async ({ browserName, page, relay }) => {
+      test.skip(browserName === 'firefox', 'no mobile emulation in Firefox');
+      const id = await openTeamChat(page, relay, [{ name: 'Analyst', provider: 'claude' }]);
+      await relay.api(`/api/conversations/${id}/messages`, { body: { text: 'First e2e:long' } });
+      const first = (await settled(relay, id)).messages.at(-1)!.id;
+      await page.locator('.messages').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+      await expect.poll(() => page.evaluate((id) => JSON.parse(localStorage.getItem('relay:readUpTo') ?? '{}')[id]?.id, id)).toBe(first);
+
+      await page.goto(`${relay.base}/#/`);
+      await relay.api(`/api/conversations/${id}/messages`, { body: { text: 'Short follow up' } });
+      await settled(relay, id);
+      await page.goto(`${relay.base}/#/c/${id}`);
+      const banner = page.locator('.revisit-banner');
+      await expect(banner).toBeVisible();
+
+      await page.evaluate(() => {
+        const ext = document.createElement('div');
+        ext.id = 'e2e-body-overflow';
+        ext.style.cssText = 'position:absolute;top:2400px;left:0;width:1px;height:1px;pointer-events:none;';
+        document.body.appendChild(ext);
+      });
+
+      await banner.getByRole('button', { name: '從那裡讀', exact: true }).tap();
+      await expect(banner).toHaveCount(0);
+      await expect(page.locator('.revisit-divider')).toBeInViewport();
+
+      const shell = await page.evaluate(() => {
+        const app = document.querySelector('.app')!;
+        const head = document.querySelector('.chat-head')!.getBoundingClientRect();
+        const dock = document.querySelector('.composer-dock')!.getBoundingClientRect();
+        return {
+          winY: Math.round(window.scrollY),
+          appTop: Math.round(app.scrollTop),
+          headTop: Math.round(head.top),
+          dockBottom: Math.round(dock.bottom),
+          innerHeight: window.innerHeight,
+        };
+      });
+      expect(shell.winY).toBe(0);
+      expect(shell.appTop).toBe(0);
+      expect(shell.headTop).toBe(0);
+      expect(shell.dockBottom).toBe(shell.innerHeight);
+    });
+  });
 });
 
 test.describe('focus reading on a phone', () => {

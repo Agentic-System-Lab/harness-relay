@@ -10,7 +10,7 @@
   width: min(480px, 100%);
   padding: 0;
   gap: 0;
-  overflow: hidden;
+  overflow: clip;
 }
 
 .modal-scrim > .modal.relay-dialog.wide {
@@ -247,7 +247,7 @@
 }
 
 .search-dialog .relay-dialog-body {
-  overflow: hidden;
+  overflow: clip;
   padding-top: 10px;
   gap: 12px;
 }
@@ -786,7 +786,7 @@
   gap: 8px;
   padding: 10px 14px 12px;
   border-top: 1px solid var(--border);
-  overflow: hidden;
+  overflow: clip;
 }
 
 .app-preview-edit-bar {

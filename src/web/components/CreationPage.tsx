@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useT } from '../i18n';
-import { scrollInContainer } from '../scroll';
+import { prefersReducedMotion, scrollInContainer } from '../scroll';
 import { ArrowDownIcon } from './icons';
 
 /** Keep the submit button at the bottom of the card while its fields scroll. */
@@ -67,7 +67,7 @@ export function CreationPage({
     pane.focus({ preventScroll: true });
     pane.scrollBy({
       top: pane.clientHeight * 0.8,
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      behavior: prefersReducedMotion() ? 'instant' : 'smooth',
     });
   };
 

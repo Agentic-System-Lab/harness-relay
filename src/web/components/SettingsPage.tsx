@@ -279,7 +279,7 @@ export function SettingsPage({
       const where = `${offset}:${layout.offsetHeight}`;
       if (where === previous) return;
       previous = where;
-      scrollInContainer(target, { block: 'start', behavior: 'instant' });
+      scrollInContainer(target, { block: 'start', behavior: 'instant', container: scroller });
     };
     align();
     if (typeof ResizeObserver === 'undefined') return;

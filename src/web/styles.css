@@ -2671,7 +2671,7 @@ details.sub .model-picker {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow: clip;
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
@@ -7808,7 +7808,7 @@ mark.side-follow-up-mark.flash {
   box-shadow: var(--shadow);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: clip;
 }
 
 .tour-head {
@@ -14813,7 +14813,7 @@ mark.side-follow-up-mark:focus-visible {
 
 /* Side follow-up panel (shares the right-hand .app-preview slot). */
 .side-follow-up-panel {
-  overflow: hidden;
+  overflow: clip;
 }
 
 .side-follow-up-panel:focus {
