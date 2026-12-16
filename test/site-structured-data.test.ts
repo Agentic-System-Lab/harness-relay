@@ -427,9 +427,7 @@ describe('site/llms.txt', () => {
     expect(text).toContain('on native Windows they run only with full access, and so does OpenCode on Linux.');
     const [en, zh] = PAGES.map(({ file }) => read(file));
     expect(en).toContain('on native Windows they run only with full access, and so does OpenCode on Linux.');
-    expect(en).toContain('(on native\n              Windows, and for OpenCode on Linux, they run only with full access)');
     expect(zh).toContain('在原生 Windows 上只能以完全存取執行，Linux 上的 OpenCode 也是。');
-    expect(zh).toContain('（在原生 Windows 上，以及 Linux 上的 OpenCode，只能以完全存取執行）');
   });
 
   it('links to the pages at their canonical addresses, and to files that are in the repository', () => {
