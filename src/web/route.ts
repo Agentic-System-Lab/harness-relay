@@ -209,11 +209,18 @@ export function openItem(item: SettingsItem): HTMLElement | null {
 }
 
 /**
- * Opens a folded row with no link of its own by its element id, as openItem opens one (Settings' search leads
- * to the lead member's rows and the sign-in settings so). The row opened, or null while the page does not show it.
+ * Opens a folded row or focuses a subsection with no link of its own by its element id (Settings' search
+ * leads to the lead member's rows, Labs rows, Backends disclosures, and card subheadings so). The element
+ * opened or focused, or null while the page does not show it.
  */
 export function openAnchor(id: string): HTMLElement | null {
-  return openRow(document.getElementById(id));
+  const el = document.getElementById(id);
+  if (!el || el.closest('[hidden]')) return null;
+  const opened = openRow(el);
+  if (opened) return opened;
+  focusItself(el);
+  flash(el);
+  return el;
 }
 
 function openRow(row: HTMLElement | null): HTMLElement | null {

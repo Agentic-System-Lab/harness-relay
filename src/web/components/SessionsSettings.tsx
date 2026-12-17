@@ -67,7 +67,7 @@ export function SessionsCard({
       <SectionTitle section="sessions">{t.settings.sessions}</SectionTitle>
       <p className="muted small">{t.settings.sessionsHint}</p>
 
-      <div className="settings-part">
+      <div className="settings-part" id="settings-sessions-home">
         <h4>{t.settings.agentHome}</h4>
         <p className="muted small">{t.settings.agentHomeHint}</p>
         <div className="input-row">
@@ -86,7 +86,7 @@ export function SessionsCard({
         {homeNote.text && <p className={homeNote.error ? 'error-line' : 'muted small'}>{homeNote.text}</p>}
       </div>
 
-      <div className="settings-part">
+      <div className="settings-part" id="settings-sessions-view">
         <h4>{t.settings.agentsView}</h4>
         <p className="muted small">{t.settings.agentsViewHint}</p>
         <div className="input-row">

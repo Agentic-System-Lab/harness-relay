@@ -26,9 +26,11 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await expect(section).toHaveAttribute('open', '');
     await expect(section).toContainText('Never auto-upgraded');
 
-    // Nine scenario kit tabs are rendered.
+    // Nine scenario kit tabs are rendered in a single horizontally scrollable row even on desktop.
     const tabs = section.getByRole('tab');
     await expect(tabs).toHaveCount(9);
+    const desktopTabTops = await tabs.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
+    expect(new Set(desktopTabTops).size).toBe(1);
 
     // Switch to Finance & Legal Review kit (four offline skills + Notion + Drive + Mail).
     await section.getByRole('tab', { name: /Finance & Legal Review/ }).click();
@@ -139,16 +141,31 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await section.locator('.rec-row', { hasText: 'contract-redline' }).getByRole('button', { name: 'Remove', exact: true }).click();
     await expect(section.locator('.rec-row', { hasText: 'contract-redline' }).locator('.rec-status')).toHaveText('Not applied');
 
-    // Collapse it again, then verify Settings search finds Recommended scenario kits and auto-expands it.
+    // Collapse it again, then verify Settings search finds Recommended scenario kits and individual kits,
+    // auto-expanding and switching directly to the matched kit tab.
     await section.locator(':scope > summary').click();
     await expect(section).not.toHaveAttribute('open', '');
     const search = page.getByRole('searchbox', { name: 'Search settings' });
     await search.fill('context7');
-    const hit = page.locator('.settings-search-results').getByRole('link', { name: /Recommended scenario kits/ });
+    const hit = page
+      .locator('.settings-search-results')
+      .getByRole('link')
+      .filter({ has: page.locator('.settings-result-title', { hasText: 'Recommended scenario kits' }) });
     await expect(hit).toBeVisible();
     await hit.click();
     await expect(section).toHaveAttribute('open', '');
     await expect(section).toBeInViewport();
+
+    // Searching a kit-specific official MCP (Quartr) opens Recommended scenario kits directly on the Investing tab.
+    await search.fill('Quartr');
+    const kitHit = page
+      .locator('.settings-search-results')
+      .getByRole('link')
+      .filter({ has: page.locator('.settings-result-title', { hasText: 'Investing & Market Research' }) });
+    await expect(kitHit).toBeVisible();
+    await kitHit.click();
+    await expect(section).toHaveAttribute('open', '');
+    await expect(section.getByRole('tab', { name: /Investing & Market Research/ })).toHaveAttribute('aria-selected', 'true');
   });
 
   test('keeps mobile tap targets accessible with zero horizontal overflow at 360px', async ({ page, relay }) => {

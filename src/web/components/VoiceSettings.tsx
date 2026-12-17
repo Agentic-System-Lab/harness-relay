@@ -341,7 +341,7 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
       </div>
 
       {status.diarization && diarizationOffers && (
-        <div className="voice-row">
+        <div className="voice-row" id="settings-voice-diarization">
           <span className="voice-label">{t.voice.diarization.label}</span>
           <div className="voice-value">
             <p className="muted small">{t.voice.diarization.hint}</p>

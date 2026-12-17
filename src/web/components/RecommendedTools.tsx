@@ -21,12 +21,15 @@ export function RecommendedTools({
   onboarding,
   onCompleteOnboarding,
   onSuggest,
+  selectedKitRequest,
 }: {
   lib: ToolLibraryView | null;
   onLibraryChanged: (next: ToolLibraryView) => void;
   onboarding?: boolean;
   onCompleteOnboarding?: () => void;
   onSuggest?: () => void;
+  /** Selects and reveals a specific scenario kit tab when navigated here from Settings search. */
+  selectedKitRequest?: { kit: ScenarioKitId; key: number };
 }) {
   const t = useT();
   const r = t.tools.recommendations;
@@ -41,6 +44,20 @@ export function RecommendedTools({
   useEffect(() => {
     if (onboarding) setShowOnboardingBanner(true);
   }, [onboarding]);
+  useEffect(() => {
+    if (!selectedKitRequest) return;
+    setSelectedKit(selectedKitRequest.kit);
+    setNotice('');
+    const el = tabRefs.current[selectedKitRequest.kit];
+    if (el) {
+      scrollInContainer(el, {
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+        block: 'nearest',
+        inline: 'nearest',
+        container: el.parentElement,
+      });
+    }
+  }, [selectedKitRequest]);
   const aliveRef = useRef(true);
   const reqIdRef = useRef(0);
   const selfLibRef = useRef<ToolLibraryView | null>(null);
@@ -214,7 +231,20 @@ export function RecommendedTools({
           <Loading />
         ) : (
           <>
-            <div className="kit-tabs" role="tablist" aria-label={r.title}>
+            <div
+              className="kit-tabs"
+              role="tablist"
+              aria-label={r.title}
+              onWheel={(e) => {
+                const el = e.currentTarget;
+                if (el.scrollWidth <= el.clientWidth) return;
+                if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+                const next = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, el.scrollLeft + e.deltaY));
+                if (next === el.scrollLeft) return;
+                e.preventDefault();
+                el.scrollLeft = next;
+              }}
+            >
               {view.kits.map((kit, idx) => {
                 const items = kit.items.map((id) => itemById.get(id)).filter((x): x is RecommendedToolView => Boolean(x));
                 const appliedCount = items.filter((i) => i.status === 'on-demand' || i.status === 'always').length;

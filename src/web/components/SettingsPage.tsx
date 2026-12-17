@@ -603,6 +603,7 @@ export function SettingsPage({
                   onboarding={offerKitSetup}
                   onCompleteOnboarding={onCompleteKitSetup}
                   onSuggest={onOpenReport ? () => onOpenReport('idea') : undefined}
+                  selectedKitRequest={landing?.entry.kit ? { kit: landing.entry.kit, key: landing.key } : undefined}
                 />
                 <ToolsCard part="apps" tools={tools} activeApps={section === 'apps'} settings={settings} />
                 <ToolsCard part="tools" tools={tools} activeApps={false} settings={settings} />

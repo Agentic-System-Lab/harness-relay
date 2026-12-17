@@ -67,7 +67,7 @@ export function BackendsCard({ onChanged }: { onChanged: () => void }) {
   return (
     <section className="card" id={sectionId('backends')}>
       <SectionTitle section="backends">{b.title}</SectionTitle>
-      <details className="sub model-connection backend-keys">
+      <details className="sub model-connection backend-keys" id="settings-backends-keys">
         <summary aria-labelledby="model-keys-title" aria-describedby="model-keys-access">
           <span className="connection-title" id="model-keys-title">
             {b.providerKeys}
@@ -90,7 +90,7 @@ export function BackendsCard({ onChanged }: { onChanged: () => void }) {
           {sharedStorage && <p className="muted small">{t.settings.keyStorage(t.settings.keyStorageName[sharedStorage])}</p>}
         </div>
       </details>
-      <details className="sub model-connection backend-endpoints">
+      <details className="sub model-connection backend-endpoints" id="settings-backends-endpoints">
         <summary aria-labelledby="model-endpoint-title" aria-describedby="model-endpoint-access">
           <span className="connection-title" id="model-endpoint-title">
             {b.endpoints}
