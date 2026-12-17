@@ -412,14 +412,15 @@
 }
 .recommended-head {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 .recommended-head h4,
 .recommended-head p {
   margin: 0;
 }
-.recommended-safety {
-  padding: 8px 10px;
+.recommended-head .recommended-safety {
+  margin-block: 8px;
+  padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--surface, var(--bg));
@@ -559,15 +560,13 @@
   margin: 0;
   flex: 1 1 220px;
 }
-.recommended-footer {
+.recommended-suggest {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  margin-top: 4px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
+  padding: 2px 0;
 }
 .rec-suggest-button {
   display: inline-flex;

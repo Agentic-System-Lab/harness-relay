@@ -216,6 +216,15 @@ export function RecommendedTools({
         <div className="recommended-head">
           <p className="muted small">{r.hint}</p>
           <p className="muted small recommended-safety">{r.safetyNote}</p>
+          {onSuggest && (
+            <div className="recommended-suggest">
+              <span className="muted small">{r.suggestPrompt}</span>
+              <button type="button" className="ghost small-button rec-suggest-button" onClick={onSuggest}>
+                <MailIcon size={14} />
+                <span>{r.suggestButton}</span>
+              </button>
+            </div>
+          )}
         </div>
         {error && (
           <p className="error-line" role="alert">
@@ -560,15 +569,6 @@ export function RecommendedTools({
                     );
                   })}
                 </ul>
-              </div>
-            )}
-            {onSuggest && (
-              <div className="recommended-footer">
-                <span className="muted small">{r.suggestPrompt}</span>
-                <button type="button" className="ghost small-button rec-suggest-button" onClick={onSuggest}>
-                  <MailIcon size={14} />
-                  <span>{r.suggestButton}</span>
-                </button>
               </div>
             )}
           </>
