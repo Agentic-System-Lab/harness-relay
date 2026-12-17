@@ -90,7 +90,7 @@ describe('curated recommendation catalog security audit', () => {
 
   it('audits all recommended MCP servers for official first-party HTTPS endpoints and OAuth registration', () => {
     const mcpSpecs = RECOMMENDED_TOOLS.filter((item) => item.kind === 'mcp');
-    expect(mcpSpecs.length).toBeGreaterThanOrEqual(5);
+    expect(mcpSpecs.length).toBeGreaterThanOrEqual(35);
     for (const spec of mcpSpecs) {
       const parsed = new URL(spec.url);
       expect(parsed.protocol, spec.id).toBe('https:');

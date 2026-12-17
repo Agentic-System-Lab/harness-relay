@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RecommendedApplyMode, RecommendedToolView, RecommendationsView, ScenarioKitId, ToolLibraryView } from '../../shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
-import { RECOMMENDED_TOOLS_ANCHOR, itemHref, openAnchor, peekPendingAnchor, takePendingAnchor, type AppsItem } from '../route';
+import { RECOMMENDED_TOOLS_ANCHOR, hashFor, itemHref, openAnchor, peekPendingAnchor, takePendingAnchor, type AppsItem } from '../route';
 import { scrollInContainer, prefersReducedMotion } from '../scroll';
+import { MailIcon } from './icons';
 import { AppSignIn } from './McpSignIn';
 import { Loading } from './Loading';
 import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialog';
@@ -17,9 +18,15 @@ import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialo
 export function RecommendedTools({
   lib,
   onLibraryChanged,
+  onboarding,
+  onCompleteOnboarding,
+  onSuggest,
 }: {
   lib: ToolLibraryView | null;
   onLibraryChanged: (next: ToolLibraryView) => void;
+  onboarding?: boolean;
+  onCompleteOnboarding?: () => void;
+  onSuggest?: () => void;
 }) {
   const t = useT();
   const r = t.tools.recommendations;
@@ -29,6 +36,11 @@ export function RecommendedTools({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [previewTarget, setPreviewTarget] = useState<SkillPreviewTarget | null>(null);
+  // Keep the onboarding "Start asking" banner visible while the user finishes applying kits on this visit.
+  const [showOnboardingBanner, setShowOnboardingBanner] = useState(Boolean(onboarding));
+  useEffect(() => {
+    if (onboarding) setShowOnboardingBanner(true);
+  }, [onboarding]);
   const aliveRef = useRef(true);
   const reqIdRef = useRef(0);
   const selfLibRef = useRef<ToolLibraryView | null>(null);
@@ -90,6 +102,7 @@ export function RecommendedTools({
       onLibraryChanged(res.library);
       const summary = r.resultSummary(res.applied.length, res.needsSignIn.length, res.needsConnection.length);
       if (summary) setNotice(summary);
+      if (res.applied.length > 0) onCompleteOnboarding?.();
     } catch (e) {
       if (aliveRef.current) setError((e as Error).message);
     } finally {
@@ -171,6 +184,18 @@ export function RecommendedTools({
         </h4>
       </summary>
       <div className="library-category-body recommended-tools-body">
+        {showOnboardingBanner && (
+          <div className="recommended-onboarding" role="region" aria-label={r.onboarding.startAsking}>
+            <p className="small">{totalApplied > 0 ? r.onboarding.kitsAppliedHint(totalApplied) : r.onboarding.kitsHint}</p>
+            <a
+              className={totalApplied > 0 ? 'primary small-button rec-link-button' : 'ghost small-button rec-link-button'}
+              href={hashFor({ page: 'new' })}
+              onClick={onCompleteOnboarding}
+            >
+              {totalApplied > 0 ? r.onboarding.startAsking : r.onboarding.skipAsking}
+            </a>
+          </div>
+        )}
         <div className="recommended-head">
           <p className="muted small">{r.hint}</p>
           <p className="muted small recommended-safety">{r.safetyNote}</p>
@@ -505,6 +530,15 @@ export function RecommendedTools({
                     );
                   })}
                 </ul>
+              </div>
+            )}
+            {onSuggest && (
+              <div className="recommended-footer">
+                <span className="muted small">{r.suggestPrompt}</span>
+                <button type="button" className="ghost small-button rec-suggest-button" onClick={onSuggest}>
+                  <MailIcon size={14} />
+                  <span>{r.suggestButton}</span>
+                </button>
               </div>
             )}
           </>

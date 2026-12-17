@@ -269,4 +269,69 @@ test.describe('Auto Team dynamic tool recommendations and on-demand auto-attach'
     await settled(relay, id2);
     await expect(reply2).toContainText('I read the skill root-cause-debug: “# Root-Cause Debugging”.');
   });
+
+  test('Suggest a tool or kit opens Tell us what is not working switched directly to the Idea tab', async ({ page, relay }) => {
+    await page.goto(`${relay.base}/#/settings/apps`);
+    const rec = page.locator('#recommended-tools');
+    await rec.locator('> summary').click();
+    await expect(rec).toHaveAttribute('open', '');
+
+    const suggest = rec.getByRole('button', { name: 'Suggest a tool or kit', exact: true });
+    await expect(suggest).toBeVisible();
+    await suggest.click();
+
+    const dialog = page.getByRole('dialog', { name: "Tell us what's not working" });
+    await expect(dialog).toBeVisible();
+    const idea = dialog.getByRole('button', { name: 'Idea', exact: true });
+    await expect(idea).toHaveAttribute('aria-pressed', 'true');
+    await expect(idea).toBeFocused();
+    await expect(dialog.getByRole('textbox', { name: 'Details' })).toHaveAttribute(
+      'placeholder',
+      'What would you like it to do? When would you use it?',
+    );
+  });
+});
+
+test.describe('first-run scenario tool kits onboarding flow', () => {
+  test.use({ tour: true });
+
+  test('guides a first-time user from ready member to scenario tool kits before asking a question', async ({ page, relay }) => {
+    // On first visit with a ready member, Home shows the 3-step cue and offers Pick scenario tool kits before Try a question.
+    const steps = page.getByRole('list', { name: 'Getting started steps' });
+    await expect(steps).toBeVisible();
+    await expect(steps.locator('.home-step')).toHaveCount(3);
+    await expect(steps.locator('.home-step').nth(0)).toHaveClass(/done/);
+    await expect(steps.locator('.home-step').nth(1)).toHaveAttribute('aria-current', 'step');
+
+    const actions = page.locator('.home-actions');
+    const pickKits = actions.getByRole('link', { name: 'Pick scenario tool kits', exact: true });
+    await expect(pickKits).toBeVisible();
+    await expect(actions.getByRole('link', { name: 'Try a question', exact: true })).toHaveAttribute('href', '#/new');
+
+    // Also verify Settings → Members shows the next-step CTA into scenario kits.
+    await page.goto(`${relay.base}/#/settings/overview`);
+    const nextBanner = page.locator('#settings-overview .overview-next-step');
+    await expect(nextBanner).toBeVisible();
+    await nextBanner.getByRole('link', { name: 'Next: Pick scenario tool kits', exact: true }).click();
+
+    // Lands on Settings → Tools with Recommended scenario kits expanded and the onboarding banner visible.
+    const rec = page.locator('#recommended-tools');
+    await expect(rec).toHaveAttribute('open', '');
+    const banner = rec.locator('.recommended-onboarding');
+    await expect(banner).toBeVisible();
+    await expect(banner.getByRole('link', { name: 'Skip, ask a question', exact: true })).toHaveAttribute('href', '#/new');
+
+    // Applying a kit switches the banner CTA to Start asking → #/new.
+    await rec.getByRole('tab', { name: /Finance & Legal Review/ }).click();
+    await rec.getByRole('button', { name: 'Apply kit (on-demand)', exact: true }).click();
+    const startAsking = banner.getByRole('link', { name: 'Start asking', exact: true });
+    await expect(startAsking).toBeVisible();
+    await startAsking.click();
+    await expect(page).toHaveURL(/#\/new$/);
+
+    // Returning Home after finishing kit setup shows the normal Start/Try flow without the setup stepper.
+    await page.locator('.sidebar').getByRole('link', { name: 'Harness Relay', exact: true }).click();
+    await expect(page.locator('.home-steps')).toHaveCount(0);
+    await expect(page.locator('.home-actions .home-start')).toHaveAttribute('href', '#/new');
+  });
 });

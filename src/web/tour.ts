@@ -4,6 +4,8 @@
 const DONE_KEY = 'relay:onboarded';
 /** The topics read, each at the revision it was read in, and the version a "Not now" answered. */
 const GUIDE_KEY = 'relay:guide';
+/** Set once the user picks a scenario kit or skips the first-run tool-kit step. */
+export const KITS_SETUP_KEY = 'relay:kits-setup-done';
 export const TOUR_VERSION = 69;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
@@ -117,6 +119,29 @@ export function pendingTour(): 'welcome' | 'ask' | null {
 export function markRead(id: TopicId): void {
   const revision = TOUR_STEPS.find((s) => s.id === id)!.revision;
   writeGuide((state) => (isRead(state, id) ? state : { ...state, seen: { ...state.seen, [id]: revision } }));
+}
+
+/** Whether the first-run scenario tool-kit onboarding step should be offered before the first question. */
+export function shouldOfferKitSetup(guide: GuideState | null, kitsDone: boolean, hasConversations: boolean): boolean {
+  if (kitsDone || hasConversations) return false;
+  if (guide !== null && guide.base > 0) return false;
+  return true;
+}
+
+export function readKitsSetupDone(): boolean {
+  try {
+    return localStorage.getItem(KITS_SETUP_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markKitsSetupDone(): void {
+  try {
+    localStorage.setItem(KITS_SETUP_KEY, '1');
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 /** "Not now": no asking again until a topic changes. */

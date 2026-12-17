@@ -5,10 +5,13 @@ import { itemTab, routeFromHash } from '../src/web/route';
 import {
   changed,
   guideOnStart,
+  markKitsSetupDone,
   markRead,
   parseGuide,
   pendingTour,
   quietTour,
+  readKitsSetupDone,
+  shouldOfferKitSetup,
   TOUR_STEPS,
   TOUR_VERSION,
   unread,
@@ -296,5 +299,22 @@ describe('guided tour', () => {
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
     expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 69, fingerprint: 'a2cd88922557' });
+  });
+
+  it('offers the first-run scenario kit setup only until completed, skipped, onboarded, or a chat exists', () => {
+    expect(shouldOfferKitSetup(null, false, false)).toBe(true);
+    expect(shouldOfferKitSetup(parseGuide(null, guide({ seen: { welcome: 17 } })), false, false)).toBe(true);
+    expect(shouldOfferKitSetup(null, true, false)).toBe(false);
+    expect(shouldOfferKitSetup(null, false, true)).toBe(false);
+    expect(shouldOfferKitSetup(parseGuide('999', null), false, false)).toBe(false);
+    const store = storage();
+    try {
+      expect(readKitsSetupDone()).toBe(false);
+      markKitsSetupDone();
+      expect(readKitsSetupDone()).toBe(true);
+      expect(store.get('relay:kits-setup-done')).toBe('1');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -66,7 +66,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [Harness Relay 自己的沙箱](#harness-relay-自己的沙箱) | [`sandbox.spec.ts`](specs/sandbox.spec.ts) | 18 | [各平台的作業系統沙箱 → Harness Relay 自己的沙箱](../docs/sandboxing.zh-TW.md#harness-relay-自己的沙箱)、[開源 agent → Harness Relay 的沙箱](../docs/open-agents.zh-TW.md#harness-relay-的沙箱) |
 | [除了 prompt 之外交給各 CLI 的東西](#除了-prompt-之外交給各-cli-的東西) | [`inputs.spec.ts`](specs/inputs.spec.ts) | 34 | [架構 → 工具庫](../docs/architecture.zh-TW.md#工具庫) |
 | [工具庫](#工具庫) | [`tools.spec.ts`](specs/tools.spec.ts) | 22 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 工具庫](../docs/architecture.zh-TW.md#工具庫) |
-| [推薦情境工具包](#推薦情境工具包) | [`recommendations.spec.ts`](specs/recommendations.spec.ts) | 4 | [使用者說明 → 推薦情境工具包](../docs/user-guide.zh-TW.md#推薦情境工具包)、[架構 → 工具庫](../docs/architecture.zh-TW.md#工具庫) |
+| [推薦情境工具包](#推薦情境工具包) | [`recommendations.spec.ts`](specs/recommendations.spec.ts) | 6 | [使用者說明 → 推薦情境工具包](../docs/user-guide.zh-TW.md#推薦情境工具包)、[架構 → 工具庫](../docs/architecture.zh-TW.md#工具庫) |
 | [密鑰與固定指令](#密鑰與固定指令) | [`handoffs.spec.ts`](specs/handoffs.spec.ts) | 16 | [使用者說明 → 密鑰與固定指令](../docs/user-guide.zh-TW.md#密鑰與固定指令)、[架構 → 密鑰與固定指令](../docs/architecture.zh-TW.md#密鑰與固定指令) |
 | [長期記憶](#長期記憶) | [`memory.spec.ts`](specs/memory.spec.ts) | 5 | [使用指南 → 長期記憶](../docs/user-guide.zh-TW.md#長期記憶)、[架構 → 長期記憶](../docs/architecture.zh-TW.md#長期記憶) |
 | [主動提議探索](#主動提議探索) | [`suggestions.spec.ts`](specs/suggestions.spec.ts) | 4 | [使用指南 → 主動提議探索](../docs/user-guide.zh-TW.md#主動提議探索)、[架構 → 主動提議探索](../docs/architecture.zh-TW.md#主動提議探索) |
@@ -559,6 +559,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 360px 手機版觸控目標與零橫向溢位 | — | 在 `360×780` 檢視下，九組情境分頁以單列水平捲動條呈現（高度均 ≥ 44px）、工具包與各列操作按鈕高度均 ≥ 44px，且整頁沒有橫向捲動溢位。 |
 | 團隊計畫卡片讓使用者勾選／取消推薦工具，確認時只套用勾選項目 | Claude Code | 以 `e2e:recommend=skill:contract-redline,mcp:context7` 與 `autoConfirm: false` 啟動對話，計畫卡片預設勾選兩個零設定工具；取消勾選 Context7 並確認團隊後，工具庫只以按需模式加入 `contract-redline`（未加入 Context7），且 Claude 第一回合即讀取到該離線 `SKILL.md`。 |
 | 已套用的按需工具僅於符合的任務掛載，無關對話不額外載入，且 `autoConfirm` 絕不靜默安裝新工具 | Claude Code | 先透過 API 以按需模式套用 `skill:root-cause-debug`；無關的 `autoConfirm` 對話不會收到該技能，也不會靜默安裝計畫中提議的新目錄工具（`skill:incident-triage`），使用者須展開 **View team** 手動點擊 **Apply (on-demand)** 才會套用；符合的任務由首席成員掛載 `skill:root-cause-debug`（`e2e:attachtools=skill:root-cause-debug`）時，計畫卡片顯示掛載標籤並交由 Claude 讀取。 |
+| 建議工具或情境會直接打開「告訴我們哪裡不順」並切換到「建議」分頁 | — | 在 `#recommended-tools` 點擊 **Suggest a tool or kit**，直接打開回報對話框（`Tell us what's not working`）並預選聚焦 **Idea** 分頁，且內容欄顯示建議提示字。 |
+| 首次使用引導使用者先加入成員、套用情境工具包，再開始提問 | — | 在 `tour: true` 下，首頁顯示三步驟進度（加入成員 → 挑選情境工具包 → 試問一題）並於 **Try a question** 旁提供 **Pick scenario tool kits**；**設定 → 成員**顯示 **Next: Pick scenario tool kits** 並展開 `#recommended-tools` 與引導橫幅；套用任一工具包後出現 **Start asking** 導向 `#/new`，回到首頁後不再顯示引導步驟。 |
 
 ## 密鑰與固定指令
 

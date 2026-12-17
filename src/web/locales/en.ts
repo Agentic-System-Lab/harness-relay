@@ -157,9 +157,14 @@ export const en: Messages = {
     tagline: 'Hand the work to an AI team',
     start: 'Start a new chat',
     addMember: 'Add your first member',
+    pickKits: 'Pick scenario tool kits',
     tryQuestion: 'Try a question',
     tour: 'Take the tour',
     waiting: (title) => `Confirm the team for “${title}”`,
+    setupStepsLabel: 'Getting started steps',
+    stepMember: 'Add a member',
+    stepKits: 'Pick tool kits',
+    stepAsk: 'Try a question',
   },
 
   sidebar: {
@@ -3759,6 +3764,19 @@ export const en: Messages = {
       removing: 'Removing…',
       removedSummary: (count) => `Removed ${count} from tool library`,
       kitAllReady: 'All ready items in this kit are already applied',
+      suggestPrompt: 'Missing a tool or workflow kit?',
+      suggestButton: 'Suggest a tool or kit',
+      onboarding: {
+        memberNextHint:
+          'Your first member is ready. Next, apply a scenario tool kit tailored to your work before asking your first question.',
+        memberNextAction: 'Next: Pick scenario tool kits',
+        memberSkipAsk: 'Skip and try a question',
+        kitsHint:
+          'Pick a scenario kit for your workflow (applied on-demand by default with zero overhead on unrelated chats), then ask your first question.',
+        kitsAppliedHint: (count) => `${count} ${count === 1 ? 'tool' : 'tools'} applied! You are ready to ask your first question.`,
+        startAsking: 'Start asking',
+        skipAsking: 'Skip, ask a question',
+      },
       kind: {
         skill: 'Skill',
         mcp: 'MCP',
@@ -4037,6 +4055,15 @@ export const en: Messages = {
           name: 'Hugging Face Hub (read-only)',
           description: 'Official Hugging Face read-only HTTPS MCP for AI papers, models, datasets, and docs—no key required.',
         },
+        'mcp:microsoft-learn': {
+          name: 'Microsoft Learn Docs (read-only)',
+          description: 'Official Microsoft read-only HTTPS MCP for Azure, TypeScript, .NET, and developer documentation—no key required.',
+        },
+        'mcp:coingecko': {
+          name: 'CoinGecko Market Data (read-only)',
+          description:
+            'Official CoinGecko public read-only HTTPS MCP for crypto prices, market caps, and historical data—no key required (research only).',
+        },
         'mcp:openalex': {
           name: 'OpenAlex Scholarly Works',
           description: 'Official OpenAlex OAuth HTTPS MCP for querying 250M+ cross-disciplinary papers, DOIs, and citation graphs.',
@@ -4059,6 +4086,124 @@ export const en: Messages = {
           name: 'Heptabase',
           description:
             'Official OAuth HTTPS MCP for whiteboards and research cards (requires a Heptabase plan; uses provider OAuth permissions).',
+        },
+        'mcp:figma': {
+          name: 'Figma',
+          description: 'Official OAuth HTTPS MCP for design frames, tokens, components, and Dev Mode specs (uses Figma OAuth permissions).',
+        },
+        'mcp:vercel': {
+          name: 'Vercel',
+          description: 'Official OAuth HTTPS MCP for projects, deployments, and build logs (uses Vercel OAuth permissions).',
+        },
+        'mcp:datadog': {
+          name: 'Datadog',
+          description:
+            'Official OAuth HTTPS MCP for production logs, metrics, monitors, and incident triage (uses Datadog OAuth permissions).',
+        },
+        'mcp:atlassian': {
+          name: 'Atlassian (Jira / Confluence)',
+          description:
+            'Official OAuth HTTPS MCP for Jira issues, Confluence docs, and Bitbucket (broad provider OAuth permissions, not outbox-gated).',
+        },
+        'mcp:gitlab': {
+          name: 'GitLab',
+          description: 'Official OAuth HTTPS MCP for merge requests, issues, and CI pipelines (uses GitLab OAuth permissions).',
+        },
+        'mcp:cloudflare': {
+          name: 'Cloudflare',
+          description:
+            'Official OAuth HTTPS MCP for inspecting Workers, account resources, and Cloudflare docs (uses Cloudflare OAuth permissions).',
+        },
+        'mcp:miro': {
+          name: 'Miro',
+          description: 'Official OAuth HTTPS MCP for reading and organizing product discovery boards and diagrams (not outbox-gated).',
+        },
+        'mcp:canva': {
+          name: 'Canva',
+          description: 'Official OAuth HTTPS MCP for brand templates, campaign visuals, and presentation designs (not outbox-gated).',
+        },
+        'mcp:webflow': {
+          name: 'Webflow',
+          description: 'Official OAuth HTTPS MCP for inspecting and editing site pages and CMS collections (not outbox-gated).',
+        },
+        'mcp:semrush': {
+          name: 'Semrush',
+          description: 'Official OAuth HTTPS MCP for SEO keyword research, domain visibility, and competitor data (requires Semrush plan).',
+        },
+        'mcp:posthog': {
+          name: 'PostHog',
+          description:
+            'Official OAuth HTTPS MCP for product analytics, HogQL queries, funnels, feature flags, and A/B tests (free tier available).',
+        },
+        'mcp:mixpanel': {
+          name: 'Mixpanel',
+          description: 'Official OAuth HTTPS MCP for funnels, retention, segmentation, and cohort analytics.',
+        },
+        'mcp:amplitude': {
+          name: 'Amplitude',
+          description:
+            'Official OAuth HTTPS MCP for product analytics charts, funnels, cohorts, and experiment metrics (uses Amplitude OAuth permissions).',
+        },
+        'mcp:motherduck': {
+          name: 'MotherDuck',
+          description: 'Official OAuth HTTPS MCP for querying cloud DuckDB databases and schemas (uses MotherDuck OAuth permissions).',
+        },
+        'mcp:hex': {
+          name: 'Hex',
+          description: 'Official OAuth HTTPS MCP for exploring BI notebooks, published data apps, and workspace analyses.',
+        },
+        'mcp:stripe': {
+          name: 'Stripe',
+          description:
+            'Official OAuth HTTPS MCP for customers, subscriptions, invoices, and reconciliation (not outbox-gated; grant read-only or least-privilege permissions during sign-in).',
+        },
+        'mcp:quartr': {
+          name: 'Quartr',
+          description: 'Official OAuth HTTPS MCP for earnings call transcripts, investor slide decks, and company filings (research only).',
+        },
+        'mcp:morningstar': {
+          name: 'Morningstar',
+          description: 'Official OAuth HTTPS MCP for equity, ETF, fund holdings, and analyst research (licensed Morningstar account).',
+        },
+        'mcp:factset': {
+          name: 'FactSet',
+          description:
+            'Official OAuth HTTPS MCP for institutional financial fundamentals, consensus estimates, and market data (licensed account).',
+        },
+        'mcp:pitchbook': {
+          name: 'PitchBook',
+          description: 'Official OAuth HTTPS MCP for private market deals, VC/PE valuations, and company profiles (licensed account).',
+        },
+        'mcp:granola': {
+          name: 'Granola',
+          description:
+            'Official OAuth HTTPS MCP for querying meeting notes, interview notes, and call transcripts (uses Granola OAuth permissions).',
+        },
+        'mcp:fireflies': {
+          name: 'Fireflies.ai',
+          description:
+            'Official OAuth HTTPS MCP for searching recorded meeting transcripts and summaries (uses Fireflies OAuth permissions).',
+        },
+        'mcp:intercom': {
+          name: 'Intercom',
+          description:
+            'Official OAuth HTTPS MCP for support conversations, tickets, and customer context (not outbox-gated; review replies before sending).',
+        },
+        'mcp:calendly': {
+          name: 'Calendly',
+          description: 'Official OAuth HTTPS MCP for checking scheduled meetings, interview slots, and availability.',
+        },
+        'mcp:airtable': {
+          name: 'Airtable',
+          description: 'Official OAuth HTTPS MCP for reading and updating structured bases, trackers, and tables (not outbox-gated).',
+        },
+        'mcp:monday': {
+          name: 'monday.com',
+          description: 'Official OAuth HTTPS MCP for reading and managing project boards, items, and status updates (not outbox-gated).',
+        },
+        'mcp:clickup': {
+          name: 'ClickUp',
+          description: 'Official OAuth HTTPS MCP for searching tasks, lists, docs, and workspace trackers (not outbox-gated).',
         },
         'relay:github': {
           name: 'GitHub (built-in)',

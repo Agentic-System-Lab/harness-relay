@@ -216,9 +216,14 @@ export const zhTW = {
     tagline: '把任務交給一支 AI 團隊',
     start: '開始新對話',
     addMember: '加入第一位成員',
+    pickKits: '挑選情境工具包',
     tryQuestion: '試問一題',
     tour: '看導覽',
     waiting: (title: string) => `確認「${title}」的團隊`,
+    setupStepsLabel: '開始使用步驟',
+    stepMember: '加入成員',
+    stepKits: '挑選情境工具包',
+    stepAsk: '試問一題',
   },
 
   sidebar: {
@@ -3814,6 +3819,17 @@ export const zhTW = {
       removing: '取消中…',
       removedSummary: (count: number) => `已取消套用 ${count} 項`,
       kitAllReady: '此情境可直接套用的項目皆已啟用',
+      suggestPrompt: '找不到你要的工具或工作情境？',
+      suggestButton: '建議工具或情境',
+      onboarding: {
+        memberNextHint: '成員已就緒。下一步可先依你的工作情境套用工具包，再開始第一個問題。',
+        memberNextAction: '下一步：挑選情境工具包',
+        memberSkipAsk: '先直接試問一題',
+        kitsHint: '依你的工作情境挑一組工具包（預設按需載入，不影響無關對話），套用後即可開始第一個問題。',
+        kitsAppliedHint: (count: number) => `已套用 ${count} 項工具！現在就能帶著這套工具開始提問。`,
+        startAsking: '開始提問',
+        skipAsking: '略過，直接提問',
+      },
       kind: {
         skill: '技能',
         mcp: 'MCP',
@@ -4052,6 +4068,14 @@ export const zhTW = {
           name: 'Hugging Face Hub（唯讀）',
           description: 'Hugging Face 官方唯讀 HTTPS MCP，免金鑰查詢 AI 論文、模型、資料集與文件。',
         },
+        'mcp:microsoft-learn': {
+          name: 'Microsoft Learn 官方文件（唯讀）',
+          description: 'Microsoft 官方唯讀 HTTPS MCP，免金鑰查詢 Azure、TypeScript、.NET 與開發文件。',
+        },
+        'mcp:coingecko': {
+          name: 'CoinGecko 市場行情（唯讀）',
+          description: 'CoinGecko 官方公開唯讀 HTTPS MCP，免金鑰查詢加密貨幣即時價格、市值與歷史行情（僅供研究參考）。',
+        },
         'mcp:openalex': {
           name: 'OpenAlex 學術文獻庫',
           description: 'OpenAlex 官方 OAuth HTTPS MCP，檢索跨學科 2.5 億篇學術論文、DOI 與引用關係。',
@@ -4071,6 +4095,114 @@ export const zhTW = {
         'mcp:heptabase': {
           name: 'Heptabase',
           description: '官方 OAuth HTTPS MCP，搜尋與引用白板與研究卡片（需付費方案，採服務端 OAuth 權限）。',
+        },
+        'mcp:figma': {
+          name: 'Figma',
+          description: '官方 OAuth HTTPS MCP，檢視設計稿、元件規格、設計 Token 與 Dev Mode 標註（採 Figma OAuth 權限）。',
+        },
+        'mcp:vercel': {
+          name: 'Vercel',
+          description: '官方 OAuth HTTPS MCP，查看專案狀態、部署紀錄與建置 Log（採 Vercel OAuth 權限）。',
+        },
+        'mcp:datadog': {
+          name: 'Datadog',
+          description: '官方 OAuth HTTPS MCP，查詢線上日誌、監控指標、告警與事故排查（採 Datadog OAuth 權限）。',
+        },
+        'mcp:atlassian': {
+          name: 'Atlassian（Jira / Confluence）',
+          description: '官方 OAuth HTTPS MCP，查詢與管理 Jira 工單、Confluence 文件與 Bitbucket（權限範圍較廣且不經 Outbox）。',
+        },
+        'mcp:gitlab': {
+          name: 'GitLab',
+          description: '官方 OAuth HTTPS MCP，檢視 Merge Request、Issue 與 CI Pipeline 狀態（採 GitLab OAuth 權限）。',
+        },
+        'mcp:cloudflare': {
+          name: 'Cloudflare',
+          description: '官方 OAuth HTTPS MCP，檢視 Cloudflare 帳號資源、Workers 與官方文件（採 Cloudflare OAuth 權限）。',
+        },
+        'mcp:miro': {
+          name: 'Miro',
+          description: '官方 OAuth HTTPS MCP，讀取與整理產品探索白板、流程圖與便利貼（採 Miro OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:canva': {
+          name: 'Canva',
+          description: '官方 OAuth HTTPS MCP，檢索品牌範本、行銷視覺與簡報設計素材（採 Canva OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:webflow': {
+          name: 'Webflow',
+          description: '官方 OAuth HTTPS MCP，檢視與編輯網站頁面與 CMS 內容集合（採 Webflow OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:semrush': {
+          name: 'Semrush',
+          description: '官方 OAuth HTTPS MCP，查詢 SEO 關鍵字、網域流量與競品分析數據（需 Semrush 方案）。',
+        },
+        'mcp:posthog': {
+          name: 'PostHog',
+          description: '官方 OAuth HTTPS MCP，查詢產品分析、HogQL、轉換漏斗、功能開關與 A/B 實驗（免費方案即可使用）。',
+        },
+        'mcp:mixpanel': {
+          name: 'Mixpanel',
+          description: '官方 OAuth HTTPS MCP，查詢事件漏斗、留存率、分群與指標趨勢（分析查詢權限）。',
+        },
+        'mcp:amplitude': {
+          name: 'Amplitude',
+          description: '官方 OAuth HTTPS MCP，查詢產品分析圖表、漏斗、用戶分群與實驗指標（採 Amplitude OAuth 權限）。',
+        },
+        'mcp:motherduck': {
+          name: 'MotherDuck',
+          description: '官方 OAuth HTTPS MCP，查詢雲端 DuckDB 資料庫結構與分析資料表（採 MotherDuck OAuth 權限）。',
+        },
+        'mcp:hex': {
+          name: 'Hex',
+          description: '官方 OAuth HTTPS MCP，探索 BI 筆記本、已發佈的數據應用與工作區分析（採 Hex OAuth 權限）。',
+        },
+        'mcp:stripe': {
+          name: 'Stripe',
+          description: '官方 OAuth HTTPS MCP，查詢客戶、訂閱、發票與帳務調節（不經 Outbox；登入授權時建議僅勾選唯讀或最小必要權限）。',
+        },
+        'mcp:quartr': {
+          name: 'Quartr',
+          description: '官方 OAuth HTTPS MCP，查詢上市企業法說會逐字稿、投資人簡報與財報公告（僅供研究參考）。',
+        },
+        'mcp:morningstar': {
+          name: 'Morningstar',
+          description: '官方 OAuth HTTPS MCP，查詢個股、ETF、基金持股與分析師研究報告（需 Morningstar 授權帳號）。',
+        },
+        'mcp:factset': {
+          name: 'FactSet',
+          description: '官方 OAuth HTTPS MCP，查詢機構級財務基本面、市場共識預估與行情數據（需 FactSet 授權帳號）。',
+        },
+        'mcp:pitchbook': {
+          name: 'PitchBook',
+          description: '官方 OAuth HTTPS MCP，查詢未上市融資、創投／私募估值與企業資料（需 PitchBook 授權帳號）。',
+        },
+        'mcp:granola': {
+          name: 'Granola',
+          description: '官方 OAuth HTTPS MCP，搜尋與讀取會議筆記、面試紀錄與通話逐字稿（採 Granola OAuth 權限）。',
+        },
+        'mcp:fireflies': {
+          name: 'Fireflies.ai',
+          description: '官方 OAuth HTTPS MCP，搜尋錄音會議逐字稿與重點摘要（採 Fireflies OAuth 權限）。',
+        },
+        'mcp:intercom': {
+          name: 'Intercom',
+          description: '官方 OAuth HTTPS MCP，檢視客服對話、工單與客戶背景（不經 Outbox；外發客服回覆前請務必確認）。',
+        },
+        'mcp:calendly': {
+          name: 'Calendly',
+          description: '官方 OAuth HTTPS MCP，查詢已預約的客戶會議、面試時段與行事曆空檔（採 Calendly OAuth 權限）。',
+        },
+        'mcp:airtable': {
+          name: 'Airtable',
+          description: '官方 OAuth HTTPS MCP，讀取與更新結構化資料庫、專案追蹤表與營運清單（採 Airtable OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:monday': {
+          name: 'monday.com',
+          description: '官方 OAuth HTTPS MCP，查詢與更新專案看板、任務項目與進度狀態（採 monday.com OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:clickup': {
+          name: 'ClickUp',
+          description: '官方 OAuth HTTPS MCP，搜尋任務清單、文件與工作區進度追蹤（採 ClickUp OAuth 權限，不經 Outbox）。',
         },
         'relay:github': {
           name: 'GitHub（內建）',

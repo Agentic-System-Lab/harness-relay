@@ -53,6 +53,7 @@ import { useLimits } from '../limits';
 import { scrollInContainer } from '../scroll';
 import { setThemeChoice, THEMES, useThemeChoice } from '../theme';
 import {
+  RECOMMENDED_TOOLS_ANCHOR,
   SETTINGS_CATEGORIES,
   categoryOf,
   isCategory,
@@ -60,6 +61,7 @@ import {
   openAnchor,
   openItem,
   peekPendingAnchor,
+  revealAnchor,
   scrollToSection,
   sectionId,
   hashFor,
@@ -70,6 +72,7 @@ import {
   type SettingsSection,
   type SettingsReturn,
 } from '../route';
+import type { ReportKind } from '../report';
 import { hasNativePanel, hasSubagents } from '../native';
 import {
   LEAD_ROWS,
@@ -131,6 +134,9 @@ interface Props {
   catalog: ProviderModels[];
   refreshProviders: (force?: boolean) => Promise<void>;
   onShowTour: () => void;
+  offerKitSetup?: boolean;
+  onCompleteKitSetup?: () => void;
+  onOpenReport?: (kind?: ReportKind) => void;
   /** This version and the desktop app's updates (undefined until the server answered). */
   update?: UpdateStatus;
   /** Has the desktop app check GitHub for a new version now. */
@@ -173,6 +179,9 @@ export function SettingsPage({
   catalog,
   refreshProviders,
   onShowTour,
+  offerKitSetup,
+  onCompleteKitSetup,
+  onOpenReport,
   update,
   onCheckUpdate,
   onInstallUpdate,
@@ -523,6 +532,8 @@ export function SettingsPage({
                 ready={ready}
                 adding={addOpen}
                 onAdd={() => setAdding(!addOpen)}
+                offerKitSetup={offerKitSetup}
+                onSkipKitSetup={onCompleteKitSetup}
               />
               {settings && leadShown && (
                 <LeadCard
@@ -586,7 +597,13 @@ export function SettingsPage({
 
             <CategoryPanel category="apps" shown={shownCategory}>
               <AccountSignInProvider>
-                <RecommendedTools lib={tools.lib} onLibraryChanged={tools.setLib} />
+                <RecommendedTools
+                  lib={tools.lib}
+                  onLibraryChanged={tools.setLib}
+                  onboarding={offerKitSetup}
+                  onCompleteOnboarding={onCompleteKitSetup}
+                  onSuggest={onOpenReport ? () => onOpenReport('idea') : undefined}
+                />
                 <ToolsCard part="apps" tools={tools} activeApps={section === 'apps'} settings={settings} />
                 <ToolsCard part="tools" tools={tools} activeApps={false} settings={settings} />
               </AccountSignInProvider>
@@ -750,12 +767,16 @@ function MembersOverview({
   ready,
   adding,
   onAdd,
+  offerKitSetup,
+  onSkipKitSetup,
 }: {
   providers: ProviderStatus[];
   installs: CliInstallView[];
   ready: Set<Provider>;
   adding: boolean;
   onAdd: () => void;
+  offerKitSetup?: boolean;
+  onSkipKitSetup?: () => void;
 }) {
   const t = useT();
   const a = t.settings.assistants;
@@ -814,6 +835,23 @@ function MembersOverview({
             </li>
           ))}
         </ul>
+      )}
+      {!checking && readyStates.length > 0 && offerKitSetup && (
+        <div className="overview-next-step">
+          <p className="small">{t.tools.recommendations.onboarding.memberNextHint}</p>
+          <div className="overview-next-step-actions">
+            <a
+              className="primary small-button button-link"
+              href={settingsHref('apps')}
+              onClick={() => revealAnchor(RECOMMENDED_TOOLS_ANCHOR)}
+            >
+              {t.tools.recommendations.onboarding.memberNextAction}
+            </a>
+            <a className="link-button small-button" href={hashFor({ page: 'new' })} onClick={onSkipKitSetup}>
+              {t.tools.recommendations.onboarding.memberSkipAsk}
+            </a>
+          </div>
+        </div>
       )}
       {!checking && others.length > 0 && (
         <>
