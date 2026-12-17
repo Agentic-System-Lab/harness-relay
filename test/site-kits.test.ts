@@ -109,10 +109,13 @@ describe("the landing page's scenario kits showcase", () => {
     expect(itemsRule).toContain('overscroll-behavior: contain;');
     expect(itemsRule).toContain('max-height:');
     expect(css).toContain('.kit-items.more-below {');
-    // Narrow screens collapse to one column and scroll the kit tabs inside themselves.
+    // Narrow screens collapse to one column and pick a kit from a dropdown, not a sideways strip.
     const narrow = css.slice(css.indexOf('@media (max-width: 920px) {'), css.indexOf('\n}\n', css.indexOf('@media (max-width: 920px) {')));
     expect(narrow).toContain('.js .kits-stage {');
-    expect(narrow).toContain('.js .kits-rail {');
-    expect(narrow).toContain('overscroll-behavior-x: contain;');
+    expect(narrow).toContain('.js .kits-rail {\n    display: none;');
+    expect(narrow).toContain('.js .kit-picker {\n    display: block;');
+    expect(narrow).not.toContain('overflow-x: auto');
+    expect(js).toContain("picker.className = 'kit-picker'");
+    expect(js).toContain("button.setAttribute('aria-haspopup', 'listbox')");
   });
 });
