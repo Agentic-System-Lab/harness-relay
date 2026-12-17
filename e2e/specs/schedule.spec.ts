@@ -345,7 +345,7 @@ test.describe('schedules', () => {
     await task.fill('Summarize merged pull requests');
     await choices.getByRole('link', { name: en.apps.manageConnections }).click();
     await expect(
-      page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Apps', exact: true }),
+      page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Tools', exact: true }),
     ).toHaveAttribute('aria-current', 'page');
     await page.getByRole('listitem', { name: 'Google Drive', exact: true }).locator('summary').first().click();
     await page.getByRole('link', { name: en.newSchedule.returnToDraft }).press('Enter');

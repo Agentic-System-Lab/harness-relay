@@ -31,6 +31,18 @@ import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import { mayReviewAgain } from '../src/shared/review';
 import {
+  canApplyPlanRecommendation,
+  canAttachOnDemandTool,
+  canAutoInstallCli,
+  canEditLibrarySkill,
+  canHandCatalogMcpToAgent,
+  canInstallRecommendedCli,
+  canMaterializeCommandTemplate,
+  canProposeRecommendation,
+  canRemoveRecommendedCli,
+  mayOverwriteExistingSkill,
+} from '../src/shared/recommendedTools';
+import {
   CHECK_LIMITS,
   MEETING_LIMITS,
   LEAD_RUN_KINDS,
@@ -4748,5 +4760,85 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         secMod.endpoint_context_warning_shown!(ignores, false),
       );
     }
+  });
+
+  it('checks curated tool recommendations, on-demand attachment, and no-auto-upgrade against recommendedTools.ts', async () => {
+    const featMod = await load('features');
+    const bools = [false, true];
+    for (const inCat of bools)
+      for (const applied of bools)
+        for (const disabled of bools) {
+          expect(canProposeRecommendation(inCat, applied, disabled), JSON.stringify({ inCat, applied, disabled })).toBe(
+            featMod.rec_can_propose!(inCat, applied, disabled),
+          );
+        }
+    for (const inCat of bools)
+      for (const onPlan of bools)
+        for (const disabled of bools)
+          for (const userSel of bools)
+            for (const autoC of bools) {
+              expect(
+                canApplyPlanRecommendation(inCat, onPlan, disabled, userSel, autoC),
+                JSON.stringify({ inCat, onPlan, disabled, userSel, autoC }),
+              ).toBe(featMod.rec_can_apply_on_plan!(inCat, onPlan, disabled, userSel, autoC));
+            }
+    for (const exists of bools) {
+      expect(mayOverwriteExistingSkill(exists), `exists=${exists}`).toBe(featMod.rec_may_overwrite_skill!(exists));
+    }
+    for (const inLib of bools)
+      for (const onDemand of bools)
+        for (const usable of bools) {
+          expect(canAttachOnDemandTool(inLib, onDemand, usable), JSON.stringify({ inLib, onDemand, usable })).toBe(
+            featMod.rec_can_attach_on_demand!(inLib, onDemand, usable),
+          );
+        }
+    for (const isOAuth of bools)
+      for (const signedIn of bools)
+        for (const unreadable of bools) {
+          expect(canHandCatalogMcpToAgent(isOAuth, signedIn, unreadable), JSON.stringify({ isOAuth, signedIn, unreadable })).toBe(
+            featMod.rec_can_hand_catalog_mcp!(isOAuth, signedIn, unreadable),
+          );
+        }
+    for (const registered of bools)
+      for (const dirOk of bools)
+        for (const fileOk of bools)
+          for (const valid of bools) {
+            expect(canEditLibrarySkill(registered, dirOk, fileOk, valid), JSON.stringify({ registered, dirOk, fileOk, valid })).toBe(
+              featMod.rec_can_edit_library_skill!(registered, dirOk, fileOk, valid),
+            );
+          }
+    for (const isCli of bools) {
+      expect(canAutoInstallCli(isCli), `isCli=${isCli}`).toBe(featMod.rec_can_auto_install_cli!(isCli));
+    }
+    for (const inCat of bools)
+      for (const isCli of bools)
+        for (const hasRecipe of bools)
+          for (const userClicked of bools)
+            for (const disabled of bools) {
+              expect(
+                canInstallRecommendedCli(inCat, isCli, hasRecipe, userClicked, disabled),
+                JSON.stringify({ inCat, isCli, hasRecipe, userClicked, disabled }),
+              ).toBe(featMod.rec_can_install_cli!(inCat, isCli, hasRecipe, userClicked, disabled));
+            }
+    for (const inCat of bools)
+      for (const isCli of bools)
+        for (const relayManaged of bools)
+          for (const userClicked of bools) {
+            expect(
+              canRemoveRecommendedCli(inCat, isCli, relayManaged, userClicked),
+              JSON.stringify({ inCat, isCli, relayManaged, userClicked }),
+            ).toBe(featMod.rec_can_remove_cli!(inCat, isCli, relayManaged, userClicked));
+          }
+    for (const inCat of bools)
+      for (const hasTpl of bools)
+        for (const userOk of bools)
+          for (const dirOk of bools)
+            for (const exists of bools)
+              for (const hostsEmpty of bools) {
+                expect(
+                  canMaterializeCommandTemplate(inCat, hasTpl, userOk, dirOk, exists, hostsEmpty),
+                  JSON.stringify({ inCat, hasTpl, userOk, dirOk, exists, hostsEmpty }),
+                ).toBe(featMod.rec_can_materialize_script!(inCat, hasTpl, userOk, dirOk, exists, hostsEmpty));
+              }
   });
 });

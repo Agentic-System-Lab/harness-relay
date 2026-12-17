@@ -1,6 +1,6 @@
 /*
  * Background jobs in a conversation (`src/server/jobs.ts`, the orchestrator's part): the job tools given
- * to a turn only while Settings → Advanced → Tool library has them on (as it has by default) and the chat may edit files; a job's card in
+ * to a turn only while Settings → Tools → Tool library has them on (as it has by default) and the chat may edit files; a job's card in
  * the reply of the turn that started it; the member woken with its end (at once, or from the queue once
  * the team is free), not when it asked not to be, past the limit of wakes in a row, or when someone
  * stopped it; Stop on its card; each turn told which still run; and its jobs stopped and their folders

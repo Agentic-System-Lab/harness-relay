@@ -613,4 +613,193 @@ def side_follow_up_may_start(
 def side_follow_up_share_included(reply_in_range: Bool, has_messages: Bool) -> Bool:
   Bool.and(reply_in_range, has_messages)
 
+# --- Curated Tool Recommendations & On-Demand Auto-Attach (`src/shared/recommendedTools.ts`) ---
+
+# Lead agent may propose a catalog item only when it is in the static catalog, not yet applied,
+# and not disabled by the user (`canProposeRecommendation()`).
+def rec_can_propose(in_catalog: Bool, applied: Bool, disabled: Bool) -> Bool:
+  match in_catalog:
+    case False{}:
+      False{}
+    case True{}:
+      match applied:
+        case True{}:
+          False{}
+        case False{}:
+          Bool.not(disabled)
+
+# Confirming a plan may apply a recommended catalog item only when it is in the static catalog,
+# listed on the plan, not disabled, explicitly selected by the user, and NOT autoConfirm
+# (`canApplyPlanRecommendation()`).
+def rec_can_apply_on_plan(
+  in_catalog: Bool,
+  on_plan: Bool,
+  disabled: Bool,
+  user_selected: Bool,
+  auto_confirm: Bool
+) -> Bool:
+  match in_catalog:
+    case False{}:
+      False{}
+    case True{}:
+      match on_plan:
+        case False{}:
+          False{}
+        case True{}:
+          match disabled:
+            case True{}:
+              False{}
+            case False{}:
+              match user_selected:
+                case False{}:
+                  False{}
+                case True{}:
+                  Bool.not(auto_confirm)
+
+# Materializing a bundled recommended skill NEVER overwrites an existing SKILL.md on disk
+# (no auto-upgrade; user customizations are preserved: `mayOverwriteExistingSkill()`).
+def rec_may_overwrite_skill(file_exists: Bool) -> Bool:
+  Bool.not(file_exists)
+
+# Lead agent may attach an on-demand tool to a planned member only when it is in the user's
+# tool library, marked on-demand, and currently usable (`canAttachOnDemandTool()`).
+def rec_can_attach_on_demand(in_library: Bool, on_demand: Bool, usable: Bool) -> Bool:
+  match in_library:
+    case False{}:
+      False{}
+    case True{}:
+      match on_demand:
+        case False{}:
+          False{}
+        case True{}:
+          usable
+
+# Official OAuth catalog MCP servers are NEVER handed to an agent turn before OAuth sign-in
+# succeeds, and no server with unreadable secrets is ever handed out (`canHandCatalogMcpToAgent()`).
+def rec_can_hand_catalog_mcp(is_oauth_app: Bool, signed_in: Bool, unreadable_secrets: Bool) -> Bool:
+  match is_oauth_app:
+    case False{}:
+      Bool.not(unreadable_secrets)
+    case True{}:
+      match signed_in:
+        case False{}:
+          False{}
+        case True{}:
+          Bool.not(unreadable_secrets)
+
+# Inline SKILL.md editing/resetting is permitted ONLY for a path registered in the Tool Library,
+# where both the skill directory and SKILL.md are real non-symlink entries and the content is valid
+# (`canEditLibrarySkill()`).
+def rec_can_edit_library_skill(registered: Bool, dir_is_real_dir: Bool, file_is_real_file: Bool, valid_content: Bool) -> Bool:
+  match registered:
+    case False{}:
+      False{}
+    case True{}:
+      match dir_is_real_dir:
+        case False{}:
+          False{}
+        case True{}:
+          match file_is_real_file:
+            case False{}:
+              False{}
+            case True{}:
+              valid_content
+
+# Recommended official CLIs are detected read-only via findOnPath() and NEVER auto-installed or
+# auto-upgraded (`canAutoInstallCli()`).
+def rec_can_auto_install_cli(is_cli: Bool) -> Bool:
+  match is_cli:
+    case False{}:
+      False{}
+    case True{}:
+      False{}
+
+# Bundled offline script templates paired with skills may be materialized and pinned as a Fixed
+# Command ONLY when in the static catalog, paired with a template, explicitly requested by the user,
+# targeting a real non-symlink directory, never overwriting an existing file, and requesting zero
+# network hosts (`canMaterializeCommandTemplate()`).
+def rec_can_materialize_script(
+  in_cat: Bool,
+  has_tpl: Bool,
+  user_ok: Bool,
+  dir_ok: Bool,
+  exists: Bool,
+  hosts_empty: Bool
+) -> Bool:
+  match in_cat:
+    case False{}:
+      False{}
+    case True{}:
+      match has_tpl:
+        case False{}:
+          False{}
+        case True{}:
+          match user_ok:
+            case False{}:
+              False{}
+            case True{}:
+              match dir_ok:
+                case False{}:
+                  False{}
+                case True{}:
+                  match exists:
+                    case True{}:
+                      False{}
+                    case False{}:
+                      hosts_empty
+
+# Explicit user-triggered one-click install of a verified recommended official CLI into Harness
+# Relay's private clis/ folder (`canInstallRecommendedCli()`).
+def rec_can_install_cli(
+  in_cat: Bool,
+  is_cli: Bool,
+  has_recipe: Bool,
+  user_clicked: Bool,
+  disabled: Bool
+) -> Bool:
+  match in_cat:
+    case False{}:
+      False{}
+    case True{}:
+      match is_cli:
+        case False{}:
+          False{}
+        case True{}:
+          match has_recipe:
+            case False{}:
+              False{}
+            case True{}:
+              match user_clicked:
+                case False{}:
+                  False{}
+                case True{}:
+                  match disabled:
+                    case True{}:
+                      False{}
+                    case False{}:
+                      True{}
+
+# Explicit user-triggered removal of a recommended official CLI (`canRemoveRecommendedCli()`):
+# ONLY removes a copy installed inside Harness Relay's private clis/ folder, never a system CLI.
+def rec_can_remove_cli(
+  in_cat: Bool,
+  is_cli: Bool,
+  relay_managed: Bool,
+  user_clicked: Bool
+) -> Bool:
+  match in_cat:
+    case False{}:
+      False{}
+    case True{}:
+      match is_cli:
+        case False{}:
+          False{}
+        case True{}:
+          match relay_managed:
+            case False{}:
+              False{}
+            case True{}:
+              user_clicked
+
+
 

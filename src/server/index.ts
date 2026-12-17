@@ -37,7 +37,7 @@ import { browserTools } from './browser/tools';
 import { handoverWindowAt, macGuiSession } from './browser/handover';
 import { messagingTools } from './connectors/messaging';
 import { TeamsGraph } from './connectors/teams';
-import { appTools } from './connectors/apps';
+import { appTools, githubStatus } from './connectors/apps';
 import { connectorTools } from './connectors/tools';
 import { Outbox } from './outbox';
 import { clearShareTmp } from './share';
@@ -150,6 +150,7 @@ const decisionManager = new DecisionModelManager(DATA_DIR);
 const meetings = new MeetingService(db, voice, hub);
 // Sends each conversation to AgentsView, when its address is set.
 const agentsView = new AgentsViewSync(() => settings.agentsViewUrl);
+const teams = new TeamsGraph();
 const orchestrator = new Orchestrator(
   store,
   hub,
@@ -172,6 +173,18 @@ const orchestrator = new Orchestrator(
             : {}),
           presets: () => store.listPresets(),
           library: () => settings.tools.view(),
+          async recommendations() {
+            const [gh, tm] = await Promise.all([
+              githubStatus().catch(() => ({ status: 'missing' as const })),
+              teams.status().catch(() => ({ status: 'signed-out' as const })),
+            ]);
+            return settings.tools.recommendationsView(
+              settings.relayConnectionReady({
+                github: gh.status === 'connected',
+                ...(tm.status === 'connected' ? { teams: true } : {}),
+              }),
+            );
+          },
           native: (p, dir, account, dirs) => native.recent(p, dir, account || undefined, dirs),
           limits: () => settings.limits(),
         },
@@ -211,7 +224,6 @@ const orchestrator = new Orchestrator(
 
 // Harness Relay's own tools (browser, mail, calendar), which agents reach through one MCP server of
 // Harness Relay's (the gateway), and the outbox of what they asked to send.
-const teams = new TeamsGraph();
 const outbox = new Outbox(db);
 const gateway = new ToolGateway(DATA_DIR, relayTmpDir(), () => gatewayNode());
 const browser = new BrowserService({
@@ -256,7 +268,7 @@ gateway.register([
   outboxTool((id) => outbox.list(id)),
   guideTool(),
   meetingTranscriptTool(meetings),
-  // Background jobs (Settings → Advanced → Tool library): granted only to turns of chats that may edit files while they are on.
+  // Background jobs (Settings → Tools → Tool library): granted only to turns of chats that may edit files while they are on.
   ...jobTools(() => settings.limits().jobMaxHours),
   ...browserTools(browser),
   ...computerTools(computer, () => relayTmpDir()),

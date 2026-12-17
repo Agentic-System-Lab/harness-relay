@@ -1,0 +1,523 @@
+import type { ToolLibraryView } from '../../src/shared/types';
+import { expect, test } from '../fixtures';
+import { DESIGN_MS, finishedReply, openToolCategory, proposedTeam, replayTour, settled, startChat } from '../support/app';
+
+test.describe('recommended scenario tool kits in Settings', () => {
+  test('auto-expands when zero tools are applied, remembers manual collapse, switches 11 kits via dropdown, and supports one-click mode switching and remove-all', async ({
+    page,
+    relay,
+  }) => {
+    await page.goto(`${relay.base}/#/settings/apps`);
+    const section = page.locator('#recommended-tools');
+    await expect(section).toBeVisible();
+    await expect(section).toContainText('Recommended scenario kits');
+    // Auto-expands when zero tools are applied yet.
+    await expect(section).toHaveAttribute('open', '');
+    await expect(section).toContainText('Never auto-upgraded');
+
+    // Manual collapse is remembered on reload, and opening from the onboarding guide auto-expands it again.
+    await section.locator(':scope > summary').click();
+    await expect(section).not.toHaveAttribute('open', '');
+    await page.reload();
+    await expect(section).not.toHaveAttribute('open', '');
+
+    await replayTour(page);
+    const tour = page.getByRole('dialog', { name: 'Guided tour' });
+    await tour
+      .getByRole('navigation', { name: 'Tour topics' })
+      .getByRole('button', { name: /^Apps & scenario kits/ })
+      .click();
+    await tour.getByRole('link', { name: 'Open Tools' }).click();
+    await expect(tour).toBeHidden();
+    await expect(section).toHaveAttribute('open', '');
+
+    // Eleven scenario kits are selectable via a clean workflow dropdown with applied counts.
+    const kitSelect = section.getByRole('combobox', { name: 'Workflow scenario' });
+    await expect(kitSelect).toBeVisible();
+    await expect(kitSelect.locator('option')).toHaveCount(11);
+
+    // Check the Engineering kit includes Native App debugging/publishing MCPs and Official CLIs.
+    await expect(section.locator('.kit-panel')).toContainText('Expo (EAS Mobile)');
+    await expect(section.locator('.kit-panel')).toContainText('BrowserStack');
+    await expect(section.locator('.kit-panel')).toContainText('Official CLI');
+
+    // One-click install & remove for a verified official CLI (Expo EAS CLI via fake-npm, isolated inside clis/recommended/eas).
+    const easRow = section.locator('.rec-row', { hasText: 'Expo EAS CLI' });
+    await expect(easRow).toBeVisible();
+    const easInstallBtn = easRow.getByRole('button', { name: 'Install', exact: true });
+    if ((await easInstallBtn.count()) > 0) {
+      await easInstallBtn.click();
+      await expect(easRow.locator('.rec-status')).toHaveText('Installed');
+      await expect(easRow).toContainText('Managed by Harness Relay');
+      await easRow.getByRole('button', { name: 'Remove', exact: true }).click();
+      await expect(easRow.locator('.rec-status')).toHaveText('Not installed');
+      await expect(easRow.getByRole('button', { name: 'Install', exact: true })).toBeVisible();
+    }
+
+    // Verify right-side buttons on an OAuth needs-signin MCP row sit cleanly side-by-side on one horizontal row on desktop.
+    const expoRow = section.locator('.rec-row', { hasText: 'Expo (EAS Mobile)' });
+    await expoRow.getByRole('button', { name: 'Apply (on-demand)', exact: true }).click();
+    await expect(expoRow.locator('.rec-status')).toHaveText('Sign in needed');
+    const signInBox = await expoRow.getByRole('button', { name: 'Sign in', exact: true }).boundingBox();
+    const removeBox = await expoRow.getByRole('button', { name: 'Remove', exact: true }).boundingBox();
+    expect(signInBox && removeBox).toBeTruthy();
+    expect(Math.abs(signInBox!.y - removeBox!.y)).toBeLessThanOrEqual(4);
+    await expoRow.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(expoRow.locator('.rec-status')).toHaveText('Not applied');
+
+    // Check the expanded Data Engineering, BI & AI kit (pipelines, ML, LLM eval, Dagster+, Neon, dbt, Metabase, Astral uv).
+    await kitSelect.selectOption('data-analytics');
+    await expect(section.locator('.kit-panel')).toContainText('data-pipeline-modeling');
+    await expect(section.locator('.kit-panel')).toContainText('ml-experiment-design');
+    await expect(section.locator('.kit-panel')).toContainText('Dagster+');
+    await expect(section.locator('.kit-panel')).toContainText('Neon Postgres');
+    await expect(section.locator('.kit-panel')).toContainText('dbt CLI');
+    await expect(section.locator('.kit-panel')).toContainText('Metabase CLI');
+    await expect(section.locator('.kit-panel')).toContainText('Astral uv CLI');
+
+    // Check the Hardware Design & Embedded kit (PCB review, BOM/Gerber sandboxed script, Microchip, KiCad CLI).
+    await kitSelect.selectOption('hardware-design');
+    await expect(section.locator('.kit-panel')).toContainText('pcb-schematic-layout-review');
+    const bomRow = section.locator('.rec-row', { hasText: 'bom-gerber-fab-check' });
+    await expect(bomRow).toContainText('Sandboxed script');
+    await expect(section.locator('.kit-panel')).toContainText('Microchip Product Docs');
+    await expect(section.locator('.kit-panel')).toContainText('KiCad CLI');
+
+    // Check the Game Dev & 3D Modeling kit (5 offline skills + Meshy/Tripo3D/Spline/Scenario + official CLIs).
+    await kitSelect.selectOption('game-dev');
+    await expect(section.locator('.kit-panel')).toContainText('3d-retopology-uv');
+    await expect(section.locator('.kit-panel')).toContainText('Meshy 3D');
+    await expect(section.locator('.kit-panel')).toContainText('Blender CLI');
+
+    // Switch to Finance & Legal Review kit (four offline skills + Stripe + Notion + Drive + Mail + DuckDB/Pandoc CLIs).
+    await kitSelect.selectOption('finance-legal');
+    await expect(section.locator('.kit-panel')).toContainText('contract-redline');
+
+    // Inspect bundled Scheme A sandboxed script on ledger-reconciliation and save it as a pinned Fixed Command.
+    const ledgerRow = section.locator('.rec-row', { hasText: 'ledger-reconciliation' });
+    await expect(ledgerRow).toContainText('Sandboxed script');
+    await ledgerRow.getByRole('button', { name: 'Preview', exact: true }).click();
+    const scriptDialog = page.getByRole('dialog');
+    await scriptDialog.getByRole('button', { name: 'Sandboxed script', exact: true }).click();
+    await expect(scriptDialog.locator('.skill-preview-raw')).toContainText('node:fs');
+    await expect(scriptDialog.getByRole('link', { name: 'What are fixed commands?' })).toHaveAttribute(
+      'href',
+      'https://harnessrelay.app/docs/permissions/#secrets',
+    );
+    await expect(scriptDialog).toContainText('Not added yet');
+    // Save button is vertically centered beside the folder input.
+    const folderInputBox = await scriptDialog.locator('#skill-script-folder-input').boundingBox();
+    const saveCmdBtn = scriptDialog.getByRole('button', { name: 'Save as fixed command', exact: true });
+    const saveCmdBtnBox = await saveCmdBtn.boundingBox();
+    expect(folderInputBox && saveCmdBtnBox).toBeTruthy();
+    const inputCenterY = folderInputBox!.y + folderInputBox!.height / 2;
+    const btnCenterY = saveCmdBtnBox!.y + saveCmdBtnBox!.height / 2;
+    expect(Math.abs(inputCenterY - btnCenterY)).toBeLessThanOrEqual(4);
+    await saveCmdBtn.click();
+    await expect(scriptDialog).toContainText('Saved "reconcile-csv" as a fixed command');
+    await expect(scriptDialog).toContainText('Added as fixed command');
+    const handoffs = await relay.api<{ folders: { commands: { name: string; hosts: string[] }[] }[] }>('/api/handoffs');
+    expect(handoffs.folders.some((f) => f.commands.some((c) => c.name === 'reconcile-csv' && c.hosts.length === 0))).toBe(true);
+    // Remove fixed command directly from the Sandboxed script tab.
+    await scriptDialog.getByRole('button', { name: 'Remove fixed command', exact: true }).click();
+    await expect(scriptDialog).toContainText('Removed fixed command "reconcile-csv"');
+    await expect(scriptDialog).toContainText('Not added yet');
+    const handoffsAfter = await relay.api<{ folders: { commands: { name: string }[] }[] }>('/api/handoffs');
+    expect(handoffsAfter.folders.some((f) => f.commands.some((c) => c.name === 'reconcile-csv'))).toBe(false);
+    await scriptDialog.getByRole('button', { name: 'Close', exact: true }).first().click();
+    await expect(scriptDialog).toBeHidden();
+
+    // Preview an unapplied skill before installing (formatted view + raw SKILL.md toggle; read-only until applied).
+    const redlineRow = section.locator('.rec-row', { hasText: 'contract-redline' });
+    await redlineRow.getByRole('button', { name: 'Preview', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Contract Playbook Review & Redline');
+    await expect(dialog).toContainText('anthropics/knowledge-work-plugins');
+    await expect(dialog).toContainText('Apply this skill to edit it directly here.');
+    await expect(dialog.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Raw SKILL.md', exact: true }).click();
+    await expect(dialog.locator('.skill-preview-raw')).toContainText('name: contract-redline');
+    await expect(dialog.locator('.skill-preview-raw')).toContainText('## Safety Boundaries');
+    await dialog.getByRole('button', { name: 'Close', exact: true }).first().click();
+    await expect(dialog).toBeHidden();
+
+    // One-click kit bulk transitions: Apply kit (on-demand) -> Set all to always-on -> Set all to on-demand -> Remove all.
+    await section.getByRole('button', { name: 'Apply kit (on-demand)', exact: true }).click();
+    const financeRow = section.locator('.rec-row', { hasText: 'ledger-reconciliation' });
+    await expect(redlineRow.locator('.rec-status')).toHaveText('On-demand');
+    await expect(financeRow.locator('.rec-status')).toHaveText('On-demand');
+
+    // One-click switch all ready items to Always on, then one-click switch all back to On-demand.
+    await section.getByRole('button', { name: 'Set all to always-on', exact: true }).click();
+    await expect(redlineRow.locator('.rec-status')).toHaveText('Always on');
+    await expect(financeRow.locator('.rec-status')).toHaveText('Always on');
+
+    await section.getByRole('button', { name: 'Set all to on-demand', exact: true }).click();
+    await expect(redlineRow.locator('.rec-status')).toHaveText('On-demand');
+    await expect(financeRow.locator('.rec-status')).toHaveText('On-demand');
+
+    // Mix modes (one always-on, one on-demand), then verify one-click Remove all clears both!
+    await financeRow.getByRole('button', { name: 'Switch to always-on', exact: true }).click();
+    await expect(financeRow.locator('.rec-status')).toHaveText('Always on');
+    await section.getByRole('button', { name: 'Remove all', exact: true }).click();
+    await expect(redlineRow.locator('.rec-status')).toHaveText('Not applied');
+    await expect(financeRow.locator('.rec-status')).toHaveText('Not applied');
+
+    // Apply the single Contract redline skill in on-demand mode.
+    await redlineRow.getByRole('button', { name: 'Apply (on-demand)', exact: true }).click();
+    await expect(redlineRow.locator('.rec-status')).toHaveText('On-demand');
+
+    // Verify in Tool library that it is saved with onDemand=true and providers=[] (zero token overhead on unrelated chats).
+    const lib = await relay.api<ToolLibraryView>('/api/tools');
+    const savedSkill = lib.skills.find((s) => s.name === 'contract-redline');
+    expect(savedSkill).toBeTruthy();
+    expect(savedSkill!.providers).toEqual([]);
+    expect(savedSkill!.onDemand).toBe(true);
+
+    // Switch it to Always on, then back to On-demand, then Disable, then Re-enable, then Remove.
+    await redlineRow.getByRole('button', { name: 'Switch to always-on', exact: true }).click();
+    await expect(redlineRow.locator('.rec-status')).toHaveText('Always on');
+
+    await redlineRow.getByRole('button', { name: 'Switch to on-demand', exact: true }).click();
+    await expect(redlineRow.locator('.rec-status')).toHaveText('On-demand');
+
+    await redlineRow.getByRole('button', { name: 'Disable', exact: true }).click();
+    await expect(redlineRow.locator('.rec-status')).toHaveText('Disabled');
+
+    await redlineRow.getByRole('button', { name: 'Re-enable', exact: true }).click();
+    await expect(redlineRow.locator('.rec-status')).toHaveText('Not applied');
+
+    // Apply on-demand in Tool library view check.
+    await redlineRow.getByRole('button', { name: 'Apply (on-demand)', exact: true }).click();
+    await expect(redlineRow.locator('.rec-status')).toHaveText('On-demand');
+    await page.goto(`${relay.base}/#/settings/tools`);
+    const skillsCat = await openToolCategory(page, 'Skills');
+    await expect(skillsCat).toContainText('contract-redline');
+    await expect(skillsCat).toContainText('On-demand');
+    // Preview, inline-edit, live-preview, save, and reset an installed skill directly from Tool library → Skills.
+    await skillsCat.getByRole('button', { name: 'Preview', exact: true }).first().click();
+    const libDialog = page.getByRole('dialog');
+    await expect(libDialog).toContainText('Contract Playbook Review & Redline');
+    await libDialog.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editor = libDialog.getByRole('textbox', { name: 'SKILL.md content' });
+    await expect(editor).toBeVisible();
+    const originalText = await editor.inputValue();
+    // Removing frontmatter triggers live SKILL.md format validation and disables Save.
+    await editor.fill('# Missing frontmatter only');
+    await expect(libDialog.getByRole('alert')).toContainText('YAML frontmatter');
+    await expect(libDialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    await editor.fill(`${originalText}\n## Team Note\nAlways flag auto-renewal clauses.\n`);
+    await expect(libDialog).toContainText('Unsaved changes');
+    // Clicking Discard restores the original draft without closing.
+    await libDialog.getByRole('button', { name: 'Discard', exact: true }).click();
+    await expect(libDialog).not.toContainText('Unsaved changes');
+    await editor.fill(`${originalText}\n## Team Note\nAlways flag auto-renewal clauses.\n`);
+    await expect(libDialog).toContainText('Unsaved changes');
+    // Switching back to Formatted shows the live unsaved preview before saving.
+    await libDialog.getByRole('button', { name: 'Formatted', exact: true }).click();
+    await expect(libDialog.locator('.skill-preview-rendered')).toContainText('Always flag auto-renewal clauses.');
+    await libDialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(libDialog).toContainText('Saved');
+    await expect(libDialog).toContainText('Edited locally');
+    // Explicit two-step Reset to default hides Discard/Save/Close while confirming and uses ghost danger button styling.
+    await libDialog.getByRole('button', { name: 'Reset to default', exact: true }).click();
+    await expect(libDialog.getByRole('button', { name: 'Discard', exact: true })).toHaveCount(0);
+    await expect(libDialog.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+    const confirmResetBtn = libDialog.getByRole('button', { name: 'Confirm reset', exact: true });
+    await expect(confirmResetBtn).toHaveClass(/ghost/);
+    await expect(confirmResetBtn).toHaveClass(/danger/);
+    await confirmResetBtn.click();
+    await expect(libDialog).toContainText('Restored to built-in default');
+    await expect(libDialog.locator('.skill-preview-custom')).toHaveCount(0);
+    await expect(libDialog.locator('.skill-preview-rendered')).not.toContainText('Always flag auto-renewal clauses.');
+    await page.keyboard.press('Escape');
+    await expect(libDialog).toBeHidden();
+
+    // Remove via Recommended kits (stays open when switching back between Settings categories) and confirm it leaves the library.
+    await page.goto(`${relay.base}/#/settings/apps`);
+    await expect(section).toHaveAttribute('open', '');
+    await section.getByRole('combobox', { name: 'Workflow scenario' }).selectOption('finance-legal');
+    await section.locator('.rec-row', { hasText: 'contract-redline' }).getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(section.locator('.rec-row', { hasText: 'contract-redline' }).locator('.rec-status')).toHaveText('Not applied');
+
+    // Collapse it again, then verify Settings search finds Recommended scenario kits and individual kits,
+    // auto-expanding and switching the dropdown directly to the matched kit.
+    await section.locator(':scope > summary').click();
+    await expect(section).not.toHaveAttribute('open', '');
+    const search = page.getByRole('searchbox', { name: 'Search settings' });
+    await search.fill('context7');
+    const hit = page
+      .locator('.settings-search-results')
+      .getByRole('link')
+      .filter({ has: page.locator('.settings-result-title', { hasText: 'Recommended scenario kits' }) });
+    await expect(hit).toBeVisible();
+    await hit.click();
+    await expect(section).toHaveAttribute('open', '');
+    await expect(section).toBeInViewport();
+
+    // Searching a kit-specific official MCP (Quartr / Meshy) opens Recommended scenario kits directly on that kit.
+    await search.fill('Quartr');
+    const kitHit = page
+      .locator('.settings-search-results')
+      .getByRole('link')
+      .filter({ has: page.locator('.settings-result-title', { hasText: 'Investing & Market Research' }) });
+    await expect(kitHit).toBeVisible();
+    await kitHit.click();
+    await expect(section).toHaveAttribute('open', '');
+    await expect(section.getByRole('combobox', { name: 'Workflow scenario' })).toHaveValue('investing-research');
+
+    await search.fill('Meshy');
+    const gameHit = page
+      .locator('.settings-search-results')
+      .getByRole('link')
+      .filter({ has: page.locator('.settings-result-title', { hasText: 'Game Dev & 3D Modeling' }) });
+    await expect(gameHit).toBeVisible();
+    await gameHit.click();
+    await expect(section).toHaveAttribute('open', '');
+    await expect(section.getByRole('combobox', { name: 'Workflow scenario' })).toHaveValue('game-dev');
+
+    // Regression: switching kits and applying after arriving via Settings search keeps the chosen kit and status notice.
+    await section.getByRole('combobox', { name: 'Workflow scenario' }).selectOption('finance-legal');
+    await section
+      .locator('.rec-row', { hasText: 'contract-redline' })
+      .getByRole('button', { name: 'Apply (on-demand)', exact: true })
+      .click();
+    await expect(section.getByRole('combobox', { name: 'Workflow scenario' })).toHaveValue('finance-legal');
+    await expect(section.locator('.recommended-notice')).toContainText('Applied 1');
+  });
+
+  test('starts collapsed once at least one recommended tool is already applied', async ({ page, relay }) => {
+    await relay.api('/api/tools/recommendations/apply', {
+      method: 'POST',
+      body: { itemIds: ['skill:contract-redline'], mode: 'on-demand' },
+    });
+    await page.goto(`${relay.base}/#/settings/apps`);
+    const section = page.locator('#recommended-tools');
+    await expect(section).toBeVisible();
+    await expect(section).toContainText('1 applied');
+    await expect(section).not.toHaveAttribute('open', '');
+  });
+
+  test('keeps mobile tap targets accessible with zero horizontal overflow at 360px', async ({ page, relay }) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.goto(`${relay.base}/#/settings/apps`);
+    const section = page.locator('#recommended-tools');
+    await expect(section).toBeVisible();
+    await expect(section).toHaveAttribute('open', '');
+
+    // On a 360px phone, the workflow dropdown and action buttons all meet >= 44px touch height with zero horizontal overflow.
+    const kitSelect = section.getByRole('combobox', { name: 'Workflow scenario' });
+    await expect(kitSelect).toBeVisible();
+    await expect(kitSelect.locator('option')).toHaveCount(11);
+    const selectBox = await kitSelect.boundingBox();
+    expect(selectBox!.height).toBeGreaterThanOrEqual(44);
+
+    const kitAction = section.locator('.kit-panel-actions button').first();
+    const kitActionBox = await kitAction.boundingBox();
+    expect(kitActionBox!.height).toBeGreaterThanOrEqual(44);
+
+    const firstAction = section.locator('.rec-row-actions button').first();
+    const actionBox = await firstAction.boundingBox();
+    expect(actionBox!.height).toBeGreaterThanOrEqual(44);
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+
+  test('shows dismissible scenario tool-kit shortcut in New chat, New automation, and New project until applied or dismissed', async ({
+    page,
+    relay,
+  }) => {
+    // 1. Appears across all three creation flows when zero recommended tools are applied, preserving typed drafts on return.
+    await page.goto(`${relay.base}/#/new`);
+    await page.locator('#first-question').fill('Draft chat question to keep');
+    await expect(page.locator('.creation-kits-nudge')).toBeVisible();
+    await page.locator('.creation-kits-nudge').getByRole('link', { name: 'Pick scenario tool kits', exact: true }).click();
+    await expect(page).toHaveURL(/#\/settings\/apps$/);
+    await expect(page.locator('#recommended-tools')).toHaveAttribute('open', '');
+    await page.getByRole('link', { name: 'Return to new chat draft' }).first().click();
+    await expect(page).toHaveURL(/#\/new$/);
+    await expect(page.locator('#first-question')).toHaveValue('Draft chat question to keep');
+
+    for (const { url, returnLabel } of [
+      { url: `${relay.base}/#/schedule`, returnLabel: 'Return to automation draft' },
+      { url: `${relay.base}/#/new-project`, returnLabel: 'Return to new project draft' },
+    ]) {
+      await page.goto(url);
+      const nudge = page.locator('.creation-kits-nudge');
+      await expect(nudge).toBeVisible();
+      await nudge.getByRole('link', { name: 'Pick scenario tool kits', exact: true }).click();
+      await expect(page).toHaveURL(/#\/settings\/apps$/);
+      await expect(page.locator('#recommended-tools')).toHaveAttribute('open', '');
+      await expect(page.getByRole('link', { name: returnLabel }).first()).toBeVisible();
+    }
+
+    // 2. Dismissing hides it across all creation pages.
+    await page.goto(`${relay.base}/#/new`);
+    await page.getByRole('button', { name: 'Dismiss scenario tool kits tip', exact: true }).click();
+    await expect(page.locator('.creation-kits-nudge')).toHaveCount(0);
+    await page.goto(`${relay.base}/#/schedule`);
+    await expect(page.locator('.creation-kits-nudge')).toHaveCount(0);
+    await page.goto(`${relay.base}/#/new-project`);
+    await expect(page.locator('.creation-kits-nudge')).toHaveCount(0);
+
+    // 3. Clearing dismissal and applying a tool also hides it automatically.
+    await page.evaluate(() => localStorage.removeItem('relay:kits-prompt-dismissed'));
+    await relay.api('/api/tools/recommendations/apply', {
+      method: 'POST',
+      body: { itemIds: ['skill:game-design-doc'], mode: 'on-demand' },
+    });
+    await page.goto(`${relay.base}/#/new`);
+    await expect(page.locator('.creation-kits-nudge')).toHaveCount(0);
+  });
+});
+
+test.describe('Auto Team dynamic tool recommendations and on-demand auto-attach', () => {
+  test('lets the user tick/untick recommended tools on the plan card and only installs checked ones on confirm', async ({
+    page,
+    relay,
+  }) => {
+    const id = await startChat(page, 'Review this contract e2e:team=claude e2e:recommend=skill:contract-redline,mcp:context7 e2e:skills', {
+      autoConfirm: false,
+    });
+
+    const card = await proposedTeam(page);
+    await expect(card).toBeVisible({ timeout: DESIGN_MS });
+    const recBlock = card.locator('.plan-recommendations');
+    await expect(recBlock).toBeVisible();
+    await expect(recBlock).toContainText('Recommended tools for this task');
+
+    // Both zero-config items start checked; preview the proposed skill right from the plan card before confirming.
+    const redlineBox = recBlock.getByRole('checkbox', { name: /contract-redline/ });
+    const context7Box = recBlock.getByRole('checkbox', { name: /Context7/ });
+    await expect(redlineBox).toBeChecked();
+    await expect(context7Box).toBeChecked();
+    await recBlock.getByRole('button', { name: 'Preview', exact: true }).click();
+    await expect(page.getByRole('dialog')).toContainText('Contract Playbook Review & Redline');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await context7Box.uncheck();
+
+    await card.getByRole('button', { name: 'Confirm team', exact: true }).click();
+    const reply = await finishedReply(page, 'Claude');
+    await settled(relay, id);
+
+    // Claude actually received and read the newly applied bundled skill!
+    await expect(reply).toContainText('I read the skill contract-redline: “# Contract Playbook Review & Redline”.');
+
+    // Tool library holds contract-redline (on-demand), NOT unchecked context7.
+    const lib = await relay.api<ToolLibraryView>('/api/tools');
+    expect(lib.skills.some((s) => s.name === 'contract-redline' && s.onDemand && s.providers.length === 0)).toBe(true);
+    expect(lib.mcpServers.some((m) => m.name === 'context7')).toBe(false);
+  });
+
+  test('attaches already-applied on-demand tools per task while leaving unrelated chats clean, and never silently installs on autoConfirm', async ({
+    page,
+    relay,
+  }) => {
+    // Pre-apply root-cause-debug in on-demand mode via API.
+    await relay.api('/api/tools/recommendations/apply', {
+      method: 'POST',
+      body: { itemIds: ['skill:root-cause-debug'], mode: 'on-demand' },
+    });
+
+    // 1. An unrelated autoConfirm chat does NOT receive the on-demand skill, and does NOT silently install a proposed catalog tool!
+    const id1 = await startChat(page, 'Quick note e2e:team=claude e2e:recommend=skill:incident-triage e2e:skills', {
+      autoConfirm: true,
+    });
+    const reply1 = await finishedReply(page, 'Claude');
+    await settled(relay, id1);
+    await expect(reply1).toContainText('I was given no skills.');
+
+    // Verify incident-triage was NOT silently installed by autoConfirm.
+    const libBefore = await relay.api<ToolLibraryView>('/api/tools');
+    expect(libBefore.skills.some((s) => s.name === 'incident-triage')).toBe(false);
+
+    // User can unfold the auto-confirmed plan card and click Apply (on-demand) explicitly.
+    await page.getByRole('button', { name: 'View team', exact: true }).click();
+    const recBlock = page.locator('.plan-recommendations');
+    await expect(recBlock).toContainText('incident-triage');
+    await recBlock.getByRole('button', { name: 'Apply (on-demand)', exact: true }).click();
+    await expect(recBlock).toContainText('Applied (on-demand)');
+
+    const libAfter = await relay.api<ToolLibraryView>('/api/tools');
+    expect(libAfter.skills.some((s) => s.name === 'incident-triage' && s.onDemand)).toBe(true);
+
+    // 2. A chat where the lead agent attaches on-demand skill:root-cause-debug delivers it straight to Claude!
+    const id2 = await startChat(page, 'Debug this crash e2e:team=claude e2e:attachtools=skill:root-cause-debug e2e:skills', {
+      autoConfirm: false,
+    });
+    const card2 = await proposedTeam(page);
+    await expect(card2).toBeVisible({ timeout: DESIGN_MS });
+    await expect(card2.locator('.plan-attached-tool')).toContainText('skill:root-cause-debug');
+    await card2.getByRole('button', { name: 'Confirm team', exact: true }).click();
+    const reply2 = await finishedReply(page, 'Claude');
+    await settled(relay, id2);
+    await expect(reply2).toContainText('I read the skill root-cause-debug: “# Root-Cause Debugging”.');
+  });
+
+  test('Suggest a tool or kit opens Tell us what is not working switched directly to the Idea tab', async ({ page, relay }) => {
+    await page.goto(`${relay.base}/#/settings/apps`);
+    const rec = page.locator('#recommended-tools');
+    await expect(rec).toHaveAttribute('open', '');
+
+    const suggest = rec.getByRole('button', { name: 'Suggest a tool or kit', exact: true });
+    await expect(suggest).toBeVisible();
+    await suggest.click();
+
+    const dialog = page.getByRole('dialog', { name: "Tell us what's not working" });
+    await expect(dialog).toBeVisible();
+    const idea = dialog.getByRole('button', { name: 'Idea', exact: true });
+    await expect(idea).toHaveAttribute('aria-pressed', 'true');
+    await expect(idea).toBeFocused();
+    await expect(dialog.getByRole('textbox', { name: 'Details' })).toHaveAttribute(
+      'placeholder',
+      'What would you like it to do? When would you use it?',
+    );
+  });
+});
+
+test.describe('first-run scenario tool kits onboarding flow', () => {
+  test.use({ tour: true });
+
+  test('guides a first-time user from ready member to scenario tool kits before asking a question', async ({ page, relay }) => {
+    // On first visit with a ready member, Home shows the 3-step cue and offers Pick scenario tool kits before Try a question.
+    const steps = page.getByRole('list', { name: 'Getting started steps' });
+    await expect(steps).toBeVisible();
+    await expect(steps.locator('.home-step')).toHaveCount(3);
+    await expect(steps.locator('.home-step').nth(0)).toHaveClass(/done/);
+    await expect(steps.locator('.home-step').nth(1)).toHaveAttribute('aria-current', 'step');
+
+    const actions = page.locator('.home-actions');
+    const pickKits = actions.getByRole('link', { name: 'Pick scenario tool kits', exact: true });
+    await expect(pickKits).toBeVisible();
+    await expect(actions.getByRole('link', { name: 'Try a question', exact: true })).toHaveAttribute('href', '#/new');
+
+    // Also verify Settings → Members shows the next-step CTA into scenario kits.
+    await page.goto(`${relay.base}/#/settings/overview`);
+    const nextBanner = page.locator('#settings-overview .overview-next-step');
+    await expect(nextBanner).toBeVisible();
+    await nextBanner.getByRole('link', { name: 'Next: Pick scenario tool kits', exact: true }).click();
+
+    // Lands on Settings → Tools with Recommended scenario kits expanded and the onboarding banner visible.
+    const rec = page.locator('#recommended-tools');
+    await expect(rec).toHaveAttribute('open', '');
+    const banner = rec.locator('.recommended-onboarding');
+    await expect(banner).toBeVisible();
+    await expect(banner.getByRole('link', { name: 'Skip, ask a question', exact: true })).toHaveAttribute('href', '#/new');
+
+    // Applying a kit switches the banner CTA to Start asking → #/new.
+    await rec.getByRole('combobox', { name: 'Workflow scenario' }).selectOption('finance-legal');
+    await rec.getByRole('button', { name: 'Apply kit (on-demand)', exact: true }).click();
+    const startAsking = banner.getByRole('link', { name: 'Start asking', exact: true });
+    await expect(startAsking).toBeVisible();
+    await startAsking.click();
+    await expect(page).toHaveURL(/#\/new$/);
+
+    // Returning Home after finishing kit setup shows the normal Start/Try flow without the setup stepper.
+    await page.locator('.sidebar').getByRole('link', { name: 'Harness Relay', exact: true }).click();
+    await expect(page.locator('.home-steps')).toHaveCount(0);
+    await expect(page.locator('.home-actions .home-start')).toHaveAttribute('href', '#/new');
+  });
+});

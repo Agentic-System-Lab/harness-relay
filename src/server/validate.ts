@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { recommendedToolById } from '../shared/recommendedTools';
 import { reservedMcpName } from './gateway';
 import { roundUsd } from '../shared/budget';
 import { commitPatternError, hasRules, tidyFolder, tidyPattern } from '../shared/checks';
@@ -80,6 +81,8 @@ import {
   type Mode,
   type Permission,
   type Provider,
+  type RecommendationApplyRequest,
+  type RecommendationDisableRequest,
   type RelayToolGroup,
   type CalendarAccountUpdate,
   type MailAccountUpdate,
@@ -663,7 +666,12 @@ export function validateMcpServer(nameInput: unknown, input: unknown): { name: s
   if (reservedMcpName(name)) bad(t().mcpNameReserved(name));
   const b = (input ?? {}) as Partial<Record<keyof McpServerUpdate, unknown>>;
   const transport = b.transport === 'http' ? 'http' : b.transport === 'stdio' ? 'stdio' : bad(t().invalidField('transport'));
-  const update: McpServerUpdate = { transport, providers: validProviders(b.providers, 'providers') };
+  const providers = validProviders(b.providers, 'providers');
+  const update: McpServerUpdate = {
+    transport,
+    providers,
+    ...(b.onDemand === true && !providers.length ? { onDemand: true } : {}),
+  };
   if (transport === 'stdio') {
     const command = String(b.command ?? '').trim();
     if (!command || command.length > 1000 || /[\0\r\n]/.test(command)) bad(t().mcpNeedsCommand);
@@ -804,10 +812,11 @@ export function validateToolLibraryUpdate(input: unknown): ToolLibraryUpdate {
   if (b.skills !== undefined) {
     if (!Array.isArray(b.skills) || b.skills.length > TOOL_LIMITS.maxSkills) bad(t().invalidField('skills'));
     out.skills = b.skills.map((raw) => {
-      const s = (raw ?? {}) as { path?: unknown; providers?: unknown };
+      const s = (raw ?? {}) as { path?: unknown; providers?: unknown; onDemand?: unknown };
       const path = String(s.path ?? '').trim();
       if (!path || path.length > 4000 || path.includes('\0')) bad(t().invalidField('skills'));
-      return { path: expandPath(path), providers: validProviders(s.providers, 'providers') };
+      const providers = validProviders(s.providers, 'providers');
+      return { path: expandPath(path), providers, ...(s.onDemand === true && !providers.length ? { onDemand: true } : {}) };
     });
   }
   if (b.relayTools !== undefined) {
@@ -818,6 +827,19 @@ export function validateToolLibraryUpdate(input: unknown): ToolLibraryUpdate {
       groups[group as RelayToolGroup] = validProviders(providers, 'relayTools');
     }
     out.relayTools = groups;
+  }
+  if (b.relayToolsOnDemand !== undefined) {
+    if (!b.relayToolsOnDemand || typeof b.relayToolsOnDemand !== 'object' || Array.isArray(b.relayToolsOnDemand)) {
+      bad(t().invalidField('relayToolsOnDemand'));
+    }
+    const flags: Partial<Record<RelayToolGroup, boolean>> = {};
+    for (const [group, flag] of Object.entries(b.relayToolsOnDemand)) {
+      if (!(RELAY_TOOL_GROUPS as readonly string[]).includes(group) || typeof flag !== 'boolean') {
+        bad(t().invalidField('relayToolsOnDemand'));
+      }
+      flags[group as RelayToolGroup] = flag;
+    }
+    out.relayToolsOnDemand = flags;
   }
   if (b.browser !== undefined) {
     if (typeof b.browser !== 'string' || b.browser.length > 4000 || b.browser.includes('\0')) bad(t().invalidField('browser'));
@@ -837,6 +859,82 @@ export function validateToolLibraryUpdate(input: unknown): ToolLibraryUpdate {
     }
   }
   return out;
+}
+
+export function validateRecommendationApply(input: unknown): RecommendationApplyRequest {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('itemIds'));
+  if (!Array.isArray(b.itemIds) || !b.itemIds.length || b.itemIds.length > 50) bad(t().invalidField('itemIds'));
+  const itemIds: string[] = [];
+  for (const raw of b.itemIds) {
+    if (typeof raw !== 'string' || !recommendedToolById(raw)) bad(t().invalidField('itemIds'));
+    itemIds.push(raw);
+  }
+  const mode =
+    b.mode === 'always' ? 'always' : b.mode === 'on-demand' || b.mode === undefined ? 'on-demand' : bad(t().invalidField('mode'));
+  const providers = b.providers !== undefined ? validProviders(b.providers, 'providers') : undefined;
+  return { itemIds, mode, ...(providers ? { providers } : {}) };
+}
+
+export function validateRecommendationDisable(input: unknown): RecommendationDisableRequest {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('itemId'));
+  if (typeof b.itemId !== 'string' || !recommendedToolById(b.itemId)) bad(t().invalidField('itemId'));
+  if (typeof b.disabled !== 'boolean') bad(t().invalidField('disabled'));
+  return { itemId: b.itemId, disabled: b.disabled };
+}
+
+export function validateRecommendationId(input: unknown): string {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('itemId'));
+  if (typeof b.itemId !== 'string' || !recommendedToolById(b.itemId)) bad(t().invalidField('itemId'));
+  return b.itemId;
+}
+
+export function validateRecommendationRemove(input: unknown): string[] {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('itemIds'));
+  if (Array.isArray(b.itemIds)) {
+    if (!b.itemIds.length || b.itemIds.length > 50) bad(t().invalidField('itemIds'));
+    const ids: string[] = [];
+    for (const raw of b.itemIds) {
+      if (typeof raw !== 'string' || !recommendedToolById(raw)) bad(t().invalidField('itemIds'));
+      ids.push(raw);
+    }
+    return [...new Set(ids)];
+  }
+  return [validateRecommendationId(input)];
+}
+
+export function validateSkillContentUpdate(input: unknown): { path: string; content: string } {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('path'));
+  if (typeof b.path !== 'string' || !b.path.trim()) bad(t().invalidField('path'));
+  if (typeof b.content !== 'string' || !b.content.trim() || b.content.includes('\0') || Buffer.byteLength(b.content, 'utf8') > 256 * 1024) {
+    bad(t().invalidField('content'));
+  }
+  return { path: b.path, content: b.content };
+}
+
+export function validateSkillReset(input: unknown): { path: string } {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('path'));
+  if (typeof b.path !== 'string' || !b.path.trim()) bad(t().invalidField('path'));
+  return { path: b.path };
+}
+
+export function validateConfirmPlanBody(input: unknown): { applyRecommendations?: string[] } {
+  if (input === undefined || input === null || input === '') return {};
+  if (typeof input !== 'object' || Array.isArray(input)) bad(t().invalidField('applyRecommendations'));
+  const b = input as Record<string, unknown>;
+  if (b.applyRecommendations === undefined) return {};
+  if (!Array.isArray(b.applyRecommendations) || b.applyRecommendations.length > 10) bad(t().invalidField('applyRecommendations'));
+  const ids: string[] = [];
+  for (const raw of b.applyRecommendations) {
+    if (typeof raw !== 'string' || !recommendedToolById(raw)) bad(t().invalidField('applyRecommendations'));
+    ids.push(raw);
+  }
+  return { applyRecommendations: [...new Set(ids)] };
 }
 
 /**

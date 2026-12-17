@@ -15,7 +15,7 @@ import {
   type McpServerView,
 } from '../shared/types';
 import type { Messages } from './i18n';
-import { itemHref, settingsHref } from './route';
+import { APPS_ITEMS, itemHref, settingsHref, type AppsItem } from './route';
 
 /** Google desktop token exchanges need the client secret. Microsoft desktop clients use PKCE without one. */
 export function oauthClientStatus(client: OAuthClientView | undefined): 'disabled' | 'ready' | 'missing' {
@@ -86,7 +86,9 @@ export type CallbackAnswer =
  * sign-in that cannot be told) to Common apps.
  */
 export function callbackBack(answer: CallbackAnswer): string {
-  if (answer.ok && answer.app) return '/' + itemHref(answer.app);
+  if (answer.ok && answer.app) {
+    return '/' + ((APPS_ITEMS as readonly string[]).includes(answer.app) ? itemHref(answer.app as AppsItem) : settingsHref('apps'));
+  }
   return '/' + (answer.ok && answer.server ? itemHref('mcp') : settingsHref('apps'));
 }
 

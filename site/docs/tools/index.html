@@ -254,6 +254,7 @@
       <nav class="doc-toc" aria-label="On this page">
         <p class="doc-toc-title">On this page</p>
         <ol>
+          <li><a href="#recommended-kits">Recommended scenario kits</a></li>
           <li>
             <details>
               <summary>Common apps</summary>
@@ -403,9 +404,53 @@
       </nav>
 
       <div class="doc-body">
+        <section id="recommended-kits" aria-labelledby="recommended-kits-title">
+          <h2 id="recommended-kits-title">Recommended scenario kits</h2>
+          <p>
+            At the top of <b>Settings → Tools</b> (followed by <b>Common apps</b> and your <b>Tool library</b>),
+            <b>Recommended scenario kits</b> lets you preview and apply vetted skills, official
+            first-party HTTPS MCP servers, and built-in apps grouped by eleven AI-native workflows selectable from a dropdown:
+            <b>Engineering &amp; Shipping</b>, <b>Product Specs &amp; Prototyping</b>,
+            <b>Marketing, Copy &amp; Video</b>, <b>Deep Research &amp; Learning</b>,
+            <b>Data Engineering, BI &amp; AI</b>, <b>Finance &amp; Legal Review</b>,
+            <b>Investing &amp; Market Research</b>, <b>Client Comms &amp; Operations</b>, <b>HR &amp; Recruiting</b>, <b>Game Dev &amp; 3D Modeling</b>, and <b>Hardware Design &amp; Embedded</b>.
+          </p>
+          <p>
+            Applied items default to <b>On-demand</b>: they stay off on unrelated chats to save tokens, and the lead
+            member attaches them automatically to matching team members when a task calls for them. You can switch any
+            item between <b>On-demand</b> and <b>Always on</b>, remove it from your tool library, or <b>Disable</b> it
+            so Auto team never recommends it again—and you can still add your own custom MCP servers and local skills in
+            the <a href="#library">Tool library</a>.
+          </p>
+          <p>
+            You do not have to pre-apply kits upfront. During Auto team planning, the lead member can suggest up to
+            three unapplied, non-disabled catalog items on the team confirmation card so you can tick and apply them in
+            one click. On auto-confirmed plans, unapplied recommendations are never installed silently and wait for your
+            explicit click.
+          </p>
+          <p>
+            <b>Security, inline editing, official CLIs &amp; locked scripts:</b> kits only include audited pure-Markdown offline skills (bundled with
+            Harness Relay; select skills include optional zero-dependency Node.js 24 offline verification scripts you can inspect under
+            <b>Preview → Sandboxed script</b> and save as SHA-256 locked, no-network Fixed Commands on click), official first-party HTTPS MCP
+            servers (7 read-only Context7, DeepWiki, Hugging Face, Microsoft Learn, CoinGecko, Microchip and Autodesk, plus 57 OAuth 2.1 DCR servers including Figma,
+            Framer, PostHog, Mixpanel, Canva, Klaviyo, Mux, Sanity, Quartr, Granola, Intercom, Greenhouse, Stripe, Ramp, Mercury, PayPal, Square, Atlassian, Vercel, Netlify, Datadog, Honeycomb, Expo, BrowserStack, RevenueCat, LaunchDarkly,
+            Dagster+, Neon, Supabase, Prisma, Espressif, Nordic Semiconductor,
+            OpenAlex, Linear, Sentry, Notion, Heptabase, Meshy 3D, Tripo3D, Spline 3D, Scenario and more), 18 official local CLIs detected on your
+            PATH (never auto-installed; seven verified CLIs—<code>gh</code>, <code>duckdb</code>, <code>pandoc</code>, <code>uv</code>, <code>metabase</code>, <code>eas</code>, and
+            <code>firebase</code>—also support one-click <b>Install</b> and <b>Remove</b> inside Harness Relay’s private <code>clis/</code> folder
+            without touching system binaries), and Harness Relay’s built-in sandboxed apps. Applying a skill writes <code>SKILL.md</code> once and
+            never overwrites your customizations; click <b>Preview</b> to inspect formatted or raw Markdown, switch to <b>Edit</b> once installed to
+            customize and save in place (with live <code>SKILL.md</code> format validation), or click <b>Reset to default</b> to restore the built-in copy. OAuth MCP servers stay inactive until you sign
+            in, and built-in apps require an active connection before granting. Recommended scenario kits auto-expand until you apply a tool or
+            collapse them; on a first visit, Harness Relay guides you from adding your first member to picking a scenario kit before your first
+            question, and <b>New chat</b>, <b>New automation</b>, and <b>New project</b> also show a dismissible shortcut until you apply a kit. Click
+            <b>Suggest a tool or kit</b> below the security guarantee note anytime to email a suggestion.
+          </p>
+        </section>
+
         <section id="common-apps" aria-labelledby="common-apps-title">
           <h2 id="common-apps-title">Common apps</h2>
-          <p>Open <b>Settings → Apps</b>. Its <b>Common apps</b> come in four groups. <b>Mail and calendar</b> has Mail and Calendar. <b>Team messaging</b> has Microsoft Teams and Slack. <b>Documents and notes</b> has Google Drive, Notion, Heptabase and Obsidian. <b>Development and browsing</b> has GitHub, Browser and Computer (Cua). The <a href="#oauth-settings">sign-in settings</a> come last.</p>
+          <p>Open <b>Settings → Tools</b>. Its <b>Common apps</b> come in four groups. <b>Mail and calendar</b> has Mail and Calendar. <b>Team messaging</b> has Microsoft Teams and Slack. <b>Documents and notes</b> has Google Drive, Notion, Heptabase and Obsidian. <b>Development and browsing</b> has GitHub, Browser and Computer (Cua). The <a href="#oauth-settings">sign-in settings</a> come last.</p>
           <p><a href="../../assets/media/docs/tools-common-apps-desktop-en.webp">Common apps on desktop</a> · <a href="../../assets/media/docs/tools-common-apps-phone-en.webp">Common apps on a phone</a></p>
           <p>
             On <b>Common apps</b>, open <b>Browser</b>, <b>Mail</b> or <b>Calendar</b>, then <b>Choose members to enable this tool</b>. Select the members that can use that tool. After you select one or more, open <b>Members using this tool · N</b> to change them. Direct Drive, Teams, GitHub and Obsidian access works the same way. Slack’s member selection is inside its posting settings. For tools with multiple accounts, your selection applies to every account connected to that tool.
@@ -436,7 +481,7 @@
 
         <section id="mail" aria-labelledby="mail-title">
           <h2 id="mail-title">Mail</h2>
-          <p>Open <b>Settings → Apps → Mail</b> to add a mailbox. A member with mail access can search and read messages, save drafts, or prepare an email for the <a href="#outbox">outbox</a>.</p>
+          <p>Open <b>Settings → Tools → Mail</b> to add a mailbox. A member with mail access can search and read messages, save drafts, or prepare an email for the <a href="#outbox">outbox</a>.</p>
           <p><b>Choose your mail service</b> offers <b>Gmail</b>, <b>iCloud Mail</b>, <b>Outlook</b> and <b>Other mailbox</b>. <a href="../../assets/media/docs/tools-mail-services-en.webp">See the four mail services</a></p>
           <p>For <b>Gmail</b>, select <b>Sign in with Google</b> and allow mail access. To add a Gmail account, use the Gmail service. Gmail mailboxes previously added with a password remain available under <b>Connected mailboxes</b>. <a href="../../assets/media/docs/tools-gmail-setup-en.webp">See Gmail sign-in</a>.</p>
           <figure class="doc-figure">
@@ -468,7 +513,7 @@
 
         <section id="calendar" aria-labelledby="calendar-title">
           <h2 id="calendar-title">Calendar</h2>
-          <p>Open <b>Settings → Apps → Calendar</b> to add a calendar. Members can list or add events. Invitations to attendees wait for your approval in the <a href="#outbox">outbox</a>.</p>
+          <p>Open <b>Settings → Tools → Calendar</b> to add a calendar. Members can list or add events. Invitations to attendees wait for your approval in the <a href="#outbox">outbox</a>.</p>
           <p><b>Choose your calendar service</b> offers <b>Google Calendar</b>, <b>iCloud Calendar</b>, <b>Outlook</b> and <b>Other (CalDAV)</b>. <a href="../../assets/media/docs/tools-calendar-services-en.webp">See the four calendar services</a></p>
           <p>Select <b>Google Calendar</b>, choose <b>Sign in with Google</b> and grant calendar access. To use one account for both mail and calendar, open the second service, select its sign-in button and choose the same account on Google’s or Microsoft’s consent page. Tokens stay in your credential store.</p>
           <p>For <b>Apple Calendar (iCloud)</b>, enter your Apple Account email and an app-specific password. To generate the password, enable two-factor authentication on your Apple Account, then follow the form’s Apple Account link to <b>Sign-In and Security → App-Specific Passwords</b>. Previously added calendars are marked <b>Already connected</b>. If names match, Relay adds the account email and a number when needed. Relay supplies the iCloud server address. Choose <b>Find calendars</b>, select an iCloud calendar and press <b>Save</b>. Calendars under <b>On My Mac</b> are local to that Mac. To use one in Relay, move it to iCloud in Apple Calendar first.</p>
@@ -487,7 +532,7 @@
           <h2 id="microsoft-teams-title">Microsoft Teams</h2>
           <p>Connect a work or school account directly to Relay to read channels and draft messages.</p>
           <ol>
-            <li>Open <b>Settings → Apps → Microsoft Teams</b>. If prompted, select <b>Install PowerShell 7</b>. Relay uses its data folder for Microsoft’s portable PowerShell package and any Graph sign-in module it needs to download. Relay can use an existing PowerShell 7 or Graph module. Installation needs no administrator privileges. If only the Graph module is missing, select <b>Install Microsoft Graph for Teams</b>.</li>
+            <li>Open <b>Settings → Tools → Microsoft Teams</b>. If prompted, select <b>Install PowerShell 7</b>. Relay uses its data folder for Microsoft’s portable PowerShell package and any Graph sign-in module it needs to download. Relay can use an existing PowerShell 7 or Graph module. Installation needs no administrator privileges. If only the Graph module is missing, select <b>Install Microsoft Graph for Teams</b>.</li>
             <li>Select <b>Sign in to Microsoft Teams</b>. Open Microsoft’s sign-in page, enter the device code shown in Relay and sign in with your work or school account. Reading channel messages requires administrator consent for <code>ChannelMessage.Read.All</code>. If your tenant already granted it to Microsoft Graph PowerShell, that grant applies. <a href="https://learn.microsoft.com/en-us/graph/permissions-reference#channelmessagereadall">Microsoft Graph permissions</a>. Teams uses Microsoft Graph PowerShell’s own sign-in, so you can skip the Outlook client registration when connecting Teams.</li>
             <li>Under <b>Choose members to enable this tool</b>, select the members that may list teams and channels and read recent channel messages. Try asking one to summarize a channel. Sign in again after the Relay server restarts.</li>
             <li>To post, select <b>Enable sending</b> and complete a second device sign-in using the same account and tenant. Paste a Teams channel, chat or message link into the Relay chat and ask a member to draft a message. Review the sender, destination and full text, then select <b>Confirm and send</b> or <b>Not now</b>. Every post waits for you, even in Full access and automations. <a href="#outbox">Review an outgoing message</a> A message sent to a Teams channel becomes a new channel post.</li>
@@ -503,14 +548,14 @@
         <section id="slack" aria-labelledby="slack-title">
           <h2 id="slack-title">Slack</h2>
           <p><b>Slack</b> lets you authorize a workspace in Claude or Codex. Review the requested permissions, including any permission to send messages. Your workspace may require admin approval. Select the Claude or Codex account you want to use. Relay can check each connection independently without reading Slack messages. <a href="../../assets/media/docs/tools-hosted-slack-en.webp">See Slack connection settings</a></p>
-          <p>In <b>Settings → Apps</b>, choose <b>Connect</b> beside Slack, then select Claude or Codex. For Claude Code, authorize the service with the same Claude subscription account you use in Relay. For Codex, install the plugin in your ChatGPT workspace, authorize the service and open a new Relay chat. When you return, <b>Connected in Claude</b> means Claude Code reports the connector connected. <b>Available in Codex</b> means the app is enabled and callable. In Codex, open the app under <b>Settings → Plugins</b> to see which account or workspace you authorized. Removing an account there can leave the app available in Codex. Select <b>Check connections</b> or return from the provider page to check the connection. For Codex, this reads only your own service profile. <b>Connected in Codex</b> means the profile check succeeded. Relay shows its result without your profile details. Use the connected provider’s <b>Disconnect</b> link to open its management page, remove that connection, then return to verify its status. Each provider and Relay’s direct tools retain their own grants. The selected service receives the content you ask it to read. Your plan and organization’s settings apply.</p>
+          <p>In <b>Settings → Tools</b>, choose <b>Connect</b> beside Slack, then select Claude or Codex. For Claude Code, authorize the service with the same Claude subscription account you use in Relay. For Codex, install the plugin in your ChatGPT workspace, authorize the service and open a new Relay chat. When you return, <b>Connected in Claude</b> means Claude Code reports the connector connected. <b>Available in Codex</b> means the app is enabled and callable. In Codex, open the app under <b>Settings → Plugins</b> to see which account or workspace you authorized. Removing an account there can leave the app available in Codex. Select <b>Check connections</b> or return from the provider page to check the connection. For Codex, this reads only your own service profile. <b>Connected in Codex</b> means the profile check succeeded. Relay shows its result without your profile details. Use the connected provider’s <b>Disconnect</b> link to open its management page, remove that connection, then return to verify its status. Each provider and Relay’s direct tools retain their own grants. The selected service receives the content you ask it to read. Your plan and organization’s settings apply.</p>
           <p>To post from Relay, open the <b>Slack</b> row and choose <b>Send from Relay</b>. Install a Slack app in your workspace, give it <code>chat:write</code> plus the read scope for your destination (<code>channels:read</code>, <code>groups:read</code>, <code>im:read</code> or <code>mpim:read</code>), and enter the bot or user OAuth token. Invite a bot to the channel first. Open <b>Members who can draft messages</b> inside <b>Send from Relay</b> after enabling sending. Slack connections in Claude and Codex have their own permissions.</p>
           <p>Paste a Slack conversation ID or link into the chat and ask a member to draft a post. Check the sending account, destination and full plain text on the card. Choose <b>Confirm and send</b> or <b>Not now</b>. Posts also wait for review in Full access and unattended automations. <a href="../../assets/media/docs/tools-slack-preview-en.webp">See a Slack post awaiting Confirm and send</a></p>
         </section>
 
         <section id="google-drive" aria-labelledby="google-drive-title">
           <h2 id="google-drive-title">Google Drive and Google Docs</h2>
-          <p>In <b>Settings → Apps → Google Drive</b>, choose what the account can do. The default searches and reads files. The second option also allows creating and editing Google Docs. The third allows only creating and editing Google Docs. Select <b>Sign in with Google</b> once and approve the selected access. If prompted, select <b>Set up Google sign-in</b> and register the shared desktop client. <a href="#google-oauth-setup">Set up Google OAuth</a> · <a href="https://developers.google.com/workspace/docs/api/auth">Google Docs API permissions</a></p>
+          <p>In <b>Settings → Tools → Google Drive</b>, choose what the account can do. The default searches and reads files. The second option also allows creating and editing Google Docs. The third allows only creating and editing Google Docs. Select <b>Sign in with Google</b> once and approve the selected access. If prompted, select <b>Set up Google sign-in</b> and register the shared desktop client. <a href="#google-oauth-setup">Set up Google OAuth</a> · <a href="https://developers.google.com/workspace/docs/api/auth">Google Docs API permissions</a></p>
           <figure class="doc-figure">
             <a href="../../assets/media/docs/tools-drive-add-account-en.webp"><img src="../../assets/media/docs/tools-drive-add-account-en.webp" width="626" height="493" alt="Drive account setup with a choice of search and read, read and edit, or create and edit only, followed by one Sign in with Google button." loading="lazy" /></a>
             <figcaption>Choose what this Google account can do, then sign in once to grant the selected permissions.</figcaption>
@@ -530,12 +575,12 @@
 
         <section id="notion" aria-labelledby="notion-title">
           <h2 id="notion-title">Notion</h2>
-          <p>Connect your Notion workspace for the members that support it. Open <b>Settings → Apps → Notion</b> to start sign-in. Review the requested access and authorize the workspace you want your members to use.</p>
+          <p>Connect your Notion workspace for the members that support it. Open <b>Settings → Tools → Notion</b> to start sign-in. Review the requested access and authorize the workspace you want your members to use.</p>
         </section>
 
         <section id="heptabase" aria-labelledby="heptabase-title">
           <h2 id="heptabase-title">Heptabase</h2>
-          <p>Connect a Heptabase knowledge base so supported members can read and write it. Open <b>Settings → Apps → Heptabase</b> to start sign-in. Review the requested access and authorize the workspace you want your members to use.</p>
+          <p>Connect a Heptabase knowledge base so supported members can read and write it. Open <b>Settings → Tools → Heptabase</b> to start sign-in. Review the requested access and authorize the workspace you want your members to use.</p>
         </section>
 
         <section id="obsidian" aria-labelledby="obsidian-title">
@@ -599,7 +644,7 @@
               <a href="https://github.com/trycua/cua">Cua</a>), which its chats, their members and you share. Members take screenshots of
               it, click, type, press keys, start apps and run commands in it, and copy files between it and the
               folder. It is never the computer Relay runs on, and nothing of yours is signed in on it.</p>
-          <p>Open <b>Settings → Apps → Computer (Cua)</b> and select <b>Install Cua</b>. Relay
+          <p>Open <b>Settings → Tools → Computer (Cua)</b> and select <b>Install Cua</b>. Relay
               downloads Cua's official release, checks it and installs it in its own folder, showing how much is downloaded;
               a <code>cua</code> 0.31.0 or later that you installed yourself works too. Select <b>Check whether this computer
               can run it</b>, then choose the members that may use it under <b>Choose members to enable this tool</b>.
@@ -694,10 +739,10 @@
           <summary>Advanced</summary>
           <section id="oauth-settings" aria-labelledby="oauth-settings-title">
             <h2 id="oauth-settings-title">Sign-in settings (OAuth 2.0)</h2>
-            <p>Release builds ship without a default OAuth client. Select <b>Gmail</b>, <b>Google Calendar</b> or <b>Outlook</b> to open that service. If its OAuth settings are incomplete or turned off, the service shows a disabled sign-in button. Beside it, Relay explains why and links to the provider’s settings and illustrated guide. For a new registration, choose <b>Set up Google sign-in</b> or <b>Set up Microsoft sign-in</b> to open that provider in <b>Settings → Apps → Sign-in settings (OAuth 2.0)</b>. <a href="#google-oauth-setup">Google setup</a> · <a href="#microsoft-oauth-setup">Microsoft setup</a></p>
+            <p>Release builds ship without a default OAuth client. Select <b>Gmail</b>, <b>Google Calendar</b> or <b>Outlook</b> to open that service. If its OAuth settings are incomplete or turned off, the service shows a disabled sign-in button. Beside it, Relay explains why and links to the provider’s settings and illustrated guide. For a new registration, choose <b>Set up Google sign-in</b> or <b>Set up Microsoft sign-in</b> to open that provider in <b>Settings → Tools → Sign-in settings (OAuth 2.0)</b>. <a href="#google-oauth-setup">Google setup</a> · <a href="#microsoft-oauth-setup">Microsoft setup</a></p>
             <p><b>Sign-in settings (OAuth 2.0)</b> shows Google and Microsoft separately as <b>Not set up</b>, <b>Configured</b> or <b>Turned off</b>. To pause one provider’s direct connections, choose <b>Turn off</b>, review the affected services and confirm. Its desktop client and existing grants are kept. Choose <b>Turn on</b> to resume.</p>
             <h3 id="oauth-accounts">Disconnect a Google or Microsoft account</h3>
-            <p>In <b>Settings → Apps</b>, expand <b>Sign-in settings (OAuth 2.0)</b>. Under <b>Google</b> or <b>Microsoft</b>, find the email address and review its services. Select <b>Disconnect account</b> beside that address. The confirmation lists the affected services. Confirming removes the account’s tokens and its linked mailboxes and calendars from Relay, and ends any Drive or Google Docs access granted through that account. Other accounts keep their connections. Relay also asks Google to revoke its token. For Microsoft, Relay provides the link where you can withdraw the app’s permission.</p>
+            <p>In <b>Settings → Tools</b>, expand <b>Sign-in settings (OAuth 2.0)</b>. Under <b>Google</b> or <b>Microsoft</b>, find the email address and review its services. Select <b>Disconnect account</b> beside that address. The confirmation lists the affected services. Confirming removes the account’s tokens and its linked mailboxes and calendars from Relay, and ends any Drive or Google Docs access granted through that account. Other accounts keep their connections. Relay also asks Google to revoke its token. For Microsoft, Relay provides the link where you can withdraw the app’s permission.</p>
             <figure class="doc-figure">
               <a href="../../assets/media/docs/tools-oauth-accounts-en.webp"><img src="../../assets/media/docs/tools-oauth-accounts-en.webp" width="642" height="388" alt="Google and Microsoft each show a connected email address, its authorized services and a Disconnect account button." loading="lazy" /></a>
               <figcaption>Match the email address and its services before disconnecting the account.</figcaption>
@@ -718,7 +763,7 @@
                 </ul>
               </li>
               <li><b>Create the desktop client.</b> Under <b>Google Auth Platform → Clients → Create client</b>, set the application type to <b>Desktop app</b>, name it and create it. Copy the client ID and client secret while the creation dialog is open. The desktop client accepts Relay’s loopback callback automatically. <a href="https://developers.google.com/workspace/guides/create-credentials#desktop-app">Create desktop credentials</a> · <a href="https://developers.googleblog.com/en/usability-and-safety-updates-to-google-auth-platform/">Google Cloud Console screenshots</a></li>
-              <li><b>Save the client in Relay.</b> In <b>Settings → Apps → Sign-in settings (OAuth 2.0)</b>, choose <b>Google</b>. Enter the client ID and secret, then choose <b>Save</b>. The <b>Set up Google sign-in</b> button in a service opens this same form.</li>
+              <li><b>Save the client in Relay.</b> In <b>Settings → Tools → Sign-in settings (OAuth 2.0)</b>, choose <b>Google</b>. Enter the client ID and secret, then choose <b>Save</b>. The <b>Set up Google sign-in</b> button in a service opens this same form.</li>
               <li><b>Connect your account.</b> In <b>Mail → Gmail</b> or <b>Calendar → Google Calendar</b>, choose <b>Sign in with Google</b> and allow the requested access. In <b>Google Drive</b>, choose what the account may do, then select <b>Sign in with Google</b>. You can request reading and editing together or grant either one alone. <a href="../../assets/media/docs/tools-gmail-setup-en.webp">See the Gmail sign-in button</a></li>
             </ol>
             <figure class="doc-figure">
@@ -736,7 +781,7 @@
             <p>Register a public desktop app for Outlook mail or calendars. You need access to a Microsoft Entra tenant where you can register apps, even if the account you plan to connect is a personal Outlook.com account.</p>
             <ol>
               <li><b>Register the app.</b> In Microsoft Entra, open <b>App registrations → New registration</b> and name the app. To allow both work or school accounts and Outlook.com accounts, select the option for accounts in any organizational directory and personal Microsoft accounts. Select <b>Register</b>. From <b>Overview</b>, copy the <b>Application (client) ID</b>. For an organization-only registration, also copy its <b>Directory (tenant) ID</b>. <a href="https://entra.microsoft.com/">Open Microsoft Entra</a> · <a href="https://learn.microsoft.com/en-us/graph/auth-register-app-v2">Microsoft’s illustrated registration guide</a></li>
-              <li><b>Set the callback.</b> In Relay, open <b>Settings → Apps → Sign-in settings (OAuth 2.0) → Microsoft</b>. In Entra, open <b>Authentication → Add a platform → Mobile and desktop applications</b>. Register the redirect URI(s) shown in Relay, including the <code>/oauth/callback</code> path, then save. For local sign-in, open Relay at <code>localhost</code> or <code>127.0.0.1</code>. If you opened Relay at the IPv6 loopback <code>[::1]</code>, Relay uses a <code>localhost</code> callback because Microsoft Entra does not accept IPv6 loopback redirects. The usual localhost callback is <code>http://localhost/oauth/callback</code>. If the portal rejects an HTTP address with <code>127.0.0.1</code>, follow Microsoft’s loopback manifest instructions. For Relay’s optional <b>Sign in on another device</b>, also enable <b>Allow public client flows</b>. <a href="https://learn.microsoft.com/en-us/entra/identity-platform/reply-url#localhost-exceptions">Loopback redirect guidance</a> · <a href="https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-registration">Desktop and device sign-in settings</a></li>
+              <li><b>Set the callback.</b> In Relay, open <b>Settings → Tools → Sign-in settings (OAuth 2.0) → Microsoft</b>. In Entra, open <b>Authentication → Add a platform → Mobile and desktop applications</b>. Register the redirect URI(s) shown in Relay, including the <code>/oauth/callback</code> path, then save. For local sign-in, open Relay at <code>localhost</code> or <code>127.0.0.1</code>. If you opened Relay at the IPv6 loopback <code>[::1]</code>, Relay uses a <code>localhost</code> callback because Microsoft Entra does not accept IPv6 loopback redirects. The usual localhost callback is <code>http://localhost/oauth/callback</code>. If the portal rejects an HTTP address with <code>127.0.0.1</code>, follow Microsoft’s loopback manifest instructions. For Relay’s optional <b>Sign in on another device</b>, also enable <b>Allow public client flows</b>. <a href="https://learn.microsoft.com/en-us/entra/identity-platform/reply-url#localhost-exceptions">Loopback redirect guidance</a> · <a href="https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-registration">Desktop and device sign-in settings</a></li>
               <li><b>Grant delegated permissions.</b> In <b>API permissions → Add a permission → Microsoft Graph → Delegated permissions</b>, include <code>User.Read</code> to identify the signed-in user and <code>offline_access</code> so Relay can renew access. For calendars add <code>Calendars.ReadWrite</code>. For mail, choose <b>Add a permission → APIs my organization uses → Office 365 Exchange Online → Delegated permissions</b> and add <code>IMAP.AccessAsUser.All</code> and <code>SMTP.Send</code>. Select <b>Add permissions</b>. If your tenant requires administrator consent, ask your administrator to grant it. <a href="https://learn.microsoft.com/en-us/graph/permissions-reference#calendarsreadwrite">Graph calendar permissions</a> · <a href="https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth">Exchange mail scopes</a></li>
               <li><b>For Microsoft 365 mail, check SMTP AUTH.</b> Sending requires authenticated SMTP to be allowed for that mailbox. Your Exchange administrator can check <b>Users → Active users → Mail → Manage email apps → Authenticated SMTP</b> in the Microsoft 365 admin center. <a href="https://learn.microsoft.com/en-us/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission">Microsoft’s mailbox instructions</a></li>
               <li><b>Save and sign in.</b> In Relay’s Microsoft settings, enter the application’s client ID. Use <code>common</code> for both work or school and personal accounts, or enter the tenant ID for a single-tenant app. Choose <b>Save</b>. Open <b>Mail → Outlook</b> or <b>Calendar → Outlook</b>, choose <b>Sign in with Microsoft 365 / Outlook.com</b> and allow the requested access. The connected mailbox or calendar appears in its service row.</li>
@@ -755,7 +800,7 @@
             <h2 id="library-title">Tool library</h2>
             <p>At its top, choose <b>Open member settings</b> to select a member and manage <a href="#own-setup">the tools it loads itself</a>.</p>
             <p>
-              <b>Settings → Advanced → Tool library</b> opens with seven collapsed rows. Use <b>MCP servers</b>, <b>Skills</b> or <b>Memory</b> to add something to the members’ own setup, <a href="#background-jobs"><b>Background jobs</b></a> to let members hand long commands to run in the background, and <a href="#interactive-replies"><b>Interactive replies</b></a> to let members answer with interactive cards and visual canvases (both on by default). Use <b>Hooks</b> and <b>Default team checks</b> for rules that new chats and automations start with. Changes reach a member at its next turn.
+              <b>Settings → Tools → Tool library</b> opens with seven collapsed rows. Use <b>MCP servers</b>, <b>Skills</b> or <b>Memory</b> to add something to the members’ own setup, <a href="#background-jobs"><b>Background jobs</b></a> to let members hand long commands to run in the background, and <a href="#interactive-replies"><b>Interactive replies</b></a> to let members answer with interactive cards and visual canvases (both on by default). Use <b>Hooks</b> and <b>Default team checks</b> for rules that new chats and automations start with. Changes reach a member at its next turn.
             </p>
             <p><a href="../../assets/media/docs/tools-library-desktop-en.webp">Tool library on desktop</a> · <a href="../../assets/media/docs/tools-library-phone-en.webp">Tool library on a phone</a></p>
           </section>
@@ -787,7 +832,7 @@
           <section id="background-jobs" aria-labelledby="background-jobs-title">
             <h2 id="background-jobs-title">Background jobs</h2>
             <p>
-              With <b>Let members start background jobs</b> on in <b>Settings → Advanced → Tool library → Background jobs</b>, as it is until you untick it and click the row's <b>Save</b>, a member of a chat that may change
+              With <b>Let members start background jobs</b> on in <b>Settings → Tools → Tool library → Background jobs</b>, as it is until you untick it and click the row's <b>Save</b>, a member of a chat that may change
               files can hand a command that takes long, such as training a model, a long test suite or a benchmark, to Harness
               Relay. It runs apart from the member's turn, so the turn can end meanwhile. Its card in the member's reply shows the
               command, where it runs, how long it has run, its output so far and <b>Stop</b>. When it ends, Harness Relay sends a
@@ -836,7 +881,7 @@
             <h2 id="interactive-replies-title">Interactive replies</h2>
             <p>
               With <b>Let members reply with interactive cards and views</b> on in
-              <b>Settings → Advanced → Tool library → Interactive replies</b> (on by default until you untick it and click the
+              <b>Settings → Tools → Tool library → Interactive replies</b> (on by default until you untick it and click the
               row's <b>Save</b>), every member across all twelve programs—even in read-only chats—can return dynamic interactive
               cards and self-contained visual canvases right inside the conversation.
             </p>

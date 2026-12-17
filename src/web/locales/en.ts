@@ -157,9 +157,14 @@ export const en: Messages = {
     tagline: 'Hand the work to an AI team',
     start: 'Start a new chat',
     addMember: 'Add your first member',
+    pickKits: 'Pick scenario tool kits',
     tryQuestion: 'Try a question',
     tour: 'Take the tour',
     waiting: (title) => `Confirm the team for “${title}”`,
+    setupStepsLabel: 'Getting started steps',
+    stepMember: 'Add a member',
+    stepKits: 'Pick tool kits',
+    stepAsk: 'Try a question',
   },
 
   sidebar: {
@@ -467,7 +472,7 @@ export const en: Messages = {
         `In Harness Relay, ${cli} runs with a config folder of Harness Relay's own instead of its own one in your home folder, so what you set up there (MCP servers, say) is not read; what it still loads by itself (the project's AGENTS.md, say) is listed in Settings → Members → ${cli}, for the default folder.`,
     },
     toolsHint: (setup) =>
-      `Choose what this member gets from the tool library (managed in Settings → Advanced → Tool library), in addition to the CLI's own setup. ${setup}`,
+      `Choose what this member gets from the tool library (managed in Settings → Tools → Tool library), in addition to the CLI's own setup. ${setup}`,
     toolMemory: 'Shared memory',
     toolProviderMemory: (p) => `Memory for ${p}`,
     toolOffByDefault: 'not given to this CLI by default',
@@ -478,7 +483,7 @@ export const en: Messages = {
       `The tool library is empty. ${setup} Add MCP servers, skills and memory to the tool library, shared by every CLI or given only to some.`,
     toolsNoneForCli: (setup) =>
       `The tool library has nothing for this CLI yet, only memory for other CLIs. ${setup} Add MCP servers, skills and memory to the tool library, shared by every CLI or given only to some.`,
-    goToolLibrary: 'Go to Settings → Advanced → Tool library',
+    goToolLibrary: 'Go to Settings → Tools → Tool library',
     toolProblem: 'unavailable right now',
     limit: {
       label: {
@@ -1474,7 +1479,7 @@ export const en: Messages = {
       },
       account: 'Mail account',
       noAccounts:
-        'There is no mail account yet: add one in Settings → Apps → Mail first (with an app password, or signed in in the browser with Microsoft 365, Outlook.com or Gmail).',
+        'There is no mail account yet: add one in Settings → Tools → Mail first (with an app password, or signed in in the browser with Microsoft 365, Outlook.com or Gmail).',
       openSettings: 'Open Settings',
       folder: 'Folder',
       from: 'The sender contains (optional)',
@@ -1502,7 +1507,7 @@ export const en: Messages = {
         job: 'How the background job ended',
       },
       calendarAccount: 'Calendar',
-      noCalendars: 'There is no calendar yet: add one in Settings → Apps → Calendar first.',
+      noCalendars: 'There is no calendar yet: add one in Settings → Tools → Calendar first.',
       minutes: 'Minutes before it begins',
       title: 'The title contains (optional)',
       titlePlaceholder: 'For example: standup',
@@ -2394,6 +2399,20 @@ export const en: Messages = {
     planningSchedule: (lead) => `The lead member (${lead}) is designing a team for this automation…`,
     confirmHintSchedule: 'Once you confirm this team, it gets the message whenever the automation runs; nothing runs now.',
     abortedSchedule: 'The team design was stopped; "Have the lead member design the team" in the automation window designs it again.',
+    attachedTools: 'Auto-attached on demand',
+    recommendedTitle: 'Recommended tools for this task',
+    recommendedHint:
+      'Tick items to apply on demand when you confirm the team—added to your tool library without auto-upgrades, and editable or removable anytime in Settings.',
+    recommendedHintAfter:
+      'The lead member found curated tools not yet in your library that fit this task. Apply any of them on demand for subsequent turns.',
+    recommendedFor: (members) => `for ${members}`,
+    recommendedNeedsSignIn: 'Requires OAuth sign-in in Settings after applying',
+    recommendedNeedsConnection: 'Requires connecting in Settings → Tools first',
+    recommendedApplied: 'Applied (on-demand)',
+    recommendedApplyNow: 'Apply (on-demand)',
+    recommendedApplying: 'Applying…',
+    recommendedDismiss: 'Dismiss',
+    recommendedNeverSuggest: "Don't suggest",
   },
 
   // Focus reading: the chat read for its results, set in Settings → Members → Lead member (src/web/focus.ts).
@@ -2762,7 +2781,7 @@ export const en: Messages = {
     tools: {
       title: "How members use Harness Relay's tools",
       summary: 'CodeAct scripting and RLM long-text reading in parts',
-      hint: "Only one of these at a time. They change only how members use Harness Relay's own tools (browser, mail, calendar, documents…): a member needs those tools from Settings → Apps first. A change applies from the member's next turn.",
+      hint: "Only one of these at a time. They change only how members use Harness Relay's own tools (browser, mail, calendar, documents…): a member needs those tools from Settings → Tools first. A change applies from the member's next turn.",
       docsLabel: 'Read the Labs tools guide',
       docsUrl: 'https://harnessrelay.app/docs/tools/#labs-tools',
     },
@@ -3165,7 +3184,7 @@ export const en: Messages = {
   homeScreen: {
     title: 'Open on another device',
     installHeading: 'Add to Home Screen',
-    platform: 'Choose a phone platform',
+    platform: 'Choose a device platform',
     ios: {
       menu: 'Tap Share in Safari',
       menuHint:
@@ -3179,42 +3198,42 @@ export const en: Messages = {
       launchHint:
         'Tap the Harness Relay icon with three colored dots on your Home Screen. If it asks you to sign in, get a fresh code from your computer.',
       notify:
-        'On iOS 16.4 or later, open Harness Relay from its Home Screen icon for Lock Screen notifications. In Settings → Notifications, turn on Show notifications, tap Allow, then Send a test notification.',
+        'On iOS / iPadOS 16.4 or later, open Harness Relay from its Home Screen icon for Lock Screen notifications. In Settings → Notifications, turn on Show notifications, tap Allow, then Send a test notification.',
     },
     android: {
       menu: 'Open the Chrome menu',
       menuHint: 'Open your paired Harness Relay site in Chrome. Tap the three vertical dots to the right of the address bar.',
       action: 'Install and create shortcut',
-      install: 'Install on your phone',
+      install: 'Install on your device',
       installHint:
         'Choose Install and create shortcut, then Install. Some Chrome versions call the menu item Add to Home screen or Install app.',
       confirm: 'Install',
       launch: 'Open from the icon',
       launchHint: 'Tap the Harness Relay icon with three colored dots on the Home screen or in the app drawer.',
       notify:
-        'On the phone, open Settings → Notifications in Harness Relay. Turn on Show notifications, allow Chrome or the web app to send them, then tap Send a test notification.',
+        'On your device, open Settings → Notifications in Harness Relay. Turn on Show notifications, allow Chrome or the web app to send them, then tap Send a test notification.',
     },
-    notifications: 'Phone notifications',
-    openNotifications: 'Open notification settings on this phone',
+    notifications: 'Device notifications',
+    openNotifications: 'Open notification settings on this device',
   },
   browsers: {
-    phoneTitle: { unpaired: 'Open on another device', paired: 'Phone paired', online: 'Phone connected', unknown: 'Phone connection' },
+    phoneTitle: { unpaired: 'Open on another device', paired: 'Device paired', online: 'Device connected', unknown: 'Device connection' },
     phoneDetail: {
-      unpaired: 'Scan a code to use this computer from your phone.',
-      paired: 'Open Harness Relay on your phone to reconnect.',
-      online: 'Harness Relay is open on your phone.',
-      unknown: 'Open phone pairing settings.',
+      unpaired: 'Scan a code or paste a link to use this computer from another device.',
+      paired: 'Open Harness Relay on another device to reconnect.',
+      online: 'Harness Relay is open on another device.',
+      unknown: 'Open device pairing settings.',
     },
     localLink: 'Link for this computer',
     expired: 'The sign-in code expired. Click “Sign in another device” for a new one.',
-    install: 'Need Tailscale on your phone?',
+    install: 'Need Tailscale on your other device?',
     setup:
-      'Scan the download code with the phone camera, or open the download page on this computer. Install Tailscale on both devices, sign in to the same Tailscale account and allow the VPN connection on the phone.',
+      'Scan the download code, or open the download page on this computer. Install Tailscale on both devices, sign in to the same Tailscale account, and allow the VPN connection.',
     download: 'Open the official Tailscale download page',
-    ready: 'Once the phone is connected to Tailscale, use the button below to create a one-time sign-in code.',
+    ready: 'Once your other device is connected to Tailscale, use the button below to create a one-time sign-in code.',
     scan: 'Scan to sign in to Harness Relay',
     local:
-      'For a phone sign-in QR code, choose Share with your phone in the desktop app, or, with npm start, enable Tailscale Serve and add the shared hostname to RELAY_ALLOWED_HOSTS. You can also enter the code below on the phone’s sign-in page.',
+      'For a sign-in QR code, choose Share with your phone (Tailscale)… in the desktop app, or, with npm start, enable Tailscale Serve and add the shared hostname to RELAY_ALLOWED_HOSTS. You can also enter the code below on the other device’s sign-in page.',
     title: 'Signed-in browsers',
     hint: 'The browsers that can drive Harness Relay, the latest used first. Sign out the ones you no longer use.',
     current: 'this browser',
@@ -3223,7 +3242,7 @@ export const en: Messages = {
     confirmCurrent: 'Sign this browser out? It will need a new code to sign in again.',
     confirm: (label) => `Sign out "${label}"?`,
     add: 'Sign in another device',
-    codeHint: (until) => `Scan the sign-in code or type it on your phone. It works once, until ${until}.`,
+    codeHint: (until) => `Scan the sign-in code or type it on your other device. It works once, until ${until}.`,
     link: 'Link:',
   },
 
@@ -3629,6 +3648,8 @@ export const en: Messages = {
     disconnectVault: (path: string) => `Disconnect ${path}`,
     vaultHint: 'Choose folders you already use in Obsidian. Relay checks each for its .obsidian folder.',
     details: {
+      recommended:
+        'Apply vetted offline skills, official HTTPS MCP servers, and built-in apps by workflow scenario—on-demand by default and never auto-upgraded.',
       mail: 'Connect Gmail, Outlook or another mailbox.',
       calendar: 'Connect Apple Calendar (iCloud), Google Calendar, Outlook or another CalDAV calendar.',
       browser: 'Open pages, read them and take screenshots in a chat.',
@@ -3705,7 +3726,849 @@ export const en: Messages = {
     givenTo: 'Given by default to',
     allMembers: 'All members',
     offByDefault: 'Not given by default (only to members you tick in the team settings)',
+    onDemand: 'On-demand (attached automatically by the lead member when a task fits)',
+    onDemandLabel: 'On-demand (off by default to save tokens; lead member attaches it to matching tasks)',
     onlyFor: (names) => `Only ${names}`,
+    recommendedShortcut: 'Want ready-made skills and official MCPs tailored to your workflow?',
+    recommendedShortcutLink: 'Open Recommended scenario kits',
+    skillPreview: {
+      viewMode: 'Skill preview format',
+      formatted: 'Formatted',
+      raw: 'Raw SKILL.md',
+      edit: 'Edit',
+      editorLabel: 'SKILL.md content',
+      customized: 'Edited locally',
+      applyToEdit: 'Apply this skill to edit it directly here.',
+      unsaved: 'Unsaved changes',
+      saved: 'Saved',
+      saving: 'Saving…',
+      discard: 'Discard',
+      resetDefault: 'Reset to default',
+      resetConfirmPrompt: 'Replace your edits with the built-in offline default?',
+      resetConfirmAction: 'Confirm reset',
+      resetting: 'Resetting…',
+      resetDone: 'Restored to built-in default',
+      scriptTab: 'Sandboxed script',
+      scriptGuard:
+        'Zero-dependency Node.js 24 offline script · No network · Runs only in Harness Relay’s sandbox while its SHA-256 pin holds and only when you click run.',
+      scriptDocsLabel: 'What are fixed commands?',
+      scriptDocsUrl: 'https://harnessrelay.app/docs/permissions/#secrets',
+      scriptFolderLabel: 'Target working folder',
+      scriptFolderPlaceholder: '/path/to/your/workspace',
+      scriptAddedBadge: 'Added as fixed command',
+      scriptNotAddedBadge: 'Not added yet',
+      saveFixedCommand: 'Save as fixed command',
+      savingFixedCommand: 'Saving…',
+      removeFixedCommand: 'Remove fixed command',
+      removingFixedCommand: 'Removing…',
+      savedFixedCommand: (name: string) =>
+        `Saved "${name}" as a fixed command and locked its code checksum — if the file changes later, Harness Relay blocks execution until you approve the diff (Settings → Advanced → Secrets and commands).`,
+      removedFixedCommand: (name: string) => `Removed fixed command "${name}" from this folder.`,
+      formatProblems: {
+        empty: 'SKILL.md cannot be empty.',
+        frontmatter: 'SKILL.md must begin with YAML frontmatter wrapped in --- lines.',
+        name: 'Frontmatter must include a non-empty name: field.',
+        nameFormat: 'Frontmatter name: may only use letters, digits, dots, hyphens, and underscores (max 100 chars).',
+        description: 'Frontmatter must include a non-empty description: field so agents know when to use this skill.',
+        body: 'SKILL.md must include instructions below the closing --- frontmatter line.',
+      },
+    },
+    recommendations: {
+      title: 'Recommended scenario kits',
+      hint: 'Pick a workflow to apply vetted offline skills, official HTTPS MCP servers, and built-in apps to your tool library. Applied items default to on-demand so they cost zero tokens on unrelated chats, never auto-upgrade, and remain fully customizable alongside your own tools.',
+      safetyNote:
+        'Security guarantee: only audited Markdown offline skills (with optional zero-network SHA-256 locked scripts), official first-party HTTPS MCPs, official local CLIs (never auto-installed; one-click installs stay isolated in Relay’s private folder), and built-in sandboxed apps. Never auto-upgraded and never overwrites skills you customize.',
+      appliedCount: (applied, total) => `${applied}/${total} applied`,
+      kitPickerLabel: 'Workflow scenario',
+      kitOption: (name, count) => `${name} (${count})`,
+      summaryMeta: (kits, applied) => (applied ? `${kits} kits · ${applied} applied` : `${kits} kits`),
+      applyKitOnDemand: 'Apply kit (on-demand)',
+      switchKitOnDemand: 'Set all to on-demand',
+      applyKitAlways: 'Set all to always-on',
+      removeKitAll: 'Remove all',
+      applying: 'Applying…',
+      removing: 'Removing…',
+      removedSummary: (count) => `Removed ${count} from tool library`,
+      kitAllReady: 'All ready items in this kit are already applied',
+      suggestPrompt: 'Missing a tool or workflow kit?',
+      suggestButton: 'Suggest a tool or kit',
+      creationPrompt: {
+        text: 'Give your team scenario-ready skills and official MCP tools before you start.',
+        action: 'Pick scenario tool kits',
+        dismiss: 'Dismiss scenario tool kits tip',
+      },
+      onboarding: {
+        memberNextHint:
+          'Your first member is ready. Next, apply a scenario tool kit tailored to your work before asking your first question.',
+        memberNextAction: 'Next: Pick scenario tool kits',
+        memberSkipAsk: 'Skip and try a question',
+        kitsHint:
+          'Pick a scenario kit for your workflow (applied on-demand by default with zero overhead on unrelated chats), then ask your first question.',
+        kitsAppliedHint: (count) => `${count} ${count === 1 ? 'tool' : 'tools'} applied! You are ready to ask your first question.`,
+        startAsking: 'Start asking',
+        skipAsking: 'Skip, ask a question',
+      },
+      kind: {
+        skill: 'Skill',
+        mcp: 'MCP',
+        relay: 'Built-in app',
+        cli: 'Official CLI',
+      },
+      scriptBadge: 'Sandboxed script',
+      cliManagedBadge: 'Managed by Harness Relay',
+      cliInstalledNotice: (name: string, version: string) =>
+        `Installed ${name} ${version} into Harness Relay’s private CLI folder (system PATH untouched).`,
+      cliRemovedNotice: (name: string) => `Removed Harness Relay’s managed copy of ${name}.`,
+      trust: {
+        offlineSkill: 'Offline skill · Harness Relay first-party · no auto-upgrade',
+        offlineSkillAdapted: (repo, license) => `Offline skill · adapted from ${repo} (${license}) · no auto-upgrade`,
+        readOnlyHttps: (by) => `${by} official read-only HTTPS`,
+        oauthHttps: (by) => `${by} official OAuth HTTPS`,
+        localTool: 'Built-in sandboxed app',
+        officialCliSandboxOk: (by) => `${by} official CLI · runs offline in sandbox · never auto-installed`,
+        officialCliDevice: (by) => `${by} official CLI · device/daemon tool (use via Fixed command or Full access) · never auto-installed`,
+      },
+      status: {
+        'not-applied': 'Not applied',
+        'on-demand': 'On-demand',
+        always: 'Always on',
+        'needs-signin': 'Sign in needed',
+        'needs-connection': 'Connect needed',
+        installed: 'Installed',
+        'not-installed': 'Not installed',
+        disabled: 'Disabled',
+      },
+      actions: {
+        preview: 'Preview',
+        applyOnDemand: 'Apply (on-demand)',
+        applyAlways: 'Always on',
+        switchToAlways: 'Switch to always-on',
+        switchToOnDemand: 'Switch to on-demand',
+        remove: 'Remove',
+        disable: 'Disable',
+        reEnable: 'Re-enable',
+        connectInApps: 'Connect below',
+        signIn: 'Sign in',
+        officialDocs: 'Official install guide',
+        installCommand: 'Install:',
+        installCli: 'Install',
+        installingCli: 'Installing…',
+        removeCli: 'Remove',
+        removingCli: 'Removing…',
+      },
+      resultSummary: (applied, needsSignIn, needsConnection) => {
+        const parts: string[] = [];
+        if (applied) parts.push(`Applied ${applied}`);
+        if (needsSignIn) parts.push(`${needsSignIn} need OAuth sign-in`);
+        if (needsConnection) parts.push(`${needsConnection} need connection below`);
+        return parts.join(' · ');
+      },
+      kits: {
+        engineering: {
+          name: 'Engineering & Shipping',
+          summary:
+            'Root-cause debugging, code review, verification, task breakdown, alert triage, and UI localization with live docs and issue trackers.',
+        },
+        'product-design': {
+          name: 'Product Specs & Prototyping',
+          summary:
+            'Turn interviews into PRDs, critique UX flows and screens, run accessibility audits, outline pitch decks, and build live prototypes.',
+        },
+        'marketing-research': {
+          name: 'Marketing, Copy & Video',
+          summary:
+            'Analyze live competitor pricing pages, write and edit conversion copy, and plan short-form or launch video storyboards and edit cut lists.',
+        },
+        'deep-research': {
+          name: 'Deep Research & Learning',
+          summary:
+            'Cross-check studies with inline citations, build decision briefs and deck storylines, learn deeply via Feynman coaching, and connect note vaults.',
+        },
+        'data-analytics': {
+          name: 'Data Engineering, BI & AI',
+          summary:
+            'Build idempotent ELT/dbt pipelines, profile datasets, audit read-only SQL, diagnose metrics/A/B tests, design leak-free ML experiments, and benchmark LLM evals.',
+        },
+        'finance-legal': {
+          name: 'Finance & Legal Review',
+          summary: 'Reconcile ledgers line-by-line and redline contracts against a playbook—works offline out of the box.',
+        },
+        'investing-research': {
+          name: 'Investing & Market Research',
+          summary:
+            'Deconstruct earnings filings and transcripts and write Bull-vs-Bear research memos with invalidation triggers (research only, not financial advice).',
+        },
+        'client-ops': {
+          name: 'Client Comms & Operations',
+          summary:
+            'Pre-call briefs, post-meeting follow-ups, ticket triage, daily/weekly briefings, and invoice tracking—all outbound messages gated by the outbox.',
+        },
+        'hr-recruiting': {
+          name: 'HR & Recruiting',
+          summary:
+            'Design inclusive job descriptions and structured interview rubrics, 30-60-90 day onboarding plans, and evidence-based performance reviews.',
+        },
+        'game-dev': {
+          name: 'Game Dev & 3D Modeling',
+          summary:
+            'Draft living GDDs, profile CPU/GPU frame budgets, write cross-engine shaders, plan 3D retopology/UV/PBR bakes, validate glTF/FBX exports, and generate 3D assets.',
+        },
+        'hardware-design': {
+          name: 'Hardware Design & Embedded',
+          summary:
+            'Review KiCad schematics and PCB layouts, audit BOM/Gerber fabrication packages, bring up MCU firmware (ESP32/STM32/nRF), and verify RTL/FPGA designs.',
+        },
+      },
+      items: {
+        'skill:root-cause-debug': {
+          name: 'Systematic debugging (root-cause-debug)',
+          description:
+            'Four-phase debugging: reproduce first, trace root cause before patching, and verify with failing-then-passing tests.',
+        },
+        'skill:code-review': {
+          name: 'Structured code review (code-review)',
+          description:
+            'Audit PRs and diffs for correctness, security, and maintainability with severity-ranked findings and concrete fix suggestions.',
+        },
+        'skill:verification-before-completion': {
+          name: 'Verification before completion (verification-before-completion)',
+          description: 'Require fresh verification command output immediately before claiming any fix, test pass, or task is complete.',
+        },
+        'skill:task-breakdown': {
+          name: 'Task breakdown & plan (task-breakdown)',
+          description:
+            'Split complex features, refactors, or migrations into ordered tasks with exact file paths, interface handoffs, and verification gates.',
+        },
+        'skill:incident-triage': {
+          name: 'Incident response & triage (incident-triage)',
+          description:
+            'Classify SEV1–SEV4 alerts, rank root-cause hypotheses with evidence, draft status updates, and write blameless 5-Whys postmortems.',
+        },
+        'skill:i18n-back-translate': {
+          name: 'Localization & blind back-translation (i18n-back-translate)',
+          description:
+            'Preserve placeholders, ICU plurals, and RTL/tone constraints, then verify accuracy via isolated blind back-translation.',
+        },
+        'skill:interview-to-prd': {
+          name: 'Research synthesis to PRD (interview-to-prd)',
+          description:
+            'Synthesize interviews with verbatim quotes into MoSCoW-prioritized PRDs with acceptance criteria and assumption challenges.',
+        },
+        'skill:design-critique': {
+          name: 'UX & design critique (design-critique)',
+          description:
+            'Review screenshots, prototypes, and flows across hierarchy, usability, edge states, and visual polish with prioritized action items.',
+        },
+        'skill:frontend-prototype': {
+          name: 'Frontend design & prototyping (frontend-prototype)',
+          description: 'Craft intentional, distinctive responsive HTML/CSS prototypes without generic AI-slop templates.',
+        },
+        'skill:accessibility-review': {
+          name: 'WCAG 2.1 AA accessibility review (accessibility-review)',
+          description:
+            'Run a structured POUR audit covering contrast, keyboard navigation, focus states, touch targets, and ARIA semantics.',
+        },
+        'skill:competitor-teardown': {
+          name: 'Competitor brief & teardown (competitor-teardown)',
+          description:
+            'Build a source-dated positioning, pricing, and messaging comparison matrix separating observed facts from inferences.',
+        },
+        'skill:copywriting': {
+          name: 'Launch & conversion copywriting (copywriting)',
+          description:
+            'Draft proof-backed taglines, landing pages, and release posts using the competitor swap test and anti-AI-slop rules.',
+        },
+        'skill:copy-editing': {
+          name: 'Seven Sweeps copy editing (copy-editing)',
+          description:
+            'Tighten and channel-adapt existing copy across seven passes: clarity, voice, reader benefit, proof, specificity, stakes, and zero-risk CTA.',
+        },
+        'skill:evidence-synthesis': {
+          name: 'Thematic evidence synthesis (evidence-synthesis)',
+          description:
+            'Synthesize multi-source literature thematically with inline citations, primary-vs-secondary tags, evidence grades, and conflicts.',
+        },
+        'skill:citation-method-audit': {
+          name: 'Citation & methodology audit (citation-method-audit)',
+          description: 'Read-only challenger audit of DOIs, quotes, numbers, sample sizes, confounding bias, and generalizability.',
+        },
+        'skill:decision-brief': {
+          name: 'Executive decision brief (decision-brief)',
+          description:
+            'Turn research findings into a one-page options matrix with recommendation, kill criteria, and reversible next steps.',
+        },
+        'skill:ledger-reconciliation': {
+          name: 'Account & ledger reconciliation (ledger-reconciliation)',
+          description:
+            'Two-sided bank and GL reconciliation with Timing/Adjustments/Investigation taxonomy, aging, and balanced Dr/Cr entries.',
+        },
+        'skill:variance-analysis': {
+          name: 'Financial variance & flux analysis (variance-analysis)',
+          description: 'Budget-vs-actual and period flux analysis with price/volume/mix/headcount decomposition and waterfall bridges.',
+        },
+        'skill:contract-redline': {
+          name: 'Contract playbook review & redline (contract-redline)',
+          description:
+            'Clause-by-clause review against a playbook with GREEN/YELLOW/RED ratings, Tier 1–3 priorities, and drop-in redlines.',
+        },
+        'skill:nda-triage': {
+          name: 'NDA pre-screening & triage (nda-triage)',
+          description:
+            'Ten-point NDA screen (carveouts, survival term, hidden non-solicits/non-competes/residuals/AI terms) rated GREEN/YELLOW/RED.',
+        },
+        'skill:client-call-brief': {
+          name: 'Client call prep brief (client-call-brief)',
+          description:
+            'Compile an executive pre-call brief with account snapshot, attendee profiles, agenda, objections, and pricing guardrails.',
+        },
+        'skill:meeting-followup': {
+          name: 'Meeting summary & follow-up (meeting-followup)',
+          description:
+            'Turn call notes or transcripts into structured decisions, owner/date action items, internal recap, and an outbox-gated client follow-up.',
+        },
+        'skill:payment-followup': {
+          name: 'Overdue payment follow-up (payment-followup)',
+          description: 'Check recent mail/payment deltas first, draft aging-tiered reminders via outbox, and stop once paid or scheduled.',
+        },
+        'skill:ticket-triage-reply': {
+          name: 'Support ticket triage & reply (ticket-triage-reply)',
+          description:
+            'Classify tickets (P1–P4), check duplicates and escalations, draft outbox-gated replies, and distill resolved issues into FAQ articles.',
+        },
+        'skill:daily-weekly-briefing': {
+          name: 'Daily & weekly priority briefing (daily-weekly-briefing)',
+          description:
+            'Synthesize mail, calendar, and workspace trackers into a 1-screen priority brief with meetings, blockers, and ordered next actions.',
+        },
+        'skill:video-script-storyboard': {
+          name: 'Video script & storyboard (video-script-storyboard)',
+          description:
+            'Write 3-second hooks and time-coded visual/VO/caption storyboard tables tuned for 9:16 vertical shorts or 16:9 launch videos.',
+        },
+        'skill:video-cut-review': {
+          name: 'Video cut plan & EDL review (video-cut-review)',
+          description:
+            'Create a time-coded edit decision list (EDL) with dead-air trims, B-roll cues, caption safe-zone QA, and 16:9 / 9:16 delivery specs.',
+        },
+        'skill:deck-outline': {
+          name: 'Presentation deck outline (deck-outline)',
+          description:
+            'Turn research or proposals into a slide-by-slide SCQA/Pyramid storyline with assertion headlines, visual specs, and speaker notes.',
+        },
+        'skill:study-feynman-coach': {
+          name: 'Feynman learning & study coach (study-feynman-coach)',
+          description:
+            'Digest papers, books, or codebases via plain-language analogies, active-recall quizzes, misconception checks, and atomic note cards.',
+        },
+        'skill:data-exploration': {
+          name: 'Dataset exploration & QA (data-exploration)',
+          description:
+            'Profile CSVs and tables for schema, null rates, duplicate keys, date coverage, outliers, and cleaning priorities before analysis.',
+        },
+        'skill:sql-query-audit': {
+          name: 'SQL writing & safety audit (sql-query-audit)',
+          description:
+            'Write and review read-only CTE SQL queries, catching join fan-out, NULL/timezone traps, partition filters, and aggregation grain bugs.',
+        },
+        'skill:metric-diagnosis': {
+          name: 'Metric anomaly & A/B diagnosis (metric-diagnosis)',
+          description:
+            'Decompose metric spikes/drops and audit A/B tests across definitions, segment mix (Simpson paradox), power, and practical impact.',
+        },
+        'skill:earnings-filing-breakdown': {
+          name: 'Earnings & filing breakdown (earnings-filing-breakdown)',
+          description:
+            'Deconstruct 10-K/10-Q filings and call transcripts across three-statement linkages, FCF quality, one-offs, and guidance (research only).',
+        },
+        'skill:investment-memo': {
+          name: 'Bull-vs-Bear investment memo (investment-memo)',
+          description:
+            'Write a structured research memo with thesis, 3-case valuation sensitivity, steelmanned bear case, catalysts, and kill criteria (research only).',
+        },
+        'skill:interview-rubric': {
+          name: 'JD & structured interview rubric (interview-rubric)',
+          description:
+            'Craft inclusive job descriptions, competency-mapped behavioral questions, 1–4 anchored scorecards, and anti-bias debrief sheets.',
+        },
+        'skill:employee-onboarding': {
+          name: '30-60-90 day onboarding plan (employee-onboarding)',
+          description:
+            'Build role-specific pre-start, Day 1, Week 1, and 30-60-90 day plans with stakeholder maps, tool access checklists, and milestones.',
+        },
+        'skill:performance-review': {
+          name: 'Evidence-based performance review (performance-review)',
+          description:
+            'Draft SBI-grounded self-assessments, manager reviews, and calibration briefs while guarding against recency and halo bias.',
+        },
+        'skill:game-design-doc': {
+          name: 'Game Design Doc (game-design-doc)',
+          description:
+            'Write and maintain a concise one-page GDD, feature design specs, balance knob tables, and design decision logs synced with code.',
+        },
+        'skill:game-perf-profiling': {
+          name: 'Game Frame-Budget Profiling (game-perf-profiling)',
+          description:
+            'Isolate CPU vs GPU bottlenecks, draw calls, shader hitches, and GC spikes by millisecond budget across Unity, Unreal, Godot, and WebGL.',
+        },
+        'skill:shader-programming': {
+          name: 'Cross-Engine Shaders (shader-programming)',
+          description:
+            'Author, port, and review GLSL/HLSL/WGSL shaders with coordinate-space rigor, branchless math, packed masks, and mobile precision checks.',
+        },
+        'skill:3d-retopology-uv': {
+          name: '3D Retopology & UV Prep (3d-retopology-uv)',
+          description:
+            'Plan quad edge flow, joint deformation loops, UV seams, island packing, texel density (px/m), and PBR normal-bake hygiene.',
+        },
+        'skill:3d-asset-export-qa': {
+          name: '3D Export & Engine QA (3d-asset-export-qa)',
+          description:
+            'Verify glTF/GLB, FBX, and USD exports for Unity, Unreal, Godot, Roblox, and WebGL—axes, scale, rigs, morph targets, and round-trip re-import.',
+        },
+        'skill:data-pipeline-modeling': {
+          name: 'Data pipelines & dbt modeling (data-pipeline-modeling)',
+          description:
+            'Design idempotent ELT/ETL pipelines and Bronze/Silver/Gold warehouse models with schema contracts, partitioning, backfill safety, and freshness checks.',
+        },
+        'skill:ml-experiment-design': {
+          name: 'ML & AI experiment design (ml-experiment-design)',
+          description:
+            'Plan leak-free train/val/test splits, simple baselines first, feature hygiene, calibration/slice error analysis, and reproducible experiment tracking.',
+        },
+        'skill:llm-eval-benchmark': {
+          name: 'LLM & agent eval benchmark (llm-eval-benchmark)',
+          description:
+            'Build versioned golden eval sets with deterministic and rubric grading, cost/latency/quality Pareto tables, and prompt/model regression gates.',
+        },
+        'skill:pcb-schematic-layout-review': {
+          name: 'PCB schematic & layout review (pcb-schematic-layout-review)',
+          description:
+            'Audit KiCad/EDA schematics and PCB layouts for power/ground return paths, decoupling, RF/mechanical keepouts, differential routing, and DFM rules.',
+        },
+        'skill:bom-gerber-fab-check': {
+          name: 'BOM & Gerber fab preflight (bom-gerber-fab-check)',
+          description:
+            'Audit CSV BOMs (MPN, footprint, quantity, duplicates, DNP) and Gerber/Excellon fabrication files before releasing a PCB revision to manufacturing.',
+        },
+        'skill:embedded-firmware-bringup': {
+          name: 'Embedded firmware bring-up (embedded-firmware-bringup)',
+          description:
+            'Guide MCU bring-up (ESP32, STM32, nRF, RP2040), I2C/SPI/UART/DMA drivers, RTOS/ISR safety, OTA rollback, and hardware-in-the-loop gates.',
+        },
+        'skill:rtl-fpga-verification': {
+          name: 'RTL & FPGA verification (rtl-fpga-verification)',
+          description:
+            'Review synthesizable Verilog/SystemVerilog RTL for synchronous FSMs, clock-domain crossings (CDC), reset hygiene, timing constraints, and testbenches.',
+        },
+        'mcp:context7': {
+          name: 'Context7 Library Docs',
+          description: 'Official Upstash read-only HTTPS MCP for up-to-date library and framework docs—no key required.',
+        },
+        'mcp:deepwiki': {
+          name: 'DeepWiki Repo Docs',
+          description: 'Official Cognition read-only HTTPS MCP for exploring public GitHub repository docs—no key required.',
+        },
+        'mcp:huggingface': {
+          name: 'Hugging Face Hub (read-only)',
+          description: 'Official Hugging Face read-only HTTPS MCP for AI papers, models, datasets, and docs—no key required.',
+        },
+        'mcp:microsoft-learn': {
+          name: 'Microsoft Learn Docs (read-only)',
+          description: 'Official Microsoft read-only HTTPS MCP for Azure, TypeScript, .NET, and developer documentation—no key required.',
+        },
+        'mcp:coingecko': {
+          name: 'CoinGecko Market Data (read-only)',
+          description:
+            'Official CoinGecko public read-only HTTPS MCP for crypto prices, market caps, and historical data—no key required (research only).',
+        },
+        'mcp:microchip': {
+          name: 'Microchip Product Docs (read-only)',
+          description:
+            'Official Microchip public read-only HTTPS MCP for MCU/MPU/analog datasheets, part selection, and application notes—no key required.',
+        },
+        'mcp:autodesk': {
+          name: 'Autodesk CAD Knowledge (read-only)',
+          description:
+            'Official Autodesk public read-only HTTPS MCP for Fusion, AutoCAD, Inventor, and mechanical CAD documentation—no key required.',
+        },
+        'mcp:openalex': {
+          name: 'OpenAlex Scholarly Works',
+          description: 'Official OpenAlex OAuth HTTPS MCP for querying 250M+ cross-disciplinary papers, DOIs, and citation graphs.',
+        },
+        'mcp:sentry': {
+          name: 'Sentry',
+          description:
+            'Official OAuth HTTPS MCP for production errors, stack traces, and issues (uses Sentry OAuth permissions, not outbox-gated).',
+        },
+        'mcp:linear': {
+          name: 'Linear',
+          description: 'Official OAuth HTTPS MCP for issues, projects, and cycles (uses Linear OAuth permissions, not outbox-gated).',
+        },
+        'mcp:notion': {
+          name: 'Notion',
+          description:
+            'Official OAuth HTTPS MCP for workspace docs, specs, and playbooks (uses Notion OAuth permissions, not outbox-gated).',
+        },
+        'mcp:heptabase': {
+          name: 'Heptabase',
+          description:
+            'Official OAuth HTTPS MCP for whiteboards and research cards (requires a Heptabase plan; uses provider OAuth permissions).',
+        },
+        'mcp:figma': {
+          name: 'Figma',
+          description: 'Official OAuth HTTPS MCP for design frames, tokens, components, and Dev Mode specs (uses Figma OAuth permissions).',
+        },
+        'mcp:vercel': {
+          name: 'Vercel',
+          description: 'Official OAuth HTTPS MCP for projects, deployments, and build logs (uses Vercel OAuth permissions).',
+        },
+        'mcp:datadog': {
+          name: 'Datadog',
+          description:
+            'Official OAuth HTTPS MCP for production logs, metrics, monitors, and incident triage (uses Datadog OAuth permissions).',
+        },
+        'mcp:atlassian': {
+          name: 'Atlassian (Jira / Confluence)',
+          description:
+            'Official OAuth HTTPS MCP for Jira issues, Confluence docs, and Bitbucket (broad provider OAuth permissions, not outbox-gated).',
+        },
+        'mcp:gitlab': {
+          name: 'GitLab',
+          description: 'Official OAuth HTTPS MCP for merge requests, issues, and CI pipelines (uses GitLab OAuth permissions).',
+        },
+        'mcp:cloudflare': {
+          name: 'Cloudflare',
+          description:
+            'Official OAuth HTTPS MCP for inspecting Workers, account resources, and Cloudflare docs (uses Cloudflare OAuth permissions).',
+        },
+        'mcp:miro': {
+          name: 'Miro',
+          description: 'Official OAuth HTTPS MCP for reading and organizing product discovery boards and diagrams (not outbox-gated).',
+        },
+        'mcp:canva': {
+          name: 'Canva',
+          description: 'Official OAuth HTTPS MCP for brand templates, campaign visuals, and presentation designs (not outbox-gated).',
+        },
+        'mcp:webflow': {
+          name: 'Webflow',
+          description: 'Official OAuth HTTPS MCP for inspecting and editing site pages and CMS collections (not outbox-gated).',
+        },
+        'mcp:semrush': {
+          name: 'Semrush',
+          description: 'Official OAuth HTTPS MCP for SEO keyword research, domain visibility, and competitor data (requires Semrush plan).',
+        },
+        'mcp:posthog': {
+          name: 'PostHog',
+          description:
+            'Official OAuth HTTPS MCP for product analytics, HogQL queries, funnels, feature flags, and A/B tests (free tier available).',
+        },
+        'mcp:mixpanel': {
+          name: 'Mixpanel',
+          description: 'Official OAuth HTTPS MCP for funnels, retention, segmentation, and cohort analytics.',
+        },
+        'mcp:amplitude': {
+          name: 'Amplitude',
+          description:
+            'Official OAuth HTTPS MCP for product analytics charts, funnels, cohorts, and experiment metrics (uses Amplitude OAuth permissions).',
+        },
+        'mcp:motherduck': {
+          name: 'MotherDuck',
+          description: 'Official OAuth HTTPS MCP for querying cloud DuckDB databases and schemas (uses MotherDuck OAuth permissions).',
+        },
+        'mcp:hex': {
+          name: 'Hex',
+          description: 'Official OAuth HTTPS MCP for exploring BI notebooks, published data apps, and workspace analyses.',
+        },
+        'mcp:stripe': {
+          name: 'Stripe',
+          description:
+            'Official OAuth HTTPS MCP for customers, subscriptions, invoices, and reconciliation (not outbox-gated; grant read-only or least-privilege permissions during sign-in).',
+        },
+        'mcp:quartr': {
+          name: 'Quartr',
+          description: 'Official OAuth HTTPS MCP for earnings call transcripts, investor slide decks, and company filings (research only).',
+        },
+        'mcp:morningstar': {
+          name: 'Morningstar',
+          description: 'Official OAuth HTTPS MCP for equity, ETF, fund holdings, and analyst research (licensed Morningstar account).',
+        },
+        'mcp:factset': {
+          name: 'FactSet',
+          description:
+            'Official OAuth HTTPS MCP for institutional financial fundamentals, consensus estimates, and market data (licensed account).',
+        },
+        'mcp:pitchbook': {
+          name: 'PitchBook',
+          description: 'Official OAuth HTTPS MCP for private market deals, VC/PE valuations, and company profiles (licensed account).',
+        },
+        'mcp:granola': {
+          name: 'Granola',
+          description:
+            'Official OAuth HTTPS MCP for querying meeting notes, interview notes, and call transcripts (uses Granola OAuth permissions).',
+        },
+        'mcp:fireflies': {
+          name: 'Fireflies.ai',
+          description:
+            'Official OAuth HTTPS MCP for searching recorded meeting transcripts and summaries (uses Fireflies OAuth permissions).',
+        },
+        'mcp:intercom': {
+          name: 'Intercom',
+          description:
+            'Official OAuth HTTPS MCP for support conversations, tickets, and customer context (not outbox-gated; review replies before sending).',
+        },
+        'mcp:calendly': {
+          name: 'Calendly',
+          description: 'Official OAuth HTTPS MCP for checking scheduled meetings, interview slots, and availability.',
+        },
+        'mcp:airtable': {
+          name: 'Airtable',
+          description: 'Official OAuth HTTPS MCP for reading and updating structured bases, trackers, and tables (not outbox-gated).',
+        },
+        'mcp:monday': {
+          name: 'monday.com',
+          description: 'Official OAuth HTTPS MCP for reading and managing project boards, items, and status updates (not outbox-gated).',
+        },
+        'mcp:clickup': {
+          name: 'ClickUp',
+          description: 'Official OAuth HTTPS MCP for searching tasks, lists, docs, and workspace trackers (not outbox-gated).',
+        },
+        'mcp:meshy': {
+          name: 'Meshy 3D',
+          description:
+            'Official OAuth HTTPS MCP for generating, retopologizing, and PBR-texturing 3D models from text or images (uses account credits; confirm before generating).',
+        },
+        'mcp:tripo3d': {
+          name: 'Tripo3D',
+          description:
+            'Official OAuth HTTPS MCP for generating, editing, rigging, and downloading 3D models (uses account credits and includes delete; confirm before spending or deleting).',
+        },
+        'mcp:spline': {
+          name: 'Spline 3D',
+          description:
+            'Official OAuth HTTPS MCP for inspecting and editing interactive 3D scenes, objects, and materials (not outbox-gated).',
+        },
+        'mcp:scenario': {
+          name: 'Scenario',
+          description:
+            'Official OAuth HTTPS MCP for style-consistent game art, textures, sprites, skyboxes, and 3D assets (uses account credits; confirm before running jobs).',
+        },
+        'mcp:expo': {
+          name: 'Expo (EAS Mobile)',
+          description:
+            'Official OAuth HTTPS MCP for iOS/Android EAS builds, TestFlight & Play Store publishing workflows, and mobile diagnostics (not outbox-gated; confirm before triggering builds).',
+        },
+        'mcp:browserstack': {
+          name: 'BrowserStack',
+          description:
+            'Official OAuth HTTPS MCP for real iOS & Android device debugging, app test runs, screenshots, and device logs (uses BrowserStack OAuth permissions).',
+        },
+        'mcp:revenuecat': {
+          name: 'RevenueCat',
+          description:
+            'Official OAuth HTTPS MCP for inspecting iOS App Store & Google Play subscriptions, in-app purchases, and entitlements (not outbox-gated).',
+        },
+        'mcp:launchdarkly': {
+          name: 'LaunchDarkly',
+          description:
+            'Official OAuth HTTPS MCP for mobile/web feature flags and staged rollouts (not outbox-gated; confirm before toggling live flags).',
+        },
+        'mcp:espressif': {
+          name: 'Espressif ESP-IDF Docs',
+          description: 'Official OAuth HTTPS MCP for ESP32/ESP-IDF chip datasheets, peripheral APIs, and embedded reference documentation.',
+        },
+        'mcp:nordic': {
+          name: 'Nordic Semiconductor (nRF)',
+          description:
+            'Official OAuth HTTPS MCP for nRF52/nRF53/nRF54/nRF91 Bluetooth LE, Matter, Thread, and nRF Connect SDK documentation.',
+        },
+        'mcp:neon': {
+          name: 'Neon Postgres',
+          description:
+            'Official OAuth HTTPS MCP for inspecting Neon Postgres projects, schemas, branches, and SQL queries (not outbox-gated; review DDL before running).',
+        },
+        'mcp:supabase': {
+          name: 'Supabase',
+          description:
+            'Official OAuth HTTPS MCP for inspecting Supabase Postgres schemas, migrations, logs, and Edge Functions (not outbox-gated; review writes before running).',
+        },
+        'mcp:prisma': {
+          name: 'Prisma Postgres',
+          description:
+            'Official OAuth HTTPS MCP for inspecting Prisma Postgres databases, schemas, and migrations (not outbox-gated; review migrations before running).',
+        },
+        'mcp:dagster': {
+          name: 'Dagster+',
+          description:
+            'Official OAuth HTTPS MCP for inspecting data pipeline assets, lineage graphs, materializations, and run logs (not outbox-gated).',
+        },
+        'mcp:greenhouse': {
+          name: 'Greenhouse',
+          description:
+            'Official OAuth HTTPS MCP for recruiting jobs, candidate pipeline stages, and interview scorecards (not outbox-gated; guard candidate privacy).',
+        },
+        'mcp:ramp': {
+          name: 'Ramp',
+          description:
+            'Official OAuth HTTPS MCP for corporate expenses, vendor bills, receipts, and spend reconciliation (not outbox-gated; grant read-only where possible).',
+        },
+        'mcp:mercury': {
+          name: 'Mercury',
+          description:
+            'Official OAuth HTTPS MCP for business bank account balances, statements, and transaction reconciliation (not outbox-gated; grant read-only where possible).',
+        },
+        'mcp:paypal': {
+          name: 'PayPal',
+          description:
+            'Official OAuth HTTPS MCP for invoices, orders, transactions, and payment reconciliation (not outbox-gated; confirm before any payment action).',
+        },
+        'mcp:square': {
+          name: 'Square',
+          description:
+            'Official OAuth HTTPS MCP for customer records, orders, invoices, and merchant payment operations (not outbox-gated; confirm before mutations).',
+        },
+        'mcp:klaviyo': {
+          name: 'Klaviyo',
+          description:
+            'Official OAuth HTTPS MCP for email/SMS campaign metrics, lifecycle flows, audience segments, and templates (not outbox-gated; confirm before sending).',
+        },
+        'mcp:mux': {
+          name: 'Mux',
+          description:
+            'Official OAuth HTTPS MCP for video assets, playback IDs, captions/tracks, and streaming analytics (not outbox-gated).',
+        },
+        'mcp:sanity': {
+          name: 'Sanity CMS',
+          description:
+            'Official OAuth HTTPS MCP for querying and editing structured headless CMS documents, schemas, and releases (not outbox-gated).',
+        },
+        'mcp:framer': {
+          name: 'Framer',
+          description:
+            'Official OAuth HTTPS MCP for inspecting and editing interactive web prototypes, components, and CMS collections (not outbox-gated).',
+        },
+        'mcp:honeycomb': {
+          name: 'Honeycomb',
+          description:
+            'Official OAuth HTTPS MCP for high-cardinality distributed traces, SLOs, and incident BubbleUp queries (uses Honeycomb OAuth permissions).',
+        },
+        'mcp:netlify': {
+          name: 'Netlify',
+          description:
+            'Official OAuth HTTPS MCP for inspecting sites, deploy previews, build logs, and environment settings (uses Netlify OAuth permissions).',
+        },
+        'relay:github': {
+          name: 'GitHub (built-in)',
+          description: 'List recent pull requests in the repository via your local gh CLI.',
+        },
+        'relay:browser': {
+          name: 'Built-in Browser',
+          description: 'Read live web pages, studies, pricing tables, and docs inside Harness Relay’s isolated proxy browser.',
+        },
+        'relay:drive': {
+          name: 'Google Drive & Docs (built-in)',
+          description: 'Search files, read Docs, and propose edits gated by outbox confirmation.',
+        },
+        'relay:obsidian': {
+          name: 'Obsidian Vaults (built-in)',
+          description: 'Read local notes and propose note updates gated by outbox preview and confirmation.',
+        },
+        'relay:mail': {
+          name: 'Mail (built-in)',
+          description: 'Search and read threads; outbound emails always wait in the outbox until you click Send.',
+        },
+        'relay:calendar': {
+          name: 'Calendar (built-in)',
+          description: 'Read upcoming meetings and schedules for pre-call preparation.',
+        },
+        'relay:slack': {
+          name: 'Slack (built-in)',
+          description: 'Post messages to channels (posting only); every post waits in the outbox for explicit confirmation.',
+        },
+        'relay:teams': {
+          name: 'Microsoft Teams (built-in)',
+          description: 'Read channels and chats; outbound posts always wait in the outbox for explicit confirmation.',
+        },
+        'cli:gh': {
+          name: 'GitHub CLI (gh)',
+          description: 'Official GitHub CLI for PRs, issues, releases, and GitHub Actions logs.',
+        },
+        'cli:eas': {
+          name: 'Expo EAS CLI (eas)',
+          description: 'Official Expo CLI for iOS/Android cloud builds, OTA updates, and App Store / Google Play submissions.',
+        },
+        'cli:xcrun': {
+          name: 'Apple Xcode CLI (xcrun / simctl)',
+          description: 'Official macOS Xcode command-line tools for iOS/macOS builds, tests, and simulator debugging.',
+        },
+        'cli:adb': {
+          name: 'Android Debug Bridge (adb)',
+          description: 'Official Google Android SDK tool for device/emulator logcat, APK installs, and native debugging.',
+        },
+        'cli:firebase': {
+          name: 'Firebase CLI (firebase)',
+          description: 'Official Google Firebase CLI for emulators, App Distribution, Crashlytics, and deployments.',
+        },
+        'cli:docker': {
+          name: 'Docker CLI (docker)',
+          description: 'Official Docker CLI for building containers, local services, and live App Previews.',
+        },
+        'cli:duckdb': {
+          name: 'DuckDB CLI (duckdb)',
+          description: 'Official offline SQL analytics engine for querying local CSV, Parquet, and JSON datasets.',
+        },
+        'cli:ffmpeg': {
+          name: 'FFmpeg CLI (ffmpeg)',
+          description: 'Official media toolkit for offline video cutting, transcoding, audio normalization, and frame grabs.',
+        },
+        'cli:blender': {
+          name: 'Blender CLI (blender)',
+          description: 'Official Blender CLI for headless 3D inspection, baking, and glTF/FBX/USD asset export.',
+        },
+        'cli:godot': {
+          name: 'Godot CLI (godot)',
+          description: 'Official Godot Engine CLI for headless scene checks, tests, and automated game exports.',
+        },
+        'cli:pandoc': {
+          name: 'Pandoc CLI (pandoc)',
+          description: 'Official document converter for offline Markdown, DOCX, PDF, LaTeX, and slide conversions.',
+        },
+        'cli:uv': {
+          name: 'Astral uv CLI (uv)',
+          description:
+            'Official fast Python package, virtual-environment, and script runner for data engineering, dbt, data science, and ML/AI workflows.',
+        },
+        'cli:dbt': {
+          name: 'dbt CLI (dbt)',
+          description:
+            'Official dbt Labs CLI for SQL warehouse transformations, schema/data tests, lineage docs, and offline DuckDB/Postgres model builds.',
+        },
+        'cli:metabase': {
+          name: 'Metabase CLI (mb)',
+          description:
+            'Official Metabase CLI for querying saved BI questions, managing dashboards/collections, and automating Metabase instances (pair with your own /api/metabase-mcp URL if needed).',
+        },
+        'cli:kicad': {
+          name: 'KiCad CLI (kicad-cli)',
+          description:
+            'Official KiCad command-line tool for headless ERC/DRC checks, Gerber/Excellon/BOM exports, STEP 3D models, and schematic/PCB renders.',
+        },
+        'cli:openscad': {
+          name: 'OpenSCAD CLI (openscad)',
+          description:
+            'Official programmatic 3D CAD engine for compiling parametric enclosures and mechanical parts to STL, 3MF, and DXF offline.',
+        },
+        'cli:pio': {
+          name: 'PlatformIO CLI (pio)',
+          description:
+            'Official embedded build, unit-test, and serial-monitor CLI for ESP32, STM32, nRF, Arduino, and RP2040 firmware projects.',
+        },
+        'cli:verilator': {
+          name: 'Verilator CLI (verilator)',
+          description:
+            'Official open-source Verilog/SystemVerilog linter and cycle-accurate RTL simulator for offline FPGA/ASIC verification.',
+        },
+      },
+    },
     edit: 'Edit',
     confirmRemove: (name) => `Delete the MCP server "${name}"?`,
     secretsIn: (where) => `Variable and header values are kept in ${where}; only masked values are shown.`,
@@ -4586,7 +5449,7 @@ export const en: Messages = {
     categories: {
       members: 'Members',
       teams: 'Teams',
-      apps: 'Apps',
+      apps: 'Tools',
       notifications: 'Notifications',
       appearance: 'Appearance',
       advanced: 'Advanced',
@@ -4594,7 +5457,7 @@ export const en: Messages = {
     categoryLead: {
       members: 'The members who can start working are listed here.',
       teams: 'Manage the team templates the lead member picks from and adapts.',
-      apps: 'Connect mail, calendars and files to your chats.',
+      apps: 'Recommended scenario kits, common apps, and your custom tool library.',
       notifications: 'Hear when the team is done, or needs you to decide.',
       appearance: 'Pick the language and light or dark.',
       advanced: 'Voice input, sandboxes, Labs and other things you rarely change.',
@@ -4633,6 +5496,8 @@ export const en: Messages = {
           'model connections, endpoint, API key, provider, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI-compatible, local model, context window',
         templates: 'team templates, manage team templates, team, teams, templates, preset, presets, new template, built-in',
         apps: 'common apps, connect, integrations, services, connectors',
+        recommended:
+          'recommended, scenario, kits, skills, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, systematic, code-review, design-critique, decision-brief, meeting-followup, data, sql, bi, analytics, investing, earnings, memo, video, storyboard, edl, hr, recruiting, onboarding, performance, ticket, briefing, feynman, deck, wcag, nda, game, gamedev, 3d, modeling, retopology, uv, shader, unity, unreal, godot, blender, gltf, fbx, pbr, on-demand, presets',
         mail: 'email, inbox, send mail, password, Gmail, Outlook, IMAP, SMTP',
         calendar: 'events, schedule, meetings, iCloud, Google Calendar, Outlook, CalDAV',
         teams: 'Microsoft, channels, chat messages, PowerShell, Graph',
@@ -5252,6 +6117,11 @@ export const en: Messages = {
         action: 'Open Settings',
       },
       {
+        title: 'Apps & scenario kits',
+        body: 'Apply vetted offline skills, official HTTPS MCPs and built-in apps by workflow—on-demand to save tokens, never auto-upgraded. Auto team can also suggest tools when a task fits.',
+        action: 'Open Tools',
+      },
+      {
         title: 'Start a chat',
         body: 'Ask a question, tap an example or start meeting notes. Set folders and access in More settings, cap a member read-only in Team settings, use local or cloud voice input or attach files.',
         action: 'Start a new chat',
@@ -5270,23 +6140,18 @@ export const en: Messages = {
         body: 'Inspect interactive views, SVGs, diagrams, and live app previews beside the chat. Switch versions, edit live, or pick any region to tag a member — open previews refresh automatically.',
       },
       {
-        title: 'Projects',
-        body: 'Choose New project in New chat’s menu or Make it a project in a group’s ⋯. Track verified cards, set a project budget, and handle requests from members.',
-      },
-      {
-        title: 'Open on another device',
-        body: 'Hand out tasks and approve requests from your phone, while the members keep running on this computer.',
-        action: 'Open on another device',
-      },
-      {
         title: 'Automations',
         body: 'Give the team a task on a schedule, or when something happens: a new mail, a pull request and more. Add a soft budget limit in More settings to cap unattended spend.',
         action: 'New automation',
       },
       {
-        title: 'Common apps',
-        body: 'Connect Gmail, your calendar, Slack and more for members to look things up; nothing is sent before you confirm. Add MCP servers, skills and memory in the tool library under Advanced.',
-        action: 'Open Apps',
+        title: 'Projects',
+        body: 'Choose New project in New chat’s menu or Make it a project in a group’s ⋯. Track verified cards, set a project budget, and handle requests from members.',
+      },
+      {
+        title: 'Connect other devices',
+        body: 'Hand out tasks and approve requests from any other device, while the members keep running on this computer.',
+        action: 'Open on another device',
       },
       {
         title: 'Computer',
@@ -5294,14 +6159,14 @@ export const en: Messages = {
         action: 'Install Cua',
       },
       {
+        title: 'Customize settings',
+        body: 'Manage team templates in Settings → Teams, your tool library (MCP, skills, memory, hooks, checks) in Settings → Tools, and runtime limits live in Advanced.',
+        action: ['Open Tool library', 'Open Runtime limits'],
+      },
+      {
         title: 'Labs',
         body: 'Try CodeAct to script tools, RLM to read long texts in parts, or an open-source System 1 Decision model (Laya / Winnow via ollaya) for fast routing and triage. Off by default.',
         action: 'Open Labs',
-      },
-      {
-        title: 'Customize settings',
-        body: 'Manage team templates in Settings → Teams. In Settings → Advanced, configure the tool library (MCP servers, skills, memory, hooks, team checks) and tune runtime limits live.',
-        action: ['Open Tool library', 'Open Runtime limits'],
       },
     ],
   },

@@ -95,6 +95,10 @@ const DIRECTIVES = {
   share:
     "in a project's chat working in the project's folder, end the reply with a <task-share> block sharing its team's worktree with it, saying what the user said",
   planfail: "in a project's goal: the lead agent answers with no plan for its chats, which then fails",
+  recommend:
+    'in an auto-team design: suggest comma-separated catalog recommendation IDs (e.g. `e2e:recommend=skill:contract-redline,mcp:context7`) on the team plan',
+  attachtools:
+    'in an auto-team design: attach comma-separated on-demand tool library item names (e.g. `e2e:attachtools=skill:root-cause-debug`) to the first planned member',
 };
 
 /**
@@ -184,6 +188,22 @@ function planText(d, skills = []) {
     return { name: count[provider] > 1 ? `${base}${count[provider]}` : base, provider, role: `Answer the question as ${base}.` };
   });
   const mode = ['roundtable', 'parallel', 'relay'].includes(d.mode) ? d.mode : 'roundtable';
+  const attachTools =
+    typeof d.attachtools === 'string'
+      ? d.attachtools
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .map((tool) => ({ tool, members: [agents[0].name] }))
+      : [];
+  const recommendedTools =
+    typeof d.recommend === 'string'
+      ? d.recommend
+          .split(',')
+          .map((id) => id.trim())
+          .filter(Boolean)
+          .map((id) => ({ id, members: [agents[0].name], reason: `Recommended for ${id}.` }))
+      : [];
   return json({
     choice: 'custom',
     name: typeof d.name === 'string' ? d.name.replace(/_/g, ' ') : 'E2E team',
@@ -193,6 +213,8 @@ function planText(d, skills = []) {
     maxHops: Number(d.hops) || 8,
     agents,
     ...(skills.length ? { skills: skillsFor(skills, agents) } : {}),
+    ...(attachTools.length ? { attachTools } : {}),
+    ...(recommendedTools.length ? { recommendedTools } : {}),
     reason: 'The fake lead agent picked the members the question asked for.',
   });
 }

@@ -1,4 +1,5 @@
 import { addWindowsGitToPath } from './gitProcess';
+import { addRecommendedClisToPath } from './recommendedCliInstall';
 import { randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, type BigIntStats } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -43,6 +44,7 @@ import {
   type LeadNativeConfig,
   type NativeItemsOff,
   type NativeOnPart,
+  type RelayToolGroup,
   type NativePart,
   type Permission,
   type Provider,
@@ -632,6 +634,26 @@ export class SettingsStore {
     this.oauth = new OAuthService(new OAuthStore(db, keyring), this.connectors);
     this.mcpOAuth = new McpOAuth(this.tools, this.oauth.signIns);
     this.backends = new ModelBackendStore(db, keyring);
+  }
+
+  /** Fast local readiness check for built-in Relay app groups (used by recommendations and Auto Team). */
+  relayConnectionReady(extra?: Partial<Record<RelayToolGroup, boolean>>): Partial<Record<RelayToolGroup, boolean>> {
+    const accounts = this.oauth.store.accounts().filter((a) => a.status === 'connected');
+    const googleOk = !this.oauth.clientProblem('google');
+    const msOk = !this.oauth.clientProblem('microsoft');
+    return {
+      browser: Boolean(this.tools.browserStatus().using),
+      obsidian: this.tools.obsidianVaults().length > 0,
+      mail: this.connectors.mailAccounts().some((c) => !c.oauth || accounts.some((a) => a.id === c.oauth && a.uses.includes('mail'))),
+      calendar: this.connectors
+        .calendarAccounts()
+        .some((c) => !c.oauth || accounts.some((a) => a.id === c.oauth && a.uses.includes('calendar'))),
+      drive: googleOk && accounts.some((a) => a.provider === 'google' && (a.uses.includes('drive') || a.uses.includes('documents'))),
+      slack: this.slackPosting.view().status === 'connected',
+      teams: msOk && accounts.some((a) => a.provider === 'microsoft' && a.uses.includes('teams')),
+      github: false,
+      ...extra,
+    };
   }
 
   /** Reads the keys from the keyring, moving any still in the database (saved before) into it. */
@@ -1374,7 +1396,7 @@ export class SettingsStore {
   }
 
   /**
-   * Settings → Advanced → Tool library → Background jobs (`src/server/jobs.ts`): whether members of a chat that
+   * Settings → Tools → Tool library → Background jobs (`src/server/jobs.ts`): whether members of a chat that
    * may edit files can start them. On by default: a choice saved there, off included, stays; until then the
    * environment's (`RELAY_BACKGROUND_JOBS=off`, `CONFIG.backgroundJobs`).
    */
@@ -1395,7 +1417,7 @@ export class SettingsStore {
   }
 
   /**
-   * Settings → Advanced → Tool library → Interactive replies (`src/shared/ui.ts`): whether members may
+   * Settings → Tools → Tool library → Interactive replies (`src/shared/ui.ts`): whether members may
    * return declarative native UI cards (`relay-ui`) and sandboxed canvases (`relay-html`). On by default:
    * a saved choice stays; until then the environment's (`RELAY_GENERATIVE_UI=off`, `CONFIG.generativeUi`).
    */
@@ -1756,6 +1778,7 @@ export class SettingsStore {
   env(p: Provider, account?: string): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env };
     if (process.platform === 'win32') addWindowsGitToPath(env);
+    addRecommendedClisToPath(env);
     const outside = new Set<string>([...NESTED_AGENT_VARS, ...devRunVars()]);
     dropVars(env, (k) => outside.has(k));
     if (isOpenProvider(p)) {

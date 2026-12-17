@@ -61,12 +61,12 @@ test('Settings’ search finds a setting by its name or other words and opens it
   // Enter opens the first result: a row of the tool library, unfolded at its own address, its title focused.
   await s.field.fill('mcp');
   await expect(s.rows.first()).toContainText('MCP servers');
-  await expect(s.rows.first()).toContainText('Advanced › Tool library');
+  await expect(s.rows.first()).toContainText('Tools › Tool library');
   await s.field.press('Enter');
   await expect(page).toHaveURL(/#\/settings\/tools\/mcp$/);
   await expect(page.locator('#settings-tools-mcp')).toHaveAttribute('open', '');
   await expect(page.locator('#settings-tools-mcp > summary')).toBeFocused();
-  await expect(s.category('Advanced')).toHaveAttribute('aria-current', 'page');
+  await expect(s.category('Tools')).toHaveAttribute('aria-current', 'page');
 
   // ↓ moves to the results, End and Home to the last and the first.
   await s.field.fill('memory');
@@ -138,7 +138,7 @@ test('Settings’ search finds a setting by its name or other words and opens it
 
   // A category clicked while searching shows that category, the search cleared; so does the one shown before.
   await s.field.fill('voice');
-  await s.category('Apps').click();
+  await s.category('Tools').click();
   await expect(s.field).toHaveValue('');
   await expect(page.getByRole('region', { name: 'Common apps' })).toBeVisible();
   await s.field.fill('voice');
@@ -254,7 +254,7 @@ test.describe('in Chinese', () => {
     await s.field.fill('記憶');
     await expect(s.status).toHaveText('找到 4 項設定');
     await expect(s.rows.nth(0).locator('.settings-result-title')).toHaveText('記憶');
-    await expect(s.rows.nth(0).locator('.settings-result-where')).toHaveText('進階 › 工具庫');
+    await expect(s.rows.nth(0).locator('.settings-result-where')).toHaveText('工具 › 工具庫');
     await expect(s.rows.nth(1).locator('.settings-result-title')).toHaveText('長期記憶');
     await expect(s.rows.nth(1).locator('.settings-result-where')).toHaveText('成員 › 首席成員');
     // An update is the version's first, before the members (whose cards also update their CLI).
@@ -268,7 +268,7 @@ test.describe('in Chinese', () => {
     await expect(s.rows.first().locator('.settings-result-where')).toHaveText('團隊');
     await s.field.fill('Gmail');
     await expect(s.rows.first().locator('.settings-result-title')).toHaveText('郵件');
-    await expect(s.rows.first().locator('.settings-result-where')).toHaveText('App 連線 › 郵件與行事曆');
+    await expect(s.rows.first().locator('.settings-result-where')).toHaveText('工具 › 郵件與行事曆');
     await s.rows.first().getByRole('link').click();
     await expect(page).toHaveURL(/#\/settings\/apps\/mail$/);
     await expect(page.locator('#settings-apps-mail > details')).toHaveAttribute('open', '');

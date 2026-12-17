@@ -26,7 +26,6 @@ import { NewGroupBox, SidebarGroups } from './SidebarGroups';
 import { SearchDialog } from './SidebarSearch';
 
 // Loaded when first opened, not with the page.
-const ReportDialog = lazyPart(() => import('./ReportDialog').then((m) => m.ReportDialog));
 const StarDialog = lazyPart(() => import('./StarDialog').then((m) => m.StarDialog));
 const GroupOrganizer = lazyPart(() => import('./GroupOrganizer').then((m) => m.GroupOrganizer));
 
@@ -57,6 +56,8 @@ interface Props {
   onNewMeeting?: () => void;
   /** The logo and name were clicked: on a phone the sidebar closes, also when the home page is open already. */
   onHome: () => void;
+  /** Opens the problem/suggestion email report dialog. */
+  onOpenReport: () => void;
 }
 
 export function providerState(p?: ProviderStatus): 'ok' | 'warn' | 'off' {
@@ -84,6 +85,7 @@ export function Sidebar({
   onBranch,
   newGroupToken,
   onNewMeeting,
+  onOpenReport,
 }: Props) {
   const t = useT();
   const [searching, setSearching] = useState(false);
@@ -92,7 +94,6 @@ export function Sidebar({
   const [organizing, setOrganizing] = useState(false);
   /** The CLIs' names beside their dots at the sidebar's foot (else the dots alone, on one line). */
   const [healthNames, setHealthNames] = useState(readHealthNames);
-  const [reporting, setReporting] = useState(false);
   const [starring, setStarring] = useState(false);
 
   const openSearch = () => {
@@ -302,7 +303,7 @@ export function Sidebar({
           <button
             type="button"
             className="icon-button report-button"
-            onClick={() => setReporting(true)}
+            onClick={onOpenReport}
             aria-label={t.sidebar.report}
             title={t.sidebar.report}
           >
@@ -312,11 +313,6 @@ export function Sidebar({
       </div>
       {searching && (
         <SearchDialog route={route} conversations={conversations} groups={groups} seen={seen} onClose={closeSearch} onOpened={onHome} />
-      )}
-      {reporting && (
-        <Deferred onClose={() => setReporting(false)}>
-          <ReportDialog providers={providers} onClose={() => setReporting(false)} />
-        </Deferred>
       )}
       {starring && (
         <Deferred onClose={() => setStarring(false)}>

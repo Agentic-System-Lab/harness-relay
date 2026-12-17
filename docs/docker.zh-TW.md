@@ -223,7 +223,7 @@ docker compose -p harness-relay-offline logs relay
    docker compose -f compose.yaml -f compose.computer.yaml up -d
    ```
 
-3. Harness Relay 仍需要 Cua 的程式來操作桌面：在**設定 → App 連線 → 開發與瀏覽 → 電腦（Cua）**安裝它（離線映像檔已附帶），並在那裡選擇可以使用電腦的成員。
+3. Harness Relay 仍需要 Cua 的程式來操作桌面：在**設定 → 工具 → 開發與瀏覽 → 電腦（Cua）**安裝它（離線映像檔已附帶），並在那裡選擇可以使用電腦的成員。
 
 之後設定頁的電腦（Cua）那一列會寫著 **Harness Relay 旁邊的電腦**和它的位址，沒有要下載的桌面映像檔，也沒有每個資料夾各一台的電腦，**檢查連線**會告訴你它有沒有回應。在對話的電腦面板裡，按鈕是**連線**和**中斷連線**，不是開機和關機：Harness Relay 只連到它，絕不建立、暫停或刪除它；它跟著 Harness Relay 由 Compose 啟動和停止。和每個資料夾各一台的電腦不同的地方：
 

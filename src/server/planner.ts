@@ -26,10 +26,15 @@ import {
   type Mode,
   type NativeSetup,
   type Permission,
+  type PlanAttachedTool,
+  type PlanRecommendedTool,
   type Provider,
   type ProviderModels,
   type ProviderStatus,
   type PlanSkill,
+  type RecommendedToolAuth,
+  type RecommendedToolKind,
+  type RecommendationsView,
   type SkillUse,
   type TeamPlan,
   type TeamPreset,
@@ -38,6 +43,7 @@ import {
   type UsagePayer,
   attachmentLabel,
 } from '../shared/types';
+import { MAX_PLAN_RECOMMENDATIONS, canAttachOnDemandTool, canProposeRecommendation, recommendedToolById } from '../shared/recommendedTools';
 import { unknownMentions } from '../shared/mentions';
 import { roundUsd } from '../shared/budget';
 import { uiPlainText } from '../shared/ui';
@@ -80,7 +86,7 @@ export interface CliTools {
 
 /** An item of Harness Relay's tool library, as the lead reads it. */
 export interface LibraryItem {
-  /** How the lead reads it: `mcp:<name>`, `skill:<name>`, `memory` or `memory:<cli>`. */
+  /** How the lead reads it: `mcp:<name>`, `skill:<name>`, `relay:<group>`, `memory` or `memory:<cli>`. */
   name: string;
   /** Its tool key (`toolKey`). */
   key: string;
@@ -88,8 +94,20 @@ export interface LibraryItem {
   about?: string;
   /** The CLIs whose members get it unless they turn it off. */
   providers: Provider[];
+  /** On-demand: off by default to save tokens; the lead agent may attach it per member when a task matches. */
+  onDemand?: boolean;
   /** A CLI's own memory part: only that CLI's members can have it. */
   only?: Provider;
+}
+
+/** An unapplied, non-disabled catalog item the lead agent may suggest applying for a task. */
+export interface CatalogPromptItem {
+  id: string;
+  kind: RecommendedToolKind;
+  slug: string;
+  auth: RecommendedToolAuth;
+  summary: string;
+  connected?: boolean;
 }
 
 /** What the lead agent may choose from. */
@@ -117,6 +135,8 @@ export interface PlannerContext {
   native?: Partial<Record<Provider, CliTools>>;
   /** Harness Relay's tool library; absent = unknown. */
   library?: LibraryItem[];
+  /** Unapplied, non-disabled curated recommendations the lead may suggest for the task; absent = none. */
+  recommendations?: CatalogPromptItem[];
   /** Most members a team may have; absent = `RELAY_MAX_TEAM_AGENTS`, else 8 (tests set others). */
   maxTeamAgents?: number;
   /** Most members of a team the lead agent designs by itself; absent = `RELAY_MAX_AUTO_TEAM_AGENTS`, else 5 (capped by `maxTeamAgents`). */
@@ -149,10 +169,19 @@ export function cliToolsForLead(setup: Pick<NativeSetup, 'skills' | 'mcpServers'
   };
 }
 
-/** The tool library's items members can be given, as the lead names them (a skill that cannot be used is left out). */
-export function libraryForLead(view: Pick<ToolLibraryView, 'mcpServers' | 'skills' | 'memory'>): LibraryItem[] {
+/** The tool library's items members can be given, as the lead names them (unusable skills and unsigned-in OAuth apps are left out). */
+export function libraryForLead(
+  view: Pick<ToolLibraryView, 'mcpServers' | 'skills' | 'memory'> & Partial<Pick<ToolLibraryView, 'relayTools' | 'gateway'>>,
+): LibraryItem[] {
   const items: LibraryItem[] = [
-    ...view.mcpServers.map((m) => ({ name: `mcp:${m.name}`, key: toolKey('mcp', m.id), providers: [...m.providers] })),
+    ...view.mcpServers
+      .filter((m) => !m.app || m.oauth?.status === 'signed-in')
+      .map((m) => ({
+        name: `mcp:${m.name}`,
+        key: toolKey('mcp', m.id),
+        providers: [...m.providers],
+        ...(m.onDemand && !m.providers.length ? { onDemand: true } : {}),
+      })),
     ...view.skills
       .filter((sk) => !sk.problem)
       .map((sk) => ({
@@ -160,8 +189,21 @@ export function libraryForLead(view: Pick<ToolLibraryView, 'mcpServers' | 'skill
         key: toolKey('skill', sk.path),
         about: shorten(sk.description.trim(), TOOL_ABOUT_MAX),
         providers: [...sk.providers],
+        ...(sk.onDemand && !sk.providers.length ? { onDemand: true } : {}),
       })),
   ];
+  if (view.relayTools && view.gateway?.available !== false) {
+    for (const g of view.relayTools) {
+      if (g.providers.length || g.onDemand) {
+        items.push({
+          name: `relay:${g.group}`,
+          key: toolKey('relay', g.group),
+          providers: [...g.providers],
+          ...(g.onDemand && !g.providers.length ? { onDemand: true } : {}),
+        });
+      }
+    }
+  }
   const memory = view.memory.all.trim();
   if (memory)
     items.push({
@@ -182,6 +224,27 @@ export function libraryForLead(view: Pick<ToolLibraryView, 'mcpServers' | 'skill
       });
   }
   return items;
+}
+
+/** Curated catalog items not yet applied and not disabled by the user, formatted compactly for the lead agent. */
+export function recommendationsForLead(view: RecommendationsView): CatalogPromptItem[] {
+  const out: CatalogPromptItem[] = [];
+  for (const item of view.items) {
+    const spec = recommendedToolById(item.id);
+    if (!spec || spec.kind === 'cli') continue;
+    const applied = item.status === 'on-demand' || item.status === 'always' || item.status === 'needs-signin';
+    const disabled = item.status === 'disabled';
+    if (!canProposeRecommendation(true, applied, disabled)) continue;
+    out.push({
+      id: item.id,
+      kind: item.kind,
+      slug: item.slug,
+      auth: item.auth,
+      summary: spec.leadSummary,
+      ...(item.connected !== undefined ? { connected: item.connected } : {}),
+    });
+  }
+  return out;
 }
 
 /**
@@ -206,7 +269,8 @@ export interface PlannerSources {
   usage?(p: Provider, account: string): Promise<AccountUsage | undefined>;
   backends?(): NonNullable<Staffing['backends']>;
   presets(): TeamPreset[];
-  library(): Pick<ToolLibraryView, 'mcpServers' | 'skills' | 'memory'>;
+  library(): Pick<ToolLibraryView, 'mcpServers' | 'skills' | 'memory'> & Partial<Pick<ToolLibraryView, 'relayTools' | 'gateway'>>;
+  recommendations?(): RecommendationsView | Promise<RecommendationsView>;
   /**
    * What a CLI loads by itself in a folder, asked without a prompt in the home of `account` (empty: the
    * default account's), as `NativeSetupService.recent` answers.
@@ -444,6 +508,16 @@ export async function plannerContext(
   } catch (err) {
     console.warn('[planner] could not read the tool library:', (err as Error).message);
   }
+  let recommendations: CatalogPromptItem[] | undefined;
+  if (src.recommendations) {
+    try {
+      const recView = await src.recommendations();
+      const list = recommendationsForLead(recView);
+      if (list.length) recommendations = list;
+    } catch (err) {
+      console.warn('[planner] could not read tool recommendations:', (err as Error).message);
+    }
+  }
   const native: Partial<Record<Provider, CliTools>> = {};
   if (cwd) {
     await Promise.all(
@@ -479,6 +553,7 @@ export async function plannerContext(
     ...(staffing ? { staffing } : {}),
     ...(cwd ? { native } : {}),
     ...(library ? { library } : {}),
+    ...(recommendations ? { recommendations } : {}),
     ...(liveLimits ? { maxTeamAgents: liveLimits.maxTeamAgents, maxAutoTeamAgents: liveLimits.maxAutoTeamAgents } : {}),
   };
 }
@@ -544,7 +619,7 @@ ${p.others.length ? p.others.map((o) => line(o.title, o.purpose)).join('\n') : '
 
 /** The parts of a TeamPlan the planner decides. */
 export type PlanDecision = Required<Pick<TeamPlan, 'source' | 'name' | 'reason' | 'settings' | 'agents'>> &
-  Pick<TeamPlan, 'presetId' | 'basedOn' | 'description' | 'fallback'>;
+  Pick<TeamPlan, 'presetId' | 'basedOn' | 'description' | 'fallback' | 'attachedTools' | 'recommendedTools'>;
 
 const MODES: Mode[] = ['roundtable', 'parallel', 'relay'];
 const FALLBACK_PRESET = 'builtin-general';
@@ -826,21 +901,52 @@ function agentsForLead(ctx: PlannerContext, guided: boolean): string {
 
 /**
  * Harness Relay's tool library as the lead reads it, for reference: each item and whose members get it.
- * The user decides who gets what (in Settings and the team editor); the lead only staffs by it.
+ * Items marked on-demand are off by default to save tokens, and the lead may attach them per member.
  */
 function libraryForPrompt(ctx: PlannerContext): string {
   if (!ctx.library?.length) return '';
+  const hasOnDemand = ctx.library.some((i) => i.onDemand);
   const items = ctx.library.map((i) => {
     const who = i.only
       ? `only for ${i.only} members`
-      : i.providers.length
-        ? `${i.providers.join(', ')} members get it`
-        : 'no member gets it unless the user gives it';
+      : i.onDemand
+        ? 'on-demand (off by default to save tokens; attach to a member when their role needs it)'
+        : i.providers.length
+          ? `${i.providers.join(', ')} members get it`
+          : 'no member gets it unless the user gives it';
     return `- ${i.name}${i.about ? ` (${i.about})` : ''}: ${who}`;
   });
   return `
-Harness Relay's tool library, which members get on top of what their coding agent loads by itself (the user decides who gets what; a member of the teams below lists what it gets as "fromToolLibrary"):
+Harness Relay's tool library, which members get on top of what their coding agent loads by itself (a member of the teams below lists what it gets as "fromToolLibrary"${
+    hasOnDemand
+      ? '; for items marked "on-demand", include their exact name in a member\'s "tools" list or top-level "attachTools" only when that member genuinely needs it for this task'
+      : ''
+  }):
 ${items.join('\n')}
+`;
+}
+
+/**
+ * Unapplied curated tools from Harness Relay's built-in recommendation catalog that the user has not
+ * disabled. The lead may optionally suggest 1-3 of them; Harness Relay never installs them silently.
+ */
+function recommendationsForPrompt(ctx: PlannerContext): string {
+  if (!ctx.recommendations?.length) return '';
+  const items = ctx.recommendations.map((r) => {
+    const note =
+      r.auth === 'oauth'
+        ? 'requires OAuth sign-in'
+        : r.auth === 'connection'
+          ? r.connected
+            ? 'already connected, ready to enable'
+            : 'needs app connection in Settings'
+          : 'ready immediately, no sign-in needed';
+    return `- ${r.id} [${r.kind}, ${note}]: ${r.summary}`;
+  });
+  return `
+Curated tools available to recommend (NOT in the user's tool library yet):
+${items.join('\n')}
+If (and only if) 1 to ${MAX_PLAN_RECOMMENDATIONS} of these tools would meaningfully improve this specific task, suggest them in "recommendedTools": [{"id": "<exact id above>", "members": ["<member name>"], "reason": "<one concise sentence in the user's language>"}]. Never suggest tools for simple or general questions, and prefer ready-immediately skills/tools when equally helpful.
 `;
 }
 
@@ -1005,7 +1111,7 @@ It @mentions ${addressed.map((n) => `@${n}`).join(', ')}. If these name the peop
 }
 ${conv.skills?.length ? skillsForLead(conv.skills) : ''}Coding agents you can use (only these), with what their members can use:
 ${agents}
-${ctx.staffing ? 'Some models or accounts may be unavailable because their quota is exhausted. Use only the coding agents and models listed above, even when adapting a template or the current team. Keep a team or template as it is only if all its assignments are available.\n' : ''}${libraryForPrompt(ctx)}
+${ctx.staffing ? 'Some models or accounts may be unavailable because their quota is exhausted. Use only the coding agents and models listed above, even when adapting a template or the current team. Keep a team or template as it is only if all its assignments are available.\n' : ''}${libraryForPrompt(ctx)}${recommendationsForPrompt(ctx)}
 Conversation modes:
 ${MODES.map((m) => `- ${m}: ${MODE_HELP[m]}`).join('\n')}
 
@@ -1158,6 +1264,10 @@ const PLAN_MEMBER_SCHEMA = strictObject({
     anyOf: [{ type: 'string', enum: PERMISSIONS }, { type: 'null' }],
     description: 'null to inherit the conversation permission; or a stricter level (e.g. "read-only") to cap this member',
   },
+  tools: {
+    anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'null' }],
+    description: 'null unless attaching on-demand tool library items by exact name (e.g. "skill:root-cause-debug", "mcp:context7")',
+  },
 });
 
 /** The team design (`buildPlannerPrompt()`, `decidePlan()`): one object for every choice, the others' fields null. */
@@ -1180,6 +1290,33 @@ export const PLAN_SCHEMA: OutputSchema = strictObject({
       { type: 'null' },
     ],
     description: 'Only when the user picked skills: which member uses each',
+  },
+  attachTools: {
+    anyOf: [
+      {
+        type: 'array',
+        items: strictObject({
+          tool: { type: 'string', description: 'Exact on-demand library item name (e.g. "skill:contract-redline", "mcp:context7")' },
+          members: { type: 'array', items: { type: 'string' }, description: 'Planned member names that need this tool' },
+        }),
+      },
+      { type: 'null' },
+    ],
+    description: 'Optional: attach already-installed on-demand tool library items to planned members',
+  },
+  recommendedTools: {
+    anyOf: [
+      {
+        type: 'array',
+        items: strictObject({
+          id: { type: 'string', description: 'Exact catalog recommendation id from the available recommendations list' },
+          members: { type: 'array', items: { type: 'string' }, description: 'Planned member names that would use this tool' },
+          reason: { type: 'string', description: 'One short sentence explaining why this tool helps this task' },
+        }),
+      },
+      { type: 'null' },
+    ],
+    description: 'Optional: suggest up to 3 unapplied curated tools for this task (never silently installed)',
   },
   reason: { type: 'string' },
 });
@@ -1432,6 +1569,105 @@ function keptDecision(current: NonNullable<PlanConversation['current']>, source:
 }
 
 /**
+ * Applies valid on-demand library tool attachments from the lead's JSON (`agent.tools` and/or
+ * top-level `attachTools`) onto the planned members, and extracts validated catalog recommendations.
+ */
+function applyPlanToolsAndRecommendations(
+  decision: PlanDecision,
+  raw: Record<string, any>,
+  ctx: PlannerContext,
+  perAgentRequested?: Map<string, string[]>,
+): PlanDecision {
+  const onDemandByName = new Map<string, LibraryItem>();
+  for (const item of ctx.library ?? []) {
+    if (canAttachOnDemandTool(true, Boolean(item.onDemand), true)) {
+      onDemandByName.set(item.name.toLowerCase(), item);
+    }
+  }
+  const kindOf = (name: string): RecommendedToolKind | undefined =>
+    name.startsWith('skill:') ? 'skill' : name.startsWith('mcp:') ? 'mcp' : name.startsWith('relay:') ? 'relay' : undefined;
+  const attachedByTool = new Map<string, { item: LibraryItem; kind: RecommendedToolKind; members: Set<string> }>();
+  const attach = (memberName: string, toolName: string) => {
+    const item = onDemandByName.get(toolName.trim().toLowerCase());
+    const kind = item ? kindOf(item.name) : undefined;
+    if (!item || !kind) return;
+    const agent = decision.agents.find((a) => a.name.toLowerCase() === memberName.trim().toLowerCase());
+    if (!agent) return;
+    agent.tools = { ...(agent.tools ?? {}), [item.key]: true };
+    const rec = attachedByTool.get(item.name) ?? { item, kind, members: new Set<string>() };
+    rec.members.add(agent.name);
+    attachedByTool.set(item.name, rec);
+  };
+
+  if (perAgentRequested) {
+    for (const [memberName, names] of perAgentRequested) {
+      for (const toolName of names) attach(memberName, toolName);
+    }
+  }
+  if (Array.isArray(raw.attachTools)) {
+    for (const entry of raw.attachTools) {
+      if (!entry || typeof entry !== 'object') continue;
+      const toolName = typeof entry.tool === 'string' ? entry.tool : '';
+      const members = Array.isArray(entry.members) ? entry.members.filter((m: unknown): m is string => typeof m === 'string') : [];
+      for (const m of members) attach(m, toolName);
+    }
+  }
+
+  const attachedTools: PlanAttachedTool[] = [...attachedByTool.values()].map(({ item, kind, members }) => ({
+    name: item.name,
+    kind,
+    members: [...members],
+  }));
+
+  const allowedRecs = new Map((ctx.recommendations ?? []).map((r) => [r.id, r]));
+  const recommendedTools: PlanRecommendedTool[] = [];
+  const seenRecs = new Set<string>();
+  if (Array.isArray(raw.recommendedTools) && allowedRecs.size) {
+    for (const entry of raw.recommendedTools) {
+      if (recommendedTools.length >= MAX_PLAN_RECOMMENDATIONS) break;
+      if (!entry || typeof entry !== 'object') continue;
+      const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+      if (!id || seenRecs.has(id)) continue;
+      const promptRec = allowedRecs.get(id);
+      const spec = recommendedToolById(id);
+      if (!promptRec || !spec) continue;
+      const reason = String(entry.reason ?? '')
+        .trim()
+        .slice(0, 240);
+      if (!reason) continue;
+      const requestedMembers: string[] = Array.isArray(entry.members)
+        ? entry.members.filter((m: unknown): m is string => typeof m === 'string')
+        : [];
+      const matchedMembers: string[] = [
+        ...new Set(
+          requestedMembers
+            .map((name: string) => decision.agents.find((a) => a.name.toLowerCase() === name.trim().toLowerCase())?.name)
+            .filter((name: string | undefined): name is string => Boolean(name)),
+        ),
+      ];
+      const members: string[] = matchedMembers.length ? matchedMembers : decision.agents[0] ? [decision.agents[0].name] : [];
+      if (!members.length) continue;
+      seenRecs.add(id);
+      recommendedTools.push({
+        id: spec.id,
+        kind: spec.kind,
+        slug: spec.kind === 'relay' ? spec.group : spec.slug,
+        members,
+        reason,
+        auth: promptRec.auth,
+        ...(spec.kind === 'mcp' ? { officialBy: spec.officialBy, url: spec.url } : {}),
+      });
+    }
+  }
+
+  return {
+    ...decision,
+    ...(attachedTools.length ? { attachedTools } : {}),
+    ...(recommendedTools.length ? { recommendedTools } : {}),
+  };
+}
+
+/**
  * Turn the lead's JSON into a team. Throws (with a user-readable message) when it is unusable.
  * `current`: the conversation's team, which the lead may keep.
  */
@@ -1448,7 +1684,7 @@ export function decidePlan(
   if (raw.choice === 'keep') {
     if (!current?.agents.length) throw new Error(t().planNoCurrentTeam);
     if (!current.agents.every((a) => memberAvailable(ctx, a))) throw new Error(t().planCurrentUnavailable);
-    return keptDecision(current, 'kept', reason || t().planKeepFits);
+    return applyPlanToolsAndRecommendations(keptDecision(current, 'kept', reason || t().planKeepFits), raw, ctx);
   }
   if (raw.choice === 'template') {
     const id = String(raw.templateId ?? '');
@@ -1456,14 +1692,24 @@ export function decidePlan(
     if (!preset) throw new Error(t().planUnknownTemplate(id));
     // Not offered to the lead (one saved before the limit was lowered), but named all the same.
     if (preset.agents.length > teamLimit(ctx)) throw new Error(t().planTemplateTooBig(preset.name, teamLimit(ctx)));
-    return templateDecision(preset, 'template', reason || t().planTemplateFits(preset.name), ctx, lead, current?.agents, convPermission);
+    return applyPlanToolsAndRecommendations(
+      templateDecision(preset, 'template', reason || t().planTemplateFits(preset.name), ctx, lead, current?.agents, convPermission),
+      raw,
+      ctx,
+    );
   }
   const listed = Array.isArray(raw.agents) ? raw.agents.slice(0, newTeamLimit(ctx)) : [];
+  const perAgentRequested = new Map<string, string[]>();
   const rawAgents = validateAgents(
     listed.map((a: any) => {
       const p = typeof a?.permission === 'string' ? a.permission.trim() : '';
+      const name = String(a?.name ?? '').replace(/\s+/g, '_');
+      if (Array.isArray(a?.tools)) {
+        const list = a.tools.filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0);
+        if (list.length) perAgentRequested.set(name, list);
+      }
       return {
-        name: String(a?.name ?? '').replace(/\s+/g, '_'),
+        name,
         provider: String(a?.provider ?? '').toLowerCase(),
         role: String(a?.role ?? ''),
         model: a?.model ? String(a.model) : undefined,
@@ -1479,27 +1725,38 @@ export function decidePlan(
   // A "new" team that is exactly a template is that template: nothing new to save. The lead's
   // reason would describe changes that were not made, so the card says plainly what happened.
   const same = usablePresets(ctx).find((p) => sameTeam(p, settings, agents));
-  if (same) return templateDecision(same, 'template', t().planTemplateFits(same.name), ctx, lead, current?.agents, convPermission);
+  if (same)
+    return applyPlanToolsAndRecommendations(
+      templateDecision(same, 'template', t().planTemplateFits(same.name), ctx, lead, current?.agents, convPermission),
+      raw,
+      ctx,
+      perAgentRequested,
+    );
   const base = raw.choice === 'adapted' ? usablePresets(ctx).find((p) => p.id === String(raw.baseTemplateId ?? '')) : undefined;
   // Pass rawAgents to fromTemplate so an explicit permission equal to convPermission clears the template's
   // stricter cap before clampPlanAgents strips redundant caps equal to convPermission.
   const requested = clampPlanAgents(base ? fromTemplate(rawAgents, base) : agents, convPermission);
   const fitted = fitAgents(requested, ctx, lead, current?.agents);
-  return {
-    source: base ? 'adapted' : 'custom',
-    ...(base ? { basedOn: { id: base.id, name: base.name } } : {}),
-    name:
-      String(raw.name ?? '')
-        .trim()
-        .slice(0, 80) || agents.map((a) => a.name).join(' · '),
-    description:
-      String(raw.description ?? '')
-        .trim()
-        .slice(0, 200) || undefined,
-    reason: staffingReason(reason, ctx, requested, fitted),
-    settings,
-    agents: fitted,
-  };
+  return applyPlanToolsAndRecommendations(
+    {
+      source: base ? 'adapted' : 'custom',
+      ...(base ? { basedOn: { id: base.id, name: base.name } } : {}),
+      name:
+        String(raw.name ?? '')
+          .trim()
+          .slice(0, 80) || agents.map((a) => a.name).join(' · '),
+      description:
+        String(raw.description ?? '')
+          .trim()
+          .slice(0, 200) || undefined,
+      reason: staffingReason(reason, ctx, requested, fitted),
+      settings,
+      agents: fitted,
+    },
+    raw,
+    ctx,
+    perAgentRequested,
+  );
 }
 
 /** When planning fails: the current team, or the general-question template when there is none. */

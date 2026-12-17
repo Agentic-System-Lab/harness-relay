@@ -4,23 +4,29 @@
 const DONE_KEY = 'relay:onboarded';
 /** The topics read, each at the revision it was read in, and the version a "Not now" answered. */
 const GUIDE_KEY = 'relay:guide';
-export const TOUR_VERSION = 68;
+/** Set once the user picks a scenario kit or skips the first-run tool-kit step. */
+export const KITS_SETUP_KEY = 'relay:kits-setup-done';
+/** Set when the user explicitly collapses Recommended scenario kits in Settings → Tools. */
+export const KITS_COLLAPSED_KEY = 'relay:kits-collapsed';
+/** Set when the user dismisses the scenario tool-kit shortcut in New chat / automation / project. */
+export const KITS_PROMPT_DISMISSED_KEY = 'relay:kits-prompt-dismissed';
+export const TOUR_VERSION = 69;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
   { id: 'welcome', revision: 17 },
   { id: 'agents', revision: 63 }, // signing in, the open agents' model connections, the lead member's memory, suggestions and agent config, Settings' search
+  { id: 'apps', revision: 69 }, // recommended scenario kits, on-demand tool scoping, Auto Team tool suggestions, common apps and the tool library
   { id: 'chat', revision: 64 }, // examples, meeting notes, More settings, per-member read-only cap in Team settings, attachments, local/cloud voice input
   { id: 'team', revision: 65 }, // replies as they come, Search modal quick-switch across active/new-reply/waiting chats, the Files panel, background jobs (their row)
   { id: 'replies', revision: 67, introduced: 47 }, // interactive cards & canvases, private side follow-ups (whole reply or selected text with history cues & share page), whoever answered alone answers next, skills picked with /, share through a reply, each stage's usage
   { id: 'previews', revision: 66, introduced: 66 }, // unified interactive views (HTML, SVG, Mermaid) and live App Previews: version history, live editing, Point & ask @member tagging, auto-refresh
+  { id: 'automations', revision: 64 }, // scheduled/event tasks and optional soft budget limits in More settings
   { id: 'tasks', revision: 64, introduced: 55 }, // task groups: verified cards, project budget under Advanced settings, board and member requests
   { id: 'phone', revision: 23 },
-  { id: 'automations', revision: 64 }, // scheduled/event tasks and optional soft budget limits in More settings
-  { id: 'apps', revision: 50 }, // common apps and the tool library
   { id: 'computer', revision: 49, introduced: 49 }, // the chat's Cua computer: watched, taken control of
+  { id: 'customize', revision: 69, introduced: 62 }, // Settings → Teams (team templates), Settings → Tools (tool library), and Settings → Advanced (runtime limits)
   { id: 'labs', revision: 60, introduced: 48 }, // CodeAct, RLM, and Decision model (Laya / SystemOne or fast model connection)
-  { id: 'customize', revision: 68, introduced: 62 }, // Settings → Teams (team templates) and Settings → Advanced (Tool library and Runtime limits)
 ] as const satisfies readonly { id: string; revision: number; introduced?: number }[];
 
 export type TopicId = (typeof TOUR_STEPS)[number]['id'];
@@ -117,6 +123,72 @@ export function pendingTour(): 'welcome' | 'ask' | null {
 export function markRead(id: TopicId): void {
   const revision = TOUR_STEPS.find((s) => s.id === id)!.revision;
   writeGuide((state) => (isRead(state, id) ? state : { ...state, seen: { ...state.seen, [id]: revision } }));
+}
+
+/** Whether the first-run scenario tool-kit onboarding step should be offered before the first question. */
+export function shouldOfferKitSetup(guide: GuideState | null, kitsDone: boolean, hasConversations: boolean): boolean {
+  if (kitsDone || hasConversations) return false;
+  if (guide !== null && guide.base > 0) return false;
+  return true;
+}
+
+export function readKitsSetupDone(): boolean {
+  try {
+    return localStorage.getItem(KITS_SETUP_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markKitsSetupDone(): void {
+  try {
+    localStorage.setItem(KITS_SETUP_KEY, '1');
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** Whether Recommended scenario kits should auto-expand when visiting Settings → Tools directly. */
+export function shouldAutoExpandKits(totalApplied: number, userCollapsed: boolean): boolean {
+  return totalApplied === 0 && !userCollapsed;
+}
+
+export function readKitsCollapsed(): boolean {
+  try {
+    return localStorage.getItem(KITS_COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function writeKitsCollapsed(collapsed: boolean): void {
+  try {
+    if (collapsed) localStorage.setItem(KITS_COLLAPSED_KEY, '1');
+    else localStorage.removeItem(KITS_COLLAPSED_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** Whether creation pages (New chat / New automation / New project) should show the scenario kits shortcut. */
+export function shouldShowKitPrompt(totalApplied: number | undefined, dismissed: boolean): boolean {
+  return totalApplied === 0 && !dismissed;
+}
+
+export function readKitsPromptDismissed(): boolean {
+  try {
+    return localStorage.getItem(KITS_PROMPT_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function dismissKitsPrompt(): void {
+  try {
+    localStorage.setItem(KITS_PROMPT_DISMISSED_KEY, '1');
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 /** "Not now": no asking again until a topic changes. */

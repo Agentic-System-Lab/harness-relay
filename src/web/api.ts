@@ -6,6 +6,8 @@ import type {
   PublishRequest,
   PublishSettingsView,
   RenderRegion,
+  SaveRecommendedCommandRequest,
+  SaveRecommendedCommandResult,
 } from '../shared/types';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
 import { AUTH_KEY_HEADER, SIGNED_OUT } from '../shared/auth';
@@ -93,6 +95,12 @@ import type {
   Provider,
   ProviderAccountUpdate,
   ProviderModels,
+  RecommendationApplyRequest,
+  RecommendationApplyResult,
+  RecommendationDisableRequest,
+  RecommendationsView,
+  SkillContentUpdateResult,
+  SkillPreview,
   ProviderSettingsUpdate,
   ProviderStatus,
   PushStatus,
@@ -928,8 +936,20 @@ export const api = {
   /** Send or discard what an agent asked to send (an outbox item); only Send sends it. */
   answerOutbox: (id: string, itemId: string, action: 'send' | 'discard') =>
     request<OutboxItem>('POST', `/api/conversations/${id}/outbox/${itemId}`, { action }),
-  confirmPlan: (id: string, messageId: string) =>
-    request<{ ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/confirm-plan`),
+  confirmPlan: (id: string, messageId: string, applyRecommendations?: string[]) =>
+    request<{ ok: true }>(
+      'POST',
+      `/api/conversations/${id}/messages/${messageId}/confirm-plan`,
+      applyRecommendations?.length ? { applyRecommendations } : undefined,
+    ),
+  applyPlanRecommendations: (id: string, messageId: string, itemIds: string[]) =>
+    request<{ applied: string[]; needsSignIn: string[]; needsConnection: string[] }>(
+      'POST',
+      `/api/conversations/${id}/messages/${messageId}/recommendations/apply`,
+      { itemIds },
+    ),
+  dismissPlanRecommendation: (id: string, messageId: string, itemId: string, disable = false) =>
+    request<{ ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/recommendations/dismiss`, { itemId, disable }),
   declinePlan: (id: string, messageId: string) =>
     request<{ ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/decline-plan`),
   /** Lead review on or off (at any time); returns whether it is on now. */
@@ -992,6 +1012,33 @@ export const api = {
   // Tool library
   tools: () => request<ToolLibraryView>('GET', '/api/tools'),
   updateTools: (b: ToolLibraryUpdate) => request<ToolLibraryView>('PUT', '/api/tools', b),
+  toolRecommendations: () => request<RecommendationsView>('GET', '/api/tools/recommendations'),
+  applyRecommendations: (b: RecommendationApplyRequest) =>
+    request<RecommendationApplyResult>('POST', '/api/tools/recommendations/apply', b),
+  disableRecommendation: (b: RecommendationDisableRequest) =>
+    request<{ library: ToolLibraryView; recommendations: RecommendationsView }>('POST', '/api/tools/recommendations/disable', b),
+  removeRecommendation: (itemId: string) =>
+    request<{ library: ToolLibraryView; recommendations: RecommendationsView }>('POST', '/api/tools/recommendations/remove', { itemId }),
+  removeRecommendations: (itemIds: string[]) =>
+    request<{ library: ToolLibraryView; recommendations: RecommendationsView }>('POST', '/api/tools/recommendations/remove', { itemIds }),
+  previewRecommendedSkill: (itemId: string) =>
+    request<SkillPreview>('GET', `/api/tools/recommendations/preview?itemId=${encodeURIComponent(itemId)}`),
+  previewLibrarySkill: (path: string) => request<SkillPreview>('GET', `/api/tools/skills/preview?path=${encodeURIComponent(path)}`),
+  updateLibrarySkillContent: (path: string, content: string) =>
+    request<SkillContentUpdateResult>('PUT', '/api/tools/skills/content', { path, content }),
+  resetLibrarySkillContent: (path: string) => request<SkillContentUpdateResult>('POST', '/api/tools/skills/reset', { path }),
+  saveRecommendedCommand: (b: SaveRecommendedCommandRequest) =>
+    request<SaveRecommendedCommandResult>('POST', '/api/tools/recommendations/command', b),
+  installRecommendedCli: (itemId: string) =>
+    request<{ installed: { installed: true; managed: true; version: string }; recommendations: RecommendationsView }>(
+      'POST',
+      '/api/tools/recommendations/cli/install',
+      { itemId },
+    ),
+  removeRecommendedCli: (itemId: string) =>
+    request<{ removed: { removed: true }; recommendations: RecommendationsView }>('POST', '/api/tools/recommendations/cli/remove', {
+      itemId,
+    }),
   // Long-term memory: each change answers with the whole view.
   memory: () => request<MemoryView>('GET', '/api/memory'),
   memorySettings: (s: Partial<MemorySettings>) => request<MemoryView>('PUT', '/api/memory/settings', s),
@@ -1168,10 +1215,10 @@ export const api = {
       '/api/labs/decision/test',
       decision ? { decision } : {},
     ),
-  // Settings → Advanced → Tool library → Background jobs
+  // Settings → Tools → Tool library → Background jobs
   jobsSettings: () => request<JobsSettingsView>('GET', '/api/jobs/settings'),
   updateJobsSettings: (on: boolean) => request<JobsSettingsView>('PUT', '/api/jobs/settings', { on }),
-  // Settings → Advanced → Tool library → Interactive replies (Generative UI)
+  // Settings → Tools → Tool library → Interactive replies (Generative UI)
   generativeUiSettings: () => request<GenerativeUiSettingsView>('GET', '/api/generative-ui/settings'),
   updateGenerativeUiSettings: (on: boolean) => request<GenerativeUiSettingsView>('PUT', '/api/generative-ui/settings', { on }),
   answerUi: (convId: string, messageId: string, partId: string, values: Record<string, UiAnswerValue>) =>

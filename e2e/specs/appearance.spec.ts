@@ -112,16 +112,15 @@ test.describe('the guided tour', () => {
     await expect(shown(page)).toHaveText('Automations');
     await expect(listed(page, 'Automations')).toHaveAttribute('aria-current', 'step');
     await expect(checked(page)).toHaveText([titles[0], titles[1], 'Automations']);
-    // The arrow keys step too.
-    await page.keyboard.press('ArrowLeft');
-    await expect(shown(page)).toHaveText('Open on another device');
+    // The arrow keys step too (Automations comes before Projects).
     await page.keyboard.press('ArrowRight');
+    await expect(shown(page)).toHaveText('Projects');
+    await page.keyboard.press('ArrowLeft');
     await expect(shown(page)).toHaveText('Automations');
 
-    // The last topic finishes it (Customize settings, with links to Tool library and Runtime limits).
+    // The last topic finishes it (Labs, right after Customize settings).
     await listed(page, titles.at(-1)!).click();
-    await expect(tour(page).getByRole('link', { name: 'Open Tool library' })).toHaveAttribute('href', '#/settings/tools');
-    await expect(tour(page).getByRole('link', { name: 'Open Runtime limits' })).toHaveAttribute('href', '#/settings/limits');
+    await expect(tour(page).getByRole('link', { name: 'Open Labs' })).toHaveAttribute('href', '#/settings/labs');
     await expect(tour(page).getByRole('button', { name: 'Next' })).toHaveCount(0);
     await tour(page).getByRole('button', { name: 'Done' }).click();
     await expect(tour(page)).toBeHidden();
@@ -212,6 +211,12 @@ test.describe('the guided tour', () => {
     await expect(shown(page)).toHaveText('Get a member ready');
     await expect(tour(page)).toContainText('The lead member keeps long-term memory, suggests topics and has its own agent config.');
     await expect(tour(page)).toContainText('Search settings finds any setting.');
+    // Apps & scenario kits sits right under Get a member ready and updated since version 47.
+    await expect(listed(page, 'Apps & scenario kits')).toContainText('Updated');
+    await tour(page).getByRole('button', { name: 'Next' }).click();
+    await expect(shown(page)).toHaveText('Apps & scenario kits');
+    await expect(tour(page)).toContainText('Apply vetted offline skills, official HTTPS MCPs and built-in apps by workflow');
+    await expect(tour(page).getByRole('link', { name: 'Open Tools' })).toHaveAttribute('href', /#\/settings\/apps$/);
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('Start a chat');
     await expect(tour(page)).toContainText('cap a member read-only in Team settings');
@@ -223,9 +228,8 @@ test.describe('the guided tour', () => {
     await expect(listed(page, 'Labs')).not.toContainText('Updated');
     // Projects are new since then: unread, not updated.
     await expect(listed(page, 'Projects')).not.toContainText('Updated');
-    // The chat's computer is new since then: unread, not updated; the apps topic, now with the tool library, updated.
+    // The chat's computer is new since then: unread, not updated.
     await expect(listed(page, 'Computer')).not.toContainText('Updated');
-    await expect(listed(page, 'Common apps')).toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(tour(page)).toContainText('click Search to jump to waiting, new-reply or active chats.');
     await expect(tour(page)).toContainText('Long commands run as jobs that wake members.');
@@ -238,9 +242,6 @@ test.describe('the guided tour', () => {
     await listed(page, 'Views & app previews').click();
     await expect(tour(page)).toContainText('interactive views, SVGs, diagrams, and live app previews');
     await expect(tour(page)).toContainText('open previews refresh automatically');
-    await listed(page, 'Common apps').click();
-    await expect(tour(page)).toContainText('Add MCP servers, skills and memory in the tool library under Advanced.');
-    await expect(tour(page).getByRole('link', { name: 'Open Apps' })).toHaveAttribute('href', /#\/settings\/apps$/);
     await listed(page, 'Computer').click();
     await expect(tour(page)).toContainText('take control any time');
     // Settings' Computer (Cua) row itself, not only its card.
@@ -310,7 +311,7 @@ test.describe('the guided tour', () => {
 
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     await replayTour(page);
-    await listed(page, 'Open on another device').click();
+    await listed(page, 'Connect other devices').click();
     await tour(page).getByRole('link', { name: 'Open on another device' }).click();
     await expect(tour(page)).toBeHidden();
     await expect(page).toHaveURL(/#\/settings\/home-screen$/);

@@ -23,18 +23,20 @@ withClis('codex', 'grok');
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-test('Common apps is in Apps and the tool library in Advanced, each at its own address, a draft kept while another category shows', async ({
+test('Recommended kits, Common apps, and Tool library sit together in Tools, each at its own address, a draft kept while another category shows', async ({
   page,
   relay,
 }) => {
   await page.goto(relay.base + '/#/settings');
   const nav = page.getByRole('navigation', { name: 'Settings categories' });
   const category = (name: string) => nav.getByRole('link', { name, exact: true });
-  await category('Apps').click();
+  await category('Tools').click();
   await expect(page).toHaveURL(/#\/settings\/apps$/);
-  await expect(category('Apps')).toHaveAttribute('aria-current', 'page');
+  await expect(category('Tools')).toHaveAttribute('aria-current', 'page');
+  await expect(page.locator('#recommended-tools')).toBeVisible();
   const card = page.getByRole('region', { name: 'Common apps' });
   await expect(card).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Tool library' })).toBeVisible();
   const rows = card.locator('.common-apps .app-row');
   await expect(rows).toHaveCount(11);
   const groups = card.locator('.common-apps > section');
@@ -57,22 +59,22 @@ test('Common apps is in Apps and the tool library in Advanced, each at its own a
     await expect(rows.and(page.getByRole('listitem', { name, exact: true })).locator('.app-chat-access')).toHaveCount(0);
   }
 
-  // The tool library, under Advanced: a draft there stays while Apps shows, and Back returns to it.
+  // The tool library, also under Tools: a draft there stays while Advanced shows, and Back returns to it.
   await page.goto(relay.base + '/#/settings/tools');
-  await expect(category('Advanced')).toHaveAttribute('aria-current', 'page');
+  await expect(category('Tools')).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#settings-tools .app-chat-access')).toHaveCount(0);
   const memory = await openToolCategory(page, 'Memory');
   const field = memory.getByRole('textbox', { name: 'Memory: All members' });
   await field.fill('Unfinished draft');
-  await category('Apps').click();
-  await expect(page).toHaveURL(/#\/settings\/apps$/);
+  await category('Advanced').click();
+  await expect(page).toHaveURL(/#\/settings\/advanced$/);
   await expect(field).toBeHidden();
   await page.goBack();
   await expect(page).toHaveURL(/#\/settings\/tools$/);
   await expect(field).toHaveValue('Unfinished draft');
   await page.reload();
   await expect(page.getByRole('region', { name: 'Tool library' })).toBeInViewport();
-  await expect(category('Advanced')).toHaveAttribute('aria-current', 'page');
+  await expect(category('Tools')).toHaveAttribute('aria-current', 'page');
 });
 
 test('each row of Apps and tools has an address of its own, which opens it in its category at the top of the view', async ({
@@ -125,7 +127,7 @@ test('each row of Apps and tools has an address of its own, which opens it in it
   for (const item of [...APPS_ITEMS, ...LIBRARY_ITEMS]) {
     await page.evaluate((hash) => (location.hash = hash), itemHref(item));
     const apps = itemTab(item) === 'apps';
-    await expect(nav.getByRole('link', { name: apps ? 'Apps' : 'Advanced', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(nav.getByRole('link', { name: 'Tools', exact: true })).toHaveAttribute('aria-current', 'page');
     const row = apps
       ? page.locator('#settings-apps').getByRole('listitem', { name: names[item], exact: true })
       : page.locator('#settings-tools .library-category').and(page.getByRole('group', { name: names[item], exact: true }));
@@ -138,7 +140,7 @@ test('each row of Apps and tools has an address of its own, which opens it in it
   }
   // A row this version does not have: the card in its category, nothing opened.
   await page.evaluate(() => (location.hash = '#/settings/tools/nope'));
-  await expect(nav.getByRole('link', { name: 'Advanced', exact: true })).toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('link', { name: 'Tools', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('#settings-tools')).toBeInViewport();
 });
 
@@ -459,7 +461,7 @@ test.describe('settings', () => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const nav = page.getByRole('navigation', { name: 'Settings categories' });
     const category = (name: string) => nav.getByRole('link', { name, exact: true });
-    await expect(nav.getByRole('link')).toHaveText(['Members', 'Teams', 'Apps', 'Notifications', 'Appearance', 'Advanced']);
+    await expect(nav.getByRole('link')).toHaveText(['Members', 'Teams', 'Tools', 'Notifications', 'Appearance', 'Advanced']);
     // Members first: the members who can start, then the lead member.
     await expect(category('Members')).toHaveAttribute('aria-current', 'page');
     const members = page.getByRole('region', { name: 'Members', exact: true });
@@ -491,7 +493,7 @@ test.describe('settings', () => {
     await expect(category('Advanced')).toBeInViewport();
     // Each category, picked with the page scrolled down, shows from its top: its name and first sentence in
     // view (Apps and Notifications too, whose address is also their first card's).
-    for (const name of ['Teams', 'Apps', 'Notifications', 'Appearance', 'Members', 'Advanced']) {
+    for (const name of ['Teams', 'Tools', 'Notifications', 'Appearance', 'Members', 'Advanced']) {
       await page.locator('.settings-page').evaluate((el) => el.scrollTo(0, el.scrollHeight));
       await category(name).click();
       await expect(category(name)).toHaveAttribute('aria-current', 'page');
@@ -572,7 +574,7 @@ test.describe('settings', () => {
     await expect(page.locator('#settings-templates .preset-card', { hasText: '三方辯論' })).toBeVisible();
     await page.reload();
     await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
-    await expect(nav.getByRole('link')).toHaveText(['成員', '團隊', 'App 連線', '通知', '外觀', '進階']);
+    await expect(nav.getByRole('link')).toHaveText(['成員', '團隊', '工具', '通知', '外觀', '進階']);
     await page.goto(relay.base + '/#/settings/backends');
     const title = page.locator('#settings-backends .section-title');
     await expect(title).toHaveAccessibleName('模型連線');
@@ -585,7 +587,7 @@ test.describe('settings', () => {
     await expect(page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link')).toHaveText([
       'Members',
       'Teams',
-      'Apps',
+      'Tools',
       'Notifications',
       'Appearance',
       'Advanced',

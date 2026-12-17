@@ -53,21 +53,26 @@ import { useLimits } from '../limits';
 import { scrollInContainer } from '../scroll';
 import { setThemeChoice, THEMES, useThemeChoice } from '../theme';
 import {
+  RECOMMENDED_TOOLS_ANCHOR,
   SETTINGS_CATEGORIES,
   categoryOf,
   isCategory,
   markCard,
   openAnchor,
   openItem,
+  peekPendingAnchor,
+  revealAnchor,
   scrollToSection,
   sectionId,
   hashFor,
   settingsHref,
+  takePendingAnchor,
   type SettingsCategory,
   type SettingsItem,
   type SettingsSection,
   type SettingsReturn,
 } from '../route';
+import type { ReportKind } from '../report';
 import { hasNativePanel, hasSubagents } from '../native';
 import {
   LEAD_ROWS,
@@ -109,6 +114,8 @@ import { SharesCard } from './SharesSettings';
 import { SuggestionsSection } from './SuggestionsSection';
 import { PublishCard } from './PublishSettings';
 import { HandoffsCard } from './HandoffsSettings';
+import { AccountSignInProvider } from './OAuthAccounts';
+import { RecommendedTools } from './RecommendedTools';
 import { TemplateLibrary } from './TemplateLibrary';
 import { LibraryCategory, ToolsCard, useToolLibrary } from './ToolsSettings';
 import { VersionCard } from './VersionSettings';
@@ -127,6 +134,9 @@ interface Props {
   catalog: ProviderModels[];
   refreshProviders: (force?: boolean) => Promise<void>;
   onShowTour: () => void;
+  offerKitSetup?: boolean;
+  onCompleteKitSetup?: () => void;
+  onOpenReport?: (kind?: ReportKind) => void;
   /** This version and the desktop app's updates (undefined until the server answered). */
   update?: UpdateStatus;
   /** Has the desktop app check GitHub for a new version now. */
@@ -169,6 +179,9 @@ export function SettingsPage({
   catalog,
   refreshProviders,
   onShowTour,
+  offerKitSetup,
+  onCompleteKitSetup,
+  onOpenReport,
   update,
   onCheckUpdate,
   onInstallUpdate,
@@ -251,8 +264,8 @@ export function SettingsPage({
   }, [section, item, landing?.key]);
   useEffect(() => {
     const scroller = document.querySelector<HTMLElement>('.settings-page');
-    /** A search result's folded row with no link of its own, and whether the card it leads to takes the focus. */
-    const anchor = landing?.entry.anchor;
+    /** A search result's or tour link's folded row with no address of its own, and whether the card it leads to takes the focus. */
+    const anchor = landing?.entry.anchor ?? peekPendingAnchor() ?? undefined;
     const mark = Boolean(landing && !item && !anchor);
     // A row of Apps and tools goes on to the row, and so does a search result's row in it (the sign-in
     // settings); a category alone stays at its top (above).
@@ -278,7 +291,10 @@ export function SettingsPage({
       const card = document.getElementById(sectionId(section!));
       if (!card) return;
       if (item && !row) row = openItem(item);
-      if (anchor && !row) row = openAnchor(anchor);
+      if (anchor && !row) {
+        row = openAnchor(anchor);
+        if (row && !landing?.entry.anchor) takePendingAnchor(anchor);
+      }
       if (mark && !marked) {
         marked = true;
         markCard(card);
@@ -516,6 +532,8 @@ export function SettingsPage({
                 ready={ready}
                 adding={addOpen}
                 onAdd={() => setAdding(!addOpen)}
+                offerKitSetup={offerKitSetup}
+                onSkipKitSetup={onCompleteKitSetup}
               />
               {settings && leadShown && (
                 <LeadCard
@@ -578,7 +596,19 @@ export function SettingsPage({
             </CategoryPanel>
 
             <CategoryPanel category="apps" shown={shownCategory}>
-              <ToolsCard part="apps" tools={tools} activeApps={section === 'apps'} settings={settings} />
+              <AccountSignInProvider>
+                <RecommendedTools
+                  lib={tools.lib}
+                  onLibraryChanged={tools.setLib}
+                  autoExpand={section === 'apps' && !item}
+                  onboarding={offerKitSetup}
+                  onCompleteOnboarding={onCompleteKitSetup}
+                  onSuggest={onOpenReport ? () => onOpenReport('idea') : undefined}
+                  selectedKitRequest={landing?.entry.kit ? { kit: landing.entry.kit, key: landing.key } : undefined}
+                />
+                <ToolsCard part="apps" tools={tools} activeApps={section === 'apps'} settings={settings} />
+                <ToolsCard part="tools" tools={tools} activeApps={false} settings={settings} />
+              </AccountSignInProvider>
             </CategoryPanel>
 
             <CategoryPanel category="notifications" shown={shownCategory}>
@@ -658,7 +688,6 @@ export function SettingsPage({
 
               <VoiceCard refreshKey={backendsTick} active={category === 'advanced'} />
 
-              <ToolsCard part="tools" tools={tools} activeApps={false} settings={settings} />
               <SandboxSetupCard />
               <LimitsCard />
               <HandoffsCard />
@@ -740,12 +769,16 @@ function MembersOverview({
   ready,
   adding,
   onAdd,
+  offerKitSetup,
+  onSkipKitSetup,
 }: {
   providers: ProviderStatus[];
   installs: CliInstallView[];
   ready: Set<Provider>;
   adding: boolean;
   onAdd: () => void;
+  offerKitSetup?: boolean;
+  onSkipKitSetup?: () => void;
 }) {
   const t = useT();
   const a = t.settings.assistants;
@@ -804,6 +837,23 @@ function MembersOverview({
             </li>
           ))}
         </ul>
+      )}
+      {!checking && readyStates.length > 0 && offerKitSetup && (
+        <div className="overview-next-step">
+          <p className="small">{t.tools.recommendations.onboarding.memberNextHint}</p>
+          <div className="overview-next-step-actions">
+            <a
+              className="primary small-button button-link"
+              href={settingsHref('apps')}
+              onClick={() => revealAnchor(RECOMMENDED_TOOLS_ANCHOR)}
+            >
+              {t.tools.recommendations.onboarding.memberNextAction}
+            </a>
+            <a className="link-button small-button" href={hashFor({ page: 'new' })} onClick={onSkipKitSetup}>
+              {t.tools.recommendations.onboarding.memberSkipAsk}
+            </a>
+          </div>
+        </div>
       )}
       {!checking && others.length > 0 && (
         <>

@@ -394,7 +394,7 @@ export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
 
 /**
  * The gateway's groups: the tool groups the user gives to CLIs, `jobs` (background job tools, while
- * Settings → Advanced → Tool library has them on and the member may edit files), `meeting` (local meeting
+ * Settings → Tools → Tool library has them on and the member may edit files), `meeting` (local meeting
  * notes transcript tool), and `preview` (read-only observation of this conversation's app preview).
  */
 export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview';
@@ -644,6 +644,11 @@ export interface McpServerView {
    */
   providers: Provider[];
   /**
+   * On-demand mode: kept in the tool library with no default CLIs so it costs zero tokens on unrelated
+   * chats, and the lead agent may attach it per member when a task matches.
+   */
+  onDemand?: boolean;
+  /**
    * An HTTP server's own sign-in (MCP's authorization, OAuth), once it signed in: `signed-in` (since
    * `signedInAt`), or `reauth`, its sign-in no longer works (`error`: why): sign in again. Never a token.
    */
@@ -667,6 +672,8 @@ export interface McpServerUpdate {
   headers?: { name: string; value?: string }[];
   /** Absent: every CLI. */
   providers?: Provider[];
+  /** When true (and providers is empty), the lead agent may attach this server on demand per task. */
+  onDemand?: boolean;
   /** When renaming: the server's current name (its stored values carry over). */
   previousName?: string;
 }
@@ -678,6 +685,8 @@ export interface SkillView {
   description: string;
   /** As for MCP servers: the CLIs whose agents get it by default. */
   providers: Provider[];
+  /** When true (and providers is empty), the lead agent may attach this skill on demand per task. */
+  onDemand?: boolean;
   /** Why agents cannot use it right now (no SKILL.md, a name another skill has). */
   problem?: string;
 }
@@ -821,7 +830,9 @@ export interface ToolLibraryView {
   mcpServers: McpServerView[];
   skills: SkillView[];
   /** Harness Relay's own tool groups and the CLIs whose agents get each (none at first). */
-  relayTools: { group: RelayToolGroup; providers: Provider[] }[];
+  relayTools: { group: RelayToolGroup; providers: Provider[]; onDemand?: boolean }[];
+  /** Catalog recommendation item IDs the user explicitly disabled (hidden from Auto Team proposals). */
+  disabledRecommendations?: string[];
   /**
    * Whether this server can give agents its own tools: it needs a Node.js to run the gateway's MCP
    * server with (the desktop app's runtime is not one).
@@ -844,13 +855,206 @@ export interface ToolLibraryView {
 
 export interface ToolLibraryUpdate {
   /** The whole list, replacing the current one. A folder of skills adds each skill in it. */
-  skills?: { path: string; providers?: Provider[] }[];
+  skills?: { path: string; providers?: Provider[]; onDemand?: boolean }[];
   /** The CLIs whose agents get each of Harness Relay's tool groups named. */
   relayTools?: Partial<Record<RelayToolGroup, Provider[]>>;
+  /** On-demand flag for Harness Relay's own tool groups (true = lead agent may attach per task). */
+  relayToolsOnDemand?: Partial<Record<RelayToolGroup, boolean>>;
   /** The parts to change. */
   memory?: Partial<Record<MemoryScope, string>>;
   /** The browser the browser tools start: its executable, a full path to a file; empty for none (found by itself). */
   browser?: string;
+}
+
+// --- Recommended scenario tool kits & dynamic recommendations -----------------------------------
+
+export type ScenarioKitId =
+  | 'engineering'
+  | 'product-design'
+  | 'marketing-research'
+  | 'deep-research'
+  | 'data-analytics'
+  | 'finance-legal'
+  | 'investing-research'
+  | 'client-ops'
+  | 'hr-recruiting'
+  | 'game-dev'
+  | 'hardware-design';
+
+export type RecommendedToolKind = 'skill' | 'mcp' | 'relay' | 'cli';
+export type RecommendedToolAuth = 'none' | 'oauth' | 'connection';
+export type RecommendedApplyMode = 'on-demand' | 'always';
+export type RecommendedToolStatus =
+  'not-applied' | 'on-demand' | 'always' | 'needs-signin' | 'needs-connection' | 'installed' | 'not-installed' | 'disabled';
+export type RecommendedCliSandbox = 'sandbox-ok' | 'device-or-daemon';
+
+export interface RecommendedSkillSource {
+  repo: string;
+  path: string;
+  commit: string;
+  license: 'MIT' | 'Apache-2.0';
+}
+
+/** Bundled offline zero-dependency Node.js 24 script template paired with a skill (saved as a pinned fixed command). */
+export interface RecommendedCommandTemplate {
+  /** Fixed command name saved in HandoffStore (e.g. 'reconcile-csv'). */
+  name: string;
+  /** Safe basename inside `<folder>/.relay-scripts/` ending in `.mjs`. */
+  fileName: string;
+  /** Exact fixed command line run in Harness Relay's own sandbox (`node .relay-scripts/<fileName>`). */
+  command: string;
+  /** Allowed network hosts — always empty for bundled offline script templates. */
+  hosts: string[];
+  /** Required secret names — always empty for bundled offline script templates. */
+  secrets: string[];
+}
+
+export interface RecommendedCommandTemplatePreview extends RecommendedCommandTemplate {
+  /** Human description shown when saved as a fixed command. */
+  description: string;
+  /** Full read-only offline `.mjs` script source code for inspection before saving. */
+  content: string;
+}
+
+export interface SaveRecommendedCommandRequest {
+  itemId: string;
+  folder: string;
+}
+
+export interface SaveRecommendedCommandResult {
+  command: FixedCommand;
+  scriptPath: string;
+  created: boolean;
+}
+
+export interface RecommendedToolView {
+  id: string;
+  kind: RecommendedToolKind;
+  /** Skill slug, MCP server slug, built-in relay group name, or official CLI slug. */
+  slug: string;
+  kits: ScenarioKitId[];
+  auth: RecommendedToolAuth;
+  /** Official vendor/maintainer name for remote HTTPS MCP servers or official CLIs. */
+  officialBy?: string;
+  /** Endpoint URL for remote HTTPS MCP servers. */
+  url?: string;
+  /** Official APP_SERVERS key for OAuth MCP servers. */
+  app?: keyof typeof import('./apps').APP_SERVERS;
+  /** Public read-only MCP server (no mutation tools). */
+  readOnly?: true;
+  /** Upstream open-source provenance when adapted from a permissively-licensed repo; omitted for first-party skills. */
+  source?: RecommendedSkillSource;
+  /** Optional bundled offline pinned fixed-command template paired with a skill (never materialized automatically). */
+  commandTemplate?: RecommendedCommandTemplate;
+  /** Built-in relay tool group name when kind === 'relay'. */
+  group?: RelayToolGroup;
+  /** Executable name probed via findOnPath() when kind === 'cli'. */
+  binary?: string;
+  /** Official HTTPS installation/docs link when kind === 'cli'. */
+  docsUrl?: string;
+  /** Read-only official install command hint shown to the user when kind === 'cli' (never auto-executed). */
+  installHint?: string;
+  /** Sandbox execution compatibility note when kind === 'cli'. */
+  sandboxNote?: RecommendedCliSandbox;
+  /** Whether Harness Relay supports one-click isolated install for this CLI on this system. */
+  cliCanInstall?: boolean;
+  /** Whether this CLI is installed in Harness Relay's private clis/ folder (eligible for one-click remove). */
+  cliManaged?: boolean;
+  /** Pinned official version installed by Harness Relay's one-click installer when available. */
+  cliVersion?: string;
+  /** Live status in this installation. */
+  status: RecommendedToolStatus;
+  /** Saved MCP server name when applied (used for inline sign-in / management). */
+  serverName?: string;
+  /** Saved skill folder path when materialized & applied. */
+  skillPath?: string;
+  /** Whether the underlying relay app connection (or browser binary) is ready right now. */
+  connected?: boolean;
+}
+
+export interface ScenarioKitView {
+  id: ScenarioKitId;
+  useCases: string[];
+  items: string[];
+}
+
+export interface RecommendationsView {
+  kits: ScenarioKitView[];
+  items: RecommendedToolView[];
+  disabled: string[];
+}
+
+export interface RecommendationApplyRequest {
+  itemIds: string[];
+  mode: RecommendedApplyMode;
+  providers?: Provider[];
+}
+
+export interface RecommendationApplyResult {
+  library: ToolLibraryView;
+  recommendations: RecommendationsView;
+  applied: string[];
+  needsSignIn: string[];
+  needsConnection: string[];
+}
+
+export interface RecommendationDisableRequest {
+  itemId: string;
+  disabled: boolean;
+}
+
+export interface SkillPreview {
+  name: string;
+  content: string;
+  path?: string;
+  /** Matched catalog recommendation id (e.g. `skill:ledger-reconciliation`) when this skill comes from the curated catalog. */
+  itemId?: string;
+  /** True when a materialized recommended skill on disk differs from the bundled version. */
+  customized?: boolean;
+  /** True when this skill is registered in the Tool Library and its SKILL.md is a writable regular file (no symlinks). */
+  editable?: boolean;
+  /** True when this registered skill matches a bundled recommended skill and has been customized, so it can be reset. */
+  canReset?: boolean;
+  /** Upstream provenance when adapted from a permissively-licensed repo; omitted for first-party or custom local skills. */
+  source?: RecommendedSkillSource;
+  /** Optional bundled offline pinned fixed-command template paired with this skill (inspectable & saveable on click). */
+  commandTemplate?: RecommendedCommandTemplatePreview;
+}
+
+export interface SkillContentUpdateRequest {
+  path: string;
+  content: string;
+}
+
+export interface SkillContentUpdateResult {
+  preview: SkillPreview;
+  library: ToolLibraryView;
+}
+
+/** An on-demand tool library item that the lead agent attached to specific planned members. */
+export interface PlanAttachedTool {
+  /** Human-readable name (e.g. `skill:contract-redline`, `mcp:context7`, `relay:browser`). */
+  name: string;
+  kind: RecommendedToolKind;
+  members: string[];
+}
+
+/** A catalog tool not yet in the tool library that the lead agent suggests applying for this task. */
+export interface PlanRecommendedTool {
+  id: string;
+  kind: RecommendedToolKind;
+  slug: string;
+  members: string[];
+  reason: string;
+  auth: RecommendedToolAuth;
+  /** Official vendor name for remote MCP servers. */
+  officialBy?: string;
+  /** Endpoint URL for remote MCP servers. */
+  url?: string;
+  /** Set once applied from this plan card. */
+  appliedAt?: number;
+  /** Set when skipped or dismissed on this plan card. */
+  skipped?: boolean;
 }
 
 // --- Long-term memory: notes the agents keep across conversations ----------------------------
@@ -2595,6 +2799,10 @@ export interface TeamPlan {
   agents?: AgentConfig[];
   /** For a message sent with several skills: which member uses each, as the lead member said (`SkillUse`). */
   skills?: PlanSkill[];
+  /** On-demand library tools the lead agent attached to specific members for this task. */
+  attachedTools?: PlanAttachedTool[];
+  /** Unapplied catalog tools the lead agent suggests applying for this task (never silently installed). */
+  recommendedTools?: PlanRecommendedTool[];
   /** Set once the user saved a custom team as a template. */
   savedPresetId?: string;
   /**
@@ -3317,7 +3525,7 @@ export type MessagePart =
       ended?: HandoverEnded;
     }
   /**
-   * A background job the turn started (`job_start`, Settings → Advanced → Tool library): its command, run apart
+   * A background job the turn started (`job_start`, Settings → Tools → Tool library): its command, run apart
    * from the turn by Harness Relay (`src/server/jobs.ts`), and where it stands. Updated as it runs and
    * once it ended; Stop on its card ends it. `woke`: what became of the team once it ended.
    */
@@ -6541,7 +6749,7 @@ export interface LabsView extends Omit<LabSettings, 'decision'> {
 }
 
 /**
- * Settings → Advanced → Tool library → Background jobs (`GET`/`PUT /api/jobs/settings`): whether members of a
+ * Settings → Tools → Tool library → Background jobs (`GET`/`PUT /api/jobs/settings`): whether members of a
  * chat that may edit files can start a long command that goes on after their turn, and are woken when it ends.
  */
 export interface JobsSettingsView {
@@ -6553,7 +6761,7 @@ export interface JobsSettingsView {
 }
 
 /**
- * Settings → Advanced → Tool library → Interactive replies (`GET`/`PUT /api/generative-ui/settings`):
+ * Settings → Tools → Tool library → Interactive replies (`GET`/`PUT /api/generative-ui/settings`):
  * whether agents may return interactive native UI cards (`relay-ui`) and sandboxed canvases (`relay-html`).
  * On by default unless turned off there or by `RELAY_GENERATIVE_UI=off`.
  */

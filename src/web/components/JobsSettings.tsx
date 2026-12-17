@@ -6,7 +6,7 @@ import { useLimits } from '../limits';
 import { LibraryCategory } from './ToolsSettings';
 
 /**
- * Settings → Advanced → Tool library → Background jobs (`src/server/jobs.ts`), a row of its own with its own link
+ * Settings → Tools → Tool library → Background jobs (`src/server/jobs.ts`), a row of its own with its own link
  * (#/settings/tools/jobs): whether members of a chat that may edit files can start a long command that goes on after
  * their turn and wakes them when it ends. On by default; what it is good for, and what it costs with the limits the
  * server's environment sets (`useLimits()`). The row's own Save keeps the switch (`PUT /api/jobs/settings`).

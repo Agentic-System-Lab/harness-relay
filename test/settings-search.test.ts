@@ -15,7 +15,12 @@ import {
   settingsHref,
 } from '../src/web/route';
 import {
+  BACKENDS_ROWS,
+  HOME_SCREEN_ROWS,
+  LABS_ROWS,
   LEAD_ROWS,
+  SESSIONS_ROWS,
+  VOICE_DIARIZATION_ANCHOR,
   envAnchor,
   entryHref,
   entryShown,
@@ -25,6 +30,7 @@ import {
   settingsTerms,
   type SettingsEntry,
 } from '../src/web/settingsSearch';
+import { SCENARIO_KITS } from '../src/shared/recommendedTools';
 
 const entries = { en: settingsEntries(en), 'zh-TW': settingsEntries(zhTW) };
 const ids = (list: SettingsEntry[]) => list.map((e) => e.id);
@@ -47,6 +53,11 @@ describe('settings search: what it finds', () => {
       ).toHaveLength(1);
     for (const anchor of [
       ...Object.values(LEAD_ROWS),
+      ...Object.values(BACKENDS_ROWS),
+      ...Object.values(LABS_ROWS),
+      ...Object.values(SESSIONS_ROWS),
+      ...Object.values(HOME_SCREEN_ROWS),
+      VOICE_DIARIZATION_ANCHOR,
       ...PROVIDERS.filter((p) => !isOpenProvider(p)).map(envAnchor),
       OAUTH_SETTINGS,
       ...LIMIT_GROUPS.map((g) => limitGroupAnchor(g.id)),
@@ -55,6 +66,12 @@ describe('settings search: what it finds', () => {
         list.filter((e) => e.anchor === anchor),
         anchor,
       ).toHaveLength(1);
+    for (const kit of SCENARIO_KITS) {
+      expect(
+        list.filter((e) => e.id === `apps#recommended-kit:${kit.id}`),
+        kit.id,
+      ).toHaveLength(1);
+    }
     for (const p of PROVIDERS) expect(list.find((e) => e.id === p)?.title).toBe(PROVIDER_LABEL[p]);
   });
 
@@ -78,8 +95,8 @@ describe('settings search: what it finds', () => {
       }
     }
     const mail = entries.en.find((e) => e.id === 'mail')!;
-    expect(mail.where).toEqual(['Apps', 'Mail and calendar']);
-    expect(entries.en.find((e) => e.id === 'mcp')!.where).toEqual(['Advanced', 'Tool library']);
+    expect(mail.where).toEqual(['Tools', 'Mail and calendar']);
+    expect(entries.en.find((e) => e.id === 'mcp')!.where).toEqual(['Tools', 'Tool library']);
     expect(entries['zh-TW'].find((e) => e.id === 'lead#longTerm')!.where).toEqual(['成員', '首席成員']);
     expect(entries.en.find((e) => e.id === 'tour')?.first).toBeUndefined();
     expect(entries['zh-TW'].find((e) => e.id === 'tour')?.first).toBeUndefined();
@@ -136,6 +153,7 @@ describe('settings search: ranking', () => {
     expect(first('zh-TW', '密鑰')).toBe('handoffs');
     expect(first('en', 'deploy')).toBe('publish');
     expect(first('zh-TW', '手機')).toBe('home-screen');
+    expect(ids(searchSettings(entries['zh-TW'], '手機'))).toContain('home-screen');
     expect(first('en', 'onboarding')).toBe('tour');
     expect(first('en', 'cursor-agent')).toBe('cursor');
     expect(first('zh-TW', 'gemini')).toBe('antigravity');
@@ -203,15 +221,18 @@ describe('settings search: ranking', () => {
     // A category's name finds what it holds, after any name that matches.
     const advanced = ids(searchSettings(entries.en, 'advanced'));
     expect(advanced).toContain('labs');
-    expect(advanced).toContain('mcp');
+    expect(advanced).toContain('sandboxes');
     expect(advanced).not.toContain('theme');
+    const toolsCat = ids(searchSettings(entries.en, 'tools'));
+    expect(toolsCat).toContain('mcp');
   });
 
   it('counts the words every member card shares less than a card’s own: an update is the version’s first', () => {
     expect(first('en', 'update')).toBe('version');
     expect(first('zh-TW', '更新')).toBe('version');
     expect(ids(searchSettings(entries.en, 'update'))).toContain('claude');
-    expect(first('en', 'API key')).toBe('backends');
+    expect(first('en', 'API key')).toBe('backends#keys');
+    expect(ids(searchSettings(entries.en, 'API key'))).toContain('backends');
     // A member's own names still find it first.
     expect(first('en', 'anthropic')).toBe('claude');
   });
@@ -240,7 +261,8 @@ describe('settings search: ranking', () => {
 
   it('finds a word in the plural as its singular, and the words people use to sign in and for limits', () => {
     expect(first('en', 'models')).toBe('backends');
-    expect(first('en', 'endpoints')).toBe('backends');
+    expect(first('en', 'endpoints')).toBe('backends#endpoints');
+    expect(ids(searchSettings(entries.en, 'endpoints'))).toContain('backends');
     // As typed first: a plural that matches as it is keeps its own score.
     const exact = searchSettings(entries.en, 'servers');
     expect(exact[0]?.id).toBe('mcp');
@@ -269,6 +291,64 @@ describe('settings search: ranking', () => {
     expect(openIds).toEqual(['claude#limit', 'copilot#limit', 'opencode#limit', 'goose#limit']);
     const stepHits = ids(searchSettings(entries.en, 'steps per turn'));
     expect(stepHits).toContain('opencode#limit');
+  });
+
+  it('finds all Settings subheadings and every scenario kit, skill, and official MCP server in both languages', () => {
+    // Subheadings across Model connections, Labs, Sessions, Voice, and Phone/Home Screen.
+    expect(first('en', 'API keys for open-source members')).toBe('backends#keys');
+    expect(first('zh-TW', '開源成員的 API Key')).toBe('backends#keys');
+    expect(first('en', 'Custom endpoints')).toBe('backends#endpoints');
+    expect(first('zh-TW', '自訂端點')).toBe('backends#endpoints');
+    expect(first('en', 'Decision model')).toBe('labs#decision');
+    expect(first('zh-TW', '決策模型')).toBe('labs#decision');
+    expect(first('en', "How members use Harness Relay's tools")).toBe('labs#tools');
+    expect(first('zh-TW', '成員怎麼使用 Harness Relay 的工具')).toBe('labs#tools');
+    expect(first('en', 'Multi-speaker diarization')).toBe('voice#diarization');
+    expect(first('zh-TW', '多人語者區分')).toBe('voice#diarization');
+    expect(first('en', 'Add to Home Screen')).toBe('home-screen#install');
+    expect(first('zh-TW', '加入主畫面')).toBe('home-screen#install');
+    expect(first('en', 'Device notifications')).toBe('home-screen#notifications');
+    expect(first('zh-TW', '裝置通知')).toBe('home-screen#notifications');
+    expect(first('en', en.settings.agentHome)).toBe('sessions#home');
+    expect(first('zh-TW', zhTW.settings.agentHome)).toBe('sessions#home');
+    expect(first('en', en.settings.agentsView)).toBe('sessions#view');
+    expect(first('zh-TW', zhTW.settings.agentsView)).toBe('sessions#view');
+
+    // Scenario kits, bundled skills, official MCPs, and Suggest a tool shortcut.
+    expect(first('en', 'Data Engineering, BI & AI')).toBe('apps#recommended-kit:data-analytics');
+    expect(first('zh-TW', '資料工程、分析與 AI 建模')).toBe('apps#recommended-kit:data-analytics');
+    expect(first('zh-TW', '投資與市場研究')).toBe('apps#recommended-kit:investing-research');
+    expect(first('zh-TW', '招募與人資')).toBe('apps#recommended-kit:hr-recruiting');
+    expect(first('en', 'Game Dev & 3D Modeling')).toBe('apps#recommended-kit:game-dev');
+    expect(first('zh-TW', '遊戲開發與 3D 建模')).toBe('apps#recommended-kit:game-dev');
+    expect(first('en', 'Hardware Design & Embedded')).toBe('apps#recommended-kit:hardware-design');
+    expect(first('zh-TW', '硬體設計與嵌入式系統')).toBe('apps#recommended-kit:hardware-design');
+    expect(ids(searchSettings(entries.en, 'Figma'))).toContain('apps#recommended-kit:product-design');
+    expect(ids(searchSettings(entries.en, 'PostHog'))).toContain('apps#recommended-kit:data-analytics');
+    expect(ids(searchSettings(entries.en, 'Neon'))).toContain('apps#recommended-kit:data-analytics');
+    expect(ids(searchSettings(entries.en, 'dbt'))).toContain('apps#recommended-kit:data-analytics');
+    expect(ids(searchSettings(entries.en, 'Metabase'))).toContain('apps#recommended-kit:data-analytics');
+    expect(ids(searchSettings(entries.en, 'Dagster'))).toContain('apps#recommended-kit:data-analytics');
+    expect(ids(searchSettings(entries.en, 'uv'))).toContain('apps#recommended-kit:data-analytics');
+    expect(ids(searchSettings(entries.en, 'Greenhouse'))).toContain('apps#recommended-kit:hr-recruiting');
+    expect(ids(searchSettings(entries.en, 'Ramp'))).toContain('apps#recommended-kit:finance-legal');
+    expect(ids(searchSettings(entries.en, 'Klaviyo'))).toContain('apps#recommended-kit:marketing-research');
+    expect(ids(searchSettings(entries.en, 'Framer'))).toContain('apps#recommended-kit:product-design');
+    expect(ids(searchSettings(entries.en, 'Honeycomb'))).toContain('apps#recommended-kit:engineering');
+    expect(ids(searchSettings(entries.en, 'KiCad'))).toContain('apps#recommended-kit:hardware-design');
+    expect(ids(searchSettings(entries.en, 'Espressif'))).toContain('apps#recommended-kit:hardware-design');
+    expect(ids(searchSettings(entries.en, 'Microchip'))).toContain('apps#recommended-kit:hardware-design');
+    expect(ids(searchSettings(entries.en, 'Quartr'))).toContain('apps#recommended-kit:investing-research');
+    expect(ids(searchSettings(entries.en, 'Meshy'))).toContain('apps#recommended-kit:game-dev');
+    expect(ids(searchSettings(entries.en, '3d-retopology-uv'))).toContain('apps#recommended-kit:game-dev');
+    expect(ids(searchSettings(entries.en, 'Unity'))).toContain('apps#recommended-kit:game-dev');
+    expect(ids(searchSettings(entries.en, 'Blender'))).toContain('apps#recommended-kit:game-dev');
+    expect(ids(searchSettings(entries.en, 'Expo'))).toContain('apps#recommended-kit:engineering');
+    expect(ids(searchSettings(entries.en, 'BrowserStack'))).toContain('apps#recommended-kit:engineering');
+    expect(ids(searchSettings(entries.en, 'RevenueCat'))).toContain('apps#recommended-kit:engineering');
+    expect(ids(searchSettings(entries.en, 'DuckDB'))).toContain('apps#recommended-kit:data-analytics');
+    expect(ids(searchSettings(entries.en, 'FFmpeg'))).toContain('apps#recommended-kit:marketing-research');
+    expect(ids(searchSettings(entries['zh-TW'], '建議工具或情境'))).toContain('apps#recommended');
   });
 });
 

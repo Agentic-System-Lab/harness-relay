@@ -223,7 +223,7 @@ The [computer](user-guide.md#the-chats-computer-cua) is a Linux desktop the agen
    docker compose -f compose.yaml -f compose.computer.yaml up -d
    ```
 
-3. Harness Relay still needs Cua's program, which drives the desktop: install it in **Settings → Apps → Development and browsing → Computer (Cua)** (the offline image comes with it), and choose there the members that may use the computer.
+3. Harness Relay still needs Cua's program, which drives the desktop: install it in **Settings → Tools → Development and browsing → Computer (Cua)** (the offline image comes with it), and choose there the members that may use the computer.
 
 Settings' Computer (Cua) row then names **The computer beside Harness Relay** and its address, without a desktop image to download or a computer per folder, and **Check the connection** says whether it answers. In a chat's computer panel it is **Connect** and **Disconnect** rather than Start and Turn off: Harness Relay only connects to it, and never makes, suspends or deletes it; Compose starts and stops it with Harness Relay. What differs from a computer per folder:
 

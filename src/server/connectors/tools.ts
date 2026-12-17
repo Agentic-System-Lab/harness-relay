@@ -91,7 +91,7 @@ function eventLine(e: CalendarEvent): string {
 
 export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): GatewayTool[] {
   const noMail = () => {
-    if (!store.hasMail()) return 'no mail account is set up (Settings → Apps → Mail)';
+    if (!store.hasMail()) return 'no mail account is set up (Settings → Tools → Mail)';
     // Every mail account is reached through a sign-in that needs renewing: none can be used until the user signs in again.
     const problems = store
       .mailAccounts()
@@ -99,7 +99,7 @@ export function connectorTools(store: ConnectorStore, oauth?: ConnectorOAuth): G
     return problems.every(Boolean) ? problems[0] : undefined;
   };
   const noCalendar = () => {
-    if (!store.hasCalendar()) return 'no calendar is set up (Settings → Apps → Calendar)';
+    if (!store.hasCalendar()) return 'no calendar is set up (Settings → Tools → Calendar)';
     // Every calendar is reached through a sign-in that needs renewing: none can be used until the user signs in again.
     const problems = store
       .calendarAccounts()

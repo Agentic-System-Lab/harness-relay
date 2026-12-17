@@ -3582,3 +3582,217 @@ law endpoint_context_warning_silent_when_supported:
 law endpoint_context_warning_silent_for_non_endpoint:
   for ign: Bool
   {Sec.endpoint_context_warning_shown(ign, False{}) == False{} : Bool}
+
+# --- 22. Curated Tool Recommendations, On-Demand Auto-Attach & No Auto-Upgrade ---
+
+law rec_unknown_never_proposed:
+  for applied: Bool
+  for disabled: Bool
+  {Feat.rec_can_propose(False{}, applied, disabled) == False{} : Bool}
+
+law rec_applied_never_proposed:
+  for in_cat: Bool
+  for disabled: Bool
+  {Feat.rec_can_propose(in_cat, True{}, disabled) == False{} : Bool}
+
+law rec_disabled_never_proposed:
+  for in_cat: Bool
+  for applied: Bool
+  {Feat.rec_can_propose(in_cat, applied, True{}) == False{} : Bool}
+
+law rec_autoconfirm_never_installs_unapplied:
+  for in_cat: Bool
+  for on_plan: Bool
+  for disabled: Bool
+  for user_sel: Bool
+  {Feat.rec_can_apply_on_plan(in_cat, on_plan, disabled, user_sel, True{}) == False{} : Bool}
+
+law rec_disabled_never_applied_by_plan:
+  for in_cat: Bool
+  for on_plan: Bool
+  for user_sel: Bool
+  for auto_c: Bool
+  {Feat.rec_can_apply_on_plan(in_cat, on_plan, True{}, user_sel, auto_c) == False{} : Bool}
+
+law rec_unselected_never_applied_by_plan:
+  for in_cat: Bool
+  for on_plan: Bool
+  for disabled: Bool
+  for auto_c: Bool
+  {Feat.rec_can_apply_on_plan(in_cat, on_plan, disabled, False{}, auto_c) == False{} : Bool}
+
+law rec_unknown_never_applied_by_plan:
+  for on_plan: Bool
+  for disabled: Bool
+  for user_sel: Bool
+  for auto_c: Bool
+  {Feat.rec_can_apply_on_plan(False{}, on_plan, disabled, user_sel, auto_c) == False{} : Bool}
+
+law rec_off_plan_never_applied_by_plan:
+  for in_cat: Bool
+  for disabled: Bool
+  for user_sel: Bool
+  for auto_c: Bool
+  {Feat.rec_can_apply_on_plan(in_cat, False{}, disabled, user_sel, auto_c) == False{} : Bool}
+
+law rec_skill_apply_never_overwrites_existing:
+  {Feat.rec_may_overwrite_skill(True{}) == False{} : Bool}
+
+law rec_ondemand_requires_library_membership:
+  for on_demand: Bool
+  for usable: Bool
+  {Feat.rec_can_attach_on_demand(False{}, on_demand, usable) == False{} : Bool}
+
+law rec_ondemand_requires_flag:
+  for in_lib: Bool
+  for usable: Bool
+  {Feat.rec_can_attach_on_demand(in_lib, False{}, usable) == False{} : Bool}
+
+law rec_ondemand_requires_usable:
+  for in_lib: Bool
+  for on_demand: Bool
+  {Feat.rec_can_attach_on_demand(in_lib, on_demand, False{}) == False{} : Bool}
+
+law rec_oauth_mcp_never_active_before_signin:
+  for unreadable: Bool
+  {Feat.rec_can_hand_catalog_mcp(True{}, False{}, unreadable) == False{} : Bool}
+
+law rec_mcp_never_handed_with_unreadable_secrets:
+  for is_oauth: Bool
+  for signed_in: Bool
+  {Feat.rec_can_hand_catalog_mcp(is_oauth, signed_in, True{}) == False{} : Bool}
+
+law rec_skill_edit_requires_registered:
+  for dir_ok: Bool
+  for file_ok: Bool
+  for valid: Bool
+  {Feat.rec_can_edit_library_skill(False{}, dir_ok, file_ok, valid) == False{} : Bool}
+
+law rec_skill_edit_refuses_symlink_dir:
+  for reg: Bool
+  for file_ok: Bool
+  for valid: Bool
+  {Feat.rec_can_edit_library_skill(reg, False{}, file_ok, valid) == False{} : Bool}
+
+law rec_skill_edit_refuses_symlink_file:
+  for reg: Bool
+  for dir_ok: Bool
+  for valid: Bool
+  {Feat.rec_can_edit_library_skill(reg, dir_ok, False{}, valid) == False{} : Bool}
+
+law rec_skill_edit_requires_valid_content:
+  for reg: Bool
+  for dir_ok: Bool
+  for file_ok: Bool
+  {Feat.rec_can_edit_library_skill(reg, dir_ok, file_ok, False{}) == False{} : Bool}
+
+law rec_cli_never_auto_installed:
+  for is_cli: Bool
+  {Feat.rec_can_auto_install_cli(is_cli) == False{} : Bool}
+
+law rec_script_requires_catalog:
+  for has_tpl: Bool
+  for user_ok: Bool
+  for dir_ok: Bool
+  for exists: Bool
+  for hosts_empty: Bool
+  {Feat.rec_can_materialize_script(False{}, has_tpl, user_ok, dir_ok, exists, hosts_empty) == False{} : Bool}
+
+law rec_script_requires_template:
+  for in_cat: Bool
+  for user_ok: Bool
+  for dir_ok: Bool
+  for exists: Bool
+  for hosts_empty: Bool
+  {Feat.rec_can_materialize_script(in_cat, False{}, user_ok, dir_ok, exists, hosts_empty) == False{} : Bool}
+
+law rec_script_requires_user_confirmation:
+  for in_cat: Bool
+  for has_tpl: Bool
+  for dir_ok: Bool
+  for exists: Bool
+  for hosts_empty: Bool
+  {Feat.rec_can_materialize_script(in_cat, has_tpl, False{}, dir_ok, exists, hosts_empty) == False{} : Bool}
+
+law rec_script_refuses_symlink_dir:
+  for in_cat: Bool
+  for has_tpl: Bool
+  for user_ok: Bool
+  for exists: Bool
+  for hosts_empty: Bool
+  {Feat.rec_can_materialize_script(in_cat, has_tpl, user_ok, False{}, exists, hosts_empty) == False{} : Bool}
+
+law rec_script_never_overwrites_existing:
+  for in_cat: Bool
+  for has_tpl: Bool
+  for user_ok: Bool
+  for dir_ok: Bool
+  for hosts_empty: Bool
+  {Feat.rec_can_materialize_script(in_cat, has_tpl, user_ok, dir_ok, True{}, hosts_empty) == False{} : Bool}
+
+law rec_script_requires_no_network_hosts:
+  for in_cat: Bool
+  for has_tpl: Bool
+  for user_ok: Bool
+  for dir_ok: Bool
+  for exists: Bool
+  {Feat.rec_can_materialize_script(in_cat, has_tpl, user_ok, dir_ok, exists, False{}) == False{} : Bool}
+
+law rec_cli_install_requires_catalog:
+  for is_cli: Bool
+  for has_recipe: Bool
+  for user_clicked: Bool
+  for disabled: Bool
+  {Feat.rec_can_install_cli(False{}, is_cli, has_recipe, user_clicked, disabled) == False{} : Bool}
+
+law rec_cli_install_requires_cli_kind:
+  for in_cat: Bool
+  for has_recipe: Bool
+  for user_clicked: Bool
+  for disabled: Bool
+  {Feat.rec_can_install_cli(in_cat, False{}, has_recipe, user_clicked, disabled) == False{} : Bool}
+
+law rec_cli_install_requires_recipe:
+  for in_cat: Bool
+  for is_cli: Bool
+  for user_clicked: Bool
+  for disabled: Bool
+  {Feat.rec_can_install_cli(in_cat, is_cli, False{}, user_clicked, disabled) == False{} : Bool}
+
+law rec_cli_install_requires_user_click:
+  for in_cat: Bool
+  for is_cli: Bool
+  for has_recipe: Bool
+  for disabled: Bool
+  {Feat.rec_can_install_cli(in_cat, is_cli, has_recipe, False{}, disabled) == False{} : Bool}
+
+law rec_cli_install_refuses_disabled:
+  for in_cat: Bool
+  for is_cli: Bool
+  for has_recipe: Bool
+  for user_clicked: Bool
+  {Feat.rec_can_install_cli(in_cat, is_cli, has_recipe, user_clicked, True{}) == False{} : Bool}
+
+law rec_cli_remove_requires_catalog:
+  for is_cli: Bool
+  for relay_managed: Bool
+  for user_clicked: Bool
+  {Feat.rec_can_remove_cli(False{}, is_cli, relay_managed, user_clicked) == False{} : Bool}
+
+law rec_cli_remove_requires_cli_kind:
+  for in_cat: Bool
+  for relay_managed: Bool
+  for user_clicked: Bool
+  {Feat.rec_can_remove_cli(in_cat, False{}, relay_managed, user_clicked) == False{} : Bool}
+
+law rec_cli_remove_requires_relay_managed:
+  for in_cat: Bool
+  for is_cli: Bool
+  for user_clicked: Bool
+  {Feat.rec_can_remove_cli(in_cat, is_cli, False{}, user_clicked) == False{} : Bool}
+
+law rec_cli_remove_requires_user_click:
+  for in_cat: Bool
+  for is_cli: Bool
+  for relay_managed: Bool
+  {Feat.rec_can_remove_cli(in_cat, is_cli, relay_managed, False{}) == False{} : Bool}

@@ -82,11 +82,13 @@ import {
 } from './update';
 import { useDialogsHeld, useDialogsOpen } from './components/useDialog';
 import { useSidebarDrawer } from './components/useSidebarDrawer';
-import { pendingTour } from './tour';
+import { type ReportKind } from './report';
+import { markKitsSetupDone, pendingTour, readGuide, readKitsSetupDone, shouldOfferKitSetup } from './tour';
 
 // Loaded when first opened, not with the page: Settings and its panels, and the guided tour.
 const SettingsPage = lazyPart(() => import('./components/SettingsPage').then((m) => m.SettingsPage));
 const Onboarding = lazyPart(() => import('./components/Onboarding').then((m) => m.Onboarding));
+const ReportDialog = lazyPart(() => import('./components/ReportDialog').then((m) => m.ReportDialog));
 const SandboxSetupDialog = lazyPart(() => import('./components/SandboxSetupDialog').then((m) => m.SandboxSetupDialog));
 const WithheldEnvDialog = lazyPart(() => import('./components/WithheldEnvDialog').then((m) => m.WithheldEnvDialog));
 const BranchDialog = lazyPart(() => import('./components/BranchDialog').then((m) => m.BranchDialog));
@@ -216,6 +218,13 @@ function RelayApp() {
   const [tourStart] = useState(pendingTour);
   const [tourOpen, setTourOpen] = useState(false);
   const [tourAsk, setTourAsk] = useState(tourStart === 'ask');
+  const [kitsSetupDone, setKitsSetupDone] = useState(readKitsSetupDone);
+  const completeKitSetup = useCallback(() => {
+    markKitsSetupDone();
+    setKitsSetupDone(true);
+  }, []);
+  const [reportOpen, setReportOpen] = useState<false | { kind?: ReportKind }>(false);
+  const openReport = useCallback((kind?: ReportKind) => setReportOpen({ kind }), []);
   const openTour = () => {
     setTourAsk(false);
     setTourOpen(true);
@@ -728,6 +737,11 @@ function RelayApp() {
     setEnvItems(undefined);
   };
 
+  const offerKitSetup = useMemo(
+    () => shouldOfferKitSetup(readGuide(), kitsSetupDone, conversations.length > 0),
+    [kitsSetupDone, conversations.length, tourOpen],
+  );
+
   return (
     <div className={`app ${sidebarOpen ? 'sidebar-open' : ''} ${collapsed ? 'sidebar-collapsed' : ''}`}>
       {branchSource && (
@@ -753,6 +767,7 @@ function RelayApp() {
         inbox={inbox}
         onOpenInbox={() => setInboxOpen(true)}
         onHome={() => setSidebarOpen(false)}
+        onOpenReport={() => openReport()}
         newGroupToken={newGroupToken}
         onNewMeeting={() => void startNewMeeting()}
         route={route}
@@ -816,6 +831,7 @@ function RelayApp() {
                 mobile={mobile}
                 waiting={conversations.find((c) => c.confirmTeam)}
                 welcome={tourStart === 'welcome' && !tourOpen ? { onTour: openTour } : undefined}
+                kitSetup={offerKitSetup ? { onSkip: completeKitSetup } : undefined}
                 // How many members can answer (undefined until the server said): none, and the first step is adding one.
                 members={providers.length ? providers.filter((p) => providerState(p) === 'ok').length : undefined}
                 onNewMeeting={() => void startNewMeeting()}
@@ -911,6 +927,9 @@ function RelayApp() {
                 catalog={catalog}
                 refreshProviders={refreshProviderInfo}
                 onShowTour={openTour}
+                offerKitSetup={offerKitSetup}
+                onCompleteKitSetup={completeKitSetup}
+                onOpenReport={openReport}
                 update={update}
                 onCheckUpdate={checkUpdate}
                 onInstallUpdate={installUpdate}
@@ -932,6 +951,11 @@ function RelayApp() {
       {tourOpen && (
         <Deferred onClose={closeTour}>
           <Onboarding onClose={closeTour} />
+        </Deferred>
+      )}
+      {reportOpen && (
+        <Deferred onClose={() => setReportOpen(false)}>
+          <ReportDialog providers={providers} initialKind={reportOpen.kind} onClose={() => setReportOpen(false)} />
         </Deferred>
       )}
       {tourAsk && !tourOpen && route.page === 'home' && <TourNudge onShow={openTour} onLater={() => setTourAsk(false)} />}

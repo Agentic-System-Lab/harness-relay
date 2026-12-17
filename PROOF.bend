@@ -4665,3 +4665,331 @@ def Laws.endpoint_context_warning_silent_for_non_endpoint(ign):
       {==}
     case True{}:
       {==}
+
+# --- 22. Curated Tool Recommendations, On-Demand Auto-Attach & No Auto-Upgrade ---
+
+def Laws.rec_unknown_never_proposed(applied, disabled):
+  {==}
+
+def Laws.rec_applied_never_proposed(in_cat, disabled):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_disabled_never_proposed(in_cat, applied):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match applied:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.rec_autoconfirm_never_installs_unapplied(in_cat, on_plan, disabled, user_sel):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match on_plan:
+        case False{}:
+          {==}
+        case True{}:
+          match disabled:
+            case False{}:
+              match user_sel:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case True{}:
+              {==}
+
+def Laws.rec_disabled_never_applied_by_plan(in_cat, on_plan, user_sel, auto_c):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match on_plan:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.rec_unselected_never_applied_by_plan(in_cat, on_plan, disabled, auto_c):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match on_plan:
+        case False{}:
+          {==}
+        case True{}:
+          match disabled:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+
+def Laws.rec_skill_apply_never_overwrites_existing():
+  {==}
+
+def Laws.rec_ondemand_requires_library_membership(on_demand, usable):
+  {==}
+
+def Laws.rec_ondemand_requires_flag(in_lib, usable):
+  match in_lib:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_unknown_never_applied_by_plan(on_plan, disabled, user_sel, auto_c):
+  {==}
+
+def Laws.rec_off_plan_never_applied_by_plan(in_cat, disabled, user_sel, auto_c):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_ondemand_requires_usable(in_lib, on_demand):
+  match in_lib:
+    case False{}:
+      {==}
+    case True{}:
+      match on_demand:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.rec_oauth_mcp_never_active_before_signin(unreadable):
+  {==}
+
+def Laws.rec_mcp_never_handed_with_unreadable_secrets(is_oauth, signed_in):
+  match is_oauth:
+    case False{}:
+      {==}
+    case True{}:
+      match signed_in:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.rec_skill_edit_requires_registered(dir_ok, file_ok, valid):
+  {==}
+
+def Laws.rec_skill_edit_refuses_symlink_dir(reg, file_ok, valid):
+  match reg:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_skill_edit_refuses_symlink_file(reg, dir_ok, valid):
+  match reg:
+    case False{}:
+      {==}
+    case True{}:
+      match dir_ok:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.rec_skill_edit_requires_valid_content(reg, dir_ok, file_ok):
+  match reg:
+    case False{}:
+      {==}
+    case True{}:
+      match dir_ok:
+        case False{}:
+          {==}
+        case True{}:
+          match file_ok:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+
+def Laws.rec_cli_never_auto_installed(is_cli):
+  match is_cli:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_script_requires_catalog(has_tpl, user_ok, dir_ok, exists, hosts_empty):
+  {==}
+
+def Laws.rec_script_requires_template(in_cat, user_ok, dir_ok, exists, hosts_empty):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_script_requires_user_confirmation(in_cat, has_tpl, dir_ok, exists, hosts_empty):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match has_tpl:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.rec_script_refuses_symlink_dir(in_cat, has_tpl, user_ok, exists, hosts_empty):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match has_tpl:
+        case False{}:
+          {==}
+        case True{}:
+          match user_ok:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+
+def Laws.rec_script_never_overwrites_existing(in_cat, has_tpl, user_ok, dir_ok, hosts_empty):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match has_tpl:
+        case False{}:
+          {==}
+        case True{}:
+          match user_ok:
+            case False{}:
+              {==}
+            case True{}:
+              match dir_ok:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+
+def Laws.rec_script_requires_no_network_hosts(in_cat, has_tpl, user_ok, dir_ok, exists):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match has_tpl:
+        case False{}:
+          {==}
+        case True{}:
+          match user_ok:
+            case False{}:
+              {==}
+            case True{}:
+              match dir_ok:
+                case False{}:
+                  {==}
+                case True{}:
+                  match exists:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      {==}
+
+def Laws.rec_cli_install_requires_catalog(is_cli, has_recipe, user_clicked, disabled):
+  {==}
+
+def Laws.rec_cli_install_requires_cli_kind(in_cat, has_recipe, user_clicked, disabled):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_cli_install_requires_recipe(in_cat, is_cli, user_clicked, disabled):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match is_cli:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.rec_cli_install_requires_user_click(in_cat, is_cli, has_recipe, disabled):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match is_cli:
+        case False{}:
+          {==}
+        case True{}:
+          match has_recipe:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+
+def Laws.rec_cli_install_refuses_disabled(in_cat, is_cli, has_recipe, user_clicked):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match is_cli:
+        case False{}:
+          {==}
+        case True{}:
+          match has_recipe:
+            case False{}:
+              {==}
+            case True{}:
+              match user_clicked:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+
+def Laws.rec_cli_remove_requires_catalog(is_cli, relay_managed, user_clicked):
+  {==}
+
+def Laws.rec_cli_remove_requires_cli_kind(in_cat, relay_managed, user_clicked):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_cli_remove_requires_relay_managed(in_cat, is_cli, user_clicked):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match is_cli:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.rec_cli_remove_requires_user_click(in_cat, is_cli, relay_managed):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match is_cli:
+        case False{}:
+          {==}
+        case True{}:
+          match relay_managed:
+            case False{}:
+              {==}
+            case True{}:
+              {==}

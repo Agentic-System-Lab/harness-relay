@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useT } from '../i18n';
-import { hashFor, itemHref, revealItem, scrollToSection, settingsHref, type SettingsItem, type SettingsSection } from '../route';
+import {
+  RECOMMENDED_TOOLS_ANCHOR,
+  hashFor,
+  itemHref,
+  revealAnchor,
+  revealItem,
+  scrollToSection,
+  settingsHref,
+  type SettingsItem,
+  type SettingsSection,
+} from '../route';
 import { changed, isRead, markRead, readGuide, TOUR_STEPS, unread, type GuideState, type TopicId } from '../tour';
 import { CheckIcon, ChevronIcon } from './icons';
 import { TourArt } from './TourArt';
@@ -10,6 +20,7 @@ export interface TopicLink {
   href: string;
   section?: SettingsSection;
   item?: SettingsItem;
+  anchor?: string;
 }
 
 /**
@@ -18,17 +29,17 @@ export interface TopicLink {
  */
 export const TOPIC_LINKS: Partial<Record<TopicId, TopicLink | readonly TopicLink[]>> = {
   agents: { href: settingsHref('overview'), section: 'overview' },
+  apps: { href: settingsHref('apps'), section: 'apps', anchor: RECOMMENDED_TOOLS_ANCHOR },
   chat: { href: hashFor({ page: 'new' }) },
   team: { href: itemHref('jobs'), item: 'jobs' },
-  phone: { href: settingsHref('home-screen'), section: 'home-screen' },
   automations: { href: hashFor({ page: 'schedule' }) },
-  apps: { href: settingsHref('apps'), section: 'apps' },
+  phone: { href: settingsHref('home-screen'), section: 'home-screen' },
   computer: { href: itemHref('computer'), item: 'computer' },
-  labs: { href: settingsHref('labs'), section: 'labs' },
   customize: [
     { href: settingsHref('tools'), section: 'tools' },
     { href: settingsHref('limits'), section: 'limits' },
   ],
+  labs: { href: settingsHref('labs'), section: 'labs' },
 };
 
 /**
@@ -198,7 +209,8 @@ export function Onboarding({ onClose }: { onClose: () => void }) {
                     className="ghost small-button tour-go"
                     href={link.href}
                     onClick={() => {
-                      if (link.item) revealItem(link.item);
+                      if (link.anchor) revealAnchor(link.anchor);
+                      else if (link.item) revealItem(link.item);
                       else if (link.section) scrollToSection(link.section);
                       onClose();
                     }}

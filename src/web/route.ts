@@ -49,24 +49,10 @@ export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 export const CATEGORY_SECTIONS = {
   members: ['members', 'overview', 'lead', ...PROVIDERS.filter((p) => !isOpenProvider(p)), ...OPEN_PROVIDERS, 'backends'],
   teams: ['teams', 'templates'],
-  apps: ['apps'],
+  apps: ['apps', 'tools'],
   notifications: ['notifications', 'home-screen'],
   appearance: ['appearance', 'language', 'theme'],
-  advanced: [
-    'advanced',
-    'version',
-    'cwd',
-    'voice',
-    'tools',
-    'sandboxes',
-    'limits',
-    'handoffs',
-    'sessions',
-    'publish',
-    'shares',
-    'browsers',
-    'labs',
-  ],
+  advanced: ['advanced', 'version', 'cwd', 'voice', 'sandboxes', 'limits', 'handoffs', 'sessions', 'publish', 'shares', 'browsers', 'labs'],
 } as const;
 
 /** Every card of the settings page and every category's top, category by category. */
@@ -87,7 +73,7 @@ export function categoryOf(section: SettingsSection | undefined): SettingsCatego
 }
 
 /**
- * The rows of Settings → Apps, each with a link of its own that opens it: Common apps' services
+ * The rows of Settings → Tools, each with a link of its own that opens it: Common apps' services
  * and the computer (#/settings/apps/<item>), then the tool library's parts (#/settings/tools/<item>), each
  * in page order.
  */
@@ -120,6 +106,9 @@ export const itemId = (item: SettingsItem) => `settings-${itemTab(item)}-${item}
 
 /** The sign-in settings (OAuth 2.0) at the bottom of Apps, which has no address of its own: its element id. */
 export const OAUTH_SETTINGS = 'oauth-client-settings';
+
+/** The curated scenario tool kits section at the top of Apps: its element id. */
+export const RECOMMENDED_TOOLS_ANCHOR = 'recommended-tools';
 
 /** Whether a settings card is an agent's (one per CLI). */
 export const isAgentSection = (section: SettingsSection): section is Provider => (PROVIDERS as readonly string[]).includes(section);
@@ -220,11 +209,18 @@ export function openItem(item: SettingsItem): HTMLElement | null {
 }
 
 /**
- * Opens a folded row with no link of its own by its element id, as openItem opens one (Settings' search leads
- * to the lead member's rows and the sign-in settings so). The row opened, or null while the page does not show it.
+ * Opens a folded row or focuses a subsection with no link of its own by its element id (Settings' search
+ * leads to the lead member's rows, Labs rows, Backends disclosures, and card subheadings so). The element
+ * opened or focused, or null while the page does not show it.
  */
 export function openAnchor(id: string): HTMLElement | null {
-  return openRow(document.getElementById(id));
+  const el = document.getElementById(id);
+  if (!el || el.closest('[hidden]')) return null;
+  const opened = openRow(el);
+  if (opened) return opened;
+  focusItself(el);
+  flash(el);
+  return el;
 }
 
 function openRow(row: HTMLElement | null): HTMLElement | null {
@@ -276,4 +272,29 @@ function flash(element: HTMLElement): void {
 /** Opens a row of Apps and tools and scrolls to it, for a link whose address may be the one shown already. */
 export function revealItem(item: SettingsItem): void {
   scrollInContainer(openItem(item), { block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+}
+
+/** A folded anchor row queued to open once Settings renders it (e.g. from the guided tour or a shortcut link). */
+let pendingAnchor: string | null = null;
+
+/** Opens a folded anchor row now if visible, or queues it to open once Settings mounts and renders it. */
+export function revealAnchor(id: string): void {
+  const opened = openAnchor(id);
+  if (opened) {
+    pendingAnchor = null;
+    scrollInContainer(opened, { block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  } else {
+    pendingAnchor = id;
+  }
+}
+
+export function peekPendingAnchor(): string | null {
+  return pendingAnchor;
+}
+
+export function takePendingAnchor(expected?: string): string | null {
+  if (expected && pendingAnchor !== expected) return null;
+  const next = pendingAnchor;
+  pendingAnchor = null;
+  return next;
 }

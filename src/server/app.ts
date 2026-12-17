@@ -16,7 +16,10 @@ import { appProblems, changedPreviewTarget, detectPreviewTarget, previewAddress,
 import { AppPublisher } from './publish';
 import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
 import { HANDOFF_LIMITS, LEAD_SKILL_AGENT_ID, SKILL_MENU_LIMITS, STOP_HELD, nativeItemsFor, nativeOffFor } from '../shared/types';
-import { dropPin } from './fixedCommands';
+import { commandFiles, dropPin, takePin } from './fixedCommands';
+import { RECOMMENDED_SCRIPT_CONTENTS, materializeRecommendedScript } from './recommendedScripts';
+import { createRecommendedCliManager, isManagedCliSlug, type RecommendedCliManager } from './recommendedCliInstall';
+import { canInstallRecommendedCli, canRemoveRecommendedCli, recommendedToolById } from '../shared/recommendedTools';
 import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
@@ -201,6 +204,13 @@ import {
   serverTimeZone,
   validateChecks,
   validateSettings,
+  validateConfirmPlanBody,
+  validateRecommendationApply,
+  validateRecommendationDisable,
+  validateRecommendationId,
+  validateRecommendationRemove,
+  validateSkillContentUpdate,
+  validateSkillReset,
   validateToolLibraryUpdate,
   validateMemoryNoteCreate,
   validateMemoryNoteUpdate,
@@ -253,6 +263,8 @@ export interface AppDeps {
   meetings?: MeetingService;
   /** Installs and removes the CLIs from Settings; created when not given (it does nothing until asked). */
   clis?: CliInstaller;
+  /** Isolated one-click installer/remover for recommended official CLIs; created when not given. */
+  recommendedCli?: RecommendedCliManager;
   /** What the agents' sandboxes need that is missing here, and installing it; created when not given. */
   sandboxSetup?: SandboxSetup;
   gitInstall?: GitInstall;
@@ -424,6 +436,7 @@ export function createApp({
   decisionManager = new DecisionModelManager(),
   meetings = new MeetingService(store.database, voice, hub),
   clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }),
+  recommendedCli = createRecommendedCliManager(),
   sandboxSetup = new SandboxSetup({ changed: () => providers.invalidate() }),
   gitInstall = new GitInstall(sandboxSetup.linux, {}, clis),
   appDependencies = commonAppDependencies(sandboxSetup.linux, () => Boolean(settings.tools.browserStatus().using), clis),
@@ -883,7 +896,7 @@ export function createApp({
     return c.json(await testDecisionEndpoint(withKey));
   });
 
-  // --- Background jobs: Settings → Advanced → Tool library → Background jobs (jobs.ts) --------------------
+  // --- Background jobs: Settings → Tools → Tool library → Background jobs (jobs.ts) --------------------
 
   /** The switch, where it comes from, and why jobs cannot run on this computer (native Windows), if they cannot. */
   const jobsView = (): JobsSettingsView => ({
@@ -898,7 +911,7 @@ export function createApp({
     return c.json(jobsView());
   });
 
-  // --- Interactive replies (Generative UI): Settings → Advanced → Tool library ---------------------------
+  // --- Interactive replies (Generative UI): Settings → Tools → Tool library ---------------------------
   const generativeUiView = (): GenerativeUiSettingsView => settings.generativeUi();
   app.get('/api/generative-ui/settings', (c) => c.json(generativeUiView()));
   app.put('/api/generative-ui/settings', async (c) => {
@@ -1133,6 +1146,151 @@ export function createApp({
   app.get('/api/tools', (c) => c.json(settings.tools.view()));
 
   app.put('/api/tools', async (c) => c.json(settings.tools.update(validateToolLibraryUpdate(await body<unknown>(c)))));
+
+  const recommendationReadiness = async () => {
+    const [gh, tm] = await Promise.all([
+      githubStatus().catch(() => ({ status: 'missing' as const })),
+      teams.status().catch(() => ({ status: 'signed-out' as const })),
+    ]);
+    return settings.relayConnectionReady({
+      github: gh.status === 'connected',
+      ...(tm.status === 'connected' ? { teams: true } : {}),
+    });
+  };
+
+  const cliProbe = (slug: string, binary: string) => recommendedCli.probe(slug, binary);
+
+  app.get('/api/tools/recommendations', async (c) =>
+    c.json(settings.tools.recommendationsView(await recommendationReadiness(), undefined, cliProbe)),
+  );
+
+  app.get('/api/tools/recommendations/preview', (c) => {
+    const itemId = c.req.query('itemId') ?? '';
+    return c.json(settings.tools.previewRecommendedSkill(itemId));
+  });
+
+  app.get('/api/tools/skills/preview', (c) => {
+    const skillPath = c.req.query('path') ?? '';
+    return c.json(settings.tools.previewLibrarySkill(skillPath));
+  });
+
+  app.put(
+    '/api/tools/skills/content',
+    bodyLimit({ maxSize: 512 * 1024, onError: (c) => c.json({ error: t().filesEdit.tooLarge }, 413) }),
+    async (c) => {
+      const req = validateSkillContentUpdate(await body<unknown>(c));
+      return c.json(settings.tools.updateLibrarySkillContent(req.path, req.content));
+    },
+  );
+
+  app.post('/api/tools/skills/reset', async (c) => {
+    const req = validateSkillReset(await body<unknown>(c));
+    return c.json(settings.tools.resetLibrarySkillContent(req.path));
+  });
+
+  app.post('/api/tools/recommendations/apply', async (c) => {
+    const req = validateRecommendationApply(await body<unknown>(c));
+    return c.json(settings.tools.applyRecommendations(req, await recommendationReadiness(), cliProbe));
+  });
+
+  app.post('/api/tools/recommendations/disable', async (c) => {
+    const req = validateRecommendationDisable(await body<unknown>(c));
+    const library = settings.tools.setRecommendationDisabled(req.itemId, req.disabled);
+    return c.json({ library, recommendations: settings.tools.recommendationsView(await recommendationReadiness(), undefined, cliProbe) });
+  });
+
+  app.post('/api/tools/recommendations/remove', async (c) => {
+    const itemIds = validateRecommendationRemove(await body<unknown>(c));
+    const library = settings.tools.removeRecommendations(itemIds);
+    return c.json({ library, recommendations: settings.tools.recommendationsView(await recommendationReadiness(), undefined, cliProbe) });
+  });
+
+  // One-click isolated install / remove for verified recommended official CLIs (never auto-installed).
+  app.post('/api/tools/recommendations/cli/install', async (c) => {
+    const raw = await body<{ itemId?: unknown }>(c);
+    const itemId = typeof raw.itemId === 'string' ? raw.itemId.trim() : '';
+    const spec = recommendedToolById(itemId);
+    const disabled = settings.tools.disabledRecommendations().includes(itemId);
+    const allowed = canInstallRecommendedCli(
+      Boolean(spec),
+      spec?.kind === 'cli',
+      Boolean(spec && spec.kind === 'cli' && isManagedCliSlug(spec.slug)),
+      true,
+      disabled,
+    );
+    if (!allowed || !spec || spec.kind !== 'cli') {
+      throw new HttpError(400, t().invalidField('itemId'));
+    }
+    try {
+      const installed = await recommendedCli.install(spec.slug);
+      return c.json({
+        installed,
+        recommendations: settings.tools.recommendationsView(await recommendationReadiness(), undefined, cliProbe),
+      });
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, (err as Error).message);
+    }
+  });
+
+  app.post('/api/tools/recommendations/cli/remove', async (c) => {
+    const raw = await body<{ itemId?: unknown }>(c);
+    const itemId = typeof raw.itemId === 'string' ? raw.itemId.trim() : '';
+    const spec = recommendedToolById(itemId);
+    const probe = spec && spec.kind === 'cli' ? recommendedCli.probe(spec.slug, spec.binary) : undefined;
+    const allowed = canRemoveRecommendedCli(Boolean(spec), spec?.kind === 'cli', Boolean(probe?.managed), true);
+    if (!allowed || !spec || spec.kind !== 'cli') {
+      throw new HttpError(400, t().invalidField('itemId'));
+    }
+    try {
+      const removed = await recommendedCli.remove(spec.slug);
+      return c.json({
+        removed,
+        recommendations: settings.tools.recommendationsView(await recommendationReadiness(), undefined, cliProbe),
+      });
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, (err as Error).message);
+    }
+  });
+
+  // Scheme A: Explicitly materialize a bundled offline skill script and pin it as a sandboxed Fixed Command.
+  app.post('/api/tools/recommendations/command', async (c) => {
+    const raw = await body<{ itemId?: unknown; folder?: unknown }>(c);
+    const itemId = typeof raw.itemId === 'string' ? raw.itemId.trim() : '';
+    const folder = typeof raw.folder === 'string' ? raw.folder.trim() : '';
+    const spec = recommendedToolById(itemId);
+    if (!spec || spec.kind !== 'skill' || !spec.commandTemplate) {
+      throw new HttpError(400, t().invalidField('itemId'));
+    }
+    if (!folder) throw new HttpError(400, t().invalidField('folder'));
+    const expandedFolder = expandPath(folder);
+    refuseRelayFolder({ permission: 'edit', cwd: expandedFolder });
+    const tpl = spec.commandTemplate;
+    if (tpl.hosts.length > 0 || tpl.secrets.length > 0) {
+      throw new HttpError(400, t().invalidField('itemId'));
+    }
+    const scriptEntry = RECOMMENDED_SCRIPT_CONTENTS[tpl.fileName];
+    if (!scriptEntry) throw new HttpError(404, t().skillMissing);
+    let materialized: { folder: string; scriptPath: string; created: boolean };
+    try {
+      materialized = materializeRecommendedScript(tpl.fileName, expandedFolder);
+    } catch (err) {
+      throw new HttpError(400, (err as Error).message);
+    }
+    const proposal = {
+      name: tpl.name,
+      run: tpl.command,
+      secrets: [] as string[],
+      hosts: [] as string[],
+    };
+    const id = settings.handoffs.commandId(materialized.folder, proposal.name);
+    const old = settings.handoffs.pin(id);
+    const pin = await takePin(materialized.folder, id, commandFiles(proposal, materialized.folder));
+    const command = settings.handoffs.saveCommand(materialized.folder, id, proposal, pin);
+    await dropPin(id, old, pin);
+    return c.json({ command, scriptPath: materialized.scriptPath, created: materialized.created });
+  });
 
   // Long-term memory (src/server/memory.ts): every change answers with the whole view, as Settings shows it.
   const memory = orchestrator.memory;
@@ -4501,7 +4659,40 @@ export function createApp({
 
   // Accept the team the lead agent designed for a question (auto team); that team then answers it.
   app.post('/api/conversations/:id/messages/:messageId/confirm-plan', async (c) => {
-    orchestrator.confirmPlan(c.req.param('id'), c.req.param('messageId'));
+    const rawText = await c.req.text();
+    let parsed: unknown;
+    if (rawText.trim()) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        throw new HttpError(400, 'Invalid JSON body');
+      }
+    }
+    const { applyRecommendations } = validateConfirmPlanBody(parsed);
+    const ready = applyRecommendations?.length ? await recommendationReadiness() : undefined;
+    orchestrator.confirmPlan(c.req.param('id'), c.req.param('messageId'), applyRecommendations, ready);
+    return c.json({ ok: true });
+  });
+
+  // Apply recommended tools from an already-confirmed (or auto-confirmed) team plan for subsequent turns.
+  app.post('/api/conversations/:id/messages/:messageId/recommendations/apply', async (c) => {
+    const b = await body<{ itemIds?: unknown }>(c);
+    const { itemIds } = validateRecommendationApply({ itemIds: b.itemIds, mode: 'on-demand' });
+    const res = orchestrator.applyPlanRecommendations(
+      c.req.param('id'),
+      c.req.param('messageId'),
+      itemIds,
+      await recommendationReadiness(),
+    );
+    return c.json(res);
+  });
+
+  // Dismiss a recommended tool on a plan card (optionally disabling it globally from future Auto Team proposals).
+  app.post('/api/conversations/:id/messages/:messageId/recommendations/dismiss', async (c) => {
+    const b = await body<{ itemId?: unknown; disable?: unknown }>(c);
+    const itemId = validateRecommendationId({ itemId: b.itemId });
+    if (b.disable !== undefined && typeof b.disable !== 'boolean') throw new HttpError(400, t().invalidField('disable'));
+    orchestrator.dismissPlanRecommendation(c.req.param('id'), c.req.param('messageId'), itemId, Boolean(b.disable));
     return c.json({ ok: true });
   });
 
