@@ -35,20 +35,20 @@
 
 ## 使用情境
 
-和 AI 一起打造作品不只限於寫程式。這十二個實際執行的範例橫跨工程、多任務專案、互動原型、產品規格、帳務、行銷、研究與日常營運——帶著你自己的專案，看看團隊還能一起做出什麼。每個範例都有實際執行的錄影，可到[官網](https://harnessrelay.app/zh-TW/use-cases/)依章節觀看。
+和 AI 一起打造作品不只限於寫程式。這十二個實際執行的範例完整涵蓋十一種推薦情境工具包——軟體開發與發佈、產品規格與原型設計、資料工程分析與 AI、投資與市場研究、財務對帳與法務審閱、客戶溝通與營運、行銷文案與影音、深度研究與學習、招募與人資、遊戲開發與 3D、硬體設計與嵌入式系統。每個範例都有實際執行的錄影，可到[官網](https://harnessrelay.app/zh-TW/use-cases/)依章節觀看。
 
-- **[一個 bug 三種修法，留下最好的](https://harnessrelay.app/zh-TW/use-cases/#fix-a-bug)**：在平行模式下，Claude Code、Codex 和 Grok 各在自己的 git worktree 裡修好失敗的測試；你看過差異、套用其中一個到工作目錄，再展開問題用量明細比較 token 與費用。
-- **[把一次發佈拆成多任務專案](https://harnessrelay.app/zh-TW/use-cases/#ship-a-project)**：建立新專案讓首席成員規劃具相依關係的關聯圖；平行任務在各自 worktree 執行、互傳訊息交棒，最後把成品一起分享回專案資料夾。
-- **[做出可互動原型，點畫面就能改](https://harnessrelay.app/zh-TW/use-cases/#prototype-a-screen)**：附上三張註冊畫面截圖；接力模式下團隊完成無障礙審查並做出可即時操作的應用程式預覽原型，點「圈選請成員調整」標註成員微調後預覽自動重整。
-- **[把客戶訪談變成產品規格](https://harnessrelay.app/zh-TW/use-cases/#product-spec)**：附上五份客戶訪談；在接力模式下，一位整理痛點，下一位寫 PRD，最後一位挑戰它；動筆前會先問你要先為哪一群客戶做，完成後還能在側欄私下追問最關鍵的風險。
-- **[月結對帳：互動報表與首席審閱](https://harnessrelay.app/zh-TW/use-cases/#reconcile-accounts)**：附上銀行對帳單和現金帳；在平行模式下，三位 agent 各自獨立對帳並回傳含指標、圖表與可排序差異表的互動式卡片，再由首席 agent 審閱比對每筆數字。
-- **[追逾期帳款，追到收齊為止](https://harnessrelay.app/zh-TW/use-cases/#collect-payments)**：每個工作日 09:00 的自動任務，設定了要追蹤的目標，用 Harness Relay 自己的工具讀你的信、寫提醒信，信在待送出匣等你按「送出」；每張發票都處理完，它就停下。
-- **[讀完競品，再寫上市文案](https://harnessrelay.app/zh-TW/use-cases/#launch-copy)**：agent 用 Harness Relay 自己的瀏覽器讀三家競品的價格頁，輪流寫出標語和上市貼文而不修改檔案；再分支對話試另一種語氣。
-- **[研究怎麼說，每個來源都附上](https://harnessrelay.app/zh-TW/use-cases/#literature-review)**：三位 agent 獨立上網搜尋、讀研究並跨輪辯論證據，寫出每個來源都附連結的摘要；首席審閱可直跳引用原文，選取文字就能在側欄私下追問。
-- **[每場客戶會議，都有備而來](https://harnessrelay.app/zh-TW/use-cases/#call-brief)**：行事曆上每場客戶會議開始前半小時，自動任務開一段新對話，把活動當作資料交給團隊；成員在唯讀上限下用 Harness Relay 自己的工具讀上次會議的紀錄和客戶的信，算出使用量，其中一位扮演客戶的財務長。
-- **[告警一響，就開始排查](https://harnessrelay.app/zh-TW/use-cases/#triage-an-alert)**：有 webhook 的自動任務，每次監控系統呼叫就開一段新對話；成員在唯讀上限下讀告警、log 和部署紀錄，找出最可能的原因，完成時鈴鐺會通知你。
-- **[英文一改，譯文就跟上](https://harnessrelay.app/zh-TW/use-cases/#translate-strings)**：自動任務等 `locales/en.json` 變動；在接力模式下，Cursor 把新字串翻成繁體中文和日文，Grok 不看英文把它們翻回英文，Antigravity 對照檢查，你在回覆中途補充的訊息也會送到他們手上。
-- **[用自己的模型伺服器修訂合約](https://harnessrelay.app/zh-TW/use-cases/#contract-review)**：每位 agent，連首席 agent 在內，都跑在你自己 vLLM 上的 Qwen4 35B-A3B；在接力模式下，一位改掉廠商草稿中每一條偏離審閱準則的條款，下一位檢查每處修改，最後一位寫說明，回覆的差異就是修訂紀錄。
+- **[把一次發佈拆成多任務專案](https://harnessrelay.app/zh-TW/use-cases/#ship-a-project)**：從新專案草稿入口一鍵按需套用「軟體開發與發佈」工具包，由首席成員規劃具相依關係的關聯圖；平行任務在各自 worktree 執行、互傳訊息交棒並把成品分享回專案資料夾。
+- **[做出可互動原型，點畫面就能改](https://harnessrelay.app/zh-TW/use-cases/#prototype-a-screen)**：附上三張註冊畫面截圖，預覽並按需套用自動推薦的「產品規格與原型設計」技能；接力完成無障礙審查與單檔互動原型，點「圈選請成員調整」標註成員修改後預覽自動重整。
+- **[診斷轉換率下滑並稽核 SQL 查詢](https://harnessrelay.app/zh-TW/use-cases/#diagnose-metrics)**：在「設定 → 工具」一鍵按需套用「資料工程、分析與 AI 建模」工具包，由自動組隊掛載資料健檢、SQL 稽核與指標診斷技能；團隊拆開 SQL 扇出錯誤與 iOS 4.2 結帳退步、回傳互動卡片、檢視 SQL 差異並展開問題用量明細。
+- **[拆解季度財報並多空辯論投資備忘錄](https://harnessrelay.app/zh-TW/use-cases/#investment-memo)**：附上財報新聞稿、六季數據 CSV 與法說會摘錄；即使開啟自動確認，系統仍會以獨立推薦工具決策卡暫停讓你預覽並套用「投資與市場研究」技能，完成多空辯論與 `MEMO.md`，再於側欄私下追問關鍵風險。
+- **[月結對帳：互動報表與首席審閱](https://harnessrelay.app/zh-TW/use-cases/#reconcile-accounts)**：附上銀行對帳單和現金帳，確認套用自動推薦的 `ledger-reconciliation` 技能；平行模式下三位成員各自獨立對帳並回傳互動摘要卡片，最後由首席成員審閱比對每筆數字。
+- **[追逾期帳款，追到收齊為止](https://harnessrelay.app/zh-TW/use-cases/#collect-payments)**：一鍵按需套用「客戶溝通與營運」工具包，建立每個工作日 09:00 追蹤目標的自動任務；自動掛載 `payment-followup` 並透過郵件工具讀信寫提醒，在待送出匣等你確認寄出，收齊即自動停下。
+- **[讀完競品，再寫上市文案](https://harnessrelay.app/zh-TW/use-cases/#launch-copy)**：按需套用自動推薦的「行銷、文案與影音內容」技能，讓成員用 Harness Relay 內建瀏覽器讀三家競品價格頁並輪流寫標語和上市貼文，再分支對話試另一種語氣。
+- **[研究怎麼說，每個來源都附上](https://harnessrelay.app/zh-TW/use-cases/#literature-review)**：按需套用自動推薦的「深度研究與學習」技能，三位成員各自找研究並跨輪辯論、附上來源連結；透過首席審閱直跳引用原文，選取段落就能在側欄私下追問。
+- **[建立結構化面試評分表並校準候選人](https://harnessrelay.app/zh-TW/use-cases/#hiring-rubric)**：附上三份匿名候選人面試紀錄，預覽並按需套用自動推薦的「招募與人資」`interview-rubric` 技能；評分前團隊先向你確認季度優先目標，完成無偏誤校準並於「檔案」檢視 `DECISION-PACKET.md`。
+- **[三種方案實作並調校可玩的小遊戲](https://harnessrelay.app/zh-TW/use-cases/#tune-a-game)**：按需套用自動推薦的遊戲效能分析技能，三位成員在平行 git worktree 同時修正物理、粒子掉幀與判定框；比對差異套用最精簡的一版、檢視問題用量明細，再於應用程式預覽直接試玩。
+- **[審查 PCB 線路、BOM 清單與韌體點亮計畫](https://harnessrelay.app/zh-TW/use-cases/#review-pcb-bom)**：在「設定 → 工具」選取「硬體設計與嵌入式系統」，將離線沙盒腳本 `check-bom-gerber` 鎖定為 SHA-256 固定指令並按需套用工具包；接力團隊一次抓出 USB-C CC、上拉電阻、BOM 缺陷與缺少鑽孔層並寫入 `REV2-REVIEW.md`。
+- **[用自己的模型伺服器修訂合約](https://harnessrelay.app/zh-TW/use-cases/#contract-review)**：將 Claude Code、Codex、Grok 與首席成員全數指向自架 vLLM 上的 Qwen4 35B-A3B，按需套用「財務對帳與法務審閱」（`contract-redline`），在接力模式下逐條修訂合約草稿並輸出差異與 `REDLINE-MEMO.md`。
 
 ## 功能
 

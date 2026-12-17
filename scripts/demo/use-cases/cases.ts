@@ -1,47 +1,49 @@
 /**
- * The twelve use cases the website shows (`site/use-cases/`), one for each kind of work, each recorded by
- * `npm run use-cases` with the real CLIs: what each one sets up, types and clicks, in both languages, and
- * the chapters of its rail. Every recording starts on a fresh server and in a fresh working directory
- * (`workspaces.ts`).
+ * The twelve use cases the website shows (`site/use-cases/`), covering all eleven curated scenario tool
+ * kits (plus the self-hosted model contract review), each recorded by `npm run use-cases` with the real
+ * CLIs: what each one sets up, types and clicks, in both languages, and the chapters of its rail. Every
+ * recording starts on a fresh server and in a fresh working directory (`workspaces.ts`).
  */
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { chromium, type Locator } from 'playwright-core';
-import type { ChatMessage, Conversation, ConversationSummary, Permission, Provider, TaskBoard, TeamPlan } from '../../../src/shared/types';
+import type {
+  ChatMessage,
+  Conversation,
+  ConversationSummary,
+  Permission,
+  Provider,
+  ScenarioKitId,
+  TaskBoard,
+  TeamPlan,
+} from '../../../src/shared/types';
 import { PROVIDER_LABEL } from '../../../src/shared/types';
 import { FLOW_STEPS } from '../../../src/web/flows';
 import type { ChapterSpec } from '../chapters';
 import type { DemoLang } from '../common';
-import { UI, api, firstRound, scrollCodeTo, sleep, type ApprovalPolicy, type Session } from '../recorder';
+import { UI, api, firstRound, sleep, type ApprovalPolicy, type Session } from '../recorder';
 import {
-  CALL_TITLE,
   COMPETITORS,
   ME,
-  NEW_STRINGS,
-  REP,
   SCREEN,
-  addReminderStrings,
   bakeryBooks,
   bakeryNotes,
-  billSplit,
-  checkoutAlert,
-  checkoutService,
+  candidatePackets,
   competitorPage,
-  fernwayStrings,
-  interviews,
+  earningsAttachments,
+  earningsNotes,
+  funnelAnalytics,
+  hiringRole,
   invoices,
   launchBrief,
-  productNotes,
   prototypeBrief,
   releaseProject,
-  renewalCalendar,
-  renewalCall,
-  renewalMailbox,
-  renewals,
   researchBrief,
+  sensorBoard,
   signupScreens,
+  starlightGame,
   studioLaterMail,
   studioMailbox,
   vendorContract,
@@ -66,9 +68,13 @@ export interface Prepared {
 
 export interface UseCase {
   slug: string;
+  /** The curated scenario tool kit this recording showcases (`SCENARIO_KITS` in src/shared/recommendedTools.ts). */
+  kit: ScenarioKitId;
   /** The CLIs its question names or its team needs. */
   providers: readonly Provider[];
   approvals: ApprovalPolicy;
+  /** Start with Auto-confirm enabled so recommended tools pause on their standalone decision card. */
+  autoConfirm?: boolean;
   /** Seconds the cut video aims for. */
   length: number;
   /** The poster's frame: this mark's time in the video plus `offset` seconds (`fallback`'s when the mark never came). */
@@ -93,6 +99,7 @@ export interface UseCase {
 
 const M = (s: Session) => UI[s.lang];
 const NEW_CHAT = { hash: '#/new', ready: '.new-chat-page .first-question' };
+const SETTINGS_TOOLS = { hash: '#/settings/apps', ready: '#recommended-tools' };
 const re = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** A working directory made anew: the last recording's left nothing behind. */
@@ -125,6 +132,105 @@ async function unfold(s: Session, more: Locator): Promise<void> {
   }
 }
 
+/**
+ * Picks a scenario tool kit in Settings → Tools (`#recommended-tools`), optionally previews a bundled
+ * skill (and its Sandboxed script tab, or saves it as a SHA-256 pinned Fixed command), then clicks
+ * Apply kit (on-demand) and returns to the chosen destination.
+ */
+async function applyScenarioKit(
+  s: Session,
+  kitId: ScenarioKitId,
+  o: {
+    /** Preview this skill slug before applying the kit. */
+    previewSkill?: string;
+    /** Switch the skill preview dialog to its Sandboxed script tab. */
+    showScriptTab?: boolean;
+    /** Save the sandboxed script as a pinned Fixed command in this folder. */
+    saveFixedCommandIn?: string;
+    /** Where to go after applying: a return-to-draft link, New chat, or stay (for custom navigation). */
+    after?: 'new-chat' | 'return-project' | 'stay';
+  } = {},
+): Promise<void> {
+  const { page, moveClick, mark } = s;
+  const T = M(s);
+  const r = T.tools.recommendations;
+  const section = page.locator('#recommended-tools');
+  await section.waitFor({ timeout: 30_000 });
+  // Wait for RecommendedTools' async catalog fetch to render the <select> and run its auto-expand effect
+  // before deciding whether the <details> still needs to be opened (avoids clicking right as it auto-expands).
+  const select = section.locator('select.kit-select');
+  await select.waitFor({ state: 'attached', timeout: 30_000 });
+  await sleep(400);
+  if (!(await section.evaluate((d) => (d as HTMLDetailsElement).open))) {
+    await unfold(s, section);
+  }
+  await select.waitFor({ state: 'visible', timeout: 30_000 });
+  await sleep(900);
+  if ((await select.inputValue()) !== kitId) {
+    await moveClick(select, { after: 300 });
+    await select.selectOption(kitId);
+    await sleep(1100);
+  }
+  mark('kit-picked', { kit: kitId });
+  await s.dryShot('kit-picked');
+  await sleep(900);
+
+  if (o.previewSkill) {
+    const row = section.locator('.rec-row', { hasText: o.previewSkill }).first();
+    await row.scrollIntoViewIfNeeded().catch(() => {});
+    await sleep(500);
+    await moveClick(row.getByRole('button', { name: r.actions.preview, exact: true }), { after: 900 });
+    const dialog = page.getByRole('dialog');
+    await dialog.waitFor({ timeout: 15_000 });
+    await sleep(1400);
+    if (o.showScriptTab || o.saveFixedCommandIn) {
+      await moveClick(dialog.getByRole('button', { name: T.tools.skillPreview.scriptTab, exact: true }), { after: 900 });
+      await sleep(1200);
+      if (o.saveFixedCommandIn) {
+        const folderInput = dialog.locator('#skill-script-folder-input');
+        await folderInput.waitFor({ timeout: 10_000 });
+        await moveClick(folderInput, { after: 200 });
+        await folderInput.fill(o.saveFixedCommandIn);
+        await sleep(500);
+        const saveBtn = dialog.getByRole('button', { name: T.tools.skillPreview.saveFixedCommand, exact: true });
+        await moveClick(saveBtn, { after: 1200 });
+        await dialog
+          .locator('.saved-note')
+          .waitFor({ timeout: 15_000 })
+          .catch(() => {});
+        mark('fixed-command', { skill: o.previewSkill });
+        await s.dryShot('fixed-command');
+        await sleep(2200);
+      } else {
+        await s.dryShot('script-preview');
+        await sleep(1400);
+      }
+    }
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {});
+    await sleep(700);
+  }
+
+  const applyBtn = section.getByRole('button', { name: r.applyKitOnDemand, exact: true });
+  await applyBtn.scrollIntoViewIfNeeded().catch(() => {});
+  await moveClick(applyBtn, { after: 1200 });
+  await section
+    .locator('.recommended-notice')
+    .waitFor({ timeout: 15_000 })
+    .catch(() => {});
+  mark('kit-applied', { kit: kitId });
+  await s.dryShot('kit-applied');
+  await sleep(1800);
+
+  if (o.after === 'new-chat') {
+    await moveClick(page.getByRole('button', { name: T.sidebar.newChat, exact: true }), { after: 900 });
+    await page.waitForSelector('.new-chat-page .first-question');
+  } else if (o.after === 'return-project') {
+    await moveClick(page.getByRole('link', { name: T.taskGroup.returnToDraft, exact: true }).first(), { after: 900 });
+    await page.waitForSelector('.new-project-fields');
+  }
+}
+
 /** Sends the first question and any files from the New chat page. Returns the chat id. */
 async function startChat(
   s: Session,
@@ -135,10 +241,6 @@ async function startChat(
   const T = M(s);
   await s.moveTo(700, 420, 300);
   await sleep(1200);
-  // The file permission (Approve for me by default; omit `permission` to keep it) and lead review are
-  // under More settings, folded: opened when changing either, then folded again, its line saying what is
-  // set. The team waits to be confirmed (the recorder's browser keeps that choice), and lead review is
-  // off in every new chat.
   if (o.permission || o.leadReview) {
     const more = page.locator('.new-chat-page details.chat-options');
     await unfold(s, more);
@@ -185,13 +287,18 @@ async function attach(s: Session, files: string[]): Promise<void> {
 /** Replies a team gives before the run is over: everyone in relay mode, as each takes the file from the last. */
 const allOf = (plan: TeamPlan | undefined) => plan?.agents?.length ?? 1;
 
-/** Confirms the lead agent's team and waits for its answers (`replies` from its plan). */
+/** Confirms the lead agent's team (and any recommended tools) and waits for its answers. */
 async function confirmAndWait(
   s: Session,
   id: string,
-  o: { replies?: (plan: TeamPlan | undefined) => number; answer?: string; adjust?: (plan: TeamPlan) => Promise<boolean> } = {},
+  o: {
+    replies?: (plan: TeamPlan | undefined) => number;
+    answer?: string;
+    previewSkill?: boolean;
+    adjust?: (plan: TeamPlan) => Promise<boolean>;
+  } = {},
 ): Promise<TeamPlan | undefined> {
-  const plan = await s.designAndConfirm(id, 'q1', { adjust: o.adjust });
+  const plan = await s.designAndConfirm(id, 'q1', { previewSkill: o.previewSkill, adjust: o.adjust });
   await s.waitAnswered(id, 'q1', (o.replies ?? firstRound)(plan), { answer: o.answer });
   await sleep(800);
   return plan;
@@ -283,41 +390,25 @@ async function newAutomation(
     message: string;
     goal?: string;
     weekdaysAt?: string;
-    /** When something happens: an event about to begin (this many minutes before, its title with these words), or a file changing. */
-    calendar?: { minutes: number; title: string };
-    file?: string;
-    /** No set times: only Run once now and its webhook start it. */
-    noSetTimes?: boolean;
-    webhook?: boolean;
-    newChat?: boolean;
-    /** Ask, rather than refuse, what an agent wants beyond its permission in the runs it starts (someone is watching this one). */
-    askUnwatched?: boolean;
     permission?: Permission;
   },
 ): Promise<string> {
   const { page, moveClick, mark, typeSlow } = s;
   const T = M(s);
   const f = T.schedule.flow;
-  await s.moveTo(700, 420, 300);
-  await sleep(1000);
-  // New automation, under the ▾ menu beside New chat. Its team waits to be confirmed (the recorder's browser keeps that
-  // choice), without lead review (off in every new one: the automations' runs are read when they come).
   await moveClick('.sidebar .new-more', { after: 300 });
   await moveClick(page.getByRole('menuitem', { name: T.sidebar.newSchedule }), { after: 900 });
   const form = page.locator('.new-chat-page .schedule-form');
   await form.waitFor();
   await sleep(1200);
-  // The page's main button: Next, then Create on the last step.
   const next = async (step: number) => {
     await moveClick(page.locator('.start-bar .primary'), { after: 900 });
     await form.locator('.flow-counter', { hasText: T.flow.counter(step, FLOW_STEPS) }).waitFor();
     await sleep(600);
   };
-  /** One of the step's choices (When it runs), by its title. */
   const choice = (label: string) =>
     form.locator('label.flow-choice').filter({ has: page.locator('strong', { hasText: new RegExp(`^${re(label)}$`) }) });
 
-  // 1. What the team is sent, and the goal to track under the step's More settings.
   await moveClick(form.locator('textarea').first(), { after: 250 });
   await typeSlow(o.message, 22);
   await sleep(700);
@@ -331,10 +422,8 @@ async function newAutomation(
   await s.dryShot('what');
   await next(2);
 
-  // 2. When it runs.
   if (o.weekdaysAt) {
     await moveClick(choice(f.choices.weekly.label), { after: 600 });
-    // Monday to Friday, by each day's name (the picker starts on Monday, and may start with some days on).
     const weekdays = new Set([1, 2, 3, 4, 5].map((d) => T.schedule.weekdayNames[d]));
     const days = form.locator('.day-picker button');
     for (let i = 0; i < (await days.count()); i++) {
@@ -349,59 +438,15 @@ async function newAutomation(
     await sleep(1200);
     mark('when', { repeat: 'weekly' });
   }
-  if (o.calendar || o.file) {
-    const w = T.schedule.watch;
-    await moveClick(choice(f.choices.event.label), { after: 600 });
-    const trigger = form.locator('.schedule-trigger').first();
-    const source = trigger.locator('.schedule-trigger-head select');
-    await moveClick(source, { after: 300 });
-    await source.selectOption(o.calendar ? 'calendar' : 'file');
-    await sleep(900);
-    const field = (label: string) => trigger.locator('label.field', { has: page.getByText(label, { exact: true }) }).locator('input');
-    if (o.calendar) {
-      // The calendar from Settings is picked by itself, the only one there.
-      const minutes = field(w.minutes);
-      await moveClick(minutes, { after: 200 });
-      await minutes.fill(String(o.calendar.minutes));
-      await sleep(600);
-      await moveClick(field(w.title), { after: 200 });
-      await typeSlow(o.calendar.title, 60);
-    } else {
-      await moveClick(field(w.pattern), { after: 200 });
-      await typeSlow(o.file!, 60);
-    }
-    await sleep(1500);
-    mark('when', { repeat: 'event', source: o.calendar ? 'calendar' : 'file' });
-  }
-  if (o.noSetTimes) {
-    await unfold(s, form.locator('details.flow-more').first());
-    await moveClick(form.getByRole('radio', { name: T.schedule.kinds.manual, exact: true }), { after: 1200 });
-    mark('when', { repeat: 'manual' });
-  }
   await s.dryShot('when');
   await next(3);
 
-  // 3. The summary to confirm; the chat's settings and how it runs under its More settings.
   await sleep(1200);
   const more = form.locator('details.chat-options');
-  if (o.permission || o.webhook || o.newChat || o.askUnwatched) await unfold(s, more);
   if (o.permission) {
+    await unfold(s, more);
     await moveClick(more.getByRole('button', { name: T.permissions[o.permission].label, exact: true }), { after: 900 });
     mark('permission', { permission: o.permission });
-  }
-  if (o.webhook) {
-    await moveClick(more.locator('label.check-row', { hasText: T.newSchedule.withHook }).locator('input'), { after: 700 });
-    mark('webhook-on');
-  }
-  if (o.newChat) {
-    await moveClick(more.locator('label.check-row', { hasText: T.schedule.newChat }).locator('input'), { after: 900 });
-    mark('new-chat-each');
-  }
-  if (o.askUnwatched) {
-    // The automation's own, after the team's (in Chinese both are named alike).
-    const approvals = more.getByRole('radiogroup', { name: T.schedule.approvals, exact: true }).last();
-    await moveClick(approvals.getByRole('radio', { name: T.schedule.approvalsAsk, exact: true }), { after: 900 });
-    mark('ask-unwatched');
   }
   await s.dryStop();
   await moveClick(page.locator('.start-bar .primary'), { after: 900 });
@@ -423,45 +468,6 @@ async function runNow(s: Session, mark: string): Promise<void> {
   await moveClick(page.locator('.schedule-drawer').getByRole('button', { name: T.schedule.runNow }), { after: 1200 });
   await page.keyboard.press('Escape');
   await sleep(500);
-}
-
-/** Opens the automation's drawer and clicks Check now (an automation that waits for something), then closes it once checked. */
-async function checkNow(s: Session, mark: string): Promise<void> {
-  const { page, moveClick } = s;
-  const T = M(s);
-  await chatAction(s, T.schedule.button);
-  await page.waitForSelector('.schedule-drawer');
-  await sleep(1200);
-  s.mark(mark);
-  const button = page.locator('.schedule-drawer').getByRole('button', { name: T.schedule.watch.checkNow, exact: true });
-  await moveClick(button, { after: 600 });
-  // Checked once the button takes a click again.
-  for (let i = 0; i < 60 && !(await button.isEnabled().catch(() => true)); i++) await sleep(500);
-  await sleep(2500);
-  await page.keyboard.press('Escape');
-  await sleep(600);
-}
-
-/** Waits until the conversation's team is at work (an automation's run, started by a check). */
-async function waitRunning(s: Session, id: string, limitMs = 120_000): Promise<boolean> {
-  const until = Date.now() + limitMs;
-  while (Date.now() < until) {
-    if ((await s.summary(id))?.running) return true;
-    await sleep(500);
-  }
-  s.log(`WARNING: ${id} did not start in ${limitMs / 1000} s`);
-  return false;
-}
-
-/** Waits for a conversation that was not there before (one an automation's run opened); its id. */
-async function waitNewChat(s: Session, before: Set<string>, limitMs = 60_000): Promise<string> {
-  const until = Date.now() + limitMs;
-  while (Date.now() < until) {
-    const fresh = (await api<ConversationSummary[]>(s.base, '/api/conversations')).find((c) => !before.has(c.id));
-    if (fresh) return fresh.id;
-    await sleep(500);
-  }
-  throw new Error(`No new chat opened in ${limitMs / 1000} s`);
 }
 
 /** The first reply that changed this file, scrolled to: its diff opened and read, then closed. */
@@ -595,7 +601,6 @@ async function askSelectionSideFollowUp(s: Session, id: string, question: string
       const text = (n as Text).data;
       const clean = text.trim();
       if (clean.length < 18) continue;
-      // Pick a tidy phrase inside this paragraph (about 20–36 characters, ending on a word boundary for Latin text).
       const start = text.indexOf(clean);
       let end = Math.min(text.length, start + 30);
       if (/[a-zA-Z]/.test(clean)) {
@@ -638,111 +643,11 @@ async function askSelectionSideFollowUp(s: Session, id: string, question: string
   mark(markName, { agent: target.agentName, provider: target.provider, quote: picked });
   await sleep(3800);
   await moveClick(panel.getByRole('button', { name: T.common.close, exact: true }), { after: 900 });
-  // Keep the highlighted passage visible for a moment after closing the panel.
   await sleep(1800);
   return true;
 }
 
-// --- 1. Software engineer: fix a bug three ways ---------------------------------------------------
-
-const fixABug: UseCase = {
-  slug: 'fix-a-bug',
-  providers: ['claude', 'codex', 'grok'],
-  approvals: 'allow',
-  length: 80,
-  poster: { at: 'diff', offset: 2.4, fallback: 'q1-answered' },
-  async prepare(lang, root) {
-    const cwd = fresh(join(root, 'bill-split'));
-    billSplit(cwd);
-    return { cwd };
-  },
-  start: NEW_CHAT,
-  text: {
-    en: {
-      question:
-        'The tests fail: splitBill gains or loses a cent when the bill doesn’t divide evenly. Have Claude Code, Codex and Grok each fix it in parallel, each in the git worktree Harness Relay gives it, and run npm test there.',
-    },
-    'zh-TW': {
-      question:
-        '測試沒過：帳單無法整除時，splitBill 會多算或少算一分錢。請 Claude Code、Codex 和 Grok 平行修好它，每位在 Harness Relay 給它的 git worktree 裡修，並在那裡跑 npm test。',
-    },
-  },
-  async drive(s) {
-    const { page, moveClick, mark } = s;
-    const id = await startChat(s, this.text[s.lang]!.question!, { permission: 'edit', leadReview: false });
-    await confirmAndWait(s, id);
-    await readBack(s, 1600);
-    mark('q1-read');
-
-    // The smallest change that the team made: its diff, then into the working directory.
-    const c = await s.conversation(id);
-    const cards = changeCards(c);
-    const best = [...cards].sort((a, b) => a.lines - b.lines)[0];
-    if (!best) {
-      s.log('WARNING: no reply changed a file');
-      return id;
-    }
-    const card: Locator = page.locator(`[id="msg-${best.m.id}"] .changes-card`).last();
-    const target = (await card.count()) ? card : page.locator('.changes-card').nth(cards.indexOf(best));
-    await s.scrollToElement(target, 1600, 160);
-    await sleep(1200);
-    mark('diff', { agent: best.m.agentName, provider: best.m.provider, lines: best.lines });
-    await moveClick(target.getByRole('button', { name: M(s).changes.turnDiff }), { after: 1200 });
-    await openDiffFiles(s);
-    await sleep(3200);
-    await page.keyboard.press('Escape');
-    await sleep(900);
-    mark('apply', { agent: best.m.agentName, provider: best.m.provider });
-    await moveClick(target.getByRole('button', { name: M(s).changes.apply }), { after: 1500 });
-    await page
-      .locator('.changes-card')
-      .filter({ hasText: M(s).changes.stale })
-      .first()
-      .waitFor({ timeout: 20_000 })
-      .catch(() => {});
-    await sleep(1800);
-    await expandQuestionUsage(s);
-    return id;
-  },
-  rail: {
-    en: [
-      {
-        at: 'start',
-        kind: 'you',
-        say: 'Start a new conversation in bill-split with Allow file changes, so the members may change files and run its tests.',
-      },
-      {
-        at: 'chat-open',
-        kind: 'you',
-        say: 'Ask: the tests fail, splitBill gains or loses a cent. Have all three fix it in parallel, each in its own worktree.',
-      },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, each on its own, and says why.' },
-      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: 'Each fixes it in a git worktree of its own, then runs npm test there.' },
-      { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
-      { at: 'q1-answered', kind: 'team', team: 'q1', say: 'Three fixes side by side, each with the files it changed.' },
-      { at: 'diff', kind: 'you', say: 'Open the smallest fix’s diff, @{diff:agent}’s.' },
-      {
-        at: 'apply',
-        kind: 'you',
-        say: 'Apply it to the folder, uncommitted; the other results’ cards then say one of them was applied.',
-      },
-      { at: 'usage', kind: 'you', say: 'Expand Question usage to compare tokens and cost across planning and each member.' },
-    ],
-    'zh-TW': [
-      { at: 'start', kind: 'you', say: '在 bill-split 開新對話，權限選「允許修改檔案」，成員才能改檔案、跑測試。' },
-      { at: 'chat-open', kind: 'you', say: '提問：測試沒過，splitBill 會多算或少算一分錢。請三位平行修好，每位在自己的 worktree 裡。' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，各自處理，並說明原因。' },
-      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '每位在自己的 git worktree 裡修正，再在那裡跑 npm test。' },
-      { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
-      { at: 'q1-answered', kind: 'team', team: 'q1', say: '三種修法並排，各自列出改了哪些檔案。' },
-      { at: 'diff', kind: 'you', say: '打開改動最小的修法：@{diff:agent} 的差異。' },
-      { at: 'apply', kind: 'you', say: '套用到資料夾，不會自動 commit；其他結果的卡片隨即註明已套用其中一份。' },
-      { at: 'usage', kind: 'you', say: '展開「問題用量明細」，比較組隊與每位成員的 token 和費用。' },
-    ],
-  },
-};
-
-// --- 2. Product & engineering leads: split a release into a multi-task project --------------------
+// --- 1. Engineering & Shipping: split a release into a multi-task project -------------------------
 
 const PROJECT_NAME: Record<DemoLang, string> = {
   en: 'Pulse v2 launch',
@@ -751,7 +656,8 @@ const PROJECT_NAME: Record<DemoLang, string> = {
 
 const shipAProject: UseCase = {
   slug: 'ship-a-project',
-  providers: ['claude', 'codex', 'grok'],
+  kit: 'engineering',
+  providers: ['cursor', 'codex', 'grok'],
   approvals: 'allow',
   length: 85,
   poster: { at: 'map', offset: 1.5, fallback: 'started' },
@@ -764,11 +670,11 @@ const shipAProject: UseCase = {
   text: {
     en: {
       message:
-        'Prepare the Pulse v2 launch in this folder based on SPEC.md. Split this into three tasks with dependencies: (1) "Build changelog and notes" writes RELEASE-NOTES.md from SPEC.md and sends the key highlights to the launch page task; (2) "Draft customer FAQ" writes FAQ.md covering pricing, migration and limits and sends the top 3 questions to the launch page task; (3) "Assemble launch page" (depends on both) builds launch.html combining the highlights and FAQ into a clean one-page announcement. Use Claude Code, Codex and Grok across the tasks.',
+        'Prepare the Pulse v2 launch in this folder based on SPEC.md. Split this into three tasks with dependencies: (1) "Build changelog and notes" writes RELEASE-NOTES.md from SPEC.md and sends the key highlights to the launch page task; (2) "Draft customer FAQ" writes FAQ.md covering pricing, migration and limits and sends the top 3 questions to the launch page task; (3) "Assemble launch page" (depends on both) builds launch.html combining the highlights and FAQ into a clean one-page announcement. Use Cursor, Codex and Grok across the tasks.',
     },
     'zh-TW': {
       message:
-        '依這個資料夾的 SPEC.md 準備 Pulse v2 上線。請拆成三個有相依關係的任務：（1）「撰寫更新說明」依 SPEC.md 寫出 RELEASE-NOTES.md，並把重點傳給上線頁任務；（2）「撰寫客戶 FAQ」寫出涵蓋方案、升級與上限的 FAQ.md，並把前三個常見問題傳給上線頁任務；（3）「組裝上線頁」（相依前兩項）整合重點與 FAQ 寫出單頁公告 launch.html。任務成員請用 Claude Code、Codex 與 Grok。',
+        '依這個資料夾的 SPEC.md 準備 Pulse v2 上線。請拆成三個有相依關係的任務：（1）「撰寫更新說明」依 SPEC.md 寫出 RELEASE-NOTES.md，並把重點傳給上線頁任務；（2）「撰寫客戶 FAQ」寫出涵蓋方案、升級與上限的 FAQ.md，並把前三個常見問題傳給上線頁任務；（3）「組裝上線頁」（相依前兩項）整合重點與 FAQ 寫出單頁公告 launch.html。任務成員請用 Cursor、Codex 與 Grok。',
     },
   },
   async drive(s, p) {
@@ -780,23 +686,41 @@ const shipAProject: UseCase = {
     await moveClick('.sidebar .new-more', { after: 300 });
     await moveClick(page.getByRole('menuitem', { name: T.sidebar.newProject }), { after: 900 });
     await page.waitForSelector('.new-project-fields');
-    await sleep(900);
-
-    await moveClick(page.getByRole('textbox', { name: k.nameLabel }), { after: 200 });
-    await typeSlow(PROJECT_NAME[s.lang], 45);
-    await sleep(500);
-    await moveClick(page.getByRole('textbox', { name: k.goalLabel }), { after: 200 });
-    await typeSlow(this.text[s.lang]!.message!, 20);
+    // Wait for the async creation-page scenario-kit nudge to settle so layout does not shift under moveClick.
+    await page
+      .locator('.creation-kits-nudge')
+      .waitFor({ state: 'visible', timeout: 5_000 })
+      .catch(() => {});
     await sleep(600);
 
-    // Point the project folder at the prepared workspace, then close CwdInput's autocomplete popup.
+    const nameInput = page.getByRole('textbox', { name: k.nameLabel });
+    await moveClick(nameInput, { after: 200 });
+    await nameInput.focus();
+    await typeSlow(PROJECT_NAME[s.lang], 45);
+    if ((await nameInput.inputValue()).trim() !== PROJECT_NAME[s.lang]) {
+      await nameInput.fill(PROJECT_NAME[s.lang]);
+    }
+    await sleep(400);
+    const goalInput = page.getByRole('textbox', { name: k.goalLabel });
+    await moveClick(goalInput, { after: 200 });
+    await goalInput.focus();
+    await typeSlow(this.text[s.lang]!.message!, 18);
+    await sleep(500);
+
     const rootInput = page.locator('#project-root');
     await moveClick(rootInput, { after: 200 });
     await rootInput.fill(p.cwd);
     await page.keyboard.press('Escape');
     await sleep(500);
 
-    // More settings: keep Approve for me (default) and let tasks flow automatically once done.
+    // Follow the creation-page scenario kit shortcut to apply Engineering & Shipping on-demand, then return with the draft intact.
+    const nudgeLink = page.locator('.creation-kits-nudge a.creation-kits-nudge-link');
+    await nudgeLink.scrollIntoViewIfNeeded().catch(() => {});
+    if (await nudgeLink.isVisible().catch(() => false)) {
+      await moveClick(nudgeLink, { after: 900 });
+      await applyScenarioKit(s, 'engineering', { after: 'return-project' });
+    }
+
     const more = page.locator('details.chat-options.more-settings');
     await unfold(s, more);
     const autoReview = more.locator('.task-review-choice input[type="radio"][value="auto"]');
@@ -811,16 +735,14 @@ const shipAProject: UseCase = {
     s.log('project', projectId);
     mark('created', { project: PROJECT_NAME[s.lang] });
 
-    // Wait for the lead member's project plan to arrive on the project board.
     s.setFast(true);
     await page.locator('.task-plan:not(.working) .task-plan-threads').waitFor({ timeout: 5 * 60_000 });
     s.setFast(false);
     const planEl = page.locator('.task-plan').first();
     await planEl.scrollIntoViewIfNeeded().catch(() => {});
     mark('plan');
-    await sleep(3800);
+    await sleep(3200);
 
-    // Start all planned tasks.
     const startBtn = planEl.locator('.task-plan-actions .primary');
     await moveClick(startBtn, { after: 1200 });
     mark('started');
@@ -831,7 +753,6 @@ const shipAProject: UseCase = {
       .catch(() => {});
     await sleep(1600);
 
-    // Watch the Task Map while all project tasks run, approving any beyond-permission command automatically.
     s.setFast(true);
     const until = Date.now() + 20 * 60_000;
     let quiet = 0;
@@ -856,6 +777,21 @@ const shipAProject: UseCase = {
           }
           anyBusy = true;
         }
+        if (tc.confirmTools && !tc.running) {
+          const full = await s.conversation(tc.id);
+          const pendingPlan = [...full.messages].reverse().find((m) => m.plan?.status === 'ready' && m.plan.awaitingTools);
+          if (pendingPlan) {
+            const ids = (pendingPlan.plan?.recommendedTools ?? []).filter((r) => r.auth === 'none').map((r) => r.id);
+            s.log('project task recommended tools resolved', tc.title, ids.join(', ') || '(skip)');
+            await api(
+              s.base,
+              `/api/conversations/${tc.id}/messages/${pendingPlan.id}/recommendations/resolve`,
+              ids.length ? { applyRecommendations: ids } : {},
+              'POST',
+            );
+          }
+          anyBusy = true;
+        }
         if (tc.asking && !tc.running) {
           await api(
             s.base,
@@ -865,7 +801,7 @@ const shipAProject: UseCase = {
           ).catch(() => {});
           anyBusy = true;
         }
-        if (tc.running || tc.confirmTeam) anyBusy = true;
+        if (tc.running || tc.confirmTeam || tc.confirmTools) anyBusy = true;
         if (tc.lastStatus === 'done') anyDone = true;
       }
       const board = await api<TaskBoard>(s.base, `/api/groups/${projectId}/task`).catch(() => undefined);
@@ -878,7 +814,6 @@ const shipAProject: UseCase = {
       }
       await sleep(1200);
     }
-    // If any finished task kept unshared changes in its worktree, share them into the project folder so Project Files shows everything.
     const finalBoard = await api<TaskBoard>(s.base, `/api/groups/${projectId}/task`).catch(() => undefined);
     for (const th of finalBoard?.threads ?? []) {
       if (th.folder && th.unshared) {
@@ -887,7 +822,6 @@ const shipAProject: UseCase = {
     }
     s.setFast(false);
 
-    // Collect the agents that worked across the project's tasks so chapter pills reflect the real run.
     const seen = new Map<string, Provider>();
     const fullConvs: Conversation[] = [];
     for (const tc of taskConvs) {
@@ -913,7 +847,6 @@ const shipAProject: UseCase = {
       agents,
     });
 
-    // Show the completed Task Map (poster frame!), Project messages, and shared Project Files.
     const mapSection = page.locator('.task-map-view').first();
     if (await mapSection.count()) {
       await mapSection.scrollIntoViewIfNeeded().catch(() => {});
@@ -925,7 +858,7 @@ const shipAProject: UseCase = {
     if (await messagesSection.count()) {
       await messagesSection.scrollIntoViewIfNeeded().catch(() => {});
       mark('messages');
-      await sleep(3000);
+      await sleep(2800);
     }
     const filesBtn = page.locator('button.task-files').first();
     if (await filesBtn.count()) {
@@ -933,12 +866,11 @@ const shipAProject: UseCase = {
       await moveClick(filesBtn, { after: 1000 });
       await page.waitForSelector('.file-browser').catch(() => {});
       mark('files');
-      await sleep(3000);
+      await sleep(2800);
       await page.keyboard.press('Escape');
       await sleep(700);
     }
 
-    // Open the final (dependent) task chat so viewers see the finished deliverable and Share shares it cleanly.
     const finalConv =
       fullConvs.find((c) => /launch|上線頁|組裝/i.test(c.title)) ??
       fullConvs.find((c) => c.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')) ??
@@ -953,12 +885,17 @@ const shipAProject: UseCase = {
     }
     await page.waitForSelector('.messages', { timeout: 15_000 }).catch(() => {});
     mark('q1-answered');
-    await sleep(3000);
+    await sleep(2800);
     return finalConv.id;
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'Open New project, give it a name, goal and folder, with Approve for me.' },
+      { at: 'start', kind: 'you', say: 'Open New project and enter the release name, goal and folder.' },
+      {
+        at: 'kit-applied',
+        kind: 'you',
+        say: 'Follow the scenario kit banner to Settings → Tools, apply Engineering & Shipping on-demand, and return to the saved draft.',
+      },
       { at: 'created', kind: 'you', say: 'Create the project: its page opens while the lead member splits the goal into tasks.' },
       {
         at: 'plan',
@@ -973,7 +910,12 @@ const shipAProject: UseCase = {
       { at: 'q1-answered', kind: 'you', say: 'Open the final launch-page task to read the combined handoff.' },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '打開「新專案」，填上名稱、目標和資料夾，權限維持「替我核准」。' },
+      { at: 'start', kind: 'you', say: '打開「新專案」，填上發佈名稱、目標和資料夾。' },
+      {
+        at: 'kit-applied',
+        kind: 'you',
+        say: '點草稿上方的情境工具包入口，到「設定 → 工具」一鍵按需套用「軟體開發與發佈」，再帶回原本草稿。',
+      },
       { at: 'created', kind: 'you', say: '建立專案後進入專案頁，首席成員開始把目標拆成子任務。' },
       { at: 'plan', kind: 'lead', team: 'q1', say: '規劃出三個有相依關係的任務：更新說明與 FAQ 平行，完成後再組裝上線頁。' },
       { at: 'started', kind: 'you', say: '開始任務：每個任務各自開一段對話與獨立 worktree。' },
@@ -985,14 +927,15 @@ const shipAProject: UseCase = {
   },
 };
 
-// --- 3. Designer & builder: live App Preview + Point & ask region tagging -------------------------
+// --- 2. Product Specs & Prototyping: live App Preview + Point & ask + recommended skills ----------
 
 const prototypeAScreen: UseCase = {
   slug: 'prototype-a-screen',
-  providers: ['cursor', 'codex', 'antigravity'],
+  kit: 'product-design',
+  providers: ['codex', 'cursor', 'antigravity'],
   approvals: 'allow',
   length: 85,
-  poster: { at: 'point-ask', offset: 1.5, fallback: 'preview' },
+  poster: { at: 'refreshed', offset: 0.5, fallback: 'preview' },
   async prepare(lang, root) {
     const cwd = fresh(join(root, 'fernway'));
     writeAll(cwd, prototypeBrief(lang));
@@ -1013,12 +956,12 @@ const prototypeAScreen: UseCase = {
   text: {
     en: {
       question:
-        'Attached are our three current sign-up screens before Thursday’s usability test; BRIEF.md has our brand goals. As a relay: Antigravity lists the top accessibility, hierarchy and copy issues; Cursor builds a single self-contained interactive HTML prototype in prototype/index.html fixing them; Codex verifies the layout and inline form validation.',
+        'Attached are our three current sign-up screens before Thursday’s usability test; BRIEF.md has our brand goals. As a relay: Codex runs a UX and accessibility critique of the screens and hands off to Cursor; Cursor builds a single self-contained interactive HTML prototype in prototype/index.html fixing every issue and hands off to Antigravity; Antigravity verifies the layout, WCAG contrast and inline form validation.',
       tweak: 'Add a short "No credit card required" reassuring note right below this primary button and strengthen its hover contrast.',
     },
     'zh-TW': {
       question:
-        '附件是星期四易用性測試前目前的註冊畫面，BRIEF.md 有品牌與設計目標。請用接力的方式：Antigravity 先列出最主要的無障礙、視覺層次與文案問題；Cursor 在 prototype/index.html 做出單檔可互動的改良原型；Codex 檢查版面與即時表單驗證。',
+        '附件是星期四易用性測試前目前的註冊畫面，BRIEF.md 有品牌與設計目標。請用接力的方式：Codex 先做畫面與無障礙檢視後交棒給 Cursor；Cursor 在 prototype/index.html 做出單檔可互動的改良原型後交棒給 Antigravity；Antigravity 檢查版面、WCAG 對比與即時表單驗證。',
       tweak: '在這顆主要按鈕正下方補上一行「不需要綁定信用卡」的安心提示，並加強滑鼠移上去時的按鈕對比度。',
     },
   },
@@ -1031,28 +974,24 @@ const prototypeAScreen: UseCase = {
       .first()
       .waitFor({ timeout: 10_000 })
       .catch(() => {});
-    await sleep(2200);
-    await confirmAndWait(s, id, { replies: allOf });
+    await sleep(2000);
+    await confirmAndWait(s, id, { replies: allOf, previewSkill: true });
     await readBack(s, 1400);
     mark('q1-read');
 
-    // Open App Preview for prototype/index.html if Harness Relay did not auto-open it already.
     const panel = page.locator('.app-preview').first();
     if (!(await panel.isVisible().catch(() => false))) {
       await chatAction(s, T.chat.files);
       await page.waitForSelector('.file-browser');
       const protoDir = page.locator('.file-list .file-name', { hasText: /^prototype$/ });
-      if (await protoDir.count()) {
-        await moveClick(protoDir, { after: 800 });
-      }
+      if (await protoDir.count()) await moveClick(protoDir, { after: 800 });
       const openBtn = page.getByRole('button', { name: T.appPreview.openFolder, exact: true }).first();
       await moveClick(openBtn, { after: 1200 });
     }
     await panel.locator('iframe').waitFor({ timeout: 25_000 });
-    await sleep(2600);
+    await sleep(2400);
     mark('preview');
 
-    // Point & ask: turn on region annotation, click the primary CTA button inside the iframe, tag a member, and send.
     const selectBtn = panel.locator('button.ui-annotate-toggle').first();
     if (await selectBtn.isEnabled().catch(() => false)) {
       await moveClick(selectBtn, { after: 800 });
@@ -1075,7 +1014,6 @@ const prototypeAScreen: UseCase = {
         )
       ) {
         await sleep(900);
-        // Ensure a member chip is selected (App Preview pre-selects the page's author if auto-opened: don't toggle it off!).
         const anyOn = annotBar.locator('.ui-member-chip[aria-pressed="true"]');
         if (!(await anyOn.count())) {
           const memberBtn = annotBar.locator('.ui-member-chip', { hasText: /Cursor|Codex/i }).first();
@@ -1091,7 +1029,7 @@ const prototypeAScreen: UseCase = {
         const before = s.agentReplies(await s.conversation(id));
         await moveClick(annotBar.locator('button.primary'), { after: 900 });
         await s.waitAnswered(id, 'q2', before + 1);
-        await sleep(3200);
+        await sleep(3000);
         mark('refreshed');
       }
     }
@@ -1103,10 +1041,15 @@ const prototypeAScreen: UseCase = {
       { at: 'attached', kind: 'you', say: 'Attach the three sign-up screenshots and ask for an improved interactive prototype.' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, in relay, and says why.' },
       {
+        at: 'rec-tools',
+        kind: 'you',
+        say: 'Inspect the recommended Product Specs & Prototyping skills, preview a SKILL.md, and confirm to install them on-demand.',
+      },
+      {
         at: 'q1-confirmed',
         kind: 'team',
         team: 'q1',
-        say: 'Antigravity audits the screens, Cursor builds prototype/index.html, and Codex verifies validation.',
+        say: 'Codex audits the screens, Cursor builds prototype/index.html, and Antigravity verifies contrast and validation.',
       },
       { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
       { at: 'q1-answered', kind: 'team', team: 'q1', say: 'The accessibility audit and the new self-contained prototype are ready.' },
@@ -1128,10 +1071,15 @@ const prototypeAScreen: UseCase = {
       { at: 'attached', kind: 'you', say: '附上三張目前的註冊截圖，請團隊做出改良後的可互動原型。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，以接力進行，並說明原因。' },
       {
+        at: 'rec-tools',
+        kind: 'you',
+        say: '檢視自動推薦的「產品規格與原型設計」離線技能、預覽 SKILL.md，確認團隊時一併按需套用。',
+      },
+      {
         at: 'q1-confirmed',
         kind: 'team',
         team: 'q1',
-        say: 'Antigravity 先找出問題，Cursor 做出 prototype/index.html，Codex 檢查驗證邏輯。',
+        say: 'Codex 先找出問題，Cursor 做出 prototype/index.html，Antigravity 檢查對比與驗證邏輯。',
       },
       { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
       { at: 'q1-answered', kind: 'team', team: 'q1', say: '無障礙檢視與改良後的單檔互動原型都已完成。' },
@@ -1142,94 +1090,484 @@ const prototypeAScreen: UseCase = {
   },
 };
 
-// --- 4. Product manager: from interviews to a spec ------------------------------------------------
+// --- 3. Data Engineering, BI & AI: diagnose a checkout funnel drop and fix the SQL ----------------
 
-const productSpec: UseCase = {
-  slug: 'product-spec',
-  providers: ['claude', 'codex', 'grok'],
+const diagnoseMetrics: UseCase = {
+  slug: 'diagnose-metrics',
+  kit: 'data-analytics',
+  providers: ['cursor', 'codex', 'grok'],
   approvals: 'allow',
   length: 85,
-  poster: { at: 'side-followup', offset: 1.5, fallback: 'files' },
+  poster: { at: 'kit-applied', offset: 1.0, fallback: 'interactive' },
   async prepare(lang, root) {
-    const cwd = fresh(join(root, 'shiftbell'));
-    writeAll(cwd, productNotes(lang));
-    return { cwd, attach: uploads(cwd, interviews(lang)) };
+    const cwd = fresh(join(root, 'cart-funnel'));
+    funnelAnalytics(cwd, lang);
+    return { cwd };
+  },
+  start: SETTINGS_TOOLS,
+  text: {
+    en: {
+      question:
+        'Read METRICS.md. Our W46 checkout conversion dipped on the BI dashboard while web numbers look inflated. As a relay: Cursor profiles events.csv and orders.csv for duplicates, nulls and platform/version slices; Codex audits and fixes the join fan-out and status bugs right in queries/weekly_funnel.sql; Grok diagnoses the root cause and builds a native interactive summary card (relay-ui) with key funnel KPIs, a weekly platform chart and a sortable breakdown table.',
+    },
+    'zh-TW': {
+      question:
+        '先讀 METRICS.md。W46 結帳轉換率在 BI 儀表板下滑，而且網頁數字看起來偏高。請用接力的方式：Cursor 先檢查 events.csv 與 orders.csv 的重複列、缺值與各平台/版本切分；Codex 直接在 queries/weekly_funnel.sql 找出並修正 join 重複計算與訂單狀態錯誤；Grok 診斷真正根因並附上一張互動式摘要卡片（relay-ui），呈現關鍵指標、各平台每週走勢圖與可排序明細表。',
+    },
+  },
+  async drive(s) {
+    await applyScenarioKit(s, 'data-analytics', {
+      previewSkill: 'data-exploration',
+      showScriptTab: true,
+      after: 'new-chat',
+    });
+    const id = await startChat(s, this.text[s.lang]!.question!, { permission: 'edit', leadReview: false });
+    await confirmAndWait(s, id, { replies: allOf });
+    await readBack(s, 1800);
+    s.mark('q1-read');
+
+    const card = s.page.locator('.ui-card').first();
+    if (await card.count()) {
+      await s.scrollToElement(card, 1600, 80);
+      await sleep(900);
+      s.mark('interactive');
+      const sortBtn = card.locator('th button').first();
+      if (await sortBtn.count()) await s.moveClick(sortBtn, { after: 1000 });
+      await sleep(2400);
+    }
+    await showDiff(s, id, /weekly_funnel\.sql$/i, 'diff');
+    await expandQuestionUsage(s);
+    return id;
+  },
+  rail: {
+    en: [
+      {
+        at: 'start',
+        kind: 'you',
+        say: 'Open Settings → Tools → Recommended scenario kits and pick Data Engineering, BI & AI.',
+      },
+      {
+        at: 'kit-applied',
+        kind: 'you',
+        say: 'Inspect the data-exploration skill and its offline profile-csv script, then apply the kit on-demand.',
+      },
+      {
+        at: 'chat-open',
+        kind: 'you',
+        say: 'In cart-funnel with Allow file changes, ask the team to audit the SQL and diagnose the W46 drop.',
+      },
+      {
+        at: 'q1-plan',
+        kind: 'lead',
+        team: 'q1',
+        say: '{Plan}: {names}, in relay, automatically attaching the on-demand data skills.',
+      },
+      {
+        at: 'q1-confirmed',
+        kind: 'team',
+        team: 'q1',
+        say: 'Cursor profiles the CSVs, Codex fixes queries/weekly_funnel.sql, and Grok isolates the iOS 4.2 regression.',
+      },
+      { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
+      {
+        at: 'q1-answered',
+        kind: 'team',
+        team: 'q1',
+        say: 'Both the SQL join fan-out bug and the real W46 iOS 4.2 checkout drop are separated and quantified.',
+      },
+      { at: 'interactive', kind: 'you', say: 'Inspect the interactive funnel summary card right in the chat.' },
+      { at: 'diff', kind: 'you', say: 'Open @{diff:agent}’s diff of queries/weekly_funnel.sql to verify the fix.' },
+      { at: 'usage', kind: 'you', say: 'Expand Question usage to compare tokens and cost across planning and each member.' },
+    ],
+    'zh-TW': [
+      { at: 'start', kind: 'you', say: '打開「設定 → 工具 → 推薦情境工具包」，選擇「資料工程、分析與 AI 建模」。' },
+      { at: 'kit-applied', kind: 'you', say: '預覽 data-exploration 技能與離線沙盒腳本 profile-csv，一鍵按需套用整套工具包。' },
+      { at: 'chat-open', kind: 'you', say: '在 cart-funnel 開新對話並允許修改檔案，請團隊稽核 SQL 並找出 W46 下滑根因。' },
+      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，以接力進行，並自動按需掛載資料分析技能。' },
+      {
+        at: 'q1-confirmed',
+        kind: 'team',
+        team: 'q1',
+        say: 'Cursor 先做 CSV 品質健檢，Codex 修正 queries/weekly_funnel.sql，Grok 定位 iOS 4.2 退步。',
+      },
+      { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
+      { at: 'q1-answered', kind: 'team', team: 'q1', say: '清楚拆開 SQL 扇出膨脹與真正的 W46 iOS 4.2 結帳衰退，並量化影響。' },
+      { at: 'interactive', kind: 'you', say: '直接在對話中查看互動式漏斗摘要卡片與可排序明細表。' },
+      { at: 'diff', kind: 'you', say: '打開 @{diff:agent} 修正 queries/weekly_funnel.sql 的差異。' },
+      { at: 'usage', kind: 'you', say: '展開「問題用量明細」，比較組隊與每位成員的 token 和費用。' },
+    ],
+  },
+};
+
+// --- 4. Investing & Market Research: earnings teardown & bull/bear memo (autoConfirm decision card)
+
+const investmentMemo: UseCase = {
+  slug: 'investment-memo',
+  kit: 'investing-research',
+  providers: ['cursor', 'codex', 'grok'],
+  approvals: 'allow',
+  autoConfirm: true,
+  length: 85,
+  poster: { at: 'rec-tools', offset: 1.4, fallback: 'side-followup' },
+  async prepare(lang, root) {
+    const cwd = fresh(join(root, 'northwind-research'));
+    writeAll(cwd, earningsNotes(lang));
+    return { cwd, attach: uploads(cwd, earningsAttachments(lang)) };
   },
   start: NEW_CHAT,
   text: {
     en: {
       question:
-        'Attached are five customer interviews; PRODUCT.md says who our customers are. Write a one-page PRD for next quarter’s feature in PRD.md, as a relay: Claude Code pulls out the pain points with quotes, Codex writes the PRD, Grok challenges its assumptions. Before anyone writes the PRD, ask me which customers to build for first.',
-      answer: 'Restaurants and cafés first: they are 141 of our 182 customers, and they leave four times as often as clinics.',
-      sideQuestion: 'Privately, which single assumption you challenged is riskiest if we only have six weeks to ship?',
+        'Attached are Northwind Cloud Corp.’s Q3 2026 earnings release, 6-quarter financials CSV and call notes; THESIS-BRIEF.md has our committee mandate. Run a structured earnings filing breakdown and write an investment committee memo in MEMO.md as a relay: Cursor reconciles subscription vs. services revenue, gross margin, SBC, FCF and DSO; Codex builds the bull case and valuation scenarios; Grok writes the bear case, flags earnings-quality red flags and compiles the final MEMO.md with falsification triggers.',
+      sideQuestion: 'Privately, which single accounting or cash-flow signal here is most likely to force a Q4 or FY27 guidance cut?',
     },
     'zh-TW': {
       question:
-        '附件是五份客戶訪談，PRODUCT.md 寫了我們的客戶是誰。請用接力的方式，為下一季的功能寫一頁 PRD，存成 PRD.md：Claude Code 整理痛點並附上原話，Codex 寫 PRD，Grok 挑戰其中的假設。寫 PRD 之前，先問我要先為哪一群客戶做。',
-      answer: '先做餐廳和咖啡店：182 家客戶裡有 141 家是他們，而且他們流失的比例是診所的四倍。',
-      sideQuestion: '私下請教一下：如果我們只有六週能上線，你剛才挑戰的這些假設裡，哪一個風險最高、最需要先驗證？',
+        '附件是北風雲端（NWCL）2026 Q3 財報新聞稿、六季財務數據 CSV 與法說會摘錄，THESIS-BRIEF.md 有投資委員會要求。請做結構化財報拆解並用接力寫成 MEMO.md：Cursor 核對訂閱與一次性服務營收、毛利、SBC、自由現金流與 DSO；Codex 建立多頭論述與估值情境；Grok 寫出空頭反駁、揪出盈餘品質警訊並整合成含推翻條件的 MEMO.md。',
+      sideQuestion: '私下請教一下：你剛剛點出的這些財務與現金流訊號裡，哪一個最有可能導致公司下修 Q4 或 2027 財測？',
     },
   },
   async drive(s, p) {
     const { mark } = s;
     const id = await startChat(s, this.text[s.lang]!.question!, { permission: 'edit', leadReview: false, files: p.attach });
-    await confirmAndWait(s, id, { replies: allOf, answer: this.text[s.lang]!.answer });
+    await confirmAndWait(s, id, { replies: allOf, previewSkill: true });
     await readBack(s, 1800);
     mark('q1-read');
     await askSideFollowUp(s, id, 'grok', this.text[s.lang]!.sideQuestion!, 'side-followup');
-    const prd = changedFile(await s.conversation(id), /PRD\.md$/i) ?? 'PRD.md';
-    mark('files', { file: prd });
-    await openFile(s, prd.split('/'), 3000);
-    await readMarkdown(s, 80);
-    await sleep(2500);
+    const memo = changedFile(await s.conversation(id), /MEMO\.md$/i) ?? 'MEMO.md';
+    mark('files', { file: memo });
+    await openFile(s, memo.split('/'), 2800);
+    await readMarkdown(s, 75);
+    await sleep(2200);
     return id;
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'Start a new conversation with Allow file changes, so the members may write the PRD.' },
-      { at: 'attached', kind: 'you', say: 'Attach the five customer interviews, and ask for a one-page PRD, as a relay.' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, in relay, and says why.' },
-      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: 'The first reads the interviews and pulls out each pain point with its quote.' },
-      { at: 'asked-user', kind: 'agent', say: 'Stops to ask you which customers to build for first, as you said it should.' },
-      { at: 'answered-user', kind: 'you', say: 'Answer in the message box: restaurants and cafés first, and why.' },
+      { at: 'start', kind: 'you', say: 'Start a new conversation with Allow file changes and Auto-confirm on.' },
+      {
+        at: 'attached',
+        kind: 'you',
+        say: 'Attach Northwind Cloud’s Q3 release, 6-quarter CSV and call notes, and ask for an earnings breakdown and MEMO.md.',
+      },
+      {
+        at: 'rec-tools',
+        kind: 'lead',
+        team: 'q1',
+        say: 'Folds the team design and pauses on a standalone Recommended tools decision card for earnings-filing-breakdown and investment-memo.',
+      },
+      {
+        at: 'rec-preview',
+        kind: 'you',
+        say: 'Preview the recommended SKILL.md right from the decision card, then click Apply selected & start.',
+      },
+      {
+        at: 'q1-confirmed',
+        kind: 'team',
+        team: 'q1',
+        say: 'Cursor reconciles the filings, Codex builds the bull case, and Grok challenges earnings quality and writes MEMO.md.',
+      },
+      { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
       {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: 'The PRD is written for your answer, challenged assumption by assumption, then revised.',
+        say: 'Flags the Net-90 DSO jump, one-time services boost, sliding NRR and SBC dilution in a balanced committee memo.',
       },
       {
         at: 'side-followup',
         kind: 'you',
-        say: 'Open a private side follow-up on @{side-followup:agent}’s critique without cluttering the main chat.',
+        say: 'Open a private side follow-up on @{side-followup:agent}’s bear case without cluttering the main chat.',
       },
-      { at: 'files', kind: 'you', say: 'Open PRD.md in Files, rendered as it will read.' },
+      { at: 'files', kind: 'you', say: 'Open MEMO.md in Files, rendered with tables and falsification triggers.' },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '開新對話，權限選「允許修改檔案」，成員才能寫 PRD。' },
-      { at: 'attached', kind: 'you', say: '附上五份客戶訪談，請他們用接力的方式寫一頁 PRD。' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，以接力進行，並說明原因。' },
-      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '第一位讀完訪談，整理出每個痛點和客戶的原話。' },
-      { at: 'asked-user', kind: 'agent', say: '依你的要求停下來問你：要先為哪一群客戶做。' },
-      { at: 'answered-user', kind: 'you', say: '在訊息框回答：先做餐廳和咖啡店，並說明原因。' },
-      { at: 'q1-answered', kind: 'team', team: 'q1', say: '依你的回答寫出 PRD，逐一挑戰其中的假設，再修訂一版。' },
-      { at: 'side-followup', kind: 'you', say: '在右側面板私下追問 @{side-followup:agent} 哪個風險最高，不影響主對話與其他隊友。' },
-      { at: 'files', kind: 'you', say: '在「檔案」打開 PRD.md，看排版後的樣子。' },
+      { at: 'start', kind: 'you', say: '開新對話，權限選「允許修改檔案」，並開啟自動確認組隊。' },
+      { at: 'attached', kind: 'you', say: '附上北風雲端 Q3 財報、六季數據 CSV 與法說會摘錄，請團隊拆解財報並寫出 MEMO.md。' },
+      {
+        at: 'rec-tools',
+        kind: 'lead',
+        team: 'q1',
+        say: '團隊設計自動收合，並以獨立的「建議搭配這個情境的工具」決策卡片暫停，建議套用財報拆解與投資備忘錄技能。',
+      },
+      {
+        at: 'rec-preview',
+        kind: 'you',
+        say: '直接在決策卡片上預覽推薦技能的 SKILL.md，確認無誤後按「套用勾選工具並開始」。',
+      },
+      {
+        at: 'q1-confirmed',
+        kind: 'team',
+        team: 'q1',
+        say: 'Cursor 核對財報數字，Codex 建立多頭估值情境，Grok 揪出盈餘品質警訊並完成 MEMO.md。',
+      },
+      { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
+      {
+        at: 'q1-answered',
+        kind: 'team',
+        team: 'q1',
+        say: '完整揭露 Net-90 導致的 DSO 跳增、一次性服務營收、NRR 下滑與 SBC 稀釋，並列出推翻條件。',
+      },
+      {
+        at: 'side-followup',
+        kind: 'you',
+        say: '在右側面板私下追問 @{side-followup:agent} 最可能引發下修財測的警訊，不干擾主對話。',
+      },
+      { at: 'files', kind: 'you', say: '在「檔案」打開 MEMO.md，檢視排版後的投資備忘錄。' },
     ],
   },
 };
 
-// --- 3. Marketer: read the competitors' pages, write the launch copy ------------------------------
+// --- 5. Finance & Legal Review: bank reconciliation with interactive card & lead review -----------
+
+const reconcile: UseCase = {
+  slug: 'reconcile-accounts',
+  kit: 'finance-legal',
+  providers: ['antigravity', 'codex', 'grok'],
+  approvals: 'allow',
+  length: 80,
+  poster: { at: 'review', offset: 1, fallback: 'q1-answered' },
+  async prepare(lang, root) {
+    const cwd = fresh(join(root, 'harbor-bakery'));
+    writeAll(cwd, bakeryNotes(lang));
+    return { cwd, attach: uploads(cwd, bakeryBooks(lang)) };
+  },
+  start: NEW_CHAT,
+  text: {
+    en: {
+      question:
+        'Close October for Harbor Bakery: reconcile the attached bank statement against the cash ledger. Have Antigravity, Codex and Grok each reconcile it on their own, list every difference with its amount, whether it is a timing difference or an error, and the adjusting entry, and include an interactive summary card (relay-ui) with key metrics, a balance comparison chart and a sortable table of differences.',
+    },
+    'zh-TW': {
+      question:
+        '幫港邊烘焙坊做 10 月的月結：把附件的銀行對帳單和現金帳對起來。請 Antigravity、Codex 和 Grok 各自獨立對帳，列出每一筆差異（金額、是時間差還是錯誤，以及調整分錄），並附上一張互動式摘要卡片（relay-ui），呈現關鍵指標、餘額對照圖表與可排序的差異表。',
+    },
+  },
+  async drive(s, p) {
+    const id = await startChat(s, this.text[s.lang]!.question!, { leadReview: true, files: p.attach });
+    await confirmAndWait(s, id);
+    await readBack(s, 2200);
+    s.mark('q1-read');
+    const card = s.page.locator('.ui-card').first();
+    if (await card.count()) {
+      await s.scrollToElement(card, 1600, 80);
+      await sleep(900);
+      s.mark('interactive');
+      const sortBtn = card.locator('th button').first();
+      if (await sortBtn.count()) await s.moveClick(sortBtn, { after: 1200 });
+      await sleep(2800);
+    }
+    await showReview(s);
+    return id;
+  },
+  rail: {
+    en: [
+      { at: 'start', kind: 'you', say: 'Start a new conversation and turn on the lead member’s review under More settings.' },
+      { at: 'attached', kind: 'you', say: 'Attach the bank statement and the cash ledger, and ask for October’s reconciliation.' },
+      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, each on its own, and says why.' },
+      {
+        at: 'rec-tools',
+        kind: 'you',
+        say: 'Review the recommended ledger-reconciliation skill card and confirm to apply it on-demand.',
+      },
+      {
+        at: 'q1-confirmed',
+        kind: 'team',
+        team: 'q1',
+        say: 'Each matches the two files line by line with scripts of its own, without seeing the others.',
+      },
+      { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
+      {
+        at: 'q1-answered',
+        kind: 'team',
+        team: 'q1',
+        say: 'Three reconciliations: each difference, timing or error, and its adjusting entry.',
+      },
+      {
+        at: 'interactive',
+        kind: 'you',
+        say: 'Inspect the interactive summary card right in the chat: key metrics, comparison chart and sortable discrepancy table.',
+      },
+      {
+        at: 'review',
+        kind: 'lead',
+        team: 'q1',
+        say: 'Compares all three reconciliations and flags anything to verify before you post the entries.',
+      },
+    ],
+    'zh-TW': [
+      { at: 'start', kind: 'you', say: '開新對話，在「更多設定」打開首席成員審閱。' },
+      { at: 'attached', kind: 'you', say: '附上銀行對帳單和現金帳，請他們做 10 月的銀行調節。' },
+      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，各自處理，並說明原因。' },
+      { at: 'rec-tools', kind: 'you', say: '檢視團隊計畫下方建議的銀行對帳技能，確認團隊時一併按需套用。' },
+      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '每位自己寫程式逐筆比對兩份檔案，看不到其他人的結果。' },
+      { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
+      { at: 'q1-answered', kind: 'team', team: 'q1', say: '三份調節表：每筆差異、是時間差還是錯誤，以及調整分錄。' },
+      { at: 'interactive', kind: 'you', say: '直接在對話中查看互動式摘要卡片：關鍵指標、餘額對照圖與可排序差異表。' },
+      { at: 'review', kind: 'lead', team: 'q1', say: '首席成員比對三份結果，標出過帳前還要再確認的項目。' },
+    ],
+  },
+};
+
+// --- 6. Client Comms & Operations: chase overdue invoices with kit + automation goal --------------
+
+const mailServers = new Map<string, { imap: number; smtp: number }>();
+
+const collectPayments: UseCase = {
+  slug: 'collect-payments',
+  kit: 'client-ops',
+  providers: ['codex', 'cursor'],
+  approvals: 'allow',
+  length: 90,
+  poster: { at: 'progress', offset: 1.5, fallback: 'q1-answered' },
+  async prepare(lang, root) {
+    const cwd = fresh(join(root, 'studio'));
+    writeAll(cwd, invoices(lang));
+    const { fakeImap, fakeSmtp } = await import('../../../test/fake-mail-servers');
+    const login = { user: ME.user, pass: ME.pass };
+    const messages = studioMailbox(lang);
+    const imap = await fakeImap(messages, login);
+    const smtp = await fakeSmtp(login);
+    mailServers.set(cwd, { imap: imap.port, smtp: smtp.port });
+    return {
+      cwd,
+      later: () => messages.push(...studioLaterMail(lang)),
+      close: async () => {
+        await Promise.all([imap.close(), smtp.close()]);
+      },
+      notes: () =>
+        smtp.sent.map(
+          (m) =>
+            `Sent through the stand-in SMTP server to ${m.to.join(', ')}: ${
+              m.data
+                .split(/\r?\n\r?\n/)[0]
+                ?.split(/\r?\n/)
+                .find((l) => l.startsWith('Subject:')) ?? ''
+            }`,
+        ),
+    };
+  },
+  async setup(base, p, lang) {
+    const at = mailServers.get(p.cwd)!;
+    await api(
+      base,
+      '/api/connectors/mail/work',
+      {
+        name: lang === 'en' ? 'Studio' : '工作室',
+        address: `${ME.name} <${ME.address}>`,
+        username: ME.user,
+        password: ME.pass,
+        imap: { host: '127.0.0.1', port: at.imap, security: 'none' },
+        smtp: { host: '127.0.0.1', port: at.smtp, security: 'none' },
+      },
+      'PUT',
+    );
+    await api(base, '/api/tools', { relayTools: { mail: ['codex'] } }, 'PUT');
+  },
+  start: SETTINGS_TOOLS,
+  text: {
+    en: {
+      message:
+        'Every weekday at 09:00, with Harness Relay’s mail tools: Codex checks the mail since the last run for payments and replies about the overdue invoices in INVOICES.md, updates the tally, writes each unpaid client with no agreed date a short friendly reminder with mail_send, and replies agreeing to any reasonable payment plan (each mail waits in my outbox until I press Send). Then Cursor audits INVOICES.md and Codex’s summary against our payment-followup checklist so no paid invoice is ever chased.',
+      goal: 'Each overdue invoice in INVOICES.md is paid in full, or its client agreed in writing to a date to pay it.',
+    },
+    'zh-TW': {
+      message:
+        '每個工作日 09:00，用 Harness Relay 的郵件工具：先由 Codex 查上次執行以來的入帳通知與客戶回覆、對照 INVOICES.md 更新帳本，對還沒付款且未約好日期的客戶用 mail_send 寫一封簡短友善的提醒、並回信同意合理的付款方案（每封信都在我的待送出匣等我按「送出」）；接著由 Cursor 對照 INVOICES.md 與付款追蹤清單覆核餘額與催款對象，確保絕不誤催已付款發票。',
+      goal: 'INVOICES.md 裡的每張逾期發票都已經付清，或是客戶已經用書面同意了付款的日期。',
+    },
+  },
+  async drive(s, p) {
+    const { page, mark } = s;
+    const T = M(s);
+    await applyScenarioKit(s, 'client-ops', { after: 'stay' });
+    const id = await newAutomation(s, { message: this.text[s.lang]!.message!, goal: this.text[s.lang]!.goal!, weekdaysAt: '09:00' });
+    const plan = await s.designAndConfirm(id, 'q1');
+    await sleep(800);
+    await runNow(s, 'run-now');
+    await s.waitAnswered(id, 'q1', firstRound(plan));
+    await sleep(800);
+    await readBack(s, 1600);
+    mark('q1-read');
+    await sendOutbox(s, 3);
+
+    p.later?.();
+    mark('next-day');
+    const before = s.agentReplies(await s.conversation(id));
+    await runNow(s, 'run-again');
+    await s.waitAnswered(id, 'q2', before + firstRound(plan));
+    await sleep(800);
+    await s.scrollMessages(-1200, 2400);
+    await sleep(1400);
+    await s.scrollMessages(4000, 1500);
+    mark('q2-read');
+
+    await chatAction(s, T.schedule.button);
+    const progress = page.locator('.schedule-drawer .schedule-progress');
+    if (await progress.count()) {
+      await progress.scrollIntoViewIfNeeded().catch(() => {});
+      mark('progress');
+      await sleep(5000);
+    }
+    await page.keyboard.press('Escape');
+    await sleep(800);
+    return id;
+  },
+  rail: {
+    en: [
+      { at: 'start', kind: 'you', say: 'In Settings → Tools, apply the Client Comms & Operations scenario kit on-demand.' },
+      { at: 'goal', kind: 'you', say: 'Create a weekday 09:00 automation with a goal: every overdue invoice paid or scheduled.' },
+      { at: 'created', kind: 'you', say: 'Create it: a conversation opens for it, and nothing runs yet.' },
+      { at: 'q1-plan', kind: 'lead', team: 'q1', say: 'Designs the team for the message: {names}, attaching payment-followup on-demand.' },
+      { at: 'run-now', kind: 'you', say: 'Run once now, to try it before its first morning.' },
+      {
+        at: 'q1-answering',
+        kind: 'team',
+        team: 'q1',
+        say: 'They read the mail with Harness Relay’s mail tools and tally it against the invoices.',
+      },
+      {
+        at: 'q1-answered',
+        kind: 'team',
+        team: 'q1',
+        say: 'One invoice paid, one client asking to pay in two parts, one with no word yet.',
+      },
+      { at: 'outbox', kind: 'you', say: 'Their mails wait in the outbox: you read each one, then Confirm and send it from your account.' },
+      { at: 'next-day', kind: 'you', say: 'The next morning a payment and a promised date have come in. Run it again.' },
+      {
+        at: 'q2-answered',
+        kind: 'team',
+        team: 'q1',
+        say: 'Bayside pays the first half, and Paper Lantern promises a date in writing: the goal is met.',
+      },
+      { at: 'progress', kind: 'you', say: 'The automation’s progress, run by run: the goal is reached, so the automation pauses.' },
+    ],
+    'zh-TW': [
+      { at: 'start', kind: 'you', say: '先在「設定 → 工具」一鍵按需套用「客戶溝通與營運」情境工具包。' },
+      { at: 'goal', kind: 'you', say: '建立每個工作日 09:00 的自動任務，加上追蹤目標：每張逾期發票付清或約好付款日。' },
+      { at: 'created', kind: 'you', say: '建立後會開一段它的對話，這時還不會執行。' },
+      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '為這則訊息設計團隊：{names}，並按需掛載逾期帳款跟進技能。' },
+      { at: 'run-now', kind: 'you', say: '按「立即執行一次」，在第一個早上之前先試跑。' },
+      { at: 'q1-answering', kind: 'team', team: 'q1', say: '他們用 Harness Relay 的郵件工具讀信，對照發票記帳。' },
+      { at: 'q1-answered', kind: 'team', team: 'q1', say: '一張已付款，一位客戶想分兩期，一位還沒消息。' },
+      { at: 'outbox', kind: 'you', say: '他們寫的信都在待送出匣：你一封封看過，按「確認寄出」用自己的帳號寄出。' },
+      { at: 'next-day', kind: 'you', say: '隔天早上，來了一筆款項和一個約好的付款日。再執行一次。' },
+      { at: 'q2-answered', kind: 'team', team: 'q1', say: '海灣牙醫付了第一期，紙燈籠書店也書面約好付款日：目標達成。' },
+      { at: 'progress', kind: 'you', say: '自動任務每次執行的進度：目標已達成，自動任務隨之暫停。' },
+    ],
+  },
+};
+
+// --- 7. Marketing, Copy & Video: browser competitor teardown + branch -----------------------------
 
 const launchCopy: UseCase = {
   slug: 'launch-copy',
+  kit: 'marketing-research',
   providers: ['cursor', 'codex'],
   approvals: 'allow',
   length: 85,
-  poster: { at: 'q1-answered', offset: 2, fallback: 'q1-answered' },
+  poster: { at: 'sidebar', offset: 0.5, fallback: 'q1-answered' },
   async prepare(lang, root) {
     const cwd = fresh(join(root, 'plotline'));
-    // The competitors' pricing pages, each under a name of its own on this computer (name.localhost).
     const seen: string[] = [];
     const server = createServer((req, res) => {
       const host = (req.headers.host ?? '').split(':')[0]!.replace(/\.localhost$/, '') as Competitor;
@@ -1273,7 +1611,6 @@ const launchCopy: UseCase = {
     await readBack(s, 1800);
     mark('q1-read');
 
-    // Branch from the last reply, to try another voice without losing this one.
     const c = await s.conversation(id);
     const last = [...c.messages].reverse().find((m) => m.author.kind === 'agent' && m.status === 'done');
     if (!last) {
@@ -1285,7 +1622,6 @@ const launchCopy: UseCase = {
     await sleep(800);
     mark('branch');
     await moveClick(reply.getByRole('button', { name: T.message.branch, exact: true }).last(), { after: 600 });
-    // The dialog takes the history up to this reply: as a branch off here, then Create conversation.
     const dialog = page.getByRole('dialog', { name: T.branchDialog.title });
     await moveClick(dialog.locator('label.choice-card', { hasText: T.branchDialog.child }), { after: 700 });
     await moveClick(dialog.getByRole('button', { name: T.branchDialog.create, exact: true }));
@@ -1295,7 +1631,6 @@ const launchCopy: UseCase = {
     await sleep(1800);
     mark('branched');
     const before = s.agentReplies(await s.conversation(branch));
-    // A new question for the team (a new team of its own), not only the member who answered last.
     await s.ask(this.text[s.lang]!.followUp!, { team: true });
     mark('asked-2');
     const plan = await s.designAndConfirm(branch, 'q2', { poster: false });
@@ -1305,7 +1640,6 @@ const launchCopy: UseCase = {
     await sleep(1400);
     await s.scrollMessages(4000, 1500);
     mark('q2-read');
-    // The branch sits under the conversation it came from, in the sidebar.
     await s.moveTo(150, 260, 900);
     mark('sidebar');
     await sleep(3000);
@@ -1320,6 +1654,11 @@ const launchCopy: UseCase = {
       },
       { at: 'chat-open', kind: 'you', say: 'Ask for three taglines and a launch post, from the competitors’ pricing pages.' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, {rounds}, and says why.' },
+      {
+        at: 'rec-tools',
+        kind: 'you',
+        say: 'Confirm the recommended competitor-teardown and copywriting skills on-demand alongside the team.',
+      },
       {
         at: 'q1-confirmed',
         kind: 'team',
@@ -1337,6 +1676,7 @@ const launchCopy: UseCase = {
       { at: 'start', kind: 'you', say: '在 plotline 開新對話：成員只讀簡報與網頁，不修改檔案。' },
       { at: 'chat-open', kind: 'you', say: '請他們根據競品的價格頁，寫三句標語和一篇上市貼文。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，{rounds}，並說明原因。' },
+      { at: 'rec-tools', kind: 'you', say: '確認團隊時一併按需套用推薦的競品拆解與文案撰寫技能。' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '他們用 Harness Relay 自己的瀏覽器打開每個價格頁讀完，再輪流寫。' },
       { at: 'approval', kind: 'agent', say: '瀏覽器要開沒開過的網站之前先問你：你選擇允許。' },
       { at: 'q1-answered', kind: 'team', team: 'q1', say: '三句標語和一篇上市貼文，每個賣點都對照了競品的方案。' },
@@ -1348,413 +1688,11 @@ const launchCopy: UseCase = {
   },
 };
 
-// --- 4. Accountant: close the month, two pairs of eyes --------------------------------------------
-
-const reconcile: UseCase = {
-  slug: 'reconcile-accounts',
-  providers: ['antigravity', 'codex', 'grok'],
-  approvals: 'allow',
-  length: 80,
-  poster: { at: 'interactive', offset: 1.5, fallback: 'review' },
-  async prepare(lang, root) {
-    const cwd = fresh(join(root, 'harbor-bakery'));
-    writeAll(cwd, bakeryNotes(lang));
-    return { cwd, attach: uploads(cwd, bakeryBooks(lang)) };
-  },
-  start: NEW_CHAT,
-  text: {
-    en: {
-      question:
-        'Close October for Harbor Bakery: reconcile the attached bank statement against the cash ledger. Have Antigravity, Codex and Grok each reconcile it on their own, list every difference with its amount, whether it is a timing difference or an error, and the adjusting entry, and include an interactive summary card (relay-ui) with key metrics, a balance comparison chart and a sortable table of differences.',
-    },
-    'zh-TW': {
-      question:
-        '幫港邊烘焙坊做 10 月的月結：把附件的銀行對帳單和現金帳對起來。請 Antigravity、Codex 和 Grok 各自獨立對帳，列出每一筆差異（金額、是時間差還是錯誤，以及調整分錄），並附上一張互動式摘要卡片（relay-ui），呈現關鍵指標、餘額對照圖表與可排序的差異表。',
-    },
-  },
-  async drive(s, p) {
-    const id = await startChat(s, this.text[s.lang]!.question!, { leadReview: true, files: p.attach });
-    await confirmAndWait(s, id);
-    await readBack(s, 2200);
-    s.mark('q1-read');
-    // Scroll to the first native interactive card (relay-ui) and click a sortable table header if present.
-    const card = s.page.locator('.ui-card').first();
-    if (await card.count()) {
-      await s.scrollToElement(card, 1600, 80);
-      await sleep(900);
-      s.mark('interactive');
-      const sortBtn = card.locator('th button').first();
-      if (await sortBtn.count()) await s.moveClick(sortBtn, { after: 1200 });
-      await sleep(2800);
-    }
-    await showReview(s);
-    return id;
-  },
-  rail: {
-    en: [
-      { at: 'start', kind: 'you', say: 'Start a new conversation and turn on the lead member’s review under More settings.' },
-      { at: 'attached', kind: 'you', say: 'Attach the bank statement and the cash ledger, and ask for October’s reconciliation.' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, each on its own, and says why.' },
-      {
-        at: 'q1-confirmed',
-        kind: 'team',
-        team: 'q1',
-        say: 'Each matches the two files line by line with scripts of its own, without seeing the others.',
-      },
-      { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
-      {
-        at: 'q1-answered',
-        kind: 'team',
-        team: 'q1',
-        say: 'Three reconciliations: each difference, timing or error, and its adjusting entry.',
-      },
-      {
-        at: 'interactive',
-        kind: 'you',
-        say: 'Inspect the interactive summary card right in the chat: key metrics, comparison chart and sortable discrepancy table.',
-      },
-      {
-        at: 'review',
-        kind: 'lead',
-        team: 'q1',
-        say: 'Compares all three reconciliations and flags anything to verify before you post the entries.',
-      },
-    ],
-    'zh-TW': [
-      { at: 'start', kind: 'you', say: '開新對話，在「更多設定」打開首席成員審閱。' },
-      { at: 'attached', kind: 'you', say: '附上銀行對帳單和現金帳，請他們做 10 月的銀行調節。' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，各自處理，並說明原因。' },
-      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '每位自己寫程式逐筆比對兩份檔案，看不到其他人的結果。' },
-      { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
-      { at: 'q1-answered', kind: 'team', team: 'q1', say: '三份調節表：每筆差異、是時間差還是錯誤，以及調整分錄。' },
-      { at: 'interactive', kind: 'you', say: '直接在對話中查看互動式摘要卡片：關鍵指標、餘額對照圖與可排序差異表。' },
-      { at: 'review', kind: 'lead', team: 'q1', say: '首席成員比對三份結果，標出過帳前還要再確認的項目。' },
-    ],
-  },
-};
-
-// --- 6. Business owner: follow up on overdue invoices until they are settled ----------------------
-
-/** Where each run's stand-in mail servers listen, by its working directory. */
-const mailServers = new Map<string, { imap: number; smtp: number }>();
-
-const collectPayments: UseCase = {
-  slug: 'collect-payments',
-  providers: ['claude', 'codex'],
-  approvals: 'allow',
-  length: 90,
-  poster: { at: 'progress', offset: 1.5, fallback: 'q1-answered' },
-  async prepare(lang, root) {
-    const cwd = fresh(join(root, 'studio'));
-    writeAll(cwd, invoices(lang));
-    const { fakeImap, fakeSmtp } = await import('../../../test/fake-mail-servers');
-    const login = { user: ME.user, pass: ME.pass };
-    const messages = studioMailbox(lang);
-    const imap = await fakeImap(messages, login);
-    const smtp = await fakeSmtp(login);
-    mailServers.set(cwd, { imap: imap.port, smtp: smtp.port });
-    return {
-      cwd,
-      // The mail that comes in before the next run: the stand-in server serves the same list.
-      later: () => messages.push(...studioLaterMail(lang)),
-      close: async () => {
-        await Promise.all([imap.close(), smtp.close()]);
-      },
-      notes: () =>
-        smtp.sent.map(
-          (m) =>
-            `Sent through the stand-in SMTP server to ${m.to.join(', ')}: ${
-              m.data
-                .split(/\r?\n\r?\n/)[0]
-                ?.split(/\r?\n/)
-                .find((l) => l.startsWith('Subject:')) ?? ''
-            }`,
-        ),
-    };
-  },
-  async setup(base, p, lang) {
-    const at = mailServers.get(p.cwd)!;
-    await api(
-      base,
-      '/api/connectors/mail/work',
-      {
-        name: lang === 'en' ? 'Studio' : '工作室',
-        address: `${ME.name} <${ME.address}>`,
-        username: ME.user,
-        password: ME.pass,
-        imap: { host: '127.0.0.1', port: at.imap, security: 'none' },
-        smtp: { host: '127.0.0.1', port: at.smtp, security: 'none' },
-      },
-      'PUT',
-    );
-    await api(base, '/api/tools', { relayTools: { mail: ['claude', 'codex'] } }, 'PUT');
-  },
-  start: NEW_CHAT,
-  text: {
-    en: {
-      message:
-        'Every weekday at 09:00, with Harness Relay’s mail tools: check the mail since the last run for payments and replies about the overdue invoices in INVOICES.md. Write each client whose invoice is still unpaid, with no date agreed, a short and friendly reminder with mail_send; answer any client who proposed a plan, agreeing to it. Each mail waits in my outbox until I press Send. Claude Code reads the mail, Codex keeps the tally against INVOICES.md.',
-      goal: 'Each overdue invoice in INVOICES.md is paid in full, or its client agreed in writing to a date to pay it.',
-    },
-    'zh-TW': {
-      message:
-        '每個工作日 09:00，用 Harness Relay 的郵件工具：從上次執行以來的信裡，找 INVOICES.md 裡逾期發票的入帳通知和客戶回覆。還沒付款、也還沒約好日期的客戶，用 mail_send 寫一封簡短友善的提醒；有客戶提出付款方式的，回信同意。每封信都在我的待送出匣等我按「送出」。Claude Code 讀信，Codex 對照 INVOICES.md 記帳。',
-      goal: 'INVOICES.md 裡的每張逾期發票都已經付清，或是客戶已經用書面同意了付款的日期。',
-    },
-  },
-  async drive(s, p) {
-    const { page, moveClick, mark } = s;
-    const T = M(s);
-    const id = await newAutomation(s, { message: this.text[s.lang]!.message!, goal: this.text[s.lang]!.goal!, weekdaysAt: '09:00' });
-    // The lead agent designs the team for the message; nothing runs until it is due, or run now.
-    const plan = await s.designAndConfirm(id, 'q1');
-    await sleep(800);
-    await runNow(s, 'run-now');
-    await s.waitAnswered(id, 'q1', firstRound(plan));
-    await sleep(800);
-    await readBack(s, 1600);
-    mark('q1-read');
-    await sendOutbox(s, 3);
-
-    // The next morning: a payment and a promise came in. The second run reads them.
-    p.later?.();
-    mark('next-day');
-    const before = s.agentReplies(await s.conversation(id));
-    await runNow(s, 'run-again');
-    await s.waitAnswered(id, 'q2', before + firstRound(plan));
-    await sleep(800);
-    await s.scrollMessages(-1200, 2400);
-    await sleep(1400);
-    await s.scrollMessages(4000, 1500);
-    mark('q2-read');
-
-    // What the automation keeps of the goal, run by run.
-    await chatAction(s, T.schedule.button);
-    const progress = page.locator('.schedule-drawer .schedule-progress');
-    if (await progress.count()) {
-      await progress.scrollIntoViewIfNeeded().catch(() => {});
-      mark('progress');
-      await sleep(5000);
-    }
-    await page.keyboard.press('Escape');
-    await sleep(800);
-    return id;
-  },
-  rail: {
-    en: [
-      { at: 'start', kind: 'you', say: 'New automation: what to send the team every weekday at 09:00.' },
-      { at: 'goal', kind: 'you', say: 'And the goal to track: every overdue invoice paid, or a date agreed in writing.' },
-      { at: 'created', kind: 'you', say: 'Create it: a conversation opens for it, and nothing runs yet.' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: 'Designs the team for the message: {names}, and says why.' },
-      { at: 'run-now', kind: 'you', say: 'Run once now, to try it before its first morning.' },
-      {
-        at: 'q1-answering',
-        kind: 'team',
-        team: 'q1',
-        say: 'They read the mail with Harness Relay’s mail tools and tally it against the invoices.',
-      },
-      {
-        at: 'q1-answered',
-        kind: 'team',
-        team: 'q1',
-        say: 'One invoice paid, one client asking to pay in two parts, one with no word yet.',
-      },
-      { at: 'outbox', kind: 'you', say: 'Their mails wait in the outbox: you read each one, then Confirm and send it from your account.' },
-      { at: 'next-day', kind: 'you', say: 'The next morning a payment and a promised date have come in. Run it again.' },
-      {
-        at: 'q2-answered',
-        kind: 'team',
-        team: 'q1',
-        say: 'Bayside pays the first half, and Paper Lantern promises a date in writing: nothing left to chase, so no new mail.',
-      },
-      { at: 'progress', kind: 'you', say: 'The automation’s progress, run by run: the goal is reached, so the automation pauses.' },
-    ],
-    'zh-TW': [
-      { at: 'start', kind: 'you', say: '新自動任務：每個工作日 09:00 要交給團隊的事。' },
-      { at: 'goal', kind: 'you', say: '再寫上要追蹤的目標：每張逾期發票都付清，或已書面約好日期。' },
-      { at: 'created', kind: 'you', say: '建立後會開一段它的對話，這時還不會執行。' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '為這則訊息設計團隊：{names}，並說明原因。' },
-      { at: 'run-now', kind: 'you', say: '按「立即執行一次」，在第一個早上之前先試跑。' },
-      { at: 'q1-answering', kind: 'team', team: 'q1', say: '他們用 Harness Relay 的郵件工具讀信，對照發票記帳。' },
-      { at: 'q1-answered', kind: 'team', team: 'q1', say: '一張已付款，一位客戶想分兩期，一位還沒消息。' },
-      { at: 'outbox', kind: 'you', say: '他們寫的信都在待送出匣：你一封封看過，按「確認寄出」用自己的帳號寄出。' },
-      { at: 'next-day', kind: 'you', say: '隔天早上，來了一筆款項和一個約好的付款日。再執行一次。' },
-      {
-        at: 'q2-answered',
-        kind: 'team',
-        team: 'q1',
-        say: '海灣牙醫付了第一期，紙燈籠書店也書面約好付款日：目標達成，僅留一封確認信在待送出匣。',
-      },
-      { at: 'progress', kind: 'you', say: '自動任務每次執行的進度：目標已達成，自動任務隨之暫停。' },
-    ],
-  },
-};
-
-// --- 6. Account manager: a brief before each customer call ----------------------------------------
-
-/** Where each run's stand-in mail servers and calendar are, by its working directory. */
-const renewalServers = new Map<string, { imap: number; smtp: number; calendar: string }>();
-
-const callBrief: UseCase = {
-  slug: 'call-brief',
-  providers: ['antigravity', 'codex', 'grok'],
-  approvals: 'allow',
-  length: 85,
-  poster: { at: 'q1-answered', offset: 2, fallback: 'opened' },
-  async prepare(lang, root) {
-    const cwd = fresh(join(root, 'renewals'));
-    writeAll(cwd, renewals(lang));
-    const { fakeCalDav, fakeImap, fakeSmtp } = await import('../../../test/fake-mail-servers');
-    const login = { user: REP.user, pass: REP.pass };
-    const events = renewalCalendar(lang);
-    const [imap, smtp, calendar] = await Promise.all([fakeImap(renewalMailbox(lang), login), fakeSmtp(login), fakeCalDav(events, login)]);
-    renewalServers.set(cwd, { imap: imap.port, smtp: smtp.port, calendar: calendar.url });
-    return {
-      cwd,
-      // The renewal call comes within half an hour: the stand-in calendar serves the same list.
-      later: () => events.push(renewalCall(lang)),
-      close: async () => {
-        await Promise.all([imap.close(), smtp.close(), calendar.close()]);
-      },
-      notes: () => [
-        `The stand-in calendar answered ${calendar.reports.length} report(s); events written: ${calendar.puts.length}`,
-        ...smtp.sent.map((m) => `Sent through the stand-in SMTP server to ${m.to.join(', ')}`),
-      ],
-    };
-  },
-  async setup(base, p, lang) {
-    const at = renewalServers.get(p.cwd)!;
-    await api(
-      base,
-      '/api/connectors/mail/work',
-      {
-        name: 'Brightdesk',
-        address: `${REP.name} <${REP.address}>`,
-        username: REP.user,
-        password: REP.pass,
-        imap: { host: '127.0.0.1', port: at.imap, security: 'none' },
-        smtp: { host: '127.0.0.1', port: at.smtp, security: 'none' },
-      },
-      'PUT',
-    );
-    await api(
-      base,
-      '/api/connectors/calendar/work',
-      { name: lang === 'en' ? 'Work' : '工作', url: at.calendar, username: REP.user, password: REP.pass },
-      'PUT',
-    );
-    // Grok has Harness Relay's tools in full access only: it argues from what the others found.
-    await api(base, '/api/tools', { relayTools: { mail: ['antigravity', 'codex'], calendar: ['antigravity', 'codex'] } }, 'PUT');
-  },
-  start: NEW_CHAT,
-  text: {
-    en: {
-      message:
-        'Thirty minutes before each customer call on my calendar: with Harness Relay’s calendar and mail tools, see who is coming, the notes of our last meeting with them and our latest mail with them; then read their notes and weekly usage in accounts/, and PRICING.md. Give me a one-page brief: what they asked for last time, how their usage is trending, the three hardest questions they are likely to ask, each with an answer PRICING.md allows, and the one thing to ask for on this call. Antigravity reads the calendar and the mail, Codex works out the usage numbers, and Grok plays their CFO in the second round and asks the hard questions.',
-    },
-    'zh-TW': {
-      message:
-        '行事曆上每場客戶會議開始前 30 分鐘：用 Harness Relay 的行事曆和郵件工具，看這場有誰參加、我們和他們上次開會的紀錄，以及最近和他們往來的信；再讀 accounts/ 裡這家客戶的筆記和每週使用量，以及 PRICING.md。給我一頁會前簡報：他們上次要什麼、使用量怎麼走、他們最可能問的三個難題，每題附上 PRICING.md 允許的回答，以及這場會議我該爭取的一件事。Antigravity 讀行事曆和信，Codex 算使用量，Grok 在第二輪扮演他們的財務長，提出難題。',
-    },
-  },
-  async drive(s, p) {
-    const { page, moveClick, mark } = s;
-    const id = await newAutomation(s, {
-      message: this.text[s.lang]!.message!,
-      calendar: { minutes: 30, title: CALL_TITLE[s.lang] },
-      newChat: true,
-      askUnwatched: true,
-    });
-    const plan = await s.designAndConfirm(id, 'q1');
-    await sleep(1500);
-    // The first check only notes the events about to begin then: an internal meeting, no customer call.
-    await checkNow(s, 'first-check');
-    // Later that day: the renewal call is less than half an hour away.
-    p.later?.();
-    mark('call-soon');
-    const before = new Set((await api<ConversationSummary[]>(s.base, '/api/conversations')).map((c) => c.id));
-    await checkNow(s, 'check-now');
-    // The check starts a new chat for the call, with the event as data: opened from the sidebar.
-    const chat = await waitNewChat(s, before);
-    s.log('call chat', chat);
-    await sleep(1500);
-    await moveClick(page.locator(`.conv-item a.conv-link[href="#/c/${chat}"]`), { after: 1200 });
-    await page.waitForURL((u) => idFromUrl(u.href) === chat, { timeout: 15_000 }).catch(() => {});
-    mark('opened');
-    await sleep(1500);
-    // What the check found goes with the message as data: the event, opened.
-    const event = page.locator('details.event-block > summary').first();
-    if (await event.count()) {
-      await moveClick(event, { after: 600 });
-      mark('event');
-      await sleep(4000);
-      await moveClick(event, { after: 600 });
-    }
-    await s.waitAnswered(chat, 'q1', firstRound(plan));
-    await sleep(800);
-    await readBack(s, 2000);
-    mark('q1-read');
-    return chat;
-  },
-  rail: {
-    en: [
-      { at: 'start', kind: 'you', say: 'New automation: what to hand the team before each customer call.' },
-      { at: 'when', kind: 'you', say: 'It waits for the calendar: 30 minutes before each event whose title has “Customer call”.' },
-      { at: 'new-chat-each', kind: 'you', say: 'A new chat for each call, so that each brief starts afresh.' },
-      {
-        at: 'q1-plan',
-        kind: 'lead',
-        team: 'q1',
-        say: 'Designs the team for the message: {names}, {rounds}, and says why.',
-      },
-      { at: 'first-check', kind: 'you', say: 'Check now: the first check only notes what is about to begin, so nothing starts.' },
-      { at: 'call-soon', kind: 'you', say: 'Later: the renewal call with Harbor & Pine is less than half an hour away. Check again.' },
-      { at: 'opened', kind: 'you', say: 'The check finds the call and starts a new chat for it: open it from the sidebar.' },
-      { at: 'event', kind: 'you', say: 'The event goes with the message as data: its title, time, place and attendees.' },
-      {
-        at: 'q1-answering',
-        kind: 'team',
-        team: 'q1',
-        say: 'They read the last meeting’s notes and the mail with Harness Relay’s tools, then the notes and the usage.',
-      },
-      { at: 'approval', kind: 'agent', say: 'Asks before reading your calendar through Harness Relay’s tools: you allow it.' },
-      {
-        at: 'q1-answered',
-        kind: 'team',
-        team: 'q1',
-        say: 'Grok plays the CFO. The final brief answers questions about 30 seats, the SSO deadline and the 8% price increase.',
-      },
-    ],
-    'zh-TW': [
-      { at: 'start', kind: 'you', say: '新自動任務：每場客戶會議之前要交給團隊的事。' },
-      { at: 'when', kind: 'you', say: '它等行事曆：標題有「客戶會議」的活動，開始前 30 分鐘。' },
-      { at: 'new-chat-each', kind: 'you', say: '每場會議都開新對話，每份簡報都從頭開始。' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '為這則訊息設計團隊：{names}，{rounds}，並說明原因。' },
-      { at: 'first-check', kind: 'you', say: '按「立即檢查」：第一次檢查只記下快開始的活動，不會啟動。' },
-      { at: 'call-soon', kind: 'you', say: '稍後：和港松診所的續約會議不到半小時就要開始。再檢查一次。' },
-      { at: 'opened', kind: 'you', say: '檢查找到這場會議，為它開一段新對話：從側邊欄打開。' },
-      { at: 'event', kind: 'you', say: '活動隨訊息當作資料交給團隊：標題、時間、地點和與會者。' },
-      {
-        at: 'q1-answering',
-        kind: 'team',
-        team: 'q1',
-        say: '他們用 Harness Relay 的工具讀上次會議的紀錄和往來的信，再讀筆記和使用量。',
-      },
-      { at: 'approval', kind: 'agent', say: '要透過 Harness Relay 的工具讀取行事曆前先問你：你選擇允許。' },
-      {
-        at: 'q1-answered',
-        kind: 'team',
-        team: 'q1',
-        say: 'Grok 扮演財務長出難題。最後的簡報回答了漲價 8%、只續 30 席，以及稽核前的 SSO 這三題。',
-      },
-    ],
-  },
-};
-
-// --- 7. Researcher: what the studies say, with sources --------------------------------------------
+// --- 8. Deep Research & Learning: literature review + lead review + quote jump + side follow-up ---
 
 const literatureReview: UseCase = {
   slug: 'literature-review',
+  kit: 'deep-research',
   providers: ['cursor', 'codex', 'grok'],
   approvals: 'allow',
   length: 80,
@@ -1784,7 +1722,6 @@ const literatureReview: UseCase = {
     await readBack(s, 2200);
     mark('q1-read');
     const review = await showReview(s);
-    // From a point in the review to the words it quotes, marked in the reply.
     const link = review?.locator('.review-reply-link').first();
     if (link && (await link.count())) {
       await link.scrollIntoViewIfNeeded().catch(() => {});
@@ -1801,6 +1738,11 @@ const literatureReview: UseCase = {
       { at: 'start', kind: 'you', say: 'Start a new conversation and turn on the lead member’s review under More settings.' },
       { at: 'chat-open', kind: 'you', say: 'Ask what the research says about four-day weeks, with a link to every source.' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, {rounds}, and says why.' },
+      {
+        at: 'rec-tools',
+        kind: 'you',
+        say: 'Confirm the recommended evidence-synthesis and decision-brief skills on-demand.',
+      },
       {
         at: 'q1-confirmed',
         kind: 'team',
@@ -1831,6 +1773,7 @@ const literatureReview: UseCase = {
       { at: 'start', kind: 'you', say: '開新對話，在「更多設定」打開首席成員審閱。' },
       { at: 'chat-open', kind: 'you', say: '提問：四天工作週的研究怎麼說？每個來源都要附連結。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，{rounds}，並說明原因。' },
+      { at: 'rec-tools', kind: 'you', say: '確認團隊時一併按需套用推薦的文獻綜整與引用方法審查技能。' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '每位上網搜尋、讀研究，再回應其他人的論點。' },
       { at: 'approval', kind: 'agent', say: '要執行唯讀權限本身不涵蓋的指令前先問你：你選擇允許。' },
       {
@@ -1846,26 +1789,328 @@ const literatureReview: UseCase = {
   },
 };
 
-// --- 12. Lawyer: redline a contract on your own model server (skipped without local endpoint) ----
+// --- 9. HR & Recruiting: structured hiring rubric & candidate calibration (asks user) -------------
 
-/**
- * The model server the contract review runs on, every agent and the lead agent: an OpenAI-compatible
- * endpoint of the user's own (vLLM), named by the environment, so that its address and key are never in
- * the repository. USE_CASES_ENDPOINT_URL (such as `http://homelab:8000/v1`), USE_CASES_ENDPOINT_MODEL (as
- * the server serves it) and USE_CASES_ENDPOINT_KEY (when it needs one).
- */
+const hiringRubric: UseCase = {
+  slug: 'hiring-rubric',
+  kit: 'hr-recruiting',
+  providers: ['cursor', 'codex', 'antigravity'],
+  approvals: 'allow',
+  length: 85,
+  poster: { at: 'asked-user', offset: 1.5, fallback: 'files' },
+  async prepare(lang, root) {
+    const cwd = fresh(join(root, 'loomwork-hiring'));
+    writeAll(cwd, hiringRole(lang));
+    return { cwd, attach: uploads(cwd, candidatePackets(lang)) };
+  },
+  start: NEW_CHAT,
+  text: {
+    en: {
+      question:
+        'Attached are anonymized panel notes for three Staff Product Engineer finalists; ROLE-SPEC.md lists the role bar and our two competing Q1–Q2 priorities. Build a structured 1–4 hiring rubric and write a calibrated DECISION-PACKET.md as a relay: Cursor extracts observable evidence per candidate without pedigree bias; Codex scores and calibrates trade-offs against ROLE-SPEC.md; Antigravity checks for bias or missing signals and writes DECISION-PACKET.md with targeted reference questions. Before anyone scores the candidates, ask me which Q1–Q2 priority matters most.',
+      answer:
+        'Enterprise readiness first: four signed pilots worth $420K ARR are blocked on multi-tenant RBAC and SOC 2 audit logs by June.',
+    },
+    'zh-TW': {
+      question:
+        '附件是三位資深主任產品工程師決選候選人的匿名面試紀錄，ROLE-SPEC.md 列了職缺標準與兩個互相競爭的 Q1–Q2 優先目標。請用接力建立 1–4 分結構化面試評分表並寫成 DECISION-PACKET.md：Cursor 整理每位候選人的可觀察證據、排除印象偏誤；Codex 依 ROLE-SPEC.md 評分並校準取捨；Antigravity 檢查偏誤或遺漏訊號，並寫出含背景查核追問題的 DECISION-PACKET.md。開始評分前，先問我哪一個 Q1–Q2 目標最優先。',
+      answer: '企業客戶就緒優先：我們有 4 家總計 42 萬美元 ARR 的試用客戶，都在等 6 月前完成多租戶 RBAC 與 SOC 2 稽核日誌才能正式簽約。',
+    },
+  },
+  async drive(s, p) {
+    const { mark } = s;
+    const id = await startChat(s, this.text[s.lang]!.question!, { permission: 'edit', leadReview: false, files: p.attach });
+    await confirmAndWait(s, id, { replies: allOf, answer: this.text[s.lang]!.answer, previewSkill: true });
+    await readBack(s, 1800);
+    mark('q1-read');
+    const packet = changedFile(await s.conversation(id), /DECISION-PACKET\.md$/i) ?? 'DECISION-PACKET.md';
+    mark('files', { file: packet });
+    await openFile(s, packet.split('/'), 2800);
+    await readMarkdown(s, 75);
+    await sleep(2200);
+    return id;
+  },
+  rail: {
+    en: [
+      { at: 'start', kind: 'you', say: 'Start a new conversation with Allow file changes, so the team can write the decision packet.' },
+      {
+        at: 'attached',
+        kind: 'you',
+        say: 'Attach the three anonymized candidate packets and ask for a calibrated rubric and DECISION-PACKET.md.',
+      },
+      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, in relay, and says why.' },
+      {
+        at: 'rec-tools',
+        kind: 'you',
+        say: 'Preview the recommended interview-rubric skill right from the card and confirm to install it on-demand.',
+      },
+      {
+        at: 'q1-confirmed',
+        kind: 'team',
+        team: 'q1',
+        say: 'Cursor extracts observable evidence from each panel packet before scoring begins.',
+      },
+      { at: 'asked-user', kind: 'agent', say: 'Stops to ask which Q1–Q2 priority comes first, as you requested.' },
+      { at: 'answered-user', kind: 'you', say: 'Answer in the message box: enterprise readiness first, with the $420K ARR deadline.' },
+      {
+        at: 'q1-answered',
+        kind: 'team',
+        team: 'q1',
+        say: 'Scores all three finalists against your priority, flags risks and drafts targeted reference checks.',
+      },
+      { at: 'files', kind: 'you', say: 'Open DECISION-PACKET.md in Files, rendered as the hiring panel will read it.' },
+    ],
+    'zh-TW': [
+      { at: 'start', kind: 'you', say: '開新對話，權限選「允許修改檔案」，讓團隊寫出評核報告。' },
+      { at: 'attached', kind: 'you', say: '附上三份匿名候選人面試紀錄，請團隊建立結構化評分表與 DECISION-PACKET.md。' },
+      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，以接力進行，並說明原因。' },
+      { at: 'rec-tools', kind: 'you', say: '在團隊計畫的推薦工具區塊預覽「面試評分表」技能的 SKILL.md，確認時按需套用。' },
+      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: 'Cursor 讀取職缺規格與技能後，評分前先釐清兩個互相競爭的季度目標。' },
+      { at: 'asked-user', kind: 'agent', say: '依你的要求在評分前停下來問你：哪一個季度目標最優先。' },
+      { at: 'answered-user', kind: 'you', say: '在訊息框回答：企業客戶就緒優先，4 筆共 42 萬美元 ARR 訂單等著簽約。' },
+      { at: 'q1-answered', kind: 'team', team: 'q1', say: '依你的優先順序校準三位候選人分數、點出風險，並列出背景查核追問題。' },
+      { at: 'files', kind: 'you', say: '在「檔案」打開 DECISION-PACKET.md，檢視面試官會議可直接使用的評核包。' },
+    ],
+  },
+};
+
+// --- 10. Game Dev & 3D Modeling: 3-way parallel worktrees + diff + apply + live App Preview -------
+
+const tuneAGame: UseCase = {
+  slug: 'tune-a-game',
+  kit: 'game-dev',
+  providers: ['antigravity', 'codex', 'cursor'],
+  approvals: 'allow',
+  length: 85,
+  poster: { at: 'preview', offset: 1.5, fallback: 'diff' },
+  async prepare(lang, root) {
+    const cwd = fresh(join(root, 'starlight-runner'));
+    starlightGame(cwd, lang);
+    return { cwd };
+  },
+  start: NEW_CHAT,
+  text: {
+    en: {
+      question:
+        'Read DESIGN.md. index.html is our single-file HTML5 Canvas arcade game with three bugs: frame-rate dependent physics, particle GC/shadowBlur frame drops, and an oversized asteroid hitbox. Have Antigravity, Codex and Cursor each fix and optimize index.html in parallel, each in the git worktree Harness Relay gives it, adding a live FPS and frame-time HUD while keeping it zero-dependency.',
+    },
+    'zh-TW': {
+      question:
+        '先讀 DESIGN.md。index.html 是我們的單檔 HTML5 Canvas 太空閃避小遊戲，目前有三個問題：幀率綁定物理、粒子 GC 與 shadowBlur 掉幀，以及過大的隕石判定框。請 Antigravity、Codex 和 Cursor 平行修正並優化 index.html，每位在 Harness Relay 給它的 git worktree 裡實作，加上即時 FPS 與單幀耗時 HUD 並維持零外部依賴。',
+    },
+  },
+  async drive(s) {
+    const { page, moveClick, mark } = s;
+    const T = M(s);
+    const id = await startChat(s, this.text[s.lang]!.question!, { permission: 'edit', leadReview: false });
+    await confirmAndWait(s, id);
+    await readBack(s, 1600);
+    mark('q1-read');
+
+    const c = await s.conversation(id);
+    const cards = changeCards(c);
+    const best = [...cards].sort((a, b) => a.lines - b.lines)[0];
+    if (best) {
+      const card: Locator = page.locator(`[id="msg-${best.m.id}"] .changes-card`).last();
+      const target = (await card.count()) ? card : page.locator('.changes-card').nth(cards.indexOf(best));
+      await s.scrollToElement(target, 1600, 160);
+      await sleep(1000);
+      mark('diff', { agent: best.m.agentName, provider: best.m.provider, lines: best.lines });
+      await moveClick(target.getByRole('button', { name: T.changes.turnDiff }), { after: 1200 });
+      await openDiffFiles(s, /index\.html$/i);
+      await sleep(2800);
+      await page.keyboard.press('Escape');
+      await sleep(800);
+      mark('apply', { agent: best.m.agentName, provider: best.m.provider });
+      await moveClick(target.getByRole('button', { name: T.changes.apply }), { after: 1400 });
+      await page
+        .locator('.changes-card')
+        .filter({ hasText: T.changes.stale })
+        .first()
+        .waitFor({ timeout: 20_000 })
+        .catch(() => {});
+      await sleep(1400);
+    }
+
+    await expandQuestionUsage(s);
+
+    // Open the applied index.html in App Preview so the viewer sees the optimized game running live!
+    const panel = page.locator('.app-preview').first();
+    if (!(await panel.isVisible().catch(() => false))) {
+      await chatAction(s, T.chat.files);
+      await page.waitForSelector('.file-browser');
+      const openBtn = page.getByRole('button', { name: T.appPreview.openFolder, exact: true }).first();
+      if (await openBtn.count()) await moveClick(openBtn, { after: 1200 });
+    }
+    if (
+      await panel
+        .locator('iframe')
+        .waitFor({ timeout: 20_000 })
+        .then(
+          () => true,
+          () => false,
+        )
+    ) {
+      mark('preview');
+      await sleep(3200);
+    }
+    return id;
+  },
+  rail: {
+    en: [
+      { at: 'start', kind: 'you', say: 'Start a new conversation in starlight-runner with Allow file changes.' },
+      {
+        at: 'chat-open',
+        kind: 'you',
+        say: 'Ask all three members to fix the physics, particle lag and hitboxes in parallel worktrees.',
+      },
+      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, each on its own, and says why.' },
+      {
+        at: 'rec-tools',
+        kind: 'you',
+        say: 'Confirm the recommended Game Dev & 3D Modeling performance-profiling skills on-demand.',
+      },
+      {
+        at: 'q1-confirmed',
+        kind: 'team',
+        team: 'q1',
+        say: 'Each optimizes index.html in its own git worktree without colliding with the others.',
+      },
+      { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
+      { at: 'q1-answered', kind: 'team', team: 'q1', say: 'Three independent fixes side by side, each listing its changed lines.' },
+      { at: 'diff', kind: 'you', say: 'Open the cleanest fix’s diff, @{diff:agent}’s.' },
+      { at: 'apply', kind: 'you', say: 'Apply it to the folder, uncommitted; the other cards mark themselves stale.' },
+      { at: 'usage', kind: 'you', say: 'Expand Question usage to compare input and output tokens across team planning and each member.' },
+      { at: 'preview', kind: 'you', say: 'Open the applied game in App Preview to watch the smooth HUD and physics live.' },
+    ],
+    'zh-TW': [
+      { at: 'start', kind: 'you', say: '在 starlight-runner 開新對話，權限選「允許修改檔案」。' },
+      { at: 'chat-open', kind: 'you', say: '請三位在各自的 git worktree 平行修正物理、粒子掉幀與判定框問題。' },
+      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，各自處理，並說明原因。' },
+      { at: 'rec-tools', kind: 'you', say: '確認團隊時一併按需套用推薦的「遊戲開發與 3D 建模」效能分析技能。' },
+      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '每位在獨立的 git worktree 裡重寫 index.html，彼此互不覆蓋。' },
+      { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
+      { at: 'q1-answered', kind: 'team', team: 'q1', say: '三種優化實作並排呈現，各自列出改動行數。' },
+      { at: 'diff', kind: 'you', say: '打開改動最精簡的修法：@{diff:agent} 的差異。' },
+      { at: 'apply', kind: 'you', say: '套用到資料夾，不會自動 commit；其餘結果隨即標記已套用其中一份。' },
+      { at: 'usage', kind: 'you', say: '展開「問題用量明細」，比較組隊規劃與每位成員的輸入與輸出 token 用量。' },
+      { at: 'preview', kind: 'you', say: '在「應用程式預覽」直接開啟套用後的遊戲，即時檢視流暢度與 HUD。' },
+    ],
+  },
+};
+
+// --- 11. Hardware Design & Embedded: PCB/BOM/Gerber audit + SHA-256 pinned sandboxed script -------
+
+const reviewPcbBom: UseCase = {
+  slug: 'review-pcb-bom',
+  kit: 'hardware-design',
+  providers: ['cursor', 'codex', 'grok'],
+  approvals: 'allow',
+  length: 85,
+  poster: { at: 'fixed-command', offset: 1.0, fallback: 'files' },
+  async prepare(lang, root) {
+    const cwd = fresh(join(root, 'sensor-node-rev2'));
+    sensorBoard(cwd, lang);
+    return { cwd };
+  },
+  start: SETTINGS_TOOLS,
+  text: {
+    en: {
+      question:
+        'Read README.md before we send 20 FieldSense Rev 2 boards to fab. As a relay: Cursor audits schematic-netlist.md for USB-C, power-tree, ESP32-S3 reset/strapping and I2C electrical blockers; Codex inspects bom.csv and fab/ (you can inspect .relay-scripts/check-bom-gerber.mjs or verify directly) to catch duplicate designators, missing MPNs, quantity mismatches and missing Gerber/Excellon drill layers; Grok reviews firmware-bringup.md and compiles a severity-ranked REV2-REVIEW.md pre-fab sign-off checklist.',
+    },
+    'zh-TW': {
+      question:
+        '送 20 片 FieldSense Rev 2 原型板打樣貼片前，請先讀 README.md 並用接力做量產前審查：Cursor 審查 schematic-netlist.md 的 USB-C、電源樹、ESP32-S3 重置/啟動腳位與 I2C 電氣阻斷問題；Codex 檢查 bom.csv 與 fab/（可對照 .relay-scripts/check-bom-gerber.mjs 或直接驗證）揪出重複位號、缺漏 MPN、數量不符與缺少的鑽孔層；Grok 檢視 firmware-bringup.md 並整理成依嚴重度排序的 REV2-REVIEW.md 打樣簽核清單。',
+    },
+  },
+  async drive(s, p) {
+    const { mark } = s;
+    await applyScenarioKit(s, 'hardware-design', {
+      previewSkill: 'bom-gerber-fab-check',
+      showScriptTab: true,
+      saveFixedCommandIn: p.cwd,
+      after: 'new-chat',
+    });
+    const id = await startChat(s, this.text[s.lang]!.question!, { permission: 'edit', leadReview: false });
+    await confirmAndWait(s, id, { replies: allOf });
+    await readBack(s, 1800);
+    mark('q1-read');
+    const reviewDoc = changedFile(await s.conversation(id), /REV2-REVIEW\.md$/i) ?? 'REV2-REVIEW.md';
+    mark('files', { file: reviewDoc });
+    await openFile(s, reviewDoc.split('/'), 2800);
+    await readMarkdown(s, 75);
+    await sleep(2200);
+    return id;
+  },
+  rail: {
+    en: [
+      {
+        at: 'start',
+        kind: 'you',
+        say: 'Open Settings → Tools → Recommended scenario kits and pick Hardware Design & Embedded.',
+      },
+      {
+        at: 'fixed-command',
+        kind: 'you',
+        say: 'Open bom-gerber-fab-check → Sandboxed script and save check-bom-gerber as a SHA-256 locked fixed command.',
+      },
+      { at: 'kit-applied', kind: 'you', say: 'Apply Hardware Design & Embedded on-demand, then start a new chat in sensor-node-rev2.' },
+      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{Plan}: {names}, in relay, attaching the hardware review skills on-demand.' },
+      {
+        at: 'q1-confirmed',
+        kind: 'team',
+        team: 'q1',
+        say: 'Cursor audits the schematic, Codex checks bom.csv and fab/, and Grok compiles REV2-REVIEW.md.',
+      },
+      { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
+      {
+        at: 'q1-answered',
+        kind: 'team',
+        team: 'q1',
+        say: 'Catches shorted USB-C CC pins, missing EN/I2C pull-ups, duplicate C4, TBD MPN, Qty mismatch and missing drill file.',
+      },
+      { at: 'files', kind: 'you', say: 'Open REV2-REVIEW.md in Files: every pre-fab blocker ranked by severity.' },
+    ],
+    'zh-TW': [
+      { at: 'start', kind: 'you', say: '打開「設定 → 工具 → 推薦情境工具包」，選擇「硬體設計與嵌入式系統」。' },
+      {
+        at: 'fixed-command',
+        kind: 'you',
+        say: '打開 bom-gerber-fab-check 的「沙盒驗證腳本」分頁，將 check-bom-gerber 存為 SHA-256 鎖定的固定指令。',
+      },
+      { at: 'kit-applied', kind: 'you', say: '一鍵按需套用整套硬體設計工具包，再回到 sensor-node-rev2 開新對話。' },
+      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，以接力進行，自動按需掛載硬體與嵌入式技能。' },
+      {
+        at: 'q1-confirmed',
+        kind: 'team',
+        team: 'q1',
+        say: 'Cursor 審查線路與電源樹，Codex 稽核 bom.csv 與 fab/，Grok 整合 REV2-REVIEW.md。',
+      },
+      { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
+      {
+        at: 'q1-answered',
+        kind: 'team',
+        team: 'q1',
+        say: '一次抓出 USB-C CC 短接、缺少 EN/I2C 上拉電阻、重複位號 C4、TBD 料號、數量不符與漏附鑽孔檔。',
+      },
+      { at: 'files', kind: 'you', say: '在「檔案」打開 REV2-REVIEW.md，逐項檢視依嚴重度排序的打樣前阻斷問題。' },
+    ],
+  },
+};
+
+// --- 12. Finance & Legal Review (local model): redline a contract on your own model server --------
+
 export const ENDPOINT = {
   id: 'homelab',
   model: () => process.env.USE_CASES_ENDPOINT_MODEL || 'qwen4-35b-a3b-nvfp4',
-  /** A member's model on it, as Harness Relay names it. */
   member: () => `homelab/${ENDPOINT.model()}`,
 };
 
 const contractReview: UseCase = {
   slug: 'contract-review',
+  kit: 'finance-legal',
   providers: ['claude', 'codex', 'grok'],
-  // Grok on an endpoint has it in its own config.toml, in your Grok home, which every Grok run (another
-  // recording's, without endpoints, takes it out) writes: two at once would each see the other's change.
   alone: 'Grok’s own config.toml holds the endpoint’s model while it runs',
   approvals: 'allow',
   length: 85,
@@ -1889,7 +2134,6 @@ const contractReview: UseCase = {
       },
       'PUT',
     );
-    // Every member on it by default, and the lead agent too: nothing of the contract goes to anyone's cloud.
     for (const p of this.providers)
       await api(base, `/api/settings/providers/${p}/accounts/default`, { defaultModel: ENDPOINT.member() }, 'PUT');
     await api(base, '/api/settings', { lead: { provider: 'claude', model: ENDPOINT.member() } }, 'PUT');
@@ -1906,11 +2150,9 @@ const contractReview: UseCase = {
   async drive(s) {
     const { page, moveClick, mark } = s;
     const T = M(s);
-    // Settings → Model connections: the server of your own, then the lead agent on it.
     await page.locator('#settings-backends').evaluate((el) => el.scrollIntoView({ block: 'center' }));
     await s.moveTo(700, 420, 300);
     await sleep(1200);
-    // Its custom endpoints, folded at first: the server and the model it serves, brought into view.
     const endpoints = page.locator('#settings-backends details.backend-endpoints');
     await unfold(s, endpoints);
     await endpoints.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'smooth' }));
@@ -1919,10 +2161,12 @@ const contractReview: UseCase = {
     if (await lead.count()) {
       await lead.evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'smooth' }));
       mark('lead-model');
-      await sleep(3000);
+      await sleep(2400);
     }
-    await moveClick(page.getByRole('button', { name: T.sidebar.newChat, exact: true }), { after: 900 });
-    await page.waitForSelector('.new-chat-page .first-question');
+    const toolsTab = page.locator('.settings-categories a[href="#/settings/apps"]').first();
+    await toolsTab.scrollIntoViewIfNeeded().catch(() => {});
+    await moveClick(toolsTab, { after: 900 });
+    await applyScenarioKit(s, 'finance-legal', { previewSkill: 'contract-redline', after: 'new-chat' });
     const id = await startChat(s, this.text[s.lang]!.question!, { permission: 'edit', leadReview: false });
     const expected = this.providers;
     await confirmAndWait(s, id, {
@@ -1945,7 +2189,6 @@ const contractReview: UseCase = {
     });
     await readBack(s, 1800);
     mark('q1-read');
-    // The first reply that changed the contract: its diff is the redline.
     await showDiff(s, id, /contract\.md$/i, 'redline');
     const memo = changedFile(await s.conversation(id), /REDLINE-MEMO\.md$/i);
     if (memo) {
@@ -1960,6 +2203,11 @@ const contractReview: UseCase = {
     en: [
       { at: 'start', kind: 'you', say: 'Settings → Model connections: your own vLLM server, serving Qwen4 35B-A3B.' },
       { at: 'lead-model', kind: 'you', say: 'The lead member runs on it too, as every member’s default model does.' },
+      {
+        at: 'kit-applied',
+        kind: 'you',
+        say: 'Open Settings → Tools, preview contract-redline, and apply Finance & Legal Review on-demand.',
+      },
       {
         at: 'chat-open',
         kind: 'you',
@@ -1977,7 +2225,7 @@ const contractReview: UseCase = {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: 'The checker catches an unauthorized narrowing in clause 8; the editor restores the original scope, and the memo is updated to cover all six revised clauses.',
+        say: 'Every clause departure from the playbook is redlined in contract.md, verified, and documented in REDLINE-MEMO.md.',
       },
       {
         at: 'redline',
@@ -1989,6 +2237,11 @@ const contractReview: UseCase = {
     'zh-TW': [
       { at: 'start', kind: 'you', say: '設定 → 模型連線：你自己的 vLLM 伺服器，跑的是 Qwen4 35B-A3B。' },
       { at: 'lead-model', kind: 'you', say: '首席成員也用它，每位成員的預設模型也是它。' },
+      {
+        at: 'kit-applied',
+        kind: 'you',
+        say: '切換到「設定 → 工具」，預覽 contract-redline 技能並按需套用「財務對帳與法務審閱」工具包。',
+      },
       { at: 'chat-open', kind: 'you', say: '在 vendor-contract 開新對話、權限選「允許修改檔案」：請他們依你的審閱準則修訂廠商的草稿。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，以接力進行、都用你的伺服器，並說明原因。' },
       { at: 'q1-confirmed', kind: 'team', team: 'q1', say: '一位改條款、一位檢查每處修改、一位寫給廠商的說明。' },
@@ -1997,7 +2250,7 @@ const contractReview: UseCase = {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: '七處修訂全數通過核對；備忘錄逐條記錄修訂前後引文、準則依據、對廠商的說明，以及第九條仲裁的談判退路。',
+        say: '所有偏離準則的條款都在 contract.md 逐條修訂並通過核對，備忘錄完整記錄依據與對廠商說明。',
       },
       { at: 'redline', kind: 'you', say: '打開 @{redline:agent} 改 contract.md 的差異：逐條的修訂紀錄。' },
       { at: 'files', kind: 'you', say: '在「檔案」打開 REDLINE-MEMO.md：每處修改、依據的準則，以及要跟廠商說什麼。' },
@@ -2005,236 +2258,18 @@ const contractReview: UseCase = {
   },
 };
 
-// --- 10. On-call engineer: an alert starts the team -----------------------------------------------
-
-const triageAlert: UseCase = {
-  slug: 'triage-an-alert',
-  providers: ['claude', 'codex', 'grok'],
-  approvals: 'allow',
-  length: 80,
-  poster: { at: 'inbox', offset: 1.5, fallback: 'q1-answered' },
-  async prepare(lang, root) {
-    const cwd = fresh(join(root, 'checkout-service'));
-    checkoutService(cwd, lang);
-    return { cwd };
-  },
-  start: NEW_CHAT,
-  text: {
-    en: {
-      message:
-        'Our monitoring calls this automation’s webhook when an alert fires. Read the alert, then logs/, DEPLOYS.md and RUNBOOK.md, and tell the on-call engineer the likely cause, how sure you are, and the first thing to do. Claude Code reads the logs, Codex checks the deploys, Grok argues against their conclusion before they settle on one.',
-    },
-    'zh-TW': {
-      message:
-        '告警觸發時，我們的監控系統會呼叫這個自動任務的 webhook。請讀告警內容，再讀 logs/、DEPLOYS.md 和 RUNBOOK.md，告訴值班工程師最可能的原因、有多確定，以及第一步該做什麼。Claude Code 讀 log，Codex 查部署紀錄，Grok 在他們定案前先唱反調。',
-    },
-  },
-  async drive(s) {
-    const { page, moveClick, mark } = s;
-    const id = await newAutomation(s, { message: this.text[s.lang]!.message!, noSetTimes: true, webhook: true, newChat: true });
-    // The drawer shows the webhook's address and token, this once, with a command to call it.
-    const example = page.locator('.schedule-drawer .hook-example');
-    await example.waitFor({ timeout: 30_000 });
-    await example.scrollIntoViewIfNeeded().catch(() => {});
-    mark('token');
-    await sleep(3500);
-    const command = (await example.textContent()) ?? '';
-    const url = /https?:\/\/127\.0\.0\.1:\d+\/api\/hooks\/[^\s'"]+/.exec(command)?.[0];
-    const token = /Bearer ([\w-]+)/.exec(command)?.[1];
-    if (!url || !token) throw new Error(`No webhook address or token in: ${command}`);
-    await page.keyboard.press('Escape');
-    await sleep(600);
-    const plan = await s.designAndConfirm(id, 'q1');
-    await sleep(1500);
-
-    // The alert fires: the monitoring system calls the webhook, and a new chat starts with the team.
-    mark('alert');
-    const r = await fetch(url, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify(checkoutAlert()),
-    });
-    const sent = (await r.json()) as { chatId?: string };
-    if (!r.ok || !sent.chatId) throw new Error(`The webhook answered ${r.status}: ${JSON.stringify(sent)}`);
-    s.log('webhook chat', sent.chatId);
-    await sleep(2500);
-    // The team works in the new chat while you are elsewhere; the bell says when it is done.
-    await s.waitAnswered(sent.chatId, 'q1', firstRound(plan));
-    await sleep(1500);
-    const bell = page.locator('.inbox-button');
-    await bell.waitFor({ timeout: 30_000 }).catch(() => {});
-    mark('inbox');
-    await moveClick(bell, { after: 1500 });
-    await sleep(1800);
-    const title = (await s.summary(sent.chatId))?.title ?? '';
-    const item = page.locator('.inbox-item', { hasText: title }).first();
-    await moveClick((await item.count()) ? item : page.locator('.inbox-item').first(), { after: 1200 });
-    await page.waitForURL((u) => idFromUrl(u.href) === sent.chatId, { timeout: 15_000 }).catch(() => {});
-    await sleep(1500);
-    mark('opened');
-    await readBack(s, 1600);
-    mark('q1-read');
-    return sent.chatId;
-  },
-  rail: {
-    en: [
-      { at: 'start', kind: 'you', say: 'New automation with no set times: what to tell the team when an alert fires.' },
-      { at: 'webhook-on', kind: 'you', say: 'Let another program start it: a webhook, and a new chat for each alert.' },
-      { at: 'token', kind: 'you', say: 'Its address and token, shown this once, with a command to call it.' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: 'Designs the team for the message: {names}, and says why.' },
-      { at: 'alert', kind: 'you', say: 'The checkout error rate passes 1 %: the monitoring calls the webhook with the alert.' },
-      { at: 'q1-answering', kind: 'team', team: 'q1', say: 'A new chat starts by itself: they read the alert, the logs and the deploys.' },
-      { at: 'approval', kind: 'agent', say: 'Asks before running a command read-only does not cover by itself: you allow it.' },
-      { at: 'inbox', kind: 'you', say: 'The bell says the team is done; its notification opens the chat.' },
-      { at: 'opened', kind: 'team', team: 'q1', say: 'The likely cause, how sure they are, and the first step from the runbook.' },
-    ],
-    'zh-TW': [
-      { at: 'start', kind: 'you', say: '新自動任務，不設時間：告警觸發時要交給團隊的事。' },
-      { at: 'webhook-on', kind: 'you', say: '讓別的程式啟動它：建立 webhook，每次告警都開新對話。' },
-      { at: 'token', kind: 'you', say: '它的網址和 token 只顯示這一次，附上呼叫它的指令。' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '為這則訊息設計團隊：{names}，並說明原因。' },
-      { at: 'alert', kind: 'you', say: '結帳錯誤率超過 1%：監控系統帶著告警呼叫 webhook。' },
-      { at: 'q1-answering', kind: 'team', team: 'q1', say: '新對話自動開始：他們讀告警、log 和部署紀錄。' },
-      { at: 'approval', kind: 'agent', say: '要執行唯讀權限本身不涵蓋的指令前先問你：你選擇允許。' },
-      { at: 'inbox', kind: 'you', say: '鈴鐺通知團隊完成了；點通知就打開那段對話。' },
-      { at: 'opened', kind: 'team', team: 'q1', say: '最可能的原因、有多確定，以及處理手冊裡的第一步。' },
-    ],
-  },
-};
-
-// --- 11. Localization: translate the strings the moment the English changes ---------------------
-
-const translateStrings: UseCase = {
-  slug: 'translate-strings',
-  providers: ['cursor', 'grok', 'antigravity'],
-  approvals: 'allow',
-  length: 85,
-  poster: { at: 'diff', offset: 4, fallback: 'q1-answered' },
-  async prepare(lang, root) {
-    const cwd = fresh(join(root, 'fernway-app'));
-    fernwayStrings(cwd, lang);
-    return { cwd, later: () => addReminderStrings(cwd) };
-  },
-  start: NEW_CHAT,
-  text: {
-    en: {
-      message:
-        'When locales/en.json changes: translate each string that was added or changed into locales/zh-TW.json and locales/ja.json, following GLOSSARY.md, and keep every {placeholder}, plural and tag as it is. As a relay: Cursor translates; Grok reads only the two translations, never en.json, and translates them back into English; Antigravity compares the back-translations with en.json, checks the placeholders and the button lengths, and sends any string whose meaning drifted back to Cursor to fix.',
-      note: 'One more thing: Snooze is 稍後提醒 in zh-TW and あとで in Japanese, as in our iOS app.',
-    },
-    'zh-TW': {
-      message:
-        'locales/en.json 一有變動：把新增或改過的字串翻成 locales/zh-TW.json 和 locales/ja.json，遵守 GLOSSARY.md，每個 {placeholder}、複數規則和標籤都原樣保留。用接力的方式：Cursor 翻譯；Grok 只讀兩份譯文、不打開 en.json，把它們回譯成英文；Antigravity 比對回譯和 en.json，檢查 placeholder 和按鈕長度，意思跑掉的字串退回給 Cursor 修正。',
-      note: '補充一下：Snooze 在繁中用「稍後提醒」，日文用「あとで」，跟我們的 iOS 版一致。',
-    },
-  },
-  async drive(s, p) {
-    const { page, mark } = s;
-    const text = this.text[s.lang]!;
-    const id = await newAutomation(s, {
-      message: text.message!,
-      file: 'locales/en.json',
-      askUnwatched: true,
-      permission: 'edit',
-    });
-    const plan = await s.designAndConfirm(id, 'q1');
-    await sleep(1500);
-    // The first check only notes the files as they are.
-    await checkNow(s, 'first-check');
-    // You add the new screen's strings to en.json, in your editor.
-    p.later?.();
-    mark('edited', { strings: NEW_STRINGS });
-    await openFile(s, ['locales', 'en.json'], 1500);
-    await page.evaluate(scrollCodeTo, 'reminders.title');
-    await sleep(3500);
-    // The Files panel is a dialog: closed as the diff is.
-    await page.keyboard.press('Escape');
-    await page
-      .locator('.file-browser')
-      .waitFor({ state: 'hidden', timeout: 10_000 })
-      .catch(() => {});
-    await sleep(800);
-    // A file counts once it has not changed for 30 seconds (one still being written starts it once).
-    s.setFast(true);
-    await sleep(33_000);
-    s.setFast(false);
-    await checkNow(s, 'check-now');
-    // The check starts the team in this chat. While the first agent works, you add a note.
-    if (await waitRunning(s, id)) {
-      s.setFast(true);
-      await sleep(6000);
-      s.setFast(false);
-      await s.ask(text.note!);
-      mark('queued');
-      await sleep(3000);
-    }
-    await s.waitAnswered(id, 'q1', allOf(plan));
-    await sleep(800);
-    await readBack(s, 1800);
-    mark('q1-read');
-    await showDiff(s, id, /locales\/ja\.json$/i, 'diff');
-    return id;
-  },
-  rail: {
-    en: [
-      { at: 'start', kind: 'you', say: 'New automation: what to do each time the English strings change.' },
-      { at: 'when', kind: 'you', say: 'It waits for a file: locales/en.json, in the folder.' },
-      {
-        at: 'permission',
-        kind: 'you',
-        say: 'With Allow file changes, so the members may write the translations; what goes beyond it is asked, not refused.',
-      },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: 'Designs the team for the message: {names}, in relay, and says why.' },
-      { at: 'first-check', kind: 'you', say: 'Check now: the first check only notes the files as they are.' },
-      { at: 'edited', kind: 'you', say: `You add the new screen’s ${NEW_STRINGS} strings to en.json, with a plural and tags.` },
-      { at: 'check-now', kind: 'you', say: 'Once the file has been still for 30 seconds, check again: the change starts the team.' },
-      {
-        at: 'queued',
-        kind: 'you',
-        say: 'While they work, add a note: it waits above the box and reaches the next member before its turn.',
-      },
-      { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
-      {
-        at: 'q1-answered',
-        kind: 'team',
-        team: 'q1',
-        say: 'Translated, back-translated blind, then checked: Antigravity sends three strings back (including Snooze from your note), Cursor fixes them, and all seven pass.',
-      },
-      { at: 'diff', kind: 'you', say: 'Open @{diff:agent}’s diff: only the new strings, each placeholder kept.' },
-    ],
-    'zh-TW': [
-      { at: 'start', kind: 'you', say: '新自動任務：每次英文字串一變，要團隊做的事。' },
-      { at: 'when', kind: 'you', say: '它等一個檔案：資料夾裡的 locales/en.json。' },
-      { at: 'permission', kind: 'you', say: '權限選「允許修改檔案」，成員才能寫譯文；超出權限的動作會問你，不自動拒絕。' },
-      { at: 'q1-plan', kind: 'lead', team: 'q1', say: '為這則訊息設計團隊：{names}，以接力進行，並說明原因。' },
-      { at: 'first-check', kind: 'you', say: '按「立即檢查」：第一次檢查只記下檔案現在的樣子。' },
-      { at: 'edited', kind: 'you', say: `你在 en.json 加上新畫面的 ${NEW_STRINGS} 個字串，含複數規則和標籤。` },
-      { at: 'check-now', kind: 'you', say: '檔案靜止 30 秒後再檢查一次：這次變動啟動了團隊。' },
-      { at: 'queued', kind: 'you', say: '他們還在做，你補一句：訊息先在輸入框上方等著，下一位開始前就會收到。' },
-      { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
-      {
-        at: 'q1-answered',
-        kind: 'team',
-        team: 'q1',
-        say: 'Grok 盲測回譯後，Antigravity 退回四組字串（含你補充的 Snooze 用詞）；Cursor 修正並重驗後，七個字串全部通過。',
-      },
-      { at: 'diff', kind: 'you', say: '打開 @{diff:agent} 的差異：只動了新字串，每個 placeholder 都保留。' },
-    ],
-  },
-};
-
 export const USE_CASES: readonly UseCase[] = [
-  fixABug,
   shipAProject,
   prototypeAScreen,
-  productSpec,
+  diagnoseMetrics,
+  investmentMemo,
   reconcile,
   collectPayments,
   launchCopy,
   literatureReview,
-  callBrief,
-  triageAlert,
-  translateStrings,
+  hiringRubric,
+  tuneAGame,
+  reviewPcbBom,
   contractReview,
 ];
 

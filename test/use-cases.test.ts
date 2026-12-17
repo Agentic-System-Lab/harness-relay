@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,33 +9,27 @@ import { retimeVideoData } from '../scripts/demo/publish';
 import { USE_CASES, useCase } from '../scripts/demo/use-cases/cases';
 import { posterTime, replaceLinks, useCaseLinks, useCaseRail } from '../scripts/demo/use-cases/publish';
 import { readShare, shareUpTo } from '../scripts/demo/use-cases/share';
-import { parseEvents } from '../src/server/connectors/caldav';
 import { SHARE_LINK_URL, SHARE_VIEWER_URL } from '../src/shared/share';
+import { SCENARIO_KITS } from '../src/shared/recommendedTools';
 import { PROVIDERS, type ChatMessage } from '../src/shared/types';
 import {
   BOOKS_OPENING,
-  CALL_TITLE,
   COMPETITORS,
   ME,
-  NEW_STRINGS,
-  REP,
-  addReminderStrings,
   bakeryBooks,
-  billSplit,
-  checkoutAlert,
-  checkoutService,
+  candidatePackets,
   competitorPage,
   competitorUrl,
-  fernwayStrings,
-  interviews,
+  earningsAttachments,
+  earningsNotes,
+  funnelAnalytics,
+  hiringRole,
   launchBrief,
   prototypeBrief,
   releaseProject,
-  renewalCalendar,
-  renewalCall,
-  renewalMailbox,
-  renewals,
+  sensorBoard,
   signupScreens,
+  starlightGame,
   studioLaterMail,
   studioMailbox,
   vendorContract,
@@ -119,21 +113,30 @@ function csvFields(line: string): string[] {
 }
 
 describe('the use cases', () => {
-  it('are twelve, each with a slug of its own, the CLIs it needs and what it types in both languages', () => {
+  it('are twelve covering all eleven scenario tool kits, each with a slug of its own, the CLIs it needs and what it types in both languages', () => {
     expect(USE_CASES.map((u) => u.slug)).toEqual([
-      'fix-a-bug',
       'ship-a-project',
       'prototype-a-screen',
-      'product-spec',
+      'diagnose-metrics',
+      'investment-memo',
       'reconcile-accounts',
       'collect-payments',
       'launch-copy',
       'literature-review',
-      'call-brief',
-      'triage-an-alert',
-      'translate-strings',
+      'hiring-rubric',
+      'tune-a-game',
+      'review-pcb-bom',
       'contract-review',
     ]);
+    // Every one of the eleven curated scenario kits is represented in USE_CASES and in SCENARIO_KITS.useCases.
+    const coveredKits = new Set(USE_CASES.map((u) => u.kit));
+    expect(coveredKits).toEqual(new Set(SCENARIO_KITS.map((k) => k.id)));
+    for (const kit of SCENARIO_KITS) {
+      expect(kit.useCases.length, kit.id).toBeGreaterThan(0);
+      for (const slug of kit.useCases) {
+        expect(useCase(slug).kit, `${kit.id} -> ${slug}`).toBe(kit.id);
+      }
+    }
     for (const uc of USE_CASES) {
       expect(uc.slug, uc.slug).toMatch(/^[a-z]+(-[a-z]+)*$/);
       expect(uc.providers.length, uc.slug).toBeGreaterThan(0);
@@ -169,14 +172,15 @@ describe('the use cases', () => {
     }
     // Their agents need Harness Relay's browser or mail tools, which Grok gets in full access only.
     expect(useCase('launch-copy').providers).toEqual(['cursor', 'codex']);
-    expect(useCase('collect-payments').providers).toEqual(['claude', 'codex']);
-    // The call brief's Grok gets no tools there: it argues from what the others found.
-    expect(useCase('call-brief').providers).toEqual(['antigravity', 'codex', 'grok']);
-    // Cursor translates (the recording was made with Cursor, Grok and Antigravity).
-    expect(useCase('translate-strings').providers).toEqual(['cursor', 'grok', 'antigravity']);
-    // Prototype and project runs use their named CLIs.
-    expect(useCase('ship-a-project').providers).toEqual(['claude', 'codex', 'grok']);
-    expect(useCase('prototype-a-screen').providers).toEqual(['cursor', 'codex', 'antigravity']);
+    expect(useCase('collect-payments').providers).toEqual(['codex', 'cursor']);
+    // Flagship and newly added kit use cases use their named CLIs.
+    expect(useCase('ship-a-project').providers).toEqual(['cursor', 'codex', 'grok']);
+    expect(useCase('prototype-a-screen').providers).toEqual(['codex', 'cursor', 'antigravity']);
+    expect(useCase('diagnose-metrics').providers).toEqual(['cursor', 'codex', 'grok']);
+    expect(useCase('investment-memo').providers).toEqual(['cursor', 'codex', 'grok']);
+    expect(useCase('hiring-rubric').providers).toEqual(['cursor', 'codex', 'antigravity']);
+    expect(useCase('tune-a-game').providers).toEqual(['antigravity', 'codex', 'cursor']);
+    expect(useCase('review-pcb-bom').providers).toEqual(['cursor', 'codex', 'grok']);
     // What each one quotes on the page: the question, or an automation's message.
     for (const uc of USE_CASES) for (const lang of LANGS) expect(uc.text[lang].question ?? uc.text[lang].message, uc.slug).toBeTruthy();
   });
@@ -198,17 +202,17 @@ describe('the use cases', () => {
         if (lang === 'en') for (const c of chapters) expect(c.say, uc.slug).toMatch(/^[A-Z“]/);
       }
     }
-    const fix = buildChapters('en', useCaseRail(useCase('fix-a-bug'), 'en'), timelineFor('fix-a-bug')).chapters;
-    expect(fix.find((c) => c.say.startsWith('Open the smallest'))?.say).toBe('Open the smallest fix’s diff, @Codex’s.');
-    expect(fix.find((c) => c.kind === 'lead')?.say).toMatch(
+    const tune = buildChapters('en', useCaseRail(useCase('tune-a-game'), 'en'), timelineFor('tune-a-game')).chapters;
+    expect(tune.find((c) => c.say.startsWith('Open the cleanest'))?.say).toBe('Open the cleanest fix’s diff, @Codex’s.');
+    expect(tune.find((c) => c.kind === 'lead')?.say).toMatch(
       /^Adapts the Parallel comparison template for the question: Claude, Codex and Grok,/,
     );
   });
 
   it('refuse a chapter whose mark does not say what it names', () => {
-    const t = timelineFor('fix-a-bug');
+    const t = timelineFor('tune-a-game');
     t.marks = t.marks.map((m) => (m.name === 'diff' ? { name: 'diff', video: m.video } : m));
-    expect(() => buildChapters('en', useCaseRail(useCase('fix-a-bug'), 'en'), t)).toThrow(/No agent on the diff mark/);
+    expect(() => buildChapters('en', useCaseRail(useCase('tune-a-game'), 'en'), t)).toThrow(/No agent on the diff mark/);
   });
 
   it('take the poster from their mark, or the answers when it never came, inside the video', () => {
@@ -280,12 +284,14 @@ describe('sharing a use case', () => {
         '              </ul>',
       ].join('\n'),
     );
-    const zh = useCaseLinks('fix-a-bug', 'zh-TW', { ...share, files: 1, attachments: [] }, 0);
+    const zh = useCaseLinks('tune-a-game', 'zh-TW', { ...share, files: 1, attachments: [] }, 0);
     expect(zh).toBe(
       '<ul class="usecase-links">\n  <li><a href="https://harnessrelay.app/share/#someone/abc123">看完整對話</a>：Harness Relay 的「分享」做出的頁面，附上回覆連到的 1 個檔案。</li>\n</ul>',
     );
-    expect(useCaseLinks('fix-a-bug', 'en', { ...share, files: 1, attachments: [] }, 0)).toContain('with the file its replies link to.');
-    expect(useCaseLinks('fix-a-bug', 'en', { ...share, files: 0, attachments: [] }, 0)).toContain('as Harness Relay’s Share made it.</li>');
+    expect(useCaseLinks('tune-a-game', 'en', { ...share, files: 1, attachments: [] }, 0)).toContain('with the file its replies link to.');
+    expect(useCaseLinks('tune-a-game', 'en', { ...share, files: 0, attachments: [] }, 0)).toContain(
+      'as Harness Relay’s Share made it.</li>',
+    );
   });
 
   it('puts the links under what was asked in its own section, and replaces them there the next time', () => {
@@ -343,7 +349,7 @@ describe('publishing a use case', () => {
   });
 
   it('writes its chapters into its own section, as indented as the list was', () => {
-    const { chapters } = buildChapters('en', useCaseRail(useCase('fix-a-bug'), 'en'), timelineFor('fix-a-bug'));
+    const { chapters } = buildChapters('en', useCaseRail(useCase('tune-a-game'), 'en'), timelineFor('tune-a-game'));
     const out = replaceRail(page, chapters, 'b');
     expect(out).not.toContain('<li>old</li>');
     // Section a's list is left empty, section b's has the chapters, two spaces in from its own.
@@ -355,25 +361,60 @@ describe('publishing a use case', () => {
 });
 
 describe('the use cases’ workspaces', { timeout: stuck(30_000) }, () => {
-  it('bill-split: a git repository whose tests fail, as the bug fix needs', () => {
-    const dir = join(scratch(), 'bill-split');
-    billSplit(dir);
-    expect(git(dir, ['log', '--format=%s'])).toBe('Split a bill evenly among friends');
-    expect(git(dir, ['status', '--porcelain'])).toBe('');
-    // TAP, as every Node.js prints it (from Node.js 23 a run without a terminal prints the spec summary by default).
-    const run = spawnSync(process.execPath, ['--test', '--test-reporter=tap'], { cwd: dir, encoding: 'utf8' });
-    expect(run.status).not.toBe(0);
-    expect(run.stdout).toMatch(/# pass 3\b/);
-    expect(run.stdout).toMatch(/# fail 3\b/);
+  it('cart-funnel: a git repository with W44–W46 CSVs, a buggy SQL query, and an iOS 4.2 W46 drop', () => {
+    for (const lang of LANGS) {
+      const dir = join(scratch(), `cart-funnel-${lang}`);
+      funnelAnalytics(dir, lang);
+      expect(git(dir, ['ls-files']).split('\n').sort()).toEqual(['METRICS.md', 'events.csv', 'orders.csv', 'queries/weekly_funnel.sql']);
+      expect(git(dir, ['status', '--porcelain'])).toBe('');
+      expect(readFileSync(join(dir, 'queries/weekly_funnel.sql'), 'utf8')).toContain('LEFT JOIN orders o');
+      expect(readFileSync(join(dir, 'events.csv'), 'utf8')).toContain('W46,ios,4.2');
+      expect(readFileSync(join(dir, 'orders.csv'), 'utf8')).toContain(',failed');
+    }
   });
 
-  it('the interviews: five, the same files in both languages, two kinds of customer', () => {
-    const [en, zh] = [interviews('en'), interviews('zh-TW')];
-    expect(Object.keys(en)).toHaveLength(5);
+  it('northwind-research: earnings brief and three attachments with matching filenames in both languages', () => {
+    const [en, zh] = [earningsAttachments('en'), earningsAttachments('zh-TW')];
+    expect(Object.keys(en)).toEqual(['financials-q3-2026.csv', 'northwind-q3-2026-release.md', 'earnings-call-notes.md']);
     expect(Object.keys(zh)).toEqual(Object.keys(en));
-    for (const text of [...Object.values(en), ...Object.values(zh)]) expect(text).toMatch(/^# .+\n\n.*2026/);
-    expect(Object.values(en).join('\n')).toMatch(/caf[eé]/i);
-    expect(Object.values(en).join('\n')).toMatch(/clinic/i);
+    expect(earningsNotes('en')['THESIS-BRIEF.md']).toContain('MEMO.md');
+    expect(earningsNotes('zh-TW')['THESIS-BRIEF.md']).toContain('MEMO.md');
+    expect(en['financials-q3-2026.csv']).toContain('2026-Q3,127.0,14.2,141.2');
+  });
+
+  it('loomwork-hiring: role spec and three anonymized candidate packets in both languages', () => {
+    const [en, zh] = [candidatePackets('en'), candidatePackets('zh-TW')];
+    expect(Object.keys(en)).toEqual(['candidate-a-lin.md', 'candidate-b-patel.md', 'candidate-c-sato.md']);
+    expect(Object.keys(zh)).toEqual(Object.keys(en));
+    expect(hiringRole('en')['ROLE-SPEC.md']).toContain('RBAC');
+    expect(hiringRole('zh-TW')['ROLE-SPEC.md']).toContain('RBAC');
+  });
+
+  it('starlight-runner: a clean git repository with a self-contained canvas game containing all three bugs', () => {
+    for (const lang of LANGS) {
+      const dir = join(scratch(), `starlight-${lang}`);
+      starlightGame(dir, lang);
+      expect(git(dir, ['ls-files']).split('\n').sort()).toEqual(['DESIGN.md', 'index.html']);
+      expect(git(dir, ['status', '--porcelain'])).toBe('');
+      const html = readFileSync(join(dir, 'index.html'), 'utf8');
+      expect(html).toContain('shadowBlur = 18');
+      expect(html).toContain('Math.abs(a.x - ship.x) < 26');
+      expect(html).not.toMatch(/https?:/i);
+    }
+  });
+
+  it('sensor-node-rev2: a clean git repository with schematic bugs, defective BOM, and incomplete Gerber layers', () => {
+    for (const lang of LANGS) {
+      const dir = join(scratch(), `sensor-node-${lang}`);
+      sensorBoard(dir, lang);
+      expect(git(dir, ['status', '--porcelain'])).toBe('');
+      const files = git(dir, ['ls-files']).split('\n');
+      expect(files).toContain('bom.csv');
+      expect(files).toContain('schematic-netlist.md');
+      expect(files.some((f) => f.endsWith('.gtl'))).toBe(true);
+      expect(files.some((f) => f.endsWith('.drl'))).toBe(false);
+      expect(readFileSync(join(dir, 'bom.csv'), 'utf8')).toContain('TBD');
+    }
   });
 
   it('the launch: a brief that links each competitor’s pricing page, each page its own', () => {
@@ -428,96 +469,12 @@ describe('the use cases’ workspaces', { timeout: stuck(30_000) }, () => {
     }
   });
 
-  it('the renewal: four mails before the call, all on made-up domains, and the calendar before and when it is near', () => {
-    const now = Date.now();
-    for (const lang of LANGS) {
-      const mail = renewalMailbox(lang);
-      expect(mail.map((m) => m.uid)).toEqual([1, 2, 3, 4]);
-      for (const m of mail) {
-        const text = Buffer.from(m.raw, 'latin1').toString('utf8');
-        expect(text, lang).toMatch(new RegExp(`^Date: .+\\r\\nFrom: .+ <[^>]+\\.example>\\r\\nTo: .+ <${REP.address}>\\r\\n`));
-        for (const address of text.match(/[\w.-]+@[\w.-]+/g) ?? []) expect(address, lang).toMatch(/\.example$/);
-      }
-      expect(Object.keys(renewals(lang)).sort()).toEqual([
-        'PRICING.md',
-        'accounts/harbor-pine-usage.csv',
-        'accounts/harbor-pine.md',
-        'accounts/kestrel-labs.md',
-      ]);
-      // Before: the last review with the customer, weeks ago, and an internal meeting soon, no customer call.
-      const before = renewalCalendar(lang).flatMap(parseEvents);
-      expect(before).toHaveLength(2);
-      const [qbr, internal] = before;
-      expect(qbr!.summary, lang).toContain(CALL_TITLE[lang]);
-      expect(qbr!.at!, lang).toBeLessThan(now - 30 * 86_400_000);
-      expect(qbr!.description, lang).toBeTruthy();
-      expect(internal!.summary, lang).not.toContain(CALL_TITLE[lang]);
-      expect(internal!.at! - now, lang).toBeLessThan(30 * 60_000);
-      // Then the call, less than half an hour away, with the customer's two people.
-      const [call] = parseEvents(renewalCall(lang));
-      expect(call!.summary, lang).toContain(CALL_TITLE[lang]);
-      expect(call!.at! - now, lang).toBeGreaterThanOrEqual(24 * 60_000 - 1000);
-      expect(call!.at! - now, lang).toBeLessThanOrEqual(29 * 60_000 + 1000);
-      expect(
-        call!.attendees.filter((a) => a.endsWith('@harborpine.example')),
-        lang,
-      ).toHaveLength(2);
-      for (const e of [...before, call!]) for (const a of e.attendees) expect(a, lang).toMatch(/\.example$/);
-    }
-  });
-
-  it('fernway-app: the strings in three languages, committed, each translation with the same keys, placeholders and tags', () => {
-    const tokens = (s: string) => (s.match(/\{[^{}]*\}|<\/?\w+>/g) ?? []).sort();
-    for (const lang of LANGS) {
-      const dir = join(scratch(), `fernway-${lang}`);
-      fernwayStrings(dir, lang);
-      expect(git(dir, ['ls-files']).split('\n')).toEqual([
-        'GLOSSARY.md',
-        'README.md',
-        'locales/en.json',
-        'locales/ja.json',
-        'locales/zh-TW.json',
-      ]);
-      expect(git(dir, ['status', '--porcelain'])).toBe('');
-      const read = (l: string) => JSON.parse(readFileSync(join(dir, `locales/${l}.json`), 'utf8')) as Record<string, string>;
-      const en = read('en');
-      for (const l of ['zh-TW', 'ja']) {
-        const t = read(l);
-        expect(Object.keys(t), l).toEqual(Object.keys(en));
-        for (const k of Object.keys(en)) expect(tokens(t[k]!), `${l} ${k}`).toEqual(tokens(en[k]!));
-      }
-      // You add the new screen's strings: en.json alone changes, the old strings as they were.
-      addReminderStrings(dir);
-      expect(git(dir, ['status', '--porcelain'])).toBe('M locales/en.json');
-      const added = read('en');
-      expect(Object.keys(added)).toHaveLength(Object.keys(en).length + NEW_STRINGS);
-      expect(added).toMatchObject(en);
-      expect(Object.values(added).some((v) => v.includes('plural'))).toBe(true);
-    }
-  });
-
   it('vendor-contract: the draft and the playbook, committed as they came', () => {
     const dir = join(scratch(), 'vendor-contract');
     vendorContract(dir, 'en');
     expect(git(dir, ['ls-files']).split('\n')).toEqual(['contract.md', 'playbook.md']);
     expect(git(dir, ['status', '--porcelain'])).toBe('');
     expect(readFileSync(join(dir, 'contract.md'), 'utf8')).toContain('three months');
-  });
-
-  it('checkout-service: errors only after the deploy, the log in time order, and the alert it fires', () => {
-    const dir = join(scratch(), 'checkout-service');
-    checkoutService(dir, 'en');
-    const logs = join(dir, 'logs');
-    const file = execFileSync('ls', [logs], { encoding: 'utf8' }).trim();
-    const lines = readFileSync(join(logs, file), 'utf8').trim().split('\n');
-    const times = lines.map((l) => Date.parse(l.split(' ')[0]!));
-    expect([...times].sort((a, b) => a - b)).toEqual(times);
-    const deploy = lines.findIndex((l) => l.includes('v2.31.0 starting'));
-    expect(deploy).toBeGreaterThan(0);
-    expect(lines.slice(0, deploy).some((l) => l.includes('ERROR'))).toBe(false);
-    expect(lines.slice(deploy).filter((l) => l.includes('pool')).length).toBeGreaterThan(5);
-    expect(readFileSync(join(dir, 'DEPLOYS.md'), 'utf8')).toContain('v2.31.0');
-    expect(checkoutAlert()).toMatchObject({ alert: 'CheckoutErrorRate', status: 'firing' });
   });
 
   it('the sign-up screens and prototype brief: three pages and brand brief in both languages', () => {

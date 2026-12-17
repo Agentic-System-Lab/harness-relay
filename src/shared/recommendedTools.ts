@@ -1777,7 +1777,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
 export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
   {
     id: 'engineering',
-    useCases: ['fix-a-bug', 'ship-a-project', 'triage-an-alert', 'translate-strings'],
+    useCases: ['ship-a-project'],
     items: [
       'skill:root-cause-debug',
       'skill:verification-before-completion',
@@ -1816,7 +1816,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
   },
   {
     id: 'product-design',
-    useCases: ['product-spec', 'prototype-a-screen'],
+    useCases: ['prototype-a-screen'],
     items: [
       'skill:interview-to-prd',
       'skill:design-critique',
@@ -1880,7 +1880,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
   },
   {
     id: 'data-analytics',
-    useCases: [],
+    useCases: ['diagnose-metrics'],
     items: [
       'skill:data-exploration',
       'skill:sql-query-audit',
@@ -1933,7 +1933,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
   },
   {
     id: 'investing-research',
-    useCases: [],
+    useCases: ['investment-memo'],
     items: [
       'skill:earnings-filing-breakdown',
       'skill:investment-memo',
@@ -1952,7 +1952,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
   },
   {
     id: 'client-ops',
-    useCases: ['call-brief', 'collect-payments'],
+    useCases: ['collect-payments'],
     items: [
       'skill:client-call-brief',
       'skill:meeting-followup',
@@ -1981,7 +1981,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
   },
   {
     id: 'hr-recruiting',
-    useCases: [],
+    useCases: ['hiring-rubric'],
     items: [
       'skill:interview-rubric',
       'skill:employee-onboarding',
@@ -2000,7 +2000,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
   },
   {
     id: 'game-dev',
-    useCases: [],
+    useCases: ['tune-a-game'],
     items: [
       'skill:game-design-doc',
       'skill:game-perf-profiling',
@@ -2030,7 +2030,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
   },
   {
     id: 'hardware-design',
-    useCases: [],
+    useCases: ['review-pcb-bom'],
     items: [
       'skill:pcb-schematic-layout-review',
       'skill:bom-gerber-fab-check',

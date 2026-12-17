@@ -212,6 +212,10 @@ function reviewNotes(
       `- Team at ${stamp(team.video)}: “${team.team}” (${team.source}${team.basedOn ? `, from ${team.basedOn}` : ''}), ${team.mode}, ${team.rounds} round(s): ${agents}`,
     );
     if (team.reason) out.push(`  - Reason: ${oneLine(String(team.reason), 600)}`);
+    if (Array.isArray(team.attachedTools) && team.attachedTools.length)
+      out.push(`  - Attached on-demand tools: ${team.attachedTools.join(', ')}`);
+    if (Array.isArray(team.recommendedTools) && team.recommendedTools.length)
+      out.push(`  - Recommended tools: ${team.recommendedTools.join(', ')}`);
   } else out.push('- No team was confirmed');
   for (const m of timeline.marks) {
     if (['start', 'end', 'fast-start', 'fast-end', 'q1-confirmed'].includes(m.name)) continue;

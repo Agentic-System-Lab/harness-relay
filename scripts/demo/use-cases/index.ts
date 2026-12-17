@@ -3,7 +3,7 @@
  * docs/developer-guide.md.
  *
  *   npm run use-cases                                  record, share, cut and publish all twelve, both languages
- *   npm run use-cases -- record --case fix-a-bug       one step, one use case (repeatable), or one language
+ *   npm run use-cases -- record --case ship-a-project  one step, one use case (repeatable), or one language
  *   npm run use-cases -- record --dry                  check each start page, setup and form up to what it sends, without agents
  *
  * Steps (all four when none is named):
@@ -164,7 +164,15 @@ async function recordOne(o: Options, uc: UseCase, lang: DemoLang): Promise<void>
       await uc.setup?.(server.base, prepared, lang);
       let id = '';
       const frames = await recordSession(
-        { lang, outDir: dir, waitLimitMin: o.wait, approvals: uc.approvals, skip: lang === 'en' ? /Skip/ : /略過/, dry: o.dry },
+        {
+          lang,
+          outDir: dir,
+          waitLimitMin: o.wait,
+          approvals: uc.approvals,
+          autoConfirm: uc.autoConfirm,
+          skip: lang === 'en' ? /Skip/ : /略過/,
+          dry: o.dry,
+        },
         server.base,
         log,
         uc.start.hash,

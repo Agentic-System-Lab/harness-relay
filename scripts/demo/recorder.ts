@@ -237,7 +237,7 @@ export interface Session {
   designAndConfirm(
     id: string,
     label: string,
-    o?: { poster?: boolean; adjust?: (plan: TeamPlan) => Promise<boolean> },
+    o?: { poster?: boolean; previewSkill?: boolean; adjust?: (plan: TeamPlan) => Promise<boolean> },
   ): Promise<TeamPlan | undefined>;
   /** Waits until the team has given at least `replies` replies in all and its run (and a lead review) stays over. */
   waitAnswered(id: string, label: string, replies: number, o?: WaitOptions): Promise<void>;
@@ -256,6 +256,8 @@ export interface SessionOptions {
   approvals?: ApprovalPolicy;
   /** The label of the button that skips an agent's question. */
   skip: RegExp;
+  /** Start with Auto-confirm enabled so a plan with recommended tools pauses on its standalone decision card. */
+  autoConfirm?: boolean;
   /** A dry run: everything up to what it would send the agents (`Session.dryStop()`), with a screenshot at each step. */
   dry?: boolean;
 }
@@ -274,7 +276,7 @@ export async function recordSession(
   drive: (s: Session) => Promise<void>,
 ): Promise<number> {
   const { lang, outDir } = opts;
-  const limitMin = opts.waitLimitMin ?? 25;
+  const limitMin = opts.waitLimitMin ?? 35;
   const framesDir = join(outDir, 'frames');
   rmSync(framesDir, { recursive: true, force: true });
   mkdirSync(framesDir, { recursive: true });
@@ -305,7 +307,10 @@ export async function recordSession(
     // New chats and automations wait for their team to be confirmed, as the browser's last new chat did
     // (a fresh browser's first one answers right away): the choice is under More settings, folded, and set
     // here without the cursor.
-    await context.addInitScript((key: string) => localStorage.setItem(key, '0'), AUTO_CONFIRM_KEY);
+    await context.addInitScript(({ key, value }: { key: string; value: string }) => localStorage.setItem(key, value), {
+      key: AUTO_CONFIRM_KEY,
+      value: opts.autoConfirm ? '1' : '0',
+    });
     // Skip the guided tour, pick the language, and draw a cursor (headless browsers draw none).
     await context.addInitScript((lang: string) => {
       localStorage.setItem('relay:onboarded', '99');
@@ -463,7 +468,15 @@ export async function recordSession(
           break;
         }
         const s = await summary(id);
-        const desc = JSON.stringify({ r: s?.running, w: s?.waiting, a: s?.asking, c: s?.confirmTeam, s: s?.sorting, st: s?.lastStatus });
+        const desc = JSON.stringify({
+          r: s?.running,
+          w: s?.waiting,
+          a: s?.asking,
+          c: s?.confirmTeam,
+          ct: s?.confirmTools,
+          s: s?.sorting,
+          st: s?.lastStatus,
+        });
         if (desc !== last) (log('state', desc), (last = desc));
         // Waiting is an approval, or an outbox item (which waits for the user but holds no turn up).
         const asked = s?.waiting ? pendingApproval(await conversation(id)) : undefined;
@@ -530,26 +543,74 @@ export async function recordSession(
 
     const designAndConfirm: Session['designAndConfirm'] = async (id, label, o = {}) => {
       mark(`${label}-designing`);
-      await waitWork(id, async (s) => Boolean(s?.confirmTeam) && !s?.running);
-      await page.locator('.plan-card.awaiting').last().waitFor({ timeout: 60_000 });
-      mark(`${label}-plan`);
-      // The card from its top, then its confirm row.
-      await page.evaluate(() => {
-        const el = [...document.querySelectorAll('.plan-card.awaiting')].pop();
-        el?.scrollIntoView({ block: 'start' });
-        const list = document.querySelector('.messages');
-        if (list) list.scrollTop -= 20;
-      });
-      await sleep(2000);
-      if (o.poster) mark('poster');
-      await sleep(1500);
-      await page.locator('.plan-confirm').last().scrollIntoViewIfNeeded({ timeout: 30_000 });
-      await sleep(1500);
       const readPlan = async () => [...(await conversation(id)).messages].reverse().find((m) => m.plan?.status === 'ready')?.plan;
+      await waitWork(id, async (s) => {
+        if (s?.confirmTeam && !s.running) return true;
+        if (s?.confirmTools && !s.running) return true;
+        if (opts.autoConfirm && s && !s.running) {
+          const c = await conversation(id);
+          if (c.messages.some((m) => m.plan?.status === 'ready' && m.plan.confirmedAt)) return true;
+        }
+        return false;
+      });
+      const recCard = page.locator('.plan-recommendations-card').last();
+      const decisionCard = page.locator('.plan-recommendations-card.decision-card').last();
+      const awaitingTeam = (await page.locator('.plan-card.awaiting').count()) > 0;
+      const awaitingTools = (await decisionCard.count()) > 0;
+      mark(`${label}-plan`);
+      if (awaitingTeam) {
+        // The card from its top, then any standalone recommended tools card below it, then its confirm row.
+        await page.evaluate(() => {
+          const el = [...document.querySelectorAll('.plan-card.awaiting')].pop();
+          el?.scrollIntoView({ block: 'start' });
+          const list = document.querySelector('.messages');
+          if (list) list.scrollTop -= 20;
+        });
+        await sleep(2000);
+        if (o.poster) mark('poster');
+        await sleep(1200);
+      } else if (awaitingTools) {
+        await scrollToElement(decisionCard, 1200, 36);
+        await sleep(1800);
+        if (o.poster) mark('poster');
+      }
+      // Show the standalone recommended tools card when the lead proposed curated skills or tools.
+      if (await recCard.isVisible().catch(() => false)) {
+        const planBefore = await readPlan();
+        const recIds = planBefore?.recommendedTools?.map((r) => r.id) ?? [];
+        await scrollToElement(recCard, 1200, 48);
+        mark('rec-tools', { tools: recIds, standalone: awaitingTools });
+        await sleep(1800);
+        if (o.previewSkill) {
+          const previewBtn = recCard
+            .locator('.plan-rec-actions button', { hasText: UI[lang].tools.recommendations.actions.preview })
+            .first();
+          if (await previewBtn.isVisible().catch(() => false)) {
+            await moveClick(previewBtn, { after: 1000 });
+            const dlg = page.getByRole('dialog');
+            if (await dlg.isVisible().catch(() => false)) {
+              mark('rec-preview');
+              await sleep(2400);
+              await page.keyboard.press('Escape');
+              await dlg.waitFor({ state: 'hidden', timeout: 8_000 }).catch(() => {});
+              await sleep(700);
+            }
+          }
+        }
+      }
       let plan = await readPlan();
-      // Saving a team in the drawer also confirms it and starts its turn.
-      if (plan && (await o.adjust?.(plan))) plan = await readPlan();
-      else await moveClick('.plan-confirm .primary', { after: 900 });
+      if (awaitingTeam) {
+        await page.locator('.plan-confirm').last().scrollIntoViewIfNeeded({ timeout: 30_000 });
+        await sleep(1200);
+        // Saving a team in the drawer also confirms it and starts its turn.
+        if (plan && (await o.adjust?.(plan))) plan = await readPlan();
+        else await moveClick('.plan-confirm .primary', { after: 900 });
+      } else if (awaitingTools) {
+        await decisionCard.locator('.plan-recommendations-footer .primary').scrollIntoViewIfNeeded({ timeout: 30_000 });
+        await sleep(1000);
+        await moveClick(decisionCard.locator('.plan-recommendations-footer .primary'), { after: 900 });
+        plan = await readPlan();
+      }
       log(
         label,
         'plan',
@@ -558,6 +619,8 @@ export async function recordSession(
         plan?.settings?.mode,
         plan?.settings?.rounds,
         plan?.agents?.map((a) => `${a.name}/${a.provider}`).join(' '),
+        plan?.attachedTools?.length ? `attached=${plan.attachedTools.map((t) => t.name).join(',')}` : '',
+        plan?.recommendedTools?.length ? `recommended=${plan.recommendedTools.map((r) => r.id).join(',')}` : '',
       );
       log(label, 'reason', plan?.reason);
       mark(`${label}-confirmed`, planFacts(plan));
@@ -570,7 +633,7 @@ export async function recordSession(
       await waitWork(
         id,
         async (s) => {
-          if (s?.running || s?.confirmTeam || s?.asking) return ((quiet = 0), false);
+          if (s?.running || s?.confirmTeam || s?.confirmTools || s?.asking) return ((quiet = 0), false);
           const c = await conversation(id);
           if (s?.waiting && pendingApproval(c)) return ((quiet = 0), false);
           if (c.messages.some((m) => m.review?.status === 'reviewing')) return ((quiet = 0), false);
@@ -642,6 +705,8 @@ function planFacts(plan: TeamPlan | undefined): Record<string, unknown> {
     rounds: plan?.settings?.rounds,
     agents: plan?.agents?.map((a) => [a.name, a.provider] as [string, Provider]),
     reason: plan?.reason,
+    ...(plan?.attachedTools?.length ? { attachedTools: plan.attachedTools.map((t) => t.name) } : {}),
+    ...(plan?.recommendedTools?.length ? { recommendedTools: plan.recommendedTools.map((r) => r.id) } : {}),
   };
 }
 

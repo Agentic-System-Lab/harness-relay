@@ -1682,3 +1682,551 @@ export function fernwayStrings(dir: string, lang: DemoLang): void {
 export function addReminderStrings(dir: string): void {
   writeFileSync(join(dir, 'locales/en.json'), json({ ...FERNWAY_STRINGS.en, ...REMINDER_STRINGS }));
 }
+
+// --- Data Engineering, BI & AI: checkout funnel drop + buggy SQL ----------------------------------
+
+/**
+ * cart-funnel: a git repository with a weekly funnel SQL query that has a fan-out join bug,
+ * plus synthetic events.csv and orders.csv showing a real iOS v4.2 checkout regression in W46.
+ */
+export function funnelAnalytics(dir: string, lang: DemoLang): void {
+  init(dir);
+  const rand = random(20261115);
+  const events: string[] = ['event_id,session_id,week,platform,app_version,step'];
+  const orders: string[] = ['order_id,session_id,line_no,amount_usd,status'];
+  let eid = 1000;
+  let oid = 5000;
+  const specs = [
+    // week, platform, version, sessions, checkoutRate, payRate
+    { week: 'W44', platform: 'web', ver: 'web', n: 36, cart: 0.56, pay: 0.42 },
+    { week: 'W44', platform: 'ios', ver: '4.1', n: 36, cart: 0.55, pay: 0.44 },
+    { week: 'W44', platform: 'android', ver: '4.1', n: 28, cart: 0.52, pay: 0.4 },
+    { week: 'W45', platform: 'web', ver: 'web', n: 36, cart: 0.55, pay: 0.43 },
+    { week: 'W45', platform: 'ios', ver: '4.1', n: 36, cart: 0.56, pay: 0.45 },
+    { week: 'W45', platform: 'android', ver: '4.1', n: 28, cart: 0.53, pay: 0.41 },
+    { week: 'W46', platform: 'web', ver: 'web', n: 36, cart: 0.56, pay: 0.44 },
+    // Real regression: iOS v4.2 shipped Monday of W46; checkout payment fails ~75% of the time.
+    { week: 'W46', platform: 'ios', ver: '4.2', n: 40, cart: 0.55, pay: 0.1 },
+    { week: 'W46', platform: 'android', ver: '4.2', n: 28, cart: 0.54, pay: 0.42 },
+  ];
+  let sid = 1;
+  for (const s of specs) {
+    for (let i = 0; i < s.n; i++) {
+      const session = `S-${s.week}-${String(sid++).padStart(4, '0')}`;
+      const ver = sid === 18 || sid === 142 ? '' : s.ver;
+      const viewRow = `E${eid++},${session},${s.week},${s.platform},${ver},view_item`;
+      events.push(viewRow);
+      // Inject 3 exact duplicate event rows so CSV profiling catches real data quality noise.
+      if (sid === 25 || sid === 110 || sid === 230) events.push(viewRow);
+      if (rand() < s.cart) {
+        events.push(`E${eid++},${session},${s.week},${s.platform},${ver},start_checkout`);
+        if (rand() < s.pay) {
+          events.push(`E${eid++},${session},${s.week},${s.platform},${ver},payment_submitted`);
+          const id = `ORD-${oid++}`;
+          const amount = (28 + Math.floor(rand() * 90)).toFixed(2);
+          orders.push(`${id},${session},1,${amount},paid`);
+          // Multi-line web orders trigger SQL fan-out when joined directly to events without aggregation.
+          if (s.platform === 'web' && i % 4 === 0) {
+            orders.push(`${id},${session},2,19.00,paid`);
+          }
+        } else if (s.week === 'W46' && s.platform === 'ios') {
+          // Failed payment attempts recorded in orders table; buggy SQL counts them as conversions!
+          orders.push(`ORD-${oid++},${session},1,49.00,failed`);
+        }
+      }
+    }
+  }
+  // A refunded web order that should not count as net conversion.
+  orders.push(`ORD-${oid++},S-W45-0102,1,64.00,refunded`);
+
+  commit(dir, 'Add weekly checkout funnel query and W44-W46 export', ANA('2026-11-16T09:30:00+08:00'), {
+    'METRICS.md': by(
+      lang,
+      [
+        '# Checkout Conversion Investigation (W44–W46)',
+        '',
+        '## Context',
+        'Our weekly BI dashboard reported a sudden drop in overall checkout conversion during **W46**, yet the finance team says net paid orders fell mostly on mobile. Something also looks inflated in the web numbers.',
+        '',
+        '## Files',
+        '- `events.csv`: session-level funnel events (`view_item`, `start_checkout`, `payment_submitted`) for W44–W46 across `web`, `ios`, and `android`.',
+        '- `orders.csv`: order line items linked by `session_id`, with `status` in (`paid`, `failed`, `refunded`).',
+        '- `queries/weekly_funnel.sql`: the SQL query currently powering the dashboard.',
+        '',
+        '## Recent releases',
+        '- Monday W46: iOS `4.2` and Android `4.2` rolled out a new 3DS payment sheet.',
+        '',
+      ],
+      [
+        '# 結帳轉換率異常調查（W44–W46）',
+        '',
+        '## 背景',
+        '每週 BI 儀表板顯示 **W46** 整體結帳轉換率突然下滑，但財務團隊回饋實際已付款訂單主要掉在手機端，而且網頁版報表數字看起來偏高。',
+        '',
+        '## 檔案',
+        '- `events.csv`：W44–W46 在 `web`、`ios`、`android` 的工作階段漏斗事件（`view_item`、`start_checkout`、`payment_submitted`）。',
+        '- `orders.csv`：以 `session_id` 關聯的訂單明細列，`status` 包含 `paid`、`failed`、`refunded`。',
+        '- `queries/weekly_funnel.sql`：目前驅動儀表板的 SQL 查詢。',
+        '',
+        '## 近期發佈',
+        '- W46 週一：iOS `4.2` 與 Android `4.2` 上線新版 3DS 付款視窗。',
+        '',
+      ],
+    ).join('\n'),
+    'queries/weekly_funnel.sql': [
+      '-- Weekly checkout conversion by platform (currently powering the BI dashboard)',
+      'SELECT',
+      '  e.week,',
+      '  e.platform,',
+      '  COUNT(e.event_id) AS sessions,',
+      '  COUNT(o.order_id) AS converted_orders,',
+      '  ROUND(100.0 * COUNT(o.order_id) / COUNT(e.event_id), 2) AS conversion_pct,',
+      '  SUM(o.amount_usd) AS gross_revenue_usd',
+      'FROM events e',
+      'LEFT JOIN orders o ON o.session_id = e.session_id',
+      "WHERE e.step = 'view_item'",
+      'GROUP BY e.week, e.platform',
+      'ORDER BY e.week, e.platform;',
+      '',
+    ].join('\n'),
+    'events.csv': events.join('\n') + '\n',
+    'orders.csv': orders.join('\n') + '\n',
+  });
+}
+
+// --- Investing & Market Research: Northwind Cloud Corp. Q3 2026 earnings --------------------------
+
+export function earningsNotes(lang: DemoLang): Record<string, string> {
+  return {
+    'THESIS-BRIEF.md': by(
+      lang,
+      [
+        '# Investment Committee Brief — Northwind Cloud Corp. (NWCL)',
+        '',
+        '- **Current price**: $48.20 · **Market cap**: $3.85B · **EV / NTM Revenue**: 7.1x',
+        '- **Mandate**: Decide whether to initiate a 3% long position, stay on the watchlist, or pass after Q3 2026 earnings.',
+        '- **Required deliverable**: Save a concise, citation-backed `MEMO.md` reconciling headline claims against cash flow, receivables/DSO, NRR, and SBC dilution, with explicit bull vs. bear cases and falsification triggers.',
+        '',
+      ],
+      [
+        '# 投資委員會簡報 — 北風雲端 Northwind Cloud Corp. (NWCL)',
+        '',
+        '- **目前股價**：$48.20 · **市值**：$3.85B · **EV / NTM 營收**：7.1x',
+        '- **目標**：在 2026 Q3 財報公布後，決定是否建立 3% 多頭部位、續留觀察名單，或放棄。',
+        '- **交付物**：存成一份簡明且附數字出處的 `MEMO.md`，對照財報標題與自由現金流、應收帳款/DSO、NRR 及 SBC 稀釋，並呈現正反方論點與推翻條件。',
+        '',
+      ],
+    ).join('\n'),
+  };
+}
+
+export function earningsAttachments(lang: DemoLang): Record<string, string> {
+  return {
+    'financials-q3-2026.csv': [
+      'quarter,subscription_rev_m,services_rev_m,total_rev_m,gross_margin_pct,gaap_op_inc_m,sbc_m,fcf_m,ar_m,dso_days,nrr_pct,rpo_m',
+      '2025-Q2,102.4,6.1,108.5,76.8,-4.2,14.8,11.4,57.2,48,118,412',
+      '2025-Q3,109.1,6.4,115.5,76.5,-3.1,15.6,12.9,62.0,49,116,438',
+      '2025-Q4,116.8,6.9,123.7,76.2,-1.8,16.9,14.2,69.1,51,113,465',
+      '2026-Q1,121.2,7.5,128.7,75.4,-2.4,18.7,12.1,77.6,55,110,479',
+      '2026-Q2,124.5,9.8,134.3,73.9,-3.9,21.4,8.6,90.8,62,107,486',
+      '2026-Q3,127.0,14.2,141.2,71.4,-6.5,24.8,4.1,109.8,71,104,491',
+      '',
+    ].join('\n'),
+    'northwind-q3-2026-release.md': by(
+      lang,
+      [
+        '# Northwind Cloud Corp. Reports Q3 2026 Results',
+        '',
+        '- **Total Revenue**: $141.2M (+22.3% YoY), beating consensus of $137.5M.',
+        '- **Non-GAAP Operating Income**: $18.3M (13.0% margin), excluding $24.8M in stock-based compensation.',
+        '- **Enterprise Logos**: Added 42 new enterprise customers (> $100K ARR) with multi-year migration bundles.',
+        '- **Guidance**: Q4 2026 total revenue of $143M–$145M (+16% YoY at midpoint); FY2027 subscription growth expected to stabilize in the mid-teens.',
+        '- **Footnote 4 (Services & Billing)**: Q3 professional services revenue ($14.2M, +122% YoY) includes $5.1M of accelerated one-time migration milestones tied to two legacy data-center exits; standard payment terms were extended from Net-30 to Net-90 for 11 strategic enterprise contracts signed in September.',
+        '',
+      ],
+      [
+        '# 北風雲端（Northwind Cloud Corp.）公布 2026 年 Q3 財報',
+        '',
+        '- **總營收**：1.412 億美元（年增 22.3%），優於市場共識的 1.375 億美元。',
+        '- **Non-GAAP 營業利益**：1,830 萬美元（營益率 13.0%），已排除 2,480 萬美元股權激勵費用（SBC）。',
+        '- **企業新客戶**：新增 42 家大型企業客戶（ARR 超過 10 萬美元），多搭配多年期移轉方案。',
+        '- **財測**：2026 Q4 總營收預估 1.43–1.45 億美元（中位數年增 16%）；2027 財年訂閱成長預期穩定在中雙位數。',
+        '- **附註 4（專業服務與帳期）**：Q3 專業服務營收（1,420 萬美元，年增 122%）含兩家舊機房退場案提前認列的 510 萬美元一次性移轉里程碑；9 月簽署的 11 筆策略企業合約將標準帳期從 Net-30 延長至 Net-90。',
+        '',
+      ],
+    ).join('\n'),
+    'earnings-call-notes.md': by(
+      lang,
+      [
+        '# Q3 2026 Earnings Call — Key Excerpts',
+        '',
+        '**CEO**: "Headline growth re-accelerated above 22% and our AI workflow module is attached to 38% of new deals."',
+        '',
+        '**Analyst (Morgan)**: "Subscription revenue only grew 2.0% sequentially ($124.5M to $127.0M), NRR slipped to 104%, and DSO jumped 22 days YoY to 71 days. Are you pulling forward renewals with Net-90 terms?"',
+        '',
+        '**CFO**: "Net-90 was selective for Fortune 500 procurement cycles and we expect collections to normalize in Q1. Gross margin dipped to 71.4% purely due to the temporary services mix and GPU inference hosting costs on the AI module, which we plan to optimize over the next two quarters."',
+        '',
+      ],
+      [
+        '# 2026 Q3 法說會重點摘錄',
+        '',
+        '**執行長**：「總營收年增率重新站上 22%，新簽訂單中有 38% 加購了 AI 工作流模組。」',
+        '',
+        '**分析師（Morgan）**：「訂閱營收季增僅 2.0%（1.245 億到 1.270 億美元）、NRR 滑落至 104%、DSO 較去年同期跳增 22 天到 71 天。公司是否透過 Net-90 帳期提前拉貨？」',
+        '',
+        '**財務長**：「Net-90 僅針對大型企業採購流程，預期明年 Q1 回款恢復正常。毛利率降到 71.4% 主要是專業服務比重暫時偏高，加上 AI 模組的 GPU 推論託管成本，我們計畫在未來兩季優化。」',
+        '',
+      ],
+    ).join('\n'),
+  };
+}
+
+// --- HR, Hiring & Onboarding: Staff Product Engineer rubric & candidate calibration ----------------
+
+export function hiringRole(lang: DemoLang): Record<string, string> {
+  return {
+    'ROLE-SPEC.md': by(
+      lang,
+      [
+        '# Role Spec — Staff Product Engineer (Loomwork)',
+        '',
+        '- **Team**: 25-person B2B workspace startup (Series A, 8 engineers).',
+        '- **Core competencies**: System & security architecture, user-facing product craft, cross-functional communication, and mentoring.',
+        '- **Two competing Q1–Q2 priorities** (leadership has not decided which comes first yet):',
+        '  1. **Enterprise readiness**: Multi-tenant RBAC, SSO/SCIM, audit logging, and SOC 2 compliance to unblock 4 pending enterprise deals.',
+        '  2. **Self-serve activation**: Cut new-user onboarding drop-off from 62% to under 30% and double team-invite virality.',
+        '- **Hiring bar**: Structured 1–4 rubric anchored on observable interview evidence; zero demographic/pedigree bias.',
+        '',
+      ],
+      [
+        '# 職缺規格 — 資深主任產品工程師（Loomwork）',
+        '',
+        '- **團隊**：25 人 B2B 協作軟體新創（A 輪，8 位工程師）。',
+        '- **核心能力**：系統與資安架構、面向使用者的產品手感、跨部門溝通，以及指導團隊成員。',
+        '- **兩個互相競爭的 Q1–Q2 優先目標**（主管尚未決定哪個優先）：',
+        '  1. **企業客戶就緒**：多租戶 RBAC 權限、SSO/SCIM、稽核日誌與 SOC 2 合規，以解鎖 4 筆待簽企業大單。',
+        '  2. **自助註冊轉換**：把新用戶引導流失率從 62% 降到 30% 以下，並讓團隊邀請擴散率翻倍。',
+        '- **評核標準**：以可觀察的面試證據建立 1–4 分結構化評分表，避免學歷或印象偏誤。',
+        '',
+      ],
+    ).join('\n'),
+  };
+}
+
+export function candidatePackets(lang: DemoLang): Record<string, string> {
+  return {
+    'candidate-a-lin.md': by(
+      lang,
+      [
+        '# Candidate A — Mei-Ling Lin (Anonymized Panel Notes)',
+        '',
+        '- **Architecture interview**: Designed a clean multi-tenant RBAC + row-level isolation scheme on the whiteboard, caught cross-tenant cache-key leakage unprompted, and walked through zero-downtime migration rollbacks.',
+        '- **Product craft interview**: Built a working flow, but needed prompting to simplify an overly dense permissions table; prefers crisp specs before iterating on UX.',
+        '- **Collaboration & references**: Former EM praised her calm incident leadership and thorough RFC reviews; noted she can over-index on edge cases during rapid 0→1 discovery.',
+        '',
+      ],
+      [
+        '# 候選人 A — 林美玲（匿名面試紀錄）',
+        '',
+        '- **架構面試**：在白板清楚設計多租戶 RBAC 與資料列隔離方案，主動揪出跨租戶快取鍵外洩風險，並詳述零停機遷移回滾計畫。',
+        '- **產品手感面試**：能做出可用流程，但權限設定表過於密集、需提示才簡化；偏好規格明確後再做 UX 迭代。',
+        '- **協作與背景查核**：前主管肯定她在事故處理的冷靜與紮實的 RFC 審查，也提到在快速 0→1 探索期有時過度鑽研邊界情況。',
+        '',
+      ],
+    ).join('\n'),
+    'candidate-b-patel.md': by(
+      lang,
+      [
+        '# Candidate B — Dev Patel (Anonymized Panel Notes)',
+        '',
+        '- **Product craft interview**: Spotted three friction points in our signup flow within 10 minutes, prototyped an interactive empty-state checklist live, and backed every change with cohort instrumentation.',
+        '- **Architecture interview**: Solid frontend/API state modeling, but missed tenant-boundary authorization checks in a background webhook worker until probed twice.',
+        '- **Collaboration & references**: Former PM called him "the fastest engineer I have ever shipped experiments with" (lifted activation from 31% to 54%); admitted security/compliance audits were handled by another team.',
+        '',
+      ],
+      [
+        '# 候選人 B — Dev Patel（匿名面試紀錄）',
+        '',
+        '- **產品手感面試**：10 分鐘內指出註冊流程三個摩擦點，現場做出互動式新手清單原型，並為每個改動設計留存追蹤指標。',
+        '- **架構面試**：前端與 API 狀態建模扎實，但背景 webhook 任務遺漏跨租戶授權檢查，經兩次追問才補齊。',
+        '- **協作與背景查核**：前 PM 稱他是「合作過實驗速度最快的工程師」（曾把啟用率從 31% 拉到 54%）；但過往資安與合規稽核由其他團隊負責。',
+        '',
+      ],
+    ).join('\n'),
+    'candidate-c-sato.md': by(
+      lang,
+      [
+        '# Candidate C — Kenji Sato (Anonymized Panel Notes)',
+        '',
+        '- **Architecture interview**: Practical, well-scoped RBAC design with clear audit tables; less deep on distributed key rotation than Candidate A, but flagged every high-severity isolation boundary.',
+        '- **Product craft interview**: Clean, accessible UI iteration; proposed a two-step progressive disclosure flow that balanced admin power and clarity.',
+        '- **Collaboration & references**: Mentored 4 mid-level engineers to senior; strongest cross-functional communicator on the panel, though slightly slower initial solo output than Candidate B.',
+        '',
+      ],
+      [
+        '# 候選人 C — 佐藤健司（匿名面試紀錄）',
+        '',
+        '- **架構面試**：務實且範圍清楚的 RBAC 與稽核資料表設計；在分散式金鑰輪替深度略遜候選人 A，但高風險隔離邊界都有掌握。',
+        '- **產品手感面試**：介面俐落且重視無障礙，提出兩階段漸進展開流程兼顧管理員彈性與清晰度。',
+        '- **協作與背景查核**：曾帶領 4 位中階工程師升任資深，跨部門溝通為三位最佳，唯單兵快速實驗產出略慢於候選人 B。',
+        '',
+      ],
+    ).join('\n'),
+  };
+}
+
+// --- Game Dev & 3D Modeling: Starlight Runner playable canvas game --------------------------------
+
+/**
+ * starlight-runner: a clean git repository containing a self-contained HTML5 Canvas arcade game
+ * with three real gameplay/performance bugs (no dt clamping, unbounded particle GC/shadowBlur,
+ * and oversized 26px square hitbox vs 14px drawn asteroid).
+ */
+export function starlightGame(dir: string, lang: DemoLang): void {
+  init(dir);
+  commit(dir, 'Initial playable prototype of Starlight Runner', ANA('2026-11-12T18:40:00+08:00'), {
+    'DESIGN.md': by(
+      lang,
+      [
+        '# Starlight Runner — Design & Performance Notes',
+        '',
+        'Self-contained HTML5 Canvas space-dodge arcade game (`index.html`).',
+        '',
+        '## Known bugs to fix',
+        '1. **Frame-rate dependent physics**: `update()` adds fixed pixels per frame without `dt` delta-time scaling or max-dt clamping, so the game runs 2x too fast on 120Hz monitors and teleports after tab switches.',
+        '2. **Particle GC & draw lag**: Every frame spawns fresh particle objects with `ctx.shadowBlur = 18` and rebuilds arrays via `.filter()`, spiking frame time during busy waves.',
+        '3. **Unfair asteroid hitbox**: Asteroids render at radius `14px`, but collision checks use a `26px` square (`Math.abs(dx) < 26`), killing the ship in empty space.',
+        '',
+        '## Goal',
+        'Keep `index.html` single-file with zero external assets, fix all three issues cleanly, add a live FPS + frame-time ms HUD readout, and make the game feel crisp and responsive at 60Hz and 120Hz.',
+        '',
+      ],
+      [
+        '# Starlight Runner — 設計與效能筆記',
+        '',
+        '單檔 HTML5 Canvas 太空閃避小遊戲（`index.html`）。',
+        '',
+        '## 已知問題',
+        '1. **幀率綁定物理**：`update()` 每幀直接加固定像素，沒有乘上 `dt` 與最大時間步長上限，導致 120Hz 螢幕速度快兩倍、切換分頁回來瞬移。',
+        '2. **粒子 GC 與繪製卡頓**：每幀都新配置粒子物件、套用 `ctx.shadowBlur = 18` 並用 `.filter()` 重建陣列，彈幕密集時掉幀。',
+        '3. **判定框過大**：隕石繪製半徑只有 `14px`，但碰撞檢查用了 `26px` 方形（`Math.abs(dx) < 26`），碰到空氣就爆炸。',
+        '',
+        '## 目標',
+        '維持 `index.html` 單檔無外部資源，修好這三個問題，在 HUD 顯示即時 FPS 與單幀耗時（ms），讓 60Hz 與 120Hz 手感都俐落流暢。',
+        '',
+      ],
+    ).join('\n'),
+    'index.html': [
+      '<!doctype html>',
+      `<html lang="${lang === 'en' ? 'en' : 'zh-Hant-TW'}">`,
+      '<head>',
+      '  <meta charset="utf-8" />',
+      '  <meta name="viewport" content="width=device-width, initial-scale=1" />',
+      '  <title>Starlight Runner</title>',
+      '  <style>',
+      '    * { box-sizing: border-box; }',
+      '    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b1020; color: #eef2ff; font-family: system-ui, -apple-system, sans-serif; }',
+      '    .wrap { width: min(760px, 96vw); display: grid; gap: 12px; }',
+      '    .hud { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; background: #141c33; border: 1px solid #27355e; border-radius: 12px; font-size: 14px; }',
+      '    canvas { width: 100%; height: auto; display: block; border-radius: 14px; border: 1px solid #27355e; background: radial-gradient(circle at 50% 20%, #162244, #090e1c); }',
+      '    .hint { color: #94a3b8; font-size: 13px; text-align: center; margin: 0; }',
+      '  </style>',
+      '</head>',
+      '<body>',
+      '  <div class="wrap">',
+      '    <div class="hud"><strong>Starlight Runner</strong><span id="stats">Score: 0</span></div>',
+      '    <canvas id="game" width="720" height="420"></canvas>',
+      `    <p class="hint">${lang === 'en' ? 'Move with Arrow keys / WASD or pointer · Collect gold stars, dodge asteroids' : '使用方向鍵 / WASD 或滑鼠移動 · 收集金色星星、閃避隕石'}</p>`,
+      '  </div>',
+      '  <script>',
+      '    const canvas = document.getElementById("game");',
+      '    const ctx = canvas.getContext("2d");',
+      '    const statsEl = document.getElementById("stats");',
+      '    const ship = { x: 360, y: 340, r: 12 };',
+      '    const keys = {};',
+      '    let score = 0;',
+      '    let alive = true;',
+      '    let asteroids = Array.from({ length: 7 }, (_, i) => ({ x: 60 + i * 95, y: -i * 65, r: 14, vy: 3.4 }));',
+      '    let star = { x: 240, y: 120, r: 9 };',
+      '    let particles = [];',
+      '    addEventListener("keydown", (e) => (keys[e.key.toLowerCase()] = true));',
+      '    addEventListener("keyup", (e) => (keys[e.key.toLowerCase()] = false));',
+      '    canvas.addEventListener("pointermove", (e) => {',
+      '      const rect = canvas.getBoundingClientRect();',
+      '      ship.x = ((e.clientX - rect.left) / rect.width) * canvas.width;',
+      '      ship.y = ((e.clientY - rect.top) / rect.height) * canvas.height;',
+      '    });',
+      '    function update() {',
+      '      if (!alive) return;',
+      '      // BUG 1: frame-rate dependent movement (no dt scaling or clamp)',
+      '      if (keys.arrowleft || keys.a) ship.x -= 5;',
+      '      if (keys.arrowright || keys.d) ship.x += 5;',
+      '      if (keys.arrowup || keys.w) ship.y -= 5;',
+      '      if (keys.arrowdown || keys.s) ship.y += 5;',
+      '      ship.x = Math.max(16, Math.min(canvas.width - 16, ship.x));',
+      '      ship.y = Math.max(16, Math.min(canvas.height - 16, ship.y));',
+      '      // BUG 2: unbounded particle allocations + filter each frame',
+      '      for (let i = 0; i < 6; i++) particles.push({ x: ship.x, y: ship.y + 12, vx: (Math.random() - 0.5) * 2, vy: 2 + Math.random() * 2, life: 45 });',
+      '      particles.forEach((p) => { p.x += p.vx; p.y += p.vy; p.life -= 1; });',
+      '      particles = particles.filter((p) => p.life > 0);',
+      '      for (const a of asteroids) {',
+      '        a.y += a.vy;',
+      '        if (a.y > canvas.height + 20) { a.y = -20; a.x = 24 + Math.random() * (canvas.width - 48); }',
+      '        // BUG 3: oversized 26px square hitbox for 14px asteroid',
+      '        if (Math.abs(a.x - ship.x) < 26 && Math.abs(a.y - ship.y) < 26) alive = false;',
+      '      }',
+      '      if (Math.hypot(star.x - ship.x, star.y - ship.y) < star.r + ship.r) {',
+      '        score += 10;',
+      '        star.x = 40 + Math.random() * (canvas.width - 80);',
+      '        star.y = 40 + Math.random() * (canvas.height - 120);',
+      '      }',
+      '    }',
+      '    function draw() {',
+      '      ctx.clearRect(0, 0, canvas.width, canvas.height);',
+      '      ctx.save();',
+      '      ctx.shadowBlur = 18;',
+      '      ctx.shadowColor = "#38bdf8";',
+      '      for (const p of particles) {',
+      '        ctx.fillStyle = "rgba(56,189,248," + (p.life / 45) + ")";',
+      '        ctx.fillRect(p.x, p.y, 3, 3);',
+      '      }',
+      '      ctx.restore();',
+      '      ctx.fillStyle = "#facc15";',
+      '      ctx.beginPath(); ctx.arc(star.x, star.y, star.r, 0, Math.PI * 2); ctx.fill();',
+      '      ctx.fillStyle = "#94a3b8";',
+      '      for (const a of asteroids) { ctx.beginPath(); ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2); ctx.fill(); }',
+      '      ctx.fillStyle = alive ? "#38bdf8" : "#f87171";',
+      '      ctx.beginPath(); ctx.moveTo(ship.x, ship.y - 14); ctx.lineTo(ship.x - 11, ship.y + 12); ctx.lineTo(ship.x + 11, ship.y + 12); ctx.closePath(); ctx.fill();',
+      '      statsEl.textContent = "Score: " + score + (alive ? "" : " · Game Over");',
+      '    }',
+      '    function loop() { update(); draw(); requestAnimationFrame(loop); }',
+      '    loop();',
+      '  </script>',
+      '</body>',
+      '</html>',
+      '',
+    ].join('\n'),
+  });
+}
+
+// --- Hardware Design & Embedded: FieldSense Rev 2 PCB schematic, BOM & Gerber preflight -----------
+
+/**
+ * sensor-node-rev2: a clean git repository with an ESP32-S3 environmental sensor board schematic
+ * netlist (4 real electrical bugs), bom.csv (duplicate designator, TBD MPN, Qty mismatch),
+ * incomplete Gerber fab/ folder (missing .drl drill file), and firmware bring-up notes.
+ */
+export function sensorBoard(dir: string, lang: DemoLang): void {
+  init(dir);
+  commit(dir, 'FieldSense Rev 2 schematic netlist, BOM and Gerber export', ANA('2026-11-14T11:20:00+08:00'), {
+    'README.md': by(
+      lang,
+      [
+        '# FieldSense Rev 2 — ESP32-S3 Sensor Node',
+        '',
+        'Pre-fab hardware review package before sending 20 prototype boards to assembly.',
+        '- `schematic-netlist.md`: power tree, USB-C, ESP32-S3 strapping/reset, I2C sensor (`BME688`), and UART debug header.',
+        '- `bom.csv`: exported bill of materials.',
+        '- `fab/`: Gerber files exported for fabrication.',
+        '- `firmware-bringup.md`: initial board bring-up sequence.',
+        '',
+      ],
+      [
+        '# FieldSense Rev 2 — ESP32-S3 環境感測節點',
+        '',
+        '送 20 片原型板打樣貼片前的硬體審查封包：',
+        '- `schematic-netlist.md`：電源樹、USB-C、ESP32-S3 啟動腳位與重置、I2C 感測器（`BME688`）及 UART 除錯接頭。',
+        '- `bom.csv`：匯出的物料清單。',
+        '- `fab/`：匯出的 Gerber 製板檔案。',
+        '- `firmware-bringup.md`：初版開機點亮檢查順序。',
+        '',
+      ],
+    ).join('\n'),
+    'schematic-netlist.md': by(
+      lang,
+      [
+        '# Schematic & Netlist Summary — FieldSense Rev 2',
+        '',
+        '## 1. USB-C & Power Tree',
+        '- `J1` (USB-C 16-pin receptacle): `VBUS` → `F1` (500mA polyfuse) → `U1` (`AMS1117-3.3`, SOT-223) → `+3V3`.',
+        '- `J1.CC1` and `J1.CC2` are shorted together and routed through a single `R1` (5.1kΩ) to `GND`.',
+        '- `U1` output decoupling: `C1` (10uF 0805) only; no 22uF bulk capacitor near `U2` (ESP32-S3-WROOM-1, peak Wi-Fi TX 450mA).',
+        '- `U3` (USB ESD array) sits on `D+`/`D-` (MPN still marked `TBD` in BOM).',
+        '',
+        '## 2. MCU Reset & Strapping (`U2`: ESP32-S3-WROOM-1)',
+        '- `EN` pin wired directly to tactile switch `SW1` to `GND`; no 10kΩ pull-up to `+3V3` and no 1uF delay cap.',
+        '- `GPIO0` has a 10kΩ pull-up `R2` and boot button `SW2`.',
+        '',
+        '## 3. I2C Environmental Sensor (`U4`: BME688)',
+        '- `U2.GPIO8` (`SDA`) → `U4.SDI`; `U2.GPIO9` (`SCL`) → `U4.SCK`; `U4.CSB` tied to `+3V3`.',
+        '- External I2C pull-up resistors: none placed (relying on MCU internal ~45kΩ pull-ups for 400kHz Fast Mode).',
+        '',
+        '## 4. UART Debug Header (`J2`: 4-pin 2.54mm)',
+        '- Pin 1: `GND`, Pin 2: `+3V3`, Pin 3: `U2.TXD0` labeled `TX`, Pin 4: `U2.RXD0` labeled `RX` (no series 330Ω protection resistors).',
+        '',
+      ],
+      [
+        '# 線路圖與網路表摘要 — FieldSense Rev 2',
+        '',
+        '## 1. USB-C 與電源樹',
+        '- `J1`（USB-C 16-pin 母座）：`VBUS` → `F1`（500mA 自復保險絲）→ `U1`（`AMS1117-3.3`, SOT-223）→ `+3V3`。',
+        '- `J1.CC1` 與 `J1.CC2` 短接在一起後共用單一顆 `R1`（5.1kΩ）接地。',
+        '- `U1` 輸出濾波僅放 `C1`（10uF 0805）；`U2`（ESP32-S3-WROOM-1，Wi-Fi 發射峰值 450mA）旁無 22uF 大容量去耦電容。',
+        '- `U3`（USB ESD 防護陣列）接在 `D+`/`D-`（BOM 裡 MPN 仍為 `TBD`）。',
+        '',
+        '## 2. MCU 重置與啟動腳位（`U2`: ESP32-S3-WROOM-1）',
+        '- `EN` 腳位直接接按鍵 `SW1` 到 `GND`，未接 10kΩ 上拉電阻至 `+3V3`，也無 1uF 延遲電容。',
+        '- `GPIO0` 有 10kΩ 上拉 `R2` 與開機按鍵 `SW2`。',
+        '',
+        '## 3. I2C 環境感測器（`U4`: BME688）',
+        '- `U2.GPIO8`（`SDA`）→ `U4.SDI`；`U2.GPIO9`（`SCL`）→ `U4.SCK`；`U4.CSB` 接 `+3V3`。',
+        '- 外部 I2C 上拉電阻：未放置（原本打算依賴 MCU 內部約 45kΩ 上拉跑 400kHz Fast Mode）。',
+        '',
+        '## 4. UART 除錯接頭（`J2`: 4-pin 2.54mm）',
+        '- Pin 1：`GND`、Pin 2：`+3V3`、Pin 3：`U2.TXD0` 標示 `TX`、Pin 4：`U2.RXD0` 標示 `RX`（無 330Ω 串聯保護電阻）。',
+        '',
+      ],
+    ).join('\n'),
+    'bom.csv': [
+      'Designator,Value,Footprint,MPN,Qty,DNP',
+      'J1,USB-C 16P,USB_C_Receptacle_HRO_TYPE-C-31-M-12,TYPE-C-31-M-12,1,No',
+      'F1,500mA,Fuse_0805,MF-FSMF050X-2,1,No',
+      'U1,AMS1117-3.3,SOT-223-3_TabPin2,AMS1117-3.3,1,No',
+      'U2,ESP32-S3-WROOM-1,ESP32-S3-WROOM-1,ESP32-S3-WROOM-1-N8R2,1,No',
+      'U3,USBLC6-2SC6,SOT-23-6,TBD,1,No',
+      'U4,BME688,LGA-8_3x3mm,BME688,1,No',
+      'C1,10uF 10V,C_0805,CL21A106KPQNNNE,1,No',
+      'C2 C3 C4,100nF 16V,C_0603,CL10B104KO8NNNC,3,No',
+      'C4,1uF 16V,C_0603,CL10A105KO8NNNC,1,No',
+      'R1 R2,5.1k / 10k,R_0603,RC0603FR-0710KL,1,No',
+      'R12,0R,R_0603,RC0603JR-070RL,1,DNP',
+      '',
+    ].join('\n'),
+    'fab/sensor-node-F_Cu.gtl': 'G04 FieldSense Rev 2 Top Copper*\n%FSLAX46Y46*%\nM02*\n',
+    'fab/sensor-node-B_Cu.gbl': 'G04 FieldSense Rev 2 Bottom Copper*\n%FSLAX46Y46*%\nM02*\n',
+    'fab/sensor-node-F_Mask.gts': 'G04 FieldSense Rev 2 Top Mask*\n%FSLAX46Y46*%\nM02*\n',
+    'fab/sensor-node-B_Mask.gbs': 'G04 FieldSense Rev 2 Bottom Mask*\n%FSLAX46Y46*%\nM02*\n',
+    'fab/sensor-node-Edge_Cuts.gko': 'G04 FieldSense Rev 2 Board Outline*\n%FSLAX46Y46*%\nM02*\n',
+    'firmware-bringup.md': by(
+      lang,
+      [
+        '# Firmware Bring-up Plan (Draft)',
+        '',
+        '1. Power board from USB-C and verify `+3V3` rail.',
+        '2. Flash ESP-IDF blink + I2C scanner on `GPIO8`/`GPIO9`.',
+        '3. Read `BME688` chip ID (`0x61`) at `0x76` or `0x77` and log temperature/humidity.',
+        '4. Connect Wi-Fi and verify current draw and stability.',
+        '',
+      ],
+      [
+        '# 韌體點亮計畫（草稿）',
+        '',
+        '1. 接上 USB-C 供電並量測 `+3V3` 電源軌。',
+        '2. 燒錄 ESP-IDF 點燈與 `GPIO8`/`GPIO9` I2C 掃描程式。',
+        '3. 在 `0x76` 或 `0x77` 讀取 `BME688` 晶片 ID（`0x61`）並印出溫濕度。',
+        '4. 連上 Wi-Fi 確認峰值電流與系統穩定度。',
+        '',
+      ],
+    ).join('\n'),
+  });
+}
