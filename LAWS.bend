@@ -3582,3 +3582,63 @@ law endpoint_context_warning_silent_when_supported:
 law endpoint_context_warning_silent_for_non_endpoint:
   for ign: Bool
   {Sec.endpoint_context_warning_shown(ign, False{}) == False{} : Bool}
+
+# --- 22. Curated Tool Recommendations, On-Demand Auto-Attach & No Auto-Upgrade ---
+
+law rec_unknown_never_proposed:
+  for applied: Bool
+  for disabled: Bool
+  {Feat.rec_can_propose(False{}, applied, disabled) == False{} : Bool}
+
+law rec_applied_never_proposed:
+  for in_cat: Bool
+  for disabled: Bool
+  {Feat.rec_can_propose(in_cat, True{}, disabled) == False{} : Bool}
+
+law rec_disabled_never_proposed:
+  for in_cat: Bool
+  for applied: Bool
+  {Feat.rec_can_propose(in_cat, applied, True{}) == False{} : Bool}
+
+law rec_autoconfirm_never_installs_unapplied:
+  for in_cat: Bool
+  for on_plan: Bool
+  for disabled: Bool
+  for user_sel: Bool
+  {Feat.rec_can_apply_on_plan(in_cat, on_plan, disabled, user_sel, True{}) == False{} : Bool}
+
+law rec_disabled_never_applied_by_plan:
+  for in_cat: Bool
+  for on_plan: Bool
+  for user_sel: Bool
+  for auto_c: Bool
+  {Feat.rec_can_apply_on_plan(in_cat, on_plan, True{}, user_sel, auto_c) == False{} : Bool}
+
+law rec_unselected_never_applied_by_plan:
+  for in_cat: Bool
+  for on_plan: Bool
+  for disabled: Bool
+  for auto_c: Bool
+  {Feat.rec_can_apply_on_plan(in_cat, on_plan, disabled, False{}, auto_c) == False{} : Bool}
+
+law rec_skill_apply_never_overwrites_existing:
+  {Feat.rec_may_overwrite_skill(True{}) == False{} : Bool}
+
+law rec_ondemand_requires_library_membership:
+  for on_demand: Bool
+  for usable: Bool
+  {Feat.rec_can_attach_on_demand(False{}, on_demand, usable) == False{} : Bool}
+
+law rec_ondemand_requires_flag:
+  for in_lib: Bool
+  for usable: Bool
+  {Feat.rec_can_attach_on_demand(in_lib, False{}, usable) == False{} : Bool}
+
+law rec_oauth_mcp_never_active_before_signin:
+  for unreadable: Bool
+  {Feat.rec_can_hand_catalog_mcp(True{}, False{}, unreadable) == False{} : Bool}
+
+law rec_mcp_never_handed_with_unreadable_secrets:
+  for is_oauth: Bool
+  for signed_in: Bool
+  {Feat.rec_can_hand_catalog_mcp(is_oauth, signed_in, True{}) == False{} : Bool}

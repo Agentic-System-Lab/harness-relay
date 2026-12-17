@@ -4,23 +4,23 @@
 const DONE_KEY = 'relay:onboarded';
 /** The topics read, each at the revision it was read in, and the version a "Not now" answered. */
 const GUIDE_KEY = 'relay:guide';
-export const TOUR_VERSION = 67;
+export const TOUR_VERSION = 68;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
   { id: 'welcome', revision: 17 },
   { id: 'agents', revision: 63 }, // signing in, the open agents' model connections, the lead member's memory, suggestions and agent config, Settings' search
+  { id: 'apps', revision: 68 }, // recommended scenario kits, on-demand tool scoping, Auto Team tool suggestions, common apps and the tool library
   { id: 'chat', revision: 64 }, // examples, meeting notes, More settings, per-member read-only cap in Team settings, attachments, local/cloud voice input
   { id: 'team', revision: 65 }, // replies as they come, Search modal quick-switch across active/new-reply/waiting chats, the Files panel, background jobs (their row)
   { id: 'replies', revision: 67, introduced: 47 }, // interactive cards & canvases, private side follow-ups (whole reply or selected text with history cues & share page), whoever answered alone answers next, skills picked with /, share through a reply, each stage's usage
   { id: 'previews', revision: 66, introduced: 66 }, // unified interactive views (HTML, SVG, Mermaid) and live App Previews: version history, live editing, Point & ask @member tagging, auto-refresh
   { id: 'tasks', revision: 64, introduced: 55 }, // task groups: verified cards, project budget under Advanced settings, board and member requests
-  { id: 'phone', revision: 23 },
   { id: 'automations', revision: 64 }, // scheduled/event tasks and optional soft budget limits in More settings
-  { id: 'apps', revision: 50 }, // common apps and the tool library
+  { id: 'phone', revision: 23 },
   { id: 'computer', revision: 49, introduced: 49 }, // the chat's Cua computer: watched, taken control of
-  { id: 'labs', revision: 60, introduced: 48 }, // CodeAct, RLM, and Decision model (Laya / SystemOne or fast model connection)
   { id: 'customize', revision: 62, introduced: 62 }, // Settings → Advanced: Tool library (MCP, skills, memory, hooks, checks) and Runtime limits
+  { id: 'labs', revision: 60, introduced: 48 }, // CodeAct, RLM, and Decision model (Laya / SystemOne or fast model connection)
 ] as const satisfies readonly { id: string; revision: number; introduced?: number }[];
 
 export type TopicId = (typeof TOUR_STEPS)[number]['id'];

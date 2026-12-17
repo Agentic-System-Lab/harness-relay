@@ -59,10 +59,12 @@ import {
   markCard,
   openAnchor,
   openItem,
+  peekPendingAnchor,
   scrollToSection,
   sectionId,
   hashFor,
   settingsHref,
+  takePendingAnchor,
   type SettingsCategory,
   type SettingsItem,
   type SettingsSection,
@@ -250,8 +252,8 @@ export function SettingsPage({
   }, [section, item, landing?.key]);
   useEffect(() => {
     const scroller = document.querySelector<HTMLElement>('.settings-page');
-    /** A search result's folded row with no link of its own, and whether the card it leads to takes the focus. */
-    const anchor = landing?.entry.anchor;
+    /** A search result's or tour link's folded row with no address of its own, and whether the card it leads to takes the focus. */
+    const anchor = landing?.entry.anchor ?? peekPendingAnchor() ?? undefined;
     const mark = Boolean(landing && !item && !anchor);
     // A row of Apps and tools goes on to the row, and so does a search result's row in it (the sign-in
     // settings); a category alone stays at its top (above).
@@ -269,7 +271,10 @@ export function SettingsPage({
       const card = document.getElementById(sectionId(section!));
       if (!card) return;
       if (item && !row) row = openItem(item);
-      if (anchor && !row) row = openAnchor(anchor);
+      if (anchor && !row) {
+        row = openAnchor(anchor);
+        if (row && !landing?.entry.anchor) takePendingAnchor(anchor);
+      }
       if (mark && !marked) {
         marked = true;
         markCard(card);

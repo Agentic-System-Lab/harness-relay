@@ -172,6 +172,7 @@ const orchestrator = new Orchestrator(
             : {}),
           presets: () => store.listPresets(),
           library: () => settings.tools.view(),
+          recommendations: () => settings.tools.recommendationsView(settings.relayConnectionReady()),
           native: (p, dir, account, dirs) => native.recent(p, dir, account || undefined, dirs),
           limits: () => settings.limits(),
         },

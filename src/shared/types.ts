@@ -644,6 +644,11 @@ export interface McpServerView {
    */
   providers: Provider[];
   /**
+   * On-demand mode: kept in the tool library with no default CLIs so it costs zero tokens on unrelated
+   * chats, and the lead agent may attach it per member when a task matches.
+   */
+  onDemand?: boolean;
+  /**
    * An HTTP server's own sign-in (MCP's authorization, OAuth), once it signed in: `signed-in` (since
    * `signedInAt`), or `reauth`, its sign-in no longer works (`error`: why): sign in again. Never a token.
    */
@@ -667,6 +672,8 @@ export interface McpServerUpdate {
   headers?: { name: string; value?: string }[];
   /** Absent: every CLI. */
   providers?: Provider[];
+  /** When true (and providers is empty), the lead agent may attach this server on demand per task. */
+  onDemand?: boolean;
   /** When renaming: the server's current name (its stored values carry over). */
   previousName?: string;
 }
@@ -678,6 +685,8 @@ export interface SkillView {
   description: string;
   /** As for MCP servers: the CLIs whose agents get it by default. */
   providers: Provider[];
+  /** When true (and providers is empty), the lead agent may attach this skill on demand per task. */
+  onDemand?: boolean;
   /** Why agents cannot use it right now (no SKILL.md, a name another skill has). */
   problem?: string;
 }
@@ -821,7 +830,9 @@ export interface ToolLibraryView {
   mcpServers: McpServerView[];
   skills: SkillView[];
   /** Harness Relay's own tool groups and the CLIs whose agents get each (none at first). */
-  relayTools: { group: RelayToolGroup; providers: Provider[] }[];
+  relayTools: { group: RelayToolGroup; providers: Provider[]; onDemand?: boolean }[];
+  /** Catalog recommendation item IDs the user explicitly disabled (hidden from Auto Team proposals). */
+  disabledRecommendations?: string[];
   /**
    * Whether this server can give agents its own tools: it needs a Node.js to run the gateway's MCP
    * server with (the desktop app's runtime is not one).
@@ -844,13 +855,118 @@ export interface ToolLibraryView {
 
 export interface ToolLibraryUpdate {
   /** The whole list, replacing the current one. A folder of skills adds each skill in it. */
-  skills?: { path: string; providers?: Provider[] }[];
+  skills?: { path: string; providers?: Provider[]; onDemand?: boolean }[];
   /** The CLIs whose agents get each of Harness Relay's tool groups named. */
   relayTools?: Partial<Record<RelayToolGroup, Provider[]>>;
+  /** On-demand flag for Harness Relay's own tool groups (true = lead agent may attach per task). */
+  relayToolsOnDemand?: Partial<Record<RelayToolGroup, boolean>>;
   /** The parts to change. */
   memory?: Partial<Record<MemoryScope, string>>;
   /** The browser the browser tools start: its executable, a full path to a file; empty for none (found by itself). */
   browser?: string;
+}
+
+// --- Recommended scenario tool kits & dynamic recommendations -----------------------------------
+
+export type ScenarioKitId =
+  'engineering' | 'product-design' | 'marketing-research' | 'deep-research' | 'finance-legal' | 'ops-localization';
+
+export type RecommendedToolKind = 'skill' | 'mcp' | 'relay';
+export type RecommendedToolAuth = 'none' | 'oauth' | 'connection';
+export type RecommendedApplyMode = 'on-demand' | 'always';
+export type RecommendedToolStatus = 'not-applied' | 'on-demand' | 'always' | 'needs-signin' | 'needs-connection' | 'disabled';
+
+export interface RecommendedSkillSource {
+  repo: string;
+  path: string;
+  commit: string;
+  license: 'MIT' | 'Apache-2.0';
+}
+
+export interface RecommendedToolView {
+  id: string;
+  kind: RecommendedToolKind;
+  /** Skill slug, MCP server slug, or built-in relay group name. */
+  slug: string;
+  kits: ScenarioKitId[];
+  auth: RecommendedToolAuth;
+  /** Official vendor/maintainer name for remote HTTPS MCP servers. */
+  officialBy?: string;
+  /** Endpoint URL for remote HTTPS MCP servers. */
+  url?: string;
+  /** Official APP_SERVERS key for OAuth MCP servers. */
+  app?: keyof typeof import('./apps').APP_SERVERS;
+  /** Public read-only MCP server (no mutation tools). */
+  readOnly?: true;
+  /** Upstream open-source provenance when adapted from a permissively-licensed repo; omitted for first-party skills. */
+  source?: RecommendedSkillSource;
+  /** Built-in relay tool group name when kind === 'relay'. */
+  group?: RelayToolGroup;
+  /** Live status in this installation. */
+  status: RecommendedToolStatus;
+  /** Saved MCP server name when applied (used for inline sign-in / management). */
+  serverName?: string;
+  /** Saved skill folder path when materialized & applied. */
+  skillPath?: string;
+  /** Whether the underlying relay app connection (or browser binary) is ready right now. */
+  connected?: boolean;
+}
+
+export interface ScenarioKitView {
+  id: ScenarioKitId;
+  useCases: string[];
+  items: string[];
+}
+
+export interface RecommendationsView {
+  kits: ScenarioKitView[];
+  items: RecommendedToolView[];
+  disabled: string[];
+}
+
+export interface RecommendationApplyRequest {
+  itemIds: string[];
+  mode: RecommendedApplyMode;
+  providers?: Provider[];
+}
+
+export interface RecommendationApplyResult {
+  library: ToolLibraryView;
+  recommendations: RecommendationsView;
+  applied: string[];
+  needsSignIn: string[];
+  needsConnection: string[];
+}
+
+export interface RecommendationDisableRequest {
+  itemId: string;
+  disabled: boolean;
+}
+
+/** An on-demand tool library item that the lead agent attached to specific planned members. */
+export interface PlanAttachedTool {
+  /** Human-readable name (e.g. `skill:contract-redline`, `mcp:context7`, `relay:browser`). */
+  name: string;
+  kind: RecommendedToolKind;
+  members: string[];
+}
+
+/** A catalog tool not yet in the tool library that the lead agent suggests applying for this task. */
+export interface PlanRecommendedTool {
+  id: string;
+  kind: RecommendedToolKind;
+  slug: string;
+  members: string[];
+  reason: string;
+  auth: RecommendedToolAuth;
+  /** Official vendor name for remote MCP servers. */
+  officialBy?: string;
+  /** Endpoint URL for remote MCP servers. */
+  url?: string;
+  /** Set once applied from this plan card. */
+  appliedAt?: number;
+  /** Set when skipped or dismissed on this plan card. */
+  skipped?: boolean;
 }
 
 // --- Long-term memory: notes the agents keep across conversations ----------------------------
@@ -2595,6 +2711,10 @@ export interface TeamPlan {
   agents?: AgentConfig[];
   /** For a message sent with several skills: which member uses each, as the lead member said (`SkillUse`). */
   skills?: PlanSkill[];
+  /** On-demand library tools the lead agent attached to specific members for this task. */
+  attachedTools?: PlanAttachedTool[];
+  /** Unapplied catalog tools the lead agent suggests applying for this task (never silently installed). */
+  recommendedTools?: PlanRecommendedTool[];
   /** Set once the user saved a custom team as a template. */
   savedPresetId?: string;
   /**

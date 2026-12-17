@@ -22,10 +22,11 @@ import { checkProblems, hooksFromRows, sameChecks } from '../checks';
 import { useT, type Messages } from '../i18n';
 import { sameServerUrl } from '../oauth';
 import { PROVIDER_COLOR } from '../util';
-import { itemId, sectionId, settingsHref, type LibraryItem } from '../route';
+import { RECOMMENDED_TOOLS_ANCHOR, itemId, revealAnchor, sectionId, settingsHref, type LibraryItem } from '../route';
 import { ChecksEditor, HooksEditor, useChecksEnvironment } from './ChecksEditor';
 import { AppDependencyInstall } from './AppDependencyInstall';
 import { CommonApps } from './CommonApps';
+import { RecommendedTools } from './RecommendedTools';
 import { JobsSection } from './JobsSettings';
 import { GenerativeUiSection } from './GenerativeUiSettings';
 import { AccountSignInProvider } from './OAuthAccounts';
@@ -97,6 +98,7 @@ export function useToolLibrary() {
   };
   return {
     lib,
+    setLib,
     error,
     appError,
     setAppError,
@@ -128,6 +130,7 @@ export function ToolsCard({
   const t = useT();
   const {
     lib,
+    setLib,
     error,
     appError,
     setAppError,
@@ -153,6 +156,7 @@ export function ToolsCard({
           )}
           {lib ? (
             <AccountSignInProvider>
+              <RecommendedTools lib={lib} onLibraryChanged={setLib} />
               <CommonApps
                 activeApps={activeApps}
                 lib={lib}
@@ -192,6 +196,12 @@ export function ToolsCard({
       <div className="apps-tools-panel">
         <p className="muted small">
           {t.tools.hint} <a href={settingsHref('agents')}>{t.tools.agentSettings}</a>
+        </p>
+        <p className="muted small">
+          {t.tools.recommendedShortcut}{' '}
+          <a href={settingsHref('apps')} onClick={() => revealAnchor(RECOMMENDED_TOOLS_ANCHOR)}>
+            {t.tools.recommendedShortcutLink}
+          </a>
         </p>
         {error && <p className="error-line">{error}</p>}
         {!lib ? (
@@ -257,9 +267,9 @@ export function LibraryCategory({
 }
 
 /** Who gets an item by default, in a few words (`all`: the CLIs that can get it). */
-function givenTo(providers: Provider[], t: Messages, all: readonly Provider[] = PROVIDERS): string {
+function givenTo(providers: Provider[], t: Messages, all: readonly Provider[] = PROVIDERS, onDemand?: boolean): string {
   if (providers.length === all.length) return t.tools.allMembers;
-  if (!providers.length) return t.tools.offByDefault;
+  if (!providers.length) return onDemand ? t.tools.onDemand : t.tools.offByDefault;
   return t.tools.onlyFor(providers.map((p) => PROVIDER_LABEL[p]).join(t.common.listSeparator));
 }
 
@@ -406,7 +416,9 @@ function McpSection({ lib, change }: { lib: ToolLibraryView; change: Change }) {
               <div className="lib-row-main">
                 <span className="lib-name">{s.name}</span>
                 <code className="lib-detail">{s.transport === 'http' ? s.url : [s.command, ...s.args].join(' ')}</code>
-                <span className={`tool-scope ${s.providers.length ? '' : 'off'}`}>{givenTo(s.providers, t)}</span>
+                <span className={`tool-scope ${s.providers.length || s.onDemand ? '' : 'off'}`}>
+                  {givenTo(s.providers, t, PROVIDERS, s.onDemand)}
+                </span>
                 {s.oauth && (
                   <span className={`badge ${s.oauth.status === 'reauth' ? 'warn' : ''}`}>
                     {s.oauth.status === 'reauth' ? t.tools.signIn.reauth : t.tools.signIn.signedIn}
@@ -465,6 +477,7 @@ function McpForm({ server, change, onDone }: { server?: McpServerView; change: C
     (server?.headers ?? []).map((v) => ({ name: v.name, value: '', masked: v.masked, stored: v.name })),
   );
   const [providers, setProviders] = useState<Provider[]>(server?.providers ?? [...PROVIDERS]);
+  const [onDemand, setOnDemand] = useState<boolean>(Boolean(server?.onDemand && !server.providers.length));
   const [saving, setSaving] = useState(false);
 
   const http = transport === 'http';
@@ -498,6 +511,7 @@ function McpForm({ server, change, onDone }: { server?: McpServerView; change: C
               env: vars(env),
             }),
         providers,
+        ...(onDemand && !providers.length ? { onDemand: true } : {}),
         ...(server ? { previousName: server.name } : {}),
       }),
     );
@@ -595,11 +609,33 @@ function McpForm({ server, change, onDone }: { server?: McpServerView; change: C
       </div>
       <details className="sub library-access">
         <summary>
-          {t.tools.givenTo} · {t.tools.defaultAccess(providers.length, PROVIDERS.length)}
+          {t.tools.givenTo} ·{' '}
+          {onDemand && !providers.length
+            ? t.tools.recommendations.status['on-demand']
+            : t.tools.defaultAccess(providers.length, PROVIDERS.length)}
         </summary>
         <div className="field">
-          <ProviderPicks value={providers} onChange={setProviders} label={t.tools.givenTo} />
-          <span className="muted small">{givenTo(providers, t)}</span>
+          <label className="check-row small">
+            <input
+              type="checkbox"
+              checked={onDemand && !providers.length}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setOnDemand(next);
+                if (next) setProviders([]);
+              }}
+            />
+            <span>{t.tools.onDemandLabel}</span>
+          </label>
+          <ProviderPicks
+            value={providers}
+            onChange={(next) => {
+              setProviders(next);
+              if (next.length) setOnDemand(false);
+            }}
+            label={t.tools.givenTo}
+          />
+          <span className="muted small">{givenTo(providers, t, PROVIDERS, onDemand)}</span>
         </div>
       </details>
       <div className="button-row">
@@ -625,7 +661,7 @@ function SkillsSection({ lib, change }: { lib: ToolLibraryView; change: Change }
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const [picking, setPicking] = useState<{ path: string; skills: SkillCandidate[] } | null>(null);
-  const list = lib.skills.map((s) => ({ path: s.path, providers: s.providers }));
+  const list = lib.skills.map((s) => ({ path: s.path, providers: s.providers, ...(s.onDemand ? { onDemand: true } : {}) }));
 
   const addPaths = async (paths: string[]) =>
     change(() => api.updateTools({ skills: [...list, ...paths.map((p) => ({ path: p, providers: [...PROVIDERS] }))] }));
@@ -664,13 +700,39 @@ function SkillsSection({ lib, change }: { lib: ToolLibraryView; change: Change }
               {s.problem && <span className="warn-line">{s.problem}</span>}
               <details className="sub library-access">
                 <summary>
-                  {t.tools.givenTo} · {t.tools.defaultAccess(s.providers.length, PROVIDERS.length)}
+                  {t.tools.givenTo} ·{' '}
+                  {s.onDemand && !s.providers.length
+                    ? t.tools.recommendations.status['on-demand']
+                    : t.tools.defaultAccess(s.providers.length, PROVIDERS.length)}
                 </summary>
+                <label className="check-row small">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(s.onDemand && !s.providers.length)}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      void change(() =>
+                        api.updateTools({
+                          skills: list.map((x, j) =>
+                            j === i ? { path: x.path, providers: next ? [] : x.providers, ...(next ? { onDemand: true } : {}) } : x,
+                          ),
+                        }),
+                      );
+                    }}
+                  />
+                  <span>{t.tools.onDemandLabel}</span>
+                </label>
                 <ProviderPicks
                   value={s.providers}
                   label={`${s.name}: ${t.tools.givenTo}`}
                   onChange={(providers) =>
-                    change(() => api.updateTools({ skills: list.map((x, j) => (j === i ? { ...x, providers } : x)) }))
+                    change(() =>
+                      api.updateTools({
+                        skills: list.map((x, j) =>
+                          j === i ? { path: x.path, providers, ...(providers.length ? {} : x.onDemand ? { onDemand: true } : {}) } : x,
+                        ),
+                      }),
+                    )
                   }
                 />
               </details>

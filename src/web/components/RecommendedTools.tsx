@@ -1,0 +1,436 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { RecommendedApplyMode, RecommendedToolView, RecommendationsView, ScenarioKitId, ToolLibraryView } from '../../shared/types';
+import { api } from '../api';
+import { useT } from '../i18n';
+import { RECOMMENDED_TOOLS_ANCHOR, itemHref, openAnchor, peekPendingAnchor, takePendingAnchor, type AppsItem } from '../route';
+import { scrollInContainer, prefersReducedMotion } from '../scroll';
+import { AppSignIn } from './McpSignIn';
+import { Loading } from './Loading';
+
+/**
+ * Curated scenario tool kits in Settings → Apps (`#settings-apps-recommended`):
+ * lets AI-native users pick workflow scenarios, one-click apply vetted offline skills,
+ * official remote HTTPS MCP servers, and built-in apps (defaulting to on-demand so
+ * unrelated chats pay zero token overhead), and customize or disable individual items.
+ */
+export function RecommendedTools({ lib, onLibraryChanged }: { lib: ToolLibraryView; onLibraryChanged: (next: ToolLibraryView) => void }) {
+  const t = useT();
+  const r = t.tools.recommendations;
+  const [view, setView] = useState<RecommendationsView | null>(null);
+  const [selectedKit, setSelectedKit] = useState<ScenarioKitId>('engineering');
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const reload = useCallback(async () => {
+    try {
+      const next = await api.toolRecommendations();
+      setView(next);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload, lib]);
+
+  // If navigated here from the guided tour or a shortcut link, expand automatically once mounted.
+  useEffect(() => {
+    if (peekPendingAnchor() !== RECOMMENDED_TOOLS_ANCHOR) return;
+    const opened = openAnchor(RECOMMENDED_TOOLS_ANCHOR);
+    if (opened) {
+      takePendingAnchor(RECOMMENDED_TOOLS_ANCHOR);
+      scrollInContainer(opened, { block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    }
+  }, []);
+
+  const itemById = useMemo(() => new Map((view?.items ?? []).map((item) => [item.id, item])), [view]);
+  const activeKit = view?.kits.find((k) => k.id === selectedKit) ?? view?.kits[0];
+  const activeItems = useMemo(
+    () => (activeKit ? activeKit.items.map((id) => itemById.get(id)).filter((x): x is RecommendedToolView => Boolean(x)) : []),
+    [activeKit, itemById],
+  );
+
+  const runApply = async (itemIds: string[], mode: RecommendedApplyMode, key: string) => {
+    if (!itemIds.length) return;
+    setBusyId(key);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.applyRecommendations({ itemIds, mode });
+      setView(res.recommendations);
+      onLibraryChanged(res.library);
+      const summary = r.resultSummary(res.applied.length, res.needsSignIn.length, res.needsConnection.length);
+      if (summary) setNotice(summary);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const runDisable = async (itemIdValue: string, disabled: boolean) => {
+    setBusyId(`disable:${itemIdValue}`);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.disableRecommendation({ itemId: itemIdValue, disabled });
+      setView(res.recommendations);
+      onLibraryChanged(res.library);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const runRemove = async (itemIds: string[], key: string, announce = false) => {
+    if (!itemIds.length) return;
+    setBusyId(key);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.removeRecommendations(itemIds);
+      setView(res.recommendations);
+      onLibraryChanged(res.library);
+      if (announce) setNotice(r.removedSummary(itemIds.length));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const itemCopy = (item: RecommendedToolView) => {
+    const map = r.items as Record<string, { name: string; description: string } | undefined>;
+    return map[item.id] ?? { name: item.slug, description: '' };
+  };
+
+  const trustLabel = (item: RecommendedToolView): string => {
+    if (item.kind === 'skill') {
+      return item.source ? r.trust.offlineSkillAdapted(item.source.repo, item.source.license) : r.trust.offlineSkill;
+    }
+    if (item.kind === 'relay') return r.trust.localTool;
+    return item.auth === 'oauth' ? r.trust.oauthHttps(item.officialBy ?? '') : r.trust.readOnlyHttps(item.officialBy ?? '');
+  };
+
+  // Items in the active kit ready to apply, switch modes, or remove in one click.
+  const kitApplicable = activeItems.filter((item) => item.status === 'not-applied');
+  const kitSwitchableOnDemand = activeItems.filter((item) => item.status === 'not-applied' || item.status === 'always');
+  const kitSwitchableAlways = activeItems.filter((item) => item.status === 'not-applied' || item.status === 'on-demand');
+  const kitRemovable = activeItems.filter(
+    (item) => item.status === 'on-demand' || item.status === 'always' || item.status === 'needs-signin',
+  );
+
+  const totalApplied = useMemo(
+    () => (view ? view.items.filter((i) => i.status === 'on-demand' || i.status === 'always').length : 0),
+    [view],
+  );
+  const summaryMeta = view ? r.summaryMeta(view.kits.length, totalApplied) : '';
+
+  return (
+    <details className="library-category recommended-tools" id={RECOMMENDED_TOOLS_ANCHOR}>
+      <summary>
+        <h4>
+          <span>{r.title}</span>
+          {summaryMeta && <span className="muted small">{summaryMeta}</span>}
+        </h4>
+      </summary>
+      <div className="library-category-body recommended-tools-body">
+        <div className="recommended-head">
+          <p className="muted small">{r.hint}</p>
+          <p className="muted small recommended-safety">{r.safetyNote}</p>
+        </div>
+        {error && (
+          <p className="error-line" role="alert">
+            {error}
+          </p>
+        )}
+        {notice && (
+          <p className="recommended-notice small" role="status">
+            {notice}
+          </p>
+        )}
+        {!view ? (
+          <Loading />
+        ) : (
+          <>
+            <div className="kit-tabs" role="tablist" aria-label={r.title}>
+              {view.kits.map((kit) => {
+                const items = kit.items.map((id) => itemById.get(id)).filter((x): x is RecommendedToolView => Boolean(x));
+                const appliedCount = items.filter((i) => i.status === 'on-demand' || i.status === 'always').length;
+                const selected = kit.id === activeKit?.id;
+                return (
+                  <button
+                    key={kit.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    className={`kit-tab${selected ? ' on' : ''}`}
+                    onClick={() => {
+                      setSelectedKit(kit.id);
+                      setNotice('');
+                    }}
+                  >
+                    <span className="kit-tab-name">{r.kits[kit.id].name}</span>
+                    <span className="kit-tab-count">{r.appliedCount(appliedCount, items.length)}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {activeKit && (
+              <div className="kit-panel" role="tabpanel">
+                <div className="kit-panel-head">
+                  <div className="kit-panel-copy">
+                    <strong>{r.kits[activeKit.id].name}</strong>
+                    <p className="muted small">{r.kits[activeKit.id].summary}</p>
+                  </div>
+                  <div className="kit-panel-actions">
+                    {kitApplicable.length > 0 ? (
+                      <button
+                        type="button"
+                        className="primary small-button"
+                        disabled={busyId !== null}
+                        onClick={() =>
+                          void runApply(
+                            kitSwitchableOnDemand.map((i) => i.id),
+                            'on-demand',
+                            `kit:${activeKit.id}:on-demand`,
+                          )
+                        }
+                      >
+                        {busyId === `kit:${activeKit.id}:on-demand` ? r.applying : r.applyKitOnDemand}
+                      </button>
+                    ) : (
+                      <>
+                        <span className="muted small">{r.kitAllReady}</span>
+                        {kitSwitchableOnDemand.length > 0 && (
+                          <button
+                            type="button"
+                            className="ghost small-button"
+                            disabled={busyId !== null}
+                            onClick={() =>
+                              void runApply(
+                                kitSwitchableOnDemand.map((i) => i.id),
+                                'on-demand',
+                                `kit:${activeKit.id}:on-demand`,
+                              )
+                            }
+                          >
+                            {busyId === `kit:${activeKit.id}:on-demand` ? r.applying : r.switchKitOnDemand}
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {kitSwitchableAlways.length > 0 && (
+                      <button
+                        type="button"
+                        className="ghost small-button"
+                        disabled={busyId !== null}
+                        onClick={() =>
+                          void runApply(
+                            kitSwitchableAlways.map((i) => i.id),
+                            'always',
+                            `kit:${activeKit.id}:always`,
+                          )
+                        }
+                      >
+                        {busyId === `kit:${activeKit.id}:always` ? r.applying : r.applyKitAlways}
+                      </button>
+                    )}
+                    {kitRemovable.length > 0 && (
+                      <button
+                        type="button"
+                        className="ghost small-button"
+                        disabled={busyId !== null}
+                        onClick={() =>
+                          void runRemove(
+                            kitRemovable.map((i) => i.id),
+                            `kit:${activeKit.id}:remove`,
+                            true,
+                          )
+                        }
+                      >
+                        {busyId === `kit:${activeKit.id}:remove` ? r.removing : r.removeKitAll}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <ul className="lib-list rec-list">
+                  {activeItems.map((item) => {
+                    const copy = itemCopy(item);
+                    const server = item.serverName ? lib.mcpServers.find((s) => s.name === item.serverName) : undefined;
+                    const rowBusy = busyId !== null;
+                    return (
+                      <li key={item.id} className={`lib-row rec-row rec-status-${item.status}`}>
+                        <div className="lib-row-main">
+                          <div className="rec-title-line">
+                            <span className="lib-name">{copy.name}</span>
+                            <span className="badge rec-kind">{r.kind[item.kind]}</span>
+                            <span className={`badge rec-status ${item.status}`}>{r.status[item.status]}</span>
+                          </div>
+                          {copy.description && <span className="lib-description">{copy.description}</span>}
+                          <span className="rec-trust muted small">
+                            {trustLabel(item)}
+                            {item.url ? (
+                              <>
+                                {' · '}
+                                <code>{item.url}</code>
+                              </>
+                            ) : null}
+                          </span>
+                        </div>
+                        <div className="rec-row-actions">
+                          {item.status === 'not-applied' && (
+                            <>
+                              <button
+                                type="button"
+                                className="primary small-button"
+                                disabled={rowBusy}
+                                onClick={() => void runApply([item.id], 'on-demand', `apply:${item.id}`)}
+                              >
+                                {busyId === `apply:${item.id}` ? r.applying : r.actions.applyOnDemand}
+                              </button>
+                              <button
+                                type="button"
+                                className="ghost small-button"
+                                disabled={rowBusy}
+                                onClick={() => void runApply([item.id], 'always', `always:${item.id}`)}
+                              >
+                                {r.actions.applyAlways}
+                              </button>
+                              <button
+                                type="button"
+                                className="link-button small-button"
+                                disabled={rowBusy}
+                                onClick={() => void runDisable(item.id, true)}
+                              >
+                                {r.actions.disable}
+                              </button>
+                            </>
+                          )}
+                          {item.status === 'on-demand' && (
+                            <>
+                              <button
+                                type="button"
+                                className="ghost small-button"
+                                disabled={rowBusy}
+                                onClick={() => void runApply([item.id], 'always', `always:${item.id}`)}
+                              >
+                                {r.actions.switchToAlways}
+                              </button>
+                              <button
+                                type="button"
+                                className="ghost small-button"
+                                disabled={rowBusy}
+                                onClick={() => void runRemove([item.id], `remove:${item.id}`)}
+                              >
+                                {r.actions.remove}
+                              </button>
+                              <button
+                                type="button"
+                                className="link-button small-button"
+                                disabled={rowBusy}
+                                onClick={() => void runDisable(item.id, true)}
+                              >
+                                {r.actions.disable}
+                              </button>
+                            </>
+                          )}
+                          {item.status === 'always' && (
+                            <>
+                              <button
+                                type="button"
+                                className="ghost small-button"
+                                disabled={rowBusy}
+                                onClick={() => void runApply([item.id], 'on-demand', `apply:${item.id}`)}
+                              >
+                                {r.actions.switchToOnDemand}
+                              </button>
+                              <button
+                                type="button"
+                                className="ghost small-button"
+                                disabled={rowBusy}
+                                onClick={() => void runRemove([item.id], `remove:${item.id}`)}
+                              >
+                                {r.actions.remove}
+                              </button>
+                              <button
+                                type="button"
+                                className="link-button small-button"
+                                disabled={rowBusy}
+                                onClick={() => void runDisable(item.id, true)}
+                              >
+                                {r.actions.disable}
+                              </button>
+                            </>
+                          )}
+                          {item.status === 'needs-signin' && item.app && (
+                            <>
+                              <AppSignIn
+                                name={copy.name}
+                                oauth={server?.oauth}
+                                button={r.actions.signIn}
+                                startRequest={() => api.startAppSignIn(item.app!)}
+                                onDone={async () => {
+                                  const updated = await api.tools();
+                                  onLibraryChanged(updated);
+                                  await reload();
+                                }}
+                                onSignOut={async () => {
+                                  if (!server) return false;
+                                  const updated = await api.signOutMcp(server.name);
+                                  onLibraryChanged(updated);
+                                  await reload();
+                                  return true;
+                                }}
+                              />
+                              <button
+                                type="button"
+                                className="ghost small-button"
+                                disabled={rowBusy}
+                                onClick={() => void runRemove([item.id], `remove:${item.id}`)}
+                              >
+                                {r.actions.remove}
+                              </button>
+                            </>
+                          )}
+                          {item.status === 'needs-connection' && item.group && (
+                            <>
+                              <a className="ghost small-button rec-link-button" href={itemHref(item.group as AppsItem)}>
+                                {r.actions.connectInApps}
+                              </a>
+                              <button
+                                type="button"
+                                className="link-button small-button"
+                                disabled={rowBusy}
+                                onClick={() => void runDisable(item.id, true)}
+                              >
+                                {r.actions.disable}
+                              </button>
+                            </>
+                          )}
+                          {item.status === 'disabled' && (
+                            <button
+                              type="button"
+                              className="ghost small-button"
+                              disabled={rowBusy}
+                              onClick={() => void runDisable(item.id, false)}
+                            >
+                              {r.actions.reEnable}
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </details>
+  );
+}

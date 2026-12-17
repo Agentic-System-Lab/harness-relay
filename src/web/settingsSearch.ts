@@ -19,6 +19,7 @@ import {
   APPS_ITEMS,
   LIBRARY_ITEMS,
   OAUTH_SETTINGS,
+  RECOMMENDED_TOOLS_ANCHOR,
   categoryOf,
   itemHref,
   settingsHref,
@@ -161,8 +162,18 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
   }
   card('backends', s.backends.title, s.backends.hint, 'backends');
 
-  // Apps: Common apps, its rows group by group, and the sign-in settings at its bottom.
+  // Apps: Recommended scenario kits, Common apps (group by group), and the sign-in settings at its bottom.
   card('apps', t.apps.title, s.categoryLead.apps, 'apps');
+  entries.push({
+    id: 'apps#recommended',
+    section: 'apps',
+    anchor: RECOMMENDED_TOOLS_ANCHOR,
+    title: t.tools.recommendations.title,
+    description: t.apps.details.recommended,
+    where: [cat.apps],
+    keywords: words('recommended'),
+    shared: [],
+  });
   const a = t.apps;
   const groups: Record<AppsItem, string> = {
     mail: a.categories.schedule,

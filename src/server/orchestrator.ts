@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } fr
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
+import { canApplyPlanRecommendation, recommendedToolById } from '../shared/recommendedTools';
 import type { AppPreviews } from './appPreviews';
 import { conversationHasPreviewCandidate } from './previewObserve';
 import type {
@@ -39,7 +40,9 @@ import type {
   LeadReview,
   MessageChanges,
   DecisionUsage,
+  PlanRecommendedTool,
   PlanUsage,
+  RelayToolGroup,
   ReportedUsage,
   MessagePart,
   MemoryPartNote,
@@ -9084,6 +9087,20 @@ export class Orchestrator {
       // Members who stay on keep their ids, and with them their sessions.
       const proposed = checkOnConfirm && ctx ? this.pinPlanModels(ctx, decision.agents) : decision.agents;
       const agents = keepMemberIds(proposed, conv.agents, !ctx?.staffing);
+      // Preserve on-demand tools attached by the lead for this question on staying members (unless explicitly turned off).
+      if (decision.attachedTools?.length && ctx?.library?.length) {
+        const keyByName = new Map(ctx.library.filter((i) => i.onDemand).map((i) => [i.name, i.key]));
+        for (const attached of decision.attachedTools) {
+          const key = keyByName.get(attached.name);
+          if (!key) continue;
+          for (const memberName of attached.members) {
+            const agent = agents.find((a) => a.name === memberName);
+            if (agent && agent.tools?.[key] !== false) {
+              agent.tools = { ...(agent.tools ?? {}), [key]: true };
+            }
+          }
+        }
+      }
       const now = Boolean(conv.settings.autoConfirm);
       const planSkills = skills?.length ? skillsForPlan(rawSkills, agents, skills) : [];
       msg.plan = {
@@ -10648,8 +10665,8 @@ export class Orchestrator {
   }
 
   /** The user accepts the lead agent's team design: it becomes the team, and answers the question. */
-  confirmPlan(convId: string, messageId: string): void {
-    this.answerPlan(convId, messageId, 'confirm');
+  confirmPlan(convId: string, messageId: string, applyRecommendations?: string[]): void {
+    this.answerPlan(convId, messageId, 'confirm', applyRecommendations);
   }
 
   /**
@@ -10660,7 +10677,89 @@ export class Orchestrator {
     this.answerPlan(convId, messageId, 'decline');
   }
 
-  private answerPlan(convId: string, messageId: string, answer: 'confirm' | 'decline'): void {
+  private applyRecommendedIdsToPlan(
+    plan: NonNullable<ChatMessage['plan']>,
+    requestedIds: readonly string[],
+    agentsToUpdate: AgentConfig[],
+    connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+  ): { applied: string[]; needsSignIn: string[]; needsConnection: string[] } {
+    const recs = plan.recommendedTools ?? [];
+    if (!recs.length) return { applied: [], needsSignIn: [], needsConnection: [] };
+    const disabledSet = new Set(this.settings.tools.disabledRecommendations());
+    const validIds = [...new Set(requestedIds)].filter((id) => {
+      const spec = recommendedToolById(id);
+      const onPlan = recs.some((r) => r.id === id && !r.appliedAt);
+      return canApplyPlanRecommendation(Boolean(spec), onPlan, disabledSet.has(id), true, false);
+    });
+    if (!validIds.length) return { applied: [], needsSignIn: [], needsConnection: [] };
+    const ready = connectionReady ?? this.settings.relayConnectionReady();
+    const res = this.settings.tools.applyRecommendations({ itemIds: validIds, mode: 'on-demand' }, ready);
+    const now = Date.now();
+    const attached = [...(plan.attachedTools ?? [])];
+    for (const id of res.applied) {
+      const rec = recs.find((r) => r.id === id);
+      if (!rec) continue;
+      rec.appliedAt = now;
+      delete rec.skipped;
+      const resolved = this.settings.tools.resolveRecommendedToolKey(id, ready);
+      if (!resolved?.usable) continue;
+      const attachedMembers: string[] = [];
+      for (const memberName of rec.members) {
+        const agent = agentsToUpdate.find((a) => a.name.toLowerCase() === memberName.toLowerCase());
+        if (!agent) continue;
+        agent.tools = { ...(agent.tools ?? {}), [resolved.key]: true };
+        attachedMembers.push(agent.name);
+      }
+      if (attachedMembers.length && !attached.some((a) => a.name === resolved.name)) {
+        attached.push({ name: resolved.name, kind: rec.kind, members: attachedMembers });
+      }
+    }
+    if (attached.length) plan.attachedTools = attached;
+    return { applied: res.applied, needsSignIn: res.needsSignIn, needsConnection: res.needsConnection };
+  }
+
+  /** Apply one or more recommended tools from an already-confirmed (or auto-confirmed) plan card for future turns. */
+  applyPlanRecommendations(
+    convId: string,
+    messageId: string,
+    itemIds: string[],
+    connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+  ): { applied: string[]; needsSignIn: string[]; needsConnection: string[] } {
+    const conv = this.store.get(convId);
+    if (!conv) throw new HttpError(404, t().conversationNotFound);
+    const msg = conv.messages.find((m) => m.id === messageId);
+    if (msg?.plan?.status !== 'ready') throw new HttpError(404, t().planNotFound);
+    const result = this.applyRecommendedIdsToPlan(msg.plan, itemIds, conv.agents, connectionReady);
+    // Keep plan.agents in sync too when showing the card.
+    if (msg.plan.agents) {
+      for (const a of conv.agents) {
+        const planned = msg.plan.agents.find((p) => p.id === a.id || p.name.toLowerCase() === a.name.toLowerCase());
+        if (planned && a.tools) planned.tools = { ...a.tools };
+      }
+    }
+    this.store.saveMeta(conv);
+    this.store.saveMessage(conv.id, msg, true);
+    this.emitConversation(conv);
+    this.hub.emit(conv.id, { type: 'message', message: msg });
+    return result;
+  }
+
+  /** Dismiss a recommended tool on a plan card (and optionally disable it from future Auto Team recommendations). */
+  dismissPlanRecommendation(convId: string, messageId: string, itemId: string, disableGlobally = false): void {
+    const conv = this.store.get(convId);
+    if (!conv) throw new HttpError(404, t().conversationNotFound);
+    const msg = conv.messages.find((m) => m.id === messageId);
+    if (msg?.plan?.status !== 'ready') throw new HttpError(404, t().planNotFound);
+    const rec: PlanRecommendedTool | undefined = msg.plan.recommendedTools?.find((r) => r.id === itemId);
+    if (rec && !rec.appliedAt) rec.skipped = true;
+    if (disableGlobally && recommendedToolById(itemId)) {
+      this.settings.tools.setRecommendationDisabled(itemId, true);
+    }
+    this.store.saveMessage(conv.id, msg, true);
+    this.hub.emit(conv.id, { type: 'message', message: msg });
+  }
+
+  private answerPlan(convId: string, messageId: string, answer: 'confirm' | 'decline', applyRecommendations?: string[]): void {
     const conv = this.store.get(convId);
     if (!conv) throw new HttpError(404, t().conversationNotFound);
     // The user's act, as their request reached the server (`userAct()`: refused here if a Stop of theirs came after it),
@@ -10672,6 +10771,14 @@ export class Orchestrator {
     if (answer === 'decline' && conv.agents.length === 0) throw new HttpError(400, t().planNoCurrentTeam);
     // Not while something else holds the conversation: the team could not answer now.
     this.checkAvailable(convId, t().busy);
+    if (answer === 'confirm' && msg.plan.recommendedTools?.length) {
+      if (applyRecommendations?.length) {
+        this.applyRecommendedIdsToPlan(msg.plan, applyRecommendations, msg.plan.agents ?? []);
+      }
+      for (const rec of msg.plan.recommendedTools) {
+        if (!rec.appliedAt) rec.skipped = true;
+      }
+    }
     if (answer === 'confirm' && msg.plan.checkOnConfirm) {
       this.startInBackground(conv, { checkPlan: msg, act });
       return;

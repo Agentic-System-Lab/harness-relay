@@ -43,6 +43,7 @@ import {
   type LeadNativeConfig,
   type NativeItemsOff,
   type NativeOnPart,
+  type RelayToolGroup,
   type NativePart,
   type Permission,
   type Provider,
@@ -632,6 +633,26 @@ export class SettingsStore {
     this.oauth = new OAuthService(new OAuthStore(db, keyring), this.connectors);
     this.mcpOAuth = new McpOAuth(this.tools, this.oauth.signIns);
     this.backends = new ModelBackendStore(db, keyring);
+  }
+
+  /** Fast local readiness check for built-in Relay app groups (used by recommendations and Auto Team). */
+  relayConnectionReady(extra?: Partial<Record<RelayToolGroup, boolean>>): Partial<Record<RelayToolGroup, boolean>> {
+    const accounts = this.oauth.store.accounts().filter((a) => a.status === 'connected');
+    const googleOk = !this.oauth.clientProblem('google');
+    const msOk = !this.oauth.clientProblem('microsoft');
+    return {
+      browser: Boolean(this.tools.browserStatus().using),
+      obsidian: this.tools.obsidianVaults().length > 0,
+      mail: this.connectors.mailAccounts().some((c) => !c.oauth || accounts.some((a) => a.id === c.oauth && a.uses.includes('mail'))),
+      calendar: this.connectors
+        .calendarAccounts()
+        .some((c) => !c.oauth || accounts.some((a) => a.id === c.oauth && a.uses.includes('calendar'))),
+      drive: googleOk && accounts.some((a) => a.provider === 'google' && (a.uses.includes('drive') || a.uses.includes('documents'))),
+      slack: this.slackPosting.view().status === 'connected',
+      teams: msOk && accounts.some((a) => a.provider === 'microsoft' && a.uses.includes('teams')),
+      github: false,
+      ...extra,
+    };
   }
 
   /** Reads the keys from the keyring, moving any still in the database (saved before) into it. */

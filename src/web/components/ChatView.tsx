@@ -1304,13 +1304,35 @@ export function ChatView({
     }
   }, []);
 
-  const onConfirmPlan = useCallback(async (messageId: string) => {
+  const onConfirmPlan = useCallback(async (messageId: string, applyRecommendations?: string[]) => {
     const c = convRef.current;
     if (!c) return;
     try {
       setError('');
-      await api.confirmPlan(c.id, messageId);
+      await api.confirmPlan(c.id, messageId, applyRecommendations);
       onChangedRef.current(); // the sidebar stops asking
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, []);
+
+  const onApplyPlanRec = useCallback(async (messageId: string, itemIds: string[]) => {
+    const c = convRef.current;
+    if (!c) return;
+    try {
+      setError('');
+      await api.applyPlanRecommendations(c.id, messageId, itemIds);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, []);
+
+  const onDismissPlanRec = useCallback(async (messageId: string, itemId: string, disable = false) => {
+    const c = convRef.current;
+    if (!c) return;
+    try {
+      setError('');
+      await api.dismissPlanRecommendation(c.id, messageId, itemId, disable);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -2220,6 +2242,8 @@ export function ChatView({
                 worktreesKey={resultWorktrees}
                 onResend={onResend}
                 onConfirmPlan={onConfirmPlan}
+                onApplyPlanRec={onApplyPlanRec}
+                onDismissPlanRec={onDismissPlanRec}
                 onDeclinePlan={onDeclinePlan}
                 latestPlan={m.id === latestPlanId}
                 {...planAnswer(m, i)}

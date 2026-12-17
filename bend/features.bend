@@ -613,4 +613,79 @@ def side_follow_up_may_start(
 def side_follow_up_share_included(reply_in_range: Bool, has_messages: Bool) -> Bool:
   Bool.and(reply_in_range, has_messages)
 
+# --- Curated Tool Recommendations & On-Demand Auto-Attach (`src/shared/recommendedTools.ts`) ---
+
+# Lead agent may propose a catalog item only when it is in the static catalog, not yet applied,
+# and not disabled by the user (`canProposeRecommendation()`).
+def rec_can_propose(in_catalog: Bool, applied: Bool, disabled: Bool) -> Bool:
+  match in_catalog:
+    case False{}:
+      False{}
+    case True{}:
+      match applied:
+        case True{}:
+          False{}
+        case False{}:
+          Bool.not(disabled)
+
+# Confirming a plan may apply a recommended catalog item only when it is in the static catalog,
+# listed on the plan, not disabled, explicitly selected by the user, and NOT autoConfirm
+# (`canApplyPlanRecommendation()`).
+def rec_can_apply_on_plan(
+  in_catalog: Bool,
+  on_plan: Bool,
+  disabled: Bool,
+  user_selected: Bool,
+  auto_confirm: Bool
+) -> Bool:
+  match in_catalog:
+    case False{}:
+      False{}
+    case True{}:
+      match on_plan:
+        case False{}:
+          False{}
+        case True{}:
+          match disabled:
+            case True{}:
+              False{}
+            case False{}:
+              match user_selected:
+                case False{}:
+                  False{}
+                case True{}:
+                  Bool.not(auto_confirm)
+
+# Materializing a bundled recommended skill NEVER overwrites an existing SKILL.md on disk
+# (no auto-upgrade; user customizations are preserved: `mayOverwriteExistingSkill()`).
+def rec_may_overwrite_skill(file_exists: Bool) -> Bool:
+  Bool.not(file_exists)
+
+# Lead agent may attach an on-demand tool to a planned member only when it is in the user's
+# tool library, marked on-demand, and currently usable (`canAttachOnDemandTool()`).
+def rec_can_attach_on_demand(in_library: Bool, on_demand: Bool, usable: Bool) -> Bool:
+  match in_library:
+    case False{}:
+      False{}
+    case True{}:
+      match on_demand:
+        case False{}:
+          False{}
+        case True{}:
+          usable
+
+# Official OAuth catalog MCP servers are NEVER handed to an agent turn before OAuth sign-in
+# succeeds, and no server with unreadable secrets is ever handed out (`canHandCatalogMcpToAgent()`).
+def rec_can_hand_catalog_mcp(is_oauth_app: Bool, signed_in: Bool, unreadable_secrets: Bool) -> Bool:
+  match is_oauth_app:
+    case False{}:
+      Bool.not(unreadable_secrets)
+    case True{}:
+      match signed_in:
+        case False{}:
+          False{}
+        case True{}:
+          Bool.not(unreadable_secrets)
+
+
 

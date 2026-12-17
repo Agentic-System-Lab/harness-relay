@@ -254,6 +254,7 @@
       <nav class="doc-toc" aria-label="On this page">
         <p class="doc-toc-title">On this page</p>
         <ol>
+          <li><a href="#recommended-kits">Recommended scenario kits</a></li>
           <li>
             <details>
               <summary>Common apps</summary>
@@ -403,6 +404,37 @@
       </nav>
 
       <div class="doc-body">
+        <section id="recommended-kits" aria-labelledby="recommended-kits-title">
+          <h2 id="recommended-kits-title">Recommended scenario kits</h2>
+          <p>
+            At the top of <b>Settings → Apps</b>, <b>Recommended scenario kits</b> lets you apply vetted skills, official
+            first-party HTTPS MCP servers, and built-in apps grouped by six AI-native workflows:
+            <b>Engineering &amp; Debugging</b>, <b>Product Specs &amp; Prototyping</b>,
+            <b>Competitive Research &amp; Launch Copy</b>, <b>Deep Research &amp; Synthesis</b>,
+            <b>Finance &amp; Legal Review</b>, and <b>Operations, Client Prep &amp; Localization</b>.
+          </p>
+          <p>
+            Applied items default to <b>On-demand</b>: they stay off on unrelated chats to save tokens, and the lead
+            member attaches them automatically to matching team members when a task calls for them. You can switch any
+            item between <b>On-demand</b> and <b>Always on</b>, remove it from your tool library, or <b>Disable</b> it
+            so Auto team never recommends it again—and you can still add your own custom MCP servers and local skills in
+            the <a href="#library">Tool library</a>.
+          </p>
+          <p>
+            You do not have to pre-apply kits upfront. During Auto team planning, the lead member can suggest up to
+            three unapplied, non-disabled catalog items on the team confirmation card so you can tick and apply them in
+            one click. On auto-confirmed plans, unapplied recommendations are never installed silently and wait for your
+            explicit click.
+          </p>
+          <p>
+            <b>Security &amp; no auto-upgrade:</b> kits only include audited pure-Markdown offline skills (bundled with
+            Harness Relay), official first-party HTTPS MCP servers (read-only Context7, DeepWiki and Hugging Face, plus
+            OAuth OpenAlex, Linear, Sentry, Notion and Heptabase), and Harness Relay’s built-in sandboxed apps. Applying a skill writes
+            <code>SKILL.md</code> once and never overwrites your customizations; OAuth MCP servers stay inactive until
+            you sign in, and built-in apps require an active connection before granting.
+          </p>
+        </section>
+
         <section id="common-apps" aria-labelledby="common-apps-title">
           <h2 id="common-apps-title">Common apps</h2>
           <p>Open <b>Settings → Apps</b>. Its <b>Common apps</b> come in four groups. <b>Mail and calendar</b> has Mail and Calendar. <b>Team messaging</b> has Microsoft Teams and Slack. <b>Documents and notes</b> has Google Drive, Notion, Heptabase and Obsidian. <b>Development and browsing</b> has GitHub, Browser and Computer (Cua). The <a href="#oauth-settings">sign-in settings</a> come last.</p>

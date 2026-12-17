@@ -1,0 +1,60 @@
+# Third-Party Notices
+
+Harness Relay bundles offline declarative Markdown skills (`src/server/recommendedSkills.ts`) adapted from the following permissively-licensed open-source repositories. All bundled copies are frozen, security-audited snapshots with executable scripts, remote fetches, and client-specific slash-command/plugin references removed, and Harness Relay safety guardrails appended. Harness Relay never auto-upgrades bundled skills.
+
+---
+
+## 1. obra/superpowers (MIT License)
+
+- **Repository**: https://github.com/obra/superpowers (commit `522986dabe61`)
+- **Copyright**: Copyright (c) 2025 Jesse Vincent
+- **Skills adapted**:
+  - `skills/systematic-debugging/SKILL.md` → `root-cause-debug`
+  - `skills/verification-before-completion/SKILL.md` → `verification-before-completion`
+- **Modifications**: Flattened into single-file CLI-agnostic Markdown, removed `superpowers:` cross-skill references and broken local links, and appended Harness Relay safety rules.
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+---
+
+## 2. anthropics/skills (Apache License 2.0)
+
+- **Repository**: https://github.com/anthropics/skills (commit `c82f95bc9d46`)
+- **License**: Apache License, Version 2.0 (`skills/frontend-design/LICENSE.txt`)
+- **Skill adapted**:
+  - `skills/frontend-design/SKILL.md` → `ui-prototype-a11y`
+- **Modifications**: Neutralized client-specific wording for multi-agent CLI compatibility and appended Harness Relay safety rules.
+
+---
+
+## 3. anthropics/knowledge-work-plugins (Apache License 2.0)
+
+- **Repository**: https://github.com/anthropics/knowledge-work-plugins (commit `f25a35d97b8f`)
+- **License**: Apache License, Version 2.0 (root `LICENSE`)
+- **Skills adapted**:
+  - `engineering/skills/incident-response/SKILL.md` → `incident-triage`
+  - `product-management/skills/synthesize-research/SKILL.md` & `product-management/skills/write-spec/SKILL.md` → `interview-to-prd`
+  - `design/skills/accessibility-review/SKILL.md` → `accessibility-review`
+  - `marketing/skills/competitive-brief/SKILL.md` → `competitor-teardown`
+  - `finance/skills/reconciliation/SKILL.md` → `ledger-reconciliation`
+  - `finance/skills/variance-analysis/SKILL.md` → `variance-analysis`
+  - `legal/skills/review-contract/SKILL.md` → `contract-redline`
+  - `legal/skills/triage-nda/SKILL.md` → `triage-nda`
+  - `sales/skills/call-prep/SKILL.md` → `client-call-brief`
+- **Modifications**: Flattened into single-file CLI-agnostic Markdown, stripped Claude Cowork `~~placeholder` tokens, slash-command triggers, `.local.md`, and `CONNECTORS.md` links, added confidentiality and pricing/policy guardrails, and appended Harness Relay safety rules.
+
+---
+
+## 4. coreyhaines31/marketingskills (MIT License)
+
+- **Repository**: https://github.com/coreyhaines31/marketingskills (commit `913b9028f339`)
+- **Copyright**: Copyright (c) Corey Haines
+- **License**: MIT License (root `LICENSE`)
+- **Skills adapted**:
+  - `skills/copywriting/SKILL.md` → `launch-copywriting`
+  - `skills/copy-editing/SKILL.md` → `copy-editing`
+- **Modifications**: Flattened into single-file CLI-agnostic Markdown, stripped external URLs, `.agents/` workspace assumptions, and `references/` links, and appended Harness Relay safety rules.

@@ -201,6 +201,11 @@ import {
   serverTimeZone,
   validateChecks,
   validateSettings,
+  validateConfirmPlanBody,
+  validateRecommendationApply,
+  validateRecommendationDisable,
+  validateRecommendationId,
+  validateRecommendationRemove,
   validateToolLibraryUpdate,
   validateMemoryNoteCreate,
   validateMemoryNoteUpdate,
@@ -1133,6 +1138,36 @@ export function createApp({
   app.get('/api/tools', (c) => c.json(settings.tools.view()));
 
   app.put('/api/tools', async (c) => c.json(settings.tools.update(validateToolLibraryUpdate(await body<unknown>(c)))));
+
+  const recommendationReadiness = async () => {
+    const [gh, tm] = await Promise.all([
+      githubStatus().catch(() => ({ status: 'missing' as const })),
+      teams.status().catch(() => ({ status: 'signed-out' as const })),
+    ]);
+    return settings.relayConnectionReady({
+      github: gh.status === 'connected',
+      ...(tm.status === 'connected' ? { teams: true } : {}),
+    });
+  };
+
+  app.get('/api/tools/recommendations', async (c) => c.json(settings.tools.recommendationsView(await recommendationReadiness())));
+
+  app.post('/api/tools/recommendations/apply', async (c) => {
+    const req = validateRecommendationApply(await body<unknown>(c));
+    return c.json(settings.tools.applyRecommendations(req, await recommendationReadiness()));
+  });
+
+  app.post('/api/tools/recommendations/disable', async (c) => {
+    const req = validateRecommendationDisable(await body<unknown>(c));
+    const library = settings.tools.setRecommendationDisabled(req.itemId, req.disabled);
+    return c.json({ library, recommendations: settings.tools.recommendationsView(await recommendationReadiness()) });
+  });
+
+  app.post('/api/tools/recommendations/remove', async (c) => {
+    const itemIds = validateRecommendationRemove(await body<unknown>(c));
+    const library = settings.tools.removeRecommendations(itemIds);
+    return c.json({ library, recommendations: settings.tools.recommendationsView(await recommendationReadiness()) });
+  });
 
   // Long-term memory (src/server/memory.ts): every change answers with the whole view, as Settings shows it.
   const memory = orchestrator.memory;
@@ -4490,7 +4525,39 @@ export function createApp({
 
   // Accept the team the lead agent designed for a question (auto team); that team then answers it.
   app.post('/api/conversations/:id/messages/:messageId/confirm-plan', async (c) => {
-    orchestrator.confirmPlan(c.req.param('id'), c.req.param('messageId'));
+    const rawText = await c.req.text();
+    let parsed: unknown;
+    if (rawText.trim()) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        throw new HttpError(400, 'Invalid JSON body');
+      }
+    }
+    const { applyRecommendations } = validateConfirmPlanBody(parsed);
+    orchestrator.confirmPlan(c.req.param('id'), c.req.param('messageId'), applyRecommendations);
+    return c.json({ ok: true });
+  });
+
+  // Apply recommended tools from an already-confirmed (or auto-confirmed) team plan for subsequent turns.
+  app.post('/api/conversations/:id/messages/:messageId/recommendations/apply', async (c) => {
+    const b = await body<{ itemIds?: unknown }>(c);
+    const { itemIds } = validateRecommendationApply({ itemIds: b.itemIds, mode: 'on-demand' });
+    const res = orchestrator.applyPlanRecommendations(
+      c.req.param('id'),
+      c.req.param('messageId'),
+      itemIds,
+      await recommendationReadiness(),
+    );
+    return c.json(res);
+  });
+
+  // Dismiss a recommended tool on a plan card (optionally disabling it globally from future Auto Team proposals).
+  app.post('/api/conversations/:id/messages/:messageId/recommendations/dismiss', async (c) => {
+    const b = await body<{ itemId?: unknown; disable?: unknown }>(c);
+    const itemId = validateRecommendationId({ itemId: b.itemId });
+    if (b.disable !== undefined && typeof b.disable !== 'boolean') throw new HttpError(400, t().invalidField('disable'));
+    orchestrator.dismissPlanRecommendation(c.req.param('id'), c.req.param('messageId'), itemId, Boolean(b.disable));
     return c.json({ ok: true });
   });
 

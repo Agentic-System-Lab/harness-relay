@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 68 個 spec 檔、851 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 69 個 spec 檔、855 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -66,6 +66,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [Harness Relay 自己的沙箱](#harness-relay-自己的沙箱) | [`sandbox.spec.ts`](specs/sandbox.spec.ts) | 18 | [各平台的作業系統沙箱 → Harness Relay 自己的沙箱](../docs/sandboxing.zh-TW.md#harness-relay-自己的沙箱)、[開源 agent → Harness Relay 的沙箱](../docs/open-agents.zh-TW.md#harness-relay-的沙箱) |
 | [除了 prompt 之外交給各 CLI 的東西](#除了-prompt-之外交給各-cli-的東西) | [`inputs.spec.ts`](specs/inputs.spec.ts) | 34 | [架構 → 工具庫](../docs/architecture.zh-TW.md#工具庫) |
 | [工具庫](#工具庫) | [`tools.spec.ts`](specs/tools.spec.ts) | 22 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 工具庫](../docs/architecture.zh-TW.md#工具庫) |
+| [推薦情境工具包](#推薦情境工具包) | [`recommendations.spec.ts`](specs/recommendations.spec.ts) | 4 | [使用者說明 → 推薦情境工具包](../docs/user-guide.zh-TW.md#推薦情境工具包)、[架構 → 推薦情境工具包](../docs/architecture.zh-TW.md#推薦情境工具包) |
 | [密鑰與固定指令](#密鑰與固定指令) | [`handoffs.spec.ts`](specs/handoffs.spec.ts) | 16 | [使用者說明 → 密鑰與固定指令](../docs/user-guide.zh-TW.md#密鑰與固定指令)、[架構 → 密鑰與固定指令](../docs/architecture.zh-TW.md#密鑰與固定指令) |
 | [長期記憶](#長期記憶) | [`memory.spec.ts`](specs/memory.spec.ts) | 5 | [使用指南 → 長期記憶](../docs/user-guide.zh-TW.md#長期記憶)、[架構 → 長期記憶](../docs/architecture.zh-TW.md#長期記憶) |
 | [主動提議探索](#主動提議探索) | [`suggestions.spec.ts`](specs/suggestions.spec.ts) | 4 | [使用指南 → 主動提議探索](../docs/user-guide.zh-TW.md#主動提議探索)、[架構 → 主動提議探索](../docs/architecture.zh-TW.md#主動提議探索) |
@@ -547,6 +548,17 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 完全存取以下，Codex 透過本機 HTTP 使用 Harness Relay 自己的工具，不啟動任何程式，它的郵件在待送出匣等待 | Codex | 在「允許修改檔案」模式下，把**郵件**給 Codex：假 Codex 在 thread 設定中拿到 gateway，是 `127.0.0.1` 上的 HTTP server，這一回合的權杖放在 `http_headers`；它像 Codex 一樣詢問 `relay:mail_send`（由 Harness Relay 代為回答：沒有卡片），再連過去呼叫，回覆說郵件在待送出匣等待，並有它的卡片。權杖不在 Codex 啟動時的任何參數中。 |
 | 完全存取以下，Copilot 透過本機 HTTP 使用 Harness Relay 自己的工具，權杖只在 header 裡，它的郵件在待送出匣等待 | Copilot | 在「允許修改檔案」模式下，把**郵件**給 Copilot：假 Copilot（和真的一樣只接受 HTTP 與 SSE 的 MCP server）在 `session/new` 拿到 gateway，是 `127.0.0.1` 上的 HTTP server，這一回合的權杖放在 `Authorization` header；它在那裡呼叫 `mail_send`，沒有卡片：回覆說郵件在待送出匣等待，並附上它的卡片。啟動 Copilot 的參數中都沒有這個權杖。 |
 | 完全存取以下，CLI 自己對 Harness Relay 工具的詢問由 Harness Relay 代為回答，gateway 則對 act 呼叫說明它會做什麼並詢問 | Claude Code | 在「允許修改檔案」模式下，這台電腦上有一個行事曆（收下放進來的活動的替身），並把 **行事曆** 給 Claude Code，假 CLI 呼叫 `calendar_create`：它自己對 `mcp__relay__calendar_create` 的詢問沒有卡片；gateway 的卡片（"wants to use a tool relay:calendar_create"）寫出要加的活動、時間與加進哪個行事曆，按 **允許**（Allow）之前什麼都不會加入；允許後替身收到活動，回覆說已經加入。 |
+
+## 推薦情境工具包
+
+[`recommendations.spec.ts`](specs/recommendations.spec.ts)：**設定 → 常用 App → 推薦情境工具包**（`#recommended-tools`）以及自動組隊的動態工具推薦與按需自動掛載（`fake-cli/lib/plan.cjs` 的 `e2e:recommend=…`、`e2e:attachtools=…`）。
+
+| 情境 | CLI | 檢查的內容 |
+| --- | --- | --- |
+| 依情境一鍵套用按需工具包、一鍵切換常駐／按需與一鍵取消套用，單項自訂並可於設定搜尋找到 | — | 顯示 6 組情境分頁與不自動升版安全宣告；按 **Apply kit (on-demand)** 將項目設為 `On-demand`，按 **Set all to always-on** 全部切換為 `Always on`，按 **Set all to on-demand** 全部切回按需，再混合常駐與按需並按 **Remove all** 一鍵取消全部套用；單項套用／切換／停用／恢復／移出會寫入工具庫（`onDemand: true, providers: []`）；在設定搜尋 `context7` 會找到 **Recommended scenario kits** 並捲動至 `#recommended-tools`。 |
+| 360px 手機版觸控目標與零橫向溢位 | — | 在 `360×780` 檢視下，情境分頁與各列操作按鈕高度均達 44px 以上，且頁面沒有橫向捲動溢位。 |
+| 團隊計畫卡片讓使用者勾選／取消推薦工具，確認時只套用勾選項目 | Claude Code | 以 `e2e:recommend=skill:contract-redline,mcp:context7` 與 `autoConfirm: false` 啟動對話，計畫卡片預設勾選兩個零設定工具；取消勾選 Context7 並確認團隊後，工具庫只以按需模式加入 `contract-redline`（未加入 Context7），且 Claude 第一回合即讀取到該離線 `SKILL.md`。 |
+| 已套用的按需工具僅於符合的任務掛載，無關對話不額外載入，且 `autoConfirm` 絕不靜默安裝新工具 | Claude Code | 先透過 API 以按需模式套用 `skill:root-cause-debug`；無關的 `autoConfirm` 對話不會收到該技能，也不會靜默安裝計畫中提議的新目錄工具（`skill:incident-triage`），使用者須展開 **View team** 手動點擊 **Apply (on-demand)** 才會套用；符合的任務由首席成員掛載 `skill:root-cause-debug`（`e2e:attachtools=skill:root-cause-debug`）時，計畫卡片顯示掛載標籤並交由 Claude 讀取。 |
 
 ## 密鑰與固定指令
 

@@ -251,6 +251,7 @@
       <nav class="doc-toc" aria-label="本頁內容">
         <p class="doc-toc-title">本頁內容</p>
         <ol>
+          <li><a href="#recommended-kits">推薦情境工具包</a></li>
           <li>
             <details>
               <summary>常用 App</summary>
@@ -400,6 +401,22 @@
       </nav>
 
       <div class="doc-body">
+        <section id="recommended-kits" aria-labelledby="recommended-kits-title">
+          <h2 id="recommended-kits-title">推薦情境工具包</h2>
+          <p>
+            在<b>設定 → App 連線</b>最上方，<b>推薦情境工具包</b>依照六種 AI-native 工作情境——<b>軟體工程與除錯</b>、<b>產品規格與原型設計</b>、<b>競品研究與行銷文案</b>、<b>深度研究與知識整理</b>、<b>財務對帳與法務審閱</b>與<b>營運跟進與多語本地化</b>——整理好經過安全審核的離線技能、官方第一方 HTTPS MCP 伺服器與內建工具，讓你可以按情境一鍵套用。
+          </p>
+          <p>
+            套用後的項目預設為<b>按需自動掛載</b>：在無關的對話不會啟用、不消耗額外 token，遇到適合的任務時由首席成員自動掛給對應的團隊成員。你可以隨時對單一項目切換<b>按需</b>／<b>常駐</b>、移出工具庫，或<b>停用推薦</b>讓自動組隊不再提議；原本在<a href="#library">工具庫</a>手動加入自訂 MCP 與本機 skill 的彈性完全不變。
+          </p>
+          <p>
+            你也不必一開始就全部預先套用。自動組隊規劃團隊時，首席成員可依問題內容在團隊確認卡上動態推薦最多三項尚未套用且未停用的工具，讓你勾選後一鍵套用並開始執行；在直接採用的團隊上，未套用項目絕不會靜默安裝，一律等你主動點擊套用。
+          </p>
+          <p>
+            <b>安全與不做自動升版：</b>目錄只收錄隨 App 離線打包的純 Markdown 技能、官方第一方 HTTPS MCP（免金鑰唯讀的 Context7、DeepWiki 與 Hugging Face，以及官方 OAuth 的 OpenAlex、Linear、Sentry、Notion 與 Heptabase）與 Harness Relay 內建沙盒工具。套用技能時只會一次性寫入 <code>SKILL.md</code>，絕不覆蓋你修改過的內容；OAuth MCP 須完成登入後才會交給成員，內建工具則須先連線才會授權。
+          </p>
+        </section>
+
         <section id="common-apps" aria-labelledby="common-apps-title">
           <h2 id="common-apps-title">常用 App</h2>
           <p>打開<b>設定 → App 連線</b>。<b>常用 App</b> 分成四組。<b>郵件與行事曆</b>包含郵件和行事曆，<b>團隊通訊</b>包含 Microsoft Teams 和 Slack，<b>文件與筆記</b>包含 Google Drive、Notion、Heptabase 和 Obsidian，<b>開發與瀏覽</b>包含 GitHub、瀏覽器和電腦（Cua）。<a href="#oauth-settings">登入設定</a>在最後。</p>

@@ -17,6 +17,11 @@ import {
   type MemoryScope,
   type ObsidianVault,
   type Provider,
+  type RecommendationApplyRequest,
+  type RecommendationApplyResult,
+  type RecommendationsView,
+  type RecommendedToolStatus,
+  type RecommendedToolView,
   type RelayToolGroup,
   type SkillCandidate,
   type SkillView,
@@ -24,12 +29,15 @@ import {
   type ToolLibraryView,
 } from '../shared/types';
 import { APP_SERVERS, isSlackMcp } from '../shared/apps';
+import { RECOMMENDED_TOOLS, SCENARIO_KITS, canHandCatalogMcpToAgent, recommendedToolById } from '../shared/recommendedTools';
 import type { McpServerSpec } from './agents/types';
 import type { Database } from './db';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import { canonicalResource } from './oauth/mcp';
+import { materializeRecommendedSkill, recommendedSkillDir } from './recommendedSkills';
 import type { SecretStore } from './secrets';
+import { DATA_DIR } from './settings';
 
 /*
  * The tool library: MCP servers, skills and memory that Harness Relay gives its agents, the same
@@ -66,6 +74,8 @@ interface StoredServer {
   env: string[];
   headers: string[];
   providers: Provider[];
+  /** On-demand mode (only when providers is empty): lead agent may attach per task. */
+  onDemand?: boolean;
   /** An HTTP server's own sign-in, once it signed in. */
   oauth?: StoredMcpOAuth;
 }
@@ -124,10 +134,14 @@ interface Secrets {
 interface Stored {
   obsidianVaults?: ObsidianVault[];
   mcpServers: StoredServer[];
-  skills: { path: string; providers: Provider[] }[];
+  skills: { path: string; providers: Provider[]; onDemand?: boolean }[];
   memory: Record<MemoryScope, string>;
   /** Harness Relay's own tool groups, by the CLIs whose agents get each (none at first). */
   relayTools?: Partial<Record<RelayToolGroup, Provider[]>>;
+  /** Harness Relay's own tool groups enabled in on-demand mode (lead agent may attach per task). */
+  onDemandRelay?: RelayToolGroup[];
+  /** Curated recommendation item IDs the user explicitly disabled (hidden from Auto Team proposals). */
+  disabledRecommendations?: string[];
   /** Without a secret store (tests), or saved by an older version: the secret values, by server id. */
   secrets?: Record<string, Secrets>;
   /** Without a secret store (tests): the servers' sign-in secrets, by server id. */
@@ -312,6 +326,7 @@ export class ToolLibrary {
   constructor(
     private db: Database,
     private keyring?: SecretStore,
+    private dataDir = DATA_DIR,
   ) {
     const row = db.prepare('SELECT value FROM app_settings WHERE key = ?').get(SETTINGS_KEY) as { value: string } | undefined;
     if (row) {
@@ -326,12 +341,23 @@ export class ToolLibrary {
           }
         }
         this.data = {
-          mcpServers: (Array.isArray(v.mcpServers) ? v.mcpServers : []).map((s) => ({
-            ...s,
-            id: typeof s.id === 'string' && s.id ? s.id : s.name,
-            providers: storedProviders(s),
-          })),
-          skills: (Array.isArray(v.skills) ? v.skills : []).map((s) => ({ path: s.path, providers: storedProviders(s) })),
+          mcpServers: (Array.isArray(v.mcpServers) ? v.mcpServers : []).map((s) => {
+            const providers = storedProviders(s);
+            return {
+              ...s,
+              id: typeof s.id === 'string' && s.id ? s.id : s.name,
+              providers,
+              ...(s.onDemand === true && !providers.length ? { onDemand: true } : { onDemand: undefined }),
+            };
+          }),
+          skills: (Array.isArray(v.skills) ? v.skills : []).map((s) => {
+            const providers = storedProviders(s);
+            return {
+              path: s.path,
+              providers,
+              ...(s.onDemand === true && !providers.length ? { onDemand: true } : {}),
+            };
+          }),
           memory,
           obsidianVaults: Array.isArray(v.obsidianVaults)
             ? v.obsidianVaults.filter(
@@ -341,6 +367,8 @@ export class ToolLibrary {
               ? [{ id: typeof v.obsidianVaultId === 'string' && v.obsidianVaultId ? v.obsidianVaultId : 'legacy', path: v.obsidianVault }]
               : [],
           relayTools: storedRelayTools(v.relayTools),
+          onDemandRelay: storedOnDemandRelay(v.onDemandRelay, v.relayTools),
+          disabledRecommendations: storedDisabledRecommendations(v.disabledRecommendations),
           ...(v.secrets ? { secrets: v.secrets } : {}),
           ...(typeof v.browser === 'string' && v.browser ? { browser: v.browser } : {}),
         };
@@ -392,6 +420,8 @@ export class ToolLibrary {
       skills: this.data.skills,
       memory: this.data.memory,
       relayTools: this.data.relayTools ?? {},
+      ...(this.data.onDemandRelay?.length ? { onDemandRelay: this.data.onDemandRelay } : {}),
+      ...(this.data.disabledRecommendations?.length ? { disabledRecommendations: this.data.disabledRecommendations } : {}),
       obsidianVaults: this.obsidianVaults(),
       ...(this.data.browser ? { browser: this.data.browser } : {}),
     };
@@ -467,20 +497,27 @@ export class ToolLibrary {
           env: masked(s.env, secrets.env),
           headers: masked(s.headers, secrets.headers),
           providers: [...s.providers],
+          ...(s.onDemand && !s.providers.length ? { onDemand: true } : {}),
           ...(s.oauth
             ? { oauth: { status: s.oauth.status, signedInAt: s.oauth.signedInAt, ...(s.oauth.error ? { error: s.oauth.error } : {}) } }
             : {}),
         };
       }),
-      skills: this.skills().map(({ dir, providers, name, description, problem }) => ({
+      skills: this.skills().map(({ dir, providers, onDemand, name, description, problem }) => ({
         path: dir,
         name,
         description,
         providers: [...providers],
+        ...(onDemand && !providers.length ? { onDemand: true } : {}),
         ...(problem ? { problem } : {}),
       })),
       memory: { ...this.data.memory },
-      relayTools: RELAY_TOOL_GROUPS.map((group) => ({ group, providers: [...(this.data.relayTools?.[group] ?? [])] })),
+      relayTools: RELAY_TOOL_GROUPS.map((group) => {
+        const providers = [...(this.data.relayTools?.[group] ?? [])];
+        const onDemand = !providers.length && Boolean(this.data.onDemandRelay?.includes(group));
+        return { group, providers, ...(onDemand ? { onDemand: true } : {}) };
+      }),
+      ...(this.data.disabledRecommendations?.length ? { disabledRecommendations: [...this.data.disabledRecommendations] } : {}),
       gateway: this.gatewayStatus(),
       browser: { ...(this.data.browser ? { path: this.data.browser } : {}), ...this.browserStatus() },
       secretStorage: this.secretStorage,
@@ -574,6 +611,7 @@ export class ToolLibrary {
     }
     const pick = (from: Record<string, string>) => Object.fromEntries(vars.map((v) => [v.name, v.value ?? from[v.name] ?? '']));
     const secrets: Secrets = { env: http ? {} : pick(old.env), headers: http ? pick(old.headers) : {} };
+    const providers = u.providers ?? [...PROVIDERS];
     const server: StoredServer = {
       id,
       name,
@@ -583,7 +621,8 @@ export class ToolLibrary {
       url: http ? (u.url ?? '') : '',
       env: Object.keys(secrets.env),
       headers: Object.keys(secrets.headers),
-      providers: u.providers ?? [...PROVIDERS],
+      providers,
+      ...(u.onDemand === true && !providers.length ? { onDemand: true } : {}),
     };
     // Its sign-in stays while it is the same server (renamed, its headers or CLIs changed); another URL,
     // or no longer HTTP, is another server: its tokens go.
@@ -725,15 +764,16 @@ export class ToolLibrary {
   update(u: ToolLibraryUpdate): ToolLibraryView {
     if (u.skills) {
       const known = new Set(this.data.skills.map((s) => s.path));
-      const next: { path: string; providers: Provider[] }[] = [];
+      const next: { path: string; providers: Provider[]; onDemand?: boolean }[] = [];
       const seen = new Set<string>();
       for (const s of u.skills) {
         const paths = known.has(s.path) ? [s.path] : findSkills(s.path);
         if (!paths.length) throw new HttpError(400, t().noSkillsIn(s.path));
+        const providers = s.providers ?? [...PROVIDERS];
         for (const path of paths) {
           if (seen.has(path)) continue;
           seen.add(path);
-          next.push({ path, providers: s.providers ?? [...PROVIDERS] });
+          next.push({ path, providers, ...(s.onDemand === true && !providers.length ? { onDemand: true } : {}) });
         }
       }
       if (next.length > TOOL_LIMITS.maxSkills) throw new HttpError(400, t().tooManySkills(TOOL_LIMITS.maxSkills));
@@ -742,11 +782,32 @@ export class ToolLibrary {
     if (u.memory) this.data.memory = { ...this.data.memory, ...u.memory };
     if (u.relayTools) {
       const next = { ...(this.data.relayTools ?? {}) };
+      const onDemand = new Set(this.data.onDemandRelay ?? []);
       for (const group of RELAY_TOOL_GROUPS) {
         const providers = u.relayTools[group];
-        if (providers) next[group] = PROVIDERS.filter((p) => providers.includes(p));
+        if (providers) {
+          const clean = PROVIDERS.filter((p) => providers.includes(p));
+          next[group] = clean;
+          if (clean.length) onDemand.delete(group);
+        }
       }
       this.data.relayTools = next;
+      this.data.onDemandRelay = [...onDemand];
+    }
+    if (u.relayToolsOnDemand) {
+      const onDemand = new Set(this.data.onDemandRelay ?? []);
+      const nextRelay = { ...(this.data.relayTools ?? {}) };
+      for (const group of RELAY_TOOL_GROUPS) {
+        const flag = u.relayToolsOnDemand[group];
+        if (flag === true) {
+          nextRelay[group] = [];
+          onDemand.add(group);
+        } else if (flag === false) {
+          onDemand.delete(group);
+        }
+      }
+      this.data.relayTools = nextRelay;
+      this.data.onDemandRelay = [...onDemand];
     }
     if (u.browser !== undefined) {
       if (u.browser) this.data.browser = u.browser;
@@ -766,16 +827,24 @@ export class ToolLibrary {
   }
 
   /** The skills as they are on disk now, in list order; later ones with a name taken are marked. */
-  private skills(): (SkillInfo & { providers: Provider[]; problem?: string })[] {
+  private skills(): (SkillInfo & { providers: Provider[]; onDemand?: boolean; problem?: string })[] {
     const names = new Set<string>();
-    return this.data.skills.map(({ path, providers }) => {
+    return this.data.skills.map(({ path, providers, onDemand }) => {
       const skill = readSkill(path);
       const name = skill?.name ?? basename(path);
       let problem: string | undefined;
       if (!skill) problem = t().skillMissing;
       else if (names.has(name.toLowerCase())) problem = t().skillDuplicate(name);
       if (!problem) names.add(name.toLowerCase());
-      return { name, description: skill?.description ?? '', dir: path, file: join(path, SKILL_FILE), providers, problem };
+      return {
+        name,
+        description: skill?.description ?? '',
+        dir: path,
+        file: join(path, SKILL_FILE),
+        providers,
+        ...(onDemand && !providers.length ? { onDemand: true } : {}),
+        problem,
+      };
     });
   }
 
@@ -802,7 +871,7 @@ export class ToolLibrary {
     this.readAgain();
     const on = (key: string, providers: Provider[]) => agentHasTool(agent, key, providers.includes(agent.provider));
     const given = this.data.mcpServers.filter(
-      (s) => (!s.app || s.oauth) && !this.unreadable.has(s.id) && on(toolKey('mcp', s.id), s.providers),
+      (s) => canHandCatalogMcpToAgent(Boolean(s.app), Boolean(s.oauth), this.unreadable.has(s.id)) && on(toolKey('mcp', s.id), s.providers),
     );
     const oauthServers = given.filter((s) => s.transport === 'http' && s.oauth).map((s) => ({ name: s.name, id: s.id }));
     const mcpServers = given.map<McpServerSpec>((s) => {
@@ -828,6 +897,276 @@ export class ToolLibrary {
     const relayGroups = RELAY_TOOL_GROUPS.filter((g) => on(toolKey('relay', g), this.data.relayTools?.[g] ?? []));
     return { mcpServers, skills, ...(memory ? { memory } : {}), relayGroups, ...(oauthServers.length ? { oauthServers } : {}) };
   }
+
+  // --- Curated scenario tool recommendations ----------------------------------------------------
+
+  disabledRecommendations(): string[] {
+    return [...(this.data.disabledRecommendations ?? [])];
+  }
+
+  private findRecommendedMcp(spec: { url: string; app?: keyof typeof APP_SERVERS }): StoredServer | undefined {
+    return this.data.mcpServers.find((s) => s.transport === 'http' && ((spec.app && s.app === spec.app) || sameMcpUrl(s.url, spec.url)));
+  }
+
+  private relayConnected(group: RelayToolGroup, connectionReady?: Partial<Record<RelayToolGroup, boolean>>): boolean {
+    if (connectionReady && typeof connectionReady[group] === 'boolean') return connectionReady[group]!;
+    if (group === 'browser') return Boolean(this.browserStatus().using);
+    if (group === 'obsidian') return this.obsidianVaults().length > 0;
+    return false;
+  }
+
+  /** Live view of all curated scenario kits and items, with applied/on-demand/auth/disabled status. */
+  recommendationsView(connectionReady?: Partial<Record<RelayToolGroup, boolean>>): RecommendationsView {
+    const disabledSet = new Set(this.data.disabledRecommendations ?? []);
+    const items: RecommendedToolView[] = RECOMMENDED_TOOLS.map((spec) => {
+      const disabled = disabledSet.has(spec.id);
+      if (spec.kind === 'skill') {
+        const dir = recommendedSkillDir(spec.slug, this.dataDir)!;
+        const entry = this.data.skills.find((s) => s.path === dir);
+        let status: RecommendedToolStatus = 'not-applied';
+        if (disabled) status = 'disabled';
+        else if (entry) status = entry.providers.length ? 'always' : entry.onDemand ? 'on-demand' : 'not-applied';
+        return {
+          id: spec.id,
+          kind: 'skill',
+          slug: spec.slug,
+          kits: [...spec.kits],
+          auth: 'none',
+          ...(spec.source ? { source: { ...spec.source } } : {}),
+          status,
+          ...(entry ? { skillPath: dir } : {}),
+        };
+      }
+      if (spec.kind === 'mcp') {
+        const server = this.findRecommendedMcp(spec);
+        let status: RecommendedToolStatus = 'not-applied';
+        if (disabled) status = 'disabled';
+        else if (server) {
+          if (spec.auth === 'oauth' && server.oauth?.status !== 'signed-in') status = 'needs-signin';
+          else status = server.providers.length ? 'always' : server.onDemand ? 'on-demand' : 'not-applied';
+        }
+        return {
+          id: spec.id,
+          kind: 'mcp',
+          slug: spec.slug,
+          kits: [...spec.kits],
+          auth: spec.auth,
+          officialBy: spec.officialBy,
+          url: spec.url,
+          ...(spec.app ? { app: spec.app } : {}),
+          ...(spec.readOnly ? { readOnly: true } : {}),
+          status,
+          ...(server ? { serverName: server.name } : {}),
+        };
+      }
+      const connected = this.relayConnected(spec.group, connectionReady);
+      const providers = this.data.relayTools?.[spec.group] ?? [];
+      const onDemand = Boolean(this.data.onDemandRelay?.includes(spec.group));
+      let status: RecommendedToolStatus = 'not-applied';
+      if (disabled) status = 'disabled';
+      else if (!connected) status = 'needs-connection';
+      else if (providers.length) status = 'always';
+      else if (onDemand) status = 'on-demand';
+      return {
+        id: spec.id,
+        kind: 'relay',
+        slug: spec.group,
+        group: spec.group,
+        kits: [...spec.kits],
+        auth: spec.requiresConnection ? 'connection' : 'none',
+        status,
+        connected,
+      };
+    });
+    return {
+      kits: SCENARIO_KITS.map((k) => ({ id: k.id, useCases: [...k.useCases], items: [...k.items] })),
+      items,
+      disabled: [...disabledSet],
+    };
+  }
+
+  /**
+   * Explicitly applies one or more static catalog recommendations into the Tool Library.
+   * - Skills are materialized once without overwriting existing user files (no auto-upgrade).
+   * - Official HTTPS MCP servers are added (never overwriting user OAuth/headers); OAuth ones still require sign-in.
+   * - Built-in Relay tool groups are granted only when already connected/available.
+   */
+  applyRecommendations(
+    req: RecommendationApplyRequest,
+    connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+  ): RecommendationApplyResult {
+    const ids = [...new Set(req.itemIds)];
+    if (!ids.length) throw new HttpError(400, t().invalidField('itemIds'));
+    const specs = ids.map((id) => {
+      const spec = recommendedToolById(id);
+      if (!spec) throw new HttpError(400, t().invalidField('itemIds'));
+      return spec;
+    });
+    const mode = req.mode === 'always' ? 'always' : 'on-demand';
+    const targetProviders =
+      mode === 'always' ? (req.providers?.length ? PROVIDERS.filter((p) => req.providers!.includes(p)) : [...PROVIDERS]) : [];
+    const disabled = new Set(this.data.disabledRecommendations ?? []);
+    const applied: string[] = [];
+    const needsSignIn: string[] = [];
+    const needsConnection: string[] = [];
+    let dirty = false;
+
+    for (const spec of specs) {
+      if (disabled.delete(spec.id)) dirty = true;
+      if (spec.kind === 'skill') {
+        const { dir } = materializeRecommendedSkill(spec.slug, this.dataDir);
+        const idx = this.data.skills.findIndex((s) => s.path === dir);
+        const entry = { path: dir, providers: [...targetProviders], ...(mode === 'on-demand' ? { onDemand: true } : {}) };
+        if (idx >= 0) {
+          this.data.skills[idx] = entry;
+        } else {
+          if (this.data.skills.length >= TOOL_LIMITS.maxSkills) throw new HttpError(400, t().tooManySkills(TOOL_LIMITS.maxSkills));
+          this.data.skills.push(entry);
+        }
+        applied.push(spec.id);
+        dirty = true;
+      } else if (spec.kind === 'mcp') {
+        let server = this.findRecommendedMcp(spec);
+        if (server) {
+          server.providers = [...targetProviders];
+          if (mode === 'on-demand') server.onDemand = true;
+          else delete server.onDemand;
+          if (spec.app && !server.app) server.app = spec.app;
+          dirty = true;
+        } else {
+          let name = spec.slug;
+          for (let n = 2; this.data.mcpServers.some((s) => s.name.toLowerCase() === name.toLowerCase()); n++) name = `${spec.slug}-${n}`;
+          this.saveServer(
+            name,
+            {
+              transport: 'http',
+              url: spec.url,
+              providers: [...targetProviders],
+              ...(mode === 'on-demand' ? { onDemand: true } : {}),
+            },
+            spec.app,
+          );
+          server = this.mcpServer(name) as StoredServer | undefined;
+        }
+        applied.push(spec.id);
+        if (spec.auth === 'oauth' && server?.oauth?.status !== 'signed-in') needsSignIn.push(spec.id);
+      } else {
+        const connected = this.relayConnected(spec.group, connectionReady);
+        if (!connected) {
+          needsConnection.push(spec.id);
+          continue;
+        }
+        const nextRelay = { ...(this.data.relayTools ?? {}) };
+        const onDemandSet = new Set(this.data.onDemandRelay ?? []);
+        if (mode === 'always') {
+          nextRelay[spec.group] = [...targetProviders];
+          onDemandSet.delete(spec.group);
+        } else {
+          nextRelay[spec.group] = [];
+          onDemandSet.add(spec.group);
+        }
+        this.data.relayTools = nextRelay;
+        this.data.onDemandRelay = [...onDemandSet];
+        applied.push(spec.id);
+        dirty = true;
+      }
+    }
+
+    this.data.disabledRecommendations = [...disabled];
+    if (dirty) this.save();
+    return {
+      library: this.view(),
+      recommendations: this.recommendationsView(connectionReady),
+      applied,
+      needsSignIn,
+      needsConnection,
+    };
+  }
+
+  /** Disables or re-enables a catalog recommendation. Disabling hides it from Auto Team proposals and turns off its on-demand grant. */
+  setRecommendationDisabled(itemId: string, disabled: boolean): ToolLibraryView {
+    const spec = recommendedToolById(itemId);
+    if (!spec) throw new HttpError(400, t().invalidField('itemId'));
+    const set = new Set(this.data.disabledRecommendations ?? []);
+    if (disabled) {
+      set.add(spec.id);
+      this.deactivateRecommendedItem(spec.id);
+    } else {
+      set.delete(spec.id);
+    }
+    this.data.disabledRecommendations = [...set];
+    this.save();
+    return this.view();
+  }
+
+  /** Removes one or more recommended items from the Tool Library without deleting user-edited SKILL.md files or signed-in OAuth accounts. */
+  removeRecommendations(itemIds: string[]): ToolLibraryView {
+    const ids = [...new Set(itemIds)];
+    if (!ids.length) throw new HttpError(400, t().invalidField('itemIds'));
+    const specs = ids.map((id) => {
+      const spec = recommendedToolById(id);
+      if (!spec) throw new HttpError(400, t().invalidField('itemIds'));
+      return spec;
+    });
+    for (const spec of specs) this.deactivateRecommendedItem(spec.id);
+    this.save();
+    return this.view();
+  }
+
+  /** Removes a recommended item from the Tool Library without deleting user-edited SKILL.md files or signed-in OAuth accounts. */
+  removeRecommendation(itemId: string): ToolLibraryView {
+    return this.removeRecommendations([itemId]);
+  }
+
+  private deactivateRecommendedItem(itemId: string): void {
+    const spec = recommendedToolById(itemId);
+    if (!spec) return;
+    if (spec.kind === 'skill') {
+      const dir = recommendedSkillDir(spec.slug, this.dataDir);
+      if (dir) this.data.skills = this.data.skills.filter((s) => s.path !== dir);
+    } else if (spec.kind === 'mcp') {
+      const server = this.findRecommendedMcp(spec);
+      if (!server) return;
+      const secrets = this.secrets.get(server.id);
+      const hasHeaders = Boolean(secrets && Object.keys(secrets.headers).length);
+      if (!server.oauth && !hasHeaders) {
+        this.deleteServer(server.name);
+      } else {
+        server.providers = [];
+        delete server.onDemand;
+      }
+    } else {
+      const nextRelay = { ...(this.data.relayTools ?? {}) };
+      nextRelay[spec.group] = [];
+      this.data.relayTools = nextRelay;
+      this.data.onDemandRelay = (this.data.onDemandRelay ?? []).filter((g) => g !== spec.group);
+    }
+  }
+
+  /** Resolves an applied catalog item to its `AgentConfig.tools` key and whether an agent can use it right now. */
+  resolveRecommendedToolKey(
+    itemId: string,
+    connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+  ): { key: string; name: string; usable: boolean } | undefined {
+    const spec = recommendedToolById(itemId);
+    if (!spec) return undefined;
+    if (spec.kind === 'skill') {
+      const dir = recommendedSkillDir(spec.slug, this.dataDir)!;
+      const skill = this.skills().find((s) => s.dir === dir);
+      if (!skill) return undefined;
+      return { key: toolKey('skill', dir), name: `skill:${skill.name}`, usable: !skill.problem };
+    }
+    if (spec.kind === 'mcp') {
+      const server = this.findRecommendedMcp(spec);
+      if (!server) return undefined;
+      const usable = canHandCatalogMcpToAgent(Boolean(server.app), server.oauth?.status === 'signed-in', this.unreadable.has(server.id));
+      return { key: toolKey('mcp', server.id), name: `mcp:${server.name}`, usable };
+    }
+    const connected = this.relayConnected(spec.group, connectionReady);
+    const active = Boolean((this.data.relayTools?.[spec.group]?.length ?? 0) > 0 || this.data.onDemandRelay?.includes(spec.group));
+    if (!active) return undefined;
+    return { key: toolKey('relay', spec.group), name: `relay:${spec.group}`, usable: connected };
+  }
 }
 
 /** The tool groups' CLIs as stored, leaving out what cannot be read. */
@@ -839,4 +1178,15 @@ function storedRelayTools(v: unknown): Partial<Record<RelayToolGroup, Provider[]
     if (Array.isArray(list)) out[group] = PROVIDERS.filter((p) => list.includes(p));
   }
   return out;
+}
+
+function storedOnDemandRelay(v: unknown, relayTools: unknown): RelayToolGroup[] {
+  if (!Array.isArray(v)) return [];
+  const granted = storedRelayTools(relayTools);
+  return RELAY_TOOL_GROUPS.filter((g) => v.includes(g) && !(granted[g]?.length ?? 0));
+}
+
+function storedDisabledRecommendations(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.filter((id): id is string => typeof id === 'string' && Boolean(recommendedToolById(id))))];
 }

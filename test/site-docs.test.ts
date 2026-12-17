@@ -474,6 +474,7 @@ describe('the docs', () => {
   it('places the tools guides, settings and screenshots in the order of Settings: the apps, then the Advanced fold', () => {
     // The steps: the apps in Settings → Apps' order, then the outbox and one member's tools.
     const steps = [
+      'recommended-kits',
       'common-apps',
       'accounts',
       'mail',

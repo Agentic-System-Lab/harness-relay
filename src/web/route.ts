@@ -120,6 +120,9 @@ export const itemId = (item: SettingsItem) => `settings-${itemTab(item)}-${item}
 /** The sign-in settings (OAuth 2.0) at the bottom of Apps, which has no address of its own: its element id. */
 export const OAUTH_SETTINGS = 'oauth-client-settings';
 
+/** The curated scenario tool kits section at the top of Apps: its element id. */
+export const RECOMMENDED_TOOLS_ANCHOR = 'recommended-tools';
+
 /** Whether a settings card is an agent's (one per CLI). */
 export const isAgentSection = (section: SettingsSection): section is Provider => (PROVIDERS as readonly string[]).includes(section);
 
@@ -270,4 +273,29 @@ function flash(element: HTMLElement): void {
 /** Opens a row of Apps and tools and scrolls to it, for a link whose address may be the one shown already. */
 export function revealItem(item: SettingsItem): void {
   scrollInContainer(openItem(item), { block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+}
+
+/** A folded anchor row queued to open once Settings renders it (e.g. from the guided tour or a shortcut link). */
+let pendingAnchor: string | null = null;
+
+/** Opens a folded anchor row now if visible, or queues it to open once Settings mounts and renders it. */
+export function revealAnchor(id: string): void {
+  const opened = openAnchor(id);
+  if (opened) {
+    pendingAnchor = null;
+    scrollInContainer(opened, { block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  } else {
+    pendingAnchor = id;
+  }
+}
+
+export function peekPendingAnchor(): string | null {
+  return pendingAnchor;
+}
+
+export function takePendingAnchor(expected?: string): string | null {
+  if (expected && pendingAnchor !== expected) return null;
+  const next = pendingAnchor;
+  pendingAnchor = null;
+  return next;
 }

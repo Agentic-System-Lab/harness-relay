@@ -93,6 +93,10 @@ import type {
   Provider,
   ProviderAccountUpdate,
   ProviderModels,
+  RecommendationApplyRequest,
+  RecommendationApplyResult,
+  RecommendationDisableRequest,
+  RecommendationsView,
   ProviderSettingsUpdate,
   ProviderStatus,
   PushStatus,
@@ -927,8 +931,20 @@ export const api = {
   /** Send or discard what an agent asked to send (an outbox item); only Send sends it. */
   answerOutbox: (id: string, itemId: string, action: 'send' | 'discard') =>
     request<OutboxItem>('POST', `/api/conversations/${id}/outbox/${itemId}`, { action }),
-  confirmPlan: (id: string, messageId: string) =>
-    request<{ ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/confirm-plan`),
+  confirmPlan: (id: string, messageId: string, applyRecommendations?: string[]) =>
+    request<{ ok: true }>(
+      'POST',
+      `/api/conversations/${id}/messages/${messageId}/confirm-plan`,
+      applyRecommendations?.length ? { applyRecommendations } : undefined,
+    ),
+  applyPlanRecommendations: (id: string, messageId: string, itemIds: string[]) =>
+    request<{ applied: string[]; needsSignIn: string[]; needsConnection: string[] }>(
+      'POST',
+      `/api/conversations/${id}/messages/${messageId}/recommendations/apply`,
+      { itemIds },
+    ),
+  dismissPlanRecommendation: (id: string, messageId: string, itemId: string, disable = false) =>
+    request<{ ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/recommendations/dismiss`, { itemId, disable }),
   declinePlan: (id: string, messageId: string) =>
     request<{ ok: true }>('POST', `/api/conversations/${id}/messages/${messageId}/decline-plan`),
   /** Lead review on or off (at any time); returns whether it is on now. */
@@ -991,6 +1007,15 @@ export const api = {
   // Tool library
   tools: () => request<ToolLibraryView>('GET', '/api/tools'),
   updateTools: (b: ToolLibraryUpdate) => request<ToolLibraryView>('PUT', '/api/tools', b),
+  toolRecommendations: () => request<RecommendationsView>('GET', '/api/tools/recommendations'),
+  applyRecommendations: (b: RecommendationApplyRequest) =>
+    request<RecommendationApplyResult>('POST', '/api/tools/recommendations/apply', b),
+  disableRecommendation: (b: RecommendationDisableRequest) =>
+    request<{ library: ToolLibraryView; recommendations: RecommendationsView }>('POST', '/api/tools/recommendations/disable', b),
+  removeRecommendation: (itemId: string) =>
+    request<{ library: ToolLibraryView; recommendations: RecommendationsView }>('POST', '/api/tools/recommendations/remove', { itemId }),
+  removeRecommendations: (itemIds: string[]) =>
+    request<{ library: ToolLibraryView; recommendations: RecommendationsView }>('POST', '/api/tools/recommendations/remove', { itemIds }),
   // Long-term memory: each change answers with the whole view.
   memory: () => request<MemoryView>('GET', '/api/memory'),
   memorySettings: (s: Partial<MemorySettings>) => request<MemoryView>('PUT', '/api/memory/settings', s),

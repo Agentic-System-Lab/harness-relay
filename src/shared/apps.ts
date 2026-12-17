@@ -3,6 +3,9 @@ export const APP_SERVERS = {
   notion: 'https://mcp.notion.com/mcp',
   heptabase: 'https://api.heptabase.com/mcp',
   slack: 'https://mcp.slack.com/mcp',
+  linear: 'https://mcp.linear.app/mcp',
+  sentry: 'https://mcp.sentry.dev/mcp',
+  openalex: 'https://mcp.openalex.org/mcp',
 } as const;
 
 /** Recognize the official Slack host even when a user types a different path or adds a trailing slash. */

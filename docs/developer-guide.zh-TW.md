@@ -25,6 +25,7 @@ scripts/bend-check.ts      執行 `bend PROOF.bend`（ALL PROOFS CHECK）並將�
 src/
   shared/types.ts          伺服器與前端共用的型別（以及 PROVIDERS、effortsFor…）
   shared/apps.ts           常用 App 目錄、託管連接器識別碼與草稿可用狀態
+  shared/recommendedTools.ts  靜態精選情境工具包目錄、內建離線技能規格、官方第一方 HTTPS MCP 清單與純安全決策函式（以 Bend 交叉驗證）
   shared/connectorAccounts.ts  郵件及行事曆帳號的名稱與識別
   shared/mentions.ts       伺服器與介面共用的 @ 規則（只看 Markdown 中的一般文字），以及沒有成員叫這個名字的 @
   shared/links.ts          沒包起來的網址在哪裡結束，後面直接接中文時也是（伺服器與介面共用）
@@ -187,7 +188,8 @@ src/
     relaySandboxHost.ts    每次在沙箱中的執行各有一個的 host 程序：只為那次執行跑一個 sandbox-runtime、它的 proxy 與控制通道（fd 3）
     sandboxProcs.ts        macOS 上依沙箱找出 Harness Relay 沙箱的執行留下的行程（sandbox_check）
     fsRemove.ts            不跟隨連結移除執行留下的東西；只有在清掃確定沒有殘留的啟動時，才恢復擁有者的權限
-    tools.ts               工具庫：MCP 伺服器（機密值放在 keyring；HTTP 伺服器自己的登入跟著它保存）、skill（SKILL.md 的 front matter）、記憶；每位成員拿到哪些
+    tools.ts               工具庫：MCP 伺服器（機密值放在 keyring；HTTP 伺服器自己的登入跟著它保存）、skill（SKILL.md 的 front matter）、記憶、按需自動掛載與推薦情境工具包套用/停用；每位成員拿到哪些
+    recommendedSkills.ts   精選情境工具包的離線純 Markdown `SKILL.md` 內容與一次性寫入（絕不覆蓋既有的使用者檔案、不做自動升版）
     previewFiles.ts        應用程式預覽的檔案快照、公開資源篩選與 HTTP 回應
     appPreviews.ts previewTarget.ts  一鍵 App 預覽：偵測入口與 npm 指令、選 worktree、每個 session 一個帶憑證的 origin
     previewObserve.ts      限目前對話的唯讀 `preview_observe` gateway 工具（綁定快照的狀態、紀錄、console 錯誤、唯讀探測，或靜態入口診斷；遮蔽機密並標為資料）
@@ -335,7 +337,7 @@ src/
                            GrokTrust（Grok 對資料夾的信任）、SectionTitle、
                            CwdInput（工作目錄輸入框：每個資料夾一個標籤、輸入內容後的 Enter 鍵、資料夾按鈕，以及使用中工作目錄的清單）、
                            ScheduleDrawer（對話的排程、立即檢查）、ScheduleForm（共用的排程表單；當某件事發生時，要等的每件事：TriggerFields）、
-                           CommonApps, AppRow, SlackAppRow, HostedAppLinks, SlackPostingSettings, TeamsSignIn, AppDependencyInstall,
+                           CommonApps, RecommendedTools, AppRow, SlackAppRow, HostedAppLinks, SlackPostingSettings, TeamsSignIn, AppDependencyInstall,
                            DocumentPreview, NotePreview (待送出匣中 Google 文件和 Obsidian 筆記的預覽),
                            OAuthAccounts（常用 App 的 OAuth 帳號，以及「登入設定（OAuth 2.0）」中的服務提供者註冊、啟用與解除帳號連結）、McpSignIn（HTTP MCP 伺服器自己的登入，在它那一列）、OAuthCallback（服務的登入回到的頁面，/oauth/callback）、
                            NewSchedule（「新自動任務」頁面）、NewProject（「新專案」頁面）、

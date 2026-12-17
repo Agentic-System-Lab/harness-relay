@@ -4665,3 +4665,98 @@ def Laws.endpoint_context_warning_silent_for_non_endpoint(ign):
       {==}
     case True{}:
       {==}
+
+# --- 22. Curated Tool Recommendations, On-Demand Auto-Attach & No Auto-Upgrade ---
+
+def Laws.rec_unknown_never_proposed(applied, disabled):
+  {==}
+
+def Laws.rec_applied_never_proposed(in_cat, disabled):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_disabled_never_proposed(in_cat, applied):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match applied:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.rec_autoconfirm_never_installs_unapplied(in_cat, on_plan, disabled, user_sel):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match on_plan:
+        case False{}:
+          {==}
+        case True{}:
+          match disabled:
+            case False{}:
+              match user_sel:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case True{}:
+              {==}
+
+def Laws.rec_disabled_never_applied_by_plan(in_cat, on_plan, user_sel, auto_c):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match on_plan:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.rec_unselected_never_applied_by_plan(in_cat, on_plan, disabled, auto_c):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match on_plan:
+        case False{}:
+          {==}
+        case True{}:
+          match disabled:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+
+def Laws.rec_skill_apply_never_overwrites_existing():
+  {==}
+
+def Laws.rec_ondemand_requires_library_membership(on_demand, usable):
+  {==}
+
+def Laws.rec_ondemand_requires_flag(in_lib, usable):
+  match in_lib:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_oauth_mcp_never_active_before_signin(unreadable):
+  {==}
+
+def Laws.rec_mcp_never_handed_with_unreadable_secrets(is_oauth, signed_in):
+  match is_oauth:
+    case False{}:
+      {==}
+    case True{}:
+      match signed_in:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
