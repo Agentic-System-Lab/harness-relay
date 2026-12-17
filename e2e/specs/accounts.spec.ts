@@ -380,8 +380,14 @@ test.describe('more than one account', () => {
           void d.accept();
         }),
       );
+      // A settings refresh can hide the account while its CLI is still signing out. Only the
+      // DELETE response tells us the server has finished cleaning up this account's folder.
+      const removed = page.waitForResponse(
+        (r) => r.request().method() === 'DELETE' && new URL(r.url()).pathname === `/api/settings/providers/${cli.provider}/accounts/${id}`,
+      );
       await work.locator('.account-head').getByRole('button', { name: 'Remove', exact: true }).click();
       expect(await asked).toContain(`deletes its API key and its folder ${home}`);
+      expect((await removed).status()).toBe(200);
       await expect(work).toHaveCount(0);
       await expect(accountBlock(page, cli.provider, 'Default account').locator('.pill')).toHaveText('Signed in');
       // Signed out with the CLI's own command in that folder (and nowhere else; a key-only account has
