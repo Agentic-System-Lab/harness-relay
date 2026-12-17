@@ -473,7 +473,6 @@ export async function recordSession(
           w: s?.waiting,
           a: s?.asking,
           c: s?.confirmTeam,
-          ct: s?.confirmTools,
           s: s?.sorting,
           st: s?.lastStatus,
         });
@@ -546,20 +545,17 @@ export async function recordSession(
       const readPlan = async () => [...(await conversation(id)).messages].reverse().find((m) => m.plan?.status === 'ready')?.plan;
       await waitWork(id, async (s) => {
         if (s?.confirmTeam && !s.running) return true;
-        if (s?.confirmTools && !s.running) return true;
         if (opts.autoConfirm && s && !s.running) {
           const c = await conversation(id);
           if (c.messages.some((m) => m.plan?.status === 'ready' && m.plan.confirmedAt)) return true;
         }
         return false;
       });
-      const recCard = page.locator('.plan-recommendations-card').last();
-      const decisionCard = page.locator('.plan-recommendations-card.decision-card').last();
+      const recBlock = page.locator('.plan-card .plan-recommendations').last();
       const awaitingTeam = (await page.locator('.plan-card.awaiting').count()) > 0;
-      const awaitingTools = (await decisionCard.count()) > 0;
       mark(`${label}-plan`);
       if (awaitingTeam) {
-        // The card from its top, then any standalone recommended tools card below it, then its confirm row.
+        // The expanded team design card from its top, including any recommended tools inside it, then its confirm row.
         await page.evaluate(() => {
           const el = [...document.querySelectorAll('.plan-card.awaiting')].pop();
           el?.scrollIntoView({ block: 'start' });
@@ -569,20 +565,16 @@ export async function recordSession(
         await sleep(2000);
         if (o.poster) mark('poster');
         await sleep(1200);
-      } else if (awaitingTools) {
-        await scrollToElement(decisionCard, 1200, 36);
-        await sleep(1800);
-        if (o.poster) mark('poster');
       }
-      // Show the standalone recommended tools card when the lead proposed curated skills or tools.
-      if (await recCard.isVisible().catch(() => false)) {
+      // Show the recommended tools block inside the team design card when the lead proposed curated skills or tools.
+      if (await recBlock.isVisible().catch(() => false)) {
         const planBefore = await readPlan();
         const recIds = planBefore?.recommendedTools?.map((r) => r.id) ?? [];
-        await scrollToElement(recCard, 1200, 48);
-        mark('rec-tools', { tools: recIds, standalone: awaitingTools });
+        await scrollToElement(recBlock, 1200, 48);
+        mark('rec-tools', { tools: recIds, standalone: false });
         await sleep(1800);
         if (o.previewSkill) {
-          const previewBtn = recCard
+          const previewBtn = recBlock
             .locator('.plan-rec-actions button', { hasText: UI[lang].tools.recommendations.actions.preview })
             .first();
           if (await previewBtn.isVisible().catch(() => false)) {
@@ -605,11 +597,6 @@ export async function recordSession(
         // Saving a team in the drawer also confirms it and starts its turn.
         if (plan && (await o.adjust?.(plan))) plan = await readPlan();
         else await moveClick('.plan-confirm .primary', { after: 900 });
-      } else if (awaitingTools) {
-        await decisionCard.locator('.plan-recommendations-footer .primary').scrollIntoViewIfNeeded({ timeout: 30_000 });
-        await sleep(1000);
-        await moveClick(decisionCard.locator('.plan-recommendations-footer .primary'), { after: 900 });
-        plan = await readPlan();
       }
       log(
         label,
@@ -633,7 +620,7 @@ export async function recordSession(
       await waitWork(
         id,
         async (s) => {
-          if (s?.running || s?.confirmTeam || s?.confirmTools || s?.asking) return ((quiet = 0), false);
+          if (s?.running || s?.confirmTeam || s?.asking) return ((quiet = 0), false);
           const c = await conversation(id);
           if (s?.waiting && pendingApproval(c)) return ((quiet = 0), false);
           if (c.messages.some((m) => m.review?.status === 'reviewing')) return ((quiet = 0), false);

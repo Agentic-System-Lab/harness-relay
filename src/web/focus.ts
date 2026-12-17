@@ -1,18 +1,10 @@
-import {
-  LEAD_SKILL_AGENT_ID,
-  pendingPlan,
-  pendingRecommendedTools,
-  type ChatMessage,
-  type ReviewHighlight,
-  type ReviewKind,
-  type RunPause,
-} from '../shared/types';
+import { LEAD_SKILL_AGENT_ID, pendingPlan, type ChatMessage, type ReviewHighlight, type ReviewKind, type RunPause } from '../shared/types';
 import { askingReplies } from '../shared/ask';
 import { checksHold } from '../shared/checks';
 import { stepsOfMessage } from '../shared/steps';
 import { segments, waitingDecisions, type Segment } from './chat';
 import { clip, plainLine } from './plainText';
-import { checksElementId, planElementId, planToolsElementId, replyElementId, reviewElementId } from './review';
+import { checksElementId, planElementId, replyElementId, reviewElementId } from './review';
 
 /*
  * Focus reading (重點閱讀): the chat read for its results. Members may say a lot to each other; the
@@ -198,7 +190,7 @@ const roundStart = (messages: readonly ChatMessage[]) => messages.findLastIndex(
 
 /** Something that needs the user, in the digest's list: what it is, where to go, who and what. */
 export interface NeedsItem {
-  kind: 'approval' | 'handover' | 'outbox' | 'question' | 'steps' | 'design' | 'tools' | 'checks' | 'failed' | Exclude<ReviewKind, 'note'>;
+  kind: 'approval' | 'handover' | 'outbox' | 'question' | 'steps' | 'design' | 'checks' | 'failed' | Exclude<ReviewKind, 'note'>;
   /** The element to bring into view. */
   anchor: string;
   /** Who it is from (a member's name, as the reply names it). */
@@ -235,10 +227,8 @@ export function needsYou(o: { messages: ChatMessage[]; pause?: Pick<RunPause, 'a
   if (running) return out;
   for (const m of askingReplies(messages, o.pause))
     out.push({ kind: stepsOfMessage(m) ? 'steps' : 'question', anchor: `ask-${m.id}`, agent: m.agentName ?? 'agent', ...leadOf(m) });
-  const toolsPlan = pendingRecommendedTools(messages);
   const plan = pendingPlan(messages);
-  if (toolsPlan) out.push({ kind: 'tools', anchor: planToolsElementId(toolsPlan.id) });
-  else if (plan) out.push({ kind: 'design', anchor: planElementId(plan.id) });
+  if (plan) out.push({ kind: 'design', anchor: planElementId(plan.id) });
   const held = checksHold(messages);
   if (held) out.push({ kind: 'checks', anchor: checksElementId(held.id) });
   const since = roundStart(messages);

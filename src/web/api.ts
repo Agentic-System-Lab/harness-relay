@@ -942,12 +942,6 @@ export const api = {
       `/api/conversations/${id}/messages/${messageId}/confirm-plan`,
       applyRecommendations?.length ? { applyRecommendations } : undefined,
     ),
-  resolvePlanRecommendations: (id: string, messageId: string, applyRecommendations?: string[]) =>
-    request<{ applied: string[]; needsSignIn: string[]; needsConnection: string[] }>(
-      'POST',
-      `/api/conversations/${id}/messages/${messageId}/recommendations/resolve`,
-      applyRecommendations?.length ? { applyRecommendations } : undefined,
-    ),
   applyPlanRecommendations: (id: string, messageId: string, itemIds: string[]) =>
     request<{ applied: string[]; needsSignIn: string[]; needsConnection: string[] }>(
       'POST',

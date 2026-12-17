@@ -161,7 +161,6 @@ export const en: Messages = {
     tryQuestion: 'Try a question',
     tour: 'Take the tour',
     waiting: (title) => `Confirm the team for “${title}”`,
-    waitingTools: (title) => `Review tools for “${title}”`,
     setupStepsLabel: 'Getting started steps',
     stepMember: 'Add a member',
     stepKits: 'Pick tool kits',
@@ -207,7 +206,6 @@ export const en: Messages = {
     status: {
       waiting: 'Needs your decision',
       confirm: 'Confirm the team',
-      tools: 'Review tools',
       answer: 'Answer needed',
       blocked: 'Goal held up',
       handback: 'Back to you',
@@ -628,7 +626,6 @@ export const en: Messages = {
     placeholderAuto: 'Ask your question; the lead member builds a team for it first…',
     placeholderNext: 'Ask a new question (the lead member builds a team first), or @mention a member to ask them…',
     placeholderConfirm: 'The team answers once you confirm it; what you write now goes with it…',
-    placeholderTools: 'The team answers once you decide on the suggested tools; what you write now goes with it…',
     placeholderDesigning: 'The lead member is choosing the team; what you write now goes to the team with your question…',
     placeholderReviewing:
       'The lead member is reviewing the replies; sending a message stops the review and sends it now (the next review reads these replies too)…',
@@ -1072,7 +1069,6 @@ export const en: Messages = {
     taskDecision: {
       answer: 'Go to answer',
       confirm: 'Review team',
-      tools: 'Review tools',
       waiting: 'Review decision',
       blocked: 'Open blocked task',
       handback: 'Pick it up',
@@ -2407,17 +2403,10 @@ export const en: Messages = {
     recommendedTitle: 'Recommended tools for this task',
     recommendedHint:
       'Tick items to apply on demand when you confirm the team—added to your tool library without auto-upgrades, and editable or removable anytime in Settings.',
-    recommendedHintWait:
-      'The lead member found curated tools not yet in your library that fit this task. Tick items to apply on demand and start, or skip to start without them—the team waits until you decide.',
-    recommendedHintEmptyWait: 'All suggested tools were dismissed. Click below to start the team.',
     recommendedHintAfter:
       'The lead member found curated tools not yet in your library that fit this task. Apply any of them on demand for subsequent turns.',
     recommendedHintApplied:
-      'Selected curated tools have been applied on demand to your library for this team; edit or remove them anytime in Settings.',
-    recommendedApplyAndStart: 'Apply selected & start',
-    recommendedSkipAndStart: 'Skip & start',
-    recommendedStartWithoutTools: 'Start without applying',
-    recommendedStarting: 'Starting…',
+      'These curated tools have been applied on demand to your library for this team; edit or remove them anytime in Settings.',
     recommendedFor: (members) => `for ${members}`,
     recommendedNeedsSignIn: 'Requires OAuth sign-in in Settings after applying',
     recommendedNeedsConnection: 'Requires connecting in Settings → Tools first',
@@ -2446,7 +2435,6 @@ export const en: Messages = {
       question: (name) => `${name} is asking you`,
       steps: (name) => `${name} gave you steps to take`,
       design: "The lead member's team design waits for you to confirm it",
-      tools: 'The lead member suggested tools for this task and waits for your decision',
       checks: 'Team checks did not pass and wait for your decision',
       failed: (name) => `${name} could not finish its reply`,
     },
@@ -2724,7 +2712,6 @@ export const en: Messages = {
     hintBusy: (mod) =>
       `Enter to add it (delivered before the next turn) · ${mod}+Enter to stop and ask this instead · Shift+Enter for a new line`,
     hintConfirm: 'Enter to send (the team gets it once you confirm the team) · Shift+Enter for a new line',
-    hintTools: 'Enter to send (the team gets it once you decide on the tools) · Shift+Enter for a new line',
     hintTouch: '↑ to send · Enter for a new line · type @ to address members (only they reply) · 📎 to attach files',
     hintBusyTouch: '↑ to add it (delivered before the next turn) · Enter for a new line',
     hintSteer: (mod) =>
@@ -2733,7 +2720,6 @@ export const en: Messages = {
     hintReview: 'Enter to stop the review and send it now · Shift+Enter for a new line',
     hintReviewTouch: '↑ to stop the review and send it now · Enter for a new line',
     hintConfirmTouch: '↑ to send (the team gets it once you confirm the team) · Enter for a new line',
-    hintToolsTouch: '↑ to send (the team gets it once you decide on the tools) · Enter for a new line',
     attach: 'Attach files',
     attachFilesOrFolder: 'Attach files or a folder',
     attachFiles: 'Files…',
@@ -3070,7 +3056,6 @@ export const en: Messages = {
     reviewNote: 'Sent once the lead member has reviewed the replies',
     skipReview: 'Skip the review and send now',
     confirm: 'Sent once the team is set',
-    tools: 'Sent once you decide on the tools',
     stopped: 'Not delivered yet',
     checks: 'The team checks failed: these are not delivered yet',
     checksNote: 'Handle the check card first, or send them as they are',
@@ -3164,7 +3149,6 @@ export const en: Messages = {
       error: (agent) => (agent ? `${agent} ran into an error` : 'The reply ran into an error'),
       approval: (agent) => (agent ? `${agent} needs your decision` : 'A member needs your decision'),
       confirm: () => "The lead member's team is ready for you to confirm",
-      tools: () => 'The lead member suggested tools for this task',
       answer: (agent) => (agent ? `${agent} asked you something` : 'A member asked you something'),
       blocked: (agent) => (agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you"),
       handback: (_agent, reason) =>

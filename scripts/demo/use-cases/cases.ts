@@ -777,21 +777,6 @@ const shipAProject: UseCase = {
           }
           anyBusy = true;
         }
-        if (tc.confirmTools && !tc.running) {
-          const full = await s.conversation(tc.id);
-          const pendingPlan = [...full.messages].reverse().find((m) => m.plan?.status === 'ready' && m.plan.awaitingTools);
-          if (pendingPlan) {
-            const ids = (pendingPlan.plan?.recommendedTools ?? []).filter((r) => r.auth === 'none').map((r) => r.id);
-            s.log('project task recommended tools resolved', tc.title, ids.join(', ') || '(skip)');
-            await api(
-              s.base,
-              `/api/conversations/${tc.id}/messages/${pendingPlan.id}/recommendations/resolve`,
-              ids.length ? { applyRecommendations: ids } : {},
-              'POST',
-            );
-          }
-          anyBusy = true;
-        }
         if (tc.asking && !tc.running) {
           await api(
             s.base,
@@ -801,7 +786,7 @@ const shipAProject: UseCase = {
           ).catch(() => {});
           anyBusy = true;
         }
-        if (tc.running || tc.confirmTeam || tc.confirmTools) anyBusy = true;
+        if (tc.running || tc.confirmTeam) anyBusy = true;
         if (tc.lastStatus === 'done') anyDone = true;
       }
       const board = await api<TaskBoard>(s.base, `/api/groups/${projectId}/task`).catch(() => undefined);

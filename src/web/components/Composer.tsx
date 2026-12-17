@@ -45,8 +45,6 @@ interface Props {
   canContinue: boolean;
   /** The team is being designed or waits for confirmation: what is sent waits for it (no Continue, no interrupting). */
   locked?: boolean;
-  /** Specifically waiting for the user's decision on recommended tools (shows tools-specific footer hint). */
-  awaitingTools?: boolean;
   /** The lead agent reviews the team's replies: sending stops the review and sends the message now. */
   reviewing?: boolean;
   /** Steering is on: while the team replies, what is sent goes into the running turn when it can. */
@@ -115,7 +113,6 @@ export function Composer({
   held = false,
   canContinue,
   locked = false,
-  awaitingTools = false,
   reviewing = false,
   steering = false,
   placeholder,
@@ -358,9 +355,7 @@ export function Composer({
   const c = t.composer;
   const hint = isTouchScreen()
     ? locked
-      ? awaitingTools
-        ? c.hintToolsTouch
-        : c.hintConfirmTouch
+      ? c.hintConfirmTouch
       : reviewing
         ? c.hintReviewTouch
         : running
@@ -369,9 +364,7 @@ export function Composer({
             : c.hintBusyTouch
           : c.hintTouch
     : locked
-      ? awaitingTools
-        ? c.hintTools
-        : c.hintConfirm
+      ? c.hintConfirm
       : reviewing
         ? c.hintReview
         : running

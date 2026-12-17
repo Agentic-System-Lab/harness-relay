@@ -46,7 +46,7 @@ import type { SearchThreadSectionKey } from '../sidebar';
 import type { ThemeChoice } from '../theme';
 
 /** A conversation's state as the sidebar shows it. */
-export type ConvStatus = 'waiting' | 'confirm' | 'tools' | 'answer' | 'blocked' | 'handback' | 'running' | 'error' | 'unread';
+export type ConvStatus = 'waiting' | 'confirm' | 'answer' | 'blocked' | 'handback' | 'running' | 'error' | 'unread';
 
 const EFFORT: Record<string, string> = {
   none: '無',
@@ -220,7 +220,6 @@ export const zhTW = {
     tryQuestion: '試問一題',
     tour: '看導覽',
     waiting: (title: string) => `確認「${title}」的團隊`,
-    waitingTools: (title: string) => `決定「${title}」的工具`,
     setupStepsLabel: '開始使用步驟',
     stepMember: '加入成員',
     stepKits: '挑選情境工具包',
@@ -271,7 +270,6 @@ export const zhTW = {
     status: {
       waiting: '需要你決定',
       confirm: '等你確認團隊',
-      tools: '等你決定工具',
       answer: '等你回答',
       blocked: '目標卡住了',
       handback: '交還給你',
@@ -705,7 +703,6 @@ export const zhTW = {
     placeholderAuto: '提出你的問題，首席成員會先為它組隊…',
     placeholderNext: '提出新問題（首席成員會先組隊），或 @ 成員直接問他…',
     placeholderConfirm: '確認團隊後它就會回答；現在寫的訊息會一起送出…',
-    placeholderTools: '決定是否套用建議工具後團隊就會開始回答；現在寫的訊息會一起送出…',
     placeholderDesigning: '首席成員正在組隊；現在寫的訊息會和問題一起交給團隊…',
     // A message sent during the review stops it and goes at once (the next review reads these replies too).
     placeholderReviewing: '首席成員正在審閱回覆；現在送出訊息會停止審閱並立刻送出（下一次審閱會把這些回覆一起讀）…',
@@ -1140,14 +1137,7 @@ export const zhTW = {
     /** The same, once its cards are all done and it is idle: kept for its next turn, nothing it is behind on. */
     waitingLater: (n: number) => `已完成 · ${n} 則新訊息留到它下一回合`,
     readNow: '立即處理待讀訊息',
-    taskDecision: {
-      answer: '前往回答',
-      confirm: '檢視團隊',
-      tools: '檢視工具',
-      waiting: '前往決定',
-      blocked: '開啟受阻任務',
-      handback: '前往接手',
-    },
+    taskDecision: { answer: '前往回答', confirm: '檢視團隊', waiting: '前往決定', blocked: '開啟受阻任務', handback: '前往接手' },
     /** The link to a task that waits for the user's review (`task-review`), in place of Pick it up. */
     reviewTask: '前往審核',
     handBackReason: {
@@ -2473,15 +2463,8 @@ export const zhTW = {
     attachedTools: '按需自動掛載',
     recommendedTitle: '建議搭配這個情境的工具',
     recommendedHint: '勾選要套用的項目，確認團隊時會以「按需自動掛載」加入工具庫並給對應成員使用；不會自動升版，之後也能在設定修改或移除。',
-    recommendedHintWait:
-      '首席成員發現這些尚未套用的精選工具很適合這個任務。勾選後按下方按鈕套用（按需）並開始回答，或直接略過開始；在決定前團隊不會自動繼續。',
-    recommendedHintEmptyWait: '建議的工具已全部略過。按下方按鈕讓團隊直接開始回答。',
     recommendedHintAfter: '首席成員發現這些尚未套用的精選工具很適合這個任務，可以一鍵套用到工具庫供後續回合使用。',
-    recommendedHintApplied: '已將勾選的精選工具以按需模式加入工具庫並掛給對應成員；之後可在設定調整或移除。',
-    recommendedApplyAndStart: '套用勾選工具並開始',
-    recommendedSkipAndStart: '先不用，直接開始',
-    recommendedStartWithoutTools: '直接開始',
-    recommendedStarting: '開始中…',
+    recommendedHintApplied: '已將這些精選工具以按需模式加入工具庫並掛給對應成員；之後可在設定調整或移除。',
     recommendedFor: (members: string) => `給 ${members}`,
     recommendedNeedsSignIn: '套用後需在設定登入 OAuth',
     recommendedNeedsConnection: '需先在設定 → 工具連線',
@@ -2510,7 +2493,6 @@ export const zhTW = {
       question: (name: string) => `${name} 在問你`,
       steps: (name: string) => `${name} 請你完成幾個步驟`,
       design: '首席成員設計的團隊等你確認',
-      tools: '首席成員建議搭配工具，等你決定',
       checks: '團隊檢查沒有通過，等你決定',
       failed: (name: string) => `${name} 沒能完成回覆`,
     },
@@ -2795,7 +2777,6 @@ export const zhTW = {
     hint: 'Enter 送出 · Shift+Enter 換行 · 輸入 @ 指定成員（只有被 @ 的對象會回覆） · 可貼上或拖曳檔案、拖曳資料夾來附加',
     hintBusy: (mod: string) => `Enter 插話（下一位發言前送達） · ${mod}+Enter 停止並改問這個 · Shift+Enter 換行`,
     hintConfirm: 'Enter 送出（確認團隊後才會交給團隊） · Shift+Enter 換行',
-    hintTools: 'Enter 送出（決定工具後才會交給團隊） · Shift+Enter 換行',
     // Phones and tablets: Enter starts a new line, the ↑ button sends.
     hintTouch: '按 ↑ 送出 · Enter 換行 · 輸入 @ 指定成員（只有被 @ 的對象會回覆） · 按 📎 附加檔案',
     hintBusyTouch: '按 ↑ 插話（下一位發言前送達） · Enter 換行',
@@ -2807,7 +2788,6 @@ export const zhTW = {
     hintReview: 'Enter 停止審閱並立刻送出 · Shift+Enter 換行',
     hintReviewTouch: '按 ↑ 停止審閱並立刻送出 · Enter 換行',
     hintConfirmTouch: '按 ↑ 送出（確認團隊後才會交給團隊） · Enter 換行',
-    hintToolsTouch: '按 ↑ 送出（決定工具後才會交給團隊） · Enter 換行',
     attach: '附加檔案',
     attachFilesOrFolder: '附加檔案或資料夾',
     attachFiles: '檔案…',
@@ -3142,7 +3122,6 @@ export const zhTW = {
     reviewNote: '首席成員審閱完回覆後送出',
     skipReview: '略過審閱並立即送出',
     confirm: '團隊確定後送出',
-    tools: '決定工具後送出',
     stopped: '這些訊息還沒送出',
     checks: '團隊檢查未通過，這些訊息還沒送出',
     checksNote: '可以先處理檢查卡片，或直接送出',
@@ -3232,7 +3211,6 @@ export const zhTW = {
       error: (agent?: string) => (agent ? `${agent} 出錯了` : '回覆出錯了'),
       approval: (agent?: string) => (agent ? `${agent} 需要你決定` : '有成員需要你決定'),
       confirm: (_agent?: string) => '首席成員設計好團隊了，等你確認',
-      tools: (_agent?: string) => '首席成員建議搭配工具，等你決定',
       answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
       blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
       handback: (_agent?: string, reason?: HandBackReason): string =>

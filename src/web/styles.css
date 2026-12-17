@@ -7337,35 +7337,17 @@ details.sub summary {
 
 .plan-recommendations {
   display: grid;
-  gap: 10px;
-  padding: 14px 16px;
-  border-radius: var(--radius);
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface-2, var(--bg-soft)) 75%, transparent);
   min-width: 0;
-}
-
-.plan-recommendations-card.decision-card {
-  border-left: 4px solid var(--warn);
 }
 
 .plan-recommendations-head {
   display: grid;
-  gap: 4px;
-}
-
-.plan-recommendations-title-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 12px;
-}
-
-.plan-recommendations-card.decision-card .approval-waiting {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--warn);
+  gap: 2px;
 }
 
 .plan-recommendations-list {
@@ -7378,8 +7360,8 @@ details.sub summary {
 
 .plan-rec-row {
   display: grid;
-  gap: 6px;
-  padding-top: 8px;
+  gap: 4px;
+  padding-top: 6px;
   border-top: 1px solid var(--border);
   min-width: 0;
 }
@@ -7427,23 +7409,13 @@ details.sub summary {
   gap: 6px;
 }
 
-.plan-recommendations-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
-}
-
 .plan-rec-applied {
   background: color-mix(in srgb, var(--ok, #16a34a) 15%, transparent);
   color: var(--ok, #15803d);
 }
 @media (max-width: 600px), (pointer: coarse) {
   .plan-rec-check,
-  .plan-rec-actions button,
-  .plan-recommendations-footer button {
+  .plan-rec-actions button {
     min-height: 44px;
   }
 }
@@ -9526,7 +9498,6 @@ mark.side-follow-up-mark.flash {
 
 .status-dot.waiting,
 .status-dot.confirm,
-.status-dot.tools,
 .status-dot.answer,
 .status-dot.blocked,
 .status-dot.handback {
@@ -9557,7 +9528,6 @@ mark.side-follow-up-mark.flash {
 
 .conv-status.waiting,
 .conv-status.confirm,
-.conv-status.tools,
 .conv-status.answer,
 .conv-status.blocked,
 .conv-status.handback {
@@ -9580,7 +9550,6 @@ mark.side-follow-up-mark.flash {
 .conv-item:has(> .conv-link .status-dot.unread) .conv-title,
 .conv-item:has(> .conv-link .status-dot.waiting) .conv-title,
 .conv-item:has(> .conv-link .status-dot.confirm) .conv-title,
-.conv-item:has(> .conv-link .status-dot.tools) .conv-title,
 .conv-item:has(> .conv-link .status-dot.answer) .conv-title,
 .conv-item:has(> .conv-link .status-dot.blocked) .conv-title,
 .conv-item:has(> .conv-link .status-dot.handback) .conv-title {
