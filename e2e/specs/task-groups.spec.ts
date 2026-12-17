@@ -1787,6 +1787,8 @@ test.describe('projects', () => {
       await page.setViewportSize(viewport);
       // A finger's swipe scrolls the map, not the page, and back the other way scrolls it back without opening the sidebar.
       if (browserName === 'chromium') {
+        // The tablet had no overflow. Wait for the phone layout to expose the scrollable columns again.
+        await expect(page.locator('.task-map-more.right')).toBeVisible();
         await browserSwipe(page, ...(await middle(view, 0.5, 0.2)), -150);
         await expect.poll(() => view.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
         await expect(page.locator('.task-map-more.left')).toHaveCount(1);

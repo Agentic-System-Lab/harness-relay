@@ -31,11 +31,14 @@ test('Settings’ search finds a setting by its name or other words and opens it
   await expect(s.status).toHaveText('');
 
   // A word it is also called by: the result in place of the category, the word marked, where it is beside it.
-  await s.field.fill('dark mode');
+  await s.field.fill('night mode');
   await expect(s.results).toBeVisible();
   await expect(page.locator('#settings-category-members')).toBeHidden();
   await expect(s.status).toHaveText('1 setting found');
   await expect(s.count).toHaveText('1 setting found');
+  // Other entries can match parts of both words (e.g. LaunchDarkly). Appearance should still rank first.
+  await s.field.fill('dark mode');
+  await expect(s.rows.first().locator('.settings-result-title')).toHaveText('Appearance');
   const theme = s.result('Appearance');
   await expect(theme).toHaveAttribute('href', '#/settings/theme');
   await expect(theme.locator('mark').first()).toHaveText('dark');
