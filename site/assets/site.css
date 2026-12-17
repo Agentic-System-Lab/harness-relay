@@ -663,40 +663,106 @@ p {
 }
 
 .explore summary {
-  padding: 8px 0;
-  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 11px 0 13px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13.5px;
   font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  list-style: none;
   cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s,
+    color 0.15s;
 }
 
-/* The header's links, the same seven. On a short screen (a phone turned sideways) the list scrolls inside
+.explore summary::-webkit-details-marker {
+  display: none;
+}
+
+.explore summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  margin-top: -2px;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(45deg);
+  transition:
+    transform 0.18s var(--ease),
+    border-color 0.15s;
+}
+
+.explore summary:hover,
+.explore[open] > summary {
+  border-color: var(--border-strong);
+  background: var(--surface-2);
+}
+
+.explore summary:hover::after,
+.explore[open] > summary::after {
+  border-color: var(--text);
+}
+
+.explore[open] > summary::after {
+  margin-top: 2px;
+  transform: rotate(225deg);
+}
+
+/* The header's links, the same eight. On a short screen (a phone turned sideways) the list scrolls inside
    itself rather than running past the screen's bottom. */
 .explore nav {
   position: absolute;
-  top: 100%;
+  top: calc(100% + 8px);
   left: 0;
-  z-index: 1;
-  min-width: max-content;
+  z-index: 20;
+  min-width: 176px;
+  max-width: calc(100vw - 24px);
   max-height: calc(100dvh - 72px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 5px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--bg);
-  box-shadow: var(--shadow);
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--card-shadow);
 }
 
 .explore nav a {
-  display: block;
-  padding: 9px 14px;
-  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
   text-decoration: none;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
 }
 
 .explore nav a:hover,
-.explore nav a:focus-visible {
-  background: var(--surface);
+.explore nav a:focus-visible,
+.explore nav a[aria-current] {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+@media (pointer: coarse) {
+  .explore nav a {
+    min-height: 44px;
+  }
 }
 
 .header-tools .btn {
@@ -3201,6 +3267,9 @@ html:not(.js) .cases-toggle {
   }
 
   .explore summary {
+    height: 32px;
+    padding: 0 9px 0 10px;
+    gap: 5px;
     font-size: 13px;
   }
 
@@ -3221,8 +3290,22 @@ html:not(.js) .cases-toggle {
 }
 
 @media (max-width: 300px) {
+  .header-row {
+    gap: 6px;
+  }
+
+  .header-tools {
+    gap: 4px;
+  }
+
   .lang a {
     padding: 4px 6px;
+  }
+
+  .explore summary {
+    padding: 0 6px 0 7px;
+    gap: 3px;
+    font-size: 11.5px;
   }
 }
 
