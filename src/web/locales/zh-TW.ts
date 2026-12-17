@@ -5178,7 +5178,7 @@ export const zhTW = {
         templates: '團隊範本, 管理團隊範本, 團隊, 範本, 預設團隊, 新增範本, 內建範本, team, teams, template, templates, preset, presets',
         apps: '常用 App, 應用程式, 連線, 整合, 服務, 連接, connector, integration',
         recommended:
-          '推薦, 情境, 工具包, 技能, skill, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, code-review, design-critique, decision-brief, meeting-followup, 數據, 分析, SQL, BI, 投資, 財報, 備忘錄, 影片, 剪輯, 分鏡, 招募, 人資, 面試, 報到, 績效, 客服, 工單, 晨報, 學習, 費曼, 簡報, wcag, nda, 按需, on-demand, kit',
+          '推薦, 情境, 工具包, 技能, skill, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, code-review, design-critique, decision-brief, meeting-followup, 數據, 分析, SQL, BI, 投資, 財報, 備忘錄, 影片, 剪輯, 分鏡, 招募, 人資, 面試, 報到, 績效, 客服, 工單, 晨報, 學習, 費曼, 簡報, wcag, nda, 遊戲, 3D, 建模, 拓撲, 著色器, shader, unity, unreal, godot, blender, gltf, fbx, pbr, 按需, on-demand, kit',
         mail: '郵件, 信箱, 電子郵件, 寄信, 收信, 密碼, email, Gmail, Outlook, IMAP, SMTP',
         calendar: '行事曆, 日曆, 行程, 會議, 活動, iCloud, Google Calendar, Outlook, CalDAV',
         teams: '微軟, 頻道, 訊息, 聊天, Microsoft, PowerShell, Graph',

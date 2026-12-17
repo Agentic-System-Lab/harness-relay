@@ -44,7 +44,7 @@ export interface SettingsEntry {
   item?: SettingsItem;
   /** The element id of a folded row in its card with no link of its own, opened once there. */
   anchor?: string;
-  /** Optional scenario kit tab to select inside Recommended scenario kits when chosen from search. */
+  /** Optional scenario kit to select in the Recommended scenario kits dropdown when chosen from search. */
   kit?: ScenarioKitId;
   title: string;
   /** Its sentence, as the page says it. */
@@ -236,6 +236,9 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
         if ('slug' in spec) out.push(spec.slug);
         if ('officialBy' in spec && spec.officialBy) out.push(spec.officialBy);
       }
+    }
+    if (kit.id === 'game-dev') {
+      out.push('Unity', 'Unreal', 'Godot', 'Blender', 'Roblox', 'Three.js', 'WebGL', 'GLSL', 'HLSL', 'WGSL', 'glTF', 'FBX', 'PBR', '3D');
     }
     return out;
   };

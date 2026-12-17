@@ -325,6 +325,8 @@ describe('settings search: ranking', () => {
     expect(ids(searchSettings(entries.en, 'Quartr'))).toContain('apps#recommended-kit:investing-research');
     expect(ids(searchSettings(entries.en, 'Meshy'))).toContain('apps#recommended-kit:game-dev');
     expect(ids(searchSettings(entries.en, '3d-retopology-uv'))).toContain('apps#recommended-kit:game-dev');
+    expect(ids(searchSettings(entries.en, 'Unity'))).toContain('apps#recommended-kit:game-dev');
+    expect(ids(searchSettings(entries.en, 'Blender'))).toContain('apps#recommended-kit:game-dev');
     expect(ids(searchSettings(entries['zh-TW'], '建議工具或情境'))).toContain('apps#recommended');
   });
 });

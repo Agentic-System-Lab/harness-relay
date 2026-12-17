@@ -5224,7 +5224,7 @@ export const en: Messages = {
         templates: 'team templates, manage team templates, team, teams, templates, preset, presets, new template, built-in',
         apps: 'common apps, connect, integrations, services, connectors',
         recommended:
-          'recommended, scenario, kits, skills, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, systematic, code-review, design-critique, decision-brief, meeting-followup, data, sql, bi, analytics, investing, earnings, memo, video, storyboard, edl, hr, recruiting, onboarding, performance, ticket, briefing, feynman, deck, wcag, nda, on-demand, presets',
+          'recommended, scenario, kits, skills, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, systematic, code-review, design-critique, decision-brief, meeting-followup, data, sql, bi, analytics, investing, earnings, memo, video, storyboard, edl, hr, recruiting, onboarding, performance, ticket, briefing, feynman, deck, wcag, nda, game, gamedev, 3d, modeling, retopology, uv, shader, unity, unreal, godot, blender, gltf, fbx, pbr, on-demand, presets',
         mail: 'email, inbox, send mail, password, Gmail, Outlook, IMAP, SMTP',
         calendar: 'events, schedule, meetings, iCloud, Google Calendar, Outlook, CalDAV',
         teams: 'Microsoft, channels, chat messages, PowerShell, Graph',

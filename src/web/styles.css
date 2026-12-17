@@ -7403,7 +7403,7 @@ details.sub summary {
   background: color-mix(in srgb, var(--ok, #16a34a) 15%, transparent);
   color: var(--ok, #15803d);
 }
-@media (max-width: 600px) {
+@media (max-width: 600px), (pointer: coarse) {
   .plan-rec-check,
   .plan-rec-actions button {
     min-height: 44px;
@@ -15600,6 +15600,8 @@ mark.side-follow-up-mark:focus-visible {
   .skill-preview-dialog.relay-dialog.wide {
     width: 100%;
   }
+}
+@media (max-width: 600px), (pointer: coarse) {
   .skill-preview-modes button,
   .skill-preview-footer button {
     min-height: 44px;

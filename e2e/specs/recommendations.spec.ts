@@ -185,6 +185,15 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await gameHit.click();
     await expect(section).toHaveAttribute('open', '');
     await expect(section.getByRole('combobox', { name: 'Workflow scenario' })).toHaveValue('game-dev');
+
+    // Regression: switching kits and applying after arriving via Settings search keeps the chosen kit and status notice.
+    await section.getByRole('combobox', { name: 'Workflow scenario' }).selectOption('finance-legal');
+    await section
+      .locator('.rec-row', { hasText: 'contract-redline' })
+      .getByRole('button', { name: 'Apply (on-demand)', exact: true })
+      .click();
+    await expect(section.getByRole('combobox', { name: 'Workflow scenario' })).toHaveValue('finance-legal');
+    await expect(section.locator('.recommended-notice')).toContainText('Applied 1');
   });
 
   test('starts collapsed once at least one recommended tool is already applied', async ({ page, relay }) => {
@@ -229,9 +238,18 @@ test.describe('recommended scenario tool kits in Settings', () => {
     page,
     relay,
   }) => {
-    // 1. Appears across all three creation flows when zero recommended tools are applied, preserving drafts on return.
+    // 1. Appears across all three creation flows when zero recommended tools are applied, preserving typed drafts on return.
+    await page.goto(`${relay.base}/#/new`);
+    await page.locator('#first-question').fill('Draft chat question to keep');
+    await expect(page.locator('.creation-kits-nudge')).toBeVisible();
+    await page.locator('.creation-kits-nudge').getByRole('link', { name: 'Pick scenario tool kits', exact: true }).click();
+    await expect(page).toHaveURL(/#\/settings\/apps$/);
+    await expect(page.locator('#recommended-tools')).toHaveAttribute('open', '');
+    await page.getByRole('link', { name: 'Return to new chat draft' }).first().click();
+    await expect(page).toHaveURL(/#\/new$/);
+    await expect(page.locator('#first-question')).toHaveValue('Draft chat question to keep');
+
     for (const { url, returnLabel } of [
-      { url: `${relay.base}/#/new`, returnLabel: 'Return to new chat draft' },
       { url: `${relay.base}/#/schedule`, returnLabel: 'Return to automation draft' },
       { url: `${relay.base}/#/new-project`, returnLabel: 'Return to new project draft' },
     ]) {

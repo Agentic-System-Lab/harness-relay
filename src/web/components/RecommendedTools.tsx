@@ -38,6 +38,7 @@ export function RecommendedTools({
   const t = useT();
   const r = t.tools.recommendations;
   const kitSelectId = useId();
+  const kitPanelTitleId = useId();
   const [view, setView] = useState<RecommendationsView | null>(null);
   const [selectedKit, setSelectedKit] = useState<ScenarioKitId>('engineering');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -50,13 +51,15 @@ export function RecommendedTools({
     if (onboarding) setShowOnboardingBanner(true);
   }, [onboarding]);
   const detailsRef = useRef<HTMLDetailsElement>(null);
-  const programmaticToggleRef = useRef(false);
+  const userToggleRef = useRef(false);
   const autoExpandedRef = useRef(false);
+  const requestedKit = selectedKitRequest?.kit;
+  const requestedKitKey = selectedKitRequest?.key;
   useEffect(() => {
-    if (!selectedKitRequest) return;
-    setSelectedKit(selectedKitRequest.kit);
+    if (!requestedKit || requestedKitKey === undefined) return;
+    setSelectedKit(requestedKit);
     setNotice('');
-  }, [selectedKitRequest]);
+  }, [requestedKit, requestedKitKey]);
   const aliveRef = useRef(true);
   const reqIdRef = useRef(0);
   const selfLibRef = useRef<ToolLibraryView | null>(null);
@@ -102,7 +105,6 @@ export function RecommendedTools({
     autoExpandedRef.current = true;
     const applied = view.items.filter((i) => i.status === 'on-demand' || i.status === 'always').length;
     if (shouldAutoExpandKits(applied, readKitsCollapsed()) && detailsRef.current && !detailsRef.current.open) {
-      programmaticToggleRef.current = true;
       detailsRef.current.open = true;
     }
   }, [autoExpand, view]);
@@ -207,14 +209,16 @@ export function RecommendedTools({
       className="card library-category recommended-tools"
       id={RECOMMENDED_TOOLS_ANCHOR}
       onToggle={(e) => {
-        if (programmaticToggleRef.current) {
-          programmaticToggleRef.current = false;
-          return;
-        }
+        if (!userToggleRef.current) return;
+        userToggleRef.current = false;
         writeKitsCollapsed(!e.currentTarget.open);
       }}
     >
-      <summary>
+      <summary
+        onClick={() => {
+          userToggleRef.current = true;
+        }}
+      >
         <h4>
           <span>{r.title}</span>
           {summaryMeta && <span className="muted small">{summaryMeta}</span>}
@@ -285,10 +289,10 @@ export function RecommendedTools({
               </select>
             </div>
             {activeKit && (
-              <div className="kit-panel" id={`kit-panel-${activeKit.id}`} role="region" aria-labelledby={kitSelectId}>
+              <div className="kit-panel" id={`kit-panel-${activeKit.id}`} role="region" aria-labelledby={kitPanelTitleId}>
                 <div className="kit-panel-head">
                   <div className="kit-panel-copy">
-                    <strong>{r.kits[activeKit.id].name}</strong>
+                    <strong id={kitPanelTitleId}>{r.kits[activeKit.id].name}</strong>
                     <p className="muted small">{r.kits[activeKit.id].summary}</p>
                   </div>
                   <div className="kit-panel-actions">

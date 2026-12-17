@@ -590,6 +590,9 @@
 }
 @media (pointer: coarse) {
   .kit-select,
+  .kit-panel-actions button,
+  .rec-row-actions button,
+  .rec-row-actions a.rec-link-button,
   .recommended-onboarding a.rec-link-button,
   .rec-suggest-button {
     min-height: 44px;
