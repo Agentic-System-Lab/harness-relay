@@ -420,17 +420,23 @@ test.describe('settings', () => {
   test("a CLI's executable path can be set, and a wrong one shows it as missing", async ({ page }) => {
     await page.goto(page.url().replace(/#.*$/, '#/settings/grok'));
     const card = page.locator('#settings-grok');
-    // Loaded first: the box shows the saved path once the settings come.
+    // The version can arrive before the settings, which populate the executable field and
+    // enable the account's Rename button. Typing sooner lets the saved path overwrite the edit.
     await expect(card.locator('.provider-head')).toContainText('v1.0.999');
-    await card.locator('summary', { hasText: 'Executable' }).click();
-    const bin = card.getByRole('textbox', { name: 'Executable' });
+    await expect(card.getByRole('button', { name: 'Rename', exact: true })).toBeEnabled();
+    const executable = card.locator('details.sub').filter({ has: page.locator('summary', { hasText: 'Executable' }) });
+    await executable.locator('summary').click();
+    const bin = executable.getByRole('textbox', { name: 'Executable' });
+    const save = executable.getByRole('button', { name: 'Save', exact: true });
     await bin.fill('/no/such/grok');
+    await expect(save).toBeEnabled();
     await bin.press('Enter');
     // The server looks for it again at that path (a process started): on a busy runner, more than a moment.
     await expect(card.locator('.provider-head .pill')).toHaveText('Not installed', { timeout: 30_000 });
     await expect(card).toContainText('/no/such/grok');
 
     await bin.fill('');
+    await expect(save).toBeEnabled();
     await bin.press('Enter');
     await expect(card.locator('.provider-head')).toContainText('v1.0.999');
   });

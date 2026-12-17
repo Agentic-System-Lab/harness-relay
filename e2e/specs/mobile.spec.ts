@@ -2534,6 +2534,9 @@ test.describe('on a phone', () => {
       await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
       await page.goto(`${relay.base}/#/new-project`);
       await page.reload();
+      // The scenario tip loads above the form and can move the summary during a tap.
+      const t = lang === 'en' ? en : zhTW;
+      await expect(page.getByRole('complementary', { name: t.tools.recommendations.title })).toBeVisible();
       const more = page.locator('details.chat-options.more-settings');
       const summary = more.locator('> summary');
       await expect(summary).toBeVisible();
