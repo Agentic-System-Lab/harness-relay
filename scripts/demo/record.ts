@@ -117,10 +117,16 @@ export async function record(opts: RecordOptions, base: string, log: Log): Promi
       await sleep(1200);
       mark('group-made', { group: L.groupName });
 
-      // Templates are where teams are designed: open one, under New chat's More settings. A built-in one
+      // Templates are where teams are designed: open one under Settings → Teams. A built-in one
       // opens at its summary (what the team does, who goes first); its members are a step back.
-      await moveClick('.new-chat-page details.chat-options > summary', { after: 500 });
-      await moveClick('.template-library > summary', { after: 500 });
+      await moveClick(page.locator('.sidebar').getByRole('link', { name: T.settings.title, exact: true }), { after: 500 });
+      await moveClick(
+        page
+          .getByRole('navigation', { name: T.settings.categoriesLabel })
+          .getByRole('link', { name: T.settings.categories.teams, exact: true }),
+        { after: 500 },
+      );
+      await page.locator('#settings-templates .preset-row').waitFor();
       await moveClick(page.locator('.preset-card', { hasText: L.template }).locator('.preset-main'), { after: 600 });
       const editor = page.locator('.modal.template-editor');
       await editor.waitFor();
@@ -131,10 +137,9 @@ export async function record(opts: RecordOptions, base: string, log: Log): Promi
       await sleep(1500);
       await dryShot('template-members');
       mark('template-shown', { template: L.template });
-      // Closed without a change: nothing is kept as a draft.
+      // Closed without a change: nothing is kept as a draft; return to New chat's draft.
       await moveClick(editor.getByRole('button', { name: T.common.close, exact: true }), { after: 700 });
-      await moveClick('.template-library > summary', { after: 300 });
-      await moveClick('.new-chat-page details.chat-options > summary', { after: 400 });
+      await moveClick(page.getByRole('link', { name: T.newChat.returnToDraft }), { after: 500 });
 
       // Send the first question from New chat. The dry run stops before submitting it. The team waits to
       // be confirmed (the recorder's browser keeps that choice), without lead review (off in every new chat).

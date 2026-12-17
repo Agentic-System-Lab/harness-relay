@@ -1,6 +1,6 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import type { ProviderModels, ProviderStatus, TeamPreset } from '../../shared/types';
+import type { Lang, ProviderModels, ProviderStatus, TeamPreset } from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { sectionId } from '../route';
@@ -30,19 +30,28 @@ export function TemplateLibrary({
   const [presets, setPresets] = useState<TeamPreset[]>();
   const [editing, setEditing] = useState<Editing | null>(null);
   const [error, setError] = useState('');
+  const loadedLang = useRef<Lang | undefined>(undefined);
   /** A template's editor closed with changes: kept, and offered here until it is saved or discarded. */
   const kept = useSyncExternalStore(templateDrafts.subscribe, templateDrafts.get);
 
-  // The built-in names and descriptions follow the current language.
+  // Close a portaled editor if the user leaves Settings → Teams (e.g. browser Back/Forward).
+  useEffect(() => {
+    if (!active) setEditing(null);
+  }, [active]);
+
+  // The built-in names and descriptions follow the current language. Revisiting Teams in the same
+  // language refreshes quietly in place without flashing a loading state.
   useEffect(() => {
     if (!active) return;
     let live = true;
     setError('');
-    setPresets(undefined);
+    if (loadedLang.current !== lang) setPresets(undefined);
     api
       .listPresets()
       .then((list) => {
-        if (live) setPresets(list);
+        if (!live) return;
+        loadedLang.current = lang;
+        setPresets(list);
       })
       .catch((e) => {
         if (live) setError(String(e.message ?? e));

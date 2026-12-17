@@ -555,13 +555,18 @@ test.describe('settings', () => {
 
   test('the language can be switched, and the choice is kept', async ({ page, relay }) => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    // Visiting Teams first loads English built-in templates; switching language refreshes them live without reload.
+    await openSettingsCategory(page, 'Teams');
+    await expect(page.locator('#settings-templates .preset-card', { hasText: 'Three-way debate' })).toBeVisible();
     await openSettingsCategory(page, 'Appearance');
     const languages = page.locator('#settings-language');
     await languages.getByRole('radio', { name: '繁體中文' }).click();
     await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
+    const nav = page.getByRole('navigation', { name: '設定分類' });
+    await nav.getByRole('link', { name: '團隊', exact: true }).click();
+    await expect(page.locator('#settings-templates .preset-card', { hasText: '三方辯論' })).toBeVisible();
     await page.reload();
     await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
-    const nav = page.getByRole('navigation', { name: '設定分類' });
     await expect(nav.getByRole('link')).toHaveText(['成員', '團隊', 'App 連線', '通知', '外觀', '進階']);
     await page.goto(relay.base + '/#/settings/backends');
     const title = page.locator('#settings-backends .section-title');
@@ -580,6 +585,8 @@ test.describe('settings', () => {
       'Appearance',
       'Advanced',
     ]);
+    await openSettingsCategory(page, 'Teams');
+    await expect(page.locator('#settings-templates .preset-card', { hasText: 'Three-way debate' })).toBeVisible();
     await page.goto(relay.base + '/#/settings/backends');
     await expect(title).toHaveAccessibleName('Model connections');
     await expect(backends.locator('.backend-keys > summary', { hasText: 'API keys for open-source members' })).toBeVisible();

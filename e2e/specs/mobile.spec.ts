@@ -2164,15 +2164,34 @@ test.describe('on a phone', () => {
     // 320px: an iPhone SE (1st generation), or a mini with Display Zoom, narrower than a 290px member card
     // and its margins; 280px: a foldable's cover screen, where English's "hand-offs / message" goes on a
     // line of its own.
+    // Seed a custom template so its top-right × delete button is verified for touch target size and clearance.
+    await relay.api('/api/presets', {
+      method: 'POST',
+      body: {
+        name: 'A long custom template name that must stay clear of delete',
+        description: 'Custom team to check coarse-pointer delete target and layout.',
+        agents: [{ name: 'Claude', provider: 'claude', role: 'Lead.' }],
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: '' },
+      },
+    });
     const widths = [320, 280];
     await page.getByRole('button', { name: 'Open menu' }).tap();
     await page.getByRole('link', { name: 'Settings', exact: true }).tap();
     await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Teams', exact: true }).tap();
     await expect(page.locator('#settings-templates .preset-row')).toBeVisible();
-    // Settings → Teams itself does not scroll sideways on narrow phones or tablets, and its controls keep touch targets.
+    const customCard = page.locator('#settings-templates .preset-card', { hasText: 'A long custom template name' });
+    await expect(customCard).toBeVisible();
+    // Settings → Teams itself does not scroll sideways on narrow phones or tablets, and its delete button keeps >= 44px touch targets without overlapping text.
     for (const width of [320, 280, 390, 768, 1024]) {
       await page.setViewportSize({ width, height: 640 });
       expect(await sideways('.settings-page'), `Settings → Teams at ${width}px`).toBeLessThanOrEqual(1);
+      const del = (await customCard.locator('.preset-delete').boundingBox())!;
+      const nameBox = (await customCard.locator('.preset-name').boundingBox())!;
+      const dotsBox = (await customCard.locator('.preset-dots').boundingBox())!;
+      expect(del.width, `delete width at ${width}px`).toBeGreaterThanOrEqual(44);
+      expect(del.height, `delete height at ${width}px`).toBeGreaterThanOrEqual(44);
+      expect(nameBox.x + nameBox.width, `name clears delete at ${width}px`).toBeLessThanOrEqual(del.x + 1);
+      expect(dotsBox.x + dotsBox.width, `dots clear delete at ${width}px`).toBeLessThanOrEqual(del.x + 1);
     }
     await page.setViewportSize(viewport);
     // A relay template: its rules have the hand-off limit, a number box with its unit.
