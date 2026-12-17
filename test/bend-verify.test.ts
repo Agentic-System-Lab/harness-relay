@@ -34,6 +34,7 @@ import {
   canApplyPlanRecommendation,
   canAttachOnDemandTool,
   canAutoInstallCli,
+  canAutoProceedPlan,
   canEditLibrarySkill,
   canHandCatalogMcpToAgent,
   canInstallRecommendedCli,
@@ -41,6 +42,7 @@ import {
   canProposeRecommendation,
   canRemoveRecommendedCli,
   mayOverwriteExistingSkill,
+  shouldPauseForPlanRecommendations,
 } from '../src/shared/recommendedTools';
 import {
   CHECK_LIMITS,
@@ -1976,6 +1978,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const NEED: Record<string, string> = {
       approval: 'NeedApproval',
       confirm: 'NeedConfirm',
+      tools: 'NeedTools',
       answer: 'NeedAnswer',
       blocked: 'NeedBlocked',
       handback: 'NeedHandBack',
@@ -1983,14 +1986,17 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const bools = [false, true];
     for (const waiting of bools)
       for (const confirmTeam of bools)
-        for (const running of bools)
-          for (const asking of bools)
-            for (const blocked of bools)
-              for (const handedBack of bools) {
-                const model = featMod.needs_of!(waiting, confirmTeam, running, asking, blocked, handedBack) as { $: string };
-                const need = needsOf({ waiting, confirmTeam, running, asking, blocked, handedBack });
-                expect(need ? NEED[need] : 'NeedNone').toBe(model.$);
-              }
+        for (const confirmTools of bools)
+          for (const running of bools)
+            for (const asking of bools)
+              for (const blocked of bools)
+                for (const handedBack of bools) {
+                  const model = featMod.needs_of!(waiting, confirmTeam, confirmTools, running, asking, blocked, handedBack) as {
+                    $: string;
+                  };
+                  const need = needsOf({ waiting, confirmTeam, confirmTools, running, asking, blocked, handedBack });
+                  expect(need ? NEED[need] : 'NeedNone').toBe(model.$);
+                }
 
     // What may start the team while the chat is handed back: by each message's origin, as the gates read it.
     const orchMod = await load('orchestrator');
@@ -2255,14 +2261,16 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(fallback.perm.$).toBe('ReadOnly');
     expect(fallback.approvals.$).toBe('Deny');
     expect((featMod.alert_transition!(false, false, true, { $: 'EndStopped' }) as { $: string }).$).toBe('AlertNone');
-    for (const asking of [true, false]) {
-      for (const handedBack of [true, false]) {
-        // A need the first list already shows: a question, or a chat Relay handed back at one of its limits.
-        const actual = alertFor(undefined, { running: false, asking, handedBack });
-        const need = featMod.needs_of!(false, false, false, asking, false, handedBack) as { $: string };
-        expect((featMod.alert_transition!(true, need.$ !== 'NeedNone', false, { $: 'EndNone' }) as { $: string }).$).toBe(
-          actual === 'answer' || actual === 'handback' ? 'AlertNeed' : 'AlertNone',
-        );
+    for (const confirmTools of [true, false]) {
+      for (const asking of [true, false]) {
+        for (const handedBack of [true, false]) {
+          // A need the first list already shows: suggested tools, a question, or a chat Relay handed back at one of its limits.
+          const actual = alertFor(undefined, { running: false, confirmTools, asking, handedBack });
+          const need = featMod.needs_of!(false, false, confirmTools, false, asking, false, handedBack) as { $: string };
+          expect((featMod.alert_transition!(true, need.$ !== 'NeedNone', false, { $: 'EndNone' }) as { $: string }).$).toBe(
+            actual === 'tools' || actual === 'answer' || actual === 'handback' ? 'AlertNeed' : 'AlertNone',
+          );
+        }
       }
     }
     expect(featMod.can_publish_app!(false, true, true)).toBe(false);
@@ -4437,37 +4445,41 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const bools = [false, true] as const;
     for (const waiting of bools)
       for (const confirmTeam of bools)
-        for (const running of bools)
-          for (const asking of bools)
-            for (const blocked of bools)
-              for (const handedBack of bools)
-                for (const unseen of bools)
-                  for (const [lastStatus, lastTag] of lastReplies) {
-                    const conv: ConversationSummary = {
-                      id: 'c1',
-                      title: 'Thread',
-                      createdAt: 100,
-                      updatedAt: 200,
-                      agents: [],
-                      running,
-                      ...(waiting ? { waiting: true } : {}),
-                      ...(confirmTeam ? { confirmTeam: true } : {}),
-                      ...(asking ? { asking: true } : {}),
-                      ...(blocked ? { blocked: true } : {}),
-                      ...(handedBack ? { handedBack: true } : {}),
-                      ...(lastStatus ? { lastStatus } : {}),
-                    };
-                    const seenAt = unseen ? 100 : 200;
-                    const bucket = searchThreadBucket(conv, seenAt);
-                    const bend = tagOf(
-                      focus.search_thread_section!(waiting, confirmTeam, running, asking, blocked, handedBack, unseen, { $: lastTag }),
-                    );
-                    expect(sectionTag(bucket?.key)).toBe(bend);
-                    // Disjointness & completeness in searchThreadSections(): appears in at most one section, matching bucket.
-                    const sections = searchThreadSections([conv], { [conv.id]: seenAt });
-                    const appearances = sections.flatMap((s) => s.items.map((item) => s.key));
-                    expect(appearances).toEqual(bucket ? [bucket.key] : []);
-                  }
+        for (const confirmTools of bools)
+          for (const running of bools)
+            for (const asking of bools)
+              for (const blocked of bools)
+                for (const handedBack of bools)
+                  for (const unseen of bools)
+                    for (const [lastStatus, lastTag] of lastReplies) {
+                      const conv: ConversationSummary = {
+                        id: 'c1',
+                        title: 'Thread',
+                        createdAt: 100,
+                        updatedAt: 200,
+                        agents: [],
+                        running,
+                        ...(waiting ? { waiting: true } : {}),
+                        ...(confirmTeam ? { confirmTeam: true } : {}),
+                        ...(confirmTools ? { confirmTools: true } : {}),
+                        ...(asking ? { asking: true } : {}),
+                        ...(blocked ? { blocked: true } : {}),
+                        ...(handedBack ? { handedBack: true } : {}),
+                        ...(lastStatus ? { lastStatus } : {}),
+                      };
+                      const seenAt = unseen ? 100 : 200;
+                      const bucket = searchThreadBucket(conv, seenAt);
+                      const bend = tagOf(
+                        focus.search_thread_section!(waiting, confirmTeam, confirmTools, running, asking, blocked, handedBack, unseen, {
+                          $: lastTag,
+                        }),
+                      );
+                      expect(sectionTag(bucket?.key)).toBe(bend);
+                      // Disjointness & completeness in searchThreadSections(): appears in at most one section, matching bucket.
+                      const sections = searchThreadSections([conv], { [conv.id]: seenAt });
+                      const appearances = sections.flatMap((s) => s.items.map((item) => s.key));
+                      expect(appearances).toEqual(bucket ? [bucket.key] : []);
+                    }
   });
 
   it('cross-checks isolated side follow-up permissions, start gate, isolation, and share filtering against features.bend', async () => {
@@ -4782,6 +4794,16 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 JSON.stringify({ inCat, onPlan, disabled, userSel, autoC }),
               ).toBe(featMod.rec_can_apply_on_plan!(inCat, onPlan, disabled, userSel, autoC));
             }
+    for (const autoC of bools)
+      for (const hasRecs of bools)
+        for (const forSched of bools) {
+          expect(shouldPauseForPlanRecommendations(autoC, hasRecs, forSched), JSON.stringify({ autoC, hasRecs, forSched })).toBe(
+            featMod.rec_should_pause_for_tools!(autoC, hasRecs, forSched),
+          );
+          expect(canAutoProceedPlan(autoC, hasRecs, forSched), JSON.stringify({ autoC, hasRecs, forSched })).toBe(
+            featMod.rec_can_auto_proceed_plan!(autoC, hasRecs, forSched),
+          );
+        }
     for (const exists of bools) {
       expect(mayOverwriteExistingSkill(exists), `exists=${exists}`).toBe(featMod.rec_may_overwrite_skill!(exists));
     }

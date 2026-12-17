@@ -2091,6 +2091,24 @@ export function canApplyPlanRecommendation(
 }
 
 /**
+ * Whether an auto-confirmed chat plan must pause before running the team to wait for the user's
+ * explicit decision on recommended tools (never silently skipping or auto-continuing past unapplied
+ * tool suggestions on a chat turn).
+ */
+export function shouldPauseForPlanRecommendations(autoConfirm: boolean, hasRecommendedTools: boolean, forSchedule: boolean): boolean {
+  return autoConfirm && hasRecommendedTools && !forSchedule;
+}
+
+/**
+ * Whether a ready team plan may immediately start answering without waiting for a user click:
+ * only when `autoConfirm` is enabled, it is not a schedule-only design, AND there are no unapplied
+ * recommended tools waiting for the user's decision.
+ */
+export function canAutoProceedPlan(autoConfirm: boolean, hasRecommendedTools: boolean, forSchedule: boolean): boolean {
+  return autoConfirm && !hasRecommendedTools && !forSchedule;
+}
+
+/**
  * Whether materializing a bundled offline skill may overwrite an existing SKILL.md on disk.
  * Never: Harness Relay performs no automatic upgrades and never overwrites user-customized skills.
  */

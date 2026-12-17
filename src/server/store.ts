@@ -128,7 +128,7 @@ import {
   taskCardEvidenceKindFor,
   approvalsOf,
   cwdSettings,
-  pendingPlan,
+  pendingRecommendedTools,
   type ScheduleTrigger,
 } from '../shared/types';
 import { byAge, families, familyOf, type FamilyMember } from '../shared/family';
@@ -1717,10 +1717,17 @@ export class Store {
       .all(JSON.stringify(HAND_BACK_REASONS)) as { conversation_id: string; reason: HandBackReason; undone: unknown }[]) {
       handedBackReasons.set(r.conversation_id, { reason: r.reason, undone: r.undone });
     }
-    // Team designs waiting for the user's confirmation (JSON.stringify writes the flag this way).
+    // Team designs waiting for the user's confirmation or recommended tool decision (JSON.stringify writes the flags this way).
     const confirming = new Set(
       (
         this.db.prepare(`SELECT DISTINCT conversation_id FROM messages WHERE plan LIKE '%"awaitingConfirmation":true%'`).all() as {
+          conversation_id: string;
+        }[]
+      ).map((r) => r.conversation_id),
+    );
+    const confirmingTools = new Set(
+      (
+        this.db.prepare(`SELECT DISTINCT conversation_id FROM messages WHERE plan LIKE '%"awaitingTools":true%'`).all() as {
           conversation_id: string;
         }[]
       ).map((r) => r.conversation_id),
@@ -1772,7 +1779,10 @@ export class Store {
           running: running(r.id),
           ...((live ? live.queue?.length : r.queued) ? { hasQueuedMessages: true } : {}),
           ...(waiting(r.id) ? { waiting: true } : {}),
-          ...((live ? pendingPlan(live.messages) : confirming.has(r.id)) ? { confirmTeam: true } : {}),
+          ...((live ? live.messages.some((m) => m.plan?.status === 'ready' && m.plan.awaitingConfirmation) : confirming.has(r.id))
+            ? { confirmTeam: true }
+            : {}),
+          ...((live ? pendingRecommendedTools(live.messages) : confirmingTools.has(r.id)) ? { confirmTools: true } : {}),
           ...((live ? live.pause : r.asking) ? { asking: true } : {}),
           ...(backReason ? { handedBack: true, handBackReason: backReason } : {}),
           ...(reviewUndone ? { reviewUndone } : {}),

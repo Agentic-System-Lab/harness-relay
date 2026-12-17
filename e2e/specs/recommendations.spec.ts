@@ -461,7 +461,7 @@ test.describe('recommended scenario tool kits in Settings', () => {
 });
 
 test.describe('Auto Team dynamic tool recommendations and on-demand auto-attach', () => {
-  test('lets the user tick/untick recommended tools on the plan card and only installs checked ones on confirm', async ({
+  test('renders recommended tools outside the team design card, lets the user tick/untick them, and only installs checked ones on confirm', async ({
     page,
     relay,
   }) => {
@@ -471,16 +471,18 @@ test.describe('Auto Team dynamic tool recommendations and on-demand auto-attach'
 
     const card = await proposedTeam(page);
     await expect(card).toBeVisible({ timeout: DESIGN_MS });
-    const recBlock = card.locator('.plan-recommendations');
-    await expect(recBlock).toBeVisible();
-    await expect(recBlock).toContainText('Recommended tools for this task');
+    // Recommended tools render as a standalone card OUTSIDE .plan-card so folding the team design never hides them.
+    await expect(card.locator('.plan-recommendations')).toHaveCount(0);
+    const recCard = page.locator('.plan-recommendations-card');
+    await expect(recCard).toBeVisible();
+    await expect(recCard).toContainText('Recommended tools for this task');
 
-    // Both zero-config items start checked; preview the proposed skill right from the plan card before confirming.
-    const redlineBox = recBlock.getByRole('checkbox', { name: /contract-redline/ });
-    const context7Box = recBlock.getByRole('checkbox', { name: /Context7/ });
+    // Both zero-config items start checked; preview the proposed skill right from the standalone card before confirming.
+    const redlineBox = recCard.getByRole('checkbox', { name: /contract-redline/ });
+    const context7Box = recCard.getByRole('checkbox', { name: /Context7/ });
     await expect(redlineBox).toBeChecked();
     await expect(context7Box).toBeChecked();
-    await recBlock.getByRole('button', { name: 'Preview', exact: true }).click();
+    await recCard.getByRole('button', { name: 'Preview', exact: true }).click();
     await expect(page.getByRole('dialog')).toContainText('Contract Playbook Review & Redline');
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toBeHidden();
@@ -489,6 +491,11 @@ test.describe('Auto Team dynamic tool recommendations and on-demand auto-attach'
     await card.getByRole('button', { name: 'Confirm team', exact: true }).click();
     const reply = await finishedReply(page, 'Claude');
     await settled(relay, id);
+
+    // Team design folds into one line, while the applied recommended tool card stays visible outside it.
+    await expect(page.locator('.plan-card.plan-folded')).toBeVisible();
+    await expect(recCard).toBeVisible();
+    await expect(recCard).toContainText('Applied (on-demand)');
 
     // Claude actually received and read the newly applied bundled skill!
     await expect(reply).toContainText('I read the skill contract-redline: “# Contract Playbook Review & Redline”.');
@@ -499,7 +506,7 @@ test.describe('Auto Team dynamic tool recommendations and on-demand auto-attach'
     expect(lib.mcpServers.some((m) => m.name === 'context7')).toBe(false);
   });
 
-  test('attaches already-applied on-demand tools per task while leaving unrelated chats clean, and never silently installs on autoConfirm', async ({
+  test('pauses autoConfirm outside the folded team card until user decides, notifies inbox/sidebar/project board, and attaches on-demand tools cleanly', async ({
     page,
     relay,
   }) => {
@@ -509,39 +516,103 @@ test.describe('Auto Team dynamic tool recommendations and on-demand auto-attach'
       body: { itemIds: ['skill:root-cause-debug'], mode: 'on-demand' },
     });
 
-    // 1. An unrelated autoConfirm chat does NOT receive the on-demand skill, and does NOT silently install a proposed catalog tool!
+    // 1. Even on autoConfirm, when the lead recommends unapplied tools, the team design folds, the standalone
+    //    decision card appears OUTSIDE it, the team pauses (never auto-continuing or silently installing),
+    //    and notifications + sidebar + project "For me to handle" surface the pending tool decision!
     const id1 = await startChat(page, 'Quick note e2e:team=claude e2e:recommend=skill:incident-triage e2e:skills', {
       autoConfirm: true,
     });
-    const reply1 = await finishedReply(page, 'Claude');
-    await settled(relay, id1);
-    await expect(reply1).toContainText('I was given no skills.');
 
-    // Verify incident-triage was NOT silently installed by autoConfirm.
+    // Team design card is already folded, and recommended tools appear outside it as a decision card.
+    const recCard = page.locator('.plan-recommendations-card.decision-card');
+    await expect(recCard).toBeVisible({ timeout: DESIGN_MS });
+    await expect(page.locator('.plan-card.plan-folded')).toBeVisible();
+    await expect(page.locator('.plan-card .plan-recommendations')).toHaveCount(0);
+    await expect(recCard).toContainText('Needs your decision');
+    await expect(recCard).toContainText('incident-triage');
+
+    // Team has NOT auto-continued (no agent reply yet) and incident-triage was NOT silently installed.
+    await page.waitForTimeout(400);
+    await expect(page.locator('.msg-agent')).toHaveCount(0);
     const libBefore = await relay.api<ToolLibraryView>('/api/tools');
     expect(libBefore.skills.some((s) => s.name === 'incident-triage')).toBe(false);
 
-    // User can unfold the auto-confirmed plan card and click Apply (on-demand) explicitly.
-    await page.getByRole('button', { name: 'View team', exact: true }).click();
-    const recBlock = page.locator('.plan-recommendations');
-    await expect(recBlock).toContainText('incident-triage');
-    await recBlock.getByRole('button', { name: 'Apply (on-demand)', exact: true }).click();
-    await expect(recBlock).toContainText('Applied (on-demand)');
+    // Sidebar status and Notification Inbox record the `tools` notification.
+    await expect(page.locator('.conv-status.tools')).toContainText('Review tools');
+    await expect
+      .poll(async () => {
+        const items = await relay.api<{ conversationId?: string; kind: string; text?: string }[]>('/api/notifications');
+        return items.find((n) => n.conversationId === id1 && n.kind === 'tools');
+      })
+      .toMatchObject({ kind: 'tools', text: expect.stringContaining('incident-triage') });
 
-    const libAfter = await relay.api<ToolLibraryView>('/api/tools');
-    expect(libAfter.skills.some((s) => s.name === 'incident-triage' && s.onDemand)).toBe(true);
-
-    // 2. A chat where the lead agent attaches on-demand skill:root-cause-debug delivers it straight to Claude!
-    const id2 = await startChat(page, 'Debug this crash e2e:team=claude e2e:attachtools=skill:root-cause-debug e2e:skills', {
-      autoConfirm: false,
+    // Moving this chat into a project also surfaces it in the project board's "For me to handle".
+    const group = await relay.api<{ id: string }>('/api/groups', {
+      method: 'POST',
+      body: { name: 'Tools Project' },
     });
-    const card2 = await proposedTeam(page);
-    await expect(card2).toBeVisible({ timeout: DESIGN_MS });
-    await expect(card2.locator('.plan-attached-tool')).toContainText('skill:root-cause-debug');
-    await card2.getByRole('button', { name: 'Confirm team', exact: true }).click();
+    await relay.api(`/api/groups/${group.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Check pending tools decision' },
+    });
+    await relay.api(`/api/conversations/${id1}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+    await page.goto(`${relay.base}/#/task/${group.id}`);
+    const pendingBox = page.locator('.project-pending');
+    await expect(pendingBox).toContainText('Review tools');
+    await pendingBox.getByRole('link', { name: /Review tools/ }).click();
+    await expect(recCard).toBeVisible();
+
+    // Responsive check across phone/tablet/desktop viewports: zero horizontal overflow and >= 44px touch targets on narrow screens.
+    for (const viewport of [
+      { width: 320, height: 780 },
+      { width: 390, height: 844 },
+      { width: 768, height: 1024 },
+      { width: 1280, height: 900 },
+    ]) {
+      await page.setViewportSize(viewport);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(1);
+      if (viewport.width <= 600) {
+        const btnBox = await recCard.locator('.plan-recommendations-footer button').first().boundingBox();
+        expect(btnBox!.height).toBeGreaterThanOrEqual(44);
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+
+    // Clicking "Skip & start" starts the team WITHOUT installing incident-triage and without leaking root-cause-debug.
+    await recCard.getByRole('button', { name: 'Skip & start', exact: true }).click();
+    const reply1 = await finishedReply(page, 'Claude');
+    await settled(relay, id1);
+    await expect(reply1).toContainText('I was given no skills.');
+    const libAfterSkip = await relay.api<ToolLibraryView>('/api/tools');
+    expect(libAfterSkip.skills.some((s) => s.name === 'incident-triage')).toBe(false);
+
+    // 2. On another autoConfirm chat with recommended tools, clicking "Apply selected & start" installs the checked
+    //    skill on demand and immediately delivers it to Claude on the very first turn!
+    const id2 = await startChat(page, 'Triage this outage e2e:team=claude e2e:recommend=skill:incident-triage e2e:skills', {
+      autoConfirm: true,
+    });
+    const recCard2 = page.locator('.plan-recommendations-card.decision-card');
+    await expect(recCard2).toBeVisible({ timeout: DESIGN_MS });
+    await expect(page.locator('.msg-agent')).toHaveCount(0);
+    await recCard2.getByRole('button', { name: 'Apply selected & start', exact: true }).click();
     const reply2 = await finishedReply(page, 'Claude');
     await settled(relay, id2);
-    await expect(reply2).toContainText('I read the skill root-cause-debug: “# Root-Cause Debugging”.');
+    await expect(reply2).toContainText('I read the skill incident-triage');
+    const libAfterApply = await relay.api<ToolLibraryView>('/api/tools');
+    expect(libAfterApply.skills.some((s) => s.name === 'incident-triage' && s.onDemand)).toBe(true);
+
+    // 3. A chat where the lead agent attaches already-applied on-demand skill:root-cause-debug delivers it straight to Claude!
+    const id3 = await startChat(page, 'Debug this crash e2e:team=claude e2e:attachtools=skill:root-cause-debug e2e:skills', {
+      autoConfirm: false,
+    });
+    const card3 = await proposedTeam(page);
+    await expect(card3).toBeVisible({ timeout: DESIGN_MS });
+    await expect(card3.locator('.plan-attached-tool')).toContainText('skill:root-cause-debug');
+    await card3.getByRole('button', { name: 'Confirm team', exact: true }).click();
+    const reply3 = await finishedReply(page, 'Claude');
+    await settled(relay, id3);
+    await expect(reply3).toContainText('I read the skill root-cause-debug: “# Root-Cause Debugging”.');
   });
 
   test('Suggest a tool or kit opens Tell us what is not working switched directly to the Idea tab', async ({ page, relay }) => {

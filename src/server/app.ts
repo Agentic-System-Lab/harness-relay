@@ -4674,6 +4674,23 @@ export function createApp({
     return c.json({ ok: true });
   });
 
+  // Resolve a plan paused on recommended tools (autoConfirm + unapplied suggestions): apply selected and start the team.
+  app.post('/api/conversations/:id/messages/:messageId/recommendations/resolve', async (c) => {
+    const rawText = await c.req.text();
+    let parsed: unknown;
+    if (rawText.trim()) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        throw new HttpError(400, 'Invalid JSON body');
+      }
+    }
+    const { applyRecommendations } = validateConfirmPlanBody(parsed);
+    const ready = applyRecommendations?.length ? await recommendationReadiness() : undefined;
+    const res = orchestrator.resolvePlanRecommendations(c.req.param('id'), c.req.param('messageId'), applyRecommendations, ready);
+    return c.json(res);
+  });
+
   // Apply recommended tools from an already-confirmed (or auto-confirmed) team plan for subsequent turns.
   app.post('/api/conversations/:id/messages/:messageId/recommendations/apply', async (c) => {
     const b = await body<{ itemIds?: unknown }>(c);

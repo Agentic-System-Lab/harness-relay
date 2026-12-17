@@ -91,11 +91,16 @@ export function taskThreads(conversations: readonly ConversationSummary[], group
  * What a thread waits for the user to do: an approval, a team to confirm, a question, a tracked goal held up,
  * a team Harness Relay stopped at one of its limits and handed back.
  */
-export type TaskDecision = Extract<ConvStatus, 'waiting' | 'confirm' | 'answer' | 'blocked' | 'handback'>;
+export type TaskDecision = Extract<ConvStatus, 'waiting' | 'confirm' | 'tools' | 'answer' | 'blocked' | 'handback'>;
 
 /** The decision a thread waits for, as its row and the sidebar say it (`convStatus()`), or none. */
 export function taskDecision(status: ConvStatus | undefined): TaskDecision | undefined {
-  return status === 'waiting' || status === 'confirm' || status === 'answer' || status === 'blocked' || status === 'handback'
+  return status === 'waiting' ||
+    status === 'confirm' ||
+    status === 'tools' ||
+    status === 'answer' ||
+    status === 'blocked' ||
+    status === 'handback'
     ? status
     : undefined;
 }

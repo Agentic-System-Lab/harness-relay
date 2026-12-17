@@ -276,7 +276,7 @@ export function pendingPinTime(conversations: ConversationSummary[], pins: Pendi
 }
 
 /** Most urgent first. */
-const URGENCY: ConvStatus[] = ['waiting', 'confirm', 'answer', 'blocked', 'handback', 'running', 'error', 'unread'];
+const URGENCY: ConvStatus[] = ['waiting', 'confirm', 'tools', 'answer', 'blocked', 'handback', 'running', 'error', 'unread'];
 
 /** What a collapsed group shows about its conversations: the most urgent of their states. */
 export function groupStatus(conversations: ConversationSummary[], seen: Record<string, number>): ConvStatus | undefined {
@@ -306,7 +306,7 @@ const SEARCH_SECTION_ORDER: readonly SearchThreadSectionKey[] = ['needsReply', '
 
 /**
  * Which quick-switch section of the search dialog a conversation belongs to before typing a query:
- * - `needsReply`: needs the user (`waiting`, `confirm`, `answer`, `blocked`, `handback`)
+ * - `needsReply`: needs the user (`waiting`, `confirm`, `tools`, `answer`, `blocked`, `handback`)
  * - `unread`: finished with a new reply or error not yet opened (`unread`, `error`)
  * - `running`: agents are currently replying (`running`)
  * Idle, already-seen conversations return undefined. Each conversation belongs to at most one section,

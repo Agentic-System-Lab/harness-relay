@@ -6,6 +6,7 @@ import {
   cwdsOf,
   effectiveMemberPermission,
   pendingPlan,
+  pendingRecommendedTools,
   permissionLevel,
   PREVIEW_NOT_READY,
   type AppPreviewRequest,
@@ -80,7 +81,7 @@ import { chatProjectFolder, offersChatReadNow } from '../taskGroups';
 import { useI18n, useT } from '../i18n';
 import { refreshLimits, useLimits } from '../limits';
 import { hashFor } from '../route';
-import { replyElementId, revealMessage } from '../review';
+import { planToolsElementId, replyElementId, revealMessage } from '../review';
 import {
   browserStorage,
   digestBefore,
@@ -1316,6 +1317,18 @@ export function ChatView({
     }
   }, []);
 
+  const onResolvePlanRec = useCallback(async (messageId: string, applyRecommendations?: string[]) => {
+    const c = convRef.current;
+    if (!c) return;
+    try {
+      setError('');
+      await api.resolvePlanRecommendations(c.id, messageId, applyRecommendations);
+      onChangedRef.current(); // the sidebar stops asking
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, []);
+
   const onApplyPlanRec = useCallback(async (messageId: string, itemIds: string[]) => {
     const c = convRef.current;
     if (!c) return;
@@ -1635,7 +1648,12 @@ export function ChatView({
 
   // The cards waiting for the user's decision, and whether one is on screen: the reminder above the
   // message box goes back to them, and stays neutral while one shows (the card has the colour then).
-  const decisions = useMemo(() => (state.conv ? waitingDecisions(state.conv.messages) : []), [state.conv]);
+  const decisions = useMemo(() => {
+    if (!state.conv) return [];
+    const base = waitingDecisions(state.conv.messages);
+    const toolsPlan = pendingRecommendedTools(state.conv.messages);
+    return toolsPlan ? [...base, { anchor: planToolsElementId(toolsPlan.id), agent: '', handover: false }] : base;
+  }, [state.conv]);
   const decisionInView = useAnyInView(decisions.map((d) => d.anchor).join(' '));
 
   // Still at work after 10 seconds (8.8, 9.3): a line says so; the message box stays usable.
@@ -1680,7 +1698,7 @@ export function ChatView({
   // Approval requests still waiting for an answer (only while the agent's turn is running), but those
   // the lead agent still reviews ("Approve for me"): they wait for nobody yet. And the browser handed to
   // the user (`browser_hand_over`), waiting for them to take it over.
-  const pending = decisions.filter((d) => !d.anchor.startsWith('outbox-'));
+  const pending = decisions.filter((d) => !d.anchor.startsWith('outbox-') && !d.anchor.startsWith('plan-tools-'));
   /** Back to the first card that waits for the user: centred, and focused for the keyboard. */
   const toDecision = () => {
     const el = decisions[0] && document.getElementById(decisions[0].anchor);
@@ -1694,7 +1712,8 @@ export function ChatView({
   const hasUserMessage = conv.messages.some((m) => m.author.kind === 'user');
   const waitingForTeam = autoTeam && conv.agents.length === 0;
   const task = taskGroup ? { group: taskGroup, purpose: listed?.taskPurpose } : undefined;
-  // The lead agent's team design waits for the user: once they confirm it, the team answers.
+  // The lead agent's team design (or its standalone recommended tools card) waits for the user before the team answers.
+  const awaitingTools = Boolean(pendingRecommendedTools(conv.messages));
   const awaitingConfirm = Boolean(pendingPlan(conv.messages));
   // An active hand-back note whose pending project messages can be processed directly from the chat.
   const activeHandBack = handBackNote(conv.messages);
@@ -2242,6 +2261,7 @@ export function ChatView({
                 worktreesKey={resultWorktrees}
                 onResend={onResend}
                 onConfirmPlan={onConfirmPlan}
+                onResolvePlanRec={onResolvePlanRec}
                 onApplyPlanRec={onApplyPlanRec}
                 onDismissPlanRec={onDismissPlanRec}
                 onDeclinePlan={onDeclinePlan}
@@ -2425,7 +2445,19 @@ export function ChatView({
         )}
         <QueueTray
           queue={conv.queue ?? []}
-          state={awaitingConfirm || designing ? 'confirm' : reviewing ? 'review' : running ? 'busy' : checksHeld ? 'checks' : 'stopped'}
+          state={
+            awaitingTools
+              ? 'tools'
+              : awaitingConfirm || designing
+                ? 'confirm'
+                : reviewing
+                  ? 'review'
+                  : running
+                    ? 'busy'
+                    : checksHeld
+                      ? 'checks'
+                      : 'stopped'
+          }
           onSendNow={() => send('', [], sendsStop(true, { running, locked: awaitingConfirm || designing, reviewing }))}
           onWithdraw={withdraw}
         />
@@ -2443,6 +2475,7 @@ export function ChatView({
           held={held}
           canContinue={hasUserMessage}
           locked={awaitingConfirm || designing}
+          awaitingTools={awaitingTools}
           reviewing={reviewing}
           steering={Boolean(conv.settings.steer)}
           skipQuestion={questions.length > 0}
@@ -2459,23 +2492,25 @@ export function ChatView({
                 : t.chat.placeholderHeld
               : designing
                 ? t.chat.placeholderDesigning
-                : awaitingConfirm
-                  ? t.chat.placeholderConfirm
-                  : questions.length > 0
-                    ? t.chat.placeholderAnswer(askers)
-                    : reviewing
-                      ? t.chat.placeholderReviewing
-                      : running
-                        ? conv.settings.steer
-                          ? t.chat.placeholderSteer
-                          : t.chat.placeholderBusy
-                        : waitingForTeam
-                          ? t.chat.placeholderAuto
-                          : autoTeam
-                            ? t.chat.placeholderNext
-                            : conv.settings.mode === 'relay' && conv.agents[0]
-                              ? t.chat.placeholderRelay(conv.agents[0].name)
-                              : t.chat.placeholder
+                : awaitingTools
+                  ? t.chat.placeholderTools
+                  : awaitingConfirm
+                    ? t.chat.placeholderConfirm
+                    : questions.length > 0
+                      ? t.chat.placeholderAnswer(askers)
+                      : reviewing
+                        ? t.chat.placeholderReviewing
+                        : running
+                          ? conv.settings.steer
+                            ? t.chat.placeholderSteer
+                            : t.chat.placeholderBusy
+                          : waitingForTeam
+                            ? t.chat.placeholderAuto
+                            : autoTeam
+                              ? t.chat.placeholderNext
+                              : conv.settings.mode === 'relay' && conv.agents[0]
+                                ? t.chat.placeholderRelay(conv.agents[0].name)
+                                : t.chat.placeholder
           }
           onSend={send}
           loadSkills={loadSkills}

@@ -712,6 +712,7 @@ const zhTW = {
     error: (agent?: string) => (agent ? `${agent} 出錯了` : '回覆出錯了'),
     approval: (agent?: string) => (agent ? `${agent} 需要你決定` : '有成員需要你決定'),
     confirm: (_agent?: string) => '首席成員設計好團隊了，等你確認',
+    tools: (_agent?: string) => '首席成員建議搭配工具，等你決定',
     answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
     blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
     handback: (_agent?: string, reason?: HandBackReason): string =>
@@ -2621,6 +2622,7 @@ const en: ServerMessages = {
     error: (agent?: string) => (agent ? `${agent} ran into an error` : 'The reply ran into an error'),
     approval: (agent?: string) => (agent ? `${agent} needs your decision` : 'A member needs your decision'),
     confirm: (_agent?: string) => "The lead member's team is ready for you to confirm",
+    tools: (_agent?: string) => 'The lead member suggested tools for this task',
     answer: (agent?: string) => (agent ? `${agent} asked you something` : 'A member asked you something'),
     blocked: (agent?: string) =>
       agent ? `${agent} says the goal is held up and needs you` : "An automation's goal is held up and needs you",

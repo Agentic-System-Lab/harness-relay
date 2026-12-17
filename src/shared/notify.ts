@@ -6,19 +6,20 @@ import { splitAsk } from './ask';
 import { handBackNote, handBackOf } from './handBack';
 import { linkWords } from './links';
 import { stepsOfMessage } from './steps';
-import type {
-  AlertKind,
-  AlertPrefs,
-  ChatMessage,
-  Conversation,
-  ConversationSummary,
-  HandBackReason,
-  ProjectAdjustment,
-  ProjectAdjustmentPlan,
+import {
+  pendingRecommendedTools,
+  type AlertKind,
+  type AlertPrefs,
+  type ChatMessage,
+  type Conversation,
+  type ConversationSummary,
+  type HandBackReason,
+  type ProjectAdjustment,
+  type ProjectAdjustmentPlan,
 } from './types';
 
 /** The kinds that need the user, in the order the sidebar puts them. */
-export const NEEDS_KINDS: readonly AlertKind[] = ['approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments', 'auth'];
+export const NEEDS_KINDS: readonly AlertKind[] = ['approval', 'confirm', 'tools', 'answer', 'blocked', 'handback', 'adjustments', 'auth'];
 
 /** Whether `kind` is one `prefs` asks for. */
 export function wanted(kind: AlertKind, prefs: Pick<AlertPrefs, 'done' | 'needs'>): boolean {
@@ -27,10 +28,11 @@ export function wanted(kind: AlertKind, prefs: Pick<AlertPrefs, 'done' | 'needs'
 
 /** What a conversation needs from the user now, the most urgent first (as `convStatus` in the sidebar). */
 export function needsOf(
-  c: Pick<ConversationSummary, 'waiting' | 'confirmTeam' | 'asking' | 'blocked' | 'handedBack' | 'running'>,
+  c: Pick<ConversationSummary, 'waiting' | 'confirmTeam' | 'confirmTools' | 'asking' | 'blocked' | 'handedBack' | 'running'>,
 ): AlertKind | undefined {
   if (c.waiting) return 'approval';
   if (c.confirmTeam) return 'confirm';
+  if (c.confirmTools) return 'tools';
   if (c.asking && !c.running) return 'answer';
   if (c.blocked && !c.running) return 'blocked';
   if (c.handedBack && !c.running) return 'handback';
@@ -40,7 +42,7 @@ export function needsOf(
 /** The parts of a summary the alerts read (`branchFrom`: only whether it is a branch). */
 export type AlertState = Pick<
   ConversationSummary,
-  'running' | 'waiting' | 'confirmTeam' | 'asking' | 'blocked' | 'handedBack' | 'lastStatus' | 'lastReplyId' | 'branchFrom'
+  'running' | 'waiting' | 'confirmTeam' | 'confirmTools' | 'asking' | 'blocked' | 'handedBack' | 'lastStatus' | 'lastReplyId' | 'branchFrom'
 >;
 
 /**
@@ -57,6 +59,7 @@ const stateOf = (c: AlertState): AlertState => ({
   running: c.running,
   ...(c.waiting ? { waiting: true } : {}),
   ...(c.confirmTeam ? { confirmTeam: true } : {}),
+  ...(c.confirmTools ? { confirmTools: true } : {}),
   ...(c.asking ? { asking: true } : {}),
   ...(c.blocked ? { blocked: true } : {}),
   ...(c.handedBack ? { handedBack: true } : {}),
@@ -211,6 +214,11 @@ const agentName = (conv: Pick<Conversation, 'agents'>, m: ChatMessage) =>
  */
 export function alertDetail(conv: Pick<Conversation, 'agents' | 'messages'>, kind: AlertKind): AlertDetail {
   if (kind === 'confirm') return {};
+  if (kind === 'tools') {
+    const recs = pendingRecommendedTools(conv.messages)?.plan?.recommendedTools?.filter((r) => !r.appliedAt && !r.skipped) ?? [];
+    const text = recs.length ? snippet(recs.map((r) => r.slug).join(', ')) : '';
+    return text ? { text } : {};
+  }
   if (kind === 'handback') {
     const note = handBackNote(conv.messages);
     const text = note ? snippet(textOf(note)) : '';

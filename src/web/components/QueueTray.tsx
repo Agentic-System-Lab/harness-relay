@@ -6,10 +6,11 @@ import { ClockIcon, PaperclipIcon } from './icons';
 /**
  * busy: the team replies, the messages go before its next turn; review: the team has answered and the
  * lead agent reviews its replies, the messages go to the team after it; confirm: they wait for the user
- * to confirm the lead agent's team design; checks: the team checks did not pass, and they wait for the
- * user to decide; stopped: the team was stopped before they were delivered.
+ * to confirm the lead agent's team design; tools: they wait for the user to decide on recommended tools;
+ * checks: the team checks did not pass, and they wait for the user to decide; stopped: the team was
+ * stopped before they were delivered.
  */
-export type QueueState = 'busy' | 'review' | 'confirm' | 'checks' | 'stopped';
+export type QueueState = 'busy' | 'review' | 'confirm' | 'tools' | 'checks' | 'stopped';
 
 interface Props {
   queue: ChatMessage[];
@@ -48,9 +49,11 @@ export function QueueTray({ queue, state, onSendNow, onWithdraw }: Props) {
       ? t.queue.busy(queue.length)
       : state === 'confirm'
         ? t.queue.confirm
-        : state === 'checks'
-          ? t.queue.checks
-          : t.queue.stopped;
+        : state === 'tools'
+          ? t.queue.tools
+          : state === 'checks'
+            ? t.queue.checks
+            : t.queue.stopped;
 
   return (
     <section className={`queue-tray ${state}`} aria-label={t.queue.label}>
@@ -59,7 +62,7 @@ export function QueueTray({ queue, state, onSendNow, onWithdraw }: Props) {
         {state === 'busy' && <span className="queue-note muted">{t.queue.busyNote}</span>}
         {state === 'review' && <span className="queue-note muted">{t.queue.reviewNote}</span>}
         {state === 'checks' && <span className="queue-note muted">{t.queue.checksNote}</span>}
-        {state !== 'confirm' && (
+        {state !== 'confirm' && state !== 'tools' && (
           <button type="button" className="ghost small-button" onClick={() => void once(onSendNow)}>
             {state === 'busy'
               ? t.queue.sendNow

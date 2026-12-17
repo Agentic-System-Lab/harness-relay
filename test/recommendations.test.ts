@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { APP_SERVERS } from '../src/shared/apps';
+import { alertDetail, needsOf } from '../src/shared/notify';
 import {
   MAX_PLAN_RECOMMENDATIONS,
   RECOMMENDED_TOOLS,
@@ -16,6 +17,7 @@ import { toolKey, type AgentConfig, type Conversation, type LeadAgentSettings, t
 import { createApp } from '../src/server/app';
 import { openDatabase } from '../src/server/db';
 import { Hub } from '../src/server/hub';
+import { Inbox } from '../src/server/inbox';
 import { Orchestrator } from '../src/server/orchestrator';
 import { buildPlannerPrompt, decidePlan, libraryForLead, recommendationsForLead, type PlannerContext } from '../src/server/planner';
 import { ProviderService } from '../src/server/providers';
@@ -33,6 +35,8 @@ import {
 } from '../src/server/recommendedCliInstall';
 import { RECOMMENDED_SKILL_CONTENTS, materializeRecommendedSkill } from '../src/server/recommendedSkills';
 import { SettingsStore } from '../src/server/settings';
+import { needsYou } from '../src/web/focus';
+import { decisionThreads } from '../src/web/taskGroups';
 import { Store } from '../src/server/store';
 import { ToolLibrary, parseFrontMatter } from '../src/server/tools';
 import { en } from '../src/web/locales/en';
@@ -1086,4 +1090,297 @@ describe('HTTP API routes for tool recommendations', () => {
       db.close();
     }
   }, 20_000);
+
+  it('pauses awaitingTools plans, surfaces confirmTools alerts/inbox/focus, and starts on resolve', async () => {
+    const dataDir = mkTmp();
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      Object.defineProperty(settings, 'tools', { value: new ToolLibrary(db, undefined, dataDir) });
+      const hub = new Hub();
+      const providers = new ProviderService(settings);
+      const orchestrator = new Orchestrator(store, hub, settings);
+      const app = createApp({ auth: null, store, orchestrator, hub, providers, settings });
+      const headers = { 'content-type': 'application/json', host: '127.0.0.1:8787', origin: 'http://127.0.0.1:8787' };
+
+      const conv: Conversation = {
+        id: 'conv-awaiting-tools',
+        title: 'PCB Review',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        settings: { cwd: dataDir, mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', autoTeam: true, autoConfirm: true },
+        agents: [{ id: 'a1', name: 'Hardware_Architect', provider: 'claude', role: 'Review PCB' }],
+        agentState: {},
+        worktrees: {},
+        messages: [
+          {
+            id: 'u1',
+            author: { kind: 'user' },
+            parts: [{ type: 'text', text: 'Review this PCB schematic' }],
+            createdAt: Date.now(),
+            status: 'done',
+          },
+          {
+            id: 'p-tools',
+            author: { kind: 'system' },
+            parts: [],
+            createdAt: Date.now(),
+            status: 'done',
+            plan: {
+              status: 'ready',
+              lead: { provider: 'claude' },
+              source: 'custom',
+              name: 'Hardware Review',
+              settings: { mode: 'roundtable', rounds: 1, maxHops: 4 },
+              agents: [{ id: 'a1', name: 'Hardware_Architect', provider: 'claude', role: 'Review PCB' }],
+              confirmedAt: Date.now(),
+              autoConfirmed: true,
+              awaitingTools: true,
+              recommendedTools: [
+                {
+                  id: 'skill:pcb-schematic-layout-review',
+                  kind: 'skill',
+                  slug: 'pcb-schematic-layout-review',
+                  members: ['Hardware_Architect'],
+                  reason: 'Structured PCB review checklist.',
+                  auth: 'none',
+                },
+                {
+                  id: 'mcp:microchip',
+                  kind: 'mcp',
+                  slug: 'microchip',
+                  members: ['Hardware_Architect'],
+                  reason: 'MCU datasheets.',
+                  auth: 'none',
+                },
+              ],
+            },
+          },
+        ],
+      };
+      store.create(conv);
+
+      // Both live cache and cold SQLite list report confirmTools (not confirmTeam) so alerts/sidebar/inbox show tool decision.
+      const listed = store.list(
+        () => false,
+        () => false,
+      );
+      expect(listed.find((c) => c.id === conv.id)?.confirmTools).toBe(true);
+      expect(listed.find((c) => c.id === conv.id)?.confirmTeam).toBeUndefined();
+      const coldBefore = new Store(db).list(
+        () => false,
+        () => false,
+      );
+      expect(coldBefore.find((c) => c.id === conv.id)?.confirmTools).toBe(true);
+      expect(coldBefore.find((c) => c.id === conv.id)?.confirmTeam).toBeUndefined();
+      expect(needsOf(listed.find((c) => c.id === conv.id)!)).toBe('tools');
+      expect(alertDetail(conv, 'tools').text).toContain('pcb-schematic-layout-review');
+
+      // Focus reading points directly at the standalone recommended tools card outside the folded plan card.
+      const focusNeeds = needsYou({ messages: conv.messages, running: false });
+      expect(focusNeeds).toEqual([{ kind: 'tools', anchor: 'plan-tools-p-tools' }]);
+
+      // In a project, a thread awaiting tool recommendations also appears in the board's "For me to handle".
+      const pendingInProject = decisionThreads(listed);
+      expect(pendingInProject.map((d) => ({ id: d.conv.id, status: d.status }))).toEqual([{ id: conv.id, status: 'tools' }]);
+
+      // Notification Inbox records a `tools` alert when the conversation transitions into confirmTools.
+      const baseSummary = listed.map((c) => ({ ...c, confirmTools: undefined }));
+      const tracker = new Inbox({
+        list: (() => {
+          let first = true;
+          return () => {
+            if (first) {
+              first = false;
+              return baseSummary;
+            }
+            return store.list(
+              () => false,
+              () => false,
+            );
+          };
+        })(),
+        get: (id) => store.get(id),
+        store,
+      });
+      expect(tracker.check()).toEqual([]);
+      tracker.touch();
+      const recorded = tracker.check();
+      expect(recorded).toHaveLength(1);
+      expect(recorded[0]?.kind).toBe('tools');
+      expect(recorded[0]?.text).toContain('pcb-schematic-layout-review');
+
+      // Empty Continue is rejected (409) and follow-up messages are queued while awaitingTools is pending.
+      expect(
+        (
+          await app.request(`/api/conversations/${conv.id}/messages`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ text: '' }),
+          })
+        ).status,
+      ).toBe(409);
+      const queuedRes = await app.request(`/api/conversations/${conv.id}/messages`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ text: 'Also check USB-C ESD protection' }),
+      });
+      expect(queuedRes.status).toBe(202);
+      expect(((await queuedRes.json()) as { queued?: boolean }).queued).toBe(true);
+      expect(store.get(conv.id)?.queue?.length).toBe(1);
+
+      // Single-item post-confirm apply is rejected while awaitingTools is pending (must use /recommendations/resolve).
+      expect(
+        (
+          await app.request(`/api/conversations/${conv.id}/messages/p-tools/recommendations/apply`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ itemIds: ['skill:pcb-schematic-layout-review'] }),
+          })
+        ).status,
+      ).toBe(409);
+
+      // Stub startConfirmed to observe that resolving starts the team immediately with selected tools attached.
+      let started = 0;
+      (orchestrator as unknown as { startConfirmed: () => boolean }).startConfirmed = () => {
+        started++;
+        return true;
+      };
+
+      const resolveRes = await app.request(`/api/conversations/${conv.id}/messages/p-tools/recommendations/resolve`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ applyRecommendations: ['skill:pcb-schematic-layout-review'] }),
+      });
+      expect(resolveRes.status).toBe(200);
+      expect(started).toBe(1);
+
+      const after = store.get(conv.id)!;
+      const planAfter = after.messages.find((m) => m.id === 'p-tools')!.plan!;
+      expect(planAfter.awaitingTools).toBeUndefined();
+      expect(planAfter.recommendedTools?.find((r) => r.id === 'skill:pcb-schematic-layout-review')?.appliedAt).toBeTruthy();
+      expect(planAfter.recommendedTools?.find((r) => r.id === 'mcp:microchip')?.skipped).toBe(true);
+      const expectedKey = toolKey('skill', join(dataDir, 'skills', 'pcb-schematic-layout-review'));
+      expect(after.agents[0]?.tools?.[expectedKey]).toBe(true);
+      expect(
+        store
+          .list(
+            () => false,
+            () => false,
+          )
+          .find((c) => c.id === conv.id)?.confirmTools,
+      ).toBeUndefined();
+      expect(
+        new Store(db)
+          .list(
+            () => false,
+            () => false,
+          )
+          .find((c) => c.id === conv.id)?.confirmTools,
+      ).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('allows resolving awaitingTools after dismissing all items and settles awaitingTools on manual team edit', async () => {
+    const dataDir = mkTmp();
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      Object.defineProperty(settings, 'tools', { value: new ToolLibrary(db, undefined, dataDir) });
+      const hub = new Hub();
+      const providers = new ProviderService(settings);
+      const orchestrator = new Orchestrator(store, hub, settings);
+      const app = createApp({ auth: null, store, orchestrator, hub, providers, settings });
+      const headers = { 'content-type': 'application/json', host: '127.0.0.1:8787', origin: 'http://127.0.0.1:8787' };
+
+      const mkWaitingConv = (id: string): Conversation => ({
+        id,
+        title: `Tools ${id}`,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        settings: { cwd: dataDir, mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', autoTeam: true, autoConfirm: true },
+        agents: [{ id: 'a1', name: 'Hardware_Architect', provider: 'claude', role: 'Review PCB' }],
+        agentState: {},
+        worktrees: {},
+        messages: [
+          { id: 'u1', author: { kind: 'user' }, parts: [{ type: 'text', text: 'Check PCB' }], createdAt: Date.now(), status: 'done' },
+          {
+            id: 'p1',
+            author: { kind: 'system' },
+            parts: [],
+            createdAt: Date.now(),
+            status: 'done',
+            plan: {
+              status: 'ready',
+              lead: { provider: 'claude' },
+              source: 'custom',
+              name: 'Hardware Review',
+              settings: { mode: 'roundtable', rounds: 1, maxHops: 4 },
+              agents: [{ id: 'a1', name: 'Hardware_Architect', provider: 'claude', role: 'Review PCB' }],
+              confirmedAt: Date.now(),
+              autoConfirmed: true,
+              awaitingTools: true,
+              recommendedTools: [
+                {
+                  id: 'skill:pcb-schematic-layout-review',
+                  kind: 'skill',
+                  slug: 'pcb-schematic-layout-review',
+                  members: ['Hardware_Architect'],
+                  reason: 'Structured PCB review checklist.',
+                  auth: 'none',
+                },
+              ],
+            },
+          },
+        ],
+      });
+
+      // Case 1: Dismiss all suggested tools while awaitingTools is true, then resolve with empty selection.
+      store.create(mkWaitingConv('conv-dismiss-all'));
+      const dismissRes = await app.request('/api/conversations/conv-dismiss-all/messages/p1/recommendations/dismiss', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ itemId: 'skill:pcb-schematic-layout-review', disable: false }),
+      });
+      expect(dismissRes.status).toBe(200);
+      expect(store.get('conv-dismiss-all')?.messages.find((m) => m.id === 'p1')?.plan?.awaitingTools).toBe(true);
+
+      let started = 0;
+      (orchestrator as unknown as { startConfirmed: () => boolean }).startConfirmed = () => {
+        started++;
+        return true;
+      };
+      const resolveEmptyRes = await app.request('/api/conversations/conv-dismiss-all/messages/p1/recommendations/resolve', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ applyRecommendations: [] }),
+      });
+      expect(resolveEmptyRes.status).toBe(200);
+      expect(started).toBe(1);
+      expect(store.get('conv-dismiss-all')?.messages.find((m) => m.id === 'p1')?.plan?.awaitingTools).toBeUndefined();
+
+      // Case 2: Saving the team by hand settles awaitingTools and marks unapplied recs as skipped.
+      store.create(mkWaitingConv('conv-manual-team'));
+      const convManual = store.get('conv-manual-team')!;
+      convManual.agents = [{ id: 'a1', name: 'Hardware_Architect', provider: 'claude', role: 'Updated role' }];
+      expect(orchestrator.teamSetByHand(convManual, true)).toBe(true);
+      const settledPlan = store.get('conv-manual-team')?.messages.find((m) => m.id === 'p1')?.plan;
+      expect(settledPlan?.awaitingTools).toBeUndefined();
+      expect(settledPlan?.recommendedTools?.[0]?.skipped).toBe(true);
+      expect(
+        new Store(db)
+          .list(
+            () => false,
+            () => false,
+          )
+          .find((c) => c.id === 'conv-manual-team')?.confirmTools,
+      ).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
 });
