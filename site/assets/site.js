@@ -698,7 +698,10 @@ if (kitsStage) {
     });
     button.addEventListener('click', () => setOpen(list.hidden));
     button.addEventListener('keydown', (event) => {
-      const selected = Math.max(0, options.findIndex((option) => option.getAttribute('aria-selected') === 'true'));
+      const selected = Math.max(
+        0,
+        options.findIndex((option) => option.getAttribute('aria-selected') === 'true'),
+      );
       if (event.key === 'Escape') {
         setOpen(false);
         return;
@@ -730,7 +733,12 @@ if (kitsStage) {
       else placeList();
     });
     window.addEventListener('resize', placeList);
-    syncPicker(Math.max(0, tabs.findIndex((tab) => tab.getAttribute('aria-selected') === 'true')));
+    syncPicker(
+      Math.max(
+        0,
+        tabs.findIndex((tab) => tab.getAttribute('aria-selected') === 'true'),
+      ),
+    );
 
     kitsStage.addEventListener('click', (event) => {
       const button = event.target.closest('[data-kit-apply]');

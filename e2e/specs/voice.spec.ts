@@ -3,7 +3,7 @@ import type { VoiceJobView, VoiceStatus } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import { en } from '../../src/web/locales/en';
 import { syntheticMicrophone } from '../support/voice';
-import { openFromSidebar, openTeamChat } from '../support/app';
+import { openCreationForMeasurement, openTeamChat } from '../support/app';
 
 const MB = 1024 * 1024;
 
@@ -95,7 +95,7 @@ test.describe("voice input's install", () => {
       expect(box.y).toBeCloseTo(button.y + 2, 0);
     };
     for (const name of ['New chat', 'New automation'] as const) {
-      await openFromSidebar(page, name);
+      await openCreationForMeasurement(page, name);
       await expect(page.getByRole('heading', { name, exact: true })).toBeVisible();
       await expectBadgeOnMic(page.locator('.first-input .mic-button'));
     }
@@ -150,7 +150,7 @@ test('leaving New chat releases a microphone granted after navigation', async ({
 for (const name of ['New chat', 'New automation'] as const) {
   test(name + ' keeps the attachment and microphone buttons in place', async ({ page, relay }) => {
     await syntheticMicrophone(page, await relay.api<VoiceStatus>('/api/voice'));
-    await openFromSidebar(page, name);
+    await openCreationForMeasurement(page, name);
     // The paperclip, whose menu offers files or a folder.
     const attach = page.getByRole('button', { name: en.composer.attachFilesOrFolder });
     const mic = page.getByRole('button', { name: en.voice.start, exact: true });

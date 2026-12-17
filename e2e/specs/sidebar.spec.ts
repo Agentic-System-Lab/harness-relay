@@ -267,6 +267,8 @@ test.describe('the sidebar', () => {
     // 4. A conversation currently in progress (In progress / running); stopped explicitly after assertions.
     const runId = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Running chat');
     await send(page, 'Keep working e2e:slow=30');
+    // Wait for the sidebar to reflect the new run before clicking another row.
+    await expect(row(page, page, 'Running chat').locator('.conv-status.running')).toBeVisible();
     await row(page, page, 'Idle chat').locator('.conv-link').click();
     await expect(page.locator('.chat-title')).toHaveText('Idle chat');
     await expect(row(page, page, 'Running chat').locator('.conv-status.running')).toBeVisible();

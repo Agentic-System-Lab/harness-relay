@@ -150,6 +150,15 @@ export async function openFromSidebar(page: Page, name: 'New chat' | 'New automa
   else await openNewAutomation(page);
 }
 
+/**
+ * On a fresh account the scenario tip loads above the input asynchronously, moving the fields and
+ * footer. Wait for it before comparing positions across separate measurements.
+ */
+export async function openCreationForMeasurement(page: Page, name: 'New chat' | 'New automation'): Promise<void> {
+  await openFromSidebar(page, name);
+  await expect(page.getByRole('complementary', { name: 'Recommended scenario kits' })).toBeVisible();
+}
+
 /** Makes a group from the ▾ beside New chat (**New group**), as the user does, and returns its section. */
 export async function newGroup(page: Page, name: string): Promise<Locator> {
   await chooseToCreate(page, 'New group');

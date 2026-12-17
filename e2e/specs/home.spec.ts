@@ -7,6 +7,7 @@ import {
   finishedReply,
   flowNext,
   homePage,
+  openCreationForMeasurement,
   openFromSidebar,
   openMoreSettings,
   openNewChat,
@@ -186,7 +187,7 @@ test.describe('the home page', () => {
     const name = automation ? 'New automation' : 'New chat';
     test(name + ' pins its actions and indicates when the form can scroll further', async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 1500 });
-      await openFromSidebar(page, name);
+      await openCreationForMeasurement(page, name);
       const pane = page.locator('.new-chat-body');
       const footer = page.locator('.creation-footer');
       const expectCenteredButtons = async () => {
