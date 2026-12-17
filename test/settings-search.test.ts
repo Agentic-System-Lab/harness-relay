@@ -318,9 +318,13 @@ describe('settings search: ranking', () => {
     expect(first('en', 'Data Analytics & BI')).toBe('apps#recommended-kit:data-analytics');
     expect(first('zh-TW', '投資與市場研究')).toBe('apps#recommended-kit:investing-research');
     expect(first('zh-TW', '招募與人資')).toBe('apps#recommended-kit:hr-recruiting');
+    expect(first('en', 'Game Dev & 3D Modeling')).toBe('apps#recommended-kit:game-dev');
+    expect(first('zh-TW', '遊戲開發與 3D 建模')).toBe('apps#recommended-kit:game-dev');
     expect(ids(searchSettings(entries.en, 'Figma'))).toContain('apps#recommended-kit:product-design');
     expect(ids(searchSettings(entries.en, 'PostHog'))).toContain('apps#recommended-kit:data-analytics');
     expect(ids(searchSettings(entries.en, 'Quartr'))).toContain('apps#recommended-kit:investing-research');
+    expect(ids(searchSettings(entries.en, 'Meshy'))).toContain('apps#recommended-kit:game-dev');
+    expect(ids(searchSettings(entries.en, '3d-retopology-uv'))).toContain('apps#recommended-kit:game-dev');
     expect(ids(searchSettings(entries['zh-TW'], '建議工具或情境'))).toContain('apps#recommended');
   });
 });

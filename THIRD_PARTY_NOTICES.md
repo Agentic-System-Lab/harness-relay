@@ -70,3 +70,33 @@ Harness Relay bundles offline declarative Markdown skills (`src/server/recommend
   - `skills/copywriting/SKILL.md` → `copywriting`
   - `skills/copy-editing/SKILL.md` → `copy-editing`
 - **Modifications**: Flattened into single-file CLI-agnostic Markdown, stripped external URLs, `.agents/` workspace assumptions, and `references/` links, standardized placeholder tokens, and appended Harness Relay safety rules.
+
+---
+
+## 5. gamedev-skills/awesome-gamedev-agent-skills (Apache License 2.0)
+
+- **Repository**: https://github.com/gamedev-skills/awesome-gamedev-agent-skills (commit `70affc740b09`)
+- **License**: Apache License, Version 2.0 (root `LICENSE`)
+- **Skills adapted**:
+  - `skills/workflows/game-docs/SKILL.md` → `game-design-doc`
+  - `skills/disciplines/performance-optimization/SKILL.md` → `game-perf-profiling`
+  - `skills/disciplines/shader-programming/SKILL.md` → `shader-programming`
+- **Modifications**: Flattened into single-file CLI-agnostic Markdown, stripped helper script paths, cross-skill router tokens, and `references/` links, and appended Harness Relay safety rules.
+
+---
+
+## 6. EL4CTEO/blender-skills (MIT License)
+
+- **Repository**: https://github.com/EL4CTEO/blender-skills (commit `164b01d081a3`)
+- **Copyright**: Copyright (c) 2026 EL4CTEO
+- **License**: MIT License (root `LICENSE`)
+- **Skills adapted**:
+  - `skills/blender-retopology-uv/SKILL.md` → `3d-retopology-uv`
+  - `skills/blender-export-pipelines/SKILL.md` → `3d-asset-export-qa`
+- **Modifications**: Flattened into single-file engine- and CLI-agnostic Markdown, stripped `blender-core` Python runner commands and `references/` links, and appended Harness Relay safety rules.
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

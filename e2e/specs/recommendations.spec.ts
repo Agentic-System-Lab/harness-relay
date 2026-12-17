@@ -3,7 +3,7 @@ import { expect, test } from '../fixtures';
 import { DESIGN_MS, finishedReply, openToolCategory, proposedTeam, replayTour, settled, startChat } from '../support/app';
 
 test.describe('recommended scenario tool kits in Settings', () => {
-  test('starts collapsed by default, auto-expands from the onboarding guide and search, and supports one-click mode switching and remove-all', async ({
+  test('auto-expands when zero tools are applied, remembers manual collapse, switches 10 kits via dropdown, and supports one-click mode switching and remove-all', async ({
     page,
     relay,
   }) => {
@@ -11,10 +11,16 @@ test.describe('recommended scenario tool kits in Settings', () => {
     const section = page.locator('#recommended-tools');
     await expect(section).toBeVisible();
     await expect(section).toContainText('Recommended scenario kits');
-    // Starts collapsed by default.
+    // Auto-expands when zero tools are applied yet.
+    await expect(section).toHaveAttribute('open', '');
+    await expect(section).toContainText('Never auto-upgraded');
+
+    // Manual collapse is remembered on reload, and opening from the onboarding guide auto-expands it again.
+    await section.locator(':scope > summary').click();
+    await expect(section).not.toHaveAttribute('open', '');
+    await page.reload();
     await expect(section).not.toHaveAttribute('open', '');
 
-    // Opening from the onboarding guide automatically expands Recommended scenario kits.
     await replayTour(page);
     const tour = page.getByRole('dialog', { name: 'Guided tour' });
     await tour
@@ -24,16 +30,19 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await tour.getByRole('link', { name: 'Open Tools' }).click();
     await expect(tour).toBeHidden();
     await expect(section).toHaveAttribute('open', '');
-    await expect(section).toContainText('Never auto-upgraded');
 
-    // Nine scenario kit tabs are rendered in a single horizontally scrollable row even on desktop.
-    const tabs = section.getByRole('tab');
-    await expect(tabs).toHaveCount(9);
-    const desktopTabTops = await tabs.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().top)));
-    expect(new Set(desktopTabTops).size).toBe(1);
+    // Ten scenario kits are selectable via a clean workflow dropdown with applied counts.
+    const kitSelect = section.getByRole('combobox', { name: 'Workflow scenario' });
+    await expect(kitSelect).toBeVisible();
+    await expect(kitSelect.locator('option')).toHaveCount(10);
 
-    // Switch to Finance & Legal Review kit (four offline skills + Notion + Drive + Mail).
-    await section.getByRole('tab', { name: /Finance & Legal Review/ }).click();
+    // Check the Game Dev & 3D Modeling kit (5 offline skills + Meshy/Tripo3D/Spline/Scenario + dev tools).
+    await kitSelect.selectOption('game-dev');
+    await expect(section.locator('.kit-panel')).toContainText('3d-retopology-uv');
+    await expect(section.locator('.kit-panel')).toContainText('Meshy 3D');
+
+    // Switch to Finance & Legal Review kit (four offline skills + Stripe + Notion + Drive + Mail).
+    await kitSelect.selectOption('finance-legal');
     await expect(section.locator('.kit-panel')).toContainText('contract-redline');
 
     // Preview an unapplied skill before installing (formatted view + raw SKILL.md toggle; read-only until applied).
@@ -137,12 +146,12 @@ test.describe('recommended scenario tool kits in Settings', () => {
     // Remove via Recommended kits (stays open when switching back between Settings categories) and confirm it leaves the library.
     await page.goto(`${relay.base}/#/settings/apps`);
     await expect(section).toHaveAttribute('open', '');
-    await section.getByRole('tab', { name: /Finance & Legal Review/ }).click();
+    await section.getByRole('combobox', { name: 'Workflow scenario' }).selectOption('finance-legal');
     await section.locator('.rec-row', { hasText: 'contract-redline' }).getByRole('button', { name: 'Remove', exact: true }).click();
     await expect(section.locator('.rec-row', { hasText: 'contract-redline' }).locator('.rec-status')).toHaveText('Not applied');
 
     // Collapse it again, then verify Settings search finds Recommended scenario kits and individual kits,
-    // auto-expanding and switching directly to the matched kit tab.
+    // auto-expanding and switching the dropdown directly to the matched kit.
     await section.locator(':scope > summary').click();
     await expect(section).not.toHaveAttribute('open', '');
     const search = page.getByRole('searchbox', { name: 'Search settings' });
@@ -156,7 +165,7 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await expect(section).toHaveAttribute('open', '');
     await expect(section).toBeInViewport();
 
-    // Searching a kit-specific official MCP (Quartr) opens Recommended scenario kits directly on the Investing tab.
+    // Searching a kit-specific official MCP (Quartr / Meshy) opens Recommended scenario kits directly on that kit.
     await search.fill('Quartr');
     const kitHit = page
       .locator('.settings-search-results')
@@ -165,7 +174,29 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await expect(kitHit).toBeVisible();
     await kitHit.click();
     await expect(section).toHaveAttribute('open', '');
-    await expect(section.getByRole('tab', { name: /Investing & Market Research/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(section.getByRole('combobox', { name: 'Workflow scenario' })).toHaveValue('investing-research');
+
+    await search.fill('Meshy');
+    const gameHit = page
+      .locator('.settings-search-results')
+      .getByRole('link')
+      .filter({ has: page.locator('.settings-result-title', { hasText: 'Game Dev & 3D Modeling' }) });
+    await expect(gameHit).toBeVisible();
+    await gameHit.click();
+    await expect(section).toHaveAttribute('open', '');
+    await expect(section.getByRole('combobox', { name: 'Workflow scenario' })).toHaveValue('game-dev');
+  });
+
+  test('starts collapsed once at least one recommended tool is already applied', async ({ page, relay }) => {
+    await relay.api('/api/tools/recommendations/apply', {
+      method: 'POST',
+      body: { itemIds: ['skill:contract-redline'], mode: 'on-demand' },
+    });
+    await page.goto(`${relay.base}/#/settings/apps`);
+    const section = page.locator('#recommended-tools');
+    await expect(section).toBeVisible();
+    await expect(section).toContainText('1 applied');
+    await expect(section).not.toHaveAttribute('open', '');
   });
 
   test('keeps mobile tap targets accessible with zero horizontal overflow at 360px', async ({ page, relay }) => {
@@ -173,22 +204,14 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await page.goto(`${relay.base}/#/settings/apps`);
     const section = page.locator('#recommended-tools');
     await expect(section).toBeVisible();
-    await expect(section).not.toHaveAttribute('open', '');
-    await section.locator(':scope > summary').click();
     await expect(section).toHaveAttribute('open', '');
 
-    // On a 360px phone, the 9 scenario kit tabs sit in a single horizontal scrollable strip (never stacked vertically),
-    // with >= 44px touch height and zero document-level horizontal overflow.
-    const tabs = section.getByRole('tab');
-    await expect(tabs).toHaveCount(9);
-    const tabBoxes = await tabs.evaluateAll((els) =>
-      els.map((el) => {
-        const r = el.getBoundingClientRect();
-        return { top: Math.round(r.top), height: r.height };
-      }),
-    );
-    expect(new Set(tabBoxes.map((b) => b.top)).size).toBe(1);
-    for (const b of tabBoxes) expect(b.height).toBeGreaterThanOrEqual(44);
+    // On a 360px phone, the workflow dropdown and action buttons all meet >= 44px touch height with zero horizontal overflow.
+    const kitSelect = section.getByRole('combobox', { name: 'Workflow scenario' });
+    await expect(kitSelect).toBeVisible();
+    await expect(kitSelect.locator('option')).toHaveCount(10);
+    const selectBox = await kitSelect.boundingBox();
+    expect(selectBox!.height).toBeGreaterThanOrEqual(44);
 
     const kitAction = section.locator('.kit-panel-actions button').first();
     const kitActionBox = await kitAction.boundingBox();
@@ -200,6 +223,44 @@ test.describe('recommended scenario tool kits in Settings', () => {
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
+  });
+
+  test('shows dismissible scenario tool-kit shortcut in New chat, New automation, and New project until applied or dismissed', async ({
+    page,
+    relay,
+  }) => {
+    // 1. Appears across all three creation flows when zero recommended tools are applied, preserving drafts on return.
+    for (const { url, returnLabel } of [
+      { url: `${relay.base}/#/new`, returnLabel: 'Return to new chat draft' },
+      { url: `${relay.base}/#/schedule`, returnLabel: 'Return to automation draft' },
+      { url: `${relay.base}/#/new-project`, returnLabel: 'Return to new project draft' },
+    ]) {
+      await page.goto(url);
+      const nudge = page.locator('.creation-kits-nudge');
+      await expect(nudge).toBeVisible();
+      await nudge.getByRole('link', { name: 'Pick scenario tool kits', exact: true }).click();
+      await expect(page).toHaveURL(/#\/settings\/apps$/);
+      await expect(page.locator('#recommended-tools')).toHaveAttribute('open', '');
+      await expect(page.getByRole('link', { name: returnLabel }).first()).toBeVisible();
+    }
+
+    // 2. Dismissing hides it across all creation pages.
+    await page.goto(`${relay.base}/#/new`);
+    await page.getByRole('button', { name: 'Dismiss scenario tool kits tip', exact: true }).click();
+    await expect(page.locator('.creation-kits-nudge')).toHaveCount(0);
+    await page.goto(`${relay.base}/#/schedule`);
+    await expect(page.locator('.creation-kits-nudge')).toHaveCount(0);
+    await page.goto(`${relay.base}/#/new-project`);
+    await expect(page.locator('.creation-kits-nudge')).toHaveCount(0);
+
+    // 3. Clearing dismissal and applying a tool also hides it automatically.
+    await page.evaluate(() => localStorage.removeItem('relay:kits-prompt-dismissed'));
+    await relay.api('/api/tools/recommendations/apply', {
+      method: 'POST',
+      body: { itemIds: ['skill:game-design-doc'], mode: 'on-demand' },
+    });
+    await page.goto(`${relay.base}/#/new`);
+    await expect(page.locator('.creation-kits-nudge')).toHaveCount(0);
   });
 });
 
@@ -290,7 +351,6 @@ test.describe('Auto Team dynamic tool recommendations and on-demand auto-attach'
   test('Suggest a tool or kit opens Tell us what is not working switched directly to the Idea tab', async ({ page, relay }) => {
     await page.goto(`${relay.base}/#/settings/apps`);
     const rec = page.locator('#recommended-tools');
-    await rec.locator('> summary').click();
     await expect(rec).toHaveAttribute('open', '');
 
     const suggest = rec.getByRole('button', { name: 'Suggest a tool or kit', exact: true });
@@ -339,7 +399,7 @@ test.describe('first-run scenario tool kits onboarding flow', () => {
     await expect(banner.getByRole('link', { name: 'Skip, ask a question', exact: true })).toHaveAttribute('href', '#/new');
 
     // Applying a kit switches the banner CTA to Start asking → #/new.
-    await rec.getByRole('tab', { name: /Finance & Legal Review/ }).click();
+    await rec.getByRole('combobox', { name: 'Workflow scenario' }).selectOption('finance-legal');
     await rec.getByRole('button', { name: 'Apply kit (on-demand)', exact: true }).click();
     const startAsking = banner.getByRole('link', { name: 'Start asking', exact: true });
     await expect(startAsking).toBeVisible();

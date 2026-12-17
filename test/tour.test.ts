@@ -4,17 +4,23 @@ import { scrollBy, TOPIC_LINKS } from '../src/web/components/Onboarding';
 import { itemTab, routeFromHash } from '../src/web/route';
 import {
   changed,
+  dismissKitsPrompt,
   guideOnStart,
   markKitsSetupDone,
   markRead,
   parseGuide,
   pendingTour,
   quietTour,
+  readKitsCollapsed,
+  readKitsPromptDismissed,
   readKitsSetupDone,
+  shouldAutoExpandKits,
   shouldOfferKitSetup,
+  shouldShowKitPrompt,
   TOUR_STEPS,
   TOUR_VERSION,
   unread,
+  writeKitsCollapsed,
   type TopicId,
 } from '../src/web/tour';
 import { en } from '../src/web/locales/en';
@@ -29,6 +35,7 @@ function storage(initial: Record<string, string> = {}) {
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => void values.set(key, value),
+    removeItem: (key: string) => void values.delete(key),
   });
   return values;
 }
@@ -313,6 +320,33 @@ describe('guided tour', () => {
       markKitsSetupDone();
       expect(readKitsSetupDone()).toBe(true);
       expect(store.get('relay:kits-setup-done')).toBe('1');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('auto-expands Recommended kits only while nothing is applied and not collapsed, and gates creation prompts until applied or dismissed', () => {
+    expect(shouldAutoExpandKits(0, false)).toBe(true);
+    expect(shouldAutoExpandKits(0, true)).toBe(false);
+    expect(shouldAutoExpandKits(1, false)).toBe(false);
+    expect(shouldShowKitPrompt(undefined, false)).toBe(false);
+    expect(shouldShowKitPrompt(0, false)).toBe(true);
+    expect(shouldShowKitPrompt(0, true)).toBe(false);
+    expect(shouldShowKitPrompt(2, false)).toBe(false);
+    const store = storage();
+    try {
+      expect(readKitsCollapsed()).toBe(false);
+      writeKitsCollapsed(true);
+      expect(readKitsCollapsed()).toBe(true);
+      expect(store.get('relay:kits-collapsed')).toBe('1');
+      writeKitsCollapsed(false);
+      expect(readKitsCollapsed()).toBe(false);
+      expect(store.has('relay:kits-collapsed')).toBe(false);
+
+      expect(readKitsPromptDismissed()).toBe(false);
+      dismissKitsPrompt();
+      expect(readKitsPromptDismissed()).toBe(true);
+      expect(store.get('relay:kits-prompt-dismissed')).toBe('1');
     } finally {
       vi.unstubAllGlobals();
     }

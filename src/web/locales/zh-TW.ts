@@ -3810,6 +3810,8 @@ export const zhTW = {
       hint: '依照不同工作情境挑選精選技能、官方 HTTPS MCP 與內建應用程式，一鍵套用進工具庫；預設採「按需自動掛載」省下無關對話的 token。所有技能皆隨 App 離線打包且不自動升版，你也能隨時停用、編輯或像平常一樣手動客製化自己的工具。',
       safetyNote: '安全原則：只收錄純 Markdown 離線技能、官方第一方 HTTPS MCP 與內建沙盒工具；套用後不自動升版、不覆蓋你編輯過的技能檔案。',
       appliedCount: (applied: number, total: number) => `${applied}/${total} 已套用`,
+      kitPickerLabel: '選擇工作情境',
+      kitOption: (name: string, count: string) => `${name}（${count}）`,
       summaryMeta: (kits: number, applied: number) => (applied ? `${kits} 組情境・已套用 ${applied} 項` : `${kits} 組情境`),
       applyKitOnDemand: '一鍵套用此情境（按需）',
       switchKitOnDemand: '全部設為按需',
@@ -3821,6 +3823,11 @@ export const zhTW = {
       kitAllReady: '此情境可直接套用的項目皆已啟用',
       suggestPrompt: '找不到你要的工具或工作情境？',
       suggestButton: '建議工具或情境',
+      creationPrompt: {
+        text: '開始前可先套用對應工作情境的精選技能與官方工具包，讓團隊更上手。',
+        action: '挑選情境工具包',
+        dismiss: '隱藏情境工具包提示',
+      },
       onboarding: {
         memberNextHint: '成員已就緒。下一步可先依你的工作情境套用工具包，再開始第一個問題。',
         memberNextAction: '下一步：挑選情境工具包',
@@ -3905,6 +3912,11 @@ export const zhTW = {
         'hr-recruiting': {
           name: '招募與人資',
           summary: '撰寫職缺說明與結構化面試評分表、規劃 30-60-90 天新人報到計畫，以及以事證為本的績效回顧。',
+        },
+        'game-dev': {
+          name: '遊戲開發與 3D 建模',
+          summary:
+            '撰寫與程式碼同步的 GDD、排查幀率與繪製效能瓶頸、跨引擎 Shader 開發、3D 拓撲／UV／PBR 烘焙與 glTF／FBX 匯出驗收，並串接官方 3D 建模工具。',
         },
       },
       items: {
@@ -4056,6 +4068,26 @@ export const zhTW = {
           name: '事證導向績效回顧（performance-review）',
           description: '支援自評、主管評核與校準簡報三模式，依 SBI 具體行為與成果撰寫並避開近因與暈輪偏差。',
         },
+        'skill:game-design-doc': {
+          name: '遊戲設計文件（game-design-doc）',
+          description: '撰寫並維護與程式碼同步的一頁式 GDD、玩法規格、數值平衡參數表與設計決策紀錄。',
+        },
+        'skill:game-perf-profiling': {
+          name: '遊戲幀率與效能分析（game-perf-profiling）',
+          description: '以毫秒幀預算量測 Unity、Unreal、Godot 與 WebGL 的 CPU/GPU 瓶頸、Draw Call 與 GC 卡頓。',
+        },
+        'skill:shader-programming': {
+          name: '跨引擎 Shader 開發與審查（shader-programming）',
+          description: '撰寫與移植 GLSL／HLSL／WGSL 著色器，檢查座標空間、無分支數學、通道打包與行動端精度。',
+        },
+        'skill:3d-retopology-uv': {
+          name: '3D 拓撲重建與 UV 展開（3d-retopology-uv）',
+          description: '規劃四邊面佈線與關節變形迴圈、UV 接縫與排版、紋素密度（px/m）與 PBR 法線烘焙前檢查。',
+        },
+        'skill:3d-asset-export-qa': {
+          name: '3D 模型匯出與引擎驗收（3d-asset-export-qa）',
+          description: '驗證 Unity、Unreal、Godot、Roblox 與 WebGL 的 glTF/GLB、FBX 與 USD 匯出（軸向、比例、骨架、形變與回導檢查）。',
+        },
         'mcp:context7': {
           name: 'Context7 套件文件',
           description: 'Upstash 官方唯讀 HTTPS MCP，免金鑰查詢最新函式庫與框架文件。',
@@ -4203,6 +4235,22 @@ export const zhTW = {
         'mcp:clickup': {
           name: 'ClickUp',
           description: '官方 OAuth HTTPS MCP，搜尋任務清單、文件與工作區進度追蹤（採 ClickUp OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:meshy': {
+          name: 'Meshy 3D',
+          description: '官方 OAuth HTTPS MCP，文生／圖生 3D 模型、自動拓撲與 PBR 貼圖生成（會消耗帳號額度；執行生成前請先確認）。',
+        },
+        'mcp:tripo3d': {
+          name: 'Tripo3D',
+          description: '官方 OAuth HTTPS MCP，生成、編輯、綁骨與下載 3D 遊戲模型（消耗帳號額度且含刪除權限；執行前請先確認）。',
+        },
+        'mcp:spline': {
+          name: 'Spline 3D',
+          description: '官方 OAuth HTTPS MCP，檢視與編輯互動式 3D 場景、物件與材質（採 Spline OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:scenario': {
+          name: 'Scenario',
+          description: '官方 OAuth HTTPS MCP，生成風格一致的遊戲美術、貼圖、精靈圖、天空盒與 3D 資產（會消耗帳號額度；執行前請先確認）。',
         },
         'relay:github': {
           name: 'GitHub（內建）',

@@ -600,6 +600,7 @@ export function SettingsPage({
                 <RecommendedTools
                   lib={tools.lib}
                   onLibraryChanged={tools.setLib}
+                  autoExpand={section === 'apps' && !item}
                   onboarding={offerKitSetup}
                   onCompleteOnboarding={onCompleteKitSetup}
                   onSuggest={onOpenReport ? () => onOpenReport('idea') : undefined}

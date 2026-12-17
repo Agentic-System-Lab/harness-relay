@@ -158,6 +158,7 @@ export function NewSchedule({
         intro={intro}
         busy={false}
         automation
+        kitsPrompt={false}
         onSubmit={() => update({ away: false })}
         submitLabel={t.flow.resume}
         disabled={false}

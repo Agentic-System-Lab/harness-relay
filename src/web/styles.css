@@ -2815,6 +2815,59 @@ details.sub .model-picker {
   border: 0;
   padding: var(--task-pad) var(--task-pad) 8px;
 }
+.creation-kits-nudge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin-bottom: 14px;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent, var(--info)) 5%, var(--surface, var(--bg)));
+  min-width: 0;
+}
+.creation-kits-nudge-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+.creation-kits-nudge-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  line-height: 1.4;
+}
+.creation-kits-nudge-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+.creation-kits-nudge-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.creation-kits-nudge-close {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .creation-kits-nudge-link {
+    min-height: 44px;
+  }
+  .creation-kits-nudge-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 /* 6px above the field, as in New automation, whose question is a field's label. */
 .first-question {
   display: block;

@@ -33,6 +33,10 @@ export const APP_SERVERS = {
   airtable: 'https://mcp.airtable.com',
   monday: 'https://mcp.monday.com/mcp',
   clickup: 'https://mcp.clickup.com/mcp',
+  meshy: 'https://mcp.meshy.ai/mcp',
+  tripo3d: 'https://msapi.tripo3d.ai/mcp',
+  spline: 'https://mcp.spline.design/mcp',
+  scenario: 'https://mcp.scenario.com/mcp',
 } as const;
 
 /** Recognize the official Slack host even when a user types a different path or adds a trailing slash. */

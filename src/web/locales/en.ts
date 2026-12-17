@@ -3755,6 +3755,8 @@ export const en: Messages = {
       safetyNote:
         'Security guarantee: only audited Markdown offline skills, official first-party HTTPS MCPs, and built-in sandboxed apps. Never auto-upgraded and never overwrites skills you customize.',
       appliedCount: (applied, total) => `${applied}/${total} applied`,
+      kitPickerLabel: 'Workflow scenario',
+      kitOption: (name, count) => `${name} (${count})`,
       summaryMeta: (kits, applied) => (applied ? `${kits} kits · ${applied} applied` : `${kits} kits`),
       applyKitOnDemand: 'Apply kit (on-demand)',
       switchKitOnDemand: 'Set all to on-demand',
@@ -3766,6 +3768,11 @@ export const en: Messages = {
       kitAllReady: 'All ready items in this kit are already applied',
       suggestPrompt: 'Missing a tool or workflow kit?',
       suggestButton: 'Suggest a tool or kit',
+      creationPrompt: {
+        text: 'Give your team scenario-ready skills and official MCP tools before you start.',
+        action: 'Pick scenario tool kits',
+        dismiss: 'Dismiss scenario tool kits tip',
+      },
       onboarding: {
         memberNextHint:
           'Your first member is ready. Next, apply a scenario tool kit tailored to your work before asking your first question.',
@@ -3860,6 +3867,11 @@ export const en: Messages = {
           name: 'HR & Recruiting',
           summary:
             'Design inclusive job descriptions and structured interview rubrics, 30-60-90 day onboarding plans, and evidence-based performance reviews.',
+        },
+        'game-dev': {
+          name: 'Game Dev & 3D Modeling',
+          summary:
+            'Draft living GDDs, profile CPU/GPU frame budgets, write cross-engine shaders, plan 3D retopology/UV/PBR bakes, validate glTF/FBX exports, and generate 3D assets.',
         },
       },
       items: {
@@ -4043,6 +4055,31 @@ export const en: Messages = {
           description:
             'Draft SBI-grounded self-assessments, manager reviews, and calibration briefs while guarding against recency and halo bias.',
         },
+        'skill:game-design-doc': {
+          name: 'Game Design Doc (game-design-doc)',
+          description:
+            'Write and maintain a concise one-page GDD, feature design specs, balance knob tables, and design decision logs synced with code.',
+        },
+        'skill:game-perf-profiling': {
+          name: 'Game Frame-Budget Profiling (game-perf-profiling)',
+          description:
+            'Isolate CPU vs GPU bottlenecks, draw calls, shader hitches, and GC spikes by millisecond budget across Unity, Unreal, Godot, and WebGL.',
+        },
+        'skill:shader-programming': {
+          name: 'Cross-Engine Shaders (shader-programming)',
+          description:
+            'Author, port, and review GLSL/HLSL/WGSL shaders with coordinate-space rigor, branchless math, packed masks, and mobile precision checks.',
+        },
+        'skill:3d-retopology-uv': {
+          name: '3D Retopology & UV Prep (3d-retopology-uv)',
+          description:
+            'Plan quad edge flow, joint deformation loops, UV seams, island packing, texel density (px/m), and PBR normal-bake hygiene.',
+        },
+        'skill:3d-asset-export-qa': {
+          name: '3D Export & Engine QA (3d-asset-export-qa)',
+          description:
+            'Verify glTF/GLB, FBX, and USD exports for Unity, Unreal, Godot, Roblox, and WebGL—axes, scale, rigs, morph targets, and round-trip re-import.',
+        },
         'mcp:context7': {
           name: 'Context7 Library Docs',
           description: 'Official Upstash read-only HTTPS MCP for up-to-date library and framework docs—no key required.',
@@ -4204,6 +4241,26 @@ export const en: Messages = {
         'mcp:clickup': {
           name: 'ClickUp',
           description: 'Official OAuth HTTPS MCP for searching tasks, lists, docs, and workspace trackers (not outbox-gated).',
+        },
+        'mcp:meshy': {
+          name: 'Meshy 3D',
+          description:
+            'Official OAuth HTTPS MCP for generating, retopologizing, and PBR-texturing 3D models from text or images (uses account credits; confirm before generating).',
+        },
+        'mcp:tripo3d': {
+          name: 'Tripo3D',
+          description:
+            'Official OAuth HTTPS MCP for generating, editing, rigging, and downloading 3D models (uses account credits and includes delete; confirm before spending or deleting).',
+        },
+        'mcp:spline': {
+          name: 'Spline 3D',
+          description:
+            'Official OAuth HTTPS MCP for inspecting and editing interactive 3D scenes, objects, and materials (not outbox-gated).',
+        },
+        'mcp:scenario': {
+          name: 'Scenario',
+          description:
+            'Official OAuth HTTPS MCP for style-consistent game art, textures, sprites, skyboxes, and 3D assets (uses account credits; confirm before running jobs).',
         },
         'relay:github': {
           name: 'GitHub (built-in)',

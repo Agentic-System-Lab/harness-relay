@@ -907,6 +907,126 @@ Inspect the incoming NDA against any provided playbook or standard commercial no
         'Adapted from anthropics/knowledge-work-plugins (human-resources/skills/performance-review/SKILL.md, commit f25a35d97b8f, Apache License 2.0). Offline snapshot; never auto-upgraded.',
     },
   ),
+
+  'game-design-doc': skillDoc(
+    'game-design-doc',
+    'Draft and maintain a concise one-page GDD, feature design notes, core loop/progression balance tables, and design decision logs kept synced with code.',
+    `# Game Design Document (GDD) & Feature Specs
+
+Keep a game's design written down in as few words as will stay true. Every number, state transition, and balance parameter in the design doc should match the actual code or be clearly marked \`[ASSUMPTION]\`.
+
+## Workflow
+1. **Inspect Existing Docs & Code First**:
+   - Check for existing \`GDD.md\`, \`design/\`, \`docs/\`, or feature notes and preserve the project's existing layout and terminology instead of restructuring unasked.
+   - Read relevant gameplay constants, scenes, or git history so you never ask questions the codebase already answers.
+2. **Choose Mode**:
+   - **Draft GDD**: one-page overview (pitch, target player, pillars, core loop, win/loss/progression loop, scope & vertical-slice milestone, non-goals, and feature index).
+   - **Feature Spec**: player fantasy, inputs/controls, exact state machine & edge cases, tuning knobs table (\`Parameter | Default | Range | Feel Impact\`), audio/VFX feedback cues, and acceptance checks.
+   - **Sync After Playtest / Code Change**: make minimal in-place edits so documented rules match shipped code, and append a one-line row to the Decision Log (\`Date | Decision | Rationale | Tradeoff\`).
+3. **Verify Consistency**:
+   - Cross-check every number (cooldowns, damage, currency curves, frame timings) against code or playtest notes, and list any unresolved \`[ASSUMPTION]\` items at the end.`,
+    {
+      attribution:
+        'Adapted from gamedev-skills/awesome-gamedev-agent-skills (skills/workflows/game-docs/SKILL.md, commit 70affc740b09, Apache License 2.0). Offline snapshot; never auto-upgraded.',
+    },
+  ),
+
+  'game-perf-profiling': skillDoc(
+    'game-perf-profiling',
+    'Diagnose and fix game frame-rate drops, hitches, CPU/GPU bottlenecks, draw-call overhead, and GC spikes by frame-budget measurement across Unity, Unreal, Godot, and WebGL.',
+    `# Game Frame-Budget & Performance Profiling
+
+The optimization loop: **set a frame budget, measure a repeatable worst-case scene, isolate CPU vs GPU bottleneck, fix the single biggest cost, and re-measure.** Never optimize blindly before capturing numbers.
+
+## Workflow
+1. **Convert Target FPS to a Millisecond Budget**:
+   - 120 FPS = 8.33 ms · 60 FPS = 16.67 ms · 30 FPS = 33.33 ms. Define target hardware (desktop, mobile thermal budget, browser WebGL, or VR) and capture a repeatable worst-case scene (fixed seed, recorded camera/input path).
+2. **Measure on a Release-Like Build**:
+   - Editor and debug builds distort timings; capture CPU and GPU frame timelines separately (including sync/present stalls, shader compilation hitches, asset streaming, and GC allocation spikes).
+3. **Isolate & Fix the Biggest Lever First**:
+   - **CPU-bound**: eliminate per-frame heap allocations/GC spikes (object pooling, struct arrays), reduce script tick frequency, partition spatial queries (BVH/grid/octree), and cut draw-call submission overhead (GPU instancing, static/dynamic batching, texture atlasing).
+   - **GPU-bound**: check fill-rate / overdraw (transparent particles, full-screen post-processing), shadow map cascades and resolution, shader ALU / texture fetch counts, and mesh LOD / culling distances.
+   - **Hitches**: pre-warm shader variants/PSOs, stream textures/audio asynchronously, and avoid synchronous scene or physics rebuilds during gameplay.
+4. **Verify Before & After**:
+   - Report median frame time, 1% lows / p99 spike time, draw calls, triangle count, and memory before and after each isolated change.`,
+    {
+      attribution:
+        'Adapted from gamedev-skills/awesome-gamedev-agent-skills (skills/disciplines/performance-optimization/SKILL.md, commit 70affc740b09, Apache License 2.0). Offline snapshot; never auto-upgraded.',
+    },
+  ),
+
+  'shader-programming': skillDoc(
+    'shader-programming',
+    'Author, port, and review cross-engine GLSL, HLSL, and WGSL shaders (dissolve, rim, outline, post-FX) with coordinate-space rigor, branchless math, and mobile precision checks.',
+    `# Cross-Engine Shader Programming & Review
+
+Shaders execute per vertex and per pixel on the GPU. Coordinate-space correctness, precision discipline, and low texture bandwidth matter across every engine (GLSL, HLSL, WGSL, Godot Shader, Unity URP/HDRP, Three.js).
+
+## Workflow
+1. **Declare Stage & Coordinate Space**:
+   - Keep heavy per-object or linear math in the vertex stage and pass interpolated varyings; keep fragment work focused on per-pixel shading.
+   - Pick **one** consistent lighting space (world or view) and explicitly normalize transformed normals (using inverse-transpose when non-uniform scaling is possible).
+2. **Write GPU-Friendly Math**:
+   - Prefer branchless \`mix\`/\`lerp\`, \`step\`, \`smoothstep\`, and \`clamp\` over divergent per-pixel \`if\` branches (branches on uniform values are fine).
+   - Minimize texture samples and dependent texture reads; pack grayscale masks into RGBA channels (\`R=AO, G=Roughness, B=Metallic\`).
+   - Guard against NaN/Inf (\`max(dot(N, L), 0.0)\`, safe epsilon in denominators, \`pow(max(x, 0.0), p)\`) and check half-precision (\`mediump\` / \`half\`) banding or UV shimmer on mobile GPUs.
+3. **Porting & Visual QA Checklist**:
+   - Account for dialect differences: UV Y-origin (OpenGL bottom-left vs DirectX/WebGPU top-left), matrix multiplication order, clip-space Z range (\`[-1, 1]\` vs \`[0, 1]\`), and linear vs sRGB color conversions.
+   - Compile with warnings enabled and test in motion against both bright and dark backgrounds; explicitly note any untested target platform.`,
+    {
+      attribution:
+        'Adapted from gamedev-skills/awesome-gamedev-agent-skills (skills/disciplines/shader-programming/SKILL.md, commit 70affc740b09, Apache License 2.0). Offline snapshot; never auto-upgraded.',
+    },
+  ),
+
+  '3d-retopology-uv': skillDoc(
+    '3d-retopology-uv',
+    'Plan 3D modeling topology, retopology edge flow, joint deformation loops, UV seams, island packing, texel density (px/m), and PBR bake prep while preserving high-poly sources.',
+    `# 3D Retopology, UV Unwrapping & PBR Bake Prep
+
+Choose a polygon and texel budget from the asset's actual camera distance and target platform, and always preserve the untouched high-poly source until deformation, silhouette, and normal bake checks pass.
+
+## Workflow
+1. **Pick the Right Retopology Strategy**:
+   - **Deforming characters / faces / joints**: manual quad edge flow with concentric loops around eyes/mouth and extra supporting loops on the stretching side of elbows, knees, and shoulders; keep 5-edge poles away from high-curvature bends.
+   - **Static organic props / scans**: quad-remesh to target triangle budget, then inspect fingers, holes, and thin walls for fusion or silhouette collapse.
+   - **Hard-surface / CAD props**: preserve sharp silhouette bevels and planar faces, clean n-gons/non-manifold edges, and verify shading with weighted normals or explicit hard edges.
+2. **UV Unwrapping & Texel Density**:
+   - Place UV seams along hard edges, occluded undersides, or natural material breaks; straighten strips where trim sheets or directional grain apply.
+   - Enforce consistent **texel density (\`px/m\`)** across islands (check \`min\`, \`max\`, and spread—not just the average), leave adequate pixel padding for mipmaps (e.g., 8–16 px at 2K), and keep UVs cleanly inside \`0..1\` (unless UDIMs are explicitly required).
+3. **Pre-Bake & Mesh Hygiene Checklist**:
+   - Apply scale (\`1, 1, 1\`), verify consistent outward face normals, remove duplicate vertices/zero-area faces, separate hard-edge UV splits before tangent-space normal baking, and verify cage distance on tight crevices.
+   - When generating or editing paid 3D assets via connected MCP tools, confirm budget/credit cost with the user before starting jobs.`,
+    {
+      attribution:
+        'Adapted from EL4CTEO/blender-skills (skills/blender-retopology-uv/SKILL.md, commit 164b01d081a3, MIT License). Offline snapshot; never auto-upgraded.',
+    },
+  ),
+
+  '3d-asset-export-qa': skillDoc(
+    '3d-asset-export-qa',
+    'Verify glTF/GLB, FBX, and USD 3D exports for Unity, Unreal, Godot, Roblox, and WebGL—checking axes, scale, pivots, normals, skeletal rigs, morph targets, and round-trip re-import.',
+    `# 3D Asset Export Pipelines & Round-Trip QA
+
+Keep editable source scenes separate from exported game deliveries, and always validate a delivery by inspecting or round-trip re-importing against the receiving engine's exact conventions.
+
+## Workflow
+1. **Match Engine Conventions Before Exporting**:
+   - **Unity (FBX / glTF)**: Y-up, meters, left-handed conversion; verify humanoid/generic rig bone hierarchy and mask-map channel packing.
+   - **Unreal (FBX / glTF / USD)**: Z-up, centimeters (100x scale check); verify collision hulls (\`UCX_\`), sockets, smoothing groups, and MikkTSpace tangent normals.
+   - **Godot & WebGL / Three.js (glTF 2.0 / GLB)**: Y-up, meters, right-handed; verify PBR Metallic-Roughness materials, Draco/KTX2 decoder availability on target clients, and single-file binary size.
+   - **Roblox (FBX / GLB)**: verify triangle caps, MeshPart bounds, cage/accessory attachments, and UV/texture limits.
+2. **Pre-Export Verification**:
+   - Confirm exact object scope (exclude helper empties, cameras, lights, and construction geometry), clean world pivot placement, frozen non-animated transforms (avoid destructive transform bakes on active skeletal hierarchies), and explicit LOD naming/distances.
+   - Triangulate consistently before normal baking so exported triangle diagonals match baked tangent-space normals.
+3. **Animation, Morph Targets & Round-Trip QA**:
+   - Bake constrained rig motion, verify clip frame ranges and root-motion tracks, check skin weight normalization (typically max 4 influences per vertex), and confirm blendshapes/morph targets survive export without topology-changing modifiers breaking vertex order.
+   - Re-import into a clean test scene and verify known real-world dimensions, UVs, material bindings, and rest vs animated poses before marking the asset ship-ready.`,
+    {
+      attribution:
+        'Adapted from EL4CTEO/blender-skills (skills/blender-export-pipelines/SKILL.md, commit 164b01d081a3, MIT License). Offline snapshot; never auto-upgraded.',
+    },
+  ),
 };
 
 const SAFE_SLUG = /^[a-z0-9][a-z0-9-]{0,60}$/;

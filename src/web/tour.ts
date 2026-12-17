@@ -6,6 +6,10 @@ const DONE_KEY = 'relay:onboarded';
 const GUIDE_KEY = 'relay:guide';
 /** Set once the user picks a scenario kit or skips the first-run tool-kit step. */
 export const KITS_SETUP_KEY = 'relay:kits-setup-done';
+/** Set when the user explicitly collapses Recommended scenario kits in Settings → Tools. */
+export const KITS_COLLAPSED_KEY = 'relay:kits-collapsed';
+/** Set when the user dismisses the scenario tool-kit shortcut in New chat / automation / project. */
+export const KITS_PROMPT_DISMISSED_KEY = 'relay:kits-prompt-dismissed';
 export const TOUR_VERSION = 69;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
@@ -139,6 +143,49 @@ export function readKitsSetupDone(): boolean {
 export function markKitsSetupDone(): void {
   try {
     localStorage.setItem(KITS_SETUP_KEY, '1');
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** Whether Recommended scenario kits should auto-expand when visiting Settings → Tools directly. */
+export function shouldAutoExpandKits(totalApplied: number, userCollapsed: boolean): boolean {
+  return totalApplied === 0 && !userCollapsed;
+}
+
+export function readKitsCollapsed(): boolean {
+  try {
+    return localStorage.getItem(KITS_COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function writeKitsCollapsed(collapsed: boolean): void {
+  try {
+    if (collapsed) localStorage.setItem(KITS_COLLAPSED_KEY, '1');
+    else localStorage.removeItem(KITS_COLLAPSED_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+/** Whether creation pages (New chat / New automation / New project) should show the scenario kits shortcut. */
+export function shouldShowKitPrompt(totalApplied: number | undefined, dismissed: boolean): boolean {
+  return totalApplied === 0 && !dismissed;
+}
+
+export function readKitsPromptDismissed(): boolean {
+  try {
+    return localStorage.getItem(KITS_PROMPT_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function dismissKitsPrompt(): void {
+  try {
+    localStorage.setItem(KITS_PROMPT_DISMISSED_KEY, '1');
   } catch {
     /* storage unavailable */
   }

@@ -28,6 +28,7 @@ export const SCENARIO_KIT_IDS: readonly ScenarioKitId[] = [
   'investing-research',
   'client-ops',
   'hr-recruiting',
+  'game-dev',
 ] as const;
 
 export interface RecommendedSkillSpec {
@@ -541,6 +542,78 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       'Draft evidence-based self-assessments, manager performance reviews, and calibration briefs grounded in observable outcomes while guarding against recency and halo bias.',
   },
 
+  // --- Kit 10: Game Development & 3D Modeling ---
+  {
+    id: 'skill:game-design-doc',
+    kind: 'skill',
+    slug: 'game-design-doc',
+    kits: ['game-dev'],
+    source: {
+      repo: 'gamedev-skills/awesome-gamedev-agent-skills',
+      path: 'skills/workflows/game-docs/SKILL.md',
+      commit: '70affc740b09',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Draft and maintain a concise one-page GDD, feature design notes, core loop/progression balance tables, and design decision logs synced with code.',
+  },
+  {
+    id: 'skill:game-perf-profiling',
+    kind: 'skill',
+    slug: 'game-perf-profiling',
+    kits: ['game-dev'],
+    source: {
+      repo: 'gamedev-skills/awesome-gamedev-agent-skills',
+      path: 'skills/disciplines/performance-optimization/SKILL.md',
+      commit: '70affc740b09',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Diagnose and fix frame-rate drops, hitches, CPU/GPU bottlenecks, draw-call overhead, and GC spikes by frame-budget measurement across Unity, Unreal, Godot, and WebGL.',
+  },
+  {
+    id: 'skill:shader-programming',
+    kind: 'skill',
+    slug: 'shader-programming',
+    kits: ['game-dev'],
+    source: {
+      repo: 'gamedev-skills/awesome-gamedev-agent-skills',
+      path: 'skills/disciplines/shader-programming/SKILL.md',
+      commit: '70affc740b09',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Author, port, and review cross-engine GLSL/HLSL/WGSL shaders (dissolve, rim, outline, post-FX) with coordinate-space rigor, branchless math, and mobile precision checks.',
+  },
+  {
+    id: 'skill:3d-retopology-uv',
+    kind: 'skill',
+    slug: '3d-retopology-uv',
+    kits: ['game-dev'],
+    source: {
+      repo: 'EL4CTEO/blender-skills',
+      path: 'skills/blender-retopology-uv/SKILL.md',
+      commit: '164b01d081a3',
+      license: 'MIT',
+    },
+    leadSummary:
+      'Plan 3D retopology edge flow, joint deformation loops, UV seams, island packing, texel density (px/m), and PBR bake prep while preserving high-poly sources.',
+  },
+  {
+    id: 'skill:3d-asset-export-qa',
+    kind: 'skill',
+    slug: '3d-asset-export-qa',
+    kits: ['game-dev'],
+    source: {
+      repo: 'EL4CTEO/blender-skills',
+      path: 'skills/blender-export-pipelines/SKILL.md',
+      commit: '164b01d081a3',
+      license: 'MIT',
+    },
+    leadSummary:
+      'Verify glTF/GLB, FBX, and USD 3D exports for Unity, Unreal, Godot, Roblox, and WebGL—checking axes, scale, pivots, normals, skeletal rigs, morph targets, and round-trip re-import.',
+  },
+
   // --- Official first-party Remote HTTPS MCP Servers (live-verified DCR/no-auth, no runtime package downloads) ---
   {
     id: 'mcp:context7',
@@ -550,7 +623,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Upstash',
     auth: 'none',
     readOnly: true,
-    kits: ['engineering'],
+    kits: ['engineering', 'game-dev'],
     leadSummary: 'Official Upstash Context7 read-only HTTPS MCP for up-to-date library and framework documentation.',
   },
   {
@@ -561,7 +634,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Cognition',
     auth: 'none',
     readOnly: true,
-    kits: ['engineering', 'deep-research'],
+    kits: ['engineering', 'deep-research', 'game-dev'],
     leadSummary: 'Official DeepWiki read-only HTTPS MCP for exploring public GitHub repository architecture and docs.',
   },
   {
@@ -572,7 +645,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Hugging Face',
     auth: 'none',
     readOnly: true,
-    kits: ['deep-research'],
+    kits: ['deep-research', 'game-dev'],
     leadSummary: 'Official Hugging Face read-only HTTPS MCP for searching AI papers, models, datasets, and Hub documentation.',
   },
   {
@@ -583,7 +656,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Microsoft',
     auth: 'none',
     readOnly: true,
-    kits: ['deep-research', 'engineering'],
+    kits: ['deep-research', 'engineering', 'game-dev'],
     leadSummary: 'Official Microsoft Learn read-only HTTPS MCP for searching official Azure, TypeScript, .NET, and developer docs.',
   },
   {
@@ -617,7 +690,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Sentry',
     auth: 'oauth',
     app: 'sentry',
-    kits: ['engineering'],
+    kits: ['engineering', 'game-dev'],
     leadSummary:
       'Official Sentry OAuth MCP for inspecting production errors, stack traces, and issues (uses provider OAuth permissions, not outbox-gated).',
   },
@@ -629,7 +702,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Linear',
     auth: 'oauth',
     app: 'linear',
-    kits: ['engineering', 'product-design'],
+    kits: ['engineering', 'product-design', 'game-dev'],
     leadSummary:
       'Official Linear OAuth MCP for reading and managing issues, projects, and cycles (uses provider OAuth permissions, not outbox-gated).',
   },
@@ -673,7 +746,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Figma',
     auth: 'oauth',
     app: 'figma',
-    kits: ['product-design', 'engineering'],
+    kits: ['product-design', 'engineering', 'game-dev'],
     leadSummary:
       'Official Figma OAuth MCP for inspecting design frames, tokens, components, and Dev Mode specs (uses Figma OAuth permissions).',
   },
@@ -970,6 +1043,53 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kits: ['client-ops'],
     leadSummary: 'Official ClickUp OAuth MCP for searching tasks, lists, docs, and workspace trackers.',
   },
+  {
+    id: 'mcp:meshy',
+    kind: 'mcp',
+    slug: 'meshy',
+    url: APP_SERVERS.meshy,
+    officialBy: 'Meshy',
+    auth: 'oauth',
+    app: 'meshy',
+    kits: ['game-dev'],
+    leadSummary:
+      'Official Meshy OAuth MCP for generating, retopologizing, and PBR-texturing 3D models from text or images (generation uses account credits; confirm before starting paid jobs).',
+  },
+  {
+    id: 'mcp:tripo3d',
+    kind: 'mcp',
+    slug: 'tripo3d',
+    url: APP_SERVERS.tripo3d,
+    officialBy: 'Tripo3D',
+    auth: 'oauth',
+    app: 'tripo3d',
+    kits: ['game-dev'],
+    leadSummary:
+      'Official Tripo3D OAuth MCP for generating, editing, rigging, and downloading 3D game assets (uses account credits and includes canvas delete; confirm before spending or deleting).',
+  },
+  {
+    id: 'mcp:spline',
+    kind: 'mcp',
+    slug: 'spline',
+    url: APP_SERVERS.spline,
+    officialBy: 'Spline',
+    auth: 'oauth',
+    app: 'spline',
+    kits: ['game-dev'],
+    leadSummary: 'Official Spline OAuth MCP for reading and editing interactive 3D scenes, objects, and materials.',
+  },
+  {
+    id: 'mcp:scenario',
+    kind: 'mcp',
+    slug: 'scenario',
+    url: APP_SERVERS.scenario,
+    officialBy: 'Scenario',
+    auth: 'oauth',
+    app: 'scenario',
+    kits: ['game-dev'],
+    leadSummary:
+      'Official Scenario OAuth MCP for style-consistent game art, textures, sprites, skyboxes, and 3D assets (generation uses account credits; confirm before running jobs).',
+  },
 
   // --- Built-in Harness Relay App Tool Groups (sandboxed gateway, outbox-gated writes) ---
   {
@@ -977,7 +1097,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'github',
     requiresConnection: true,
-    kits: ['engineering'],
+    kits: ['engineering', 'game-dev'],
     leadSummary: 'Built-in GitHub tool for listing recent pull requests in the repository via gh.',
   },
   {
@@ -985,7 +1105,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'browser',
     requiresConnection: false,
-    kits: ['product-design', 'marketing-research', 'deep-research', 'investing-research'],
+    kits: ['product-design', 'marketing-research', 'deep-research', 'investing-research', 'game-dev'],
     leadSummary: 'Built-in sandboxed browser for reading live web pages, articles, studies, pricing tables, and primary web sources.',
   },
   {
@@ -1047,7 +1167,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
   },
 ] as const;
 
-/** Nine scenario kits aligned with Harness Relay's AI-native workflows. */
+/** Ten scenario kits aligned with Harness Relay's AI-native workflows. */
 export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
   {
     id: 'engineering',
@@ -1220,6 +1340,30 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'mcp:notion',
       'relay:slack',
       'relay:teams',
+    ],
+  },
+  {
+    id: 'game-dev',
+    useCases: [],
+    items: [
+      'skill:game-design-doc',
+      'skill:game-perf-profiling',
+      'skill:shader-programming',
+      'skill:3d-retopology-uv',
+      'skill:3d-asset-export-qa',
+      'mcp:meshy',
+      'mcp:tripo3d',
+      'mcp:spline',
+      'mcp:scenario',
+      'mcp:context7',
+      'mcp:deepwiki',
+      'mcp:huggingface',
+      'mcp:microsoft-learn',
+      'mcp:figma',
+      'mcp:sentry',
+      'mcp:linear',
+      'relay:github',
+      'relay:browser',
     ],
   },
 ] as const;

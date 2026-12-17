@@ -877,7 +877,8 @@ export type ScenarioKitId =
   | 'finance-legal'
   | 'investing-research'
   | 'client-ops'
-  | 'hr-recruiting';
+  | 'hr-recruiting'
+  | 'game-dev';
 
 export type RecommendedToolKind = 'skill' | 'mcp' | 'relay';
 export type RecommendedToolAuth = 'none' | 'oauth' | 'connection';

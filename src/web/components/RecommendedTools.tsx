@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { RecommendedApplyMode, RecommendedToolView, RecommendationsView, ScenarioKitId, ToolLibraryView } from '../../shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
 import { RECOMMENDED_TOOLS_ANCHOR, hashFor, itemHref, openAnchor, peekPendingAnchor, takePendingAnchor, type AppsItem } from '../route';
 import { scrollInContainer, prefersReducedMotion } from '../scroll';
+import { readKitsCollapsed, shouldAutoExpandKits, writeKitsCollapsed } from '../tour';
 import { MailIcon } from './icons';
 import { AppSignIn } from './McpSignIn';
 import { Loading } from './Loading';
@@ -18,6 +19,7 @@ import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialo
 export function RecommendedTools({
   lib,
   onLibraryChanged,
+  autoExpand,
   onboarding,
   onCompleteOnboarding,
   onSuggest,
@@ -25,14 +27,17 @@ export function RecommendedTools({
 }: {
   lib: ToolLibraryView | null;
   onLibraryChanged: (next: ToolLibraryView) => void;
+  /** Auto-expand when visiting Settings → Tools directly with zero applied tools (unless collapsed by the user). */
+  autoExpand?: boolean;
   onboarding?: boolean;
   onCompleteOnboarding?: () => void;
   onSuggest?: () => void;
-  /** Selects and reveals a specific scenario kit tab when navigated here from Settings search. */
+  /** Selects a specific scenario kit when navigated here from Settings search. */
   selectedKitRequest?: { kit: ScenarioKitId; key: number };
 }) {
   const t = useT();
   const r = t.tools.recommendations;
+  const kitSelectId = useId();
   const [view, setView] = useState<RecommendationsView | null>(null);
   const [selectedKit, setSelectedKit] = useState<ScenarioKitId>('engineering');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -44,24 +49,17 @@ export function RecommendedTools({
   useEffect(() => {
     if (onboarding) setShowOnboardingBanner(true);
   }, [onboarding]);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const programmaticToggleRef = useRef(false);
+  const autoExpandedRef = useRef(false);
   useEffect(() => {
     if (!selectedKitRequest) return;
     setSelectedKit(selectedKitRequest.kit);
     setNotice('');
-    const el = tabRefs.current[selectedKitRequest.kit];
-    if (el) {
-      scrollInContainer(el, {
-        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-        block: 'nearest',
-        inline: 'nearest',
-        container: el.parentElement,
-      });
-    }
   }, [selectedKitRequest]);
   const aliveRef = useRef(true);
   const reqIdRef = useRef(0);
   const selfLibRef = useRef<ToolLibraryView | null>(null);
-  const tabRefs = useRef<Partial<Record<ScenarioKitId, HTMLButtonElement | null>>>({});
 
   useEffect(() => {
     aliveRef.current = true;
@@ -88,7 +86,7 @@ export function RecommendedTools({
     void reload();
   }, [reload, lib]);
 
-  // If navigated here from the guided tour or a shortcut link, expand automatically once mounted.
+  // If navigated here from the guided tour, creation prompt, or a shortcut link, expand automatically once mounted.
   useEffect(() => {
     if (peekPendingAnchor() !== RECOMMENDED_TOOLS_ANCHOR) return;
     const opened = openAnchor(RECOMMENDED_TOOLS_ANCHOR);
@@ -97,6 +95,17 @@ export function RecommendedTools({
       scrollInContainer(opened, { block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
     }
   }, []);
+
+  // Auto-expand on direct Settings → Tools visits when nothing is applied yet (unless the user collapsed it).
+  useEffect(() => {
+    if (!autoExpand || !view || autoExpandedRef.current) return;
+    autoExpandedRef.current = true;
+    const applied = view.items.filter((i) => i.status === 'on-demand' || i.status === 'always').length;
+    if (shouldAutoExpandKits(applied, readKitsCollapsed()) && detailsRef.current && !detailsRef.current.open) {
+      programmaticToggleRef.current = true;
+      detailsRef.current.open = true;
+    }
+  }, [autoExpand, view]);
 
   const itemById = useMemo(() => new Map((view?.items ?? []).map((item) => [item.id, item])), [view]);
   const activeKit = view?.kits.find((k) => k.id === selectedKit) ?? view?.kits[0];
@@ -193,7 +202,18 @@ export function RecommendedTools({
   const summaryMeta = view ? r.summaryMeta(view.kits.length, totalApplied) : '';
 
   return (
-    <details className="card library-category recommended-tools" id={RECOMMENDED_TOOLS_ANCHOR}>
+    <details
+      ref={detailsRef}
+      className="card library-category recommended-tools"
+      id={RECOMMENDED_TOOLS_ANCHOR}
+      onToggle={(e) => {
+        if (programmaticToggleRef.current) {
+          programmaticToggleRef.current = false;
+          return;
+        }
+        writeKitsCollapsed(!e.currentTarget.open);
+      }}
+    >
       <summary>
         <h4>
           <span>{r.title}</span>
@@ -240,81 +260,32 @@ export function RecommendedTools({
           <Loading />
         ) : (
           <>
-            <div
-              className="kit-tabs"
-              role="tablist"
-              aria-label={r.title}
-              onWheel={(e) => {
-                const el = e.currentTarget;
-                if (el.scrollWidth <= el.clientWidth) return;
-                if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
-                const next = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, el.scrollLeft + e.deltaY));
-                if (next === el.scrollLeft) return;
-                e.preventDefault();
-                el.scrollLeft = next;
-              }}
-            >
-              {view.kits.map((kit, idx) => {
-                const items = kit.items.map((id) => itemById.get(id)).filter((x): x is RecommendedToolView => Boolean(x));
-                const appliedCount = items.filter((i) => i.status === 'on-demand' || i.status === 'always').length;
-                const selected = kit.id === activeKit?.id;
-                const selectKit = (id: ScenarioKitId, focusTab = false) => {
-                  setSelectedKit(id);
+            <div className="kit-picker">
+              <label className="kit-picker-label small muted" htmlFor={kitSelectId}>
+                {r.kitPickerLabel}
+              </label>
+              <select
+                id={kitSelectId}
+                className="kit-select"
+                value={activeKit?.id ?? selectedKit}
+                onChange={(e) => {
+                  setSelectedKit(e.target.value as ScenarioKitId);
                   setNotice('');
-                  const el = tabRefs.current[id];
-                  if (el) {
-                    if (focusTab) el.focus();
-                    scrollInContainer(el, {
-                      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
-                      block: 'nearest',
-                      inline: 'nearest',
-                      container: el.parentElement,
-                    });
-                  }
-                };
-                const moveTab = (nextIdx: number) => {
-                  const target = view.kits[(nextIdx + view.kits.length) % view.kits.length];
-                  if (!target) return;
-                  selectKit(target.id, true);
-                };
-                return (
-                  <button
-                    key={kit.id}
-                    ref={(el) => {
-                      tabRefs.current[kit.id] = el;
-                    }}
-                    id={`kit-tab-${kit.id}`}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    aria-controls={`kit-panel-${kit.id}`}
-                    tabIndex={selected ? 0 : -1}
-                    className={`kit-tab${selected ? ' on' : ''}`}
-                    onClick={() => selectKit(kit.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'ArrowRight') {
-                        e.preventDefault();
-                        moveTab(idx + 1);
-                      } else if (e.key === 'ArrowLeft') {
-                        e.preventDefault();
-                        moveTab(idx - 1);
-                      } else if (e.key === 'Home') {
-                        e.preventDefault();
-                        moveTab(0);
-                      } else if (e.key === 'End') {
-                        e.preventDefault();
-                        moveTab(view.kits.length - 1);
-                      }
-                    }}
-                  >
-                    <span className="kit-tab-name">{r.kits[kit.id].name}</span>
-                    <span className="kit-tab-count">{r.appliedCount(appliedCount, items.length)}</span>
-                  </button>
-                );
-              })}
+                }}
+              >
+                {view.kits.map((kit) => {
+                  const items = kit.items.map((id) => itemById.get(id)).filter((x): x is RecommendedToolView => Boolean(x));
+                  const appliedCount = items.filter((i) => i.status === 'on-demand' || i.status === 'always').length;
+                  return (
+                    <option key={kit.id} value={kit.id}>
+                      {r.kitOption(r.kits[kit.id].name, r.appliedCount(appliedCount, items.length))}
+                    </option>
+                  );
+                })}
+              </select>
             </div>
             {activeKit && (
-              <div className="kit-panel" id={`kit-panel-${activeKit.id}`} role="tabpanel" aria-labelledby={`kit-tab-${activeKit.id}`}>
+              <div className="kit-panel" id={`kit-panel-${activeKit.id}`} role="region" aria-labelledby={kitSelectId}>
                 <div className="kit-panel-head">
                   <div className="kit-panel-copy">
                     <strong>{r.kits[activeKit.id].name}</strong>

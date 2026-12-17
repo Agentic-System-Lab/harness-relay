@@ -1841,7 +1841,7 @@ test.describe('on a phone', () => {
                   [document.documentElement, ...document.querySelectorAll<HTMLElement>('*')]
                     .filter(
                       (el) =>
-                        !el.matches('.settings-categories > ul, .cli-picker, textarea, pre') &&
+                        !el.matches('.settings-categories > ul, .cli-picker, .example-pills, textarea, pre') &&
                         el.scrollWidth > el.clientWidth + 1 &&
                         (el === document.documentElement || ['auto', 'scroll'].includes(getComputedStyle(el).overflowX)),
                     )
