@@ -367,11 +367,12 @@ test.describe('schedules', () => {
     await openMoreSettings(page);
     const more = page.locator('details.flow-more').first();
     await expect(more.locator('.budget-fields')).toHaveCount(1);
-    const [budgetBox, templatesBox] = await Promise.all([
+    await expect(more.locator('.template-library')).toHaveCount(0);
+    const [budgetBox, checksBox] = await Promise.all([
       more.locator('.budget-fields').boundingBox(),
-      more.locator('.template-library').boundingBox(),
+      more.locator('.checks-editor').boundingBox(),
     ]);
-    expect(budgetBox!.y + budgetBox!.height).toBeLessThanOrEqual(templatesBox!.y + 1);
+    expect(budgetBox!.y + budgetBox!.height).toBeLessThanOrEqual(checksBox!.y + 1);
     await more.getByLabel(en.budget.costLabel).fill('8');
     await expect(more.locator('> summary')).toContainText('Soft budget limit $8');
     await page.getByRole('checkbox', { name: en.schedule.newChat }).check();

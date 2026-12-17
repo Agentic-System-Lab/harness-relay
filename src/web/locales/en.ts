@@ -301,7 +301,6 @@ export const en: Messages = {
     waitForMe: 'Wait for my confirmation',
     returnToDraft: 'Return to new chat draft',
     openCreated: 'Open created chat',
-    templates: 'Manage team templates',
     templatesHint: 'The lead member picks or adapts these. Open a template to view or change it, or add teams of your own.',
     builtin: 'Built-in',
     newTemplate: 'New template',
@@ -4586,6 +4585,7 @@ export const en: Messages = {
     categoriesLabel: 'Settings categories',
     categories: {
       members: 'Members',
+      teams: 'Teams',
       apps: 'Apps',
       notifications: 'Notifications',
       appearance: 'Appearance',
@@ -4593,11 +4593,13 @@ export const en: Messages = {
     },
     categoryLead: {
       members: 'The members who can start working are listed here.',
+      teams: 'Manage the team templates the lead member picks from and adapts.',
       apps: 'Connect mail, calendars and files to your chats.',
       notifications: 'Hear when the team is done, or needs you to decide.',
       appearance: 'Pick the language and light or dark.',
       advanced: 'Voice input, sandboxes, Labs and other things you rarely change.',
     },
+    templates: 'Team templates',
     /** Settings' search (settingsSearch.ts): above the categories, its results in place of the category shown. */
     search: {
       label: 'Search settings',
@@ -4629,6 +4631,7 @@ export const en: Messages = {
         memberLimit: 'cost limit, per-turn limit, session limit, USD, steps, cap, budget',
         backends:
           'model connections, endpoint, API key, provider, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI-compatible, local model, context window',
+        templates: 'team templates, manage team templates, team, teams, templates, preset, presets, new template, built-in',
         apps: 'common apps, connect, integrations, services, connectors',
         mail: 'email, inbox, send mail, password, Gmail, Outlook, IMAP, SMTP',
         calendar: 'events, schedule, meetings, iCloud, Google Calendar, Outlook, CalDAV',
@@ -4670,7 +4673,6 @@ export const en: Messages = {
         labs: 'labs, experimental, beta, CodeAct, RLM, run_code, decision model, Laya, SystemOne, routing, triage',
       },
     },
-    tourLine: 'New here? Take the 1-minute tour',
     handoffsTitle: 'Secrets and commands',
     tour: 'Guided tour',
     tourHint: 'A few short topics to get you started; each one you read is checked.',
@@ -5298,7 +5300,7 @@ export const en: Messages = {
       },
       {
         title: 'Customize settings',
-        body: 'In Settings → Advanced, manage the tool library (MCP servers, skills, memory, hooks, team checks) and tune runtime limits like team size, timeouts and auto-fix retries live.',
+        body: 'Manage team templates in Settings → Teams. In Settings → Advanced, configure the tool library (MCP servers, skills, memory, hooks, team checks) and tune runtime limits live.',
         action: ['Open Tool library', 'Open Runtime limits'],
       },
     ],

@@ -80,20 +80,30 @@ export async function saveLead(page: Page): Promise<void> {
   await expect(card.locator('.saved-note')).toHaveText('Saved');
 }
 
-/** Shows one of Settings' five categories (Members, Apps, Notifications, Appearance, Advanced), from its link on the page. */
+/** Shows one of Settings' six categories (Members, Teams, Apps, Notifications, Appearance, Advanced), from its link on the page. */
 export async function openSettingsCategory(
   page: Page,
-  name: 'Members' | 'Apps' | 'Notifications' | 'Appearance' | 'Advanced',
+  name: 'Members' | 'Teams' | 'Apps' | 'Notifications' | 'Appearance' | 'Advanced',
 ): Promise<void> {
   const link = page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name, exact: true });
   await link.click();
   await expect(link).toHaveAttribute('aria-current', 'page');
 }
 
-/** The guided tour from Settings → Appearance (the Settings page open). */
+/** Opens Settings → Teams and waits for the team templates card to show its presets. */
+export async function openTeamTemplates(page: Page): Promise<Locator> {
+  if (!/#\/settings(\/|$)/.test(page.url())) {
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  }
+  await openSettingsCategory(page, 'Teams');
+  const library = page.locator('#settings-templates');
+  await expect(library.locator('.preset-row')).toBeVisible();
+  return library;
+}
+
+/** The guided tour from Settings' top-right header button (the Settings page open). */
 export async function replayTour(page: Page): Promise<void> {
-  await openSettingsCategory(page, 'Appearance');
-  await page.locator('#settings-tour').getByRole('button', { name: 'New here? Take the 1-minute tour' }).click();
+  await page.locator('#settings-tour').click();
 }
 
 /** Opens the New chat page from the sidebar. */
@@ -197,8 +207,8 @@ export async function showTaskList(page: Page, name: 'List' | '列表' = 'List')
 export const firstQuestion = (page: Page) => page.getByRole('textbox', { name: 'What would you like the team to do?' });
 
 /**
- * Opens New chat's **More settings** (the folder, the file permission, the templates, confirming the team
- * and lead review), or New automation's settings, unless open already.
+ * Opens New chat's **More settings** (the folder, the file permission, confirming the team,
+ * lead review, soft budget limit, and team checks), or New automation's settings, unless open already.
  */
 export async function openMoreSettings(page: Page): Promise<void> {
   const details = page.locator('details.chat-options').first();

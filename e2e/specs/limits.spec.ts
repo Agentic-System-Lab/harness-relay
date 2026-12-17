@@ -3,8 +3,8 @@ import {
   chooseChatAction,
   flowNext,
   openMoreSettings,
-  openNewChat,
   openTeamChat,
+  openTeamTemplates,
   proposedTeam,
   replies,
   settled,
@@ -68,9 +68,7 @@ test.describe('limits the environment sets', () => {
 
   test('a template larger than the limit says why it cannot be used, and the lead agent does not pick one', async ({ page, relay }) => {
     // The built-in templates have three members.
-    await openNewChat(page);
-    await openMoreSettings(page);
-    await page.locator('.template-library > summary').click();
+    await openTeamTemplates(page);
     await page.locator('.preset-card', { hasText: 'Three-way debate' }).locator('.preset-main').click();
     await expect(page.getByRole('dialog')).toContainText('A team may have at most 2 members');
     await page.keyboard.press('Escape');

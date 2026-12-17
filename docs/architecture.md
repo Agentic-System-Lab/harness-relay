@@ -594,9 +594,9 @@ Optional cumulative soft spending limits (`BudgetLimit`: `{ maxCostUsd?: number;
 
 | Scope | Stored on | Usage aggregated | Configured via |
 | --- | --- | --- | --- |
-| **Conversation** | `conversations.budget` (`conv.budget`) | All recorded agent replies in this conversation (`Store.conversationUsage()`) | `POST /api/conversations`, `PATCH /api/conversations/:id`, New chat (**More settings**, above **Manage team templates**), Team settings (above **Advanced settings**) |
+| **Conversation** | `conversations.budget` (`conv.budget`) | All recorded agent replies in this conversation (`Store.conversationUsage()`) | `POST /api/conversations`, `PATCH /api/conversations/:id`, New chat (**More settings**, above **Advanced settings**), Team settings (above **Advanced settings**) |
 | **Project** | `conversation_groups.task_budget` (`group.task.budget`) | All recorded agent replies across every thread in the project (`Store.projectUsage()`) | `PUT /api/groups/:id/task`, New project (**More settings**, below **File permissions**), Project settings (below **File permissions**) |
-| **Schedule** | `schedules.budget` (`schedule.budget`) | All recorded agent replies tagged with that automation's `messages.schedule_id`, across both in-chat and `newChat` runs (`Store.scheduleUsage()`) | `PUT /api/conversations/:id/schedule`, `POST /api/schedules`, New automation (**More settings**, above **Manage team templates**), Automation drawer |
+| **Schedule** | `schedules.budget` (`schedule.budget`) | All recorded agent replies tagged with that automation's `messages.schedule_id`, across both in-chat and `newChat` runs (`Store.scheduleUsage()`) | `PUT /api/conversations/:id/schedule`, `POST /api/schedules`, New automation (**More settings**, above **Advanced settings**), Automation drawer |
 
 - **Fail-closed gate across all entry points.** Every path that starts or continues a turn evaluates `Conversation → Project → Schedule` in order through `checkBudgetHierarchy()` before launching a CLI turn or creating side effects:
 

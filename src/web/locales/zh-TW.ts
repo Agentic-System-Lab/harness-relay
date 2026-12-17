@@ -362,7 +362,6 @@ export const zhTW = {
     waitForMe: '等我確認團隊',
     returnToDraft: '返回新對話草稿',
     openCreated: '開啟已建立的對話',
-    templates: '管理團隊範本',
     templatesHint: '首席成員從這些範本挑選或調整。點範本可以檢視、修改，也可以新增你自己設計的範本。',
     builtin: '內建',
     newTemplate: '新增範本',
@@ -4610,6 +4609,7 @@ export const zhTW = {
     categoriesLabel: '設定分類',
     categories: {
       members: '成員',
+      teams: '團隊',
       apps: 'App 連線',
       notifications: '通知',
       appearance: '外觀',
@@ -4617,11 +4617,13 @@ export const zhTW = {
     },
     categoryLead: {
       members: '這裡列出可以開始工作的成員。',
+      teams: '管理首席成員挑選與調整的團隊範本。',
       apps: '把郵件、行事曆和檔案接到對話旁。',
       notifications: '團隊做完，或需要你決定時告訴你。',
       appearance: '選語言與深淺色主題。',
       advanced: '語音輸入、沙箱、實驗室，以及其他不常改的項目。',
     },
+    templates: '團隊範本',
     /** Settings' search (settingsSearch.ts): above the categories, its results in place of the category shown. */
     search: {
       label: '搜尋設定',
@@ -4652,6 +4654,7 @@ export const zhTW = {
         memberLimit: '費用上限, 每一輪的費用上限, 單輪上限, 步數上限, 預算, 上限, cost limit, per-turn limit, steps',
         backends:
           '模型連線, 端點, 金鑰, API 金鑰, API key, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI 相容, 本機模型, 上下文長度, context window, endpoint',
+        templates: '團隊範本, 管理團隊範本, 團隊, 範本, 預設團隊, 新增範本, 內建範本, team, teams, template, templates, preset, presets',
         apps: '常用 App, 應用程式, 連線, 整合, 服務, 連接, connector, integration',
         mail: '郵件, 信箱, 電子郵件, 寄信, 收信, 密碼, email, Gmail, Outlook, IMAP, SMTP',
         calendar: '行事曆, 日曆, 行程, 會議, 活動, iCloud, Google Calendar, Outlook, CalDAV',
@@ -4693,7 +4696,6 @@ export const zhTW = {
         labs: '實驗室, 實驗, 試驗, 測試版, CodeAct, RLM, run_code, labs, 決策模型, decision model, Laya, SystemOne, 分流',
       },
     },
-    tourLine: '第一次用？看 1 分鐘導覽',
     /** The links at the top of the page: short, so they stay on one line. */
     handoffsTitle: '密鑰與固定指令',
     tour: '使用導覽',
@@ -5322,7 +5324,7 @@ export const zhTW = {
       },
       {
         title: '客製化設定',
-        body: '在「設定 → 進階」管理工具庫（MCP 伺服器、skill、記憶、hook 與團隊檢查），並即時調整團隊人數、自動組隊、回合逾時、自動修正與背景工作上限，不必重啟伺服器。',
+        body: '在「設定 → 團隊」管理團隊範本；在「設定 → 進階」管理工具庫（MCP 伺服器、skill、記憶、hook 與團隊檢查），並即時調整團隊人數、逾時、自動修正與背景工作上限，不必重啟伺服器。',
         action: ['開啟工具庫', '開啟執行上限與環境參數'],
       },
     ] as { title: string; body: string; action?: string | readonly string[] }[],

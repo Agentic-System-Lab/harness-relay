@@ -15,11 +15,13 @@ test.describe('in Traditional Chinese', () => {
       'aria-current',
       'page',
     );
+    // Team templates live under 設定 → 團隊, in Traditional Chinese.
+    await page.getByRole('navigation', { name: '設定分類' }).getByRole('link', { name: '團隊', exact: true }).click();
+    await expect(page.locator('#settings-templates .preset-card', { hasText: '三方辯論' })).toBeVisible();
     await page.getByRole('link', { name: '返回新對話草稿' }).click();
-    // The templates, folder and confirmation wait under 更多設定.
+    // Folder and confirmation wait under 更多設定 (templates are only in Settings → 團隊).
     await page.locator('.chat-options > summary').filter({ hasText: '更多設定' }).click();
-    await page.getByText('管理團隊範本', { exact: true }).click();
-    await expect(page.locator('.preset-card', { hasText: '三方辯論' })).toBeVisible();
+    await expect(page.locator('.template-library')).toHaveCount(0);
     // Lead review, ticked in every new chat, is not what this test is about.
     await expect(page.getByRole('checkbox', { name: '團隊回答後，請首席成員審閱回覆' })).not.toBeChecked();
     // The team waits to be confirmed (a first new chat answers right away).
