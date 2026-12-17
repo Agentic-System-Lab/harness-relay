@@ -2164,11 +2164,55 @@ test.describe('on a phone', () => {
     // 320px: an iPhone SE (1st generation), or a mini with Display Zoom, narrower than a 290px member card
     // and its margins; 280px: a foldable's cover screen, where English's "hand-offs / message" goes on a
     // line of its own.
+    // Seed a custom template so its top-right × delete button is verified for touch target size and clearance.
+    await relay.api('/api/presets', {
+      method: 'POST',
+      body: {
+        name: 'A long custom template name that must stay clear of delete',
+        description: 'Custom team to check coarse-pointer delete target and layout.',
+        agents: [{ name: 'Claude', provider: 'claude', role: 'Lead.' }],
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: '' },
+      },
+    });
     const widths = [320, 280];
     await page.getByRole('button', { name: 'Open menu' }).tap();
-    await page.getByRole('button', { name: 'New chat' }).first().tap();
-    await openMoreSettings(page);
-    await page.locator('.template-library > summary').tap();
+    await page.getByRole('link', { name: 'Settings', exact: true }).tap();
+    await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Teams', exact: true }).tap();
+    await expect(page.locator('#settings-templates .preset-row')).toBeVisible();
+    const customCard = page.locator('#settings-templates .preset-card', { hasText: 'A long custom template name' });
+    await expect(customCard).toBeVisible();
+    // Settings → Teams itself does not scroll sideways on narrow phones or tablets, and its delete button keeps >= 44px touch targets without overlapping text.
+    for (const width of [320, 280, 390, 768, 1024]) {
+      await page.setViewportSize({ width, height: 640 });
+      expect(await sideways('.settings-page'), `Settings → Teams at ${width}px`).toBeLessThanOrEqual(1);
+      const tourBtn = (await page.locator('#settings-tour').boundingBox())!;
+      expect(tourBtn.height, `tour button touch height at ${width}px`).toBeGreaterThanOrEqual(44);
+      const del = (await customCard.locator('.preset-delete').boundingBox())!;
+      const nameBox = (await customCard.locator('.preset-name').boundingBox())!;
+      const dotsBox = (await customCard.locator('.preset-dots').boundingBox())!;
+      expect(del.width, `delete width at ${width}px`).toBeGreaterThanOrEqual(44);
+      expect(del.height, `delete height at ${width}px`).toBeGreaterThanOrEqual(44);
+      expect(nameBox.x + nameBox.width, `name clears delete at ${width}px`).toBeLessThanOrEqual(del.x + 1);
+      expect(dotsBox.x + dotsBox.width, `dots clear delete at ${width}px`).toBeLessThanOrEqual(del.x + 1);
+    }
+    // Deep-linking to #/settings/tour on a narrow phone keeps the page at scrollTop 0 so #settings-tour stays clear of the floating menu button.
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto(relay.base + '/#/settings/tour');
+    await expect(page.locator('#settings-tour')).toBeVisible();
+    expect(await page.locator('.settings-page').evaluate((el) => el.scrollTop)).toBe(0);
+    const [menuBox, tourHeaderBox] = await Promise.all([
+      page.getByRole('button', { name: 'Open menu' }).boundingBox(),
+      page.locator('#settings-tour').boundingBox(),
+    ]);
+    const overlapsMenu =
+      tourHeaderBox!.x < menuBox!.x + menuBox!.width &&
+      tourHeaderBox!.x + tourHeaderBox!.width > menuBox!.x &&
+      tourHeaderBox!.y < menuBox!.y + menuBox!.height &&
+      tourHeaderBox!.y + tourHeaderBox!.height > menuBox!.y;
+    expect(overlapsMenu, '#settings-tour stays clear of .menu-button at 320px').toBe(false);
+    await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Teams', exact: true }).tap();
+    await expect(page.locator('#settings-templates .preset-row')).toBeVisible();
+    await page.setViewportSize(viewport);
     // A relay template: its rules have the hand-off limit, a number box with its unit.
     await page.locator('.preset-card', { hasText: 'Architect → Builder → Reviewer' }).locator('.preset-main').tap();
     const editor = page.getByRole('dialog');
@@ -2307,17 +2351,15 @@ test.describe('on a phone', () => {
           }
         }
       }
-      // The third: the summary, and the templates under More settings.
+      // The third: the summary, and More settings without team templates (now in Settings → Teams).
       await page.setViewportSize(viewport);
       await page.getByRole('radio', { name: s.flow.choices.daily.label, exact: true }).tap();
       await page.getByRole('button', { name: messages.flow.next, exact: true }).tap();
       await page.setViewportSize({ width: 250, height: 640 });
       expect(await sideways(), `${lang}, the summary`).toEqual([]);
       await openFlowMore(page, messages.flow.more);
-      const library = page.locator('.creation-fields .template-library');
-      await library.locator('summary').tap();
-      await expect(library.locator('.preset-card').first()).toBeVisible();
-      expect(await sideways(), `${lang}, expanded team templates`).toEqual([]);
+      await expect(page.locator('.creation-fields .template-library')).toHaveCount(0);
+      expect(await sideways(), `${lang}, expanded more settings`).toEqual([]);
     }
 
     // A chat's Automation drawer, with the week's days.
@@ -2482,5 +2524,60 @@ test.describe('on a phone', () => {
     await expect
       .poll(async () => (await relay.api<{ id: string; running: boolean }[]>('/api/conversations')).find((c) => c.id === askId)?.running)
       .toBe(false);
+  });
+
+  test('New project lead review checkbox sits under File permission with 44px touch targets and zero overflow across phone and tablet widths', async ({
+    page,
+    relay,
+  }) => {
+    for (const lang of ['en', 'zh-TW'] as const) {
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.goto(`${relay.base}/#/new-project`);
+      await page.reload();
+      const more = page.locator('details.chat-options.more-settings');
+      const summary = more.locator('> summary');
+      await expect(summary).toBeVisible();
+      await summary.tap();
+      const checkboxLabel = more.locator('.lead-review .check-row');
+      await expect(checkboxLabel).toBeVisible();
+
+      for (const width of [320, 390, 768, 1024]) {
+        await page.setViewportSize({ width, height: 800 });
+        const check = await more.evaluate((el) => {
+          const perm = el.querySelector<HTMLElement>('.segmented.levels')!.closest('.task-dialog-field')!;
+          const lr = el.querySelector<HTMLElement>('.lead-review')!;
+          const row = lr.querySelector<HTMLElement>('.check-row')!;
+          const rowText = row.querySelector<HTMLElement>('span')!;
+          const hint = lr.querySelector<HTMLElement>('.small.muted')!;
+          const budget = el.querySelector<HTMLElement>('.budget-fields')!;
+          const pRect = perm.getBoundingClientRect();
+          const lRect = lr.getBoundingClientRect();
+          const rowRect = row.getBoundingClientRect();
+          const textRect = rowText.getBoundingClientRect();
+          const hintRect = hint.getBoundingClientRect();
+          const bRect = budget.getBoundingClientRect();
+          return {
+            pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            moreOverflow: el.scrollWidth - el.clientWidth,
+            rowHeight: rowRect.height,
+            belowPerm: pRect.bottom <= lRect.top + 1,
+            aboveBudget: lRect.bottom <= bRect.top + 1,
+            noHintOverlap: rowRect.bottom <= hintRect.top + 0.5 && textRect.bottom <= hintRect.top + 0.5,
+          };
+        });
+        expect(check.pageOverflow, `${lang} ${width}px page`).toBe(0);
+        expect(check.moreOverflow, `${lang} ${width}px more`).toBe(0);
+        expect(check.rowHeight, `${lang} ${width}px checkbox row`).toBeGreaterThanOrEqual(44);
+        expect(check.belowPerm, `${lang} ${width}px below permission`).toBe(true);
+        expect(check.aboveBudget, `${lang} ${width}px above budget`).toBe(true);
+        expect(check.noHintOverlap, `${lang} ${width}px label and hint do not overlap`).toBe(true);
+      }
+
+      await page.setViewportSize(viewport);
+      const input = checkboxLabel.locator('input[type="checkbox"]');
+      await expect(input).not.toBeChecked();
+      await checkboxLabel.tap();
+      await expect(input).toBeChecked();
+    }
   });
 });

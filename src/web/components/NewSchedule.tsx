@@ -21,7 +21,6 @@ import { lastAutoConfirm, rememberAutoConfirm } from '../autoConfirm';
 import { autoTeam } from '../autoTeam';
 import { readUploads } from './MessageFiles';
 import { ScheduleForm } from './ScheduleForm';
-import { TemplateLibrary } from './TemplateLibrary';
 import type { DraftApp } from '../../shared/apps';
 import { taskWithApps } from '../draftApps';
 import type { DraftAppStatus } from '../draftAppStatus';
@@ -282,10 +281,9 @@ export function NewSchedule({
           onDrafting={setChecksDrafting}
           checksApart
         />
-        {/* How the team starts and its review, then soft budget, then templates, then team checks. */}
+        {/* How the team starts and its review, then soft budget, then team checks. */}
         <CreationTeamOptions team={team} onTeam={(next) => update({ team: next })} automaticLabel={t.newSchedule.useTeam} />
         <BudgetFields value={budgetDraft} onChange={(budget) => edit({ budget })} disabled={busy} error={parsedBudget.error} />
-        <TemplateLibrary providers={providers} catalog={catalog} />
         <CreationChecks
           team={team}
           onTeam={(next) => update({ team: next })}

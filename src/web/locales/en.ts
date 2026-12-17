@@ -301,7 +301,6 @@ export const en: Messages = {
     waitForMe: 'Wait for my confirmation',
     returnToDraft: 'Return to new chat draft',
     openCreated: 'Open created chat',
-    templates: 'Manage team templates',
     templatesHint: 'The lead member picks or adapts these. Open a template to view or change it, or add teams of your own.',
     builtin: 'Built-in',
     newTemplate: 'New template',
@@ -883,18 +882,21 @@ export const en: Messages = {
     settings: {
       open: 'Project settings',
       intro: (name) =>
-        `The name, goal, file permission, how it starts and task review of “${name}”. Below each: what changing it does to the tasks that follow.`,
+        `The name, goal, file permission, lead review, how it starts and task review of “${name}”. Below each: what changing it does to the tasks that follow.`,
       nameHelp: 'Renaming interrupts no task: each task’s members see the new name from their next turn.',
       goalHelp:
         'Saving a new goal asks the lead member to review the current division of work once and suggest changes for you to decide on; tasks at work aren’t interrupted, and their members see the new goal from their next turn.',
       goalHelpNoTasks: 'No tasks yet: the lead member plans them for the new goal.',
       permissionHelp: 'Applies only to tasks started from now on; tasks already started keep their own.',
+      leadReviewHelp: 'Applies only to tasks started from now on; tasks already started keep their own.',
       startHelp:
         'Change how it starts and save, and the lead member plans tasks for the current goal; when the project already has tasks, it suggests changes for you to decide on instead.',
       reviewToAuto: 'Switching to going on automatically approves every task waiting for your review, and the project goes on at once.',
       reviewToManual: 'Switching to reviewing applies from the next task that’s done; tasks already done aren’t affected.',
       reviewHelp: 'Affects only tasks done from now on; switching to going on automatically approves every task waiting for your review.',
       permissionTerm: 'File permission',
+      leadReviewTerm: 'Lead review',
+      leadReviewValue: { on: 'On', off: 'Off' },
       reviewTerm: 'Task review',
       reviewValue: { manual: 'Waits for your review when done', auto: 'Goes on automatically when done' },
       saveFailed: (reason) => `Couldn’t save: ${reason}`,
@@ -4873,6 +4875,7 @@ export const en: Messages = {
     categoriesLabel: 'Settings categories',
     categories: {
       members: 'Members',
+      teams: 'Teams',
       apps: 'Tools',
       notifications: 'Notifications',
       appearance: 'Appearance',
@@ -4880,11 +4883,13 @@ export const en: Messages = {
     },
     categoryLead: {
       members: 'The members who can start working are listed here.',
+      teams: 'Manage the team templates the lead member picks from and adapts.',
       apps: 'Recommended scenario kits, common apps, and your custom tool library.',
       notifications: 'Hear when the team is done, or needs you to decide.',
       appearance: 'Pick the language and light or dark.',
       advanced: 'Voice input, sandboxes, Labs and other things you rarely change.',
     },
+    templates: 'Team templates',
     /** Settings' search (settingsSearch.ts): above the categories, its results in place of the category shown. */
     search: {
       label: 'Search settings',
@@ -4916,6 +4921,7 @@ export const en: Messages = {
         memberLimit: 'cost limit, per-turn limit, session limit, USD, steps, cap, budget',
         backends:
           'model connections, endpoint, API key, provider, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI-compatible, local model, context window',
+        templates: 'team templates, manage team templates, team, teams, templates, preset, presets, new template, built-in',
         apps: 'common apps, connect, integrations, services, connectors',
         recommended:
           'recommended, scenario, kits, skills, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, systematic, code-review, design-critique, decision-brief, meeting-followup, wcag, nda, on-demand, presets',
@@ -4959,7 +4965,6 @@ export const en: Messages = {
         labs: 'labs, experimental, beta, CodeAct, RLM, run_code, decision model, Laya, SystemOne, routing, triage',
       },
     },
-    tourLine: 'New here? Take the 1-minute tour',
     handoffsTitle: 'Secrets and commands',
     tour: 'Guided tour',
     tourHint: 'A few short topics to get you started; each one you read is checked.',
@@ -5582,7 +5587,7 @@ export const en: Messages = {
       },
       {
         title: 'Customize settings',
-        body: 'Manage your tool library (MCP servers, skills, memory, hooks, team checks) in Settings → Tools, and tune runtime limits like team size, timeouts and auto-fix retries live in Advanced.',
+        body: 'Manage team templates in Settings → Teams, your tool library (MCP, skills, memory, hooks, checks) in Settings → Tools, and runtime limits live in Advanced.',
         action: ['Open Tool library', 'Open Runtime limits'],
       },
       {

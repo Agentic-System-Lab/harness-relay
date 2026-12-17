@@ -453,7 +453,7 @@ test.describe('settings', () => {
     await expect(overview).toBeInViewport();
   });
 
-  test("Settings' five categories show one at a time, each with its first sentence, kept on the left as the page scrolls; a card's address opens its category", async ({
+  test("Settings' six categories show one at a time, each with its first sentence, kept on the left as the page scrolls; a card's address opens its category", async ({
     page,
     relay,
   }) => {
@@ -461,7 +461,7 @@ test.describe('settings', () => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     const nav = page.getByRole('navigation', { name: 'Settings categories' });
     const category = (name: string) => nav.getByRole('link', { name, exact: true });
-    await expect(nav.getByRole('link')).toHaveText(['Members', 'Tools', 'Notifications', 'Appearance', 'Advanced']);
+    await expect(nav.getByRole('link')).toHaveText(['Members', 'Teams', 'Tools', 'Notifications', 'Appearance', 'Advanced']);
     // Members first: the members who can start, then the lead member.
     await expect(category('Members')).toHaveAttribute('aria-current', 'page');
     const members = page.getByRole('region', { name: 'Members', exact: true });
@@ -493,7 +493,7 @@ test.describe('settings', () => {
     await expect(category('Advanced')).toBeInViewport();
     // Each category, picked with the page scrolled down, shows from its top: its name and first sentence in
     // view (Apps and Notifications too, whose address is also their first card's).
-    for (const name of ['Tools', 'Notifications', 'Appearance', 'Members', 'Advanced']) {
+    for (const name of ['Teams', 'Tools', 'Notifications', 'Appearance', 'Members', 'Advanced']) {
       await page.locator('.settings-page').evaluate((el) => el.scrollTo(0, el.scrollHeight));
       await category(name).click();
       await expect(category(name)).toHaveAttribute('aria-current', 'page');
@@ -502,12 +502,21 @@ test.describe('settings', () => {
       await expect.poll(() => page.locator('.settings-page').evaluate((el) => el.scrollTop)).toBe(0);
     }
     // A card's address: its category, the card at the top.
+    await page.goto(relay.base + '/#/settings/templates');
+    await expect(category('Teams')).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('#settings-templates')).toBeInViewport();
+    await expect(page.locator('#settings-templates .preset-row')).toBeVisible();
     await page.goto(relay.base + '/#/settings/voice');
     await expect(category('Advanced')).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('#settings-voice')).toBeInViewport();
-    await page.goto(relay.base + '/#/settings/tour');
+    // Guided tour lives in Settings' top-right header (not as a card under Appearance).
+    await page.goto(relay.base + '/#/settings/appearance');
     await expect(category('Appearance')).toHaveAttribute('aria-current', 'page');
-    await expect(page.locator('#settings-tour').getByRole('button', { name: 'New here? Take the 1-minute tour' })).toBeVisible();
+    await expect(page.locator('#settings-category-appearance #settings-tour')).toHaveCount(0);
+    await expect(page.locator('.page-title-actions #settings-tour')).toHaveText('Guided tour');
+    await expect(page.locator('.page-title-actions #settings-tour')).toBeInViewport();
+    await page.goto(relay.base + '/#/settings/tour');
+    await expect(page.locator('#settings-tour')).toBeInViewport();
     // Settings that come late (half a second on a slow computer) leave a category where the reader has
     // scrolled it by then: its top was shown once, as its link was followed.
     let release = () => {};
@@ -537,7 +546,7 @@ test.describe('settings', () => {
     await page.goto(relay.base + '/#/settings');
     const nav = page.getByRole('navigation', { name: 'Settings categories' });
     const links = nav.getByRole('link');
-    await expect(links).toHaveCount(5);
+    await expect(links).toHaveCount(6);
     const boxes = await links.evaluateAll((all) =>
       all.map((a) => a.getBoundingClientRect()).map((r) => ({ top: r.top, height: r.height })),
     );
@@ -553,14 +562,19 @@ test.describe('settings', () => {
 
   test('the language can be switched, and the choice is kept', async ({ page, relay }) => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    // Visiting Teams first loads English built-in templates; switching language refreshes them live without reload.
+    await openSettingsCategory(page, 'Teams');
+    await expect(page.locator('#settings-templates .preset-card', { hasText: 'Three-way debate' })).toBeVisible();
     await openSettingsCategory(page, 'Appearance');
     const languages = page.locator('#settings-language');
     await languages.getByRole('radio', { name: '繁體中文' }).click();
     await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
+    const nav = page.getByRole('navigation', { name: '設定分類' });
+    await nav.getByRole('link', { name: '團隊', exact: true }).click();
+    await expect(page.locator('#settings-templates .preset-card', { hasText: '三方辯論' })).toBeVisible();
     await page.reload();
     await expect(page.getByRole('heading', { name: '設定', exact: true, level: 1 })).toBeVisible();
-    const nav = page.getByRole('navigation', { name: '設定分類' });
-    await expect(nav.getByRole('link')).toHaveText(['成員', '工具', '通知', '外觀', '進階']);
+    await expect(nav.getByRole('link')).toHaveText(['成員', '團隊', '工具', '通知', '外觀', '進階']);
     await page.goto(relay.base + '/#/settings/backends');
     const title = page.locator('#settings-backends .section-title');
     await expect(title).toHaveAccessibleName('模型連線');
@@ -572,11 +586,14 @@ test.describe('settings', () => {
     await expect(page.getByRole('heading', { name: 'Settings', exact: true, level: 1 })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link')).toHaveText([
       'Members',
+      'Teams',
       'Tools',
       'Notifications',
       'Appearance',
       'Advanced',
     ]);
+    await openSettingsCategory(page, 'Teams');
+    await expect(page.locator('#settings-templates .preset-card', { hasText: 'Three-way debate' })).toBeVisible();
     await page.goto(relay.base + '/#/settings/backends');
     await expect(title).toHaveAccessibleName('Model connections');
     await expect(backends.locator('.backend-keys > summary', { hasText: 'API keys for open-source members' })).toBeVisible();

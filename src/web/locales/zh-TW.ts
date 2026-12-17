@@ -362,7 +362,6 @@ export const zhTW = {
     waitForMe: '等我確認團隊',
     returnToDraft: '返回新對話草稿',
     openCreated: '開啟已建立的對話',
-    templates: '管理團隊範本',
     templatesHint: '首席成員從這些範本挑選或調整。點範本可以檢視、修改，也可以新增你自己設計的範本。',
     builtin: '內建',
     newTemplate: '新增範本',
@@ -960,18 +959,21 @@ export const zhTW = {
     settings: {
       open: '專案設定',
       intro: (name: string) =>
-        `「${name}」的名稱、目標、檔案權限、怎麼開始與任務人工審核。每一項下面說明改了之後，接下來的任務會怎麼進行。`,
+        `「${name}」的名稱、目標、檔案權限、首席成員審閱、怎麼開始與任務人工審核。每一項下面說明改了之後，接下來的任務會怎麼進行。`,
       nameHelp: '改名不會打斷進行中的任務：各任務的成員從下一回合起看到新名稱。',
       goalHelp:
         '儲存新目標後，首席成員會檢視一次目前的任務分工，提出調整建議等你決定；進行中的任務不會被打斷，成員從下一回合起看到新目標。',
       goalHelpNoTasks: '還沒有任務：首席成員之後規劃任務時照新目標。',
       permissionHelp: '只套用到之後開始的任務；已經開始的任務維持各自的權限。',
+      leadReviewHelp: '只套用到之後開始的任務；已經開始的任務維持各自的審閱設定。',
       startHelp: '改了怎麼開始並儲存後，首席成員會依目前的目標規劃任務；已有任務時，改為提出調整建議等你決定。',
       reviewToAuto: '改成自動往下進行後，正在等你審核的任務都會當作已確認，專案立刻往下進行。',
       reviewToManual: '改成先通知你審核後，從下一個完成的任務起才等你審核；已經完成的任務不受影響。',
       reviewHelp: '只影響之後完成的任務；改成自動往下進行時，正在等你審核的任務都會當作已確認。',
       /** The page's line of what the project's settings are, beside its dates. */
       permissionTerm: '檔案權限',
+      leadReviewTerm: '首席成員審閱',
+      leadReviewValue: { on: '開啟', off: '關閉' } as Record<'on' | 'off', string>,
       reviewTerm: '任務人工審核',
       reviewValue: { manual: '完成後先等你審核', auto: '完成就自動往下進行' } as Record<'manual' | 'auto', string>,
       saveFailed: (reason: string) => `沒能儲存：${reason}`,
@@ -4868,6 +4870,7 @@ export const zhTW = {
     categoriesLabel: '設定分類',
     categories: {
       members: '成員',
+      teams: '團隊',
       apps: '工具',
       notifications: '通知',
       appearance: '外觀',
@@ -4875,11 +4878,13 @@ export const zhTW = {
     },
     categoryLead: {
       members: '這裡列出可以開始工作的成員。',
+      teams: '管理首席成員挑選與調整的團隊範本。',
       apps: '推薦情境工具包、常用 App 與自訂工具庫都在這裡。',
       notifications: '團隊做完，或需要你決定時告訴你。',
       appearance: '選語言與深淺色主題。',
       advanced: '語音輸入、沙箱、實驗室，以及其他不常改的項目。',
     },
+    templates: '團隊範本',
     /** Settings' search (settingsSearch.ts): above the categories, its results in place of the category shown. */
     search: {
       label: '搜尋設定',
@@ -4910,6 +4915,7 @@ export const zhTW = {
         memberLimit: '費用上限, 每一輪的費用上限, 單輪上限, 步數上限, 預算, 上限, cost limit, per-turn limit, steps',
         backends:
           '模型連線, 端點, 金鑰, API 金鑰, API key, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI 相容, 本機模型, 上下文長度, context window, endpoint',
+        templates: '團隊範本, 管理團隊範本, 團隊, 範本, 預設團隊, 新增範本, 內建範本, team, teams, template, templates, preset, presets',
         apps: '常用 App, 應用程式, 連線, 整合, 服務, 連接, connector, integration',
         recommended:
           '推薦, 情境, 工具包, 技能, skill, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, code-review, design-critique, decision-brief, meeting-followup, wcag, nda, 按需, on-demand, kit',
@@ -4953,7 +4959,6 @@ export const zhTW = {
         labs: '實驗室, 實驗, 試驗, 測試版, CodeAct, RLM, run_code, labs, 決策模型, decision model, Laya, SystemOne, 分流',
       },
     },
-    tourLine: '第一次用？看 1 分鐘導覽',
     /** The links at the top of the page: short, so they stay on one line. */
     handoffsTitle: '密鑰與固定指令',
     tour: '使用導覽',
@@ -5577,7 +5582,7 @@ export const zhTW = {
       },
       {
         title: '客製化設定',
-        body: '在「設定 → 工具」管理工具庫（MCP 伺服器、skill、記憶、hook 與團隊檢查），並在「設定 → 進階」即時調整團隊人數、自動組隊、回合逾時、自動修正與背景工作上限，不必重啟伺服器。',
+        body: '在「設定 → 團隊」管理團隊範本；在「設定 → 工具」管理工具庫（MCP 伺服器、skill、記憶、hook 與團隊檢查）；在「進階」即時調整團隊人數、逾時與自動修正上限。',
         action: ['開啟工具庫', '開啟執行上限與環境參數'],
       },
       {

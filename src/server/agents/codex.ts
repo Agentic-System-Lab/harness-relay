@@ -435,10 +435,15 @@ export function codexEndpointConfig(run: EndpointModel): Record<string, unknown>
   };
 }
 
-/** The config that makes one of the user's own endpoints the model provider: for the app-server and the thread. */
+/**
+ * The config that makes one of the user's own endpoints the model provider: for the app-server and
+ * the thread. Turns off Codex's native Responses `web_search` tool (`web_search: 'disabled'`),
+ * which OpenAI-compatible servers such as vLLM do not recognise (they accept `function` /
+ * `namespace` tools only and reject `web_search` with 400).
+ */
 export function codexEndpointProviderConfig(run: EndpointModel): Record<string, unknown> {
   const provider = codexEndpointProvider(run.endpoint.id);
-  return { model_provider: provider, model_providers: { [provider]: codexEndpointConfig(run) } };
+  return { model_provider: provider, model_providers: { [provider]: codexEndpointConfig(run) }, web_search: 'disabled' };
 }
 
 /**

@@ -22,7 +22,6 @@ import { leadLabel } from '../util';
 import { folderName } from '../memory';
 import { readUploads, type PendingFile } from './MessageFiles';
 import { TaskInput } from './TaskInput';
-import { TemplateLibrary } from './TemplateLibrary';
 import { CreationPage } from './CreationPage';
 import { CreationChecks, CreationOptions, CreationTeamOptions } from './CreationOptions';
 import { teamProblems, type Team } from './TeamEditor';
@@ -103,7 +102,8 @@ export function NewChat({
   const root = project?.task?.root;
   const projectId = project?.id;
   const projectPermission = project?.task?.permission;
-  const teamKey = projectId ? `${projectId}:${root ?? ''}:${projectPermission ?? ''}` : undefined;
+  const projectLeadReview = Boolean(project?.task?.leadReview);
+  const teamKey = projectId ? `${projectId}:${root ?? ''}:${projectPermission ?? ''}:${projectLeadReview ? '1' : '0'}` : undefined;
   const team = draft.team && draft.teamFor === teamKey ? draft.team : defaults;
   const appChoices = useDraftApps(appStatus, draft.apps ?? [], (apps) => onDraft({ ...draft, apps }), team?.settings.permission);
 
@@ -123,6 +123,7 @@ export function NewChat({
             settings.checksDefault,
             editRefused,
             projectId && !editRefused ? (projectPermission ?? (root ? 'auto' : undefined)) : undefined,
+            projectId ? projectLeadReview : false,
           ),
         );
       })
@@ -132,7 +133,7 @@ export function NewChat({
     return () => {
       current = false;
     };
-  }, [lang, root, projectId, projectPermission]);
+  }, [lang, root, projectId, projectPermission, projectLeadReview]);
 
   if (!team || !lead) return <div className="page-center muted">{loadError || <Loading page />}</div>;
 
@@ -273,14 +274,13 @@ export function NewChat({
           checksApart
           inProject={Boolean(project?.task?.root)}
         />
-        {/* How the team starts and its review, then soft budget, then templates, then team checks. */}
+        {/* How the team starts and its review, then soft budget, then team checks. */}
         <CreationTeamOptions
           team={team}
           onTeam={(next) => onDraft({ ...draft, team: next, teamFor: teamKey })}
           automaticLabel={t.newChat.startImmediately}
         />
         <BudgetFields value={budgetDraft} onChange={(budget) => update({ budget })} disabled={busy} error={parsedBudget.error} />
-        <TemplateLibrary providers={providers} catalog={catalog} />
         <CreationChecks
           team={team}
           onTeam={(next) => update({ team: next, teamFor: teamKey })}

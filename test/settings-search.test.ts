@@ -70,15 +70,19 @@ describe('settings search: what it finds', () => {
     }
   });
 
-  it('places each one in the category that holds its card, as the page names it', () => {
+  it('places each one in the category that holds its card, as the page names it (or Settings for header actions)', () => {
     for (const [lang, list] of Object.entries(entries)) {
       const t = lang === 'en' ? en : zhTW;
-      for (const e of list) expect(e.where[0], e.id).toBe(t.settings.categories[categoryOf(e.section)]);
+      for (const e of list) {
+        expect(e.where[0], e.id).toBe(e.section === 'tour' ? t.settings.title : t.settings.categories[categoryOf(e.section)]);
+      }
     }
     const mail = entries.en.find((e) => e.id === 'mail')!;
     expect(mail.where).toEqual(['Tools', 'Mail and calendar']);
     expect(entries.en.find((e) => e.id === 'mcp')!.where).toEqual(['Tools', 'Tool library']);
     expect(entries['zh-TW'].find((e) => e.id === 'lead#longTerm')!.where).toEqual(['成員', '首席成員']);
+    expect(entries.en.find((e) => e.id === 'tour')?.first).toBeUndefined();
+    expect(entries['zh-TW'].find((e) => e.id === 'tour')?.first).toBeUndefined();
   });
 
   it('leads each one where its own link does: a row of Apps and tools to its row, the others to their card', () => {
@@ -140,6 +144,18 @@ describe('settings search: ranking', () => {
     expect(first('en', 'RELAY_MAX_TEAM_AGENTS')).toBe('limits');
     expect(first('zh-TW', '執行上限')).toBe('limits');
     expect(first('zh-TW', '客製化')).toBe('limits');
+    expect(first('en', 'team templates')).toBe('templates');
+    expect(first('en', 'manage team templates')).toBe('templates');
+    expect(first('en', 'templates')).toBe('templates');
+    expect(first('en', 'teams')).toBe('templates');
+    expect(first('en', 'Microsoft Teams')).toBe('teams');
+    expect(first('zh-TW', '團隊範本')).toBe('templates');
+    expect(first('zh-TW', '管理團隊範本')).toBe('templates');
+    expect(first('zh-TW', '團隊')).toBe('templates');
+    expect(first('zh-TW', '範本')).toBe('templates');
+    expect(entries.en.find((e) => e.id === 'templates')!.where).toEqual(['Teams']);
+    expect(entries['zh-TW'].find((e) => e.id === 'templates')!.where).toEqual(['團隊']);
+    expect(entryHref(entries.en.find((e) => e.id === 'templates')!)).toBe('#/settings/templates');
   });
 
   it('needs every word to match somewhere in the same setting', () => {

@@ -26,6 +26,7 @@ import { useI18n, useT } from '../i18n';
 import { siteDocUrl } from '../siteDocs';
 import { normalizeProjectStart, projectStartOptions, type TaskMove } from '../taskGroups';
 import { DialogClose, DialogShell } from './DialogShell';
+import { LeadReviewOption } from './TeamEditor';
 import { BudgetFields } from './BudgetFields';
 import { budgetToDraft, parseBudgetDraft, sameBudget } from '../budget';
 import { useDiscardGuard } from './DiscardConfirm';
@@ -55,8 +56,10 @@ export function TaskGroupDialog({
   const k = t.taskGroup;
   const initial = group.task?.goal ?? group.keptGoal ?? '';
   const initialPermission: PermissionLevel = group.task?.permission ?? group.keptPermission ?? 'auto';
+  const initialLeadReview = Boolean(group.task?.leadReview ?? group.keptLeadReview);
   const [goal, setGoal] = useState(initial);
   const [permission, setPermission] = useState<PermissionLevel>(initialPermission);
+  const [leadReview, setLeadReview] = useState(initialLeadReview);
   const goalId = useId();
   const effectivePermission = levelSettings(permission, {}).permission;
   const [files, setFiles] = useState<PendingFile[]>([]);
@@ -123,6 +126,7 @@ export function TaskGroupDialog({
         async (create) => {
           await appChoices.verify();
           return api.setTaskGroup(id, true, fullGoal, folder, create || !chosen, attachments, permission, {
+            leadReview,
             review,
             start: normalizeProjectStart(effectiveStart, hasExistingChats),
           });
@@ -162,6 +166,7 @@ export function TaskGroupDialog({
         Boolean(files.length || apps.length) ||
         root[0] !== kept ||
         permission !== initialPermission ||
+        leadReview !== initialLeadReview ||
         effectiveStart !== 'review' ||
         review !== 'manual'
       }
@@ -246,6 +251,14 @@ export function TaskGroupDialog({
         disabled={busy}
         onChange={(p) => {
           setPermission(p);
+          setError('');
+        }}
+      />
+      <LeadReviewOption
+        enabled={leadReview}
+        disabled={busy}
+        onChange={(on) => {
+          setLeadReview(on);
           setError('');
         }}
       />
@@ -396,10 +409,12 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
   const startOptions = projectStartOptions(hasTasks);
   const initialStart = normalizeProjectStart(board.start ?? 'manual', hasTasks);
   const initialPermission: PermissionLevel = board.permission ?? 'auto';
+  const initialLeadReview = Boolean(board.leadReview);
   const initialReview: TaskReview = board.review ?? 'auto';
   const [name, setName] = useState(board.name);
   const [goal, setGoal] = useState(board.goal);
   const [permission, setPermission] = useState<PermissionLevel>(initialPermission);
+  const [leadReview, setLeadReview] = useState(initialLeadReview);
   const [start, setStart] = useState<ProjectStart>(initialStart);
   const [review, setReview] = useState<TaskReview>(initialReview);
   const [budgetDraft, setBudgetDraft] = useState(() => budgetToDraft(board.budget));
@@ -412,6 +427,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
     name: trimmedName !== board.name,
     goal: trimmedGoal !== board.goal.trim(),
     permission: permission !== initialPermission,
+    leadReview: leadReview !== initialLeadReview,
     start: start !== initialStart,
     review: review !== initialReview,
     budget: !parsedBudget.error && !sameBudget(parsedBudget.value, board.budget),
@@ -425,7 +441,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
     setError('');
     try {
       if (changed.name) await api.renameGroup(board.groupId, trimmedName);
-      if (changed.goal || changed.permission || changed.start || changed.review || changed.budget) {
+      if (changed.goal || changed.permission || changed.leadReview || changed.start || changed.review || changed.budget) {
         await api.setTaskGroup(
           board.groupId,
           true,
@@ -435,6 +451,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
           undefined,
           changed.permission ? permission : undefined,
           {
+            ...(changed.leadReview ? { leadReview } : {}),
             ...(changed.review ? { review } : {}),
             ...(changed.start ? { start } : {}),
             ...(changed.budget ? { budget: parsedBudget.value ?? null } : {}),
@@ -534,6 +551,15 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
             help={s.permissionHelp}
             onChange={(p) => {
               setPermission(p);
+              setError('');
+            }}
+          />
+          <LeadReviewOption
+            enabled={leadReview}
+            disabled={busy}
+            help={s.leadReviewHelp}
+            onChange={(on) => {
+              setLeadReview(on);
               setError('');
             }}
           />

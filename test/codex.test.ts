@@ -741,6 +741,7 @@ describe('codex thread config', () => {
         model_providers: {
           'harness-relay-lab': { name: 'Harness Relay: Lab', base_url: 'http://10.0.0.6:8000/v1', wire_api: 'responses' },
         },
+        web_search: 'disabled',
       },
     });
     expect(onLab.params.config).not.toHaveProperty('model_context_window');

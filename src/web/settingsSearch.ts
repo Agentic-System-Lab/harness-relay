@@ -162,7 +162,10 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
   }
   card('backends', s.backends.title, s.backends.hint, 'backends');
 
-  // Apps: Recommended scenario kits, Common apps (group by group), and the sign-in settings at its bottom.
+  // Teams: saved and built-in team templates.
+  card('templates', s.templates, t.newChat.templatesHint, 'templates');
+
+  // Tools (`apps`): Recommended scenario kits, Common apps (group by group), sign-in settings, and the tool library.
   card('apps', t.apps.title, s.categoryLead.apps, 'apps');
   entries.push({
     id: 'apps#recommended',
@@ -246,12 +249,20 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
     });
   }
 
-  // Notifications, then Appearance.
+  // Notifications, then Appearance (Guided tour lives in Settings' header).
   card('notifications', t.notifications.title, t.notifications.hint, 'notifications');
   card('home-screen', t.homeScreen.title, s.search.hints.homeScreen, 'homeScreen');
   card('language', s.language, s.languageHint, 'language');
   card('theme', s.appearance, s.appearanceHint, 'theme');
-  card('tour', s.tour, s.tourHint, 'tour');
+  entries.push({
+    id: 'tour',
+    section: 'tour',
+    title: s.tour,
+    description: s.tourHint,
+    where: [s.title],
+    keywords: words('tour'),
+    shared: [],
+  });
 
   // Advanced, in page order.
   card('version', s.version.title, s.version.hint, 'version');
@@ -280,6 +291,8 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
   card('labs', t.labs.title, t.labs.hint, 'labs');
   const seen = new Set<string>();
   for (const entry of entries) {
+    // Only category entries get `first` (header actions like Guided tour live outside categories).
+    if (entry.section === 'tour') continue;
     if (!seen.has(entry.where[0]!)) entry.first = true;
     seen.add(entry.where[0]!);
   }

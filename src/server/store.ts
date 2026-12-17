@@ -385,6 +385,7 @@ interface GroupRow {
   task_goal: string | null;
   task_root: string | null;
   task_permission: string | null;
+  task_lead_review: number | null;
   task_review: string | null;
   task_start: string | null;
   task_budget: string | null;
@@ -393,7 +394,7 @@ interface GroupRow {
 }
 
 /** The columns a group is read with: its own, and how many cards its board has, done and in all. */
-const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_review, g.task_start, g.task_budget,
+const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_lead_review, g.task_review, g.task_start, g.task_budget,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id) AS cards_total,
   (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id AND c.status = 'done') AS cards_done`;
 
@@ -417,6 +418,7 @@ function parseBudget(value: string | null | undefined): BudgetLimit | undefined 
 
 function groupOfRow(r: GroupRow): ConversationGroup {
   const permission = parsePermissionLevel(r.task_permission);
+  const leadReview = Boolean(r.task_lead_review);
   const budget = parseBudget(r.task_budget);
   if (r.task_since !== null) {
     const progress = r.cards_total ? { progress: { done: r.cards_done, total: r.cards_total } } : {};
@@ -431,6 +433,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
         ...progress,
         ...root,
         ...(permission ? { permission } : {}),
+        ...(leadReview ? { leadReview: true } : {}),
         ...(parseTaskReview(r.task_review) === 'manual' ? { review: 'manual' as const } : {}),
         ...(start ? { start } : {}),
         ...(budget ? { budget } : {}),
@@ -443,6 +446,7 @@ function groupOfRow(r: GroupRow): ConversationGroup {
     ...(r.task_goal ? { keptGoal: r.task_goal } : {}),
     ...(r.task_root ? { keptRoot: r.task_root } : {}),
     ...(permission ? { keptPermission: permission } : {}),
+    ...(leadReview ? { keptLeadReview: true } : {}),
     ...(budget ? { keptBudget: budget } : {}),
   };
 }
@@ -3171,11 +3175,12 @@ export class Store {
   /**
    * Makes a group a task group (`on`), keeping when it first became one, or a plain group again, which
    * deletes its cards and messages and takes its conversations out of the task (their purposes cleared);
-   * its goal and default permission are kept (`keptGoal`, `keptPermission`). Its conversations, as threads
-   * of the task, get only the messages sent from now on. `goal`: a new goal; none given keeps the one it
-   * had (the route refuses a task group without one). `options.permission`: default file permission for new
-   * tasks; `options.review`: how its tasks go on once one finishes; `options.start`: how it was set to start; each
-   * omitted keeps the one it had. Returns whether there was such a group.
+   * its goal, default permission and default lead review are kept (`keptGoal`, `keptPermission`,
+   * `keptLeadReview`). Its conversations, as threads of the task, get only the messages sent from now on.
+   * `goal`: a new goal; none given keeps the one it had (the route refuses a task group without one).
+   * `options.permission`: default file permission for new tasks; `options.leadReview`: default lead review
+   * for new tasks; `options.review`: how its tasks go on once one finishes; `options.start`: how it was set
+   * to start; each omitted keeps the one it had. Returns whether there was such a group.
    */
   setTaskGroup(
     id: string,
@@ -3185,6 +3190,7 @@ export class Store {
     options: {
       root?: string;
       permission?: PermissionLevel;
+      leadReview?: boolean;
       review?: TaskReview;
       start?: ProjectStart;
       budget?: BudgetLimit | null;
@@ -3227,6 +3233,9 @@ export class Store {
       if (options.root) this.setTaskRoot(id, options.root);
       if (options.permission !== undefined) {
         this.db.prepare('UPDATE conversation_groups SET task_permission = ? WHERE id = ?').run(options.permission, id);
+      }
+      if (options.leadReview !== undefined) {
+        this.db.prepare('UPDATE conversation_groups SET task_lead_review = ? WHERE id = ?').run(options.leadReview ? 1 : 0, id);
       }
       if (options.review !== undefined) {
         this.db.prepare('UPDATE conversation_groups SET task_review = ? WHERE id = ?').run(options.review, id);
@@ -4180,6 +4189,7 @@ export class Store {
       ...(adjustmentPlan ? { adjustmentPlan } : {}),
       ...(group.task_root ? { root: group.task_root } : {}),
       ...(parsePermissionLevel(group.task_permission) ? { permission: parsePermissionLevel(group.task_permission) } : {}),
+      ...(group.task_lead_review ? { leadReview: true } : {}),
       ...(parseTaskReview(group.task_review) === 'manual' ? { review: 'manual' as const } : {}),
       ...(parseProjectStart(group.task_start) ? { start: parseProjectStart(group.task_start) } : {}),
       ...(parseBudget(group.task_budget) ? { budget: parseBudget(group.task_budget) } : {}),

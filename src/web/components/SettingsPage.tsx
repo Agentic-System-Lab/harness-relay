@@ -113,6 +113,7 @@ import { PublishCard } from './PublishSettings';
 import { HandoffsCard } from './HandoffsSettings';
 import { AccountSignInProvider } from './OAuthAccounts';
 import { RecommendedTools } from './RecommendedTools';
+import { TemplateLibrary } from './TemplateLibrary';
 import { LibraryCategory, ToolsCard, useToolLibrary } from './ToolsSettings';
 import { VersionCard } from './VersionSettings';
 import { VoiceCard } from './VoiceSettings';
@@ -247,7 +248,7 @@ export function SettingsPage({
   // its name and first sentence in view, as for the others. Once, as its link is followed: not again when
   // the settings arrive (half a second on a slow computer), by which time the reader may have scrolled it.
   useEffect(() => {
-    if ((!section || isCategory(section)) && !item) {
+    if ((!section || isCategory(section) || section === 'tour') && !item) {
       const scroller = document.querySelector<HTMLElement>('.settings-page');
       if (scroller) scroller.scrollTop = 0;
     }
@@ -263,6 +264,14 @@ export function SettingsPage({
     if (!loaded) return;
     const layout = scroller?.querySelector<HTMLElement>('.page-inner');
     if (!layout || !scroller) return;
+    // The guided tour button lives in the Settings header at the top of the page: keep the page at its top
+    // (below the floating menu button on narrow screens) rather than scrolling the button flush with y = 0.
+    if (section === 'tour') {
+      scroller.scrollTop = 0;
+      const card = document.getElementById(sectionId('tour'));
+      if (card && mark) markCard(card);
+      return;
+    }
     let previous: string | undefined;
     let row: HTMLElement | null = null;
     let marked = false;
@@ -451,13 +460,18 @@ export function SettingsPage({
   return (
     <div className="page scroll settings-page">
       <div className="page-inner settings-layout">
-        {/* The title and its button share a row (phones too). */}
+        {/* The title and its header actions share a row (wrapping cleanly on narrow phones). */}
         <header className="page-head">
           <div className="page-title-row">
             <h1>{t.settings.title}</h1>
-            <button className="ghost" onClick={refresh} disabled={refreshing}>
-              {refreshing ? t.settings.checking : t.settings.recheck}
-            </button>
+            <div className="page-title-actions">
+              <button type="button" className="ghost" id={sectionId('tour')} onClick={onShowTour}>
+                {t.settings.tour}
+              </button>
+              <button type="button" className="ghost" onClick={refresh} disabled={refreshing}>
+                {refreshing ? t.settings.checking : t.settings.recheck}
+              </button>
+            </div>
           </div>
         </header>
 
@@ -566,6 +580,10 @@ export function SettingsPage({
               </div>
             </CategoryPanel>
 
+            <CategoryPanel category="teams" shown={shownCategory}>
+              <TemplateLibrary providers={providers} catalog={catalog} active={category === 'teams'} />
+            </CategoryPanel>
+
             <CategoryPanel category="apps" shown={shownCategory}>
               <AccountSignInProvider>
                 <RecommendedTools lib={tools.lib} onLibraryChanged={tools.setLib} />
@@ -623,13 +641,6 @@ export function SettingsPage({
                   ))}
                 </div>
               </section>
-
-              {/* The tour in one line. */}
-              <section className="card settings-tour-line" id={sectionId('tour')} aria-label={t.settings.tour}>
-                <button type="button" className="link-button" onClick={onShowTour}>
-                  {t.settings.tourLine}
-                </button>
-              </section>
             </CategoryPanel>
 
             <CategoryPanel category="advanced" shown={shownCategory}>
@@ -675,7 +686,7 @@ export function SettingsPage({
 }
 
 /**
- * One of Settings' five categories: its name, its first sentence and its cards. Every category stays on the
+ * One of Settings' six categories: its name, its first sentence and its cards. Every category stays on the
  * page, the others hidden, so that what is typed in one is kept while another is read (or while searching,
  * when none shows).
  */

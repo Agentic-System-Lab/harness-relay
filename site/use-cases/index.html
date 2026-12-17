@@ -235,11 +235,11 @@
             "@type": "VideoObject",
             "@id": "https://harnessrelay.app/use-cases/#contract-review-video",
             "name": "Harness Relay use case: Redline a contract, on your own model server",
-            "description": "Recording: three members and the lead member on Qwen3.8 27B served by vLLM redline a vendor contract against a playbook in relay, then the contract’s diff and the memo are opened",
+            "description": "Recording: three members and the lead member on Qwen4 35B-A3B served by vLLM redline a vendor contract against a playbook in relay, then the contract’s diff and the memo are opened",
             "thumbnailUrl": "https://harnessrelay.app/assets/media/use-cases/contract-review-en.webp",
             "contentUrl": "https://harnessrelay.app/assets/media/use-cases/contract-review-en.mp4",
-            "uploadDate": "2026-11-29T07:20:20Z",
-            "duration": "PT1M26S",
+            "uploadDate": "2026-12-16T23:56:01Z",
+            "duration": "PT1M34S",
             "inLanguage": "en"
           }
         ]
@@ -1952,9 +1952,9 @@
           <div class="usecase-head">
             <p class="usecase-role">For lawyers</p>
             <h2 id="contract-review-title">Redline a contract, on your own model server</h2>
-            <p class="lead">A confidential contract need not leave your network. Point Claude Code, Codex and Grok at a model server of your own (here Qwen3.8 27B, served by vLLM) and the lead member too, then ask for a redline as a relay: one member edits each clause that departs from your playbook, the next checks every edit, the last writes the memo for the vendor. Harness Relay keeps the folder in git, so a reply’s diff is the redline, clause by clause.</p>
-            <p class="usecase-note">Recorded with every member, the lead member included, on Qwen3.8 27B (NVFP4), served by vLLM on a DGX Spark on the same network; the contract and the playbook are made up.</p>
-            <ul class="usecase-facts" aria-label="How it ran"><li class="t-claude"><span class="pill">Claude Code</span></li><li class="t-codex"><span class="pill">Codex</span></li><li class="t-grok"><span class="pill">Grok</span></li><li><span class="chip">Relay</span></li><li><span class="chip">Allow file changes</span></li><li><span class="chip">Qwen3.8 27B on vLLM</span></li></ul>
+            <p class="lead">A confidential contract need not leave your network. Point Claude Code, Codex and Grok at a model server of your own (here Qwen4 35B-A3B, served by vLLM) and the lead member too, then ask for a redline as a relay: one member edits each clause that departs from your playbook, the next checks every edit, the last writes the memo for the vendor. Harness Relay keeps the folder in git, so a reply’s diff is the redline, clause by clause.</p>
+            <p class="usecase-note">Recorded with every member, the lead member included, on Qwen4 35B-A3B (NVFP4), served by vLLM on a DGX Spark on the same network; the contract and the playbook are made up.</p>
+            <ul class="usecase-facts" aria-label="How it ran"><li class="t-claude"><span class="pill">Claude Code</span></li><li class="t-codex"><span class="pill">Codex</span></li><li class="t-grok"><span class="pill">Grok</span></li><li><span class="chip">Relay</span></li><li><span class="chip">Allow file changes</span></li><li><span class="chip">Qwen4 35B-A3B on vLLM</span></li></ul>
           </div>
           <div class="screening-grid usecase-screen">
             <div class="player">
@@ -1966,7 +1966,7 @@
                 playsinline
                 preload="none"
                 poster="../assets/media/use-cases/contract-review-en.webp"
-                aria-label="Recording: three members and the lead member on Qwen3.8 27B served by vLLM redline a vendor contract against a playbook in relay, then the contract’s diff and the memo are opened"
+                aria-label="Recording: three members and the lead member on Qwen4 35B-A3B served by vLLM redline a vendor contract against a playbook in relay, then the contract’s diff and the memo are opened"
               >
                 <source src="../assets/media/use-cases/contract-review-en.mp4" type="video/mp4" />
                 <a href="https://github.com/Agentic-System-Lab/harness-relay/raw/main/site/assets/media/use-cases/contract-review-en.mp4">Download the recording (MP4)</a>
@@ -1980,43 +1980,43 @@
                   <button class="chapter" type="button" data-t="0">
                     <time>0:00</time>
                     <span class="actor"><span class="av av-you" aria-hidden="true"></span><span class="who">You</span></span>
-                    <span class="say">Settings → Model connections: your own vLLM server, serving Qwen3.8 27B.</span>
+                    <span class="say">Settings → Model connections: your own vLLM server, serving Qwen4 35B-A3B.</span>
                     <span class="bar" aria-hidden="true"></span>
                   </button>
                 </li>
                 <li>
-                  <button class="chapter" type="button" data-t="6">
-                    <time>0:06</time>
+                  <button class="chapter" type="button" data-t="7">
+                    <time>0:07</time>
                     <span class="actor"><span class="av av-you" aria-hidden="true"></span><span class="who">You</span></span>
                     <span class="say">The lead member runs on it too, as every member’s default model does.</span>
                     <span class="bar" aria-hidden="true"></span>
                   </button>
                 </li>
                 <li>
-                  <button class="chapter" type="button" data-t="18">
-                    <time>0:18</time>
+                  <button class="chapter" type="button" data-t="19">
+                    <time>0:19</time>
                     <span class="actor"><span class="av av-you" aria-hidden="true"></span><span class="who">You</span></span>
                     <span class="say">In vendor-contract, with Allow file changes: ask for a redline of the vendor’s draft against your playbook.</span>
                     <span class="bar" aria-hidden="true"></span>
                   </button>
                 </li>
                 <li>
-                  <button class="chapter t-claude" type="button" data-t="41">
-                    <time>0:41</time>
+                  <button class="chapter t-claude" type="button" data-t="46">
+                    <time>0:46</time>
                     <span class="actor"
                       ><span class="av" aria-hidden="true">C</span><span class="who">Lead member</span
                       ><span class="via">Claude Code</span></span
                     >
-                    <span class="say">Adapts the Architect → Builder → Reviewer template for the question: Redliner, Checker and MemoWriter, in relay, each on your server, and says why.</span>
+                    <span class="say">Adapts the Architect → Builder → Reviewer template for the question: Editor, Checker and Memo_Writer, in relay, each on your server, and says why.</span>
                     <span class="bar" aria-hidden="true"></span>
                   </button>
                 </li>
                 <li>
-                  <button class="chapter t-team" type="button" data-t="48">
-                    <time>0:48</time>
+                  <button class="chapter t-team" type="button" data-t="54">
+                    <time>0:54</time>
                     <span class="actor"
                       ><span class="stack" aria-hidden="true"
-                        ><span class="av t-claude">R</span><span class="av t-codex">C</span><span class="av t-grok">M</span></span
+                        ><span class="av t-claude">E</span><span class="av t-codex">C</span><span class="av t-grok">M</span></span
                       ><span class="who">All three</span></span
                     >
                     <span class="say">One edits the clauses, one checks each edit, one writes the memo for the vendor.</span>
@@ -2024,28 +2024,28 @@
                   </button>
                 </li>
                 <li>
-                  <button class="chapter t-team" type="button" data-t="50">
-                    <time>0:50</time>
+                  <button class="chapter t-team" type="button" data-t="56">
+                    <time>0:56</time>
                     <span class="actor"
                       ><span class="stack" aria-hidden="true"
-                        ><span class="av t-claude">R</span><span class="av t-codex">C</span><span class="av t-grok">M</span></span
+                        ><span class="av t-claude">E</span><span class="av t-codex">C</span><span class="av t-grok">M</span></span
                       ><span class="who">All three</span></span
                     >
-                    <span class="say">The memo covers six revised clauses and explains why the team kept the confidentiality and governing law clauses.</span>
+                    <span class="say">The checker catches an unauthorized narrowing in clause 8; the editor restores the original scope, and the memo is updated to cover all six revised clauses.</span>
                     <span class="bar" aria-hidden="true"></span>
                   </button>
                 </li>
                 <li>
-                  <button class="chapter" type="button" data-t="64">
-                    <time>1:04</time>
+                  <button class="chapter" type="button" data-t="70">
+                    <time>1:10</time>
                     <span class="actor"><span class="av av-you" aria-hidden="true"></span><span class="who">You</span></span>
-                    <span class="say">Open @Redliner’s diff of contract.md to compare the original and revised wording clause by clause.</span>
+                    <span class="say">Open @Editor’s diff of contract.md to compare the original and revised wording clause by clause.</span>
                     <span class="bar" aria-hidden="true"></span>
                   </button>
                 </li>
                 <li>
-                  <button class="chapter" type="button" data-t="73">
-                    <time>1:13</time>
+                  <button class="chapter" type="button" data-t="81">
+                    <time>1:21</time>
                     <span class="actor"><span class="av av-you" aria-hidden="true"></span><span class="who">You</span></span>
                     <span class="say">Open REDLINE-MEMO.md in Files: each change, its rule, and what to tell the vendor.</span>
                     <span class="bar" aria-hidden="true"></span>
@@ -2057,9 +2057,9 @@
           <div class="usecase-body">
             <div class="usecase-ask">
               <h3>What you ask</h3>
-              <blockquote>Redline contract.md against our playbook.md, as a relay: Claude Code edits each clause that departs from the playbook, right in contract.md; Codex checks every edit against the playbook and the original wording; Grok writes REDLINE-MEMO.md: each change, the rule behind it, and what to tell the vendor. The contract is confidential: every member runs on homelab/qwen3.8-27b-nvfp4-unsloth, our own vLLM server.</blockquote>
+              <blockquote>Redline contract.md against our playbook.md, as a relay: Claude Code edits each clause that departs from the playbook, right in contract.md; Codex checks every edit against the playbook and the original wording; Grok writes REDLINE-MEMO.md: each change, the rule behind it, and what to tell the vendor. The contract is confidential: every member runs on homelab/qwen4-35b-a3b-nvfp4, our own vLLM server.</blockquote>
               <ul class="usecase-links">
-                <li><a href="https://harnessrelay.app/share/#cyyeh/2881cf27b583f05e4f606a0dd584d37d">Read the whole conversation</a>, as Harness Relay’s Share made it.</li>
+                <li><a href="https://harnessrelay.app/share/#cyyeh/1416ea6429c36bbcf0cbc37cfcf24093">Read the whole conversation</a>, as Harness Relay’s Share made it.</li>
               </ul>
             </div>
             <div class="usecase-shows">

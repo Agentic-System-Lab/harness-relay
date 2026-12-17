@@ -1295,16 +1295,32 @@ p {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
 }
 
 .page-title-row h1 {
   min-width: 0;
 }
 
-.page-title-row > button {
+.page-title-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: none;
+}
+
+.page-title-row > button,
+.page-title-actions > button {
   flex: none;
   white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .page-title-actions > button {
+    min-height: 44px;
+  }
 }
 
 .page-center {
@@ -1831,12 +1847,23 @@ p {
   min-width: 0;
   background: none;
   border: none;
+  border-radius: calc(var(--radius) - 1px);
   text-align: left;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
   gap: 6px;
+  transition: background-color 0.15s ease;
+}
+
+.preset-main:hover {
+  background: var(--surface);
+}
+
+/* Keep a custom template's title and member dots clear of its top-right × delete button. */
+.preset-card:has(.preset-delete) .preset-main {
+  padding-inline-end: 40px;
 }
 
 .preset-top {
@@ -1988,6 +2015,19 @@ p {
   position: absolute;
   top: 6px;
   right: 6px;
+}
+
+@media (pointer: coarse) {
+  .preset-delete {
+    width: 44px;
+    height: 44px;
+    top: 2px;
+    right: 2px;
+  }
+
+  .preset-card:has(.preset-delete) .preset-main {
+    padding-inline-end: 48px;
+  }
 }
 
 .team-editor {
@@ -2803,19 +2843,15 @@ details.sub .model-picker {
 .first-input.dragging .task-input {
   outline: 2px dashed var(--text);
 }
-.chat-options,
-.template-library {
-  min-width: 0;
-}
 .chat-options {
+  min-width: 0;
   margin: 12px 0 0;
 }
 .chat-options[open] {
   margin-bottom: 8px;
 }
 .chat-options > summary,
-.automation-options > summary,
-.template-library > summary {
+.automation-options > summary {
   cursor: pointer;
   min-height: 36px;
   padding: 6px 0;
@@ -2825,13 +2861,8 @@ details.sub .model-picker {
 }
 @media (pointer: coarse) {
   .chat-options > summary,
-  .automation-options > summary,
-  .template-library > summary {
+  .automation-options > summary {
     min-height: 44px;
-  }
-  /* Its words in the middle of the taller row (10 + 24 + 10), so More settings' words stay evenly apart. */
-  .template-library > summary {
-    padding: 10px 0;
   }
 }
 .chat-options > summary span {
@@ -2841,18 +2872,6 @@ details.sub .model-picker {
 }
 .chat-options .team-editor {
   margin: 14px 0;
-}
-.template-library {
-  margin-bottom: 8px;
-}
-.template-library[open] {
-  margin-bottom: 24px;
-}
-.template-library summary {
-  font-weight: 600;
-}
-.template-library .preset-row {
-  margin-top: 12px;
 }
 .first-task .creation-footer {
   flex: none;
@@ -10632,7 +10651,7 @@ mark.side-follow-up-mark.flash {
   scroll-margin-top: 16px;
 }
 
-/* Settings' five categories (design 9.2): their names on the left, kept in view as the page scrolls, and the
+/* Settings' six categories (design 9.2): their names on the left, kept in view as the page scrolls, and the
    category picked on the right, alone. On a phone the names are a row above it. */
 .settings-layout {
   max-width: 1000px;
@@ -10963,15 +10982,6 @@ a.settings-member-row:hover {
   text-decoration: underline;
 }
 
-.settings-tour-line {
-  padding-block: 12px;
-}
-
-.settings-tour-line .link-button {
-  align-self: flex-start;
-  min-height: 44px;
-}
-
 /* With the sidebar collapsed its buttons sit in the corner: the names start below them. */
 @media (min-width: 821px) and (max-width: 1140px) {
   .sidebar-collapsed .settings-side {
@@ -11050,6 +11060,10 @@ a.settings-member-row:hover {
 
 .card.settings-item-flash {
   border-radius: var(--radius);
+}
+
+.ghost.settings-item-flash {
+  border-radius: 999px;
 }
 
 .section-title {
@@ -14469,16 +14483,12 @@ summary:focus-visible,
 }
 
 /* New automation's (its last step): only the body's 16px gap between the parts, whose own margins are for
-   New chat's block layout, where they collapse; the first 14px under the line, and open templates' cards
-   24px above what follows them, as in New chat. */
-.chat-options > .flow-more-body > :is(.team-editor, .creation-team-options, .budget-fields, .template-library) {
+   New chat's block layout, where they collapse; the first 14px under the line. */
+.chat-options > .flow-more-body > :is(.team-editor, .creation-team-options, .budget-fields) {
   margin: 0;
 }
 .chat-options > .flow-more-body > .team-editor:first-child {
   margin-top: 6px;
-}
-.chat-options > .flow-more-body > .template-library[open] {
-  margin-bottom: 8px;
 }
 
 /* A finger's size for New chat's tools and its main button, with room between them. */

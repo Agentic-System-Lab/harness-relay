@@ -4883,6 +4883,8 @@ export interface ConversationGroup {
   keptRoot?: string;
   /** The default file permission level it had as a project, offered again when it is made one. */
   keptPermission?: PermissionLevel;
+  /** Whether its tasks defaulted to lead review as a project, offered again when it is made one. */
+  keptLeadReview?: boolean;
   /** The cumulative soft spending limit it had as a project, offered again when it is made one. */
   keptBudget?: BudgetLimit;
 }
@@ -4910,6 +4912,11 @@ export interface TaskGroupInfo {
    * Absent on older projects: defaults to `auto` (Approve for me).
    */
   permission?: PermissionLevel;
+  /**
+   * Default lead-review setting for new tasks started in this project (`ConversationSettings.leadReview`).
+   * Absent when off (the default).
+   */
+  leadReview?: boolean;
   /** How its tasks go on once one finishes (`TaskReview`): `manual`, else absent (`auto`, as a project made before the choice). */
   review?: 'manual';
   /** How it was set to start (`ProjectStart`), as New project or Project settings last chose it; absent: not said. */
@@ -5161,6 +5168,8 @@ export interface TaskBoard {
   root?: string;
   /** The project's default file permission level for new tasks (`TaskGroupInfo.permission`). */
   permission?: PermissionLevel;
+  /** Whether new tasks started in this project default to lead review (`TaskGroupInfo.leadReview`). */
+  leadReview?: boolean;
   /** How its tasks go on once one finishes (`TaskGroupInfo.review`, `auto` when absent). */
   review?: TaskReview;
   /** How it was set to start (`TaskGroupInfo.start`), when said. */
