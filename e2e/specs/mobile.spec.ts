@@ -2195,6 +2195,23 @@ test.describe('on a phone', () => {
       expect(nameBox.x + nameBox.width, `name clears delete at ${width}px`).toBeLessThanOrEqual(del.x + 1);
       expect(dotsBox.x + dotsBox.width, `dots clear delete at ${width}px`).toBeLessThanOrEqual(del.x + 1);
     }
+    // Deep-linking to #/settings/tour on a narrow phone keeps the page at scrollTop 0 so #settings-tour stays clear of the floating menu button.
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto(relay.base + '/#/settings/tour');
+    await expect(page.locator('#settings-tour')).toBeVisible();
+    expect(await page.locator('.settings-page').evaluate((el) => el.scrollTop)).toBe(0);
+    const [menuBox, tourHeaderBox] = await Promise.all([
+      page.getByRole('button', { name: 'Open menu' }).boundingBox(),
+      page.locator('#settings-tour').boundingBox(),
+    ]);
+    const overlapsMenu =
+      tourHeaderBox!.x < menuBox!.x + menuBox!.width &&
+      tourHeaderBox!.x + tourHeaderBox!.width > menuBox!.x &&
+      tourHeaderBox!.y < menuBox!.y + menuBox!.height &&
+      tourHeaderBox!.y + tourHeaderBox!.height > menuBox!.y;
+    expect(overlapsMenu, '#settings-tour stays clear of .menu-button at 320px').toBe(false);
+    await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Teams', exact: true }).tap();
+    await expect(page.locator('#settings-templates .preset-row')).toBeVisible();
     await page.setViewportSize(viewport);
     // A relay template: its rules have the hand-off limit, a number box with its unit.
     await page.locator('.preset-card', { hasText: 'Architect → Builder → Reviewer' }).locator('.preset-main').tap();

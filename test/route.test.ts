@@ -192,6 +192,7 @@ describe('client routes', () => {
     expect(isCategory('templates')).toBe(false);
     expect(isCategory('tour')).toBe(false);
     expect(categoryOf('templates')).toBe('teams');
+    expect(categoryOf('tour')).toBe('members');
     expect(routeFromHash('#/settings/teams')).toEqual({ page: 'settings', section: 'teams' });
     expect(routeFromHash('#/settings/templates')).toEqual({ page: 'settings', section: 'templates' });
     expect(routeFromHash('#/settings/tour')).toEqual({ page: 'settings', section: 'tour' });

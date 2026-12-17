@@ -10988,6 +10988,10 @@ a.settings-member-row:hover {
   border-radius: var(--radius);
 }
 
+.ghost.settings-item-flash {
+  border-radius: 999px;
+}
+
 .section-title {
   margin: 0;
 }

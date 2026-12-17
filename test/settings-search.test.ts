@@ -81,6 +81,8 @@ describe('settings search: what it finds', () => {
     expect(mail.where).toEqual(['Apps', 'Mail and calendar']);
     expect(entries.en.find((e) => e.id === 'mcp')!.where).toEqual(['Advanced', 'Tool library']);
     expect(entries['zh-TW'].find((e) => e.id === 'lead#longTerm')!.where).toEqual(['成員', '首席成員']);
+    expect(entries.en.find((e) => e.id === 'tour')?.first).toBeUndefined();
+    expect(entries['zh-TW'].find((e) => e.id === 'tour')?.first).toBeUndefined();
   });
 
   it('leads each one where its own link does: a row of Apps and tools to its row, the others to their card', () => {

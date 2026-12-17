@@ -244,7 +244,7 @@ export function SettingsPage({
   // its name and first sentence in view, as for the others. Once, as its link is followed: not again when
   // the settings arrive (half a second on a slow computer), by which time the reader may have scrolled it.
   useEffect(() => {
-    if ((!section || isCategory(section)) && !item) {
+    if ((!section || isCategory(section) || section === 'tour') && !item) {
       const scroller = document.querySelector<HTMLElement>('.settings-page');
       if (scroller) scroller.scrollTop = 0;
     }
@@ -260,6 +260,14 @@ export function SettingsPage({
     if (!loaded) return;
     const layout = scroller?.querySelector<HTMLElement>('.page-inner');
     if (!layout || !scroller) return;
+    // The guided tour button lives in the Settings header at the top of the page: keep the page at its top
+    // (below the floating menu button on narrow screens) rather than scrolling the button flush with y = 0.
+    if (section === 'tour') {
+      scroller.scrollTop = 0;
+      const card = document.getElementById(sectionId('tour'));
+      if (card && mark) markCard(card);
+      return;
+    }
     let previous: string | undefined;
     let row: HTMLElement | null = null;
     let marked = false;
