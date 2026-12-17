@@ -507,9 +507,14 @@ test.describe('settings', () => {
     await page.goto(relay.base + '/#/settings/voice');
     await expect(category('Advanced')).toHaveAttribute('aria-current', 'page');
     await expect(page.locator('#settings-voice')).toBeInViewport();
-    await page.goto(relay.base + '/#/settings/tour');
+    // Guided tour lives in Settings' top-right header (not as a card under Appearance).
+    await page.goto(relay.base + '/#/settings/appearance');
     await expect(category('Appearance')).toHaveAttribute('aria-current', 'page');
-    await expect(page.locator('#settings-tour').getByRole('button', { name: 'New here? Take the 1-minute tour' })).toBeVisible();
+    await expect(page.locator('#settings-category-appearance #settings-tour')).toHaveCount(0);
+    await expect(page.locator('.page-title-actions #settings-tour')).toHaveText('Guided tour');
+    await expect(page.locator('.page-title-actions #settings-tour')).toBeInViewport();
+    await page.goto(relay.base + '/#/settings/tour');
+    await expect(page.locator('#settings-tour')).toBeInViewport();
     // Settings that come late (half a second on a slow computer) leave a category where the reader has
     // scrolled it by then: its top was shown once, as its link was followed.
     let release = () => {};

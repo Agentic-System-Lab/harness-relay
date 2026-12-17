@@ -70,10 +70,12 @@ describe('settings search: what it finds', () => {
     }
   });
 
-  it('places each one in the category that holds its card, as the page names it', () => {
+  it('places each one in the category that holds its card, as the page names it (or Settings for header actions)', () => {
     for (const [lang, list] of Object.entries(entries)) {
       const t = lang === 'en' ? en : zhTW;
-      for (const e of list) expect(e.where[0], e.id).toBe(t.settings.categories[categoryOf(e.section)]);
+      for (const e of list) {
+        expect(e.where[0], e.id).toBe(e.section === 'tour' ? t.settings.title : t.settings.categories[categoryOf(e.section)]);
+      }
     }
     const mail = entries.en.find((e) => e.id === 'mail')!;
     expect(mail.where).toEqual(['Apps', 'Mail and calendar']);

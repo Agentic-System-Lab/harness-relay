@@ -101,10 +101,9 @@ export async function openTeamTemplates(page: Page): Promise<Locator> {
   return library;
 }
 
-/** The guided tour from Settings → Appearance (the Settings page open). */
+/** The guided tour from Settings' top-right header button (the Settings page open). */
 export async function replayTour(page: Page): Promise<void> {
-  await openSettingsCategory(page, 'Appearance');
-  await page.locator('#settings-tour').getByRole('button', { name: 'New here? Take the 1-minute tour' }).click();
+  await page.locator('#settings-tour').click();
 }
 
 /** Opens the New chat page from the sidebar. */

@@ -84,8 +84,10 @@ describe('client routes', () => {
     expect(sectionId('agents')).toBe('settings-overview');
     expect(sectionId('env')).toBe('settings-overview');
     expect(hashFor(routeFromHash('#/settings/tools'))).toBe('#/settings/tools');
+    expect(hashFor(routeFromHash('#/settings/tour'))).toBe('#/settings/tour');
     expect(hashFor(routeFromHash('#/settings/agents'))).toBe('#/settings/agents');
     expect(hashFor(routeFromHash('#/settings/env'))).toBe('#/settings/env');
+    expect(sectionId('tour')).toBe('settings-tour');
     expect(sectionId('voice')).toBe('settings-voice');
   });
 
@@ -160,7 +162,7 @@ describe('client routes', () => {
       teams: ['teams', 'templates'],
       apps: ['apps'],
       notifications: ['notifications', 'home-screen'],
-      appearance: ['appearance', 'language', 'theme', 'tour'],
+      appearance: ['appearance', 'language', 'theme'],
       // The version and the default folder first, Labs last (Environment variables live on each member's card).
       advanced: [
         'advanced',
@@ -188,9 +190,11 @@ describe('client routes', () => {
     }
     expect(isCategory('lead')).toBe(false);
     expect(isCategory('templates')).toBe(false);
+    expect(isCategory('tour')).toBe(false);
     expect(categoryOf('templates')).toBe('teams');
     expect(routeFromHash('#/settings/teams')).toEqual({ page: 'settings', section: 'teams' });
     expect(routeFromHash('#/settings/templates')).toEqual({ page: 'settings', section: 'templates' });
+    expect(routeFromHash('#/settings/tour')).toEqual({ page: 'settings', section: 'tour' });
     // The page opens on Members, as do the links to the agents' menu; a row of the tool library opens Advanced.
     expect(categoryOf(undefined)).toBe('members');
     expect(categoryOf('agents')).toBe('members');

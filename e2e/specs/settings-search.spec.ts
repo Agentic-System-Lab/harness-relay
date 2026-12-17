@@ -52,8 +52,8 @@ test('Settings’ search finds a setting by its name or other words and opens it
   await expect(page.locator('#settings-theme .section-title a')).toBeFocused();
   await expect(page.locator('#settings-theme')).toBeInViewport();
 
-  // The same result again, its address the one shown: it still goes there (from the next card's title).
-  await page.locator('#settings-tour button').focus();
+  // The same result again, its address the one shown: it still goes there (from the header tour button).
+  await page.locator('#settings-tour').focus();
   await s.field.fill('theme');
   await s.result('Appearance').click();
   await expect(page.locator('#settings-theme .section-title a')).toBeFocused();
@@ -107,11 +107,12 @@ test('Settings’ search finds a setting by its name or other words and opens it
   await expect(page.locator('#oauth-client-settings')).toHaveAttribute('open', '');
   await expect(page.locator('#oauth-client-settings')).toBeInViewport();
 
-  // The tour's card has no title to focus: its one button takes the focus.
+  // Guided tour lives in Settings' header: its button takes focus directly.
   await s.field.fill('guided tour');
+  await expect(s.rows.first().locator('.settings-result-where')).toHaveText('Settings');
   await s.field.press('Enter');
   await expect(page).toHaveURL(/#\/settings\/tour$/);
-  await expect(page.locator('#settings-tour').getByRole('button')).toBeFocused();
+  await expect(page.locator('#settings-tour')).toBeFocused();
 
   // Team templates live under Settings → Teams and open directly from Search settings.
   await s.field.fill('team templates');

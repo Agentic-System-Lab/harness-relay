@@ -4670,7 +4670,6 @@ export const en: Messages = {
         labs: 'labs, experimental, beta, CodeAct, RLM, run_code, decision model, Laya, SystemOne, routing, triage',
       },
     },
-    tourLine: 'New here? Take the 1-minute tour',
     handoffsTitle: 'Secrets and commands',
     tour: 'Guided tour',
     tourHint: 'A few short topics to get you started; each one you read is checked.',

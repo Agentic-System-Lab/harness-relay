@@ -221,7 +221,15 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
   card('home-screen', t.homeScreen.title, s.search.hints.homeScreen, 'homeScreen');
   card('language', s.language, s.languageHint, 'language');
   card('theme', s.appearance, s.appearanceHint, 'theme');
-  card('tour', s.tour, s.tourHint, 'tour');
+  entries.push({
+    id: 'tour',
+    section: 'tour',
+    title: s.tour,
+    description: s.tourHint,
+    where: [s.title],
+    keywords: words('tour'),
+    shared: [],
+  });
 
   // Advanced, in page order: the tool library's rows after its card.
   card('version', s.version.title, s.version.hint, 'version');
@@ -272,6 +280,8 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
   card('labs', t.labs.title, t.labs.hint, 'labs');
   const seen = new Set<string>();
   for (const entry of entries) {
+    // Only category entries get `first` (header actions like Guided tour live outside categories).
+    if (entry.section === 'tour') continue;
     if (!seen.has(entry.where[0]!)) entry.first = true;
     seen.add(entry.where[0]!);
   }

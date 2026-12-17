@@ -2185,6 +2185,8 @@ test.describe('on a phone', () => {
     for (const width of [320, 280, 390, 768, 1024]) {
       await page.setViewportSize({ width, height: 640 });
       expect(await sideways('.settings-page'), `Settings → Teams at ${width}px`).toBeLessThanOrEqual(1);
+      const tourBtn = (await page.locator('#settings-tour').boundingBox())!;
+      expect(tourBtn.height, `tour button touch height at ${width}px`).toBeGreaterThanOrEqual(44);
       const del = (await customCard.locator('.preset-delete').boundingBox())!;
       const nameBox = (await customCard.locator('.preset-name').boundingBox())!;
       const dotsBox = (await customCard.locator('.preset-dots').boundingBox())!;

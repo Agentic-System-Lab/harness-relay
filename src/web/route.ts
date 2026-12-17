@@ -51,7 +51,7 @@ export const CATEGORY_SECTIONS = {
   teams: ['teams', 'templates'],
   apps: ['apps'],
   notifications: ['notifications', 'home-screen'],
-  appearance: ['appearance', 'language', 'theme', 'tour'],
+  appearance: ['appearance', 'language', 'theme'],
   advanced: [
     'advanced',
     'version',
@@ -71,12 +71,12 @@ export const CATEGORY_SECTIONS = {
 
 /** Every card of the settings page and every category's top, category by category. */
 export const SETTINGS_SECTIONS = SETTINGS_CATEGORIES.flatMap((c) => CATEGORY_SECTIONS[c]);
-/** `agents`: older links to the agents' menu; `env`: older links to Environment variables (now on each member's card). */
-export type SettingsSection = (typeof CATEGORY_SECTIONS)[SettingsCategory][number] | 'agents' | 'env';
+/** `tour`: the Guided tour button in Settings' header; `agents`: older links to the agents' menu; `env`: older links to Environment variables (now on each member's card). */
+export type SettingsSection = (typeof CATEGORY_SECTIONS)[SettingsCategory][number] | 'tour' | 'agents' | 'env';
 export const settingsCard = (section: SettingsSection) => (section === 'agents' || section === 'env' ? 'overview' : section);
 
 const isSection = (name: string): name is SettingsSection =>
-  name === 'agents' || name === 'env' || (SETTINGS_SECTIONS as readonly string[]).includes(name);
+  name === 'tour' || name === 'agents' || name === 'env' || (SETTINGS_SECTIONS as readonly string[]).includes(name);
 export const isCategory = (section: SettingsSection | undefined): section is SettingsCategory =>
   (SETTINGS_CATEGORIES as readonly string[]).includes(section ?? '');
 
@@ -246,7 +246,12 @@ function openRow(row: HTMLElement | null): HTMLElement | null {
  * moment as a row its link opens is.
  */
 export function markCard(card: HTMLElement): void {
-  // Its title's link; a card without one (the tour's line) its only control, else itself.
+  if (card.matches('a[href], button, input, select, textarea')) {
+    card.focus({ preventScroll: true });
+    flash(card);
+    return;
+  }
+  // Its title's link; a card without one its only control, else itself.
   const controls = card.querySelectorAll<HTMLElement>('a[href], button, input, select, textarea');
   const target = card.querySelector<HTMLElement>('.section-title a') ?? (controls.length === 1 ? controls[0]! : undefined);
   if (target) target.focus({ preventScroll: true });

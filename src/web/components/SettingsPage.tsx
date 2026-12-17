@@ -445,13 +445,18 @@ export function SettingsPage({
   return (
     <div className="page scroll settings-page">
       <div className="page-inner settings-layout">
-        {/* The title and its button share a row (phones too). */}
+        {/* The title and its header actions share a row (wrapping cleanly on narrow phones). */}
         <header className="page-head">
           <div className="page-title-row">
             <h1>{t.settings.title}</h1>
-            <button className="ghost" onClick={refresh} disabled={refreshing}>
-              {refreshing ? t.settings.checking : t.settings.recheck}
-            </button>
+            <div className="page-title-actions">
+              <button type="button" className="ghost" id={sectionId('tour')} onClick={onShowTour}>
+                {t.settings.tour}
+              </button>
+              <button type="button" className="ghost" onClick={refresh} disabled={refreshing}>
+                {refreshing ? t.settings.checking : t.settings.recheck}
+              </button>
+            </div>
           </div>
         </header>
 
@@ -616,13 +621,6 @@ export function SettingsPage({
                     </button>
                   ))}
                 </div>
-              </section>
-
-              {/* The tour in one line. */}
-              <section className="card settings-tour-line" id={sectionId('tour')} aria-label={t.settings.tour}>
-                <button type="button" className="link-button" onClick={onShowTour}>
-                  {t.settings.tourLine}
-                </button>
               </section>
             </CategoryPanel>
 

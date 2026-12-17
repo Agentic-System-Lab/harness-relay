@@ -1295,16 +1295,32 @@ p {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
 }
 
 .page-title-row h1 {
   min-width: 0;
 }
 
-.page-title-row > button {
+.page-title-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: none;
+}
+
+.page-title-row > button,
+.page-title-actions > button {
   flex: none;
   white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .page-title-actions > button {
+    min-height: 44px;
+  }
 }
 
 .page-center {
@@ -10890,15 +10906,6 @@ a.settings-member-row:hover {
 
 .settings-add-member:hover {
   text-decoration: underline;
-}
-
-.settings-tour-line {
-  padding-block: 12px;
-}
-
-.settings-tour-line .link-button {
-  align-self: flex-start;
-  min-height: 44px;
 }
 
 /* With the sidebar collapsed its buttons sit in the corner: the names start below them. */

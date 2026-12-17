@@ -4693,7 +4693,6 @@ export const zhTW = {
         labs: '實驗室, 實驗, 試驗, 測試版, CodeAct, RLM, run_code, labs, 決策模型, decision model, Laya, SystemOne, 分流',
       },
     },
-    tourLine: '第一次用？看 1 分鐘導覽',
     /** The links at the top of the page: short, so they stay on one line. */
     handoffsTitle: '密鑰與固定指令',
     tour: '使用導覽',
