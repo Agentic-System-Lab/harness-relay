@@ -3841,8 +3841,8 @@ export const zhTW = {
       },
       kits: {
         engineering: {
-          name: '軟體工程與除錯',
-          summary: '修 bug、多任務發佈拆解、告警排查，搭配最新套件文件與錯誤追蹤。',
+          name: '軟體開發與發佈',
+          summary: '根因除錯、完成前驗證、發佈拆解、告警排查與多語本地化，搭配最新套件文件與錯誤追蹤。',
         },
         'product-design': {
           name: '產品規格與原型設計',
@@ -3860,9 +3860,9 @@ export const zhTW = {
           name: '財務對帳與法務審閱',
           summary: '逐筆核對帳務差異、依 playbook 標註合約紅線與風險等級，離線即可運作。',
         },
-        'ops-localization': {
-          name: '營運跟進與多語本地化',
-          summary: '客戶會前簡報、逾期帳款追蹤草稿與翻譯回譯驗證，外發訊息均經 Outbox 確認。',
+        'client-ops': {
+          name: '客戶溝通與營運',
+          summary: '客戶會前簡報與應收帳款追蹤，串聯郵件、行事曆、雲端文件與團隊聊天，外發訊息均經 Outbox 確認。',
         },
       },
       items: {

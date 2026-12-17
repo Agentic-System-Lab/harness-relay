@@ -24,7 +24,7 @@ export const SCENARIO_KIT_IDS: readonly ScenarioKitId[] = [
   'marketing-research',
   'deep-research',
   'finance-legal',
-  'ops-localization',
+  'client-ops',
 ] as const;
 
 export interface RecommendedSkillSpec {
@@ -285,7 +285,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     id: 'skill:client-call-brief',
     kind: 'skill',
     slug: 'client-call-brief',
-    kits: ['ops-localization'],
+    kits: ['client-ops'],
     source: {
       repo: 'anthropics/knowledge-work-plugins',
       path: 'sales/skills/call-prep/SKILL.md',
@@ -299,7 +299,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     id: 'skill:payment-followup',
     kind: 'skill',
     slug: 'payment-followup',
-    kits: ['ops-localization'],
+    kits: ['client-ops'],
     leadSummary:
       'Verify recent payment/mail deltas, track overdue invoices by aging tier, draft outbox-approved reminders, and stop once paid or scheduled.',
   },
@@ -307,7 +307,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     id: 'skill:i18n-back-translate',
     kind: 'skill',
     slug: 'i18n-back-translate',
-    kits: ['ops-localization'],
+    kits: ['engineering'],
     leadSummary:
       'Preserve placeholders, ICU plurals, and RTL/tone constraints during localization, then verify accuracy via blind back-translation.',
   },
@@ -389,7 +389,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Notion',
     auth: 'oauth',
     app: 'notion',
-    kits: ['product-design', 'marketing-research', 'deep-research', 'finance-legal', 'ops-localization'],
+    kits: ['product-design', 'marketing-research', 'deep-research', 'finance-legal', 'client-ops'],
     leadSummary:
       'Official Notion OAuth MCP for workspace docs, specs, playbooks, and trackers (uses provider OAuth permissions, not outbox-gated; do not send local confidential docs there).',
   },
@@ -427,7 +427,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'drive',
     requiresConnection: true,
-    kits: ['product-design', 'marketing-research', 'deep-research', 'finance-legal', 'ops-localization'],
+    kits: ['product-design', 'marketing-research', 'deep-research', 'finance-legal', 'client-ops'],
     leadSummary: 'Built-in Google Drive & Docs tools for searching files, reading Docs, and outbox-approved edits.',
   },
   {
@@ -443,7 +443,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'mail',
     requiresConnection: true,
-    kits: ['finance-legal', 'ops-localization'],
+    kits: ['finance-legal', 'client-ops'],
     leadSummary: 'Built-in Mail tools for searching threads and drafting outbox-approved emails.',
   },
   {
@@ -451,7 +451,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'calendar',
     requiresConnection: true,
-    kits: ['ops-localization'],
+    kits: ['client-ops'],
     leadSummary: 'Built-in Calendar tools for reading upcoming meetings and schedules.',
   },
   {
@@ -459,7 +459,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'slack',
     requiresConnection: true,
-    kits: ['ops-localization'],
+    kits: ['client-ops'],
     leadSummary: 'Built-in Slack posting tool (outbox-approved messages to channels; posting only).',
   },
   {
@@ -467,7 +467,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'teams',
     requiresConnection: true,
-    kits: ['ops-localization'],
+    kits: ['client-ops'],
     leadSummary: 'Built-in Microsoft Teams tools for reading channels/chats and outbox-approved posts.',
   },
 ] as const;
@@ -476,12 +476,13 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
 export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
   {
     id: 'engineering',
-    useCases: ['fix-a-bug', 'ship-a-project', 'triage-an-alert'],
+    useCases: ['fix-a-bug', 'ship-a-project', 'triage-an-alert', 'translate-strings'],
     items: [
       'skill:root-cause-debug',
       'skill:verification-before-completion',
       'skill:release-breakdown',
       'skill:incident-triage',
+      'skill:i18n-back-translate',
       'mcp:context7',
       'mcp:deepwiki',
       'relay:github',
@@ -537,12 +538,11 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
     ],
   },
   {
-    id: 'ops-localization',
-    useCases: ['call-brief', 'collect-payments', 'translate-strings'],
+    id: 'client-ops',
+    useCases: ['call-brief', 'collect-payments'],
     items: [
       'skill:client-call-brief',
       'skill:payment-followup',
-      'skill:i18n-back-translate',
       'relay:mail',
       'relay:calendar',
       'relay:drive',

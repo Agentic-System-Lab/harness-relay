@@ -462,7 +462,7 @@ Inspect the incoming NDA against any provided playbook or standard commercial no
     },
   ),
 
-  // === Kit 6: Operations, Client Follow-up & Localization ===
+  // === Kit 6: Client Comms & Operations (plus localization skill in Kit 1) ===
   'client-call-brief': skillDoc(
     'client-call-brief',
     'Pre-call executive brief with account snapshot, attendee profiles, meeting agenda, discovery questions, likely objections, and pricing guardrails.',

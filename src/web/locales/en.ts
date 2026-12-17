@@ -3786,8 +3786,9 @@ export const en: Messages = {
       },
       kits: {
         engineering: {
-          name: 'Engineering & Debugging',
-          summary: 'Root-cause bug fixes, multi-task release planning, and alert triage with live library docs and issue trackers.',
+          name: 'Engineering & Shipping',
+          summary:
+            'Root-cause debugging, verification, multi-task release plans, alert triage, and UI localization with live docs and issue trackers.',
         },
         'product-design': {
           name: 'Product Specs & Prototyping',
@@ -3805,10 +3806,10 @@ export const en: Messages = {
           name: 'Finance & Legal Review',
           summary: 'Reconcile ledgers line-by-line and redline contracts against a playbook—works offline out of the box.',
         },
-        'ops-localization': {
-          name: 'Operations, Client Prep & Localization',
+        'client-ops': {
+          name: 'Client Comms & Operations',
           summary:
-            'Pre-call briefs, invoice follow-ups, and back-translated UI localization, with all outbound messages gated by the outbox.',
+            'Pre-call executive briefs and overdue invoice follow-ups across mail, calendar, docs, and team chat—all outbound messages gated by the outbox.',
         },
       },
       items: {

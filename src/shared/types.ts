@@ -868,8 +868,7 @@ export interface ToolLibraryUpdate {
 
 // --- Recommended scenario tool kits & dynamic recommendations -----------------------------------
 
-export type ScenarioKitId =
-  'engineering' | 'product-design' | 'marketing-research' | 'deep-research' | 'finance-legal' | 'ops-localization';
+export type ScenarioKitId = 'engineering' | 'product-design' | 'marketing-research' | 'deep-research' | 'finance-legal' | 'client-ops';
 
 export type RecommendedToolKind = 'skill' | 'mcp' | 'relay';
 export type RecommendedToolAuth = 'none' | 'oauth' | 'connection';
