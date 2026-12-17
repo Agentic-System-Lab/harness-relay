@@ -3780,6 +3780,12 @@ export const zhTW = {
     onlyFor: (names: string) => `只給 ${names}`,
     recommendedShortcut: '想依情境快速套用精選技能與官方 MCP？',
     recommendedShortcutLink: '前往「推薦情境工具包」',
+    skillPreview: {
+      viewMode: '技能預覽模式',
+      formatted: '排版檢視',
+      raw: '原始 SKILL.md',
+      customized: '本機已自訂',
+    },
     recommendations: {
       title: '推薦情境工具包',
       hint: '依照不同工作情境挑選精選技能、官方 HTTPS MCP 與內建應用程式，一鍵套用進工具庫；預設採「按需自動掛載」省下無關對話的 token。所有技能皆隨 App 離線打包且不自動升版，你也能隨時停用、編輯或像平常一樣手動客製化自己的工具。',
@@ -3815,6 +3821,7 @@ export const zhTW = {
         disabled: '已停用推薦',
       },
       actions: {
+        preview: '預覽',
         applyOnDemand: '套用（按需）',
         applyAlways: '設為常駐',
         switchToAlways: '改為常駐',

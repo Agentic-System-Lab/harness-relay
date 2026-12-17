@@ -15334,3 +15334,75 @@ mark.side-follow-up-mark:focus-visible {
     height: 44px;
   }
 }
+
+/* Skill SKILL.md preview dialog (SkillPreviewDialog.tsx) */
+.skill-preview-dialog.relay-dialog.wide {
+  width: min(720px, calc(100vw - 32px));
+}
+.skill-preview-wrap {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.skill-preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.skill-preview-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+.skill-preview-path {
+  font-size: 0.78rem;
+  word-break: break-all;
+}
+.skill-preview-custom {
+  background: color-mix(in srgb, var(--warn, #d97706) 15%, transparent);
+  color: var(--warn, #b45309);
+}
+.skill-preview-modes {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.skill-preview-modes button.on {
+  border-color: var(--accent, var(--info));
+  background: color-mix(in srgb, var(--accent, var(--info)) 12%, transparent);
+  font-weight: 600;
+}
+.skill-preview-rendered {
+  max-height: 60vh;
+  overflow: auto;
+  padding: 4px 2px;
+  min-width: 0;
+}
+.skill-preview-raw {
+  margin: 0;
+  padding: 12px 14px;
+  max-height: 60vh;
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface, var(--bg-soft));
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+@media (max-width: 600px) {
+  .skill-preview-dialog.relay-dialog.wide {
+    width: 100%;
+  }
+  .skill-preview-modes button {
+    min-height: 44px;
+  }
+}

@@ -34,9 +34,21 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await section.getByRole('tab', { name: /Finance & Legal Review/ }).click();
     await expect(section.locator('.kit-panel')).toContainText('contract-redline');
 
+    // Preview an unapplied skill before installing (formatted view + raw SKILL.md toggle).
+    const redlineRow = section.locator('.rec-row', { hasText: 'contract-redline' });
+    await redlineRow.getByRole('button', { name: 'Preview', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Contract Playbook Review & Redline');
+    await expect(dialog).toContainText('anthropics/knowledge-work-plugins');
+    await dialog.getByRole('button', { name: 'Raw SKILL.md', exact: true }).click();
+    await expect(dialog.locator('.skill-preview-raw')).toContainText('name: contract-redline');
+    await expect(dialog.locator('.skill-preview-raw')).toContainText('## Safety Boundaries');
+    await dialog.getByRole('button', { name: 'Close', exact: true }).first().click();
+    await expect(dialog).toBeHidden();
+
     // One-click kit bulk transitions: Apply kit (on-demand) -> Set all to always-on -> Set all to on-demand -> Remove all.
     await section.getByRole('button', { name: 'Apply kit (on-demand)', exact: true }).click();
-    const redlineRow = section.locator('.rec-row', { hasText: 'contract-redline' });
     const financeRow = section.locator('.rec-row', { hasText: 'ledger-reconciliation' });
     await expect(redlineRow.locator('.rec-status')).toHaveText('On-demand');
     await expect(financeRow.locator('.rec-status')).toHaveText('On-demand');
@@ -88,6 +100,11 @@ test.describe('recommended scenario tool kits in Settings', () => {
     const skillsCat = await openToolCategory(page, 'Skills');
     await expect(skillsCat).toContainText('contract-redline');
     await expect(skillsCat).toContainText('On-demand');
+    // Preview an installed skill directly from Tool library → Skills.
+    await skillsCat.getByRole('button', { name: 'Preview', exact: true }).first().click();
+    await expect(page.getByRole('dialog')).toContainText('Contract Playbook Review & Redline');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toBeHidden();
 
     // Remove via Recommended kits (stays open when switching back between Settings categories) and confirm it leaves the library.
     await page.goto(`${relay.base}/#/settings/apps`);
@@ -145,11 +162,15 @@ test.describe('Auto Team dynamic tool recommendations and on-demand auto-attach'
     await expect(recBlock).toBeVisible();
     await expect(recBlock).toContainText('Recommended tools for this task');
 
-    // Both zero-config items start checked; uncheck Context7 so only contract-redline is applied.
+    // Both zero-config items start checked; preview the proposed skill right from the plan card before confirming.
     const redlineBox = recBlock.getByRole('checkbox', { name: /contract-redline/ });
     const context7Box = recBlock.getByRole('checkbox', { name: /Context7/ });
     await expect(redlineBox).toBeChecked();
     await expect(context7Box).toBeChecked();
+    await recBlock.getByRole('button', { name: 'Preview', exact: true }).click();
+    await expect(page.getByRole('dialog')).toContainText('Contract Playbook Review & Redline');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toBeHidden();
     await context7Box.uncheck();
 
     await card.getByRole('button', { name: 'Confirm team', exact: true }).click();

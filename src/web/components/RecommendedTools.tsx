@@ -6,6 +6,7 @@ import { RECOMMENDED_TOOLS_ANCHOR, itemHref, openAnchor, peekPendingAnchor, take
 import { scrollInContainer, prefersReducedMotion } from '../scroll';
 import { AppSignIn } from './McpSignIn';
 import { Loading } from './Loading';
+import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialog';
 
 /**
  * Curated scenario tool kits in Settings → Apps (`#settings-apps-recommended`):
@@ -21,6 +22,7 @@ export function RecommendedTools({ lib, onLibraryChanged }: { lib: ToolLibraryVi
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [previewTarget, setPreviewTarget] = useState<SkillPreviewTarget | null>(null);
 
   const reload = useCallback(async () => {
     try {
@@ -282,6 +284,15 @@ export function RecommendedTools({ lib, onLibraryChanged }: { lib: ToolLibraryVi
                           </span>
                         </div>
                         <div className="rec-row-actions">
+                          {item.kind === 'skill' && (
+                            <button
+                              type="button"
+                              className="ghost small-button"
+                              onClick={() => setPreviewTarget({ kind: 'recommended', itemId: item.id, title: copy.name })}
+                            >
+                              {r.actions.preview}
+                            </button>
+                          )}
                           {item.status === 'not-applied' && (
                             <>
                               <button
@@ -431,6 +442,7 @@ export function RecommendedTools({ lib, onLibraryChanged }: { lib: ToolLibraryVi
           </>
         )}
       </div>
+      {previewTarget && <SkillPreviewDialog target={previewTarget} onClose={() => setPreviewTarget(null)} />}
     </details>
   );
 }

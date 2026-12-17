@@ -97,6 +97,7 @@ import type {
   RecommendationApplyResult,
   RecommendationDisableRequest,
   RecommendationsView,
+  SkillPreview,
   ProviderSettingsUpdate,
   ProviderStatus,
   PushStatus,
@@ -1016,6 +1017,9 @@ export const api = {
     request<{ library: ToolLibraryView; recommendations: RecommendationsView }>('POST', '/api/tools/recommendations/remove', { itemId }),
   removeRecommendations: (itemIds: string[]) =>
     request<{ library: ToolLibraryView; recommendations: RecommendationsView }>('POST', '/api/tools/recommendations/remove', { itemIds }),
+  previewRecommendedSkill: (itemId: string) =>
+    request<SkillPreview>('GET', `/api/tools/recommendations/preview?itemId=${encodeURIComponent(itemId)}`),
+  previewLibrarySkill: (path: string) => request<SkillPreview>('GET', `/api/tools/skills/preview?path=${encodeURIComponent(path)}`),
   // Long-term memory: each change answers with the whole view.
   memory: () => request<MemoryView>('GET', '/api/memory'),
   memorySettings: (s: Partial<MemorySettings>) => request<MemoryView>('PUT', '/api/memory/settings', s),

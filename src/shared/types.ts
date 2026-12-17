@@ -943,6 +943,16 @@ export interface RecommendationDisableRequest {
   disabled: boolean;
 }
 
+export interface SkillPreview {
+  name: string;
+  content: string;
+  path?: string;
+  /** True when a materialized recommended skill on disk differs from the bundled version. */
+  customized?: boolean;
+  /** Upstream provenance when adapted from a permissively-licensed repo; omitted for first-party or custom local skills. */
+  source?: RecommendedSkillSource;
+}
+
 /** An on-demand tool library item that the lead agent attached to specific planned members. */
 export interface PlanAttachedTool {
   /** Human-readable name (e.g. `skill:contract-redline`, `mcp:context7`, `relay:browser`). */

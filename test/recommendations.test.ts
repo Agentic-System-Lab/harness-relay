@@ -473,6 +473,54 @@ describe('HTTP API routes for tool recommendations', () => {
       const batchRem = (await batchRemRes.json()) as { recommendations: { items: { id: string; status: string }[] } };
       expect(batchRem.recommendations.items.find((i) => i.id === 'skill:root-cause-debug')?.status).toBe('not-applied');
       expect(batchRem.recommendations.items.find((i) => i.id === 'skill:incident-triage')?.status).toBe('not-applied');
+
+      // Skill preview: works before applying, rejects non-skill IDs, flags local edits, and never reads unregistered paths.
+      const prevRes = await app.request('/api/tools/recommendations/preview?itemId=skill%3Aroot-cause-debug', { headers });
+      expect(prevRes.status).toBe(200);
+      const prev = (await prevRes.json()) as { name: string; content: string; customized?: boolean; source?: { repo: string } };
+      expect(prev.name).toBe('root-cause-debug');
+      expect(prev.content).toContain('# Root-Cause Debugging');
+      expect(prev.source?.repo).toBe('obra/superpowers');
+      expect(prev.customized).toBeFalsy();
+
+      // Unmaterialized skill previews directly from bundled content with no local path yet.
+      const unmatRes = await app.request('/api/tools/recommendations/preview?itemId=skill%3Atriage-nda', { headers });
+      expect(unmatRes.status).toBe(200);
+      const unmat = (await unmatRes.json()) as { name: string; content: string; path?: string; customized?: boolean };
+      expect(unmat.name).toBe('triage-nda');
+      expect(unmat.content).toContain('# NDA Pre-Screening');
+      expect(unmat.path).toBeUndefined();
+      expect(unmat.customized).toBeUndefined();
+
+      const badPrev = await app.request('/api/tools/recommendations/preview?itemId=mcp%3Acontext7', { headers });
+      expect(badPrev.status).toBe(400);
+
+      // Unregistered paths must be rejected (404).
+      const unregPrev = await app.request(`/api/tools/skills/preview?path=${encodeURIComponent(dataDir)}`, { headers });
+      expect(unregPrev.status).toBe(404);
+
+      // Once applied and edited locally, both endpoints return the edited text and flag customized=true.
+      await app.request('/api/tools/recommendations/apply', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ itemIds: ['skill:root-cause-debug'], mode: 'on-demand' }),
+      });
+      const skillDir = join(dataDir, 'skills', 'root-cause-debug');
+      writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: root-cause-debug\ndescription: Custom edited skill\n---\n\n# Edited\n', 'utf8');
+      const editedPrev = (await (
+        await app.request('/api/tools/recommendations/preview?itemId=skill%3Aroot-cause-debug', { headers })
+      ).json()) as {
+        content: string;
+        customized?: boolean;
+      };
+      expect(editedPrev.content).toContain('# Edited');
+      expect(editedPrev.customized).toBe(true);
+
+      const libPrevRes = await app.request(`/api/tools/skills/preview?path=${encodeURIComponent(skillDir)}`, { headers });
+      expect(libPrevRes.status).toBe(200);
+      const libPrev = (await libPrevRes.json()) as { content: string; customized?: boolean };
+      expect(libPrev.content).toContain('# Edited');
+      expect(libPrev.customized).toBe(true);
     } finally {
       db.close();
     }

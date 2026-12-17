@@ -1152,6 +1152,16 @@ export function createApp({
 
   app.get('/api/tools/recommendations', async (c) => c.json(settings.tools.recommendationsView(await recommendationReadiness())));
 
+  app.get('/api/tools/recommendations/preview', (c) => {
+    const itemId = c.req.query('itemId') ?? '';
+    return c.json(settings.tools.previewRecommendedSkill(itemId));
+  });
+
+  app.get('/api/tools/skills/preview', (c) => {
+    const skillPath = c.req.query('path') ?? '';
+    return c.json(settings.tools.previewLibrarySkill(skillPath));
+  });
+
   app.post('/api/tools/recommendations/apply', async (c) => {
     const req = validateRecommendationApply(await body<unknown>(c));
     return c.json(settings.tools.applyRecommendations(req, await recommendationReadiness()));

@@ -27,6 +27,7 @@ import { ChecksEditor, HooksEditor, useChecksEnvironment } from './ChecksEditor'
 import { AppDependencyInstall } from './AppDependencyInstall';
 import { CommonApps } from './CommonApps';
 import { RecommendedTools } from './RecommendedTools';
+import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialog';
 import { JobsSection } from './JobsSettings';
 import { GenerativeUiSection } from './GenerativeUiSettings';
 import { AccountSignInProvider } from './OAuthAccounts';
@@ -661,6 +662,7 @@ function SkillsSection({ lib, change }: { lib: ToolLibraryView; change: Change }
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const [picking, setPicking] = useState<{ path: string; skills: SkillCandidate[] } | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<SkillPreviewTarget | null>(null);
   const list = lib.skills.map((s) => ({ path: s.path, providers: s.providers, ...(s.onDemand ? { onDemand: true } : {}) }));
 
   const addPaths = async (paths: string[]) =>
@@ -738,6 +740,15 @@ function SkillsSection({ lib, change }: { lib: ToolLibraryView; change: Change }
               </details>
             </div>
             <div className="lib-row-actions">
+              {!s.problem && (
+                <button
+                  type="button"
+                  className="ghost small-button"
+                  onClick={() => setPreviewTarget({ kind: 'library', path: s.path, title: s.name })}
+                >
+                  {t.tools.recommendations.actions.preview}
+                </button>
+              )}
               <button
                 className="icon-button danger"
                 aria-label={t.common.remove}
@@ -775,6 +786,7 @@ function SkillsSection({ lib, change }: { lib: ToolLibraryView; change: Change }
           }}
         />
       )}
+      {previewTarget && <SkillPreviewDialog target={previewTarget} onClose={() => setPreviewTarget(null)} />}
     </LibraryCategory>
   );
 }

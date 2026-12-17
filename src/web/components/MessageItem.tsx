@@ -57,6 +57,7 @@ import { cardEntry } from '../memory';
 import { approvalExplanation } from '../commandExplain';
 import { api } from '../api';
 import { hashFor, settingsHref } from '../route';
+import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialog';
 import {
   aroundNames,
   activityCounts,
@@ -1226,6 +1227,7 @@ function PlanCard({
   const [selectedRecs, setSelectedRecs] = useState<string[]>(() =>
     (plan.recommendedTools ?? []).filter((r) => r.auth === 'none' && !r.appliedAt && !r.skipped).map((r) => r.id),
   );
+  const [previewTarget, setPreviewTarget] = useState<SkillPreviewTarget | null>(null);
   useEffect(() => {
     setSelectedRecs((prev) => {
       const valid = new Set((plan.recommendedTools ?? []).filter((r) => !r.appliedAt && !r.skipped).map((r) => r.id));
@@ -1364,9 +1366,18 @@ function PlanCard({
                 {rec.reason}
                 {authNote && !rec.appliedAt ? ` · ${authNote}` : ''}
               </p>
-              {!rec.appliedAt && (
+              {(!rec.appliedAt || rec.kind === 'skill') && (
                 <div className="plan-rec-actions">
-                  {!awaiting && onApplyPlanRec && (
+                  {rec.kind === 'skill' && (
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      onClick={() => setPreviewTarget({ kind: 'recommended', itemId: rec.id, title: label })}
+                    >
+                      {t.tools.recommendations.actions.preview}
+                    </button>
+                  )}
+                  {!rec.appliedAt && !awaiting && onApplyPlanRec && (
                     <button
                       type="button"
                       className="primary small-button"
@@ -1383,7 +1394,7 @@ function PlanCard({
                       {recBusy === rec.id ? t.plan.recommendedApplying : t.plan.recommendedApplyNow}
                     </button>
                   )}
-                  {!awaiting && onDismissPlanRec && (
+                  {!rec.appliedAt && !awaiting && onDismissPlanRec && (
                     <button
                       type="button"
                       className="ghost small-button"
@@ -1400,7 +1411,7 @@ function PlanCard({
                       {t.plan.recommendedDismiss}
                     </button>
                   )}
-                  {onDismissPlanRec && (
+                  {!rec.appliedAt && onDismissPlanRec && (
                     <button
                       type="button"
                       className="link-button small-button"
@@ -1423,6 +1434,7 @@ function PlanCard({
           );
         })}
       </ul>
+      {previewTarget && <SkillPreviewDialog target={previewTarget} onClose={() => setPreviewTarget(null)} />}
     </div>
   );
 

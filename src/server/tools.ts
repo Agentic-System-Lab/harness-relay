@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import {
   MEMORY_SCOPES,
@@ -24,6 +24,7 @@ import {
   type RecommendedToolView,
   type RelayToolGroup,
   type SkillCandidate,
+  type SkillPreview,
   type SkillView,
   type ToolLibraryUpdate,
   type ToolLibraryView,
@@ -35,7 +36,7 @@ import type { Database } from './db';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import { canonicalResource } from './oauth/mcp';
-import { materializeRecommendedSkill, recommendedSkillDir } from './recommendedSkills';
+import { RECOMMENDED_SKILL_CONTENTS, materializeRecommendedSkill, recommendedSkillDir } from './recommendedSkills';
 import type { SecretStore } from './secrets';
 import { DATA_DIR } from './settings';
 
@@ -1166,6 +1167,61 @@ export class ToolLibrary {
     const active = Boolean((this.data.relayTools?.[spec.group]?.length ?? 0) > 0 || this.data.onDemandRelay?.includes(spec.group));
     if (!active) return undefined;
     return { key: toolKey('relay', spec.group), name: `relay:${spec.group}`, usable: connected };
+  }
+
+  /**
+   * Returns a read-only preview of a curated catalog skill's SKILL.md (the materialized local file
+   * when already on disk, flagging local edits; otherwise the bundled offline content).
+   */
+  previewRecommendedSkill(itemId: string): SkillPreview {
+    const spec = recommendedToolById(itemId);
+    if (!spec || spec.kind !== 'skill') throw new HttpError(400, t().invalidField('itemId'));
+    const bundled = RECOMMENDED_SKILL_CONTENTS[spec.slug];
+    if (!bundled) throw new HttpError(404, t().skillMissing);
+    const dir = recommendedSkillDir(spec.slug, this.dataDir);
+    const disk = dir ? readSkillRawText(dir) : undefined;
+    return {
+      name: spec.slug,
+      content: disk ?? bundled,
+      ...(disk !== undefined && dir ? { path: dir, customized: disk !== bundled } : {}),
+      ...(spec.source ? { source: { ...spec.source } } : {}),
+    };
+  }
+
+  /**
+   * Returns a read-only preview of a skill registered in the user's Tool Library.
+   * Only paths explicitly registered in `this.data.skills` are readable (never arbitrary paths).
+   */
+  previewLibrarySkill(skillPath: string): SkillPreview {
+    if (!skillPath || typeof skillPath !== 'string') throw new HttpError(400, t().invalidField('path'));
+    const entry = this.data.skills.find((s) => s.path === skillPath);
+    if (!entry) throw new HttpError(404, t().skillMissing);
+    const content = readSkillRawText(entry.path);
+    if (content === undefined) throw new HttpError(404, t().skillMissing);
+    const fm = parseFrontMatter(content);
+    const matchedRec = RECOMMENDED_TOOLS.find((r) => r.kind === 'skill' && recommendedSkillDir(r.slug, this.dataDir) === entry.path);
+    const bundled = matchedRec?.kind === 'skill' ? RECOMMENDED_SKILL_CONTENTS[matchedRec.slug] : undefined;
+    return {
+      name: fm.name || basename(entry.path),
+      content,
+      path: entry.path,
+      ...(bundled !== undefined ? { customized: content !== bundled } : {}),
+      ...(matchedRec?.kind === 'skill' && matchedRec.source ? { source: { ...matchedRec.source } } : {}),
+    };
+  }
+}
+
+const MAX_SKILL_PREVIEW_BYTES = 256 * 1024;
+
+/** Reads `<dir>/SKILL.md` only if it is a regular file (never following a symlink) within size limits. */
+function readSkillRawText(dir: string): string | undefined {
+  try {
+    const file = join(dir, SKILL_FILE);
+    const st = lstatSync(file);
+    if (!st.isFile() || st.size > MAX_SKILL_PREVIEW_BYTES) return undefined;
+    return readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
   }
 }
 

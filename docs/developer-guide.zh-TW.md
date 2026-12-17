@@ -337,7 +337,7 @@ src/
                            GrokTrust（Grok 對資料夾的信任）、SectionTitle、
                            CwdInput（工作目錄輸入框：每個資料夾一個標籤、輸入內容後的 Enter 鍵、資料夾按鈕，以及使用中工作目錄的清單）、
                            ScheduleDrawer（對話的排程、立即檢查）、ScheduleForm（共用的排程表單；當某件事發生時，要等的每件事：TriggerFields）、
-                           CommonApps, RecommendedTools, AppRow, SlackAppRow, HostedAppLinks, SlackPostingSettings, TeamsSignIn, AppDependencyInstall,
+                           CommonApps, RecommendedTools, SkillPreviewDialog, AppRow, SlackAppRow, HostedAppLinks, SlackPostingSettings, TeamsSignIn, AppDependencyInstall,
                            DocumentPreview, NotePreview (待送出匣中 Google 文件和 Obsidian 筆記的預覽),
                            OAuthAccounts（常用 App 的 OAuth 帳號，以及「登入設定（OAuth 2.0）」中的服務提供者註冊、啟用與解除帳號連結）、McpSignIn（HTTP MCP 伺服器自己的登入，在它那一列）、OAuthCallback（服務的登入回到的頁面，/oauth/callback）、
                            NewSchedule（「新自動任務」頁面）、NewProject（「新專案」頁面）、

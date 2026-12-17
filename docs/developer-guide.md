@@ -337,7 +337,7 @@ src/
                            GrokTrust (Grok's trust in a folder), SectionTitle,
                            CwdInput (the working directories box: a chip per folder, the Enter key after what is typed, the folder button, and the list of the working directories in use),
                            ScheduleDrawer (a conversation's schedule, Check now), ScheduleForm (the schedule's form, shared; When something happens, each thing it waits for: TriggerFields),
-                           CommonApps, RecommendedTools, AppRow, SlackAppRow, HostedAppLinks, SlackPostingSettings, TeamsSignIn, AppDependencyInstall,
+                           CommonApps, RecommendedTools, SkillPreviewDialog, AppRow, SlackAppRow, HostedAppLinks, SlackPostingSettings, TeamsSignIn, AppDependencyInstall,
                            DocumentPreview, NotePreview (outbox previews of Google Docs and Obsidian note changes),
                            OAuthAccounts (OAuth accounts in Common apps, plus provider registration, enablement and account disconnection in Sign-in settings), McpSignIn (an HTTP MCP server's own sign-in, in its row), OAuthCallback (the page a provider's sign-in comes back to, /oauth/callback),
                            NewSchedule (the New automation page), NewProject (the New project page),

@@ -3724,6 +3724,12 @@ export const en: Messages = {
     onlyFor: (names) => `Only ${names}`,
     recommendedShortcut: 'Want ready-made skills and official MCPs tailored to your workflow?',
     recommendedShortcutLink: 'Open Recommended scenario kits',
+    skillPreview: {
+      viewMode: 'Skill preview format',
+      formatted: 'Formatted',
+      raw: 'Raw SKILL.md',
+      customized: 'Edited locally',
+    },
     recommendations: {
       title: 'Recommended scenario kits',
       hint: 'Pick a workflow to apply vetted offline skills, official HTTPS MCP servers, and built-in apps to your tool library. Applied items default to on-demand so they cost zero tokens on unrelated chats, never auto-upgrade, and remain fully customizable alongside your own tools.',
@@ -3760,6 +3766,7 @@ export const en: Messages = {
         disabled: 'Disabled',
       },
       actions: {
+        preview: 'Preview',
         applyOnDemand: 'Apply (on-demand)',
         applyAlways: 'Always on',
         switchToAlways: 'Switch to always-on',
