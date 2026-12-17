@@ -1856,7 +1856,7 @@ const literatureReview: UseCase = {
  */
 export const ENDPOINT = {
   id: 'homelab',
-  model: () => process.env.USE_CASES_ENDPOINT_MODEL || 'qwen3.8-27b-nvfp4-unsloth',
+  model: () => process.env.USE_CASES_ENDPOINT_MODEL || 'qwen4-35b-a3b-nvfp4',
   /** A member's model on it, as Harness Relay names it. */
   member: () => `homelab/${ENDPOINT.model()}`,
 };
@@ -1869,7 +1869,7 @@ const contractReview: UseCase = {
   alone: 'Grok’s own config.toml holds the endpoint’s model while it runs',
   approvals: 'allow',
   length: 85,
-  poster: { at: 'redline', offset: 2.4, fallback: 'q1-answered' },
+  poster: { at: 'redline', offset: 4.5, fallback: 'q1-answered' },
   async prepare(lang, root) {
     if (!process.env.USE_CASES_ENDPOINT_URL)
       throw new Error('contract-review runs on your own model server: set USE_CASES_ENDPOINT_URL (and _MODEL, _KEY)');
@@ -1894,7 +1894,7 @@ const contractReview: UseCase = {
       await api(base, `/api/settings/providers/${p}/accounts/default`, { defaultModel: ENDPOINT.member() }, 'PUT');
     await api(base, '/api/settings', { lead: { provider: 'claude', model: ENDPOINT.member() } }, 'PUT');
   },
-  start: { hash: '#/settings/backends', ready: '#settings-backends' },
+  start: { hash: '#/settings/backends', ready: '#settings-lead' },
   text: {
     en: {
       question: `Redline contract.md against our playbook.md, as a relay: Claude Code edits each clause that departs from the playbook, right in contract.md; Codex checks every edit against the playbook and the original wording; Grok writes REDLINE-MEMO.md: each change, the rule behind it, and what to tell the vendor. The contract is confidential: every member runs on ${ENDPOINT.member()}, our own vLLM server.`,
@@ -1907,9 +1907,9 @@ const contractReview: UseCase = {
     const { page, moveClick, mark } = s;
     const T = M(s);
     // Settings → Model connections: the server of your own, then the lead agent on it.
+    await page.locator('#settings-backends').evaluate((el) => el.scrollIntoView({ block: 'center' }));
     await s.moveTo(700, 420, 300);
-    await page.locator('#settings-backends').scrollIntoViewIfNeeded();
-    await sleep(1500);
+    await sleep(1200);
     // Its custom endpoints, folded at first: the server and the model it serves, brought into view.
     const endpoints = page.locator('#settings-backends details.backend-endpoints');
     await unfold(s, endpoints);
@@ -1958,7 +1958,7 @@ const contractReview: UseCase = {
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'Settings → Model connections: your own vLLM server, serving Qwen3.8 27B.' },
+      { at: 'start', kind: 'you', say: 'Settings → Model connections: your own vLLM server, serving Qwen4 35B-A3B.' },
       { at: 'lead-model', kind: 'you', say: 'The lead member runs on it too, as every member’s default model does.' },
       {
         at: 'chat-open',
@@ -1977,7 +1977,7 @@ const contractReview: UseCase = {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: 'The memo covers six revised clauses and explains why the team kept the confidentiality and governing law clauses.',
+        say: 'The checker catches an unauthorized narrowing in clause 8; the editor restores the original scope, and the memo is updated to cover all six revised clauses.',
       },
       {
         at: 'redline',
@@ -1987,7 +1987,7 @@ const contractReview: UseCase = {
       { at: 'files', kind: 'you', say: 'Open REDLINE-MEMO.md in Files: each change, its rule, and what to tell the vendor.' },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '設定 → 模型連線：你自己的 vLLM 伺服器，跑的是 Qwen3.8 27B。' },
+      { at: 'start', kind: 'you', say: '設定 → 模型連線：你自己的 vLLM 伺服器，跑的是 Qwen4 35B-A3B。' },
       { at: 'lead-model', kind: 'you', say: '首席成員也用它，每位成員的預設模型也是它。' },
       { at: 'chat-open', kind: 'you', say: '在 vendor-contract 開新對話、權限選「允許修改檔案」：請他們依你的審閱準則修訂廠商的草稿。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，以接力進行、都用你的伺服器，並說明原因。' },
@@ -1997,7 +1997,7 @@ const contractReview: UseCase = {
         at: 'q1-answered',
         kind: 'team',
         team: 'q1',
-        say: '團隊將每次續約縮短為最多一年，並把每年漲價幅度限制在 5%。給廠商的備忘錄說明了各項修訂依據。',
+        say: '七處修訂全數通過核對；備忘錄逐條記錄修訂前後引文、準則依據、對廠商的說明，以及第九條仲裁的談判退路。',
       },
       { at: 'redline', kind: 'you', say: '打開 @{redline:agent} 改 contract.md 的差異：逐條的修訂紀錄。' },
       { at: 'files', kind: 'you', say: '在「檔案」打開 REDLINE-MEMO.md：每處修改、依據的準則，以及要跟廠商說什麼。' },

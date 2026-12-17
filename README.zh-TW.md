@@ -48,7 +48,7 @@
 - **[每場客戶會議，都有備而來](https://harnessrelay.app/zh-TW/use-cases/#call-brief)**：行事曆上每場客戶會議開始前半小時，自動任務開一段新對話，把活動當作資料交給團隊；成員在唯讀上限下用 Harness Relay 自己的工具讀上次會議的紀錄和客戶的信，算出使用量，其中一位扮演客戶的財務長。
 - **[告警一響，就開始排查](https://harnessrelay.app/zh-TW/use-cases/#triage-an-alert)**：有 webhook 的自動任務，每次監控系統呼叫就開一段新對話；成員在唯讀上限下讀告警、log 和部署紀錄，找出最可能的原因，完成時鈴鐺會通知你。
 - **[英文一改，譯文就跟上](https://harnessrelay.app/zh-TW/use-cases/#translate-strings)**：自動任務等 `locales/en.json` 變動；在接力模式下，Cursor 把新字串翻成繁體中文和日文，Grok 不看英文把它們翻回英文，Antigravity 對照檢查，你在回覆中途補充的訊息也會送到他們手上。
-- **[用自己的模型伺服器修訂合約](https://harnessrelay.app/zh-TW/use-cases/#contract-review)**：每位 agent，連首席 agent 在內，都跑在你自己 vLLM 上的 Qwen3.8 27B；在接力模式下，一位改掉廠商草稿中每一條偏離審閱準則的條款，下一位檢查每處修改，最後一位寫說明，回覆的差異就是修訂紀錄。
+- **[用自己的模型伺服器修訂合約](https://harnessrelay.app/zh-TW/use-cases/#contract-review)**：每位 agent，連首席 agent 在內，都跑在你自己 vLLM 上的 Qwen4 35B-A3B；在接力模式下，一位改掉廠商草稿中每一條偏離審閱準則的條款，下一位檢查每處修改，最後一位寫說明，回覆的差異就是修訂紀錄。
 
 ## 功能
 
