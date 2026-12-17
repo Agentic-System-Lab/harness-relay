@@ -299,14 +299,104 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await expect(section).not.toHaveAttribute('open', '');
   });
 
-  test('keeps mobile tap targets accessible with zero horizontal overflow at 360px', async ({ page, relay }) => {
-    await page.setViewportSize({ width: 360, height: 780 });
+  test('matches Common apps card layout, flush hover corners, and mobile tap targets across viewports', async ({ page, relay }) => {
     await page.goto(`${relay.base}/#/settings/apps`);
     const section = page.locator('#recommended-tools');
+    const appsCard = page.locator('#settings-apps');
     await expect(section).toBeVisible();
+    await expect(appsCard).toBeVisible();
     await expect(section).toHaveAttribute('open', '');
 
-    // On a 360px phone, the workflow dropdown and action buttons all meet >= 44px touch height with zero horizontal overflow.
+    for (const viewport of [
+      { width: 320, height: 780 },
+      { width: 360, height: 780 },
+      { width: 768, height: 1024 },
+      { width: 1024, height: 900 },
+      { width: 1280, height: 900 },
+    ]) {
+      await page.setViewportSize(viewport);
+      for (const expanded of [true, false]) {
+        const isOpen = (await section.getAttribute('open')) !== null;
+        if (isOpen !== expanded) {
+          await section.locator(':scope > summary').click();
+        }
+        if (expanded) await expect(section).toHaveAttribute('open', '');
+        else await expect(section).not.toHaveAttribute('open', '');
+
+        const metrics = await page.evaluate(() => {
+          const rec = document.querySelector('#recommended-tools') as HTMLElement;
+          const recSummary = document.querySelector('#recommended-tools > summary') as HTMLElement;
+          const recTitle = document.querySelector('#recommended-tools .recommended-tools-title') as HTMLElement;
+          const recTitleText = recTitle.querySelector('span') as HTMLElement;
+          const recMeta = document.querySelector('#recommended-tools .recommended-tools-meta') as HTMLElement;
+          const recBody = document.querySelector('#recommended-tools .recommended-tools-body') as HTMLElement;
+          const apps = document.querySelector('#settings-apps') as HTMLElement;
+          const appsTitle = document.querySelector('#settings-apps > .section-title') as HTMLElement;
+
+          const recRect = rec.getBoundingClientRect();
+          const appsRect = apps.getBoundingClientRect();
+          const recTitleRect = recTitleText.getBoundingClientRect();
+          const appsTitleRect = appsTitle.getBoundingClientRect();
+          const recSumRect = recSummary.getBoundingClientRect();
+
+          const recCardStyle = getComputedStyle(rec);
+          const recSummaryStyle = getComputedStyle(recSummary);
+          const recTitleStyle = getComputedStyle(recTitle);
+          const recMetaStyle = getComputedStyle(recMeta);
+          const recBodyStyle = getComputedStyle(recBody);
+          const appsTitleStyle = getComputedStyle(appsTitle);
+
+          return {
+            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            cardLeftDiff: Math.abs(recRect.left - appsRect.left),
+            cardWidthDiff: Math.abs(recRect.width - appsRect.width),
+            titleLeftDiff: Math.abs(recTitleRect.left - appsTitleRect.left),
+            titleTopDiff: Math.abs(recTitleRect.top - recRect.top - (appsTitleRect.top - appsRect.top)),
+            recTitleFont: `${recTitleStyle.fontSize}/${recTitleStyle.fontWeight}/${recTitleStyle.lineHeight}`,
+            appsTitleFont: `${appsTitleStyle.fontSize}/${appsTitleStyle.fontWeight}/${appsTitleStyle.lineHeight}`,
+            recMetaWeight: recMetaStyle.fontWeight,
+            cardRadius: parseFloat(recCardStyle.borderTopLeftRadius),
+            cardBorder: parseFloat(recCardStyle.borderTopWidth),
+            sumTopLeftRadius: parseFloat(recSummaryStyle.borderTopLeftRadius),
+            sumTopRightRadius: parseFloat(recSummaryStyle.borderTopRightRadius),
+            sumBottomLeftRadius: parseFloat(recSummaryStyle.borderBottomLeftRadius),
+            sumBottomRightRadius: parseFloat(recSummaryStyle.borderBottomRightRadius),
+            sumHeight: recSumRect.height,
+            bodyPadLeft: parseFloat(recBodyStyle.paddingLeft),
+            bodyPadRight: parseFloat(recBodyStyle.paddingRight),
+            bodyPadBottom: parseFloat(recBodyStyle.paddingBottom),
+          };
+        });
+
+        expect(metrics.overflow).toBeLessThanOrEqual(1);
+        expect(metrics.cardLeftDiff).toBeLessThanOrEqual(1);
+        expect(metrics.cardWidthDiff).toBeLessThanOrEqual(1);
+        expect(metrics.titleLeftDiff).toBeLessThanOrEqual(1);
+        expect(metrics.titleTopDiff).toBeLessThanOrEqual(1);
+        expect(metrics.recTitleFont).toBe(metrics.appsTitleFont);
+        expect(metrics.recMetaWeight).toBe('400');
+        expect(metrics.sumHeight).toBeGreaterThanOrEqual(44);
+        const innerRadius = metrics.cardRadius - metrics.cardBorder;
+        expect(metrics.sumTopLeftRadius).toBeCloseTo(innerRadius, 1);
+        expect(metrics.sumTopRightRadius).toBeCloseTo(innerRadius, 1);
+        if (expanded) {
+          expect(metrics.sumBottomLeftRadius).toBe(0);
+          expect(metrics.sumBottomRightRadius).toBe(0);
+          expect(metrics.bodyPadLeft).toBe(20);
+          expect(metrics.bodyPadRight).toBe(20);
+          expect(metrics.bodyPadBottom).toBe(18);
+        } else {
+          expect(metrics.sumBottomLeftRadius).toBeCloseTo(innerRadius, 1);
+          expect(metrics.sumBottomRightRadius).toBeCloseTo(innerRadius, 1);
+        }
+      }
+    }
+
+    // On a 360px phone (expanded), the workflow dropdown and action buttons all meet >= 44px touch height with zero horizontal overflow.
+    await page.setViewportSize({ width: 360, height: 780 });
+    await section.locator(':scope > summary').click();
+    await expect(section).toHaveAttribute('open', '');
+
     const kitSelect = section.getByRole('combobox', { name: 'Workflow scenario' });
     await expect(kitSelect).toBeVisible();
     await expect(kitSelect.locator('option')).toHaveCount(11);
@@ -320,9 +410,6 @@ test.describe('recommended scenario tool kits in Settings', () => {
     const firstAction = section.locator('.rec-row-actions button').first();
     const actionBox = await firstAction.boundingBox();
     expect(actionBox!.height).toBeGreaterThanOrEqual(44);
-
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflow).toBeLessThanOrEqual(1);
   });
 
   test('shows dismissible scenario tool-kit shortcut in New chat, New automation, and New project until applied or dismissed', async ({

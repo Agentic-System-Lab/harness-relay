@@ -258,10 +258,10 @@ export function RecommendedTools({
           userToggleRef.current = true;
         }}
       >
-        <h4>
+        <h3 className="recommended-tools-title">
           <span>{r.title}</span>
-          {summaryMeta && <span className="muted small">{summaryMeta}</span>}
-        </h4>
+          {summaryMeta && <span className="recommended-tools-meta">{summaryMeta}</span>}
+        </h3>
       </summary>
       <div className="library-category-body recommended-tools-body">
         {showOnboardingBanner && (
