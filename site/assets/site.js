@@ -555,6 +555,68 @@ initTabbedDiagrams({
   threshold: 0.08,
 });
 
+// ---------- Recommended scenario kits: switch workflows and toggle on-demand preview ----------
+
+const kitsStage = document.querySelector('[data-kits]');
+if (kitsStage) {
+  const tabs = [...kitsStage.querySelectorAll('[data-kit-tab]')];
+  const panels = [...kitsStage.querySelectorAll('[data-kit-panel]')];
+  const updateListEdges = (list) => {
+    if (!list) return;
+    const scrolls = list.scrollHeight > list.clientHeight + 1;
+    list.classList.toggle('more-above', scrolls && list.scrollTop > 1);
+    list.classList.toggle('more-below', scrolls && list.scrollTop + list.clientHeight < list.scrollHeight - 1);
+  };
+  for (const panel of panels) {
+    const list = panel.querySelector('.kit-items');
+    if (!list) continue;
+    list.addEventListener('scroll', () => updateListEdges(list), { passive: true });
+    if ('ResizeObserver' in window) new ResizeObserver(() => updateListEdges(list)).observe(list);
+    updateListEdges(list);
+  }
+  if (tabs.length && tabs.length === panels.length) {
+    const selectKit = (index, focus) => {
+      tabs.forEach((tab, i) => {
+        const on = i === index;
+        tab.setAttribute('aria-selected', String(on));
+        tab.tabIndex = on ? 0 : -1;
+        panels[i].classList.toggle('is-active', on);
+      });
+      const activeList = panels[index].querySelector('.kit-items');
+      if (activeList) {
+        activeList.scrollTop = 0;
+        requestAnimationFrame(() => updateListEdges(activeList));
+      }
+      if (focus) tabs[index].focus();
+      if (window.matchMedia('(max-width: 920px)').matches) {
+        tabs[index].scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+      }
+    };
+
+    tabs.forEach((tab, i) => {
+      tab.addEventListener('click', () => selectKit(i, false));
+      tab.addEventListener('keydown', (e) => {
+        const keys = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1, Home: 'first', End: 'last' };
+        if (!(e.key in keys)) return;
+        e.preventDefault();
+        const k = keys[e.key];
+        const to = k === 'first' ? 0 : k === 'last' ? tabs.length - 1 : (i + k + tabs.length) % tabs.length;
+        selectKit(to, true);
+      });
+    });
+
+    kitsStage.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-kit-apply]');
+      const panel = button?.closest('[data-kit-panel]');
+      if (!button || !panel) return;
+      const applied = panel.classList.toggle('is-applied');
+      button.setAttribute('aria-pressed', String(applied));
+      const live = panel.querySelector('[data-kit-live]');
+      if (live) live.textContent = applied ? (live.dataset.applied ?? '') : (live.dataset.idle ?? '');
+    });
+  }
+}
+
 // ---------- The docs: their pages behind a button on a narrow screen, and the section on screen ----------
 // At 1180px and narrower the docs' pages fold behind a button (site.css shows them only with .is-open); the
 // page's sections in "On this page" mark the one being read: the last whose heading has passed the line

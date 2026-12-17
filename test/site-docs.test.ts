@@ -200,9 +200,9 @@ describe('the docs', () => {
         sections.map((l) => l.words),
         page.file,
       ).toEqual(words[page.lang]);
-      // The home page links its own use cases' section; the other pages, the use-cases page.
+      // The home page links its scenario kits + use cases area (#kits, right above #use-cases); the other pages, the use-cases page.
       expect(sections.map((l) => (l.href.startsWith(home) ? l.href.slice(home.length) : l.href))).toEqual([
-        page.path === '' ? '#use-cases' : 'use-cases/',
+        page.path === '' ? '#kits' : 'use-cases/',
         '#agents',
         '#teams',
         '#more',

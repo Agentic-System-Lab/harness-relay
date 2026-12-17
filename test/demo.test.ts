@@ -280,14 +280,15 @@ describe('demo scenario and site', () => {
     ['site/index.html', 'site/docs/first-chat/index.html', '../../media/demo-en.mp4'],
     ['site/zh-TW/index.html', 'site/zh-TW/docs/first-chat/index.html', '../../../media/demo-zh-TW.mp4'],
   ])(
-    'links the full recording from the first-chat guide and puts the manifesto and use cases after the hero in %s',
+    'links the full recording from the first-chat guide and puts the manifesto, scenario kits and use cases after the hero in %s',
     (home, guide, video) => {
       const html = readFileSync(new URL(`../${home}`, import.meta.url), 'utf8');
       const firstChat = readFileSync(new URL(`../${guide}`, import.meta.url), 'utf8');
       const sections = html.match(/<section\b[^>]*>/g);
       expect(html).not.toMatch(/<video\b/);
       expect(sections?.[1]).toContain('id="ai-native"');
-      expect(sections?.[2]).toContain('id="use-cases"');
+      expect(sections?.[2]).toContain('id="kits"');
+      expect(sections?.[3]).toContain('id="use-cases"');
       expect(firstChat).toContain(`href="${video}"`);
     },
   );
