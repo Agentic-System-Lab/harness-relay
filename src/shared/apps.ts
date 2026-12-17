@@ -41,6 +41,23 @@ export const APP_SERVERS = {
   browserstack: 'https://mcp.browserstack.com/mcp',
   revenuecat: 'https://mcp.revenuecat.ai/mcp',
   launchdarkly: 'https://mcp.launchdarkly.com/mcp',
+  espressif: 'https://mcp.espressif.com/docs',
+  nordic: 'https://aidev.nordicsemi.com/mcp',
+  neon: 'https://mcp.neon.tech/mcp',
+  supabase: 'https://mcp.supabase.com/mcp',
+  prisma: 'https://mcp.prisma.io/mcp',
+  dagster: 'https://mcp.agent.dagster.cloud/mcp',
+  greenhouse: 'https://mcp.greenhouse.io/mcp',
+  ramp: 'https://mcp.ramp.com/mcp',
+  mercury: 'https://mcp.mercury.com/mcp',
+  paypal: 'https://mcp.paypal.com/mcp',
+  square: 'https://mcp.squareup.com/mcp',
+  klaviyo: 'https://mcp.klaviyo.com/mcp',
+  mux: 'https://mcp.mux.com',
+  sanity: 'https://mcp.sanity.io',
+  framer: 'https://mcp.framer.com/mcp',
+  honeycomb: 'https://mcp.honeycomb.io/mcp',
+  netlify: 'https://netlify-mcp.netlify.app/mcp',
 } as const;
 
 /** Recognize the official Slack host even when a user types a different path or adds a trailing slash. */

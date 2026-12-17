@@ -379,6 +379,191 @@ for (const st of stats) {
 }
 `,
   },
+
+  'check-bom-gerber.mjs': {
+    description:
+      'Deterministic offline PCB BOM & Gerber/Excellon preflight checker: audits CSV BOM columns (designator, MPN, quantity, footprint, duplicates, DNP) and checks fabrication folders for required copper, mask, outline, and drill layers.',
+    content: `#!/usr/bin/env node
+// Harness Relay bundled offline fixed command (zero dependencies, no network).
+// Usage: pass a folder or BOM CSV path as argument/stdin, or leave empty to scan the working directory.
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, extname, join, relative, resolve } from 'node:path';
+
+const SKIP_DIRS = new Set(['.git', 'node_modules', '.relay-scripts', 'build', 'dist']);
+const GERBER_EXTS = new Set([
+  '.gbr', '.gtl', '.gbl', '.gts', '.gbs', '.gto', '.gbo', '.gtp', '.gbp',
+  '.gko', '.gm1', '.g1', '.g2', '.g3', '.g4', '.gl2', '.gl3', '.drl', '.xln', '.exc',
+]);
+
+function parseCsvLine(line) {
+  const out = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+function walk(dir, files = [], depth = 0) {
+  if (depth > 5 || files.length >= 400) return files;
+  for (const ent of readdirSync(dir, { withFileTypes: true })) {
+    if (SKIP_DIRS.has(ent.name)) continue;
+    const abs = join(dir, ent.name);
+    if (ent.isDirectory()) walk(abs, files, depth + 1);
+    else if (ent.isFile()) files.push(abs);
+  }
+  return files;
+}
+
+function auditBom(filePath, root) {
+  const rel = relative(root, filePath) || filePath;
+  const text = readFileSync(filePath, 'utf8').replace(/^\\uFEFF/, '');
+  const lines = text.split(/\\r?\\n/).filter((l) => l.trim().length > 0);
+  if (lines.length < 2) return \`WARN BOM \${rel}: fewer than 2 non-empty lines\`;
+  const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+  const refIdx = headers.findIndex((h) => /^(ref|refdes|designator|reference)/.test(h));
+  const mpnIdx = headers.findIndex((h) => /mpn|part.?number|mfr.?part|manufacturer.?part/.test(h));
+  const qtyIdx = headers.findIndex((h) => /^qty|quantity/.test(h));
+  const fpIdx = headers.findIndex((h) => /footprint|package/.test(h));
+  const dnpIdx = headers.findIndex((h) => /dnp|do.?not.?populate|no.?fit|populate|fit/.test(h));
+  const dnpHeader = dnpIdx >= 0 ? headers[dnpIdx] : '';
+  const positivePopulateCol = dnpIdx >= 0 && !/dnp|do.?not.?populate|no.?fit|exclude/.test(dnpHeader);
+  if (refIdx < 0) return \`SKIP CSV \${rel}: no designator/reference column (not a PCB BOM)\`;
+
+  const seenRefs = new Set();
+  const duplicates = [];
+  let populatedRows = 0;
+  let dnpRows = 0;
+  let missingMpn = 0;
+  let missingFp = 0;
+  let qtyMismatch = 0;
+
+  for (let i = 1; i < lines.length; i++) {
+    const cols = parseCsvLine(lines[i]);
+    const rawRefs = (cols[refIdx] ?? '').trim();
+    const refs = rawRefs.split(/[\\s,;]+/).filter(Boolean);
+    const dnpVal = dnpIdx >= 0 ? (cols[dnpIdx] ?? '').trim().toLowerCase() : '';
+    const isDnp = positivePopulateCol
+      ? /^(0|n|no|false|dnp|nm|dnf|no.?fit)$/.test(dnpVal)
+      : /^(1|y|yes|true|dnp|nm|dnf|no.?fit)$/.test(dnpVal);
+    if (isDnp) {
+      dnpRows++;
+      continue;
+    }
+    populatedRows++;
+    for (const r of refs) {
+      if (seenRefs.has(r)) duplicates.push(r);
+      else seenRefs.add(r);
+    }
+    if (mpnIdx >= 0) {
+      const mpn = (cols[mpnIdx] ?? '').trim();
+      if (!mpn || /^(tbd|n\\/a|none|\\?+|unknown)$/i.test(mpn)) missingMpn++;
+    }
+    if (fpIdx >= 0 && !(cols[fpIdx] ?? '').trim()) missingFp++;
+    if (qtyIdx >= 0 && refs.length > 0) {
+      const qty = Number((cols[qtyIdx] ?? '').trim());
+      if (Number.isFinite(qty) && qty !== refs.length) qtyMismatch++;
+    }
+  }
+
+  const issues = [];
+  if (mpnIdx < 0) issues.push('no MPN column');
+  if (fpIdx < 0) issues.push('no Footprint column');
+  if (duplicates.length) issues.push(\`duplicate designators: \${duplicates.slice(0, 10).join(', ')}\`);
+  if (missingMpn) issues.push(\`\${missingMpn} populated row(s) missing MPN\`);
+  if (missingFp) issues.push(\`\${missingFp} populated row(s) missing footprint\`);
+  if (qtyMismatch) issues.push(\`\${qtyMismatch} row(s) with Qty != designator count\`);
+
+  const status = issues.length ? 'WARN' : 'OK';
+  return [
+    \`\${status} BOM \${rel}: \${populatedRows} populated line(s), \${seenRefs.size} unique designator(s), \${dnpRows} DNP line(s)\`,
+    ...(issues.length ? [\`  ISSUES: \${issues.join('; ')}\`] : []),
+  ].join('\\n');
+}
+
+function classifyGerber(filePath) {
+  const lower = basename(filePath).toLowerCase();
+  if (lower.endsWith('.drl') || lower.endsWith('.xln') || lower.endsWith('.exc')) return 'drill';
+  if (lower.endsWith('.gko') || lower.endsWith('.gm1')) return 'outline';
+  if (lower.endsWith('.gtl')) return 'topCopper';
+  if (lower.endsWith('.gbl')) return 'bottomCopper';
+  if (lower.endsWith('.gts')) return 'topMask';
+  if (lower.endsWith('.gbs')) return 'bottomMask';
+  if (lower.endsWith('.gto')) return 'topSilk';
+  if (lower.endsWith('.gbo')) return 'bottomSilk';
+  if (/edge[_.-]?cuts|outline|profile/.test(lower)) return 'outline';
+  if (/f[_.-]?cu|top.?copper/.test(lower)) return 'topCopper';
+  if (/b[_.-]?cu|bot(tom)?.?copper/.test(lower)) return 'bottomCopper';
+  if (/f[_.-]?mask|top.?mask/.test(lower)) return 'topMask';
+  if (/b[_.-]?mask|bot(tom)?.?mask/.test(lower)) return 'bottomMask';
+  if (/f[_.-]?silks|top.?silk/.test(lower)) return 'topSilk';
+  if (/b[_.-]?silks|bot(tom)?.?silk/.test(lower)) return 'bottomSilk';
+  if (/drill/.test(lower)) return 'drill';
+  return 'other';
+}
+
+const stdinText = !process.stdin.isTTY ? readFileSync(0, 'utf8').trim() : '';
+const arg = process.argv[2] ?? stdinText.split(/\\r?\\n/).find(Boolean);
+const target = arg ? resolve(arg) : process.cwd();
+const st = statSync(target, { throwIfNoEntry: false });
+if (!st) {
+  console.log(\`MISSING \${target}\`);
+  process.exit(0);
+}
+
+console.log('PCB BOM & Gerber Fabrication Preflight Report');
+console.log('---------------------------------------------');
+
+if (st.isFile()) {
+  console.log(auditBom(target, process.cwd()));
+  process.exit(0);
+}
+
+const allFiles = walk(target);
+const csvFiles = allFiles.filter((f) => extname(f).toLowerCase() === '.csv');
+const fabFiles = allFiles.filter((f) => GERBER_EXTS.has(extname(f).toLowerCase()));
+
+if (!csvFiles.length && !fabFiles.length) {
+  console.log('No CSV BOM or Gerber/Excellon fabrication files found in this folder.');
+  process.exit(0);
+}
+
+for (const csv of csvFiles) {
+  console.log(auditBom(csv, target));
+}
+
+if (fabFiles.length) {
+  const found = new Set();
+  const emptyFiles = [];
+  for (const file of fabFiles) {
+    const size = statSync(file).size;
+    if (size === 0) emptyFiles.push(relative(target, file));
+    found.add(classifyGerber(relative(target, file)));
+  }
+  const required = ['topCopper', 'bottomCopper', 'topMask', 'bottomMask', 'outline', 'drill'];
+  const missing = required.filter((k) => !found.has(k));
+  console.log(\`FAB FILES: \${fabFiles.length} Gerber/Excellon file(s) detected\`);
+  if (emptyFiles.length) console.log(\`  WARN: empty fabrication files: \${emptyFiles.join(', ')}\`);
+  if (missing.length) console.log(\`  WARN: missing standard fabrication layer(s): \${missing.join(', ')}\`);
+  if (!emptyFiles.length && !missing.length) console.log('  OK: top/bottom copper, solder mask, board outline, and drill files present.');
+}
+`,
+  },
 };
 
 /**

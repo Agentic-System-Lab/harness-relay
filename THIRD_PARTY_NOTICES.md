@@ -100,3 +100,30 @@ Harness Relay bundles offline declarative Markdown skills (`src/server/recommend
 > The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 >
 > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+---
+
+## 7. IxTechCrypto/kicad-skills (MIT License)
+
+- **Repository**: https://github.com/IxTechCrypto/kicad-skills (commit `f187be5cc48a`)
+- **Copyright**: Copyright (c) 2026 IxTechCrypto
+- **License**: MIT License (root `LICENSE`)
+- **Skill adapted**:
+  - `skills/pcb-routing-best-practices/SKILL.md` → `pcb-schematic-layout-review`
+- **Modifications**: Flattened into single-file EDA- and CLI-agnostic Markdown, stripped helper script references and external URLs, added schematic power/decoupling and DFM checks, and appended Harness Relay safety rules.
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+---
+
+## 8. full-stack-skills/firmware-skills (Apache License 2.0)
+
+- **Repository**: https://github.com/full-stack-skills/firmware-skills (commit `1bac1a62ce39`)
+- **License**: Apache License, Version 2.0 (root `LICENSE`)
+- **Skill adapted**:
+  - `skills/fw-core/SKILL.md` → `embedded-firmware-bringup`
+- **Modifications**: Flattened into single-file MCU- and CLI-agnostic Markdown, stripped external links and client-specific hooks, added explicit hardware flashing/eFuse confirmation guardrails, and appended Harness Relay safety rules.

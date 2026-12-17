@@ -3933,8 +3933,9 @@ export const zhTW = {
           summary: '多來源文獻交叉比對、決策與簡報大綱、費曼學習法拆解與測驗，並串連筆記庫與研究卡片。',
         },
         'data-analytics': {
-          name: '數據分析與 BI',
-          summary: '探索資料品質與異常值、撰寫並稽核唯讀 SQL、拆解商業指標波動與 A/B 實驗統計顯著性。',
+          name: '資料工程、分析與 AI 建模',
+          summary:
+            '設計冪等 ELT／dbt 資料管線、探索資料品質、撰寫與稽核唯讀 SQL、拆解指標波動與 A/B 實驗，並規劃無洩漏 ML 建模與 LLM 評測基準。',
         },
         'finance-legal': {
           name: '財務對帳與法務審閱',
@@ -3956,6 +3957,11 @@ export const zhTW = {
           name: '遊戲開發與 3D 建模',
           summary:
             '撰寫與程式碼同步的 GDD、排查幀率與繪製效能瓶頸、跨引擎 Shader 開發、3D 拓撲／UV／PBR 烘焙與 glTF／FBX 匯出驗收，並串接官方 3D 建模工具。',
+        },
+        'hardware-design': {
+          name: '硬體設計與嵌入式系統',
+          summary:
+            '審查 KiCad 電路圖與 PCB 佈局、檢核 BOM／Gerber 投板檔案、規劃 ESP32／STM32／nRF 韌體帶板，以及驗證 Verilog／FPGA 數位電路。',
         },
       },
       items: {
@@ -4127,6 +4133,34 @@ export const zhTW = {
           name: '3D 模型匯出與引擎驗收（3d-asset-export-qa）',
           description: '驗證 Unity、Unreal、Godot、Roblox 與 WebGL 的 glTF/GLB、FBX 與 USD 匯出（軸向、比例、骨架、形變與回導檢查）。',
         },
+        'skill:data-pipeline-modeling': {
+          name: '資料管線與倉儲建模（data-pipeline-modeling）',
+          description: '設計冪等 ELT/ETL 與 Bronze/Silver/Gold 倉儲模型（dbt/SQL），納入 Schema 契約、分區策略、回補安全與資料新鮮度檢核。',
+        },
+        'skill:ml-experiment-design': {
+          name: 'ML 與 AI 建模實驗設計（ml-experiment-design）',
+          description: '規劃無資料洩漏的訓練／驗證／測試切分、先做基線模型、特徵衛生、校準與切片誤差分析，以及可重現實驗追蹤。',
+        },
+        'skill:llm-eval-benchmark': {
+          name: 'LLM 與 Agent 評測基準（llm-eval-benchmark）',
+          description: '建立版本化黃金評測集、結合確定性檢查與分項評分規準、繪製品質／延遲／成本 Pareto 比較表與回歸門檻。',
+        },
+        'skill:pcb-schematic-layout-review': {
+          name: '電路圖與 PCB 佈局審查（pcb-schematic-layout-review）',
+          description: '審查 KiCad／EDA 電路圖與 PCB 電源迴路、去耦電容、RF 與機構禁區、高速差分走線及投板 DFM 規範。',
+        },
+        'skill:bom-gerber-fab-check': {
+          name: 'BOM 與 Gerber 投板前檢核（bom-gerber-fab-check）',
+          description: '投板前全面稽核 CSV BOM（料號 MPN、封裝、數量、重複位號、DNP）與 Gerber／Excellon 鑽孔製板檔案。',
+        },
+        'skill:embedded-firmware-bringup': {
+          name: '嵌入式韌體帶板與安全（embedded-firmware-bringup）',
+          description: '引導 ESP32／STM32／nRF／RP2040 帶板流程、I2C／SPI／UART／DMA 驅動、RTOS 與中斷安全、OTA 回退與硬體迴路驗證。',
+        },
+        'skill:rtl-fpga-verification': {
+          name: 'RTL 與 FPGA 數位驗證（rtl-fpga-verification）',
+          description: '審查可合成 Verilog／SystemVerilog 狀態機、跨時鐘域（CDC）同步、重置設計、時序約束與自動比對測試平台。',
+        },
         'mcp:context7': {
           name: 'Context7 套件文件',
           description: 'Upstash 官方唯讀 HTTPS MCP，免金鑰查詢最新函式庫與框架文件。',
@@ -4146,6 +4180,14 @@ export const zhTW = {
         'mcp:coingecko': {
           name: 'CoinGecko 市場行情（唯讀）',
           description: 'CoinGecko 官方公開唯讀 HTTPS MCP，免金鑰查詢加密貨幣即時價格、市值與歷史行情（僅供研究參考）。',
+        },
+        'mcp:microchip': {
+          name: 'Microchip 晶片規格書（唯讀）',
+          description: 'Microchip 官方公開唯讀 HTTPS MCP，免金鑰查詢 MCU／MPU／類比晶片規格書、選型與應用筆記。',
+        },
+        'mcp:autodesk': {
+          name: 'Autodesk CAD 技術知識庫（唯讀）',
+          description: 'Autodesk 官方公開唯讀 HTTPS MCP，免金鑰查詢 Fusion、AutoCAD、Inventor 與機構 CAD 官方技術文件。',
         },
         'mcp:openalex': {
           name: 'OpenAlex 學術文獻庫',
@@ -4309,6 +4351,76 @@ export const zhTW = {
           name: 'LaunchDarkly（功能開關與灰度發佈）',
           description: '官方 OAuth HTTPS MCP，管理行動端與網頁 Feature Flag 與漸進式發佈（不經 Outbox；切換線上開關前請確認）。',
         },
+        'mcp:espressif': {
+          name: 'Espressif ESP-IDF 官方文件',
+          description: '官方 OAuth HTTPS MCP，查詢 ESP32 系列晶片規格、ESP-IDF 週邊 API 與嵌入式參考文件（採 Espressif OAuth 權限）。',
+        },
+        'mcp:nordic': {
+          name: 'Nordic Semiconductor（nRF）',
+          description: '官方 OAuth HTTPS MCP，查詢 nRF52／nRF53／nRF54／nRF91 藍牙 BLE、Matter、Thread 與 nRF Connect SDK 文件。',
+        },
+        'mcp:neon': {
+          name: 'Neon Postgres',
+          description: '官方 OAuth HTTPS MCP，檢視 Neon Postgres 資料庫結構、分支與 SQL 查詢（不經 Outbox；執行 DDL 變更前請確認）。',
+        },
+        'mcp:supabase': {
+          name: 'Supabase',
+          description:
+            '官方 OAuth HTTPS MCP，檢視 Supabase Postgres 資料表結構、Migration、日誌與 Edge Functions（不經 Outbox；寫入前請確認）。',
+        },
+        'mcp:prisma': {
+          name: 'Prisma Postgres',
+          description: '官方 OAuth HTTPS MCP，檢視 Prisma Postgres 資料庫結構與 Migration 狀態（不經 Outbox；執行變更前請確認）。',
+        },
+        'mcp:dagster': {
+          name: 'Dagster+',
+          description:
+            '官方 OAuth HTTPS MCP，檢視資料管線資產（Assets）、血緣圖譜、物化狀態與執行日誌（採 Dagster OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:greenhouse': {
+          name: 'Greenhouse（招募 ATS）',
+          description: '官方 OAuth HTTPS MCP，檢視招募職缺、候選人階段與面試評分表（不經 Outbox；操作候選人個資與聯絡前請務必確認）。',
+        },
+        'mcp:ramp': {
+          name: 'Ramp',
+          description: '官方 OAuth HTTPS MCP，查詢企業費用、供應商帳單、收據與支出對帳（不經 Outbox；登入授權建議優先選擇唯讀權限）。',
+        },
+        'mcp:mercury': {
+          name: 'Mercury',
+          description: '官方 OAuth HTTPS MCP，檢視企業銀行帳戶餘額、對帳單與交易調節（不經 Outbox；登入授權建議優先選擇唯讀權限）。',
+        },
+        'mcp:paypal': {
+          name: 'PayPal',
+          description: '官方 OAuth HTTPS MCP，查詢發票、訂單、交易紀錄與收付款調節（不經 Outbox；涉及金流動作前請務必確認）。',
+        },
+        'mcp:square': {
+          name: 'Square',
+          description: '官方 OAuth HTTPS MCP，檢視客戶資料、訂單、發票與商戶收款營運紀錄（不經 Outbox；變更或請款前請確認）。',
+        },
+        'mcp:klaviyo': {
+          name: 'Klaviyo',
+          description: '官方 OAuth HTTPS MCP，檢視 EDM／簡訊活動成效、自動化流程、客群分眾與範本（不經 Outbox；外發活動前請務必確認）。',
+        },
+        'mcp:mux': {
+          name: 'Mux',
+          description: '官方 OAuth HTTPS MCP，管理影音資產、播放 ID、字幕軌與串流觀看成效分析（採 Mux OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:sanity': {
+          name: 'Sanity CMS',
+          description: '官方 OAuth HTTPS MCP，查詢與編輯 Headless CMS 結構化內容、Schema 與發佈排程（採 Sanity OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:framer': {
+          name: 'Framer',
+          description: '官方 OAuth HTTPS MCP，檢視與編輯互動網站原型、元件與 CMS 內容集合（採 Framer OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:honeycomb': {
+          name: 'Honeycomb',
+          description: '官方 OAuth HTTPS MCP，查詢高基數分散式追蹤、SLO 與錯誤／延遲異常歸因（採 Honeycomb OAuth 權限）。',
+        },
+        'mcp:netlify': {
+          name: 'Netlify',
+          description: '官方 OAuth HTTPS MCP，檢視站台狀態、Deploy Preview、建置日誌與環境設定（採 Netlify OAuth 權限）。',
+        },
         'relay:github': {
           name: 'GitHub（內建）',
           description: '透過本機 gh 列出專案近期的 Pull Request 清單。',
@@ -4384,6 +4496,35 @@ export const zhTW = {
         'cli:pandoc': {
           name: 'Pandoc CLI（pandoc）',
           description: 'Pandoc 官方離線文件轉換工具，支援 Markdown、DOCX、PDF、LaTeX 與簡報互轉。',
+        },
+        'cli:uv': {
+          name: 'Astral uv CLI（uv）',
+          description: 'Astral 官方高速 Python 套件與虛擬環境管理工具，適合資料工程、dbt、資料科學與 AI／ML 建模工作流。',
+        },
+        'cli:dbt': {
+          name: 'dbt CLI（dbt）',
+          description: 'dbt Labs 官方命令列工具，執行 SQL 資料倉儲轉換建模、資料品質測試、血緣文件與本機 DuckDB／Postgres 建置。',
+        },
+        'cli:metabase': {
+          name: 'Metabase CLI（mb）',
+          description:
+            'Metabase 官方命令列工具，查詢已儲存問題、管理儀表板／集合與自動化 BI 實例（若使用自家 Metabase MCP，也可於下方工具庫貼上 /api/metabase-mcp 網址）。',
+        },
+        'cli:kicad': {
+          name: 'KiCad CLI（kicad-cli）',
+          description: 'KiCad 官方無頭命令列工具，支援 ERC／DRC 檢查、匯出 Gerber／Excellon／BOM、STEP 3D 模型與電路圖渲染。',
+        },
+        'cli:openscad': {
+          name: 'OpenSCAD CLI（openscad）',
+          description: 'OpenSCAD 官方程式化 3D CAD 引擎，離線將參數化外殼與機構零件編譯為 STL、3MF 與 DXF。',
+        },
+        'cli:pio': {
+          name: 'PlatformIO CLI（pio）',
+          description: 'PlatformIO 官方嵌入式建置、單元測試與序列埠除錯工具，支援 ESP32、STM32、nRF、Arduino 與 RP2040。',
+        },
+        'cli:verilator': {
+          name: 'Verilator CLI（verilator）',
+          description: 'Verilator 官方開源 Verilog／SystemVerilog 靜態檢查與 RTL 模擬器，支援離線 FPGA／ASIC 驗證。',
         },
       },
     },

@@ -3885,9 +3885,9 @@ export const en: Messages = {
             'Cross-check studies with inline citations, build decision briefs and deck storylines, learn deeply via Feynman coaching, and connect note vaults.',
         },
         'data-analytics': {
-          name: 'Data Analytics & BI',
+          name: 'Data Engineering, BI & AI',
           summary:
-            'Profile datasets for quality issues, write and audit safe read-only SQL queries, and diagnose metric anomalies or A/B tests rigorously.',
+            'Build idempotent ELT/dbt pipelines, profile datasets, audit read-only SQL, diagnose metrics/A/B tests, design leak-free ML experiments, and benchmark LLM evals.',
         },
         'finance-legal': {
           name: 'Finance & Legal Review',
@@ -3912,6 +3912,11 @@ export const en: Messages = {
           name: 'Game Dev & 3D Modeling',
           summary:
             'Draft living GDDs, profile CPU/GPU frame budgets, write cross-engine shaders, plan 3D retopology/UV/PBR bakes, validate glTF/FBX exports, and generate 3D assets.',
+        },
+        'hardware-design': {
+          name: 'Hardware Design & Embedded',
+          summary:
+            'Review KiCad schematics and PCB layouts, audit BOM/Gerber fabrication packages, bring up MCU firmware (ESP32/STM32/nRF), and verify RTL/FPGA designs.',
         },
       },
       items: {
@@ -4120,6 +4125,41 @@ export const en: Messages = {
           description:
             'Verify glTF/GLB, FBX, and USD exports for Unity, Unreal, Godot, Roblox, and WebGL—axes, scale, rigs, morph targets, and round-trip re-import.',
         },
+        'skill:data-pipeline-modeling': {
+          name: 'Data pipelines & dbt modeling (data-pipeline-modeling)',
+          description:
+            'Design idempotent ELT/ETL pipelines and Bronze/Silver/Gold warehouse models with schema contracts, partitioning, backfill safety, and freshness checks.',
+        },
+        'skill:ml-experiment-design': {
+          name: 'ML & AI experiment design (ml-experiment-design)',
+          description:
+            'Plan leak-free train/val/test splits, simple baselines first, feature hygiene, calibration/slice error analysis, and reproducible experiment tracking.',
+        },
+        'skill:llm-eval-benchmark': {
+          name: 'LLM & agent eval benchmark (llm-eval-benchmark)',
+          description:
+            'Build versioned golden eval sets with deterministic and rubric grading, cost/latency/quality Pareto tables, and prompt/model regression gates.',
+        },
+        'skill:pcb-schematic-layout-review': {
+          name: 'PCB schematic & layout review (pcb-schematic-layout-review)',
+          description:
+            'Audit KiCad/EDA schematics and PCB layouts for power/ground return paths, decoupling, RF/mechanical keepouts, differential routing, and DFM rules.',
+        },
+        'skill:bom-gerber-fab-check': {
+          name: 'BOM & Gerber fab preflight (bom-gerber-fab-check)',
+          description:
+            'Audit CSV BOMs (MPN, footprint, quantity, duplicates, DNP) and Gerber/Excellon fabrication files before releasing a PCB revision to manufacturing.',
+        },
+        'skill:embedded-firmware-bringup': {
+          name: 'Embedded firmware bring-up (embedded-firmware-bringup)',
+          description:
+            'Guide MCU bring-up (ESP32, STM32, nRF, RP2040), I2C/SPI/UART/DMA drivers, RTOS/ISR safety, OTA rollback, and hardware-in-the-loop gates.',
+        },
+        'skill:rtl-fpga-verification': {
+          name: 'RTL & FPGA verification (rtl-fpga-verification)',
+          description:
+            'Review synthesizable Verilog/SystemVerilog RTL for synchronous FSMs, clock-domain crossings (CDC), reset hygiene, timing constraints, and testbenches.',
+        },
         'mcp:context7': {
           name: 'Context7 Library Docs',
           description: 'Official Upstash read-only HTTPS MCP for up-to-date library and framework docs—no key required.',
@@ -4140,6 +4180,16 @@ export const en: Messages = {
           name: 'CoinGecko Market Data (read-only)',
           description:
             'Official CoinGecko public read-only HTTPS MCP for crypto prices, market caps, and historical data—no key required (research only).',
+        },
+        'mcp:microchip': {
+          name: 'Microchip Product Docs (read-only)',
+          description:
+            'Official Microchip public read-only HTTPS MCP for MCU/MPU/analog datasheets, part selection, and application notes—no key required.',
+        },
+        'mcp:autodesk': {
+          name: 'Autodesk CAD Knowledge (read-only)',
+          description:
+            'Official Autodesk public read-only HTTPS MCP for Fusion, AutoCAD, Inventor, and mechanical CAD documentation—no key required.',
         },
         'mcp:openalex': {
           name: 'OpenAlex Scholarly Works',
@@ -4322,6 +4372,90 @@ export const en: Messages = {
           description:
             'Official OAuth HTTPS MCP for mobile/web feature flags and staged rollouts (not outbox-gated; confirm before toggling live flags).',
         },
+        'mcp:espressif': {
+          name: 'Espressif ESP-IDF Docs',
+          description: 'Official OAuth HTTPS MCP for ESP32/ESP-IDF chip datasheets, peripheral APIs, and embedded reference documentation.',
+        },
+        'mcp:nordic': {
+          name: 'Nordic Semiconductor (nRF)',
+          description:
+            'Official OAuth HTTPS MCP for nRF52/nRF53/nRF54/nRF91 Bluetooth LE, Matter, Thread, and nRF Connect SDK documentation.',
+        },
+        'mcp:neon': {
+          name: 'Neon Postgres',
+          description:
+            'Official OAuth HTTPS MCP for inspecting Neon Postgres projects, schemas, branches, and SQL queries (not outbox-gated; review DDL before running).',
+        },
+        'mcp:supabase': {
+          name: 'Supabase',
+          description:
+            'Official OAuth HTTPS MCP for inspecting Supabase Postgres schemas, migrations, logs, and Edge Functions (not outbox-gated; review writes before running).',
+        },
+        'mcp:prisma': {
+          name: 'Prisma Postgres',
+          description:
+            'Official OAuth HTTPS MCP for inspecting Prisma Postgres databases, schemas, and migrations (not outbox-gated; review migrations before running).',
+        },
+        'mcp:dagster': {
+          name: 'Dagster+',
+          description:
+            'Official OAuth HTTPS MCP for inspecting data pipeline assets, lineage graphs, materializations, and run logs (not outbox-gated).',
+        },
+        'mcp:greenhouse': {
+          name: 'Greenhouse',
+          description:
+            'Official OAuth HTTPS MCP for recruiting jobs, candidate pipeline stages, and interview scorecards (not outbox-gated; guard candidate privacy).',
+        },
+        'mcp:ramp': {
+          name: 'Ramp',
+          description:
+            'Official OAuth HTTPS MCP for corporate expenses, vendor bills, receipts, and spend reconciliation (not outbox-gated; grant read-only where possible).',
+        },
+        'mcp:mercury': {
+          name: 'Mercury',
+          description:
+            'Official OAuth HTTPS MCP for business bank account balances, statements, and transaction reconciliation (not outbox-gated; grant read-only where possible).',
+        },
+        'mcp:paypal': {
+          name: 'PayPal',
+          description:
+            'Official OAuth HTTPS MCP for invoices, orders, transactions, and payment reconciliation (not outbox-gated; confirm before any payment action).',
+        },
+        'mcp:square': {
+          name: 'Square',
+          description:
+            'Official OAuth HTTPS MCP for customer records, orders, invoices, and merchant payment operations (not outbox-gated; confirm before mutations).',
+        },
+        'mcp:klaviyo': {
+          name: 'Klaviyo',
+          description:
+            'Official OAuth HTTPS MCP for email/SMS campaign metrics, lifecycle flows, audience segments, and templates (not outbox-gated; confirm before sending).',
+        },
+        'mcp:mux': {
+          name: 'Mux',
+          description:
+            'Official OAuth HTTPS MCP for video assets, playback IDs, captions/tracks, and streaming analytics (not outbox-gated).',
+        },
+        'mcp:sanity': {
+          name: 'Sanity CMS',
+          description:
+            'Official OAuth HTTPS MCP for querying and editing structured headless CMS documents, schemas, and releases (not outbox-gated).',
+        },
+        'mcp:framer': {
+          name: 'Framer',
+          description:
+            'Official OAuth HTTPS MCP for inspecting and editing interactive web prototypes, components, and CMS collections (not outbox-gated).',
+        },
+        'mcp:honeycomb': {
+          name: 'Honeycomb',
+          description:
+            'Official OAuth HTTPS MCP for high-cardinality distributed traces, SLOs, and incident BubbleUp queries (uses Honeycomb OAuth permissions).',
+        },
+        'mcp:netlify': {
+          name: 'Netlify',
+          description:
+            'Official OAuth HTTPS MCP for inspecting sites, deploy previews, build logs, and environment settings (uses Netlify OAuth permissions).',
+        },
         'relay:github': {
           name: 'GitHub (built-in)',
           description: 'List recent pull requests in the repository via your local gh CLI.',
@@ -4397,6 +4531,41 @@ export const en: Messages = {
         'cli:pandoc': {
           name: 'Pandoc CLI (pandoc)',
           description: 'Official document converter for offline Markdown, DOCX, PDF, LaTeX, and slide conversions.',
+        },
+        'cli:uv': {
+          name: 'Astral uv CLI (uv)',
+          description:
+            'Official fast Python package, virtual-environment, and script runner for data engineering, dbt, data science, and ML/AI workflows.',
+        },
+        'cli:dbt': {
+          name: 'dbt CLI (dbt)',
+          description:
+            'Official dbt Labs CLI for SQL warehouse transformations, schema/data tests, lineage docs, and offline DuckDB/Postgres model builds.',
+        },
+        'cli:metabase': {
+          name: 'Metabase CLI (mb)',
+          description:
+            'Official Metabase CLI for querying saved BI questions, managing dashboards/collections, and automating Metabase instances (pair with your own /api/metabase-mcp URL if needed).',
+        },
+        'cli:kicad': {
+          name: 'KiCad CLI (kicad-cli)',
+          description:
+            'Official KiCad command-line tool for headless ERC/DRC checks, Gerber/Excellon/BOM exports, STEP 3D models, and schematic/PCB renders.',
+        },
+        'cli:openscad': {
+          name: 'OpenSCAD CLI (openscad)',
+          description:
+            'Official programmatic 3D CAD engine for compiling parametric enclosures and mechanical parts to STL, 3MF, and DXF offline.',
+        },
+        'cli:pio': {
+          name: 'PlatformIO CLI (pio)',
+          description:
+            'Official embedded build, unit-test, and serial-monitor CLI for ESP32, STM32, nRF, Arduino, and RP2040 firmware projects.',
+        },
+        'cli:verilator': {
+          name: 'Verilator CLI (verilator)',
+          description:
+            'Official open-source Verilog/SystemVerilog linter and cycle-accurate RTL simulator for offline FPGA/ASIC verification.',
         },
       },
     },

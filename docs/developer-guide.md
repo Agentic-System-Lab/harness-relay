@@ -189,7 +189,7 @@ src/
     sandboxProcs.ts        a relay-sandbox run's leftover processes on macOS, found by their sandbox (sandbox_check)
     fsRemove.ts            removing what a run left without following links; the owner's permissions given back only at a start whose sweeps found nothing left
     tools.ts               the tool library: MCP servers (secrets in the keyring; an HTTP server's own sign-in kept with it), skills (SKILL.md front matter), memory, on-demand scoping and curated scenario kit application/disabling; what each agent gets
-    recommendedCliInstall.ts isolated, pinned one-click installer/remover for verified recommended official CLIs (`gh`, `duckdb`, `pandoc`, `eas`, `firebase`) inside `cliFolder()`
+    recommendedCliInstall.ts isolated, pinned one-click installer/remover for verified recommended official CLIs (`gh`, `duckdb`, `pandoc`, `uv`, `metabase`, `eas`, `firebase`) inside `cliFolder()`
     recommendedScripts.ts  bundled zero-dependency Node.js 24 offline verification scripts materialized on click as SHA-256 pinned, zero-network Fixed Commands
     recommendedSkills.ts   security-audited offline Markdown SKILL.md definitions for recommended scenario kits and non-overwriting one-time materialization (no auto-upgrade)
     previewFiles.ts        bounded app snapshots, public asset filtering and static HTTP responses

@@ -239,6 +239,58 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
     }
     if (kit.id === 'game-dev') {
       out.push('Unity', 'Unreal', 'Godot', 'Blender', 'Roblox', 'Three.js', 'WebGL', 'GLSL', 'HLSL', 'WGSL', 'glTF', 'FBX', 'PBR', '3D');
+    } else if (kit.id === 'data-analytics') {
+      out.push(
+        'ETL',
+        'ELT',
+        'dbt',
+        'Metabase',
+        'mb',
+        'Dagster',
+        'Python',
+        'uv',
+        'Postgres',
+        'DuckDB',
+        'Parquet',
+        'ML',
+        'Machine Learning',
+        'AI',
+        'LLM',
+        'Eval',
+        'Benchmark',
+        '資料科學',
+        '資料工程',
+        '機器學習',
+        'AI 建模',
+      );
+    } else if (kit.id === 'hardware-design') {
+      out.push(
+        'PCB',
+        'KiCad',
+        'EDA',
+        'BOM',
+        'Gerber',
+        'Excellon',
+        'ESP32',
+        'STM32',
+        'nRF',
+        'RP2040',
+        'MCU',
+        'Firmware',
+        'Embedded',
+        'FPGA',
+        'RTL',
+        'Verilog',
+        'SystemVerilog',
+        'OpenSCAD',
+        'CAD',
+        'STL',
+        'STEP',
+        '電路板',
+        '韌體',
+        '嵌入式',
+        '硬體',
+      );
     }
     return out;
   };

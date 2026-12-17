@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -27,6 +28,7 @@ import {
   launchRecommendedNpm,
   managedCliBinDir,
   pandocBuild,
+  uvBuild,
   type RecommendedCliManager,
 } from '../src/server/recommendedCliInstall';
 import { RECOMMENDED_SKILL_CONTENTS, materializeRecommendedSkill } from '../src/server/recommendedSkills';
@@ -98,13 +100,13 @@ describe('curated recommendation catalog security audit', () => {
     // No orphaned bundled skill contents outside the static catalog.
     expect(Object.keys(RECOMMENDED_SKILL_CONTENTS).sort()).toEqual(skillSpecs.map((s) => s.slug).sort());
     expect(SCENARIO_KIT_IDS).toEqual(SCENARIO_KITS.map((k) => k.id));
-    expect(SCENARIO_KITS).toHaveLength(10);
-    expect(skillSpecs.length).toBe(42);
+    expect(SCENARIO_KITS).toHaveLength(11);
+    expect(skillSpecs.length).toBe(49);
   });
 
   it('audits all recommended MCP servers for official first-party HTTPS endpoints and OAuth registration', () => {
     const mcpSpecs = RECOMMENDED_TOOLS.filter((item) => item.kind === 'mcp');
-    expect(mcpSpecs.length).toBe(45);
+    expect(mcpSpecs.length).toBe(64);
     for (const spec of mcpSpecs) {
       const parsed = new URL(spec.url);
       expect(parsed.protocol, spec.id).toBe('https:');
@@ -121,7 +123,7 @@ describe('curated recommendation catalog security audit', () => {
 
   it('audits all recommended official CLIs and bundled offline pinned script templates for zero security hazards', () => {
     const cliSpecs = RECOMMENDED_TOOLS.filter((item) => item.kind === 'cli');
-    expect(cliSpecs.length).toBe(11);
+    expect(cliSpecs.length).toBe(18);
     for (const spec of cliSpecs) {
       expect(spec.binary).toMatch(/^[a-z0-9][a-z0-9._-]{0,40}$/i);
       const parsed = new URL(spec.docsUrl);
@@ -132,7 +134,7 @@ describe('curated recommendation catalog security audit', () => {
     }
 
     const scriptedSkills = RECOMMENDED_TOOLS.filter((item) => item.kind === 'skill' && item.commandTemplate);
-    expect(scriptedSkills.length).toBe(4);
+    expect(scriptedSkills.length).toBe(5);
     const forbiddenScriptPatterns = [/child_process/, /\bfetch\s*\(/, /node:http/, /node:https/, /node:net/, /\beval\s*\(/, /new Function/];
     for (const spec of scriptedSkills) {
       if (spec.kind !== 'skill' || !spec.commandTemplate) continue;
@@ -930,7 +932,7 @@ describe('HTTP API routes for tool recommendations', () => {
       });
       expect(badSkillRes.status).toBe(400);
 
-      // Pinned portable archive builds for DuckDB and Pandoc use official GitHub HTTPS URLs and 64-hex SHA-256 digests.
+      // Pinned portable archive builds for DuckDB, Pandoc, and uv use official GitHub HTTPS URLs and 64-hex SHA-256 digests.
       for (const [platform, arch] of [
         ['darwin', 'arm64'],
         ['darwin', 'x64'],
@@ -940,11 +942,40 @@ describe('HTTP API routes for tool recommendations', () => {
       ] as const) {
         const d = duckdbBuild(platform, arch);
         const p = pandocBuild(platform, arch);
+        const u = uvBuild(platform, arch);
         expect(d?.url).toMatch(/^https:\/\/github\.com\/duckdb\/duckdb\/releases\/download\//);
         expect(d?.sha256).toMatch(/^[a-f0-9]{64}$/);
         expect(p?.url).toMatch(/^https:\/\/github\.com\/jgm\/pandoc\/releases\/download\//);
         expect(p?.sha256).toMatch(/^[a-f0-9]{64}$/);
+        expect(u?.url).toMatch(/^https:\/\/github\.com\/astral-sh\/uv\/releases\/download\//);
+        expect(u?.sha256).toMatch(/^[a-f0-9]{64}$/);
+        expect(u?.stripDirectory).toBe(platform !== 'win32');
       }
+
+      expect(Object.keys(RECOMMENDED_CLI_RECIPES).sort()).toEqual(['duckdb', 'eas', 'firebase', 'gh', 'metabase', 'pandoc', 'uv']);
+      expect(RECOMMENDED_CLI_RECIPES.metabase).toMatchObject({ binary: 'mb', method: 'npm', npmPackage: '@metabase/cli' });
+
+      // Hardware BOM/Gerber preflight script materializes safely and validates positive Populate columns + drill-named paths.
+      const hwDir = mkTmp();
+      const hwMat = materializeRecommendedScript('check-bom-gerber.mjs', hwDir);
+      expect(hwMat.created).toBe(true);
+      expect(existsSync(hwMat.scriptPath)).toBe(true);
+      const fabDir = join(hwDir, 'drill-controller-fab');
+      mkdirSync(fabDir, { recursive: true });
+      writeFileSync(
+        join(fabDir, 'bom.csv'),
+        'Designator,Qty,MPN,Footprint,Populate\n"R1, R2",2,RC0603FR-0710KL,0603,Yes\nR1,2,TBD,0603,Yes\nU1,1,ESP32-S3,QFN56,No\n',
+        'utf8',
+      );
+      for (const name of ['drill-ctrl.gtl', 'drill-ctrl.gbl', 'drill-ctrl.gts', 'drill-ctrl.gbs', 'drill-ctrl.gko', 'drill-ctrl.drl']) {
+        writeFileSync(join(fabDir, name), 'G04 test*\n', 'utf8');
+      }
+      const hwOut = execFileSync(process.execPath, [hwMat.scriptPath, hwDir], { encoding: 'utf8' });
+      expect(hwOut).toContain('2 populated line(s), 2 unique designator(s), 1 DNP line(s)');
+      expect(hwOut).toContain('duplicate designators: R1');
+      expect(hwOut).toContain('1 populated row(s) missing MPN');
+      expect(hwOut).toContain('1 row(s) with Qty != designator count');
+      expect(hwOut).toContain('OK: top/bottom copper, solder mask, board outline, and drill files present.');
 
       // addRecommendedClisToPath appends Relay-managed bin dirs AFTER system PATH entries (POSIX and Windows).
       const posixClis = '/opt/relay/clis';

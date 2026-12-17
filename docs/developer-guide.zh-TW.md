@@ -189,7 +189,7 @@ src/
     sandboxProcs.ts        macOS 上依沙箱找出 Harness Relay 沙箱的執行留下的行程（sandbox_check）
     fsRemove.ts            不跟隨連結移除執行留下的東西；只有在清掃確定沒有殘留的啟動時，才恢復擁有者的權限
     tools.ts               工具庫：MCP 伺服器（機密值放在 keyring；HTTP 伺服器自己的登入跟著它保存）、skill（SKILL.md 的 front matter）、記憶、按需自動掛載與推薦情境工具包套用/停用；每位成員拿到哪些
-    recommendedCliInstall.ts 經審核推薦官方 CLI（`gh`、`duckdb`、`pandoc`、`eas`、`firebase`）於 `cliFolder()` 內的獨立鎖定版本一鍵安裝與移除
+    recommendedCliInstall.ts 經審核推薦官方 CLI（`gh`、`duckdb`、`pandoc`、`uv`、`metabase`、`eas`、`firebase`）於 `cliFolder()` 內的獨立鎖定版本一鍵安裝與移除
     recommendedScripts.ts  隨技能打包的零外部相依 Node.js 24 離線驗證腳本，僅於使用者點擊後寫出並以 SHA-256 鎖定為無網路固定指令
     recommendedSkills.ts   精選情境工具包的離線純 Markdown `SKILL.md` 內容與一次性寫入（絕不覆蓋既有的使用者檔案、不做自動升版）
     previewFiles.ts        應用程式預覽的檔案快照、公開資源篩選與 HTTP 回應

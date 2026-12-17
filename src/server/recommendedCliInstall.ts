@@ -23,7 +23,7 @@ import { cliFolder } from './protect';
  * - Only runs on an explicit per-CLI user click (`POST /api/tools/recommendations/cli/install`).
  * - Every install goes into its own private folder under `cliFolder()`:
  *     - `gh` → `<cliFolder>/github-cli` (reusing `githubInstall.ts` pinned v2.105.0 + SHA-256)
- *     - `duckdb`, `pandoc`, `eas`, `firebase` → `<cliFolder>/recommended/<slug>`
+ *     - `duckdb`, `pandoc`, `uv`, `metabase`, `eas`, `firebase` → `<cliFolder>/recommended/<slug>`
  * - Never writes to `/usr/local/bin`, global npm, or the user's system PATH.
  * - Portable binary archives verify exact pinned SHA-256 digests (`installPortableArchive`).
  * - npm CLIs install pinned exact versions with `--ignore-scripts --no-audit --no-fund` into a
@@ -75,7 +75,42 @@ const PANDOC_SUMS: Record<string, { file: string; sha256: string; exe: string }>
   },
 };
 
-export type ManagedRecommendedCliSlug = 'gh' | 'duckdb' | 'pandoc' | 'eas' | 'firebase';
+const UV_VERSION = '0.13.17';
+// https://github.com/astral-sh/uv/releases/tag/0.13.17
+const UV_SUMS: Record<string, { file: string; sha256: string; exe: string; stripDirectory: boolean }> = {
+  darwin_arm64: {
+    file: 'uv-aarch64-apple-darwin.tar.gz',
+    sha256: '12d7e5283a4107716389940d8b7b9eff3e5e8152edf3cf51b26d3a7b6736b4ab',
+    exe: 'uv',
+    stripDirectory: true,
+  },
+  darwin_x64: {
+    file: 'uv-x86_64-apple-darwin.tar.gz',
+    sha256: 'eb37547e938896bcaa35fb0d7e52b41cb5f62cf4e41f5ea5cc676216e8ef25ff',
+    exe: 'uv',
+    stripDirectory: true,
+  },
+  linux_x64: {
+    file: 'uv-x86_64-unknown-linux-gnu.tar.gz',
+    sha256: 'aed32e5d7f83da8d91dc5cd266791282eb2c4d0393ae825d26786d1cf72ac55c',
+    exe: 'uv',
+    stripDirectory: true,
+  },
+  linux_arm64: {
+    file: 'uv-aarch64-unknown-linux-gnu.tar.gz',
+    sha256: '2eefc2d3869caf3d37b709ac7c06b5edf41fedae286a0c0d98f62ee20f8980b4',
+    exe: 'uv',
+    stripDirectory: true,
+  },
+  win32_x64: {
+    file: 'uv-x86_64-pc-windows-msvc.zip',
+    sha256: '36f0b1614657755db8782842a627bc56f293a6275cfc5d14fa2d62b215646a55',
+    exe: 'uv.exe',
+    stripDirectory: false,
+  },
+};
+
+export type ManagedRecommendedCliSlug = 'gh' | 'duckdb' | 'pandoc' | 'uv' | 'metabase' | 'eas' | 'firebase';
 
 export interface RecommendedCliRecipe {
   slug: ManagedRecommendedCliSlug;
@@ -89,6 +124,8 @@ export const RECOMMENDED_CLI_RECIPES: Readonly<Record<ManagedRecommendedCliSlug,
   gh: { slug: 'gh', binary: 'gh', version: GH_VERSION, method: 'github' },
   duckdb: { slug: 'duckdb', binary: 'duckdb', version: DUCKDB_VERSION, method: 'archive' },
   pandoc: { slug: 'pandoc', binary: 'pandoc', version: PANDOC_VERSION, method: 'archive' },
+  uv: { slug: 'uv', binary: 'uv', version: UV_VERSION, method: 'archive' },
+  metabase: { slug: 'metabase', binary: 'mb', version: '0.6.1', method: 'npm', npmPackage: '@metabase/cli' },
   eas: { slug: 'eas', binary: 'eas', version: '28.5.0', method: 'npm', npmPackage: 'eas-cli' },
   firebase: { slug: 'firebase', binary: 'firebase', version: '16.0.0', method: 'npm', npmPackage: 'firebase-tools' },
 };
@@ -121,6 +158,17 @@ export function pandocBuild(platform: NodeJS.Platform = process.platform, arch: 
     sha256: entry.sha256,
     exe: entry.exe,
     stripDirectory: true,
+  };
+}
+
+export function uvBuild(platform: NodeJS.Platform = process.platform, arch: string = process.arch): PortableBuild | undefined {
+  const entry = UV_SUMS[`${platform}_${arch}`];
+  if (!entry) return undefined;
+  return {
+    url: `https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${entry.file}`,
+    sha256: entry.sha256,
+    exe: entry.exe,
+    stripDirectory: entry.stripDirectory,
   };
 }
 
@@ -176,6 +224,7 @@ export function managedCliExe(
   const p = pathMod(platform);
   if (slug === 'gh') return p.join(folder, 'bin', platform === 'win32' ? 'gh.exe' : 'gh');
   if (slug === 'duckdb') return p.join(folder, platform === 'win32' ? 'duckdb.exe' : 'duckdb');
+  if (slug === 'uv') return p.join(folder, platform === 'win32' ? 'uv.exe' : 'uv');
   if (slug === 'pandoc') return platform === 'win32' ? p.join(folder, 'pandoc.exe') : p.join(folder, 'bin', 'pandoc');
   const bin = RECOMMENDED_CLI_RECIPES[slug].binary;
   return platform === 'win32' ? p.join(folder, `${bin}.cmd`) : p.join(folder, 'bin', bin);
@@ -227,7 +276,7 @@ export function canInstallRecommendedCliRecipe(
   const recipe = RECOMMENDED_CLI_RECIPES[slug];
   if (recipe.method === 'github') return canInstallGithubCli(platform, arch, tool);
   if (recipe.method === 'archive') {
-    const build = slug === 'duckdb' ? duckdbBuild(platform, arch) : pandocBuild(platform, arch);
+    const build = slug === 'duckdb' ? duckdbBuild(platform, arch) : slug === 'uv' ? uvBuild(platform, arch) : pandocBuild(platform, arch);
     return Boolean(build && tool('curl') && tool('tar'));
   }
   return Boolean(launchRecommendedNpm(env, platform, hasProgram));
@@ -391,7 +440,8 @@ export function createRecommendedCliManager(
         }
 
         if (recipe.method === 'archive') {
-          const build = slug === 'duckdb' ? duckdbBuild(platform, arch) : pandocBuild(platform, arch);
+          const build =
+            slug === 'duckdb' ? duckdbBuild(platform, arch) : slug === 'uv' ? uvBuild(platform, arch) : pandocBuild(platform, arch);
           if (!build) throw new Error(`No official verified binary build for ${slug} on ${platform}/${arch}.`);
           const installEnv = portableInstallEnv(env);
           const probeExe = async (exe: string) => {

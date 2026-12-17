@@ -315,13 +315,29 @@ describe('settings search: ranking', () => {
     expect(first('zh-TW', zhTW.settings.agentsView)).toBe('sessions#view');
 
     // Scenario kits, bundled skills, official MCPs, and Suggest a tool shortcut.
-    expect(first('en', 'Data Analytics & BI')).toBe('apps#recommended-kit:data-analytics');
+    expect(first('en', 'Data Engineering, BI & AI')).toBe('apps#recommended-kit:data-analytics');
+    expect(first('zh-TW', '資料工程、分析與 AI 建模')).toBe('apps#recommended-kit:data-analytics');
     expect(first('zh-TW', '投資與市場研究')).toBe('apps#recommended-kit:investing-research');
     expect(first('zh-TW', '招募與人資')).toBe('apps#recommended-kit:hr-recruiting');
     expect(first('en', 'Game Dev & 3D Modeling')).toBe('apps#recommended-kit:game-dev');
     expect(first('zh-TW', '遊戲開發與 3D 建模')).toBe('apps#recommended-kit:game-dev');
+    expect(first('en', 'Hardware Design & Embedded')).toBe('apps#recommended-kit:hardware-design');
+    expect(first('zh-TW', '硬體設計與嵌入式系統')).toBe('apps#recommended-kit:hardware-design');
     expect(ids(searchSettings(entries.en, 'Figma'))).toContain('apps#recommended-kit:product-design');
     expect(ids(searchSettings(entries.en, 'PostHog'))).toContain('apps#recommended-kit:data-analytics');
+    expect(ids(searchSettings(entries.en, 'Neon'))).toContain('apps#recommended-kit:data-analytics');
+    expect(ids(searchSettings(entries.en, 'dbt'))).toContain('apps#recommended-kit:data-analytics');
+    expect(ids(searchSettings(entries.en, 'Metabase'))).toContain('apps#recommended-kit:data-analytics');
+    expect(ids(searchSettings(entries.en, 'Dagster'))).toContain('apps#recommended-kit:data-analytics');
+    expect(ids(searchSettings(entries.en, 'uv'))).toContain('apps#recommended-kit:data-analytics');
+    expect(ids(searchSettings(entries.en, 'Greenhouse'))).toContain('apps#recommended-kit:hr-recruiting');
+    expect(ids(searchSettings(entries.en, 'Ramp'))).toContain('apps#recommended-kit:finance-legal');
+    expect(ids(searchSettings(entries.en, 'Klaviyo'))).toContain('apps#recommended-kit:marketing-research');
+    expect(ids(searchSettings(entries.en, 'Framer'))).toContain('apps#recommended-kit:product-design');
+    expect(ids(searchSettings(entries.en, 'Honeycomb'))).toContain('apps#recommended-kit:engineering');
+    expect(ids(searchSettings(entries.en, 'KiCad'))).toContain('apps#recommended-kit:hardware-design');
+    expect(ids(searchSettings(entries.en, 'Espressif'))).toContain('apps#recommended-kit:hardware-design');
+    expect(ids(searchSettings(entries.en, 'Microchip'))).toContain('apps#recommended-kit:hardware-design');
     expect(ids(searchSettings(entries.en, 'Quartr'))).toContain('apps#recommended-kit:investing-research');
     expect(ids(searchSettings(entries.en, 'Meshy'))).toContain('apps#recommended-kit:game-dev');
     expect(ids(searchSettings(entries.en, '3d-retopology-uv'))).toContain('apps#recommended-kit:game-dev');

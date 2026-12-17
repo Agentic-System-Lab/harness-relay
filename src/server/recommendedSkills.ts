@@ -1027,6 +1027,162 @@ Keep editable source scenes separate from exported game deliveries, and always v
         'Adapted from EL4CTEO/blender-skills (skills/blender-export-pipelines/SKILL.md, commit 164b01d081a3, MIT License). Offline snapshot; never auto-upgraded.',
     },
   ),
+
+  // === Kit 5 expansion: Data Engineering, BI & AI ===
+  'data-pipeline-modeling': skillDoc(
+    'data-pipeline-modeling',
+    'Design idempotent ELT/ETL pipelines and Bronze/Silver/Gold warehouse models (dbt/SQL) with schema contracts, partitioning, backfill safety, and freshness gates.',
+    `# Data Pipeline & Warehouse Modeling
+
+## 1. Layered Medallion / Staging Architecture
+- **Raw / Bronze (append-only)**: land source records with ingestion timestamp, source batch ID, and zero destructive edits so any downstream model can be rebuilt cleanly.
+- **Staging / Silver (cleaned & typed)**: cast timestamps to UTC, standardize keys, deduplicate by deterministic business key + updated-at tiebreaker, and enforce non-null / uniqueness contracts.
+- **Mart / Gold (business grain)**: model star-schema facts and slowly changing dimensions (SCD Type 2 when history matters) at an explicitly documented primary grain (one row per order line, per user-day, etc.).
+
+## 2. Idempotency & Backfill Safety
+- Every incremental pipeline run must produce the exact same result if re-run for the same partition window (\`DELETE + INSERT\` or \`MERGE\` keyed by partition + primary key—never blind \`APPEND\` on retry).
+- Parameterize logical execution windows (\`start_ts\`, \`end_ts\`) instead of calling \`CURRENT_TIMESTAMP()\` inside transformation logic, and define a bounded late-arriving data lookback window.
+- Never run destructive DDL (\`DROP\`, \`TRUNCATE\`, unguarded \`UPDATE\`/\`DELETE\`) against production tables without an explicit user-approved migration plan and rollback check.
+
+## 3. Data Quality, Schema Contracts & Observability
+- Define automated assertions at every layer boundary: primary key uniqueness, \`NOT NULL\` on join keys, accepted enum values, referential integrity, row-count delta bounds, and source freshness SLAs.
+- Guard downstream schemas against breaking column renames, type widening/narrowing, or grain changes; partition large fact tables by event date and cluster/sort by top filter keys to control scan cost.
+- Document lineage, owner, SLA, and cost drivers alongside the SQL/dbt model so on-call responders can trace stale dashboards to the exact upstream step.`,
+  ),
+
+  'ml-experiment-design': skillDoc(
+    'ml-experiment-design',
+    'Design leak-free ML/AI modeling experiments with proper train/val/test splits, simple baselines first, feature hygiene, error analysis, and reproducible tracking.',
+    `# ML & AI Experiment Design
+
+## 1. Problem Framing & Metric Alignment
+- Specify the exact prediction target, decision horizon, offline metric (PR-AUC, log-loss, RMSE, NDCG), and online business metric before training any model.
+- Check class imbalance, label delay, and asymmetric error costs; never optimize accuracy alone on skewed datasets.
+
+## 2. Split Integrity & Data-Leakage Audit
+- Match the split strategy to deployment reality: use strict chronological splits for time-series/forecasting and group-aware splits (by user, account, or document) whenever multiple rows share an entity.
+- Fit all scalers, encoders, imputers, tokenizers, target encodings, and feature selection strictly inside the training fold—never across the full dataset.
+- Audit every candidate feature for target leakage (post-outcome timestamps, future aggregates, ID ordering proxies) before running model comparisons.
+
+## 3. Baseline-First Iteration & Reproducibility
+- Always benchmark a dumb baseline (majority class / seasonal naive) and a fast interpretable baseline (linear / logistic / gradient-boosted trees) before moving to heavier neural architectures or fine-tuning.
+- Change one major axis per run (data, features, architecture, or hyperparameters), pin random seeds, log exact dataset version / code commit / hyperparameters, and keep a held-out test set untouched until final selection.
+
+## 4. Calibration, Slice Error Analysis & Ship Readiness
+- Inspect calibration curves, worst-performing cohorts/slices, and top failure examples rather than reporting a single aggregate score.
+- Verify inference latency, memory footprint, fallback behavior on missing/out-of-range inputs, and data-drift monitoring thresholds before recommending deployment.`,
+  ),
+
+  'llm-eval-benchmark': skillDoc(
+    'llm-eval-benchmark',
+    'Build reproducible LLM and agent evaluation benchmarks with golden datasets, deterministic and rubric grading, cost/latency/quality Pareto analysis, and regression gates.',
+    `# LLM & Agent Evaluation Benchmark
+
+## 1. Golden Evaluation Set Design
+- Curate a stratified, versioned evaluation set covering happy paths, real production edge cases, ambiguous queries, refusal/safety boundaries, and adversarial prompt-injection inputs.
+- Keep evaluation examples strictly separated from prompt few-shot examples and fine-tuning data to prevent benchmark contamination.
+- Include explicit expected outputs, tool-call assertions, or invariant checks for every case; start with 30–100 high-signal cases rather than thousands of noisy synthetic rows.
+
+## 2. Layered Grading Strategy
+- **Deterministic checks first**: schema/JSON validity, exact tool arguments, citation existence, numeric tolerance, latency budget, and forbidden-string/PII checks.
+- **Rubric-based grading second**: for open-ended generation, score binary or anchored 1–4 criteria independently (factuality, completeness, format compliance, tone) instead of a single vague 1–10 score.
+- **Judge validation**: calibrate any LLM-as-judge prompt against a human-labeled subset, swap pair order to cancel position bias, and report agreement rate alongside scores.
+
+## 3. Reproducible Runs & Pareto Decision Matrix
+- Pin model IDs, temperature/decoding parameters, system prompts, and tool schemas; run multiple trials on high-variance tasks and report pass@k or confidence intervals.
+- Compare candidate prompts/models in a table showing quality score, p50/p95 latency, token cost per 1,000 requests, and failure modes so teams can choose on the quality-cost-latency frontier.
+- Turn recurring production regressions into permanent golden test cases and gate prompt/model changes on zero regression on critical safety and correctness slices.`,
+  ),
+
+  // === Kit 11: Hardware Design & Embedded Systems ===
+  'pcb-schematic-layout-review': skillDoc(
+    'pcb-schematic-layout-review',
+    'Review KiCad/EDA schematics and PCB layouts for power/ground integrity, decoupling, RF/mechanical keepouts, differential routing, and DFM rules before tape-out.',
+    `# PCB Schematic & Layout Review
+
+## 1. Schematic Integrity & Power Architecture
+- Verify every IC power rail, voltage tolerance, absolute maximum rating, reset/boot strap resistor, and unused pin termination against the official datasheet.
+- Check decoupling placement: 100 nF ceramic capacitor close to each VDD/VSS pin pair plus bulk capacitance per rail; verify I2C pull-up values, UART TX/RX crossover, SPI CS pull-ups, and ESD/TVS protection on exposed connectors.
+- Confirm power sequencing, reverse-polarity protection, thermal dissipation of LDOs/regulators, and explicit net labels (avoiding visually similar typos like \`VCC_3V3\` vs \`VCC3V3\`).
+
+## 2. Stackup, Return Paths & Placement
+- Assign a solid, uninterrupted ground reference plane adjacent to high-speed and RF routing layers; never route critical signals across split ground planes.
+- Group circuits by functional block (power regulation, MCU/digital, analog/sensor, RF/antenna, high-voltage/connector I/O) and isolate noisy switching loops (buck inductor + catch diode + input/output caps kept compact with wide copper pours).
+- Respect RF antenna keepout zones (no copper, ground pour, or silkscreen under chip/PCB antennas) and mechanical clearances (mounting holes, enclosure walls, tall electrolytic caps, connector plug overhangs).
+
+## 3. Signal Routing, Thermal & DFM Checklist
+- Size power trace widths and via counts for expected DC current and temperature rise; add thermal relief on through-hole pads unless high-current direct connection is required.
+- Length-match and impedance-control differential pairs (USB, Ethernet, MIPI, HDMI) with symmetric via transitions and nearby ground stitching vias; keep crystal traces short with a dedicated local ground guard.
+- Verify fab house DFM limits (minimum trace/space, annular ring, drill size, solder mask bridge, silkscreen-over-pad clearance), pin-1 polarity indicators, and zero unresolved ERC/DRC errors before generating manufacturing outputs.`,
+    {
+      attribution:
+        'Adapted from IxTechCrypto/kicad-skills (skills/pcb-routing-best-practices/SKILL.md, commit f187be5cc48a, MIT License). Offline snapshot; never auto-upgraded.',
+    },
+  ),
+
+  'bom-gerber-fab-check': skillDoc(
+    'bom-gerber-fab-check',
+    'Audit CSV BOMs (MPN, footprint, quantity, duplicates, DNP) and Gerber/Excellon fabrication packages before releasing a PCB revision to manufacturing.',
+    `# BOM & Gerber Fabrication Preflight
+
+## 1. Bill of Materials (BOM) Completeness Audit
+- Verify every populated line item has an exact designator list, quantity matching designator count, Manufacturer Part Number (MPN), value/rating, and PCB footprint/package.
+- Flag duplicate designators, missing MPNs, generic placeholder values (\`TBD\`, \`??\`, \`10k?\`), and mismatched footprints (e.g., \`0603\` metric vs imperial, wrong pin-count QFN/SOIC).
+- Confirm Do-Not-Populate (\`DNP\` / \`NM\`) components are explicitly marked and excluded from assembly pick-and-place counts; note long-lead or single-source parts and propose drop-in alternates where appropriate.
+
+## 2. Gerber, Drill & Assembly Package Verification
+- Confirm all expected fabrication layers are present and non-empty for the board layer count: top/bottom copper, inner copper planes (for 4+ layer boards), top/bottom solder mask, top/bottom silkscreen, board outline (\`Edge.Cuts\` / \`GKO\` / \`GM1\`), and Excellon plated/non-plated drill files (\`DRL\`).
+- Check assembly outputs when PCBA is ordered: top/bottom paste layers, centroid / pick-and-place CSV with verified rotation origin, and fabrication drawing noting board thickness, copper weight, surface finish (ENIG/HASL), and controlled-impedance stackup.
+- When the user has saved the optional offline fixed command \`check-bom-gerber\` (\`node .relay-scripts/check-bom-gerber.mjs\`), suggest running it on the fabrication folder for deterministic CSV BOM and Gerber/Excellon layer checks before quoting.
+
+## 3. Release Sign-Off Report
+- Summarize blockers (must fix before fab), warnings (verify with CM/fab), and pass items in a concise sign-off checklist tied to exact file paths and revision tags.
+- Never place manufacturing orders or transmit proprietary schematics/BOMs externally without explicit user approval.`,
+  ),
+
+  'embedded-firmware-bringup': skillDoc(
+    'embedded-firmware-bringup',
+    'Guide embedded MCU bring-up (ESP32, STM32, nRF, RP2040), peripheral drivers (I2C/SPI/UART/DMA), RTOS/ISR safety, and hardware-in-the-loop release checks.',
+    `# Embedded Firmware Bring-Up & Safety
+
+## 1. Board Bring-Up Sequence
+- Validate hardware rails, reset line, clock source (HSE/LSE/XTAL), and SWD/JTAG/USB debug connectivity before debugging application logic.
+- Bring up subsystems in minimal verifiable increments: clock tree + heartbeat GPIO -> UART console log -> watchdog -> bus scans (I2C address probe, SPI WHO_AM_I register) -> storage/network -> application state machine.
+- Pin exact SDK/HAL versions, linker scripts, partition tables, and compiler flags so builds remain bit-for-bit reproducible.
+
+## 2. Peripheral Drivers, Memory & ISR/RTOS Hygiene
+- Keep Interrupt Service Routines (ISRs) short and deterministic: clear flags, copy data or post to a lock-free queue/semaphore, and defer heavy work or blocking I/O to a task context—never call blocking APIs, \`malloc\`, or \`printf\` inside an ISR.
+- Prevent memory corruption and concurrency hazards: prefer static allocation over unbounded heap fragmentation, mark MMIO registers and ISR-shared flags properly (\`volatile\` / atomic primitives), enforce DMA buffer alignment and cache coherency, and size RTOS task stacks with watermark headroom.
+- Handle bus timeouts, brown-out resets, sensor NACKs, and watchdog recovery cleanly—never spin forever in \`while (!flag)\` without a bounded timeout and fault path.
+
+## 3. Power, OTA & Release Verification
+- Verify sleep-mode current draw, GPIO leakage states, flash wear-leveling, signed OTA rollback / A-B partition failover, and factory-reset behavior before shipping firmware.
+- Never flash hardware, erase bootloaders/eFuses, or write one-time programmable (OTP) security bits without explicit user confirmation and a documented recovery path.`,
+    {
+      attribution:
+        'Adapted from full-stack-skills/firmware-skills (skills/fw-core/SKILL.md, commit 1bac1a62ce39, Apache-2.0 License). Offline snapshot; never auto-upgraded.',
+    },
+  ),
+
+  'rtl-fpga-verification': skillDoc(
+    'rtl-fpga-verification',
+    'Audit synthesizable Verilog/SystemVerilog RTL for synchronous FSMs, clock-domain crossing (CDC) safety, reset hygiene, timing closure, and self-checking testbenches.',
+    `# RTL Design & FPGA Verification
+
+## 1. Synthesizable RTL & FSM Hygiene
+- Separate sequential state registers (\`always_ff\` with non-blocking \`<=\`) from combinational next-state/output logic (\`always_comb\` with blocking \`=\`), assigning default values at the top of combinational blocks to prevent unintended latches.
+- Use explicit bit widths, signedness, and parameterized constants; avoid synthesis/simulation mismatches (no delays \`#\` in RTL, no \`initial\` blocks relied on for ASIC/reset behavior unless explicitly targeting FPGA SRAM init, no unguarded \`case\` defaults).
+- Guard handshake interfaces (AXI-Stream / valid-ready) against combinational loops, dropped beats during backpressure, and deadlocks.
+
+## 2. Clocking, Reset & CDC Safety
+- Keep designs synchronous to a minimal number of clocks; never gate clocks in logic fabric—use dedicated clock-enable pins or vendor clock buffers.
+- Audit every Clock-Domain Crossing (CDC): single-bit control signals require a 2-FF (or 3-FF) synchronizer with proper false-path/max-delay constraints; multi-bit buses must cross via Gray-coded async FIFOs or valid/ack handshakes—never synchronize multi-bit binary values bit-by-bit.
+- Use consistent reset polarity and synchronous de-assertion (reset bridge) per clock domain so flip-flops exit reset cleanly without metastability.
+
+## 3. Lint, Simulation & Timing Closure
+- Run strict RTL linting (e.g., \`verilator --lint-only -Wall\`) and resolve width-truncation, undriven-net, and sensitivity warnings before synthesis.
+- Build self-checking testbenches with reference scoreboards covering reset recovery, boundary values, back-to-back transactions, stalls/backpressure, and error injection; verify timing constraints (SDC/XDC), setup/hold slack, and resource utilization (LUT/FF/BRAM/DSP) before generating bitstreams.`,
+  ),
 };
 
 const SAFE_SLUG = /^[a-z0-9][a-z0-9-]{0,60}$/;

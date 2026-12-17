@@ -3,7 +3,7 @@ import { expect, test } from '../fixtures';
 import { DESIGN_MS, finishedReply, openToolCategory, proposedTeam, replayTour, settled, startChat } from '../support/app';
 
 test.describe('recommended scenario tool kits in Settings', () => {
-  test('auto-expands when zero tools are applied, remembers manual collapse, switches 10 kits via dropdown, and supports one-click mode switching and remove-all', async ({
+  test('auto-expands when zero tools are applied, remembers manual collapse, switches 11 kits via dropdown, and supports one-click mode switching and remove-all', async ({
     page,
     relay,
   }) => {
@@ -31,10 +31,10 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await expect(tour).toBeHidden();
     await expect(section).toHaveAttribute('open', '');
 
-    // Ten scenario kits are selectable via a clean workflow dropdown with applied counts.
+    // Eleven scenario kits are selectable via a clean workflow dropdown with applied counts.
     const kitSelect = section.getByRole('combobox', { name: 'Workflow scenario' });
     await expect(kitSelect).toBeVisible();
-    await expect(kitSelect.locator('option')).toHaveCount(10);
+    await expect(kitSelect.locator('option')).toHaveCount(11);
 
     // Check the Engineering kit includes Native App debugging/publishing MCPs and Official CLIs.
     await expect(section.locator('.kit-panel')).toContainText('Expo (EAS Mobile)');
@@ -64,6 +64,24 @@ test.describe('recommended scenario tool kits in Settings', () => {
     expect(Math.abs(signInBox!.y - removeBox!.y)).toBeLessThanOrEqual(4);
     await expoRow.getByRole('button', { name: 'Remove', exact: true }).click();
     await expect(expoRow.locator('.rec-status')).toHaveText('Not applied');
+
+    // Check the expanded Data Engineering, BI & AI kit (pipelines, ML, LLM eval, Dagster+, Neon, dbt, Metabase, Astral uv).
+    await kitSelect.selectOption('data-analytics');
+    await expect(section.locator('.kit-panel')).toContainText('data-pipeline-modeling');
+    await expect(section.locator('.kit-panel')).toContainText('ml-experiment-design');
+    await expect(section.locator('.kit-panel')).toContainText('Dagster+');
+    await expect(section.locator('.kit-panel')).toContainText('Neon Postgres');
+    await expect(section.locator('.kit-panel')).toContainText('dbt CLI');
+    await expect(section.locator('.kit-panel')).toContainText('Metabase CLI');
+    await expect(section.locator('.kit-panel')).toContainText('Astral uv CLI');
+
+    // Check the Hardware Design & Embedded kit (PCB review, BOM/Gerber sandboxed script, Microchip, KiCad CLI).
+    await kitSelect.selectOption('hardware-design');
+    await expect(section.locator('.kit-panel')).toContainText('pcb-schematic-layout-review');
+    const bomRow = section.locator('.rec-row', { hasText: 'bom-gerber-fab-check' });
+    await expect(bomRow).toContainText('Sandboxed script');
+    await expect(section.locator('.kit-panel')).toContainText('Microchip Product Docs');
+    await expect(section.locator('.kit-panel')).toContainText('KiCad CLI');
 
     // Check the Game Dev & 3D Modeling kit (5 offline skills + Meshy/Tripo3D/Spline/Scenario + official CLIs).
     await kitSelect.selectOption('game-dev');
@@ -291,7 +309,7 @@ test.describe('recommended scenario tool kits in Settings', () => {
     // On a 360px phone, the workflow dropdown and action buttons all meet >= 44px touch height with zero horizontal overflow.
     const kitSelect = section.getByRole('combobox', { name: 'Workflow scenario' });
     await expect(kitSelect).toBeVisible();
-    await expect(kitSelect.locator('option')).toHaveCount(10);
+    await expect(kitSelect.locator('option')).toHaveCount(11);
     const selectBox = await kitSelect.boundingBox();
     expect(selectBox!.height).toBeGreaterThanOrEqual(44);
 
