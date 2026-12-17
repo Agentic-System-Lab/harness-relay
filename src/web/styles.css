@@ -15596,6 +15596,45 @@ mark.side-follow-up-mark:focus-visible {
   align-items: center;
   gap: 8px;
 }
+.skill-preview-reset-confirm {
+  justify-content: space-between;
+  width: 100%;
+}
+.skill-script-panel {
+  display: grid;
+  gap: 10px;
+}
+.skill-script-guard {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface, var(--bg));
+}
+.skill-script-folder-group {
+  display: grid;
+  gap: 6px;
+}
+.skill-script-folder-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.skill-script-save-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.skill-script-save-row input {
+  flex: 1 1 240px;
+  min-width: 0;
+  margin: 0;
+}
+.skill-script-save-row button {
+  flex: 0 0 auto;
+}
 @media (max-width: 600px) {
   .skill-preview-dialog.relay-dialog.wide {
     width: 100%;
@@ -15603,7 +15642,8 @@ mark.side-follow-up-mark:focus-visible {
 }
 @media (max-width: 600px), (pointer: coarse) {
   .skill-preview-modes button,
-  .skill-preview-footer button {
+  .skill-preview-footer button,
+  .skill-script-save-row button {
     min-height: 44px;
   }
 }

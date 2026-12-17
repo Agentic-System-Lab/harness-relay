@@ -1,5 +1,5 @@
 import { APP_SERVERS } from './apps';
-import type { RecommendedSkillSource, RelayToolGroup, ScenarioKitId } from './types';
+import type { RecommendedCliSandbox, RecommendedCommandTemplate, RecommendedSkillSource, RelayToolGroup, ScenarioKitId } from './types';
 
 /*
  * Static curated catalog of scenario tool kits, bundled offline skills, official remote HTTPS MCP
@@ -38,6 +38,8 @@ export interface RecommendedSkillSpec {
   kits: readonly ScenarioKitId[];
   /** Verified upstream source when adapted from a permissively-licensed repo; omitted for Harness Relay first-party skills. */
   source?: RecommendedSkillSource;
+  /** Optional bundled offline zero-dependency Node.js 24 script template saved as a pinned fixed command on user click. */
+  commandTemplate?: RecommendedCommandTemplate;
   /** Short English description used by the lead agent when deciding whether to suggest this skill. */
   leadSummary: string;
 }
@@ -69,7 +71,25 @@ export interface RecommendedRelaySpec {
   leadSummary: string;
 }
 
-export type RecommendedToolSpec = RecommendedSkillSpec | RecommendedMcpSpec | RecommendedRelaySpec;
+export interface RecommendedCliSpec {
+  id: `cli:${string}`;
+  kind: 'cli';
+  slug: string;
+  /** Exact executable name probed read-only via findOnPath() (never auto-installed or auto-upgraded). */
+  binary: string;
+  /** Official vendor/maintainer name. */
+  officialBy: string;
+  /** Official HTTPS installation/documentation URL. */
+  docsUrl: `https://${string}`;
+  /** Read-only official install command hint displayed to the user (never auto-executed). */
+  installHint: string;
+  /** Whether the CLI runs inside Harness Relay's sandbox or accesses local devices/daemons/network. */
+  sandboxNote: RecommendedCliSandbox;
+  kits: readonly ScenarioKitId[];
+  leadSummary: string;
+}
+
+export type RecommendedToolSpec = RecommendedSkillSpec | RecommendedMcpSpec | RecommendedRelaySpec | RecommendedCliSpec;
 
 export interface ScenarioKitSpec {
   id: ScenarioKitId;
@@ -105,6 +125,13 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       path: 'skills/verification-before-completion/SKILL.md',
       commit: '522986dabe61',
       license: 'MIT',
+    },
+    commandTemplate: {
+      name: 'check-mobile-release',
+      fileName: 'check-mobile-release.mjs',
+      command: 'node .relay-scripts/check-mobile-release.mjs',
+      hosts: [],
+      secrets: [],
     },
     leadSummary: 'Require fresh verification command output immediately before claiming any bug fix, test pass, or task is complete.',
   },
@@ -292,6 +319,13 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       commit: 'f25a35d97b8f',
       license: 'Apache-2.0',
     },
+    commandTemplate: {
+      name: 'reconcile-csv',
+      fileName: 'reconcile-csv.mjs',
+      command: 'node .relay-scripts/reconcile-csv.mjs',
+      hosts: [],
+      secrets: [],
+    },
     leadSummary:
       'Two-sided bank and GL reconciliation with opening-balance continuity, deterministic math checks, Timing/Adjustments/Investigation taxonomy, aging, and balanced Dr/Cr entries.',
   },
@@ -445,6 +479,13 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       path: 'data/skills/explore-data/SKILL.md',
       commit: 'f25a35d97b8f',
       license: 'Apache-2.0',
+    },
+    commandTemplate: {
+      name: 'profile-csv',
+      fileName: 'profile-csv.mjs',
+      command: 'node .relay-scripts/profile-csv.mjs',
+      hosts: [],
+      secrets: [],
     },
     leadSummary:
       'Profile datasets/CSVs for schema, null rates, duplicates, key cardinality, date coverage, outliers, and cleaning actions before downstream analysis.',
@@ -609,6 +650,13 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       path: 'skills/blender-export-pipelines/SKILL.md',
       commit: '164b01d081a3',
       license: 'MIT',
+    },
+    commandTemplate: {
+      name: 'check-glb',
+      fileName: 'check-glb.mjs',
+      command: 'node .relay-scripts/check-glb.mjs',
+      hosts: [],
+      secrets: [],
     },
     leadSummary:
       'Verify glTF/GLB, FBX, and USD 3D exports for Unity, Unreal, Godot, Roblox, and WebGL—checking axes, scale, pivots, normals, skeletal rigs, morph targets, and round-trip re-import.',
@@ -1090,6 +1138,54 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     leadSummary:
       'Official Scenario OAuth MCP for style-consistent game art, textures, sprites, skyboxes, and 3D assets (generation uses account credits; confirm before running jobs).',
   },
+  {
+    id: 'mcp:expo',
+    kind: 'mcp',
+    slug: 'expo',
+    url: APP_SERVERS.expo,
+    officialBy: 'Expo',
+    auth: 'oauth',
+    app: 'expo',
+    kits: ['engineering'],
+    leadSummary:
+      'Official Expo OAuth MCP for React Native iOS/Android EAS builds, TestFlight/Google Play publishing workflows, and mobile diagnostics (not outbox-gated; confirm before triggering builds or submissions).',
+  },
+  {
+    id: 'mcp:browserstack',
+    kind: 'mcp',
+    slug: 'browserstack',
+    url: APP_SERVERS.browserstack,
+    officialBy: 'BrowserStack',
+    auth: 'oauth',
+    app: 'browserstack',
+    kits: ['engineering'],
+    leadSummary:
+      'Official BrowserStack OAuth MCP for real iOS/Android device app debugging, test sessions, screenshots, and device logs (uses BrowserStack OAuth permissions).',
+  },
+  {
+    id: 'mcp:revenuecat',
+    kind: 'mcp',
+    slug: 'revenuecat',
+    url: APP_SERVERS.revenuecat,
+    officialBy: 'RevenueCat',
+    auth: 'oauth',
+    app: 'revenuecat',
+    kits: ['engineering'],
+    leadSummary:
+      'Official RevenueCat OAuth MCP for debugging iOS App Store / Google Play in-app purchases, subscriptions, entitlements, and offerings (not outbox-gated).',
+  },
+  {
+    id: 'mcp:launchdarkly',
+    kind: 'mcp',
+    slug: 'launchdarkly',
+    url: APP_SERVERS.launchdarkly,
+    officialBy: 'LaunchDarkly',
+    auth: 'oauth',
+    app: 'launchdarkly',
+    kits: ['engineering'],
+    leadSummary:
+      'Official LaunchDarkly OAuth MCP for inspecting and managing mobile/web feature flags and staged rollouts (not outbox-gated; confirm before changing live flags).',
+  },
 
   // --- Built-in Harness Relay App Tool Groups (sandboxed gateway, outbox-gated writes) ---
   {
@@ -1165,6 +1261,140 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kits: ['client-ops', 'hr-recruiting'],
     leadSummary: 'Built-in Microsoft Teams tools for reading channels/chats and outbox-approved posts.',
   },
+
+  // --- Official Local CLIs (read-only PATH detection via findOnPath(); never auto-installed or auto-upgraded) ---
+  {
+    id: 'cli:gh',
+    kind: 'cli',
+    slug: 'gh',
+    binary: 'gh',
+    officialBy: 'GitHub',
+    docsUrl: 'https://cli.github.com/',
+    installHint: 'brew install gh',
+    sandboxNote: 'device-or-daemon',
+    kits: ['engineering', 'game-dev'],
+    leadSummary: 'Official GitHub CLI for issues, pull requests, releases, and workflow runs.',
+  },
+  {
+    id: 'cli:eas',
+    kind: 'cli',
+    slug: 'eas',
+    binary: 'eas',
+    officialBy: 'Expo',
+    docsUrl: 'https://docs.expo.dev/eas/',
+    installHint: 'npm install -g eas-cli',
+    sandboxNote: 'device-or-daemon',
+    kits: ['engineering'],
+    leadSummary: 'Official Expo EAS CLI for iOS/Android cloud builds, OTA updates, and App Store / Google Play submissions.',
+  },
+  {
+    id: 'cli:xcrun',
+    kind: 'cli',
+    slug: 'xcrun',
+    binary: 'xcrun',
+    officialBy: 'Apple',
+    docsUrl: 'https://developer.apple.com/xcode/',
+    installHint: 'xcode-select --install',
+    sandboxNote: 'device-or-daemon',
+    kits: ['engineering', 'game-dev'],
+    leadSummary: 'Official Apple Xcode command-line tools (xcodebuild, simctl) for iOS/macOS builds and simulator debugging.',
+  },
+  {
+    id: 'cli:adb',
+    kind: 'cli',
+    slug: 'adb',
+    binary: 'adb',
+    officialBy: 'Google Android',
+    docsUrl: 'https://developer.android.com/tools/adb',
+    installHint: 'brew install --cask android-platform-tools',
+    sandboxNote: 'device-or-daemon',
+    kits: ['engineering', 'game-dev'],
+    leadSummary: 'Official Android Debug Bridge (adb) for real-device & emulator logcat, APK installs, and native debugging.',
+  },
+  {
+    id: 'cli:firebase',
+    kind: 'cli',
+    slug: 'firebase',
+    binary: 'firebase',
+    officialBy: 'Google Firebase',
+    docsUrl: 'https://firebase.google.com/docs/cli',
+    installHint: 'npm install -g firebase-tools',
+    sandboxNote: 'device-or-daemon',
+    kits: ['engineering'],
+    leadSummary: 'Official Firebase CLI for emulators, App Distribution, Crashlytics, Firestore rules, and deployments.',
+  },
+  {
+    id: 'cli:docker',
+    kind: 'cli',
+    slug: 'docker',
+    binary: 'docker',
+    officialBy: 'Docker',
+    docsUrl: 'https://docs.docker.com/get-docker/',
+    installHint: 'brew install --cask docker',
+    sandboxNote: 'device-or-daemon',
+    kits: ['engineering'],
+    leadSummary: 'Official Docker CLI for building container images, running local services, and live App Previews.',
+  },
+  {
+    id: 'cli:duckdb',
+    kind: 'cli',
+    slug: 'duckdb',
+    binary: 'duckdb',
+    officialBy: 'DuckDB Foundation',
+    docsUrl: 'https://duckdb.org/docs/installation/',
+    installHint: 'brew install duckdb',
+    sandboxNote: 'sandbox-ok',
+    kits: ['data-analytics', 'finance-legal', 'investing-research'],
+    leadSummary: 'Official DuckDB CLI for ultra-fast local SQL queries over CSV, Parquet, and JSON files completely offline.',
+  },
+  {
+    id: 'cli:ffmpeg',
+    kind: 'cli',
+    slug: 'ffmpeg',
+    binary: 'ffmpeg',
+    officialBy: 'FFmpeg',
+    docsUrl: 'https://ffmpeg.org/download.html',
+    installHint: 'brew install ffmpeg',
+    sandboxNote: 'sandbox-ok',
+    kits: ['marketing-research', 'game-dev'],
+    leadSummary: 'Official FFmpeg CLI for offline video cutting, transcoding, audio normalization, and frame extraction.',
+  },
+  {
+    id: 'cli:blender',
+    kind: 'cli',
+    slug: 'blender',
+    binary: 'blender',
+    officialBy: 'Blender Foundation',
+    docsUrl: 'https://www.blender.org/download/',
+    installHint: 'brew install --cask blender',
+    sandboxNote: 'sandbox-ok',
+    kits: ['game-dev'],
+    leadSummary: 'Official Blender CLI for headless 3D mesh inspection, batch baking, and glTF/FBX/USD asset export.',
+  },
+  {
+    id: 'cli:godot',
+    kind: 'cli',
+    slug: 'godot',
+    binary: 'godot',
+    officialBy: 'Godot Engine',
+    docsUrl: 'https://godotengine.org/download/',
+    installHint: 'brew install --cask godot',
+    sandboxNote: 'sandbox-ok',
+    kits: ['game-dev'],
+    leadSummary: 'Official Godot CLI for headless scene checks, GDScript linting/tests, and automated game builds.',
+  },
+  {
+    id: 'cli:pandoc',
+    kind: 'cli',
+    slug: 'pandoc',
+    binary: 'pandoc',
+    officialBy: 'Pandoc',
+    docsUrl: 'https://pandoc.org/installing.html',
+    installHint: 'brew install pandoc',
+    sandboxNote: 'sandbox-ok',
+    kits: ['deep-research', 'product-design', 'finance-legal', 'client-ops', 'hr-recruiting'],
+    leadSummary: 'Official Pandoc CLI for offline conversion between Markdown, DOCX, PDF, LaTeX, and slide decks.',
+  },
 ] as const;
 
 /** Ten scenario kits aligned with Harness Relay's AI-native workflows. */
@@ -1190,7 +1420,17 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'mcp:gitlab',
       'mcp:vercel',
       'mcp:cloudflare',
+      'mcp:expo',
+      'mcp:browserstack',
+      'mcp:revenuecat',
+      'mcp:launchdarkly',
       'mcp:figma',
+      'cli:gh',
+      'cli:eas',
+      'cli:xcrun',
+      'cli:adb',
+      'cli:firebase',
+      'cli:docker',
     ],
   },
   {
@@ -1211,6 +1451,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'mcp:linear',
       'mcp:atlassian',
       'relay:drive',
+      'cli:pandoc',
     ],
   },
   {
@@ -1228,6 +1469,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'relay:browser',
       'mcp:notion',
       'relay:drive',
+      'cli:ffmpeg',
     ],
   },
   {
@@ -1248,6 +1490,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'mcp:notion',
       'mcp:deepwiki',
       'relay:drive',
+      'cli:pandoc',
     ],
   },
   {
@@ -1265,6 +1508,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'mcp:airtable',
       'relay:drive',
       'mcp:notion',
+      'cli:duckdb',
     ],
   },
   {
@@ -1279,6 +1523,8 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'mcp:notion',
       'relay:drive',
       'relay:mail',
+      'cli:duckdb',
+      'cli:pandoc',
     ],
   },
   {
@@ -1297,6 +1543,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'mcp:heptabase',
       'mcp:notion',
       'relay:drive',
+      'cli:duckdb',
     ],
   },
   {
@@ -1323,6 +1570,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'mcp:notion',
       'relay:slack',
       'relay:teams',
+      'cli:pandoc',
     ],
   },
   {
@@ -1340,6 +1588,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'mcp:notion',
       'relay:slack',
       'relay:teams',
+      'cli:pandoc',
     ],
   },
   {
@@ -1364,6 +1613,12 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'mcp:linear',
       'relay:github',
       'relay:browser',
+      'cli:blender',
+      'cli:godot',
+      'cli:ffmpeg',
+      'cli:gh',
+      'cli:xcrun',
+      'cli:adb',
     ],
   },
 ] as const;
@@ -1439,4 +1694,95 @@ export function canHandCatalogMcpToAgent(isOAuthApp: boolean, signedIn: boolean,
  */
 export function canEditLibrarySkill(registered: boolean, dirIsRealDir: boolean, fileIsRealFile: boolean, validContent: boolean): boolean {
   return registered && dirIsRealDir && fileIsRealFile && validContent;
+}
+
+/**
+ * Whether Harness Relay may automatically install or upgrade a recommended official CLI
+ * (e.g. during kit apply or Auto Team). Never: official CLIs are only installed on an
+ * explicit per-CLI user click into Harness Relay's private clis/ folder.
+ */
+export function canAutoInstallCli(_isCli: boolean): boolean {
+  return false;
+}
+
+/**
+ * Whether an explicit user click may install a recommended official CLI into Harness Relay's
+ * isolated private clis/ folder: ONLY when in the static catalog, kind === 'cli', a verified
+ * pinned recipe exists, the user explicitly clicked Install, and the item is not disabled.
+ */
+export function canInstallRecommendedCli(
+  inCatalog: boolean,
+  isCli: boolean,
+  hasRecipe: boolean,
+  userClicked: boolean,
+  disabled: boolean,
+): boolean {
+  return inCatalog && isCli && hasRecipe && userClicked && !disabled;
+}
+
+/**
+ * Whether an explicit user click may remove a recommended official CLI: ONLY when in the
+ * static catalog, kind === 'cli', installed inside Harness Relay's own private clis/ folder
+ * (NEVER a user's system-installed binary on PATH), and explicitly requested by the user.
+ */
+export function canRemoveRecommendedCli(inCatalog: boolean, isCli: boolean, isRelayManaged: boolean, userClicked: boolean): boolean {
+  return inCatalog && isCli && isRelayManaged && userClicked;
+}
+
+/**
+ * Whether a bundled offline script template paired with a skill may be materialized to disk
+ * and pinned as a Fixed Command: ONLY when it is in the static catalog, has a bundled template,
+ * was explicitly requested by the user, targets a real non-symlink directory, never overwrites
+ * an existing file, and requests zero network hosts (`hosts: []`).
+ */
+export function canMaterializeCommandTemplate(
+  inCatalog: boolean,
+  hasTemplate: boolean,
+  userConfirmed: boolean,
+  targetIsRealDir: boolean,
+  scriptExists: boolean,
+  hostsEmpty: boolean,
+): boolean {
+  return inCatalog && hasTemplate && userConfirmed && targetIsRealDir && !scriptExists && hostsEmpty;
+}
+
+export type SkillFormatProblem = 'empty' | 'frontmatter' | 'name' | 'nameFormat' | 'description' | 'body';
+
+/**
+ * Validates that a SKILL.md document conforms to the Agent Skills specification:
+ * leading YAML frontmatter (`--- ... ---`), non-empty valid `name:`, non-empty `description:`,
+ * and non-empty Markdown instructions body. Shared by both the inline editor and server save route.
+ */
+export function validateSkillFormat(content: string): SkillFormatProblem | null {
+  if (!content || !content.trim()) return 'empty';
+  const m = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)([\s\S]*)$/.exec(content);
+  if (!m) return 'frontmatter';
+  const fmText = m[1]!;
+  const body = m[2]!.trim();
+  const fields: Record<string, string> = {};
+  const lines = fmText.split(/\r?\n/);
+  const indented = (i: number) => i < lines.length && /^\s+\S/.test(lines[i]!);
+  for (let i = 0; i < lines.length; i++) {
+    const kv = /^([A-Za-z0-9_-]+):(?:(?=(\s+))\2(.*)|\s*)$/.exec(lines[i]!);
+    if (!kv) continue;
+    const key = kv[1]!;
+    let value = (kv[3] ?? '').trim();
+    if (/^[|>][+-]?$/.test(value)) {
+      const block: string[] = [];
+      while (i + 1 < lines.length && (indented(i + 1) || lines[i + 1]!.trim() === '')) block.push(lines[++i]!.trim());
+      value = block.join(' ').trim();
+    } else if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    } else {
+      while (indented(i + 1)) value = value ? `${value} ${lines[++i]!.trim()}` : lines[++i]!.trim();
+    }
+    fields[key] = value.trim();
+  }
+  const name = fields.name ?? '';
+  if (!name) return 'name';
+  if (name.length > 100 || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)) return 'nameFormat';
+  const description = fields.description ?? '';
+  if (!description) return 'description';
+  if (!body) return 'body';
+  return null;
 }

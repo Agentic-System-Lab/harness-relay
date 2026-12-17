@@ -429,16 +429,21 @@
             explicit click.
           </p>
           <p>
-            <b>Security, inline editing &amp; no auto-upgrade:</b> kits only include audited pure-Markdown offline skills (bundled with
-            Harness Relay), official first-party HTTPS MCP servers (read-only Context7, DeepWiki, Hugging Face, Microsoft Learn and CoinGecko, plus
-            OAuth 2.1 DCR servers including Figma, PostHog, Mixpanel, Canva, Quartr, Granola, Intercom, Stripe, Atlassian, Vercel, Datadog,
-            OpenAlex, Linear, Sentry, Notion, Heptabase, Meshy 3D, Tripo3D, Spline 3D, Scenario and more), and Harness Relay’s built-in sandboxed apps. Applying a skill writes
-            <code>SKILL.md</code> once and never overwrites your customizations; click <b>Preview</b> to inspect formatted or raw Markdown,
-            switch to <b>Edit</b> once installed to customize and save in place, or click <b>Reset to default</b> to restore the built-in copy.
-            OAuth MCP servers stay inactive until you sign in, and built-in apps require an active connection before granting. Recommended scenario kits
-            auto-expand until you apply a tool or collapse them; on a first visit, Harness Relay guides you from adding your first member to picking a
-            scenario kit before your first question, and <b>New chat</b>, <b>New automation</b>, and <b>New project</b> also show a dismissible
-            shortcut until you apply a kit. Click <b>Suggest a tool or kit</b> below the security guarantee note anytime to email a suggestion.
+            <b>Security, inline editing, official CLIs &amp; locked scripts:</b> kits only include audited pure-Markdown offline skills (bundled with
+            Harness Relay; select skills include optional zero-dependency Node.js 24 offline verification scripts you can inspect under
+            <b>Preview → Sandboxed script</b> and save as SHA-256 locked, no-network Fixed Commands on click), official first-party HTTPS MCP
+            servers (5 read-only Context7, DeepWiki, Hugging Face, Microsoft Learn and CoinGecko, plus 40 OAuth 2.1 DCR servers including Figma,
+            PostHog, Mixpanel, Canva, Quartr, Granola, Intercom, Stripe, Atlassian, Vercel, Datadog, Expo, BrowserStack, RevenueCat, LaunchDarkly,
+            OpenAlex, Linear, Sentry, Notion, Heptabase, Meshy 3D, Tripo3D, Spline 3D, Scenario and more), 11 official local CLIs detected on your
+            PATH (never auto-installed; five verified CLIs—<code>gh</code>, <code>duckdb</code>, <code>pandoc</code>, <code>eas</code>, and
+            <code>firebase</code>—also support one-click <b>Install</b> and <b>Remove</b> inside Harness Relay’s private <code>clis/</code> folder
+            without touching system binaries), and Harness Relay’s built-in sandboxed apps. Applying a skill writes <code>SKILL.md</code> once and
+            never overwrites your customizations; click <b>Preview</b> to inspect formatted or raw Markdown, switch to <b>Edit</b> once installed to
+            customize and save in place (with live <code>SKILL.md</code> format validation), or click <b>Reset to default</b> to restore the built-in copy. OAuth MCP servers stay inactive until you sign
+            in, and built-in apps require an active connection before granting. Recommended scenario kits auto-expand until you apply a tool or
+            collapse them; on a first visit, Harness Relay guides you from adding your first member to picking a scenario kit before your first
+            question, and <b>New chat</b>, <b>New automation</b>, and <b>New project</b> also show a dismissible shortcut until you apply a kit. Click
+            <b>Suggest a tool or kit</b> below the security guarantee note anytime to email a suggestion.
           </p>
         </section>
 

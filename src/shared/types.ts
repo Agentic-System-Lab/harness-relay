@@ -880,10 +880,12 @@ export type ScenarioKitId =
   | 'hr-recruiting'
   | 'game-dev';
 
-export type RecommendedToolKind = 'skill' | 'mcp' | 'relay';
+export type RecommendedToolKind = 'skill' | 'mcp' | 'relay' | 'cli';
 export type RecommendedToolAuth = 'none' | 'oauth' | 'connection';
 export type RecommendedApplyMode = 'on-demand' | 'always';
-export type RecommendedToolStatus = 'not-applied' | 'on-demand' | 'always' | 'needs-signin' | 'needs-connection' | 'disabled';
+export type RecommendedToolStatus =
+  'not-applied' | 'on-demand' | 'always' | 'needs-signin' | 'needs-connection' | 'installed' | 'not-installed' | 'disabled';
+export type RecommendedCliSandbox = 'sandbox-ok' | 'device-or-daemon';
 
 export interface RecommendedSkillSource {
   repo: string;
@@ -892,14 +894,46 @@ export interface RecommendedSkillSource {
   license: 'MIT' | 'Apache-2.0';
 }
 
+/** Bundled offline zero-dependency Node.js 24 script template paired with a skill (saved as a pinned fixed command). */
+export interface RecommendedCommandTemplate {
+  /** Fixed command name saved in HandoffStore (e.g. 'reconcile-csv'). */
+  name: string;
+  /** Safe basename inside `<folder>/.relay-scripts/` ending in `.mjs`. */
+  fileName: string;
+  /** Exact fixed command line run in Harness Relay's own sandbox (`node .relay-scripts/<fileName>`). */
+  command: string;
+  /** Allowed network hosts — always empty for bundled offline script templates. */
+  hosts: string[];
+  /** Required secret names — always empty for bundled offline script templates. */
+  secrets: string[];
+}
+
+export interface RecommendedCommandTemplatePreview extends RecommendedCommandTemplate {
+  /** Human description shown when saved as a fixed command. */
+  description: string;
+  /** Full read-only offline `.mjs` script source code for inspection before saving. */
+  content: string;
+}
+
+export interface SaveRecommendedCommandRequest {
+  itemId: string;
+  folder: string;
+}
+
+export interface SaveRecommendedCommandResult {
+  command: FixedCommand;
+  scriptPath: string;
+  created: boolean;
+}
+
 export interface RecommendedToolView {
   id: string;
   kind: RecommendedToolKind;
-  /** Skill slug, MCP server slug, or built-in relay group name. */
+  /** Skill slug, MCP server slug, built-in relay group name, or official CLI slug. */
   slug: string;
   kits: ScenarioKitId[];
   auth: RecommendedToolAuth;
-  /** Official vendor/maintainer name for remote HTTPS MCP servers. */
+  /** Official vendor/maintainer name for remote HTTPS MCP servers or official CLIs. */
   officialBy?: string;
   /** Endpoint URL for remote HTTPS MCP servers. */
   url?: string;
@@ -909,8 +943,24 @@ export interface RecommendedToolView {
   readOnly?: true;
   /** Upstream open-source provenance when adapted from a permissively-licensed repo; omitted for first-party skills. */
   source?: RecommendedSkillSource;
+  /** Optional bundled offline pinned fixed-command template paired with a skill (never materialized automatically). */
+  commandTemplate?: RecommendedCommandTemplate;
   /** Built-in relay tool group name when kind === 'relay'. */
   group?: RelayToolGroup;
+  /** Executable name probed via findOnPath() when kind === 'cli'. */
+  binary?: string;
+  /** Official HTTPS installation/docs link when kind === 'cli'. */
+  docsUrl?: string;
+  /** Read-only official install command hint shown to the user when kind === 'cli' (never auto-executed). */
+  installHint?: string;
+  /** Sandbox execution compatibility note when kind === 'cli'. */
+  sandboxNote?: RecommendedCliSandbox;
+  /** Whether Harness Relay supports one-click isolated install for this CLI on this system. */
+  cliCanInstall?: boolean;
+  /** Whether this CLI is installed in Harness Relay's private clis/ folder (eligible for one-click remove). */
+  cliManaged?: boolean;
+  /** Pinned official version installed by Harness Relay's one-click installer when available. */
+  cliVersion?: string;
   /** Live status in this installation. */
   status: RecommendedToolStatus;
   /** Saved MCP server name when applied (used for inline sign-in / management). */
@@ -956,6 +1006,8 @@ export interface SkillPreview {
   name: string;
   content: string;
   path?: string;
+  /** Matched catalog recommendation id (e.g. `skill:ledger-reconciliation`) when this skill comes from the curated catalog. */
+  itemId?: string;
   /** True when a materialized recommended skill on disk differs from the bundled version. */
   customized?: boolean;
   /** True when this skill is registered in the Tool Library and its SKILL.md is a writable regular file (no symlinks). */
@@ -964,6 +1016,8 @@ export interface SkillPreview {
   canReset?: boolean;
   /** Upstream provenance when adapted from a permissively-licensed repo; omitted for first-party or custom local skills. */
   source?: RecommendedSkillSource;
+  /** Optional bundled offline pinned fixed-command template paired with this skill (inspectable & saveable on click). */
+  commandTemplate?: RecommendedCommandTemplatePreview;
 }
 
 export interface SkillContentUpdateRequest {

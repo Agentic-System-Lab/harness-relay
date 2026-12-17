@@ -1,4 +1,5 @@
 import { addWindowsGitToPath } from './gitProcess';
+import { addRecommendedClisToPath } from './recommendedCliInstall';
 import { randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, realpathSync, statSync, type BigIntStats } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -1777,6 +1778,7 @@ export class SettingsStore {
   env(p: Provider, account?: string): NodeJS.ProcessEnv {
     const env: NodeJS.ProcessEnv = { ...process.env };
     if (process.platform === 'win32') addWindowsGitToPath(env);
+    addRecommendedClisToPath(env);
     const outside = new Set<string>([...NESTED_AGENT_VARS, ...devRunVars()]);
     dropVars(env, (k) => outside.has(k));
     if (isOpenProvider(p)) {

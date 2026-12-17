@@ -36,14 +36,78 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await expect(kitSelect).toBeVisible();
     await expect(kitSelect.locator('option')).toHaveCount(10);
 
-    // Check the Game Dev & 3D Modeling kit (5 offline skills + Meshy/Tripo3D/Spline/Scenario + dev tools).
+    // Check the Engineering kit includes Native App debugging/publishing MCPs and Official CLIs.
+    await expect(section.locator('.kit-panel')).toContainText('Expo (EAS Mobile)');
+    await expect(section.locator('.kit-panel')).toContainText('BrowserStack');
+    await expect(section.locator('.kit-panel')).toContainText('Official CLI');
+
+    // One-click install & remove for a verified official CLI (Expo EAS CLI via fake-npm, isolated inside clis/recommended/eas).
+    const easRow = section.locator('.rec-row', { hasText: 'Expo EAS CLI' });
+    await expect(easRow).toBeVisible();
+    const easInstallBtn = easRow.getByRole('button', { name: 'Install', exact: true });
+    if ((await easInstallBtn.count()) > 0) {
+      await easInstallBtn.click();
+      await expect(easRow.locator('.rec-status')).toHaveText('Installed');
+      await expect(easRow).toContainText('Managed by Harness Relay');
+      await easRow.getByRole('button', { name: 'Remove', exact: true }).click();
+      await expect(easRow.locator('.rec-status')).toHaveText('Not installed');
+      await expect(easRow.getByRole('button', { name: 'Install', exact: true })).toBeVisible();
+    }
+
+    // Verify right-side buttons on an OAuth needs-signin MCP row sit cleanly side-by-side on one horizontal row on desktop.
+    const expoRow = section.locator('.rec-row', { hasText: 'Expo (EAS Mobile)' });
+    await expoRow.getByRole('button', { name: 'Apply (on-demand)', exact: true }).click();
+    await expect(expoRow.locator('.rec-status')).toHaveText('Sign in needed');
+    const signInBox = await expoRow.getByRole('button', { name: 'Sign in', exact: true }).boundingBox();
+    const removeBox = await expoRow.getByRole('button', { name: 'Remove', exact: true }).boundingBox();
+    expect(signInBox && removeBox).toBeTruthy();
+    expect(Math.abs(signInBox!.y - removeBox!.y)).toBeLessThanOrEqual(4);
+    await expoRow.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(expoRow.locator('.rec-status')).toHaveText('Not applied');
+
+    // Check the Game Dev & 3D Modeling kit (5 offline skills + Meshy/Tripo3D/Spline/Scenario + official CLIs).
     await kitSelect.selectOption('game-dev');
     await expect(section.locator('.kit-panel')).toContainText('3d-retopology-uv');
     await expect(section.locator('.kit-panel')).toContainText('Meshy 3D');
+    await expect(section.locator('.kit-panel')).toContainText('Blender CLI');
 
-    // Switch to Finance & Legal Review kit (four offline skills + Stripe + Notion + Drive + Mail).
+    // Switch to Finance & Legal Review kit (four offline skills + Stripe + Notion + Drive + Mail + DuckDB/Pandoc CLIs).
     await kitSelect.selectOption('finance-legal');
     await expect(section.locator('.kit-panel')).toContainText('contract-redline');
+
+    // Inspect bundled Scheme A sandboxed script on ledger-reconciliation and save it as a pinned Fixed Command.
+    const ledgerRow = section.locator('.rec-row', { hasText: 'ledger-reconciliation' });
+    await expect(ledgerRow).toContainText('Sandboxed script');
+    await ledgerRow.getByRole('button', { name: 'Preview', exact: true }).click();
+    const scriptDialog = page.getByRole('dialog');
+    await scriptDialog.getByRole('button', { name: 'Sandboxed script', exact: true }).click();
+    await expect(scriptDialog.locator('.skill-preview-raw')).toContainText('node:fs');
+    await expect(scriptDialog.getByRole('link', { name: 'What are fixed commands?' })).toHaveAttribute(
+      'href',
+      'https://harnessrelay.app/docs/permissions/#secrets',
+    );
+    await expect(scriptDialog).toContainText('Not added yet');
+    // Save button is vertically centered beside the folder input.
+    const folderInputBox = await scriptDialog.locator('#skill-script-folder-input').boundingBox();
+    const saveCmdBtn = scriptDialog.getByRole('button', { name: 'Save as fixed command', exact: true });
+    const saveCmdBtnBox = await saveCmdBtn.boundingBox();
+    expect(folderInputBox && saveCmdBtnBox).toBeTruthy();
+    const inputCenterY = folderInputBox!.y + folderInputBox!.height / 2;
+    const btnCenterY = saveCmdBtnBox!.y + saveCmdBtnBox!.height / 2;
+    expect(Math.abs(inputCenterY - btnCenterY)).toBeLessThanOrEqual(4);
+    await saveCmdBtn.click();
+    await expect(scriptDialog).toContainText('Saved "reconcile-csv" as a fixed command');
+    await expect(scriptDialog).toContainText('Added as fixed command');
+    const handoffs = await relay.api<{ folders: { commands: { name: string; hosts: string[] }[] }[] }>('/api/handoffs');
+    expect(handoffs.folders.some((f) => f.commands.some((c) => c.name === 'reconcile-csv' && c.hosts.length === 0))).toBe(true);
+    // Remove fixed command directly from the Sandboxed script tab.
+    await scriptDialog.getByRole('button', { name: 'Remove fixed command', exact: true }).click();
+    await expect(scriptDialog).toContainText('Removed fixed command "reconcile-csv"');
+    await expect(scriptDialog).toContainText('Not added yet');
+    const handoffsAfter = await relay.api<{ folders: { commands: { name: string }[] }[] }>('/api/handoffs');
+    expect(handoffsAfter.folders.some((f) => f.commands.some((c) => c.name === 'reconcile-csv'))).toBe(false);
+    await scriptDialog.getByRole('button', { name: 'Close', exact: true }).first().click();
+    await expect(scriptDialog).toBeHidden();
 
     // Preview an unapplied skill before installing (formatted view + raw SKILL.md toggle; read-only until applied).
     const redlineRow = section.locator('.rec-row', { hasText: 'contract-redline' });
@@ -121,6 +185,10 @@ test.describe('recommended scenario tool kits in Settings', () => {
     const editor = libDialog.getByRole('textbox', { name: 'SKILL.md content' });
     await expect(editor).toBeVisible();
     const originalText = await editor.inputValue();
+    // Removing frontmatter triggers live SKILL.md format validation and disables Save.
+    await editor.fill('# Missing frontmatter only');
+    await expect(libDialog.getByRole('alert')).toContainText('YAML frontmatter');
+    await expect(libDialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
     await editor.fill(`${originalText}\n## Team Note\nAlways flag auto-renewal clauses.\n`);
     await expect(libDialog).toContainText('Unsaved changes');
     // Clicking Discard restores the original draft without closing.
@@ -134,9 +202,14 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await libDialog.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(libDialog).toContainText('Saved');
     await expect(libDialog).toContainText('Edited locally');
-    // Explicit two-step Reset to default restores the bundled offline snapshot.
+    // Explicit two-step Reset to default hides Discard/Save/Close while confirming and uses ghost danger button styling.
     await libDialog.getByRole('button', { name: 'Reset to default', exact: true }).click();
-    await libDialog.getByRole('button', { name: 'Confirm reset', exact: true }).click();
+    await expect(libDialog.getByRole('button', { name: 'Discard', exact: true })).toHaveCount(0);
+    await expect(libDialog.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+    const confirmResetBtn = libDialog.getByRole('button', { name: 'Confirm reset', exact: true });
+    await expect(confirmResetBtn).toHaveClass(/ghost/);
+    await expect(confirmResetBtn).toHaveClass(/danger/);
+    await confirmResetBtn.click();
     await expect(libDialog).toContainText('Restored to built-in default');
     await expect(libDialog.locator('.skill-preview-custom')).toHaveCount(0);
     await expect(libDialog.locator('.skill-preview-rendered')).not.toContainText('Always flag auto-renewal clauses.');

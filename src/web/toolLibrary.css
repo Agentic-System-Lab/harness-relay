@@ -482,14 +482,22 @@
 .rec-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 10px 14px;
+}
+.rec-row > .lib-row-main {
+  flex: 1 1 16rem;
+  min-width: 0;
 }
 .rec-row.rec-status-disabled {
   opacity: 0.68;
 }
-.rec-title-line {
+.rec-title-group {
+  display: grid;
+  gap: 5px;
+}
+.rec-badges {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -505,7 +513,19 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
+  flex: 0 1 auto;
+  margin-left: auto;
+}
+.rec-row-actions .mcp-signin {
+  flex-basis: auto;
+}
+.rec-row-actions .mcp-signin:has(.oauth-waiting, .error-text, .muted) {
+  flex-basis: 100%;
+}
+.rec-row-actions .mcp-signin-row {
+  justify-content: flex-end;
 }
 .rec-row-actions button,
 .rec-row-actions a.rec-link-button {
@@ -545,7 +565,8 @@
   gap: 6px;
 }
 .rec-status.on-demand,
-.rec-status.always {
+.rec-status.always,
+.rec-status.installed {
   background: color-mix(in srgb, var(--ok, #16a34a) 15%, transparent);
   color: var(--ok, #15803d);
 }
@@ -553,6 +574,10 @@
 .rec-status.needs-connection {
   background: color-mix(in srgb, var(--warn, #d97706) 15%, transparent);
   color: var(--warn, #b45309);
+}
+.rec-script-badge {
+  background: color-mix(in srgb, var(--accent, var(--info)) 12%, transparent);
+  color: var(--accent, var(--info));
 }
 .check-row {
   display: flex;
@@ -586,6 +611,11 @@
   }
   .rec-row-actions {
     width: 100%;
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+  .rec-row-actions .mcp-signin-row {
+    justify-content: flex-start;
   }
 }
 @media (pointer: coarse) {

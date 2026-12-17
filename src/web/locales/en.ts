@@ -3184,7 +3184,7 @@ export const en: Messages = {
   homeScreen: {
     title: 'Open on another device',
     installHeading: 'Add to Home Screen',
-    platform: 'Choose a phone platform',
+    platform: 'Choose a device platform',
     ios: {
       menu: 'Tap Share in Safari',
       menuHint:
@@ -3198,42 +3198,42 @@ export const en: Messages = {
       launchHint:
         'Tap the Harness Relay icon with three colored dots on your Home Screen. If it asks you to sign in, get a fresh code from your computer.',
       notify:
-        'On iOS 16.4 or later, open Harness Relay from its Home Screen icon for Lock Screen notifications. In Settings → Notifications, turn on Show notifications, tap Allow, then Send a test notification.',
+        'On iOS / iPadOS 16.4 or later, open Harness Relay from its Home Screen icon for Lock Screen notifications. In Settings → Notifications, turn on Show notifications, tap Allow, then Send a test notification.',
     },
     android: {
       menu: 'Open the Chrome menu',
       menuHint: 'Open your paired Harness Relay site in Chrome. Tap the three vertical dots to the right of the address bar.',
       action: 'Install and create shortcut',
-      install: 'Install on your phone',
+      install: 'Install on your device',
       installHint:
         'Choose Install and create shortcut, then Install. Some Chrome versions call the menu item Add to Home screen or Install app.',
       confirm: 'Install',
       launch: 'Open from the icon',
       launchHint: 'Tap the Harness Relay icon with three colored dots on the Home screen or in the app drawer.',
       notify:
-        'On the phone, open Settings → Notifications in Harness Relay. Turn on Show notifications, allow Chrome or the web app to send them, then tap Send a test notification.',
+        'On your device, open Settings → Notifications in Harness Relay. Turn on Show notifications, allow Chrome or the web app to send them, then tap Send a test notification.',
     },
-    notifications: 'Phone notifications',
-    openNotifications: 'Open notification settings on this phone',
+    notifications: 'Device notifications',
+    openNotifications: 'Open notification settings on this device',
   },
   browsers: {
-    phoneTitle: { unpaired: 'Open on another device', paired: 'Phone paired', online: 'Phone connected', unknown: 'Phone connection' },
+    phoneTitle: { unpaired: 'Open on another device', paired: 'Device paired', online: 'Device connected', unknown: 'Device connection' },
     phoneDetail: {
-      unpaired: 'Scan a code to use this computer from your phone.',
-      paired: 'Open Harness Relay on your phone to reconnect.',
-      online: 'Harness Relay is open on your phone.',
-      unknown: 'Open phone pairing settings.',
+      unpaired: 'Scan a code or paste a link to use this computer from another device.',
+      paired: 'Open Harness Relay on another device to reconnect.',
+      online: 'Harness Relay is open on another device.',
+      unknown: 'Open device pairing settings.',
     },
     localLink: 'Link for this computer',
     expired: 'The sign-in code expired. Click “Sign in another device” for a new one.',
-    install: 'Need Tailscale on your phone?',
+    install: 'Need Tailscale on your other device?',
     setup:
-      'Scan the download code with the phone camera, or open the download page on this computer. Install Tailscale on both devices, sign in to the same Tailscale account and allow the VPN connection on the phone.',
+      'Scan the download code, or open the download page on this computer. Install Tailscale on both devices, sign in to the same Tailscale account, and allow the VPN connection.',
     download: 'Open the official Tailscale download page',
-    ready: 'Once the phone is connected to Tailscale, use the button below to create a one-time sign-in code.',
+    ready: 'Once your other device is connected to Tailscale, use the button below to create a one-time sign-in code.',
     scan: 'Scan to sign in to Harness Relay',
     local:
-      'For a phone sign-in QR code, choose Share with your phone in the desktop app, or, with npm start, enable Tailscale Serve and add the shared hostname to RELAY_ALLOWED_HOSTS. You can also enter the code below on the phone’s sign-in page.',
+      'For a sign-in QR code, choose Share with your phone (Tailscale)… in the desktop app, or, with npm start, enable Tailscale Serve and add the shared hostname to RELAY_ALLOWED_HOSTS. You can also enter the code below on the other device’s sign-in page.',
     title: 'Signed-in browsers',
     hint: 'The browsers that can drive Harness Relay, the latest used first. Sign out the ones you no longer use.',
     current: 'this browser',
@@ -3242,7 +3242,7 @@ export const en: Messages = {
     confirmCurrent: 'Sign this browser out? It will need a new code to sign in again.',
     confirm: (label) => `Sign out "${label}"?`,
     add: 'Sign in another device',
-    codeHint: (until) => `Scan the sign-in code or type it on your phone. It works once, until ${until}.`,
+    codeHint: (until) => `Scan the sign-in code or type it on your other device. It works once, until ${until}.`,
     link: 'Link:',
   },
 
@@ -3748,12 +3748,36 @@ export const en: Messages = {
       resetConfirmAction: 'Confirm reset',
       resetting: 'Resetting…',
       resetDone: 'Restored to built-in default',
+      scriptTab: 'Sandboxed script',
+      scriptGuard:
+        'Zero-dependency Node.js 24 offline script · No network · Runs only in Harness Relay’s sandbox while its SHA-256 pin holds and only when you click run.',
+      scriptDocsLabel: 'What are fixed commands?',
+      scriptDocsUrl: 'https://harnessrelay.app/docs/permissions/#secrets',
+      scriptFolderLabel: 'Target working folder',
+      scriptFolderPlaceholder: '/path/to/your/workspace',
+      scriptAddedBadge: 'Added as fixed command',
+      scriptNotAddedBadge: 'Not added yet',
+      saveFixedCommand: 'Save as fixed command',
+      savingFixedCommand: 'Saving…',
+      removeFixedCommand: 'Remove fixed command',
+      removingFixedCommand: 'Removing…',
+      savedFixedCommand: (name: string) =>
+        `Saved "${name}" as a fixed command and locked its code checksum — if the file changes later, Harness Relay blocks execution until you approve the diff (Settings → Advanced → Secrets and commands).`,
+      removedFixedCommand: (name: string) => `Removed fixed command "${name}" from this folder.`,
+      formatProblems: {
+        empty: 'SKILL.md cannot be empty.',
+        frontmatter: 'SKILL.md must begin with YAML frontmatter wrapped in --- lines.',
+        name: 'Frontmatter must include a non-empty name: field.',
+        nameFormat: 'Frontmatter name: may only use letters, digits, dots, hyphens, and underscores (max 100 chars).',
+        description: 'Frontmatter must include a non-empty description: field so agents know when to use this skill.',
+        body: 'SKILL.md must include instructions below the closing --- frontmatter line.',
+      },
     },
     recommendations: {
       title: 'Recommended scenario kits',
       hint: 'Pick a workflow to apply vetted offline skills, official HTTPS MCP servers, and built-in apps to your tool library. Applied items default to on-demand so they cost zero tokens on unrelated chats, never auto-upgrade, and remain fully customizable alongside your own tools.',
       safetyNote:
-        'Security guarantee: only audited Markdown offline skills, official first-party HTTPS MCPs, and built-in sandboxed apps. Never auto-upgraded and never overwrites skills you customize.',
+        'Security guarantee: only audited Markdown offline skills (with optional zero-network SHA-256 locked scripts), official first-party HTTPS MCPs, official local CLIs (never auto-installed; one-click installs stay isolated in Relay’s private folder), and built-in sandboxed apps. Never auto-upgraded and never overwrites skills you customize.',
       appliedCount: (applied, total) => `${applied}/${total} applied`,
       kitPickerLabel: 'Workflow scenario',
       kitOption: (name, count) => `${name} (${count})`,
@@ -3788,13 +3812,21 @@ export const en: Messages = {
         skill: 'Skill',
         mcp: 'MCP',
         relay: 'Built-in app',
+        cli: 'Official CLI',
       },
+      scriptBadge: 'Sandboxed script',
+      cliManagedBadge: 'Managed by Harness Relay',
+      cliInstalledNotice: (name: string, version: string) =>
+        `Installed ${name} ${version} into Harness Relay’s private CLI folder (system PATH untouched).`,
+      cliRemovedNotice: (name: string) => `Removed Harness Relay’s managed copy of ${name}.`,
       trust: {
         offlineSkill: 'Offline skill · Harness Relay first-party · no auto-upgrade',
         offlineSkillAdapted: (repo, license) => `Offline skill · adapted from ${repo} (${license}) · no auto-upgrade`,
         readOnlyHttps: (by) => `${by} official read-only HTTPS`,
         oauthHttps: (by) => `${by} official OAuth HTTPS`,
         localTool: 'Built-in sandboxed app',
+        officialCliSandboxOk: (by) => `${by} official CLI · runs offline in sandbox · never auto-installed`,
+        officialCliDevice: (by) => `${by} official CLI · device/daemon tool (use via Fixed command or Full access) · never auto-installed`,
       },
       status: {
         'not-applied': 'Not applied',
@@ -3802,6 +3834,8 @@ export const en: Messages = {
         always: 'Always on',
         'needs-signin': 'Sign in needed',
         'needs-connection': 'Connect needed',
+        installed: 'Installed',
+        'not-installed': 'Not installed',
         disabled: 'Disabled',
       },
       actions: {
@@ -3815,6 +3849,12 @@ export const en: Messages = {
         reEnable: 'Re-enable',
         connectInApps: 'Connect below',
         signIn: 'Sign in',
+        officialDocs: 'Official install guide',
+        installCommand: 'Install:',
+        installCli: 'Install',
+        installingCli: 'Installing…',
+        removeCli: 'Remove',
+        removingCli: 'Removing…',
       },
       resultSummary: (applied, needsSignIn, needsConnection) => {
         const parts: string[] = [];
@@ -4262,6 +4302,26 @@ export const en: Messages = {
           description:
             'Official OAuth HTTPS MCP for style-consistent game art, textures, sprites, skyboxes, and 3D assets (uses account credits; confirm before running jobs).',
         },
+        'mcp:expo': {
+          name: 'Expo (EAS Mobile)',
+          description:
+            'Official OAuth HTTPS MCP for iOS/Android EAS builds, TestFlight & Play Store publishing workflows, and mobile diagnostics (not outbox-gated; confirm before triggering builds).',
+        },
+        'mcp:browserstack': {
+          name: 'BrowserStack',
+          description:
+            'Official OAuth HTTPS MCP for real iOS & Android device debugging, app test runs, screenshots, and device logs (uses BrowserStack OAuth permissions).',
+        },
+        'mcp:revenuecat': {
+          name: 'RevenueCat',
+          description:
+            'Official OAuth HTTPS MCP for inspecting iOS App Store & Google Play subscriptions, in-app purchases, and entitlements (not outbox-gated).',
+        },
+        'mcp:launchdarkly': {
+          name: 'LaunchDarkly',
+          description:
+            'Official OAuth HTTPS MCP for mobile/web feature flags and staged rollouts (not outbox-gated; confirm before toggling live flags).',
+        },
         'relay:github': {
           name: 'GitHub (built-in)',
           description: 'List recent pull requests in the repository via your local gh CLI.',
@@ -4293,6 +4353,50 @@ export const en: Messages = {
         'relay:teams': {
           name: 'Microsoft Teams (built-in)',
           description: 'Read channels and chats; outbound posts always wait in the outbox for explicit confirmation.',
+        },
+        'cli:gh': {
+          name: 'GitHub CLI (gh)',
+          description: 'Official GitHub CLI for PRs, issues, releases, and GitHub Actions logs.',
+        },
+        'cli:eas': {
+          name: 'Expo EAS CLI (eas)',
+          description: 'Official Expo CLI for iOS/Android cloud builds, OTA updates, and App Store / Google Play submissions.',
+        },
+        'cli:xcrun': {
+          name: 'Apple Xcode CLI (xcrun / simctl)',
+          description: 'Official macOS Xcode command-line tools for iOS/macOS builds, tests, and simulator debugging.',
+        },
+        'cli:adb': {
+          name: 'Android Debug Bridge (adb)',
+          description: 'Official Google Android SDK tool for device/emulator logcat, APK installs, and native debugging.',
+        },
+        'cli:firebase': {
+          name: 'Firebase CLI (firebase)',
+          description: 'Official Google Firebase CLI for emulators, App Distribution, Crashlytics, and deployments.',
+        },
+        'cli:docker': {
+          name: 'Docker CLI (docker)',
+          description: 'Official Docker CLI for building containers, local services, and live App Previews.',
+        },
+        'cli:duckdb': {
+          name: 'DuckDB CLI (duckdb)',
+          description: 'Official offline SQL analytics engine for querying local CSV, Parquet, and JSON datasets.',
+        },
+        'cli:ffmpeg': {
+          name: 'FFmpeg CLI (ffmpeg)',
+          description: 'Official media toolkit for offline video cutting, transcoding, audio normalization, and frame grabs.',
+        },
+        'cli:blender': {
+          name: 'Blender CLI (blender)',
+          description: 'Official Blender CLI for headless 3D inspection, baking, and glTF/FBX/USD asset export.',
+        },
+        'cli:godot': {
+          name: 'Godot CLI (godot)',
+          description: 'Official Godot Engine CLI for headless scene checks, tests, and automated game exports.',
+        },
+        'cli:pandoc': {
+          name: 'Pandoc CLI (pandoc)',
+          description: 'Official document converter for offline Markdown, DOCX, PDF, LaTeX, and slide conversions.',
         },
       },
     },
@@ -5867,18 +5971,18 @@ export const en: Messages = {
         body: 'Inspect interactive views, SVGs, diagrams, and live app previews beside the chat. Switch versions, edit live, or pick any region to tag a member — open previews refresh automatically.',
       },
       {
-        title: 'Projects',
-        body: 'Choose New project in New chat’s menu or Make it a project in a group’s ⋯. Track verified cards, set a project budget, and handle requests from members.',
-      },
-      {
         title: 'Automations',
         body: 'Give the team a task on a schedule, or when something happens: a new mail, a pull request and more. Add a soft budget limit in More settings to cap unattended spend.',
         action: 'New automation',
       },
       {
-        title: 'Direct from your phone',
-        body: 'Hand out tasks and approve requests from your phone, while the members keep running on this computer.',
-        action: 'Direct from your phone',
+        title: 'Projects',
+        body: 'Choose New project in New chat’s menu or Make it a project in a group’s ⋯. Track verified cards, set a project budget, and handle requests from members.',
+      },
+      {
+        title: 'Connect other devices',
+        body: 'Hand out tasks and approve requests from any other device, while the members keep running on this computer.',
+        action: 'Open on another device',
       },
       {
         title: 'Computer',

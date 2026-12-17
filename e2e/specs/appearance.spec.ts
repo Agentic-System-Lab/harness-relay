@@ -112,9 +112,9 @@ test.describe('the guided tour', () => {
     await expect(shown(page)).toHaveText('Automations');
     await expect(listed(page, 'Automations')).toHaveAttribute('aria-current', 'step');
     await expect(checked(page)).toHaveText([titles[0], titles[1], 'Automations']);
-    // The arrow keys step too (Automations comes before Direct from your phone).
+    // The arrow keys step too (Automations comes before Projects).
     await page.keyboard.press('ArrowRight');
-    await expect(shown(page)).toHaveText('Direct from your phone');
+    await expect(shown(page)).toHaveText('Projects');
     await page.keyboard.press('ArrowLeft');
     await expect(shown(page)).toHaveText('Automations');
 
@@ -311,8 +311,8 @@ test.describe('the guided tour', () => {
 
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     await replayTour(page);
-    await listed(page, 'Direct from your phone').click();
-    await tour(page).getByRole('link', { name: 'Direct from your phone' }).click();
+    await listed(page, 'Connect other devices').click();
+    await tour(page).getByRole('link', { name: 'Open on another device' }).click();
     await expect(tour(page)).toBeHidden();
     await expect(page).toHaveURL(/#\/settings\/home-screen$/);
     await expect(page.locator('#settings-home-screen')).toBeInViewport();

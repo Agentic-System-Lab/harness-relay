@@ -169,16 +169,16 @@ test('the desktop home links to pairing and follows a phone opening, closing, an
     const guide = tab.locator('#settings-home-screen');
     await expect(guide.getByRole('button', { name: 'Android · Chrome' })).toHaveAttribute('aria-pressed', 'true');
     await expect(guide.locator('.guide-steps li')).toHaveCount(3);
-    await guide.getByRole('button', { name: 'iPhone · Safari' }).click();
+    await guide.getByRole('button', { name: 'iOS/iPadOS · Safari' }).click();
     await expect(guide.locator('li').first()).toContainText(/Safari/);
     await expect(guide.locator('li').nth(1)).toContainText(/Open as Web App/i);
     await guide.locator('a[href="#/settings/notifications"]').click();
     await expect(tab.locator('#settings-notifications .section-title')).toBeInViewport();
-    await expect(card.getByRole('heading', { name: 'Phone connected' })).toBeVisible();
+    await expect(card.getByRole('heading', { name: 'Device connected' })).toBeVisible();
     await page.goto(relay.base + '/#/');
-    await expect(home).toContainText('Phone connected');
+    await expect(home).toContainText('Device connected');
     await tab.close();
-    await expect(home).toContainText('Phone paired', { timeout: 20_000 });
+    await expect(home).toContainText('Device paired', { timeout: 20_000 });
     await home.click();
     page.once('dialog', (d) => d.accept());
     await openSettingsCategory(page, 'Advanced');
@@ -258,7 +258,7 @@ test.describe('on a phone', () => {
     await expect(page.locator('#settings-browsers').getByRole('button', { name: 'Sign in another device' })).toHaveCount(0);
     await card.locator('.guide-pairing > summary').click();
     await card.locator('.phone-setup summary').click();
-    await expect(card.getByRole('img', { name: 'Need Tailscale on your phone?' })).toBeVisible();
+    await expect(card.getByRole('img', { name: 'Need Tailscale on your other device?' })).toBeVisible();
     await expect(card.getByRole('link', { name: /official Tailscale/ })).toHaveAttribute('href', 'https://tailscale.com/download');
     await expect(card.locator('.browsers-code')).toHaveCount(0);
     // Stand in for the desktop's Serve address, retaining the actual code from the server.

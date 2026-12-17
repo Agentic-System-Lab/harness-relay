@@ -231,7 +231,7 @@ export function recommendationsForLead(view: RecommendationsView): CatalogPrompt
   const out: CatalogPromptItem[] = [];
   for (const item of view.items) {
     const spec = recommendedToolById(item.id);
-    if (!spec) continue;
+    if (!spec || spec.kind === 'cli') continue;
     const applied = item.status === 'on-demand' || item.status === 'always' || item.status === 'needs-signin';
     const disabled = item.status === 'disabled';
     if (!canProposeRecommendation(true, applied, disabled)) continue;

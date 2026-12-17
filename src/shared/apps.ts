@@ -37,6 +37,10 @@ export const APP_SERVERS = {
   tripo3d: 'https://msapi.tripo3d.ai/mcp',
   spline: 'https://mcp.spline.design/mcp',
   scenario: 'https://mcp.scenario.com/mcp',
+  expo: 'https://mcp.expo.dev/mcp',
+  browserstack: 'https://mcp.browserstack.com/mcp',
+  revenuecat: 'https://mcp.revenuecat.ai/mcp',
+  launchdarkly: 'https://mcp.launchdarkly.com/mcp',
 } as const;
 
 /** Recognize the official Slack host even when a user types a different path or adds a trailing slash. */

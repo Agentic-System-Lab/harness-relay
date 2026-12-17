@@ -16,7 +16,10 @@ import { appProblems, changedPreviewTarget, detectPreviewTarget, previewAddress,
 import { AppPublisher } from './publish';
 import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
 import { HANDOFF_LIMITS, LEAD_SKILL_AGENT_ID, SKILL_MENU_LIMITS, STOP_HELD, nativeItemsFor, nativeOffFor } from '../shared/types';
-import { dropPin } from './fixedCommands';
+import { commandFiles, dropPin, takePin } from './fixedCommands';
+import { RECOMMENDED_SCRIPT_CONTENTS, materializeRecommendedScript } from './recommendedScripts';
+import { createRecommendedCliManager, isManagedCliSlug, type RecommendedCliManager } from './recommendedCliInstall';
+import { canInstallRecommendedCli, canRemoveRecommendedCli, recommendedToolById } from '../shared/recommendedTools';
 import { aboutInfo, relayVersion } from './about';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
@@ -260,6 +263,8 @@ export interface AppDeps {
   meetings?: MeetingService;
   /** Installs and removes the CLIs from Settings; created when not given (it does nothing until asked). */
   clis?: CliInstaller;
+  /** Isolated one-click installer/remover for recommended official CLIs; created when not given. */
+  recommendedCli?: RecommendedCliManager;
   /** What the agents' sandboxes need that is missing here, and installing it; created when not given. */
   sandboxSetup?: SandboxSetup;
   gitInstall?: GitInstall;
@@ -431,6 +436,7 @@ export function createApp({
   decisionManager = new DecisionModelManager(),
   meetings = new MeetingService(store.database, voice, hub),
   clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }),
+  recommendedCli = createRecommendedCliManager(),
   sandboxSetup = new SandboxSetup({ changed: () => providers.invalidate() }),
   gitInstall = new GitInstall(sandboxSetup.linux, {}, clis),
   appDependencies = commonAppDependencies(sandboxSetup.linux, () => Boolean(settings.tools.browserStatus().using), clis),
@@ -1152,7 +1158,11 @@ export function createApp({
     });
   };
 
-  app.get('/api/tools/recommendations', async (c) => c.json(settings.tools.recommendationsView(await recommendationReadiness())));
+  const cliProbe = (slug: string, binary: string) => recommendedCli.probe(slug, binary);
+
+  app.get('/api/tools/recommendations', async (c) =>
+    c.json(settings.tools.recommendationsView(await recommendationReadiness(), undefined, cliProbe)),
+  );
 
   app.get('/api/tools/recommendations/preview', (c) => {
     const itemId = c.req.query('itemId') ?? '';
@@ -1180,19 +1190,106 @@ export function createApp({
 
   app.post('/api/tools/recommendations/apply', async (c) => {
     const req = validateRecommendationApply(await body<unknown>(c));
-    return c.json(settings.tools.applyRecommendations(req, await recommendationReadiness()));
+    return c.json(settings.tools.applyRecommendations(req, await recommendationReadiness(), cliProbe));
   });
 
   app.post('/api/tools/recommendations/disable', async (c) => {
     const req = validateRecommendationDisable(await body<unknown>(c));
     const library = settings.tools.setRecommendationDisabled(req.itemId, req.disabled);
-    return c.json({ library, recommendations: settings.tools.recommendationsView(await recommendationReadiness()) });
+    return c.json({ library, recommendations: settings.tools.recommendationsView(await recommendationReadiness(), undefined, cliProbe) });
   });
 
   app.post('/api/tools/recommendations/remove', async (c) => {
     const itemIds = validateRecommendationRemove(await body<unknown>(c));
     const library = settings.tools.removeRecommendations(itemIds);
-    return c.json({ library, recommendations: settings.tools.recommendationsView(await recommendationReadiness()) });
+    return c.json({ library, recommendations: settings.tools.recommendationsView(await recommendationReadiness(), undefined, cliProbe) });
+  });
+
+  // One-click isolated install / remove for verified recommended official CLIs (never auto-installed).
+  app.post('/api/tools/recommendations/cli/install', async (c) => {
+    const raw = await body<{ itemId?: unknown }>(c);
+    const itemId = typeof raw.itemId === 'string' ? raw.itemId.trim() : '';
+    const spec = recommendedToolById(itemId);
+    const disabled = settings.tools.disabledRecommendations().includes(itemId);
+    const allowed = canInstallRecommendedCli(
+      Boolean(spec),
+      spec?.kind === 'cli',
+      Boolean(spec && spec.kind === 'cli' && isManagedCliSlug(spec.slug)),
+      true,
+      disabled,
+    );
+    if (!allowed || !spec || spec.kind !== 'cli') {
+      throw new HttpError(400, t().invalidField('itemId'));
+    }
+    try {
+      const installed = await recommendedCli.install(spec.slug);
+      return c.json({
+        installed,
+        recommendations: settings.tools.recommendationsView(await recommendationReadiness(), undefined, cliProbe),
+      });
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, (err as Error).message);
+    }
+  });
+
+  app.post('/api/tools/recommendations/cli/remove', async (c) => {
+    const raw = await body<{ itemId?: unknown }>(c);
+    const itemId = typeof raw.itemId === 'string' ? raw.itemId.trim() : '';
+    const spec = recommendedToolById(itemId);
+    const probe = spec && spec.kind === 'cli' ? recommendedCli.probe(spec.slug, spec.binary) : undefined;
+    const allowed = canRemoveRecommendedCli(Boolean(spec), spec?.kind === 'cli', Boolean(probe?.managed), true);
+    if (!allowed || !spec || spec.kind !== 'cli') {
+      throw new HttpError(400, t().invalidField('itemId'));
+    }
+    try {
+      const removed = await recommendedCli.remove(spec.slug);
+      return c.json({
+        removed,
+        recommendations: settings.tools.recommendationsView(await recommendationReadiness(), undefined, cliProbe),
+      });
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(400, (err as Error).message);
+    }
+  });
+
+  // Scheme A: Explicitly materialize a bundled offline skill script and pin it as a sandboxed Fixed Command.
+  app.post('/api/tools/recommendations/command', async (c) => {
+    const raw = await body<{ itemId?: unknown; folder?: unknown }>(c);
+    const itemId = typeof raw.itemId === 'string' ? raw.itemId.trim() : '';
+    const folder = typeof raw.folder === 'string' ? raw.folder.trim() : '';
+    const spec = recommendedToolById(itemId);
+    if (!spec || spec.kind !== 'skill' || !spec.commandTemplate) {
+      throw new HttpError(400, t().invalidField('itemId'));
+    }
+    if (!folder) throw new HttpError(400, t().invalidField('folder'));
+    const expandedFolder = expandPath(folder);
+    refuseRelayFolder({ permission: 'edit', cwd: expandedFolder });
+    const tpl = spec.commandTemplate;
+    if (tpl.hosts.length > 0 || tpl.secrets.length > 0) {
+      throw new HttpError(400, t().invalidField('itemId'));
+    }
+    const scriptEntry = RECOMMENDED_SCRIPT_CONTENTS[tpl.fileName];
+    if (!scriptEntry) throw new HttpError(404, t().skillMissing);
+    let materialized: { folder: string; scriptPath: string; created: boolean };
+    try {
+      materialized = materializeRecommendedScript(tpl.fileName, expandedFolder);
+    } catch (err) {
+      throw new HttpError(400, (err as Error).message);
+    }
+    const proposal = {
+      name: tpl.name,
+      run: tpl.command,
+      secrets: [] as string[],
+      hosts: [] as string[],
+    };
+    const id = settings.handoffs.commandId(materialized.folder, proposal.name);
+    const old = settings.handoffs.pin(id);
+    const pin = await takePin(materialized.folder, id, commandFiles(proposal, materialized.folder));
+    const command = settings.handoffs.saveCommand(materialized.folder, id, proposal, pin);
+    await dropPin(id, old, pin);
+    return c.json({ command, scriptPath: materialized.scriptPath, created: materialized.created });
   });
 
   // Long-term memory (src/server/memory.ts): every change answers with the whole view, as Settings shows it.

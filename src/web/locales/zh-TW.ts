@@ -3241,7 +3241,7 @@ export const zhTW = {
   homeScreen: {
     title: '在其他裝置打開',
     installHeading: '加入主畫面',
-    platform: '選擇手機系統',
+    platform: '選擇裝置系統',
     ios: {
       menu: '在 Safari 點「分享」',
       menuHint: '用 Safari 打開已配對的 Harness Relay，點方框向上箭頭。若網址列旁只有選單，先點選單，再選「分享」。',
@@ -3252,40 +3252,40 @@ export const zhTW = {
       launch: '從主畫面開啟',
       launchHint: '回到主畫面，點三個彩色圓點的 Harness Relay 圖示。若出現登入畫面，從電腦取得新的登入碼。',
       notify:
-        '要收鎖屏通知，請用 iOS 16.4 以上，從主畫面圖示打開 Harness Relay。在「設定 → 通知」開啟「顯示系統通知」，點「允許」，再按「傳送測試通知」。',
+        '要收鎖屏通知，請用 iOS / iPadOS 16.4 以上，從主畫面圖示打開 Harness Relay。在「設定 → 通知」開啟「顯示系統通知」，點「允許」，再按「傳送測試通知」。',
     },
     android: {
       menu: '打開 Chrome 選單',
       menuHint: '用 Chrome 打開已配對的 Harness Relay，點網址列右側的直排三點。',
       action: '安裝並建立捷徑',
-      install: '安裝到手機',
+      install: '安裝到裝置',
       installHint: '選「安裝並建立捷徑」，再點「安裝」。部分版本的選項叫「加到主畫面」或「安裝應用程式」。',
       confirm: '安裝',
       launch: '從圖示開啟',
       launchHint: '回到主畫面或應用程式清單，點三個彩色圓點的 Harness Relay 圖示。',
       notify:
-        '要收通知，在手機的 Harness Relay「設定 → 通知」開啟「顯示系統通知」，允許 Chrome 或網頁 App 傳送通知，再按「傳送測試通知」。',
+        '要收通知，在該裝置的 Harness Relay「設定 → 通知」開啟「顯示系統通知」，允許 Chrome 或網頁 App 傳送通知，再按「傳送測試通知」。',
     },
-    notifications: '手機通知',
-    openNotifications: '開啟這台手機的通知設定',
+    notifications: '裝置通知',
+    openNotifications: '開啟這台裝置的通知設定',
   },
   browsers: {
-    phoneTitle: { unpaired: '在其他裝置打開', paired: '手機已配對', online: '手機已連線', unknown: '手機連線' },
+    phoneTitle: { unpaired: '在其他裝置打開', paired: '裝置已配對', online: '裝置已連線', unknown: '裝置連線' },
     phoneDetail: {
-      unpaired: '掃碼就能用手機連回這台電腦，繼續對話。',
-      paired: '在手機上開啟 Harness Relay 即可重新連線。',
-      online: '手機正在開啟 Harness Relay。',
-      unknown: '開啟手機配對設定。',
+      unpaired: '掃碼或輸入代碼就能從其他裝置連回這台電腦，繼續對話。',
+      paired: '在其他裝置上開啟 Harness Relay 即可重新連線。',
+      online: '其他裝置正在開啟 Harness Relay。',
+      unknown: '開啟其他裝置配對設定。',
     },
     localLink: '在這台電腦上使用的連結',
     expired: '登入碼已過期，請按「讓另一個裝置登入」取得新碼。',
-    install: '手機還沒安裝 Tailscale？',
-    setup: '用手機相機掃描下載碼，或在這台電腦開啟下載頁。兩端安裝後登入同一個 Tailscale 帳號，並在手機允許 VPN 連線。',
+    install: '其他裝置還沒安裝 Tailscale？',
+    setup: '用相機掃描下載碼，或在這台電腦開啟下載頁。兩端安裝後登入同一個 Tailscale 帳號，並在該裝置允許 VPN 連線。',
     download: '開啟 Tailscale 官方下載頁',
-    ready: '手機連上 Tailscale 後，按下方按鈕產生一次性登入碼。',
+    ready: '另一台裝置連上 Tailscale 後，按下方按鈕產生一次性登入碼。',
     scan: '掃描此碼登入 Harness Relay',
     local:
-      '要顯示手機登入 QR code，請在桌面 App 選「分享到手機」，使用 npm start 時，請確認已啟用 Tailscale Serve，並將分享名稱加入 RELAY_ALLOWED_HOSTS。也可以在手機上的登入頁手動輸入下方代碼。',
+      '要顯示登入 QR code，請在桌面 App 選「分享到手機（Tailscale）…」，使用 npm start 時，請確認已啟用 Tailscale Serve，並將分享名稱加入 RELAY_ALLOWED_HOSTS。也可以在其他裝置的登入頁手動輸入下方代碼。',
     title: '已登入的瀏覽器',
     hint: '能操作 Harness Relay 的瀏覽器，最近使用的在前。不再使用的請登出。',
     current: '這個瀏覽器',
@@ -3294,7 +3294,7 @@ export const zhTW = {
     confirmCurrent: '要登出這個瀏覽器嗎？之後需要新的代碼才能再登入。',
     confirm: (label: string) => `要登出「${label}」嗎？`,
     add: '讓另一個裝置登入',
-    codeHint: (until: string) => `用手機掃描登入碼，或在手機登入頁輸入下方代碼。代碼可用一次，有效至 ${until}。`,
+    codeHint: (until: string) => `掃描登入碼，或在其他裝置的登入頁輸入下方代碼。代碼可用一次，有效至 ${until}。`,
     link: '連結：',
   },
 
@@ -3804,11 +3804,35 @@ export const zhTW = {
       resetConfirmAction: '確認還原',
       resetting: '還原中…',
       resetDone: '已還原為內建預設',
+      scriptTab: '沙盒驗證腳本',
+      scriptGuard: '零外部相依 Node.js 24 離線腳本・無網路存取・僅在雜湊鎖定（SHA-256）有效且由你主動點擊時，於 Harness Relay 沙盒中執行。',
+      scriptDocsLabel: '什麼是固定指令？',
+      scriptDocsUrl: 'https://harnessrelay.app/zh-TW/docs/permissions/#secrets',
+      scriptFolderLabel: '目標工作資料夾',
+      scriptFolderPlaceholder: '/path/to/your/workspace',
+      scriptAddedBadge: '已加入固定指令',
+      scriptNotAddedBadge: '尚未加入',
+      saveFixedCommand: '加入固定指令',
+      savingFixedCommand: '儲存中…',
+      removeFixedCommand: '移除固定指令',
+      removingFixedCommand: '移除中…',
+      savedFixedCommand: (name: string) =>
+        `已將「${name}」加入此資料夾的固定指令並鎖定程式碼指紋（日後檔案若有異動會暫停執行，直到你核對差異並重新核准；可在「設定 → 進階 → 密鑰與指令」管理）。`,
+      removedFixedCommand: (name: string) => `已從此資料夾移除固定指令「${name}」。`,
+      formatProblems: {
+        empty: 'SKILL.md 內容不能為空。',
+        frontmatter: 'SKILL.md 開頭必須包含以 --- 包住的 YAML frontmatter 區塊。',
+        name: 'Frontmatter 必須包含非空的 name: 欄位。',
+        nameFormat: 'Frontmatter 的 name: 只能包含英數字、點、連字號與底線（最多 100 字元）。',
+        description: 'Frontmatter 必須包含非空的 description: 欄位，讓成員知道何時應觸發此技能。',
+        body: 'Frontmatter 結尾的 --- 下方必須包含技能操作說明內容。',
+      },
     },
     recommendations: {
       title: '推薦情境工具包',
       hint: '依照不同工作情境挑選精選技能、官方 HTTPS MCP 與內建應用程式，一鍵套用進工具庫；預設採「按需自動掛載」省下無關對話的 token。所有技能皆隨 App 離線打包且不自動升版，你也能隨時停用、編輯或像平常一樣手動客製化自己的工具。',
-      safetyNote: '安全原則：只收錄純 Markdown 離線技能、官方第一方 HTTPS MCP 與內建沙盒工具；套用後不自動升版、不覆蓋你編輯過的技能檔案。',
+      safetyNote:
+        '安全原則：只收錄純 Markdown 離線技能（可選無網路 SHA-256 鎖定腳本）、官方第一方 HTTPS MCP、官方本機 CLI（絕不自動安裝；一鍵安裝隔離於專用資料夾且不改動系統 PATH）與內建沙盒工具；套用後不自動升版、不覆蓋你編輯過的技能檔案。',
       appliedCount: (applied: number, total: number) => `${applied}/${total} 已套用`,
       kitPickerLabel: '選擇工作情境',
       kitOption: (name: string, count: string) => `${name}（${count}）`,
@@ -3841,13 +3865,20 @@ export const zhTW = {
         skill: '技能',
         mcp: 'MCP',
         relay: '內建工具',
+        cli: '官方 CLI',
       },
+      scriptBadge: '附沙盒腳本',
+      cliManagedBadge: '由 Harness Relay 安裝',
+      cliInstalledNotice: (name: string, version: string) => `已將 ${name} ${version} 安裝至 Harness Relay 專用資料夾（不改動系統 PATH）。`,
+      cliRemovedNotice: (name: string) => `已移除 Harness Relay 專用資料夾中的 ${name}。`,
       trust: {
         offlineSkill: '離線技能・Harness Relay 原創・不自動升版',
         offlineSkillAdapted: (repo: string, license: string) => `離線技能・改編自 ${repo} (${license})・不自動升版`,
         readOnlyHttps: (by: string) => `${by} 官方唯讀 HTTPS`,
         oauthHttps: (by: string) => `${by} 官方 OAuth HTTPS`,
         localTool: '本機內建沙盒工具',
+        officialCliSandboxOk: (by: string) => `${by} 官方 CLI・可於沙盒離線執行・絕不自動安裝`,
+        officialCliDevice: (by: string) => `${by} 官方 CLI・需透過固定指令或完全存取（存取本機裝置／Daemon）・絕不自動安裝`,
       },
       status: {
         'not-applied': '尚未套用',
@@ -3855,6 +3886,8 @@ export const zhTW = {
         always: '常駐啟用',
         'needs-signin': '需完成登入',
         'needs-connection': '需先連線',
+        installed: '已安裝',
+        'not-installed': '尚未安裝',
         disabled: '已停用推薦',
       },
       actions: {
@@ -3868,6 +3901,12 @@ export const zhTW = {
         reEnable: '恢復推薦',
         connectInApps: '前往連線',
         signIn: '立即登入',
+        officialDocs: '官方安裝指南',
+        installCommand: '參考安裝指令：',
+        installCli: '一鍵安裝',
+        installingCli: '安裝中…',
+        removeCli: '移除',
+        removingCli: '移除中…',
       },
       resultSummary: (applied: number, needsSignIn: number, needsConnection: number) => {
         const parts: string[] = [];
@@ -4252,6 +4291,24 @@ export const zhTW = {
           name: 'Scenario',
           description: '官方 OAuth HTTPS MCP，生成風格一致的遊戲美術、貼圖、精靈圖、天空盒與 3D 資產（會消耗帳號額度；執行前請先確認）。',
         },
+        'mcp:expo': {
+          name: 'Expo（EAS 行動端建置與發佈）',
+          description:
+            '官方 OAuth HTTPS MCP，支援 iOS／Android 雲端建置、TestFlight 與 Play Store 發佈與除錯（不經 Outbox；觸發建置或上架前請確認）。',
+        },
+        'mcp:browserstack': {
+          name: 'BrowserStack（實機除錯）',
+          description: '官方 OAuth HTTPS MCP，檢視真實 iOS／Android 實機測試、截圖與裝置日誌（採 BrowserStack OAuth 權限）。',
+        },
+        'mcp:revenuecat': {
+          name: 'RevenueCat（App 內購與訂閱）',
+          description:
+            '官方 OAuth HTTPS MCP，查詢與除錯 App Store／Google Play 內購、訂閱方案與收據狀態（採 RevenueCat OAuth 權限，不經 Outbox）。',
+        },
+        'mcp:launchdarkly': {
+          name: 'LaunchDarkly（功能開關與灰度發佈）',
+          description: '官方 OAuth HTTPS MCP，管理行動端與網頁 Feature Flag 與漸進式發佈（不經 Outbox；切換線上開關前請確認）。',
+        },
         'relay:github': {
           name: 'GitHub（內建）',
           description: '透過本機 gh 列出專案近期的 Pull Request 清單。',
@@ -4283,6 +4340,50 @@ export const zhTW = {
         'relay:teams': {
           name: 'Microsoft Teams（內建）',
           description: '讀取頻道與聊天內容，外發訊息皆須在 Outbox 明確確認。',
+        },
+        'cli:gh': {
+          name: 'GitHub CLI（gh）',
+          description: 'GitHub 官方命令列工具，管理 PR、Issue、發佈版本與 GitHub Actions 日誌。',
+        },
+        'cli:eas': {
+          name: 'Expo EAS CLI（eas）',
+          description: 'Expo 官方 CLI，支援 iOS／Android 雲端建置、OTA 更新與雙平台上架流程。',
+        },
+        'cli:xcrun': {
+          name: 'Apple Xcode CLI（xcrun / simctl）',
+          description: 'Apple 官方 macOS 開發指令工具，支援 iOS／macOS 建置、測試與模擬器除錯。',
+        },
+        'cli:adb': {
+          name: 'Android Debug Bridge（adb）',
+          description: 'Google Android 官方除錯橋接工具，支援實機／模擬器 logcat、APK 安裝與原生除錯。',
+        },
+        'cli:firebase': {
+          name: 'Firebase CLI（firebase）',
+          description: 'Google Firebase 官方 CLI，支援本機模擬器、App Distribution、Crashlytics 與部署。',
+        },
+        'cli:docker': {
+          name: 'Docker CLI（docker）',
+          description: 'Docker 官方命令列工具，建置容器映像、啟動本機服務與即時應用程式預覽。',
+        },
+        'cli:duckdb': {
+          name: 'DuckDB CLI（duckdb）',
+          description: 'DuckDB 官方離線 SQL 分析引擎，不需上傳雲端即可高速查詢本機 CSV、Parquet 與 JSON。',
+        },
+        'cli:ffmpeg': {
+          name: 'FFmpeg CLI（ffmpeg）',
+          description: 'FFmpeg 官方影音處理工具，支援離線剪輯、轉檔、音量正規化與影格擷取。',
+        },
+        'cli:blender': {
+          name: 'Blender CLI（blender）',
+          description: 'Blender 官方無頭模式命令列，支援批次 3D 模型檢查、貼圖烘焙與 glTF／FBX／USD 匯出。',
+        },
+        'cli:godot': {
+          name: 'Godot CLI（godot）',
+          description: 'Godot 官方命令列工具，支援無頭場景檢查、腳本測試與自動化遊戲打包。',
+        },
+        'cli:pandoc': {
+          name: 'Pandoc CLI（pandoc）',
+          description: 'Pandoc 官方離線文件轉換工具，支援 Markdown、DOCX、PDF、LaTeX 與簡報互轉。',
         },
       },
     },
@@ -5822,18 +5923,18 @@ export const zhTW = {
         body: '在對話旁即時檢視互動畫面、向量圖、圖表與應用程式預覽。可切換版本、直接編輯並套用，或框選畫面區域標記成員修改；成員完成調整後，開著的預覽會自動更新。',
       },
       {
-        title: '專案',
-        body: '在「新對話」選單選「新專案」，或在群組的 ⋯ 選「轉成專案」。在專案裡追蹤已驗證卡片、設定專案預算，並在「待我處理」查看成員請求。',
-      },
-      {
         title: '自動任務',
         body: '定時執行，或在收到新郵件、有新的 pull request 等事情發生時，自動把任務交給團隊。在「更多設定」加上軟預算上限，即可為無人值守的執行設定花費界線。',
         action: '新自動任務',
       },
       {
-        title: '手機直連',
-        body: '在手機上交辦任務、核准請求，成員照樣在這台電腦上執行。',
-        action: '手機直連',
+        title: '專案',
+        body: '在「新對話」選單選「新專案」，或在群組的 ⋯ 選「轉成專案」。在專案裡追蹤已驗證卡片、設定專案預算，並在「待我處理」查看成員請求。',
+      },
+      {
+        title: '其他裝置直連',
+        body: '從其他裝置交辦任務、核准請求，成員照樣在這台電腦上執行。',
+        action: '其他裝置直連',
       },
       {
         title: '電腦',

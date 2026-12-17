@@ -25,7 +25,7 @@ export function HomeScreenGuide({ phone }: { phone: BrowserSessions['phone'] }) 
       </h4>
       <div className="guide-platforms" role="group" aria-label={t.platform}>
         <button type="button" aria-pressed={ios} onClick={() => setPlatform('ios')}>
-          iPhone · Safari
+          iOS/iPadOS · Safari
         </button>
         <button type="button" aria-pressed={!ios} onClick={() => setPlatform('android')}>
           Android · Chrome

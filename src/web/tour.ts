@@ -21,8 +21,8 @@ export const TOUR_STEPS = [
   { id: 'team', revision: 65 }, // replies as they come, Search modal quick-switch across active/new-reply/waiting chats, the Files panel, background jobs (their row)
   { id: 'replies', revision: 67, introduced: 47 }, // interactive cards & canvases, private side follow-ups (whole reply or selected text with history cues & share page), whoever answered alone answers next, skills picked with /, share through a reply, each stage's usage
   { id: 'previews', revision: 66, introduced: 66 }, // unified interactive views (HTML, SVG, Mermaid) and live App Previews: version history, live editing, Point & ask @member tagging, auto-refresh
-  { id: 'tasks', revision: 64, introduced: 55 }, // task groups: verified cards, project budget under Advanced settings, board and member requests
   { id: 'automations', revision: 64 }, // scheduled/event tasks and optional soft budget limits in More settings
+  { id: 'tasks', revision: 64, introduced: 55 }, // task groups: verified cards, project budget under Advanced settings, board and member requests
   { id: 'phone', revision: 23 },
   { id: 'computer', revision: 49, introduced: 49 }, // the chat's Cua computer: watched, taken control of
   { id: 'customize', revision: 69, introduced: 62 }, // Settings → Teams (team templates), Settings → Tools (tool library), and Settings → Advanced (runtime limits)

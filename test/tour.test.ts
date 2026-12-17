@@ -74,8 +74,10 @@ describe('guided tour', () => {
     expect(TOPIC_LINKS.computer).toEqual({ href: '#/settings/apps/computer', item: 'computer' });
     expect(TOPIC_LINKS.apps).toEqual({ href: '#/settings/apps', section: 'apps', anchor: 'recommended-tools' });
     expect(TOPIC_LINKS.labs).toEqual({ href: '#/settings/labs', section: 'labs' });
-    // Labs (the last topic) follows Customize settings; Apps & scenario kits sits right under Get a member ready.
+    // Labs (the last topic) follows Customize settings; Apps & scenario kits sits right under Get a member ready;
+    // Automations precedes Projects.
     expect(TOUR_STEPS[2]!.id).toBe('apps');
+    expect(TOUR_STEPS.findIndex((s) => s.id === 'automations')).toBeLessThan(TOUR_STEPS.findIndex((s) => s.id === 'tasks'));
     expect(TOUR_STEPS.at(-2)!.id).toBe('customize');
     expect(TOUR_STEPS.at(-1)!.id).toBe('labs');
     const customizeIdx = TOUR_STEPS.findIndex((s) => s.id === 'customize');
@@ -120,8 +122,8 @@ describe('guided tour', () => {
       'team',
       'replies',
       'previews',
-      'tasks',
       'automations',
+      'tasks',
       'phone',
       'computer',
       'customize',
@@ -138,8 +140,8 @@ describe('guided tour', () => {
       'team',
       'replies',
       'previews',
-      'tasks',
       'automations',
+      'tasks',
       'computer',
       'customize',
       'labs',
@@ -162,8 +164,8 @@ describe('guided tour', () => {
       'team',
       'replies',
       'previews',
-      'tasks',
       'automations',
+      'tasks',
       'phone',
       'computer',
       'customize',
@@ -305,7 +307,7 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 69, fingerprint: 'a2cd88922557' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 69, fingerprint: 'cc5d2acad283' });
   });
 
   it('offers the first-run scenario kit setup only until completed, skipped, onboarded, or a chat exists', () => {

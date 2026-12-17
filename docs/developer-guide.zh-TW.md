@@ -189,6 +189,8 @@ src/
     sandboxProcs.ts        macOS 上依沙箱找出 Harness Relay 沙箱的執行留下的行程（sandbox_check）
     fsRemove.ts            不跟隨連結移除執行留下的東西；只有在清掃確定沒有殘留的啟動時，才恢復擁有者的權限
     tools.ts               工具庫：MCP 伺服器（機密值放在 keyring；HTTP 伺服器自己的登入跟著它保存）、skill（SKILL.md 的 front matter）、記憶、按需自動掛載與推薦情境工具包套用/停用；每位成員拿到哪些
+    recommendedCliInstall.ts 經審核推薦官方 CLI（`gh`、`duckdb`、`pandoc`、`eas`、`firebase`）於 `cliFolder()` 內的獨立鎖定版本一鍵安裝與移除
+    recommendedScripts.ts  隨技能打包的零外部相依 Node.js 24 離線驗證腳本，僅於使用者點擊後寫出並以 SHA-256 鎖定為無網路固定指令
     recommendedSkills.ts   精選情境工具包的離線純 Markdown `SKILL.md` 內容與一次性寫入（絕不覆蓋既有的使用者檔案、不做自動升版）
     previewFiles.ts        應用程式預覽的檔案快照、公開資源篩選與 HTTP 回應
     appPreviews.ts previewTarget.ts  一鍵 App 預覽：偵測入口與 npm 指令、選 worktree、每個 session 一個帶憑證的 origin
@@ -868,14 +870,17 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/tools/mcp/:name/signin` | `{ origin? }` → `OAuthSignInView`（`provider: "mcp"`、`server: { id, name }`）：開始 HTTP 伺服器自己的登入（MCP 的授權）：探索；保留的用戶端沒有這個重新導向網址時，在它的授權伺服器註冊一個用戶端；之後是要打開的頁面；頁面或權杖端點不在授權伺服器自己的來源上時，則不給頁面，而是 `confirm: { host, issuer, tokenHost? }`，確認後才給（`POST /api/oauth/signins/:id/confirm`）；和帳號的登入一樣追蹤（`GET /api/oauth/signins/:id`）、貼上網址（`…/address`）、取消（`DELETE …`），並在 `POST /api/oauth/callback` 完成。不要求登入的伺服器回 `409`，`code: "mcp-no-sign-in"`；無法登入的伺服器回 `502` 並說明原因（沒有 S256 的 PKCE、沒有註冊、別的資源的中繼資料、別的發行者、連不上、不是 https、別處的伺服器用了這台電腦或區域網路上的位址、註冊被拒）；stdio 伺服器回 `400`，沒有這台伺服器回 `404`，已有 10 個在等或準備中時回 `429` |
 | `DELETE /api/tools/mcp/:name/signin` | → `ToolLibraryView`：讓伺服器登出：從金鑰儲存區與伺服器的記憶體刪除它的權杖，授權伺服器有撤銷端點時也撤銷；沒有這台伺服器時回 `404` |
 | `GET /api/tools/skills/scan?path=` | → `{ path, skills: SkillCandidate[] }`：資料夾底下的 skill（資料夾本身，以及往下兩層內的 skill 資料夾，最多 300 個），已加入的會標示；不會儲存任何東西 |
-| `GET /api/tools/recommendations` | → `RecommendationsView`：九組推薦情境工具包與目錄中各項目的狀態（`not-applied`、`on-demand`、`always`、`needs-signin`、`needs-connection`、`disabled`） |
-| `GET /api/tools/recommendations/preview?itemId=` | → `SkillPreview`：預覽目錄技能的 `SKILL.md`（若已寫入磁碟則讀取本機檔並標註 `customized`、`editable` 與 `canReset`，否則回傳內建離線快照）；非技能 ID 回 400 |
+| `GET /api/tools/recommendations` | → `RecommendationsView`：十組推薦情境工具包與目錄中各項目的狀態（`not-applied`、`on-demand`、`always`、`needs-signin`、`needs-connection`、`installed`、`not-installed`、`disabled`） |
+| `GET /api/tools/recommendations/preview?itemId=` | → `SkillPreview`：預覽目錄技能的 `SKILL.md`（若已寫入磁碟則讀取本機檔並標註 `customized`、`editable`、`canReset` 與可選的 `commandTemplate`，否則回傳內建離線快照）；非技能 ID 回 400 |
 | `GET /api/tools/skills/preview?path=` | → `SkillPreview`：預覽已註冊於 `ToolLibrary` 的技能（未註冊路徑回 404，絕不跟隨符號連結） |
-| `PUT /api/tools/skills/content` | `{ path, content }` → `SkillContentUpdateResult`（`{ preview, library }`）：以原子寫入更新已註冊工具庫技能的 `SKILL.md`（未註冊回 404、符號連結回 403、空白／NUL／超限內容回 400） |
+| `PUT /api/tools/skills/content` | `{ path, content }` → `SkillContentUpdateResult`（`{ preview, library }`）：以原子寫入更新已註冊工具庫技能的 `SKILL.md`（未註冊回 404、符號連結回 403、frontmatter 格式不符或空白／NUL／超限內容回 400） |
 | `POST /api/tools/skills/reset` | `{ path }` → `SkillContentUpdateResult`（`{ preview, library }`）：手動將已註冊的推薦技能還原回內建離線快照（非推薦自訂技能回 400、符號連結回 403、未註冊回 404） |
 | `POST /api/tools/recommendations/apply` | `{ kitId? \| itemIds?, mode? }` → `RecommendationApplyResult`：以 `on-demand`（預設）或 `always-on` 模式套用單項、多項或整組情境工具包；技能只一次性寫入，不覆蓋既有檔案 |
 | `POST /api/tools/recommendations/disable` | `{ itemId, disabled }` → `{ library, recommendations }`：停用或重新啟用推薦項目，停用後自動組隊不再提議 |
 | `POST /api/tools/recommendations/remove` | `{ itemId \| itemIds }` → `{ library, recommendations }`：將一項或多項推薦項目移出工具庫（保留磁碟上已自訂的技能檔） |
+| `POST /api/tools/recommendations/command` | `{ itemId, folder }` → `SaveRecommendedCommandResult`（`{ command, scriptPath, created }`）：將技能附帶的零外部相依 Node.js 24 離線腳本寫入 `<folder>/.relay-scripts/<fileName>`（拒絕受保護資料夾、符號連結與已被修改的既有檔案），並以 SHA-256 鎖定為無網路（`hosts: []`、`secrets: []`）固定指令 |
+| `POST /api/tools/recommendations/cli/install` | `{ itemId }` → `{ installed, recommendations }`：在 Harness Relay 專用 `clis/` 資料夾中，以鎖定版本與 SHA-256／`--ignore-scripts` 一鍵安裝經審核的推薦官方 CLI（`gh`、`duckdb`、`pandoc`、`eas`、`firebase`；非支援項目或已停用回 400） |
+| `POST /api/tools/recommendations/cli/remove` | `{ itemId }` → `{ removed, recommendations }`：僅刪除 Harness Relay 專用 `clis/` 資料夾內的受管推薦 CLI 副本（系統已安裝的 CLI 一律回 400 不觸碰） |
 | `GET /api/memory` | → `MemoryView`：長期記憶的設定（`enabled`、`review`、`autoTidy`；預設開、關、開：使用者改過之前，`enabled` 依 `RELAY_LONG_TERM_MEMORY`）、所有記憶（等待確認的在前，接著是釘選的，其餘由新到舊）、它們來自的對話標題（`sources`）、上次整理（`lastTidy`：時間、變更數、首席 agent 的摘要或失敗原因）、首席 agent 現在是否在整理，以及上次整理後變動的記憶數 |
 | `PUT /api/memory/settings` | `{ enabled?, review?, autoTidy? }`（布林值）→ `MemoryView`；關閉記憶或自動整理時，會停止正在進行的整理 |
 | `POST /api/memory/notes` | `{ text, cwd?, pinned? }` → `MemoryView`：使用者的一則記憶（`basis: user`），適用所有對話，或有 `cwd`（絕對路徑，展開 `~`）時只適用有那個資料夾的對話；空的或超過 1,000 字元的回 400，超過 1,000 則回 409 |

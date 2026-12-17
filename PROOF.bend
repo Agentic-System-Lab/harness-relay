@@ -4817,3 +4817,179 @@ def Laws.rec_skill_edit_requires_valid_content(reg, dir_ok, file_ok):
               {==}
             case True{}:
               {==}
+
+def Laws.rec_cli_never_auto_installed(is_cli):
+  match is_cli:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_script_requires_catalog(has_tpl, user_ok, dir_ok, exists, hosts_empty):
+  {==}
+
+def Laws.rec_script_requires_template(in_cat, user_ok, dir_ok, exists, hosts_empty):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_script_requires_user_confirmation(in_cat, has_tpl, dir_ok, exists, hosts_empty):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match has_tpl:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.rec_script_refuses_symlink_dir(in_cat, has_tpl, user_ok, exists, hosts_empty):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match has_tpl:
+        case False{}:
+          {==}
+        case True{}:
+          match user_ok:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+
+def Laws.rec_script_never_overwrites_existing(in_cat, has_tpl, user_ok, dir_ok, hosts_empty):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match has_tpl:
+        case False{}:
+          {==}
+        case True{}:
+          match user_ok:
+            case False{}:
+              {==}
+            case True{}:
+              match dir_ok:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+
+def Laws.rec_script_requires_no_network_hosts(in_cat, has_tpl, user_ok, dir_ok, exists):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match has_tpl:
+        case False{}:
+          {==}
+        case True{}:
+          match user_ok:
+            case False{}:
+              {==}
+            case True{}:
+              match dir_ok:
+                case False{}:
+                  {==}
+                case True{}:
+                  match exists:
+                    case False{}:
+                      {==}
+                    case True{}:
+                      {==}
+
+def Laws.rec_cli_install_requires_catalog(is_cli, has_recipe, user_clicked, disabled):
+  {==}
+
+def Laws.rec_cli_install_requires_cli_kind(in_cat, has_recipe, user_clicked, disabled):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_cli_install_requires_recipe(in_cat, is_cli, user_clicked, disabled):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match is_cli:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.rec_cli_install_requires_user_click(in_cat, is_cli, has_recipe, disabled):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match is_cli:
+        case False{}:
+          {==}
+        case True{}:
+          match has_recipe:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+
+def Laws.rec_cli_install_refuses_disabled(in_cat, is_cli, has_recipe, user_clicked):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match is_cli:
+        case False{}:
+          {==}
+        case True{}:
+          match has_recipe:
+            case False{}:
+              {==}
+            case True{}:
+              match user_clicked:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+
+def Laws.rec_cli_remove_requires_catalog(is_cli, relay_managed, user_clicked):
+  {==}
+
+def Laws.rec_cli_remove_requires_cli_kind(in_cat, relay_managed, user_clicked):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_cli_remove_requires_relay_managed(in_cat, is_cli, user_clicked):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match is_cli:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.rec_cli_remove_requires_user_click(in_cat, is_cli, relay_managed):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      match is_cli:
+        case False{}:
+          {==}
+        case True{}:
+          match relay_managed:
+            case False{}:
+              {==}
+            case True{}:
+              {==}

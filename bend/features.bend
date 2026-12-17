@@ -705,5 +705,101 @@ def rec_can_edit_library_skill(registered: Bool, dir_is_real_dir: Bool, file_is_
             case True{}:
               valid_content
 
+# Recommended official CLIs are detected read-only via findOnPath() and NEVER auto-installed or
+# auto-upgraded (`canAutoInstallCli()`).
+def rec_can_auto_install_cli(is_cli: Bool) -> Bool:
+  match is_cli:
+    case False{}:
+      False{}
+    case True{}:
+      False{}
+
+# Bundled offline script templates paired with skills may be materialized and pinned as a Fixed
+# Command ONLY when in the static catalog, paired with a template, explicitly requested by the user,
+# targeting a real non-symlink directory, never overwriting an existing file, and requesting zero
+# network hosts (`canMaterializeCommandTemplate()`).
+def rec_can_materialize_script(
+  in_cat: Bool,
+  has_tpl: Bool,
+  user_ok: Bool,
+  dir_ok: Bool,
+  exists: Bool,
+  hosts_empty: Bool
+) -> Bool:
+  match in_cat:
+    case False{}:
+      False{}
+    case True{}:
+      match has_tpl:
+        case False{}:
+          False{}
+        case True{}:
+          match user_ok:
+            case False{}:
+              False{}
+            case True{}:
+              match dir_ok:
+                case False{}:
+                  False{}
+                case True{}:
+                  match exists:
+                    case True{}:
+                      False{}
+                    case False{}:
+                      hosts_empty
+
+# Explicit user-triggered one-click install of a verified recommended official CLI into Harness
+# Relay's private clis/ folder (`canInstallRecommendedCli()`).
+def rec_can_install_cli(
+  in_cat: Bool,
+  is_cli: Bool,
+  has_recipe: Bool,
+  user_clicked: Bool,
+  disabled: Bool
+) -> Bool:
+  match in_cat:
+    case False{}:
+      False{}
+    case True{}:
+      match is_cli:
+        case False{}:
+          False{}
+        case True{}:
+          match has_recipe:
+            case False{}:
+              False{}
+            case True{}:
+              match user_clicked:
+                case False{}:
+                  False{}
+                case True{}:
+                  match disabled:
+                    case True{}:
+                      False{}
+                    case False{}:
+                      True{}
+
+# Explicit user-triggered removal of a recommended official CLI (`canRemoveRecommendedCli()`):
+# ONLY removes a copy installed inside Harness Relay's private clis/ folder, never a system CLI.
+def rec_can_remove_cli(
+  in_cat: Bool,
+  is_cli: Bool,
+  relay_managed: Bool,
+  user_clicked: Bool
+) -> Bool:
+  match in_cat:
+    case False{}:
+      False{}
+    case True{}:
+      match is_cli:
+        case False{}:
+          False{}
+        case True{}:
+          match relay_managed:
+            case False{}:
+              False{}
+            case True{}:
+              user_clicked
+
 
 

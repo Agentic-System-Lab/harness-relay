@@ -152,7 +152,7 @@ describe('settings search: ranking', () => {
     expect(first('en', 'OAuth')).toBe('apps#oauth');
     expect(first('zh-TW', '密鑰')).toBe('handoffs');
     expect(first('en', 'deploy')).toBe('publish');
-    expect(first('zh-TW', '手機')).toBe('home-screen#notifications');
+    expect(first('zh-TW', '手機')).toBe('home-screen');
     expect(ids(searchSettings(entries['zh-TW'], '手機'))).toContain('home-screen');
     expect(first('en', 'onboarding')).toBe('tour');
     expect(first('en', 'cursor-agent')).toBe('cursor');
@@ -307,8 +307,8 @@ describe('settings search: ranking', () => {
     expect(first('zh-TW', '多人語者區分')).toBe('voice#diarization');
     expect(first('en', 'Add to Home Screen')).toBe('home-screen#install');
     expect(first('zh-TW', '加入主畫面')).toBe('home-screen#install');
-    expect(first('en', 'Phone notifications')).toBe('home-screen#notifications');
-    expect(first('zh-TW', '手機通知')).toBe('home-screen#notifications');
+    expect(first('en', 'Device notifications')).toBe('home-screen#notifications');
+    expect(first('zh-TW', '裝置通知')).toBe('home-screen#notifications');
     expect(first('en', en.settings.agentHome)).toBe('sessions#home');
     expect(first('zh-TW', zhTW.settings.agentHome)).toBe('sessions#home');
     expect(first('en', en.settings.agentsView)).toBe('sessions#view');
@@ -327,6 +327,11 @@ describe('settings search: ranking', () => {
     expect(ids(searchSettings(entries.en, '3d-retopology-uv'))).toContain('apps#recommended-kit:game-dev');
     expect(ids(searchSettings(entries.en, 'Unity'))).toContain('apps#recommended-kit:game-dev');
     expect(ids(searchSettings(entries.en, 'Blender'))).toContain('apps#recommended-kit:game-dev');
+    expect(ids(searchSettings(entries.en, 'Expo'))).toContain('apps#recommended-kit:engineering');
+    expect(ids(searchSettings(entries.en, 'BrowserStack'))).toContain('apps#recommended-kit:engineering');
+    expect(ids(searchSettings(entries.en, 'RevenueCat'))).toContain('apps#recommended-kit:engineering');
+    expect(ids(searchSettings(entries.en, 'DuckDB'))).toContain('apps#recommended-kit:data-analytics');
+    expect(ids(searchSettings(entries.en, 'FFmpeg'))).toContain('apps#recommended-kit:marketing-research');
     expect(ids(searchSettings(entries['zh-TW'], '建議工具或情境'))).toContain('apps#recommended');
   });
 });

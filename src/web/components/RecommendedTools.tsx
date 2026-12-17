@@ -176,6 +176,40 @@ export function RecommendedTools({
     }
   };
 
+  const runInstallCli = async (item: RecommendedToolView, displayName: string) => {
+    setBusyId(`cli-install:${item.id}`);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.installRecommendedCli(item.id);
+      if (!aliveRef.current) return;
+      reqIdRef.current++;
+      setView(res.recommendations);
+      setNotice(r.cliInstalledNotice(displayName, res.installed.version));
+    } catch (e) {
+      if (aliveRef.current) setError((e as Error).message);
+    } finally {
+      if (aliveRef.current) setBusyId(null);
+    }
+  };
+
+  const runRemoveCli = async (item: RecommendedToolView, displayName: string) => {
+    setBusyId(`cli-remove:${item.id}`);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.removeRecommendedCli(item.id);
+      if (!aliveRef.current) return;
+      reqIdRef.current++;
+      setView(res.recommendations);
+      setNotice(r.cliRemovedNotice(displayName));
+    } catch (e) {
+      if (aliveRef.current) setError((e as Error).message);
+    } finally {
+      if (aliveRef.current) setBusyId(null);
+    }
+  };
+
   const itemCopy = (item: RecommendedToolView) => {
     const map = r.items as Record<string, { name: string; description: string } | undefined>;
     return map[item.id] ?? { name: item.slug, description: '' };
@@ -186,6 +220,11 @@ export function RecommendedTools({
       return item.source ? r.trust.offlineSkillAdapted(item.source.repo, item.source.license) : r.trust.offlineSkill;
     }
     if (item.kind === 'relay') return r.trust.localTool;
+    if (item.kind === 'cli') {
+      return item.sandboxNote === 'sandbox-ok'
+        ? r.trust.officialCliSandboxOk(item.officialBy ?? '')
+        : r.trust.officialCliDevice(item.officialBy ?? '');
+    }
     return item.auth === 'oauth' ? r.trust.oauthHttps(item.officialBy ?? '') : r.trust.readOnlyHttps(item.officialBy ?? '');
   };
 
@@ -279,10 +318,11 @@ export function RecommendedTools({
               >
                 {view.kits.map((kit) => {
                   const items = kit.items.map((id) => itemById.get(id)).filter((x): x is RecommendedToolView => Boolean(x));
-                  const appliedCount = items.filter((i) => i.status === 'on-demand' || i.status === 'always').length;
+                  const applicableItems = items.filter((i) => i.kind !== 'cli');
+                  const appliedCount = applicableItems.filter((i) => i.status === 'on-demand' || i.status === 'always').length;
                   return (
                     <option key={kit.id} value={kit.id}>
-                      {r.kitOption(r.kits[kit.id].name, r.appliedCount(appliedCount, items.length))}
+                      {r.kitOption(r.kits[kit.id].name, r.appliedCount(appliedCount, applicableItems.length))}
                     </option>
                   );
                 })}
@@ -374,18 +414,29 @@ export function RecommendedTools({
                     return (
                       <li key={item.id} className={`lib-row rec-row rec-status-${item.status}`}>
                         <div className="lib-row-main">
-                          <div className="rec-title-line">
+                          <div className="rec-title-group">
                             <span className="lib-name">{copy.name}</span>
-                            <span className="badge rec-kind">{r.kind[item.kind]}</span>
-                            <span className={`badge rec-status ${item.status}`}>{r.status[item.status]}</span>
+                            <div className="rec-badges">
+                              <span className="badge rec-kind">{r.kind[item.kind]}</span>
+                              <span className={`badge rec-status ${item.status}`}>{r.status[item.status]}</span>
+                              {item.commandTemplate && <span className="badge rec-script-badge">{r.scriptBadge}</span>}
+                              {item.cliManaged && <span className="badge rec-script-badge">{r.cliManagedBadge}</span>}
+                            </div>
                           </div>
                           {copy.description && <span className="lib-description">{copy.description}</span>}
                           <span className="rec-trust muted small">
                             {trustLabel(item)}
+                            {item.kind === 'cli' && item.cliVersion ? <> · v{item.cliVersion}</> : null}
                             {item.url ? (
                               <>
                                 {' · '}
                                 <code>{item.url}</code>
+                              </>
+                            ) : null}
+                            {item.kind === 'cli' && item.installHint && item.status === 'not-installed' ? (
+                              <>
+                                {' · '}
+                                {r.actions.installCommand} <code>{item.installHint}</code>
                               </>
                             ) : null}
                           </span>
@@ -519,6 +570,43 @@ export function RecommendedTools({
                               <a className="ghost small-button rec-link-button" href={itemHref(item.group as AppsItem)}>
                                 {r.actions.connectInApps}
                               </a>
+                              <button
+                                type="button"
+                                className="link-button small-button"
+                                disabled={rowBusy}
+                                onClick={() => void runDisable(item.id, true)}
+                              >
+                                {r.actions.disable}
+                              </button>
+                            </>
+                          )}
+                          {item.kind === 'cli' && (item.status === 'installed' || item.status === 'not-installed') && (
+                            <>
+                              {item.status === 'not-installed' && item.cliCanInstall && (
+                                <button
+                                  type="button"
+                                  className="primary small-button"
+                                  disabled={rowBusy}
+                                  onClick={() => void runInstallCli(item, copy.name)}
+                                >
+                                  {busyId === `cli-install:${item.id}` ? r.actions.installingCli : r.actions.installCli}
+                                </button>
+                              )}
+                              {item.status === 'installed' && item.cliManaged && (
+                                <button
+                                  type="button"
+                                  className="ghost small-button"
+                                  disabled={rowBusy}
+                                  onClick={() => void runRemoveCli(item, copy.name)}
+                                >
+                                  {busyId === `cli-remove:${item.id}` ? r.actions.removingCli : r.actions.removeCli}
+                                </button>
+                              )}
+                              {item.docsUrl && (
+                                <a className="ghost small-button rec-link-button" href={item.docsUrl} target="_blank" rel="noreferrer">
+                                  {r.actions.officialDocs}
+                                </a>
+                              )}
                               <button
                                 type="button"
                                 className="link-button small-button"

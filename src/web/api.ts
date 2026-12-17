@@ -6,6 +6,8 @@ import type {
   PublishRequest,
   PublishSettingsView,
   RenderRegion,
+  SaveRecommendedCommandRequest,
+  SaveRecommendedCommandResult,
 } from '../shared/types';
 import type { DraftApp, DraftAppAvailability } from '../shared/apps';
 import { AUTH_KEY_HEADER, SIGNED_OUT } from '../shared/auth';
@@ -1025,6 +1027,18 @@ export const api = {
   updateLibrarySkillContent: (path: string, content: string) =>
     request<SkillContentUpdateResult>('PUT', '/api/tools/skills/content', { path, content }),
   resetLibrarySkillContent: (path: string) => request<SkillContentUpdateResult>('POST', '/api/tools/skills/reset', { path }),
+  saveRecommendedCommand: (b: SaveRecommendedCommandRequest) =>
+    request<SaveRecommendedCommandResult>('POST', '/api/tools/recommendations/command', b),
+  installRecommendedCli: (itemId: string) =>
+    request<{ installed: { installed: true; managed: true; version: string }; recommendations: RecommendationsView }>(
+      'POST',
+      '/api/tools/recommendations/cli/install',
+      { itemId },
+    ),
+  removeRecommendedCli: (itemId: string) =>
+    request<{ removed: { removed: true }; recommendations: RecommendationsView }>('POST', '/api/tools/recommendations/cli/remove', {
+      itemId,
+    }),
   // Long-term memory: each change answers with the whole view.
   memory: () => request<MemoryView>('GET', '/api/memory'),
   memorySettings: (s: Partial<MemorySettings>) => request<MemoryView>('PUT', '/api/memory/settings', s),

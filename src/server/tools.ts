@@ -49,15 +49,19 @@ import { APP_SERVERS, isSlackMcp } from '../shared/apps';
 import {
   RECOMMENDED_TOOLS,
   SCENARIO_KITS,
+  canAutoInstallCli,
   canEditLibrarySkill,
   canHandCatalogMcpToAgent,
   recommendedToolById,
+  validateSkillFormat,
 } from '../shared/recommendedTools';
 import type { McpServerSpec } from './agents/types';
 import type { Database } from './db';
 import { HttpError } from './errors';
 import { t } from './i18n';
 import { canonicalResource } from './oauth/mcp';
+import { probeRecommendedCli, type RecommendedCliProbe } from './recommendedCliInstall';
+import { RECOMMENDED_SCRIPT_CONTENTS } from './recommendedScripts';
 import { RECOMMENDED_SKILL_CONTENTS, materializeRecommendedSkill, recommendedSkillDir } from './recommendedSkills';
 import type { SecretStore } from './secrets';
 import { DATA_DIR } from './settings';
@@ -938,9 +942,27 @@ export class ToolLibrary {
     return false;
   }
 
-  /** Live view of all curated scenario kits and items, with applied/on-demand/auth/disabled status. */
-  recommendationsView(connectionReady?: Partial<Record<RelayToolGroup, boolean>>): RecommendationsView {
+  /** Live view of all curated scenario kits and items, with applied/on-demand/auth/CLI-installed/disabled status. */
+  recommendationsView(
+    connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+    cliInstalled?: Partial<Record<string, boolean | RecommendedCliProbe>>,
+    cliProbe?: (slug: string, binary: string) => RecommendedCliProbe,
+  ): RecommendationsView {
     const disabledSet = new Set(this.data.disabledRecommendations ?? []);
+    const cliCache = new Map<string, RecommendedCliProbe>();
+    const probeCli = (slug: string, binary: string): RecommendedCliProbe => {
+      if (cliInstalled && Object.prototype.hasOwnProperty.call(cliInstalled, binary)) {
+        const override = cliInstalled[binary];
+        if (typeof override === 'boolean') {
+          return { installed: override, managed: false, canInstall: false };
+        }
+        if (override) return override;
+      }
+      if (!cliCache.has(slug)) {
+        cliCache.set(slug, cliProbe ? cliProbe(slug, binary) : probeRecommendedCli(slug, binary));
+      }
+      return cliCache.get(slug)!;
+    };
     const items: RecommendedToolView[] = RECOMMENDED_TOOLS.map((spec) => {
       const disabled = disabledSet.has(spec.id);
       if (spec.kind === 'skill') {
@@ -956,6 +978,15 @@ export class ToolLibrary {
           kits: [...spec.kits],
           auth: 'none',
           ...(spec.source ? { source: { ...spec.source } } : {}),
+          ...(spec.commandTemplate
+            ? {
+                commandTemplate: {
+                  ...spec.commandTemplate,
+                  hosts: [...spec.commandTemplate.hosts],
+                  secrets: [...spec.commandTemplate.secrets],
+                },
+              }
+            : {}),
           status,
           ...(entry ? { skillPath: dir } : {}),
         };
@@ -980,6 +1011,25 @@ export class ToolLibrary {
           ...(spec.readOnly ? { readOnly: true } : {}),
           status,
           ...(server ? { serverName: server.name } : {}),
+        };
+      }
+      if (spec.kind === 'cli') {
+        const probe = probeCli(spec.slug, spec.binary);
+        return {
+          id: spec.id,
+          kind: 'cli',
+          slug: spec.slug,
+          kits: [...spec.kits],
+          auth: 'none',
+          officialBy: spec.officialBy,
+          binary: spec.binary,
+          docsUrl: spec.docsUrl,
+          installHint: spec.installHint,
+          sandboxNote: spec.sandboxNote,
+          ...(probe.canInstall ? { cliCanInstall: true } : {}),
+          ...(probe.managed ? { cliManaged: true } : {}),
+          ...(probe.version ? { cliVersion: probe.version } : {}),
+          status: disabled ? 'disabled' : probe.installed ? 'installed' : 'not-installed',
         };
       }
       const connected = this.relayConnected(spec.group, connectionReady);
@@ -1017,6 +1067,7 @@ export class ToolLibrary {
   applyRecommendations(
     req: RecommendationApplyRequest,
     connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+    cliProbe?: (slug: string, binary: string) => RecommendedCliProbe,
   ): RecommendationApplyResult {
     const ids = [...new Set(req.itemIds)];
     if (!ids.length) throw new HttpError(400, t().invalidField('itemIds'));
@@ -1092,6 +1143,9 @@ export class ToolLibrary {
         }
         applied.push(spec.id);
         if (spec.auth === 'oauth' && server?.oauth?.status !== 'signed-in') needsSignIn.push(spec.id);
+      } else if (spec.kind === 'cli') {
+        // Official CLIs are detected read-only via findOnPath() and NEVER auto-installed or auto-upgraded.
+        if (!canAutoInstallCli(true)) continue;
       } else {
         const connected = this.relayConnected(spec.group, connectionReady);
         if (!connected) {
@@ -1118,7 +1172,7 @@ export class ToolLibrary {
     if (dirty) this.save();
     return {
       library: this.view(),
-      recommendations: this.recommendationsView(connectionReady),
+      recommendations: this.recommendationsView(connectionReady, undefined, cliProbe),
       applied,
       needsSignIn,
       needsConnection,
@@ -1177,6 +1231,8 @@ export class ToolLibrary {
         server.providers = [];
         delete server.onDemand;
       }
+    } else if (spec.kind === 'cli') {
+      return;
     } else {
       const nextRelay = { ...(this.data.relayTools ?? {}) };
       nextRelay[spec.group] = [];
@@ -1204,6 +1260,7 @@ export class ToolLibrary {
       const usable = canHandCatalogMcpToAgent(Boolean(server.app), server.oauth?.status === 'signed-in', this.unreadable.has(server.id));
       return { key: toolKey('mcp', server.id), name: `mcp:${server.name}`, usable };
     }
+    if (spec.kind === 'cli') return undefined;
     const connected = this.relayConnected(spec.group, connectionReady);
     const active = Boolean((this.data.relayTools?.[spec.group]?.length ?? 0) > 0 || this.data.onDemandRelay?.includes(spec.group));
     if (!active) return undefined;
@@ -1231,13 +1288,26 @@ export class ToolLibrary {
     const safe = dir ? isSafeSkillTarget(dir, expectedParent) : { dirOk: false, fileOk: false };
     const editable = canEditLibrarySkill(registered, safe.dirOk, safe.fileOk, true);
     const customized = disk !== undefined ? disk !== bundled : false;
+    const bundledScript = spec.commandTemplate ? RECOMMENDED_SCRIPT_CONTENTS[spec.commandTemplate.fileName] : undefined;
     return {
       name: spec.slug,
       content: disk ?? bundled,
+      itemId: spec.id,
       ...(disk !== undefined && dir ? { path: dir, customized } : {}),
       ...(editable ? { editable: true } : {}),
       ...(editable && customized ? { canReset: true } : {}),
       ...(spec.source ? { source: { ...spec.source } } : {}),
+      ...(spec.commandTemplate && bundledScript
+        ? {
+            commandTemplate: {
+              ...spec.commandTemplate,
+              hosts: [...spec.commandTemplate.hosts],
+              secrets: [...spec.commandTemplate.secrets],
+              description: bundledScript.description,
+              content: bundledScript.content,
+            },
+          }
+        : {}),
     };
   }
 
@@ -1259,14 +1329,28 @@ export class ToolLibrary {
     const bundled = matchedRec?.kind === 'skill' ? RECOMMENDED_SKILL_CONTENTS[matchedRec.slug] : undefined;
     const editable = canEditLibrarySkill(true, safe.dirOk, safe.fileOk, true);
     const customized = bundled !== undefined ? content !== bundled : undefined;
+    const tpl = matchedRec?.kind === 'skill' ? matchedRec.commandTemplate : undefined;
+    const bundledScript = tpl ? RECOMMENDED_SCRIPT_CONTENTS[tpl.fileName] : undefined;
     return {
       name: fm.name || basename(entry.path),
       content,
       path: entry.path,
+      ...(matchedRec ? { itemId: matchedRec.id } : {}),
       ...(customized !== undefined ? { customized } : {}),
       ...(editable ? { editable: true } : {}),
       ...(editable && customized ? { canReset: true } : {}),
       ...(matchedRec?.kind === 'skill' && matchedRec.source ? { source: { ...matchedRec.source } } : {}),
+      ...(tpl && bundledScript
+        ? {
+            commandTemplate: {
+              ...tpl,
+              hosts: [...tpl.hosts],
+              secrets: [...tpl.secrets],
+              description: bundledScript.description,
+              content: bundledScript.content,
+            },
+          }
+        : {}),
     };
   }
 
@@ -1279,11 +1363,14 @@ export class ToolLibrary {
     if (!skillPath || typeof skillPath !== 'string') throw new HttpError(400, t().invalidField('path'));
     const entry = this.data.skills.find((s) => s.path === skillPath);
     if (!entry) throw new HttpError(404, t().skillMissing);
-    const valid = isValidSkillContent(content);
-    if (!valid) throw new HttpError(400, t().invalidField('content'));
     const matchedRec = RECOMMENDED_TOOLS.find((r) => r.kind === 'skill' && recommendedSkillDir(r.slug, this.dataDir) === entry.path);
     const expectedParent = matchedRec ? join(this.dataDir, 'skills') : undefined;
     const safe = isSafeSkillTarget(entry.path, expectedParent);
+    if (!safe.dirOk || !safe.fileOk) {
+      throw new HttpError(403, t().invalidField('path'));
+    }
+    const valid = isValidSkillContent(content);
+    if (!valid) throw new HttpError(400, t().invalidField('content'));
     if (!canEditLibrarySkill(true, safe.dirOk, safe.fileOk, valid)) {
       throw new HttpError(403, t().invalidField('path'));
     }
@@ -1327,7 +1414,8 @@ function isValidSkillContent(content: unknown): content is string {
     typeof content === 'string' &&
     content.trim().length > 0 &&
     !content.includes('\0') &&
-    Buffer.byteLength(content, 'utf8') <= MAX_SKILL_PREVIEW_BYTES
+    Buffer.byteLength(content, 'utf8') <= MAX_SKILL_PREVIEW_BYTES &&
+    validateSkillFormat(content) === null
   );
 }
 

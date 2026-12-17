@@ -33,9 +33,13 @@ import { mayReviewAgain } from '../src/shared/review';
 import {
   canApplyPlanRecommendation,
   canAttachOnDemandTool,
+  canAutoInstallCli,
   canEditLibrarySkill,
   canHandCatalogMcpToAgent,
+  canInstallRecommendedCli,
+  canMaterializeCommandTemplate,
   canProposeRecommendation,
+  canRemoveRecommendedCli,
   mayOverwriteExistingSkill,
 } from '../src/shared/recommendedTools';
 import {
@@ -4803,5 +4807,38 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               featMod.rec_can_edit_library_skill!(registered, dirOk, fileOk, valid),
             );
           }
+    for (const isCli of bools) {
+      expect(canAutoInstallCli(isCli), `isCli=${isCli}`).toBe(featMod.rec_can_auto_install_cli!(isCli));
+    }
+    for (const inCat of bools)
+      for (const isCli of bools)
+        for (const hasRecipe of bools)
+          for (const userClicked of bools)
+            for (const disabled of bools) {
+              expect(
+                canInstallRecommendedCli(inCat, isCli, hasRecipe, userClicked, disabled),
+                JSON.stringify({ inCat, isCli, hasRecipe, userClicked, disabled }),
+              ).toBe(featMod.rec_can_install_cli!(inCat, isCli, hasRecipe, userClicked, disabled));
+            }
+    for (const inCat of bools)
+      for (const isCli of bools)
+        for (const relayManaged of bools)
+          for (const userClicked of bools) {
+            expect(
+              canRemoveRecommendedCli(inCat, isCli, relayManaged, userClicked),
+              JSON.stringify({ inCat, isCli, relayManaged, userClicked }),
+            ).toBe(featMod.rec_can_remove_cli!(inCat, isCli, relayManaged, userClicked));
+          }
+    for (const inCat of bools)
+      for (const hasTpl of bools)
+        for (const userOk of bools)
+          for (const dirOk of bools)
+            for (const exists of bools)
+              for (const hostsEmpty of bools) {
+                expect(
+                  canMaterializeCommandTemplate(inCat, hasTpl, userOk, dirOk, exists, hostsEmpty),
+                  JSON.stringify({ inCat, hasTpl, userOk, dirOk, exists, hostsEmpty }),
+                ).toBe(featMod.rec_can_materialize_script!(inCat, hasTpl, userOk, dirOk, exists, hostsEmpty));
+              }
   });
 });

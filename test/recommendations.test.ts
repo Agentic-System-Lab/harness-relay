@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { APP_SERVERS } from '../src/shared/apps';
@@ -9,6 +9,7 @@ import {
   SCENARIO_KIT_IDS,
   SCENARIO_KITS,
   recommendedToolById,
+  validateSkillFormat,
 } from '../src/shared/recommendedTools';
 import { toolKey, type AgentConfig, type Conversation, type LeadAgentSettings, type ProviderModels } from '../src/shared/types';
 import { createApp } from '../src/server/app';
@@ -17,6 +18,17 @@ import { Hub } from '../src/server/hub';
 import { Orchestrator } from '../src/server/orchestrator';
 import { buildPlannerPrompt, decidePlan, libraryForLead, recommendationsForLead, type PlannerContext } from '../src/server/planner';
 import { ProviderService } from '../src/server/providers';
+import { RECOMMENDED_SCRIPT_CONTENTS, materializeRecommendedScript } from '../src/server/recommendedScripts';
+import {
+  RECOMMENDED_CLI_RECIPES,
+  addRecommendedClisToPath,
+  createRecommendedCliManager,
+  duckdbBuild,
+  launchRecommendedNpm,
+  managedCliBinDir,
+  pandocBuild,
+  type RecommendedCliManager,
+} from '../src/server/recommendedCliInstall';
 import { RECOMMENDED_SKILL_CONTENTS, materializeRecommendedSkill } from '../src/server/recommendedSkills';
 import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
@@ -92,7 +104,7 @@ describe('curated recommendation catalog security audit', () => {
 
   it('audits all recommended MCP servers for official first-party HTTPS endpoints and OAuth registration', () => {
     const mcpSpecs = RECOMMENDED_TOOLS.filter((item) => item.kind === 'mcp');
-    expect(mcpSpecs.length).toBe(41);
+    expect(mcpSpecs.length).toBe(45);
     for (const spec of mcpSpecs) {
       const parsed = new URL(spec.url);
       expect(parsed.protocol, spec.id).toBe('https:');
@@ -105,6 +117,39 @@ describe('curated recommendation catalog security audit', () => {
         expect(spec.readOnly, `No-auth MCP ${spec.id} must be read-only`).toBe(true);
       }
     }
+  });
+
+  it('audits all recommended official CLIs and bundled offline pinned script templates for zero security hazards', () => {
+    const cliSpecs = RECOMMENDED_TOOLS.filter((item) => item.kind === 'cli');
+    expect(cliSpecs.length).toBe(11);
+    for (const spec of cliSpecs) {
+      expect(spec.binary).toMatch(/^[a-z0-9][a-z0-9._-]{0,40}$/i);
+      const parsed = new URL(spec.docsUrl);
+      expect(parsed.protocol, spec.id).toBe('https:');
+      expect(spec.installHint.length, spec.id).toBeGreaterThan(3);
+      expect(/curl\s+[^|\n]*\|\s*(ba)?sh/i.test(spec.installHint), spec.id).toBe(false);
+      expect(['sandbox-ok', 'device-or-daemon']).toContain(spec.sandboxNote);
+    }
+
+    const scriptedSkills = RECOMMENDED_TOOLS.filter((item) => item.kind === 'skill' && item.commandTemplate);
+    expect(scriptedSkills.length).toBe(4);
+    const forbiddenScriptPatterns = [/child_process/, /\bfetch\s*\(/, /node:http/, /node:https/, /node:net/, /\beval\s*\(/, /new Function/];
+    for (const spec of scriptedSkills) {
+      if (spec.kind !== 'skill' || !spec.commandTemplate) continue;
+      const tpl = spec.commandTemplate;
+      expect(tpl.hosts).toEqual([]);
+      expect(tpl.secrets).toEqual([]);
+      expect(tpl.command).toBe(`node .relay-scripts/${tpl.fileName}`);
+      const entry = RECOMMENDED_SCRIPT_CONTENTS[tpl.fileName];
+      expect(entry, `missing bundled script ${tpl.fileName}`).toBeTruthy();
+      expect(entry!.description.length).toBeGreaterThan(20);
+      for (const re of forbiddenScriptPatterns) {
+        expect(re.test(entry!.content), `forbidden pattern ${re} in ${tpl.fileName}`).toBe(false);
+      }
+    }
+    expect(Object.keys(RECOMMENDED_SCRIPT_CONTENTS).sort()).toEqual(
+      scriptedSkills.map((s) => (s.kind === 'skill' ? s.commandTemplate!.fileName : '')).sort(),
+    );
   });
 
   it('keeps kits, items, and EN / zh-TW locale copy completely aligned', () => {
@@ -812,6 +857,200 @@ describe('HTTP API routes for tool recommendations', () => {
       const ghApplied = orchestrator.applyPlanRecommendations(conv.id, 'm-gh', ['relay:github'], { github: true });
       expect(ghApplied.applied).toContain('relay:github');
       expect(ghApplied.needsConnection).toEqual([]);
+
+      // Official CLIs are detected read-only, never auto-installed by applyRecommendations, and never proposed by Auto Team.
+      const cliApply = settings.tools.applyRecommendations({ itemIds: ['cli:duckdb'], mode: 'on-demand' });
+      expect(cliApply.applied).toEqual([]);
+      const cliView = settings.tools.recommendationsView(undefined, { duckdb: true, blender: false });
+      expect(cliView.items.find((i) => i.id === 'cli:duckdb')?.status).toBe('installed');
+      expect(cliView.items.find((i) => i.id === 'cli:blender')?.status).toBe('not-installed');
+      expect(recommendationsForLead(cliView).some((i) => i.kind === 'cli')).toBe(false);
+
+      // Scheme A: POST /api/tools/recommendations/command materializes a bundled offline script and pins it as a Fixed Command.
+      const workDir = mkTmp();
+      const saveCmdRes = await app.request('/api/tools/recommendations/command', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ itemId: 'skill:ledger-reconciliation', folder: workDir }),
+      });
+      expect(saveCmdRes.status).toBe(200);
+      const savedCmd = (await saveCmdRes.json()) as {
+        command: { name: string; folder: string; hosts: string[]; secrets: string[] };
+        scriptPath: string;
+        created: boolean;
+      };
+      expect(savedCmd.command.name).toBe('reconcile-csv');
+      expect(savedCmd.command.folder).toBe(realpathSync(workDir));
+      expect(savedCmd.command.hosts).toEqual([]);
+      expect(savedCmd.command.secrets).toEqual([]);
+      expect(savedCmd.created).toBe(true);
+      expect(existsSync(savedCmd.scriptPath)).toBe(true);
+      expect(settings.handoffs.commands(realpathSync(workDir)).some((c) => c.name === 'reconcile-csv')).toBe(true);
+
+      // Tampering with the materialized script refuses re-pinning (never overwrites or silently pins modified files).
+      writeFileSync(savedCmd.scriptPath, '// tampered\n', 'utf8');
+      const tamperedRes = await app.request('/api/tools/recommendations/command', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ itemId: 'skill:ledger-reconciliation', folder: workDir }),
+      });
+      expect(tamperedRes.status).toBe(400);
+
+      // Symlink folder refusal & dangling symlink script file refusal on materializeRecommendedScript.
+      const symlinkDir = join(mkTmp(), 'link-dir');
+      symlinkSync(workDir, symlinkDir);
+      expect(() => materializeRecommendedScript('check-glb.mjs', symlinkDir)).toThrow(/symlink/i);
+      const danglingWork = mkTmp();
+      mkdirSync(join(danglingWork, '.relay-scripts'), { recursive: true });
+      symlinkSync(join(danglingWork, 'does-not-exist.mjs'), join(danglingWork, '.relay-scripts', 'check-glb.mjs'));
+      expect(() => materializeRecommendedScript('check-glb.mjs', danglingWork)).toThrow(/symlink/i);
+      // Protected folder (user's home folder / Harness Relay's protected roots) is refused on POST /api/tools/recommendations/command.
+      const protectedCmdRes = await app.request('/api/tools/recommendations/command', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ itemId: 'skill:ledger-reconciliation', folder: homedir() }),
+      });
+      expect(protectedCmdRes.status).toBe(400);
+
+      // SKILL.md format validator rejects missing frontmatter, name, description, or body (both pure helper and server PUT route).
+      expect(validateSkillFormat('')).toBe('empty');
+      expect(validateSkillFormat('# Just markdown without frontmatter')).toBe('frontmatter');
+      expect(validateSkillFormat('---\ndescription: Missing name\n---\n\n# Body')).toBe('name');
+      expect(validateSkillFormat('---\nname: bad/name\ndescription: Invalid slug\n---\n\n# Body')).toBe('nameFormat');
+      expect(validateSkillFormat('---\nname: ok-skill\n---\n\n# Body')).toBe('description');
+      expect(validateSkillFormat('---\nname: ok-skill\ndescription: Empty body\n---\n')).toBe('body');
+      expect(validateSkillFormat('---\nname: ok-skill\ndescription: Valid skill\n---\n\n# Steps\n1. Do work.')).toBeNull();
+
+      settings.tools.applyRecommendations({ itemIds: ['skill:contract-redline'], mode: 'on-demand' });
+      const cleanSkillDir = join(dataDir, 'skills', 'contract-redline');
+      const badSkillRes = await app.request('/api/tools/skills/content', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ path: cleanSkillDir, content: '# Missing frontmatter' }),
+      });
+      expect(badSkillRes.status).toBe(400);
+
+      // Pinned portable archive builds for DuckDB and Pandoc use official GitHub HTTPS URLs and 64-hex SHA-256 digests.
+      for (const [platform, arch] of [
+        ['darwin', 'arm64'],
+        ['darwin', 'x64'],
+        ['linux', 'x64'],
+        ['linux', 'arm64'],
+        ['win32', 'x64'],
+      ] as const) {
+        const d = duckdbBuild(platform, arch);
+        const p = pandocBuild(platform, arch);
+        expect(d?.url).toMatch(/^https:\/\/github\.com\/duckdb\/duckdb\/releases\/download\//);
+        expect(d?.sha256).toMatch(/^[a-f0-9]{64}$/);
+        expect(p?.url).toMatch(/^https:\/\/github\.com\/jgm\/pandoc\/releases\/download\//);
+        expect(p?.sha256).toMatch(/^[a-f0-9]{64}$/);
+      }
+
+      // addRecommendedClisToPath appends Relay-managed bin dirs AFTER system PATH entries (POSIX and Windows).
+      const posixClis = '/opt/relay/clis';
+      const posixEnv: NodeJS.ProcessEnv = { PATH: '/usr/local/bin:/usr/bin' };
+      addRecommendedClisToPath(posixEnv, posixClis, 'linux', (p) => p === '/opt/relay/clis/recommended/duckdb/duckdb');
+      expect(posixEnv.PATH).toBe(`/usr/local/bin:/usr/bin:${managedCliBinDir('duckdb', posixClis, 'linux')}`);
+      const winClis = 'C:\\Relay\\clis';
+      const winEnv: NodeJS.ProcessEnv = { Path: 'C:\\Windows\\System32' };
+      addRecommendedClisToPath(winEnv, winClis, 'win32', (p) => p === 'C:\\Relay\\clis\\recommended\\duckdb\\duckdb.exe');
+      expect(winEnv.Path).toBe(`C:\\Windows\\System32;${managedCliBinDir('duckdb', winClis, 'win32')}`);
+      // Windows npm launcher resolves node.exe + npm-cli.js instead of spawning npm.cmd through a shell.
+      const winNpm = launchRecommendedNpm(
+        { PATH: 'C:\\Program Files\\nodejs' },
+        'win32',
+        (p) => p.toLowerCase() === 'c:\\program files\\nodejs\\npm.cmd' || p.toLowerCase() === 'c:\\program files\\nodejs\\node.exe',
+        (p) => p.toLowerCase() === 'c:\\program files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js',
+      );
+      expect(winNpm).toEqual({
+        bin: 'C:\\Program Files\\nodejs\\node.exe',
+        args: ['C:\\Program Files\\nodejs\\node_modules\\npm\\bin\\npm-cli.js'],
+      });
+
+      // Direct createRecommendedCliManager() guards: refuses non-managed remove & planted symlink folder.
+      const realClisDir = mkTmp();
+      const realManager = createRecommendedCliManager({ clisDir: realClisDir });
+      await expect(realManager.remove('duckdb')).rejects.toThrow(/not installed by Harness Relay/i);
+      const outsideDir = mkTmp();
+      mkdirSync(join(realClisDir, 'recommended'), { recursive: true });
+      symlinkSync(outsideDir, join(realClisDir, 'recommended', 'duckdb'));
+      await expect(realManager.install('duckdb')).rejects.toThrow(/symlink/i);
+
+      // One-click CLI install / remove API routes (with injected manager): succeeds for verified recipe, refuses non-recipe & system CLIs.
+      const managedState = new Set<string>();
+      const fakeCliManager: RecommendedCliManager = {
+        probe(slug) {
+          const isManaged = managedState.has(slug);
+          const hasRecipe = Object.prototype.hasOwnProperty.call(RECOMMENDED_CLI_RECIPES, slug);
+          return {
+            installed: isManaged || slug === 'docker',
+            managed: isManaged,
+            canInstall: hasRecipe,
+            ...(hasRecipe ? { version: RECOMMENDED_CLI_RECIPES[slug as keyof typeof RECOMMENDED_CLI_RECIPES].version } : {}),
+          };
+        },
+        async install(slug) {
+          managedState.add(slug);
+          return {
+            installed: true,
+            managed: true,
+            version: RECOMMENDED_CLI_RECIPES[slug as keyof typeof RECOMMENDED_CLI_RECIPES].version,
+          };
+        },
+        async remove(slug) {
+          managedState.delete(slug);
+          return { removed: true };
+        },
+      };
+      const cliApp = createApp({ auth: null, store, settings, hub, orchestrator, providers, recommendedCli: fakeCliManager });
+      // Refuses CLI without verified recipe (docker).
+      expect(
+        (
+          await cliApp.request('/api/tools/recommendations/cli/install', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ itemId: 'cli:docker' }),
+          })
+        ).status,
+      ).toBe(400);
+      // Refuses removing a system-installed CLI that is NOT managed by Harness Relay.
+      expect(
+        (
+          await cliApp.request('/api/tools/recommendations/cli/remove', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ itemId: 'cli:docker' }),
+          })
+        ).status,
+      ).toBe(400);
+      // Installs verified CLI (duckdb) on explicit click and marks cliManaged=true.
+      const cliInstallRes = await cliApp.request('/api/tools/recommendations/cli/install', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ itemId: 'cli:duckdb' }),
+      });
+      expect(cliInstallRes.status).toBe(200);
+      const cliInstalledBody = (await cliInstallRes.json()) as {
+        installed: { version: string };
+        recommendations: { items: { id: string; status: string; cliManaged?: boolean }[] };
+      };
+      expect(cliInstalledBody.installed.version).toBe(RECOMMENDED_CLI_RECIPES.duckdb.version);
+      const duckItem = cliInstalledBody.recommendations.items.find((i) => i.id === 'cli:duckdb');
+      expect(duckItem?.status).toBe('installed');
+      expect(duckItem?.cliManaged).toBe(true);
+      // Removes Relay-managed CLI cleanly.
+      const cliRemoveRes = await cliApp.request('/api/tools/recommendations/cli/remove', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ itemId: 'cli:duckdb' }),
+      });
+      expect(cliRemoveRes.status).toBe(200);
+      const cliRemovedBody = (await cliRemoveRes.json()) as {
+        recommendations: { items: { id: string; status: string; cliManaged?: boolean }[] };
+      };
+      const duckAfter = cliRemovedBody.recommendations.items.find((i) => i.id === 'cli:duckdb');
+      expect(duckAfter?.status).toBe('not-installed');
+      expect(duckAfter?.cliManaged).toBeUndefined();
     } finally {
       db.close();
     }
