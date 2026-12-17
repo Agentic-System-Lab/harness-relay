@@ -1358,6 +1358,10 @@ function PlanCard({
           const membersText = rec.members.map((m) => `@${m}`).join(t.common.listSeparator);
           const authNote =
             rec.auth === 'oauth' ? t.plan.recommendedNeedsSignIn : rec.auth === 'connection' ? t.plan.recommendedNeedsConnection : '';
+          const attachedOnPlan = (plan.attachedTools ?? []).some(
+            (a) => a.kind === rec.kind && (a.name === `${rec.kind}:${rec.slug}` || a.name === rec.slug),
+          );
+          const showAuthNote = Boolean(authNote) && (!rec.appliedAt || (rec.auth === 'oauth' && !attachedOnPlan));
           return (
             <li key={rec.id} className={`plan-rec-row${rec.appliedAt ? ' applied' : ''}`}>
               <div className="plan-rec-main">
@@ -1375,7 +1379,7 @@ function PlanCard({
               </div>
               <p className="plan-rec-reason small muted">
                 {rec.reason}
-                {authNote && !rec.appliedAt ? ` · ${authNote}` : ''}
+                {showAuthNote ? ` · ${authNote}` : ''}
               </p>
               {(!rec.appliedAt || rec.kind === 'skill') && (
                 <div className="plan-rec-actions">

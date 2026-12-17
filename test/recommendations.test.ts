@@ -1453,15 +1453,18 @@ describe('HTTP API routes for tool recommendations', () => {
       Object.defineProperty(settings, 'tools', { value: new ToolLibrary(db, undefined, dataDir) });
       const hub = new Hub();
 
-      // Disable contract-redline so autoConfirm must never apply it even if somehow proposed on the plan.
-      settings.tools.setRecommendationDisabled('skill:contract-redline', true);
-
       const observedMcps: string[][] = [];
       let shouldHitLimit = false;
       runners.claude = {
         provider: 'claude',
         run: async (opts) => {
           if (opts.outputSchema) {
+            if (!shouldHitLimit) {
+              // Simulate the user disabling skill:contract-redline right before auto-apply executes:
+              // it was in ctx.recommendations so decidePlan keeps it on msg.plan.recommendedTools,
+              // forcing applyRecommendedIdsToPlan(..., autoConfirm=true) to enforce the disabled guard!
+              settings.tools.setRecommendationDisabled('skill:contract-redline', true);
+            }
             return {
               structured: {
                 kind: 'custom',
@@ -1470,7 +1473,10 @@ describe('HTTP API routes for tool recommendations', () => {
                 agents: [{ name: 'Researcher', provider: 'claude', model: 'sonnet', role: 'Research papers' }],
                 recommendedTools: shouldHitLimit
                   ? [{ id: 'skill:incident-triage', members: ['Researcher'], reason: 'Triage checklist.' }]
-                  : [{ id: 'mcp:openalex', members: ['Researcher'], reason: 'Academic paper metadata.' }],
+                  : [
+                      { id: 'mcp:openalex', members: ['Researcher'], reason: 'Academic paper metadata.' },
+                      { id: 'skill:contract-redline', members: ['Researcher'], reason: 'Disabled mid-design — must be refused.' },
+                    ],
                 reason: 'One researcher is enough.',
               },
             };
@@ -1501,7 +1507,8 @@ describe('HTTP API routes for tool recommendations', () => {
         defaultModel: async () => 'sonnet',
       });
 
-      // 1. OAuth MCP (openalex) is added on-demand on autoConfirm, but NOT handed to the agent turn before OAuth sign-in.
+      // 1. OAuth MCP (openalex) is added on-demand on autoConfirm, NOT handed to the agent turn before OAuth sign-in,
+      //    and skill:contract-redline (present on plan but disabled) is refused even on autoConfirm: true.
       const conv1: Conversation = {
         id: 'conv-autoconfirm-oauth',
         title: 'Literature Search',
@@ -1522,6 +1529,10 @@ describe('HTTP API routes for tool recommendations', () => {
         },
         { timeout: 5000 },
       );
+      const plan1 = store.get(conv1.id)!.messages.find((m) => m.plan?.status === 'ready')!.plan!;
+      expect(plan1.recommendedTools?.some((r) => r.id === 'skill:contract-redline')).toBe(true);
+      expect(plan1.recommendedTools?.find((r) => r.id === 'skill:contract-redline')?.appliedAt).toBeUndefined();
+      expect(plan1.recommendedTools?.find((r) => r.id === 'mcp:openalex')?.appliedAt).toBeTruthy();
       expect(settings.tools.view().mcpServers.some((m) => m.name === 'openalex' && m.onDemand)).toBe(true);
       expect(observedMcps[0]).not.toContain('openalex');
       expect(settings.tools.view().skills.some((s) => s.name === 'contract-redline')).toBe(false);
@@ -1563,6 +1574,211 @@ describe('HTTP API routes for tool recommendations', () => {
       }
     } finally {
       runners.claude = origClaude;
+      db.close();
+    }
+  });
+
+  it('handles schedule team designs (designForSchedule) for both autoConfirm: true and autoConfirm: false', async () => {
+    const dataDir = mkTmp();
+    const db = openDatabase(':memory:');
+    const origClaude = runners.claude;
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      Object.defineProperty(settings, 'tools', { value: new ToolLibrary(db, undefined, dataDir) });
+      const hub = new Hub();
+
+      let memberTurns = 0;
+      runners.claude = {
+        provider: 'claude',
+        run: async (opts) => {
+          if (opts.outputSchema) {
+            return {
+              structured: {
+                kind: 'custom',
+                name: 'Weekly Ops',
+                settings: { mode: 'roundtable', rounds: 1, maxHops: 4 },
+                agents: [{ name: 'OpsLead', provider: 'claude', model: 'sonnet', role: 'Monitor weekly metrics' }],
+                recommendedTools: [{ id: 'skill:incident-triage', members: ['OpsLead'], reason: 'Structured triage.' }],
+                reason: 'Focused ops monitor.',
+              },
+            };
+          }
+          memberTurns++;
+          opts.onEvent({ type: 'text', text: 'Should not run during schedule design.' });
+          return {};
+        },
+      };
+
+      const mkCtx = (): PlannerContext => ({
+        available: ['claude'],
+        catalog: [
+          {
+            provider: 'claude',
+            models: [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }],
+            efforts: ['medium'],
+            defaultModel: 'sonnet',
+            source: 'builtin',
+          },
+        ],
+        presets: [],
+        library: libraryForLead(settings.tools.view()),
+        recommendations: recommendationsForLead(settings.tools.recommendationsView({ browser: true })),
+      });
+      const orchestrator = new Orchestrator(store, hub, settings, {
+        context: async () => mkCtx(),
+        defaultModel: async () => 'sonnet',
+      });
+
+      const baseSchedule = {
+        enabled: true,
+        text: 'Check weekly error rate',
+        timeZone: 'UTC',
+        repeat: { kind: 'daily' as const, time: '09:00' },
+        nextRunAt: Date.now() + 86_400_000,
+        lang: 'en' as const,
+        approvals: 'deny' as const,
+        missed: 'skip' as const,
+        newChat: false,
+        updatedAt: Date.now(),
+      };
+
+      // 1. Schedule with autoConfirm: false waits on awaitingConfirmation and does NOT auto-apply recommended tools.
+      const waitSched: Conversation = {
+        id: 'conv-sched-wait',
+        title: 'Wait Schedule',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        settings: { cwd: dataDir, mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', autoTeam: true, autoConfirm: false },
+        agents: [],
+        agentState: {},
+        worktrees: {},
+        schedule: baseSchedule,
+        messages: [],
+      };
+      store.create(waitSched);
+      await orchestrator.designForSchedule(waitSched.id);
+      await vi.waitFor(
+        () => {
+          expect(orchestrator.isRunning(waitSched.id)).toBe(false);
+          expect(store.get(waitSched.id)!.messages.some((m) => m.plan?.status === 'ready')).toBe(true);
+        },
+        { timeout: 5000 },
+      );
+      const waitPlan = store.get(waitSched.id)!.messages.find((m) => m.plan?.status === 'ready')!.plan!;
+      expect(waitPlan.awaitingConfirmation).toBe(true);
+      expect(waitPlan.recommendedTools?.[0]?.appliedAt).toBeUndefined();
+      expect(settings.tools.view().skills.some((s) => s.name === 'incident-triage')).toBe(false);
+      expect(
+        store
+          .list(
+            () => false,
+            () => false,
+          )
+          .find((c) => c.id === waitSched.id)?.confirmTeam,
+      ).toBe(true);
+
+      // 2. Schedule with autoConfirm: true auto-applies recommended tools onto conv.agents, does NOT start answering,
+      //    and surfaces zero confirmTeam / notifications.
+      const autoSched: Conversation = {
+        id: 'conv-sched-auto',
+        title: 'Auto Schedule',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        settings: { cwd: dataDir, mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', autoTeam: true, autoConfirm: true },
+        agents: [],
+        agentState: {},
+        worktrees: {},
+        schedule: baseSchedule,
+        messages: [],
+      };
+      store.create(autoSched);
+      await orchestrator.designForSchedule(autoSched.id);
+      await vi.waitFor(
+        () => {
+          expect(orchestrator.isRunning(autoSched.id)).toBe(false);
+          expect(store.get(autoSched.id)!.messages.some((m) => m.plan?.status === 'ready')).toBe(true);
+        },
+        { timeout: 5000 },
+      );
+      const autoAfter = store.get(autoSched.id)!;
+      const autoPlan = autoAfter.messages.find((m) => m.plan?.status === 'ready')!.plan!;
+      expect(autoPlan.autoConfirmed).toBe(true);
+      expect(autoPlan.awaitingConfirmation).toBeUndefined();
+      expect(autoPlan.recommendedTools?.[0]?.appliedAt).toBeTruthy();
+      const expectedKey = toolKey('skill', join(dataDir, 'skills', 'incident-triage'));
+      expect(autoAfter.agents[0]?.tools?.[expectedKey]).toBe(true);
+      expect(memberTurns).toBe(0);
+      expect(
+        store
+          .list(
+            () => false,
+            () => false,
+          )
+          .find((c) => c.id === autoSched.id)?.confirmTeam,
+      ).toBeUndefined();
+    } finally {
+      runners.claude = origClaude;
+      db.close();
+    }
+  });
+
+  it('ignores legacy kind="tools" notification rows and legacy plan.awaitingTools records without phantom unread badges or deadlocks', () => {
+    const dataDir = mkTmp();
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const conv: Conversation = {
+        id: 'conv-legacy-tools',
+        title: 'Legacy Tools Chat',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        settings: { cwd: dataDir, mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', autoTeam: true, autoConfirm: true },
+        agents: [{ id: 'a1', name: 'Claude', provider: 'claude', role: 'Help' }],
+        agentState: {},
+        worktrees: {},
+        messages: [
+          {
+            id: 'p-legacy',
+            author: { kind: 'system' },
+            parts: [],
+            createdAt: Date.now(),
+            status: 'done',
+            plan: {
+              status: 'ready',
+              lead: { provider: 'claude' },
+              source: 'custom',
+              name: 'Legacy',
+              settings: { mode: 'roundtable', rounds: 1, maxHops: 4 },
+              agents: [{ id: 'a1', name: 'Claude', provider: 'claude', role: 'Help' }],
+              confirmedAt: Date.now(),
+              autoConfirmed: true,
+              ...({ awaitingTools: true } as Record<string, unknown>),
+            },
+          },
+        ],
+      };
+      store.create(conv);
+
+      // Insert a raw legacy unread 'tools' notification directly in SQLite (as written by 2026-12-17.1).
+      db.prepare(
+        `INSERT INTO notifications (id, conversation_id, group_id, kind, agent, text, created_at, read_at)
+         VALUES (?, ?, NULL, 'tools', NULL, ?, ?, NULL)`,
+      ).run('n-legacy-tools', conv.id, 'incident-triage', Date.now());
+
+      // Both notifications() AND notificationSummary() MUST ignore legacy 'tools' rows (no stuck phantom unread badge).
+      expect(store.notifications()).toEqual([]);
+      expect(store.notificationSummary()).toEqual({ unread: 0, unreadIn: [] });
+
+      // Legacy plan.awaitingTools does not surface confirmTeam or needsOf or deadlock the conversation.
+      const listed = new Store(db).list(
+        () => false,
+        () => false,
+      );
+      const summary = listed.find((c) => c.id === conv.id)!;
+      expect(summary.confirmTeam).toBeUndefined();
+      expect(needsOf(summary)).toBeUndefined();
+    } finally {
       db.close();
     }
   });

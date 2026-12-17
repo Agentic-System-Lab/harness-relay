@@ -4663,22 +4663,23 @@ export class Store {
 
   /** How many are unread, in which conversations and projects, and the newest one's id. */
   notificationSummary(): InboxSummary {
+    const kindPlaceholders = ALERT_KINDS.map(() => '?').join(', ');
     const unreadConv = this.db
       .prepare(
         `SELECT n.conversation_id, COUNT(*) AS n
          FROM notifications n JOIN conversations c ON c.id = n.conversation_id
-         WHERE n.read_at IS NULL
+         WHERE n.read_at IS NULL AND n.kind IN (${kindPlaceholders})
          GROUP BY n.conversation_id ORDER BY MAX(n.created_at) DESC`,
       )
-      .all() as { conversation_id: string; n: number }[];
+      .all(...ALERT_KINDS) as { conversation_id: string; n: number }[];
     const unreadProj = this.db
       .prepare(
         `SELECT n.group_id, COUNT(*) AS n
          FROM notifications n JOIN conversation_groups g ON g.id = n.group_id
-         WHERE n.read_at IS NULL AND g.task_since IS NOT NULL
+         WHERE n.read_at IS NULL AND n.kind IN (${kindPlaceholders}) AND g.task_since IS NOT NULL
          GROUP BY n.group_id ORDER BY MAX(n.created_at) DESC`,
       )
-      .all() as { group_id: string; n: number }[];
+      .all(...ALERT_KINDS) as { group_id: string; n: number }[];
     const adjustments = this.db
       .prepare(
         `SELECT n.id, n.group_id, g.name AS title, n.text
@@ -4692,10 +4693,10 @@ export class Store {
         `SELECT n.id FROM notifications n
          LEFT JOIN conversations c ON c.id = n.conversation_id
          LEFT JOIN conversation_groups g ON g.id = n.group_id
-         WHERE c.id IS NOT NULL OR (g.id IS NOT NULL AND g.task_since IS NOT NULL)
+         WHERE n.kind IN (${kindPlaceholders}) AND (c.id IS NOT NULL OR (g.id IS NOT NULL AND g.task_since IS NOT NULL))
          ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1`,
       )
-      .get() as { id: string } | undefined;
+      .get(...ALERT_KINDS) as { id: string } | undefined;
     const projectAdjustments: InboxProjectAdjustment[] = adjustments.map((a) => ({
       id: a.id,
       groupId: a.group_id,

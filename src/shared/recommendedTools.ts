@@ -14,8 +14,9 @@ import type { RecommendedCliSandbox, RecommendedCommandTemplate, RecommendedSkil
  * - Recommended MCP servers are strictly official first-party HTTPS endpoints verified live against
  *   Harness Relay's OAuth 2.1 + PKCE S256 + RFC 7591 DCR flow (no stdio npx/uvx downloads, no
  *   unverified third-party relays). OAuth MCP servers are never handed to agents before sign-in.
- * - Unapplied catalog items are never silently installed by autoConfirm; user-disabled items are
- *   never proposed by the lead agent or applied from a team plan.
+ * - When waiting for confirmation (`autoConfirm` off), only user-selected catalog items are applied;
+ *   when `autoConfirm` is enabled, valid non-disabled catalog items suggested on the plan are applied
+ *   on demand automatically. User-disabled items are never proposed by the lead agent or applied.
  */
 
 export const SCENARIO_KIT_IDS: readonly ScenarioKitId[] = [

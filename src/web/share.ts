@@ -72,6 +72,7 @@ export const SHARE_DROP = [
   '.typing',
   '.live-tag',
   '.plan-confirm',
+  '.plan-rec-actions',
   '.plan-next',
   '.plan-diagnostic',
   '.plan-note',

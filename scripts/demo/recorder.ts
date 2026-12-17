@@ -256,7 +256,7 @@ export interface SessionOptions {
   approvals?: ApprovalPolicy;
   /** The label of the button that skips an agent's question. */
   skip: RegExp;
-  /** Start with Auto-confirm enabled so a plan with recommended tools pauses on its standalone decision card. */
+  /** Start with Auto-confirm enabled so the team auto-applies any suggested scenario tools and starts right away. */
   autoConfirm?: boolean;
   /** A dry run: everything up to what it would send the agents (`Session.dryStop()`), with a screenshot at each step. */
   dry?: boolean;

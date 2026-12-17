@@ -1184,14 +1184,14 @@ const diagnoseMetrics: UseCase = {
   },
 };
 
-// --- 4. Investing & Market Research: earnings teardown & bull/bear memo (autoConfirm decision card)
+// --- 4. Investing & Market Research: earnings teardown & bull/bear memo (auto-expanded team design with recommended tools)
 
 const investmentMemo: UseCase = {
   slug: 'investment-memo',
   kit: 'investing-research',
   providers: ['cursor', 'codex', 'grok'],
   approvals: 'allow',
-  autoConfirm: true,
+  autoConfirm: false,
   length: 85,
   poster: { at: 'rec-tools', offset: 1.4, fallback: 'side-followup' },
   async prepare(lang, root) {
@@ -1228,7 +1228,7 @@ const investmentMemo: UseCase = {
   },
   rail: {
     en: [
-      { at: 'start', kind: 'you', say: 'Start a new conversation with Allow file changes and Auto-confirm on.' },
+      { at: 'start', kind: 'you', say: 'Start a new conversation with Allow file changes and Wait for my confirmation.' },
       {
         at: 'attached',
         kind: 'you',
@@ -1238,12 +1238,12 @@ const investmentMemo: UseCase = {
         at: 'rec-tools',
         kind: 'lead',
         team: 'q1',
-        say: 'Folds the team design and pauses on a standalone Recommended tools decision card for earnings-filing-breakdown and investment-memo.',
+        say: 'Auto-expands the team design card with Recommended tools inside for earnings-filing-breakdown and investment-memo.',
       },
       {
         at: 'rec-preview',
         kind: 'you',
-        say: 'Preview the recommended SKILL.md right from the decision card, then click Apply selected & start.',
+        say: 'Preview the recommended SKILL.md right inside the team design card, then click Confirm team.',
       },
       {
         at: 'q1-confirmed',
@@ -1266,18 +1266,18 @@ const investmentMemo: UseCase = {
       { at: 'files', kind: 'you', say: 'Open MEMO.md in Files, rendered with tables and falsification triggers.' },
     ],
     'zh-TW': [
-      { at: 'start', kind: 'you', say: '開新對話，權限選「允許修改檔案」，並開啟自動確認組隊。' },
+      { at: 'start', kind: 'you', say: '開新對話，權限選「允許修改檔案」，並選擇「等我確認團隊」。' },
       { at: 'attached', kind: 'you', say: '附上北風雲端 Q3 財報、六季數據 CSV 與法說會摘錄，請團隊拆解財報並寫出 MEMO.md。' },
       {
         at: 'rec-tools',
         kind: 'lead',
         team: 'q1',
-        say: '團隊設計自動收合，並以獨立的「建議搭配這個情境的工具」決策卡片暫停，建議套用財報拆解與投資備忘錄技能。',
+        say: '團隊設計結果自動展開，並在卡內建議搭配財報拆解與投資備忘錄技能。',
       },
       {
         at: 'rec-preview',
         kind: 'you',
-        say: '直接在決策卡片上預覽推薦技能的 SKILL.md，確認無誤後按「套用勾選工具並開始」。',
+        say: '直接在團隊設計卡片中預覽推薦技能的 SKILL.md，勾選後按「確認團隊」。',
       },
       {
         at: 'q1-confirmed',
