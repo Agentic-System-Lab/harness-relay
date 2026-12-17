@@ -404,7 +404,7 @@
         <section id="recommended-kits" aria-labelledby="recommended-kits-title">
           <h2 id="recommended-kits-title">推薦情境工具包</h2>
           <p>
-            在<b>設定 → 工具</b>最上方（依序為<b>推薦情境工具包</b>、<b>常用 App</b>與<b>工具庫</b>），<b>推薦情境工具包</b>依照六種 AI-native 工作情境——<b>軟體開發與發佈</b>、<b>產品規格與原型設計</b>、<b>競品研究與行銷文案</b>、<b>深度研究與知識整理</b>、<b>財務對帳與法務審閱</b>與<b>客戶溝通與營運</b>——整理好經過安全審核且可先預覽的離線技能、官方第一方 HTTPS MCP 伺服器與內建工具，讓你可以按情境一鍵套用。
+            在<b>設定 → 工具</b>最上方（依序為<b>推薦情境工具包</b>、<b>常用 App</b>與<b>工具庫</b>），<b>推薦情境工具包</b>依照九種 AI-native 工作情境——<b>軟體開發與發佈</b>、<b>產品規格與原型設計</b>、<b>行銷、文案與影音內容</b>、<b>深度研究與學習</b>、<b>數據分析與 BI</b>、<b>財務對帳與法務審閱</b>、<b>投資與市場研究</b>、<b>客戶溝通與營運</b>與<b>招募與人資</b>——整理好經過安全審核且可先預覽的離線技能、官方第一方 HTTPS MCP 伺服器與內建工具，讓你可以按情境一鍵套用。
           </p>
           <p>
             套用後的項目預設為<b>按需自動掛載</b>：在無關的對話不會啟用、不消耗額外 token，遇到適合的任務時由首席成員自動掛給對應的團隊成員。你可以隨時對單一項目切換<b>按需</b>／<b>常駐</b>、移出工具庫，或<b>停用推薦</b>讓自動組隊不再提議；原本在<a href="#library">工具庫</a>手動加入自訂 MCP 與本機 skill 的彈性完全不變。
@@ -413,13 +413,13 @@
             你也不必一開始就全部預先套用。自動組隊規劃團隊時，首席成員可依問題內容在團隊確認卡上動態推薦最多三項尚未套用且未停用的工具，讓你勾選後一鍵套用並開始執行；在直接採用的團隊上，未套用項目絕不會靜默安裝，一律等你主動點擊套用。
           </p>
           <p>
-            <b>安全與不做自動升版：</b>目錄只收錄隨 App 離線打包的純 Markdown 技能、官方第一方 HTTPS MCP（免金鑰唯讀的 Context7、DeepWiki 與 Hugging Face，以及官方 OAuth 的 OpenAlex、Linear、Sentry、Notion 與 Heptabase）與 Harness Relay 內建沙盒工具。套用技能時只會一次性寫入 <code>SKILL.md</code>，絕不覆蓋你修改過的內容；OAuth MCP 須完成登入後才會交給成員，內建工具則須先連線才會授權。
+            <b>安全、內嵌編輯與不做自動升版：</b>目錄只收錄隨 App 離線打包的純 Markdown 技能、官方第一方 HTTPS MCP（免金鑰唯讀的 Context7、DeepWiki 與 Hugging Face，以及官方 OAuth 的 OpenAlex、Linear、Sentry、Notion 與 Heptabase）與 Harness Relay 內建沙盒工具。套用技能時只會一次性寫入 <code>SKILL.md</code>，絕不覆蓋你修改過的內容；點擊<b>預覽</b>可檢視排版或原始內容，套用進工具庫後還可直接切換到<b>編輯</b>修改並存檔，或按<b>還原為預設</b>回復內建版本。OAuth MCP 須完成登入後才會交給成員，內建工具則須先連線才會授權。
           </p>
         </section>
 
         <section id="common-apps" aria-labelledby="common-apps-title">
           <h2 id="common-apps-title">常用 App</h2>
-          <p>打開<b>設定 → App 連線</b>。<b>常用 App</b> 分成四組。<b>郵件與行事曆</b>包含郵件和行事曆，<b>團隊通訊</b>包含 Microsoft Teams 和 Slack，<b>文件與筆記</b>包含 Google Drive、Notion、Heptabase 和 Obsidian，<b>開發與瀏覽</b>包含 GitHub、瀏覽器和電腦（Cua）。<a href="#oauth-settings">登入設定</a>在最後。</p>
+          <p>打開<b>設定 → 工具</b>。<b>常用 App</b> 分成四組。<b>郵件與行事曆</b>包含郵件和行事曆，<b>團隊通訊</b>包含 Microsoft Teams 和 Slack，<b>文件與筆記</b>包含 Google Drive、Notion、Heptabase 和 Obsidian，<b>開發與瀏覽</b>包含 GitHub、瀏覽器和電腦（Cua）。<a href="#oauth-settings">登入設定</a>在最後。</p>
           <p><a href="../../../assets/media/docs/tools-common-apps-desktop-zh-TW.webp">常用 App 桌面版畫面</a> · <a href="../../../assets/media/docs/tools-common-apps-phone-zh-TW.webp">常用 App 手機版畫面</a></p>
           <p>
             在<b>常用 App</b> 展開<b>瀏覽器</b>、<b>郵件</b>或<b>行事曆</b>，再展開<b>選擇成員以啟用工具</b>，勾選能使用該工具的成員。選好後，展開<b>可使用此工具的成員 · N 位</b>即可更改。直接透過 Relay 使用 Drive、Teams、GitHub 或 Obsidian 時，做法也一樣。Slack 則在發文設定內選擇成員。工具連結了多個帳號時，選擇適用於該工具的所有帳號。
@@ -445,7 +445,7 @@
 
         <section id="mail" aria-labelledby="mail-title">
           <h2 id="mail-title">郵件</h2>
-          <p>到<b>設定 → App 連線 → 郵件</b>加入信箱。已授權的成員可搜尋及讀取郵件、儲存草稿，或擬好郵件放入<a href="#outbox">待送出匣</a>。</p>
+          <p>到<b>設定 → 工具 → 郵件</b>加入信箱。已授權的成員可搜尋及讀取郵件、儲存草稿，或擬好郵件放入<a href="#outbox">待送出匣</a>。</p>
           <p><b>選擇郵件服務</b>提供 <b>Gmail</b>、<b>iCloud 郵件</b>、<b>Outlook</b>和<b>其他信箱</b>。<a href="../../../assets/media/docs/tools-mail-services-zh-TW.webp">查看四種郵件服務選項</a></p>
           <p>選 <b>Gmail</b>，按<b>用 Google 登入</b>並授予郵件存取權。新增 Gmail 信箱請從 Gmail 服務登入。先前以密碼手動加入的 Gmail 帳號仍可在<b>已連結的信箱</b>管理。<a href="../../../assets/media/docs/tools-gmail-setup-zh-TW.webp">查看 Gmail 登入畫面</a>。</p>
           <figure class="doc-figure">
@@ -476,7 +476,7 @@
 
         <section id="calendar" aria-labelledby="calendar-title">
           <h2 id="calendar-title">行事曆</h2>
-          <p>到<b>設定 → App 連線 → 行事曆</b>加入行事曆。成員可列出或新增行程；給出席者的邀請會放入<a href="#outbox">待送出匣</a>等你確認。</p>
+          <p>到<b>設定 → 工具 → 行事曆</b>加入行事曆。成員可列出或新增行程；給出席者的邀請會放入<a href="#outbox">待送出匣</a>等你確認。</p>
           <p><b>選擇行事曆服務</b>提供 <b>Google Calendar</b>、<b>iCloud 行事曆</b>、<b>Outlook</b> 和<b>其他（CalDAV）</b>。<a href="../../../assets/media/docs/tools-calendar-services-zh-TW.webp">查看四種行事曆服務選項</a></p>
           <p>在<b>行事曆</b>選 <b>Google Calendar</b>，按<b>用 Google 登入</b>並授予行事曆存取權。若要用同一個帳號連結郵件與行事曆，請展開另一項服務並按登入，再於 Google 或 Microsoft 的授權頁選取相同帳號。權杖會保存在憑證儲存區。</p>
           <p>連結 <b>Apple 行事曆（iCloud）</b> 時，輸入 Apple 帳號的電子郵件地址和 App 專用密碼。若要產生密碼，請先為 Apple 帳號啟用雙重認證，再從表單開啟 Apple 帳號，選<b>登入與安全 → App 專用密碼</b>。已加入的項目會標示<b>已連結</b>。新行事曆若與既有名稱相同，Relay 會加上帳號電子郵件，必要時再加上編號。Relay 會自動填入 iCloud 伺服器位址。按<b>尋找行事曆</b>，選取想使用的 iCloud 行事曆，再按<b>儲存</b>。列在「我的 Mac」的行事曆只存在該台 Mac，要在 Relay 使用，請先在 Apple 行事曆中把它移到 iCloud。</p>
@@ -495,7 +495,7 @@
           <h2 id="microsoft-teams-title">Microsoft Teams</h2>
           <p>使用公司或學校帳號直接連結 Relay，即可讀取頻道內容或請成員擬稿。</p>
           <ol>
-            <li>開啟<b>設定 → App 連線 → Microsoft Teams</b>。若出現<b>安裝 PowerShell 7</b>，請按下按鈕。Relay 會將 Microsoft 的可攜式 PowerShell 套件與需要下載的 Graph 登入模組安裝到自己的資料夾，不需系統管理員權限。已安裝的 PowerShell 7 或 Graph 模組可直接使用。若只缺少 Graph 模組，請按<b>安裝 Teams 需要的 Microsoft Graph 工具</b>。</li>
+            <li>開啟<b>設定 → 工具 → Microsoft Teams</b>。若出現<b>安裝 PowerShell 7</b>，請按下按鈕。Relay 會將 Microsoft 的可攜式 PowerShell 套件與需要下載的 Graph 登入模組安裝到自己的資料夾，不需系統管理員權限。已安裝的 PowerShell 7 或 Graph 模組可直接使用。若只缺少 Graph 模組，請按<b>安裝 Teams 需要的 Microsoft Graph 工具</b>。</li>
             <li>按<b>登入 Microsoft Teams</b>，開啟 Microsoft 登入頁面，輸入 Relay 顯示的裝置代碼，再用工作或學校帳號登入。讀取頻道訊息所需的 <code>ChannelMessage.Read.All</code> 權限必須由管理員同意。如果租用戶已授予 Microsoft Graph PowerShell 這項權限，就能沿用。<a href="https://learn.microsoft.com/zh-tw/graph/permissions-reference#channelmessagereadall">Microsoft Graph 權限參考</a>。Teams 使用 Microsoft Graph PowerShell 內建的登入，連結 Teams 時可以略過 Outlook 的用戶端註冊。</li>
             <li>在<b>選擇成員以啟用工具</b>勾選哪些成員可以列出團隊、頻道和讀取近期頻道訊息。可以請成員摘要某個頻道的討論。Relay 伺服器重新啟動後需要再登入。</li>
             <li>若要發文，按<b>開啟發送權限</b>，在相同租用戶用同一帳號完成第二次裝置登入。在 Relay 聊天貼上 Teams 頻道、聊天或訊息連結，請成員擬稿。核對發送帳號、目的地與全文後，按<b>確認送出</b>或<b>先不要</b>。即使在「完全存取」或自動任務，每則訊息仍需你確認。<a href="#outbox">檢閱待送出的訊息</a>送到 Teams 頻道的訊息會成為新貼文。</li>
@@ -511,14 +511,14 @@
         <section id="slack" aria-labelledby="slack-title">
           <h2 id="slack-title">Slack</h2>
           <p><b>Slack</b> 可在 Claude 或 Codex 授權工作區。請檢查要求的權限，包括是否可傳送訊息。你的工作區可能需要管理員核准。選擇要使用的 Claude 或 Codex 帳號。Relay 可分別檢查兩個連接器的狀態，不會讀取 Slack 訊息。 <a href="../../../assets/media/docs/tools-hosted-slack-zh-TW.webp">查看 Slack 連線狀態畫面</a></p>
-          <p>在<b>設定 → App 連線</b>按 Slack 旁的<b>連接</b>，再選擇 Claude 或 Codex。使用 Claude Code 時，請用與 Relay 相同的 Claude 訂閱帳號授權。使用 Codex 時，請在自己的 ChatGPT 工作區安裝外掛、授權，再到 Relay 開啟新對話。回到 Relay 後，「已在 Claude 連結」表示 Claude Code 回報連線成功；Codex 顯示可使用則表示該 App 已啟用且可呼叫。要核對授權的帳號或工作區，請在 Codex 的<b>設定 → 外掛（Plugins）</b>開啟該 App，查看已連結帳號。移除帳號後，App 仍可能顯示為可使用。按<b>重新檢查連線</b>或從供應商頁回來時，Codex 會透過該服務唯讀查詢自己的個人資料。顯示<b>已在 Codex 連結</b>表示查詢成功，Relay 只顯示結果，不顯示個人資料。要解除連結，請在該供應商的管理頁移除連線，再回來確認狀態。各供應商與 Relay 的直接工具分別使用各自的授權。所選服務會收到你請它讀取的內容，適用你的方案與組織規則。</p>
+          <p>在<b>設定 → 工具</b>按 Slack 旁的<b>連接</b>，再選擇 Claude 或 Codex。使用 Claude Code 時，請用與 Relay 相同的 Claude 訂閱帳號授權。使用 Codex 時，請在自己的 ChatGPT 工作區安裝外掛、授權，再到 Relay 開啟新對話。回到 Relay 後，「已在 Claude 連結」表示 Claude Code 回報連線成功；Codex 顯示可使用則表示該 App 已啟用且可呼叫。要核對授權的帳號或工作區，請在 Codex 的<b>設定 → 外掛（Plugins）</b>開啟該 App，查看已連結帳號。移除帳號後，App 仍可能顯示為可使用。按<b>重新檢查連線</b>或從供應商頁回來時，Codex 會透過該服務唯讀查詢自己的個人資料。顯示<b>已在 Codex 連結</b>表示查詢成功，Relay 只顯示結果，不顯示個人資料。要解除連結，請在該供應商的管理頁移除連線，再回來確認狀態。各供應商與 Relay 的直接工具分別使用各自的授權。所選服務會收到你請它讀取的內容，適用你的方案與組織規則。</p>
           <p>若要在 Relay 發送訊息，請在 <b>Slack</b> 列選<b>從 Relay 傳送訊息</b>。在工作區安裝 Slack App，授予 <code>chat:write</code> 及目的地所需的讀取權限（<code>channels:read</code>、<code>groups:read</code>、<code>im:read</code> 或 <code>mpim:read</code>），再填入機器人或使用者 OAuth 權杖。若使用機器人，請先邀請它加入頻道。開啟傳送後，可在<b>從 Relay 傳送訊息</b>中的<b>可提議傳送訊息的成員</b>勾選成員。Claude 與 Codex 代管的 Slack 連線各有自己的權限。</p>
           <p>在聊天中貼上 Slack 對話 ID 或連結，請成員擬稿。核對卡片上的傳送帳號、目的地和完整純文字訊息，再按<b>確認送出</b>或<b>先不要</b>。完全存取與無人值守的自動任務也會等你確認。 <a href="../../../assets/media/docs/tools-slack-preview-zh-TW.webp">查看等待送出的 Slack 訊息預覽</a></p>
         </section>
 
         <section id="google-drive" aria-labelledby="google-drive-title">
           <h2 id="google-drive-title">Google Drive 與 Google 文件</h2>
-          <p>開啟<b>設定 → App 連線 → Google Drive</b>，選擇帳號用途。預設為搜尋與讀取檔案，第二項可同時搜尋與讀取檔案、新增及編輯 Google 文件，第三項則僅新增及編輯 Google 文件。選好後按一次<b>用 Google 登入</b>，在 Google 頁面授予所選的權限。若顯示<b>設定 Google 登入</b>，請先到共用設定註冊桌面用戶端。<a href="#google-oauth-setup">設定 Google OAuth</a> · <a href="https://developers.google.com/workspace/docs/api/auth?hl=zh-tw">Google 文件 API 權限說明</a></p>
+          <p>開啟<b>設定 → 工具 → Google Drive</b>，選擇帳號用途。預設為搜尋與讀取檔案，第二項可同時搜尋與讀取檔案、新增及編輯 Google 文件，第三項則僅新增及編輯 Google 文件。選好後按一次<b>用 Google 登入</b>，在 Google 頁面授予所選的權限。若顯示<b>設定 Google 登入</b>，請先到共用設定註冊桌面用戶端。<a href="#google-oauth-setup">設定 Google OAuth</a> · <a href="https://developers.google.com/workspace/docs/api/auth?hl=zh-tw">Google 文件 API 權限說明</a></p>
           <figure class="doc-figure">
             <a href="../../../assets/media/docs/tools-drive-add-account-zh-TW.webp"><img src="../../../assets/media/docs/tools-drive-add-account-zh-TW.webp" width="626" height="493" alt="Drive 帳號設定可選搜尋與讀取、讀取與編輯或僅新增及編輯，下方有一個「用 Google 登入」按鈕。" loading="lazy" /></a>
             <figcaption>選擇這個 Google 帳號的用途，再登入一次即可授予所選權限。</figcaption>
@@ -538,12 +538,12 @@
 
         <section id="notion" aria-labelledby="notion-title">
           <h2 id="notion-title">Notion</h2>
-          <p>連結 Notion 工作區，供支援的成員使用。 在<b>設定 → App 連線 → Notion</b>展開服務並登入。在授權頁面確認存取範圍後，選擇要開放給成員的工作區。</p>
+          <p>連結 Notion 工作區，供支援的成員使用。 在<b>設定 → 工具 → Notion</b>展開服務並登入。在授權頁面確認存取範圍後，選擇要開放給成員的工作區。</p>
         </section>
 
         <section id="heptabase" aria-labelledby="heptabase-title">
           <h2 id="heptabase-title">Heptabase</h2>
-          <p>連結 Heptabase 知識庫，讓支援的成員讀取與寫入。 在<b>設定 → App 連線 → Heptabase</b>展開服務並登入。在授權頁面確認存取範圍後，選擇要開放給成員的工作區。</p>
+          <p>連結 Heptabase 知識庫，讓支援的成員讀取與寫入。 在<b>設定 → 工具 → Heptabase</b>展開服務並登入。在授權頁面確認存取範圍後，選擇要開放給成員的工作區。</p>
         </section>
 
         <section id="obsidian" aria-labelledby="obsidian-title">
@@ -590,7 +590,7 @@
           <h2 id="computer-title">電腦（Cua）</h2>
           <p><b>電腦</b>：每個資料夾一台 Linux 桌面電腦（Ubuntu，內建 Firefox，用
               <a href="https://github.com/trycua/cua">Cua</a> 建立），由那裡的對話、它們的成員和你共用。成員可以截圖、點擊、打字、按鍵、開啟應用程式、在裡面執行指令，也能在它和資料夾之間複製檔案。它絕不是執行 Relay 的那台電腦，上面也沒有登入你的任何帳號。</p>
-          <p>展開<b>設定 → App 連線 → 電腦（Cua）</b>，按<b>安裝 Cua</b>。Relay 會下載 Cua 的官方發行版、檢查校驗碼後安裝到自己的資料夾，並顯示下載進度；你自己安裝的
+          <p>展開<b>設定 → 工具 → 電腦（Cua）</b>，按<b>安裝 Cua</b>。Relay 會下載 Cua 的官方發行版、檢查校驗碼後安裝到自己的資料夾，並顯示下載進度；你自己安裝的
               <code>cua</code> 0.31.0 以上也可以用。按<b>檢查這台電腦能不能執行</b>，再到<b>選擇成員以啟用工具</b>勾選可以使用電腦的成員。使用導覽的<b>安裝 Cua</b>，以及還沒安裝 Cua 時對話的電腦面板，都會直接打開這一列。Cua 不會自動更新：較新的 Relay 改裝較新的 Cua 時，這一列會提供<b>更新 Cua</b>，它會先問過你再關閉開機中的電腦（裡面的檔案都會保留），更新失敗時保留你原本的版本。更新也會把原本的版本保留在旁邊：新版本有問題時，這一列會提供<b>退回 Cua</b>，用同樣的方式把它放回來。Cua
               在 macOS 上不需要其他東西（它有自己的 Linux 虛擬機）；在 Linux 上需要 Docker 或 Podman；在 Windows 上需要 WSL 2，也就要開啟虛擬化（在虛擬機裡要開巢狀虛擬化，而且不是每種虛擬機都會把它交給 Windows）。</p>
           <p>同一個資料夾的對話共用一台電腦：上面的檔案、安裝的應用程式、登入的帳號，以及由誰操作。其他資料夾的對話有自己的一台。第一次使用時才開機。Relay 安裝好 Cua 後，會接著下載桌面映像檔（約 1.4 GB；在 macOS 和 Windows 上下載到 Cua 自己的 Linux 虛擬機裡），在同一列顯示進度並可<b>取消</b>，讓第一次開機也只要幾秒；你自己安裝的
@@ -643,10 +643,10 @@
           <summary>進階</summary>
           <section id="oauth-settings" aria-labelledby="oauth-settings-title">
             <h2 id="oauth-settings-title">登入設定（OAuth 2.0）</h2>
-            <p>發行版未內建 OAuth 用戶端。選 <b>Gmail</b>、<b>Google Calendar</b> 或 <b>Outlook</b> 可開啟該服務。若該服務的 OAuth 設定不完整或已停用，選取後會顯示停用的登入按鈕，旁邊會說明原因並提供該服務的設定入口與圖解教學連結。初次設定時，按<b>設定 Google 登入</b>或<b>設定 Microsoft 登入</b>即可開啟<b>設定 → App 連線 → 登入設定（OAuth 2.0）</b>中對應服務的設定。<a href="#google-oauth-setup">Google 設定步驟</a> · <a href="#microsoft-oauth-setup">Microsoft 設定步驟</a></p>
+            <p>發行版未內建 OAuth 用戶端。選 <b>Gmail</b>、<b>Google Calendar</b> 或 <b>Outlook</b> 可開啟該服務。若該服務的 OAuth 設定不完整或已停用，選取後會顯示停用的登入按鈕，旁邊會說明原因並提供該服務的設定入口與圖解教學連結。初次設定時，按<b>設定 Google 登入</b>或<b>設定 Microsoft 登入</b>即可開啟<b>設定 → 工具 → 登入設定（OAuth 2.0）</b>中對應服務的設定。<a href="#google-oauth-setup">Google 設定步驟</a> · <a href="#microsoft-oauth-setup">Microsoft 設定步驟</a></p>
             <p><b>登入設定（OAuth 2.0）</b>會分別列出 Google 和 Microsoft 的狀態：<b>未設定</b>、<b>已設定</b>或<b>已停用</b>。選擇其中一家的<b>停用</b>，核對受影響的服務並確認後，Relay 會暫停該服務提供者的直接連線。用戶端設定與原有授權會保留，之後可按<b>啟用</b>恢復。</p>
             <h3 id="oauth-accounts">解除單一 Google 或 Microsoft 帳號的連結</h3>
-            <p>在<b>設定 → App 連線</b>展開<b>登入設定（OAuth 2.0）</b>。在 <b>Google</b> 或 <b>Microsoft</b> 下找到電子郵件地址，核對列出的服務後，按該地址旁的<b>解除帳號連結</b>。確認畫面會列出受影響的服務。確認後，Relay 會移除該帳號的權杖及其連結的信箱與行事曆，並終止透過該帳號授予的 Drive 和 Google 文件存取權。其他帳號仍可使用。Relay 也會向 Google 要求撤銷該權杖。Microsoft 則提供可撤銷 App 授權的頁面。</p>
+            <p>在<b>設定 → 工具</b>展開<b>登入設定（OAuth 2.0）</b>。在 <b>Google</b> 或 <b>Microsoft</b> 下找到電子郵件地址，核對列出的服務後，按該地址旁的<b>解除帳號連結</b>。確認畫面會列出受影響的服務。確認後，Relay 會移除該帳號的權杖及其連結的信箱與行事曆，並終止透過該帳號授予的 Drive 和 Google 文件存取權。其他帳號仍可使用。Relay 也會向 Google 要求撤銷該權杖。Microsoft 則提供可撤銷 App 授權的頁面。</p>
             <figure class="doc-figure">
               <a href="../../../assets/media/docs/tools-oauth-accounts-zh-TW.webp"><img src="../../../assets/media/docs/tools-oauth-accounts-zh-TW.webp" width="642" height="388" alt="Google 與 Microsoft 各列出一個已連結的電子郵件地址、授權服務，以及該帳號的「解除帳號連結」按鈕。" loading="lazy" /></a>
               <figcaption>解除連結前，先核對電子郵件地址與這個帳號授權的服務。</figcaption>
@@ -667,7 +667,7 @@
                 </ul>
               </li>
               <li><b>建立桌面用戶端。</b>到 <b>Google Auth Platform → 用戶端（Clients）→ 建立用戶端</b>，應用程式類型選<b>電腦版應用程式（Desktop app）</b>，命名後建立。在建立結果的對話框中複製用戶端 ID 與用戶端密碼。桌面用戶端會自動接受 Relay 的本機回呼。<a href="https://developers.google.com/workspace/guides/create-credentials?hl=zh-tw#desktop-app">建立桌面用戶端憑證</a> · <a href="https://developers.googleblog.com/en/usability-and-safety-updates-to-google-auth-platform/">Google 官方控制台畫面</a></li>
-              <li><b>在 Relay 儲存用戶端。</b>到<b>設定 → App 連線 → 登入設定（OAuth 2.0）</b>，選 <b>Google</b>。填入用戶端 ID 與用戶端密碼，再按<b>儲存</b>。也可以從服務列的<b>設定 Google 登入</b>開啟同一個表單。</li>
+              <li><b>在 Relay 儲存用戶端。</b>到<b>設定 → 工具 → 登入設定（OAuth 2.0）</b>，選 <b>Google</b>。填入用戶端 ID 與用戶端密碼，再按<b>儲存</b>。也可以從服務列的<b>設定 Google 登入</b>開啟同一個表單。</li>
               <li><b>連結帳號。</b>在<b>郵件 → Gmail</b> 或<b>行事曆 → Google Calendar</b>，按<b>用 Google 登入</b>並授予所選服務的存取權。在 <b>Google Drive</b> 選擇帳號用途，再按<b>用 Google 登入</b>。可一併授權讀取與編輯，或單獨授予其中一項。<a href="../../../assets/media/docs/tools-gmail-setup-zh-TW.webp">查看 Gmail 登入按鈕</a></li>
             </ol>
             <figure class="doc-figure">
@@ -685,7 +685,7 @@
             <p>為 Outlook 郵件或行事曆註冊公用桌面應用程式。即使要連結的是個人 Outlook.com 帳號，仍需要能在 Microsoft Entra 租用戶中註冊應用程式的權限。</p>
             <ol>
               <li><b>註冊應用程式。</b>在 Microsoft Entra 開啟<b>應用程式註冊 → 新增註冊</b>並命名。若需同時支援公司、學校與 Outlook.com 帳號，請選擇「任何組織目錄中的帳戶及個人 Microsoft 帳戶」，再按<b>註冊</b>。在<b>概觀</b>複製<b>應用程式（用戶端）識別碼</b>。若註冊為單一租用戶，也請複製<b>目錄（租用戶）識別碼</b>。<a href="https://entra.microsoft.com/">開啟 Microsoft Entra</a> · <a href="https://learn.microsoft.com/zh-tw/graph/auth-register-app-v2">Microsoft 註冊步驟與控制台畫面</a></li>
-              <li><b>設定回呼網址。</b>在 Relay 開啟<b>設定 → App 連線 → 登入設定（OAuth 2.0）→ Microsoft</b>。回到 Entra，選<b>驗證 → 新增平台 → 行動與桌面應用程式</b>，加入 Relay 顯示的重新導向 URI（包含 <code>/oauth/callback</code> 路徑）並儲存。要在本機登入，請用 <code>localhost</code> 或 <code>127.0.0.1</code> 開啟 Relay。如果用 IPv6 回送位址 <code>[::1]</code> 開啟 Relay，因為 Microsoft Entra 不接受 IPv6 回呼，Relay 會改用 <code>localhost</code>。使用 localhost 時，回呼網址通常為 <code>http://localhost/oauth/callback</code>。若入口網站拒絕使用 <code>127.0.0.1</code> 的 HTTP 網址，請依 Microsoft 的回送位址說明修改應用程式資訊清單。要使用 Relay 的<b>在另一台裝置上登入</b>時，也請開啟<b>允許公用用戶端流程</b>。<a href="https://learn.microsoft.com/zh-tw/entra/identity-platform/reply-url#localhost-exceptions">本機重新導向網址說明</a> · <a href="https://learn.microsoft.com/zh-tw/entra/identity-platform/scenario-desktop-app-registration">桌面與裝置登入設定</a></li>
+              <li><b>設定回呼網址。</b>在 Relay 開啟<b>設定 → 工具 → 登入設定（OAuth 2.0）→ Microsoft</b>。回到 Entra，選<b>驗證 → 新增平台 → 行動與桌面應用程式</b>，加入 Relay 顯示的重新導向 URI（包含 <code>/oauth/callback</code> 路徑）並儲存。要在本機登入，請用 <code>localhost</code> 或 <code>127.0.0.1</code> 開啟 Relay。如果用 IPv6 回送位址 <code>[::1]</code> 開啟 Relay，因為 Microsoft Entra 不接受 IPv6 回呼，Relay 會改用 <code>localhost</code>。使用 localhost 時，回呼網址通常為 <code>http://localhost/oauth/callback</code>。若入口網站拒絕使用 <code>127.0.0.1</code> 的 HTTP 網址，請依 Microsoft 的回送位址說明修改應用程式資訊清單。要使用 Relay 的<b>在另一台裝置上登入</b>時，也請開啟<b>允許公用用戶端流程</b>。<a href="https://learn.microsoft.com/zh-tw/entra/identity-platform/reply-url#localhost-exceptions">本機重新導向網址說明</a> · <a href="https://learn.microsoft.com/zh-tw/entra/identity-platform/scenario-desktop-app-registration">桌面與裝置登入設定</a></li>
               <li><b>新增委派權限。</b>在 <b>API 權限 → 新增權限 → Microsoft Graph → 委派的權限</b>中，加入 <code>User.Read</code> 以識別登入的使用者，以及 <code>offline_access</code> 讓 Relay 能更新權杖。行事曆另需 <code>Calendars.ReadWrite</code>。若要使用郵件，到<b>新增權限 → 我的組織使用的 API → Office 365 Exchange Online → 委派的權限</b>，選取 <code>IMAP.AccessAsUser.All</code> 與 <code>SMTP.Send</code>，再按<b>新增權限</b>。若租用戶要求系統管理員同意，請由管理員授權。<a href="https://learn.microsoft.com/zh-tw/graph/permissions-reference#calendarsreadwrite">Graph 行事曆權限</a> · <a href="https://learn.microsoft.com/zh-tw/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth">Exchange 郵件權限範圍</a></li>
               <li><b>使用 Microsoft 365 郵件時，檢查 SMTP AUTH。</b>寄件需要該信箱允許驗證的 SMTP。Exchange 系統管理員可以在 Microsoft 365 系統管理中心開啟<b>使用者 → 使用中的使用者</b>，選取信箱，查看<b>郵件 → 管理電子郵件應用程式 → 驗證的 SMTP</b>。<a href="https://learn.microsoft.com/zh-tw/exchange/clients-and-mobile-in-exchange-online/authenticated-client-smtp-submission">Microsoft 的信箱設定說明</a></li>
               <li><b>儲存並登入。</b>在 Relay 的 Microsoft 設定填入所註冊的用戶端 ID。要同時支援公司、學校及個人帳號，租用戶填 <code>common</code>；若是單一租用戶應用程式則填該租用戶的識別碼。按<b>儲存</b>後，前往<b>郵件 → Outlook</b> 或<b>行事曆 → Outlook</b>，按<b>用 Microsoft 365 / Outlook.com 登入</b>並授權。已連結的信箱或行事曆會出現在對應的服務列。</li>
@@ -704,7 +704,7 @@
             <h2 id="library-title">工具庫</h2>
             <p>按上方的<b>前往成員設定</b>，選擇成員即可調整<a href="#own-setup">它自行載入的工具</a>。</p>
             <p>
-              <b>設定 → 進階 → 工具庫</b>有七列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，<a href="#interactive-replies"><b>互動式回覆</b></a>讓成員用互動卡片與視覺畫布回覆（兩者皆預設開啟）。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
+              <b>設定 → 工具 → 工具庫</b>有七列，預設都是收合的。展開 <b>MCP 伺服器</b>、<b>Skills</b> 或<b>記憶</b>，可在成員自己的設定之外加入項目；<a href="#background-jobs"><b>背景工作</b></a>讓成員把要跑很久的指令交給背景執行，<a href="#interactive-replies"><b>互動式回覆</b></a>讓成員用互動卡片與視覺畫布回覆（兩者皆預設開啟）。<b>Hooks</b> 與<b>團隊檢查預設</b>可設定新對話和自動任務一開始帶著的規則。變更從成員的下一回合開始生效。
             </p>
             <p><a href="../../../assets/media/docs/tools-library-desktop-zh-TW.webp">工具庫桌面版畫面</a> · <a href="../../../assets/media/docs/tools-library-phone-zh-TW.webp">工具庫手機版畫面</a></p>
           </section>
@@ -729,7 +729,7 @@
           <section id="background-jobs" aria-labelledby="background-jobs-title">
             <h2 id="background-jobs-title">背景工作</h2>
             <p>
-              <b>設定 → 進階 → 工具庫 → 背景工作</b>的<b>讓成員啟動背景工作</b>開著時（預設開啟，關掉並按這一列的<b>儲存</b>才會關閉），在可以修改檔案的對話裡，成員能把要跑很久的指令（訓練模型、很長的測試、跑分）交給
+              <b>設定 → 工具 → 工具庫 → 背景工作</b>的<b>讓成員啟動背景工作</b>開著時（預設開啟，關掉並按這一列的<b>儲存</b>才會關閉），在可以修改檔案的對話裡，成員能把要跑很久的指令（訓練模型、很長的測試、跑分）交給
               Harness Relay，在成員的回合之外執行，所以這個回合可以先結束。成員回覆裡的卡片會顯示指令、在哪裡執行、已經跑了多久、目前的輸出，還有<b>停止</b>。指令跑完時，Harness
               Relay 會自己送出一則標著<b>Harness Relay 送出</b>的訊息，叫醒啟動它的成員，告訴它工作怎麼結束、輸出的最後一段，成員就接著做：看結果、修正、再跑下一次。
             </p>
@@ -760,7 +760,7 @@
           <section id="interactive-replies" aria-labelledby="interactive-replies-title">
             <h2 id="interactive-replies-title">互動式回覆</h2>
             <p>
-              <b>設定 → 進階 → 工具庫 → 互動式回覆</b>的<b>讓成員以互動卡片與畫面回覆</b>開著時（預設開啟，取消勾選並按這一列的<b>儲存</b>才會關閉），所有十二種程式的成員——即使在唯讀對話裡——都能直接在對話中回傳動態互動卡片與獨立的視覺畫布。
+              <b>設定 → 工具 → 工具庫 → 互動式回覆</b>的<b>讓成員以互動卡片與畫面回覆</b>開著時（預設開啟，取消勾選並按這一列的<b>儲存</b>才會關閉），所有十二種程式的成員——即使在唯讀對話裡——都能直接在對話中回傳動態互動卡片與獨立的視覺畫布。
             </p>
             <ul>
               <li>

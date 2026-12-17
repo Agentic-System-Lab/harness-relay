@@ -4747,6 +4747,27 @@ def Laws.rec_ondemand_requires_flag(in_lib, usable):
     case True{}:
       {==}
 
+def Laws.rec_unknown_never_applied_by_plan(on_plan, disabled, user_sel, auto_c):
+  {==}
+
+def Laws.rec_off_plan_never_applied_by_plan(in_cat, disabled, user_sel, auto_c):
+  match in_cat:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_ondemand_requires_usable(in_lib, on_demand):
+  match in_lib:
+    case False{}:
+      {==}
+    case True{}:
+      match on_demand:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
 def Laws.rec_oauth_mcp_never_active_before_signin(unreadable):
   {==}
 
@@ -4760,3 +4781,39 @@ def Laws.rec_mcp_never_handed_with_unreadable_secrets(is_oauth, signed_in):
           {==}
         case True{}:
           {==}
+
+def Laws.rec_skill_edit_requires_registered(dir_ok, file_ok, valid):
+  {==}
+
+def Laws.rec_skill_edit_refuses_symlink_dir(reg, file_ok, valid):
+  match reg:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_skill_edit_refuses_symlink_file(reg, dir_ok, valid):
+  match reg:
+    case False{}:
+      {==}
+    case True{}:
+      match dir_ok:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.rec_skill_edit_requires_valid_content(reg, dir_ok, file_ok):
+  match reg:
+    case False{}:
+      {==}
+    case True{}:
+      match dir_ok:
+        case False{}:
+          {==}
+        case True{}:
+          match file_ok:
+            case False{}:
+              {==}
+            case True{}:
+              {==}

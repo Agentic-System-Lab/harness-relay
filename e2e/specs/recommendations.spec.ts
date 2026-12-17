@@ -26,21 +26,23 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await expect(section).toHaveAttribute('open', '');
     await expect(section).toContainText('Never auto-upgraded');
 
-    // Six scenario kit tabs are rendered.
+    // Nine scenario kit tabs are rendered.
     const tabs = section.getByRole('tab');
-    await expect(tabs).toHaveCount(6);
+    await expect(tabs).toHaveCount(9);
 
     // Switch to Finance & Legal Review kit (four offline skills + Notion + Drive + Mail).
     await section.getByRole('tab', { name: /Finance & Legal Review/ }).click();
     await expect(section.locator('.kit-panel')).toContainText('contract-redline');
 
-    // Preview an unapplied skill before installing (formatted view + raw SKILL.md toggle).
+    // Preview an unapplied skill before installing (formatted view + raw SKILL.md toggle; read-only until applied).
     const redlineRow = section.locator('.rec-row', { hasText: 'contract-redline' });
     await redlineRow.getByRole('button', { name: 'Preview', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText('Contract Playbook Review & Redline');
     await expect(dialog).toContainText('anthropics/knowledge-work-plugins');
+    await expect(dialog).toContainText('Apply this skill to edit it directly here.');
+    await expect(dialog.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Raw SKILL.md', exact: true }).click();
     await expect(dialog.locator('.skill-preview-raw')).toContainText('name: contract-redline');
     await expect(dialog.locator('.skill-preview-raw')).toContainText('## Safety Boundaries');
@@ -100,11 +102,35 @@ test.describe('recommended scenario tool kits in Settings', () => {
     const skillsCat = await openToolCategory(page, 'Skills');
     await expect(skillsCat).toContainText('contract-redline');
     await expect(skillsCat).toContainText('On-demand');
-    // Preview an installed skill directly from Tool library → Skills.
+    // Preview, inline-edit, live-preview, save, and reset an installed skill directly from Tool library → Skills.
     await skillsCat.getByRole('button', { name: 'Preview', exact: true }).first().click();
-    await expect(page.getByRole('dialog')).toContainText('Contract Playbook Review & Redline');
+    const libDialog = page.getByRole('dialog');
+    await expect(libDialog).toContainText('Contract Playbook Review & Redline');
+    await libDialog.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editor = libDialog.getByRole('textbox', { name: 'SKILL.md content' });
+    await expect(editor).toBeVisible();
+    const originalText = await editor.inputValue();
+    await editor.fill(`${originalText}\n## Team Note\nAlways flag auto-renewal clauses.\n`);
+    await expect(libDialog).toContainText('Unsaved changes');
+    // Clicking Discard restores the original draft without closing.
+    await libDialog.getByRole('button', { name: 'Discard', exact: true }).click();
+    await expect(libDialog).not.toContainText('Unsaved changes');
+    await editor.fill(`${originalText}\n## Team Note\nAlways flag auto-renewal clauses.\n`);
+    await expect(libDialog).toContainText('Unsaved changes');
+    // Switching back to Formatted shows the live unsaved preview before saving.
+    await libDialog.getByRole('button', { name: 'Formatted', exact: true }).click();
+    await expect(libDialog.locator('.skill-preview-rendered')).toContainText('Always flag auto-renewal clauses.');
+    await libDialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(libDialog).toContainText('Saved');
+    await expect(libDialog).toContainText('Edited locally');
+    // Explicit two-step Reset to default restores the bundled offline snapshot.
+    await libDialog.getByRole('button', { name: 'Reset to default', exact: true }).click();
+    await libDialog.getByRole('button', { name: 'Confirm reset', exact: true }).click();
+    await expect(libDialog).toContainText('Restored to built-in default');
+    await expect(libDialog.locator('.skill-preview-custom')).toHaveCount(0);
+    await expect(libDialog.locator('.skill-preview-rendered')).not.toContainText('Always flag auto-renewal clauses.');
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog')).toBeHidden();
+    await expect(libDialog).toBeHidden();
 
     // Remove via Recommended kits (stays open when switching back between Settings categories) and confirm it leaves the library.
     await page.goto(`${relay.base}/#/settings/apps`);
@@ -134,9 +160,22 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await section.locator(':scope > summary').click();
     await expect(section).toHaveAttribute('open', '');
 
-    const firstTab = section.getByRole('tab').first();
-    const tabBox = await firstTab.boundingBox();
-    expect(tabBox!.height).toBeGreaterThanOrEqual(44);
+    // On a 360px phone, the 9 scenario kit tabs sit in a single horizontal scrollable strip (never stacked vertically),
+    // with >= 44px touch height and zero document-level horizontal overflow.
+    const tabs = section.getByRole('tab');
+    await expect(tabs).toHaveCount(9);
+    const tabBoxes = await tabs.evaluateAll((els) =>
+      els.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { top: Math.round(r.top), height: r.height };
+      }),
+    );
+    expect(new Set(tabBoxes.map((b) => b.top)).size).toBe(1);
+    for (const b of tabBoxes) expect(b.height).toBeGreaterThanOrEqual(44);
+
+    const kitAction = section.locator('.kit-panel-actions button').first();
+    const kitActionBox = await kitAction.boundingBox();
+    expect(kitActionBox!.height).toBeGreaterThanOrEqual(44);
 
     const firstAction = section.locator('.rec-row-actions button').first();
     const actionBox = await firstAction.boundingBox();

@@ -23,8 +23,11 @@ export const SCENARIO_KIT_IDS: readonly ScenarioKitId[] = [
   'product-design',
   'marketing-research',
   'deep-research',
+  'data-analytics',
   'finance-legal',
+  'investing-research',
   'client-ops',
+  'hr-recruiting',
 ] as const;
 
 export interface RecommendedSkillSpec {
@@ -371,6 +374,172 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     leadSummary:
       'Verify recent payment/mail deltas, maintain a per-invoice partial/remaining balance tally, draft outbox-approved reminders, and stop once paid in full or scheduled.',
   },
+  {
+    id: 'skill:ticket-triage-reply',
+    kind: 'skill',
+    slug: 'ticket-triage-reply',
+    kits: ['client-ops'],
+    source: {
+      repo: 'anthropics/knowledge-work-plugins',
+      path: 'customer-support/skills/ticket-triage/SKILL.md',
+      commit: 'f25a35d97b8f',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Classify support tickets (P1–P4), check for duplicates/known issues, route escalations, draft outbox-gated replies, and distill resolved cases into FAQ/KB entries.',
+  },
+  {
+    id: 'skill:daily-weekly-briefing',
+    kind: 'skill',
+    slug: 'daily-weekly-briefing',
+    kits: ['client-ops'],
+    source: {
+      repo: 'anthropics/knowledge-work-plugins',
+      path: 'sales/skills/daily-briefing/SKILL.md',
+      commit: 'f25a35d97b8f',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Compile a daily or weekly priority briefing across mail, calendar, and workspace trackers with top blockers, overdue follow-ups, and an ordered action plan.',
+  },
+  {
+    id: 'skill:video-script-storyboard',
+    kind: 'skill',
+    slug: 'video-script-storyboard',
+    kits: ['marketing-research'],
+    leadSummary:
+      'Write short-form or launch video scripts with a 3-second hook, time-coded visual/VO/caption storyboard table, pacing beats, and 16:9 / 9:16 CTA framing.',
+  },
+  {
+    id: 'skill:video-cut-review',
+    kind: 'skill',
+    slug: 'video-cut-review',
+    kits: ['marketing-research'],
+    leadSummary:
+      'Produce an edit decision list (EDL) with time-coded cut points, dead-air trims, B-roll/caption safe-zone checks, and platform delivery specs (16:9 & 9:16).',
+  },
+  {
+    id: 'skill:deck-outline',
+    kind: 'skill',
+    slug: 'deck-outline',
+    kits: ['deep-research', 'product-design'],
+    leadSummary:
+      'Turn research or proposals into a slide-by-slide Pyramid/SCQA deck outline with assertion headlines, visual layout specs, evidence callouts, and speaker notes.',
+  },
+  {
+    id: 'skill:study-feynman-coach',
+    kind: 'skill',
+    slug: 'study-feynman-coach',
+    kits: ['deep-research'],
+    leadSummary:
+      'Break down papers, books, or codebases via Feynman plain-language analogies, active-recall quizzes, misconception checks, and atomic note cards for Obsidian/Heptabase.',
+  },
+  {
+    id: 'skill:data-exploration',
+    kind: 'skill',
+    slug: 'data-exploration',
+    kits: ['data-analytics'],
+    source: {
+      repo: 'anthropics/knowledge-work-plugins',
+      path: 'data/skills/explore-data/SKILL.md',
+      commit: 'f25a35d97b8f',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Profile datasets/CSVs for schema, null rates, duplicates, key cardinality, date coverage, outliers, and cleaning actions before downstream analysis.',
+  },
+  {
+    id: 'skill:sql-query-audit',
+    kind: 'skill',
+    slug: 'sql-query-audit',
+    kits: ['data-analytics'],
+    source: {
+      repo: 'anthropics/knowledge-work-plugins',
+      path: 'data/skills/sql-queries/SKILL.md',
+      commit: 'f25a35d97b8f',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Write and audit read-only SQL queries using modular CTEs, checking join fan-out, NULL/timezone traps, partition filters, and aggregation grain correctness.',
+  },
+  {
+    id: 'skill:metric-diagnosis',
+    kind: 'skill',
+    slug: 'metric-diagnosis',
+    kits: ['data-analytics'],
+    source: {
+      repo: 'anthropics/knowledge-work-plugins',
+      path: 'data/skills/statistical-analysis/SKILL.md',
+      commit: 'f25a35d97b8f',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Diagnose metric spikes/drops and A/B test results by checking metric definitions, segment mix/Simpson paradox, sample size/power, and practical significance.',
+  },
+  {
+    id: 'skill:earnings-filing-breakdown',
+    kind: 'skill',
+    slug: 'earnings-filing-breakdown',
+    kits: ['investing-research'],
+    source: {
+      repo: 'anthropics/knowledge-work-plugins',
+      path: 'finance/skills/financial-statements/SKILL.md',
+      commit: 'f25a35d97b8f',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Deconstruct earnings releases, 10-K/10-Q filings, and call transcripts across income/balance/cash-flow linkages, FCF quality, one-offs, and guidance changes (research only, not financial advice).',
+  },
+  {
+    id: 'skill:investment-memo',
+    kind: 'skill',
+    slug: 'investment-memo',
+    kits: ['investing-research'],
+    leadSummary:
+      'Build a structured Bull-vs-Bear investment research memo with thesis, valuation sensitivity, key catalysts, independent bear case, and thesis-invalidation triggers (research only, not financial advice).',
+  },
+  {
+    id: 'skill:interview-rubric',
+    kind: 'skill',
+    slug: 'interview-rubric',
+    kits: ['hr-recruiting'],
+    source: {
+      repo: 'anthropics/knowledge-work-plugins',
+      path: 'human-resources/skills/interview-prep/SKILL.md',
+      commit: 'f25a35d97b8f',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Design clear job descriptions, competency-mapped behavioral interview questions, 1–4 anchored scoring rubrics, and structured anti-bias debrief templates.',
+  },
+  {
+    id: 'skill:employee-onboarding',
+    kind: 'skill',
+    slug: 'employee-onboarding',
+    kits: ['hr-recruiting'],
+    source: {
+      repo: 'anthropics/knowledge-work-plugins',
+      path: 'human-resources/skills/onboarding/SKILL.md',
+      commit: 'f25a35d97b8f',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Create role-specific pre-start, Day 1, Week 1, and 30-60-90 day onboarding plans with key stakeholders, tool access checklists, and milestone check-ins.',
+  },
+  {
+    id: 'skill:performance-review',
+    kind: 'skill',
+    slug: 'performance-review',
+    kits: ['hr-recruiting'],
+    source: {
+      repo: 'anthropics/knowledge-work-plugins',
+      path: 'human-resources/skills/performance-review/SKILL.md',
+      commit: 'f25a35d97b8f',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Draft evidence-based self-assessments, manager performance reviews, and calibration briefs grounded in observable outcomes while guarding against recency and halo bias.',
+  },
 
   // --- Official first-party Remote HTTPS MCP Servers (live-verified DCR/no-auth, no runtime package downloads) ---
   {
@@ -449,7 +618,16 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Notion',
     auth: 'oauth',
     app: 'notion',
-    kits: ['product-design', 'marketing-research', 'deep-research', 'finance-legal', 'client-ops'],
+    kits: [
+      'product-design',
+      'marketing-research',
+      'deep-research',
+      'data-analytics',
+      'finance-legal',
+      'investing-research',
+      'client-ops',
+      'hr-recruiting',
+    ],
     leadSummary:
       'Official Notion OAuth MCP for workspace docs, specs, playbooks, and trackers (uses provider OAuth permissions, not outbox-gated; do not send local confidential docs there).',
   },
@@ -461,7 +639,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Heptabase',
     auth: 'oauth',
     app: 'heptabase',
-    kits: ['deep-research'],
+    kits: ['deep-research', 'investing-research'],
     leadSummary: 'Official Heptabase OAuth MCP for whiteboards and research cards (paid Heptabase plan; uses provider OAuth permissions).',
   },
 
@@ -479,7 +657,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'browser',
     requiresConnection: false,
-    kits: ['product-design', 'marketing-research', 'deep-research'],
+    kits: ['product-design', 'marketing-research', 'deep-research', 'investing-research'],
     leadSummary: 'Built-in sandboxed browser for reading live web pages, articles, studies, pricing tables, and primary web sources.',
   },
   {
@@ -487,7 +665,16 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'drive',
     requiresConnection: true,
-    kits: ['product-design', 'marketing-research', 'deep-research', 'finance-legal', 'client-ops'],
+    kits: [
+      'product-design',
+      'marketing-research',
+      'deep-research',
+      'data-analytics',
+      'finance-legal',
+      'investing-research',
+      'client-ops',
+      'hr-recruiting',
+    ],
     leadSummary: 'Built-in Google Drive & Docs tools for searching files, reading Docs, and outbox-approved edits.',
   },
   {
@@ -495,7 +682,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'obsidian',
     requiresConnection: true,
-    kits: ['deep-research'],
+    kits: ['deep-research', 'investing-research'],
     leadSummary: 'Built-in Obsidian vault tools for reading local notes and proposing outbox-approved note updates.',
   },
   {
@@ -503,7 +690,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'mail',
     requiresConnection: true,
-    kits: ['finance-legal', 'client-ops'],
+    kits: ['finance-legal', 'client-ops', 'hr-recruiting'],
     leadSummary: 'Built-in Mail tools for searching threads and drafting outbox-approved emails.',
   },
   {
@@ -511,7 +698,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'calendar',
     requiresConnection: true,
-    kits: ['client-ops'],
+    kits: ['client-ops', 'hr-recruiting'],
     leadSummary: 'Built-in Calendar tools for reading upcoming meetings and schedules.',
   },
   {
@@ -519,7 +706,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'slack',
     requiresConnection: true,
-    kits: ['client-ops'],
+    kits: ['client-ops', 'hr-recruiting'],
     leadSummary: 'Built-in Slack posting tool (outbox-approved messages to channels; posting only).',
   },
   {
@@ -527,12 +714,12 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'teams',
     requiresConnection: true,
-    kits: ['client-ops'],
+    kits: ['client-ops', 'hr-recruiting'],
     leadSummary: 'Built-in Microsoft Teams tools for reading channels/chats and outbox-approved posts.',
   },
 ] as const;
 
-/** Six scenario kits aligned with Harness Relay's twelve AI-native use cases. */
+/** Nine scenario kits aligned with Harness Relay's AI-native workflows. */
 export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
   {
     id: 'engineering',
@@ -559,6 +746,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'skill:design-critique',
       'skill:frontend-prototype',
       'skill:accessibility-review',
+      'skill:deck-outline',
       'relay:browser',
       'mcp:notion',
       'mcp:linear',
@@ -568,7 +756,16 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
   {
     id: 'marketing-research',
     useCases: ['launch-copy'],
-    items: ['skill:competitor-teardown', 'skill:copywriting', 'skill:copy-editing', 'relay:browser', 'mcp:notion', 'relay:drive'],
+    items: [
+      'skill:competitor-teardown',
+      'skill:copywriting',
+      'skill:copy-editing',
+      'skill:video-script-storyboard',
+      'skill:video-cut-review',
+      'relay:browser',
+      'mcp:notion',
+      'relay:drive',
+    ],
   },
   {
     id: 'deep-research',
@@ -577,6 +774,8 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'skill:evidence-synthesis',
       'skill:citation-method-audit',
       'skill:decision-brief',
+      'skill:deck-outline',
+      'skill:study-feynman-coach',
       'mcp:openalex',
       'mcp:huggingface',
       'relay:browser',
@@ -586,6 +785,11 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'mcp:deepwiki',
       'relay:drive',
     ],
+  },
+  {
+    id: 'data-analytics',
+    useCases: [],
+    items: ['skill:data-exploration', 'skill:sql-query-audit', 'skill:metric-diagnosis', 'relay:drive', 'mcp:notion'],
   },
   {
     id: 'finance-legal',
@@ -601,12 +805,42 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
     ],
   },
   {
+    id: 'investing-research',
+    useCases: [],
+    items: [
+      'skill:earnings-filing-breakdown',
+      'skill:investment-memo',
+      'relay:browser',
+      'relay:obsidian',
+      'mcp:heptabase',
+      'mcp:notion',
+      'relay:drive',
+    ],
+  },
+  {
     id: 'client-ops',
     useCases: ['call-brief', 'collect-payments'],
     items: [
       'skill:client-call-brief',
       'skill:meeting-followup',
       'skill:payment-followup',
+      'skill:ticket-triage-reply',
+      'skill:daily-weekly-briefing',
+      'relay:mail',
+      'relay:calendar',
+      'relay:drive',
+      'mcp:notion',
+      'relay:slack',
+      'relay:teams',
+    ],
+  },
+  {
+    id: 'hr-recruiting',
+    useCases: [],
+    items: [
+      'skill:interview-rubric',
+      'skill:employee-onboarding',
+      'skill:performance-review',
       'relay:mail',
       'relay:calendar',
       'relay:drive',
@@ -678,4 +912,14 @@ export function canHandCatalogMcpToAgent(isOAuthApp: boolean, signedIn: boolean,
   if (unreadableSecrets) return false;
   if (isOAuthApp && !signedIn) return false;
   return true;
+}
+
+/**
+ * Whether an inline edit or reset of a skill's SKILL.md is permitted.
+ * Writes are allowed ONLY for paths explicitly registered in the user's Tool Library,
+ * where both the skill directory and SKILL.md are real (non-symlink) filesystem entries,
+ * and the new content passes validation (non-empty, no NUL bytes, within size limit).
+ */
+export function canEditLibrarySkill(registered: boolean, dirIsRealDir: boolean, fileIsRealFile: boolean, validContent: boolean): boolean {
+  return registered && dirIsRealDir && fileIsRealFile && validContent;
 }

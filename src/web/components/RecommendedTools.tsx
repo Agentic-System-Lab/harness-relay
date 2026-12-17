@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RecommendedApplyMode, RecommendedToolView, RecommendationsView, ScenarioKitId, ToolLibraryView } from '../../shared/types';
 import { api } from '../api';
 import { useT } from '../i18n';
@@ -9,7 +9,7 @@ import { Loading } from './Loading';
 import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialog';
 
 /**
- * Curated scenario tool kits in Settings → Apps (`#settings-apps-recommended`):
+ * Curated scenario tool kits in Settings → Tools (`#recommended-tools`):
  * lets AI-native users pick workflow scenarios, one-click apply vetted offline skills,
  * official remote HTTPS MCP servers, and built-in apps (defaulting to on-demand so
  * unrelated chats pay zero token overhead), and customize or disable individual items.
@@ -29,17 +29,33 @@ export function RecommendedTools({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [previewTarget, setPreviewTarget] = useState<SkillPreviewTarget | null>(null);
+  const aliveRef = useRef(true);
+  const reqIdRef = useRef(0);
+  const selfLibRef = useRef<ToolLibraryView | null>(null);
+  const tabRefs = useRef<Partial<Record<ScenarioKitId, HTMLButtonElement | null>>>({});
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const reload = useCallback(async () => {
+    const id = ++reqIdRef.current;
     try {
       const next = await api.toolRecommendations();
-      setView(next);
+      if (aliveRef.current && reqIdRef.current === id) setView(next);
     } catch (e) {
-      setError((e as Error).message);
+      if (aliveRef.current && reqIdRef.current === id) setError((e as Error).message);
     }
   }, []);
 
   useEffect(() => {
+    if (lib && lib === selfLibRef.current) {
+      selfLibRef.current = null;
+      return;
+    }
     void reload();
   }, [reload, lib]);
 
@@ -67,14 +83,17 @@ export function RecommendedTools({
     setNotice('');
     try {
       const res = await api.applyRecommendations({ itemIds, mode });
+      if (!aliveRef.current) return;
+      reqIdRef.current++;
+      selfLibRef.current = res.library;
       setView(res.recommendations);
       onLibraryChanged(res.library);
       const summary = r.resultSummary(res.applied.length, res.needsSignIn.length, res.needsConnection.length);
       if (summary) setNotice(summary);
     } catch (e) {
-      setError((e as Error).message);
+      if (aliveRef.current) setError((e as Error).message);
     } finally {
-      setBusyId(null);
+      if (aliveRef.current) setBusyId(null);
     }
   };
 
@@ -84,12 +103,15 @@ export function RecommendedTools({
     setNotice('');
     try {
       const res = await api.disableRecommendation({ itemId: itemIdValue, disabled });
+      if (!aliveRef.current) return;
+      reqIdRef.current++;
+      selfLibRef.current = res.library;
       setView(res.recommendations);
       onLibraryChanged(res.library);
     } catch (e) {
-      setError((e as Error).message);
+      if (aliveRef.current) setError((e as Error).message);
     } finally {
-      setBusyId(null);
+      if (aliveRef.current) setBusyId(null);
     }
   };
 
@@ -100,13 +122,16 @@ export function RecommendedTools({
     setNotice('');
     try {
       const res = await api.removeRecommendations(itemIds);
+      if (!aliveRef.current) return;
+      reqIdRef.current++;
+      selfLibRef.current = res.library;
       setView(res.recommendations);
       onLibraryChanged(res.library);
       if (announce) setNotice(r.removedSummary(itemIds.length));
     } catch (e) {
-      setError((e as Error).message);
+      if (aliveRef.current) setError((e as Error).message);
     } finally {
-      setBusyId(null);
+      if (aliveRef.current) setBusyId(null);
     }
   };
 
@@ -165,20 +190,57 @@ export function RecommendedTools({
         ) : (
           <>
             <div className="kit-tabs" role="tablist" aria-label={r.title}>
-              {view.kits.map((kit) => {
+              {view.kits.map((kit, idx) => {
                 const items = kit.items.map((id) => itemById.get(id)).filter((x): x is RecommendedToolView => Boolean(x));
                 const appliedCount = items.filter((i) => i.status === 'on-demand' || i.status === 'always').length;
                 const selected = kit.id === activeKit?.id;
+                const selectKit = (id: ScenarioKitId, focusTab = false) => {
+                  setSelectedKit(id);
+                  setNotice('');
+                  const el = tabRefs.current[id];
+                  if (el) {
+                    if (focusTab) el.focus();
+                    scrollInContainer(el, {
+                      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+                      block: 'nearest',
+                      inline: 'nearest',
+                      container: el.parentElement,
+                    });
+                  }
+                };
+                const moveTab = (nextIdx: number) => {
+                  const target = view.kits[(nextIdx + view.kits.length) % view.kits.length];
+                  if (!target) return;
+                  selectKit(target.id, true);
+                };
                 return (
                   <button
                     key={kit.id}
+                    ref={(el) => {
+                      tabRefs.current[kit.id] = el;
+                    }}
+                    id={`kit-tab-${kit.id}`}
                     type="button"
                     role="tab"
                     aria-selected={selected}
+                    aria-controls={`kit-panel-${kit.id}`}
+                    tabIndex={selected ? 0 : -1}
                     className={`kit-tab${selected ? ' on' : ''}`}
-                    onClick={() => {
-                      setSelectedKit(kit.id);
-                      setNotice('');
+                    onClick={() => selectKit(kit.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowRight') {
+                        e.preventDefault();
+                        moveTab(idx + 1);
+                      } else if (e.key === 'ArrowLeft') {
+                        e.preventDefault();
+                        moveTab(idx - 1);
+                      } else if (e.key === 'Home') {
+                        e.preventDefault();
+                        moveTab(0);
+                      } else if (e.key === 'End') {
+                        e.preventDefault();
+                        moveTab(view.kits.length - 1);
+                      }
                     }}
                   >
                     <span className="kit-tab-name">{r.kits[kit.id].name}</span>
@@ -188,7 +250,7 @@ export function RecommendedTools({
               })}
             </div>
             {activeKit && (
-              <div className="kit-panel" role="tabpanel">
+              <div className="kit-panel" id={`kit-panel-${activeKit.id}`} role="tabpanel" aria-labelledby={`kit-tab-${activeKit.id}`}>
                 <div className="kit-panel-head">
                   <div className="kit-panel-copy">
                     <strong>{r.kits[activeKit.id].name}</strong>
@@ -202,7 +264,7 @@ export function RecommendedTools({
                         disabled={busyId !== null}
                         onClick={() =>
                           void runApply(
-                            kitSwitchableOnDemand.map((i) => i.id),
+                            kitApplicable.map((i) => i.id),
                             'on-demand',
                             `kit:${activeKit.id}:on-demand`,
                           )
@@ -448,7 +510,9 @@ export function RecommendedTools({
           </>
         )}
       </div>
-      {previewTarget && <SkillPreviewDialog target={previewTarget} onClose={() => setPreviewTarget(null)} />}
+      {previewTarget && (
+        <SkillPreviewDialog target={previewTarget} onClose={() => setPreviewTarget(null)} onLibraryChanged={onLibraryChanged} />
+      )}
     </details>
   );
 }

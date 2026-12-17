@@ -687,5 +687,23 @@ def rec_can_hand_catalog_mcp(is_oauth_app: Bool, signed_in: Bool, unreadable_sec
         case True{}:
           Bool.not(unreadable_secrets)
 
+# Inline SKILL.md editing/resetting is permitted ONLY for a path registered in the Tool Library,
+# where both the skill directory and SKILL.md are real non-symlink entries and the content is valid
+# (`canEditLibrarySkill()`).
+def rec_can_edit_library_skill(registered: Bool, dir_is_real_dir: Bool, file_is_real_file: Bool, valid_content: Bool) -> Bool:
+  match registered:
+    case False{}:
+      False{}
+    case True{}:
+      match dir_is_real_dir:
+        case False{}:
+          False{}
+        case True{}:
+          match file_is_real_file:
+            case False{}:
+              False{}
+            case True{}:
+              valid_content
+
 
 

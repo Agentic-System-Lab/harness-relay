@@ -1395,7 +1395,7 @@ export class SettingsStore {
   }
 
   /**
-   * Settings → Advanced → Tool library → Background jobs (`src/server/jobs.ts`): whether members of a chat that
+   * Settings → Tools → Tool library → Background jobs (`src/server/jobs.ts`): whether members of a chat that
    * may edit files can start them. On by default: a choice saved there, off included, stays; until then the
    * environment's (`RELAY_BACKGROUND_JOBS=off`, `CONFIG.backgroundJobs`).
    */
@@ -1416,7 +1416,7 @@ export class SettingsStore {
   }
 
   /**
-   * Settings → Advanced → Tool library → Interactive replies (`src/shared/ui.ts`): whether members may
+   * Settings → Tools → Tool library → Interactive replies (`src/shared/ui.ts`): whether members may
    * return declarative native UI cards (`relay-ui`) and sandboxed canvases (`relay-html`). On by default:
    * a saved choice stays; until then the environment's (`RELAY_GENERATIVE_UI=off`, `CONFIG.generativeUi`).
    */

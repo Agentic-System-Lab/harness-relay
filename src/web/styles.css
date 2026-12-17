@@ -7266,6 +7266,12 @@ details.sub summary {
   background: color-mix(in srgb, var(--ok, #16a34a) 15%, transparent);
   color: var(--ok, #15803d);
 }
+@media (max-width: 600px) {
+  .plan-rec-check,
+  .plan-rec-actions button {
+    min-height: 44px;
+  }
+}
 
 .plan-actions {
   display: flex;
@@ -15408,11 +15414,51 @@ mark.side-follow-up-mark:focus-visible {
   white-space: pre-wrap;
   word-break: break-word;
 }
+.skill-preview-editor {
+  width: 100%;
+  min-height: 46vh;
+  max-height: 60vh;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface, var(--bg-soft));
+  color: inherit;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  resize: vertical;
+  tab-size: 2;
+}
+.skill-preview-editor:focus {
+  outline: 2px solid var(--accent, var(--info));
+  outline-offset: -1px;
+}
+.skill-preview-unsaved {
+  background: color-mix(in srgb, var(--accent, var(--info)) 14%, transparent);
+  color: var(--accent, var(--info));
+}
+.skill-preview-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  width: 100%;
+}
+.skill-preview-footer-left,
+.skill-preview-footer-right,
+.skill-preview-reset-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 @media (max-width: 600px) {
   .skill-preview-dialog.relay-dialog.wide {
     width: 100%;
   }
-  .skill-preview-modes button {
+  .skill-preview-modes button,
+  .skill-preview-footer button {
     min-height: 44px;
   }
 }

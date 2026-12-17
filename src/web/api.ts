@@ -97,6 +97,7 @@ import type {
   RecommendationApplyResult,
   RecommendationDisableRequest,
   RecommendationsView,
+  SkillContentUpdateResult,
   SkillPreview,
   ProviderSettingsUpdate,
   ProviderStatus,
@@ -1021,6 +1022,9 @@ export const api = {
   previewRecommendedSkill: (itemId: string) =>
     request<SkillPreview>('GET', `/api/tools/recommendations/preview?itemId=${encodeURIComponent(itemId)}`),
   previewLibrarySkill: (path: string) => request<SkillPreview>('GET', `/api/tools/skills/preview?path=${encodeURIComponent(path)}`),
+  updateLibrarySkillContent: (path: string, content: string) =>
+    request<SkillContentUpdateResult>('PUT', '/api/tools/skills/content', { path, content }),
+  resetLibrarySkillContent: (path: string) => request<SkillContentUpdateResult>('POST', '/api/tools/skills/reset', { path }),
   // Long-term memory: each change answers with the whole view.
   memory: () => request<MemoryView>('GET', '/api/memory'),
   memorySettings: (s: Partial<MemorySettings>) => request<MemoryView>('PUT', '/api/memory/settings', s),
@@ -1197,10 +1201,10 @@ export const api = {
       '/api/labs/decision/test',
       decision ? { decision } : {},
     ),
-  // Settings → Advanced → Tool library → Background jobs
+  // Settings → Tools → Tool library → Background jobs
   jobsSettings: () => request<JobsSettingsView>('GET', '/api/jobs/settings'),
   updateJobsSettings: (on: boolean) => request<JobsSettingsView>('PUT', '/api/jobs/settings', { on }),
-  // Settings → Advanced → Tool library → Interactive replies (Generative UI)
+  // Settings → Tools → Tool library → Interactive replies (Generative UI)
   generativeUiSettings: () => request<GenerativeUiSettingsView>('GET', '/api/generative-ui/settings'),
   updateGenerativeUiSettings: (on: boolean) => request<GenerativeUiSettingsView>('PUT', '/api/generative-ui/settings', { on }),
   answerUi: (convId: string, messageId: string, partId: string, values: Record<string, UiAnswerValue>) =>

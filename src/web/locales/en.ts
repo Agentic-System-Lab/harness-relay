@@ -467,7 +467,7 @@ export const en: Messages = {
         `In Harness Relay, ${cli} runs with a config folder of Harness Relay's own instead of its own one in your home folder, so what you set up there (MCP servers, say) is not read; what it still loads by itself (the project's AGENTS.md, say) is listed in Settings → Members → ${cli}, for the default folder.`,
     },
     toolsHint: (setup) =>
-      `Choose what this member gets from the tool library (managed in Settings → Advanced → Tool library), in addition to the CLI's own setup. ${setup}`,
+      `Choose what this member gets from the tool library (managed in Settings → Tools → Tool library), in addition to the CLI's own setup. ${setup}`,
     toolMemory: 'Shared memory',
     toolProviderMemory: (p) => `Memory for ${p}`,
     toolOffByDefault: 'not given to this CLI by default',
@@ -478,7 +478,7 @@ export const en: Messages = {
       `The tool library is empty. ${setup} Add MCP servers, skills and memory to the tool library, shared by every CLI or given only to some.`,
     toolsNoneForCli: (setup) =>
       `The tool library has nothing for this CLI yet, only memory for other CLIs. ${setup} Add MCP servers, skills and memory to the tool library, shared by every CLI or given only to some.`,
-    goToolLibrary: 'Go to Settings → Advanced → Tool library',
+    goToolLibrary: 'Go to Settings → Tools → Tool library',
     toolProblem: 'unavailable right now',
     limit: {
       label: {
@@ -1474,7 +1474,7 @@ export const en: Messages = {
       },
       account: 'Mail account',
       noAccounts:
-        'There is no mail account yet: add one in Settings → Apps → Mail first (with an app password, or signed in in the browser with Microsoft 365, Outlook.com or Gmail).',
+        'There is no mail account yet: add one in Settings → Tools → Mail first (with an app password, or signed in in the browser with Microsoft 365, Outlook.com or Gmail).',
       openSettings: 'Open Settings',
       folder: 'Folder',
       from: 'The sender contains (optional)',
@@ -1502,7 +1502,7 @@ export const en: Messages = {
         job: 'How the background job ended',
       },
       calendarAccount: 'Calendar',
-      noCalendars: 'There is no calendar yet: add one in Settings → Apps → Calendar first.',
+      noCalendars: 'There is no calendar yet: add one in Settings → Tools → Calendar first.',
       minutes: 'Minutes before it begins',
       title: 'The title contains (optional)',
       titlePlaceholder: 'For example: standup',
@@ -2776,7 +2776,7 @@ export const en: Messages = {
     tools: {
       title: "How members use Harness Relay's tools",
       summary: 'CodeAct scripting and RLM long-text reading in parts',
-      hint: "Only one of these at a time. They change only how members use Harness Relay's own tools (browser, mail, calendar, documents…): a member needs those tools from Settings → Apps first. A change applies from the member's next turn.",
+      hint: "Only one of these at a time. They change only how members use Harness Relay's own tools (browser, mail, calendar, documents…): a member needs those tools from Settings → Tools first. A change applies from the member's next turn.",
       docsLabel: 'Read the Labs tools guide',
       docsUrl: 'https://harnessrelay.app/docs/tools/#labs-tools',
     },
@@ -3730,7 +3730,19 @@ export const en: Messages = {
       viewMode: 'Skill preview format',
       formatted: 'Formatted',
       raw: 'Raw SKILL.md',
+      edit: 'Edit',
+      editorLabel: 'SKILL.md content',
       customized: 'Edited locally',
+      applyToEdit: 'Apply this skill to edit it directly here.',
+      unsaved: 'Unsaved changes',
+      saved: 'Saved',
+      saving: 'Saving…',
+      discard: 'Discard',
+      resetDefault: 'Reset to default',
+      resetConfirmPrompt: 'Replace your edits with the built-in offline default?',
+      resetConfirmAction: 'Confirm reset',
+      resetting: 'Resetting…',
+      resetDone: 'Restored to built-in default',
     },
     recommendations: {
       title: 'Recommended scenario kits',
@@ -3795,25 +3807,41 @@ export const en: Messages = {
         'product-design': {
           name: 'Product Specs & Prototyping',
           summary:
-            'Turn interviews into PRDs, critique UX flows and screens, run accessibility audits, and build live responsive prototypes.',
+            'Turn interviews into PRDs, critique UX flows and screens, run accessibility audits, outline pitch decks, and build live prototypes.',
         },
         'marketing-research': {
-          name: 'Competitive Research & Launch Copy',
-          summary: 'Read live competitor pricing pages, build comparison matrices, and craft multi-angle launch copy.',
+          name: 'Marketing, Copy & Video',
+          summary:
+            'Analyze live competitor pricing pages, write and edit conversion copy, and plan short-form or launch video storyboards and edit cut lists.',
         },
         'deep-research': {
-          name: 'Deep Research & Synthesis',
+          name: 'Deep Research & Learning',
           summary:
-            'Cross-check studies with inline citations, surface disagreements, write decision briefs, and pull context from your note vaults.',
+            'Cross-check studies with inline citations, build decision briefs and deck storylines, learn deeply via Feynman coaching, and connect note vaults.',
+        },
+        'data-analytics': {
+          name: 'Data Analytics & BI',
+          summary:
+            'Profile datasets for quality issues, write and audit safe read-only SQL queries, and diagnose metric anomalies or A/B tests rigorously.',
         },
         'finance-legal': {
           name: 'Finance & Legal Review',
           summary: 'Reconcile ledgers line-by-line and redline contracts against a playbook—works offline out of the box.',
         },
+        'investing-research': {
+          name: 'Investing & Market Research',
+          summary:
+            'Deconstruct earnings filings and transcripts and write Bull-vs-Bear research memos with invalidation triggers (research only, not financial advice).',
+        },
         'client-ops': {
           name: 'Client Comms & Operations',
           summary:
-            'Pre-call executive briefs, post-meeting follow-ups, and overdue invoice tracking across mail, calendar, docs, and team chat—all outbound messages gated by the outbox.',
+            'Pre-call briefs, post-meeting follow-ups, ticket triage, daily/weekly briefings, and invoice tracking—all outbound messages gated by the outbox.',
+        },
+        'hr-recruiting': {
+          name: 'HR & Recruiting',
+          summary:
+            'Design inclusive job descriptions and structured interview rubrics, 30-60-90 day onboarding plans, and evidence-based performance reviews.',
         },
       },
       items: {
@@ -3926,6 +3954,76 @@ export const en: Messages = {
         'skill:payment-followup': {
           name: 'Overdue payment follow-up (payment-followup)',
           description: 'Check recent mail/payment deltas first, draft aging-tiered reminders via outbox, and stop once paid or scheduled.',
+        },
+        'skill:ticket-triage-reply': {
+          name: 'Support ticket triage & reply (ticket-triage-reply)',
+          description:
+            'Classify tickets (P1–P4), check duplicates and escalations, draft outbox-gated replies, and distill resolved issues into FAQ articles.',
+        },
+        'skill:daily-weekly-briefing': {
+          name: 'Daily & weekly priority briefing (daily-weekly-briefing)',
+          description:
+            'Synthesize mail, calendar, and workspace trackers into a 1-screen priority brief with meetings, blockers, and ordered next actions.',
+        },
+        'skill:video-script-storyboard': {
+          name: 'Video script & storyboard (video-script-storyboard)',
+          description:
+            'Write 3-second hooks and time-coded visual/VO/caption storyboard tables tuned for 9:16 vertical shorts or 16:9 launch videos.',
+        },
+        'skill:video-cut-review': {
+          name: 'Video cut plan & EDL review (video-cut-review)',
+          description:
+            'Create a time-coded edit decision list (EDL) with dead-air trims, B-roll cues, caption safe-zone QA, and 16:9 / 9:16 delivery specs.',
+        },
+        'skill:deck-outline': {
+          name: 'Presentation deck outline (deck-outline)',
+          description:
+            'Turn research or proposals into a slide-by-slide SCQA/Pyramid storyline with assertion headlines, visual specs, and speaker notes.',
+        },
+        'skill:study-feynman-coach': {
+          name: 'Feynman learning & study coach (study-feynman-coach)',
+          description:
+            'Digest papers, books, or codebases via plain-language analogies, active-recall quizzes, misconception checks, and atomic note cards.',
+        },
+        'skill:data-exploration': {
+          name: 'Dataset exploration & QA (data-exploration)',
+          description:
+            'Profile CSVs and tables for schema, null rates, duplicate keys, date coverage, outliers, and cleaning priorities before analysis.',
+        },
+        'skill:sql-query-audit': {
+          name: 'SQL writing & safety audit (sql-query-audit)',
+          description:
+            'Write and review read-only CTE SQL queries, catching join fan-out, NULL/timezone traps, partition filters, and aggregation grain bugs.',
+        },
+        'skill:metric-diagnosis': {
+          name: 'Metric anomaly & A/B diagnosis (metric-diagnosis)',
+          description:
+            'Decompose metric spikes/drops and audit A/B tests across definitions, segment mix (Simpson paradox), power, and practical impact.',
+        },
+        'skill:earnings-filing-breakdown': {
+          name: 'Earnings & filing breakdown (earnings-filing-breakdown)',
+          description:
+            'Deconstruct 10-K/10-Q filings and call transcripts across three-statement linkages, FCF quality, one-offs, and guidance (research only).',
+        },
+        'skill:investment-memo': {
+          name: 'Bull-vs-Bear investment memo (investment-memo)',
+          description:
+            'Write a structured research memo with thesis, 3-case valuation sensitivity, steelmanned bear case, catalysts, and kill criteria (research only).',
+        },
+        'skill:interview-rubric': {
+          name: 'JD & structured interview rubric (interview-rubric)',
+          description:
+            'Craft inclusive job descriptions, competency-mapped behavioral questions, 1–4 anchored scorecards, and anti-bias debrief sheets.',
+        },
+        'skill:employee-onboarding': {
+          name: '30-60-90 day onboarding plan (employee-onboarding)',
+          description:
+            'Build role-specific pre-start, Day 1, Week 1, and 30-60-90 day plans with stakeholder maps, tool access checklists, and milestones.',
+        },
+        'skill:performance-review': {
+          name: 'Evidence-based performance review (performance-review)',
+          description:
+            'Draft SBI-grounded self-assessments, manager reviews, and calibration briefs while guarding against recency and halo bias.',
         },
         'mcp:context7': {
           name: 'Context7 Library Docs',
@@ -4924,7 +5022,7 @@ export const en: Messages = {
         templates: 'team templates, manage team templates, team, teams, templates, preset, presets, new template, built-in',
         apps: 'common apps, connect, integrations, services, connectors',
         recommended:
-          'recommended, scenario, kits, skills, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, systematic, code-review, design-critique, decision-brief, meeting-followup, wcag, nda, on-demand, presets',
+          'recommended, scenario, kits, skills, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, systematic, code-review, design-critique, decision-brief, meeting-followup, data, sql, bi, analytics, investing, earnings, memo, video, storyboard, edl, hr, recruiting, onboarding, performance, ticket, briefing, feynman, deck, wcag, nda, on-demand, presets',
         mail: 'email, inbox, send mail, password, Gmail, Outlook, IMAP, SMTP',
         calendar: 'events, schedule, meetings, iCloud, Google Calendar, Outlook, CalDAV',
         teams: 'Microsoft, channels, chat messages, PowerShell, Graph',

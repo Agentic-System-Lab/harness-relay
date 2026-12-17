@@ -156,7 +156,7 @@ function cliReport(c: DoctorCli): string {
   ].filter(Boolean);
   lines.push(
     given.length
-      ? `From the tool library (Settings → Advanced → [Tool library](#/settings/tools/mcp)): ${given.join('; ')}.`
+      ? `From the tool library (Settings → Tools → [Tool library](#/settings/tools/mcp)): ${given.join('; ')}.`
       : `From the tool library: nothing.`,
   );
   return lines.join('\n');

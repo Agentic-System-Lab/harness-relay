@@ -73,7 +73,7 @@ export function categoryOf(section: SettingsSection | undefined): SettingsCatego
 }
 
 /**
- * The rows of Settings → Apps, each with a link of its own that opens it: Common apps' services
+ * The rows of Settings → Tools, each with a link of its own that opens it: Common apps' services
  * and the computer (#/settings/apps/<item>), then the tool library's parts (#/settings/tools/<item>), each
  * in page order.
  */

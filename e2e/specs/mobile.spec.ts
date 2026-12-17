@@ -1852,7 +1852,7 @@ test.describe('on a phone', () => {
             .toEqual([]);
         for (const width of [320, 390]) {
           await page.setViewportSize({ width, height: 844 });
-          // Settings → Apps: the computers' Delete, beside the folder's name and path.
+          // Settings → Tools: the computers' Delete, beside the folder's name and path.
           await page.goto(`${relay.base}/#/settings/apps/computer`);
           const computers = page.locator('.computer-list .lib-row');
           await expect(computers).toHaveCount(2);

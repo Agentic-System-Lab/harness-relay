@@ -42,12 +42,21 @@ Harness Relay bundles offline declarative Markdown skills (`src/server/recommend
   - `design/skills/design-critique/SKILL.md` → `design-critique`
   - `design/skills/accessibility-review/SKILL.md` → `accessibility-review`
   - `marketing/skills/competitive-brief/SKILL.md` → `competitor-teardown`
+  - `data/skills/explore-data/SKILL.md` → `data-exploration`
+  - `data/skills/sql-queries/SKILL.md` → `sql-query-audit`
+  - `data/skills/statistical-analysis/SKILL.md` → `metric-diagnosis`
   - `finance/skills/reconciliation/SKILL.md` → `ledger-reconciliation`
   - `finance/skills/variance-analysis/SKILL.md` → `variance-analysis`
+  - `finance/skills/financial-statements/SKILL.md` → `earnings-filing-breakdown`
   - `legal/skills/review-contract/SKILL.md` → `contract-redline`
   - `legal/skills/triage-nda/SKILL.md` → `nda-triage`
   - `sales/skills/call-prep/SKILL.md` → `client-call-brief`
   - `sales/skills/call-summary/SKILL.md` → `meeting-followup`
+  - `sales/skills/daily-briefing/SKILL.md` → `daily-weekly-briefing`
+  - `customer-support/skills/ticket-triage/SKILL.md` → `ticket-triage-reply`
+  - `human-resources/skills/interview-prep/SKILL.md` → `interview-rubric`
+  - `human-resources/skills/onboarding/SKILL.md` → `employee-onboarding`
+  - `human-resources/skills/performance-review/SKILL.md` → `performance-review`
 - **Modifications**: Flattened into single-file CLI-agnostic Markdown, stripped Claude Cowork `~~placeholder` tokens, slash-command triggers, `.local.md`, and `CONNECTORS.md` links, added confidentiality, outbox, and pricing/policy guardrails, and appended Harness Relay safety rules.
 
 ---

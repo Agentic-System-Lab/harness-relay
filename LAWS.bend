@@ -3621,6 +3621,20 @@ law rec_unselected_never_applied_by_plan:
   for auto_c: Bool
   {Feat.rec_can_apply_on_plan(in_cat, on_plan, disabled, False{}, auto_c) == False{} : Bool}
 
+law rec_unknown_never_applied_by_plan:
+  for on_plan: Bool
+  for disabled: Bool
+  for user_sel: Bool
+  for auto_c: Bool
+  {Feat.rec_can_apply_on_plan(False{}, on_plan, disabled, user_sel, auto_c) == False{} : Bool}
+
+law rec_off_plan_never_applied_by_plan:
+  for in_cat: Bool
+  for disabled: Bool
+  for user_sel: Bool
+  for auto_c: Bool
+  {Feat.rec_can_apply_on_plan(in_cat, False{}, disabled, user_sel, auto_c) == False{} : Bool}
+
 law rec_skill_apply_never_overwrites_existing:
   {Feat.rec_may_overwrite_skill(True{}) == False{} : Bool}
 
@@ -3634,6 +3648,11 @@ law rec_ondemand_requires_flag:
   for usable: Bool
   {Feat.rec_can_attach_on_demand(in_lib, False{}, usable) == False{} : Bool}
 
+law rec_ondemand_requires_usable:
+  for in_lib: Bool
+  for on_demand: Bool
+  {Feat.rec_can_attach_on_demand(in_lib, on_demand, False{}) == False{} : Bool}
+
 law rec_oauth_mcp_never_active_before_signin:
   for unreadable: Bool
   {Feat.rec_can_hand_catalog_mcp(True{}, False{}, unreadable) == False{} : Bool}
@@ -3642,3 +3661,27 @@ law rec_mcp_never_handed_with_unreadable_secrets:
   for is_oauth: Bool
   for signed_in: Bool
   {Feat.rec_can_hand_catalog_mcp(is_oauth, signed_in, True{}) == False{} : Bool}
+
+law rec_skill_edit_requires_registered:
+  for dir_ok: Bool
+  for file_ok: Bool
+  for valid: Bool
+  {Feat.rec_can_edit_library_skill(False{}, dir_ok, file_ok, valid) == False{} : Bool}
+
+law rec_skill_edit_refuses_symlink_dir:
+  for reg: Bool
+  for file_ok: Bool
+  for valid: Bool
+  {Feat.rec_can_edit_library_skill(reg, False{}, file_ok, valid) == False{} : Bool}
+
+law rec_skill_edit_refuses_symlink_file:
+  for reg: Bool
+  for dir_ok: Bool
+  for valid: Bool
+  {Feat.rec_can_edit_library_skill(reg, dir_ok, False{}, valid) == False{} : Bool}
+
+law rec_skill_edit_requires_valid_content:
+  for reg: Bool
+  for dir_ok: Bool
+  for file_ok: Bool
+  {Feat.rec_can_edit_library_skill(reg, dir_ok, file_ok, False{}) == False{} : Bool}

@@ -55,7 +55,7 @@ export function parseLang(explicit?: string, acceptLanguage?: string): Lang {
 
 /** A provider account is managed in its app row. A library MCP server signs in on its own row. */
 function signInSettings(lang: Lang, use?: OAuthUse): string {
-  if (!use) return lang === 'en' ? 'Settings → Advanced → Tool library → MCP servers' : '設定 → 進階 → 工具庫 → MCP 伺服器';
+  if (!use) return lang === 'en' ? 'Settings → Tools → Tool library → MCP servers' : '設定 → 工具 → 工具庫 → MCP 伺服器';
   const name = {
     mail: lang === 'en' ? 'Mail' : '郵件',
     calendar: lang === 'en' ? 'Calendar' : '行事曆',
@@ -63,7 +63,7 @@ function signInSettings(lang: Lang, use?: OAuthUse): string {
     documents: 'Google Drive',
     teams: 'Microsoft Teams',
   }[use];
-  return lang === 'en' ? `Settings → Apps → ${name}` : `設定 → App 連線 → ${name}`;
+  return lang === 'en' ? `Settings → Tools → ${name}` : `設定 → 工具 → ${name}`;
 }
 
 /** `text` ending a sentence: with `stop` after it, unless it ends with one already (a reason's own). */
@@ -1393,7 +1393,7 @@ const zhTW = {
   cuaArchiveDownload: '無法下載或驗證 Cua。請檢查網路連線和磁碟空間後重試。',
   cuaArchiveRun: '無法解壓縮或啟動下載的 Cua。請重試，或用 Cua 的官方安裝方式。',
   computer: {
-    notInstalled: '這台電腦還沒有安裝 Cua：到「設定 → App 連線 → 電腦」安裝。',
+    notInstalled: '這台電腦還沒有安裝 Cua：到「設定 → 工具 → 電腦」安裝。',
     readOnly: '唯讀對話不能把檔案寫進資料夾。',
     making: '正在建立電腦（第一次要下載它的映像檔，需要幾分鐘）',
     runc: 'gVisor 無法啟動這個映像檔，所以這台電腦改用 runc（和 Docker 一樣的容器）執行',
@@ -1490,7 +1490,7 @@ const zhTW = {
   teamsRuntimeRun: '無法解壓縮或啟動 PowerShell 7。請確認系統支援 Microsoft 的 PowerShell 發行版本，且已安裝其原生相依套件。',
   teamsSetupFailed: '無法設定 Microsoft Graph。請確認已安裝 PowerShell 7 並可連至 PowerShell Gallery，再試一次。',
   teamsForbidden: 'Teams 拒絕存取這個目的地（HTTP 403）。請檢查該頻道或聊天的存取權限。',
-  teamsPostingConnect: '請先在「設定 → App 連線 → Microsoft Teams」允許發送訊息。',
+  teamsPostingConnect: '請先在「設定 → 工具 → Microsoft Teams」允許發送訊息。',
   teamsPostingTarget: '請貼上現有 Teams 頻道、聊天或訊息的連結，並確認此帳號可開啟該目的地。',
   teamsPostingChanged: 'Teams 的傳送帳號或目的地與預覽不符。請重新準備訊息。',
   teamsPostFailed: '無法確認 Teams 是否已發送訊息。請先查看目的地，再決定是否重試。',
@@ -1500,7 +1500,7 @@ const zhTW = {
   appsGithubSignOutFailed: 'GitHub CLI 無法登出這個帳號。請重新檢查帳號後再試一次。',
   appsGithubFailed: '無法讀取 GitHub。請確認網路連線和帳號權限，再試一次。',
   appsTooLarge: '內容太大，請縮小讀取範圍。',
-  appsConnectFirst: '請先在「設定 → App 連線」連結帳號。',
+  appsConnectFirst: '請先在「設定 → 工具」連結帳號。',
   obsidianChoose: '請用 obsidian_list_vaults 查詢筆記庫，並以 vault 參數指定其中一個 ID。',
   obsidianMultiple: '已連結多個筆記庫。請選擇要管理的個別筆記庫。',
   obsidianOverlap: '不能同時連結一個筆記庫及其上層或下層筆記庫。',
@@ -1547,7 +1547,7 @@ const zhTW = {
   messageTitle: (app: string) => `傳送 ${app} 訊息`,
   messageSent: (app: string) => `已送達 ${app}。`,
   appsVault: '請選擇 Obsidian 筆記庫的資料夾（裡面有 .obsidian）。',
-  appsSlackInAssistant: '請到「設定 → App 連線 → Slack」，在 Claude 或 Codex 連結 Slack。',
+  appsSlackInAssistant: '請到「設定 → 工具 → Slack」，在 Claude 或 Codex 連結 Slack。',
   oauthNoMailAccess: (provider: string) => `${provider} 沒有給郵件的存取權限：請重新登入，並在登入頁面上允許存取你的郵件`,
   oauthNoUse: (label: string) => `${label} 的權杖要指定用途（行事曆或郵件）才能取得`,
   oauthNotFor: (email: string, use: OAuthUse) =>
@@ -1595,19 +1595,19 @@ const zhTW = {
   mcpNoSignIn: (name: string) => `MCP 伺服器「${name}」沒有要求登入：不登入就能用它`,
   mcpServerChanged: (name: string) => `登入的時候，MCP 伺服器「${name}」被移除了，或是它的網址改了：請重新登入`,
   mcpLeftOutSignIn: (name: string, why: string) =>
-    `這一輪沒有給 MCP 伺服器「${name}」：它的登入已經失效${why ? `（${why}）` : ''}。請到「設定 → 進階 → 工具庫 → MCP 伺服器」重新登入。`,
+    `這一輪沒有給 MCP 伺服器「${name}」：它的登入已經失效${why ? `（${why}）` : ''}。請到「設定 → 工具 → 工具庫 → MCP 伺服器」重新登入。`,
   mcpLeftOut: (name: string, why: string) => `這一輪沒有給 MCP 伺服器「${name}」：${why}`,
   mcpHttpUnsupported: (cli: string, names: string) =>
     `這一輪沒有給 HTTP MCP 伺服器（${names}）：目前安裝的 ${cli} 版本不支援透過 ACP 連線 HTTP MCP 伺服器，請更新 ${cli}。`,
-  watchNoAccount: '找不到這個自動任務要檢查的郵件帳號：請到「設定 → App 連線 → 郵件」新增，或重新選一個',
-  watchNoPassword: (name: string) => `讀不到郵件帳號「${name}」的密碼：請到「設定 → App 連線 → 郵件」重新輸入`,
+  watchNoAccount: '找不到這個自動任務要檢查的郵件帳號：請到「設定 → 工具 → 郵件」新增，或重新選一個',
+  watchNoPassword: (name: string) => `讀不到郵件帳號「${name}」的密碼：請到「設定 → 工具 → 郵件」重新輸入`,
   watchNoFolder: (folder: string, why: string) => `打不開資料夾「${folder}」：${why}`,
   watchBadTrigger: '要等待的事情設定得不完整：請選一個來源，以及它的帳號或行事曆',
   watchNotEvent: '這個自動任務不是「當某件事發生時」，沒有東西可以檢查',
   watchNoScheduler: '這個伺服器沒有在檢查自動任務等待的事情：請重新啟動 Harness Relay',
   watchFailedNote: (why: string) => `自動任務等待的事情發生了，但它的訊息無法送出：${why}`,
-  watchNoCalendar: '找不到這個自動任務要檢查的行事曆：請到「設定 → App 連線 → 行事曆」新增，或重新選一個',
-  watchNoCalendarPassword: (name: string) => `讀不到行事曆「${name}」的密碼：請到「設定 → App 連線 → 行事曆」重新輸入`,
+  watchNoCalendar: '找不到這個自動任務要檢查的行事曆：請到「設定 → 工具 → 行事曆」新增，或重新選一個',
+  watchNoCalendarPassword: (name: string) => `讀不到行事曆「${name}」的密碼：請到「設定 → 工具 → 行事曆」重新輸入`,
   watchBadMinutes: (max: number) => `行程開始前的分鐘數要是 1 到 ${max} 的整數`,
   watchBadRepo: '請填 GitHub 儲存庫，格式是「擁有者/名稱」，例如 octocat/hello-world',
   watchBadPattern: '請填資料夾中的檔案樣式，例如 reports/*.csv（不能是絕對路徑，也不能有 ..）',
@@ -3339,7 +3339,7 @@ const en: ServerMessages = {
   cuaArchiveDownload: 'Relay could not download or verify Cua. Check your connection and available disk space, then try again.',
   cuaArchiveRun: 'Relay could not unpack or start the downloaded Cua. Retry, or install it using Cua’s instructions.',
   computer: {
-    notInstalled: 'Cua is not installed here: install it in Settings → Apps → Computer.',
+    notInstalled: 'Cua is not installed here: install it in Settings → Tools → Computer.',
     readOnly: 'A read-only conversation cannot write files into its folder.',
     making: 'Making the computer (the first time, its image is downloaded: a few minutes)',
     runc: 'gVisor could not start this image, so this computer runs with runc (a container as Docker runs one)',
@@ -3443,7 +3443,7 @@ const en: ServerMessages = {
   teamsSetupFailed:
     'Could not set up Microsoft Graph. Check that PowerShell 7 is installed and can reach the PowerShell Gallery, then try again.',
   teamsForbidden: 'Teams refused access to this destination (HTTP 403). Check the channel or chat permissions.',
-  teamsPostingConnect: 'Allow posting in Settings → Apps → Microsoft Teams first.',
+  teamsPostingConnect: 'Allow posting in Settings → Tools → Microsoft Teams first.',
   teamsPostingTarget: 'Paste a link to an existing Teams channel, chat or message that this account can open.',
   teamsPostingChanged: 'The Teams sender or destination differs from the preview. Prepare a new message.',
   teamsPostFailed: 'Could not confirm delivery to Teams. Check the destination before trying again.',
@@ -3453,7 +3453,7 @@ const en: ServerMessages = {
   appsGithubSignOutFailed: 'GitHub CLI could not sign out this account. Check the current account and try again.',
   appsGithubFailed: 'Could not read GitHub. Check the connection and account access, then try again.',
   appsTooLarge: 'This response is too large. Request less content.',
-  appsConnectFirst: 'Connect an account in Settings → Apps first.',
+  appsConnectFirst: 'Connect an account in Settings → Tools first.',
   obsidianChoose: 'Use obsidian_list_vaults to find a connected vault, then pass its ID as vault.',
   obsidianMultiple: 'Several vaults are connected. Manage each vault separately.',
   obsidianOverlap: 'A connected vault cannot contain another connected vault.',
@@ -3501,7 +3501,7 @@ const en: ServerMessages = {
   messageTitle: (app: string) => `Send a ${app} message`,
   messageSent: (app: string) => `Delivered to ${app}.`,
   appsVault: 'Choose the folder of an Obsidian vault (it contains .obsidian).',
-  appsSlackInAssistant: 'Connect Slack in Claude or Codex from Settings → Apps → Slack.',
+  appsSlackInAssistant: 'Connect Slack in Claude or Codex from Settings → Tools → Slack.',
   oauthNoMailAccess: (provider) =>
     `${provider} did not give access to mail: sign in again, and allow access to your mail on the sign-in page`,
   oauthNoUse: (label) => `A token of ${label} is given only for one of its uses (calendars or mail)`,
@@ -3553,19 +3553,19 @@ const en: ServerMessages = {
   mcpNoSignIn: (name) => `The MCP server "${name}" asks for no sign-in: it works without one`,
   mcpServerChanged: (name) => `The MCP server "${name}" was removed, or its URL changed, while it signed in: sign in again`,
   mcpLeftOutSignIn: (name, why) =>
-    `The MCP server "${name}" was left out of this turn: its sign-in no longer works${why ? ` (${why})` : ''}. Sign in to it again in Settings → Advanced → Tool library → MCP servers.`,
+    `The MCP server "${name}" was left out of this turn: its sign-in no longer works${why ? ` (${why})` : ''}. Sign in to it again in Settings → Tools → Tool library → MCP servers.`,
   mcpLeftOut: (name, why) => `The MCP server "${name}" was left out of this turn: ${why}`,
   mcpHttpUnsupported: (cli, names) =>
     `HTTP MCP server(s) left out of this turn (${names}): this ${cli} version does not support HTTP MCP servers over ACP. Update ${cli} to use them.`,
-  watchNoAccount: 'The mail account this automation checks is gone: add one in Settings → Apps → Mail, or pick another',
-  watchNoPassword: (name) => `The password of the mail account "${name}" cannot be read: type it again in Settings → Apps → Mail`,
+  watchNoAccount: 'The mail account this automation checks is gone: add one in Settings → Tools → Mail, or pick another',
+  watchNoPassword: (name) => `The password of the mail account "${name}" cannot be read: type it again in Settings → Tools → Mail`,
   watchNoFolder: (folder, why) => `The folder "${folder}" cannot be opened: ${why}`,
   watchBadTrigger: 'What to wait for is not complete: pick a source, and its account or calendar',
   watchNotEvent: 'This automation does not start when something happens: there is nothing to check',
   watchNoScheduler: 'This server does not check what automations wait for: restart Harness Relay',
   watchFailedNote: (why) => `What the automation waits for happened, but its message could not be sent: ${why}`,
-  watchNoCalendar: 'The calendar this automation checks is gone: add one in Settings → Apps → Calendar, or pick another',
-  watchNoCalendarPassword: (name) => `The password of the calendar "${name}" cannot be read: type it again in Settings → Apps → Calendar`,
+  watchNoCalendar: 'The calendar this automation checks is gone: add one in Settings → Tools → Calendar, or pick another',
+  watchNoCalendarPassword: (name) => `The password of the calendar "${name}" cannot be read: type it again in Settings → Tools → Calendar`,
   watchBadMinutes: (max) => `The minutes before an event begins are a whole number from 1 to ${max}`,
   watchBadRepo: 'Give the GitHub repository as owner/name, such as octocat/hello-world',
   watchBadPattern: 'Give a pattern for files in the folder, such as reports/*.csv (not a full path, and without ..)',

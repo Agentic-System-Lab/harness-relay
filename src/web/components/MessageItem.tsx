@@ -1227,14 +1227,18 @@ function PlanCard({
   const [selectedRecs, setSelectedRecs] = useState<string[]>(() =>
     (plan.recommendedTools ?? []).filter((r) => r.auth === 'none' && !r.appliedAt && !r.skipped).map((r) => r.id),
   );
+  const seenRecIdsRef = useRef<Set<string>>(new Set((plan.recommendedTools ?? []).map((r) => r.id)));
   const [previewTarget, setPreviewTarget] = useState<SkillPreviewTarget | null>(null);
   useEffect(() => {
+    const recs = plan.recommendedTools ?? [];
+    const valid = new Set(recs.filter((r) => !r.appliedAt && !r.skipped).map((r) => r.id));
+    const newlyAddedDefaults = recs
+      .filter((r) => !seenRecIdsRef.current.has(r.id) && r.auth === 'none' && !r.appliedAt && !r.skipped)
+      .map((r) => r.id);
+    for (const r of recs) seenRecIdsRef.current.add(r.id);
     setSelectedRecs((prev) => {
-      const valid = new Set((plan.recommendedTools ?? []).filter((r) => !r.appliedAt && !r.skipped).map((r) => r.id));
       const kept = prev.filter((id) => valid.has(id));
-      return kept.length
-        ? kept
-        : (plan.recommendedTools ?? []).filter((r) => r.auth === 'none' && !r.appliedAt && !r.skipped).map((r) => r.id);
+      return newlyAddedDefaults.length ? [...kept, ...newlyAddedDefaults.filter((id) => !kept.includes(id))] : kept;
     });
   }, [plan.recommendedTools]);
   const lead = leadLabel(plan.lead);
@@ -1331,7 +1335,8 @@ function PlanCard({
     setSelectedRecs((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const activeRecs = (plan.recommendedTools ?? []).filter((r) => !r.skipped || r.appliedAt);
+  const activeRecs = plan.declinedAt ? [] : (plan.recommendedTools ?? []).filter((r) => !r.skipped || r.appliedAt);
+  const canApplyPostConfirm = Boolean(plan.confirmedAt) && !awaiting && !plan.declinedAt;
   const recCopyMap = t.tools.recommendations.items as Record<string, { name: string; description: string } | undefined>;
   const recommendationsBlock = activeRecs.length > 0 && (
     <div className="plan-recommendations">
@@ -1377,7 +1382,7 @@ function PlanCard({
                       {t.tools.recommendations.actions.preview}
                     </button>
                   )}
-                  {!rec.appliedAt && !awaiting && onApplyPlanRec && (
+                  {!rec.appliedAt && canApplyPostConfirm && onApplyPlanRec && (
                     <button
                       type="button"
                       className="primary small-button"
@@ -1394,7 +1399,7 @@ function PlanCard({
                       {recBusy === rec.id ? t.plan.recommendedApplying : t.plan.recommendedApplyNow}
                     </button>
                   )}
-                  {!rec.appliedAt && !awaiting && onDismissPlanRec && (
+                  {!rec.appliedAt && canApplyPostConfirm && onDismissPlanRec && (
                     <button
                       type="button"
                       className="ghost small-button"
@@ -1411,7 +1416,7 @@ function PlanCard({
                       {t.plan.recommendedDismiss}
                     </button>
                   )}
-                  {!rec.appliedAt && onDismissPlanRec && (
+                  {!rec.appliedAt && (awaiting || canApplyPostConfirm) && onDismissPlanRec && (
                     <button
                       type="button"
                       className="link-button small-button"

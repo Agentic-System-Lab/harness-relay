@@ -1,5 +1,20 @@
-import { randomUUID } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { randomBytes, randomUUID } from 'node:crypto';
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
+  fsyncSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import {
   MEMORY_SCOPES,
@@ -24,13 +39,20 @@ import {
   type RecommendedToolView,
   type RelayToolGroup,
   type SkillCandidate,
+  type SkillContentUpdateResult,
   type SkillPreview,
   type SkillView,
   type ToolLibraryUpdate,
   type ToolLibraryView,
 } from '../shared/types';
 import { APP_SERVERS, isSlackMcp } from '../shared/apps';
-import { RECOMMENDED_TOOLS, SCENARIO_KITS, canHandCatalogMcpToAgent, recommendedToolById } from '../shared/recommendedTools';
+import {
+  RECOMMENDED_TOOLS,
+  SCENARIO_KITS,
+  canEditLibrarySkill,
+  canHandCatalogMcpToAgent,
+  recommendedToolById,
+} from '../shared/recommendedTools';
 import type { McpServerSpec } from './agents/types';
 import type { Database } from './db';
 import { HttpError } from './errors';
@@ -1012,6 +1034,25 @@ export class ToolLibrary {
     const needsConnection: string[] = [];
     let dirty = false;
 
+    // Pre-validate batch skill and MCP server ceilings before mutating disk or SQLite so a limit
+    // error never leaves earlier items half-applied.
+    let newSkills = 0;
+    let newMcps = 0;
+    for (const spec of specs) {
+      if (spec.kind === 'skill') {
+        const dir = recommendedSkillDir(spec.slug, this.dataDir);
+        if (dir && !this.data.skills.some((s) => s.path === dir)) newSkills++;
+      } else if (spec.kind === 'mcp') {
+        if (!this.findRecommendedMcp(spec)) newMcps++;
+      }
+    }
+    if (this.data.skills.length + newSkills > TOOL_LIMITS.maxSkills) {
+      throw new HttpError(400, t().tooManySkills(TOOL_LIMITS.maxSkills));
+    }
+    if (this.data.mcpServers.length + newMcps > TOOL_LIMITS.maxMcpServers) {
+      throw new HttpError(400, t().tooManyMcp(TOOL_LIMITS.maxMcpServers));
+    }
+
     for (const spec of specs) {
       if (disabled.delete(spec.id)) dirty = true;
       if (spec.kind === 'skill') {
@@ -1170,8 +1211,9 @@ export class ToolLibrary {
   }
 
   /**
-   * Returns a read-only preview of a curated catalog skill's SKILL.md (the materialized local file
-   * when already on disk, flagging local edits; otherwise the bundled offline content).
+   * Returns a preview of a curated catalog skill's SKILL.md (the materialized local file when
+   * already on disk, flagging local edits; otherwise the bundled offline content). Inline editing
+   * is offered only when the skill is registered in the user's Tool Library and writable safely.
    */
   previewRecommendedSkill(itemId: string): SkillPreview {
     const spec = recommendedToolById(itemId);
@@ -1179,49 +1221,221 @@ export class ToolLibrary {
     const bundled = RECOMMENDED_SKILL_CONTENTS[spec.slug];
     if (!bundled) throw new HttpError(404, t().skillMissing);
     const dir = recommendedSkillDir(spec.slug, this.dataDir);
-    const disk = dir ? readSkillRawText(dir) : undefined;
+    const expectedParent = join(this.dataDir, 'skills');
+    const diskPresent = dir ? hasPathEntry(dir) && hasPathEntry(join(dir, SKILL_FILE)) : false;
+    const disk = dir ? readSkillRawText(dir, expectedParent) : undefined;
+    if (diskPresent && disk === undefined) {
+      throw new HttpError(403, t().invalidField('path'));
+    }
+    const registered = Boolean(dir && this.data.skills.some((s) => s.path === dir));
+    const safe = dir ? isSafeSkillTarget(dir, expectedParent) : { dirOk: false, fileOk: false };
+    const editable = canEditLibrarySkill(registered, safe.dirOk, safe.fileOk, true);
+    const customized = disk !== undefined ? disk !== bundled : false;
     return {
       name: spec.slug,
       content: disk ?? bundled,
-      ...(disk !== undefined && dir ? { path: dir, customized: disk !== bundled } : {}),
+      ...(disk !== undefined && dir ? { path: dir, customized } : {}),
+      ...(editable ? { editable: true } : {}),
+      ...(editable && customized ? { canReset: true } : {}),
       ...(spec.source ? { source: { ...spec.source } } : {}),
     };
   }
 
   /**
-   * Returns a read-only preview of a skill registered in the user's Tool Library.
+   * Returns a preview of a skill registered in the user's Tool Library.
    * Only paths explicitly registered in `this.data.skills` are readable (never arbitrary paths).
    */
   previewLibrarySkill(skillPath: string): SkillPreview {
     if (!skillPath || typeof skillPath !== 'string') throw new HttpError(400, t().invalidField('path'));
     const entry = this.data.skills.find((s) => s.path === skillPath);
     if (!entry) throw new HttpError(404, t().skillMissing);
-    const content = readSkillRawText(entry.path);
+    const matchedRec = RECOMMENDED_TOOLS.find((r) => r.kind === 'skill' && recommendedSkillDir(r.slug, this.dataDir) === entry.path);
+    const expectedParent = matchedRec ? join(this.dataDir, 'skills') : undefined;
+    const safe = isSafeSkillTarget(entry.path, expectedParent);
+    if (!safe.dirOk || !safe.fileOk) throw new HttpError(403, t().invalidField('path'));
+    const content = readSkillRawText(entry.path, expectedParent);
     if (content === undefined) throw new HttpError(404, t().skillMissing);
     const fm = parseFrontMatter(content);
-    const matchedRec = RECOMMENDED_TOOLS.find((r) => r.kind === 'skill' && recommendedSkillDir(r.slug, this.dataDir) === entry.path);
     const bundled = matchedRec?.kind === 'skill' ? RECOMMENDED_SKILL_CONTENTS[matchedRec.slug] : undefined;
+    const editable = canEditLibrarySkill(true, safe.dirOk, safe.fileOk, true);
+    const customized = bundled !== undefined ? content !== bundled : undefined;
     return {
       name: fm.name || basename(entry.path),
       content,
       path: entry.path,
-      ...(bundled !== undefined ? { customized: content !== bundled } : {}),
+      ...(customized !== undefined ? { customized } : {}),
+      ...(editable ? { editable: true } : {}),
+      ...(editable && customized ? { canReset: true } : {}),
       ...(matchedRec?.kind === 'skill' && matchedRec.source ? { source: { ...matchedRec.source } } : {}),
+    };
+  }
+
+  /**
+   * Saves user-edited SKILL.md content for a skill explicitly registered in the Tool Library.
+   * Refuses unregistered paths, symlinks (on parent dir, skill dir, or SKILL.md), NUL bytes, empty
+   * text, and oversized payloads; replaces the file atomically in place.
+   */
+  updateLibrarySkillContent(skillPath: string, content: string): SkillContentUpdateResult {
+    if (!skillPath || typeof skillPath !== 'string') throw new HttpError(400, t().invalidField('path'));
+    const entry = this.data.skills.find((s) => s.path === skillPath);
+    if (!entry) throw new HttpError(404, t().skillMissing);
+    const valid = isValidSkillContent(content);
+    if (!valid) throw new HttpError(400, t().invalidField('content'));
+    const matchedRec = RECOMMENDED_TOOLS.find((r) => r.kind === 'skill' && recommendedSkillDir(r.slug, this.dataDir) === entry.path);
+    const expectedParent = matchedRec ? join(this.dataDir, 'skills') : undefined;
+    const safe = isSafeSkillTarget(entry.path, expectedParent);
+    if (!canEditLibrarySkill(true, safe.dirOk, safe.fileOk, valid)) {
+      throw new HttpError(403, t().invalidField('path'));
+    }
+    writeSkillFileAtomic(entry.path, content, expectedParent);
+    return {
+      preview: this.previewLibrarySkill(entry.path),
+      library: this.view(),
+    };
+  }
+
+  /**
+   * Explicitly resets a registered recommended skill's SKILL.md back to its bundled offline snapshot.
+   * Only runs on explicit user action (never automatically on apply); refuses non-recommended skills
+   * and symlinks.
+   */
+  resetLibrarySkillContent(skillPath: string): SkillContentUpdateResult {
+    if (!skillPath || typeof skillPath !== 'string') throw new HttpError(400, t().invalidField('path'));
+    const entry = this.data.skills.find((s) => s.path === skillPath);
+    if (!entry) throw new HttpError(404, t().skillMissing);
+    const matchedRec = RECOMMENDED_TOOLS.find((r) => r.kind === 'skill' && recommendedSkillDir(r.slug, this.dataDir) === entry.path);
+    if (!matchedRec || matchedRec.kind !== 'skill') throw new HttpError(400, t().invalidField('path'));
+    const bundled = RECOMMENDED_SKILL_CONTENTS[matchedRec.slug];
+    if (!bundled) throw new HttpError(404, t().skillMissing);
+    const expectedParent = join(this.dataDir, 'skills');
+    const safe = isSafeSkillTarget(entry.path, expectedParent);
+    if (!canEditLibrarySkill(true, safe.dirOk, safe.fileOk, isValidSkillContent(bundled))) {
+      throw new HttpError(403, t().invalidField('path'));
+    }
+    writeSkillFileAtomic(entry.path, bundled, expectedParent);
+    return {
+      preview: this.previewLibrarySkill(entry.path),
+      library: this.view(),
     };
   }
 }
 
-const MAX_SKILL_PREVIEW_BYTES = 256 * 1024;
+export const MAX_SKILL_PREVIEW_BYTES = 256 * 1024;
 
-/** Reads `<dir>/SKILL.md` only if it is a regular file (never following a symlink) within size limits. */
-function readSkillRawText(dir: string): string | undefined {
+function isValidSkillContent(content: unknown): content is string {
+  return (
+    typeof content === 'string' &&
+    content.trim().length > 0 &&
+    !content.includes('\0') &&
+    Buffer.byteLength(content, 'utf8') <= MAX_SKILL_PREVIEW_BYTES
+  );
+}
+
+function hasPathEntry(p: string): boolean {
   try {
+    lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Verifies the skill's immediate parent directory, the skill directory itself, and its SKILL.md
+ * are real (non-symlink) entries, and when `expectedParent` is given (recommended skills) that
+ * the resolved real path stays strictly inside `realpathSync(expectedParent)`.
+ */
+function isSafeSkillTarget(dir: string, expectedParent?: string): { dirOk: boolean; fileOk: boolean } {
+  try {
+    const parent = dirname(dir);
+    if (parent && parent !== dir) {
+      const parentSt = lstatSync(parent);
+      if (!parentSt.isDirectory() || parentSt.isSymbolicLink()) return { dirOk: false, fileOk: false };
+    }
+    const dirSt = lstatSync(dir);
+    if (!dirSt.isDirectory() || dirSt.isSymbolicLink()) return { dirOk: false, fileOk: false };
+    const realDir = realpathSync(dir);
+    if (expectedParent) {
+      const expSt = lstatSync(expectedParent);
+      if (!expSt.isDirectory() || expSt.isSymbolicLink()) return { dirOk: false, fileOk: false };
+      if (realDir !== join(realpathSync(expectedParent), basename(dir))) return { dirOk: false, fileOk: false };
+    }
     const file = join(dir, SKILL_FILE);
-    const st = lstatSync(file);
+    const fileSt = lstatSync(file);
+    if (!fileSt.isFile() || fileSt.isSymbolicLink()) return { dirOk: true, fileOk: false };
+    if (realpathSync(file) !== join(realDir, SKILL_FILE)) return { dirOk: true, fileOk: false };
+    return { dirOk: true, fileOk: true };
+  } catch {
+    return { dirOk: false, fileOk: false };
+  }
+}
+
+/** Atomically replaces `<dir>/SKILL.md` without following symlinks and preserving file permissions. */
+function writeSkillFileAtomic(dir: string, content: string, expectedParent?: string): void {
+  const target = join(dir, SKILL_FILE);
+  const safe = isSafeSkillTarget(dir, expectedParent);
+  if (!safe.dirOk || !safe.fileOk) throw new HttpError(403, t().invalidField('path'));
+  const existingMode = lstatSync(target).mode & 0o777;
+  const tmp = join(dir, `.${SKILL_FILE}.${randomBytes(6).toString('hex')}.tmp`);
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+  let fd: number | undefined;
+  try {
+    fd = openSync(tmp, flags, 0o600);
+    writeFileSync(fd, Buffer.from(content, 'utf8'));
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    if (process.platform !== 'win32' && existingMode) {
+      try {
+        chmodSync(tmp, existingMode);
+      } catch {
+        /* ignore permission preserve errors on restricted FS */
+      }
+    }
+    const recheck = isSafeSkillTarget(dir, expectedParent);
+    if (!recheck.dirOk || !recheck.fileOk) throw new HttpError(403, t().invalidField('path'));
+    renameSync(tmp, target);
+  } catch (err) {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        /* ignore */
+      }
+    }
+    try {
+      unlinkSync(tmp);
+    } catch {
+      /* ignore */
+    }
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EACCES' || code === 'EROFS' || code === 'EPERM') {
+      throw new HttpError(403, (err as Error).message);
+    }
+    throw err;
+  }
+}
+
+/** Reads `<dir>/SKILL.md` via O_NOFOLLOW + fstat (zero TOCTOU), never following symlinks, within size limits. */
+function readSkillRawText(dir: string, expectedParent?: string): string | undefined {
+  const safe = isSafeSkillTarget(dir, expectedParent);
+  if (!safe.dirOk || !safe.fileOk) return undefined;
+  let fd: number | undefined;
+  try {
+    fd = openSync(join(dir, SKILL_FILE), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const st = fstatSync(fd);
     if (!st.isFile() || st.size > MAX_SKILL_PREVIEW_BYTES) return undefined;
-    return readFileSync(file, 'utf8');
+    return readFileSync(fd, 'utf8');
   } catch {
     return undefined;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        /* ignore */
+      }
+    }
   }
 }
 

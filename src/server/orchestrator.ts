@@ -1869,7 +1869,7 @@ export class Orchestrator {
    */
   private readonly requests = new AsyncLocalStorage<{ readonly convId: string; act: Act; open: boolean }>();
   /**
-   * Background jobs (Settings → Advanced → Tool library, `jobs.ts`): the members' long commands that go on after
+   * Background jobs (Settings → Tools → Tool library, `jobs.ts`): the members' long commands that go on after
    * their turns; their cards are kept up to date and the member that started one is woken when it ends.
    */
   jobs!: JobManager;
@@ -2836,7 +2836,7 @@ export class Orchestrator {
   // Background jobs ---------------------------------------------------------------------------
 
   /**
-   * Whether this conversation's turns may start background jobs: Settings → Advanced → Tool library has them on,
+   * Whether this conversation's turns may start background jobs: Settings → Tools → Tool library has them on,
    * on a system that runs them, in a chat that may edit files (a read-only one runs no code of its own).
    */
   private jobsOn(conv: Conversation, agent?: Pick<AgentConfig, 'permission'>): boolean {
@@ -10666,8 +10666,13 @@ export class Orchestrator {
   }
 
   /** The user accepts the lead agent's team design: it becomes the team, and answers the question. */
-  confirmPlan(convId: string, messageId: string, applyRecommendations?: string[]): void {
-    this.answerPlan(convId, messageId, 'confirm', applyRecommendations);
+  confirmPlan(
+    convId: string,
+    messageId: string,
+    applyRecommendations?: string[],
+    connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+  ): void {
+    this.answerPlan(convId, messageId, 'confirm', applyRecommendations, connectionReady);
   }
 
   /**
@@ -10730,6 +10735,9 @@ export class Orchestrator {
     if (!conv) throw new HttpError(404, t().conversationNotFound);
     const msg = conv.messages.find((m) => m.id === messageId);
     if (msg?.plan?.status !== 'ready') throw new HttpError(404, t().planNotFound);
+    if (!msg.plan.confirmedAt || msg.plan.awaitingConfirmation || msg.plan.declinedAt) {
+      throw new HttpError(409, t().planNotFound);
+    }
     const result = this.applyRecommendedIdsToPlan(msg.plan, itemIds, conv.agents, connectionReady);
     // Keep plan.agents in sync too when showing the card.
     if (msg.plan.agents) {
@@ -10760,7 +10768,13 @@ export class Orchestrator {
     this.hub.emit(conv.id, { type: 'message', message: msg });
   }
 
-  private answerPlan(convId: string, messageId: string, answer: 'confirm' | 'decline', applyRecommendations?: string[]): void {
+  private answerPlan(
+    convId: string,
+    messageId: string,
+    answer: 'confirm' | 'decline',
+    applyRecommendations?: string[],
+    connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+  ): void {
     const conv = this.store.get(convId);
     if (!conv) throw new HttpError(404, t().conversationNotFound);
     // The user's act, as their request reached the server (`userAct()`: refused here if a Stop of theirs came after it),
@@ -10772,9 +10786,9 @@ export class Orchestrator {
     if (answer === 'decline' && conv.agents.length === 0) throw new HttpError(400, t().planNoCurrentTeam);
     // Not while something else holds the conversation: the team could not answer now.
     this.checkAvailable(convId, t().busy);
-    if (answer === 'confirm' && msg.plan.recommendedTools?.length) {
-      if (applyRecommendations?.length) {
-        this.applyRecommendedIdsToPlan(msg.plan, applyRecommendations, msg.plan.agents ?? []);
+    if (msg.plan.recommendedTools?.length) {
+      if (answer === 'confirm' && applyRecommendations?.length) {
+        this.applyRecommendedIdsToPlan(msg.plan, applyRecommendations, msg.plan.agents ?? [], connectionReady);
       }
       for (const rec of msg.plan.recommendedTools) {
         if (!rec.appliedAt) rec.skipped = true;

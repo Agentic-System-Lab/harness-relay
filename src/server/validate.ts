@@ -906,6 +906,23 @@ export function validateRecommendationRemove(input: unknown): string[] {
   return [validateRecommendationId(input)];
 }
 
+export function validateSkillContentUpdate(input: unknown): { path: string; content: string } {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('path'));
+  if (typeof b.path !== 'string' || !b.path.trim()) bad(t().invalidField('path'));
+  if (typeof b.content !== 'string' || !b.content.trim() || b.content.includes('\0') || Buffer.byteLength(b.content, 'utf8') > 256 * 1024) {
+    bad(t().invalidField('content'));
+  }
+  return { path: b.path, content: b.content };
+}
+
+export function validateSkillReset(input: unknown): { path: string } {
+  const b = (input ?? {}) as Record<string, unknown>;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) bad(t().invalidField('path'));
+  if (typeof b.path !== 'string' || !b.path.trim()) bad(t().invalidField('path'));
+  return { path: b.path };
+}
+
 export function validateConfirmPlanBody(input: unknown): { applyRecommendations?: string[] } {
   if (input === undefined || input === null || input === '') return {};
   if (typeof input !== 'object' || Array.isArray(input)) bad(t().invalidField('applyRecommendations'));

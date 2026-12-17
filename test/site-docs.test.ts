@@ -472,7 +472,7 @@ describe('the docs', () => {
   });
 
   it('places the tools guides, settings and screenshots in the order of Settings: the apps, then the Advanced fold', () => {
-    // The steps: the apps in Settings → Apps' order, then the outbox and one member's tools.
+    // The steps: the apps in Settings → Tools' order, then the outbox and one member's tools.
     const steps = [
       'recommended-kits',
       'common-apps',
@@ -491,7 +491,7 @@ describe('the docs', () => {
       'outbox',
       'per-member',
     ];
-    // At the end, in the page's Advanced fold: the sign-in settings at the bottom of Settings → Apps, and what
+    // At the end, in the page's Advanced fold: the sign-in settings at the bottom of Settings → Tools, and what
     // Settings → Advanced holds (the tool library with background jobs, then Labs and its two parts; long-term memory and
     // suggestions to explore are the lead member's, on the agents page).
     const advanced = [

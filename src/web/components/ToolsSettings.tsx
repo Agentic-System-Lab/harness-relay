@@ -780,7 +780,13 @@ function SkillsSection({ lib, change }: { lib: ToolLibraryView; change: Change }
           }}
         />
       )}
-      {previewTarget && <SkillPreviewDialog target={previewTarget} onClose={() => setPreviewTarget(null)} />}
+      {previewTarget && (
+        <SkillPreviewDialog
+          target={previewTarget}
+          onClose={() => setPreviewTarget(null)}
+          onLibraryChanged={(next) => void change(() => Promise.resolve(next))}
+        />
+      )}
     </LibraryCategory>
   );
 }

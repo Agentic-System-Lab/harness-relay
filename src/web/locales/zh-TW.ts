@@ -533,7 +533,7 @@ export const zhTW = {
         `${cli} 在 Harness Relay 裡用的是 Harness Relay 自己的設定資料夾，而不是你家目錄裡它自己的那個，所以你在那裡的設定（例如 MCP 伺服器）不會被讀取；它還會自己載入的（例如專案的 AGENTS.md）列在「設定 → 成員 → ${cli}」，以預設資料夾為準。`,
     },
     /** `setup`: `toolsOwnSetup`'s sentence for the member's CLI. */
-    toolsHint: (setup: string) => `勾選這位成員可以用的工具庫項目（在「設定 → 進階 → 工具庫」管理），它們加在 CLI 自己的設定之外。${setup}`,
+    toolsHint: (setup: string) => `勾選這位成員可以用的工具庫項目（在「設定 → 工具 → 工具庫」管理），它們加在 CLI 自己的設定之外。${setup}`,
     toolMemory: '共享記憶',
     toolProviderMemory: (p: string) => `${p} 專屬記憶`,
     toolOffByDefault: '預設不給這個 CLI',
@@ -545,7 +545,7 @@ export const zhTW = {
     /** The library holds only other CLIs' memory notes. `setup`: `toolsOwnSetup`'s sentence for the member's CLI. */
     toolsNoneForCli: (setup: string) =>
       `工具庫裡還沒有給這個 CLI 的項目，只有給其他 CLI 的記憶。${setup}工具庫可以加入 MCP 伺服器、skill 和記憶，給所有 CLI 共用，或只給某幾種 CLI。`,
-    goToolLibrary: '前往設定 → 進階 → 工具庫',
+    goToolLibrary: '前往設定 → 工具 → 工具庫',
     toolProblem: '目前無法使用',
     /**
      * A member's own limit (`AGENT_LIMITS`, `src/web/memberLimits.ts`), only for the CLIs that have one:
@@ -1534,7 +1534,7 @@ export const zhTW = {
       } as Record<ScheduleTrigger['source'], string>,
       account: '郵件帳號',
       noAccounts:
-        '還沒有郵件帳號：請先到「設定 → App 連線 → 郵件」新增一個（用應用程式專用密碼，或在瀏覽器裡登入 Microsoft 365、Outlook.com 或 Gmail）。',
+        '還沒有郵件帳號：請先到「設定 → 工具 → 郵件」新增一個（用應用程式專用密碼，或在瀏覽器裡登入 Microsoft 365、Outlook.com 或 Gmail）。',
       openSettings: '前往設定',
       folder: '資料夾',
       from: '寄件者包含（選填）',
@@ -1562,7 +1562,7 @@ export const zhTW = {
         job: '背景工作的結果',
       } as Record<Exclude<EventSource, 'webhook'>, string>,
       calendarAccount: '行事曆',
-      noCalendars: '還沒有行事曆：請先到「設定 → App 連線 → 行事曆」新增一個。',
+      noCalendars: '還沒有行事曆：請先到「設定 → 工具 → 行事曆」新增一個。',
       minutes: '開始前幾分鐘',
       title: '標題包含（選填）',
       titlePlaceholder: '例如：站會',
@@ -2846,7 +2846,7 @@ export const zhTW = {
     tools: {
       title: '成員怎麼使用 Harness Relay 的工具',
       summary: 'CodeAct 寫程式呼叫工具與 RLM 分段閱讀長文字',
-      hint: '一次只能開一種。它們只改變成員使用 Harness Relay 自己工具（瀏覽器、郵件、行事曆、文件⋯⋯）的方式：成員要先在「設定 → App 連線」拿到這些工具才用得到。改了以後，從成員的下一個回合開始生效。',
+      hint: '一次只能開一種。它們只改變成員使用 Harness Relay 自己工具（瀏覽器、郵件、行事曆、文件⋯⋯）的方式：成員要先在「設定 → 工具」拿到這些工具才用得到。改了以後，從成員的下一個回合開始生效。',
       docsLabel: '閱讀實驗室工具說明文件',
       docsUrl: 'https://harnessrelay.app/zh-TW/docs/tools/#labs-tools',
     },
@@ -3786,7 +3786,19 @@ export const zhTW = {
       viewMode: '技能預覽模式',
       formatted: '排版檢視',
       raw: '原始 SKILL.md',
+      edit: '編輯',
+      editorLabel: 'SKILL.md 內容',
       customized: '本機已自訂',
+      applyToEdit: '套用此技能後即可直接在此編輯。',
+      unsaved: '有未儲存的修改',
+      saved: '已儲存',
+      saving: '儲存中…',
+      discard: '放棄修改',
+      resetDefault: '還原為預設',
+      resetConfirmPrompt: '確定以內建離線預設內容取代目前的修改？',
+      resetConfirmAction: '確認還原',
+      resetting: '還原中…',
+      resetDone: '已還原為內建預設',
     },
     recommendations: {
       title: '推薦情境工具包',
@@ -3848,23 +3860,35 @@ export const zhTW = {
         },
         'product-design': {
           name: '產品規格與原型設計',
-          summary: '從客戶訪談整理 PRD、UX 設計評論、無障礙審計與即時互動原型，搭配規格與文件工具。',
+          summary: '從客戶訪談整理 PRD、UX 設計評論、無障礙審計、簡報故事線與即時互動原型，搭配規格與文件工具。',
         },
         'marketing-research': {
-          name: '競品研究與行銷文案',
-          summary: '直接讀競品定價頁與定位，整理對照表並產出多版本發佈文案。',
+          name: '行銷、文案與影音內容',
+          summary: '直接讀競品定價頁與定位、撰寫並精修轉換文案，同時規劃短影音／發佈片分鏡腳本與剪輯切點清單。',
         },
         'deep-research': {
-          name: '深度研究與知識整理',
-          summary: '多來源文獻交叉比對、標註出處與分歧、產出一頁決策簡報，並串連筆記庫與研究卡片。',
+          name: '深度研究與學習',
+          summary: '多來源文獻交叉比對、決策與簡報大綱、費曼學習法拆解與測驗，並串連筆記庫與研究卡片。',
+        },
+        'data-analytics': {
+          name: '數據分析與 BI',
+          summary: '探索資料品質與異常值、撰寫並稽核唯讀 SQL、拆解商業指標波動與 A/B 實驗統計顯著性。',
         },
         'finance-legal': {
           name: '財務對帳與法務審閱',
           summary: '逐筆核對帳務差異、依 playbook 標註合約紅線與風險等級，離線即可運作。',
         },
+        'investing-research': {
+          name: '投資與市場研究',
+          summary: '拆解財報／法說會與三表現金流品質，撰寫含反方空頭論點與推翻條件的投資備忘錄（僅供研究，非投資建議）。',
+        },
         'client-ops': {
           name: '客戶溝通與營運',
-          summary: '客戶會前簡報、會後紀要跟進與應收帳款追蹤，串聯郵件、行事曆、雲端文件與團隊聊天，外發訊息均經 Outbox 確認。',
+          summary: '會前簡報、會後跟進、客服工單分流、每日／每週工作晨報與帳款追蹤，外發訊息一律經 Outbox 確認。',
+        },
+        'hr-recruiting': {
+          name: '招募與人資',
+          summary: '撰寫職缺說明與結構化面試評分表、規劃 30-60-90 天新人報到計畫，以及以事證為本的績效回顧。',
         },
       },
       items: {
@@ -3959,6 +3983,62 @@ export const zhTW = {
         'skill:payment-followup': {
           name: '應收帳款追蹤（payment-followup）',
           description: '先核對近期來信與付款變動避免誤催，依帳齡分級經 Outbox 草擬提醒，結清即停。',
+        },
+        'skill:ticket-triage-reply': {
+          name: '客服工單分流與回覆（ticket-triage-reply）',
+          description: '依 P1–P4 分級並查重與分派升級、透過 Outbox 草擬回覆，結案後沉澱為知識庫 FAQ 條目。',
+        },
+        'skill:daily-weekly-briefing': {
+          name: '每日／每週工作晨報（daily-weekly-briefing）',
+          description: '彙整郵件、行事曆與待辦產出一頁重點簡報、會議準備、阻塞風險與優先順序，適合搭配自動任務。',
+        },
+        'skill:video-script-storyboard': {
+          name: '影片腳本與分鏡表（video-script-storyboard）',
+          description: '設計前 3 秒吸睛 Hook 與帶時間碼的畫面／旁白／字幕分鏡表，對應 9:16 短影音與 16:9 發佈片。',
+        },
+        'skill:video-cut-review': {
+          name: '剪輯切點與字幕規格檢核（video-cut-review）',
+          description: '產出帶時間碼的粗剪清單（EDL）、靜默刪減、B-roll 提示，並檢查 16:9／9:16 字幕安全區與輸出規格。',
+        },
+        'skill:deck-outline': {
+          name: '簡報大綱與故事線（deck-outline）',
+          description: '以 SCQA／金字塔原理把研究或提案轉成逐頁結論標題、視覺版型建議、證據標註與講者備忘錄。',
+        },
+        'skill:study-feynman-coach': {
+          name: '費曼學習與知識消化（study-feynman-coach）',
+          description: '以白話類比與技術細節雙層拆解論文／書籍／程式碼，附主動回憶測驗與可存進筆記庫的原子卡片。',
+        },
+        'skill:data-exploration': {
+          name: '資料集探索與品質健檢（data-exploration）',
+          description: '分析前先檢查欄位結構、空值率、主鍵重複、時間覆蓋缺口與異常值，輸出清理優先順序報告。',
+        },
+        'skill:sql-query-audit': {
+          name: 'SQL 撰寫與安全審查（sql-query-audit）',
+          description: '以模組化 CTE 撰寫並審查唯讀 SQL，攔截 JOIN 膨脹重複計算、NULL／時區陷阱與分區篩選問題。',
+        },
+        'skill:metric-diagnosis': {
+          name: '指標異常診斷與統計檢定（metric-diagnosis）',
+          description: '先排除埋點與口徑變動，再拆維度歸因並檢驗 A/B 實驗樣本數、辛普森悖論與實務影響力。',
+        },
+        'skill:earnings-filing-breakdown': {
+          name: '財報與法說會拆解（earnings-filing-breakdown）',
+          description: '串聯三表與自由現金流品質、區分 GAAP 與一次性調整、追蹤指引與紅旗訊號（僅供研究參考）。',
+        },
+        'skill:investment-memo': {
+          name: '多空投資研究備忘錄（investment-memo）',
+          description: '整理核心論點、三情境估值敏感度、獨立反方空頭論點、關鍵催化劑與推翻假設條件（僅供研究參考）。',
+        },
+        'skill:interview-rubric': {
+          name: '職缺說明與結構化面試評分表（interview-rubric）',
+          description: '撰寫清晰 JD、對應核心能力的行為面試題、1–4 分行為評分規準與反偏差面試覆盤表。',
+        },
+        'skill:employee-onboarding': {
+          name: '30-60-90 天新人報到計畫（employee-onboarding）',
+          description: '規劃報到前準備、首日／首週任務與 30/60/90 天里程碑，附關鍵聯絡人與工具權限清單。',
+        },
+        'skill:performance-review': {
+          name: '事證導向績效回顧（performance-review）',
+          description: '支援自評、主管評核與校準簡報三模式，依 SBI 具體行為與成果撰寫並避開近因與暈輪偏差。',
         },
         'mcp:context7': {
           name: 'Context7 套件文件',
@@ -4918,7 +4998,7 @@ export const zhTW = {
         templates: '團隊範本, 管理團隊範本, 團隊, 範本, 預設團隊, 新增範本, 內建範本, team, teams, template, templates, preset, presets',
         apps: '常用 App, 應用程式, 連線, 整合, 服務, 連接, connector, integration',
         recommended:
-          '推薦, 情境, 工具包, 技能, skill, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, code-review, design-critique, decision-brief, meeting-followup, wcag, nda, 按需, on-demand, kit',
+          '推薦, 情境, 工具包, 技能, skill, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, code-review, design-critique, decision-brief, meeting-followup, 數據, 分析, SQL, BI, 投資, 財報, 備忘錄, 影片, 剪輯, 分鏡, 招募, 人資, 面試, 報到, 績效, 客服, 工單, 晨報, 學習, 費曼, 簡報, wcag, nda, 按需, on-demand, kit',
         mail: '郵件, 信箱, 電子郵件, 寄信, 收信, 密碼, email, Gmail, Outlook, IMAP, SMTP',
         calendar: '行事曆, 日曆, 行程, 會議, 活動, iCloud, Google Calendar, Outlook, CalDAV',
         teams: '微軟, 頻道, 訊息, 聊天, Microsoft, PowerShell, Graph',

@@ -399,7 +399,7 @@
   margin: 0;
 }
 
-/* Recommended scenario tool kits (Settings → Apps) */
+/* Recommended scenario tool kits (Settings → Tools) */
 .card.recommended-tools {
   min-width: 0;
   padding: 0;
@@ -434,6 +434,8 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 .kit-tab {
   display: inline-flex;
@@ -551,16 +553,35 @@
   margin-top: 2px;
   flex: 0 0 auto;
 }
-@media (max-width: 600px) {
+@media (max-width: 768px) {
+  .kit-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: 4px 20px;
+    scrollbar-width: none;
+    padding: 4px 20px 6px 4px;
+    mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+    -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 20px), transparent 100%);
+  }
+  .kit-tabs::-webkit-scrollbar {
+    display: none;
+  }
   .kit-tab {
-    flex: 1 1 100%;
-    justify-content: space-between;
+    flex: 0 0 auto;
+    white-space: nowrap;
+    scroll-snap-align: start;
   }
-  .rec-row-actions {
-    width: 100%;
-  }
+}
+@media (max-width: 600px) {
+  .kit-panel-actions button,
   .rec-row-actions button,
   .rec-row-actions a.rec-link-button {
     min-height: 44px;
+  }
+  .rec-row-actions {
+    width: 100%;
   }
 }

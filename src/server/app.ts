@@ -206,6 +206,8 @@ import {
   validateRecommendationDisable,
   validateRecommendationId,
   validateRecommendationRemove,
+  validateSkillContentUpdate,
+  validateSkillReset,
   validateToolLibraryUpdate,
   validateMemoryNoteCreate,
   validateMemoryNoteUpdate,
@@ -888,7 +890,7 @@ export function createApp({
     return c.json(await testDecisionEndpoint(withKey));
   });
 
-  // --- Background jobs: Settings → Advanced → Tool library → Background jobs (jobs.ts) --------------------
+  // --- Background jobs: Settings → Tools → Tool library → Background jobs (jobs.ts) --------------------
 
   /** The switch, where it comes from, and why jobs cannot run on this computer (native Windows), if they cannot. */
   const jobsView = (): JobsSettingsView => ({
@@ -903,7 +905,7 @@ export function createApp({
     return c.json(jobsView());
   });
 
-  // --- Interactive replies (Generative UI): Settings → Advanced → Tool library ---------------------------
+  // --- Interactive replies (Generative UI): Settings → Tools → Tool library ---------------------------
   const generativeUiView = (): GenerativeUiSettingsView => settings.generativeUi();
   app.get('/api/generative-ui/settings', (c) => c.json(generativeUiView()));
   app.put('/api/generative-ui/settings', async (c) => {
@@ -1160,6 +1162,20 @@ export function createApp({
   app.get('/api/tools/skills/preview', (c) => {
     const skillPath = c.req.query('path') ?? '';
     return c.json(settings.tools.previewLibrarySkill(skillPath));
+  });
+
+  app.put(
+    '/api/tools/skills/content',
+    bodyLimit({ maxSize: 512 * 1024, onError: (c) => c.json({ error: t().filesEdit.tooLarge }, 413) }),
+    async (c) => {
+      const req = validateSkillContentUpdate(await body<unknown>(c));
+      return c.json(settings.tools.updateLibrarySkillContent(req.path, req.content));
+    },
+  );
+
+  app.post('/api/tools/skills/reset', async (c) => {
+    const req = validateSkillReset(await body<unknown>(c));
+    return c.json(settings.tools.resetLibrarySkillContent(req.path));
   });
 
   app.post('/api/tools/recommendations/apply', async (c) => {
@@ -4556,7 +4572,8 @@ export function createApp({
       }
     }
     const { applyRecommendations } = validateConfirmPlanBody(parsed);
-    orchestrator.confirmPlan(c.req.param('id'), c.req.param('messageId'), applyRecommendations);
+    const ready = applyRecommendations?.length ? await recommendationReadiness() : undefined;
+    orchestrator.confirmPlan(c.req.param('id'), c.req.param('messageId'), applyRecommendations, ready);
     return c.json({ ok: true });
   });
 

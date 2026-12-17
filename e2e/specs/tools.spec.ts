@@ -25,7 +25,7 @@ import type { RelayServer } from '../support/relay';
 withClis('codex', 'grok');
 
 /*
- * Settings → Advanced → Tool library, as a person sets it up, and what each CLI then gets: the fakes say which
+ * Settings → Tools → Tool library, as a person sets it up, and what each CLI then gets: the fakes say which
  * MCP servers they were given, the memory in their briefing, and the first line of each skill's
  * SKILL.md they could read (Claude Code only where its Read rules let it, as the real one).
  *
@@ -112,7 +112,7 @@ test("with an empty tool library, or one with nothing for its CLI, each member's
   ] as const) {
     const tools = memberCard(page, index).locator('.agent-tools');
     await expect(tools).toContainText(emptyLibraryText(en, provider));
-    await expect(tools.getByRole('link', { name: 'Go to Settings → Advanced → Tool library' })).toBeVisible();
+    await expect(tools.getByRole('link', { name: 'Go to Settings → Tools → Tool library' })).toBeVisible();
   }
   await expect(memberCard(page, 0).locator('.agent-tools')).toContainText('Claude Code also loads its own setup');
   await expect(memberCard(page, 1).locator('.agent-tools')).toContainText("Goose runs with a config folder of Harness Relay's own");

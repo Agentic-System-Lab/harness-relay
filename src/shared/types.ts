@@ -394,7 +394,7 @@ export type RelayToolGroup = (typeof RELAY_TOOL_GROUPS)[number];
 
 /**
  * The gateway's groups: the tool groups the user gives to CLIs, `jobs` (background job tools, while
- * Settings → Advanced → Tool library has them on and the member may edit files), `meeting` (local meeting
+ * Settings → Tools → Tool library has them on and the member may edit files), `meeting` (local meeting
  * notes transcript tool), and `preview` (read-only observation of this conversation's app preview).
  */
 export type GatewayGroup = RelayToolGroup | 'jobs' | 'meeting' | 'preview';
@@ -868,7 +868,16 @@ export interface ToolLibraryUpdate {
 
 // --- Recommended scenario tool kits & dynamic recommendations -----------------------------------
 
-export type ScenarioKitId = 'engineering' | 'product-design' | 'marketing-research' | 'deep-research' | 'finance-legal' | 'client-ops';
+export type ScenarioKitId =
+  | 'engineering'
+  | 'product-design'
+  | 'marketing-research'
+  | 'deep-research'
+  | 'data-analytics'
+  | 'finance-legal'
+  | 'investing-research'
+  | 'client-ops'
+  | 'hr-recruiting';
 
 export type RecommendedToolKind = 'skill' | 'mcp' | 'relay';
 export type RecommendedToolAuth = 'none' | 'oauth' | 'connection';
@@ -948,8 +957,22 @@ export interface SkillPreview {
   path?: string;
   /** True when a materialized recommended skill on disk differs from the bundled version. */
   customized?: boolean;
+  /** True when this skill is registered in the Tool Library and its SKILL.md is a writable regular file (no symlinks). */
+  editable?: boolean;
+  /** True when this registered skill matches a bundled recommended skill and has been customized, so it can be reset. */
+  canReset?: boolean;
   /** Upstream provenance when adapted from a permissively-licensed repo; omitted for first-party or custom local skills. */
   source?: RecommendedSkillSource;
+}
+
+export interface SkillContentUpdateRequest {
+  path: string;
+  content: string;
+}
+
+export interface SkillContentUpdateResult {
+  preview: SkillPreview;
+  library: ToolLibraryView;
 }
 
 /** An on-demand tool library item that the lead agent attached to specific planned members. */
@@ -3446,7 +3469,7 @@ export type MessagePart =
       ended?: HandoverEnded;
     }
   /**
-   * A background job the turn started (`job_start`, Settings → Advanced → Tool library): its command, run apart
+   * A background job the turn started (`job_start`, Settings → Tools → Tool library): its command, run apart
    * from the turn by Harness Relay (`src/server/jobs.ts`), and where it stands. Updated as it runs and
    * once it ended; Stop on its card ends it. `woke`: what became of the team once it ended.
    */
@@ -6670,7 +6693,7 @@ export interface LabsView extends Omit<LabSettings, 'decision'> {
 }
 
 /**
- * Settings → Advanced → Tool library → Background jobs (`GET`/`PUT /api/jobs/settings`): whether members of a
+ * Settings → Tools → Tool library → Background jobs (`GET`/`PUT /api/jobs/settings`): whether members of a
  * chat that may edit files can start a long command that goes on after their turn, and are woken when it ends.
  */
 export interface JobsSettingsView {
@@ -6682,7 +6705,7 @@ export interface JobsSettingsView {
 }
 
 /**
- * Settings → Advanced → Tool library → Interactive replies (`GET`/`PUT /api/generative-ui/settings`):
+ * Settings → Tools → Tool library → Interactive replies (`GET`/`PUT /api/generative-ui/settings`):
  * whether agents may return interactive native UI cards (`relay-ui`) and sandboxed canvases (`relay-html`).
  * On by default unless turned off there or by `RELAY_GENERATIVE_UI=off`.
  */

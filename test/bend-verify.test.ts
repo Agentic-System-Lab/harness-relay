@@ -33,6 +33,7 @@ import { mayReviewAgain } from '../src/shared/review';
 import {
   canApplyPlanRecommendation,
   canAttachOnDemandTool,
+  canEditLibrarySkill,
   canHandCatalogMcpToAgent,
   canProposeRecommendation,
   mayOverwriteExistingSkill,
@@ -4794,5 +4795,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             featMod.rec_can_hand_catalog_mcp!(isOAuth, signedIn, unreadable),
           );
         }
+    for (const registered of bools)
+      for (const dirOk of bools)
+        for (const fileOk of bools)
+          for (const valid of bools) {
+            expect(canEditLibrarySkill(registered, dirOk, fileOk, valid), JSON.stringify({ registered, dirOk, fileOk, valid })).toBe(
+              featMod.rec_can_edit_library_skill!(registered, dirOk, fileOk, valid),
+            );
+          }
   });
 });

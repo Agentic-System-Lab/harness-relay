@@ -1,9 +1,15 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { APP_SERVERS } from '../src/shared/apps';
-import { MAX_PLAN_RECOMMENDATIONS, RECOMMENDED_TOOLS, SCENARIO_KITS, recommendedToolById } from '../src/shared/recommendedTools';
+import {
+  MAX_PLAN_RECOMMENDATIONS,
+  RECOMMENDED_TOOLS,
+  SCENARIO_KIT_IDS,
+  SCENARIO_KITS,
+  recommendedToolById,
+} from '../src/shared/recommendedTools';
 import { toolKey, type AgentConfig, type Conversation, type LeadAgentSettings, type ProviderModels } from '../src/shared/types';
 import { createApp } from '../src/server/app';
 import { openDatabase } from '../src/server/db';
@@ -63,6 +69,12 @@ describe('curated recommendation catalog security audit', () => {
       if (spec.kits.includes('finance-legal')) {
         expect(content, `missing confidentiality guard on ${spec.slug}`).toContain('Confidentiality & local-model guard');
       }
+      if (spec.kits.includes('investing-research')) {
+        expect(content, `missing not-financial-advice guard on ${spec.slug}`).toContain('Not Financial Advice');
+      }
+      if (spec.kits.includes('hr-recruiting')) {
+        expect(content, `missing Outbox privacy guard on ${spec.slug}`).toContain('Outbox');
+      }
       if (spec.source) {
         expect(['MIT', 'Apache-2.0']).toContain(spec.source.license);
         expect(content, `missing attribution for ${spec.slug}`).toContain(spec.source.repo);
@@ -73,6 +85,7 @@ describe('curated recommendation catalog security audit', () => {
     }
     // No orphaned bundled skill contents outside the static catalog.
     expect(Object.keys(RECOMMENDED_SKILL_CONTENTS).sort()).toEqual(skillSpecs.map((s) => s.slug).sort());
+    expect(SCENARIO_KIT_IDS).toEqual(SCENARIO_KITS.map((k) => k.id));
   });
 
   it('audits all recommended MCP servers for official first-party HTTPS endpoints and OAuth registration', () => {
@@ -483,46 +496,322 @@ describe('HTTP API routes for tool recommendations', () => {
       expect(prev.source?.repo).toBe('obra/superpowers');
       expect(prev.customized).toBeFalsy();
 
-      // Unmaterialized skill previews directly from bundled content with no local path yet.
+      // Unmaterialized skill previews directly from bundled content with no local path yet and is not editable until applied.
       const unmatRes = await app.request('/api/tools/recommendations/preview?itemId=skill%3Anda-triage', { headers });
       expect(unmatRes.status).toBe(200);
-      const unmat = (await unmatRes.json()) as { name: string; content: string; path?: string; customized?: boolean };
+      const unmat = (await unmatRes.json()) as {
+        name: string;
+        content: string;
+        path?: string;
+        customized?: boolean;
+        editable?: boolean;
+      };
       expect(unmat.name).toBe('nda-triage');
       expect(unmat.content).toContain('# NDA Pre-Screening');
       expect(unmat.path).toBeUndefined();
       expect(unmat.customized).toBeUndefined();
+      expect(unmat.editable).toBeUndefined();
 
       const badPrev = await app.request('/api/tools/recommendations/preview?itemId=mcp%3Acontext7', { headers });
       expect(badPrev.status).toBe(400);
 
-      // Unregistered paths must be rejected (404).
+      // Unregistered paths must be rejected (404) for preview, edit, and reset.
       const unregPrev = await app.request(`/api/tools/skills/preview?path=${encodeURIComponent(dataDir)}`, { headers });
       expect(unregPrev.status).toBe(404);
+      const unregEdit = await app.request('/api/tools/skills/content', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ path: dataDir, content: '# nope' }),
+      });
+      expect(unregEdit.status).toBe(404);
+      const unregReset = await app.request('/api/tools/skills/reset', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ path: dataDir }),
+      });
+      expect(unregReset.status).toBe(404);
 
-      // Once applied and edited locally, both endpoints return the edited text and flag customized=true.
+      // Once applied, inline editing saves atomically, refreshes library metadata, and flags customized + canReset.
       await app.request('/api/tools/recommendations/apply', {
         method: 'POST',
         headers,
         body: JSON.stringify({ itemIds: ['skill:root-cause-debug'], mode: 'on-demand' }),
       });
       const skillDir = join(dataDir, 'skills', 'root-cause-debug');
-      writeFileSync(join(skillDir, 'SKILL.md'), '---\nname: root-cause-debug\ndescription: Custom edited skill\n---\n\n# Edited\n', 'utf8');
+      const customText = '---\nname: root-cause-debug\ndescription: Custom edited skill\n---\n\n# Edited Inline\n';
+      const saveRes = await app.request('/api/tools/skills/content', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ path: skillDir, content: customText }),
+      });
+      expect(saveRes.status).toBe(200);
+      const saved = (await saveRes.json()) as {
+        preview: { content: string; customized?: boolean; editable?: boolean; canReset?: boolean };
+        library: { skills: { path: string; description: string }[] };
+      };
+      expect(saved.preview.content).toBe(customText);
+      expect(saved.preview.customized).toBe(true);
+      expect(saved.preview.editable).toBe(true);
+      expect(saved.preview.canReset).toBe(true);
+      expect(saved.library.skills.find((s) => s.path === skillDir)?.description).toBe('Custom edited skill');
+      expect(readFileSync(join(skillDir, 'SKILL.md'), 'utf8')).toBe(customText);
+
+      // Rejects invalid content (empty, NUL byte).
+      const emptyEdit = await app.request('/api/tools/skills/content', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ path: skillDir, content: '   ' }),
+      });
+      expect(emptyEdit.status).toBe(400);
+      const nulEdit = await app.request('/api/tools/skills/content', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ path: skillDir, content: 'bad\0text' }),
+      });
+      expect(nulEdit.status).toBe(400);
+
+      // Both preview endpoints reflect the edited text and flag customized=true + editable=true + canReset=true.
       const editedPrev = (await (
         await app.request('/api/tools/recommendations/preview?itemId=skill%3Aroot-cause-debug', { headers })
       ).json()) as {
         content: string;
         customized?: boolean;
+        editable?: boolean;
+        canReset?: boolean;
       };
-      expect(editedPrev.content).toContain('# Edited');
+      expect(editedPrev.content).toContain('# Edited Inline');
       expect(editedPrev.customized).toBe(true);
+      expect(editedPrev.editable).toBe(true);
+      expect(editedPrev.canReset).toBe(true);
 
       const libPrevRes = await app.request(`/api/tools/skills/preview?path=${encodeURIComponent(skillDir)}`, { headers });
       expect(libPrevRes.status).toBe(200);
-      const libPrev = (await libPrevRes.json()) as { content: string; customized?: boolean };
-      expect(libPrev.content).toContain('# Edited');
+      const libPrev = (await libPrevRes.json()) as { content: string; customized?: boolean; editable?: boolean; canReset?: boolean };
+      expect(libPrev.content).toContain('# Edited Inline');
       expect(libPrev.customized).toBe(true);
+      expect(libPrev.editable).toBe(true);
+      expect(libPrev.canReset).toBe(true);
+
+      // Explicit reset restores the bundled offline default and clears customized + canReset.
+      const resetRes = await app.request('/api/tools/skills/reset', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ path: skillDir }),
+      });
+      expect(resetRes.status).toBe(200);
+      const reset = (await resetRes.json()) as {
+        preview: { content: string; customized?: boolean; editable?: boolean; canReset?: boolean };
+      };
+      expect(reset.preview.content).toContain('# Root-Cause Debugging');
+      expect(reset.preview.customized).toBe(false);
+      expect(reset.preview.editable).toBe(true);
+      expect(reset.preview.canReset).toBeUndefined();
+
+      // Custom (non-recommended) registered skills are editable, refuse reset (400), and refuse symlink writes (403).
+      const customSkillDir = join(dataDir, 'custom-skill');
+      mkdirSync(customSkillDir, { recursive: true });
+      writeFileSync(join(customSkillDir, 'SKILL.md'), '---\nname: my-custom\ndescription: Original\n---\n\n# Custom\n', 'utf8');
+      await app.request('/api/tools', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          skills: [
+            { path: skillDir, providers: [], onDemand: true },
+            { path: customSkillDir, providers: ['claude'] },
+          ],
+        }),
+      });
+      const resetCustom = await app.request('/api/tools/skills/reset', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ path: customSkillDir }),
+      });
+      expect(resetCustom.status).toBe(400);
+
+      // Replace custom skill's SKILL.md with a symlink to an external sentinel file: write & preview MUST be refused (403) and sentinel untouched.
+      const sentinel = join(dataDir, 'sentinel.txt');
+      writeFileSync(sentinel, 'DO NOT OVERWRITE', 'utf8');
+      unlinkSync(join(customSkillDir, 'SKILL.md'));
+      symlinkSync(sentinel, join(customSkillDir, 'SKILL.md'));
+      const symEdit = await app.request('/api/tools/skills/content', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ path: customSkillDir, content: '# Pwned' }),
+      });
+      expect(symEdit.status).toBe(403);
+      expect(readFileSync(sentinel, 'utf8')).toBe('DO NOT OVERWRITE');
+      const symPrev = await app.request(`/api/tools/skills/preview?path=${encodeURIComponent(customSkillDir)}`, { headers });
+      expect(symPrev.status).toBe(403);
+
+      // Oversized content (>256 KiB) rejected with 400 (and >512 KiB JSON body rejected with 413 by bodyLimit).
+      const tooBig = 'x'.repeat(257 * 1024);
+      const tooBigRes = await app.request('/api/tools/skills/content', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ path: skillDir, content: tooBig }),
+      });
+      expect(tooBigRes.status).toBe(400);
+      const hugeBodyRes = await app.request('/api/tools/skills/content', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ path: skillDir, content: 'y'.repeat(520 * 1024) }),
+      });
+      expect(hugeBodyRes.status).toBe(413);
+
+      // Parent-dir symlink and leaf-dir symlink registered skills must be refused on preview and edit.
+      const realParent = join(dataDir, 'real-parent');
+      mkdirSync(join(realParent, 'nested-skill'), { recursive: true });
+      writeFileSync(join(realParent, 'nested-skill', 'SKILL.md'), '---\nname: nested-skill\ndescription: x\n---\n# Nested\n', 'utf8');
+      const symParent = join(dataDir, 'sym-parent');
+      symlinkSync(realParent, symParent);
+      const symLeafDir = join(dataDir, 'sym-leaf-skill');
+      symlinkSync(join(realParent, 'nested-skill'), symLeafDir);
+      await app.request('/api/tools', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({
+          skills: [
+            { path: skillDir, providers: [], onDemand: true },
+            { path: join(symParent, 'nested-skill'), providers: ['claude'] },
+            { path: symLeafDir, providers: ['claude'] },
+          ],
+        }),
+      });
+      expect(
+        (
+          await app.request('/api/tools/skills/content', {
+            method: 'PUT',
+            headers,
+            body: JSON.stringify({ path: join(symParent, 'nested-skill'), content: '# No' }),
+          })
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await app.request('/api/tools/skills/content', {
+            method: 'PUT',
+            headers,
+            body: JSON.stringify({ path: symLeafDir, content: '# No' }),
+          })
+        ).status,
+      ).toBe(403);
+      expect((await app.request(`/api/tools/skills/preview?path=${encodeURIComponent(symLeafDir)}`, { headers })).status).toBe(403);
+
+      // Symlinked SKILL.md on a recommended skill must refuse reset (403) and preview (403) without touching sentinel.
+      unlinkSync(join(skillDir, 'SKILL.md'));
+      symlinkSync(sentinel, join(skillDir, 'SKILL.md'));
+      const symReset = await app.request('/api/tools/skills/reset', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ path: skillDir }),
+      });
+      expect(symReset.status).toBe(403);
+      expect(readFileSync(sentinel, 'utf8')).toBe('DO NOT OVERWRITE');
+      expect((await app.request('/api/tools/recommendations/preview?itemId=skill%3Aroot-cause-debug', { headers })).status).toBe(403);
+
+      // Post-confirm recommendation apply MUST be refused (409) on declined or unconfirmed plans.
+      const conv: Conversation = {
+        id: 'conv-plan-gate',
+        title: 'Plan gate test',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        agents: [{ id: 'a1', name: 'Claude', provider: 'claude', role: 'Helper' }],
+        settings: { mode: 'relay', rounds: 1, maxHops: 2, permission: 'read-only', cwd: dataDir, autoTeam: false },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+      };
+      store.create(conv);
+      const declinedMsg = {
+        id: 'm-declined',
+        role: 'assistant' as const,
+        author: { kind: 'system' as const },
+        content: '',
+        parts: [],
+        createdAt: Date.now(),
+        status: 'done' as const,
+        plan: {
+          status: 'ready' as const,
+          lead: { provider: 'claude' as const },
+          source: 'custom' as const,
+          summary: 'Declined team',
+          declinedAt: Date.now(),
+          recommendedTools: [
+            {
+              id: 'skill:incident-triage',
+              kind: 'skill' as const,
+              slug: 'incident-triage',
+              members: ['Claude'],
+              reason: 'Triage',
+              auth: 'none' as const,
+            },
+          ],
+        },
+      };
+      const awaitingMsg = {
+        ...declinedMsg,
+        id: 'm-awaiting',
+        plan: {
+          ...declinedMsg.plan,
+          declinedAt: undefined,
+          awaitingConfirmation: true,
+        },
+      };
+      store.saveMessage(conv.id, declinedMsg);
+      store.saveMessage(conv.id, awaitingMsg);
+      conv.messages.push(declinedMsg, awaitingMsg);
+      expect(
+        (
+          await app.request(`/api/conversations/${conv.id}/messages/m-declined/recommendations/apply`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ itemIds: ['skill:incident-triage'] }),
+          })
+        ).status,
+      ).toBe(409);
+      expect(
+        (
+          await app.request(`/api/conversations/${conv.id}/messages/m-awaiting/recommendations/apply`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ itemIds: ['skill:incident-triage'] }),
+          })
+        ).status,
+      ).toBe(409);
+      // Confirming with connected relay:github readiness succeeds when connectionReady marks github=true.
+      const ghMsg = {
+        id: 'm-gh',
+        role: 'assistant' as const,
+        author: { kind: 'system' as const },
+        content: '',
+        parts: [],
+        createdAt: Date.now(),
+        status: 'done' as const,
+        plan: {
+          status: 'ready' as const,
+          lead: { provider: 'claude' as const },
+          source: 'custom' as const,
+          summary: 'GH team',
+          confirmedAt: Date.now(),
+          recommendedTools: [
+            {
+              id: 'relay:github',
+              kind: 'relay' as const,
+              slug: 'github',
+              members: ['Claude'],
+              reason: 'PRs',
+              auth: 'connection' as const,
+            },
+          ],
+        },
+      };
+      store.saveMessage(conv.id, ghMsg);
+      conv.messages.push(ghMsg);
+      const ghApplied = orchestrator.applyPlanRecommendations(conv.id, 'm-gh', ['relay:github'], { github: true });
+      expect(ghApplied.applied).toContain('relay:github');
+      expect(ghApplied.needsConnection).toEqual([]);
     } finally {
       db.close();
     }
-  });
+  }, 20_000);
 });
