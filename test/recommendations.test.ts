@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APP_SERVERS } from '../src/shared/apps';
 import { alertDetail, needsOf } from '../src/shared/notify';
 import {
@@ -15,6 +15,8 @@ import {
 } from '../src/shared/recommendedTools';
 import { toolKey, type AgentConfig, type Conversation, type LeadAgentSettings, type ProviderModels } from '../src/shared/types';
 import { createApp } from '../src/server/app';
+import * as apps from '../src/server/connectors/apps';
+import { TeamsGraph } from '../src/server/connectors/teams';
 import { openDatabase } from '../src/server/db';
 import { Hub } from '../src/server/hub';
 import { Inbox } from '../src/server/inbox';
@@ -460,6 +462,16 @@ describe('Auto Team planner and orchestrator recommendation flow', () => {
 });
 
 describe('HTTP API routes for tool recommendations', () => {
+  beforeEach(() => {
+    // Recommendation requests check both connections. Keep them independent of the runner's gh and PowerShell.
+    const github = vi.spyOn(apps, 'githubStatus').mockResolvedValue({ status: 'connected', login: 'octocat' });
+    const teams = vi.spyOn(TeamsGraph.prototype, 'status').mockResolvedValue({ status: 'signed-out' });
+    return () => {
+      github.mockRestore();
+      teams.mockRestore();
+    };
+  });
+
   it('serves GET /api/tools/recommendations, POST apply/disable/remove, and rejects unknown IDs', async () => {
     const dataDir = mkTmp();
     const db = openDatabase(':memory:');
@@ -479,6 +491,8 @@ describe('HTTP API routes for tool recommendations', () => {
       const list = (await listRes.json()) as { kits: { id: string }[]; items: { id: string; status: string }[] };
       expect(list.kits.length).toBe(SCENARIO_KITS.length);
       expect(list.items.find((i) => i.id === 'skill:root-cause-debug')?.status).toBe('not-applied');
+      expect(list.items.find((i) => i.id === 'relay:github')).toMatchObject({ connected: true, status: 'not-applied' });
+      expect(list.items.find((i) => i.id === 'relay:teams')).toMatchObject({ connected: false, status: 'needs-connection' });
 
       // Unknown ID must be rejected with 400.
       const badRes = await app.request('/api/tools/recommendations/apply', {
@@ -1089,7 +1103,7 @@ describe('HTTP API routes for tool recommendations', () => {
     } finally {
       db.close();
     }
-  }, 20_000);
+  });
 
   it('pauses awaitingTools plans, surfaces confirmTools alerts/inbox/focus, and starts on resolve', async () => {
     const dataDir = mkTmp();
