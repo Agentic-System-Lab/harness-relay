@@ -80,10 +80,10 @@ export async function saveLead(page: Page): Promise<void> {
   await expect(card.locator('.saved-note')).toHaveText('Saved');
 }
 
-/** Shows one of Settings' five categories (Members, Apps, Notifications, Appearance, Advanced), from its link on the page. */
+/** Shows one of Settings' five categories (Members, Tools, Notifications, Appearance, Advanced), from its link on the page. */
 export async function openSettingsCategory(
   page: Page,
-  name: 'Members' | 'Apps' | 'Notifications' | 'Appearance' | 'Advanced',
+  name: 'Members' | 'Tools' | 'Notifications' | 'Appearance' | 'Advanced',
 ): Promise<void> {
   const link = page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name, exact: true });
   await link.click();

@@ -76,8 +76,8 @@ describe('settings search: what it finds', () => {
       for (const e of list) expect(e.where[0], e.id).toBe(t.settings.categories[categoryOf(e.section)]);
     }
     const mail = entries.en.find((e) => e.id === 'mail')!;
-    expect(mail.where).toEqual(['Apps', 'Mail and calendar']);
-    expect(entries.en.find((e) => e.id === 'mcp')!.where).toEqual(['Advanced', 'Tool library']);
+    expect(mail.where).toEqual(['Tools', 'Mail and calendar']);
+    expect(entries.en.find((e) => e.id === 'mcp')!.where).toEqual(['Tools', 'Tool library']);
     expect(entries['zh-TW'].find((e) => e.id === 'lead#longTerm')!.where).toEqual(['成員', '首席成員']);
   });
 
@@ -187,8 +187,10 @@ describe('settings search: ranking', () => {
     // A category's name finds what it holds, after any name that matches.
     const advanced = ids(searchSettings(entries.en, 'advanced'));
     expect(advanced).toContain('labs');
-    expect(advanced).toContain('mcp');
+    expect(advanced).toContain('sandboxes');
     expect(advanced).not.toContain('theme');
+    const toolsCat = ids(searchSettings(entries.en, 'tools'));
+    expect(toolsCat).toContain('mcp');
   });
 
   it('counts the words every member card shares less than a card’s own: an update is the version’s first', () => {

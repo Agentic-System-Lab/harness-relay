@@ -3822,10 +3822,10 @@ export const en: Messages = {
           name: 'Verification before completion (verification-before-completion)',
           description: 'Require fresh verification command output immediately before claiming any fix, test pass, or task is complete.',
         },
-        'skill:release-breakdown': {
-          name: 'Release breakdown (release-breakdown)',
+        'skill:task-breakdown': {
+          name: 'Task breakdown & plan (task-breakdown)',
           description:
-            'Split complex releases into ordered tasks with exact file paths, interface handoffs, verification gates, and rollback triggers.',
+            'Split complex features, refactors, or projects into ordered tasks with exact file paths, interface handoffs, and verification gates.',
         },
         'skill:incident-triage': {
           name: 'Incident response & triage (incident-triage)',
@@ -4851,14 +4851,14 @@ export const en: Messages = {
     categoriesLabel: 'Settings categories',
     categories: {
       members: 'Members',
-      apps: 'Apps',
+      apps: 'Tools',
       notifications: 'Notifications',
       appearance: 'Appearance',
       advanced: 'Advanced',
     },
     categoryLead: {
       members: 'The members who can start working are listed here.',
-      apps: 'Connect mail, calendars and files to your chats.',
+      apps: 'Recommended scenario kits, common apps, and your custom tool library.',
       notifications: 'Hear when the team is done, or needs you to decide.',
       appearance: 'Pick the language and light or dark.',
       advanced: 'Voice input, sandboxes, Labs and other things you rarely change.',
@@ -5519,7 +5519,7 @@ export const en: Messages = {
       {
         title: 'Apps & scenario kits',
         body: 'Apply vetted offline skills, official HTTPS MCPs and built-in apps by workflow—on-demand to save tokens, never auto-upgraded. Auto team can also suggest tools when a task fits.',
-        action: 'Open Apps',
+        action: 'Open Tools',
       },
       {
         title: 'Start a chat',
@@ -5560,7 +5560,7 @@ export const en: Messages = {
       },
       {
         title: 'Customize settings',
-        body: 'In Settings → Advanced, manage the tool library (MCP servers, skills, memory, hooks, team checks) and tune runtime limits like team size, timeouts and auto-fix retries live.',
+        body: 'Manage your tool library (MCP servers, skills, memory, hooks, team checks) in Settings → Tools, and tune runtime limits like team size, timeouts and auto-fix retries live in Advanced.',
         action: ['Open Tool library', 'Open Runtime limits'],
       },
       {

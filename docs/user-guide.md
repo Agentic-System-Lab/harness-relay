@@ -469,7 +469,7 @@ Open **Hooks** to set the hooks for new chats and automations. Open **Default te
 
 ### Common apps
 
-Open **Settings → Apps**. At the top sits **Recommended scenario kits**, followed by **Common apps** in four groups.
+Open **Settings → Tools**. It has three sections in order: **Recommended scenario kits** (collapsed by default), **Common apps** in four groups, and your **Tool library** (MCP servers, skills, memory, background jobs, interactive replies, hooks, and team checks).
 
 #### Recommended scenario kits
 

@@ -400,11 +400,10 @@
 }
 
 /* Recommended scenario tool kits (Settings → Apps) */
-.recommended-tools {
+.card.recommended-tools {
   min-width: 0;
-  margin-bottom: 18px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  padding: 0;
+  gap: 0;
 }
 .recommended-tools-body {
   display: grid;

@@ -156,7 +156,7 @@ describe('client routes', () => {
         'pi',
         'backends',
       ],
-      apps: ['apps'],
+      apps: ['apps', 'tools'],
       notifications: ['notifications', 'home-screen'],
       appearance: ['appearance', 'language', 'theme', 'tour'],
       // The version and the default folder first, Labs last (Environment variables live on each member's card).
@@ -165,7 +165,6 @@ describe('client routes', () => {
         'version',
         'cwd',
         'voice',
-        'tools',
         'sandboxes',
         'limits',
         'handoffs',
@@ -185,12 +184,12 @@ describe('client routes', () => {
       for (const s of CATEGORY_SECTIONS[c]) expect(categoryOf(s), s).toBe(c);
     }
     expect(isCategory('lead')).toBe(false);
-    // The page opens on Members, as do the links to the agents' menu; a row of the tool library opens Advanced.
+    // The page opens on Members, as do the links to the agents' menu; a row of the tool library opens Tools (`apps`).
     expect(categoryOf(undefined)).toBe('members');
     expect(categoryOf('agents')).toBe('members');
     expect(categoryOf('env')).toBe('members');
     const tools = routeFromHash(itemHref('mcp'));
-    expect(tools.page === 'settings' && categoryOf(tools.section)).toBe('advanced');
+    expect(tools.page === 'settings' && categoryOf(tools.section)).toBe('apps');
     const apps = routeFromHash(itemHref('mail'));
     expect(apps.page === 'settings' && categoryOf(apps.section)).toBe('apps');
   });

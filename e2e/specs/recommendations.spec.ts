@@ -21,7 +21,7 @@ test.describe('recommended scenario tool kits in Settings', () => {
       .getByRole('navigation', { name: 'Tour topics' })
       .getByRole('button', { name: /^Apps & scenario kits/ })
       .click();
-    await tour.getByRole('link', { name: 'Open Apps' }).click();
+    await tour.getByRole('link', { name: 'Open Tools' }).click();
     await expect(tour).toBeHidden();
     await expect(section).toHaveAttribute('open', '');
     await expect(section).toContainText('Never auto-upgraded');

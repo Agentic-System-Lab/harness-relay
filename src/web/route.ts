@@ -48,24 +48,10 @@ export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
  */
 export const CATEGORY_SECTIONS = {
   members: ['members', 'overview', 'lead', ...PROVIDERS.filter((p) => !isOpenProvider(p)), ...OPEN_PROVIDERS, 'backends'],
-  apps: ['apps'],
+  apps: ['apps', 'tools'],
   notifications: ['notifications', 'home-screen'],
   appearance: ['appearance', 'language', 'theme', 'tour'],
-  advanced: [
-    'advanced',
-    'version',
-    'cwd',
-    'voice',
-    'tools',
-    'sandboxes',
-    'limits',
-    'handoffs',
-    'sessions',
-    'publish',
-    'shares',
-    'browsers',
-    'labs',
-  ],
+  advanced: ['advanced', 'version', 'cwd', 'voice', 'sandboxes', 'limits', 'handoffs', 'sessions', 'publish', 'shares', 'browsers', 'labs'],
 } as const;
 
 /** Every card of the settings page and every category's top, category by category. */

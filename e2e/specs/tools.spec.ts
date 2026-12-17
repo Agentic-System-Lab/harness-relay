@@ -625,7 +625,7 @@ test('the browser to start is set in Settings: a path with no file there is refu
   for (const [index, category] of categories.entries()) await expect(headings.nth(index)).toHaveAccessibleName(category);
   await expect(library.locator('.library-category > summary').first()).toHaveAccessibleDescription(en.tools.categories.mcp);
   await expect(library.locator('.library-category[open]')).toHaveCount(0);
-  await openSettingsCategory(page, 'Apps');
+  await openSettingsCategory(page, 'Tools');
   const browser = page.getByRole('listitem', { name: 'Browser', exact: true });
   await browser.locator('.app-options > summary').press('Enter');
   const scope = browser.locator('.app-chat-access > summary');

@@ -111,6 +111,8 @@ import { SharesCard } from './SharesSettings';
 import { SuggestionsSection } from './SuggestionsSection';
 import { PublishCard } from './PublishSettings';
 import { HandoffsCard } from './HandoffsSettings';
+import { AccountSignInProvider } from './OAuthAccounts';
+import { RecommendedTools } from './RecommendedTools';
 import { LibraryCategory, ToolsCard, useToolLibrary } from './ToolsSettings';
 import { VersionCard } from './VersionSettings';
 import { VoiceCard } from './VoiceSettings';
@@ -565,7 +567,11 @@ export function SettingsPage({
             </CategoryPanel>
 
             <CategoryPanel category="apps" shown={shownCategory}>
-              <ToolsCard part="apps" tools={tools} activeApps={section === 'apps'} settings={settings} />
+              <AccountSignInProvider>
+                <RecommendedTools lib={tools.lib} onLibraryChanged={tools.setLib} />
+                <ToolsCard part="apps" tools={tools} activeApps={section === 'apps'} settings={settings} />
+                <ToolsCard part="tools" tools={tools} activeApps={false} settings={settings} />
+              </AccountSignInProvider>
             </CategoryPanel>
 
             <CategoryPanel category="notifications" shown={shownCategory}>
@@ -652,7 +658,6 @@ export function SettingsPage({
 
               <VoiceCard refreshKey={backendsTick} active={category === 'advanced'} />
 
-              <ToolsCard part="tools" tools={tools} activeApps={false} settings={settings} />
               <SandboxSetupCard />
               <LimitsCard />
               <HandoffsCard />

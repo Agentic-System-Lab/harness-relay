@@ -3874,9 +3874,9 @@ export const zhTW = {
           name: '完成前實測驗證（verification-before-completion）',
           description: '宣稱修正完成或測試通過前，強制在最後一次修改後重新執行驗證指令並附實測輸出。',
         },
-        'skill:release-breakdown': {
-          name: '發佈任務拆解（release-breakdown）',
-          description: '將大型需求拆成有明確檔案路徑、介面交接、驗收關卡與量化回滾門檻的子任務。',
+        'skill:task-breakdown': {
+          name: '任務拆解與實作計畫（task-breakdown）',
+          description: '將複雜需求、重構或多步驟專案拆成有明確檔案路徑、介面交接與驗收條件的子任務。',
         },
         'skill:incident-triage': {
           name: '告警事件排查與事後檢討（incident-triage）',
@@ -4852,14 +4852,14 @@ export const zhTW = {
     categoriesLabel: '設定分類',
     categories: {
       members: '成員',
-      apps: 'App 連線',
+      apps: '工具',
       notifications: '通知',
       appearance: '外觀',
       advanced: '進階',
     },
     categoryLead: {
       members: '這裡列出可以開始工作的成員。',
-      apps: '把郵件、行事曆和檔案接到對話旁。',
+      apps: '推薦情境工具包、常用 App 與自訂工具庫都在這裡。',
       notifications: '團隊做完，或需要你決定時告訴你。',
       appearance: '選語言與深淺色主題。',
       advanced: '語音輸入、沙箱、實驗室，以及其他不常改的項目。',
@@ -5520,7 +5520,7 @@ export const zhTW = {
       {
         title: '推薦工具包與常用 App',
         body: '依工作情境一鍵套用離線技能、官方 HTTPS MCP 與常用 App，預設按需掛載省 token、不自動升版；自動組隊也能依問題推薦工具。仍可隨時手動客製化工具庫。',
-        action: '開啟 App 連線',
+        action: '開啟工具',
       },
       {
         title: '開始新對話',
@@ -5561,7 +5561,7 @@ export const zhTW = {
       },
       {
         title: '客製化設定',
-        body: '在「設定 → 進階」管理工具庫（MCP 伺服器、skill、記憶、hook 與團隊檢查），並即時調整團隊人數、自動組隊、回合逾時、自動修正與背景工作上限，不必重啟伺服器。',
+        body: '在「設定 → 工具」管理工具庫（MCP 伺服器、skill、記憶、hook 與團隊檢查），並在「設定 → 進階」即時調整團隊人數、自動組隊、回合逾時、自動修正與背景工作上限，不必重啟伺服器。',
         action: ['開啟工具庫', '開啟執行上限與環境參數'],
       },
       {

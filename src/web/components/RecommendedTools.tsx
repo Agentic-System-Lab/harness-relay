@@ -14,7 +14,13 @@ import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialo
  * official remote HTTPS MCP servers, and built-in apps (defaulting to on-demand so
  * unrelated chats pay zero token overhead), and customize or disable individual items.
  */
-export function RecommendedTools({ lib, onLibraryChanged }: { lib: ToolLibraryView; onLibraryChanged: (next: ToolLibraryView) => void }) {
+export function RecommendedTools({
+  lib,
+  onLibraryChanged,
+}: {
+  lib: ToolLibraryView | null;
+  onLibraryChanged: (next: ToolLibraryView) => void;
+}) {
   const t = useT();
   const r = t.tools.recommendations;
   const [view, setView] = useState<RecommendationsView | null>(null);
@@ -132,7 +138,7 @@ export function RecommendedTools({ lib, onLibraryChanged }: { lib: ToolLibraryVi
   const summaryMeta = view ? r.summaryMeta(view.kits.length, totalApplied) : '';
 
   return (
-    <details className="library-category recommended-tools" id={RECOMMENDED_TOOLS_ANCHOR}>
+    <details className="card library-category recommended-tools" id={RECOMMENDED_TOOLS_ANCHOR}>
       <summary>
         <h4>
           <span>{r.title}</span>
@@ -262,7 +268,7 @@ export function RecommendedTools({ lib, onLibraryChanged }: { lib: ToolLibraryVi
                 <ul className="lib-list rec-list">
                   {activeItems.map((item) => {
                     const copy = itemCopy(item);
-                    const server = item.serverName ? lib.mcpServers.find((s) => s.name === item.serverName) : undefined;
+                    const server = item.serverName ? lib?.mcpServers.find((s) => s.name === item.serverName) : undefined;
                     const rowBusy = busyId !== null;
                     return (
                       <li key={item.id} className={`lib-row rec-row rec-status-${item.status}`}>

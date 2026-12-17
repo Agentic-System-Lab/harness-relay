@@ -103,19 +103,19 @@ Always include:
     },
   ),
 
-  'release-breakdown': skillDoc(
-    'release-breakdown',
-    'Decompose multi-part releases into ordered tasks with exact file paths, interface handoffs, verification gates, and rollback triggers.',
-    `# Release Breakdown & Verification Plan
+  'task-breakdown': skillDoc(
+    'task-breakdown',
+    'Decompose complex features, refactors, or multi-part projects into ordered tasks with exact file paths, interface handoffs, verification gates, and rollback notes.',
+    `# Task Breakdown & Implementation Plan
 
 ## Workflow
-1. **Scope & invariants**: restate the release goal, non-goals, backwards-compatibility constraints, and shared data/API contracts.
+1. **Scope & invariants**: restate the feature or project goal, non-goals, backwards-compatibility constraints, and shared data/API contracts.
 2. **Exact file & interface map**: before splitting tasks, list every file to create or modify and lock shared types, schemas, or API signatures so parallel work does not collide.
 3. **Ordered task graph**: break work into small, independently verifiable tasks—each with:
    - Exact file paths touched
    - Prerequisite task IDs and interface handoff notes
    - Concrete verification command (unit test, typecheck, build, or smoke check)
-4. **Pre-defined rollback triggers**: define quantitative go/no-go thresholds (error rate, latency, failed migration checks) and exact rollback steps before launch.
+4. **Risk & rollback guardrails**: for changes affecting live data, migrations, or production traffic, define concrete go/no-go checks and rollback steps up front.
 5. **Review checkpoint**: surface open product or security decisions before implementation starts; never silently assume breaking changes.`,
     { attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
   ),

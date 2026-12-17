@@ -223,18 +223,6 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
     keywords: words('oauth'),
     shared: [],
   });
-
-  // Notifications, then Appearance.
-  card('notifications', t.notifications.title, t.notifications.hint, 'notifications');
-  card('home-screen', t.homeScreen.title, s.search.hints.homeScreen, 'homeScreen');
-  card('language', s.language, s.languageHint, 'language');
-  card('theme', s.appearance, s.appearanceHint, 'theme');
-  card('tour', s.tour, s.tourHint, 'tour');
-
-  // Advanced, in page order: the tool library's rows after its card.
-  card('version', s.version.title, s.version.hint, 'version');
-  card('cwd', s.cwd, s.cwdHint, 'cwd');
-  card('voice', t.voice.title, t.voice.hint, 'voice');
   card('tools', t.tools.title, t.tools.hint, 'tools');
   const library: Record<LibraryItem, string> = {
     mcp: t.tools.mcp,
@@ -252,11 +240,23 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
       item,
       title: library[item],
       description: t.tools.categories[item],
-      where: [cat.advanced, t.tools.title],
+      where: [cat.apps, t.tools.title],
       keywords: words(item),
       shared: [],
     });
   }
+
+  // Notifications, then Appearance.
+  card('notifications', t.notifications.title, t.notifications.hint, 'notifications');
+  card('home-screen', t.homeScreen.title, s.search.hints.homeScreen, 'homeScreen');
+  card('language', s.language, s.languageHint, 'language');
+  card('theme', s.appearance, s.appearanceHint, 'theme');
+  card('tour', s.tour, s.tourHint, 'tour');
+
+  // Advanced, in page order.
+  card('version', s.version.title, s.version.hint, 'version');
+  card('cwd', s.cwd, s.cwdHint, 'cwd');
+  card('voice', t.voice.title, t.voice.hint, 'voice');
   card('sandboxes', t.sandboxSetup.title, t.sandboxSetup.hint, 'sandboxes');
   card('limits', t.runtimeLimits.title, t.runtimeLimits.hint, 'limits');
   // Its groups, folded rows found by the names and environment variables of the limits in them.

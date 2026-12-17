@@ -105,12 +105,12 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     leadSummary: 'Require fresh verification command output immediately before claiming any bug fix, test pass, or task is complete.',
   },
   {
-    id: 'skill:release-breakdown',
+    id: 'skill:task-breakdown',
     kind: 'skill',
-    slug: 'release-breakdown',
+    slug: 'task-breakdown',
     kits: ['engineering'],
     leadSummary:
-      'Decompose multi-part releases into ordered project tasks with exact file paths, interface handoffs, verification gates, and rollback triggers.',
+      'Decompose complex features, refactors, or multi-part projects into ordered tasks with exact file paths, interface handoffs, verification gates, and rollback notes.',
   },
   {
     id: 'skill:incident-triage',
@@ -480,7 +480,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
     items: [
       'skill:root-cause-debug',
       'skill:verification-before-completion',
-      'skill:release-breakdown',
+      'skill:task-breakdown',
       'skill:incident-triage',
       'skill:i18n-back-translate',
       'mcp:context7',

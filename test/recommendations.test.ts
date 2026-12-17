@@ -272,7 +272,7 @@ describe('Auto Team planner and orchestrator recommendation flow', () => {
             { id: 'mcp:evil-unknown', members: ['Debugger'], reason: 'Not in catalog—must be filtered out!' },
             { id: 'mcp:deepwiki', members: ['Debugger'], reason: 'Helpful for repo docs.' },
             { id: 'relay:browser', members: ['Debugger'], reason: 'Helpful for checking docs.' },
-            { id: 'skill:release-breakdown', members: ['Debugger'], reason: '4th valid item—must be capped at 3.' },
+            { id: 'skill:task-breakdown', members: ['Debugger'], reason: '4th valid item—must be capped at 3.' },
           ],
           reason: 'One focused debugger is enough.',
         },

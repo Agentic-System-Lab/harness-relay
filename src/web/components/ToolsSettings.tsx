@@ -26,11 +26,9 @@ import { RECOMMENDED_TOOLS_ANCHOR, itemId, revealAnchor, sectionId, settingsHref
 import { ChecksEditor, HooksEditor, useChecksEnvironment } from './ChecksEditor';
 import { AppDependencyInstall } from './AppDependencyInstall';
 import { CommonApps } from './CommonApps';
-import { RecommendedTools } from './RecommendedTools';
 import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialog';
 import { JobsSection } from './JobsSettings';
 import { GenerativeUiSection } from './GenerativeUiSettings';
-import { AccountSignInProvider } from './OAuthAccounts';
 import { ConnectorsSettings } from './ConnectorsSettings';
 import { McpSignIn } from './McpSignIn';
 import { SectionTitle } from './SectionTitle';
@@ -115,7 +113,7 @@ export function useToolLibrary() {
 }
 export type ToolLibraryState = ReturnType<typeof useToolLibrary>;
 
-/** Settings → Apps' Common apps (`part: 'apps'`), or Settings → Advanced's tool library (`part: 'tools'`). */
+/** Settings → Tools' Common apps (`part: 'apps'`) or Tool library (`part: 'tools'`). */
 export function ToolsCard({
   part,
   tools,
@@ -131,7 +129,6 @@ export function ToolsCard({
   const t = useT();
   const {
     lib,
-    setLib,
     error,
     appError,
     setAppError,
@@ -156,32 +153,29 @@ export function ToolsCard({
             </p>
           )}
           {lib ? (
-            <AccountSignInProvider>
-              <RecommendedTools lib={lib} onLibraryChanged={setLib} />
-              <CommonApps
-                activeApps={activeApps}
-                lib={lib}
-                oauth={oauth}
-                hostedAccounts={{
-                  claude: settings?.providers.find((p) => p.provider === 'claude')?.accounts ?? [],
-                  codex: settings?.providers.find((p) => p.provider === 'codex')?.accounts ?? [],
-                }}
-                connectors={connectors}
-                accountSettings={(kind) => (
-                  <ConnectorsSettings
-                    kind={kind}
-                    view={connectors}
-                    reloadConnectors={reloadConnectors}
-                    oauth={oauth}
-                    reloadOAuth={reloadOAuth}
-                  />
-                )}
-                relayAccess={(group) => <RelayAccess group={group} lib={lib} change={(call) => change(call, setAppError)} />}
-                browserSettings={<BrowserPath lib={lib} change={(call) => change(call, setAppError)} />}
-                change={(call, report = setAppError) => change(call, report)}
-                refreshAccounts={refreshAccounts}
-              />
-            </AccountSignInProvider>
+            <CommonApps
+              activeApps={activeApps}
+              lib={lib}
+              oauth={oauth}
+              hostedAccounts={{
+                claude: settings?.providers.find((p) => p.provider === 'claude')?.accounts ?? [],
+                codex: settings?.providers.find((p) => p.provider === 'codex')?.accounts ?? [],
+              }}
+              connectors={connectors}
+              accountSettings={(kind) => (
+                <ConnectorsSettings
+                  kind={kind}
+                  view={connectors}
+                  reloadConnectors={reloadConnectors}
+                  oauth={oauth}
+                  reloadOAuth={reloadOAuth}
+                />
+              )}
+              relayAccess={(group) => <RelayAccess group={group} lib={lib} change={(call) => change(call, setAppError)} />}
+              browserSettings={<BrowserPath lib={lib} change={(call) => change(call, setAppError)} />}
+              change={(call, report = setAppError) => change(call, report)}
+              refreshAccounts={refreshAccounts}
+            />
           ) : error ? (
             <p>{error}</p>
           ) : (

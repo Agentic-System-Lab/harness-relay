@@ -117,7 +117,7 @@ test.describe('the home page', () => {
     await question.fill('Prepare a release summary');
     await choices.getByRole('link', { name: 'Manage app connections' }).press('Enter');
     await expect(
-      page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Apps', exact: true }),
+      page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Tools', exact: true }),
     ).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('listitem', { name: 'Google Drive', exact: true })).toBeVisible();
     await page.getByRole('link', { name: 'Return to new chat draft' }).press('Enter');
