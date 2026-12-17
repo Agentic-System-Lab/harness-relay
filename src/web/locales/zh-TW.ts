@@ -2459,7 +2459,7 @@ export const zhTW = {
     recommendedHintAfter: '首席成員發現這些尚未套用的精選工具很適合這個任務，可以一鍵套用到工具庫供後續回合使用。',
     recommendedFor: (members: string) => `給 ${members}`,
     recommendedNeedsSignIn: '套用後需在設定登入 OAuth',
-    recommendedNeedsConnection: '需先在設定 → 應用程式連線',
+    recommendedNeedsConnection: '需先在設定 → 工具連線',
     recommendedApplied: '已套用（按需）',
     recommendedApplyNow: '套用（按需）',
     recommendedApplying: '套用中…',
@@ -3842,11 +3842,11 @@ export const zhTW = {
       kits: {
         engineering: {
           name: '軟體開發與發佈',
-          summary: '根因除錯、完成前驗證、發佈拆解、告警排查與多語本地化，搭配最新套件文件與錯誤追蹤。',
+          summary: '根因除錯、程式碼審查、完成前驗證、任務拆解、告警排查與多語本地化，搭配最新套件文件與錯誤追蹤。',
         },
         'product-design': {
           name: '產品規格與原型設計',
-          summary: '從客戶訪談整理 PRD、無障礙審計與即時互動原型，銜接設計稿與規格文件。',
+          summary: '從客戶訪談整理 PRD、UX 設計評論、無障礙審計與即時互動原型，搭配規格與文件工具。',
         },
         'marketing-research': {
           name: '競品研究與行銷文案',
@@ -3854,7 +3854,7 @@ export const zhTW = {
         },
         'deep-research': {
           name: '深度研究與知識整理',
-          summary: '多來源文獻交叉比對、標註出處與分歧，串連筆記庫與研究卡片。',
+          summary: '多來源文獻交叉比對、標註出處與分歧、產出一頁決策簡報，並串連筆記庫與研究卡片。',
         },
         'finance-legal': {
           name: '財務對帳與法務審閱',
@@ -3862,7 +3862,7 @@ export const zhTW = {
         },
         'client-ops': {
           name: '客戶溝通與營運',
-          summary: '客戶會前簡報與應收帳款追蹤，串聯郵件、行事曆、雲端文件與團隊聊天，外發訊息均經 Outbox 確認。',
+          summary: '客戶會前簡報、會後紀要跟進與應收帳款追蹤，串聯郵件、行事曆、雲端文件與團隊聊天，外發訊息均經 Outbox 確認。',
         },
       },
       items: {
@@ -3870,24 +3870,36 @@ export const zhTW = {
           name: '系統化根因除錯（root-cause-debug）',
           description: '四階段除錯鐵律：先重現並追蹤根因再動手修補，以先失敗後通過的測試驗證。',
         },
+        'skill:code-review': {
+          name: '結構化程式碼審查（code-review）',
+          description: '依嚴重度審查 PR 與 diff 的正確性、資安與可維護性，附確切檔案位置與具體修改建議。',
+        },
         'skill:verification-before-completion': {
           name: '完成前實測驗證（verification-before-completion）',
           description: '宣稱修正完成或測試通過前，強制在最後一次修改後重新執行驗證指令並附實測輸出。',
         },
         'skill:task-breakdown': {
           name: '任務拆解與實作計畫（task-breakdown）',
-          description: '將複雜需求、重構或多步驟專案拆成有明確檔案路徑、介面交接與驗收條件的子任務。',
+          description: '將複雜需求、重構或遷移拆成有明確檔案路徑、介面交接與驗收條件的子任務。',
         },
         'skill:incident-triage': {
           name: '告警事件排查與事後檢討（incident-triage）',
           description: 'SEV1–SEV4 分級、按證據排序的根因假設、狀態更新與無指責 5-Whys 事後檢討。',
         },
+        'skill:i18n-back-translate': {
+          name: '多語本地化與盲測回譯（i18n-back-translate）',
+          description: '保留佔位符、ICU 複數與 RTL／語氣規範，並以完全隔離的盲測回譯驗證語意。',
+        },
         'skill:interview-to-prd': {
           name: '用戶研究綜述與 PRD（interview-to-prd）',
           description: '從訪談提煉原話引述與痛點，產出 MoSCoW 分級 PRD、驗收條件與反方假設挑戰。',
         },
-        'skill:ui-prototype-a11y': {
-          name: '前端視覺設計與互動原型（ui-prototype-a11y）',
+        'skill:design-critique': {
+          name: 'UX 與視覺設計評論（design-critique）',
+          description: '針對截圖、原型與操作流程檢視視覺層次、易用性與邊界狀態，提出依優先級排序的改進建議。',
+        },
+        'skill:frontend-prototype': {
+          name: '前端視覺設計與互動原型（frontend-prototype）',
           description: '建立明確視覺方向、排版層次與響應式 HTML 原型，擺脫制式 AI 樣板感。',
         },
         'skill:accessibility-review': {
@@ -3898,13 +3910,13 @@ export const zhTW = {
           name: '競品定位簡報與拆解（competitor-teardown）',
           description: '整理附來源日期的定價、功能與訊息比較矩陣，嚴格區分觀察事實與策略推論。',
         },
-        'skill:launch-copywriting': {
-          name: '發佈與轉換文案撰寫（launch-copywriting）',
+        'skill:copywriting': {
+          name: '發佈與轉換文案撰寫（copywriting）',
           description: '套用三問門檻、競品替換測試與反 AI 腔規範，寫出有證據支撐的標語與發佈文案。',
         },
         'skill:copy-editing': {
           name: '七輪精修潤稿（copy-editing）',
-          description: '依清晰度、語氣、讀者利益、證據、具體性、張力與零風險 CTA 七步驟精修既有文案。',
+          description: '依清晰度、語氣、讀者利益、證據、具體性、張力與零風險 CTA 七步驟精修並適配各管道文案。',
         },
         'skill:evidence-synthesis': {
           name: '多源主題文獻綜述（evidence-synthesis）',
@@ -3913,6 +3925,10 @@ export const zhTW = {
         'skill:citation-method-audit': {
           name: '引文與研究方法稽核（citation-method-audit）',
           description: '唯讀反方審查：核對 DOI／引文／數據真偽，檢視樣本數、偏差與推論邊界條件。',
+        },
+        'skill:decision-brief': {
+          name: '一頁決策簡報（decision-brief）',
+          description: '將研究結論濃縮為方案比較矩陣、明確建議、風險防線與可逆的下一步行動。',
         },
         'skill:ledger-reconciliation': {
           name: '雙邊帳務與月結對帳（ledger-reconciliation）',
@@ -3926,21 +3942,21 @@ export const zhTW = {
           name: '合約條款手冊審閱與紅線（contract-redline）',
           description: '依審查手冊逐條標出紅／黃／綠燈風險、三級談判優先順序與可直接替換的修訂條文。',
         },
-        'skill:triage-nda': {
-          name: 'NDA 十點快速分流（triage-nda）',
-          description: '檢查例外條款、保密年限與隱藏競業／挖角／殘留條款，快速分類紅／黃／綠燈。',
+        'skill:nda-triage': {
+          name: 'NDA 十點快速分流（nda-triage）',
+          description: '檢查例外條款、保密年限與隱藏競業／挖角／殘留／AI 訓練條款，快速分類紅／黃／綠燈。',
         },
         'skill:client-call-brief': {
           name: '客戶會前簡報（client-call-brief）',
           description: '彙整帳號現況、與會者背景、會議議程、預期反對意見與報價政策防線。',
         },
+        'skill:meeting-followup': {
+          name: '會議紀要與會後跟進（meeting-followup）',
+          description: '將會議筆記或逐字稿整理為決議、負責人與到期日清單，並透過 Outbox 草擬客戶跟進信。',
+        },
         'skill:payment-followup': {
           name: '應收帳款追蹤（payment-followup）',
           description: '先核對近期來信與付款變動避免誤催，依帳齡分級經 Outbox 草擬提醒，結清即停。',
-        },
-        'skill:i18n-back-translate': {
-          name: '多語本地化與盲測回譯（i18n-back-translate）',
-          description: '保留佔位符、ICU 複數與 RTL／語氣規範，並以完全隔離的盲測回譯驗證語意。',
         },
         'mcp:context7': {
           name: 'Context7 套件文件',
@@ -4896,7 +4912,7 @@ export const zhTW = {
           '模型連線, 端點, 金鑰, API 金鑰, API key, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI 相容, 本機模型, 上下文長度, context window, endpoint',
         apps: '常用 App, 應用程式, 連線, 整合, 服務, 連接, connector, integration',
         recommended:
-          '推薦, 情境, 工具包, 技能, skill, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, wcag, nda, 按需, on-demand, kit',
+          '推薦, 情境, 工具包, 技能, skill, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, code-review, design-critique, decision-brief, meeting-followup, wcag, nda, 按需, on-demand, kit',
         mail: '郵件, 信箱, 電子郵件, 寄信, 收信, 密碼, email, Gmail, Outlook, IMAP, SMTP',
         calendar: '行事曆, 日曆, 行程, 會議, 活動, iCloud, Google Calendar, Outlook, CalDAV',
         teams: '微軟, 頻道, 訊息, 聊天, Microsoft, PowerShell, Graph',

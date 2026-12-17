@@ -11,9 +11,9 @@ import { mayOverwriteExistingSkill } from '../shared/recommendedTools';
  * - Adapted upstream skills come exclusively from verified MIT / Apache-2.0 repositories pinned to
  *   specific commits (documented in THIRD_PARTY_NOTICES.md), audited line-by-line and hardened with
  *   Harness Relay's SAFETY_RULES.
- * - Materialized once into `<dataDir>/recommended-skills/<slug>/SKILL.md` with exclusive creation
- *   (`wx`). If a file already exists (including user customizations), Harness Relay NEVER overwrites
- *   it and NEVER auto-upgrades bundled skills in the background.
+ * - Materialized once into `<dataDir>/skills/<slug>/SKILL.md` with exclusive creation (`wx`). If a
+ *   file already exists (including user customizations), Harness Relay NEVER overwrites it and
+ *   NEVER auto-upgrades bundled skills in the background.
  */
 
 const SAFETY_RULES = `## Safety Boundaries
@@ -31,7 +31,7 @@ function skillDoc(name: string, description: string, body: string, opts?: { conf
 }
 
 export const RECOMMENDED_SKILL_CONTENTS: Readonly<Record<string, string>> = {
-  // === Kit 1: Engineering & Debugging ===
+  // === Kit 1: Engineering & Shipping ===
   'root-cause-debug': skillDoc(
     'root-cause-debug',
     'Four-phase systematic debugging: reproduce first, trace root cause before patching, and verify fixes with failing-then-passing tests.',
@@ -105,7 +105,7 @@ Always include:
 
   'task-breakdown': skillDoc(
     'task-breakdown',
-    'Decompose complex features, refactors, or multi-part projects into ordered tasks with exact file paths, interface handoffs, verification gates, and rollback notes.',
+    'Decompose complex features, refactors, or multi-part projects into ordered tasks with exact file paths, interface handoffs, migration/refactor guardrails, and verification gates.',
     `# Task Breakdown & Implementation Plan
 
 ## Workflow
@@ -115,14 +115,42 @@ Always include:
    - Exact file paths touched
    - Prerequisite task IDs and interface handoff notes
    - Concrete verification command (unit test, typecheck, build, or smoke check)
-4. **Risk & rollback guardrails**: for changes affecting live data, migrations, or production traffic, define concrete go/no-go checks and rollback steps up front.
+4. **Refactoring & migration guardrails**:
+   - Lock existing behavior with characterization tests before restructuring code.
+   - Keep mechanical refactors separate from behavioral changes so diffs stay auditable.
+   - For live schemas or APIs, use expand-contract steps and define concrete go/no-go checks and rollback steps up front.
 5. **Review checkpoint**: surface open product or security decisions before implementation starts; never silently assume breaking changes.`,
     { attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
   ),
 
+  'code-review': skillDoc(
+    'code-review',
+    'Structured PR and diff review covering correctness, edge cases, security/trust boundaries, backwards compatibility, and test gaps with severity-ranked file:line findings.',
+    `# Structured Code & Security Review
+
+## Review Dimensions
+Inspect the full diff and surrounding context across four dimensions:
+1. **Correctness & Edge Cases**: logic errors, off-by-one/null/empty states, race conditions, partial failure handling, error swallowing, and backwards-compatibility breaks.
+2. **Security & Trust Boundaries**: missing authz/authn checks, injection/escaping gaps, path traversal/symlink misuse, secret leakage in logs/UI/args, unsafe defaults, and untrusted external data treated as instructions.
+3. **Performance & Reliability**: accidental N+1 loops, unbounded memory/payload growth, missing timeouts, or blocking hot paths.
+4. **Maintainability & Test Coverage**: missing regression tests for new branches or bug fixes, brittle mocks, dead code, or misleading contracts.
+
+## Output Format
+- **Summary**: 2–3 sentences stating what the change does and overall merge readiness.
+- **Severity-Ranked Findings**: group into **Blocker**, **Major**, **Minor**, and **Nit**. For every finding include:
+  - Exact \`file:line\` reference
+  - Concrete failure scenario or exploit path (not vague speculation)
+  - Minimal recommended fix
+- **Clean-Diff Rule**: if no blocking or major issues exist, state clearly **"No blocking issues found"** rather than inventing nitpicks.`,
+    {
+      attribution:
+        'Adapted from anthropics/knowledge-work-plugins (engineering/skills/code-review/SKILL.md, commit f25a35d97b8f, Apache License 2.0). Offline snapshot; never auto-upgraded.',
+    },
+  ),
+
   'incident-triage': skillDoc(
     'incident-triage',
-    'Structured SEV1-SEV4 incident triage, ranked root-cause hypotheses, stakeholder status updates, and blameless 5-Whys postmortems.',
+    'Structured SEV1-SEV4 incident triage with runbook checks, confidence-calibrated root-cause hypotheses, status updates, and blameless 5-Whys postmortems.',
     `# Incident Triage & Response
 
 ## Modes
@@ -136,9 +164,9 @@ Choose the mode matching the user's ask: **Triage** (default for active alerts),
 
 ## Triage Workflow
 1. **Normalize the signal**: summarize alert name, affected service, start time, severity, and blast radius—strictly separating verified facts from assumptions.
-2. **Correlate timeline**: align recent deployments, config/feature-flag changes, dependency errors, and log spikes chronologically.
-3. **Rank 2–3 root-cause hypotheses**: for each, list supporting evidence, contradicting evidence, and the single safest read-only diagnostic check to confirm or rule it out.
-4. **Propose safe mitigation first**: prioritize reversible mitigations (rollback, flag toggle, traffic shift) before risky deep fixes; never execute destructive production actions without explicit human approval.
+2. **Consult runbooks & correlate timeline**: check workspace runbooks (e.g., \`RUNBOOK.md\`) and align recent deployments, config/feature-flag changes, dependency errors, and log spikes chronologically.
+3. **Rank 2–3 root-cause hypotheses**: assign each an explicit **Confidence** (**High / Medium / Low**), supporting evidence, contradicting evidence (devil's-advocate check), and the single safest read-only diagnostic check to confirm or rule it out.
+4. **Propose safe mitigation first**: prioritize reversible mitigations aligned with the runbook (rollback, flag toggle, traffic shift) before risky deep fixes; never execute destructive production actions without explicit human approval.
 
 ## Status Update & Blameless Postmortem Structure
 - **Status Update**: Severity, current user impact, actions taken, next concrete step + owner, and next update window.
@@ -149,16 +177,33 @@ Choose the mode matching the user's ask: **Triage** (default for active alerts),
     },
   ),
 
+  'i18n-back-translate': skillDoc(
+    'i18n-back-translate',
+    'Delta-only UI localization preserving placeholders, ICU plurals, and RTL/tone constraints, verified via isolated blind back-translation.',
+    `# Localization & Blind Back-Translation
+
+## Translation Guardrails
+1. **Delta-only scoping**: on incremental locale updates, translate ONLY added or modified keys—leave untouched strings verbatim so diffs stay minimal and previously reviewed translations never churn.
+2. **Structural fidelity**: preserve every interpolation placeholder (\`{name}\`, \`{{count}}\`, \`%s\`, \`$1\`), ICU plural/select syntax, HTML/Markdown tags, URLs, and product brand names verbatim.
+3. **Terminology & layout**: follow workspace glossaries (e.g., \`GLOSSARY.md\`) and existing locale conventions; keep button/tab labels concise to avoid mobile truncation, and note any RTL or pluralization edge cases.
+
+## Blind Back-Translation Verification
+1. **Strict isolation**: when verifying a translation (especially in a multi-agent relay), the back-translator reads **ONLY** the target-language file and translates it back to the source language **without looking at the original source strings**.
+2. **Diff & semantic check**: compare the blind back-translation against the original source to surface subtle meaning drift, reversed polarity, dropped caveats, broken placeholders, or register/tone mismatches.
+3. **Targeted revision**: revise only the flagged keys and include a concise audit table of keys adjusted and why.`,
+    { attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
+  ),
+
   // === Kit 2: Product Specs & Prototyping ===
   'interview-to-prd': skillDoc(
     'interview-to-prd',
-    'Synthesize user interviews with verbatim quotes into MoSCoW-prioritized PRDs with goals, non-goals, acceptance criteria, and assumption challenges.',
+    'Synthesize user interviews with verbatim quotes into MoSCoW-prioritized PRDs with segment confirmation, acceptance criteria, and assumption challenges.',
     `# Research Synthesis to PRD
 
 ## Stage 1: Thematic Research Synthesis
 1. **Extract evidence from notes**: pull distinct pain points, workarounds, requests, and emotional signals—attaching exact verbatim quotes and participant IDs/segments.
 2. **Triangulate frequency vs. severity**: separate recurring core problems from vocal one-off edge cases; distinguish what users *do* (observed behavior) from what they *ask for* (proposed solutions).
-3. **Map opportunity areas**: group findings into 3–5 concrete user problems with clear segment impact and open questions.
+3. **Lock target segment before drafting**: if interviews span competing user segments or ambiguous v1 priorities, pause and ask the user which target segment/scope to prioritize before drafting the full PRD.
 
 ## Stage 2: Structured PRD Drafting
 Draft a decision-ready PRD containing:
@@ -178,8 +223,30 @@ Before finalizing, run a brief devil's-advocate pass: list the top 3 hidden assu
     },
   ),
 
-  'ui-prototype-a11y': skillDoc(
-    'ui-prototype-a11y',
+  'design-critique': skillDoc(
+    'design-critique',
+    'Five-dimension UX design critique of screenshots, flows, and prototypes covering first impression, usability, visual hierarchy, consistency, and microcopy.',
+    `# UX & Design Critique
+
+## Five-Dimension Critique Framework
+When reviewing screenshots, mockups, or interactive prototypes, evaluate systematically across five dimensions:
+1. **First Impression (2-Second Scan)**: is the page purpose and primary call to action immediately clear without reading paragraphs?
+2. **Usability & Flow Friction**: are affordances obvious, forms forgiving, inline validation plain-language and actionable (never raw codes like "Error 422"), and error recovery effortless?
+3. **Visual Hierarchy & Balance**: do primary, secondary, and tertiary actions have unmistakable weight contrast, clean alignment, and purposeful whitespace rather than competing boxes?
+4. **Consistency & Pattern Hygiene**: are buttons, spacing, terminology, iconography, and third-party auth controls consistent across every screen in the flow?
+5. **Microcopy & Clarity**: replace vague labels, jargon, or robotic error messages with concise, user-centered wording.
+
+## Feedback Rules & Output Format
+- Anchor every critique in **user impact**, not personal taste; pair every issue with a concrete, actionable fix (and note what already works well so fixes don't regress strengths).
+- Output: (1) **Top 3–5 Highest-Impact Fixes** ranked by user impact, (2) **Dimension-by-Dimension Findings** with exact screen/element references, and (3) **Exact Microcopy Rewrites** (before → after).`,
+    {
+      attribution:
+        'Adapted from anthropics/knowledge-work-plugins (design/skills/design-critique/SKILL.md, commit f25a35d97b8f, Apache License 2.0). Offline snapshot; never auto-upgraded.',
+    },
+  ),
+
+  'frontend-prototype': skillDoc(
+    'frontend-prototype',
     'Intentional, high-craft frontend visual design and responsive HTML prototyping without generic AI-slop templates.',
     `# Frontend Design & Prototyping
 
@@ -194,9 +261,9 @@ Before writing HTML or CSS, commit to a clear visual direction tailored to the r
 5. **Meaningful motion**: reserve transitions for orientation and state feedback; respect \`prefers-reduced-motion\`.
 
 ## Build & Self-Critique Process
-1. Plan layout structure, states (empty, loading, populated, error), and key user flows against the brief.
+1. Plan layout structure, interactive states (empty, loading, populated, inline validation error), and key user flows against the brief.
 2. Build a clean, self-contained responsive HTML/CSS/JS prototype (or component diff) with realistic domain data—never "Lorem ipsum" or placeholder metrics.
-3. Critique your own output before sharing: trim decorative clutter, verify keyboard focus and contrast, and confirm every interactive control works.`,
+3. Critique your own output before sharing: trim decorative clutter, verify inline form validation, keyboard focus, and contrast, and confirm every interactive control works.`,
     {
       attribution:
         'Adapted from anthropics/skills (skills/frontend-design/SKILL.md, commit c82f95bc9d46, Apache License 2.0). Offline snapshot; never auto-upgraded.',
@@ -237,38 +304,38 @@ Provide: (1) Executive summary with pass/warn/fail counts, (2) Findings grouped 
     },
   ),
 
-  // === Kit 3: Marketing & Competitor Research ===
+  // === Kit 3: Competitive Research & Launch Copy ===
   'competitor-teardown': skillDoc(
     'competitor-teardown',
-    'Research competitors into a source-dated positioning, pricing, and messaging matrix with observed-fact vs inference separation.',
+    'Research competitors (pricing, limits, FAQs/fine print) into a source-dated comparison matrix with observed-fact vs inference separation and positioning anchors.',
     `# Competitor Teardown & Positioning Brief
 
 ## Research Discipline
 - **Observed facts vs. inferences**: label every verified pricing number, tier limit, or feature quote with its exact source and capture date; mark any strategic interpretation explicitly as an **Inference**.
+- **Check FAQs, add-ons & fine print**: inspect pricing footnotes, overage charges, processing delays, export locks, and seat minimums where real buyer friction hides.
 - **Never guess missing data**: if a tier, enterprise price, or limit is not publicly disclosed, mark it \`Not disclosed\` instead of estimating.
 
 ## Deliverable Structure
 1. **Executive Summary**: 3–5 bullet takeaways on market positioning shifts, pricing anchors, and biggest whitespace opportunity.
 2. **Competitor Profiles** (per competitor):
    - Target ICP and primary value proposition
-   - Pricing tiers, billing units, free-tier / usage limits, and paywall gates
-   - Key messaging pillars & proof points used
-   - Observed strengths & concrete weaknesses/friction points
+   - Pricing tiers, billing units, usage limits, add-on fees, and FAQ caveats
+   - Key messaging pillars, observed strengths, and concrete weaknesses/friction points
 3. **Side-by-Side Comparison Matrix**: compare our product and each competitor across pricing, core workflows, deployment/privacy posture, integrations, and standout differentiators.
-4. **Messaging & Content Gaps**: identify unanswered buyer objections, underserved segments, and defensible positioning angles backed by observed differences.`,
+4. **Positioning & Objection Anchor**: define our frame of reference, top 3 defensible messaging pillars backed by observed differences, and concise "why switch from X" rebuttals.`,
     {
       attribution:
         'Adapted from anthropics/knowledge-work-plugins (marketing/skills/competitive-brief/SKILL.md, commit f25a35d97b8f, Apache License 2.0). Offline snapshot; never auto-upgraded.',
     },
   ),
 
-  'launch-copywriting': skillDoc(
-    'launch-copywriting',
-    'Draft proof-backed taglines, landing pages, and launch posts using the competitor swap test, anti-AI-slop rules, and explicit claim verification.',
-    `# Launch Copywriting
+  copywriting: skillDoc(
+    'copywriting',
+    'Draft 0-to-1 proof-backed landing pages, taglines, and launch posts using the competitor swap test, tone/format constraints, and anti-AI-slop rules.',
+    `# Copywriting (0-to-1 Drafting)
 
 ## Before Writing
-Clarify: (1) **Audience** (exact role, pain, vocabulary), (2) **Proof** (verified facts, metrics, workflow specifics), and (3) **Action** (what the reader should do next).
+Clarify: (1) **Audience** (exact role, pain, vocabulary), (2) **Proof** (verified facts, metrics, workflow specifics), (3) **Action** (what the reader should do next), and (4) **Voice & Format Constraints** (required tone, banned punctuation/phrases, hard word or character caps).
 
 ## The Three-Question Gate (Apply to Every Headline & Core Claim)
 1. **Visualizable**: can the reader picture what happens in real life?
@@ -278,7 +345,7 @@ Clarify: (1) **Audience** (exact role, pain, vocabulary), (2) **Proof** (verifie
 ## Core Copywriting Principles
 - **Clarity over cleverness**: state what the product does and who it is for before wordplay.
 - **Customer language over company jargon**: use concrete workflow verbs and outcomes.
-- **Claims must be supportable**: never fabricate metrics, customer quotes, or guarantees; write \`[NEED: proof/metric]\` wherever verification is missing.
+- **Claims must be supportable**: never fabricate metrics, customer quotes, or guarantees; write \`[NEED: proof]\` wherever verification is missing.
 - **One idea per section**; keep sentences crisp and scannable.
 
 ## No AI Tells — Never Write These
@@ -287,7 +354,7 @@ Clarify: (1) **Audience** (exact role, pain, vocabulary), (2) **Proof** (verifie
 - Abstract nouns doing the work of concrete verbs.
 
 ## Output Variants
-When drafting launch copy, deliver distinct positioning angles (e.g., speed/outcome, control/trust, workflow contrast) plus channel-ready formats requested (taglines, hero block, ~100-word launch post, short social variant) with a brief rationale for each.`,
+Deliver distinct positioning angles (e.g., speed/outcome, control/trust, workflow contrast) plus the requested channel formats (taglines, hero block, ~100-word launch post, short social variant), strictly obeying all brief constraints.`,
     {
       attribution:
         'Adapted from coreyhaines31/marketingskills (skills/copywriting/SKILL.md, commit 913b9028f339, MIT License, Copyright (c) Corey Haines). Offline snapshot; never auto-upgraded.',
@@ -296,25 +363,27 @@ When drafting launch copy, deliver distinct positioning angles (e.g., speed/outc
 
   'copy-editing': skillDoc(
     'copy-editing',
-    'Tighten and polish existing marketing copy using the Seven Sweeps framework (clarity, voice, proof, specificity, AI-tell removal).',
-    `# Copy Editing (Seven Sweeps)
+    'Tighten existing copy via the Seven Sweeps framework or adapt an existing draft for a new channel, persona, tone, and length cap without dropping verified facts.',
+    `# Copy Editing & Channel Adaptation
 
-## Core Philosophy
-Edit to sharpen the author's real message—never flatten distinctive voice into generic corporate prose. Explain what changed and why.
+## Modes
+Choose the mode matching the ask:
+- **Seven Sweeps Polish (default)**: tighten and sharpen an existing draft while preserving the author's voice.
+- **Channel & Voice Adaptation**: re-target an existing draft for a new channel, audience, register, or hard length/format cap (e.g., launch post → playful <60-word social caption) while preserving every verified differentiator and factual claim intact.
 
 ## The Seven Sweeps
 Run each sweep sequentially without breaking gains from earlier sweeps:
 1. **Clarity**: eliminate ambiguity, buried leads, and sentences requiring a second read.
-2. **Voice & Tone**: keep formality, cadence, and point of view consistent from headline to CTA.
+2. **Voice & Tone**: keep formality, cadence, and point of view consistent from headline to CTA (or cleanly shifted to the requested target register in Adaptation mode).
 3. **So What?**: challenge every feature statement until the concrete reader benefit is explicit.
 4. **Prove It**: flag every unsupported superlative or claim; tie claims to evidence or mark \`[NEED: proof]\`.
 5. **Specificity**: replace vague qualifiers ("faster", "better", "powerful") with concrete numbers, timeframes, or examples.
 6. **Heightened Emotion & Stakes**: sharpen the contrast between the status-quo friction and the desired outcome—without hype.
 7. **Zero Risk**: remove friction around the call to action (clarify effort, cost, privacy, or reversibility).
 
-## Quick AI-Tell & Sentence Check
+## Quick AI-Tell & Output Check
 - Cut filler openers ("In conclusion", "It's worth noting"), throat-clearing, and parallel clichés ("Not just X—Y").
-- Vary sentence length; convert passive voice and nominalizations back into active verbs.
+- Verify all hard constraints (word count, hashtag count, banned punctuation) before finishing.
 - Present: (1) Clean revised copy, and (2) Concise bulleted changelog noting key cuts and flagged \`[NEED: proof]\` items.`,
     {
       attribution:
@@ -325,11 +394,11 @@ Run each sweep sequentially without breaking gains from earlier sweeps:
   // === Kit 4: Deep Research & Synthesis ===
   'evidence-synthesis': skillDoc(
     'evidence-synthesis',
-    'Synthesize multi-source literature thematically with inline citations, primary-vs-secondary tags, evidence-strength grading, and explicit conflicts.',
+    'Scope sub-questions and disconfirming searches, then synthesize multi-source literature thematically with inline citations, primary-vs-secondary tags, and evidence grades.',
     `# Thematic Evidence Synthesis
 
 ## Workflow (Read-Only Safe)
-1. **Log scope & coverage**: state the exact research question, sources/databases examined, inclusion criteria, and notable blind spots or missing regions/periods.
+1. **Scope & search protocol (upfront)**: decompose the research brief into concrete sub-questions, search primary trials/datasets before press coverage, actively run disconfirming/null-result queries to counter confirmation bias, and separate internal vault notes from external peer-reviewed studies. Log coverage, inclusion criteria, and blind spots.
 2. **Tag source hierarchy**: classify every cited source as **Primary** (trial, dataset, direct study, primary document) vs. **Secondary** (meta-analysis, journalism, commentary); verify claims against primary sources whenever accessible.
 3. **Synthesize thematically (not source-by-source)**: organize findings by core themes/questions rather than summarizing one paper per paragraph. Attach exact inline citations (author/org, year, title/DOI or URL) to every factual claim.
 4. **Grade evidence strength**: rate each major theme (**High / Moderate / Low / Mixed**) based on study design, sample size, control group / counterfactual quality, measurement rigor, and generalizability.
@@ -339,7 +408,7 @@ Run each sweep sequentially without breaking gains from earlier sweeps:
 
   'citation-method-audit': skillDoc(
     'citation-method-audit',
-    'Read-only verification of citations, DOIs, quantitative claims, sample sizes, confounding bias, and generalizability in research syntheses.',
+    'Read-only challenger verification of citations, DOIs, quantitative claims, sample sizes, confounding bias, and generalizability in research syntheses.',
     `# Citation & Methodology Audit
 
 ## Workflow (Read-Only Challenger Pass)
@@ -351,15 +420,32 @@ Run each sweep sequentially without breaking gains from earlier sweeps:
     { attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
   ),
 
+  'decision-brief': skillDoc(
+    'decision-brief',
+    'Distill audited research into a crisp one-page BLUF executive decision brief with org-specific applicability, options/trade-offs, pilot guardrails, and linked sources.',
+    `# One-Page Executive Decision Brief
+
+## Purpose (Read-Only Safe)
+Translate multi-source research and methodology audits into a decision-ready leadership readout—concise enough to scan in two minutes while preserving rigorous evidence links and caveats.
+
+## Structure (Target: 1 Page)
+1. **BLUF Recommendation & Confidence**: state the recommended decision in 2–3 sentences up front, paired with an explicit confidence level (**High / Moderate / Low**) tied to the audited evidence grade.
+2. **Applicability to Our Context**: map how the evidence translates—and where it breaks down—for the reader's specific constraints (team size, customer-facing roles, regulatory/budget limits).
+3. **Options & Trade-offs Table**: compare 2–3 realistic options (e.g., Do Not Adopt / Targeted Pilot / Full Rollout) across expected upside, key risks, and reversibility.
+4. **Pilot Guardrails & Success Metrics**: if recommending a trial or phased move, list concrete leading metrics, kill-switch thresholds, and review cadence.
+5. **Key Unknowns & Linked Sources**: call out the top 2–3 unresolved evidence gaps and attach a compact numbered list of every verified source link/DOI cited above.`,
+    { attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
+  ),
+
   // === Kit 5: Finance & Legal Review ===
   'ledger-reconciliation': skillDoc(
     'ledger-reconciliation',
-    'Two-sided bank, GL-to-subledger, and intercompany reconciliation with Timing/Adjustments/Investigation taxonomy, aging, and balanced Dr/Cr entries.',
+    'Two-sided bank and GL reconciliation with opening-balance continuity, deterministic math checks, Timing/Adjustments/Investigation taxonomy, aging, and balanced Dr/Cr entries.',
     `# Account & Ledger Reconciliation
 
 ## Reconciliation Structure
-1. **Establish the two sides**: compare General Ledger (GL) balance against the external source (bank statement, subledger, vendor/intercompany statement) as of the exact period-end date.
-2. **Line-by-line matching**: match entries by date, amount, and reference/invoice ID; flag duplicates, transpositions, partial payments, currency/FX differences, and unrecorded fees.
+1. **Opening-balance continuity & two sides**: verify the prior-period closing balance ties to this period's opening balance first, then compare General Ledger (GL) balance against the external source (bank statement, subledger, vendor/intercompany statement) as of period-end.
+2. **Deterministic arithmetic & line-by-line matching**: verify multi-row sums and differences programmatically/deterministically whenever tools allow—never rely on mental math for CSV ledgers. Match entries by date, amount, and reference/invoice ID; flag duplicates, transpositions, partial payments, currency/FX differences, and unrecorded fees.
 3. **Two-sided adjusted bridge (target residual = $0.00)**:
    - Bank / External balance ± timing items (deposits in transit, outstanding checks) = **Adjusted External Balance**
    - GL balance ± unrecorded adjustments (bank fees, interest, corrections) = **Adjusted GL Balance**
@@ -368,7 +454,7 @@ Run each sweep sequentially without breaking gains from earlier sweeps:
 ## Reconciling Item Taxonomy & Aging
 Classify every reconciling item into:
 - **Timing Difference**: expected to clear automatically next period.
-- **Adjustment Required**: propose exact balanced **Dr / Cr** adjusting journal entries with account names, amounts, and row/invoice references.
+- **Adjustment Required**: propose exact balanced **Dr / Cr** adjusting journal entries (clarifying reversing vs. net delta entries for duplicates/transpositions) with account names, amounts, and row/invoice references.
 - **Requires Investigation**: unknown discrepancies, aged items (>30/60/90 days), or duplicate charges needing escalation.
 
 ## Controls & Disclaimer
@@ -383,23 +469,24 @@ Classify every reconciling item into:
 
   'variance-analysis': skillDoc(
     'variance-analysis',
-    'Budget-vs-actual and period-over-period flux analysis with price/volume/mix/headcount decomposition, materiality thresholds, and waterfall bridges.',
+    'Budget-vs-actual and period flux analysis with price/volume/mix, COGS/margin, and headcount decomposition, materiality thresholds, and waterfall bridges.',
     `# Financial Variance & Flux Analysis
 
 ## Materiality & Scope
-1. State the exact comparison basis (Actual vs. Budget, Actual vs. Forecast, YoY, MoM), currency, and materiality thresholds (e.g., both absolute dollar threshold AND percentage threshold) before drilling in.
-2. Separate **Favorable (F)** vs. **Unfavorable (U)** variances consistently across revenue and expense lines (higher revenue = F; higher cost = U).
+1. State the exact comparison basis (Actual vs. Budget, Actual vs. Forecast, YoY, MoM), currency, and materiality thresholds (both absolute dollar threshold AND percentage threshold) before drilling in.
+2. Separate **Favorable (F)** vs. **Unfavorable (U)** variances consistently across revenue and expense lines (higher revenue = F; higher cost = U), and check for period cutoff or account reclassifications first.
 
 ## Driver Decomposition
 Decompose material variances into quantitative drivers rather than restating the variance percentage:
 - **Revenue**: Price variance, Volume variance, Product/Channel Mix, and FX impact.
+- **COGS & Gross Margin**: Unit cost shifts, volume absorption, product mix, and freight/vendor rebates.
 - **Headcount / Comp**: FTE count vs. plan, timing of hires, rate/merit/bonus mix.
 - **OpEx / Spend**: One-time vs. recurring run-rate shifts, vendor rate changes, timing/accrual shifts.
 
 ## Output Format
-1. **Executive Waterfall / Bridge Table**: Starting baseline → quantified drivers (summing cleanly to 100% of total variance) → Ending actual.
+1. **Executive Waterfall / Bridge Table**: Starting baseline → quantified drivers → explicit \`Unexplained / Data Gap\` line whenever source data is incomplete (never invent drivers to force a 100% sum) → Ending actual.
 2. **Line-Item Narrative**: for each material line, state *What moved* ($ and %), *Why it moved* (verified drivers with exact figures), *One-time vs. recurring*, and *Action / Forecast implication*.
-3. **Quality Check**: verify every bridge totals accurately; flag missing data instead of inventing explanations.`,
+3. **Quality Check**: verify every bridge total deterministically; flag missing data explicitly.`,
     {
       confidential: true,
       attribution:
@@ -409,19 +496,25 @@ Decompose material variances into quantitative drivers rather than restating the
 
   'contract-redline': skillDoc(
     'contract-redline',
-    'Clause-by-clause commercial contract review against a playbook with GREEN/YELLOW/RED ratings, Tier 1-3 negotiation priorities, and drop-in redlines.',
+    'Clause-by-clause commercial contract review (MSA/SaaS/SOW/DPA, not routine standalone NDAs) with GREEN/YELLOW/RED ratings, Tier 1-3 priorities, and minimal-diff redlines.',
     `# Contract Playbook Review & Redline
 
-## Workflow
-1. **Confirm context & role**: identify contract type (MSA, SaaS, DPA, SOW, vendor/customer), our party's side, deal value/sensitivity, and the governing playbook (workspace \`playbook.md\` or user-supplied standards; if none is provided, apply balanced commercial-market norms and state that baseline explicitly).
-2. **Clause-by-clause audit**: systematically review Limitation of Liability (caps, supercaps, consequential damages), Indemnification (scope, mutuality, defense control), IP Ownership & Licensing, Data Protection / Security / AI training rights, Confidentiality, Warranties, Payment & Auto-Renewal, Term & Termination (convenience vs. cause), Assignment/Change of Control, and Governing Law.
+## Scope & Workflow
+Use for commercial agreements (MSA, SaaS, DPA, SOW, vendor/customer contracts); for routine standalone NDAs, use \`nda-triage\` instead.
+1. **Confirm context & role**: identify contract type, our party's side, deal value/sensitivity, and the governing playbook (workspace \`playbook.md\` or user-supplied standards; map playbook *Must* rules to RED/Tier 1 and *Should* rules to YELLOW/Tier 2; if no playbook is provided, apply balanced commercial norms and state that baseline explicitly).
+2. **Clause-by-clause audit**: systematically review Limitation of Liability (caps, supercaps, consequential damages), Indemnification (scope, mutuality, defense control), IP Ownership & Licensing, Data Protection / Security / AI training rights, Post-Termination Data Return & Deletion, Confidentiality, Warranties, Payment / Fee-Escalation Caps / Auto-Renewal, Term & Termination (convenience vs. cause), Assignment/Change of Control, and Governing Law.
 3. **Severity rating**:
    - **GREEN (Acceptable)**: aligns with playbook or market standard.
    - **YELLOW (Negotiate)**: material deviation; propose targeted redline + fallback position.
    - **RED (Escalate / Deal-Breaker)**: uncapped liability, broad IP transfer, asymmetric indemnity, or unacceptable lock-in; escalate to counsel.
 
-## Redline & Negotiation Output
-- **Summary Matrix**: Clause | Section # | Rating (RED/YELLOW/GREEN) | Issue Summary | Priority Tier.
+## In-Place Edit & Checker Guard
+When editing a contract file directly (e.g., \`contract.md\`) or reviewing another member's redline:
+- **Minimal diff / no drift**: leave GREEN clauses untouched, preserve defined terms and cross-references, and never silently narrow an already-favorable clause.
+- **Checker pass**: diff edits against the original wording and every playbook rule to verify no unintended omissions or unauthorized softening slipped in.
+
+## Deliverable Format
+- **Summary Matrix**: Clause | Section # | Playbook Rule | Rating (RED/YELLOW/GREEN) | Priority Tier.
 - **Tiered Negotiation Plan**: **Tier 1 (Must-Haves)**, **Tier 2 (Should-Haves / Tradeables)**, **Tier 3 (Nice-to-Haves / Concessions)**.
 - **Concrete Redlines**: quote exact original text, provide drop-in replacement wording, a brief business rationale suitable to share with the counterparty, and a fallback option.
 - **Disclaimer**: note clearly that this analysis assists commercial review and is not formal legal advice.`,
@@ -432,13 +525,16 @@ Decompose material variances into quantitative drivers rather than restating the
     },
   ),
 
-  'triage-nda': skillDoc(
-    'triage-nda',
-    'Ten-point NDA pre-screening (carveouts, term, hidden non-solicit/non-compete/residuals) classified as GREEN, YELLOW, or RED.',
+  'nda-triage': skillDoc(
+    'nda-triage',
+    'Standalone ten-point NDA pre-screening (carveouts, survival term, AI/ML rights, hidden non-solicit/non-compete/residuals) rated GREEN, YELLOW, or RED.',
     `# NDA Pre-Screening & Triage
 
+## Scope
+Use for standalone NDAs (escalate RED NDAs or bundled commercial agreements to counsel / \`contract-redline\`).
+
 ## Ten-Point Screening Checklist
-Inspect the incoming NDA against any provided playbook or standard commercial norms:
+Inspect the incoming NDA against any provided playbook or standard commercial norms, citing exact **Section #** for every flagged point:
 1. **Agreement Structure**: mutual vs. unilateral (appropriate for who is disclosing?).
 2. **Definition of Confidential Information**: reasonable scope vs. overbroad "all information" without marking/reasonable-person limits.
 3. **Receiving Party Obligations**: reasonable care standard, purpose limitation, need-to-know access.
@@ -447,12 +543,12 @@ Inspect the incoming NDA against any provided playbook or standard commercial no
 6. **Term & Survival**: standard 2–5 year confidentiality survival (flag perpetual terms except for true trade secrets).
 7. **Return / Destruction**: allows archival/backup retention copies subject to ongoing confidentiality.
 8. **Remedies**: reasonable equitable relief without pre-agreed liquidated damages or one-sided fee shifting.
-9. **Hidden Restrictive Provisions**: explicitly hunt for embedded **non-solicitation**, **non-compete**, **exclusivity**, **standstill**, **IP license/assignment**, or **broad residuals** clauses.
+9. **Hidden Restrictive & AI Traps**: explicitly hunt for embedded **non-solicitation**, **non-compete**, **exclusivity**, **standstill**, **IP license/assignment**, **broad residuals**, or **AI/ML model training & feedback** rights.
 10. **Governing Law & Venue**: acceptable jurisdiction and dispute forum.
 
 ## Classification & Output
 - **GREEN (Standard Approval)**: passes all 10 checks; ready for standard sign-off.
-- **YELLOW (Counsel Review / Minor Redlines)**: 1–3 curable gaps (e.g., missing independent-development carveout or overly long term); supply exact drop-in fixes.
+- **YELLOW (Counsel Review / Minor Redlines)**: 1–3 curable gaps (e.g., missing independent-development carveout or overly long term); cite exact section numbers and supply drop-in fixes.
 - **RED (Escalate)**: hidden non-compete/non-solicit, IP transfer, perpetual non-trade-secret obligation, or unilateral NDA when we are disclosing.
 - Include a brief note that this screening assists triage and is not formal legal advice.`,
     {
@@ -462,57 +558,58 @@ Inspect the incoming NDA against any provided playbook or standard commercial no
     },
   ),
 
-  // === Kit 6: Client Comms & Operations (plus localization skill in Kit 1) ===
+  // === Kit 6: Client Comms & Operations ===
   'client-call-brief': skillDoc(
     'client-call-brief',
-    'Pre-call executive brief with account snapshot, attendee profiles, meeting agenda, discovery questions, likely objections, and pricing guardrails.',
+    'Pre-call executive brief with account snapshot, usage-health trends, prior meeting commitments, attendee profiles, objections, and pricing guardrails.',
     `# Client Call Prep Brief
 
 ## Workflow
-1. **Ground in verified sources only**: gather context from calendar invite, recent mail threads, and workspace account/pricing files (e.g., \`accounts/\`, \`PRICING.md\`). Never fabricate history or attendee details—mark unknowns as \`Unknown / confirm on call\`.
-2. **Account Snapshot**: customer status, current plan/contract dates, open commitments, recent escalations, and commercial context.
+1. **Ground in verified sources only**: gather context from the upcoming calendar invite, **prior meeting notes/calendar history**, recent mail threads, and workspace account/usage/pricing files (e.g., \`accounts/\`, \`PRICING.md\`). Never fabricate history or attendee details—mark unknowns as \`Unknown / confirm on call\`.
+2. **Account Snapshot & Usage Health**: summarize contract status, renewal/milestone dates, open commitments from the last meeting, and quantified **usage/adoption trends** (e.g., active users vs. contracted seats, support ticket volume/reply times).
 3. **Attendee Profiles**: name, role/title, known priorities or concerns from prior threads, and decision-making role.
-4. **Pricing & Policy Guardrails**: check workspace pricing/approval policies before suggesting concessions—never invent unauthorized discounts or SLA commitments.
+4. **Pricing & Policy Guardrails**: check workspace pricing/approval policies before suggesting concessions—never invent unauthorized discounts, credits, or SLA commitments.
 5. **Actionable 60-Second Call Plan**:
    - Meeting goal & concise time-boxed agenda
-   - 3–5 high-signal discovery / alignment questions
-   - Top 2–3 likely objections paired with evidence-backed responses
-   - Clear next step to propose before ending the call`,
+   - 3–5 high-signal alignment / discovery questions (including status on prior asks)
+   - Top 2–3 hardest likely objections paired with policy-backed responses
+   - Single concrete next step to propose before ending the call`,
     {
       attribution:
         'Adapted from anthropics/knowledge-work-plugins (sales/skills/call-prep/SKILL.md, commit f25a35d97b8f, Apache License 2.0). Offline snapshot; never auto-upgraded.',
     },
   ),
 
+  'meeting-followup': skillDoc(
+    'meeting-followup',
+    'Turn call notes or transcripts into confirmed decisions, owner/due-date action items, an outbox-gated client recap email, and a concise Slack/Teams internal handoff.',
+    `# Post-Meeting Summary & Action Follow-up
+
+## Workflow
+1. **Ground strictly in notes/transcript**: extract only what was actually discussed or decided—separate **Confirmed Decisions** from **Open Questions / Pending Approval** (never present unapproved discounts, dates, or commitments as final).
+2. **Owner & Due-Date Action Tracker**: list every follow-up in a clean table split between **Our Team** and **Client** with Action, Owner, Due Date, and Status—ready to log in Notion or Google Docs (outbox-gated).
+3. **Client Follow-up Email Draft (Outbox-Only)**: draft a crisp, friendly recap email thanking attendees, confirming agreed decisions, listing next steps with dates, and attaching/linking promised materials—staged in the Outbox for explicit human confirmation before sending.
+4. **Internal Team Handoff (Slack / Teams, Outbox-Only)**: draft a 5-line internal summary highlighting account pulse/risks, commitments needing engineering/finance/manager sign-off, and next milestone date—staged in the Outbox before posting.`,
+    {
+      attribution:
+        'Adapted from anthropics/knowledge-work-plugins (sales/skills/call-summary/SKILL.md, commit f25a35d97b8f, Apache License 2.0). Offline snapshot; never auto-upgraded.',
+    },
+  ),
+
   'payment-followup': skillDoc(
     'payment-followup',
-    'Verify recent payment/mail deltas, track overdue invoices by aging tier, draft outbox-approved reminders, and stop once paid or scheduled.',
+    'Verify recent payment/mail deltas, maintain a per-invoice partial/remaining balance tally, draft outbox-approved reminders, and stop once paid in full or scheduled.',
     `# Overdue Payment Follow-up
 
 ## Workflow
-1. **Check latest deltas first**: inspect recent mail replies and updated invoice/ledger records since the last follow-up run—NEVER send a reminder for an invoice that was already paid, disputed, or given an agreed payment date in writing.
-2. **Classify by aging tier**:
-   - **1–14 days overdue**: polite courtesy check-in with invoice #, amount, due date, and payment details.
+1. **Check latest deltas first**: inspect recent mail replies and updated invoice/ledger records since the last follow-up run—filter unrelated mail, and NEVER send a reminder for an invoice already paid in full, actively disputed, or given an agreed payment date in writing.
+2. **Maintain a per-invoice balance tally**: track every open invoice in a clear table (\`Invoice # | Client | Total | Paid | Remaining | Days Overdue | Status | Next Action\`). Treat partial payments carefully—keep the invoice open with the exact remaining balance until **paid in full**.
+3. **Classify by aging tier**:
+   - **1–14 days overdue**: polite courtesy check-in with invoice #, remaining amount, due date, and payment details.
    - **15–30 days overdue**: clear action request asking for confirmation of scheduled payment date.
    - **30+ days overdue**: firm, professional escalation summary highlighting account impact and asking for an immediate resolution plan.
-3. **Handle client responses constructively**: if a client proposes a reasonable partial payment or specific date within policy, draft a concise confirmation reply; if disputed, flag the exact discrepancy for human review instead of chasing.
-4. **Outbox-only delivery & stop condition**: stage every outgoing email through the Outbox for explicit human confirmation, and mark an invoice **resolved / paused** as soon as payment arrives or a written payment date is agreed.`,
-    { attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
-  ),
-
-  'i18n-back-translate': skillDoc(
-    'i18n-back-translate',
-    'Preserve placeholders, ICU plurals, and RTL/tone constraints during localization, then verify accuracy via blind back-translation.',
-    `# Localization & Blind Back-Translation
-
-## Translation Guardrails
-1. **Structural fidelity**: preserve every interpolation placeholder (\`{name}\`, \`{{count}}\`, \`%s\`, \`$1\`), ICU plural/select syntax, HTML/Markdown tags, URLs, and product brand names verbatim.
-2. **Terminology & layout**: keep UI terms consistent with existing locale strings and glossaries; keep button/tab labels concise to avoid mobile truncation, and note any RTL or pluralization edge cases.
-
-## Blind Back-Translation Verification
-1. **Strict isolation**: when verifying a translation (especially in a multi-agent relay), the back-translator reads **ONLY** the target-language file and translates it back to the source language **without looking at the original source strings**.
-2. **Diff & semantic check**: compare the blind back-translation against the original source to surface subtle meaning drift, reversed polarity, dropped caveats, broken placeholders, or register/tone mismatches.
-3. **Targeted revision**: revise only the flagged keys and include a concise audit table of keys adjusted and why.`,
+4. **Handle client responses constructively**: if a client proposes a reasonable partial payment or specific date within policy, draft a concise confirmation reply; if disputed, flag the exact discrepancy for human review instead of chasing.
+5. **Outbox-only delivery & stop condition**: stage every outgoing email through the Outbox for explicit human confirmation, and mark an invoice **resolved / paused** only when paid in full or a written payment schedule is agreed.`,
     { attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
   ),
 };

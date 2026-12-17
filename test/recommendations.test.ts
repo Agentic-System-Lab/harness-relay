@@ -484,10 +484,10 @@ describe('HTTP API routes for tool recommendations', () => {
       expect(prev.customized).toBeFalsy();
 
       // Unmaterialized skill previews directly from bundled content with no local path yet.
-      const unmatRes = await app.request('/api/tools/recommendations/preview?itemId=skill%3Atriage-nda', { headers });
+      const unmatRes = await app.request('/api/tools/recommendations/preview?itemId=skill%3Anda-triage', { headers });
       expect(unmatRes.status).toBe(200);
       const unmat = (await unmatRes.json()) as { name: string; content: string; path?: string; customized?: boolean };
-      expect(unmat.name).toBe('triage-nda');
+      expect(unmat.name).toBe('nda-triage');
       expect(unmat.content).toContain('# NDA Pre-Screening');
       expect(unmat.path).toBeUndefined();
       expect(unmat.customized).toBeUndefined();

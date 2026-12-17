@@ -2400,7 +2400,7 @@ export const en: Messages = {
       'The lead member found curated tools not yet in your library that fit this task. Apply any of them on demand for subsequent turns.',
     recommendedFor: (members) => `for ${members}`,
     recommendedNeedsSignIn: 'Requires OAuth sign-in in Settings after applying',
-    recommendedNeedsConnection: 'Requires connecting in Settings → Apps first',
+    recommendedNeedsConnection: 'Requires connecting in Settings → Tools first',
     recommendedApplied: 'Applied (on-demand)',
     recommendedApplyNow: 'Apply (on-demand)',
     recommendedApplying: 'Applying…',
@@ -3788,11 +3788,12 @@ export const en: Messages = {
         engineering: {
           name: 'Engineering & Shipping',
           summary:
-            'Root-cause debugging, verification, multi-task release plans, alert triage, and UI localization with live docs and issue trackers.',
+            'Root-cause debugging, code review, verification, task breakdown, alert triage, and UI localization with live docs and issue trackers.',
         },
         'product-design': {
           name: 'Product Specs & Prototyping',
-          summary: 'Turn interviews into PRDs, run accessibility audits, and build live prototypes connected to design files and docs.',
+          summary:
+            'Turn interviews into PRDs, critique UX flows and screens, run accessibility audits, and build live responsive prototypes.',
         },
         'marketing-research': {
           name: 'Competitive Research & Launch Copy',
@@ -3800,7 +3801,8 @@ export const en: Messages = {
         },
         'deep-research': {
           name: 'Deep Research & Synthesis',
-          summary: 'Cross-check studies with inline citations, surface disagreements, and pull context from your note vaults.',
+          summary:
+            'Cross-check studies with inline citations, surface disagreements, write decision briefs, and pull context from your note vaults.',
         },
         'finance-legal': {
           name: 'Finance & Legal Review',
@@ -3809,7 +3811,7 @@ export const en: Messages = {
         'client-ops': {
           name: 'Client Comms & Operations',
           summary:
-            'Pre-call executive briefs and overdue invoice follow-ups across mail, calendar, docs, and team chat—all outbound messages gated by the outbox.',
+            'Pre-call executive briefs, post-meeting follow-ups, and overdue invoice tracking across mail, calendar, docs, and team chat—all outbound messages gated by the outbox.',
         },
       },
       items: {
@@ -3818,6 +3820,11 @@ export const en: Messages = {
           description:
             'Four-phase debugging: reproduce first, trace root cause before patching, and verify with failing-then-passing tests.',
         },
+        'skill:code-review': {
+          name: 'Structured code review (code-review)',
+          description:
+            'Audit PRs and diffs for correctness, security, and maintainability with severity-ranked findings and concrete fix suggestions.',
+        },
         'skill:verification-before-completion': {
           name: 'Verification before completion (verification-before-completion)',
           description: 'Require fresh verification command output immediately before claiming any fix, test pass, or task is complete.',
@@ -3825,20 +3832,30 @@ export const en: Messages = {
         'skill:task-breakdown': {
           name: 'Task breakdown & plan (task-breakdown)',
           description:
-            'Split complex features, refactors, or projects into ordered tasks with exact file paths, interface handoffs, and verification gates.',
+            'Split complex features, refactors, or migrations into ordered tasks with exact file paths, interface handoffs, and verification gates.',
         },
         'skill:incident-triage': {
           name: 'Incident response & triage (incident-triage)',
           description:
             'Classify SEV1–SEV4 alerts, rank root-cause hypotheses with evidence, draft status updates, and write blameless 5-Whys postmortems.',
         },
+        'skill:i18n-back-translate': {
+          name: 'Localization & blind back-translation (i18n-back-translate)',
+          description:
+            'Preserve placeholders, ICU plurals, and RTL/tone constraints, then verify accuracy via isolated blind back-translation.',
+        },
         'skill:interview-to-prd': {
           name: 'Research synthesis to PRD (interview-to-prd)',
           description:
             'Synthesize interviews with verbatim quotes into MoSCoW-prioritized PRDs with acceptance criteria and assumption challenges.',
         },
-        'skill:ui-prototype-a11y': {
-          name: 'Frontend design & prototyping (ui-prototype-a11y)',
+        'skill:design-critique': {
+          name: 'UX & design critique (design-critique)',
+          description:
+            'Review screenshots, prototypes, and flows across hierarchy, usability, edge states, and visual polish with prioritized action items.',
+        },
+        'skill:frontend-prototype': {
+          name: 'Frontend design & prototyping (frontend-prototype)',
           description: 'Craft intentional, distinctive responsive HTML/CSS prototypes without generic AI-slop templates.',
         },
         'skill:accessibility-review': {
@@ -3851,15 +3868,15 @@ export const en: Messages = {
           description:
             'Build a source-dated positioning, pricing, and messaging comparison matrix separating observed facts from inferences.',
         },
-        'skill:launch-copywriting': {
-          name: 'Launch copywriting (launch-copywriting)',
+        'skill:copywriting': {
+          name: 'Launch & conversion copywriting (copywriting)',
           description:
             'Draft proof-backed taglines, landing pages, and release posts using the competitor swap test and anti-AI-slop rules.',
         },
         'skill:copy-editing': {
           name: 'Seven Sweeps copy editing (copy-editing)',
           description:
-            'Tighten existing copy across seven passes: clarity, voice, reader benefit, proof, specificity, stakes, and zero-risk CTA.',
+            'Tighten and channel-adapt existing copy across seven passes: clarity, voice, reader benefit, proof, specificity, stakes, and zero-risk CTA.',
         },
         'skill:evidence-synthesis': {
           name: 'Thematic evidence synthesis (evidence-synthesis)',
@@ -3869,6 +3886,11 @@ export const en: Messages = {
         'skill:citation-method-audit': {
           name: 'Citation & methodology audit (citation-method-audit)',
           description: 'Read-only challenger audit of DOIs, quotes, numbers, sample sizes, confounding bias, and generalizability.',
+        },
+        'skill:decision-brief': {
+          name: 'Executive decision brief (decision-brief)',
+          description:
+            'Turn research findings into a one-page options matrix with recommendation, kill criteria, and reversible next steps.',
         },
         'skill:ledger-reconciliation': {
           name: 'Account & ledger reconciliation (ledger-reconciliation)',
@@ -3884,24 +3906,24 @@ export const en: Messages = {
           description:
             'Clause-by-clause review against a playbook with GREEN/YELLOW/RED ratings, Tier 1–3 priorities, and drop-in redlines.',
         },
-        'skill:triage-nda': {
-          name: 'NDA pre-screening & triage (triage-nda)',
+        'skill:nda-triage': {
+          name: 'NDA pre-screening & triage (nda-triage)',
           description:
-            'Ten-point NDA screen (carveouts, survival term, hidden non-solicits/non-competes/residuals) rated GREEN/YELLOW/RED.',
+            'Ten-point NDA screen (carveouts, survival term, hidden non-solicits/non-competes/residuals/AI terms) rated GREEN/YELLOW/RED.',
         },
         'skill:client-call-brief': {
           name: 'Client call prep brief (client-call-brief)',
           description:
             'Compile an executive pre-call brief with account snapshot, attendee profiles, agenda, objections, and pricing guardrails.',
         },
+        'skill:meeting-followup': {
+          name: 'Meeting summary & follow-up (meeting-followup)',
+          description:
+            'Turn call notes or transcripts into structured decisions, owner/date action items, internal recap, and an outbox-gated client follow-up.',
+        },
         'skill:payment-followup': {
           name: 'Overdue payment follow-up (payment-followup)',
           description: 'Check recent mail/payment deltas first, draft aging-tiered reminders via outbox, and stop once paid or scheduled.',
-        },
-        'skill:i18n-back-translate': {
-          name: 'Localization & blind back-translation (i18n-back-translate)',
-          description:
-            'Preserve placeholders, ICU plurals, and RTL/tone constraints, then verify accuracy via isolated blind back-translation.',
         },
         'mcp:context7': {
           name: 'Context7 Library Docs',
@@ -4896,7 +4918,7 @@ export const en: Messages = {
           'model connections, endpoint, API key, provider, OpenAI, Anthropic, xAI, Ollama, vLLM, llama.cpp, OpenAI-compatible, local model, context window',
         apps: 'common apps, connect, integrations, services, connectors',
         recommended:
-          'recommended, scenario, kits, skills, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, systematic, wcag, nda, on-demand, presets',
+          'recommended, scenario, kits, skills, mcp, context7, deepwiki, openalex, huggingface, linear, sentry, superpowers, systematic, code-review, design-critique, decision-brief, meeting-followup, wcag, nda, on-demand, presets',
         mail: 'email, inbox, send mail, password, Gmail, Outlook, IMAP, SMTP',
         calendar: 'events, schedule, meetings, iCloud, Google Calendar, Outlook, CalDAV',
         teams: 'Microsoft, channels, chat messages, PowerShell, Graph',

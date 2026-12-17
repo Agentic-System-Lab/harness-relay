@@ -26,7 +26,7 @@ Harness Relay bundles offline declarative Markdown skills (`src/server/recommend
 - **Repository**: https://github.com/anthropics/skills (commit `c82f95bc9d46`)
 - **License**: Apache License, Version 2.0 (`skills/frontend-design/LICENSE.txt`)
 - **Skill adapted**:
-  - `skills/frontend-design/SKILL.md` → `ui-prototype-a11y`
+  - `skills/frontend-design/SKILL.md` → `frontend-prototype`
 - **Modifications**: Neutralized client-specific wording for multi-agent CLI compatibility and appended Harness Relay safety rules.
 
 ---
@@ -36,16 +36,19 @@ Harness Relay bundles offline declarative Markdown skills (`src/server/recommend
 - **Repository**: https://github.com/anthropics/knowledge-work-plugins (commit `f25a35d97b8f`)
 - **License**: Apache License, Version 2.0 (root `LICENSE`)
 - **Skills adapted**:
+  - `engineering/skills/code-review/SKILL.md` → `code-review`
   - `engineering/skills/incident-response/SKILL.md` → `incident-triage`
   - `product-management/skills/synthesize-research/SKILL.md` & `product-management/skills/write-spec/SKILL.md` → `interview-to-prd`
+  - `design/skills/design-critique/SKILL.md` → `design-critique`
   - `design/skills/accessibility-review/SKILL.md` → `accessibility-review`
   - `marketing/skills/competitive-brief/SKILL.md` → `competitor-teardown`
   - `finance/skills/reconciliation/SKILL.md` → `ledger-reconciliation`
   - `finance/skills/variance-analysis/SKILL.md` → `variance-analysis`
   - `legal/skills/review-contract/SKILL.md` → `contract-redline`
-  - `legal/skills/triage-nda/SKILL.md` → `triage-nda`
+  - `legal/skills/triage-nda/SKILL.md` → `nda-triage`
   - `sales/skills/call-prep/SKILL.md` → `client-call-brief`
-- **Modifications**: Flattened into single-file CLI-agnostic Markdown, stripped Claude Cowork `~~placeholder` tokens, slash-command triggers, `.local.md`, and `CONNECTORS.md` links, added confidentiality and pricing/policy guardrails, and appended Harness Relay safety rules.
+  - `sales/skills/call-summary/SKILL.md` → `meeting-followup`
+- **Modifications**: Flattened into single-file CLI-agnostic Markdown, stripped Claude Cowork `~~placeholder` tokens, slash-command triggers, `.local.md`, and `CONNECTORS.md` links, added confidentiality, outbox, and pricing/policy guardrails, and appended Harness Relay safety rules.
 
 ---
 
@@ -55,6 +58,6 @@ Harness Relay bundles offline declarative Markdown skills (`src/server/recommend
 - **Copyright**: Copyright (c) Corey Haines
 - **License**: MIT License (root `LICENSE`)
 - **Skills adapted**:
-  - `skills/copywriting/SKILL.md` → `launch-copywriting`
+  - `skills/copywriting/SKILL.md` → `copywriting`
   - `skills/copy-editing/SKILL.md` → `copy-editing`
-- **Modifications**: Flattened into single-file CLI-agnostic Markdown, stripped external URLs, `.agents/` workspace assumptions, and `references/` links, and appended Harness Relay safety rules.
+- **Modifications**: Flattened into single-file CLI-agnostic Markdown, stripped external URLs, `.agents/` workspace assumptions, and `references/` links, standardized placeholder tokens, and appended Harness Relay safety rules.

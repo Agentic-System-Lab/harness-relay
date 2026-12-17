@@ -76,7 +76,7 @@ export interface ScenarioKitSpec {
 
 /** Curated, security-audited catalog of recommended skills, official HTTPS MCPs, and built-in apps. */
 export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
-  // --- Bundled offline Skills (pure Markdown SKILL.md, materialized once without overwriting) ---
+  // --- Kit 1: Engineering & Shipping ---
   {
     id: 'skill:root-cause-debug',
     kind: 'skill',
@@ -110,7 +110,21 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     slug: 'task-breakdown',
     kits: ['engineering'],
     leadSummary:
-      'Decompose complex features, refactors, or multi-part projects into ordered tasks with exact file paths, interface handoffs, verification gates, and rollback notes.',
+      'Decompose complex features, refactors, or multi-part projects into ordered tasks with exact file paths, interface handoffs, migration/refactor guardrails, and verification gates.',
+  },
+  {
+    id: 'skill:code-review',
+    kind: 'skill',
+    slug: 'code-review',
+    kits: ['engineering'],
+    source: {
+      repo: 'anthropics/knowledge-work-plugins',
+      path: 'engineering/skills/code-review/SKILL.md',
+      commit: 'f25a35d97b8f',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Structured PR and diff review covering correctness, edge cases, security/trust boundaries, backwards compatibility, and test gaps with severity-ranked file:line findings.',
   },
   {
     id: 'skill:incident-triage',
@@ -124,8 +138,18 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       license: 'Apache-2.0',
     },
     leadSummary:
-      'Structured SEV1-SEV4 incident triage, ranked root-cause hypotheses, stakeholder status updates, and blameless 5-Whys postmortems.',
+      'Structured SEV1-SEV4 incident triage with runbook checks, confidence-calibrated root-cause hypotheses, status updates, and blameless 5-Whys postmortems.',
   },
+  {
+    id: 'skill:i18n-back-translate',
+    kind: 'skill',
+    slug: 'i18n-back-translate',
+    kits: ['engineering'],
+    leadSummary:
+      'Delta-only UI localization preserving placeholders, ICU plurals, and RTL/tone constraints, verified via isolated blind back-translation.',
+  },
+
+  // --- Kit 2: Product Specs & Prototyping ---
   {
     id: 'skill:interview-to-prd',
     kind: 'skill',
@@ -138,12 +162,26 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       license: 'Apache-2.0',
     },
     leadSummary:
-      'Synthesize user interviews with verbatim quotes into MoSCoW-prioritized PRDs with goals, non-goals, acceptance criteria, and assumption challenges.',
+      'Synthesize user interviews with verbatim quotes into MoSCoW-prioritized PRDs with segment confirmation, acceptance criteria, and assumption challenges.',
   },
   {
-    id: 'skill:ui-prototype-a11y',
+    id: 'skill:design-critique',
     kind: 'skill',
-    slug: 'ui-prototype-a11y',
+    slug: 'design-critique',
+    kits: ['product-design'],
+    source: {
+      repo: 'anthropics/knowledge-work-plugins',
+      path: 'design/skills/design-critique/SKILL.md',
+      commit: 'f25a35d97b8f',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Five-dimension UX design critique of screenshots, flows, and prototypes covering first impression, usability, visual hierarchy, consistency, and microcopy.',
+  },
+  {
+    id: 'skill:frontend-prototype',
+    kind: 'skill',
+    slug: 'frontend-prototype',
     kits: ['product-design'],
     source: {
       repo: 'anthropics/skills',
@@ -167,6 +205,8 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     leadSummary:
       'Run a WCAG 2.1 AA POUR audit covering contrast, keyboard navigation, focus states, touch targets, and screen-reader semantics.',
   },
+
+  // --- Kit 3: Competitive Research & Launch Copy ---
   {
     id: 'skill:competitor-teardown',
     kind: 'skill',
@@ -179,12 +219,12 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       license: 'Apache-2.0',
     },
     leadSummary:
-      'Research competitors into a source-dated positioning, pricing, and messaging matrix with observed-fact vs inference separation.',
+      'Research competitors (pricing, limits, FAQs/fine print) into a source-dated comparison matrix with observed-fact vs inference separation and positioning anchors.',
   },
   {
-    id: 'skill:launch-copywriting',
+    id: 'skill:copywriting',
     kind: 'skill',
-    slug: 'launch-copywriting',
+    slug: 'copywriting',
     kits: ['marketing-research'],
     source: {
       repo: 'coreyhaines31/marketingskills',
@@ -193,7 +233,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       license: 'MIT',
     },
     leadSummary:
-      'Draft proof-backed taglines, landing pages, and launch posts using the competitor swap test, anti-AI-slop rules, and explicit claim verification.',
+      'Draft 0-to-1 proof-backed landing pages, taglines, and launch posts using the competitor swap test, tone/format constraints, and anti-AI-slop rules.',
   },
   {
     id: 'skill:copy-editing',
@@ -207,15 +247,17 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       license: 'MIT',
     },
     leadSummary:
-      'Tighten and polish existing marketing copy using the Seven Sweeps framework (clarity, voice, proof, specificity, AI-tell removal).',
+      'Tighten existing copy via the Seven Sweeps framework or adapt an existing draft for a new channel, persona, tone, and length cap without dropping verified facts.',
   },
+
+  // --- Kit 4: Deep Research & Synthesis ---
   {
     id: 'skill:evidence-synthesis',
     kind: 'skill',
     slug: 'evidence-synthesis',
     kits: ['deep-research'],
     leadSummary:
-      'Synthesize multi-source literature thematically with inline citations, primary-vs-secondary tags, evidence-strength grading, and explicit conflicts.',
+      'Scope sub-questions and disconfirming searches, then synthesize multi-source literature thematically with inline citations, primary-vs-secondary tags, and evidence grades.',
   },
   {
     id: 'skill:citation-method-audit',
@@ -223,8 +265,18 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     slug: 'citation-method-audit',
     kits: ['deep-research'],
     leadSummary:
-      'Read-only verification of citations, DOIs, quantitative claims, sample sizes, confounding bias, and generalizability in research syntheses.',
+      'Read-only challenger verification of citations, DOIs, quantitative claims, sample sizes, confounding bias, and generalizability in research syntheses.',
   },
+  {
+    id: 'skill:decision-brief',
+    kind: 'skill',
+    slug: 'decision-brief',
+    kits: ['deep-research'],
+    leadSummary:
+      'Distill audited research into a crisp one-page BLUF executive decision brief with org-specific applicability, options/trade-offs, pilot guardrails, and linked sources.',
+  },
+
+  // --- Kit 5: Finance & Legal Review ---
   {
     id: 'skill:ledger-reconciliation',
     kind: 'skill',
@@ -237,7 +289,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       license: 'Apache-2.0',
     },
     leadSummary:
-      'Two-sided bank, GL-to-subledger, and intercompany reconciliation with Timing/Adjustments/Investigation taxonomy, aging, and balanced Dr/Cr entries.',
+      'Two-sided bank and GL reconciliation with opening-balance continuity, deterministic math checks, Timing/Adjustments/Investigation taxonomy, aging, and balanced Dr/Cr entries.',
   },
   {
     id: 'skill:variance-analysis',
@@ -251,7 +303,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       license: 'Apache-2.0',
     },
     leadSummary:
-      'Budget-vs-actual and period-over-period flux analysis with price/volume/mix/headcount decomposition, materiality thresholds, and waterfall bridges.',
+      'Budget-vs-actual and period flux analysis with price/volume/mix, COGS/margin, and headcount decomposition, materiality thresholds, and waterfall bridges.',
   },
   {
     id: 'skill:contract-redline',
@@ -265,12 +317,12 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       license: 'Apache-2.0',
     },
     leadSummary:
-      'Clause-by-clause commercial contract review against a playbook with GREEN/YELLOW/RED ratings, Tier 1-3 negotiation priorities, and drop-in redlines.',
+      'Clause-by-clause commercial contract review (MSA/SaaS/SOW/DPA, not routine standalone NDAs) with GREEN/YELLOW/RED ratings, Tier 1-3 priorities, and minimal-diff redlines.',
   },
   {
-    id: 'skill:triage-nda',
+    id: 'skill:nda-triage',
     kind: 'skill',
-    slug: 'triage-nda',
+    slug: 'nda-triage',
     kits: ['finance-legal'],
     source: {
       repo: 'anthropics/knowledge-work-plugins',
@@ -279,8 +331,10 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       license: 'Apache-2.0',
     },
     leadSummary:
-      'Ten-point NDA pre-screening (carveouts, term, hidden non-solicit/non-compete/residuals) classified as GREEN, YELLOW, or RED.',
+      'Standalone ten-point NDA pre-screening (carveouts, survival term, AI/ML rights, hidden non-solicit/non-compete/residuals) rated GREEN, YELLOW, or RED.',
   },
+
+  // --- Kit 6: Client Comms & Operations ---
   {
     id: 'skill:client-call-brief',
     kind: 'skill',
@@ -293,7 +347,21 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       license: 'Apache-2.0',
     },
     leadSummary:
-      'Pre-call executive brief with account snapshot, attendee profiles, meeting agenda, discovery questions, likely objections, and pricing guardrails.',
+      'Pre-call executive brief with account snapshot, usage-health trends, prior meeting commitments, attendee profiles, objections, and pricing guardrails.',
+  },
+  {
+    id: 'skill:meeting-followup',
+    kind: 'skill',
+    slug: 'meeting-followup',
+    kits: ['client-ops'],
+    source: {
+      repo: 'anthropics/knowledge-work-plugins',
+      path: 'sales/skills/call-summary/SKILL.md',
+      commit: 'f25a35d97b8f',
+      license: 'Apache-2.0',
+    },
+    leadSummary:
+      'Turn call notes or transcripts into confirmed decisions, owner/due-date action items, an outbox-gated client recap email, and a concise Slack/Teams internal handoff.',
   },
   {
     id: 'skill:payment-followup',
@@ -301,15 +369,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     slug: 'payment-followup',
     kits: ['client-ops'],
     leadSummary:
-      'Verify recent payment/mail deltas, track overdue invoices by aging tier, draft outbox-approved reminders, and stop once paid or scheduled.',
-  },
-  {
-    id: 'skill:i18n-back-translate',
-    kind: 'skill',
-    slug: 'i18n-back-translate',
-    kits: ['engineering'],
-    leadSummary:
-      'Preserve placeholders, ICU plurals, and RTL/tone constraints during localization, then verify accuracy via blind back-translation.',
+      'Verify recent payment/mail deltas, maintain a per-invoice partial/remaining balance tally, draft outbox-approved reminders, and stop once paid in full or scheduled.',
   },
 
   // --- Official first-party Remote HTTPS MCP Servers (live-verified DCR/no-auth, no runtime package downloads) ---
@@ -481,6 +541,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'skill:root-cause-debug',
       'skill:verification-before-completion',
       'skill:task-breakdown',
+      'skill:code-review',
       'skill:incident-triage',
       'skill:i18n-back-translate',
       'mcp:context7',
@@ -495,7 +556,8 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
     useCases: ['product-spec', 'prototype-a-screen'],
     items: [
       'skill:interview-to-prd',
-      'skill:ui-prototype-a11y',
+      'skill:design-critique',
+      'skill:frontend-prototype',
       'skill:accessibility-review',
       'relay:browser',
       'mcp:notion',
@@ -506,7 +568,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
   {
     id: 'marketing-research',
     useCases: ['launch-copy'],
-    items: ['skill:competitor-teardown', 'skill:launch-copywriting', 'skill:copy-editing', 'relay:browser', 'mcp:notion', 'relay:drive'],
+    items: ['skill:competitor-teardown', 'skill:copywriting', 'skill:copy-editing', 'relay:browser', 'mcp:notion', 'relay:drive'],
   },
   {
     id: 'deep-research',
@@ -514,6 +576,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
     items: [
       'skill:evidence-synthesis',
       'skill:citation-method-audit',
+      'skill:decision-brief',
       'mcp:openalex',
       'mcp:huggingface',
       'relay:browser',
@@ -531,7 +594,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'skill:ledger-reconciliation',
       'skill:variance-analysis',
       'skill:contract-redline',
-      'skill:triage-nda',
+      'skill:nda-triage',
       'mcp:notion',
       'relay:drive',
       'relay:mail',
@@ -542,6 +605,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
     useCases: ['call-brief', 'collect-payments'],
     items: [
       'skill:client-call-brief',
+      'skill:meeting-followup',
       'skill:payment-followup',
       'relay:mail',
       'relay:calendar',
