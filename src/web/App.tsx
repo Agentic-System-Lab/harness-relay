@@ -829,7 +829,7 @@ function RelayApp() {
               {phoneLink && <div className="home-phone-corner">{phoneLink}</div>}
               <Home
                 mobile={mobile}
-                waiting={conversations.find((c) => c.confirmTeam)}
+                waiting={conversations.find((c) => c.confirmTeam || c.confirmTools)}
                 welcome={tourStart === 'welcome' && !tourOpen ? { onTour: openTour } : undefined}
                 kitSetup={offerKitSetup ? { onSkip: completeKitSetup } : undefined}
                 // How many members can answer (undefined until the server said): none, and the first step is adding one.

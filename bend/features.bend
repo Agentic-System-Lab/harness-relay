@@ -151,34 +151,47 @@ def handed_back(msgs_rev: List<&2, ChatEntry>) -> Bool:
       False{}
 
 # What a chat needs from the user now, the most urgent first (`needsOf()` in src/shared/notify.ts):
-# an approval and a team to confirm whatever else; a question, a goal held up and a hand-back only
-# while no run goes on.
+# an approval, a team to confirm, and recommended tools to decide on whatever else; a question, a
+# goal held up and a hand-back only while no run goes on.
 type NeedKind is Data:
   NeedNone{}
   NeedApproval{}
   NeedConfirm{}
+  NeedTools{}
   NeedAnswer{}
   NeedBlocked{}
   NeedHandBack{}
 
-def needs_of(waiting: Bool, confirm: Bool, running: Bool, asking: Bool, blocked: Bool, handed_back: Bool) -> NeedKind:
-  match waiting confirm running:
+def needs_of(
+  waiting: Bool,
+  confirm: Bool,
+  confirm_tools: Bool,
+  running: Bool,
+  asking: Bool,
+  blocked: Bool,
+  handed_back: Bool
+) -> NeedKind:
+  match waiting confirm confirm_tools:
     case True{} _ _:
       NeedApproval{}
     case False{} True{} _:
       NeedConfirm{}
     case False{} False{} True{}:
-      NeedNone{}
+      NeedTools{}
     case False{} False{} False{}:
-      match asking blocked handed_back:
-        case True{} _ _:
-          NeedAnswer{}
-        case False{} True{} _:
-          NeedBlocked{}
-        case False{} False{} True{}:
-          NeedHandBack{}
-        case False{} False{} False{}:
+      match running:
+        case True{}:
           NeedNone{}
+        case False{}:
+          match asking blocked handed_back:
+            case True{} _ _:
+              NeedAnswer{}
+            case False{} True{} _:
+              NeedBlocked{}
+            case False{} False{} True{}:
+              NeedHandBack{}
+            case False{} False{} False{}:
+              NeedNone{}
 
 # App publishing gate (`src/server/publish/`).
 def can_publish_app(
@@ -655,6 +668,33 @@ def rec_can_apply_on_plan(
                   False{}
                 case True{}:
                   Bool.not(auto_confirm)
+
+# When autoConfirm is enabled and the lead agent proposes unapplied catalog tools on a chat turn
+# (not a schedule-only design), the plan MUST pause in awaitingTools until the user clicks
+# (`shouldPauseForPlanRecommendations()`).
+def rec_should_pause_for_tools(auto_confirm: Bool, has_recs: Bool, for_schedule: Bool) -> Bool:
+  match auto_confirm:
+    case False{}:
+      False{}
+    case True{}:
+      match has_recs:
+        case False{}:
+          False{}
+        case True{}:
+          Bool.not(for_schedule)
+
+# A ready plan may auto-proceed without waiting for a user click ONLY when autoConfirm is enabled,
+# there are NO unapplied recommended tools, and it is not a schedule-only design (`canAutoProceedPlan()`).
+def rec_can_auto_proceed_plan(auto_confirm: Bool, has_recs: Bool, for_schedule: Bool) -> Bool:
+  match auto_confirm:
+    case False{}:
+      False{}
+    case True{}:
+      match has_recs:
+        case True{}:
+          False{}
+        case False{}:
+          Bool.not(for_schedule)
 
 # Materializing a bundled recommended skill NEVER overwrites an existing SKILL.md on disk
 # (no auto-upgrade; user customizations are preserved: `mayOverwriteExistingSkill()`).

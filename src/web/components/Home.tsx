@@ -109,7 +109,7 @@ export function Home({
         </div>
         {waiting && (
           <a className="home-waiting" href={hashFor({ page: 'chat', id: waiting.id })}>
-            {t.home.waiting(waiting.title)}
+            {waiting.confirmTeam ? t.home.waiting(waiting.title) : t.home.waitingTools(waiting.title)}
           </a>
         )}
         {mobile && !fromHomeScreen() && (

@@ -773,6 +773,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `DELETE /api/oauth/accounts/:id/drive` | 回傳 `OAuthView`。從 Relay 移除該 Google 帳號的 `drive` 與 `documents` 用途，保留原有的登入與其他服務。 |
 | `DELETE /api/oauth/accounts/:id` | → `OAuthView`，附上 `connectors`（`ConnectorsView`），Microsoft 的還有 `permissionsPages`：移除帳號、它的權杖（Google 的會撤銷）與透過它使用的行事曆和郵件帳號 |
 | `POST /api/conversations/:id/messages/:messageId/confirm-plan` | 確認首席 agent 等待中的團隊設計：它的團隊成為對話的團隊，接著回答它所針對的問題，連同等待中的訊息（有其他操作佔用對話時 409） |
+| `POST /api/conversations/:id/messages/:messageId/recommendations/resolve` | `{ applyRecommendations?: string[] }` → `{ applied, needsSignIn, needsConnection }`：回應因 `awaitingTools: true` 暫停的自動採用團隊設計，將勾選的推薦工具以按需模式套用並掛給對應成員、未勾選的標記為略過、清除 `awaitingTools` 後啟動團隊（已處理過時冪等回 `200` 與空陣列；找不到對話或就緒設計時回 `404`；有其他操作佔用對話時回 `409`） |
 | `POST /api/conversations/:id/messages/:messageId/decline-plan` | 不採用：保留目前的團隊，由它回答（第一個問題沒有團隊可以保留，400；409 同上） |
 | `PUT /api/conversations/:id/lead-review` | `{ on: boolean }` → `{ leadReview }`：開啟或關閉首席 agent 審閱（最新一張團隊設計卡片上的勾選框，以及團隊回覆中、沒有設計在等確認時，團隊設定只改了它時的勾選框）；隨時都可以，團隊回覆中也可以；關閉時會停止進行中的審閱，執行則照常結束（`on` 不是布林值時回 400） |
 | `PUT /api/conversations/:id/steer` | `{ on: boolean }` → `{ steer }`：開啟或關閉「直接送進進行中的回合」（團隊設定裡的勾選框；團隊回覆中、沒有設計在等確認時，團隊設定只改了它與首席 agent 審閱時單獨儲存）；隨時都可以，團隊回覆中也可以，每送出一則訊息時讀取（`on` 不是布林值時回 400，對話不存在時回 404）。開啟後，送進進行中回合的訊息，`POST /api/conversations/:id/messages` 會回 `queued: false`（訊息立刻貼出，帶 `steered`） |

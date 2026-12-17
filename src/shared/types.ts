@@ -1989,13 +1989,25 @@ export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
 /**
  * What a browser is alerted to (`src/shared/notify.ts`): the team's reply ended (`done`) or ended with
  * an error (`error`); an agent asks to do something its permission does not cover (`approval`), the
- * lead agent's team waits to be confirmed (`confirm`), an agent asked the user something (`answer`), a
+ * lead agent's team waits to be confirmed (`confirm`), the lead agent suggested unapplied tools and
+ * waits for the user to decide before starting (`tools`), an agent asked the user something (`answer`), a
  * tracked goal is held up and needs the user (`blocked`), Harness Relay stopped the team at one of its
  * limits and handed the chat back to the user (`handback`, `HandBackReason`), the lead member
  * suggested task adjustments for an ongoing project (`adjustments`), or a CLI account's sign-in
  * expired during a run (`auth`). The notification inbox keeps these kinds alone.
  */
-export const ALERT_KINDS = ['done', 'error', 'approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments', 'auth'] as const;
+export const ALERT_KINDS = [
+  'done',
+  'error',
+  'approval',
+  'confirm',
+  'tools',
+  'answer',
+  'blocked',
+  'handback',
+  'adjustments',
+  'auth',
+] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
 /**
@@ -2811,6 +2823,12 @@ export interface TeamPlan {
    * conversation keeps its current team. (Plans from before this step have none of these fields.)
    */
   awaitingConfirmation?: boolean;
+  /**
+   * The team itself was adopted automatically (`autoConfirm`), and the lead agent proposed unapplied
+   * catalog tools: nobody answers until the user clicks on the standalone recommended tools card to
+   * apply selected tools (or skip) and start the team.
+   */
+  awaitingTools?: boolean;
   /** Full-access checks can run after the user confirms this proposed team. */
   checkOnConfirm?: boolean;
   /** The user confirmed it: the team became this one. */
@@ -2894,9 +2912,14 @@ export const REVIEW_LIMITS = {
   message: 2000,
 };
 
-/** The lead agent's team design that is waiting for the user's confirmation, if any. */
+/** The lead agent's team design that is waiting for the user (confirming the team or deciding on recommended tools), if any. */
 export function pendingPlan(messages: ChatMessage[]): ChatMessage | undefined {
-  return messages.find((m) => m.plan?.status === 'ready' && m.plan.awaitingConfirmation);
+  return messages.find((m) => m.plan?.status === 'ready' && (m.plan.awaitingConfirmation || m.plan.awaitingTools));
+}
+
+/** The ready team design waiting specifically on the user's decision about recommended tools (outside the team card), if any. */
+export function pendingRecommendedTools(messages: ChatMessage[]): ChatMessage | undefined {
+  return messages.find((m) => m.plan?.status === 'ready' && m.plan.awaitingTools);
 }
 
 /**
@@ -4878,6 +4901,8 @@ export interface ConversationSummary {
   waiting?: boolean;
   /** The lead agent's team design waits for the user to confirm it (auto team). */
   confirmTeam?: boolean;
+  /** The lead agent proposed unapplied recommended tools and waits for the user to decide before starting. */
+  confirmTools?: boolean;
   /** An agent asked the user something and the team waits for the answer. */
   asking?: boolean;
   /**

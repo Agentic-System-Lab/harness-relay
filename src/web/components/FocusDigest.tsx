@@ -45,6 +45,7 @@ export function FocusDigest({
       case 'failed':
         return t.focus.item[item.kind](who);
       case 'design':
+      case 'tools':
       case 'checks':
         return t.focus.item[item.kind];
       default:

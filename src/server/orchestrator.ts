@@ -4,7 +4,12 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } fr
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
-import { canApplyPlanRecommendation, recommendedToolById } from '../shared/recommendedTools';
+import {
+  canApplyPlanRecommendation,
+  canAutoProceedPlan,
+  recommendedToolById,
+  shouldPauseForPlanRecommendations,
+} from '../shared/recommendedTools';
 import type { AppPreviews } from './appPreviews';
 import { conversationHasPreviewCandidate } from './previewObserve';
 import type {
@@ -9103,6 +9108,10 @@ export class Orchestrator {
         }
       }
       const now = Boolean(conv.settings.autoConfirm);
+      const hasRecommendedTools = Boolean(decision.recommendedTools?.length);
+      const forSchedule = run.designFor !== undefined;
+      const pauseForTools = shouldPauseForPlanRecommendations(now, hasRecommendedTools, forSchedule);
+      const autoProceed = canAutoProceedPlan(now, hasRecommendedTools, forSchedule);
       const planSkills = skills?.length ? skillsForPlan(rawSkills, agents, skills) : [];
       msg.plan = {
         ...msg.plan!,
@@ -9110,16 +9119,17 @@ export class Orchestrator {
         ...decision,
         agents,
         ...(planSkills.length ? { skills: planSkills } : {}),
-        ...(now ? { confirmedAt: Date.now(), autoConfirmed: true } : { awaitingConfirmation: true }),
+        ...(now
+          ? { confirmedAt: Date.now(), autoConfirmed: true, ...(pauseForTools ? { awaitingTools: true } : {}) }
+          : { awaitingConfirmation: true }),
         ...(checkOnConfirm ? { checkOnConfirm: true } : {}),
       };
       msg.status = 'done';
-      // Used at once, or kept on the card until the user confirms it: until then the current team
-      // stays, so declining it, a retry or an edit of an earlier message still has that team. A team
-      // for the schedule answers when the schedule sends its message.
+      // Used at once, or kept waiting until the user confirms the team / decides on recommended tools:
+      // never auto-proceed past unapplied tool suggestions until the user explicitly clicks.
       if (now) {
         this.applyPlan(conv, msg.plan);
-        if (run.designFor === undefined) run.answerNext = true;
+        if (autoProceed) run.answerNext = true;
       }
     }
     this.store.saveMessage(conv.id, msg, true);
@@ -10735,7 +10745,7 @@ export class Orchestrator {
     if (!conv) throw new HttpError(404, t().conversationNotFound);
     const msg = conv.messages.find((m) => m.id === messageId);
     if (msg?.plan?.status !== 'ready') throw new HttpError(404, t().planNotFound);
-    if (!msg.plan.confirmedAt || msg.plan.awaitingConfirmation || msg.plan.declinedAt) {
+    if (!msg.plan.confirmedAt || msg.plan.awaitingConfirmation || msg.plan.awaitingTools || msg.plan.declinedAt) {
       throw new HttpError(409, t().planNotFound);
     }
     const result = this.applyRecommendedIdsToPlan(msg.plan, itemIds, conv.agents, connectionReady);
@@ -10750,6 +10760,47 @@ export class Orchestrator {
     this.store.saveMessage(conv.id, msg, true);
     this.emitConversation(conv);
     this.hub.emit(conv.id, { type: 'message', message: msg });
+    return result;
+  }
+
+  /**
+   * Resolve a plan paused on recommended tools (`awaitingTools`): apply any user-selected catalog items
+   * (on-demand) to the team, mark unchecked items skipped, clear `awaitingTools`, and start the team.
+   */
+  resolvePlanRecommendations(
+    convId: string,
+    messageId: string,
+    applyRecommendations?: string[],
+    connectionReady?: Partial<Record<RelayToolGroup, boolean>>,
+  ): { applied: string[]; needsSignIn: string[]; needsConnection: string[] } {
+    const conv = this.store.get(convId);
+    if (!conv) throw new HttpError(404, t().conversationNotFound);
+    const act = this.userAct(convId);
+    const msg = conv.messages.find((m) => m.id === messageId);
+    if (msg?.plan?.status !== 'ready') throw new HttpError(404, t().planNotFound);
+    if (!msg.plan.awaitingTools) return { applied: [], needsSignIn: [], needsConnection: [] };
+    this.checkAvailable(convId, t().busy);
+    let result = { applied: [] as string[], needsSignIn: [] as string[], needsConnection: [] as string[] };
+    if (msg.plan.recommendedTools?.length) {
+      if (applyRecommendations?.length) {
+        result = this.applyRecommendedIdsToPlan(msg.plan, applyRecommendations, conv.agents, connectionReady);
+        if (msg.plan.agents) {
+          for (const a of conv.agents) {
+            const planned = msg.plan.agents.find((p) => p.id === a.id || p.name.toLowerCase() === a.name.toLowerCase());
+            if (planned && a.tools) planned.tools = { ...a.tools };
+          }
+        }
+      }
+      for (const rec of msg.plan.recommendedTools) {
+        if (!rec.appliedAt) rec.skipped = true;
+      }
+    }
+    delete msg.plan.awaitingTools;
+    this.store.saveMeta(conv);
+    this.store.saveMessage(conv.id, msg, true);
+    this.emitConversation(conv);
+    this.hub.emit(conv.id, { type: 'message', message: msg });
+    this.startConfirmed(conv, false, act);
     return result;
   }
 
@@ -10831,8 +10882,14 @@ export class Orchestrator {
 
   private markAnswered(conv: Conversation, msg: ChatMessage, answer: 'confirm' | 'decline'): void {
     delete msg.plan!.awaitingConfirmation;
+    delete msg.plan!.awaitingTools;
     delete msg.plan!.checkOnConfirm;
-    if (answer === 'confirm') msg.plan!.confirmedAt = Date.now();
+    if (msg.plan!.recommendedTools?.length) {
+      for (const rec of msg.plan!.recommendedTools) {
+        if (!rec.appliedAt) rec.skipped = true;
+      }
+    }
+    if (answer === 'confirm') msg.plan!.confirmedAt ??= Date.now();
     else msg.plan!.declinedAt = Date.now();
     this.store.saveMessage(conv.id, msg, true);
     this.hub.emit(conv.id, { type: 'message', message: msg });

@@ -1586,28 +1586,36 @@ law relay_note_keeps_the_hand_back:
 law no_hand_back_without_its_note:
   {Feat.handed_back(Nil{}) == False{} : Bool}
 
-# The hand-back needs the user once no run goes on, and never hides an approval or a team to confirm.
+# The hand-back needs the user once no run goes on, and never hides an approval, a team to confirm, or recommended tools.
 law idle_hand_back_needs_the_user:
-  {Feat.needs_of(False{}, False{}, False{}, False{}, False{}, True{}) == Feat.NeedHandBack{} : Feat.NeedKind}
+  {Feat.needs_of(False{}, False{}, False{}, False{}, False{}, False{}, True{}) == Feat.NeedHandBack{} : Feat.NeedKind}
 
 law hand_back_needs_nothing_while_the_team_works:
   for a: Bool
   for b: Bool
   for h: Bool
-  {Feat.needs_of(False{}, False{}, True{}, a, b, h) == Feat.NeedNone{} : Feat.NeedKind}
+  {Feat.needs_of(False{}, False{}, False{}, True{}, a, b, h) == Feat.NeedNone{} : Feat.NeedKind}
 
 law approval_comes_before_a_hand_back:
   for c: Bool
+  for t: Bool
   for a: Bool
   for b: Bool
   for h: Bool
   for r: Bool
-  {Feat.needs_of(True{}, c, r, a, b, h) == Feat.NeedApproval{} : Feat.NeedKind}
+  {Feat.needs_of(True{}, c, t, r, a, b, h) == Feat.NeedApproval{} : Feat.NeedKind}
+
+law tools_recommendation_needs_the_user:
+  for r: Bool
+  for a: Bool
+  for b: Bool
+  for h: Bool
+  {Feat.needs_of(False{}, False{}, True{}, r, a, b, h) == Feat.NeedTools{} : Feat.NeedKind}
 
 law question_comes_before_a_hand_back:
   for b: Bool
   for h: Bool
-  {Feat.needs_of(False{}, False{}, False{}, True{}, b, h) == Feat.NeedAnswer{} : Feat.NeedKind}
+  {Feat.needs_of(False{}, False{}, False{}, False{}, True{}, b, h) == Feat.NeedAnswer{} : Feat.NeedKind}
 
 # While Harness Relay has handed the chat back to the user, nothing it sends by itself starts the team: a job's
 # end, an automatic team-check fix, a project's wake by another task's member. The user's own message does.
@@ -3341,22 +3349,33 @@ law auth_never_blind_retries_same_account:
 
 law search_waiting_always_needs_reply:
   for confirm: Bool
+  for confirm_tools: Bool
   for running: Bool
   for asking: Bool
   for blocked: Bool
   for handed_back: Bool
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(True{}, confirm, running, asking, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+  {Focus.search_thread_section(True{}, confirm, confirm_tools, running, asking, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
 
 law search_confirm_always_needs_reply:
+  for confirm_tools: Bool
   for running: Bool
   for asking: Bool
   for blocked: Bool
   for handed_back: Bool
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, True{}, running, asking, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, True{}, confirm_tools, running, asking, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+
+law search_tools_always_needs_reply:
+  for running: Bool
+  for asking: Bool
+  for blocked: Bool
+  for handed_back: Bool
+  for unseen: Bool
+  for last_reply: Focus.LastReplyState
+  {Focus.search_thread_section(False{}, False{}, True{}, running, asking, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
 
 law search_running_without_decision_is_in_progress:
   for asking: Bool
@@ -3364,43 +3383,43 @@ law search_running_without_decision_is_in_progress:
   for handed_back: Bool
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, False{}, True{}, asking, blocked, handed_back, unseen, last_reply) == Focus.SecRunning{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, True{}, asking, blocked, handed_back, unseen, last_reply) == Focus.SecRunning{} : Focus.SearchSection}
 
 law search_idle_asking_needs_reply:
   for blocked: Bool
   for handed_back: Bool
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, False{}, False{}, True{}, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, True{}, blocked, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
 
 law search_idle_blocked_needs_reply:
   for handed_back: Bool
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, True{}, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, True{}, handed_back, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
 
 law search_idle_handed_back_needs_reply:
   for unseen: Bool
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, True{}, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, True{}, unseen, last_reply) == Focus.SecNeedsReply{} : Focus.SearchSection}
 
 law search_unseen_done_is_unread:
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, True{}, Focus.LastDone{}) == Focus.SecUnread{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, True{}, Focus.LastDone{}) == Focus.SecUnread{} : Focus.SearchSection}
 
 law search_unseen_error_is_unread:
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, True{}, Focus.LastError{}) == Focus.SecUnread{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, True{}, Focus.LastError{}) == Focus.SecUnread{} : Focus.SearchSection}
 
 law search_seen_idle_without_need_is_none:
   for last_reply: Focus.LastReplyState
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, last_reply) == Focus.SecNone{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, False{}, last_reply) == Focus.SecNone{} : Focus.SearchSection}
 
 law search_aborted_idle_without_need_is_none:
   for unseen: Bool
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastAborted{}) == Focus.SecNone{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastAborted{}) == Focus.SecNone{} : Focus.SearchSection}
 
 law search_empty_idle_without_need_is_none:
   for unseen: Bool
-  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastNone{}) == Focus.SecNone{} : Focus.SearchSection}
+  {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastNone{}) == Focus.SecNone{} : Focus.SearchSection}
 
 # --- 19. Pure File-Reading Shell Command Auto-Allow -------------------------
 
@@ -3634,6 +3653,25 @@ law rec_off_plan_never_applied_by_plan:
   for user_sel: Bool
   for auto_c: Bool
   {Feat.rec_can_apply_on_plan(in_cat, False{}, disabled, user_sel, auto_c) == False{} : Bool}
+
+law rec_never_auto_proceeds_when_tools_recommended:
+  for auto_c: Bool
+  for for_sched: Bool
+  {Feat.rec_can_auto_proceed_plan(auto_c, True{}, for_sched) == False{} : Bool}
+
+law rec_autoconfirm_pauses_for_recommended_tools:
+  {Feat.rec_should_pause_for_tools(True{}, True{}, False{}) == True{} : Bool}
+
+law rec_schedule_never_pauses_for_tools:
+  for auto_c: Bool
+  for has_recs: Bool
+  {Feat.rec_should_pause_for_tools(auto_c, has_recs, True{}) == False{} : Bool}
+
+law rec_never_both_pause_and_auto_proceed:
+  for auto_c: Bool
+  for has_recs: Bool
+  for for_sched: Bool
+  {Bool.and(Feat.rec_should_pause_for_tools(auto_c, has_recs, for_sched), Feat.rec_can_auto_proceed_plan(auto_c, has_recs, for_sched)) == False{} : Bool}
 
 law rec_skill_apply_never_overwrites_existing:
   {Feat.rec_may_overwrite_skill(True{}) == False{} : Bool}
