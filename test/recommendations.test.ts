@@ -96,6 +96,11 @@ describe('curated recommendation catalog security audit', () => {
       if (spec.kits.includes('hr-recruiting')) {
         expect(content, `missing Outbox privacy guard on ${spec.slug}`).toContain('Outbox');
       }
+      if (spec.kits.includes('cybersecurity')) {
+        expect(content, `missing defensive authorization guard on ${spec.slug}`).toContain(
+          'Defensive authorization & responsible handling',
+        );
+      }
       if (spec.source) {
         expect(['MIT', 'Apache-2.0']).toContain(spec.source.license);
         expect(content, `missing attribution for ${spec.slug}`).toContain(spec.source.repo);
@@ -107,13 +112,13 @@ describe('curated recommendation catalog security audit', () => {
     // No orphaned bundled skill contents outside the static catalog.
     expect(Object.keys(RECOMMENDED_SKILL_CONTENTS).sort()).toEqual(skillSpecs.map((s) => s.slug).sort());
     expect(SCENARIO_KIT_IDS).toEqual(SCENARIO_KITS.map((k) => k.id));
-    expect(SCENARIO_KITS).toHaveLength(11);
-    expect(skillSpecs.length).toBe(49);
+    expect(SCENARIO_KITS).toHaveLength(12);
+    expect(skillSpecs.length).toBe(57);
   });
 
   it('audits all recommended MCP servers for official first-party HTTPS endpoints and OAuth registration', () => {
     const mcpSpecs = RECOMMENDED_TOOLS.filter((item) => item.kind === 'mcp');
-    expect(mcpSpecs.length).toBe(64);
+    expect(mcpSpecs.length).toBe(68);
     for (const spec of mcpSpecs) {
       const parsed = new URL(spec.url);
       expect(parsed.protocol, spec.id).toBe('https:');
@@ -130,7 +135,7 @@ describe('curated recommendation catalog security audit', () => {
 
   it('audits all recommended official CLIs and bundled offline pinned script templates for zero security hazards', () => {
     const cliSpecs = RECOMMENDED_TOOLS.filter((item) => item.kind === 'cli');
-    expect(cliSpecs.length).toBe(18);
+    expect(cliSpecs.length).toBe(25);
     for (const spec of cliSpecs) {
       expect(spec.binary).toMatch(/^[a-z0-9][a-z0-9._-]{0,40}$/i);
       const parsed = new URL(spec.docsUrl);
@@ -141,7 +146,7 @@ describe('curated recommendation catalog security audit', () => {
     }
 
     const scriptedSkills = RECOMMENDED_TOOLS.filter((item) => item.kind === 'skill' && item.commandTemplate);
-    expect(scriptedSkills.length).toBe(5);
+    expect(scriptedSkills.length).toBe(6);
     const forbiddenScriptPatterns = [/child_process/, /\bfetch\s*\(/, /node:http/, /node:https/, /node:net/, /\beval\s*\(/, /new Function/];
     for (const spec of scriptedSkills) {
       if (spec.kind !== 'skill' || !spec.commandTemplate) continue;
@@ -1778,6 +1783,97 @@ describe('HTTP API routes for tool recommendations', () => {
       const summary = listed.find((c) => c.id === conv.id)!;
       expect(summary.confirmTeam).toBeUndefined();
       expect(needsOf(summary)).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('runs the bundled check-security-hygiene.mjs script offline, catches hygiene issues, and never echoes raw secrets', () => {
+    const repo = mkTmp();
+    const mat = materializeRecommendedScript('check-security-hygiene.mjs', repo);
+    expect(mat.created).toBe(true);
+
+    const fakeSecret = ['AK', 'IA', '0123456789ABCDEF'].join('');
+    const fakeDbPass = ['s3cr3t', 'P@ss99'].join('');
+    const pemHeader = ['-----BEGIN ', 'PRIVATE KEY-----'].join('');
+    writeFileSync(
+      join(repo, 'config.ts'),
+      `export const key = "${fakeSecret}";\nexport const db = "postgresql://admin:${fakeDbPass}@db.internal/app";\nexport const pem = "${pemHeader}";\n`,
+      'utf8',
+    );
+    writeFileSync(join(repo, '.env'), 'API_KEY=placeholder\n', 'utf8');
+    writeFileSync(join(repo, '.env.local'), 'LOCAL=1\n', 'utf8');
+    writeFileSync(join(repo, '.env.production'), 'PROD=1\n', 'utf8');
+    // Ignoring only .env.local must NOT suppress .env or .env.production.
+    writeFileSync(join(repo, '.gitignore'), '.env.local\n', 'utf8');
+    mkdirSync(join(repo, '.github', 'workflows'), { recursive: true });
+    writeFileSync(
+      join(repo, '.github', 'workflows', 'ci.yml'),
+      'permissions: write-all\njobs:\n  build:\n    steps:\n      - uses: actions/checkout@v4\n',
+      'utf8',
+    );
+    writeFileSync(
+      join(repo, 'Dockerfile'),
+      'FROM --platform=linux/amd64 node:24-slim AS builder\nUSER node\nFROM node:latest\nUSER node\nUSER root\nCMD ["node", "index.js"]\n',
+      'utf8',
+    );
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ dependencies: { foo: '*' } }), 'utf8');
+    // Symlinked secret file outside the repo must be skipped.
+    const outside = mkTmp();
+    const outsideFile = join(outside, 'leaked.ts');
+    writeFileSync(outsideFile, `export const k = "${['ghp', '_'].join('')}${'A'.repeat(36)}";\n`, 'utf8');
+    symlinkSync(outsideFile, join(repo, 'linked.ts'));
+
+    const out = execFileSync(process.execPath, [mat.scriptPath, repo], { encoding: 'utf8' });
+    expect(out).toContain('Offline Security Hygiene Audit Report');
+    expect(out).toContain('CRITICAL');
+    expect(out).toContain('AWS Access Key ID');
+    expect(out).toContain('Inline Credential URI');
+    expect(out).toContain('[PEM header redacted]');
+    expect(out).toContain('redacted]');
+    expect(out).not.toContain(fakeSecret);
+    expect(out).not.toContain(fakeDbPass);
+    expect(out).not.toContain('linked.ts');
+    expect(out).toContain('permissions: write-all');
+    expect(out).toContain('actions/checkout@v4');
+    expect(out).toContain(':latest');
+    expect(out).toContain('final stage has no non-root USER');
+    expect(out).toContain('Sensitive file present (.env)');
+    expect(out).toContain('Sensitive file present (.env.production)');
+    expect(out).not.toContain('Sensitive file present (.env.local)');
+    expect(out).toContain('Risky dependencies version spec for foo: *');
+
+    // Clean repo passed via stdin (no argv[2]) reports OK, and .env* with negation works accurately.
+    const cleanRepo = mkTmp();
+    writeFileSync(join(cleanRepo, 'index.ts'), 'export const ok = true;\n', 'utf8');
+    writeFileSync(join(cleanRepo, 'Dockerfile'), 'FROM node:24-slim\nUSER node\nCMD ["node", "index.js"]\n', 'utf8');
+    writeFileSync(join(cleanRepo, '.gitignore'), '.env*\n', 'utf8');
+    writeFileSync(join(cleanRepo, '.env.production'), 'SAFE=1\n', 'utf8');
+    const cleanOut = execFileSync(process.execPath, [mat.scriptPath], { input: `${cleanRepo}\n`, encoding: 'utf8' });
+    expect(cleanOut).toContain('OK: No hardcoded secret patterns');
+
+    // Negation rule (!.env.production) re-flags .env.production.
+    writeFileSync(join(cleanRepo, '.gitignore'), '.env*\n!.env.production\n', 'utf8');
+    const negatedOut = execFileSync(process.execPath, [mat.scriptPath, cleanRepo], { encoding: 'utf8' });
+    expect(negatedOut).toContain('Sensitive file present (.env.production)');
+  });
+
+  it('registers and applies hyphenated cybersecurity APP_SERVERS keys (cloudflare-radar, cloudflare-auditlogs) cleanly', () => {
+    const dataDir = mkTmp();
+    const db = openDatabase(':memory:');
+    try {
+      const lib = new ToolLibrary(db, undefined, dataDir);
+      const res = lib.applyRecommendations({
+        itemIds: ['mcp:cloudflare-radar', 'mcp:cloudflare-auditlogs', 'mcp:socket', 'mcp:chainguard'],
+        mode: 'on-demand',
+      });
+      expect(res.applied).toEqual(['mcp:cloudflare-radar', 'mcp:cloudflare-auditlogs', 'mcp:socket', 'mcp:chainguard']);
+      expect(lib.ensureApp('cloudflare-radar')).toBe('cloudflare-radar');
+      expect(lib.ensureApp('cloudflare-auditlogs')).toBe('cloudflare-auditlogs');
+      const view = lib.recommendationsView();
+      for (const id of ['mcp:cloudflare-radar', 'mcp:cloudflare-auditlogs', 'mcp:socket', 'mcp:chainguard']) {
+        expect(view.items.find((i) => i.id === id)?.status).toBe('needs-signin');
+      }
     } finally {
       db.close();
     }

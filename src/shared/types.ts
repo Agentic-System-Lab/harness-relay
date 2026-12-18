@@ -879,7 +879,8 @@ export type ScenarioKitId =
   | 'client-ops'
   | 'hr-recruiting'
   | 'game-dev'
-  | 'hardware-design';
+  | 'hardware-design'
+  | 'cybersecurity';
 
 export type RecommendedToolKind = 'skill' | 'mcp' | 'relay' | 'cli';
 export type RecommendedToolAuth = 'none' | 'oauth' | 'connection';
