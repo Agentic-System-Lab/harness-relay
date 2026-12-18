@@ -238,5 +238,13 @@ test.describe("changing a chat's team", () => {
     await perm.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(perm.getByRole('combobox')).toHaveCount(0);
     await expect(perm).toContainText('Read-only');
+
+    // Switching the conversation to Full access clears existing member caps, while still allowing a manual cap afterward.
+    await page.getByRole('button', { name: 'Full access', exact: true }).click();
+    await expect(perm).toContainText('Inherit conversation permission');
+    await perm.getByRole('button', { name: 'Change', exact: true }).click();
+    await perm.getByRole('combobox', { name: 'Member file permission' }).selectOption('read-only');
+    await perm.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(perm).toContainText('Read-only');
   });
 });

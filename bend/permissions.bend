@@ -319,6 +319,32 @@ def normalize_planned_member_permission(conv_perm: Permission, proposed: MemberP
     case Full{} _:
       InheritConv{}
 
+# Mirrors `normalizeAutoTeamMemberPermission()` in src/shared/types.ts: Auto Team designs under
+# `Full{}` always let all planned members inherit `Full{}` (avoiding unexpected read-only approval prompts);
+# below `Full{}` it delegates to `normalize_planned_member_permission`.
+def normalize_auto_team_member_permission(conv_perm: Permission, proposed: MemberPerm) -> MemberPerm:
+  match conv_perm proposed:
+    case Full{} _:
+      InheritConv{}
+    case ReadOnly{} _:
+      InheritConv{}
+    case Edit{} CapPerm{ReadOnly{}}:
+      CapPerm{ReadOnly{}}
+    case Edit{} _:
+      InheritConv{}
+
+# Mirrors `memberPermissionOnConvChange()` in src/shared/types.ts: transitioning a conversation
+# from below `Full{}` into `Full{}` clears existing member caps so every member becomes `Full{}`;
+# staying in `Full{}` (or any other transition) preserves manual per-member caps.
+def member_permission_on_conv_change(prev_conv: Permission, next_conv: Permission, member_perm: MemberPerm) -> MemberPerm:
+  match prev_conv next_conv member_perm:
+    case ReadOnly{} Full{} _:
+      InheritConv{}
+    case Edit{} Full{} _:
+      InheritConv{}
+    case _ _ m:
+      m
+
 # Pure file-reading shell command auto-allow gate (`allowReadOnlyCommand()` in src/server/readOnlyCommand.ts).
 # Never auto-allows sandbox escalations (`outside_sandbox`), network checks (`network`),
 # non-POSIX / Windows shells (`posix_non_win = False{}`), non-read-only commands (`is_read_only = False{}`),

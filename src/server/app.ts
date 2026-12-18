@@ -15,7 +15,15 @@ import { AppPreviews, isPreviewHost } from './appPreviews';
 import { appProblems, changedPreviewTarget, detectPreviewTarget, previewAddress, previewParent, previewTarget } from './previewTarget';
 import { AppPublisher } from './publish';
 import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
-import { HANDOFF_LIMITS, LEAD_SKILL_AGENT_ID, SKILL_MENU_LIMITS, STOP_HELD, nativeItemsFor, nativeOffFor } from '../shared/types';
+import {
+  HANDOFF_LIMITS,
+  LEAD_SKILL_AGENT_ID,
+  SKILL_MENU_LIMITS,
+  STOP_HELD,
+  applyConvPermissionToAgents,
+  nativeItemsFor,
+  nativeOffFor,
+} from '../shared/types';
 import { commandFiles, dropPin, takePin } from './fixedCommands';
 import { RECOMMENDED_SCRIPT_CONTENTS, materializeRecommendedScript } from './recommendedScripts';
 import { createRecommendedCliManager, isManagedCliSlug, type RecommendedCliManager } from './recommendedCliInstall';
@@ -2978,9 +2986,11 @@ export function createApp({
           if (conv.settings.steer) next.steer = true;
           else delete next.steer;
         }
-        conv.agents = agents;
+        const prevPermission = conv.settings.permission;
+        const nextAgents = b.agents ? agents : applyConvPermissionToAgents(prevPermission, next.permission, agents);
+        conv.agents = nextAgents;
         conv.settings = next;
-        confirmed = orchestrator.teamSetByHand(conv, Boolean(b.agents));
+        confirmed = orchestrator.teamSetByHand(conv, Boolean(b.agents), prevPermission);
         return save();
       },
       {

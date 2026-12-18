@@ -13,6 +13,7 @@ import {
   isApiBackend,
   isEndpointCli,
   isOpenProvider,
+  normalizeAutoTeamMemberPermission,
   normalizePlannedMemberPermission,
   parseBackendModel,
   toolKey,
@@ -668,7 +669,7 @@ function templateForLead(p: TeamPreset, library?: LibraryItem[], convPermission?
     id: p.id,
     name: p.name,
     ...(p.description ? { description: p.description } : {}),
-    ...teamForLead(p.settings, p.agents, library, convPermission),
+    ...teamForLead(p.settings, p.agents, library, convPermission, true),
   };
 }
 
@@ -678,13 +679,18 @@ function teamForLead(
   agents: AgentConfig[],
   library?: LibraryItem[],
   convPermission?: Permission,
+  forAutoTeam = false,
 ): Record<string, unknown> {
   return {
     mode: s.mode,
     ...(s.mode === 'relay' ? { maxHops: s.maxHops } : { rounds: s.rounds }),
     agents: agents.map((a) => {
       const tools = library?.length ? memberLibraryTools(a, library) : undefined;
-      const perm = convPermission ? normalizePlannedMemberPermission(convPermission, a.permission) : a.permission;
+      const perm = convPermission
+        ? forAutoTeam
+          ? normalizeAutoTeamMemberPermission(convPermission, a.permission)
+          : normalizePlannedMemberPermission(convPermission, a.permission)
+        : a.permission;
       return {
         name: a.name,
         provider: a.provider,
@@ -1121,9 +1127,11 @@ Conversation modes:
 ${MODES.map((m) => `- ${m}: ${MODE_HELP[m]}`).join('\n')}
 
 The user already chose the file permission "${settings.permission}" and ${workingDirectories(settings)}; you cannot change them.${
-    settings.permission !== 'read-only'
-      ? ` You may optionally give an individual member a stricter "permission" cap (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator${settings.permission === 'full' ? ', or "edit" on a member that should stay inside the working directory' : ''}) so non-writing roles stay read-only while still inspecting files, diffs, and app previews; omit "permission" (or set null) to inherit "${settings.permission}". You can never raise a member above "${settings.permission}".`
-      : ''
+    settings.permission === 'edit'
+      ? ' You may optionally give an individual member a stricter "permission" cap (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator) so non-writing roles stay read-only while still inspecting files, diffs, and app previews; omit "permission" (or set null) to inherit "edit". You can never raise a member above "edit".'
+      : settings.permission === 'full'
+        ? ' With "full" access, every planned member runs with full access: omit "permission" (or set null) for all members and do not cap them stricter than "full".'
+        : ''
   }${budgetForLead(conv.budgets, current?.agents, ctx.catalog)}
 
 Templates (built-in and saved by the user), in full:
@@ -1142,9 +1150,11 @@ ${STAFFING}
 ${ROLE_RULE("each member's role", guides)}
 - Member names: letters, digits, _ or - only (no spaces), unique, e.g. Researcher, Backend_Dev. A member who stays on from the current team keeps its name and coding agent, so it keeps what it learned.
 - Give "model" and "effort" (from the lists above) only when the member's work needs other than its coding agent's default.${
-    settings.permission !== 'read-only'
-      ? `\n- Give "permission" only when a member should be capped stricter than "${settings.permission}" (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator); leave it out to inherit "${settings.permission}".`
-      : ''
+    settings.permission === 'edit'
+      ? '\n- Give "permission" only when a member should be capped stricter than "edit" (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator); leave it out to inherit "edit".'
+      : settings.permission === 'full'
+        ? '\n- Leave "permission" out (or null) for every member so everyone inherits "full" access.'
+        : ''
   }
 ${guides}
 Write the reason (and for a new team its name, description and roles) in the language of the user's question. Do not use tools unless the choice depends on the files in the working directory.
@@ -1506,11 +1516,11 @@ function staffingReason(reason: string, ctx: PlannerContext, requested: AgentCon
   return adjusted ? [reason, t().planAssignmentsAdjusted].filter(Boolean).join(' ') : reason;
 }
 
-/** Normalize each member's optional permission against the conversation's ceiling. */
+/** Normalize each auto-planned member's optional permission against the conversation's ceiling (full inherits full). */
 function clampPlanAgents(agents: AgentConfig[], convPermission?: Permission): AgentConfig[] {
   if (!convPermission) return agents;
   return agents.map((a) => {
-    const perm = normalizePlannedMemberPermission(convPermission, a.permission);
+    const perm = normalizeAutoTeamMemberPermission(convPermission, a.permission);
     if (perm === a.permission) return a;
     const { permission: _old, ...rest } = a;
     return perm ? { ...rest, permission: perm } : rest;
@@ -1771,6 +1781,7 @@ export function fallbackPlan(
   lead: LeadAgentSettings,
   why: string,
   current?: PlanConversation['current'],
+  convPermission?: Permission,
 ): PlanDecision {
   const fallback: NonNullable<TeamPlan['fallback']> = { diagnostic: why };
   if (ctx.staffing) {
@@ -1791,7 +1802,7 @@ export function fallbackPlan(
   const usable = usablePresets(ctx);
   const preset =
     usable.find((p) => p.id === FALLBACK_PRESET) ?? usable[0] ?? ctx.presets.find((p) => p.id === FALLBACK_PRESET) ?? ctx.presets[0]!;
-  return { ...templateDecision(preset, 'fallback', '', ctx, lead), fallback };
+  return { ...templateDecision(preset, 'fallback', '', ctx, lead, undefined, convPermission), fallback };
 }
 
 /**
@@ -2014,9 +2025,11 @@ Conversation modes:
 ${MODES.map((m) => `- ${m}: ${MODE_HELP[m]}`).join('\n')}
 
 The file permission "${settings.permission}" and ${workingDirectories(settings)} are the user's to set; you cannot change them.${
-    settings.permission !== 'read-only'
-      ? ` You may optionally give an individual member a stricter "permission" cap (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator${settings.permission === 'full' ? ', or "edit" on a member that should stay inside the working directory' : ''}); you can never raise a member above "${settings.permission}".`
-      : ''
+    settings.permission === 'edit'
+      ? ' You may optionally give an individual member a stricter "permission" cap (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator); you can never raise a member above "edit".'
+      : settings.permission === 'full'
+        ? ' With "full" access, members default to full access: do not add a stricter "permission" cap unless the user explicitly asks to restrict a member; you can never raise a member above "full".'
+        : ''
   }${
     conv.savedCwd && conv.savedCwd !== settings.cwd
       ? ` The user has not saved that working directory yet: you are running in the one saved now, ${conv.savedCwd}.`
@@ -2038,9 +2051,11 @@ How to change the team:
 ${ROLE_RULE('a new or rewritten role', guides)}
 - Member names: letters, digits, _ or - only (no spaces), unique, e.g. Researcher, Backend_Dev. At most ${memberCount(teamLimit(ctx))}.
 - "model" and "effort": for a member who stays, leave them out to keep what it has, or give "" for its coding agent's default. For a new member, give them (from the lists above) only when its work needs other than its coding agent's default.${
-    settings.permission !== 'read-only'
-      ? `\n- "permission": for a member who stays, leave it out to keep its current cap, give "" or "${settings.permission}" to clear a cap and inherit "${settings.permission}", or give a stricter level (e.g. "read-only") to cap it. For a new member, give it only when it should be capped stricter than "${settings.permission}".`
-      : ''
+    settings.permission === 'edit'
+      ? '\n- "permission": for a member who stays, leave it out to keep its current cap, give "" or "edit" to clear a cap and inherit "edit", or give a stricter level (e.g. "read-only") to cap it. For a new member, give it only when it should be capped stricter than "edit".'
+      : settings.permission === 'full'
+        ? '\n- "permission": for a member who stays, leave it out to keep its current cap, give "" or "full" to clear a cap and inherit "full", or give a stricter level only if the user explicitly asked to restrict it. For a new member, leave it out to inherit "full" unless the user explicitly asked to restrict it.'
+        : ''
   }
 ${STAFFING}
 - When the request cannot be done this way (for example, it asks to change the file permission, or to clear a member's role, which the user does in the editor), return the team as it is and say why in the reason.

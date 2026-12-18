@@ -206,6 +206,52 @@ export function normalizePlannedMemberPermission(convPermission: Permission, pro
 }
 
 /**
+ * Normalize an optional per-member permission for an Auto Team design (`decidePlan`, `templateDecision`):
+ * when the conversation runs with `full` access, all auto-planned members inherit `full` (no automatic
+ * stricter caps that would trigger repeated approval prompts); the user may still manually cap a single
+ * member afterward. Below `full`, delegates to `normalizePlannedMemberPermission()`.
+ * Mirrors `normalize_auto_team_member_permission` in `bend/permissions.bend`.
+ */
+export function normalizeAutoTeamMemberPermission(convPermission: Permission, proposed?: Permission): Permission | undefined {
+  if (convPermission === 'full') return undefined;
+  return normalizePlannedMemberPermission(convPermission, proposed);
+}
+
+/**
+ * Resolve a member's stored permission cap when the conversation's file permission changes from
+ * `prevConvPermission` to `nextConvPermission`: transitioning into `full` clears existing member caps
+ * so every member becomes `full` (the user can still manually cap a specific member afterward); all
+ * other transitions leave the stored cap intact.
+ * Mirrors `member_permission_on_conv_change` in `bend/permissions.bend`.
+ */
+export function memberPermissionOnConvChange(
+  prevConvPermission: Permission,
+  nextConvPermission: Permission,
+  memberPermission?: Permission,
+): Permission | undefined {
+  if (nextConvPermission === 'full' && prevConvPermission !== 'full') return undefined;
+  return memberPermission;
+}
+
+/** Apply `memberPermissionOnConvChange()` across a team's agents when the conversation's permission changes. */
+export function applyConvPermissionToAgents(
+  prevConvPermission: Permission,
+  nextConvPermission: Permission,
+  agents: AgentConfig[],
+): AgentConfig[] {
+  if (nextConvPermission !== 'full' || prevConvPermission === 'full') return agents;
+  let changed = false;
+  const next = agents.map((a) => {
+    const perm = memberPermissionOnConvChange(prevConvPermission, nextConvPermission, a.permission);
+    if (perm === a.permission) return a;
+    changed = true;
+    const { permission: _old, ...rest } = a;
+    return perm ? { ...rest, permission: perm } : rest;
+  });
+  return changed ? next : agents;
+}
+
+/**
  * What happens when an agent wants to do something its permission does not cover: the user is asked
  * in the chat (`ask`, the default), the lead agent reviews it first and only what it judges
  * potentially unsafe is asked (`auto`, "Approve for me": with Edit only), or it is refused (`deny`).

@@ -334,11 +334,14 @@
             Exactly what runs without asking differs a little from one member to another: below full access
             (<b>Read-only</b>, <b>Allow file changes</b> and <b>Approve for me</b>), pure file-reading shell commands
             (such as <code>cat</code>, <code>ls</code>, <code>rg</code>, <code>head</code>, <code>tail</code>,
-            <code>find</code> and <code>sed -n '…p'</code>) run without asking—kept inside the workspace and away from
+            <code>find</code>, <code>tr</code>, single-input <code>uniq</code>, <code>sed -n '…p'</code>,
+            workspace-contained <code>cd</code>, and harmless <code>2&gt;/dev/null</code> / <code>2&gt;&amp;1</code>
+            redirections) run without asking—kept inside the workspace and away from
             protected paths when the member has no sandbox—while a member without a sandbox still asks before any other
             command, tests and builds included. You can also cap an individual member
             below the conversation’s permission in <b>Team settings</b> (for example, keeping a reviewer or evaluator
-            <b>Read-only</b> inside an <b>Allow file changes</b> or <b>Full access</b> chat); a member’s effective
+            <b>Read-only</b>; switching a conversation to <b>Full access</b> clears existing member caps so everyone runs
+            at full access, and you can still manually cap a single member afterward); a member’s effective
             permission never exceeds the conversation’s, and a read-only evaluator can still inspect teammates’ diffs and
             observe the running app preview (<code>preview_observe</code>) without write access.
           </p>

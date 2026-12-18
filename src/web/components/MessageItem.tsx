@@ -18,6 +18,7 @@ import {
   TASK_LIMITS,
   isFolderAttachment,
   isInlineImage,
+  normalizeAutoTeamMemberPermission,
   normalizePlannedMemberPermission,
   planSavable,
   type AgentConfig,
@@ -1556,7 +1557,12 @@ function PlanCard({
       )}
       <ul className="plan-members">
         {plan.agents?.map((a) => {
-          const cap = permission ? normalizePlannedMemberPermission(permission, a.permission) : a.permission;
+          const keepsManualCaps = plan.source === 'kept' || (plan.source === 'fallback' && !plan.presetId);
+          const cap = permission
+            ? keepsManualCaps
+              ? normalizePlannedMemberPermission(permission, a.permission)
+              : normalizeAutoTeamMemberPermission(permission, a.permission)
+            : a.permission;
           return (
             <li key={a.id} style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}>
               <div className="plan-member-head">
