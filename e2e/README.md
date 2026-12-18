@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 868 tests in 70 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 870 tests in 71 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -85,6 +85,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [The lead agent's help outside a team](#the-lead-agents-help-outside-a-team) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [User guide → Templates](../docs/user-guide.md#templates), [Team checks](../docs/user-guide.md#team-checks), [Automations](../docs/user-guide.md#automations), [Groups](../docs/user-guide.md#groups), [Architecture → Auto team](../docs/architecture.md#auto-team) |
 | [Automations](#automations) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [User guide → Automations](../docs/user-guide.md#automations), [Architecture → Schedules](../docs/architecture.md#schedules) |
 | [Settings](#settings) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [User guide → Signing in](../docs/user-guide.md#signing-in), [Labs](../docs/user-guide.md#labs), [Lead agent](../docs/user-guide.md#lead-member), [Open agents → Model backends](../docs/open-agents.md#model-backends) |
+| [Local Ollama](#local-ollama) | [`ollama.spec.ts`](specs/ollama.spec.ts) | 2 | [User guide → Model connections](../docs/user-guide.md#model-connections), [Open agents → Model backends](../docs/open-agents.md#model-backends) |
 | [Settings' search](#settings-search) | [`settings-search.spec.ts`](specs/settings-search.spec.ts) | 4 | [User guide → Searching Settings](../docs/user-guide.md#searching-settings) |
 | [Installing a CLI](#installing-a-cli) | [`install.spec.ts`](specs/install.spec.ts) | 5 | [User guide → Installing a CLI from Settings](../docs/user-guide.md#installing-a-cli-from-settings), [Architecture → Installing a CLI from Settings](../docs/architecture.md#installing-a-cli-from-settings) |
 | [Installing Git](#installing-git) | [`git-install.spec.ts`](specs/git-install.spec.ts) | 3 | [User guide → Git and file safety](../docs/user-guide.md#conversation-rules) |
@@ -885,6 +886,15 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | The language can be switched, and the choice is kept | — | Visiting **Teams** first shows **Three-way debate**; under **Appearance**, 繁體中文 changes the page immediately (switching to **團隊** without reload refreshes built-in templates to **三方辯論**) and a reload keeps it: the categories read 成員, 團隊, 工具, 通知, 外觀, 進階, and **Model connections** (`#/settings/backends`) is titled 模型連線, with the provider keys and custom endpoints labeled in Chinese; English changes it all back (and **Teams** refreshes back to **Three-way debate** without reload). |
 | Another CLI can be the lead agent | Codex as lead agent | The New chat page names it, the team card says "Lead member: Codex", and the lead agent's prompt went to Codex. |
 | A CLI that is not signed in shows as signed out, and its reply says why | each with a sign-in | `E2E_FAKE_SIGNED_OUT=<cli>`: its health dot and card say **Not signed in** (without the CLI's own words), with a **Sign in** button, while another CLI stays signed in; its reply carries the CLI's error. |
+
+## Local Ollama
+
+[`ollama.spec.ts`](specs/ollama.spec.ts) — exercises **Settings → Members → Model connections → Ollama (local)** offline against a local mock Ollama server (`OLLAMA_HOST`):
+
+| Test | What it checks |
+| --- | --- |
+| One-click install prompt | Shows the **Ollama (local)** fold, host memory summary, and one-click **Install Ollama** option when no Ollama daemon is running |
+| Memory check, single-flight lock, warm-up, multi-model & responsive layout | Marks oversized models as insufficient memory and disables **Connect** (both local list and custom tag input); holds warm-up to prove only one model preparation runs at a time (other **Connect** buttons disabled + HTTP 409 from `POST /api/backends/ollama/models`); confirms warm-up latency after connecting; connects a second model so both stay connected simultaneously; verifies zero horizontal overflow at 1280, 820, 390 and 320px in English and Traditional Chinese; disconnects one model while keeping the other |
 
 ## Settings' search
 

@@ -150,16 +150,18 @@ describe('guided tour', () => {
     // The tour before it had versions.
     expect(unread(parseGuide('1', null))).toEqual(ALL);
     // A topic read since counts, whatever the old version.
-    // Getting a member ready read in 59, before it told of the lead member's agent config (63): asked about again, as changed.
-    const before = parseGuide('20', guide({ seen: { agents: 59, chat: 64 } }));
+    // Getting a member ready read in 63, before it told of one-click local Ollama (71): asked about again, as changed.
+    const before = parseGuide('20', guide({ seen: { agents: 63, chat: 64 } }));
     expect(unread(before)[0]).toBe('agents');
     expect(changed(before, 'agents')).toBe(true);
     const agents = TOUR_STEPS.findIndex((s) => s.id === 'agents');
     expect(en.tour.steps[agents]!.body).toContain('Search settings');
     expect(en.tour.steps[agents]!.body).toContain('agent config');
+    expect(en.tour.steps[agents]!.body).toContain('Ollama');
     expect(zhTW.tour.steps[agents]!.body).toContain('搜尋設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('代理設定');
-    expect(unread(parseGuide('20', guide({ seen: { agents: 63, chat: 64 } })))).toEqual([
+    expect(zhTW.tour.steps[agents]!.body).toContain('Ollama');
+    expect(unread(parseGuide('20', guide({ seen: { agents: 71, chat: 64 } })))).toEqual([
       'apps',
       'team',
       'replies',
@@ -307,7 +309,7 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 70, fingerprint: '4b1b768ba515' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 71, fingerprint: '179d6a5613a1' });
   });
 
   it('offers the first-run scenario kit setup only until completed, skipped, onboarded, or a chat exists', () => {

@@ -10,6 +10,7 @@ import ./bend/generative_ui.bend as GenUi
 import ./bend/focus.bend as Focus
 import ./bend/durable.bend as Dur
 import ./bend/budget_auth.bend as BudAuth
+import ./bend/ollama.bend as Oll
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -5212,6 +5213,154 @@ def Laws.non_discovery_chat_never_tracks_lead(s, m, l):
 
 def Laws.multi_member_discovery_never_tracks_lead(d, m, l):
   match d:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+# --- 13. Local Ollama Install/Uninstall & Quick-Connect Pipeline ------------
+
+def Laws.ollama_prepare_refused_while_preparing(r, v, lim, mem):
+  {==}
+
+def Laws.ollama_prepare_refused_while_installing(r, v, lim, mem):
+  {==}
+
+def Laws.ollama_prepare_refused_while_uninstalling(r, v, lim, mem):
+  {==}
+
+def Laws.ollama_prepare_requires_runtime(v, lim, mem):
+  {==}
+
+def Laws.ollama_prepare_requires_valid_model(lim, mem):
+  {==}
+
+def Laws.ollama_prepare_respects_model_limit(mem):
+  {==}
+
+def Laws.ollama_prepare_refuses_insufficient_memory():
+  {==}
+
+def Laws.ollama_prepare_allowed_when_all_gates_pass():
+  {==}
+
+def Laws.ollama_warmup_requires_local_presence(mem, nc):
+  {==}
+
+def Laws.ollama_warmup_requires_post_pull_memory(present, nc):
+  match present:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.ollama_warmup_requires_not_cancelled(present, mem):
+  match present mem:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.ollama_commit_requires_local_presence(mem, warm, nc):
+  {==}
+
+def Laws.ollama_commit_requires_post_pull_memory(present, warm, nc):
+  match present:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.ollama_commit_requires_warmup(present, mem, nc):
+  match present mem:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.ollama_commit_requires_not_cancelled(present, mem, warm):
+  match present mem warm:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.ollama_commit_succeeds_when_all_pass():
+  {==}
+
+def Laws.ollama_never_auto_installed(op, sup):
+  match op:
+    case Oll.OpIdle{}:
+      {==}
+    case Oll.OpInstalling{}:
+      {==}
+    case Oll.OpPreparing{}:
+      {==}
+    case Oll.OpUninstalling{}:
+      {==}
+
+def Laws.ollama_install_refused_while_preparing(sup):
+  {==}
+
+def Laws.ollama_install_refused_while_installing(sup):
+  {==}
+
+def Laws.ollama_install_refused_while_uninstalling(sup):
+  {==}
+
+def Laws.ollama_install_requires_sha256(probe, nc):
+  {==}
+
+def Laws.ollama_install_requires_probe(sha, nc):
+  match sha:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.ollama_install_requires_not_cancelled(sha, probe):
+  match sha probe:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.ollama_uninstall_refused_while_busy_installing(m, inside):
+  {==}
+
+def Laws.ollama_uninstall_refused_while_busy_preparing(m, inside):
+  {==}
+
+def Laws.ollama_uninstall_refused_while_busy_uninstalling(m, inside):
+  {==}
+
+def Laws.ollama_uninstall_never_deletes_system_install(inside):
+  {==}
+
+def Laws.ollama_uninstall_never_escapes_relay_data():
+  {==}
+
+def Laws.ollama_uninstall_allowed_for_idle_managed_copy():
+  {==}
+
+def Laws.ollama_disconnect_refused_while_uninstalling(same):
+  {==}
+
+def Laws.ollama_disconnect_refused_for_preparing_model():
+  {==}
+
+def Laws.ollama_disconnect_allowed_when_idle(same):
+  match same:
     case False{}:
       {==}
     case True{}:
