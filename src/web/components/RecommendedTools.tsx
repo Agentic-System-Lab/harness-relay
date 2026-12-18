@@ -319,10 +319,15 @@ export function RecommendedTools({
                 {view.kits.map((kit) => {
                   const items = kit.items.map((id) => itemById.get(id)).filter((x): x is RecommendedToolView => Boolean(x));
                   const applicableItems = items.filter((i) => i.kind !== 'cli');
+                  const cliItems = items.filter((i) => i.kind === 'cli');
+                  const installedCliCount = cliItems.filter((i) => i.status === 'installed').length;
                   const appliedCount = applicableItems.filter((i) => i.status === 'on-demand' || i.status === 'always').length;
                   return (
                     <option key={kit.id} value={kit.id}>
-                      {r.kitOption(r.kits[kit.id].name, r.appliedCount(appliedCount, applicableItems.length))}
+                      {r.kitOption(
+                        r.kits[kit.id].name,
+                        r.appliedCount(appliedCount, applicableItems.length, installedCliCount, cliItems.length),
+                      )}
                     </option>
                   );
                 })}

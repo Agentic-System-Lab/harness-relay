@@ -85,6 +85,9 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await expect(section.locator('.kit-panel')).toContainText('KiCad CLI');
 
     // Check the Cybersecurity & AppSec kit (threat modeling, OWASP audit, hygiene sandboxed script, Socket MCP, Semgrep & Trivy CLIs).
+    await expect(kitSelect.locator('option[value="cybersecurity"]')).toHaveText(
+      /^Cybersecurity & AppSec \(0\/22 applied · \d+\/7 CLIs installed\)$/,
+    );
     await kitSelect.selectOption('cybersecurity');
     await expect(section.locator('.kit-panel')).toContainText('threat-modeling');
     await expect(section.locator('.kit-panel')).toContainText('appsec-audit');

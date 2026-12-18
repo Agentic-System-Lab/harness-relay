@@ -3834,7 +3834,8 @@ export const zhTW = {
       hint: '依照不同工作情境挑選精選技能、官方 HTTPS MCP 與內建應用程式，一鍵套用進工具庫；預設採「按需自動掛載」省下無關對話的 token。所有技能皆隨 App 離線打包且不自動升版，你也能隨時停用、編輯或像平常一樣手動客製化自己的工具。',
       safetyNote:
         '安全原則：只收錄純 Markdown 離線技能（可選無網路 SHA-256 鎖定腳本）、官方第一方 HTTPS MCP、官方本機 CLI（絕不自動安裝；一鍵安裝隔離於專用資料夾且不改動系統 PATH）與內建沙盒工具；套用後不自動升版、不覆蓋你編輯過的技能檔案。',
-      appliedCount: (applied: number, total: number) => `${applied}/${total} 已套用`,
+      appliedCount: (applied: number, total: number, clisInstalled = 0, clisTotal = 0) =>
+        clisTotal > 0 ? `${applied}/${total} 已套用 · ${clisInstalled}/${clisTotal} CLI 已安裝` : `${applied}/${total} 已套用`,
       kitPickerLabel: '選擇工作情境',
       kitOption: (name: string, count: string) => `${name}（${count}）`,
       summaryMeta: (kits: number, applied: number) => (applied ? `${kits} 組情境・已套用 ${applied} 項` : `${kits} 組情境`),

@@ -3780,7 +3780,10 @@ export const en: Messages = {
       hint: 'Pick a workflow to apply vetted offline skills, official HTTPS MCP servers, and built-in apps to your tool library. Applied items default to on-demand so they cost zero tokens on unrelated chats, never auto-upgrade, and remain fully customizable alongside your own tools.',
       safetyNote:
         'Security guarantee: only audited Markdown offline skills (with optional zero-network SHA-256 locked scripts), official first-party HTTPS MCPs, official local CLIs (never auto-installed; one-click installs stay isolated in Relay’s private folder), and built-in sandboxed apps. Never auto-upgraded and never overwrites skills you customize.',
-      appliedCount: (applied, total) => `${applied}/${total} applied`,
+      appliedCount: (applied, total, clisInstalled = 0, clisTotal = 0) =>
+        clisTotal > 0
+          ? `${applied}/${total} applied · ${clisInstalled}/${clisTotal} ${clisTotal === 1 ? 'CLI' : 'CLIs'} installed`
+          : `${applied}/${total} applied`,
       kitPickerLabel: 'Workflow scenario',
       kitOption: (name, count) => `${name} (${count})`,
       summaryMeta: (kits, applied) => (applied ? `${kits} kits · ${applied} applied` : `${kits} kits`),
