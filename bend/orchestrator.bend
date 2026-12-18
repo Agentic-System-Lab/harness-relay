@@ -25,10 +25,10 @@ def is_by_user(origin: P.MessageOrigin) -> Bool:
       False{}
 
 # What may start the team while Harness Relay has handed the chat back to the user at one of its limits
-# (`handedBack()` in src/shared/handBack.ts): the user's own messages and their automation's, never what
-# Relay sends by itself (`relayMade()`: a job's end, an automatic team-check fix, an agent's project wake, a
-# lead-written exploration prompt). Mirrors the gates in `jobEnded()`, `startQueued()`, `startAutoFix()` and
-# `wakeThread()`.
+# (`handedBack()` in src/shared/handBack.ts): ONLY the user's own messages (`OriginHuman`, `OriginUserTaskWake`),
+# NEVER an automation (`OriginScheduled`) or anything Relay sends by itself (`relayMade()`: a scheduled message,
+# a job's end, an automatic team-check fix, an agent's project wake, a lead-written exploration prompt).
+# Mirrors the gates in `scheduleBrake()`, `jobEnded()`, `startQueued()`, `startAutoFix()` and `wakeThread()`.
 def goes_on_after_hand_back(origin: P.MessageOrigin) -> Bool:
   match origin:
     case P.OriginHuman{}:
@@ -36,7 +36,7 @@ def goes_on_after_hand_back(origin: P.MessageOrigin) -> Bool:
     case P.OriginUserTaskWake{}:
       True{}
     case P.OriginScheduled{}:
-      True{}
+      False{}
     case P.OriginJobWake{}:
       False{}
     case P.OriginAutoFix{}:

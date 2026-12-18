@@ -176,10 +176,20 @@ export interface GatewayScope {
  */
 export type GatewayAsking = (ask: () => Promise<ApprovalAnswer>) => Promise<ApprovalAnswer>;
 
-/** What a call of `tier` does in a turn with `permission`, given whether the turn can ask the user. */
-export function gatewayDecision(tier: GatewayTier, permission: Permission, canAsk: boolean): 'run' | 'ask' | 'refuse' | 'outbox' {
+/**
+ * What a call of `tier` does in a turn with `permission`, given whether the turn can ask the user
+ * and whether nobody is watching (`unattended`). In an unattended run, `'act'` calls NEVER bypass
+ * approvals even under `'full'` permission: they go through `ask` (the approval card) or `refuse`.
+ */
+export function gatewayDecision(
+  tier: GatewayTier,
+  permission: Permission,
+  canAsk: boolean,
+  unattended = false,
+): 'run' | 'ask' | 'refuse' | 'outbox' {
   if (tier === 'send') return 'outbox';
-  if (tier === 'read' || permission === 'full') return 'run';
+  if (tier === 'read') return 'run';
+  if (permission === 'full' && !unattended) return 'run';
   return canAsk ? 'ask' : 'refuse';
 }
 
@@ -1022,7 +1032,7 @@ export class ToolGateway {
   ): Promise<GatewayResult> {
     const missing = tool.unavailable?.();
     if (missing) return { text: `${tool.name} cannot be used now: ${missing}`, isError: true };
-    const decision = gatewayDecision(tool.tier, ctx.permission, Boolean(ctx.ask));
+    const decision = gatewayDecision(tool.tier, ctx.permission, Boolean(ctx.ask), ctx.unattended);
     if (decision === 'refuse')
       return {
         text: `The user's settings refuse ${tool.name} in this conversation without asking; do not try it another way.`,

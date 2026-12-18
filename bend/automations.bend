@@ -228,3 +228,37 @@ def can_wake_after_job(
   Bool.and(wake_requested,
     Bool.and(Bool.not(was_stopped),
       Bool.and(Bool.not(chat_deleting), Nat.is_lt(wakes_so_far, wake_limit))))
+
+# Automation dispatch modes (`Orchestrator.trySendScheduled()`): in-chat, new chat, or fixed command only.
+type ScheduleMode is Data:
+  ModeInChat{}
+  ModeNewChat{}
+  ModeCommandOnly{}
+
+# Unified pre-dispatch conversation brake gate (`Orchestrator.scheduleBrake()`): applies equally to
+# ALL modes (in-chat, `newChat`, AND `commandOnly`) before any fixed command runs, any new chat opens,
+# or any scheduled message is posted.
+def schedule_brake_allows(
+  mode: ScheduleMode,
+  act_outdated: Bool,
+  paused: Bool,
+  stopped: Bool,
+  handed_back: Bool,
+  by_user: Bool,
+  budget_exceeded: Bool
+) -> Bool:
+  match act_outdated:
+    case True{}:
+      False{}
+    case False{}:
+      match paused:
+        case True{}:
+          False{}
+        case False{}:
+          match stopped handed_back by_user:
+            case True{} _ False{}:
+              False{}
+            case _ True{} False{}:
+              False{}
+            case _ _ _:
+              Bool.not(budget_exceeded)

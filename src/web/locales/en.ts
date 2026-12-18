@@ -5694,7 +5694,7 @@ export const en: Messages = {
         sandboxes: 'sandbox, isolation, security, permissions, bubblewrap, AppArmor, Seatbelt',
         env: 'environment variables, env, variables, PATH',
         limits:
-          'runtime limits, customize, team size, timeout, turn timeout, auto-team, auto-fix, max accounts, background jobs, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, retry, retries, model switch, fallback model, restart, resume, continue, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES',
+          'runtime limits, customize, team size, timeout, turn timeout, auto-team, auto-fix, max accounts, background jobs, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, retry, retries, model switch, fallback model, restart, resume, continue, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES, autonomous budget, soft budget, safety cap',
         handoffs: 'secrets, passwords, tokens, fixed commands, commands',
         sessions: 'work history, sessions, history, records, CLI home, home folder, AgentsView',
         publish: 'publish, deploy, hosting, cloud, database, Render, Neon, PostgreSQL',
@@ -6265,6 +6265,18 @@ export const en: Messages = {
         description:
           "How long an automation's run in its own chat may wait for your answer before you are reminded, once: in that chat, by a notification and in the inbox. Its next times are skipped while it waits. An automation that starts a new chat each time is not reminded: its next times go on in new chats. 0 turns the reminder off.",
         unit: 'hours',
+      },
+      autonomousBudgetUsd: {
+        label: 'Default USD safety cap for autonomous runs',
+        description:
+          'Cumulative USD soft limit across all members applied automatically to autonomous or scheduled runs when no explicit conversation, project, or schedule budget is set (tracked per schedule across its runs, or per conversation for other autonomous wakes). Never unbounded; raising this or setting an explicit budget resumes runs stopped by it.',
+        unit: 'USD',
+      },
+      autonomousBudgetTokens: {
+        label: 'Default token safety cap for autonomous runs',
+        description:
+          'Cumulative input + output token soft limit across all members applied automatically to autonomous or scheduled runs when no explicit conversation, project, or schedule budget is set (tracked per schedule across its runs, or per conversation for other autonomous wakes). Never unbounded.',
+        unit: 'tokens',
       },
     },
     rangeDefault: (min, max, def) => `Range ${min}–${max} · default ${def}`,

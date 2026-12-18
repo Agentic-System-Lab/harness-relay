@@ -205,6 +205,9 @@ describe('settings search: ranking', () => {
     expect(first('en', 'Silence before a turn is tried again')).toBe('limits#recovery');
     expect(first('zh-TW', '回合沒有動靜多久就重試')).toBe('limits#recovery');
     expect(first('en', 'RELAY_PAUSE_REMINDER_HOURS')).toBe('limits#automations');
+    expect(first('en', 'RELAY_AUTONOMOUS_BUDGET_USD')).toBe('limits#automations');
+    expect(first('en', 'RELAY_AUTONOMOUS_BUDGET_TOKENS')).toBe('limits#automations');
+    expect(first('zh-TW', '自主執行的預設美金安全上限')).toBe('limits#automations');
     expect(first('zh-TW', '自動化等你回答多久就提醒')).toBe('limits#automations');
     expect(first('en', 'Wait before an event is sent again')).toBe('limits#automations');
     expect(first('zh-TW', '背景工作最長時限')).toBe('limits#jobs');

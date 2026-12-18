@@ -1228,6 +1228,18 @@
                   <td>4 hours (0–168)</td>
                   <td>How long an automation's run in its own chat may wait for your answer before you are reminded, once: in that chat, by a notification and in the inbox. An automation that starts a new chat each time is not reminded: its next times go on in new chats. 0 turns the reminder off, one already set included.</td>
                 </tr>
+                <tr>
+                  <th scope="row">Default USD safety cap for autonomous runs</th>
+                  <td><code>RELAY_AUTONOMOUS_BUDGET_USD</code></td>
+                  <td>20 USD (1–100,000)</td>
+                  <td>Cumulative USD soft limit across all members applied automatically to autonomous or scheduled runs when no explicit conversation, project, or schedule budget is set (never unbounded).</td>
+                </tr>
+                <tr>
+                  <th scope="row">Default token safety cap for autonomous runs</th>
+                  <td><code>RELAY_AUTONOMOUS_BUDGET_TOKENS</code></td>
+                  <td>20,000,000 tokens (1,000–10,000,000,000)</td>
+                  <td>Cumulative input + output token soft limit across all members applied automatically to autonomous or scheduled runs when no explicit conversation, project, or schedule budget is set (never unbounded).</td>
+                </tr>
               </tbody>
             </table>
           </section>

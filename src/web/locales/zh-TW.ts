@@ -5596,7 +5596,7 @@ export const zhTW = {
         sandboxes: '沙箱, 沙盒, 隔離, 安全, 權限, sandbox, bubblewrap, AppArmor',
         env: '環境變數, 變數, 金鑰, env, PATH',
         limits:
-          '執行上限, 客製化, 團隊人數, 成員上限, 自動組隊, 回合逾時, 逾時, 自動修正, 帳號上限, 背景工作, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, 重試, 自動重試, 切換模型, 備用模型, 重新啟動, 接續, 繼續, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES',
+          '執行上限, 客製化, 團隊人數, 成員上限, 自動組隊, 回合逾時, 逾時, 自動修正, 帳號上限, 背景工作, RELAY_MAX_TEAM_AGENTS, RELAY_MAX_AUTO_TEAM_AGENTS, RELAY_TURN_TIMEOUT_MIN, RELAY_CHECK_AUTO_FIXES, RELAY_MAX_ACCOUNTS, RELAY_JOBS_PER_CHAT, RELAY_JOBS_RUNNING, RELAY_JOB_MAX_HOURS, RELAY_JOB_WAKES_IN_A_ROW, 重試, 自動重試, 切換模型, 備用模型, 重新啟動, 接續, 繼續, RELAY_TURN_RETRIES, RELAY_MODEL_SWITCHES, RELAY_RESTART_RESUMES, 自主預算, 軟預算, 安全上限',
         handoffs: '密鑰, 密碼, 秘密, 固定指令, 指令, secret, token, password',
         sessions: '工作紀錄, 紀錄, 歷史, CLI 資料夾, 家目錄, session, AgentsView, home',
         publish: '發布, 部署, 上線, 雲端, 資料庫, Render, Neon, PostgreSQL, deploy',
@@ -6164,6 +6164,18 @@ export const zhTW = {
         description:
           '自動化在它自己的對話裡等你回答時，過了這麼久會提醒你一次：在那個對話裡、用推播通知，也放進收件匣。在等你回答的期間，它的下一次都會略過。每次開新對話的自動化不會提醒：它的下一次照樣在新對話裡執行。設為 0 就不提醒。',
         unit: '小時',
+      },
+      autonomousBudgetUsd: {
+        label: '自主執行的預設美金安全上限',
+        description:
+          '當對話、專案與排程都未設定明確軟預算時，自動套用於排程與其他自主執行的所有成員累計 USD 軟上限（排程觸發時跨該排程所有執行累計；其他自主喚醒則以該對話所有成員累計）。無法關閉為無上限；調高此值或設定明確預算後，達上限交還的對話會自動解除。',
+        unit: 'USD',
+      },
+      autonomousBudgetTokens: {
+        label: '自主執行的預設 Token 安全上限',
+        description:
+          '當對話、專案與排程都未設定明確軟預算時，自動套用於排程與其他自主執行的所有成員累計 Token（輸入＋輸出）軟上限（排程觸發時跨該排程所有執行累計；其他自主喚醒則以該對話所有成員累計）。無法關閉為無上限。',
+        unit: 'tokens',
       },
     },
     rangeDefault: (min: number, max: number, def: number) => `範圍 ${min}–${max} · 預設 ${def}`,

@@ -736,9 +736,9 @@ describe('scheduled messages', () => {
     expect(refusing).toContain(`ask the user (${ASK_TOKEN}) only when no reasonable answer is possible`);
     expect(refusing).toContain('refused automatically');
     expect(buildBriefing(withSchedule('ask'), team[0]!)).not.toContain('refused automatically');
-    // Full access asks nothing, so nothing is refused.
+    // Unattended runs cap full access too, so actions outside file access are still refused automatically.
     const full = { ...withSchedule('deny'), settings: { ...conv.settings, permission: 'full' as const } };
-    expect(buildBriefing(full, team[0]!)).not.toContain('refused automatically');
+    expect(buildBriefing(full, team[0]!)).toContain('refused automatically');
   });
 
   it('are explained in a chat a schedule opened, which has no schedule of its own, and refused there only in a run nobody may be watching', () => {
@@ -751,7 +751,7 @@ describe('scheduled messages', () => {
     expect(attended).toContain('A user message marked via="schedule" was sent automatically');
     expect(attended).not.toContain('refused automatically');
     const full = { ...opened, settings: { ...conv.settings, permission: 'full' as const } };
-    expect(buildBriefing(full, team[0]!, undefined, undefined, [], {}, true)).not.toContain('refused automatically');
+    expect(buildBriefing(full, team[0]!, undefined, undefined, [], {}, true)).toContain('refused automatically');
   });
 
   it('are not mentioned in a conversation whose schedule sends them in a new chat each time', () => {
