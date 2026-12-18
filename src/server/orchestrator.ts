@@ -5776,17 +5776,24 @@ export class Orchestrator {
       taskRole: 'discovery',
     };
     this.store.create(chat);
-    this.store.moveToGroup(chat.id, groupId);
-    this.store.setTaskPurpose(chat.id, t().projectDiscoveryPurpose, 'user');
-    this.store.setTaskRole(chat.id, 'discovery');
-    const plan = options.fromPlan ? this.store.taskPlan(groupId) : undefined;
-    const opening = buildDiscoveryOpeningMessage({
-      name: group.name,
-      goal: group.task.goal,
-      ...(plan && (plan.direction || plan.assumptions?.length || plan.openQuestions?.length) ? { plan } : {}),
-      lang: currentLang(),
-    });
-    await this.send(chat.id, opening, undefined, false, undefined, { followUp: 'team' });
+    try {
+      this.store.moveToGroup(chat.id, groupId);
+      this.store.setTaskPurpose(chat.id, t().projectDiscoveryPurpose, 'user');
+      this.store.setTaskRole(chat.id, 'discovery');
+      const plan = options.fromPlan ? this.store.taskPlan(groupId) : undefined;
+      const opening = buildDiscoveryOpeningMessage({
+        name: group.name,
+        goal: group.task.goal,
+        ...(plan && (plan.direction || plan.assumptions?.length || plan.openQuestions?.length) ? { plan } : {}),
+        lang: currentLang(),
+      });
+      // Mark the auto-seeded opening with `openingSource: 'project'` so Relay-generated text and any
+      // lead-authored plan direction/assumptions/openQuestions stay `OriginSuggested{}` (never trusted as user words).
+      await this.send(chat.id, opening, undefined, false, undefined, { followUp: 'team', openingSource: 'project' });
+    } catch (err) {
+      if (!this.runs.has(chat.id)) this.store.delete(chat.id);
+      throw err;
+    }
     return chat;
   }
 
@@ -5802,7 +5809,11 @@ export class Orchestrator {
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     if (this.store.groupOf(convId) !== groupId) throw new HttpError(400, t().projectBriefWrongGroup);
     if (this.isRunning(convId)) throw new HttpError(409, t().busy);
-    const transcript = clarificationTranscript(conv.messages);
+    const known = await this.threadSecrets(conv);
+    if (group.task.root && !cwdsOf(conv.settings).includes(group.task.root)) {
+      known.push(...(await knownSecrets({ folders: [group.task.root], env: {}, saved: [] })));
+    }
+    const transcript = clarificationTranscript(conv.messages, undefined, known);
     if (!transcript.length) throw new HttpError(400, t().projectBriefEmpty);
     return this.drafts.projectBrief({ groupId, name: group.name, goal: group.task.goal, transcript }, signal);
   }
@@ -6696,6 +6707,10 @@ export class Orchestrator {
       throw err;
     }
     this.store.placeBranch(id, kind === 'topic' ? conv.id : id, kind === 'topic');
+    if (kind === 'child' && conv.taskRole && this.store.taskGroupOf(id)) {
+      this.store.setTaskRole(id, conv.taskRole);
+      chat = this.store.get(id) ?? chat;
+    }
     // A branch that joined a project with a folder works in it, its team's worktree of it with its source's work:
     // its source's team's worktree when it worked there too, else its source's folder.
     const joined = this.store.taskGroupOf(id)?.task?.root;

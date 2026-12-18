@@ -116,10 +116,11 @@ export function isPermission(v: unknown): v is Permission {
 /**
  * Whether a task's project message is held until the user approves its sender's work (`TaskMessage.held`): in a
  * project whose tasks the user reviews (`TaskReview` `manual`), every message to another task or to every task;
- * never one to the user, which is theirs already (`holds_task_message` in `bend/projects.bend`).
+ * never one to the user, which is theirs already, and never one from a discovery (requirements clarification) chat,
+ * which never enters task-review (`holds_task_message` / `task_holds_message` in `bend/projects.bend`).
  */
-export function holdsTaskMessage(review: TaskReview | undefined, toUser: boolean): boolean {
-  return review === 'manual' && !toUser;
+export function holdsTaskMessage(review: TaskReview | undefined, toUser: boolean, discovery = false): boolean {
+  return !discovery && review === 'manual' && !toUser;
 }
 
 /**
@@ -402,7 +403,8 @@ export function applyTaskOps(
   const threads = store.taskThreads(group.id);
   const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
   // In a project whose tasks the user reviews, what a task tells the other tasks waits for the user to approve its work.
-  const held = holdsTaskMessage(group.task.review, false) ? { held: true as const } : {};
+  // Discovery chats never enter task-review, so their messages are never held indefinitely.
+  const held = holdsTaskMessage(group.task.review, false, conv.taskRole === 'discovery') ? { held: true as const } : {};
   // One block applied: what its line says. Each write is whole on its own (`Store`).
   const apply = (op: Exclude<TaskOp, { kind: 'share' } | { kind: 'stray' }>): TaskPartAction => {
     if (op.kind === 'message') {

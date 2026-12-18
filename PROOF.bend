@@ -417,6 +417,9 @@ def Laws.message_to_user_never_held(m):
 def Laws.auto_review_never_holds(u):
   {==}
 
+def Laws.discovery_chat_never_holds_message(m, u):
+  {==}
+
 def Laws.held_message_never_read():
   {==}
 
@@ -566,7 +569,7 @@ def Laws.lead_never_writes_project_goal():
 def Laws.agent_reply_never_writes_project_goal():
   {==}
 
-def Laws.discovery_synthesis_draft_never_writes_project():
+def Laws.discovery_synthesis_never_writes_project_goal():
   {==}
 
 def Laws.project_folder_unreadable_unprotected(r, s, w):

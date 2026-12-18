@@ -5274,7 +5274,7 @@ export interface TaskBoard {
  * them and they start at once (`auto`), or the user starts them (`manual`).
  * In each, the user can start a chat in it or step into one at any time.
  */
-export const PROJECT_STARTS = ['review', 'clarify', 'auto', 'manual'] as const;
+export const PROJECT_STARTS = ['clarify', 'review', 'auto', 'manual'] as const;
 export type ProjectStart = (typeof PROJECT_STARTS)[number];
 
 /**

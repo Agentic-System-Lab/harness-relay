@@ -52,7 +52,7 @@ export const emptyProjectDraft: NewProjectDraft = {
   files: [],
   permission: 'auto',
   leadReview: false,
-  start: 'review',
+  start: 'clarify',
   review: 'manual',
 };
 

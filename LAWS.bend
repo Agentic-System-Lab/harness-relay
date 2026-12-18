@@ -294,6 +294,11 @@ law auto_review_never_holds:
   for u: Bool
   {Proj.holds_task_message(Proj.ReviewAuto{}, u) == False{} : Bool}
 
+law discovery_chat_never_holds_message:
+  for m: Proj.TaskReviewMode
+  for u: Bool
+  {Proj.task_holds_message(m, u, True{}) == False{} : Bool}
+
 law held_message_never_read:
   {Proj.task_message_readable(True{}) == False{} : Bool}
 
@@ -417,8 +422,8 @@ law lead_never_writes_project_goal:
 law agent_reply_never_writes_project_goal:
   {Proj.may_write_project_goal(Proj.GoalByAgentReply{}) == False{} : Bool}
 
-law discovery_synthesis_draft_never_writes_project:
-  {Proj.discovery_synthesis_writes_project(False{}) == False{} : Bool}
+law discovery_synthesis_never_writes_project_goal:
+  {Proj.may_write_project_goal(Proj.GoalByDiscoverySynthesis{}) == False{} : Bool}
 
 law project_folder_unreadable_unprotected:
   for r: Bool

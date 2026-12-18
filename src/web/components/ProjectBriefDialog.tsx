@@ -40,17 +40,22 @@ export function ProjectBriefDialog({
   const [saving, setSaving] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const reqIdRef = useRef(0);
+  const mountedRef = useRef(true);
+  const dRef = useRef(d);
+  dRef.current = d;
 
   const synthesize = useCallback(() => {
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
+    const req = ++reqIdRef.current;
     setPhase('synthesizing');
     setError('');
     api
       .synthesizeProjectBrief(group.id, convId, ac.signal)
       .then((draft) => {
-        if (ac.signal.aborted) return;
+        if (ac.signal.aborted || req !== reqIdRef.current || !mountedRef.current) return;
         setGoal(draft.goal);
         setBrief(draft.brief);
         setSummary(draft.summary);
@@ -59,24 +64,31 @@ export function ProjectBriefDialog({
         setPhase('ready');
       })
       .catch((e: Error) => {
-        if (ac.signal.aborted) return;
-        setError(d.synthesizeFailed(e.message));
+        if (ac.signal.aborted || req !== reqIdRef.current || !mountedRef.current) return;
+        setError(dRef.current.synthesizeFailed(e.message));
         setPhase('failed');
       });
-  }, [group.id, convId, d]);
+  }, [group.id, convId]);
 
   useEffect(() => {
+    mountedRef.current = true;
     synthesize();
-    return () => abortRef.current?.abort();
+    return () => {
+      mountedRef.current = false;
+      reqIdRef.current += 1;
+      abortRef.current?.abort();
+    };
   }, [synthesize]);
 
   const openManual = async () => {
     abortRef.current?.abort();
+    const req = ++reqIdRef.current;
     setError('');
     const currentBrief = await api
       .projectBrief(group.id)
       .then((r) => r.brief)
       .catch(() => '');
+    if (req !== reqIdRef.current || !mountedRef.current) return;
     const currentGoal = group.task?.goal ?? '';
     setGoal(currentGoal);
     setBrief(currentBrief);
@@ -102,16 +114,28 @@ export function ProjectBriefDialog({
         brief: trimmedBrief,
         skipAdjustmentReview: planAfter,
       });
-      if (planAfter) {
-        await api.planProject(group.id, 'review');
-      }
-      onSaved?.();
-      onClose();
-      navigate({ page: 'task', id: group.id });
     } catch (e) {
-      setError(d.saveFailed((e as Error).message));
+      if (!mountedRef.current) return;
+      setError(dRef.current.saveFailed((e as Error).message));
       setSaving(false);
+      return;
     }
+    onSaved?.();
+    if (!mountedRef.current) return;
+    setInitialGoal(trimmedGoal);
+    setInitialBrief(trimmedBrief);
+    if (planAfter) {
+      try {
+        await api.planProject(group.id, 'review');
+      } catch (e) {
+        if (!mountedRef.current) return;
+        setError(dRef.current.planFailed((e as Error).message));
+        setSaving(false);
+        return;
+      }
+    }
+    onClose();
+    navigate({ page: 'task', id: group.id });
   };
 
   return (
@@ -182,7 +206,7 @@ export function ProjectBriefDialog({
               rows={4}
               value={goal}
               maxLength={TASK_LIMITS.goalChars}
-              aria-describedby={goalId + '-help'}
+              aria-describedby={goalTooLong ? `${goalId}-help ${goalId}-error` : `${goalId}-help`}
               aria-invalid={goalTooLong || undefined}
               disabled={saving}
               onChange={(e) => {
@@ -190,6 +214,11 @@ export function ProjectBriefDialog({
                 setError('');
               }}
             />
+            {goalTooLong && (
+              <p id={goalId + '-error'} className="group-error" role="alert">
+                {d.goalTooLong(TASK_LIMITS.goalChars)}
+              </p>
+            )}
           </div>
           <div className="task-dialog-field">
             <label className="task-dialog-label" htmlFor={briefId}>
@@ -203,7 +232,7 @@ export function ProjectBriefDialog({
               rows={8}
               value={brief}
               maxLength={PROJECT_BRIEF_LIMITS.briefChars}
-              aria-describedby={briefId + '-help'}
+              aria-describedby={briefTooLong ? `${briefId}-help ${briefId}-error` : `${briefId}-help`}
               aria-invalid={briefTooLong || undefined}
               disabled={saving}
               onChange={(e) => {
@@ -211,6 +240,11 @@ export function ProjectBriefDialog({
                 setError('');
               }}
             />
+            {briefTooLong && (
+              <p id={briefId + '-error'} className="group-error" role="alert">
+                {d.briefTooLong(PROJECT_BRIEF_LIMITS.briefChars)}
+              </p>
+            )}
           </div>
           <label className="project-brief-plan-check" htmlFor={planId}>
             <input id={planId} type="checkbox" checked={planAfter} disabled={saving} onChange={(e) => setPlanAfter(e.target.checked)} />

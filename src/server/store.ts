@@ -2411,8 +2411,10 @@ export class Store {
   /** Reads the saved lossless requirements brief (`project-brief.md`) from a project's goal attachments, when present. */
   projectBriefText(groupId: string): string | undefined {
     const row = this.db
-      .prepare('SELECT data FROM project_attachments WHERE group_id = ? AND folder IS NULL AND name = ? ORDER BY rowid DESC LIMIT 1')
-      .get(groupId, PROJECT_BRIEF_FILENAME) as { data: Uint8Array } | undefined;
+      .prepare(
+        'SELECT data FROM project_attachments WHERE group_id = ? AND folder IS NULL AND name = ? AND mime_type != ? ORDER BY rowid DESC LIMIT 1',
+      )
+      .get(groupId, PROJECT_BRIEF_FILENAME, FOLDER_MIME_TYPE) as { data: Uint8Array } | undefined;
     if (!row?.data) return undefined;
     const text = Buffer.from(row.data).toString('utf8').trim();
     return text || undefined;
@@ -3270,8 +3272,8 @@ export class Store {
       if (options.brief !== undefined) {
         const trimmedBrief = options.brief.trim();
         this.db
-          .prepare('DELETE FROM project_attachments WHERE group_id = ? AND folder IS NULL AND name = ?')
-          .run(id, PROJECT_BRIEF_FILENAME);
+          .prepare('DELETE FROM project_attachments WHERE group_id = ? AND folder IS NULL AND name = ? AND mime_type != ?')
+          .run(id, PROJECT_BRIEF_FILENAME, FOLDER_MIME_TYPE);
         if (trimmedBrief) {
           const briefFile: AttachmentData = {
             name: PROJECT_BRIEF_FILENAME,
@@ -3280,7 +3282,8 @@ export class Store {
           };
           this.addStoredFiles('project', id, identifiedFiles(id, [briefFile]));
           const files = this.storedFileList('project', id);
-          if (files.length > ATTACHMENT_LIMITS.maxFiles) throw new HttpError(400, t().tooManyAttachments(ATTACHMENT_LIMITS.maxFiles));
+          const userFiles = files.filter((f) => !(f.name === PROJECT_BRIEF_FILENAME && f.mimeType !== FOLDER_MIME_TYPE));
+          if (userFiles.length > ATTACHMENT_LIMITS.maxFiles) throw new HttpError(400, t().tooManyAttachments(ATTACHMENT_LIMITS.maxFiles));
           if (files.reduce((n, f) => n + f.size, 0) > ATTACHMENT_LIMITS.maxTotalBytes) {
             throw new HttpError(413, t().attachmentsTooLarge(ATTACHMENT_LIMITS.maxTotalBytes));
           }

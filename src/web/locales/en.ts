@@ -975,6 +975,9 @@ export const en: Messages = {
       saveOnly: 'Save goal & brief',
       saving: 'Saving…',
       saveFailed: (reason: string) => `Couldn’t save: ${reason}`,
+      planFailed: (reason: string) => `Goal and brief saved, but couldn’t start task planning: ${reason}`,
+      goalTooLong: (max: number) => `Keep the project goal within ${max.toLocaleString()} characters.`,
+      briefTooLong: (max: number) => `Keep the requirements brief within ${max.toLocaleString()} characters.`,
     },
     adjustments: {
       toggle: 'Review tasks',

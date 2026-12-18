@@ -2535,7 +2535,7 @@ export function ChatView({
           />
         </Deferred>
       )}
-      {briefDialogOpen && taskGroup && (
+      {briefDialogOpen && taskGroup && conv.taskRole === 'discovery' && (
         <ProjectBriefDialog group={taskGroup} convId={conv.id} onClose={() => setBriefDialogOpen(false)} onSaved={onChanged} />
       )}
       {teamOpen && (

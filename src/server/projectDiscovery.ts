@@ -9,7 +9,7 @@ import {
 import type { OutputSchema } from './agents/types';
 import { dataAttr, dataBody } from './gateway';
 import { strictObject } from './planner';
-import { redactSecrets } from './redact';
+import { redactSecrets, redactValues } from './redact';
 
 /*
  * Requirements clarification (discovery) chats for projects:
@@ -44,7 +44,16 @@ export interface TranscriptEntry {
   text: string;
 }
 
-const cut = (s: string, max: number) => ([...s].length > max ? [...s].slice(0, max).join('') : s);
+/** Truncates `s` so its UTF-16 `.length` (matching `taskText()` and `<textarea maxLength>`) never exceeds `max`, without splitting surrogate pairs. */
+function cut(s: string, max: number): string {
+  if (s.length <= max) return s;
+  let out = '';
+  for (const ch of s) {
+    if (out.length + ch.length > max) break;
+    out += ch;
+  }
+  return out;
+}
 
 /**
  * Extracts a chronological, secret-redacted transcript of a clarification chat, keeping the opening
@@ -54,6 +63,7 @@ const cut = (s: string, max: number) => ([...s].length > max ? [...s].slice(0, m
 export function clarificationTranscript(
   messages: readonly ChatMessage[],
   maxChars: number = PROJECT_BRIEF_LIMITS.transcriptChars,
+  knownSecretValues: readonly string[] = [],
 ): TranscriptEntry[] {
   const entries: TranscriptEntry[] = [];
   for (const m of messages) {
@@ -74,7 +84,8 @@ export function clarificationTranscript(
       .join('\n\n')
       .trim();
     if (!raw) continue;
-    entries.push({ from, text: redactSecrets(raw) });
+    const redacted = knownSecretValues.length ? redactValues(redactSecrets(raw), knownSecretValues).text : redactSecrets(raw);
+    entries.push({ from, text: redacted });
   }
   if (!entries.length) return [];
 
@@ -107,7 +118,7 @@ export function clarificationTranscript(
   return [keptFirst, ...tail];
 }
 
-const BRIEF_TAGS = ['project', 'goal', 'existing_brief', 'discussion'];
+const BRIEF_TAGS = ['project', 'goal', 'existing_brief', 'discussion', 'turn'];
 
 export function buildProjectBriefPrompt(o: {
   name: string;

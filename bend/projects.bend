@@ -215,14 +215,17 @@ def write_owned_field(current: Owner, actor: Actor) -> WriteOutcome:
 def project_writes_in_root(in_project_folder: Bool) -> Bool:
   Bool.not(in_project_folder)
 
-# Who writes a project's goal: the user only (New project, Make it a project, the board's goal: the route
-# `PUT /api/groups/:id/task`). The lead member's plan and reviews and an agent's reply NEVER do (`applyTaskOps()` has no
-# goal op, and nothing else writes `task_goal`), so the Approve-for-me reviewer may read it as the user's words
+# Who writes a project's goal (and its lossless brief `project-brief.md`): the user only (New project, Make it a
+# project, the board's goal, and saving from the discovery brief dialog: the route `PUT /api/groups/:id/task`).
+# The lead member's plan and reviews, an agent's reply, and discovery synthesis (`POST .../task/clarify/synthesize`,
+# which returns a read-only draft for user confirmation) NEVER do (`applyTaskOps()` has no goal op, and nothing else
+# writes `task_goal` or `project-brief.md`), so the Approve-for-me reviewer may read the goal as the user's words
 # (`Perm.is_user_words_for_approval`).
 type GoalWriter is Data:
   GoalByUser{}
   GoalByLead{}
   GoalByAgentReply{}
+  GoalByDiscoverySynthesis{}
 
 def may_write_project_goal(writer: GoalWriter) -> Bool:
   match writer:
@@ -230,12 +233,6 @@ def may_write_project_goal(writer: GoalWriter) -> Bool:
       True{}
     case _:
       False{}
-
-# Synthesizing a clarification chat into a project goal and lossless brief (`POST .../task/clarify/synthesize`)
-# is strictly read-only: only the user's explicit save (`PUT /api/groups/:id/task`) writes `task_goal` or
-# saves `project-brief.md`.
-def discovery_synthesis_writes_project(by_user: Bool) -> Bool:
-  by_user
 
 # A project chat's member may read the project's folder below full access without asking (`projectReadDirs()`) only
 # once its run is told what to keep from it (`is_protected`: its secret files, git folders, the other chats' worktrees,
@@ -683,6 +680,15 @@ def holds_task_message(mode: TaskReviewMode, to_user: Bool) -> Bool:
       Bool.not(to_user)
     case ReviewAuto{}:
       False{}
+
+# A discovery (requirements clarification) chat never enters task-review, so a project message
+# it emits is never held waiting for task approval (`holdsTaskMessage(..., discovery = true)`).
+def task_holds_message(mode: TaskReviewMode, to_user: Bool, discovery: Bool) -> Bool:
+  match discovery:
+    case True{}:
+      False{}
+    case False{}:
+      holds_task_message(mode, to_user)
 
 # A held message is read by no task and wakes none (`held IS NULL` in `Store.taskMessagesFor()`, `taskWaiting()`,
 # `pendingTaskWake()`) until `Store.releaseTaskMessages()` sends it out.

@@ -78,10 +78,10 @@ export function TaskGroupDialog({
   const overLimit = fullGoal.length > TASK_LIMITS.goalChars;
   const [busy, setBusy] = useState(false);
   /**
-   * How it starts: the lead member plans its chats (or reviews and adjusts the chats it has), or the user manages
-   * its tasks. Always review first.
+   * How it starts: clarify requirements with the lead member first by default on an empty group
+   * (normalized to `review` when the group already holds conversations).
    */
-  const [start, setStart] = useState<ProjectStart>('review');
+  const [start, setStart] = useState<ProjectStart>('clarify');
   /** How its tasks go on once one finishes: the user reviews each one first, by default. */
   const [review, setReview] = useState<TaskReview>('manual');
   const hasExistingChats = existingChats > 0;
@@ -324,7 +324,7 @@ export function PermissionField({
   );
 }
 
-/** How a project starts (`ProjectStart`): a new or empty one's three ways, or one with tasks' two (`existing`). */
+/** How a project starts (`ProjectStart`): a new or empty one's four ways, or one with tasks' two (`existing`). */
 export function StartField({
   value,
   options,

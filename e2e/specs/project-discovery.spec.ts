@@ -18,8 +18,9 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
   await form.getByRole('textbox', { name: en.taskGroup.nameLabel }).fill('Discovery app');
   await form.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Build an internal dashboard');
   const more = form.locator('details.chat-options.more-settings');
+  await expect(more.locator('> summary')).toContainText(en.taskGroup.start.clarify.label);
   await more.locator('> summary').click();
-  await more.getByRole('radio', { name: new RegExp(en.taskGroup.start.clarify.label) }).check();
+  await expect(more.getByRole('radio', { name: new RegExp(en.taskGroup.start.clarify.label) })).toBeChecked();
   await form.getByRole('button', { name: en.taskGroup.create }).click();
 
   // Navigates straight into the read-only clarification chat with the lead member.
@@ -29,12 +30,16 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
   // Must NOT hand back for task-review even though projects default to manual task review.
   await expect(page.getByRole('button', { name: en.taskGroup.approve })).toHaveCount(0);
 
-  // Discovery bar is visible above the composer and stays clean at narrow mobile width too.
+  // Discovery bar is visible above the composer and stays clean at 320px and 390px narrow widths too.
   const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
   await expect(bar).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 740 });
-  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
-  expect(overflow).toBe(false);
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 740 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+    expect(overflow).toBe(false);
+    const box = await bar.getByRole('button', { name: en.taskGroup.discovery.finalize }).boundingBox();
+    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
+  }
   await page.setViewportSize({ width: 1280, height: 800 });
 
   // User answers a follow-up clarification turn, then clicks Finalize goal & plan tasks.
@@ -96,4 +101,42 @@ test('PlanCard displays key assumptions and open questions and lets the user piv
   await expect(page.locator('.messages')).toContainText('Should it support custom board sizes?');
   await finishedReply(page, 'Lead member');
   await expect(page.getByRole('region', { name: en.taskGroup.discovery.barLabel })).toBeVisible();
+});
+
+test('Brief synthesis failure offers Try again and Fill in myself manual fallback', async ({ page, relay }) => {
+  test.setTimeout(TURN_MS * 3);
+  const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Manual fallback project' } });
+  await relay.api(`/api/groups/${group.id}/task`, {
+    method: 'PUT',
+    body: { task: true, goal: 'Build a CLI tool e2e:brieffail', start: 'clarify' },
+  });
+  const { conversationId } = await relay.api<{ conversationId: string }>(`/api/groups/${group.id}/task/clarify`, {
+    method: 'POST',
+    body: {},
+  });
+
+  await page.goto(`${relay.base}/#/c/${conversationId}`);
+  await finishedReply(page, 'Lead member');
+
+  const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
+  await bar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+
+  await expect(dialog.getByRole('alert')).toBeVisible({ timeout: TURN_MS });
+  await expect(dialog.getByRole('button', { name: en.taskGroup.discovery.retrySynthesize })).toBeVisible();
+  await dialog.getByRole('button', { name: en.taskGroup.discovery.editManually }).click();
+
+  const goalBox = dialog.getByRole('textbox', { name: en.taskGroup.discovery.goalLabel });
+  await expect(goalBox).toHaveValue('Build a CLI tool e2e:brieffail');
+  await goalBox.fill('Build a standalone CLI tool with JSON output');
+  await dialog.getByRole('textbox', { name: en.taskGroup.discovery.briefLabel }).fill('## Constraints\n- Zero runtime dependencies');
+  await dialog.getByRole('checkbox', { name: en.taskGroup.discovery.planAfter }).uncheck();
+  await dialog.getByRole('button', { name: en.taskGroup.discovery.saveOnly }).click();
+
+  await expect(page).toHaveURL(new RegExp(`#/task/${group.id}$`), { timeout: TURN_MS });
+  await expect(page.locator('.task-goal-text')).toContainText('Build a standalone CLI tool with JSON output');
+  await expect(page.locator('.task-goal-files')).toContainText('project-brief.md');
+  const briefRes = await relay.api<{ brief: string }>(`/api/groups/${group.id}/task/brief`);
+  expect(briefRes.brief).toContain('Zero runtime dependencies');
 });

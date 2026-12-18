@@ -1048,6 +1048,9 @@ export const zhTW = {
       saveOnly: '儲存目標與規格',
       saving: '儲存中…',
       saveFailed: (reason: string) => `沒能儲存：${reason}`,
+      planFailed: (reason: string) => `目標與規格已儲存，但沒能開始規劃任務：${reason}`,
+      goalTooLong: (max: number) => `專案目標請控制在 ${max.toLocaleString()} 字以內。`,
+      briefTooLong: (max: number) => `完整需求規格請控制在 ${max.toLocaleString()} 字以內。`,
     },
     adjustments: {
       toggle: '調整任務',

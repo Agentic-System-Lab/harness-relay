@@ -582,6 +582,7 @@ test.describe('projects', () => {
     await expect(make.getByRole('button', { name: 'Make it a project' })).toBeDisabled();
     await make.getByRole('textbox').fill('Ship the v2 API');
     await expect(make.getByRole('button', { name: 'Make it a project' })).toBeEnabled();
+    await make.getByRole('radio', { name: /start the tasks myself/ }).check();
     // Each task reviewed by default: this one goes on by itself, its messages going out at once.
     const review = make.getByRole('group', { name: 'Task review' });
     await expect(review.getByRole('radio', { name: /^Notify me to review each task/ })).toBeChecked();
@@ -806,6 +807,8 @@ test.describe('projects', () => {
     await expect(create).toBeDisabled();
     await goal.fill('Ship the v2 API');
     await expect(create).toBeEnabled();
+    await dialog.locator('details.chat-options.more-settings > summary').click();
+    await dialog.getByRole('radio', { name: /start the tasks myself/ }).check();
     await create.click();
     await expect(dialog).toHaveCount(0);
     // Made a project at once, its board opened; New project starts afresh after it.
@@ -1030,7 +1033,7 @@ test.describe('projects', () => {
     const chats = (await relay.api<ConversationSummary[]>('/api/conversations')).filter((c) => c.groupId === mine);
     expect(chats.map((c) => c.title)).toEqual(['Build the game page']);
 
-    // Started at once: every chat of the plan, without a review; the next New project is for review first again.
+    // Started at once: every chat of the plan, without a review; the next New project defaults to clarify first again.
     await newProject('Snake', 'Build a snake web game e2e:plan3', /starts them/);
     await expect(page.locator('.task-map-node')).toHaveCount(3, { timeout: 30_000 });
     await showTaskList(page);
@@ -1047,7 +1050,7 @@ test.describe('projects', () => {
     await expect(plan).toHaveCount(0);
     await chooseToCreate(page, 'New project');
     await page.locator('details.chat-options.more-settings > summary').click();
-    await expect(page.getByRole('radio', { name: /I look first/ })).toBeChecked();
+    await expect(page.getByRole('radio', { name: /Clarify requirements with the lead member first/ })).toBeChecked();
 
     // No plan: why, Plan again and Not now.
     await newProject('Tetris', 'Build a tetris game e2e:planfail', /I look first/);
@@ -1324,6 +1327,8 @@ test.describe('projects', () => {
     const dialog = newProjectPage(page);
     await dialog.getByRole('textbox', { name: 'Project name' }).fill('Newest');
     await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill('Show it first');
+    await dialog.locator('details.chat-options.more-settings > summary').click();
+    await dialog.getByRole('radio', { name: /start the tasks myself/ }).check();
     await dialog.getByRole('button', { name: 'Create project' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Newest' })).toBeVisible();
     const projects = page.getByRole('group', { name: 'Projects', exact: true });
