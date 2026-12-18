@@ -1149,7 +1149,7 @@ export function allowReadOnlyCommand(input: ReadOnlyCommandCheck): boolean {
       const dir = parseReadOnlyCd(args);
       if (!dir) return false;
       // Without an OS sandbox, reject bare relative names (`cd foo`) that POSIX `CDPATH` could redirect.
-      if (dir !== '.' && dir !== '..' && !dir.startsWith('/') && !dir.startsWith('./') && !dir.startsWith('../')) return false;
+      if (dir !== '.' && dir !== '..' && !isAbsolute(dir) && !dir.startsWith('./') && !dir.startsWith('../')) return false;
       const nextCwds: CwdState[] = [];
       for (const c of cwds) {
         if (!safeUnsandboxedPath(dir, c.phys, roots, denied, false, platform)) return false;
