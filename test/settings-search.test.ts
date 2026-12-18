@@ -325,6 +325,8 @@ describe('settings search: ranking', () => {
     expect(first('zh-TW', '硬體設計與嵌入式系統')).toBe('apps#recommended-kit:hardware-design');
     expect(first('en', 'Cybersecurity & AppSec')).toBe('apps#recommended-kit:cybersecurity');
     expect(first('zh-TW', '資安防護與應用安全')).toBe('apps#recommended-kit:cybersecurity');
+    expect(first('en', 'Legal & Compliance')).toBe('apps#recommended-kit:legal-compliance');
+    expect(first('zh-TW', '法律實務與合規審查')).toBe('apps#recommended-kit:legal-compliance');
     expect(ids(searchSettings(entries.en, 'Figma'))).toContain('apps#recommended-kit:product-design');
     expect(ids(searchSettings(entries.en, 'PostHog'))).toContain('apps#recommended-kit:data-analytics');
     expect(ids(searchSettings(entries.en, 'Neon'))).toContain('apps#recommended-kit:data-analytics');
@@ -344,7 +346,13 @@ describe('settings search: ranking', () => {
     expect(ids(searchSettings(entries.en, 'Semgrep'))).toContain('apps#recommended-kit:cybersecurity');
     expect(ids(searchSettings(entries.en, 'Trivy'))).toContain('apps#recommended-kit:cybersecurity');
     expect(ids(searchSettings(entries.en, 'Socket'))).toContain('apps#recommended-kit:cybersecurity');
+    expect(ids(searchSettings(entries.en, 'Promptfoo'))).toContain('apps#recommended-kit:cybersecurity');
+    expect(ids(searchSettings(entries.en, 'Prompt Injection'))).toContain('apps#recommended-kit:cybersecurity');
     expect(ids(searchSettings(entries['zh-TW'], '資安'))).toContain('apps#recommended-kit:cybersecurity');
+    expect(ids(searchSettings(entries.en, 'GDPR'))).toContain('apps#recommended-kit:legal-compliance');
+    expect(ids(searchSettings(entries.en, 'PDPA'))).toContain('apps#recommended-kit:legal-compliance');
+    expect(ids(searchSettings(entries['zh-TW'], '個資法'))).toContain('apps#recommended-kit:legal-compliance');
+    expect(ids(searchSettings(entries['zh-TW'], '法律'))).toContain('apps#recommended-kit:legal-compliance');
     expect(ids(searchSettings(entries.en, 'Quartr'))).toContain('apps#recommended-kit:investing-research');
     expect(ids(searchSettings(entries.en, 'Meshy'))).toContain('apps#recommended-kit:game-dev');
     expect(ids(searchSettings(entries.en, '3d-retopology-uv'))).toContain('apps#recommended-kit:game-dev');

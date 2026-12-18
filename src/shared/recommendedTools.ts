@@ -32,6 +32,7 @@ export const SCENARIO_KIT_IDS: readonly ScenarioKitId[] = [
   'game-dev',
   'hardware-design',
   'cybersecurity',
+  'legal-compliance',
 ] as const;
 
 export interface RecommendedSkillSpec {
@@ -350,7 +351,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     id: 'skill:contract-redline',
     kind: 'skill',
     slug: 'contract-redline',
-    kits: ['finance-legal'],
+    kits: ['finance-legal', 'legal-compliance'],
     source: {
       repo: 'anthropics/knowledge-work-plugins',
       path: 'legal/skills/review-contract/SKILL.md',
@@ -364,7 +365,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     id: 'skill:nda-triage',
     kind: 'skill',
     slug: 'nda-triage',
-    kits: ['finance-legal'],
+    kits: ['finance-legal', 'legal-compliance'],
     source: {
       repo: 'anthropics/knowledge-work-plugins',
       path: 'legal/skills/triage-nda/SKILL.md',
@@ -788,6 +789,55 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     leadSummary:
       'Audit Terraform/OpenTofu, Kubernetes, Dockerfiles, reverse proxies, and IAM policies for least-privilege access, non-root hardened containers, network exposure, TLS, and secret isolation.',
   },
+  {
+    id: 'skill:llm-agent-security',
+    kind: 'skill',
+    slug: 'llm-agent-security',
+    kits: ['cybersecurity'],
+    leadSummary:
+      'Audit LLM apps and AI agents against OWASP LLM/Agentic risks: prompt/indirect injection boundaries, MCP & tool least privilege, confused-deputy guards, memory/RAG tenant isolation, and authorized red-team eval gates.',
+  },
+
+  // --- Kit 13: Legal & Compliance ---
+  {
+    id: 'skill:privacy-dpa-compliance',
+    kind: 'skill',
+    slug: 'privacy-dpa-compliance',
+    kits: ['legal-compliance'],
+    leadSummary:
+      'Review Privacy Policies, DPAs, sub-processor lists, cross-border transfer clauses, retention/deletion terms, and breach notice windows across GDPR, CCPA/CPRA, and PDPA (not legal advice).',
+  },
+  {
+    id: 'skill:legal-research-memo',
+    kind: 'skill',
+    slug: 'legal-research-memo',
+    kits: ['legal-compliance'],
+    leadSummary:
+      'Draft structured IRAC/CREAC legal issue-spotting memos with jurisdiction scoping, primary-vs-secondary source tagging, strict anti-hallucination citation rules, counterarguments, and counsel sign-off checks (not legal advice).',
+  },
+  {
+    id: 'skill:compliance-policy-drafting',
+    kind: 'skill',
+    slug: 'compliance-policy-drafting',
+    kits: ['legal-compliance'],
+    commandTemplate: {
+      name: 'check-legal-doc-hygiene',
+      fileName: 'check-legal-doc-hygiene.mjs',
+      command: 'node .relay-scripts/check-legal-doc-hygiene.mjs',
+      hosts: [],
+      secrets: [],
+    },
+    leadSummary:
+      'Draft and audit Terms of Service, Acceptable Use Policies, AI governance policies, and compliance SOPs with defined-term consistency, section cross-reference checks, and counsel decision callouts (not legal advice).',
+  },
+  {
+    id: 'skill:litigation-evidence-chronology',
+    kind: 'skill',
+    slug: 'litigation-evidence-chronology',
+    kits: ['legal-compliance'],
+    leadSummary:
+      'Compile verifiable date-ordered case chronologies, witness/entity maps, contradiction logs, privilege-screening flags, and claim-to-evidence matrices strictly grounded in provided records (not legal advice).',
+  },
 
   // --- Official first-party Remote HTTPS MCP Servers (live-verified DCR/no-auth, no runtime package downloads) ---
   {
@@ -878,7 +928,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'OpenAlex',
     auth: 'oauth',
     app: 'openalex',
-    kits: ['deep-research'],
+    kits: ['deep-research', 'legal-compliance'],
     leadSummary: 'Official OpenAlex OAuth MCP for querying 250M+ cross-disciplinary scholarly works, DOIs, and citation graphs.',
   },
   {
@@ -923,6 +973,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       'client-ops',
       'hr-recruiting',
       'cybersecurity',
+      'legal-compliance',
     ],
     leadSummary:
       'Official Notion OAuth MCP for workspace docs, specs, playbooks, and trackers (uses provider OAuth permissions, not outbox-gated; do not send local confidential docs there).',
@@ -981,7 +1032,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Atlassian',
     auth: 'oauth',
     app: 'atlassian',
-    kits: ['engineering', 'product-design', 'client-ops', 'cybersecurity'],
+    kits: ['engineering', 'product-design', 'client-ops', 'cybersecurity', 'legal-compliance'],
     leadSummary:
       'Official Atlassian OAuth MCP for Jira issues, Confluence docs, and Bitbucket/JSM (broad provider OAuth permissions, not outbox-gated).',
   },
@@ -1173,7 +1224,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Granola',
     auth: 'oauth',
     app: 'granola',
-    kits: ['client-ops', 'hr-recruiting'],
+    kits: ['client-ops', 'hr-recruiting', 'legal-compliance'],
     leadSummary: 'Official Granola OAuth MCP for querying meeting notes, interview notes, and call transcripts.',
   },
   {
@@ -1184,7 +1235,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Fireflies.ai',
     auth: 'oauth',
     app: 'fireflies',
-    kits: ['client-ops'],
+    kits: ['client-ops', 'legal-compliance'],
     leadSummary: 'Official Fireflies.ai OAuth MCP for searching recorded meeting transcripts and summaries.',
   },
   {
@@ -1218,7 +1269,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Airtable',
     auth: 'oauth',
     app: 'airtable',
-    kits: ['client-ops', 'data-analytics'],
+    kits: ['client-ops', 'data-analytics', 'legal-compliance'],
     leadSummary: 'Official Airtable OAuth MCP for reading and updating structured bases, trackers, and tables (not outbox-gated).',
   },
   {
@@ -1591,7 +1642,16 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'browser',
     requiresConnection: false,
-    kits: ['product-design', 'marketing-research', 'deep-research', 'investing-research', 'game-dev', 'hardware-design', 'cybersecurity'],
+    kits: [
+      'product-design',
+      'marketing-research',
+      'deep-research',
+      'investing-research',
+      'game-dev',
+      'hardware-design',
+      'cybersecurity',
+      'legal-compliance',
+    ],
     leadSummary: 'Built-in sandboxed browser for reading live web pages, articles, studies, pricing tables, and primary web sources.',
   },
   {
@@ -1609,6 +1669,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       'client-ops',
       'hr-recruiting',
       'cybersecurity',
+      'legal-compliance',
     ],
     leadSummary: 'Built-in Google Drive & Docs tools for searching files, reading Docs, and outbox-approved edits.',
   },
@@ -1617,7 +1678,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'obsidian',
     requiresConnection: true,
-    kits: ['deep-research', 'investing-research'],
+    kits: ['deep-research', 'investing-research', 'legal-compliance'],
     leadSummary: 'Built-in Obsidian vault tools for reading local notes and proposing outbox-approved note updates.',
   },
   {
@@ -1625,7 +1686,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'mail',
     requiresConnection: true,
-    kits: ['finance-legal', 'client-ops', 'hr-recruiting'],
+    kits: ['finance-legal', 'client-ops', 'hr-recruiting', 'legal-compliance'],
     leadSummary: 'Built-in Mail tools for searching threads and drafting outbox-approved emails.',
   },
   {
@@ -1633,7 +1694,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'calendar',
     requiresConnection: true,
-    kits: ['client-ops', 'hr-recruiting'],
+    kits: ['client-ops', 'hr-recruiting', 'legal-compliance'],
     leadSummary: 'Built-in Calendar tools for reading upcoming meetings and schedules.',
   },
   {
@@ -1735,7 +1796,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     docsUrl: 'https://duckdb.org/docs/installation/',
     installHint: 'brew install duckdb',
     sandboxNote: 'sandbox-ok',
-    kits: ['data-analytics', 'finance-legal', 'investing-research'],
+    kits: ['data-analytics', 'finance-legal', 'investing-research', 'legal-compliance'],
     leadSummary: 'Official DuckDB CLI for ultra-fast local SQL queries over CSV, Parquet, and JSON files completely offline.',
   },
   {
@@ -1783,7 +1844,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     docsUrl: 'https://pandoc.org/installing.html',
     installHint: 'brew install pandoc',
     sandboxNote: 'sandbox-ok',
-    kits: ['deep-research', 'product-design', 'finance-legal', 'client-ops', 'hr-recruiting'],
+    kits: ['deep-research', 'product-design', 'finance-legal', 'client-ops', 'hr-recruiting', 'legal-compliance'],
     leadSummary: 'Official Pandoc CLI for offline conversion between Markdown, DOCX, PDF, LaTeX, and slide decks.',
   },
   {
@@ -1936,9 +1997,35 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     leadSummary:
       'Official Anchore Syft CLI for generating CycloneDX and SPDX Software Bills of Materials (SBOMs) from source directories and container images.',
   },
+  {
+    id: 'cli:promptfoo',
+    kind: 'cli',
+    slug: 'promptfoo',
+    binary: 'promptfoo',
+    officialBy: 'Promptfoo',
+    docsUrl: 'https://www.promptfoo.dev/docs/red-team/quickstart/',
+    installHint: 'npm install -g promptfoo',
+    sandboxNote: 'device-or-daemon',
+    kits: ['cybersecurity'],
+    leadSummary:
+      'Official Promptfoo CLI for automated LLM/agent red-teaming, prompt-injection testing, and security eval gates on your own models and apps.',
+  },
+  {
+    id: 'cli:garak',
+    kind: 'cli',
+    slug: 'garak',
+    binary: 'garak',
+    officialBy: 'NVIDIA',
+    docsUrl: 'https://docs.garak.ai/garak/installation',
+    installHint: 'uv tool install garak',
+    sandboxNote: 'device-or-daemon',
+    kits: ['cybersecurity'],
+    leadSummary:
+      'Official NVIDIA garak LLM vulnerability scanner for probing authorized models and endpoints for prompt injection, data leakage, and safety gaps.',
+  },
 ] as const;
 
-/** Twelve scenario kits aligned with Harness Relay's AI-native workflows. */
+/** Thirteen scenario kits aligned with Harness Relay's AI-native workflows. */
 export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
   {
     id: 'engineering',
@@ -2225,6 +2312,7 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'skill:supply-chain-secret-audit',
       'skill:security-incident-response',
       'skill:cloud-iac-hardening',
+      'skill:llm-agent-security',
       'mcp:socket',
       'mcp:cloudflare-radar',
       'mcp:cloudflare-auditlogs',
@@ -2247,8 +2335,35 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'cli:gitleaks',
       'cli:osv-scanner',
       'cli:syft',
+      'cli:promptfoo',
+      'cli:garak',
       'cli:gh',
       'cli:docker',
+    ],
+  },
+  {
+    id: 'legal-compliance',
+    useCases: [],
+    items: [
+      'skill:contract-redline',
+      'skill:nda-triage',
+      'skill:privacy-dpa-compliance',
+      'skill:legal-research-memo',
+      'skill:compliance-policy-drafting',
+      'skill:litigation-evidence-chronology',
+      'mcp:notion',
+      'mcp:atlassian',
+      'mcp:granola',
+      'mcp:fireflies',
+      'mcp:airtable',
+      'mcp:openalex',
+      'relay:obsidian',
+      'relay:drive',
+      'relay:mail',
+      'relay:calendar',
+      'relay:browser',
+      'cli:pandoc',
+      'cli:duckdb',
     ],
   },
 ] as const;

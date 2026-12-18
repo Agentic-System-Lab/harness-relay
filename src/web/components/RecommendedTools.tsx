@@ -236,6 +236,11 @@ export function RecommendedTools({
     (item) => item.status === 'on-demand' || item.status === 'always' || item.status === 'needs-signin',
   );
 
+  const activeApplicableItems = activeItems.filter((item) => item.kind !== 'cli');
+  const activeAppliedCount = activeApplicableItems.filter((item) => item.status === 'on-demand' || item.status === 'always').length;
+  const activeCliItems = activeItems.filter((item) => item.kind === 'cli');
+  const activeInstalledCliCount = activeCliItems.filter((item) => item.status === 'installed').length;
+
   const totalApplied = useMemo(
     () => (view ? view.items.filter((i) => i.status === 'on-demand' || i.status === 'always').length : 0),
     [view],
@@ -316,21 +321,11 @@ export function RecommendedTools({
                   setNotice('');
                 }}
               >
-                {view.kits.map((kit) => {
-                  const items = kit.items.map((id) => itemById.get(id)).filter((x): x is RecommendedToolView => Boolean(x));
-                  const applicableItems = items.filter((i) => i.kind !== 'cli');
-                  const cliItems = items.filter((i) => i.kind === 'cli');
-                  const installedCliCount = cliItems.filter((i) => i.status === 'installed').length;
-                  const appliedCount = applicableItems.filter((i) => i.status === 'on-demand' || i.status === 'always').length;
-                  return (
-                    <option key={kit.id} value={kit.id}>
-                      {r.kitOption(
-                        r.kits[kit.id].name,
-                        r.appliedCount(appliedCount, applicableItems.length, installedCliCount, cliItems.length),
-                      )}
-                    </option>
-                  );
-                })}
+                {view.kits.map((kit) => (
+                  <option key={kit.id} value={kit.id}>
+                    {r.kits[kit.id].name}
+                  </option>
+                ))}
               </select>
             </div>
             {activeKit && (
@@ -338,6 +333,9 @@ export function RecommendedTools({
                 <div className="kit-panel-head">
                   <div className="kit-panel-copy">
                     <strong id={kitPanelTitleId}>{r.kits[activeKit.id].name}</strong>
+                    <p className="muted small kit-panel-stats">
+                      {r.appliedCount(activeAppliedCount, activeApplicableItems.length, activeInstalledCliCount, activeCliItems.length)}
+                    </p>
                     <p className="muted small">{r.kits[activeKit.id].summary}</p>
                   </div>
                   <div className="kit-panel-actions">

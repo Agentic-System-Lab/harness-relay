@@ -880,7 +880,8 @@ export type ScenarioKitId =
   | 'hr-recruiting'
   | 'game-dev'
   | 'hardware-design'
-  | 'cybersecurity';
+  | 'cybersecurity'
+  | 'legal-compliance';
 
 export type RecommendedToolKind = 'skill' | 'mcp' | 'relay' | 'cli';
 export type RecommendedToolAuth = 'none' | 'oauth' | 'connection';

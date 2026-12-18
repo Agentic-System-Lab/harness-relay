@@ -3837,7 +3837,6 @@ export const zhTW = {
       appliedCount: (applied: number, total: number, clisInstalled = 0, clisTotal = 0) =>
         clisTotal > 0 ? `${applied}/${total} 已套用 · ${clisInstalled}/${clisTotal} CLI 已安裝` : `${applied}/${total} 已套用`,
       kitPickerLabel: '選擇工作情境',
-      kitOption: (name: string, count: string) => `${name}（${count}）`,
       summaryMeta: (kits: number, applied: number) => (applied ? `${kits} 組情境・已套用 ${applied} 項` : `${kits} 組情境`),
       applyKitOnDemand: '一鍵套用此情境（按需）',
       switchKitOnDemand: '全部設為按需',
@@ -3968,7 +3967,12 @@ export const zhTW = {
         cybersecurity: {
           name: '資安防護與應用安全',
           summary:
-            '執行 STRIDE 威脅建模、OWASP／ASVS 程式碼安全稽核、供應鏈與機密憑證健檢、NIST 資安事件應變與雲端／容器安全強化——嚴格限於防禦與已授權範圍。',
+            '執行 STRIDE 威脅建模、OWASP／ASVS 程式碼安全稽核、LLM 與 AI 代理安全審查、供應鏈與機密憑證健檢、NIST 資安事件應變與雲端／容器安全強化——嚴格限於防禦與已授權範圍。',
+        },
+        'legal-compliance': {
+          name: '法律實務與合規審查',
+          summary:
+            '逐條修訂商業合約、篩檢 NDA、審查 GDPR／個資法與 DPA 條款、撰寫 IRAC 法律研究備忘錄與治理政策，以及彙整案件證據時間軸——支援全程離線（僅供輔助，非正式法律意見）。',
         },
       },
       items: {
@@ -4188,6 +4192,30 @@ export const zhTW = {
         'skill:cloud-iac-hardening': {
           name: '雲端、容器與 IaC 安全強化（cloud-iac-hardening）',
           description: '審查 Terraform／OpenTofu、Kubernetes、Dockerfile 與 IAM 權限，落實最小權限、非 root 容器、TLS 與機密隔離。',
+        },
+        'skill:llm-agent-security': {
+          name: 'LLM 與 AI 代理安全稽核（llm-agent-security）',
+          description: '依據 OWASP LLM／Agentic 風險稽核提示詞注入邊界、MCP 與工具最小權限、混淆代理人防護、RAG／記憶隔離與紅隊評測關卡。',
+        },
+        'skill:privacy-dpa-compliance': {
+          name: '隱私法規、個資與 DPA 合規審查（privacy-dpa-compliance）',
+          description:
+            '逐項審查隱私政策、DPA、次處理者、跨境傳輸、AI 資料使用限制與外洩通報時限，涵蓋 GDPR、CCPA 與個資法（非正式法律意見）。',
+        },
+        'skill:legal-research-memo': {
+          name: '法律研究與爭點分析備忘錄（legal-research-memo）',
+          description:
+            '以 IRAC／CREAC 架構撰寫附管轄法域界定、一次／二次法源標註、反幻覺引註規則與反方論點的法律備忘錄（非正式法律意見）。',
+        },
+        'skill:compliance-policy-drafting': {
+          name: '企業政策、條款與治理文件草擬（compliance-policy-drafting）',
+          description:
+            '草擬與審查服務條款、可接受使用政策、AI 治理規範與合規 SOP，檢查定義詞與條號參照，並附可選離線文件健檢腳本（非正式法律意見）。',
+        },
+        'skill:litigation-evidence-chronology': {
+          name: '案件時間軸、證據盤點與爭點對照表（litigation-evidence-chronology）',
+          description:
+            '嚴格依據原始檔案彙整可驗證的日期時間軸、證人／實體清單、矛盾與缺漏紀錄、律師保密特權標記及主張證據矩陣（非正式法律意見）。',
         },
         'mcp:context7': {
           name: 'Context7 套件文件',
@@ -4589,6 +4617,14 @@ export const zhTW = {
         'cli:syft': {
           name: 'Syft CLI（syft）',
           description: 'Anchore 官方 SBOM 產生器，離線從原始碼資料夾與容器映像產出 CycloneDX 與 SPDX 軟體物料清單。',
+        },
+        'cli:promptfoo': {
+          name: 'Promptfoo CLI（promptfoo）',
+          description: 'Promptfoo 官方開源 CLI，對自有模型與 AI 應用執行自動化 LLM／代理紅隊測試、提示詞注入評測與 CI 安全關卡。',
+        },
+        'cli:garak': {
+          name: 'NVIDIA garak CLI（garak）',
+          description: 'NVIDIA 官方 LLM 漏洞掃描工具，針對已授權的模型與端點檢測提示詞注入、資料外洩與安全防護缺口。',
         },
       },
     },

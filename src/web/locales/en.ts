@@ -3785,7 +3785,6 @@ export const en: Messages = {
           ? `${applied}/${total} applied · ${clisInstalled}/${clisTotal} ${clisTotal === 1 ? 'CLI' : 'CLIs'} installed`
           : `${applied}/${total} applied`,
       kitPickerLabel: 'Workflow scenario',
-      kitOption: (name, count) => `${name} (${count})`,
       summaryMeta: (kits, applied) => (applied ? `${kits} kits · ${applied} applied` : `${kits} kits`),
       applyKitOnDemand: 'Apply kit (on-demand)',
       switchKitOnDemand: 'Set all to on-demand',
@@ -3926,7 +3925,12 @@ export const en: Messages = {
         cybersecurity: {
           name: 'Cybersecurity & AppSec',
           summary:
-            'Run STRIDE threat models, OWASP/ASVS code audits, supply-chain & secret hygiene checks, NIST incident response, and cloud/container hardening—strictly defensive and authorization-scoped.',
+            'Run STRIDE threat models, OWASP/ASVS code audits, LLM & AI agent security reviews, supply-chain & secret hygiene checks, NIST incident response, and cloud/container hardening—strictly defensive and authorization-scoped.',
+        },
+        'legal-compliance': {
+          name: 'Legal & Compliance',
+          summary:
+            'Redline contracts, screen NDAs, audit GDPR/PDPA & DPA clauses, draft IRAC legal research memos and governance policies, and build verifiable case chronologies—works offline (not legal advice).',
         },
       },
       items: {
@@ -4194,6 +4198,31 @@ export const en: Messages = {
           name: 'Cloud, container & IaC hardening (cloud-iac-hardening)',
           description:
             'Audit Terraform/OpenTofu, Kubernetes, Dockerfiles, and IAM policies for least privilege, non-root containers, TLS, and secret isolation.',
+        },
+        'skill:llm-agent-security': {
+          name: 'LLM & AI agent security audit (llm-agent-security)',
+          description:
+            'Audit OWASP LLM/Agentic risks: prompt/indirect injection boundaries, MCP & tool least privilege, confused-deputy guards, RAG/memory isolation, and red-team eval gates.',
+        },
+        'skill:privacy-dpa-compliance': {
+          name: 'Privacy, GDPR/PDPA & DPA review (privacy-dpa-compliance)',
+          description:
+            'Audit Privacy Policies, DPAs, sub-processors, cross-border transfers, AI/ML data restrictions, and breach notice windows (not legal advice).',
+        },
+        'skill:legal-research-memo': {
+          name: 'Legal research & issue-spotting memo (legal-research-memo)',
+          description:
+            'Draft IRAC/CREAC legal research memos with explicit jurisdiction scoping, primary-vs-secondary tags, anti-hallucination citation rules, and counterarguments (not legal advice).',
+        },
+        'skill:compliance-policy-drafting': {
+          name: 'Policy, ToS & governance drafting (compliance-policy-drafting)',
+          description:
+            'Draft and review Terms of Service, Acceptable Use Policies, AI governance policies, and SOPs with defined-term checks and optional offline doc-hygiene script (not legal advice).',
+        },
+        'skill:litigation-evidence-chronology': {
+          name: 'Case chronology & evidence matrix (litigation-evidence-chronology)',
+          description:
+            'Build verifiable date-ordered case timelines, witness/entity maps, contradiction logs, privilege flags, and claim-to-evidence matrices strictly from source records (not legal advice).',
         },
         'mcp:context7': {
           name: 'Context7 Library Docs',
@@ -4646,6 +4675,16 @@ export const en: Messages = {
           name: 'Syft CLI (syft)',
           description:
             'Official Anchore CLI for generating CycloneDX and SPDX Software Bills of Materials (SBOMs) from source folders and container images offline.',
+        },
+        'cli:promptfoo': {
+          name: 'Promptfoo CLI (promptfoo)',
+          description:
+            'Official open-source CLI for automated LLM/agent red-teaming, prompt-injection testing, and CI security eval gates on your own models and apps.',
+        },
+        'cli:garak': {
+          name: 'NVIDIA garak CLI (garak)',
+          description:
+            'Official NVIDIA LLM vulnerability scanner for probing authorized models and endpoints for prompt injection, data leakage, and safety gaps.',
         },
       },
     },

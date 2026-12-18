@@ -26,7 +26,7 @@ const kitsSection = (html: string) => {
 };
 
 describe("the landing page's scenario kits showcase", () => {
-  it('sits right above Use cases, with all twelve kits and every single tool rendered in both languages', () => {
+  it('sits right above Use cases, with all thirteen kits and every single tool rendered in both languages', () => {
     for (const { file, lang, loc } of PAGES) {
       const html = read(file);
       expect(html.indexOf('id="ai-native"'), file).toBeLessThan(html.indexOf('id="kits"'));

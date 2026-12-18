@@ -101,6 +101,12 @@ describe('curated recommendation catalog security audit', () => {
           'Defensive authorization & responsible handling',
         );
       }
+      if (spec.kits.includes('legal-compliance')) {
+        expect(content, `missing confidentiality guard on ${spec.slug}`).toContain('Confidentiality & local-model guard');
+        if (!spec.kits.includes('finance-legal')) {
+          expect(content, `missing legal disclaimer guard on ${spec.slug}`).toContain('Not Legal Advice & Counsel Sign-Off');
+        }
+      }
       if (spec.source) {
         expect(['MIT', 'Apache-2.0']).toContain(spec.source.license);
         expect(content, `missing attribution for ${spec.slug}`).toContain(spec.source.repo);
@@ -112,8 +118,8 @@ describe('curated recommendation catalog security audit', () => {
     // No orphaned bundled skill contents outside the static catalog.
     expect(Object.keys(RECOMMENDED_SKILL_CONTENTS).sort()).toEqual(skillSpecs.map((s) => s.slug).sort());
     expect(SCENARIO_KIT_IDS).toEqual(SCENARIO_KITS.map((k) => k.id));
-    expect(SCENARIO_KITS).toHaveLength(12);
-    expect(skillSpecs.length).toBe(54);
+    expect(SCENARIO_KITS).toHaveLength(13);
+    expect(skillSpecs.length).toBe(59);
   });
 
   it('audits all recommended MCP servers for official first-party HTTPS endpoints and OAuth registration', () => {
@@ -135,7 +141,7 @@ describe('curated recommendation catalog security audit', () => {
 
   it('audits all recommended official CLIs and bundled offline pinned script templates for zero security hazards', () => {
     const cliSpecs = RECOMMENDED_TOOLS.filter((item) => item.kind === 'cli');
-    expect(cliSpecs.length).toBe(23);
+    expect(cliSpecs.length).toBe(25);
     for (const spec of cliSpecs) {
       expect(spec.binary).toMatch(/^[a-z0-9][a-z0-9._-]{0,40}$/i);
       const parsed = new URL(spec.docsUrl);
@@ -146,7 +152,7 @@ describe('curated recommendation catalog security audit', () => {
     }
 
     const scriptedSkills = RECOMMENDED_TOOLS.filter((item) => item.kind === 'skill' && item.commandTemplate);
-    expect(scriptedSkills.length).toBe(6);
+    expect(scriptedSkills.length).toBe(7);
     const forbiddenScriptPatterns = [/child_process/, /\bfetch\s*\(/, /node:http/, /node:https/, /node:net/, /\beval\s*\(/, /new Function/];
     for (const spec of scriptedSkills) {
       if (spec.kind !== 'skill' || !spec.commandTemplate) continue;
@@ -1877,5 +1883,48 @@ describe('HTTP API routes for tool recommendations', () => {
     } finally {
       db.close();
     }
+  });
+
+  it('runs the bundled check-legal-doc-hygiene.mjs script offline, catches draft issues, skips symlinks, and passes clean docs', () => {
+    const repo = mkTmp();
+    const mat = materializeRecommendedScript('check-legal-doc-hygiene.mjs', repo);
+    expect(mat.created).toBe(true);
+
+    writeFileSync(
+      join(repo, 'msa.md'),
+      [
+        '# Master Services Agreement',
+        '## 1.1 Definitions',
+        'Agreement between {{CLIENT_NAME}} and [COMPANY NAME].',
+        '## 1.1 Duplicate Heading',
+        'See Section 9.9 for indemnity caps. NOTE TO COUNSEL: verify cap.',
+        'Signed on ____.',
+      ].join('\n'),
+      'utf8',
+    );
+    const outside = mkTmp();
+    const outsideDoc = join(outside, 'secret-draft.md');
+    writeFileSync(outsideDoc, 'TODO: should never be scanned via symlink\n', 'utf8');
+    symlinkSync(outsideDoc, join(repo, 'linked.md'));
+
+    const out = execFileSync(process.execPath, [mat.scriptPath, repo], { encoding: 'utf8' });
+    expect(out).toContain('Offline Legal Document Hygiene Report');
+    expect(out).toContain('Mustache template placeholder');
+    expect(out).toContain('Bracketed placeholder');
+    expect(out).toContain('Blank fill-in line');
+    expect(out).toContain('Stray internal drafting marker: NOTE TO COUNSEL');
+    expect(out).toContain('Duplicate numbered section heading "1.1"');
+    expect(out).toContain('Possible dangling cross-reference "Section 9.9"');
+    expect(out).not.toContain('linked.md');
+
+    // Clean legal doc passed via stdin passes cleanly.
+    const cleanDir = mkTmp();
+    writeFileSync(
+      join(cleanDir, 'policy.md'),
+      ['# Acceptable Use Policy', '## 1.1 Scope', 'This policy applies as described in Section 1.1.'].join('\n'),
+      'utf8',
+    );
+    const cleanOut = execFileSync(process.execPath, [mat.scriptPath], { input: `${cleanDir}\n`, encoding: 'utf8' });
+    expect(cleanOut).toContain('OK: No unreplaced placeholders');
   });
 });
