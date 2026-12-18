@@ -2049,7 +2049,7 @@ html:not(.js) .cases-toggle {
 }
 
 /* Scenario tool kits: interactive Settings → Tools → Recommended scenario kits showcase on the
-   landing page's warm stone stage, with eleven workflow kits and a live on-demand preview toggle. */
+   landing page's warm stone stage, with twelve workflow kits and a live on-demand preview toggle. */
 .kits-stage {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -3584,7 +3584,7 @@ html:not(.js) .kit-apply {
     gap: 16px;
   }
 
-  /* A sideways strip of eleven kits does not fit a phone: pick one from a dropdown instead.
+  /* A sideways strip of twelve kits does not fit a phone: pick one from a dropdown instead.
      The rail stays in the page for wide screens only. */
   .js .kits-rail {
     display: none;

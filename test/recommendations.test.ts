@@ -1794,28 +1794,88 @@ describe('HTTP API routes for tool recommendations', () => {
     expect(mat.created).toBe(true);
 
     const fakeSecret = ['AK', 'IA', '0123456789ABCDEF'].join('');
-    writeFileSync(join(repo, 'config.ts'), `export const key = "${fakeSecret}";\n`, 'utf8');
+    const fakeDbPass = ['s3cr3t', 'P@ss99'].join('');
+    const pemHeader = ['-----BEGIN ', 'PRIVATE KEY-----'].join('');
+    writeFileSync(
+      join(repo, 'config.ts'),
+      `export const key = "${fakeSecret}";\nexport const db = "postgresql://admin:${fakeDbPass}@db.internal/app";\nexport const pem = "${pemHeader}";\n`,
+      'utf8',
+    );
     writeFileSync(join(repo, '.env'), 'API_KEY=placeholder\n', 'utf8');
+    writeFileSync(join(repo, '.env.local'), 'LOCAL=1\n', 'utf8');
+    writeFileSync(join(repo, '.env.production'), 'PROD=1\n', 'utf8');
+    // Ignoring only .env.local must NOT suppress .env or .env.production.
+    writeFileSync(join(repo, '.gitignore'), '.env.local\n', 'utf8');
     mkdirSync(join(repo, '.github', 'workflows'), { recursive: true });
     writeFileSync(
       join(repo, '.github', 'workflows', 'ci.yml'),
       'permissions: write-all\njobs:\n  build:\n    steps:\n      - uses: actions/checkout@v4\n',
       'utf8',
     );
-    writeFileSync(join(repo, 'Dockerfile'), 'FROM node:latest\nCMD ["node", "index.js"]\n', 'utf8');
+    writeFileSync(
+      join(repo, 'Dockerfile'),
+      'FROM --platform=linux/amd64 node:24-slim AS builder\nUSER node\nFROM node:latest\nUSER node\nUSER root\nCMD ["node", "index.js"]\n',
+      'utf8',
+    );
     writeFileSync(join(repo, 'package.json'), JSON.stringify({ dependencies: { foo: '*' } }), 'utf8');
+    // Symlinked secret file outside the repo must be skipped.
+    const outside = mkTmp();
+    const outsideFile = join(outside, 'leaked.ts');
+    writeFileSync(outsideFile, `export const k = "${['ghp', '_'].join('')}${'A'.repeat(36)}";\n`, 'utf8');
+    symlinkSync(outsideFile, join(repo, 'linked.ts'));
 
     const out = execFileSync(process.execPath, [mat.scriptPath, repo], { encoding: 'utf8' });
     expect(out).toContain('Offline Security Hygiene Audit Report');
     expect(out).toContain('CRITICAL');
     expect(out).toContain('AWS Access Key ID');
+    expect(out).toContain('Inline Credential URI');
+    expect(out).toContain('[PEM header redacted]');
     expect(out).toContain('redacted]');
     expect(out).not.toContain(fakeSecret);
+    expect(out).not.toContain(fakeDbPass);
+    expect(out).not.toContain('linked.ts');
     expect(out).toContain('permissions: write-all');
     expect(out).toContain('actions/checkout@v4');
     expect(out).toContain(':latest');
-    expect(out).toContain('no non-root USER');
+    expect(out).toContain('final stage has no non-root USER');
     expect(out).toContain('Sensitive file present (.env)');
+    expect(out).toContain('Sensitive file present (.env.production)');
+    expect(out).not.toContain('Sensitive file present (.env.local)');
     expect(out).toContain('Risky dependencies version spec for foo: *');
+
+    // Clean repo passed via stdin (no argv[2]) reports OK, and .env* with negation works accurately.
+    const cleanRepo = mkTmp();
+    writeFileSync(join(cleanRepo, 'index.ts'), 'export const ok = true;\n', 'utf8');
+    writeFileSync(join(cleanRepo, 'Dockerfile'), 'FROM node:24-slim\nUSER node\nCMD ["node", "index.js"]\n', 'utf8');
+    writeFileSync(join(cleanRepo, '.gitignore'), '.env*\n', 'utf8');
+    writeFileSync(join(cleanRepo, '.env.production'), 'SAFE=1\n', 'utf8');
+    const cleanOut = execFileSync(process.execPath, [mat.scriptPath], { input: `${cleanRepo}\n`, encoding: 'utf8' });
+    expect(cleanOut).toContain('OK: No hardcoded secret patterns');
+
+    // Negation rule (!.env.production) re-flags .env.production.
+    writeFileSync(join(cleanRepo, '.gitignore'), '.env*\n!.env.production\n', 'utf8');
+    const negatedOut = execFileSync(process.execPath, [mat.scriptPath, cleanRepo], { encoding: 'utf8' });
+    expect(negatedOut).toContain('Sensitive file present (.env.production)');
+  });
+
+  it('registers and applies hyphenated cybersecurity APP_SERVERS keys (cloudflare-radar, cloudflare-auditlogs) cleanly', () => {
+    const dataDir = mkTmp();
+    const db = openDatabase(':memory:');
+    try {
+      const lib = new ToolLibrary(db, undefined, dataDir);
+      const res = lib.applyRecommendations({
+        itemIds: ['mcp:cloudflare-radar', 'mcp:cloudflare-auditlogs', 'mcp:socket', 'mcp:chainguard'],
+        mode: 'on-demand',
+      });
+      expect(res.applied).toEqual(['mcp:cloudflare-radar', 'mcp:cloudflare-auditlogs', 'mcp:socket', 'mcp:chainguard']);
+      expect(lib.ensureApp('cloudflare-radar')).toBe('cloudflare-radar');
+      expect(lib.ensureApp('cloudflare-auditlogs')).toBe('cloudflare-auditlogs');
+      const view = lib.recommendationsView();
+      for (const id of ['mcp:cloudflare-radar', 'mcp:cloudflare-auditlogs', 'mcp:socket', 'mcp:chainguard']) {
+        expect(view.items.find((i) => i.id === id)?.status).toBe('needs-signin');
+      }
+    } finally {
+      db.close();
+    }
   });
 });

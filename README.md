@@ -35,7 +35,7 @@ For each task or question, a lead agent picks a team from your templates (or ada
 
 ## Use cases
 
-Building with AI goes beyond code. These twelve real runs span all eleven curated scenario tool kits—engineering, product design, data & BI, investing, finance & legal, client ops, marketing, deep research, HR, game dev and hardware. Each example has a recording of the real run, with chapters, on the [website](https://harnessrelay.app/use-cases/).
+Building with AI goes beyond code. These twelve real runs span eleven of the twelve curated scenario tool kits—engineering, product design, data & BI, investing, finance & legal, client ops, marketing, deep research, HR, game dev and hardware. Each example has a recording of the real run, with chapters, on the [website](https://harnessrelay.app/use-cases/).
 
 - **[Split a release into a multi-task project](https://harnessrelay.app/use-cases/#ship-a-project)**: apply the Engineering & Shipping kit on-demand from the New project banner, let the lead member plan dependent subtasks on the Task Map, and watch parallel worktrees message downstream tasks and share deliverables into one project folder.
 - **[Build a live prototype, then point at what to fix](https://harnessrelay.app/use-cases/#prototype-a-screen)**: attach three sign-up screenshots, preview and apply Auto Team’s recommended Product Specs & Prototyping skills on-demand, build a live HTML prototype in App Preview, and watch it auto-refresh after tagging a button with Point & ask.

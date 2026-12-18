@@ -572,7 +572,7 @@ if (fabFiles.length) {
 // Harness Relay bundled offline fixed command (zero dependencies, no network).
 // Usage: pass a project folder path as argument or stdin (defaults to current working directory).
 // Never echoes raw secret values: only reports file:line, rule name, and a safe masked fingerprint.
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, extname, join, relative, resolve } from 'node:path';
 
 const SKIP_DIRS = new Set([
@@ -638,9 +638,33 @@ function maskMatch(value, ruleName) {
   return \`\${prefix}...[len=\${s.length}, redacted]\`;
 }
 
+function isEnvIgnored(lowerName, gitignoreText) {
+  if (!lowerName.startsWith('.env') || !gitignoreText) return false;
+  let ignored = false;
+  for (const raw of gitignoreText.split(/\\r?\\n/)) {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const negated = trimmed.startsWith('!');
+    const pat = (negated ? trimmed.slice(1) : trimmed).replace(/^(?:\\*\\*\\/|\\/)+/, '').toLowerCase();
+    const matched = pat === lowerName || pat === '.env*' || (lowerName.startsWith('.env.') && pat === '.env.*');
+    if (matched) ignored = !negated;
+  }
+  return ignored;
+}
+
+let truncated = false;
 function walk(dir, out = []) {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    if (out.length >= MAX_FILES) break;
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (out.length >= MAX_FILES) {
+      truncated = true;
+      break;
+    }
     if (entry.isSymbolicLink()) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
@@ -652,11 +676,20 @@ function walk(dir, out = []) {
   return out;
 }
 
-const stdinText = !process.stdin.isTTY ? readFileSync(0, 'utf8').trim() : '';
-const arg = process.argv[2] ?? stdinText.split(/\\r?\\n/).find(Boolean);
+let arg = process.argv[2];
+if (!arg && !process.stdin.isTTY) {
+  try {
+    arg = readFileSync(0, 'utf8')
+      .split(/\\r?\\n/)
+      .map((s) => s.trim())
+      .find(Boolean);
+  } catch {
+    arg = undefined;
+  }
+}
 const target = arg ? resolve(arg) : process.cwd();
-const rootStat = statSync(target, { throwIfNoEntry: false });
-if (!rootStat || !rootStat.isDirectory()) {
+const rootStat = lstatSync(target, { throwIfNoEntry: false });
+if (!rootStat || rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
   console.log(\`MISSING or non-directory target: \${target}\`);
   process.exit(0);
 }
@@ -664,8 +697,16 @@ if (!rootStat || !rootStat.isDirectory()) {
 const files = walk(target);
 const findings = [];
 
-const gitignorePath = join(target, '.gitignore');
-const gitignoreText = statSync(gitignorePath, { throwIfNoEntry: false })?.isFile() ? readFileSync(gitignorePath, 'utf8') : '';
+let gitignoreText = '';
+try {
+  const gitignorePath = join(target, '.gitignore');
+  const giStat = lstatSync(gitignorePath, { throwIfNoEntry: false });
+  if (giStat && !giStat.isSymbolicLink() && giStat.isFile() && giStat.size <= MAX_SCAN_BYTES) {
+    gitignoreText = readFileSync(gitignorePath, 'utf8');
+  }
+} catch {
+  gitignoreText = '';
+}
 
 for (const file of files) {
   const rel = relative(target, file);
@@ -674,8 +715,7 @@ for (const file of files) {
   const ext = extname(file).toLowerCase();
 
   if (SENSITIVE_FILES.has(lowerName) || SENSITIVE_EXTS.has(ext)) {
-    const ignored = lowerName.startsWith('.env') && /(^|\\n)\\s*\\.env\\b/.test(gitignoreText);
-    if (!ignored) {
+    if (!isEnvIgnored(lowerName, gitignoreText)) {
       findings.push({
         severity: 'HIGH',
         category: 'sensitive-file',
@@ -686,8 +726,8 @@ for (const file of files) {
   }
 
   if (BINARY_EXTS.has(ext)) continue;
-  const st = statSync(file, { throwIfNoEntry: false });
-  if (!st || st.size === 0 || st.size > MAX_SCAN_BYTES) continue;
+  const st = lstatSync(file, { throwIfNoEntry: false });
+  if (!st || st.isSymbolicLink() || !st.isFile() || st.size === 0 || st.size > MAX_SCAN_BYTES) continue;
 
   let text;
   try {
@@ -741,14 +781,20 @@ for (const file of files) {
     let hasUser = false;
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      if (/^\\s*USER\\s+(?!root\\b|0\\b)\\S+/i.test(line)) hasUser = true;
-      if (/^\\s*FROM\\s+\\S+:latest\\b/i.test(line)) {
-        findings.push({
-          severity: 'MEDIUM',
-          category: 'container-hygiene',
-          where: \`\${rel}:\${i + 1}\`,
-          detail: 'Dockerfile uses mutable :latest base image tag (pin version or @sha256 digest).',
-        });
+      if (/^\\s*FROM\\b/i.test(line)) {
+        hasUser = false;
+        if (/^\\s*FROM\\s+(?:--\\S+\\s+)*\\S+:latest\\b/i.test(line)) {
+          findings.push({
+            severity: 'MEDIUM',
+            category: 'container-hygiene',
+            where: \`\${rel}:\${i + 1}\`,
+            detail: 'Dockerfile uses mutable :latest base image tag (pin version or @sha256 digest).',
+          });
+        }
+      } else if (/^\\s*USER\\s+(?:root|0)(?::|\\s|$)/i.test(line)) {
+        hasUser = false;
+      } else if (/^\\s*USER\\s+\\S+/i.test(line)) {
+        hasUser = true;
       }
     }
     if (!hasUser) {
@@ -756,7 +802,7 @@ for (const file of files) {
         severity: 'MEDIUM',
         category: 'container-hygiene',
         where: rel,
-        detail: 'Dockerfile has no non-root USER instruction.',
+        detail: 'Dockerfile final stage has no non-root USER instruction.',
       });
     }
   }
@@ -790,7 +836,7 @@ findings.sort((a, b) => order[a.severity] - order[b.severity] || a.where.localeC
 
 console.log('Offline Security Hygiene Audit Report');
 console.log('-------------------------------------');
-console.log(\`Scanned \${files.length} file(s) in \${target}\`);
+console.log(\`Scanned \${files.length} file(s)\${truncated ? \` (capped at \${MAX_FILES} files)\` : ''} in \${target}\`);
 if (!findings.length) {
   console.log('OK: No hardcoded secret patterns, unpinned workflow actions, or basic hygiene issues detected.');
   process.exit(0);
