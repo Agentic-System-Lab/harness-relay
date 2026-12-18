@@ -1081,6 +1081,11 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE conversations ADD COLUMN task_role TEXT;`,
   // 82: whether a discovery chat's default lead member automatically follows `settings.lead` (`conversation_agents.follows_lead`, 1/0/NULL).
   `ALTER TABLE conversation_agents ADD COLUMN follows_lead INTEGER;`,
+  // 83: snapshot unattended provenance on agent-sent project messages (`task_messages.from_unattended`,
+  // `task_messages.from_refuse_approvals`) so cross-thread wakes propagate unattended restrictions and
+  // schedule budget attribution instead of escaping into interactive/full-access sibling threads.
+  `ALTER TABLE task_messages ADD COLUMN from_unattended TEXT;
+  ALTER TABLE task_messages ADD COLUMN from_refuse_approvals INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 /**

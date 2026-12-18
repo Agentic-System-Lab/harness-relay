@@ -4890,7 +4890,7 @@ describe("the user's Stop", () => {
     expect(calls).toEqual([]);
   });
 
-  it("opens an automation's new chat on Run once now while the user's Stop holds the chat it belongs to, which still waits for them", async () => {
+  it("holds an automation's automatic newChat tick while Stop holds its chat, while explicit Run once now still opens it", async () => {
     const o = orchestratorWith();
     const conv = solo();
     conv.schedule = automation({ repeat: { kind: 'manual' }, hook: undefined, newChat: true });
@@ -4898,15 +4898,19 @@ describe("the user's Stop", () => {
     const live = store.get(conv.id)!;
     live.heldByStop = true;
     store.saveHeldByStop(live);
-    // Its own time, and the user's Run once now: each a chat of its own, which no Stop holds.
-    for (const opts of [{ retries: true }, { byUser: true }]) {
-      const sent = await withLang('en', () => o.sendScheduled(conv.id, Date.now(), opts));
-      expect(sent, JSON.stringify(opts)).toMatchObject({ result: 'sent', chatId: expect.any(String) });
-      const chatId = (sent as { chatId: string }).chatId;
-      await finish(chatId);
-      expect(store.get(chatId)!.heldByStop).toBeUndefined();
-    }
-    expect(calls).toHaveLength(2);
+    const chatsBefore = store.list(() => false).length;
+    // Automatic tick respects the source chat's Stop brake and creates no new chat.
+    const autoSent = await withLang('en', () => o.sendScheduled(conv.id, Date.now(), { retries: true }));
+    expect(autoSent).toEqual({ result: 'held', reason: 'you pressed Stop, and the chat waits for you to go on' });
+    expect(store.list(() => false)).toHaveLength(chatsBefore);
+    expect(calls).toHaveLength(0);
+    // Explicit user Run once now is their own act: it opens the new chat while leaving the source chat held.
+    const userSent = await withLang('en', () => o.sendScheduled(conv.id, Date.now(), { byUser: true }));
+    expect(userSent).toMatchObject({ result: 'sent', chatId: expect.any(String) });
+    const chatId = (userSent as { chatId: string }).chatId;
+    await finish(chatId);
+    expect(store.get(chatId)!.heldByStop).toBeUndefined();
+    expect(calls).toHaveLength(1);
     expect(store.get(conv.id)!.heldByStop).toBe(true);
   });
 
@@ -5478,7 +5482,7 @@ describe("the user's Stop", () => {
     await finish(conv.id);
   });
 
-  it("runs an automation's fixed command alone while the user's Stop holds the chat, as while the chat waits for their answer", async () => {
+  it("holds an automation's fixed command alone while paused or held by Stop, while explicit Run once now runs past Stop", async () => {
     const o = orchestratorWith();
     const conv = solo();
     conv.schedule = automation({ repeat: { kind: 'manual' }, hook: undefined, command: 'cmd-1', commandOnly: true });
@@ -5487,14 +5491,20 @@ describe("the user's Stop", () => {
     const ran = vi.spyOn(own, 'runCommandOnly').mockResolvedValue({ result: 'ran' });
     const live = store.get(conv.id)!;
     live.pause = { askers: [live.agents[0]!.id], rest: [], mode: 'roundtable', participants: [live.agents[0]!.id], round: 1, rounds: 1 };
-    expect(await withLang('en', () => o.sendScheduled(conv.id, Date.now(), { retries: true }))).toEqual({ result: 'ran' });
+    expect(await withLang('en', () => o.sendScheduled(conv.id, Date.now(), { retries: true }))).toEqual({
+      result: 'skipped',
+      reason: 'the team is waiting for your answer',
+    });
     delete live.pause;
     live.heldByStop = true;
     store.saveHeldByStop(live);
-    expect(await withLang('en', () => o.sendScheduled(conv.id, Date.now(), { retries: true }))).toEqual({ result: 'ran' });
-    // Run once now runs it too; sending the team nothing, it leaves the chat waiting for the user.
+    expect(await withLang('en', () => o.sendScheduled(conv.id, Date.now(), { retries: true }))).toEqual({
+      result: 'held',
+      reason: 'you pressed Stop, and the chat waits for you to go on',
+    });
+    // Explicit user Run once now runs it past Stop; sending the team nothing, it leaves the chat waiting for the user.
     expect(await withLang('en', () => o.sendScheduled(conv.id, Date.now(), { byUser: true }))).toEqual({ result: 'ran' });
-    expect(ran).toHaveBeenCalledTimes(3);
+    expect(ran).toHaveBeenCalledTimes(1);
     expect(store.get(conv.id)!.heldByStop).toBe(true);
   });
 

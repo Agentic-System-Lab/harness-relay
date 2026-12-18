@@ -40,6 +40,7 @@ import {
   cwdsOf,
   effectiveMemberApprovals,
   effectiveMemberPermission,
+  effectiveTurnPermission,
   isFolderAttachment,
 } from '../shared/types';
 import { ASK_TOKEN } from '../shared/ask';
@@ -179,10 +180,15 @@ function workspaceRules(
   ws: BriefingWorkspace,
   agent: Pick<AgentConfig, 'provider' | 'permission'>,
   autoFixes?: number,
+  effectivePermission?: Permission,
+  unattended = false,
 ): string {
-  const perm = effectiveMemberPermission(conv.settings.permission, agent.permission);
+  const basePerm = effectiveMemberPermission(conv.settings.permission, agent.permission);
+  const perm = effectivePermission ?? (unattended ? effectiveTurnPermission(basePerm, true) : basePerm);
   return (
-    workspaceAccess(conv, ws, agent) + checksRules(conv, ws, autoFixes, perm) + hooksRules(conv, agent.provider, process.platform, perm)
+    workspaceAccess(conv, ws, agent, perm, unattended) +
+    checksRules(conv, ws, autoFixes, perm) +
+    hooksRules(conv, agent.provider, process.platform, perm)
   );
 }
 
@@ -212,20 +218,32 @@ export function hooksRules(
   return `\n- Team hooks: Harness Relay runs these commands around your tool calls. A refusal comes with the hook's reason: keep to it, and do not try to get around it another way; an after hook's failure is for you to fix:\n${lines.map((l) => `  - ${l}`).join('\n')}`;
 }
 
-function workspaceAccess(conv: Conversation, ws: BriefingWorkspace, agent?: Pick<AgentConfig, 'permission'>): string {
+function workspaceAccess(
+  conv: Conversation,
+  ws: BriefingWorkspace,
+  agent?: Pick<AgentConfig, 'permission'>,
+  effectivePermission?: Permission,
+  unattended = false,
+): string {
   const cwds = cwdsOf(conv.settings);
-  const perm = effectiveMemberPermission(conv.settings.permission, agent?.permission);
+  const basePerm = effectiveMemberPermission(conv.settings.permission, agent?.permission);
+  const perm = effectivePermission ?? (unattended ? effectiveTurnPermission(basePerm, true) : basePerm);
   const effApprovals = effectiveMemberApprovals(conv.settings.permission, conv.settings.approvals, agent?.permission);
   // Edit mode covers every working directory, not only the one the agent starts in.
   const text = PERMISSION_TEXT[perm];
-  // Tell the member explicitly when its own permission cap is stricter than the conversation's.
-  const capped =
-    perm !== conv.settings.permission
-      ? ` (Your member permission is capped at ${perm}, stricter than the conversation's ${conv.settings.permission}${perm === 'read-only' ? " — you may inspect files, observe previews, and review teammates' diffs, but must not modify files" : ''}.)`
+  // Tell the member explicitly when its own permission cap or unattended clamp is stricter than the conversation's.
+  const memberCapped =
+    basePerm !== conv.settings.permission
+      ? ` (Your member permission is capped at ${basePerm}, stricter than the conversation's ${conv.settings.permission}${basePerm === 'read-only' ? " — you may inspect files, observe previews, and review teammates' diffs, but must not modify files" : ''}.)`
       : '';
-  // "Approve for me": the lead agent reads the request, and what the agent said it is for.
+  const unattendedCapped =
+    perm !== basePerm
+      ? ` (Unattended runs cap full access at ${perm}${perm === 'read-only' ? ' because edit access is not permitted in this folder' : ''}.)`
+      : '';
+  const capped = memberCapped + unattendedCapped;
+  // "Approve for me": the lead agent reads the request, and what the agent said it is for (never in unattended runs).
   const reviewed =
-    perm === 'edit' && effApprovals === 'auto'
+    !unattended && perm === 'edit' && effApprovals === 'auto'
       ? ' Anything beyond that is reviewed by the lead agent before the user is asked: say plainly what it is for.'
       : '';
   // Below full access the user decides what the permission does not cover, from a card that shows the
@@ -776,18 +794,21 @@ function ownSchedule(conv: Conversation): Conversation['schedule'] {
  * message — a conversation a schedule opened has the message but no schedule of its own): the user
  * may be away, so a question can wait for hours. `unattended`: this run refuses approval requests.
  */
-function scheduleRules(conv: Conversation, unattended: boolean, agent?: Pick<AgentConfig, 'permission'>): string {
+function scheduleRules(
+  conv: Conversation,
+  refuseApprovals: boolean,
+  _agent?: Pick<AgentConfig, 'permission'>,
+  turnUnattended = refuseApprovals,
+): string {
   const s = ownSchedule(conv);
   if (!s && !conv.messages.some((m) => m.scheduled)) return '';
-  const perm = effectiveMemberPermission(conv.settings.permission, agent?.permission);
-  const effApprovals = effectiveMemberApprovals(conv.settings.permission, conv.settings.approvals, agent?.permission);
-  // Full access asks nothing, so nothing is refused.
+  // Unattended runs never run unsandboxed full access and never auto-approve via Approve for me.
   const refused =
-    (unattended || s?.approvals === 'deny') && perm !== 'full'
-      ? effApprovals === 'auto'
-        ? ' In the runs a schedule starts, anything your file access does not cover is reviewed by the lead agent: what it judges safe goes ahead, and the rest is refused automatically (unless the user always allows it in this chat), so work within it.'
-        : ' In the runs a schedule starts, anything your file access does not cover is refused automatically (unless the user always allows it in this chat), so work within it.'
-      : '';
+    refuseApprovals || s?.approvals === 'deny'
+      ? ' In the runs a schedule starts, full access is capped and anything your file access does not cover is refused automatically (unless the user always allows it in this chat; Approve for me does not auto-approve unattended runs), so work within it.'
+      : turnUnattended
+        ? ' In the runs a schedule starts, full access is capped and Approve for me does not auto-approve unattended runs; anything your file access does not cover waits for the user.'
+        : '';
   const fromHook = conv.messages.some((m) => m.event !== undefined && !m.eventSource) || Boolean(s?.hook);
   /** The sources an <event> block came from in this conversation, or that its automation waits for (any of them). */
   const from = (source: EventSource) =>
@@ -974,7 +995,10 @@ export function buildBriefing(
   tracked?: ConversationSchedule,
   /** Live automatic-fix cap for team checks (`RELAY_CHECK_AUTO_FIXES` / Settings); defaults to `CHECK_LIMITS.autoFixes`. */
   checkAutoFixes?: number,
+  /** Effective turn overrides (clamped permission and unattended state, even when `approvals: 'ask'`). */
+  turn?: { permission?: Permission; unattended?: boolean },
 ): string {
+  const turnUnattended = turn?.unattended ?? unattended;
   const { settings, agents } = conv;
   const isLead = agent.id === LEAD_SKILL_AGENT_ID;
   const order = agents.map((a) => `@${a.name}`).join(' → ');
@@ -1008,13 +1032,13 @@ ${team}
 - Be concise. When teammates have spoken, add only what is new (what you add, correct or disagree with) and don't restate or summarize their replies. If you have nothing useful to add, reply with exactly ${PASS_TOKEN}.
 - If a good answer depends on something only the user knows (their situation, goal, constraints or preference) and a guess would likely send your answer the wrong way, ask before answering: ask briefly (at most three questions, with options when that helps), don't answer yet, and end your reply with ${ASK_TOKEN} on its own line. The team then waits for the user; once they reply, you answer first, with their answer in hand. Don't ask about details you can reasonably assume — state the assumption and answer — and don't ask what the user or a teammate has already settled. When a reply ends waiting for the user to choose or confirm something before the team can go on, end it with ${ASK_TOKEN} too, so that their answer comes straight back to you; but not when what it waits for is a card's own answer (a schedule to create, a fixed command to save, a secret), which the card takes: ${ASK_TOKEN} would hold the chat, and a schedule's first time with it.
 - When the work needs something only the user can do outside this chat, and you cannot do it for them (sign in to a site, create an app or a key in a developer console, approve a payment, press a button on a device), end your reply with the steps in a block on lines of its own: <steps>, then one numbered step per line, in order ("1. Open [the app dashboard](https://example.com/apps) and click Create app."), then </steps>, as plain text: never in a code block or backticks, and the tags only for real steps (to mention them, call it a steps block). The user gets a box to tick for each step and answers with the steps they did, those they did not, where they got stuck and a note; the team waits for them as for ${ASK_TOKEN} (no need to add it), and once they answer you go on first. Use it only for such steps, never for questions (ask those with ${ASK_TOKEN}). Never ask the user for a password, token, API key or other secret, in a step or anywhere else in the chat, nor to paste one into it, put one in a file or type one in a terminal: ask for it with a <secret> block (see "Secrets and fixed commands").
-- Reply in the same language the user writes in.${scheduleRules(conv, unattended, agent)}${proposalRules(unattended)}${branchRules(conv)}${subagentRules(agent.provider, nativeOff)}${trackingSection(tracked)}
+- Reply in the same language the user writes in.${scheduleRules(conv, unattended, agent, turnUnattended)}${proposalRules(turnUnattended)}${branchRules(conv)}${subagentRules(agent.provider, nativeOff)}${trackingSection(tracked)}
 - The chat renders Markdown, and \`\`\`mermaid code blocks are drawn as diagrams. LaTeX math is typeset: \`$…$\` or \`\\(…\\)\` inline, \`$$…$$\` or \`\\[…\\]\` (alone on its lines) displayed. A dollar sign for money stays as it is (\`$5 and $10\`, \`100$\`); write \`\\$\` for one that could pair with another into math (\`$10, or 100\\$ in all\`), and \`\\(…\\)\` for math right after a digit. Put shell variables and other code in backticks. To show an image, a video or an audio clip (PNG, JPEG, GIF, WebP, AVIF, SVG, MP4, WebM, MOV, MP3, M4A, AAC, WAV, OGG, Opus, FLAC, WebA), save it inside your working directory and embed it with a path relative to that directory, e.g. \`![Sales by month](charts/sales.png)\`, \`![Demo](out/demo.mp4)\` or \`![Narration](out/narration.mp3)\`; a plain link to a video or audio file there, e.g. \`[Narration](out/narration.mp3)\`, can be played in place too. Images from websites are shown only as links.
 ${previewSection()}
 - To hand the user a file you made (a PDF, slides, a document, a spreadsheet, an archive…), save it inside your working directory and link it with a path relative to that directory, e.g. \`[Q3 report](out/report.pdf)\`, or \`[Deck](<out/Q3 deck.pptx>)\` when the path has spaces. The user downloads it from that link, on this computer or another device; only files inside your working directory can be downloaded.
 
 # Workspace
-${workspaceRules(conv, ws, agent, checkAutoFixes)}${handoffSection()}${generativeUiSection(Boolean(tools.generativeUi))}${toolSections(tools, !nativeOff.includes('skills'), canReadFiles(agent.provider, nativeOff, nativeItems), settings.cwd)}`;
+${workspaceRules(conv, ws, agent, checkAutoFixes, turn?.permission, turnUnattended)}${handoffSection()}${generativeUiSection(Boolean(tools.generativeUi))}${toolSections(tools, !nativeOff.includes('skills'), canReadFiles(agent.provider, nativeOff, nativeItems), settings.cwd)}`;
 }
 
 /**

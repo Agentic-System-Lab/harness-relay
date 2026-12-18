@@ -49,8 +49,11 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 82 takes away: its column, which cannot be added twice. */
-const UNDO_SCHEMA_82 = 'ALTER TABLE conversation_agents DROP COLUMN follows_lead;';
+/** What a rewind to before schema 83 takes away: its columns, which cannot be added twice. */
+const UNDO_SCHEMA_83 =
+  'ALTER TABLE task_messages DROP COLUMN from_unattended; ALTER TABLE task_messages DROP COLUMN from_refuse_approvals;';
+/** What a rewind to before schema 82 takes away: its column, and what came after (83), which cannot be added twice. */
+const UNDO_SCHEMA_82 = `${UNDO_SCHEMA_83} ALTER TABLE conversation_agents DROP COLUMN follows_lead;`;
 /** What a rewind to before schema 81 takes away: its column, and what came after (82), which cannot be added twice. */
 const UNDO_SCHEMA_81 = `${UNDO_SCHEMA_82} ALTER TABLE conversations DROP COLUMN task_role;`;
 /** What a rewind to before schema 80 takes away: its column, and what came after (81), which cannot be added twice. */
@@ -4481,5 +4484,56 @@ describe('Store schedules', () => {
     conv2.agents = [{ ...conv2.agents[0]!, followsLead: false }];
     reloadedTrue.saveMeta(conv2);
     expect(new Store(reopen()).get('c-pre82')?.agents[0]?.followsLead).toBe(false);
+  });
+
+  it('migrates schema 82 to 83 and preserves unattended provenance on task_messages across sendOut() and pendingTaskWake()', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'p83', name: 'Pre83 Project' });
+    store.setTaskGroup('p83', true, 'Goal', 1000);
+    const makeConv = (id: string, title: string): Conversation => ({
+      id,
+      title,
+      createdAt: 1000,
+      updatedAt: 1000,
+      agents: [{ id: 'a1', name: 'Alice', provider: 'claude', role: '' }],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit', cwd: dir },
+    });
+    store.create(makeConv('src83', 'Source'));
+    store.create(makeConv('dst83', 'Target'));
+    store.moveToGroup('src83', 'p83');
+    store.moveToGroup('dst83', 'p83');
+
+    db.exec(`${UNDO_SCHEMA_83} PRAGMA user_version = 82;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(82);
+
+    const upgraded = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(83);
+
+    const hold = upgraded.holdSending('src83');
+    const sent = upgraded.addTaskMessage('p83', {
+      from: { threadId: 'src83', title: 'Source', name: 'Alice' },
+      fromPermission: 'edit',
+      fromUnattended: 'sched-src',
+      fromRefuseApprovals: true,
+      to: { threadId: 'dst83', title: 'Target' },
+      text: 'Hello from unattended run',
+    });
+    expect(sent.fromUnattended).toBe('sched-src');
+    expect(sent.fromRefuseApprovals).toBe(true);
+    expect(upgraded.pendingTaskWake('dst83')).toBeUndefined();
+
+    const released = upgraded.releaseSending(hold);
+    expect(released).toEqual(['dst83']);
+
+    const reloaded = new Store(reopen());
+    const pending = reloaded.pendingTaskWake('dst83');
+    expect(pending).toMatchObject({
+      senderPermissions: ['edit'],
+      unattended: 'sched-src',
+      refuseApprovals: true,
+    });
   });
 });

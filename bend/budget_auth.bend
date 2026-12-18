@@ -43,6 +43,42 @@ def check_budget_hierarchy(conv_exceeded: Bool, proj_exceeded: Bool, sched_excee
     case False{} False{} False{}:
       BudgetAllow{}
 
+# Autonomous fallback budget check (`checkBudgetHierarchy(entries, { autonomous, fallbackScope, ... })`):
+# When `autonomous == True{}` and NO scope configures an explicit cap (`conv_configured == False{}`,
+# `proj_configured == False{}`, `sched_configured == False{}`), enforces `DEFAULT_AUTONOMOUS_BUDGET`
+# (`fallback_exceeded`) so unattended runs are never unbounded.
+def check_budget_with_fallback(
+  conv_configured: Bool,
+  conv_exceeded: Bool,
+  proj_configured: Bool,
+  proj_exceeded: Bool,
+  sched_configured: Bool,
+  sched_exceeded: Bool,
+  autonomous: Bool,
+  fallback_scope: BudgetScope,
+  fallback_exceeded: Bool
+) -> BudgetDecision:
+  match conv_configured conv_exceeded proj_configured proj_exceeded sched_configured sched_exceeded:
+    case True{} True{} _ _ _ _:
+      BudgetStop{ScopeConversation{}}
+    case _ _ True{} True{} _ _:
+      BudgetStop{ScopeProject{}}
+    case _ _ _ _ True{} True{}:
+      BudgetStop{ScopeSchedule{}}
+    case False{} _ False{} _ False{} _:
+      match autonomous fallback_exceeded:
+        case True{} True{}:
+          BudgetStop{fallback_scope}
+        case _ _:
+          BudgetAllow{}
+    case _ _ _ _ _ _:
+      BudgetAllow{}
+
+# `newChat` schedule budget check: ALWAYS includes the source conversation's budget (never `includeConv: false`),
+# along with project and schedule budgets.
+def new_chat_budget_decision(source_conv_exceeded: Bool, proj_exceeded: Bool, sched_exceeded: Bool) -> BudgetDecision:
+  check_budget_hierarchy(source_conv_exceeded, proj_exceeded, sched_exceeded)
+
 # Saturating subtraction (`Math.max(0, limit - used)`): remaining USD never goes negative.
 def remaining_usd(limit: Nat, used: Nat) -> Nat:
   match limit used:

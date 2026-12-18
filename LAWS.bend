@@ -3906,3 +3906,105 @@ law multi_member_discovery_never_tracks_lead:
   for m: Proj.LeadFollowMode
   for l: Bool
   {Proj.discovery_lead_tracks(d, False{}, m, l) == False{} : Bool}
+
+# --- Unattended Safety & Governance Gates (Budget, Schedule Brakes, Approvals/Full) ---
+
+# 1. Autonomous runs with no configured scope enforce the default autonomous fallback budget.
+law budget_autonomous_unconfigured_enforces_fallback:
+  for ce: Bool
+  for pe: Bool
+  for se: Bool
+  for fs: BudAuth.BudgetScope
+  {BudAuth.is_budget_allowed(BudAuth.check_budget_with_fallback(False{}, ce, False{}, pe, False{}, se, True{}, fs, True{})) == False{} : Bool}
+
+# `newChat` schedules ALWAYS enforce the source conversation's budget (never `includeConv: false`).
+law budget_new_chat_source_conv_exceeded_stops:
+  for p: Bool
+  for s: Bool
+  {BudAuth.new_chat_budget_decision(True{}, p, s) == BudAuth.BudgetStop{BudAuth.ScopeConversation{}} : BudAuth.BudgetDecision}
+
+# 2. Scheduled/automated messages NEVER resume a handed-back conversation.
+law scheduled_message_waits_after_hand_back:
+  {Orch.may_start_while(Perm.OriginScheduled{}, True{}) == False{} : Bool}
+
+# Unified pre-dispatch schedule brake blocks ALL modes (in-chat, newChat, commandOnly).
+law schedule_brake_stop_blocks_all_modes:
+  for m: Auto.ScheduleMode
+  for p: Bool
+  for h: Bool
+  for b: Bool
+  {Auto.schedule_brake_allows(m, False{}, p, True{}, h, False{}, b) == False{} : Bool}
+
+law schedule_brake_outdated_blocks_all_modes:
+  for m: Auto.ScheduleMode
+  for p: Bool
+  for st: Bool
+  for h: Bool
+  for u: Bool
+  for b: Bool
+  {Auto.schedule_brake_allows(m, True{}, p, st, h, u, b) == False{} : Bool}
+
+law schedule_brake_pause_blocks_all_modes:
+  for m: Auto.ScheduleMode
+  for st: Bool
+  for h: Bool
+  for u: Bool
+  for b: Bool
+  {Auto.schedule_brake_allows(m, False{}, True{}, st, h, u, b) == False{} : Bool}
+
+law schedule_brake_handback_blocks_auto_all_modes:
+  for m: Auto.ScheduleMode
+  for p: Bool
+  for st: Bool
+  for b: Bool
+  {Auto.schedule_brake_allows(m, False{}, p, st, True{}, False{}, b) == False{} : Bool}
+
+law schedule_brake_budget_blocks_all_modes:
+  for m: Auto.ScheduleMode
+  for p: Bool
+  for st: Bool
+  for h: Bool
+  for u: Bool
+  {Auto.schedule_brake_allows(m, False{}, p, st, h, u, True{}) == False{} : Bool}
+
+# 3. Unattended runs NEVER auto-approve via Approve-for-me, NEVER run unsandboxed Full access,
+# and NEVER execute gateway `act` calls directly without approval.
+law unattended_never_auto_approves:
+  for p: Bool
+  for g: Bool
+  for o: Bool
+  for r: Bool
+  {Perm.approval_review_gate(Perm.ApprovalReq{p, g, o, True{}, r}) == Perm.RefuseUnattended{} : Perm.ApprovalOutcome}
+
+law unattended_turn_never_full:
+  for p: Perm.Permission
+  for e: Bool
+  {Perm.perm_eq(Perm.unattended_turn_permission(p, True{}, e), Perm.Full{}) == False{} : Bool}
+
+law unattended_turn_respects_folder_edit_refusal:
+  {Perm.unattended_turn_permission(Perm.Full{}, True{}, False{}) == Perm.ReadOnly{} : Perm.Permission}
+
+law unattended_gateway_act_never_runs_directly:
+  for p: Perm.Permission
+  for a: Bool
+  {Perm.is_gateway_run(Perm.gateway_decision(Perm.GwAct{}, p, a, True{})) == False{} : Bool}
+
+# Unattended turn hooks, end-of-run team checks, and share pre-checks NEVER run unsandboxed.
+law unattended_checks_and_hooks_never_unsandboxed:
+  for p: Perm.Permission
+  for e: Bool
+  {Perm.check_runs_unsandboxed(p, True{}, e) == False{} : Bool}
+
+# Cross-thread project wakes propagate unattended provenance and stamp clamped sender permissions.
+law cross_thread_agent_wake_propagates_unattended:
+  for n: Bool
+  {Proj.wake_propagates_unattended(False{}, True{}, n) == True{} : Bool}
+
+law cross_thread_newer_unattended_cannot_piggyback_user:
+  for s: Bool
+  {Proj.wake_propagates_unattended(True{}, s, True{}) == True{} : Bool}
+
+law cross_thread_unattended_sender_never_stamps_full:
+  for p: Perm.Permission
+  for e: Bool
+  {Perm.perm_eq(Proj.wake_stamped_permission(p, True{}, e), Perm.Full{}) == False{} : Bool}

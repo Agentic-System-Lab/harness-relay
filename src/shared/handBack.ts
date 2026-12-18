@@ -37,12 +37,19 @@ export function handBackReason(messages: readonly Pick<ChatMessage, 'author' | '
 }
 
 /**
- * Whether Harness Relay sent this message by itself, not the user nor their automation: a background job's
- * end, an automatic team-check fix, a project's wake by another task's member, a lead-written exploration
- * prompt. None starts the team while the chat is handed back (`handedBack()`): they wait for the user.
+ * Whether Harness Relay or an automation sent this message rather than the human user: a scheduled /
+ * triggered automation message, a background job's end, an automatic team-check fix, a project's wake
+ * by another task's member, or a lead-written exploration prompt. None starts the team while the chat
+ * is handed back (`handedBack()`): they all wait for the user.
  */
-export function relayMade(m: Pick<ChatMessage, 'eventSource' | 'autoFix' | 'suggested' | 'taskWake'>): boolean {
-  return m.eventSource === 'job' || Boolean(m.autoFix) || Boolean(m.suggested) || Boolean(m.taskWake && !('byUser' in m.taskWake));
+export function relayMade(m: Pick<ChatMessage, 'scheduled' | 'eventSource' | 'autoFix' | 'suggested' | 'taskWake'>): boolean {
+  return (
+    Boolean(m.scheduled) ||
+    m.eventSource === 'job' ||
+    Boolean(m.autoFix) ||
+    Boolean(m.suggested) ||
+    Boolean(m.taskWake && !('byUser' in m.taskWake))
+  );
 }
 
 /** The note without its hand-back (`handBack` taken off its text parts): the user settled it another way. */

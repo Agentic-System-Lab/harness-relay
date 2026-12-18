@@ -386,6 +386,7 @@ export function applyTaskOps(
   known: readonly string[] = [],
   messageId?: string,
   finished = true,
+  provenance?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
 ): { groupId: string; name: string; actions: TaskPartAction[] } | undefined {
   const group = store.taskGroupOf(conv.id);
   if (!group) return undefined;
@@ -477,7 +478,9 @@ export function applyTaskOps(
         group.id,
         {
           from: { threadId: conv.id, title: self.title, name: agent.name },
-          fromPermission: effectiveMemberPermission(conv.settings.permission, agent.permission),
+          fromPermission: provenance?.permission ?? effectiveMemberPermission(conv.settings.permission, agent.permission),
+          ...(provenance?.unattended ? { fromUnattended: provenance.unattended } : {}),
+          ...(provenance?.refuseApprovals ? { fromRefuseApprovals: true } : {}),
           ...(to ? { to: { threadId: to.id, title: to.title } } : {}),
           ...(target === 'user' ? { toUser: true as const } : {}),
           text,

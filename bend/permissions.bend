@@ -132,10 +132,10 @@ type ApprovalOutcome is Data:
 
 def review_after_flags(is_unattended: Bool, reviewer_approved: Bool) -> ApprovalOutcome:
   match is_unattended reviewer_approved:
-    case _ True{}:
-      AutoApproved{}
-    case True{} False{}:
+    case True{} _:
       RefuseUnattended{}
+    case False{} True{}:
+      AutoApproved{}
     case False{} False{}:
       AskUser{}
 
@@ -368,4 +368,64 @@ def allow_read_only_command(
           False{}
     case _ _ _ _:
       False{}
+
+# Unattended turn permission clamp (`effectiveTurnPermission()` in src/shared/types.ts):
+# an unattended run NEVER executes with unsandboxed `Full{}` access; `Full{}` degrades to `Edit{}`
+# (or `ReadOnly{}` when edit mode is refused in the conversation's folder).
+def unattended_turn_permission(member_perm: Permission, unattended: Bool, edit_allowed: Bool) -> Permission:
+  match member_perm unattended:
+    case Full{} True{}:
+      match edit_allowed:
+        case True{}:
+          Edit{}
+        case False{}:
+          ReadOnly{}
+    case ReadOnly{} _:
+      ReadOnly{}
+    case Edit{} _:
+      Edit{}
+    case Full{} False{}:
+      Full{}
+
+# Gateway tool call decision (`gatewayDecision()` in src/server/gateway.ts):
+# `GwSend` -> `GwOutbox`; `GwRead` -> `GwRun`; `GwAct` -> `GwRun` ONLY when `Full{}` AND attended
+# (`unattended == False{}`), otherwise `GwAsk` when `can_ask` else `GwRefuse`.
+type GatewayTierPerm is Data:
+  GwRead{}
+  GwAct{}
+  GwSend{}
+
+type GatewayOutcome is Data:
+  GwRun{}
+  GwAsk{}
+  GwRefuse{}
+  GwOutbox{}
+
+def is_gateway_run(o: GatewayOutcome) -> Bool:
+  match o:
+    case GwRun{}:
+      True{}
+    case _:
+      False{}
+
+def gateway_decision(tier: GatewayTierPerm, perm: Permission, can_ask: Bool, unattended: Bool) -> GatewayOutcome:
+  match tier:
+    case GwSend{}:
+      GwOutbox{}
+    case GwRead{}:
+      GwRun{}
+    case GwAct{}:
+      match perm can_ask unattended:
+        case Full{} _ False{}:
+          GwRun{}
+        case _ True{} _:
+          GwAsk{}
+        case _ False{} _:
+          GwRefuse{}
+
+# Whether turn hooks, end-of-run team checks, or share pre-checks run unsandboxed (`commandPlace()` /
+# `turnHooksOf()` / `finishChecks()` / `checkBeforeShare()` in src/server/orchestrator.ts):
+# only when the clamped effective turn permission is `Full{}` (never in an unattended run).
+def check_runs_unsandboxed(perm: Permission, unattended: Bool, edit_allowed: Bool) -> Bool:
+  perm_eq(unattended_turn_permission(perm, unattended, edit_allowed), Full{})
 

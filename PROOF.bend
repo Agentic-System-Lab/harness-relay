@@ -5216,3 +5216,147 @@ def Laws.multi_member_discovery_never_tracks_lead(d, m, l):
       {==}
     case True{}:
       {==}
+
+def Laws.budget_autonomous_unconfigured_enforces_fallback(ce, pe, se, fs):
+  match ce pe se:
+    case False{} False{} False{}:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.budget_new_chat_source_conv_exceeded_stops(p, s):
+  match p s:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.scheduled_message_waits_after_hand_back():
+  {==}
+
+def Laws.schedule_brake_stop_blocks_all_modes(m, p, h, b):
+  match p h:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.schedule_brake_outdated_blocks_all_modes(m, p, st, h, u, b):
+  {==}
+
+def Laws.schedule_brake_pause_blocks_all_modes(m, st, h, u, b):
+  {==}
+
+def Laws.schedule_brake_handback_blocks_auto_all_modes(m, p, st, b):
+  match p st:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.schedule_brake_budget_blocks_all_modes(m, p, st, h, u):
+  match p st h u:
+    case True{} _ _ _:
+      {==}
+    case False{} True{} _ False{}:
+      {==}
+    case False{} _ True{} False{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} True{} True{}:
+      {==}
+    case False{} True{} False{} True{}:
+      {==}
+    case False{} True{} True{} True{}:
+      {==}
+
+def Laws.unattended_never_auto_approves(p, g, o, r):
+  match p g o:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.unattended_turn_never_full(p, e):
+  match p e:
+    case Perm.ReadOnly{} _:
+      {==}
+    case Perm.Edit{} _:
+      {==}
+    case Perm.Full{} True{}:
+      {==}
+    case Perm.Full{} False{}:
+      {==}
+
+def Laws.unattended_turn_respects_folder_edit_refusal():
+  {==}
+
+def Laws.unattended_gateway_act_never_runs_directly(p, a):
+  match p a:
+    case Perm.ReadOnly{} False{}:
+      {==}
+    case Perm.ReadOnly{} True{}:
+      {==}
+    case Perm.Edit{} False{}:
+      {==}
+    case Perm.Edit{} True{}:
+      {==}
+    case Perm.Full{} False{}:
+      {==}
+    case Perm.Full{} True{}:
+      {==}
+
+def Laws.unattended_checks_and_hooks_never_unsandboxed(p, e):
+  match p e:
+    case Perm.ReadOnly{} _:
+      {==}
+    case Perm.Edit{} _:
+      {==}
+    case Perm.Full{} True{}:
+      {==}
+    case Perm.Full{} False{}:
+      {==}
+
+def Laws.cross_thread_agent_wake_propagates_unattended(n):
+  {==}
+
+def Laws.cross_thread_newer_unattended_cannot_piggyback_user(s):
+  {==}
+
+def Laws.cross_thread_unattended_sender_never_stamps_full(p, e):
+  match p e:
+    case Perm.ReadOnly{} _:
+      {==}
+    case Perm.Edit{} _:
+      {==}
+    case Perm.Full{} True{}:
+      {==}
+    case Perm.Full{} False{}:
+      {==}
