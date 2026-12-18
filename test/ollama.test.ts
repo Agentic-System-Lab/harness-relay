@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -22,6 +23,7 @@ import {
   validOllamaModelName,
 } from '../src/shared/ollama';
 import {
+  OLLAMA_ASSETS,
   OLLAMA_RELEASE_TAG,
   OllamaManager,
   isStrictlyInsideDir,
@@ -31,6 +33,7 @@ import {
   parseNvidiaMemory,
   parseOllamaShowContext,
   selectOllamaAsset,
+  selectOllamaAssets,
 } from '../src/server/ollama';
 import { createApp } from '../src/server/app';
 import { openDatabase } from '../src/server/db';
@@ -243,7 +246,10 @@ describe('server/ollama parsers & path safety', () => {
     expect(selectOllamaAsset('darwin', 'arm64')?.filename).toBe('ollama-darwin.tgz');
     expect(selectOllamaAsset('darwin', 'x64')?.filename).toBe('ollama-darwin.tgz');
     expect(selectOllamaAsset('linux', 'x64', false)?.filename).toBe('ollama-linux-amd64.tar.zst');
-    expect(selectOllamaAsset('linux', 'x64', true)?.filename).toBe('ollama-linux-amd64-rocm.tar.zst');
+    expect(selectOllamaAssets('linux', 'x64', true).map((a) => a.filename)).toEqual([
+      'ollama-linux-amd64.tar.zst',
+      'ollama-linux-amd64-rocm.tar.zst',
+    ]);
     expect(selectOllamaAsset('linux', 'arm64')?.filename).toBe('ollama-linux-arm64.tar.zst');
     expect(selectOllamaAsset('win32', 'x64')?.filename).toBe('ollama-windows-amd64.zip');
     expect(selectOllamaAsset('win32', 'arm64')?.filename).toBe('ollama-windows-arm64.zip');
@@ -269,6 +275,7 @@ describe('OllamaManager & /api/backends/ollama routes', () => {
       pullEvents?: Record<string, unknown>[];
       warmupOk?: boolean;
       warmupError?: string;
+      warmupResponse?: { status: number; body: string };
       warmupGate?: Promise<void>;
       systemRunning?: boolean;
       checksumOk?: boolean;
@@ -320,6 +327,9 @@ describe('OllamaManager & /api/backends/ollama routes', () => {
       if (url.endsWith('/api/generate')) {
         calls.warmup++;
         if (opts.warmupGate) await opts.warmupGate;
+        if (opts.warmupResponse) {
+          return new Response(opts.warmupResponse.body, { status: opts.warmupResponse.status });
+        }
         if (opts.warmupOk === false) {
           return new Response(JSON.stringify({ error: opts.warmupError ?? 'out of memory' }), { status: 500 });
         }
@@ -634,25 +644,323 @@ describe('OllamaManager & /api/backends/ollama routes', () => {
     }
   });
 
-  it('restores a managed Ollama daemon on startup and updates the loopback port', async () => {
+  it('restores a managed Ollama daemon on startup, updates the loopback port, and preserves reported context limits', async () => {
     const h = setupHarness();
     try {
       await h.req('POST', '/api/backends/ollama/install', {});
       await waitForIdle(h.mgr, h.settings);
-      h.settings.backends.putEndpoint(OLLAMA_ENDPOINT_ID, {
-        name: 'Ollama',
-        baseUrl: 'http://127.0.0.1:19999/v1',
-        models: ['qwen3:4b'],
-      });
+      h.settings.backends.putEndpoint(
+        OLLAMA_ENDPOINT_ID,
+        {
+          name: 'Ollama',
+          baseUrl: 'http://127.0.0.1:19999/v1',
+          models: ['qwen3:4b'],
+        },
+        { 'qwen3:4b': { context: 32768 } },
+      );
       // Simulate server restart: stop daemon, restore on fresh port 19434
       h.mgr.stop();
       const changed = vi.fn();
       const restored = await h.mgr.restore(h.settings, changed);
       expect(restored).toBe(true);
       expect(changed).toHaveBeenCalledTimes(1);
-      expect(h.settings.backends.view().endpoints.find((e) => e.id === OLLAMA_ENDPOINT_ID)?.baseUrl).toBe('http://127.0.0.1:19434/v1');
+      const ep = h.settings.backends.view().endpoints.find((e) => e.id === OLLAMA_ENDPOINT_ID);
+      expect(ep?.baseUrl).toBe('http://127.0.0.1:19434/v1');
+      expect(ep?.limits?.['qwen3:4b']?.reported?.context).toBe(32768);
     } finally {
       h.close();
+    }
+  });
+
+  it('installs both base Linux x64 and ROCm overlay archives on AMD ROCm hosts', async () => {
+    const assets = selectOllamaAssets('linux', 'x64', true);
+    expect(assets.map((a) => a.filename)).toEqual(['ollama-linux-amd64.tar.zst', 'ollama-linux-amd64-rocm.tar.zst']);
+    expect(selectOllamaAssets('linux', 'x64', false).map((a) => a.filename)).toEqual(['ollama-linux-amd64.tar.zst']);
+
+    const downloaded: string[] = [];
+    const extracted: string[] = [];
+    const dir = tempDir();
+    const db = openDatabase(join(dir, 'relay.db'));
+    const settings = new SettingsStore(db);
+    let runningUrl: string | undefined;
+    const mgr = new OllamaManager(dir, {
+      platform: 'linux',
+      arch: 'x64',
+      selectAssets: () => assets,
+      downloadAndVerify: async (asset, dest) => {
+        downloaded.push(asset.filename);
+        writeFileSync(dest, 'stub', 'utf8');
+        return true;
+      },
+      extractArchive: async (archivePath, _type, destDir) => {
+        extracted.push(archivePath);
+        mkdirSync(join(destDir, 'bin'), { recursive: true });
+        if (archivePath.endsWith('ollama-linux-amd64.tar.zst')) {
+          writeFileSync(join(destDir, 'bin', 'ollama'), '#!/bin/sh\necho ok\n', 'utf8');
+        } else {
+          mkdirSync(join(destDir, 'lib', 'ollama', 'rocm'), { recursive: true });
+          writeFileSync(join(destDir, 'lib', 'ollama', 'rocm', 'libggml.so'), 'rocm', 'utf8');
+        }
+      },
+      probeBinary: async () => '0.40.24',
+      freePort: async () => 19436,
+      startDaemon: (_bin, host) => {
+        runningUrl = `http://${host}`;
+        return { stop: () => (runningUrl = undefined), stderrTail: () => '' };
+      },
+      fetch: async (input) => {
+        const u = String(input);
+        if (runningUrl && u === `${runningUrl}/api/version`) {
+          return new Response(JSON.stringify({ version: '0.40.24' }), { status: 200 });
+        }
+        return new Response('not found', { status: 404 });
+      },
+      pollIntervalMs: 5,
+    });
+    try {
+      await mgr.startInstall(settings, true);
+      const st = await waitForIdle(mgr, settings);
+      expect(st.operation.error).toBeUndefined();
+      expect(st.runtime.managedInstalled).toBe(true);
+      expect(downloaded).toEqual(['ollama-linux-amd64.tar.zst', 'ollama-linux-amd64-rocm.tar.zst']);
+      expect(extracted).toHaveLength(2);
+    } finally {
+      mgr.stop();
+      db.close();
+    }
+  });
+
+  it('rejects intermediate HTTP redirects and oversized archive responses during download', async () => {
+    const dir = tempDir();
+    const db = openDatabase(join(dir, 'relay.db'));
+    const settings = new SettingsStore(db);
+    try {
+      const mgrHttp = new OllamaManager(dir, {
+        platform: 'darwin',
+        arch: 'arm64',
+        fetch: async () => new Response(null, { status: 302, headers: { location: 'http://evil.example/ollama.tgz' } }),
+      });
+      await mgrHttp.startInstall(settings, true);
+      const s1 = await waitForIdle(mgrHttp, settings);
+      expect(s1.operation.error).toMatch(/HTTPS/i);
+      mgrHttp.stop();
+
+      const smallAsset = { ...OLLAMA_ASSETS.darwin, size: 16, url: 'https://example.com/ollama-darwin.tgz' };
+      const mgrBig = new OllamaManager(dir, {
+        platform: 'darwin',
+        arch: 'arm64',
+        selectAssets: () => [smallAsset],
+        fetch: async () =>
+          new Response(new Uint8Array(64), {
+            status: 200,
+            headers: { 'content-length': '64' },
+          }),
+      });
+      await mgrBig.startInstall(settings, true);
+      const s2 = await waitForIdle(mgrBig, settings);
+      expect(s2.operation.error).toMatch(/exceeded expected size/i);
+      mgrBig.stop();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('never wedges the single-flight lock on pre-flight exceptions or cancel races', async () => {
+    const dir = tempDir();
+    const db = openDatabase(join(dir, 'relay.db'));
+    const settings = new SettingsStore(db);
+    try {
+      let failProbe = true;
+      const mgr = new OllamaManager(dir, {
+        probeHostMemory: async () => {
+          if (failProbe) throw new Error('probe boom');
+          return { totalRamBytes: 32 * GIB, availableRamBytes: 24 * GIB, unifiedMemory: true };
+        },
+        findSystemBinary: () => undefined,
+        fetch: async () => new Response('down', { status: 503 }),
+      });
+      await expect(mgr.prepareModel('qwen3:4b', settings, () => {})).rejects.toThrow('probe boom');
+      failProbe = false;
+      expect((await mgr.status(settings)).operation.op).toBe('idle');
+
+      let releaseProbe!: () => void;
+      const gate = new Promise<void>((r) => {
+        releaseProbe = r;
+      });
+      let firstProbe = true;
+      const mgr2 = new OllamaManager(dir, {
+        probeHostMemory: async () => {
+          if (firstProbe) {
+            firstProbe = false;
+            await gate;
+          }
+          return { totalRamBytes: 32 * GIB, availableRamBytes: 24 * GIB, unifiedMemory: true };
+        },
+        findSystemBinary: () => '/usr/local/bin/ollama',
+        probeBinary: async () => '0.40.24',
+        fetch: async () => new Response('down', { status: 503 }),
+      });
+      const pending = mgr2.prepareModel('qwen3:4b', settings, () => {});
+      await new Promise((r) => setTimeout(r, 10));
+      await mgr2.cancel(settings);
+      releaseProbe();
+      await pending;
+      await new Promise((r) => setTimeout(r, 20));
+      expect((await mgr2.status(settings)).operation.op).toBe('idle');
+      mgr.stop();
+      mgr2.stop();
+    } finally {
+      db.close();
+    }
+  });
+
+  it('preserves system OLLAMA_MODELS when starting stopped system Ollama and restores system Ollama on restart', async () => {
+    const dir = tempDir();
+    const db = openDatabase(join(dir, 'relay.db'));
+    const settings = new SettingsStore(db);
+    const seenModelsDirs: (string | undefined)[] = [];
+    let runningUrl: string | undefined;
+    const mgr = new OllamaManager(dir, {
+      findSystemBinary: () => '/usr/local/bin/ollama',
+      probeBinary: async () => '0.40.24',
+      probeHostMemory: async () => ({ totalRamBytes: 32 * GIB, availableRamBytes: 24 * GIB, unifiedMemory: true }),
+      freePort: async () => 19437,
+      startDaemon: (_bin, host, modelsDir) => {
+        seenModelsDirs.push(modelsDir);
+        runningUrl = `http://${host}`;
+        return { stop: () => (runningUrl = undefined), stderrTail: () => '' };
+      },
+      fetch: async (input) => {
+        const u = String(input);
+        if (runningUrl && u.startsWith(runningUrl)) {
+          if (u.endsWith('/api/version')) return new Response(JSON.stringify({ version: '0.40.24' }), { status: 200 });
+          if (u.endsWith('/api/ps')) return new Response(JSON.stringify({ models: [] }), { status: 200 });
+          if (u.endsWith('/api/tags'))
+            return new Response(JSON.stringify({ models: [{ name: 'qwen3:4b', size: 2.5 * GIB }] }), { status: 200 });
+          if (u.endsWith('/api/generate')) return new Response(JSON.stringify({ done: true }), { status: 200 });
+          if (u.endsWith('/api/show')) return new Response(JSON.stringify({ parameters: 'num_ctx 16384' }), { status: 200 });
+        }
+        return new Response('down', { status: 503 });
+      },
+      pollIntervalMs: 5,
+    });
+    try {
+      await mgr.prepareModel('qwen3:4b', settings, () => {});
+      await waitForIdle(mgr, settings);
+      expect(seenModelsDirs).toEqual([undefined]);
+
+      mgr.stop();
+      settings.backends.putEndpoint(
+        OLLAMA_ENDPOINT_ID,
+        { name: 'Ollama', baseUrl: 'http://127.0.0.1:19998/v1', models: ['qwen3:4b'] },
+        { 'qwen3:4b': { context: 16384 } },
+      );
+      const restored = await mgr.restore(settings, () => {});
+      expect(restored).toBe(true);
+      expect(seenModelsDirs).toEqual([undefined, undefined]);
+      const ep = settings.backends.view().endpoints.find((e) => e.id === OLLAMA_ENDPOINT_ID);
+      expect(ep?.baseUrl).toBe('http://127.0.0.1:19437/v1');
+      expect(ep?.limits?.['qwen3:4b']?.reported?.context).toBe(16384);
+    } finally {
+      mgr.stop();
+      db.close();
+    }
+  });
+
+  it('rejects non-JSON or done!==true warm-up responses, normalizes :latest context/latency, and reports system daemon accurately', async () => {
+    const hBad = setupHarness({
+      ramGib: 32,
+      availGib: 24,
+      systemRunning: true,
+      tags: [{ name: 'qwen3:4b', size: 2.5 * GIB }],
+      warmupResponse: { status: 200, body: '{}' },
+    });
+    try {
+      await hBad.req('POST', '/api/backends/ollama/models', { model: 'qwen3:4b' });
+      const st = await waitForIdle(hBad.mgr, hBad.settings);
+      expect(st.operation.error).toMatch(/unexpected response/i);
+      expect(st.connectedModels).toEqual([]);
+    } finally {
+      hBad.close();
+    }
+
+    const hTag = setupHarness({
+      ramGib: 32,
+      availGib: 24,
+      systemRunning: true,
+      tags: [{ name: 'llama3:latest', size: 4 * GIB }],
+    });
+    try {
+      hTag.settings.backends.putEndpoint(OLLAMA_ENDPOINT_ID, {
+        name: 'Ollama',
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        models: ['llama3:latest'],
+      });
+      await hTag.req('POST', '/api/backends/ollama/models', { model: 'llama3' });
+      const st = await waitForIdle(hTag.mgr, hTag.settings);
+      expect(st.connectedModels).toHaveLength(1);
+      expect(st.connectedModels[0]!.name).toBe('llama3:latest');
+      expect(st.connectedModels[0]!.warmupMs).toBeGreaterThanOrEqual(1);
+      expect(st.connectedModels[0]!.contextWindow).toBe(32768);
+      // Even if a managed binary exists on disk, a running system daemon on 11434 reports source='system'
+      mkdirSync(join(hTag.dataDir, 'ollama', 'runtime', OLLAMA_RELEASE_TAG), { recursive: true });
+      writeFileSync(join(hTag.dataDir, 'ollama', 'runtime', OLLAMA_RELEASE_TAG, 'ollama'), '#!/bin/sh\n', 'utf8');
+      const sysCheck = await hTag.mgr.status(hTag.settings);
+      expect(sysCheck.runtime.source).toBe('system');
+      expect(sysCheck.runtime.managedInstalled).toBe(true);
+    } finally {
+      hTag.close();
+    }
+  });
+
+  it('streams /api/pull over real node:http in production mode and aborts mid-pull when weights exceed memory', async () => {
+    const dir = tempDir();
+    const db = openDatabase(join(dir, 'relay.db'));
+    const settings = new SettingsStore(db);
+    let abortedEarly = false;
+    const srv = createServer((req, res) => {
+      if (req.url === '/api/version') {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ version: '0.40.24' }));
+        return;
+      }
+      if (req.url === '/api/ps' || req.url === '/api/tags') {
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ models: [] }));
+        return;
+      }
+      if (req.url === '/api/pull') {
+        res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+        res.write(JSON.stringify({ status: 'downloading', digest: 'sha256:huge', total: 40 * GIB, completed: 1024 }) + '\n');
+        const t = setTimeout(() => {
+          if (!res.writableEnded) res.end(JSON.stringify({ status: 'success' }) + '\n');
+        }, 5000);
+        res.on('close', () => {
+          abortedEarly = !res.writableEnded;
+          clearTimeout(t);
+        });
+        return;
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    const addr = srv.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    const mgr = new OllamaManager(dir, {
+      env: { ...process.env, OLLAMA_HOST: `http://127.0.0.1:${port}` },
+      probeHostMemory: async () => ({ totalRamBytes: 16 * GIB, availableRamBytes: 8 * GIB, unifiedMemory: true }),
+    });
+    try {
+      await mgr.prepareModel('mystery-giant:latest', settings, () => {});
+      const st = await waitForIdle(mgr, settings);
+      expect(st.operation.error).toMatch(/Not enough free memory|記憶體不足/i);
+      expect(abortedEarly).toBe(true);
+      expect(st.connectedModels).toEqual([]);
+    } finally {
+      mgr.stop();
+      await new Promise<void>((r) => srv.close(() => r()));
+      db.close();
     }
   });
 });

@@ -5767,6 +5767,7 @@ export const zhTW = {
         },
         connectedTitle: (n: number) => `已連線的 Ollama 模型（${n}）`,
         noConnected: '還沒有連線任何 Ollama 模型。',
+        contextTokens: (n: string) => `上下文 ${n} tokens`,
         warmedUp: (ms: number) => `已預熱 ${ms} ms`,
         disconnect: '中斷連線',
         confirmDisconnect: (model: string) => `中斷模型「${model}」的連線？使用它的成員需要改選其他模型。`,

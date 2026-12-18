@@ -5865,6 +5865,7 @@ export const en: Messages = {
         },
         connectedTitle: (n) => `Connected Ollama models (${n})`,
         noConnected: 'No Ollama models connected yet.',
+        contextTokens: (n) => `${n} tokens`,
         warmedUp: (ms) => `Warmed up in ${ms} ms`,
         disconnect: 'Disconnect',
         confirmDisconnect: (model) => `Disconnect "${model}"? Members using it will need another model.`,

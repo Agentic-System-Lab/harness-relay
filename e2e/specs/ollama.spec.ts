@@ -98,16 +98,41 @@ async function startFakeOllama(): Promise<FakeOllama> {
 }
 
 test.describe('Local Ollama one-click install and quick-connect', () => {
-  test('shows one-click Install Ollama option when Ollama is not running on the host', async ({ page, relay }) => {
-    await page.goto(relay.base + '/#/settings/backends');
-    const ollama = page.locator('#settings-backends-ollama');
-    await expect(ollama.locator('summary')).toContainText('Ollama (local)');
-    await ollama.locator('summary').click();
-    await expect(ollama.locator('.ollama-status-bar')).toBeVisible();
-    await expect(ollama.locator('.ollama-status-bar')).toContainText(/available for models/);
+  test('shows one-click Install Ollama option when Ollama is not running on the host', async ({ browser }) => {
+    const fakeBinDir = await installFakeClis();
+    // Isolate OLLAMA_HOST to a guaranteed-unused loopback port and clear PATH of any host ollama binary.
+    let relay: RelayServer | undefined;
+    try {
+      relay = await startRelay({
+        fakeBinDir,
+        missingClis: notInstalledBut(),
+        env: { OLLAMA_HOST: 'http://127.0.0.1:1', PATH: fakeBinDir },
+      });
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      const page = await context.newPage();
+      await page.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:sandbox-setup-asked', '1');
+        localStorage.setItem('relay:withheld-env-seen', '1');
+        localStorage.setItem('relay:lang', 'en');
+      });
+      const code = await relay.newSignInCode();
+      await page.goto(`${relay.base}/#code=${code}`);
+      await page.waitForURL((u) => !u.hash.includes('code='));
+      await page.goto(relay.base + '/#/settings/backends');
+      const ollama = page.locator('#settings-backends-ollama');
+      await expect(ollama.locator('summary')).toContainText('Ollama (local)');
+      await ollama.locator('summary').click();
+      await expect(ollama.locator('.ollama-status-bar')).toBeVisible();
+      await expect(ollama.locator('.ollama-status-bar')).toContainText(/available for models/);
+      await expect(ollama.getByRole('button', { name: 'Install Ollama' })).toBeVisible();
+      await context.close();
+    } finally {
+      await relay?.stop();
+    }
   });
 
-  test('enforces memory check, single-flight preparation lock, warm-up, multi-model connect and responsive layouts', async ({
+  test('enforces memory check, single-flight preparation lock, cancel, pull, warm-up, multi-model connect, Custom endpoints sync, and responsive/touch layouts', async ({
     browser,
   }) => {
     const fakeOllama = await startFakeOllama();
@@ -151,7 +176,7 @@ test.describe('Local Ollama one-click install and quick-connect', () => {
       ).toBeDisabled();
       await customInput.fill('');
 
-      // 2. Single-flight preparation lock + warm-up: hold warm-up on tiny-coder:1b
+      // 2. Single-flight preparation lock + Cancel button releases lock without connecting
       fakeOllama.holdWarmup();
       const firstRow = ollama.locator('.ollama-model-row', { hasText: 'tiny-coder:1b' });
       const secondRow = ollama.locator('.ollama-model-row', { hasText: 'tiny-chat:1b' });
@@ -171,17 +196,30 @@ test.describe('Local Ollama one-click install and quick-connect', () => {
       }
       expect(conflictErr).toContain('409');
 
-      // Release warm-up -> tiny-coder:1b becomes connected with warm-up latency
+      // Cancel releases the lock cleanly without connecting tiny-coder:1b
+      await ollama.locator('.ollama-progress').getByRole('button', { name: 'Cancel' }).click();
+      await expect(ollama.locator('.ollama-progress')).toBeHidden();
+      await expect(ollama).not.toContainText('ollama/tiny-coder:1b');
       fakeOllama.releaseWarmup();
+
+      // 3. Pull + warm-up a non-downloaded custom model (`pulled-mini:1b`) and verify Custom endpoints syncs
+      await customInput.fill('pulled-mini:1b');
+      await ollama.locator('.ollama-group', { hasText: 'Connect another Ollama model' }).getByRole('button', { name: 'Connect' }).click();
       const connectedGroup = ollama.locator('.ollama-group', { hasText: 'Connected Ollama models' });
-      await expect(connectedGroup).toContainText('ollama/tiny-coder:1b');
+      await expect(connectedGroup).toContainText('ollama/pulled-mini:1b');
       await expect(connectedGroup).toContainText(/Warmed up in \d+ ms/);
 
-      // 3. Connect a second model -> BOTH stay connected simultaneously
+      // Connect a second model -> BOTH stay connected simultaneously
       await secondRow.getByRole('button', { name: 'Connect' }).click();
       await expect(connectedGroup).toContainText('Connected Ollama models (2)');
-      await expect(connectedGroup).toContainText('ollama/tiny-coder:1b');
+      await expect(connectedGroup).toContainText('ollama/pulled-mini:1b');
       await expect(connectedGroup).toContainText('ollama/tiny-chat:1b');
+
+      // Custom endpoints section reflects the newly connected Ollama models immediately without reload
+      const endpoints = page.locator('#settings-backends-endpoints');
+      await endpoints.locator('summary').click();
+      await expect(endpoints).toContainText('pulled-mini:1b');
+      await expect(endpoints).toContainText('tiny-chat:1b');
 
       // 4. Responsive check across 1280, 820 (tablet), 390 (phone), 320 (narrow phone) in en & zh-TW
       for (const width of [1280, 820, 390, 320]) {
@@ -203,12 +241,31 @@ test.describe('Local Ollama one-click install and quick-connect', () => {
 
       // 5. Disconnect one model -> the other remains connected
       page.once('dialog', (d) => d.accept());
-      const rowToRemove = page.locator('#settings-backends-ollama .ollama-model-row', { hasText: 'ollama/tiny-coder:1b' });
+      const rowToRemove = page.locator('#settings-backends-ollama .ollama-model-row', { hasText: 'ollama/pulled-mini:1b' });
       await rowToRemove.getByRole('button', { name: '中斷連線' }).click();
       await expect(page.locator('#settings-backends-ollama')).toContainText('已連線的 Ollama 模型（1）');
       await expect(page.locator('#settings-backends-ollama')).toContainText('ollama/tiny-chat:1b');
 
       await context.close();
+
+      // 6. Touch target height check (>= 44px) on a touch phone viewport
+      const touchCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+      const touchPage = await touchCtx.newPage();
+      await touchPage.addInitScript(() => {
+        localStorage.setItem('relay:onboarded', '999');
+        localStorage.setItem('relay:sandbox-setup-asked', '1');
+        localStorage.setItem('relay:withheld-env-seen', '1');
+        localStorage.setItem('relay:lang', 'en');
+      });
+      const touchCode = await relay.newSignInCode();
+      await touchPage.goto(`${relay.base}/#code=${touchCode}`);
+      await touchPage.waitForURL((u) => !u.hash.includes('code='));
+      await touchPage.goto(relay.base + '/#/settings/backends');
+      await touchPage.locator('#settings-backends-ollama summary').click();
+      await expect(touchPage.locator('#settings-backends-ollama .ollama-status-bar')).toBeVisible();
+      const refreshBox = await touchPage.locator('#settings-backends-ollama').getByRole('button', { name: 'Refresh' }).boundingBox();
+      expect(refreshBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+      await touchCtx.close();
     } finally {
       await relay?.stop();
       await fakeOllama.close();

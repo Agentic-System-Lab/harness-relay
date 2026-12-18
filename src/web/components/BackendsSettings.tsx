@@ -71,6 +71,8 @@ export function BackendsCard({ onChanged }: { onChanged: () => void }) {
   };
 
   const b = t.settings.backends;
+  const [ollamaOpen, setOllamaOpen] = useState(false);
+  const endpointsSig = view ? view.endpoints.map((e) => `${e.id}:${e.baseUrl}:${e.models.join(',')}`).join('|') : '';
   const firstStorage = view?.apis[0]?.keyStorage;
   const sharedStorage = view?.apis.every((a) => a.keyStorage === firstStorage) && firstStorage;
   return (
@@ -99,7 +101,11 @@ export function BackendsCard({ onChanged }: { onChanged: () => void }) {
           {sharedStorage && <p className="muted small">{t.settings.keyStorage(t.settings.keyStorageName[sharedStorage])}</p>}
         </div>
       </details>
-      <details className="sub model-connection backend-ollama" id="settings-backends-ollama">
+      <details
+        className="sub model-connection backend-ollama"
+        id="settings-backends-ollama"
+        onToggle={(e) => setOllamaOpen(e.currentTarget.open)}
+      >
         <summary aria-labelledby="model-ollama-title" aria-describedby="model-ollama-access">
           <span className="connection-title" id="model-ollama-title">
             {b.ollama.title}
@@ -110,6 +116,8 @@ export function BackendsCard({ onChanged }: { onChanged: () => void }) {
         </summary>
         <div className="sub-body">
           <OllamaSection
+            open={ollamaOpen}
+            endpointsSig={endpointsSig}
             onBackendsChanged={(next) => {
               if (next) setView(next);
               else void api.backends().then(setView, () => undefined);
@@ -161,7 +169,15 @@ export function BackendsCard({ onChanged }: { onChanged: () => void }) {
   );
 }
 
-function OllamaSection({ onBackendsChanged }: { onBackendsChanged: (next?: ModelBackendsView) => void }) {
+function OllamaSection({
+  open,
+  endpointsSig,
+  onBackendsChanged,
+}: {
+  open: boolean;
+  endpointsSig: string;
+  onBackendsChanged: (next?: ModelBackendsView) => void;
+}) {
   const t = useT();
   const o = t.settings.backends.ollama;
   const [status, setStatus] = useState<OllamaStatusView | null>(null);
@@ -169,55 +185,85 @@ function OllamaSection({ onBackendsChanged }: { onBackendsChanged: (next?: Model
   const [customModel, setCustomModel] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const wasBusy = useRef(false);
+  const mounted = useRef(true);
+  const loadGen = useRef(0);
+  const onBackendsChangedRef = useRef(onBackendsChanged);
+  onBackendsChangedRef.current = onBackendsChanged;
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const load = async () => {
+    const gen = ++loadGen.current;
     try {
       const next = await api.ollamaStatus();
+      if (!mounted.current || gen !== loadGen.current) return undefined;
       setStatus(next);
       return next;
     } catch (e) {
+      if (!mounted.current || gen !== loadGen.current) return undefined;
       setNote({ text: (e as Error).message, error: true });
       return undefined;
     }
   };
 
+  // Lazy-load when the disclosure opens, and re-sync if Custom endpoints changed below.
   useEffect(() => {
+    if (!open) return;
     void load();
-  }, []);
+  }, [open, endpointsSig]);
 
   const op = status?.operation.op ?? 'idle';
   const busy = op !== 'idle' || submitting;
 
-  // Poll while an install, model preparation, or uninstall is in flight.
+  // Chained polling while an install, model preparation, or uninstall is in flight (never overlaps).
   useEffect(() => {
     if (op === 'idle') {
       if (wasBusy.current) {
         wasBusy.current = false;
-        onBackendsChanged();
+        onBackendsChangedRef.current();
       }
       return;
     }
     wasBusy.current = true;
-    const timer = window.setInterval(() => {
-      api
-        .ollamaStatus()
-        .then((next) => {
-          setStatus(next);
-          if (next.operation.op === 'idle') {
-            wasBusy.current = false;
-            onBackendsChanged();
-          }
-        })
-        .catch(() => undefined);
-    }, 600);
-    return () => window.clearInterval(timer);
-  }, [op, onBackendsChanged]);
+    let cancelled = false;
+    let timer: number | undefined;
+    const tick = async () => {
+      const gen = ++loadGen.current;
+      try {
+        const next = await api.ollamaStatus();
+        if (cancelled || !mounted.current || gen !== loadGen.current) return;
+        setStatus(next);
+        if (next.operation.op === 'idle') {
+          wasBusy.current = false;
+          onBackendsChangedRef.current();
+          return;
+        }
+      } catch {
+        // transient poll error; try again on next tick
+      }
+      if (!cancelled && mounted.current) {
+        timer = window.setTimeout(() => void tick(), 600);
+      }
+    };
+    timer = window.setTimeout(() => void tick(), 600);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [op]);
 
   const runInstall = async () => {
     setSubmitting(true);
     setNote({ text: '' });
     try {
-      setStatus(await api.installOllama());
+      const next = await api.installOllama();
+      setStatus(next);
+      if (next.operation.op === 'idle') onBackendsChangedRef.current();
     } catch (e) {
       setNote({ text: (e as Error).message, error: true });
       void load();
@@ -233,7 +279,7 @@ function OllamaSection({ onBackendsChanged }: { onBackendsChanged: (next?: Model
     try {
       const res = await api.uninstallOllama();
       setStatus(res.ollama);
-      onBackendsChanged(res.backends);
+      onBackendsChangedRef.current(res.backends);
     } catch (e) {
       setNote({ text: (e as Error).message, error: true });
       void load();
@@ -251,6 +297,7 @@ function OllamaSection({ onBackendsChanged }: { onBackendsChanged: (next?: Model
       const next = await api.connectOllamaModel(trimmed);
       setStatus(next);
       if (trimmed === customModel.trim()) setCustomModel('');
+      if (next.operation.op === 'idle') onBackendsChangedRef.current();
     } catch (e) {
       setNote({ text: (e as Error).message, error: true });
       void load();
@@ -266,7 +313,7 @@ function OllamaSection({ onBackendsChanged }: { onBackendsChanged: (next?: Model
     try {
       const res = await api.disconnectOllamaModel(model);
       setStatus(res.ollama);
-      onBackendsChanged(res.backends);
+      onBackendsChangedRef.current(res.backends);
     } catch (e) {
       setNote({ text: (e as Error).message, error: true });
       void load();
@@ -354,7 +401,7 @@ function OllamaSection({ onBackendsChanged }: { onBackendsChanged: (next?: Model
           <div className="ollama-progress-head">
             <span>
               {operation.stage ? `${o.stage[operation.stage]} · ` : ''}
-              {operation.message || (op === 'installing' ? o.installing : o.preparing)}
+              {operation.message || (op === 'installing' ? o.installing : op === 'uninstalling' ? o.removing : o.preparing)}
             </span>
             {(op === 'installing' || op === 'preparing') && (
               <button type="button" className="ghost small-button" disabled={submitting} onClick={() => void runCancel()}>
@@ -367,23 +414,21 @@ function OllamaSection({ onBackendsChanged }: { onBackendsChanged: (next?: Model
         </div>
       )}
 
-      {op === 'idle' && operation.error && (
-        <p role="alert" className="error-line">
-          {operation.error}
-        </p>
-      )}
-      {op === 'idle' && !operation.error && operation.message && (
-        <p role="status" className="muted small">
-          {operation.message}
-        </p>
-      )}
-      {note.text && (
+      {note.text ? (
         <p role={note.error ? 'alert' : 'status'} className={note.error ? 'error-line' : 'muted small'}>
           {note.text}
         </p>
-      )}
+      ) : op === 'idle' && operation.error ? (
+        <p role="alert" className="error-line">
+          {operation.error}
+        </p>
+      ) : op === 'idle' && operation.message ? (
+        <p role="status" className="muted small">
+          {operation.message}
+        </p>
+      ) : null}
 
-      {connectedModels.length > 0 && (
+      {connectedModels.length > 0 ? (
         <fieldset className="ollama-group">
           <legend>{o.connectedTitle(connectedModels.length)}</legend>
           <ul className="ollama-model-list">
@@ -400,7 +445,7 @@ function OllamaSection({ onBackendsChanged }: { onBackendsChanged: (next?: Model
                     </div>
                     <div className="ollama-model-meta muted small">
                       {m.sizeBytes ? <span>{o.diskSize(formatMemoryBytes(m.sizeBytes))}</span> : null}
-                      {m.contextWindow ? <span>{tokenCount(m.contextWindow)} tokens</span> : null}
+                      {m.contextWindow ? <span>{o.contextTokens(tokenCount(m.contextWindow))}</span> : null}
                     </div>
                   </div>
                   <div className="ollama-model-action">
@@ -413,7 +458,9 @@ function OllamaSection({ onBackendsChanged }: { onBackendsChanged: (next?: Model
             })}
           </ul>
         </fieldset>
-      )}
+      ) : runtime.source !== 'none' ? (
+        <p className="muted small">{o.noConnected}</p>
+      ) : null}
 
       {runtime.source !== 'none' && (
         <>

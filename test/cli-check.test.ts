@@ -691,14 +691,27 @@ describe('Ollama in layer 1 and its issue (scripts/cli-check/ollama.ts)', () => 
     body: `…\n${ollamaMarker(latest)}`,
   });
 
-  it('reads GitHub release JSON and sha256sum.txt, refusing drafts, prereleases and incomplete archives', () => {
+  it('reads GitHub release JSON and sha256sum.txt, refusing drafts, prereleases, duplicates and incomplete archives', () => {
     expect(parseOllamaChecksums(sumsTxt()).get('ollama-darwin.tgz')).toBe('1'.repeat(64));
+    expect(
+      parseOllamaChecksums(`${'a'.repeat(64)}  *ollama-darwin.tgz\n${'b'.repeat(64)}  ollama-linux-amd64.tar.zst\n`).get(
+        'ollama-darwin.tgz',
+      ),
+    ).toBe('a'.repeat(64));
+    // Duplicate checksum lines are rejected
+    expect(
+      parseOllamaChecksums(`${'a'.repeat(64)}  ./ollama-darwin.tgz\n${'b'.repeat(64)}  ./ollama-darwin.tgz\n`).get('ollama-darwin.tgz'),
+    ).toBeUndefined();
     const parsed = readOllamaRelease(releaseJson('0.41.0'), sumsTxt());
     expect(parsed?.latest).toBe('0.41.0');
     expect(parsed?.archives).toHaveLength(6);
     expect(readOllamaRelease(releaseJson('0.41.0', { prerelease: true }), sumsTxt())).toBeUndefined();
     expect(readOllamaRelease(releaseJson('0.41.0', { draft: true }), sumsTxt())).toBeUndefined();
     expect(readOllamaRelease(releaseJson('0.41.0', { dropFirst: true }), sumsTxt())?.archives).toBeUndefined();
+    // Duplicate release asset names invalidate archives
+    const dupRel = JSON.parse(releaseJson('0.41.0'));
+    dupRel.assets.push({ name: 'ollama-darwin.tgz', size: 999 });
+    expect(readOllamaRelease(JSON.stringify(dupRel), sumsTxt())?.archives).toBeUndefined();
     expect(readOllamaRelease('{bad')).toBeUndefined();
   });
 

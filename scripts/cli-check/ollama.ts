@@ -37,16 +37,24 @@ export interface OllamaRow {
 }
 
 const VERSION = /^\d+\.\d+\.\d+$/;
-const SHA256_LINE = /^([0-9a-f]{64})\s+\.\/(\S+)$/i;
+const SHA256_LINE = /^([0-9a-f]{64})\s+(?:\.\/|\*)?(\S+)$/i;
 
-/** Parses Ollama's `sha256sum.txt` (`<hex>  ./<filename>`) into a filename -> sha256 map. */
+/** Parses Ollama's `sha256sum.txt` (`<hex>  ./<filename>` or `<hex>  <filename>`) into a filename -> sha256 map. */
 export function parseOllamaChecksums(body: string): Map<string, string> {
   const sums = new Map<string, string>();
+  const duplicates = new Set<string>();
   for (const rawLine of body.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
     const m = SHA256_LINE.exec(line);
-    if (m) sums.set(m[2]!, m[1]!.toLowerCase());
+    if (!m) continue;
+    const name = m[2]!;
+    if (sums.has(name) || duplicates.has(name)) {
+      sums.delete(name);
+      duplicates.add(name);
+    } else {
+      sums.set(name, m[1]!.toLowerCase());
+    }
   }
   return sums;
 }
@@ -74,6 +82,7 @@ export function readOllamaRelease(
   if (!VERSION.test(latest)) return undefined;
 
   const assetSizes = new Map<string, number>();
+  const duplicateAssets = new Set<string>();
   let sha256Url: string | undefined;
   for (const a of Array.isArray(r.assets) ? r.assets : []) {
     if (!a || typeof a !== 'object') continue;
@@ -83,7 +92,12 @@ export function readOllamaRelease(
       sha256Url = e.browser_download_url;
     }
     if (typeof e.size === 'number' && Number.isSafeInteger(e.size) && e.size > 0) {
-      assetSizes.set(e.name, e.size);
+      if (assetSizes.has(e.name) || duplicateAssets.has(e.name)) {
+        assetSizes.delete(e.name);
+        duplicateAssets.add(e.name);
+      } else {
+        assetSizes.set(e.name, e.size);
+      }
     }
   }
 

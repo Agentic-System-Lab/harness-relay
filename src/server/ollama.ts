@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { createServer } from 'node:net';
 import { freemem, totalmem } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, win32 } from 'node:path';
@@ -51,7 +52,7 @@ import {
 import { HttpError } from './errors';
 import { BREW_DIRS, findOnPath, isProgram } from './executable';
 import { t } from './i18n';
-import { portableInstallEnv, publishPortableDirectory } from './portableInstall';
+import { portableInstallEnv, publishPortableDirectory, systemArchiveTool } from './portableInstall';
 import { capture, runProcess } from './process';
 import { isLoopbackHost, relayPorts } from './relaySandbox';
 import { DATA_DIR, type SettingsStore } from './settings';
@@ -138,20 +139,34 @@ export const OLLAMA_ASSETS: Record<OllamaAssetTarget, Omit<OllamaReleaseAsset, '
   },
 };
 
-/** Selects the pinned official Ollama release archive for the host platform, architecture, and GPU. */
+/** Selects the pinned official Ollama release archive(s) for the host platform, architecture, and GPU.
+ * On Linux x64 ROCm hosts, the ROCm archive is a library overlay unpacked on top of the base Linux x64 archive. */
+export function selectOllamaAssets(
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+  rocm = false,
+): OllamaReleaseAsset[] {
+  const keys: OllamaAssetTarget[] = [];
+  if (platform === 'darwin' && (arch === 'arm64' || arch === 'x64')) keys.push('darwin');
+  else if (platform === 'linux' && arch === 'x64') {
+    keys.push('linux-x64');
+    if (rocm) keys.push('linux-x64-rocm');
+  } else if (platform === 'linux' && arch === 'arm64') keys.push('linux-arm64');
+  else if (platform === 'win32' && arch === 'x64') keys.push('win32-x64');
+  else if (platform === 'win32' && arch === 'arm64') keys.push('win32-arm64');
+  return keys.map((key) => {
+    const entry = OLLAMA_ASSETS[key];
+    return { ...entry, url: `${OLLAMA_RELEASE_BASE}/${entry.filename}` };
+  });
+}
+
+/** Selects the primary pinned official Ollama release archive for the host platform and architecture. */
 export function selectOllamaAsset(
   platform: NodeJS.Platform = process.platform,
   arch: string = process.arch,
   rocm = false,
 ): OllamaReleaseAsset | undefined {
-  let key: OllamaAssetTarget | undefined;
-  if (platform === 'darwin' && (arch === 'arm64' || arch === 'x64')) key = 'darwin';
-  else if (platform === 'linux' && arch === 'x64') key = rocm ? 'linux-x64-rocm' : 'linux-x64';
-  else if (platform === 'linux' && arch === 'arm64') key = 'linux-arm64';
-  else if (platform === 'win32' && arch === 'x64') key = 'win32-x64';
-  else if (platform === 'win32' && arch === 'arm64') key = 'win32-arm64';
-  const entry = key ? OLLAMA_ASSETS[key] : undefined;
-  return entry ? { ...entry, url: `${OLLAMA_RELEASE_BASE}/${entry.filename}` } : undefined;
+  return selectOllamaAssets(platform, arch, rocm)[0];
 }
 
 /** Parses macOS `vm_stat` output to estimate reclaimable available RAM in bytes. */
@@ -326,6 +341,7 @@ export interface OllamaManagerDeps {
   findSystemBinary?: () => string | undefined;
   probeHostMemory?: () => Promise<RawHostMemory>;
   selectAsset?: (platform: NodeJS.Platform, arch: string, rocm: boolean) => OllamaReleaseAsset | undefined;
+  selectAssets?: (platform: NodeJS.Platform, arch: string, rocm: boolean) => OllamaReleaseAsset[];
   downloadAndVerify?: (
     asset: OllamaReleaseAsset,
     dest: string,
@@ -337,7 +353,7 @@ export interface OllamaManagerDeps {
   startDaemon?: (
     bin: string,
     host: string,
-    modelsDir: string,
+    modelsDir: string | undefined,
     signal: AbortSignal,
     onExit: () => void,
   ) => { stop: () => void; stderrTail: () => string };
@@ -346,7 +362,12 @@ export interface OllamaManagerDeps {
 }
 
 function defaultFindSystemOllama(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
-  const extra = platform === 'darwin' ? [...BREW_DIRS, '/Applications/Ollama.app/Contents/Resources'] : [];
+  const extra =
+    platform === 'darwin'
+      ? [...BREW_DIRS, '/Applications/Ollama.app/Contents/Resources']
+      : platform === 'win32' && env.LOCALAPPDATA
+        ? [win32.join(env.LOCALAPPDATA, 'Programs', 'Ollama')]
+        : [];
   return findOnPath('ollama', env, platform, extra);
 }
 
@@ -407,6 +428,36 @@ async function defaultProbeHostMemory(platform: NodeJS.Platform, arch: string, e
   };
 }
 
+async function fetchHttpsOnly(url: string, signal: AbortSignal, fetchFn: typeof fetch): Promise<Response> {
+  let current = url;
+  const MAX_REDIRECTS = 5;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    let parsed: URL;
+    try {
+      parsed = new URL(current);
+    } catch {
+      throw new Error('Ollama download URL is invalid');
+    }
+    if (parsed.protocol !== 'https:') {
+      throw new Error(hop === 0 ? 'Ollama download URL must use HTTPS' : 'Ollama download redirected off HTTPS');
+    }
+    const res = await fetchFn(current, { redirect: 'manual', signal });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get('location');
+      void res.body?.cancel().catch(() => undefined);
+      if (!loc) throw new Error(`HTTP ${res.status} without Location`);
+      current = new URL(loc, parsed).toString();
+      continue;
+    }
+    if (res.url && !res.url.startsWith('https://')) {
+      void res.body?.cancel().catch(() => undefined);
+      throw new Error('Ollama download redirected off HTTPS');
+    }
+    return res;
+  }
+  throw new Error('Ollama download exceeded redirect limit');
+}
+
 async function defaultDownloadAndVerify(
   asset: OllamaReleaseAsset,
   dest: string,
@@ -426,20 +477,27 @@ async function defaultDownloadAndVerify(
   };
   const combined = AbortSignal.any([signal, stall.signal]);
   try {
-    const res = await fetchFn(asset.url, { redirect: 'follow', signal: combined });
+    const res = await fetchHttpsOnly(asset.url, combined, fetchFn);
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
-    if (res.url && !res.url.startsWith('https://')) {
-      throw new Error('Ollama download redirected off HTTPS');
+    const contentLength = Number(res.headers.get('content-length') ?? 0);
+    const maxBytes = asset.size > 0 ? asset.size : Number.MAX_SAFE_INTEGER;
+    if (contentLength > maxBytes) {
+      void res.body.cancel().catch(() => undefined);
+      throw new Error('Ollama archive exceeded expected size');
     }
-    const total = Number(res.headers.get('content-length') ?? 0) || asset.size;
+    const total = contentLength || asset.size;
     const hash = createHash('sha256');
     let received = 0;
     let lastEmit = 0;
     const meter = new Transform({
       transform(chunk: Buffer, _enc, cb) {
         bump();
-        hash.update(chunk);
         received += chunk.length;
+        if (received > maxBytes) {
+          cb(new Error('Ollama archive exceeded expected size'));
+          return;
+        }
+        hash.update(chunk);
         const now = Date.now();
         if (now - lastEmit >= 150 || (total > 0 && received >= total)) {
           lastEmit = now;
@@ -471,26 +529,35 @@ async function defaultExtractArchive(
 ): Promise<void> {
   mkdirSync(destDir, { recursive: true, mode: 0o700 });
   const cleanEnv = portableInstallEnv(env);
+  const tarBin = (platform === process.platform ? systemArchiveTool('tar') : undefined) ?? findOnPath('tar', env, platform);
   let res;
   if (archiveType === 'tgz') {
-    res = await runProcess({ bin: 'tar', args: ['-xzf', archivePath, '-C', destDir], env: cleanEnv, signal, timeoutMs: 300_000 });
+    if (!tarBin) throw new Error('Archive tool not found: tar');
+    res = await runProcess({ bin: tarBin, args: ['-xzf', archivePath, '-C', destDir], env: cleanEnv, signal, timeoutMs: 300_000 });
   } else if (archiveType === 'tar.zst') {
-    res = await runProcess({ bin: 'tar', args: ['--zstd', '-xf', archivePath, '-C', destDir], env: cleanEnv, signal, timeoutMs: 300_000 });
+    if (!tarBin) throw new Error('Archive tool not found: tar');
+    res = await runProcess({ bin: tarBin, args: ['--zstd', '-xf', archivePath, '-C', destDir], env: cleanEnv, signal, timeoutMs: 300_000 });
   } else if (platform === 'win32') {
-    const root = env.SystemRoot || env.SYSTEMROOT || env.WINDIR || 'C:\\Windows';
-    const system32 = win32.join(root, 'System32');
-    const shell = win32.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    res = await runProcess({
-      bin: shell,
-      args: ['-NoProfile', '-NonInteractive'],
-      cwd: system32,
-      env: { ...cleanEnv, SYSTEMROOT: root, WINDIR: root, RELAY_ARCHIVE: archivePath, RELAY_DEST: destDir },
-      stdin: EXTRACT_ZIP_PS,
-      signal,
-      timeoutMs: 300_000,
-    });
+    if (tarBin) {
+      res = await runProcess({ bin: tarBin, args: ['-xf', archivePath, '-C', destDir], env: cleanEnv, signal, timeoutMs: 300_000 });
+    } else {
+      const root = env.SystemRoot || env.SYSTEMROOT || env.WINDIR || 'C:\\Windows';
+      const system32 = win32.join(root, 'System32');
+      const shell = win32.join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      res = await runProcess({
+        bin: shell,
+        args: ['-NoProfile', '-NonInteractive'],
+        cwd: system32,
+        env: { ...cleanEnv, SYSTEMROOT: root, WINDIR: root, RELAY_ARCHIVE: archivePath, RELAY_DEST: destDir },
+        stdin: EXTRACT_ZIP_PS,
+        signal,
+        timeoutMs: 300_000,
+      });
+    }
   } else {
-    res = await runProcess({ bin: 'unzip', args: ['-o', archivePath, '-d', destDir], env: cleanEnv, signal, timeoutMs: 300_000 });
+    const unzipBin = (platform === process.platform ? systemArchiveTool('unzip') : undefined) ?? findOnPath('unzip', env, platform);
+    if (!unzipBin) throw new Error('Archive tool not found: unzip');
+    res = await runProcess({ bin: unzipBin, args: ['-o', archivePath, '-d', destDir], env: cleanEnv, signal, timeoutMs: 300_000 });
   }
   if (res.aborted) throw new Error('Cancelled');
   if (res.code !== 0) throw new Error(res.stderr.trim().slice(-240) || `Archive extraction failed (exit ${res.code})`);
@@ -512,7 +579,7 @@ async function defaultProbeBinary(bin: string, env: NodeJS.ProcessEnv): Promise<
 function defaultStartDaemon(
   bin: string,
   host: string,
-  modelsDir: string,
+  modelsDir: string | undefined,
   env: NodeJS.ProcessEnv,
   signal: AbortSignal,
   onExit: () => void,
@@ -524,7 +591,7 @@ function defaultStartDaemon(
   const daemonEnv: NodeJS.ProcessEnv = {
     ...portableInstallEnv(env),
     OLLAMA_HOST: host,
-    OLLAMA_MODELS: modelsDir,
+    ...(modelsDir !== undefined ? { OLLAMA_MODELS: modelsDir } : env.OLLAMA_MODELS ? { OLLAMA_MODELS: env.OLLAMA_MODELS } : {}),
   };
   void runProcess({
     bin,
@@ -553,8 +620,8 @@ function defaultStartDaemon(
 }
 
 /**
- * Streams `POST /api/pull` over `node:http` with an inactivity stall timer and live weight-size
- * memory enforcement so an oversized model download is aborted immediately on the first large blob.
+ * Streams `POST /api/pull` over `node:http` / `node:https` with an inactivity stall timer and live
+ * weight-size memory enforcement so an oversized model download is aborted immediately on the first large blob.
  */
 function streamOllamaPull(
   baseUrl: string,
@@ -562,11 +629,11 @@ function streamOllamaPull(
   memoryBudgetBytes: number,
   signal: AbortSignal,
   onProgress: (ratio: number | undefined, detail: string) => void,
-  fetchFn?: typeof fetch,
+  customFetch?: typeof fetch,
 ): Promise<void> {
-  // When a custom fetch is injected in unit tests (without a real loopback socket), use fetch streaming.
-  if (fetchFn && fetchFn !== fetch) {
-    return streamOllamaPullWithFetch(baseUrl, model, memoryBudgetBytes, signal, onProgress, fetchFn);
+  // When a custom fetch is injected in unit tests (without a real loopback socket), use streaming fetch.
+  if (customFetch) {
+    return streamOllamaPullWithFetch(baseUrl, model, memoryBudgetBytes, signal, onProgress, customFetch);
   }
   return new Promise((resolvePull, rejectPull) => {
     const target = new URL('/api/pull', baseUrl);
@@ -592,7 +659,8 @@ function streamOllamaPull(
       req.destroy();
       finish(() => rejectPull(new Error(t().ollamaCancelled)));
     };
-    const req = httpRequest(
+    const reqFn = target.protocol === 'https:' ? httpsRequest : httpRequest;
+    const req = reqFn(
       {
         hostname: target.hostname,
         port: target.port || (target.protocol === 'https:' ? 443 : 80),
@@ -640,6 +708,10 @@ function streamOllamaPull(
           }
         });
         res.on('end', () => {
+          if (!res.complete) {
+            finish(() => rejectPull(new Error('Ollama /api/pull stream terminated unexpectedly')));
+            return;
+          }
           if (buf.trim()) {
             const err = handlePullLine(buf.trim(), largeLayers, memoryBudgetBytes, onProgress);
             if (err) {
@@ -681,8 +753,41 @@ async function streamOllamaPullWithFetch(
     const body = await res.text().catch(() => '');
     throw new Error(`Ollama /api/pull HTTP ${res.status}${body ? `: ${body.slice(0, 160)}` : ''}`);
   }
-  const text = await res.text();
   const largeLayers = new Map<string, { completed: number; total: number }>();
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl = buf.indexOf('\n');
+        while (nl !== -1) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (line) {
+            const err = handlePullLine(line, largeLayers, memoryBudgetBytes, onProgress);
+            if (err) {
+              await reader.cancel().catch(() => undefined);
+              throw err;
+            }
+          }
+          nl = buf.indexOf('\n');
+        }
+      }
+      buf += decoder.decode();
+      if (buf.trim()) {
+        const err = handlePullLine(buf.trim(), largeLayers, memoryBudgetBytes, onProgress);
+        if (err) throw err;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return;
+  }
+  const text = await res.text();
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line) continue;
@@ -740,10 +845,11 @@ export class OllamaManager {
   private readonly arch: string;
   private readonly env: NodeJS.ProcessEnv;
   private readonly fetchFn: typeof fetch;
+  private readonly customFetch: typeof fetch | undefined;
   private readonly freePortFn: () => Promise<number>;
   private readonly findSystemBinFn: () => string | undefined;
   private readonly probeHostMemoryFn: () => Promise<RawHostMemory>;
-  private readonly selectAssetFn: (platform: NodeJS.Platform, arch: string, rocm: boolean) => OllamaReleaseAsset | undefined;
+  private readonly selectAssetsFn: (platform: NodeJS.Platform, arch: string, rocm: boolean) => OllamaReleaseAsset[];
   private readonly downloadAndVerifyFn: NonNullable<OllamaManagerDeps['downloadAndVerify']>;
   private readonly extractArchiveFn: NonNullable<OllamaManagerDeps['extractArchive']>;
   private readonly probeBinaryFn: (bin: string) => Promise<string | undefined>;
@@ -753,6 +859,7 @@ export class OllamaManager {
 
   private opState: OllamaOpStatus = { op: 'idle' };
   private activeAbort: AbortController | undefined;
+  private restoreAbort: AbortController | undefined;
   private runId = 0;
   private daemon: { url: string; bin: string; managed: boolean; stop: () => void; exited: Promise<void> } | undefined;
   private warmupLatencies = new Map<string, number>();
@@ -764,11 +871,19 @@ export class OllamaManager {
     this.platform = deps.platform ?? process.platform;
     this.arch = deps.arch ?? process.arch;
     this.env = deps.env ?? process.env;
-    this.fetchFn = deps.fetch ?? ((...args) => fetch(...args));
+    this.customFetch = deps.fetch;
+    this.fetchFn = deps.fetch ?? fetch;
     this.freePortFn = deps.freePort ?? findFreePort;
     this.findSystemBinFn = deps.findSystemBinary ?? (() => defaultFindSystemOllama(this.env, this.platform));
     this.probeHostMemoryFn = deps.probeHostMemory ?? (() => defaultProbeHostMemory(this.platform, this.arch, this.env));
-    this.selectAssetFn = deps.selectAsset ?? selectOllamaAsset;
+    this.selectAssetsFn =
+      deps.selectAssets ??
+      (deps.selectAsset
+        ? (p, a, r) => {
+            const single = deps.selectAsset!(p, a, r);
+            return single ? [single] : [];
+          }
+        : selectOllamaAssets);
     this.downloadAndVerifyFn =
       deps.downloadAndVerify ?? ((asset, dest, sig, onProg) => defaultDownloadAndVerify(asset, dest, sig, onProg, this.fetchFn));
     this.extractArchiveFn =
@@ -778,6 +893,31 @@ export class OllamaManager {
       deps.startDaemon ?? ((bin, host, modelsDir, sig, onExit) => defaultStartDaemon(bin, host, modelsDir, this.env, sig, onExit));
     this.pollIntervalMs = deps.pollIntervalMs ?? 300;
     this.warmupTimeoutMs = deps.warmupTimeoutMs ?? 120_000;
+  }
+
+  private setOp(myRun: number, next: OllamaOpStatus): void {
+    if (this.runId !== myRun) return;
+    this.opState = next;
+  }
+
+  private findWarmupLatency(model: string): number | undefined {
+    for (const [k, v] of this.warmupLatencies) {
+      if (sameOllamaModel(k, model)) return v;
+    }
+    return undefined;
+  }
+
+  private setWarmupLatency(model: string, ms: number): void {
+    for (const k of [...this.warmupLatencies.keys()]) {
+      if (sameOllamaModel(k, model)) this.warmupLatencies.delete(k);
+    }
+    this.warmupLatencies.set(model, ms);
+  }
+
+  private clearWarmupLatency(model: string): void {
+    for (const k of [...this.warmupLatencies.keys()]) {
+      if (sameOllamaModel(k, model)) this.warmupLatencies.delete(k);
+    }
   }
 
   private rootDir(): string {
@@ -939,11 +1079,11 @@ export class OllamaManager {
     const sysVer = await this.probeVersionAt(sysUrl);
     if (sysVer) {
       return {
-        source: managedInstalled ? 'managed' : 'system',
+        source: 'system',
         running: true,
         url: sysUrl,
         version: sysVer,
-        bin: managedBin ?? this.findSystemBinFn(),
+        bin: this.findSystemBinFn() ?? managedBin,
         managedInstalled,
       };
     }
@@ -1029,7 +1169,7 @@ export class OllamaManager {
 
     const connectedModels: OllamaConnectedModel[] = connectedList.map((name) => {
       const local = tags.find((tag) => sameOllamaModel(tag.name, name));
-      const warmupMs = this.warmupLatencies.get(name);
+      const warmupMs = this.findWarmupLatency(name);
       const lim = endpoint?.limits && Object.hasOwn(endpoint.limits, name) ? endpoint.limits[name] : undefined;
       const contextWindow = lim?.context ?? lim?.reported?.context;
       return {
@@ -1051,7 +1191,7 @@ export class OllamaManager {
       };
     });
 
-    const canInstall = Boolean(this.selectAssetFn(this.platform, this.arch, this.isRocmHost()));
+    const canInstall = this.selectAssetsFn(this.platform, this.arch, this.isRocmHost()).length > 0;
 
     return {
       runtime: {
@@ -1086,8 +1226,8 @@ export class OllamaManager {
       if (sysVer) return { url: sysUrl, version: sysVer };
     }
 
-    const modelsDir = this.modelsDir();
-    mkdirSync(modelsDir, { recursive: true, mode: 0o700 });
+    const modelsDir = managed ? this.modelsDir() : undefined;
+    if (modelsDir) mkdirSync(modelsDir, { recursive: true, mode: 0o700 });
     const port = await this.freePortFn();
     if (signal.aborted) throw new Error(t().ollamaCancelled);
     const host = `127.0.0.1:${port}`;
@@ -1137,30 +1277,29 @@ export class OllamaManager {
    * Enforces the single-flight lock (`409` if busy) and explicit user initiation.
    */
   async startInstall(settings: SettingsStore, userInitiated = true): Promise<OllamaStatusView> {
-    const asset = this.selectAssetFn(this.platform, this.arch, this.isRocmHost());
-    const gate = ollamaInstallGate(this.opState.op, userInitiated, Boolean(asset));
+    const assets = this.selectAssetsFn(this.platform, this.arch, this.isRocmHost());
+    const gate = ollamaInstallGate(this.opState.op, userInitiated, assets.length > 0);
     if (gate === 'refused-not-user') throw new HttpError(403, t().ollamaUserOnly);
     if (gate === 'refused-busy') throw new HttpError(409, t().ollamaBusy);
-    if (gate === 'refused-unsupported' || !asset) {
+    if (gate === 'refused-unsupported' || !assets.length) {
       throw new HttpError(400, t().ollamaUnsupportedPlatform(`${this.platform}/${this.arch}`));
     }
 
     const myRun = ++this.runId;
     const ac = new AbortController();
     this.activeAbort = ac;
-    this.opState = {
+    this.setOp(myRun, {
       op: 'installing',
       progress: 2,
       message: t().ollamaDownloading(OLLAMA_RELEASE_TAG),
-    };
+    });
 
-    void this.runInstall(myRun, asset, ac.signal)
+    void this.runInstall(myRun, assets, ac.signal)
       .catch((err: unknown) => {
-        if (this.runId !== myRun) return;
-        this.opState = {
+        this.setOp(myRun, {
           op: 'idle',
           error: (err as Error).message.slice(0, 400),
-        };
+        });
       })
       .finally(() => {
         if (this.activeAbort === ac) this.activeAbort = undefined;
@@ -1169,29 +1308,48 @@ export class OllamaManager {
     return this.status(settings);
   }
 
-  private async runInstall(myRun: number, asset: OllamaReleaseAsset, signal: AbortSignal): Promise<void> {
+  private async runInstall(myRun: number, assets: readonly OllamaReleaseAsset[], signal: AbortSignal): Promise<void> {
+    if (this.runId !== myRun || signal.aborted) throw new Error(t().ollamaCancelled);
     const root = this.rootDir();
     const targetDir = join(this.runtimeRoot(), OLLAMA_RELEASE_TAG);
     const tempDir = join(root, `.install-${myRun}-${Date.now()}`);
-    const archivePath = join(tempDir, asset.filename);
     const stagedDir = join(tempDir, 'staged');
     mkdirSync(tempDir, { recursive: true, mode: 0o700 });
 
     try {
-      const verified = await this.downloadAndVerifyFn(asset, archivePath, signal, (received, total) => {
-        if (this.runId !== myRun || signal.aborted) return;
-        const pct = total > 0 ? Math.min(78, Math.max(4, Math.round(4 + (received / total) * 74))) : 40;
-        this.opState = {
-          op: 'installing',
-          progress: pct,
-          message: `${t().ollamaDownloading(OLLAMA_RELEASE_TAG)} (${formatMemoryBytes(received)} / ${formatMemoryBytes(total || asset.size)})`,
-        };
-      });
-      if (this.runId !== myRun || signal.aborted) throw new Error(t().ollamaCancelled);
-      if (!verified) throw new Error(t().ollamaChecksumMismatch);
+      const grandTotal = assets.reduce((sum, a) => sum + (a.size || 0), 0);
+      let completedBefore = 0;
+      let allVerified = true;
+      const downloaded: { asset: OllamaReleaseAsset; path: string }[] = [];
 
-      this.opState = { op: 'installing', progress: 82, message: t().ollamaExtracting };
-      await this.extractArchiveFn(archivePath, asset.archive, stagedDir, signal);
+      for (const asset of assets) {
+        if (this.runId !== myRun || signal.aborted) throw new Error(t().ollamaCancelled);
+        const archivePath = join(tempDir, asset.filename);
+        const verified = await this.downloadAndVerifyFn(asset, archivePath, signal, (received, total) => {
+          if (this.runId !== myRun || signal.aborted) return;
+          const combinedReceived = completedBefore + received;
+          const combinedTotal = grandTotal > 0 ? grandTotal : total || asset.size;
+          const pct = combinedTotal > 0 ? Math.min(78, Math.max(4, Math.round(4 + (combinedReceived / combinedTotal) * 74))) : 40;
+          this.setOp(myRun, {
+            op: 'installing',
+            progress: pct,
+            message: `${t().ollamaDownloading(OLLAMA_RELEASE_TAG)} (${formatMemoryBytes(combinedReceived)} / ${formatMemoryBytes(combinedTotal)})`,
+          });
+        });
+        if (this.runId !== myRun || signal.aborted) throw new Error(t().ollamaCancelled);
+        if (!verified) {
+          allVerified = false;
+          throw new Error(t().ollamaChecksumMismatch);
+        }
+        completedBefore += asset.size || 0;
+        downloaded.push({ asset, path: archivePath });
+      }
+
+      this.setOp(myRun, { op: 'installing', progress: 82, message: t().ollamaExtracting });
+      for (const { asset, path } of downloaded) {
+        if (this.runId !== myRun || signal.aborted) throw new Error(t().ollamaCancelled);
+        await this.extractArchiveFn(path, asset.archive, stagedDir, signal);
+      }
       if (this.runId !== myRun || signal.aborted) throw new Error(t().ollamaCancelled);
 
       const targetName = this.platform === 'win32' ? 'ollama.exe' : 'ollama';
@@ -1200,26 +1358,27 @@ export class OllamaManager {
       if (this.platform !== 'win32') chmodSync(stagedBin, 0o755);
 
       const probedVersion = await this.probeBinaryFn(stagedBin);
-      if (!ollamaMayPublishInstall(verified, Boolean(probedVersion), this.runId === myRun && !signal.aborted)) {
-        throw new Error(signal.aborted ? t().ollamaCancelled : t().ollamaProbeFailed);
+      if (!ollamaMayPublishInstall(allVerified, Boolean(probedVersion), this.runId === myRun && !signal.aborted)) {
+        throw new Error(signal.aborted || this.runId !== myRun ? t().ollamaCancelled : t().ollamaProbeFailed);
       }
 
       mkdirSync(this.runtimeRoot(), { recursive: true, mode: 0o700 });
       await publishPortableDirectory(stagedDir, targetDir, signal);
+      if (this.runId !== myRun || signal.aborted) throw new Error(t().ollamaCancelled);
       writeFileSync(this.markerFile(), JSON.stringify({ version: OLLAMA_RELEASE_TAG, installedAt: Date.now() }), 'utf8');
 
       const publishedBin = findBinaryRecursive(targetDir, targetName);
       if (!publishedBin) throw new Error(t().ollamaBinaryMissing);
 
-      this.opState = { op: 'installing', progress: 92, message: t().ollamaStarting };
+      this.setOp(myRun, { op: 'installing', progress: 92, message: t().ollamaStarting });
       await this.ensureDaemonRunning(publishedBin, true, signal);
       if (this.runId !== myRun || signal.aborted) throw new Error(t().ollamaCancelled);
 
-      this.opState = {
+      this.setOp(myRun, {
         op: 'idle',
         progress: 100,
         message: t().ollamaInstalled(OLLAMA_RELEASE_TAG),
-      };
+      });
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -1238,6 +1397,8 @@ export class OllamaManager {
     if (gate === 'refused-system') throw new HttpError(400, t().ollamaUninstallNotManaged);
     if (gate === 'refused-outside-data') throw new HttpError(400, t().ollamaUninstallUnsafePath);
 
+    this.restoreAbort?.abort();
+    this.restoreAbort = undefined;
     this.opState = { op: 'uninstalling', message: t().ollamaRemoving };
     try {
       if (this.daemon?.managed) {
@@ -1280,19 +1441,19 @@ export class OllamaManager {
       throw new HttpError(409, t().ollamaBusy);
     }
 
-    // Acquire lock immediately while validating runtime & memory pre-flight; release cleanly on early refusal.
+    // Acquire lock immediately while validating runtime & memory pre-flight; release cleanly on early refusal or error.
     const myRun = ++this.runId;
     const ac = new AbortController();
     this.activeAbort = ac;
-    this.opState = {
+    this.setOp(myRun, {
       op: 'preparing',
       stage: 'checking-memory',
       model,
       progress: 5,
       message: t().ollamaCheckingMemory(model),
-    };
+    });
 
-    const releaseEarly = (err: HttpError): never => {
+    const releaseEarly = (err: unknown): never => {
       if (this.runId === myRun) {
         this.opState = { op: 'idle' };
       }
@@ -1300,52 +1461,70 @@ export class OllamaManager {
       throw err;
     };
 
-    const [rt, rawMem] = await Promise.all([this.detectRuntime(), this.probeHostMemoryFn()]);
-    const runtimeReady = rt.source !== 'none';
-    const endpointId = this.endpointIdFor(settings);
-    const existingEndpoint = settings.backends.view().endpoints.find((e) => e.id === endpointId);
-    const existingModels = existingEndpoint?.models ?? [];
-    const alreadyConnected = existingModels.some((m) => sameOllamaModel(m, model));
-    const atModelLimit = !alreadyConnected && existingModels.length >= BACKEND_LIMITS.maxModels;
+    let rt: Awaited<ReturnType<OllamaManager['detectRuntime']>>;
+    try {
+      const [detected, rawMem] = await Promise.all([this.detectRuntime(), this.probeHostMemoryFn()]);
+      if (this.runId !== myRun || ac.signal.aborted) {
+        if (this.activeAbort === ac) this.activeAbort = undefined;
+        return this.status(settings);
+      }
+      rt = detected;
+      const runtimeReady = rt.source !== 'none';
+      const endpointId = this.endpointIdFor(settings);
+      const existingEndpoint = settings.backends.view().endpoints.find((e) => e.id === endpointId);
+      const existingModels = existingEndpoint?.models ?? [];
+      const alreadyConnected = existingModels.some((m) => sameOllamaModel(m, model));
+      const atModelLimit = !alreadyConnected && existingModels.length >= BACKEND_LIMITS.maxModels;
 
-    const [evictable, tags] = await Promise.all([
-      this.fetchEvictableBytes(rt.running ? rt.url : undefined, model),
-      rt.running && rt.url ? this.fetchLocalTags(rt.url) : Promise.resolve([]),
-    ]);
-    const memory = this.buildMemoryInfo(rawMem, evictable);
-    const localTag = tags.find((tag) => sameOllamaModel(tag.name, model));
-    const preflightRequired = localTag ? estimateRuntimeMemoryBytes(localTag.size) : estimateMemoryFromModelName(model);
-    const preflightFit = evaluateMemoryFit(preflightRequired, memory.effectiveBudgetBytes);
+      const [evictable, tags] = await Promise.all([
+        this.fetchEvictableBytes(rt.running ? rt.url : undefined, model, ac.signal),
+        rt.running && rt.url ? this.fetchLocalTags(rt.url, ac.signal) : Promise.resolve([]),
+      ]);
+      if (this.runId !== myRun || ac.signal.aborted) {
+        if (this.activeAbort === ac) this.activeAbort = undefined;
+        return this.status(settings);
+      }
+      const memory = this.buildMemoryInfo(rawMem, evictable);
+      const localTag = tags.find((tag) => sameOllamaModel(tag.name, model));
+      const preflightRequired = localTag ? estimateRuntimeMemoryBytes(localTag.size) : estimateMemoryFromModelName(model);
+      const preflightFit = evaluateMemoryFit(preflightRequired, memory.effectiveBudgetBytes);
 
-    const gate = ollamaPrepareGate({
-      op: 'idle', // lock already verified & held by `myRun`
-      runtimeReady,
-      modelNameValid: nameValid,
-      atModelLimit,
-      memorySufficient: preflightFit !== 'insufficient',
-    });
+      const gate = ollamaPrepareGate({
+        op: 'idle', // lock already verified & held by `myRun`
+        runtimeReady,
+        modelNameValid: nameValid,
+        atModelLimit,
+        memorySufficient: preflightFit !== 'insufficient',
+      });
 
-    if (gate === 'refused-no-runtime') releaseEarly(new HttpError(400, t().ollamaNotInstalled));
-    if (gate === 'refused-invalid-model') releaseEarly(new HttpError(400, t().ollamaInvalidModel(model)));
-    if (gate === 'refused-model-limit') releaseEarly(new HttpError(400, t().ollamaModelLimit(BACKEND_LIMITS.maxModels)));
-    if (gate === 'refused-insufficient-memory') {
-      releaseEarly(
-        new HttpError(
-          400,
-          t().ollamaInsufficientMemory(formatMemoryBytes(preflightRequired ?? 0), formatMemoryBytes(memory.effectiveBudgetBytes)),
-        ),
-      );
+      if (gate === 'refused-no-runtime') releaseEarly(new HttpError(400, t().ollamaNotInstalled));
+      if (gate === 'refused-invalid-model') releaseEarly(new HttpError(400, t().ollamaInvalidModel(model)));
+      if (gate === 'refused-model-limit') releaseEarly(new HttpError(400, t().ollamaModelLimit(BACKEND_LIMITS.maxModels)));
+      if (gate === 'refused-insufficient-memory') {
+        releaseEarly(
+          new HttpError(
+            400,
+            t().ollamaInsufficientMemory(formatMemoryBytes(preflightRequired ?? 0), formatMemoryBytes(memory.effectiveBudgetBytes)),
+          ),
+        );
+      }
+    } catch (err) {
+      releaseEarly(err);
+    }
+
+    if (this.runId !== myRun || ac.signal.aborted) {
+      if (this.activeAbort === ac) this.activeAbort = undefined;
+      return this.status(settings);
     }
 
     // Launch background preparation (pull -> post-pull memory check -> warm-up -> commit).
-    void this.runPrepare(myRun, model, rt, settings, onBackendsChanged, ac.signal)
+    void this.runPrepare(myRun, model, rt!, settings, onBackendsChanged, ac.signal)
       .catch((err: unknown) => {
-        if (this.runId !== myRun) return;
-        this.opState = {
+        this.setOp(myRun, {
           op: 'idle',
           model,
           error: (err as Error).message.slice(0, 400),
-        };
+        });
       })
       .finally(() => {
         if (this.activeAbort === ac) this.activeAbort = undefined;
@@ -1362,17 +1541,19 @@ export class OllamaManager {
     onBackendsChanged: () => void,
     signal: AbortSignal,
   ): Promise<void> {
+    if (this.runId !== myRun || signal.aborted) throw new Error(t().ollamaCancelled);
+
     // 1. Ensure Ollama daemon is running.
     let baseUrl = rt.running ? rt.url : undefined;
     if (!baseUrl) {
       if (!rt.bin) throw new Error(t().ollamaNotInstalled);
-      this.opState = {
+      this.setOp(myRun, {
         op: 'preparing',
         stage: 'checking-memory',
         model,
         progress: 10,
         message: t().ollamaStarting,
-      };
+      });
       const started = await this.ensureDaemonRunning(rt.bin, rt.source === 'managed', signal);
       baseUrl = started.url;
     }
@@ -1390,13 +1571,13 @@ export class OllamaManager {
 
     // 3. Pull model if not yet downloaded (with mid-pull live memory guard).
     if (!localTag) {
-      this.opState = {
+      this.setOp(myRun, {
         op: 'preparing',
         stage: 'pulling',
         model,
         progress: 15,
         message: t().ollamaPulling(model),
-      };
+      });
       let lastPct = 15;
       await streamOllamaPull(
         baseUrl,
@@ -1407,27 +1588,27 @@ export class OllamaManager {
           if (this.runId !== myRun || signal.aborted) return;
           const pct = ratio !== undefined ? Math.min(78, Math.max(15, Math.round(15 + ratio * 63))) : lastPct;
           lastPct = pct;
-          this.opState = {
+          this.setOp(myRun, {
             op: 'preparing',
             stage: 'pulling',
             model,
             progress: pct,
             message: `${t().ollamaPulling(model)} ${detail}`,
-          };
+          });
         },
-        this.fetchFn,
+        this.customFetch,
       );
       if (this.runId !== myRun || signal.aborted) throw new Error(t().ollamaCancelled);
     }
 
     // 4. Post-pull verification & definitive exact-size memory check BEFORE warm-up.
-    this.opState = {
+    this.setOp(myRun, {
       op: 'preparing',
       stage: 'verifying',
       model,
       progress: 82,
       message: t().ollamaVerifyingMemory(model),
-    };
+    });
     const [tagsAfter, freshRawMem, freshEvictable] = await Promise.all([
       this.fetchLocalTags(baseUrl, signal),
       this.probeHostMemoryFn(),
@@ -1451,17 +1632,17 @@ export class OllamaManager {
     }
 
     // 5. Run warm-up inference so weights load into memory and readiness is confirmed.
-    this.opState = {
+    this.setOp(myRun, {
       op: 'preparing',
       stage: 'warming-up',
       model,
       progress: 90,
       message: t().ollamaWarmingUp(model),
-    };
+    });
     const warmupMs = await this.warmUpModel(baseUrl, model, signal);
     const warmupSucceeded = warmupMs !== undefined;
     if (!ollamaMayCommitConnect(presentLocally, postPullMemoryOk, warmupSucceeded, this.runId === myRun && !signal.aborted)) {
-      throw new Error(signal.aborted ? t().ollamaCancelled : t().ollamaWarmupFailed(model, 'no response'));
+      throw new Error(signal.aborted || this.runId !== myRun ? t().ollamaCancelled : t().ollamaWarmupFailed(model, 'no response'));
     }
 
     // 6. Best-effort context window discovery from `/api/show`.
@@ -1472,6 +1653,7 @@ export class OllamaManager {
     const endpointId = this.endpointIdFor(settings);
     const existing = settings.backends.view().endpoints.find((e) => e.id === endpointId);
     const nextModels = mergeConnectedOllamaModels(existing?.models ?? [], model);
+    const canonical = nextModels.find((m) => sameOllamaModel(m, model)) ?? model;
     const reportedLimits: Record<string, TokenLimits> = {};
     if (existing?.limits) {
       for (const m of nextModels) {
@@ -1479,7 +1661,7 @@ export class OllamaManager {
         if (rep?.context || rep?.output) reportedLimits[m] = { ...rep };
       }
     }
-    if (reportedCtx) reportedLimits[model] = { context: reportedCtx };
+    if (reportedCtx) reportedLimits[canonical] = { context: reportedCtx };
 
     settings.backends.putEndpoint(
       endpointId,
@@ -1491,15 +1673,15 @@ export class OllamaManager {
       Object.keys(reportedLimits).length ? reportedLimits : undefined,
     );
     onBackendsChanged();
-    this.warmupLatencies.set(model, warmupMs);
+    this.setWarmupLatency(canonical, warmupMs);
 
-    this.opState = {
+    this.setOp(myRun, {
       op: 'idle',
-      model,
+      model: canonical,
       progress: 100,
       warmupMs,
-      message: t().ollamaConnected(model, warmupMs),
-    };
+      message: t().ollamaConnected(canonical, warmupMs),
+    });
   }
 
   private async warmUpModel(baseUrl: string, model: string, signal: AbortSignal): Promise<number> {
@@ -1537,6 +1719,9 @@ export class OllamaManager {
     if (typeof parsed?.error === 'string' && parsed.error) {
       throw new Error(t().ollamaWarmupFailed(model, parsed.error));
     }
+    if (!parsed || parsed.done !== true) {
+      throw new Error(t().ollamaWarmupFailed(model, 'unexpected response'));
+    }
     return Math.max(1, Date.now() - start);
   }
 
@@ -1564,7 +1749,7 @@ export class OllamaManager {
         models: remaining,
       });
     }
-    this.warmupLatencies.delete(model);
+    this.clearWarmupLatency(model);
     onBackendsChanged();
     return this.status(settings);
   }
@@ -1581,38 +1766,72 @@ export class OllamaManager {
   }
 
   /**
-   * On server startup, reconnects or restarts Harness Relay's managed `ollama serve` daemon using
-   * ONLY the binary already on disk (never downloads anything over the network), updating the saved
-   * loopback `ollama` endpoint URL if the port changed.
+   * On server startup, reconnects or restarts the local `ollama serve` daemon using ONLY the binary
+   * already on disk (never downloads anything over the network), updating the saved loopback `ollama`
+   * endpoint URL if the port changed while preserving reported context limits.
    */
   async restore(settings: SettingsStore, onBackendsChanged: () => void): Promise<boolean> {
     const endpointId = this.endpointIdFor(settings);
     const ep = settings.backends.view().endpoints.find((e) => e.id === endpointId);
     if (!ep || !ep.models.length || !isLoopbackEndpointUrl(ep.baseUrl)) return false;
 
-    // Check if the saved loopback URL is already serving Ollama (system Ollama or surviving daemon).
-    const savedBase = ep.baseUrl.replace(/\/v1\/?$/, '');
-    if (await this.probeVersionAt(savedBase)) return true;
+    const ac = new AbortController();
+    this.restoreAbort = ac;
 
-    const managedBin = this.managedBinary();
-    if (!managedBin) return false;
+    const applyRestoredUrl = (nextBase: string) => {
+      if (ac.signal.aborted || this.opState.op !== 'idle') return;
+      const latest = settings.backends.view().endpoints.find((e) => e.id === endpointId);
+      if (!latest || !latest.models.length || !isLoopbackEndpointUrl(latest.baseUrl)) return;
+      const nextUrl = `${nextBase}/v1`;
+      if (nextUrl === latest.baseUrl) return;
+      const reportedLimits: Record<string, TokenLimits> = {};
+      if (latest.limits) {
+        for (const m of latest.models) {
+          const rep = Object.hasOwn(latest.limits, m) ? latest.limits[m]?.reported : undefined;
+          if (rep?.context || rep?.output) reportedLimits[m] = { ...rep };
+        }
+      }
+      settings.backends.putEndpoint(
+        endpointId,
+        {
+          name: latest.name,
+          baseUrl: nextUrl,
+          models: latest.models,
+        },
+        Object.keys(reportedLimits).length ? reportedLimits : undefined,
+      );
+      onBackendsChanged();
+    };
 
     try {
-      const ac = new AbortController();
-      const started = await this.ensureDaemonRunning(managedBin, true, ac.signal);
-      const nextUrl = `${started.url}/v1`;
-      if (nextUrl !== ep.baseUrl) {
-        settings.backends.putEndpoint(endpointId, {
-          name: ep.name,
-          baseUrl: nextUrl,
-          models: ep.models,
-        });
-        onBackendsChanged();
+      // 1. Check if the saved loopback URL is already serving Ollama (system Ollama or surviving daemon).
+      const savedBase = ep.baseUrl.replace(/\/v1\/?$/, '');
+      if (await this.probeVersionAt(savedBase, ac.signal)) return true;
+
+      // 2. If a managed binary exists on disk, start it.
+      const managedBin = this.managedBinary();
+      if (managedBin) {
+        const started = await this.ensureDaemonRunning(managedBin, true, ac.signal);
+        applyRestoredUrl(started.url);
+        return true;
       }
+
+      // 3. Otherwise, check default system Ollama loopback URL or restart system Ollama binary.
+      const sysUrl = loopbackOllamaUrl(this.env.OLLAMA_HOST) ?? DEFAULT_SYSTEM_OLLAMA_URL;
+      if (sysUrl !== savedBase && (await this.probeVersionAt(sysUrl, ac.signal))) {
+        applyRestoredUrl(sysUrl);
+        return true;
+      }
+      const sysBin = this.findSystemBinFn();
+      if (!sysBin) return false;
+      const started = await this.ensureDaemonRunning(sysBin, false, ac.signal);
+      applyRestoredUrl(started.url);
       return true;
     } catch (err) {
-      console.warn('[ollama] auto-restore failed:', (err as Error).message);
+      if (!ac.signal.aborted) console.warn('[ollama] auto-restore failed:', (err as Error).message);
       return false;
+    } finally {
+      if (this.restoreAbort === ac) this.restoreAbort = undefined;
     }
   }
 
@@ -1621,6 +1840,8 @@ export class OllamaManager {
     this.runId++;
     this.activeAbort?.abort();
     this.activeAbort = undefined;
+    this.restoreAbort?.abort();
+    this.restoreAbort = undefined;
     if (this.daemon) {
       this.daemon.stop();
       this.daemon = undefined;
