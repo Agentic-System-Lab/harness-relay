@@ -76,8 +76,8 @@ export function normalizeBudgetLimit(input: unknown): BudgetLimit | undefined {
  * Interactive human-initiated chats without an explicit budget stay uncapped.
  */
 export const DEFAULT_AUTONOMOUS_BUDGET: Readonly<Required<BudgetLimit>> = {
-  maxCostUsd: 5,
-  maxTokens: 2_000_000,
+  maxCostUsd: 20,
+  maxTokens: 20_000_000,
 };
 
 /** Whether a budget limit configures at least one active cap (`maxCostUsd` or `maxTokens`). */

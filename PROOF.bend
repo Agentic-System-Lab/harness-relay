@@ -5332,3 +5332,31 @@ def Laws.unattended_gateway_act_never_runs_directly(p, a):
       {==}
     case Perm.Full{} True{}:
       {==}
+
+def Laws.unattended_checks_and_hooks_never_unsandboxed(p, e):
+  match p e:
+    case Perm.ReadOnly{} _:
+      {==}
+    case Perm.Edit{} _:
+      {==}
+    case Perm.Full{} True{}:
+      {==}
+    case Perm.Full{} False{}:
+      {==}
+
+def Laws.cross_thread_agent_wake_propagates_unattended(n):
+  {==}
+
+def Laws.cross_thread_newer_unattended_cannot_piggyback_user(s):
+  {==}
+
+def Laws.cross_thread_unattended_sender_never_stamps_full(p, e):
+  match p e:
+    case Perm.ReadOnly{} _:
+      {==}
+    case Perm.Edit{} _:
+      {==}
+    case Perm.Full{} True{}:
+      {==}
+    case Perm.Full{} False{}:
+      {==}

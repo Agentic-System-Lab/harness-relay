@@ -973,4 +973,19 @@ def discovery_lead_tracks(is_discovery: Bool, sole_member: Bool, mode: LeadFollo
     case True{} True{} LeadFollowLegacy{}:
       legacy_name
 
+# Whether a cross-thread project wake propagates unattended provenance (`pendingTaskWake()` + `wakeThread()`):
+# an agent-originated wake from an unattended sender always stays unattended, and a newer unattended agent
+# message sent after an unreceipted user board message cannot piggyback into an interactive wake.
+def wake_propagates_unattended(by_user: Bool, sender_unattended: Bool, newer_agent_unattended: Bool) -> Bool:
+  match by_user:
+    case False{}:
+      sender_unattended
+    case True{}:
+      newer_agent_unattended
+
+# Permission stamped onto `task_messages.from_permission` by `applyTaskOps()` / `shareWork()`:
+# uses the sender turn's clamped effective permission, never unclamped `Full{}` in an unattended run.
+def wake_stamped_permission(member_perm: P.Permission, sender_unattended: Bool, edit_allowed: Bool) -> P.Permission:
+  P.unattended_turn_permission(member_perm, sender_unattended, edit_allowed)
+
 

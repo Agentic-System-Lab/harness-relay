@@ -16,6 +16,7 @@ import { conversationHasPreviewCandidate } from './previewObserve';
 import type {
   Suggestion,
   BudgetCheckHit,
+  BudgetLimit,
   BudgetStatus,
   BudgetUsage,
   CheckCommand,
@@ -879,6 +880,8 @@ interface StartOptions {
    * off in an automation's run is taken again as that run would have taken it.
    */
   unattended?: string;
+  /** Autonomous run carried across a checkpoint, usage-limit retry, or auto-confirmed team plan (`Run.autonomous`). */
+  autonomous?: boolean;
 }
 
 /** The one timer of a member's turn put off until its plan's usage limit resets, in a conversation (`usage_reset`). */
@@ -3649,6 +3652,7 @@ export class Orchestrator {
     agent: AgentConfig,
     finished: boolean,
     from = 0,
+    provenance?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
   ): Promise<{ shares: string[]; undone: TaskUndone[] }> {
     const none = { shares: [], undone: [] };
     if (!this.store.taskGroupOf(conv.id)) return none;
@@ -3666,7 +3670,7 @@ export class Orchestrator {
     // A share is done once the reply's other blocks are (`shareFromReply()`): what changed, said once, however many.
     const shares = finished ? ops.flatMap((op) => (op.kind === 'share' ? [op.text] : [])) : [];
     const known = await this.threadSecrets(conv, agent);
-    const done = applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished);
+    const done = applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished, provenance);
     // Out of the text once applied: should that throw, they are still there, for the turn's failure to find and tell.
     for (const { part, text } of splits) {
       if (text) part.text = text;
@@ -3724,13 +3728,14 @@ export class Orchestrator {
     agent: AgentConfig,
     shares: string[],
     signal?: AbortSignal,
+    provenance?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
   ): Promise<Extract<TaskPartAction, { kind: 'share' }> | undefined> {
     if (!shares.length) return undefined;
     const group = this.store.taskGroupOf(conv.id);
     if (!group) return undefined;
     let action: Extract<TaskPartAction, { kind: 'share' }>;
     try {
-      action = await this.shareWork(conv.id, shares.join('\n'), agent, {}, signal);
+      action = await this.shareWork(conv.id, shares.join('\n'), agent, {}, signal, provenance);
     } catch (err) {
       console.warn('[orchestrator] could not share a chat with its project:', (err as Error).message);
       action = { kind: 'share', text: shares.join('\n'), status: 'refused', reason: 'failed', detail: (err as Error).message };
@@ -4190,7 +4195,7 @@ export class Orchestrator {
     if (!found) throw new HttpError(404, t().conversationNotFound);
     this.syncDiscoveryLead(found);
     // Soft budget hierarchy check before any side effect (stopping a run, posting or queuing a message).
-    const preBudgetHit = this.checkBudgetHit(found);
+    const preBudgetHit = this.checkBudgetHit(found, { autonomous: by === 'relay' });
     if (preBudgetHit) {
       const msg = this.handleBudgetExceeded(found, preBudgetHit);
       throw new HttpError(409, msg, BUDGET_EXCEEDED);
@@ -5050,7 +5055,10 @@ export class Orchestrator {
     try {
       this.systemNote(chat, t().suggestions.chatNote(s.why));
       if (auto) this.systemNote(chat, readOnly ? t().suggestions.autoNoteReadOnly : t().suggestions.autoNote);
-      await this.send(chat.id, s.prompt, undefined, false, undefined, { openingSource: 'exploration' });
+      await this.send(chat.id, s.prompt, undefined, false, undefined, {
+        openingSource: 'exploration',
+        ...(auto ? { by: 'relay' as const } : {}),
+      });
     } catch (err) {
       if (!this.runs.has(chat.id)) this.store.delete(chat.id);
       throw err;
@@ -5317,6 +5325,7 @@ export class Orchestrator {
     by?: AgentConfig,
     options: boolean | ShareWorkOptions = false,
     signal?: AbortSignal,
+    turn?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
   ): Promise<Extract<TaskPartAction, { kind: 'share' }>> {
     const opts: ShareWorkOptions = typeof options === 'boolean' ? { force: options } : options;
     const conv = this.store.get(convId);
@@ -5333,7 +5342,7 @@ export class Orchestrator {
       return { known, blanked, result };
     };
     if (!conv || !group || !root) return (await said()).result({ status: 'skipped', reason: 'no-folder' });
-    if (by && !sharesWithProject(this.store, conv, by)) {
+    if (by && (turn?.permission === 'read-only' || !sharesWithProject(this.store, conv, by))) {
       return (await said()).result({
         status: 'refused',
         reason: 'failed',
@@ -5353,7 +5362,7 @@ export class Orchestrator {
       return await this.inProject(root, async () => {
         const current = this.store.taskGroupOf(convId);
         if (current?.id !== group.id || current.task.root !== root) return result({ status: 'skipped', reason: 'no-folder' });
-        const done = await this.shareInProject(conv, group, root, blanked, known, result, by, opts, signal);
+        const done = await this.shareInProject(conv, group, root, blanked, known, result, by, opts, signal, turn);
         if (done.status === 'shared' || done.reason === 'nothing') this.store.setTaskUnshared(convId, false);
         return done;
       });
@@ -5379,6 +5388,7 @@ export class Orchestrator {
     by: AgentConfig | undefined,
     opts: ShareWorkOptions,
     signal?: AbortSignal,
+    turn?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
   ): Promise<Extract<TaskPartAction, { kind: 'share' }>> {
     const convId = conv.id;
     const byUser = !by;
@@ -5443,7 +5453,19 @@ export class Orchestrator {
             this.emitStatus(convId);
           }
           try {
-            card = await this.checkBeforeShare(conv, root, rootSnap.commit, of, patch, wt.base, tip, by, checkSignal, eff.confirmChecks);
+            card = await this.checkBeforeShare(
+              conv,
+              root,
+              rootSnap.commit,
+              of,
+              patch,
+              wt.base,
+              tip,
+              by,
+              checkSignal,
+              eff.confirmChecks,
+              turn,
+            );
           } finally {
             if (ownAbort) {
               this.checking.delete(convId);
@@ -5517,7 +5539,9 @@ export class Orchestrator {
         ...(by
           ? {
               from: { threadId: convId, title: conv.title, name: by.name },
-              fromPermission: effectiveMemberPermission(conv.settings.permission, by.permission),
+              fromPermission: turn?.permission ?? effectiveMemberPermission(conv.settings.permission, by.permission),
+              ...(turn?.unattended ? { fromUnattended: turn.unattended } : {}),
+              ...(turn?.refuseApprovals ? { fromRefuseApprovals: true } : {}),
             }
           : {}),
         // Its summary whole, and the files it changed (the first of many, and how many more: all are in the folder).
@@ -5568,6 +5592,7 @@ export class Orchestrator {
     by: AgentConfig | undefined,
     signal: AbortSignal,
     confirm: boolean,
+    turn?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
   ): Promise<ChatMessage> {
     const list = conv.settings.checks!;
     const started = Date.now();
@@ -5625,8 +5650,9 @@ export class Orchestrator {
       [root, { base, head, files: new Set(patch.files.map((f) => f.path)) }],
     ]);
     const gate = confirm ? [] : await this.configChangesIn(conv, span, commands).catch((err: Error) => ((why = err.message), []));
+    const unattendedShare = Boolean(turn?.unattended || turn?.refuseApprovals);
     if (gate.length) {
-      await this.runResultCommands(conv, msg, commands, { signal, startedAt: started, gate: { files: gate, unattended: false } });
+      await this.runResultCommands(conv, msg, commands, { signal, startedAt: started, gate: { files: gate, unattended: unattendedShare } });
       return msg;
     }
     const trees = join(checkTreesDir(), `${conv.id.slice(0, 8)}-${randomUUID().slice(0, 8)}`);
@@ -5639,8 +5665,9 @@ export class Orchestrator {
       await applyPatchIn(path, patch);
       linkDependencies(root, path, this.snapshotExcludes());
       const copies = [{ userCwd: root, cwd: path }];
-      // In the sandbox whenever it starts here; with full access and none, as the agents run.
-      const sandboxed = conv.settings.permission !== 'full' || (await this.checkCommandDeps.sandboxAvailable()).ok;
+      // In the sandbox whenever it starts here or the share comes from an unattended turn; with interactive full access and none, as the agents run.
+      const effectivePerm = turn?.permission ?? conv.settings.permission;
+      const sandboxed = unattendedShare || effectivePerm !== 'full' || (await this.checkCommandDeps.sandboxAvailable()).ok;
       await this.runResultCommands(conv, msg, commands, {
         signal,
         startedAt: started,
@@ -6498,7 +6525,12 @@ export class Orchestrator {
    * when the schedule sends it: now only what the user wrote meanwhile. Returns whether a run starts. `act`: the user
    * confirmed it, or set the team by hand (`Act`); none when a run's end starts it, Harness Relay's own.
    */
-  startConfirmed(conv: Conversation, refuseApprovals: boolean, act: Act | undefined): boolean {
+  startConfirmed(
+    conv: Conversation,
+    refuseApprovals: boolean,
+    act: Act | undefined,
+    carry?: { unattended?: string; autonomous?: boolean },
+  ): boolean {
     const design = conv.messages.findLast((m) => m.plan?.status === 'ready');
     if (design?.plan?.forSchedule) return this.startNext(conv, act);
     if (!this.mayStart(conv)) return false;
@@ -6507,7 +6539,15 @@ export class Orchestrator {
     const question =
       design?.usageQuestionId ??
       (design && conv.messages.slice(0, conv.messages.indexOf(design)).findLast((m) => m.author.kind === 'user' && !m.queued)?.id);
-    this.startInBackground(conv, { act, queue: true, keepTeam: true, refuseApprovals, usageQuestionId: question });
+    this.startInBackground(conv, {
+      act,
+      queue: true,
+      keepTeam: true,
+      refuseApprovals,
+      usageQuestionId: question,
+      ...(carry?.unattended ? { unattended: carry.unattended } : {}),
+      ...(carry?.autonomous ? { autonomous: true } : {}),
+    });
     return true;
   }
 
@@ -7518,10 +7558,17 @@ export class Orchestrator {
       !opts.act &&
       (Boolean(directScheduleSource) ||
         Boolean(opts.refuseApprovals) ||
+        Boolean(opts.autonomous) ||
         Boolean(opts.autoFix) ||
         Boolean(opts.jobWake) ||
+        Boolean(opts.openingSource === 'exploration') ||
         Boolean(opts.taskWake && !('byUser' in opts.taskWake)) ||
-        Boolean(opts.restart?.record.refuseApprovals || opts.restart?.record.unattended || opts.restart?.record.autoFix) ||
+        Boolean(
+          opts.restart?.record.autonomous ||
+          opts.restart?.record.refuseApprovals ||
+          opts.restart?.record.unattended ||
+          opts.restart?.record.autoFix,
+        ) ||
         (eligibleQueued.length > 0 && eligibleQueued.every(relayMade) && !text.trim() && files.length === 0));
     const budgetHit = scheduleSources.size
       ? [...scheduleSources].map((id) => this.checkBudgetHit(conv, { scheduleSourceId: id, autonomous: autonomousStart })).find(Boolean)
@@ -7792,6 +7839,7 @@ export class Orchestrator {
           ? {
               ...(restarted.refuseApprovals ? { refuseApprovals: true } : {}),
               ...(restarted.unattended ? { unattended: restarted.unattended } : {}),
+              ...(restarted.autonomous ? { autonomous: true } : {}),
               ...(restarted.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
               ...(restarted.fixChecks ? { fixChecks: restarted.fixChecks } : {}),
               ...(restarted.autoFix ? { autoFix: restarted.autoFix } : {}),
@@ -7884,7 +7932,15 @@ export class Orchestrator {
           const next = run.abort.signal.aborted
             ? this.startNext(conv, undefined)
             : this.afterRunEnd(conv, {
-                ...(run.answerNext ? { answerNext: { refuseApprovals: Boolean(run.refuseApprovals) } } : {}),
+                ...(run.answerNext
+                  ? {
+                      answerNext: {
+                        refuseApprovals: Boolean(run.refuseApprovals),
+                        ...(run.unattended ? { unattended: run.unattended } : {}),
+                        ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+                      },
+                    }
+                  : {}),
                 ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
               });
           if (!next) {
@@ -7906,10 +7962,16 @@ export class Orchestrator {
    */
   private afterRunEnd(
     conv: Conversation,
-    next: { answerNext?: { refuseApprovals: boolean }; autoFixNext?: NonNullable<Run['autoFixNext']> },
+    next: {
+      answerNext?: { refuseApprovals: boolean; unattended?: string; autonomous?: boolean };
+      autoFixNext?: NonNullable<Run['autoFixNext']>;
+    },
   ): boolean {
     const started = next.answerNext
-      ? this.startConfirmed(conv, next.answerNext.refuseApprovals, undefined)
+      ? this.startConfirmed(conv, next.answerNext.refuseApprovals, undefined, {
+          ...(next.answerNext.unattended ? { unattended: next.answerNext.unattended } : {}),
+          ...(next.answerNext.autonomous ? { autonomous: true } : {}),
+        })
       : next.autoFixNext
         ? this.startAutoFix(conv, next.autoFixNext)
         : this.startNext(conv, undefined);
@@ -7945,7 +8007,13 @@ export class Orchestrator {
       // Its work over (a design to answer, checks to fix), it hands that over as it would have: the next start takes it.
       const over = Boolean(run.answerNext || run.autoFixNext);
       durable.patchCheckpoint(id, {
-        answerNext: run.answerNext ? { refuseApprovals: Boolean(run.refuseApprovals) } : null,
+        answerNext: run.answerNext
+          ? {
+              refuseApprovals: Boolean(run.refuseApprovals),
+              ...(run.unattended ? { unattended: run.unattended } : {}),
+              ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+            }
+          : null,
         autoFixNext: run.autoFixNext ?? null,
         ...(over ? { outcome: failed ? 'failed' : 'completed' } : {}),
       });
@@ -9712,9 +9780,10 @@ export class Orchestrator {
     workspace: BriefingWorkspace,
     signal: AbortSignal,
     notice: (text: string) => void,
+    permission?: Permission,
   ): TurnHooks | undefined {
     const list = conv.settings.checks?.hooks;
-    const memberPerm = effectiveMemberPermission(conv.settings.permission, agent.permission);
+    const memberPerm = permission ?? effectiveMemberPermission(conv.settings.permission, agent.permission);
     if (!list?.length || memberPerm === 'read-only' || this.checkCommandDeps.platform === 'win32') return undefined;
     if (!HOOK_PROVIDERS.includes(agent.provider)) {
       notice(t().hooksUnsupported(PROVIDER_LABEL[agent.provider]));
@@ -9998,12 +10067,19 @@ export class Orchestrator {
     );
     if (run.checks) this.store.saveChecksBaseline(conv.id, msg.id, run.checks.baseline);
     if (commands.length && !skipped) {
+      const unattendedRun = Boolean(run.refuseApprovals || run.unattended);
+      const editAllowed =
+        conv.settings.permission !== 'full' ||
+        !unattendedRun ||
+        relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
+      const checkPerm = effectiveTurnPermission(conv.settings.permission, unattendedRun, editAllowed);
       try {
         if (!why) {
           await this.runResultCommands(conv, msg, commands, {
             signal: run.abort.signal,
             startedAt: started,
-            ...(files.length ? { gate: { files, unattended: Boolean(run.unattended) } } : {}),
+            as: checkPerm,
+            ...(files.length ? { gate: { files, unattended: unattendedRun } } : {}),
           });
         }
       } catch (err) {
@@ -10417,7 +10493,12 @@ export class Orchestrator {
       this.emitStatus(conv.id);
       return false;
     }
-    const budgetHit = this.checkBudgetHit(conv, { autonomous: !byUser });
+    const wakeUnattended = pending.unattended ?? (pending.refuseApprovals ? convId : undefined);
+    const wakeRefuseApprovals = Boolean(pending.refuseApprovals);
+    const budgetHit = this.checkBudgetHit(conv, {
+      ...(wakeUnattended ? { scheduleSourceId: wakeUnattended } : {}),
+      autonomous: !byUser || Boolean(wakeUnattended),
+    });
     if (budgetHit) {
       this.handleBudgetExceeded(conv, budgetHit);
       return false;
@@ -10436,7 +10517,9 @@ export class Orchestrator {
         act: undefined,
         keepTeam: true,
         request: pending.request,
-        taskWake: byUser ? { byUser: true } : { attempt, of: TASK_LIMITS.wakes },
+        taskWake: byUser && !wakeUnattended ? { byUser: true } : { attempt, of: TASK_LIMITS.wakes },
+        ...(wakeUnattended ? { unattended: wakeUnattended } : {}),
+        ...(wakeRefuseApprovals ? { refuseApprovals: true } : {}),
       },
       t().taskWakeMessage(group.name),
     );
@@ -11736,6 +11819,7 @@ export class Orchestrator {
         ...(run.direct ? { direct: true } : {}),
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(run.unattended ? { unattended: run.unattended } : {}),
+        ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
         ...(run.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
         ...(run.fixChecks ? { fixChecks: run.fixChecks } : {}),
         ...(run.autoFix ? { autoFix: run.autoFix } : {}),
@@ -11979,7 +12063,7 @@ export class Orchestrator {
     }
     const budgetHit = this.checkBudgetHit(conv, {
       scheduleSourceId: cp.resume?.unattended,
-      autonomous: Boolean(cp.resume?.unattended || cp.resume?.refuseApprovals || cp.resume?.autoFix),
+      autonomous: Boolean(cp.resume?.autonomous || cp.resume?.unattended || cp.resume?.refuseApprovals || cp.resume?.autoFix),
     });
     if (budgetHit) {
       durable.transition(runId, 'aborted', { detail: { reason: 'budget', scope: budgetHit.scope, metric: budgetHit.metric } });
@@ -12155,7 +12239,7 @@ export class Orchestrator {
     if (this.makeUpStepFor(conv, timer) !== 'take') return false;
     const budgetHit = this.checkBudgetHit(conv, {
       scheduleSourceId: typeof timer.payload.unattended === 'string' ? timer.payload.unattended : undefined,
-      autonomous: Boolean(timer.payload.unattended || timer.payload.refuseApprovals),
+      autonomous: Boolean(timer.payload.autonomous || timer.payload.unattended || timer.payload.refuseApprovals),
     });
     if (budgetHit) {
       this.handleBudgetExceeded(conv, budgetHit);
@@ -12173,7 +12257,7 @@ export class Orchestrator {
       if (claimed && this.makeUpStepFor(conv, claimed) === 'take') taken.push(claimed);
     }
     for (const t of taken) this.liftUsageCooldowns(t.payload.provider, t.payload.account);
-    const { refuseApprovals, unattended } = timer.payload;
+    const { refuseApprovals, unattended, autonomous } = timer.payload;
     this.startInBackground(conv, {
       // Harness Relay's own start.
       act: undefined,
@@ -12182,6 +12266,7 @@ export class Orchestrator {
       claims: [...claims],
       ...(refuseApprovals === true ? { refuseApprovals: true } : {}),
       ...(typeof unattended === 'string' ? { unattended } : {}),
+      ...(autonomous === true ? { autonomous: true } : {}),
     });
     return true;
   }
@@ -12353,6 +12438,7 @@ export class Orchestrator {
         account,
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(run.unattended ? { unattended: run.unattended } : {}),
+        ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
       },
     });
     this.store.durable.appendEvent(conv.id, run.durableRunId, 'turn_put_off', { agent: agent.name, wakeAt });
@@ -13093,7 +13179,7 @@ export class Orchestrator {
             waiting.add(part.id);
             // On the watchdog of the attempt that asks: an answer never ends a wait on another attempt's.
             const endWait = activeHeartbeat?.waitStarted();
-            type Answer = ApprovalAnswer & { expired?: boolean; unattended?: boolean; withdrawn?: boolean };
+            type Answer = ApprovalAnswer & { expired?: boolean; withdrawn?: boolean };
             let answer: Answer;
             try {
               answer = await new Promise<Answer>((resolve) => {
@@ -13126,8 +13212,6 @@ export class Orchestrator {
                     if (pending.done || this.approvals.get(part.id) !== pending) return;
                     part.review = v;
                     if (v.status === 'approved') return pending.resolve({ allow: true });
-                    // Nobody may be watching: what the lead agent did not approve is refused.
-                    if (run.refuseApprovals) return pending.resolve({ allow: false, unattended: true });
                     // Now it waits for the user.
                     pending.reviewing = false;
                     this.hub.emit(conv.id, { type: 'message', message: msg });
@@ -13148,17 +13232,6 @@ export class Orchestrator {
             // What the reviewer would have approved, the lock refused: not approved after all.
             if (busy && part.review?.status === 'approved') delete part.review;
             part.status = answer.expired ? 'expired' : answer.withdrawn ? 'withdrawn' : answer.allow ? 'allowed' : 'denied';
-            // Refused unattended after the review: the card says why, and the agent hears what it would without one.
-            if (answer.unattended) {
-              part.note =
-                part.review?.status === 'failed'
-                  ? t().approvalReviewFailedRefused(part.review.reason ?? '')
-                  : t().approvalReviewRefused(part.review?.reason ?? '');
-              this.hub.emit(conv.id, { type: 'message', message: msg });
-              saveReply(true);
-              this.emitStatus(conv.id);
-              return { allow: false, note: UNATTENDED_REFUSAL };
-            }
             // One the lead agent flagged is allowed this once only: a rule would let every request like it
             // through from now on, unreviewed, which is what it warned about. A member capped stricter than
             // the conversation never persists conversation-wide allow rules either.
@@ -13486,7 +13559,7 @@ export class Orchestrator {
             }
           : undefined;
       const turnSignal = AbortSignal.any([run.abort.signal, turnEnd.signal]);
-      const hooks = this.turnHooksOf(conv, agent, [cwd, ...addDirs], workspace, turnSignal, notice);
+      const hooks = this.turnHooksOf(conv, agent, [cwd, ...addDirs], workspace, turnSignal, notice, permission);
       // The background job tools, with the user's groups, while the tool library has them on and the turn may edit files.
       const jobsOn = permission !== 'read-only' && this.jobsOn(conv, agent);
       const hasMeeting = Boolean(this.meetings?.hasMeeting(conv.id));
@@ -13529,7 +13602,7 @@ export class Orchestrator {
                         msg,
                         { cwd, addDirs },
                         {
-                          unattended: Boolean(run.refuseApprovals || run.unattended),
+                          unattended: Boolean(run.refuseApprovals),
                           ...(run.unattended ? { automation: run.unattended } : {}),
                         },
                         () => {
@@ -13600,6 +13673,7 @@ export class Orchestrator {
                 Boolean(run.refuseApprovals),
                 this.trackingSource(run)?.schedule,
                 this.settings.limits().checkAutoFixes,
+                { permission, unattended: unattendedRun },
               ),
               sessionId: state.sessionId,
               cwd,
@@ -13915,14 +13989,19 @@ export class Orchestrator {
       // Its task blocks (messages to other threads, cards, its thread's purpose), in a task group's thread;
       // then its share with the project's folder. A block not sent or applied is asked for again below. Sending from
       // here until its wake is settled: what it sends is read by no task until then (`doneSending()`).
+      const turnProvenance = {
+        permission,
+        ...(unattendedRun ? { unattended: run.unattended ?? conv.id } : {}),
+        ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
+      };
       sending = this.store.holdSending(conv.id);
-      const task = await this.takeTask(conv, msg, agent, true);
+      const task = await this.takeTask(conv, msg, agent, true, 0, turnProvenance);
       // From here on, what its blocks owe is settled once, however the turn ends (`owed`).
       owed = { wake: true, undone: task.undone, from: msg.parts.length };
       // When previewApp checks are enabled and this reply shares with the project, record its file changes first
       // so `checkBeforeShare()` evaluates `previewOutcome()` on the reply's new/changed app before sharing.
       if (task.shares.length && conv.settings.checks?.previewApp) await recordChanges();
-      const shared = await this.shareFromReply(conv, msg, agent, task.shares, run.abort.signal);
+      const shared = await this.shareFromReply(conv, msg, agent, task.shares, run.abort.signal, turnProvenance);
       // Its blocks not sent or applied: its own, and a share that did not reach the project's folder.
       const first = [...task.undone, ...undoneOf(shared ? [shared] : [])];
       const shares = sharesWithProject(this.store, conv, agent);
@@ -14020,13 +14099,15 @@ export class Orchestrator {
         this.takeMemory(conv, msg, agent);
         takeSchedule(msg);
         // Only the blocks that run wrote: those of the reply before it were taken, and its strays stay in its text.
-        const repairTask = await this.takeTask(conv, msg, agent, !failed, from);
+        const repairTask = await this.takeTask(conv, msg, agent, !failed, from, turnProvenance);
         owed = {
           wake: wakesAfter(asksBlocks, true, repaired),
           undone: stillUndone(true, repaired, first, repairTask.undone),
           from: msg.parts.length,
         };
-        const sharedAgain = repaired ? await this.shareFromReply(conv, msg, agent, repairTask.shares, run.abort.signal) : undefined;
+        const sharedAgain = repaired
+          ? await this.shareFromReply(conv, msg, agent, repairTask.shares, run.abort.signal, turnProvenance)
+          : undefined;
         undoneAgain = [...repairTask.undone, ...undoneOf(sharedAgain ? [sharedAgain] : [])];
         owed.undone = stillUndone(true, repaired, first, undoneAgain);
         if (!failed) {
@@ -14294,9 +14375,10 @@ export class Orchestrator {
     const group = this.store.taskGroupOf(conv.id);
     if (group?.task?.budget) {
       entries.push({ scope: 'project', limit: group.task.budget, usage: applyExtra(this.store.projectUsage(group.id)) });
-    } else if (source && source.id !== conv.id) {
+    }
+    if (source && source.id !== conv.id) {
       const sourceGroup = this.store.taskGroupOf(source.id);
-      if (sourceGroup?.task?.budget) {
+      if (sourceGroup?.task?.budget && sourceGroup.id !== group?.id) {
         entries.push({ scope: 'project', limit: sourceGroup.task.budget, usage: applyExtra(this.store.projectUsage(sourceGroup.id)) });
       }
     }
@@ -14304,21 +14386,31 @@ export class Orchestrator {
       entries.push({ scope: 'schedule', limit: source.schedule.budget, usage: applyExtra(this.store.scheduleUsage(source.schedule.id)) });
     }
     if (opts.autonomous && entries.length === 0) {
+      const fallback = this.autonomousFallbackBudget();
       if (source?.schedule?.id) {
         entries.push({
           scope: 'schedule',
-          limit: DEFAULT_AUTONOMOUS_BUDGET,
+          limit: fallback,
           usage: applyExtra(this.store.scheduleUsage(source.schedule.id)),
         });
       } else {
         entries.push({
           scope: 'conversation',
-          limit: DEFAULT_AUTONOMOUS_BUDGET,
+          limit: fallback,
           usage: applyExtra(this.store.conversationUsage(conv.id)),
         });
       }
     }
     return entries;
+  }
+
+  /** Effective default safety budget for autonomous runs when no explicit conversation/project/schedule budget is configured. */
+  private autonomousFallbackBudget(): BudgetLimit {
+    const { autonomousBudgetUsd, autonomousBudgetTokens } = this.settings.limits();
+    return {
+      maxCostUsd: autonomousBudgetUsd ?? DEFAULT_AUTONOMOUS_BUDGET.maxCostUsd,
+      maxTokens: autonomousBudgetTokens ?? DEFAULT_AUTONOMOUS_BUDGET.maxTokens,
+    };
   }
 
   /** Resolve the owning schedule conversation ID for `conv` (its own schedule, or the schedule that spawned it via `newChat`). */
@@ -14331,8 +14423,9 @@ export class Orchestrator {
     return undefined;
   }
 
-  /** Whether `conv` currently sits under any configured Conversation / Project / Schedule soft budget. */
+  /** Whether `conv` currently sits under any configured Conversation / Project / Schedule soft budget (or an active autonomous fallback hand-back). */
   private hasBudgetScope(conv: Conversation, scheduleSourceId?: string): boolean {
+    if (handBackReason(conv.messages) === 'budget') return true;
     if (conv.budget || conv.schedule?.budget || this.store.taskGroupOf(conv.id)?.task?.budget) return true;
     const sourceId = scheduleSourceId ?? this.scheduleSourceFor(conv);
     if (!sourceId) return false;
@@ -14341,16 +14434,34 @@ export class Orchestrator {
     return Boolean(source.schedule?.budget || source.budget || this.store.taskGroupOf(source.id)?.task?.budget);
   }
 
-  /** Live budget status across any configured Conversation / Project / Schedule caps for client display. */
+  /** Live budget status across any configured Conversation / Project / Schedule caps (plus active autonomous fallback when hit) for client display. */
   budgetStatusesFor(conv: Conversation): BudgetStatus[] {
-    return budgetStatuses(this.budgetEntries(conv, { scheduleSourceId: this.scheduleSourceFor(conv) }));
+    return budgetStatuses(
+      this.budgetEntries(conv, {
+        scheduleSourceId: this.scheduleSourceFor(conv),
+        autonomous: handBackReason(conv.messages) === 'budget',
+      }),
+    );
   }
 
   /** Clear a `'budget'` hand-back once the user raised or removed the cap so the conversation is under budget again. */
   clearBudgetHandBack(conv: Conversation): void {
     if (handBackReason(conv.messages) !== 'budget') return;
-    if (this.checkBudgetHit(conv, { scheduleSourceId: this.scheduleSourceFor(conv) })) return;
+    const scheduleSourceId = this.scheduleSourceFor(conv);
+    const lastUser = conv.messages.findLast((m) => m.author.kind === 'user');
+    const autonomous = Boolean(conv.schedule || scheduleSourceId || (lastUser && relayMade(lastUser)));
+    if (this.checkBudgetHit(conv, { scheduleSourceId, autonomous })) return;
     this.settleHandBack(conv, 'budget');
+  }
+
+  /** Clear `'budget'` hand-backs on any conversations now under the updated autonomous safety budget limits. */
+  clearAutonomousBudgetHandBacks(): void {
+    for (const summary of this.store.list(() => false)) {
+      const conv = this.store.get(summary.id);
+      if (!conv || handBackReason(conv.messages) !== 'budget') continue;
+      this.clearBudgetHandBack(conv);
+      this.emitConversation(conv);
+    }
   }
 
   /** Clear `'budget'` hand-backs and refresh live statuses on a schedule's conversation and any `newChat` conversations it spawned. */

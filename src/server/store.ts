@@ -568,6 +568,8 @@ interface TaskMessageRow {
   from_title: string | null;
   from_name: string | null;
   from_permission: string | null;
+  from_unattended: string | null;
+  from_refuse_approvals: number;
   to_user: number;
   handled_at: number | null;
   to_conversation_id: string | null;
@@ -585,6 +587,8 @@ function messageOfRow(r: TaskMessageRow): TaskMessage {
     seq: r.seq,
     ...(r.from_conversation_id ? { from: { threadId: r.from_conversation_id, title: r.from_title ?? '', name: r.from_name ?? '' } } : {}),
     ...(r.from_conversation_id && fromPermission ? { fromPermission } : {}),
+    ...(r.from_conversation_id && r.from_unattended ? { fromUnattended: r.from_unattended } : {}),
+    ...(r.from_conversation_id && r.from_refuse_approvals ? { fromRefuseApprovals: true } : {}),
     ...(r.to_user ? { toUser: true as const } : {}),
     ...(r.handled_at !== null ? { handledAt: r.handled_at } : {}),
     ...(r.to_conversation_id ? { to: { threadId: r.to_conversation_id, title: r.to_title ?? '' } } : {}),
@@ -3913,7 +3917,10 @@ export class Store {
    */
   addTaskMessage(
     groupId: string,
-    m: Pick<TaskMessage, 'from' | 'fromPermission' | 'to' | 'toUser' | 'text' | 'handoff' | 'held'>,
+    m: Pick<
+      TaskMessage,
+      'from' | 'fromPermission' | 'fromUnattended' | 'fromRefuseApprovals' | 'to' | 'toUser' | 'text' | 'handoff' | 'held'
+    >,
     now = Date.now(),
   ): TaskMessage {
     const id = randomUUID();
@@ -3925,11 +3932,13 @@ export class Store {
     const fromPermission: Permission | undefined = m.from
       ? (m.fromPermission ?? this.get(m.from.threadId)?.settings.permission ?? 'read-only')
       : undefined;
+    const fromUnattended = m.from ? m.fromUnattended : undefined;
+    const fromRefuseApprovals = m.from && m.fromRefuseApprovals ? 1 : 0;
     return transaction(this.db, () => {
       this.db
         .prepare(
-          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, to_conversation_id, to_title, to_user, text, handoff, created_at, history_order, held)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, text, handoff, created_at, history_order, held)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -3938,6 +3947,8 @@ export class Store {
           nul(m.from?.title),
           nul(m.from?.name),
           nul(fromPermission),
+          nul(fromUnattended),
+          fromRefuseApprovals,
           nul(m.to?.threadId),
           nul(m.to?.title),
           m.toUser ? 1 : 0,
@@ -4018,8 +4029,8 @@ export class Store {
   private sendOut(rows: readonly (TaskMessageRow & { created_at: number })[], now: number): string[] {
     const remove = this.db.prepare('DELETE FROM task_messages WHERE seq = ?');
     const insert = this.db.prepare(
-      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, to_conversation_id, to_title, to_user, text, handoff, created_at, history_order, held)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, text, handoff, created_at, history_order, held)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
     );
     const groups = new Set<string>();
     const named = new Set<string>();
@@ -4033,6 +4044,8 @@ export class Store {
         r.from_title,
         r.from_name,
         r.from_permission,
+        r.from_unattended,
+        r.from_refuse_approvals ?? 0,
         r.to_conversation_id,
         r.to_title,
         r.text,
@@ -4197,19 +4210,29 @@ export class Store {
         senderPermissions: Permission[];
         newerAgentPermissions: Permission[];
         lowestSenderPermission?: Permission;
+        unattended?: string;
+        refuseApprovals: boolean;
       }
     | undefined {
     // The newest unread named user send authorizes one uncapped wake for messages at or before its seq.
     // Its receipt is saved in the same transaction as Relay's opening message, even if the subsequent CLI run fails.
     const rows = this.db
       .prepare(
-        `SELECT m.id, m.seq, m.from_conversation_id AS fromId, m.from_permission AS fromPerm
+        `SELECT m.id, m.seq, m.from_conversation_id AS fromId, m.from_permission AS fromPerm,
+                m.from_unattended AS fromUnattended, m.from_refuse_approvals AS fromRefuseApprovals
        FROM task_messages m
        JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
        WHERE m.to_conversation_id = c.id AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)
        ORDER BY (m.from_conversation_id IS NULL) DESC, m.seq DESC`,
       )
-      .all(convId) as { id: string; seq: number; fromId: string | null; fromPerm: string | null }[];
+      .all(convId) as {
+      id: string;
+      seq: number;
+      fromId: string | null;
+      fromPerm: string | null;
+      fromUnattended: string | null;
+      fromRefuseApprovals: number;
+    }[];
     if (!rows.length) return undefined;
     const userRow = rows.find((r) => r.fromId === null);
     const req = userRow ? { scope: 'project-wake', id: userRow.id, digest: userRow.id } : undefined;
@@ -4217,19 +4240,33 @@ export class Store {
     const senderPermissions: Permission[] = [];
     const newerAgentPermissions: Permission[] = [];
     let lowestSenderPermission: Permission | undefined;
+    let unattended: string | undefined;
+    let refuseApprovals = false;
     for (const r of rows) {
       if (r.fromId === null) continue;
       // Fail-closed: pre-migration rows (`from_permission IS NULL`) or unknown values are treated as `read-only`.
       const perm: Permission = isPermission(r.fromPerm) ? r.fromPerm : 'read-only';
       senderPermissions.push(perm);
-      if (request && userRow && r.seq > userRow.seq) newerAgentPermissions.push(perm);
+      const newerThanUser = Boolean(request && userRow && r.seq > userRow.seq);
+      if (newerThanUser) newerAgentPermissions.push(perm);
       if (lowestSenderPermission === undefined || permissionAbove(lowestSenderPermission, perm)) lowestSenderPermission = perm;
+      // Propagate unattended provenance for agent-originated wakes, and for any unread agent message sent AFTER
+      // the newest unreceipted user board message so unattended runs cannot escape via cross-thread wakes.
+      if (!request || newerThanUser) {
+        if (r.fromUnattended && !unattended) unattended = r.fromUnattended;
+        if (r.fromRefuseApprovals) {
+          refuseApprovals = true;
+          if (!unattended) unattended = r.fromId;
+        }
+      }
     }
     return {
       ...(request ? { request } : {}),
       senderPermissions,
       newerAgentPermissions,
       ...(lowestSenderPermission ? { lowestSenderPermission } : {}),
+      ...(unattended ? { unattended } : {}),
+      refuseApprovals,
     };
   }
 

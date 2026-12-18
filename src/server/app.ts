@@ -1568,6 +1568,9 @@ export function createApp({
     const b = await body<Record<string, unknown>>(c);
     const res = settings.setLimits(b, baseLimits, envLimitSet);
     if ('error' in res) throw new HttpError(400, res.error);
+    if ('autonomousBudgetUsd' in b || 'autonomousBudgetTokens' in b) {
+      orchestrator.clearAutonomousBudgetHandBacks();
+    }
     return c.json(res);
   });
 

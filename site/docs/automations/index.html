@@ -495,7 +495,7 @@
           </p>
           <p>
             To bound cumulative spend on recurring work, set optional <b>Max spend (USD)</b> and/or <b>Max tokens</b> soft budget limits under <b>More settings</b> right above <b>Advanced settings</b> when creating an automation (its value also appears in the summary line under <b>More settings</b>), or later in the automation's drawer:
-            usage is summed across every run it triggers (including when <b>Start a new chat each time</b> is checked, which also counts toward the source conversation's and project's budgets), and when no explicit budget is set on any scope, autonomous runs still enforce a built-in safety cap ($5 USD / 2M tokens). Once reached, further runs pause cleanly
+            usage is summed across every run it triggers (including when <b>Start a new chat each time</b> is checked, which also counts toward the source conversation's and project's budgets), and when no explicit budget is set on any scope, autonomous runs still enforce a default safety cap ($20 USD / 20M tokens across all members, adjustable in <b>Settings → Advanced → Runtime limits</b> or via <code>RELAY_AUTONOMOUS_BUDGET_USD</code> / <code>RELAY_AUTONOMOUS_BUDGET_TOKENS</code>). Once reached, further runs pause cleanly
             and hand the chat back to you until you raise or configure a higher cap. If a member's sign-in expires during an unattended run and no backup account can take over,
             Harness Relay sends one deduplicated alert linking to <b>Settings → Members</b> instead of spamming retries every schedule tick.
           </p>

@@ -4563,6 +4563,7 @@ export interface RunResume {
   direct?: boolean;
   refuseApprovals?: boolean;
   unattended?: string;
+  autonomous?: boolean;
   scheduledQueueOnly?: boolean;
   fixChecks?: string;
   autoFix?: number;
@@ -4613,8 +4614,8 @@ export interface DurableCheckpoint {
   resume?: RunResume;
   tracking?: TrackedRun;
   signalId?: string;
-  /** The team the lead agent designed answers once the run ends (`startConfirmed()`), refusing approvals or not. */
-  answerNext?: { refuseApprovals: boolean };
+  /** The team the lead agent designed answers once the run ends (`startConfirmed()`), keeping its unattended/autonomous flags. */
+  answerNext?: { refuseApprovals: boolean; unattended?: string; autonomous?: boolean };
   /** The team checks' fix the run's end starts (`startAutoFix()`). */
   autoFixNext?: { messageId: string; agentId: string; attempt: number };
   /**
@@ -5211,6 +5212,10 @@ export interface TaskMessage {
   from?: { threadId: string; title: string; name: string };
   /** The sender thread's file permission snapshotted when the message was sent (for cross-thread wake authority ceiling). */
   fromPermission?: Permission;
+  /** The unattended automation source conversation ID snapshotted when sent from an unattended run. */
+  fromUnattended?: string;
+  /** Whether the sender run refused approval requests (`Run.refuseApprovals`). */
+  fromRefuseApprovals?: boolean;
   /** For the user, who can mark it handled from the project board. */
   toUser?: true;
   handledAt?: number;
@@ -6024,6 +6029,16 @@ export interface ServerLimits {
   eventRetryMinutes: number;
   /** How long an automation's run waits for the user's answer before they are reminded, once (`RELAY_PAUSE_REMINDER_HOURS`; 0: never). */
   pauseReminderHours: number;
+  /**
+   * Default cumulative USD safety cap for autonomous/unattended runs when no explicit conversation, project, or
+   * schedule soft budget is configured (`RELAY_AUTONOMOUS_BUDGET_USD`; min 1, never unbounded).
+   */
+  autonomousBudgetUsd: number;
+  /**
+   * Default cumulative token safety cap (input + output) for autonomous/unattended runs when no explicit
+   * conversation, project, or schedule soft budget is configured (`RELAY_AUTONOMOUS_BUDGET_TOKENS`; min 1,000, never unbounded).
+   */
+  autonomousBudgetTokens: number;
 }
 
 export type ServerLimitKey = keyof ServerLimits;
@@ -6047,6 +6062,8 @@ export const DEFAULT_LIMITS: ServerLimits = {
   eventRetries: 2,
   eventRetryMinutes: 2,
   pauseReminderHours: 4,
+  autonomousBudgetUsd: 20,
+  autonomousBudgetTokens: 20_000_000,
 };
 
 /** One runtime limit's metadata: its key, startup environment variable, whole-number bounds and default value. */
@@ -6077,6 +6094,8 @@ export const SERVER_LIMIT_KEYS: readonly ServerLimitKey[] = [
   'eventRetries',
   'eventRetryMinutes',
   'pauseReminderHours',
+  'autonomousBudgetUsd',
+  'autonomousBudgetTokens',
 ];
 
 /** Bounds and environment variable name of each runtime limit (shared by server validation and Settings UI). */
@@ -6199,6 +6218,20 @@ export const SERVER_LIMIT_SPECS: Record<ServerLimitKey, ServerLimitSpec> = {
     min: 0,
     max: 7 * 24,
     defaultValue: DEFAULT_LIMITS.pauseReminderHours,
+  },
+  autonomousBudgetUsd: {
+    key: 'autonomousBudgetUsd',
+    env: 'RELAY_AUTONOMOUS_BUDGET_USD',
+    min: 1,
+    max: BUDGET_LIMITS.maxCostUsd,
+    defaultValue: DEFAULT_LIMITS.autonomousBudgetUsd,
+  },
+  autonomousBudgetTokens: {
+    key: 'autonomousBudgetTokens',
+    env: 'RELAY_AUTONOMOUS_BUDGET_TOKENS',
+    min: BUDGET_LIMITS.minTokens,
+    max: BUDGET_LIMITS.maxTokens,
+    defaultValue: DEFAULT_LIMITS.autonomousBudgetTokens,
   },
 };
 

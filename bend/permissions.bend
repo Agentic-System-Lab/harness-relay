@@ -423,3 +423,9 @@ def gateway_decision(tier: GatewayTierPerm, perm: Permission, can_ask: Bool, una
         case _ False{} _:
           GwRefuse{}
 
+# Whether turn hooks, end-of-run team checks, or share pre-checks run unsandboxed (`commandPlace()` /
+# `turnHooksOf()` / `finishChecks()` / `checkBeforeShare()` in src/server/orchestrator.ts):
+# only when the clamped effective turn permission is `Full{}` (never in an unattended run).
+def check_runs_unsandboxed(perm: Permission, unattended: Bool, edit_allowed: Bool) -> Bool:
+  perm_eq(unattended_turn_permission(perm, unattended, edit_allowed), Full{})
+

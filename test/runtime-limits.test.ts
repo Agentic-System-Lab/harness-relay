@@ -283,7 +283,13 @@ describe('dynamic runtime consumers', () => {
       'turnHeartbeatMinutes',
       'freshHistoryMaxChars',
     ]);
-    expect(LIMIT_GROUPS.find((g) => g.id === 'automations')!.keys).toEqual(['eventRetries', 'eventRetryMinutes', 'pauseReminderHours']);
+    expect(LIMIT_GROUPS.find((g) => g.id === 'automations')!.keys).toEqual([
+      'eventRetries',
+      'eventRetryMinutes',
+      'pauseReminderHours',
+      'autonomousBudgetUsd',
+      'autonomousBudgetTokens',
+    ]);
   });
 
   it('caps auto-designed teams at min(maxAutoTeamAgents, maxTeamAgents)', () => {

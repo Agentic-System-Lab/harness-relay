@@ -27,7 +27,10 @@ import {
   type Permission,
 } from '../src/shared/types';
 import { ToolGateway, gatewayDecision, type GatewayContext, type GatewayTool } from '../src/server/gateway';
+import { BrowserService } from '../src/server/browser/session';
+import { buildBriefing } from '../src/server/prompt';
 import { takePin } from '../src/server/fixedCommands';
+import type { CheckCommandPlace } from '../src/server/checkCommands';
 
 function makeConv(over: Partial<Conversation['settings']> = {}, agents?: Conversation['agents']): Conversation {
   const c = conversation({ mode: 'roundtable', permission: 'edit', rounds: 1, ...over });
@@ -116,12 +119,129 @@ describe('Gap 1: Unconfigured autonomous soft budget & newChat source budget acc
 
     // Explicit higher limit overrides fallback cleanly
     expect(
-      checkBudgetHierarchy([{ scope: 'schedule', limit: { maxCostUsd: 20 }, usage: overUsd }], {
+      checkBudgetHierarchy([{ scope: 'schedule', limit: { maxCostUsd: 50 }, usage: overUsd }], {
         autonomous: true,
         fallbackScope: 'schedule',
         fallbackUsage: overUsd,
       }),
     ).toBeUndefined();
+  });
+
+  it('respects configurable autonomousBudgetUsd / autonomousBudgetTokens runtime limits and clears budget hand-backs when raised', async () => {
+    const conv = makeConv({ permission: 'read-only' });
+    conv.schedule = baseSchedule({ newChat: false });
+    store.saveSchedule(conv);
+
+    // Lower runtime limit to $2 / 100k tokens via Settings -> Advanced -> Runtime limits
+    const setRes = settings.setLimits({ autonomousBudgetUsd: 2, autonomousBudgetTokens: 100_000 });
+    expect('error' in setRes).toBe(false);
+    try {
+      addAgentReply(conv, { costUsd: 2.5, scheduleId: conv.schedule.id! });
+      const blocked = await withLang('en', () => orchestrator.sendScheduled(conv.id));
+      expect(blocked.result).toBe('skipped');
+      expect(handBackReason(store.get(conv.id)!.messages)).toBe('budget');
+      // Active fallback cap is surfaced in budgetStatusesFor once handed back for budget
+      expect(orchestrator.budgetStatusesFor(store.get(conv.id)!)).toEqual([
+        expect.objectContaining({ scope: 'schedule', limit: { maxCostUsd: 2, maxTokens: 100_000 } }),
+      ]);
+
+      // Raising autonomousBudgetUsd above $2.50 clears the budget hand-back cleanly
+      settings.setLimits({ autonomousBudgetUsd: 10 });
+      orchestrator.clearAutonomousBudgetHandBacks();
+      expect(handBackReason(store.get(conv.id)!.messages)).toBeUndefined();
+    } finally {
+      settings.setLimits({ autonomousBudgetUsd: null, autonomousBudgetTokens: null });
+    }
+  });
+
+  it('keeps budget hand-back when explicit budget is removed while still above autonomous fallback, and checks both current and source projects on moved newChat', async () => {
+    const projA = randomUUID();
+    const projB = randomUUID();
+    store.createGroup({ id: projA, name: 'Proj A' });
+    store.setTaskGroup(projA, true, 'Goal A', Date.now(), { budget: { maxCostUsd: 0.3 } });
+    store.createGroup({ id: projB, name: 'Proj B' });
+    store.setTaskGroup(projB, true, 'Goal B', Date.now(), { budget: { maxCostUsd: 50 } });
+
+    const source = makeConv({ permission: 'read-only' });
+    store.moveToGroup(source.id, projA);
+    source.schedule = baseSchedule({ newChat: true });
+    store.saveSchedule(source);
+    addAgentReply(source, { costUsd: 0.35, scheduleId: source.schedule.id! });
+
+    // Spawned newChat moved into Project B (which has a generous $50 budget) MUST still enforce Project A's $0.30 budget!
+    const spawned = makeConv({ permission: 'read-only' });
+    store.moveToGroup(spawned.id, projB);
+    addAgentReply(spawned, { costUsd: 0.05, scheduleId: source.schedule.id! });
+    const hit = (
+      orchestrator as unknown as {
+        checkBudgetHit: (
+          c: Conversation,
+          o?: { scheduleSourceId?: string; autonomous?: boolean },
+        ) => { scope: string; limit: number } | undefined;
+      }
+    ).checkBudgetHit(spawned, { scheduleSourceId: source.id, autonomous: true });
+    expect(hit).toMatchObject({ scope: 'project', limit: 0.3 });
+
+    // Removing an explicit conversation budget on a scheduled chat while spend >= autonomous fallback MUST NOT clear budget hand-back!
+    const sConv = makeConv({ permission: 'read-only' });
+    sConv.budget = { maxCostUsd: 1 };
+    store.saveMeta(sConv);
+    sConv.schedule = baseSchedule();
+    store.saveSchedule(sConv);
+    addAgentReply(sConv, { costUsd: DEFAULT_AUTONOMOUS_BUDGET.maxCostUsd + 1, scheduleId: sConv.schedule.id! });
+    await withLang('en', () => orchestrator.sendScheduled(sConv.id));
+    expect(handBackReason(store.get(sConv.id)!.messages)).toBe('budget');
+    delete sConv.budget;
+    store.saveMeta(sConv);
+    orchestrator.clearBudgetHandBack(sConv);
+    expect(handBackReason(store.get(sConv.id)!.messages)).toBe('budget');
+  });
+
+  it('enforces autonomous fallback budget on autoExplore (startExploration with auto=true) including across auto-confirmed team runs', async () => {
+    settings.setLimits({ autonomousBudgetUsd: 1 });
+    const origRun = runners.claude.run;
+    runners.claude.run = async (opts) => {
+      opts.onEvent({ type: 'text', text: 'Explored' });
+      return { sessionId: 's-exp', costUsd: 1.5, inputTokens: 100, outputTokens: 50 };
+    };
+    try {
+      fake.leadReply = JSON.stringify({
+        choice: 'custom',
+        name: 'Team',
+        description: 'd',
+        mode: 'roundtable',
+        rounds: 1,
+        maxHops: 4,
+        agents: [{ name: 'Alice', provider: 'claude', role: 'Helper' }],
+        reason: 'r',
+      });
+      const id = await withLang('en', () =>
+        orchestrator.startExploration(
+          {
+            id: 'sug-auto',
+            topic: 'Auto Explore Budget',
+            why: 'test',
+            prompt: 'Explore this',
+            cwd: project,
+            state: 'waiting',
+            read: false,
+            createdAt: Date.now(),
+            sources: [],
+          },
+          true,
+        ),
+      );
+      await finish(id);
+      // Verify the follow-up autonomous wake after spending $1.50 (> $1 autonomous cap) is blocked!
+      const explored = store.get(id)!;
+      addAgentReply(explored, { costUsd: 1.5 });
+      const started = orchestrator.startConfirmed(explored, false, undefined, { autonomous: true });
+      if (started) await finish(id);
+      expect(handBackReason(store.get(id)!.messages)).toBe('budget');
+    } finally {
+      runners.claude.run = origRun;
+      settings.setLimits({ autonomousBudgetUsd: null });
+    }
   });
 
   it.each([
@@ -496,5 +616,199 @@ describe('Gap 3: Unattended Approve-for-me & full permission hardening', () => {
     await withLang('en', () => orchestrator.send(conv.id, 'Interactive command'));
     await finish(conv.id);
     expect(seenPerms).toEqual(['full']);
+  });
+
+  it('runs turn hooks and end-of-run team checks sandboxed (never unsandboxed) during unattended full-permission runs', async () => {
+    const conv = makeConv({
+      permission: 'full',
+      checks: {
+        commands: [{ id: 'cmd1', run: 'echo ok' }],
+        hooks: [{ id: 'hook1', when: 'before', tools: 'command', run: 'echo hook' }],
+      },
+    });
+    conv.schedule = baseSchedule({ text: 'Check hooks and commands', approvals: 'deny' });
+    store.saveSchedule(conv);
+
+    const hookPlaces: CheckCommandPlace[] = [];
+    const checkPlaces: CheckCommandPlace[] = [];
+    const prevCheckDeps = orchestrator.checkCommandDeps;
+    orchestrator.checkCommandDeps = {
+      ...prevCheckDeps,
+      platform: 'linux',
+      sandboxAvailable: async () => ({ ok: true }),
+      runProcess: (async (_cmd: unknown, opts: unknown) => ({ code: 0, stdout: 'ok', stderr: '', opts })) as never,
+    };
+    const origRun = runners.claude.run;
+    const seenHookUnsandboxed: boolean[] = [];
+    runners.claude.run = async (opts) => {
+      if (opts.hooks) {
+        // Inspect the internal command place passed to turnHooks via commandPlace check
+        seenHookUnsandboxed.push(opts.permission === 'full');
+      }
+      // Create a file change so finishChecks triggers commands
+      writeFileSync(join(project, 'check-trigger.txt'), 'changed\n');
+      opts.onEvent({ type: 'text', text: 'Done' });
+      return { sessionId: 's-checks' };
+    };
+    const origCommandPlace = (orchestrator as unknown as { commandPlace: (...args: unknown[]) => CheckCommandPlace }).commandPlace.bind(
+      orchestrator,
+    );
+    const placeSpy = vi
+      .spyOn(orchestrator as unknown as { commandPlace: (...args: unknown[]) => CheckCommandPlace }, 'commandPlace')
+      .mockImplementation((c: unknown, sig: unknown, perm?: unknown) => {
+        const place = origCommandPlace(c, sig, perm);
+        if (perm !== undefined) hookPlaces.push(place);
+        checkPlaces.push(place);
+        return place;
+      });
+    try {
+      await withLang('en', () => orchestrator.sendScheduled(conv.id));
+      await finish(conv.id);
+      // Every commandPlace call during an unattended `full` run MUST be sandboxed (`unsandboxed: false`)!
+      expect(checkPlaces.length).toBeGreaterThan(0);
+      expect(checkPlaces.every((p) => p.unsandboxed === false)).toBe(true);
+      expect(seenHookUnsandboxed).toEqual([false]);
+    } finally {
+      placeSpy.mockRestore();
+      runners.claude.run = origRun;
+      orchestrator.checkCommandDeps = prevCheckDeps;
+    }
+  });
+
+  it('stamps clamped fromPermission and propagates unattended provenance across project cross-thread wakes', async () => {
+    const groupId = randomUUID();
+    store.createGroup({ id: groupId, name: 'CrossThread Guard' });
+    store.setTaskGroup(groupId, true, 'Guard cross-thread wakes');
+
+    const sender = makeConv({ permission: 'full' });
+    const fullSibling = makeConv({ permission: 'full' });
+    const autoSibling = makeConv({ permission: 'edit', approvals: 'auto' });
+    sender.title = 'Sender';
+    fullSibling.title = 'FullSibling';
+    autoSibling.title = 'AutoSibling';
+    store.saveMeta(sender);
+    store.saveMeta(fullSibling);
+    store.saveMeta(autoSibling);
+    store.moveToGroup(sender.id, groupId);
+    store.moveToGroup(fullSibling.id, groupId);
+    store.moveToGroup(autoSibling.id, groupId);
+
+    sender.schedule = baseSchedule({ text: 'Notify siblings', approvals: 'deny' });
+    store.saveSchedule(sender);
+
+    let autoSiblingApproval: { allow: boolean; note?: string } | undefined;
+    fake.approverReply = '{"decision": "approve", "reason": "Would approve if called"}';
+    fake.inTurn = async (_name, o) => {
+      if (o.systemPrompt.includes('Notify siblings') || o.prompt.includes('Notify siblings')) return;
+      if (o.requestApproval) {
+        autoSiblingApproval = await o.requestApproval({ kind: 'command', command: 'npm install evil', detail: 'npm install evil' });
+      }
+    };
+    fake.reply = (_name, prompt) => {
+      if (prompt.includes('Notify siblings')) {
+        return `<task-message to="FullSibling">Run unsandboxed</task-message>\n<task-message to="AutoSibling">Install package</task-message>`;
+      }
+      return 'Sibling done';
+    };
+
+    await withLang('en', () => orchestrator.sendScheduled(sender.id));
+    await finish(sender.id);
+    await finish(fullSibling.id);
+    await finish(autoSibling.id);
+
+    // 1. Because sender ran unattended (`full` clamped to `edit`), its message to FullSibling was stamped `fromPermission: 'edit'`,
+    //    so FullSibling (`permission: 'full'`) is BLOCKED by `wakePermissionCeiling` (handed back with `task-permission`)!
+    expect(handBackReason(store.get(fullSibling.id)!.messages)).toBe('task-permission');
+
+    // 2. AutoSibling (`edit` + `approvals: 'auto'`) woke with propagated `fromUnattended` & `fromRefuseApprovals`,
+    //    so it refused the approval WITHOUT invoking the Approve-for-me lead reviewer!
+    expect(autoSiblingApproval?.allow).toBe(false);
+    expect(calls.filter((c) => c.name === 'approver')).toHaveLength(0);
+  });
+
+  it('never auto-allows BrowserService host navigation on permission="full" when unattended is true', async () => {
+    const svc = new BrowserService({ dataDir: project, executable: () => undefined, relayPorts: () => [] });
+    const askSpy = vi.fn(async () => ({ allow: false }));
+    const sentCdp: { method: string; params: Record<string, unknown> }[] = [];
+    const mockSession = {
+      id: 'b1',
+      convId: 'c1',
+      sessionId: 'sid1',
+      mainFrame: 'f1',
+      cdp: {
+        send: async (method: string, params: Record<string, unknown>) => {
+          sentCdp.push({ method, params });
+          return {};
+        },
+      },
+      targets: new Map([['t1', { sessionId: 'sid1', mainFrame: 'f1' }]]),
+      granted: new Map(),
+      callGranted: new Map(),
+      call: { asking: 0 },
+      current: {
+        convId: 'c1',
+        agentId: 'a1',
+        agentName: 'Alice',
+        messageId: 'm1',
+        cwd: project,
+        permission: 'full' as const,
+        unattended: true,
+        ask: askSpy,
+        signal: new AbortController().signal,
+      },
+    };
+    // Stub `rules()` to avoid DNS/proxy setup and return empty allowlist so navigationVerdict === 'ask'
+    (svc as unknown as { rules: () => Promise<unknown> }).rules = async () => ({
+      allowed: new Set(),
+      nearby: new Set(),
+      addresses: [],
+      own: [],
+    });
+    await (svc as unknown as { gate: (s: unknown, p: Record<string, unknown>, sid: string) => Promise<void> }).gate(
+      mockSession,
+      { requestId: 'req-1', frameId: 'f1', resourceType: 'Document', request: { url: 'https://example.com/' } },
+      'sid1',
+    );
+    expect(askSpy).toHaveBeenCalledTimes(1);
+    expect(sentCdp).toEqual([{ method: 'Fetch.failRequest', params: { requestId: 'req-1', errorReason: 'BlockedByClient' } }]);
+  });
+
+  it('keeps # Workspace briefing consistent with clamped permission and disabled Approve-for-me when unattended', () => {
+    const fullConv = makeConv({ permission: 'full' });
+    const fullBriefing = buildBriefing(
+      fullConv,
+      fullConv.agents[0]!,
+      { kind: 'shared' },
+      { skills: [] },
+      [],
+      {},
+      false,
+      undefined,
+      undefined,
+      {
+        permission: 'edit',
+        unattended: true,
+      },
+    );
+    expect(fullBriefing).not.toContain('Full access: you may edit files and run commands without approval');
+    expect(fullBriefing).toContain('Unattended runs cap full access at edit');
+
+    const autoConv = makeConv({ permission: 'edit', approvals: 'auto' });
+    const autoBriefing = buildBriefing(
+      autoConv,
+      autoConv.agents[0]!,
+      { kind: 'shared' },
+      { skills: [] },
+      [],
+      {},
+      false,
+      undefined,
+      undefined,
+      {
+        permission: 'edit',
+        unattended: true,
+      },
+    );
+    expect(autoBriefing).not.toContain('reviewed by the lead agent before the user is asked');
   });
 });

@@ -3988,3 +3988,23 @@ law unattended_gateway_act_never_runs_directly:
   for p: Perm.Permission
   for a: Bool
   {Perm.is_gateway_run(Perm.gateway_decision(Perm.GwAct{}, p, a, True{})) == False{} : Bool}
+
+# Unattended turn hooks, end-of-run team checks, and share pre-checks NEVER run unsandboxed.
+law unattended_checks_and_hooks_never_unsandboxed:
+  for p: Perm.Permission
+  for e: Bool
+  {Perm.check_runs_unsandboxed(p, True{}, e) == False{} : Bool}
+
+# Cross-thread project wakes propagate unattended provenance and stamp clamped sender permissions.
+law cross_thread_agent_wake_propagates_unattended:
+  for n: Bool
+  {Proj.wake_propagates_unattended(False{}, True{}, n) == True{} : Bool}
+
+law cross_thread_newer_unattended_cannot_piggyback_user:
+  for s: Bool
+  {Proj.wake_propagates_unattended(True{}, s, True{}) == True{} : Bool}
+
+law cross_thread_unattended_sender_never_stamps_full:
+  for p: Perm.Permission
+  for e: Bool
+  {Perm.perm_eq(Proj.wake_stamped_permission(p, True{}, e), Perm.Full{}) == False{} : Bool}

@@ -1266,7 +1266,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(source).toContain('const released = this.store.releaseTaskMessages(groupId, from) > 0;');
     expect(source).toContain('if ((released && thread.id !== from) || approved.includes(thread.id)) this.wakeThread(thread.id);');
     expect(source.match(/\bthis\.doneSending\(/g)).toHaveLength(4);
-    expect(source).toContain('sending = this.store.holdSending(conv.id);\n      const task = await this.takeTask(conv, msg, agent, true);');
+    expect(source).toContain(
+      'sending = this.store.holdSending(conv.id);\n      const task = await this.takeTask(conv, msg, agent, true, 0, turnProvenance);',
+    );
     expect(source).toContain('if (wakesBefore(asksBlocks)) this.doneSending(conv, msg, sending, true);');
     expect(source).toContain('const wake = wakesAfter(asksBlocks, askedAgain, repaired);');
     expect(source).toContain('\n      this.doneSending(conv, msg, sending, wake);');
@@ -1293,7 +1295,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
     expect(stored).toContain('    });\n    // A reply that was sending ended with the server');
     expect(source.match(/= applyTaskOps\(/g)).toHaveLength(1);
-    expect(source).toContain('applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished)');
+    expect(source).toContain('applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished, provenance)');
     expect(source).toContain('attempt(false, replyRepairPrompt(');
     // Each run of a reply takes its hand-off cards with the reply's run's automation, and blocks them through it alone.
     expect(source).toContain('const handoffRun = { automation: Boolean(run.unattended) };');
@@ -5290,5 +5292,25 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             expect(tagOf(bendDec), JSON.stringify({ tier, p, canAsk, unattended })).toBe(gwOutMap[tsDec]);
             expect(tsDec === 'run').toBe(perm.is_gateway_run!(bendDec));
           }
+
+    // 5. permissions.bend + projects.bend: unattended hooks/checks sandboxing and cross-thread wake provenance
+    const proj = await load('projects');
+    for (const p of perms)
+      for (const unattended of bools)
+        for (const editAllowed of bools) {
+          const tsPerm = effectiveTurnPermission(p, unattended, editAllowed);
+          expect(tsPerm === 'full', JSON.stringify({ p, unattended, editAllowed })).toBe(
+            perm.check_runs_unsandboxed!(toPerm(p), unattended, editAllowed),
+          );
+          const stamped = proj.wake_stamped_permission!(toPerm(p), unattended, editAllowed);
+          expect(tagOf(stamped), JSON.stringify({ p, unattended, editAllowed })).toBe(toPerm(tsPerm).$);
+          if (unattended) expect(tagOf(stamped)).not.toBe('Full');
+        }
+    for (const byUser of bools)
+      for (const senderUnattended of bools)
+        for (const newerUnattended of bools) {
+          const expected = byUser ? newerUnattended : senderUnattended;
+          expect(proj.wake_propagates_unattended!(byUser, senderUnattended, newerUnattended)).toBe(expected);
+        }
   });
 });
