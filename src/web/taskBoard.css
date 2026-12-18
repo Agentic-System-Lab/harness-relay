@@ -1488,6 +1488,37 @@ a.task-badge span {
   white-space: pre-wrap;
 }
 
+.task-plan-notes {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.task-plan-questions {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+  background: color-mix(in srgb, var(--warn) 8%, transparent);
+}
+
+.task-plan-notes-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.task-plan-notes ul {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.task-plan-notes li {
+  overflow-wrap: anywhere;
+}
+
 .task-plan-threads {
   list-style: none;
   margin: 0;

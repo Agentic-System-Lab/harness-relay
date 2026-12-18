@@ -13,6 +13,7 @@ import {
   type GroupSuggestionRequest,
   type MessageMeta,
   type PlannedThread,
+  type ProjectBriefDraft,
   type Provider,
   type ScheduleDraftRequest,
   type ScheduleRevision,
@@ -49,6 +50,14 @@ import {
 } from './projectAdjustments';
 import { hasProjectRootFiles, projectReadDirs, projectRootDenials } from './projectFolders';
 import { projectInputs } from './projectInputs';
+import {
+  PROJECT_BRIEF_BRIEFING,
+  PROJECT_BRIEF_SCHEMA,
+  PROJECT_FILES_BRIEF_BRIEFING,
+  buildProjectBriefPrompt,
+  decideProjectBrief,
+  type TranscriptEntry,
+} from './projectDiscovery';
 import {
   PROJECT_FILES_PLAN_BRIEFING,
   PROJECT_PLAN_BRIEFING,
@@ -101,6 +110,8 @@ interface DraftRun {
 /** A project's plan as the lead agent made it, and what its run cost. */
 export interface ProjectPlanDraft {
   direction: string;
+  assumptions?: string[];
+  openQuestions?: string[];
   threads: PlannedThread[];
   meta: MessageMeta;
 }
@@ -279,14 +290,16 @@ export class LeadDrafts {
     const existingThreads = existing.map((th) => ({
       title: th.title,
       purpose: th.purpose,
+      ...(th.role ? { role: th.role } : {}),
       dependsOn: th.dependsOn?.map((id) => titleOf.get(id)).filter((title): title is string => title !== undefined),
       recent: excerpts[th.id],
     }));
+    const brief = this.store.projectBriefText(o.groupId) ?? '';
     const answer = await this.run({
       key: `project.${o.groupId}`,
       projectGroup: o.groupId,
       filesSystemPrompt: PROJECT_FILES_PLAN_BRIEFING,
-      prompt: buildProjectPlanPrompt(o.name, o.goal, o.request, existingThreads),
+      prompt: buildProjectPlanPrompt(o.name, o.goal, o.request, existingThreads, brief),
       systemPrompt: PROJECT_PLAN_BRIEFING,
       outputSchema: PROJECT_PLAN_SCHEMA,
       signal,
@@ -295,14 +308,36 @@ export class LeadDrafts {
     return this.decide(() => ({ ...decideProjectPlan(answer.raw, existingTitles), meta: answer.meta }));
   }
 
+  /**
+   * Read-only synthesis of a project's clarification discussion into a refined goal and lossless Markdown brief.
+   * Never writes project state; the user reviews and explicitly saves via `PUT /api/groups/:id/task`.
+   */
+  async projectBrief(
+    o: { groupId: string; name: string; goal: string; transcript: readonly TranscriptEntry[] },
+    signal?: AbortSignal,
+  ): Promise<ProjectBriefDraft> {
+    const existingBrief = this.store.projectBriefText(o.groupId);
+    const answer = await this.run({
+      key: `project-brief.${o.groupId}`,
+      projectGroup: o.groupId,
+      filesSystemPrompt: PROJECT_FILES_BRIEF_BRIEFING,
+      prompt: buildProjectBriefPrompt({ name: o.name, goal: o.goal, transcript: o.transcript, existingBrief }),
+      systemPrompt: PROJECT_BRIEF_BRIEFING,
+      outputSchema: PROJECT_BRIEF_SCHEMA,
+      signal,
+    });
+    return this.decide(() => ({ ...decideProjectBrief(answer.raw), meta: answer.meta }));
+  }
+
   async adjustments(board: AdjustmentBoard, request: string, signal: AbortSignal, initial = false) {
     const excerpts = board.threads.length ? this.store.threadExcerpts(board.threads.map((th) => th.id)) : {};
+    const brief = this.store.projectBriefText(board.groupId);
     const answer = await this.run({
       key: `adjustments.${board.groupId}`,
       projectGroup: board.groupId,
       filesSystemPrompt: ADJUSTMENT_FILES_BRIEFING,
       dataOnly: true,
-      prompt: adjustmentPrompt(adjustmentContext(board, excerpts), request, initial),
+      prompt: adjustmentPrompt(adjustmentContext(board, excerpts, brief), request, initial),
       systemPrompt: ADJUSTMENT_BRIEFING,
       outputSchema: ADJUSTMENT_SCHEMA,
       signal,

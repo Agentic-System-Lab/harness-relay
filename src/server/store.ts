@@ -87,6 +87,7 @@ import type {
   TaskPartAction,
   TaskScheduleProposal,
   TaskThread,
+  TaskThreadRole,
   EventSource,
   JobMetric,
   JobPart,
@@ -109,6 +110,7 @@ import {
   PERMISSION_LEVELS,
   PERMISSION_ORDER,
   permissionAbove,
+  PROJECT_BRIEF_FILENAME,
   PROJECT_STARTS,
   type ProjectStart,
   type TaskReview,
@@ -243,6 +245,7 @@ interface ConversationRow {
   held_by_stop: number;
   branch: string | null;
   budget: string | null;
+  task_role: string | null;
 }
 
 interface AgentRow {
@@ -411,6 +414,10 @@ function parseProjectStart(value: string | null): ProjectStart | undefined {
   return PROJECT_STARTS.find((s) => s === value);
 }
 
+function parseTaskRole(value: string | null | undefined): TaskThreadRole | undefined {
+  return value === 'discovery' ? 'discovery' : undefined;
+}
+
 function parseBudget(value: string | null | undefined): BudgetLimit | undefined {
   if (!value) return undefined;
   return normalizeBudgetLimit(parseJson<unknown>(value, null));
@@ -452,7 +459,8 @@ function groupOfRow(r: GroupRow): ConversationGroup {
 }
 
 /** What a conversation that is no longer a thread of a task leaves behind (an SQL `SET` list). */
-const LEFT_TASK = 'task_purpose = NULL, task_purpose_by = NULL, task_read_seq = NULL, task_joined_seq = NULL, task_unshared = NULL';
+const LEFT_TASK =
+  'task_purpose = NULL, task_purpose_by = NULL, task_role = NULL, task_read_seq = NULL, task_joined_seq = NULL, task_unshared = NULL';
 
 interface TaskCardRow {
   id: string;
@@ -1668,6 +1676,7 @@ export class Store {
       .prepare(
         `SELECT c.id, c.title, c.created_at, c.updated_at, c.group_id, c.pinned_at, c.branch, c.pause IS NOT NULL AS asking, c.queue IS NOT NULL AS queued,
                 CASE WHEN g.task_since IS NOT NULL THEN c.task_purpose END AS task_purpose,
+                CASE WHEN g.task_since IS NOT NULL THEN c.task_role END AS task_role,
                 EXISTS (SELECT 1 FROM meetings m WHERE m.conversation_id = c.id) AS has_meeting
          FROM conversations c LEFT JOIN conversation_groups g ON g.id = c.group_id ORDER BY c.updated_at DESC`,
       )
@@ -1677,6 +1686,7 @@ export class Store {
       asking: number;
       queued: number;
       task_purpose: string | null;
+      task_role: string | null;
       has_meeting: number;
     })[];
     const agents = this.db
@@ -1779,6 +1789,7 @@ export class Store {
           ...statusOf(live, lastStatus.get(r.id)),
           ...(r.group_id ? { groupId: r.group_id } : {}),
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),
+          ...(parseTaskRole(r.task_role) ? { taskRole: parseTaskRole(r.task_role) } : {}),
           ...(r.pinned_at !== null ? { pinnedAt: r.pinned_at } : {}),
           ...(r.has_meeting ? { hasMeeting: true } : {}),
           ...(sorting(r.id) ? { sorting: true } : {}),
@@ -1940,6 +1951,7 @@ export class Store {
       ...(c.held_by_stop ? { heldByStop: true as const } : {}),
       ...(schedule ? { schedule } : {}),
       ...(parseBudget(c.budget) ? { budget: parseBudget(c.budget) } : {}),
+      ...(parseTaskRole(c.task_role) ? { taskRole: parseTaskRole(c.task_role) } : {}),
       ...branchOf(c.branch),
       ...(sideFollowUps.length ? { sideFollowUps } : {}),
     };
@@ -2151,8 +2163,8 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds,
-                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, budget)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, budget, task_role)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         conv.id,
@@ -2175,6 +2187,7 @@ export class Store {
         s.checks ? JSON.stringify(s.checks) : null,
         s.steer ? 1 : 0,
         conv.budget ? JSON.stringify(conv.budget) : null,
+        nul(conv.taskRole),
       );
     if (request) this.recordTask(request, conv.id, null);
     this.writeAgents(conv);
@@ -2393,6 +2406,16 @@ export class Store {
 
   hasProjectFiles(id: string): boolean {
     return Boolean(this.db.prepare('SELECT 1 FROM project_attachments WHERE group_id = ? LIMIT 1').get(id));
+  }
+
+  /** Reads the saved lossless requirements brief (`project-brief.md`) from a project's goal attachments, when present. */
+  projectBriefText(groupId: string): string | undefined {
+    const row = this.db
+      .prepare('SELECT data FROM project_attachments WHERE group_id = ? AND folder IS NULL AND name = ? ORDER BY rowid DESC LIMIT 1')
+      .get(groupId, PROJECT_BRIEF_FILENAME) as { data: Uint8Array } | undefined;
+    if (!row?.data) return undefined;
+    const text = Buffer.from(row.data).toString('utf8').trim();
+    return text || undefined;
   }
 
   scheduleFileData(id: string): Iterable<AttachmentData> {
@@ -2890,7 +2913,12 @@ export class Store {
    */
   deleteGroup(id: string): void {
     transaction(this.db, () => {
+      const memberIds = (this.db.prepare('SELECT id FROM conversations WHERE group_id = ?').all(id) as { id: string }[]).map((r) => r.id);
       this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
+      for (const cid of memberIds) {
+        const cached = this.cache.get(cid);
+        if (cached) delete cached.taskRole;
+      }
       this.db.prepare('DELETE FROM conversation_groups WHERE id = ?').run(id);
     });
   }
@@ -3055,6 +3083,8 @@ export class Store {
         dropHeld.run(was.group_id, id);
         dropOpening.run(id);
         left.run(id);
+        const cached = this.cache.get(id);
+        if (cached) delete cached.taskRole;
       }
       update.run(groupId, id);
       if (intoTask) joined.run(newest, newest, id);
@@ -3195,6 +3225,8 @@ export class Store {
       start?: ProjectStart;
       budget?: BudgetLimit | null;
       attachments?: AttachmentData[];
+      /** Optional lossless requirements brief (`project-brief.md`); non-empty upserts it, empty string removes it, preserving other attachments. */
+      brief?: string;
     } = {},
   ): boolean {
     return transaction(this.db, () => {
@@ -3211,7 +3243,12 @@ export class Store {
         this.db.prepare('DELETE FROM task_messages WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_dependencies WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_openings WHERE group_id = ?').run(id);
+        const memberIds = (this.db.prepare('SELECT id FROM conversations WHERE group_id = ?').all(id) as { id: string }[]).map((r) => r.id);
         this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
+        for (const cid of memberIds) {
+          const cached = this.cache.get(cid);
+          if (cached) delete cached.taskRole;
+        }
         this.db.prepare('UPDATE conversation_groups SET task_since = NULL, task_updated_at = NULL, task_plan = NULL WHERE id = ?').run(id);
         return true;
       }
@@ -3229,6 +3266,26 @@ export class Store {
           this.addStoredFiles('project', id, files);
           this.db.prepare('UPDATE conversation_groups SET task_updated_at = MAX(task_updated_at, ?) WHERE id = ?').run(now, id);
         }
+      }
+      if (options.brief !== undefined) {
+        const trimmedBrief = options.brief.trim();
+        this.db
+          .prepare('DELETE FROM project_attachments WHERE group_id = ? AND folder IS NULL AND name = ?')
+          .run(id, PROJECT_BRIEF_FILENAME);
+        if (trimmedBrief) {
+          const briefFile: AttachmentData = {
+            name: PROJECT_BRIEF_FILENAME,
+            mimeType: 'text/markdown',
+            bytes: Buffer.from(trimmedBrief + '\n', 'utf8'),
+          };
+          this.addStoredFiles('project', id, identifiedFiles(id, [briefFile]));
+          const files = this.storedFileList('project', id);
+          if (files.length > ATTACHMENT_LIMITS.maxFiles) throw new HttpError(400, t().tooManyAttachments(ATTACHMENT_LIMITS.maxFiles));
+          if (files.reduce((n, f) => n + f.size, 0) > ATTACHMENT_LIMITS.maxTotalBytes) {
+            throw new HttpError(413, t().attachmentsTooLarge(ATTACHMENT_LIMITS.maxTotalBytes));
+          }
+        }
+        this.db.prepare('UPDATE conversation_groups SET task_updated_at = MAX(task_updated_at, ?) WHERE id = ?').run(now, id);
       }
       if (options.root) this.setTaskRoot(id, options.root);
       if (options.permission !== undefined) {
@@ -3491,7 +3548,7 @@ export class Store {
   taskThreads(groupId: string): TaskThread[] {
     const rows = this.db
       .prepare(
-        `SELECT c.id, c.title, c.cwd, c.task_purpose, c.task_purpose_by, c.task_unshared,
+        `SELECT c.id, c.title, c.cwd, c.task_purpose, c.task_purpose_by, c.task_role, c.task_unshared,
                 EXISTS (SELECT 1 FROM task_openings o WHERE o.conversation_id = c.id) AS held
          FROM conversations c WHERE c.group_id = ? ORDER BY c.created_at, c.id`,
       )
@@ -3501,6 +3558,7 @@ export class Store {
       cwd: string;
       task_purpose: string | null;
       task_purpose_by: string | null;
+      task_role: string | null;
       task_unshared: number | null;
       held: number;
     }[];
@@ -3519,12 +3577,23 @@ export class Store {
       ...(r.task_purpose
         ? { purpose: r.task_purpose, purposeBy: r.task_purpose_by === 'agent' ? ('agent' as const) : ('user' as const) }
         : {}),
+      ...(parseTaskRole(r.task_role) ? { role: parseTaskRole(r.task_role) } : {}),
       ...(root && (this.cache.get(r.id)?.settings.cwd ?? r.cwd) === root
         ? { folder: true, ...(r.task_unshared === null ? {} : { unshared: r.task_unshared === 1 }) }
         : {}),
       ...(depends.get(r.id)?.length ? { dependsOn: depends.get(r.id) } : {}),
       ...(r.held ? { held: true as const } : {}),
     }));
+  }
+
+  /** Sets or clears a conversation's special project role (`'discovery'` or `null`). */
+  setTaskRole(convId: string, role: TaskThreadRole | null): void {
+    this.db.prepare('UPDATE conversations SET task_role = ? WHERE id = ?').run(role, convId);
+    const cached = this.cache.get(convId);
+    if (cached) {
+      if (role) cached.taskRole = role;
+      else delete cached.taskRole;
+    }
   }
 
   /** What each of a project's tasks depends on: tasks of `ids` (the project's, in its order), in that order. */

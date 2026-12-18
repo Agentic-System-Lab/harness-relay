@@ -49,8 +49,10 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 80 takes away: its column, which cannot be added twice. */
-const UNDO_SCHEMA_80 = 'ALTER TABLE conversation_groups DROP COLUMN task_lead_review;';
+/** What a rewind to before schema 81 takes away: its column, which cannot be added twice. */
+const UNDO_SCHEMA_81 = 'ALTER TABLE conversations DROP COLUMN task_role;';
+/** What a rewind to before schema 80 takes away: its column, and what came after (81), which cannot be added twice. */
+const UNDO_SCHEMA_80 = `${UNDO_SCHEMA_81} ALTER TABLE conversation_groups DROP COLUMN task_lead_review;`;
 /** What a rewind to before schema 78 takes away: its columns, and what came after (80), which cannot be added twice. */
 const UNDO_SCHEMA_78 = `${UNDO_SCHEMA_80} ALTER TABLE provider_settings DROP COLUMN default_limits; ALTER TABLE provider_accounts DROP COLUMN default_limits;`;
 /** What a rewind to before schema 77 takes away: its columns and index, and what came after (78), which cannot be added twice. */
@@ -4405,5 +4407,38 @@ describe('Store schedules', () => {
     const reloaded = new Store(reopen());
     expect(reloaded.getGroup('pre80')?.task?.leadReview).toBe(true);
     expect(reloaded.taskBoard('pre80')?.leadReview).toBe(true);
+  });
+
+  it('upgrades cleanly from schema 80 to schema 81 and persists taskRole across restarts', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'pre81', name: 'Discovery Project' });
+    store.setTaskGroup('pre81', true, 'Initial idea', 1000);
+    store.create({
+      id: 'c-pre81',
+      title: 'Existing chat',
+      createdAt: 1000,
+      updatedAt: 1000,
+      agents: [],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: dir },
+    });
+    store.moveToGroup('c-pre81', 'pre81');
+
+    // Rewind to schema 80 (dropping migration 81 column).
+    db.exec(`${UNDO_SCHEMA_81} PRAGMA user_version = 80;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(80);
+
+    // Reopen to trigger migration 80 -> 81.
+    const upgraded = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(81);
+    expect(upgraded.get('c-pre81')?.taskRole).toBeUndefined();
+
+    // New task_role column round-trips cleanly after migration.
+    upgraded.setTaskRole('c-pre81', 'discovery');
+    const reloaded = new Store(reopen());
+    expect(reloaded.get('c-pre81')?.taskRole).toBe('discovery');
+    expect(reloaded.taskThreads('pre81')[0]?.role).toBe('discovery');
   });
 });

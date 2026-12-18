@@ -251,9 +251,14 @@ def Laws.non_proposed_adjustment_never_surfaces(has_items, is_retry):
 def Laws.group_with_chats_never_auto_starts():
   {==}
 
+def Laws.group_with_chats_never_starts_clarify():
+  {==}
+
 def Laws.empty_group_keeps_start_mode(mode):
   match mode:
     case Proj.StartReview{}:
+      {==}
+    case Proj.StartClarify{}:
       {==}
     case Proj.StartAuto{}:
       {==}
@@ -448,6 +453,9 @@ def Laws.reviewed_run_end_never_releases(s, h):
 def Laws.settled_reviewed_task_asks_for_review():
   {==}
 
+def Laws.discovery_chat_never_asks_for_review_or_releases(m, s, h):
+  {==}
+
 def Laws.handed_back_task_never_finished(s):
   match s:
     case True{}:
@@ -556,6 +564,9 @@ def Laws.lead_never_writes_project_goal():
   {==}
 
 def Laws.agent_reply_never_writes_project_goal():
+  {==}
+
+def Laws.discovery_synthesis_draft_never_writes_project():
   {==}
 
 def Laws.project_folder_unreadable_unprotected(r, s, w):

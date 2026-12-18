@@ -350,7 +350,26 @@ function projectReply(prompt) {
       message: 'Test the game e2e:team=claude',
       dependsOn: ['Build the page'],
     });
-  return json({ direction: 'The fake lead agent splits the work: the rules first, then the page.', threads });
+  const extra = /e2e:planquestions\b/.test(goal)
+    ? {
+        assumptions: ['Single-player browser game with no backend persistence.'],
+        openQuestions: ['Should it support custom board sizes?', 'Do we need a leaderboard?'],
+      }
+    : {};
+  return json({ direction: 'The fake lead agent splits the work: the rules first, then the page.', ...extra, threads });
+}
+
+/** Synthesizes a project clarification discussion into a refined goal and lossless Markdown brief (`project-brief.md`). */
+function projectBriefReply(prompt) {
+  const goal = tag(prompt, 'goal');
+  const discussion = tag(prompt, 'discussion');
+  if (/e2e:brieffail\b/.test(goal + ' ' + discussion)) return 'The fake lead agent could not synthesize the brief.';
+  const cleanGoal = goal.replace(/e2e:\S+/g, '').trim() || 'Deliver the clarified project';
+  return json({
+    goal: `${cleanGoal} (clarified scope & acceptance criteria)`,
+    brief: `# Requirements Brief\n\n## Confirmed Scope\n${cleanGoal}\n\n## Discussion Highlights\n- Captured full clarification discussion (${discussion.length} chars).`,
+    summary: 'Clarified scope, constraints, and acceptance criteria from the discussion.',
+  });
 }
 
 /** A weekly-summary or initial group-to-project review, referring to live IDs from the board the lead was given. */
@@ -582,6 +601,8 @@ function plan(prompt, turn) {
     return [{ type: 'text', text: organizeReply(prompt) }];
   if (/Reply with only this JSON object, in a ```json code block:\n\{"direction"/.test(prompt))
     return [{ type: 'text', text: projectReply(prompt) }];
+  if (/Reply with only this JSON object, in a ```json code block:\n\{"goal": "<refined goal>"/.test(prompt))
+    return [{ type: 'text', text: projectBriefReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"changes"/.test(prompt)) return [{ type: 'text', text: tidyReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"suggestions"/.test(prompt)) return [{ type: 'text', text: suggestReply(prompt) }];
   if (/Reply with only this JSON object: \{"decision": "approve" \| "ask"/.test(prompt))

@@ -431,18 +431,26 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const projects = await load('projects');
     const modes = [
       ['review', 'StartReview'],
+      ['clarify', 'StartClarify'],
       ['auto', 'StartAuto'],
       ['manual', 'StartManual'],
     ] as const;
-    const toTs = (v: unknown) =>
-      (v as { $?: string })?.$ === 'StartReview' ? 'review' : (v as { $?: string })?.$ === 'StartAuto' ? 'auto' : 'manual';
+    const toTs = (v: unknown) => {
+      const tag = (v as { $?: string })?.$;
+      if (tag === 'StartReview') return 'review';
+      if (tag === 'StartClarify') return 'clarify';
+      if (tag === 'StartAuto') return 'auto';
+      return 'manual';
+    };
     for (const hasExistingChats of [false, true]) {
       for (const [mode, tag] of modes) {
         const expected = toTs(projects.effective_project_start!({ $: tag }, hasExistingChats));
         expect(normalizeProjectStart(mode, hasExistingChats)).toBe(expected);
         if (hasExistingChats) {
           expect(projectStartOptions(true)).not.toContain('auto');
+          expect(projectStartOptions(true)).not.toContain('clarify');
           expect(normalizeProjectStart(mode, true)).not.toBe('auto');
+          expect(normalizeProjectStart(mode, true)).not.toBe('clarify');
         }
       }
     }
@@ -959,9 +967,17 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         for (const handed of [false, true]) {
           const step = model.run_end_step!({ $: tag }, settled, handed) as { $: string };
           expect(steps[runEndStep(review, settled, handed)], JSON.stringify({ review, settled, handed })).toBe(step.$);
+          for (const discovery of [false, true]) {
+            const dstep = model.task_run_end_step!({ $: tag }, settled, handed, discovery) as { $: string };
+            expect(steps[runEndStep(review, settled, handed, discovery)], JSON.stringify({ review, settled, handed, discovery })).toBe(
+              dstep.$,
+            );
+          }
         }
       }
     }
+    expect(model.discovery_synthesis_writes_project!(false)).toBe(false);
+    expect(model.discovery_synthesis_writes_project!(true)).toBe(true);
     for (const settled of [false, true]) {
       for (const handed of [false, true]) expect(taskDone(settled, handed)).toBe(model.task_finished!(settled, handed));
     }

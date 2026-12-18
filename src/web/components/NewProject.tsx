@@ -192,6 +192,17 @@ export function NewProject({
       return;
     }
     const start = normalizeProjectStart(draft.start, false);
+    if (start === 'clarify') {
+      try {
+        const res = await api.startProjectClarification(id);
+        made(res.conversationId, false);
+      } catch (e) {
+        setError(k.startFailed((e as Error).message));
+        setBusy(false);
+        onChanged();
+      }
+      return;
+    }
     // The plan is made in the background; its board shows it (and a failure to start it, with Plan again).
     if (start !== 'manual') await api.planProject(id, start).catch(() => undefined);
     made(id, true);

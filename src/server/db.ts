@@ -1077,6 +1077,8 @@ const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS side_follow_up_messages_by_conv ON side_follow_up_messages(conversation_id, thread_id, seq);`,
   // 80: default lead-review toggle for new tasks started in a project (`conversation_groups.task_lead_review`, 0/1).
   `ALTER TABLE conversation_groups ADD COLUMN task_lead_review INTEGER NOT NULL DEFAULT 0;`,
+  // 81: special role of a conversation inside a project (`conversations.task_role`, e.g. 'discovery' for clarification chats).
+  `ALTER TABLE conversations ADD COLUMN task_role TEXT;`,
 ];
 
 /**

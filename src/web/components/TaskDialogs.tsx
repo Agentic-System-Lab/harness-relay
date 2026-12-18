@@ -148,6 +148,13 @@ export function TaskGroupDialog({
       // A group with chats: the lead reviews the goal, current files and existing chats to propose adjustments and
       // new tasks for the user to select and apply.
       if (finalStart !== 'manual') await api.reviewProject(id, null, '', true).catch(() => undefined);
+    } else if (finalStart === 'clarify') {
+      const res = await api.startProjectClarification(id).catch(() => undefined);
+      onDone();
+      onClose();
+      if (res) navigate({ page: 'chat', id: res.conversationId });
+      else navigate({ page: 'task', id });
+      return;
     } else if (finalStart !== 'manual') {
       // The plan is made in the background; its board shows it (and a failure to start it, with Plan again).
       await api.planProject(id, finalStart).catch(() => undefined);
@@ -459,18 +466,22 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
         );
       }
       // A new way to start: the lead member plans now (with tasks, it suggests changes for the user to decide on).
+      let clarifyChatId: string | undefined;
       if (changed.start && start !== 'manual') {
         if (hasTasks) await api.reviewProject(board.groupId, board.adjustmentPlan?.version ?? null, '');
+        else if (start === 'clarify') clarifyChatId = (await api.startProjectClarification(board.groupId)).conversationId;
         else await api.planProject(board.groupId, start === 'auto' ? 'auto' : 'review');
       }
+      onDone();
+      onClose();
+      if (clarifyChatId) navigate({ page: 'chat', id: clarifyChatId });
+      return;
     } catch (e) {
       setError(s.saveFailed((e as Error).message));
       setBusy(false);
       onDone();
       return;
     }
-    onDone();
-    onClose();
   };
 
   // Escape, Close, a click beside it, Cancel: asked first while something typed would be lost; never while it saves.

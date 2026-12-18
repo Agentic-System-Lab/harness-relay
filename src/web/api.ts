@@ -51,6 +51,7 @@ import type {
   CheckOutcome,
   Permission,
   PermissionLevel,
+  ProjectBriefDraft,
   ProjectStart,
   TaskReview,
   Conversation,
@@ -595,7 +596,14 @@ export const api = {
     createRoot = false,
     attachments?: AttachmentUpload[],
     permission?: PermissionLevel,
-    more: { leadReview?: boolean; review?: TaskReview; start?: ProjectStart; budget?: BudgetLimit | null } = {},
+    more: {
+      leadReview?: boolean;
+      review?: TaskReview;
+      start?: ProjectStart;
+      budget?: BudgetLimit | null;
+      brief?: string;
+      skipAdjustmentReview?: boolean;
+    } = {},
   ) =>
     request<ConversationGroup>('PUT', `/api/groups/${encodeURIComponent(id)}/task`, {
       task,
@@ -607,6 +615,8 @@ export const api = {
       ...(more.review !== undefined ? { review: more.review } : {}),
       ...(more.start !== undefined ? { start: more.start } : {}),
       ...(more.budget !== undefined ? { budget: more.budget } : {}),
+      ...(more.brief !== undefined ? { brief: more.brief } : {}),
+      ...(more.skipAdjustmentReview ? { skipAdjustmentReview: true } : {}),
     }),
   taskBoard: (id: string) => request<TaskBoard>('GET', `/api/groups/${encodeURIComponent(id)}/task`),
   goalAttachment: async (id: string, fileId: string): Promise<Blob> => {
@@ -621,6 +631,14 @@ export const api = {
   /** The lead agent plans the project's chats, in the background: for the user's review, or started at once (`auto`). */
   planProject: (id: string, mode: 'review' | 'auto', ask?: string) =>
     request<TaskBoard>('POST', `/api/groups/${encodeURIComponent(id)}/task/plan`, { mode, ...(ask ? { request: ask } : {}) }),
+  /** Reads the saved lossless requirements brief (`project-brief.md`) for a project, when present. */
+  projectBrief: (id: string) => request<{ brief: string }>('GET', `/api/groups/${encodeURIComponent(id)}/task/brief`),
+  /** Starts a read-only 1-on-1 requirements-clarification chat with the lead member inside the project. */
+  startProjectClarification: (id: string, fromPlan = false) =>
+    request<{ conversationId: string }>('POST', `/api/groups/${encodeURIComponent(id)}/task/clarify`, fromPlan ? { fromPlan: true } : {}),
+  /** Read-only synthesis of a clarification chat into a draft project goal and lossless Markdown brief for user review. */
+  synthesizeProjectBrief: (id: string, conversationId: string, signal?: AbortSignal) =>
+    request<ProjectBriefDraft>('POST', `/api/groups/${encodeURIComponent(id)}/task/clarify/synthesize`, { conversationId }, signal),
   /** Starts the plan's chats the user kept, then sets the plan aside. */
   startProjectPlan: (id: string, threads: PlannedThread[], version?: string) =>
     request<{ ids: string[] }>('POST', `/api/groups/${encodeURIComponent(id)}/task/plan/start`, { threads, version }),

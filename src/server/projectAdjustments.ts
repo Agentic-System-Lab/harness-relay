@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { PROJECT_PLAN_LIMITS, TASK_LIMITS, type ProjectAdjustment, type TaskBoard } from '../shared/types';
+import { PROJECT_BRIEF_LIMITS, PROJECT_PLAN_LIMITS, TASK_LIMITS, type ProjectAdjustment, type TaskBoard } from '../shared/types';
 import { keptDepends } from '../shared/taskDepends';
 import { dependsTitles, projectTitleKey, type ThreadExcerptMessage } from './projectPlan';
 import { strictObject } from './planner';
@@ -41,18 +41,30 @@ export const ADJUSTMENT_MESSAGES = 16;
 /** A chat's title is at most this long (`PATCH /api/conversations/:id` cuts it), whole in the lead's context. */
 const CHAT_TITLE_CHARS = 200;
 
-export function adjustmentContext(board: AdjustmentBoard, excerpts?: Readonly<Record<string, readonly ThreadExcerptMessage[]>>) {
+export function adjustmentContext(
+  board: AdjustmentBoard,
+  excerpts?: Readonly<Record<string, readonly ThreadExcerptMessage[]>>,
+  brief?: string,
+) {
   const titleOf = new Map(board.threads.map((th) => [th.id, th.title.slice(0, CHAT_TITLE_CHARS)]));
+  const trimmedBrief = brief?.trim();
+  const briefText = trimmedBrief
+    ? [...trimmedBrief].length > PROJECT_BRIEF_LIMITS.promptBriefChars
+      ? [...trimmedBrief].slice(0, PROJECT_BRIEF_LIMITS.promptBriefChars).join('')
+      : trimmedBrief
+    : undefined;
   return {
     name: board.name,
     goal: board.goal.slice(0, TASK_LIMITS.goalChars),
-    threads: board.threads.slice(-40).map(({ id, title, purpose, purposeBy, dependsOn }) => {
+    ...(briefText ? { brief: briefText } : {}),
+    threads: board.threads.slice(-40).map(({ id, title, purpose, purposeBy, role, dependsOn }) => {
       const recent = excerpts?.[id];
       return {
         id,
         title: title.slice(0, CHAT_TITLE_CHARS),
         purpose: purpose?.slice(0, TASK_LIMITS.purposeChars) ?? '',
         purposeBy,
+        ...(role ? { role } : {}),
         // What it waits for, by title, so that the lead sees the order the tasks are in.
         ...(dependsOn?.length ? { dependsOn: dependsOn.map((on) => titleOf.get(on)).filter((title) => title !== undefined) } : {}),
         ...(recent?.length ? { recent } : {}),

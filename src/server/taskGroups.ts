@@ -124,12 +124,17 @@ export function holdsTaskMessage(review: TaskReview | undefined, toUser: boolean
 
 /**
  * What a project task's run ending does (`Orchestrator.taskRunEnded()`), once nothing else started after it and the run
- * was not stopped: nothing while it is not settled or is handed back already; else, where the user reviews the tasks,
- * a hand-back for their review (`task-review`); otherwise the tasks that wait for it may start (`run_end_step` in
- * `bend/projects.bend`).
+ * was not stopped: nothing for a discovery (requirements clarification) chat, while it is not settled, or when it is
+ * handed back already; else, where the user reviews the tasks, a hand-back for their review (`task-review`); otherwise
+ * the tasks that wait for it may start (`run_end_step` / `task_run_end_step` in `bend/projects.bend`).
  */
-export function runEndStep(review: TaskReview | undefined, settled: boolean, handedBack: boolean): 'none' | 'review' | 'release' {
-  if (!settled || handedBack) return 'none';
+export function runEndStep(
+  review: TaskReview | undefined,
+  settled: boolean,
+  handedBack: boolean,
+  discovery = false,
+): 'none' | 'review' | 'release' {
+  if (discovery || !settled || handedBack) return 'none';
   return review === 'manual' ? 'review' : 'release';
 }
 

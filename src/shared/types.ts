@@ -4774,6 +4774,8 @@ export interface Conversation {
   schedule?: ConversationSchedule;
   /** Optional cumulative soft spending limit for this conversation. */
   budget?: BudgetLimit;
+  /** Role of this conversation inside a project (`'discovery'` for a requirements clarification chat). */
+  taskRole?: TaskThreadRole;
   /** Live cumulative budget usage across any configured Conversation / Project / Schedule limits (read-only view for client). */
   budgetStatuses?: BudgetStatus[];
   /** It was branched from another conversation (see `ConversationBranch`). */
@@ -4918,6 +4920,8 @@ export interface ConversationSummary {
   sorting?: boolean;
   /** It is a thread of a task group (`ConversationGroup.task`): what it is for in the task, when that was said. */
   taskPurpose?: string;
+  /** Role of this thread inside its project (`'discovery'` for a requirements clarification chat). */
+  taskRole?: TaskThreadRole;
   /**
    * It was branched from another conversation: that one's id, its title when it was branched (shown
    * once it has been deleted), and where that one came from once deleted (`ConversationBranch.via`).
@@ -5004,6 +5008,9 @@ export interface TaskGroupInfo {
   budget?: BudgetLimit;
 }
 
+/** Special role of a thread inside a project (`'discovery'` for a read-only requirements clarification chat). */
+export type TaskThreadRole = 'discovery';
+
 /** One thread of a task group (a conversation in it), as its agents and the board know it. */
 export interface TaskThread {
   id: string;
@@ -5012,6 +5019,8 @@ export interface TaskThread {
   /** What it is for in the task, and who said so (an agent's never replaces the user's). */
   purpose?: string;
   purposeBy?: 'user' | 'agent';
+  /** Special role inside the project (`'discovery'` for a requirements clarification chat). */
+  role?: TaskThreadRole;
   /** It works in the project's folder (docs/architecture.md, "Project folders"): its team's worktree of it can be shared. */
   folder?: boolean;
   /**
@@ -5261,10 +5270,11 @@ export interface TaskBoard {
 
 /**
  * How a new project starts (New project): the lead member plans its chats and the user reviews them first
- * (`review`), the lead member plans them and they start at once (`auto`), or the user starts them (`manual`).
+ * (`review`), the user clarifies requirements with the lead member first (`clarify`), the lead member plans
+ * them and they start at once (`auto`), or the user starts them (`manual`).
  * In each, the user can start a chat in it or step into one at any time.
  */
-export const PROJECT_STARTS = ['review', 'auto', 'manual'] as const;
+export const PROJECT_STARTS = ['review', 'clarify', 'auto', 'manual'] as const;
 export type ProjectStart = (typeof PROJECT_STARTS)[number];
 
 /**
@@ -5303,6 +5313,10 @@ export interface ProjectPlan {
   mode: 'review' | 'auto';
   /** How the lead member would go about the goal, in a few sentences. */
   direction?: string;
+  /** Key assumptions the lead member made where the goal left details unspecified. */
+  assumptions?: string[];
+  /** Important open questions that could materially change the task breakdown if answered differently. */
+  openQuestions?: string[];
   threads?: PlannedThread[];
   error?: string;
   at: number;
@@ -5328,7 +5342,34 @@ export interface ProjectAdjustmentPlan {
 }
 
 /** A plan's sizes: the most chats it proposes, and how long each part may be. */
-export const PROJECT_PLAN_LIMITS = { threads: 6, title: 80, message: 4000, direction: 1200 } as const;
+export const PROJECT_PLAN_LIMITS = {
+  threads: 6,
+  title: 80,
+  message: 4000,
+  direction: 1200,
+  assumptions: 5,
+  questions: 5,
+  noteChars: 300,
+} as const;
+
+/** Filename of the lossless requirements brief attached to a project's goal attachments. */
+export const PROJECT_BRIEF_FILENAME = 'project-brief.md';
+
+/** Bounds for synthesizing a project clarification chat into a refined goal and lossless brief. */
+export const PROJECT_BRIEF_LIMITS = {
+  briefChars: 24_000,
+  summaryChars: 600,
+  transcriptChars: 40_000,
+  promptBriefChars: 16_000,
+} as const;
+
+/** Read-only draft synthesized by the lead member from a clarification chat for user review before saving. */
+export interface ProjectBriefDraft {
+  goal: string;
+  brief: string;
+  summary: string;
+  meta?: MessageMeta;
+}
 
 /** Why a project message whose block was applied was not sent (`TaskPartAction` of kind `message`, `applyTaskOps()`). */
 export type TaskMessageRefusal = 'unknown-thread' | 'self' | 'empty' | 'too-long';

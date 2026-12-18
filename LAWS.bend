@@ -167,6 +167,9 @@ law non_proposed_adjustment_never_surfaces:
 law group_with_chats_never_auto_starts:
   {Proj.effective_project_start(Proj.StartAuto{}, True{}) == Proj.StartReview{} : Proj.ProjectStartMode}
 
+law group_with_chats_never_starts_clarify:
+  {Proj.effective_project_start(Proj.StartClarify{}, True{}) == Proj.StartReview{} : Proj.ProjectStartMode}
+
 law empty_group_keeps_start_mode:
   for mode: Proj.ProjectStartMode
   {Proj.effective_project_start(mode, False{}) == mode : Proj.ProjectStartMode}
@@ -317,6 +320,12 @@ law reviewed_run_end_never_releases:
 law settled_reviewed_task_asks_for_review:
   {Proj.run_end_step(Proj.ReviewManual{}, True{}, False{}) == Proj.StepReview{} : Proj.RunEndStep}
 
+law discovery_chat_never_asks_for_review_or_releases:
+  for m: Proj.TaskReviewMode
+  for s: Bool
+  for h: Bool
+  {Proj.task_run_end_step(m, s, h, True{}) == Proj.StepNone{} : Proj.RunEndStep}
+
 # A task handed back (waiting for the user's review among others) is never finished, so a task that depends on it
 # never starts by itself: only the user's Start now does.
 law handed_back_task_never_finished:
@@ -407,6 +416,9 @@ law lead_never_writes_project_goal:
 
 law agent_reply_never_writes_project_goal:
   {Proj.may_write_project_goal(Proj.GoalByAgentReply{}) == False{} : Bool}
+
+law discovery_synthesis_draft_never_writes_project:
+  {Proj.discovery_synthesis_writes_project(False{}) == False{} : Bool}
 
 law project_folder_unreadable_unprotected:
   for r: Bool

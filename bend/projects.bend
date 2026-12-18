@@ -122,16 +122,20 @@ def surfaces_adjustment(state: AdjustmentState, has_items: Bool, is_retry: Bool)
 
 # Project start mode when creating a new project or converting a sidebar group into a project
 # (`normalizeProjectStart()` in src/web/taskGroups.ts). Converting a group that already holds
-# conversations NEVER auto-starts or auto-mutates tasks without user review: `StartAuto` falls
-# back to `StartReview`, while `StartReview` and `StartManual` stay as chosen.
+# conversations NEVER auto-starts or opens a fresh blank clarification chat without reviewing
+# existing chats: `StartAuto` and `StartClarify` fall back to `StartReview`, while `StartReview`
+# and `StartManual` stay as chosen.
 type ProjectStartMode is Data:
   StartReview{}
+  StartClarify{}
   StartAuto{}
   StartManual{}
 
 def effective_project_start(chosen: ProjectStartMode, has_existing_chats: Bool) -> ProjectStartMode:
   match chosen has_existing_chats:
     case StartAuto{} True{}:
+      StartReview{}
+    case StartClarify{} True{}:
       StartReview{}
     case mode _:
       mode
@@ -226,6 +230,12 @@ def may_write_project_goal(writer: GoalWriter) -> Bool:
       True{}
     case _:
       False{}
+
+# Synthesizing a clarification chat into a project goal and lossless brief (`POST .../task/clarify/synthesize`)
+# is strictly read-only: only the user's explicit save (`PUT /api/groups/:id/task`) writes `task_goal` or
+# saves `project-brief.md`.
+def discovery_synthesis_writes_project(by_user: Bool) -> Bool:
+  by_user
 
 # A project chat's member may read the project's folder below full access without asking (`projectReadDirs()`) only
 # once its run is told what to keep from it (`is_protected`: its secret files, git folders, the other chats' worktrees,
@@ -720,6 +730,15 @@ def run_end_step(mode: TaskReviewMode, settled: Bool, handed_back: Bool) -> RunE
               StepNone{}
             case False{}:
               StepRelease{}
+
+# A requirements-clarification (discovery) chat is a 1-on-1 Q&A with the lead member, never an
+# execution task waiting for approval or holding dependent tasks (`runEndStep(..., discovery = true)`).
+def task_run_end_step(mode: TaskReviewMode, settled: Bool, handed_back: Bool, discovery: Bool) -> RunEndStep:
+  match discovery:
+    case True{}:
+      StepNone{}
+    case False{}:
+      run_end_step(mode, settled, handed_back)
 
 def releases_dependents(step: RunEndStep) -> Bool:
   match step:
