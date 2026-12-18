@@ -31,6 +31,7 @@ export const SCENARIO_KIT_IDS: readonly ScenarioKitId[] = [
   'hr-recruiting',
   'game-dev',
   'hardware-design',
+  'cybersecurity',
 ] as const;
 
 export interface RecommendedSkillSpec {
@@ -739,6 +740,55 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       'Audit synthesizable Verilog/SystemVerilog RTL for synchronous FSMs, clock-domain crossing (CDC) safety, reset hygiene, timing constraints, and self-checking simulation testbenches.',
   },
 
+  // --- Kit 12: Cybersecurity & AppSec ---
+  {
+    id: 'skill:threat-modeling',
+    kind: 'skill',
+    slug: 'threat-modeling',
+    kits: ['cybersecurity'],
+    leadSummary:
+      'Map system trust boundaries, data flows, and STRIDE threats (including authN/authZ bypass, SSRF, and AI prompt/tool injection) with risk-ranked mitigations and verification checks before shipping.',
+  },
+  {
+    id: 'skill:appsec-audit',
+    kind: 'skill',
+    slug: 'appsec-audit',
+    kits: ['cybersecurity'],
+    leadSummary:
+      'White-box OWASP/ASVS application security audit covering access control, injection, SSRF, path/symlink traversal, auth/session/OAuth flaws, crypto hygiene, and severity-ranked file:line fixes.',
+  },
+  {
+    id: 'skill:supply-chain-secret-audit',
+    kind: 'skill',
+    slug: 'supply-chain-secret-audit',
+    kits: ['cybersecurity'],
+    commandTemplate: {
+      name: 'check-security-hygiene',
+      fileName: 'check-security-hygiene.mjs',
+      command: 'node .relay-scripts/check-security-hygiene.mjs',
+      hosts: [],
+      secrets: [],
+    },
+    leadSummary:
+      'Audit dependency lockfiles, CVE reachability, SBOMs, CI/GitHub Actions pinning, and leaked credential hygiene with safe masked reporting and rotate-first remediation.',
+  },
+  {
+    id: 'skill:security-incident-response',
+    kind: 'skill',
+    slug: 'security-incident-response',
+    kits: ['cybersecurity'],
+    leadSummary:
+      'Defensive NIST PICERL security incident response: preserve evidence, correlate UTC IoC timelines, scope identity/data blast radius, rotate compromised secrets, and draft outbox-gated advisories.',
+  },
+  {
+    id: 'skill:cloud-iac-hardening',
+    kind: 'skill',
+    slug: 'cloud-iac-hardening',
+    kits: ['cybersecurity'],
+    leadSummary:
+      'Audit Terraform/OpenTofu, Kubernetes, Dockerfiles, reverse proxies, and IAM policies for least-privilege access, non-root hardened containers, network exposure, TLS, and secret isolation.',
+  },
+
   // --- Official first-party Remote HTTPS MCP Servers (live-verified DCR/no-auth, no runtime package downloads) ---
   {
     id: 'mcp:context7',
@@ -748,7 +798,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Upstash',
     auth: 'none',
     readOnly: true,
-    kits: ['engineering', 'data-analytics', 'game-dev', 'hardware-design'],
+    kits: ['engineering', 'data-analytics', 'game-dev', 'hardware-design', 'cybersecurity'],
     leadSummary: 'Official Upstash Context7 read-only HTTPS MCP for up-to-date library and framework documentation.',
   },
   {
@@ -759,7 +809,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Cognition',
     auth: 'none',
     readOnly: true,
-    kits: ['engineering', 'deep-research', 'data-analytics', 'game-dev', 'hardware-design'],
+    kits: ['engineering', 'deep-research', 'data-analytics', 'game-dev', 'hardware-design', 'cybersecurity'],
     leadSummary: 'Official DeepWiki read-only HTTPS MCP for exploring public GitHub repository architecture and docs.',
   },
   {
@@ -781,7 +831,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Microsoft',
     auth: 'none',
     readOnly: true,
-    kits: ['deep-research', 'engineering', 'game-dev'],
+    kits: ['deep-research', 'engineering', 'game-dev', 'cybersecurity'],
     leadSummary: 'Official Microsoft Learn read-only HTTPS MCP for searching official Azure, TypeScript, .NET, and developer docs.',
   },
   {
@@ -839,7 +889,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Sentry',
     auth: 'oauth',
     app: 'sentry',
-    kits: ['engineering', 'game-dev'],
+    kits: ['engineering', 'game-dev', 'cybersecurity'],
     leadSummary:
       'Official Sentry OAuth MCP for inspecting production errors, stack traces, and issues (uses provider OAuth permissions, not outbox-gated).',
   },
@@ -851,7 +901,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Linear',
     auth: 'oauth',
     app: 'linear',
-    kits: ['engineering', 'product-design', 'game-dev'],
+    kits: ['engineering', 'product-design', 'game-dev', 'cybersecurity'],
     leadSummary:
       'Official Linear OAuth MCP for reading and managing issues, projects, and cycles (uses provider OAuth permissions, not outbox-gated).',
   },
@@ -872,6 +922,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       'investing-research',
       'client-ops',
       'hr-recruiting',
+      'cybersecurity',
     ],
     leadSummary:
       'Official Notion OAuth MCP for workspace docs, specs, playbooks, and trackers (uses provider OAuth permissions, not outbox-gated; do not send local confidential docs there).',
@@ -918,7 +969,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Datadog',
     auth: 'oauth',
     app: 'datadog',
-    kits: ['engineering'],
+    kits: ['engineering', 'cybersecurity'],
     leadSummary:
       'Official Datadog OAuth MCP for investigating logs, metrics, monitors, and production incidents (uses Datadog OAuth permissions).',
   },
@@ -930,7 +981,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Atlassian',
     auth: 'oauth',
     app: 'atlassian',
-    kits: ['engineering', 'product-design', 'client-ops'],
+    kits: ['engineering', 'product-design', 'client-ops', 'cybersecurity'],
     leadSummary:
       'Official Atlassian OAuth MCP for Jira issues, Confluence docs, and Bitbucket/JSM (broad provider OAuth permissions, not outbox-gated).',
   },
@@ -942,7 +993,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'GitLab',
     auth: 'oauth',
     app: 'gitlab',
-    kits: ['engineering'],
+    kits: ['engineering', 'cybersecurity'],
     leadSummary: 'Official GitLab OAuth MCP for inspecting merge requests, issues, and pipelines (uses GitLab OAuth permissions).',
   },
   {
@@ -953,7 +1004,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     officialBy: 'Cloudflare',
     auth: 'oauth',
     app: 'cloudflare',
-    kits: ['engineering'],
+    kits: ['engineering', 'cybersecurity'],
     leadSummary:
       'Official Cloudflare OAuth MCP for inspecting Workers, account resources, and documentation (uses Cloudflare OAuth permissions).',
   },
@@ -1477,6 +1528,54 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kits: ['engineering'],
     leadSummary: 'Official Netlify OAuth MCP for inspecting sites, deploy previews, build logs, and environment settings.',
   },
+  {
+    id: 'mcp:socket',
+    kind: 'mcp',
+    slug: 'socket',
+    url: APP_SERVERS.socket,
+    officialBy: 'Socket',
+    auth: 'oauth',
+    app: 'socket',
+    kits: ['cybersecurity'],
+    leadSummary:
+      'Official Socket OAuth MCP for evaluating open-source package supply-chain risk scores, malware/typosquatting alerts, and dependency threat feeds.',
+  },
+  {
+    id: 'mcp:cloudflare-radar',
+    kind: 'mcp',
+    slug: 'cloudflare-radar',
+    url: APP_SERVERS['cloudflare-radar'],
+    officialBy: 'Cloudflare',
+    auth: 'oauth',
+    app: 'cloudflare-radar',
+    kits: ['cybersecurity'],
+    leadSummary:
+      'Official Cloudflare Radar OAuth MCP for internet threat intelligence, BGP/DNS anomalies, DDoS trends, and domain/ASN security lookups.',
+  },
+  {
+    id: 'mcp:cloudflare-auditlogs',
+    kind: 'mcp',
+    slug: 'cloudflare-auditlogs',
+    url: APP_SERVERS['cloudflare-auditlogs'],
+    officialBy: 'Cloudflare',
+    auth: 'oauth',
+    app: 'cloudflare-auditlogs',
+    kits: ['cybersecurity'],
+    leadSummary:
+      'Official Cloudflare Audit Logs OAuth MCP for investigating account configuration changes, access events, and security audit trails.',
+  },
+  {
+    id: 'mcp:chainguard',
+    kind: 'mcp',
+    slug: 'chainguard',
+    url: APP_SERVERS.chainguard,
+    officialBy: 'Chainguard',
+    auth: 'oauth',
+    app: 'chainguard',
+    kits: ['cybersecurity'],
+    leadSummary:
+      'Official Chainguard OAuth MCP for querying hardened Wolfi/Chainguard container packages, security advisories, and cryptographic SBOM metadata.',
+  },
 
   // --- Built-in Harness Relay App Tool Groups (sandboxed gateway, outbox-gated writes) ---
   {
@@ -1484,7 +1583,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'github',
     requiresConnection: true,
-    kits: ['engineering', 'data-analytics', 'game-dev', 'hardware-design'],
+    kits: ['engineering', 'data-analytics', 'game-dev', 'hardware-design', 'cybersecurity'],
     leadSummary: 'Built-in GitHub tool for listing recent pull requests in the repository via gh.',
   },
   {
@@ -1492,7 +1591,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kind: 'relay',
     group: 'browser',
     requiresConnection: false,
-    kits: ['product-design', 'marketing-research', 'deep-research', 'investing-research', 'game-dev', 'hardware-design'],
+    kits: ['product-design', 'marketing-research', 'deep-research', 'investing-research', 'game-dev', 'hardware-design', 'cybersecurity'],
     leadSummary: 'Built-in sandboxed browser for reading live web pages, articles, studies, pricing tables, and primary web sources.',
   },
   {
@@ -1509,6 +1608,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
       'investing-research',
       'client-ops',
       'hr-recruiting',
+      'cybersecurity',
     ],
     leadSummary: 'Built-in Google Drive & Docs tools for searching files, reading Docs, and outbox-approved edits.',
   },
@@ -1563,7 +1663,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     docsUrl: 'https://cli.github.com/',
     installHint: 'brew install gh',
     sandboxNote: 'device-or-daemon',
-    kits: ['engineering', 'data-analytics', 'game-dev', 'hardware-design'],
+    kits: ['engineering', 'data-analytics', 'game-dev', 'hardware-design', 'cybersecurity'],
     leadSummary: 'Official GitHub CLI for issues, pull requests, releases, and workflow runs.',
   },
   {
@@ -1623,7 +1723,7 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     docsUrl: 'https://docs.docker.com/get-docker/',
     installHint: 'brew install --cask docker',
     sandboxNote: 'device-or-daemon',
-    kits: ['engineering', 'data-analytics'],
+    kits: ['engineering', 'data-analytics', 'cybersecurity'],
     leadSummary: 'Official Docker CLI for building container images, running local services, and live App Previews.',
   },
   {
@@ -1772,9 +1872,73 @@ export const RECOMMENDED_TOOLS: readonly RecommendedToolSpec[] = [
     kits: ['hardware-design'],
     leadSummary: 'Official Verilator CLI for fast SystemVerilog/Verilog RTL lint checks and deterministic cycle-accurate simulation.',
   },
+  {
+    id: 'cli:semgrep',
+    kind: 'cli',
+    slug: 'semgrep',
+    binary: 'semgrep',
+    officialBy: 'Semgrep',
+    docsUrl: 'https://semgrep.dev/docs/getting-started/quickstart/',
+    installHint: 'brew install semgrep',
+    sandboxNote: 'sandbox-ok',
+    kits: ['cybersecurity'],
+    leadSummary:
+      'Official Semgrep CLI for local static application security testing (SAST) and custom security rule scans across codebases.',
+  },
+  {
+    id: 'cli:trivy',
+    kind: 'cli',
+    slug: 'trivy',
+    binary: 'trivy',
+    officialBy: 'Aqua Security',
+    docsUrl: 'https://trivy.dev/latest/getting-started/installation/',
+    installHint: 'brew install trivy',
+    sandboxNote: 'sandbox-ok',
+    kits: ['cybersecurity'],
+    leadSummary:
+      'Official Trivy CLI for scanning repositories, container images, IaC configs (Terraform/Kubernetes/Docker), SBOMs, and secrets.',
+  },
+  {
+    id: 'cli:gitleaks',
+    kind: 'cli',
+    slug: 'gitleaks',
+    binary: 'gitleaks',
+    officialBy: 'Gitleaks',
+    docsUrl: 'https://github.com/gitleaks/gitleaks#installing',
+    installHint: 'brew install gitleaks',
+    sandboxNote: 'sandbox-ok',
+    kits: ['cybersecurity'],
+    leadSummary: 'Official Gitleaks CLI for fast offline secret and credential leak detection across working trees and git commit history.',
+  },
+  {
+    id: 'cli:osv-scanner',
+    kind: 'cli',
+    slug: 'osv-scanner',
+    binary: 'osv-scanner',
+    officialBy: 'Google',
+    docsUrl: 'https://google.github.io/osv-scanner/installation/',
+    installHint: 'brew install osv-scanner',
+    sandboxNote: 'sandbox-ok',
+    kits: ['cybersecurity'],
+    leadSummary:
+      'Official Google OSV-Scanner CLI for matching dependency lockfiles, SBOMs, and source trees against the Open Source Vulnerabilities database.',
+  },
+  {
+    id: 'cli:syft',
+    kind: 'cli',
+    slug: 'syft',
+    binary: 'syft',
+    officialBy: 'Anchore',
+    docsUrl: 'https://github.com/anchore/syft#installation',
+    installHint: 'brew install syft',
+    sandboxNote: 'sandbox-ok',
+    kits: ['cybersecurity'],
+    leadSummary:
+      'Official Anchore Syft CLI for generating CycloneDX and SPDX Software Bills of Materials (SBOMs) from source directories and container images.',
+  },
 ] as const;
 
-/** Eleven scenario kits aligned with Harness Relay's AI-native workflows. */
+/** Twelve scenario kits aligned with Harness Relay's AI-native workflows. */
 export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
   {
     id: 'engineering',
@@ -2050,6 +2214,41 @@ export const SCENARIO_KITS: readonly ScenarioKitSpec[] = [
       'cli:pio',
       'cli:verilator',
       'cli:gh',
+    ],
+  },
+  {
+    id: 'cybersecurity',
+    useCases: [],
+    items: [
+      'skill:threat-modeling',
+      'skill:appsec-audit',
+      'skill:supply-chain-secret-audit',
+      'skill:security-incident-response',
+      'skill:cloud-iac-hardening',
+      'mcp:socket',
+      'mcp:cloudflare-radar',
+      'mcp:cloudflare-auditlogs',
+      'mcp:chainguard',
+      'mcp:datadog',
+      'mcp:sentry',
+      'mcp:cloudflare',
+      'mcp:gitlab',
+      'mcp:atlassian',
+      'mcp:linear',
+      'mcp:deepwiki',
+      'mcp:context7',
+      'mcp:microsoft-learn',
+      'mcp:notion',
+      'relay:github',
+      'relay:browser',
+      'relay:drive',
+      'cli:semgrep',
+      'cli:trivy',
+      'cli:gitleaks',
+      'cli:osv-scanner',
+      'cli:syft',
+      'cli:gh',
+      'cli:docker',
     ],
   },
 ] as const;

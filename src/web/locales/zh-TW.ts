@@ -3964,6 +3964,11 @@ export const zhTW = {
           summary:
             '審查 KiCad 電路圖與 PCB 佈局、檢核 BOM／Gerber 投板檔案、規劃 ESP32／STM32／nRF 韌體帶板，以及驗證 Verilog／FPGA 數位電路。',
         },
+        cybersecurity: {
+          name: '資安防護與應用安全',
+          summary:
+            '執行 STRIDE 威脅建模、OWASP／ASVS 程式碼安全稽核、供應鏈與機密憑證健檢、NIST 資安事件應變與雲端／容器安全強化——嚴格限於防禦與已授權範圍。',
+        },
       },
       items: {
         'skill:root-cause-debug': {
@@ -4161,6 +4166,27 @@ export const zhTW = {
         'skill:rtl-fpga-verification': {
           name: 'RTL 與 FPGA 數位驗證（rtl-fpga-verification）',
           description: '審查可合成 Verilog／SystemVerilog 狀態機、跨時鐘域（CDC）同步、重置設計、時序約束與自動比對測試平台。',
+        },
+        'skill:threat-modeling': {
+          name: '威脅建模與攻擊面盤點（threat-modeling）',
+          description: '繪製信任邊界與資料流，盤點 STRIDE 與 AI 代理濫用情境，在動工前產出風險排序的防禦設計與驗證條件。',
+        },
+        'skill:appsec-audit': {
+          name: '應用程式安全與 OWASP 稽核（appsec-audit）',
+          description:
+            '白箱 OWASP／ASVS 資安審查，涵蓋存取控制、注入、SSRF、路徑／符號連結穿越、認證／OAuth 與加解密，附檔案行號與修補建議。',
+        },
+        'skill:supply-chain-secret-audit': {
+          name: '供應鏈、SBOM 與機密憑證稽核（supply-chain-secret-audit）',
+          description: '稽核鎖定檔、CVE 可達性、SBOM、CI 雜湊鎖定與憑證外洩（僅遮罩回報，並附可選離線資安健檢腳本）。',
+        },
+        'skill:security-incident-response': {
+          name: '資安事件應變與圍堵（security-incident-response）',
+          description: '依 NIST PICERL 流程保全證據、串聯 UTC IoC 時間軸、界定影響範圍、輪替憑證，外發通告一律經 Outbox 審核。',
+        },
+        'skill:cloud-iac-hardening': {
+          name: '雲端、容器與 IaC 安全強化（cloud-iac-hardening）',
+          description: '審查 Terraform／OpenTofu、Kubernetes、Dockerfile 與 IAM 權限，落實最小權限、非 root 容器、TLS 與機密隔離。',
         },
         'mcp:context7': {
           name: 'Context7 套件文件',
@@ -4422,6 +4448,22 @@ export const zhTW = {
           name: 'Netlify',
           description: '官方 OAuth HTTPS MCP，檢視站台狀態、Deploy Preview、建置日誌與環境設定（採 Netlify OAuth 權限）。',
         },
+        'mcp:socket': {
+          name: 'Socket 供應鏈安全',
+          description: 'Socket 官方 OAuth HTTPS MCP，查詢開源套件供應鏈風險評分、惡意套件／混淆命名告警與相依威脅情資。',
+        },
+        'mcp:cloudflare-radar': {
+          name: 'Cloudflare Radar',
+          description: 'Cloudflare 官方 OAuth HTTPS MCP，查詢網際網路威脅情資、BGP／DNS 異常、DDoS 趨勢與網域／ASN 安全資訊。',
+        },
+        'mcp:cloudflare-auditlogs': {
+          name: 'Cloudflare 稽核日誌',
+          description: 'Cloudflare 官方 OAuth HTTPS MCP，追蹤帳號設定異動、存取事件與安全稽核軌跡。',
+        },
+        'mcp:chainguard': {
+          name: 'Chainguard 套件與 SBOM',
+          description: 'Chainguard 官方 OAuth HTTPS MCP，查詢強化版 Wolfi／Chainguard 容器套件、資安通告與加密簽章 SBOM 中繼資料。',
+        },
         'relay:github': {
           name: 'GitHub（內建）',
           description: '透過本機 gh 列出專案近期的 Pull Request 清單。',
@@ -4526,6 +4568,26 @@ export const zhTW = {
         'cli:verilator': {
           name: 'Verilator CLI（verilator）',
           description: 'Verilator 官方開源 Verilog／SystemVerilog 靜態檢查與 RTL 模擬器，支援離線 FPGA／ASIC 驗證。',
+        },
+        'cli:semgrep': {
+          name: 'Semgrep CLI（semgrep）',
+          description: 'Semgrep 官方靜態應用程式安全測試（SAST）工具，在本機程式碼庫執行安全規則與自訂稽核。',
+        },
+        'cli:trivy': {
+          name: 'Trivy CLI（trivy）',
+          description: 'Aqua Security 官方漏洞與設定掃描器，離線檢查專案相依套件、容器映像、Terraform／Kubernetes IaC、SBOM 與機密憑證。',
+        },
+        'cli:gitleaks': {
+          name: 'Gitleaks CLI（gitleaks）',
+          description: 'Gitleaks 官方高速離線機密掃描工具，偵測工作目錄與 git 歷史紀錄中意外提交的 API 金鑰與私鑰。',
+        },
+        'cli:osv-scanner': {
+          name: 'OSV-Scanner CLI（osv-scanner）',
+          description: 'Google 官方開源漏洞掃描工具，比對相依鎖定檔、SBOM 與原始碼樹與 OSV 漏洞資料庫。',
+        },
+        'cli:syft': {
+          name: 'Syft CLI（syft）',
+          description: 'Anchore 官方 SBOM 產生器，離線從原始碼資料夾與容器映像產出 CycloneDX 與 SPDX 軟體物料清單。',
         },
       },
     },

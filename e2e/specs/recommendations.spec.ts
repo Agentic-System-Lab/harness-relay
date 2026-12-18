@@ -3,7 +3,7 @@ import { expect, test } from '../fixtures';
 import { DESIGN_MS, finishedReply, openToolCategory, proposedTeam, replayTour, settled, startChat } from '../support/app';
 
 test.describe('recommended scenario tool kits in Settings', () => {
-  test('auto-expands when zero tools are applied, remembers manual collapse, switches 11 kits via dropdown, and supports one-click mode switching and remove-all', async ({
+  test('auto-expands when zero tools are applied, remembers manual collapse, switches 12 kits via dropdown, and supports one-click mode switching and remove-all', async ({
     page,
     relay,
   }) => {
@@ -32,10 +32,10 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await expect(tour).toBeHidden();
     await expect(section).toHaveAttribute('open', '');
 
-    // Eleven scenario kits are selectable via a clean workflow dropdown with applied counts.
+    // Twelve scenario kits are selectable via a clean workflow dropdown with applied counts.
     const kitSelect = section.getByRole('combobox', { name: 'Workflow scenario' });
     await expect(kitSelect).toBeVisible();
-    await expect(kitSelect.locator('option')).toHaveCount(11);
+    await expect(kitSelect.locator('option')).toHaveCount(12);
 
     // Check the Engineering kit includes Native App debugging/publishing MCPs and Official CLIs.
     await expect(section.locator('.kit-panel')).toContainText('Expo (EAS Mobile)');
@@ -83,6 +83,16 @@ test.describe('recommended scenario tool kits in Settings', () => {
     await expect(bomRow).toContainText('Sandboxed script');
     await expect(section.locator('.kit-panel')).toContainText('Microchip Product Docs');
     await expect(section.locator('.kit-panel')).toContainText('KiCad CLI');
+
+    // Check the Cybersecurity & AppSec kit (threat modeling, OWASP audit, hygiene sandboxed script, Socket MCP, Semgrep & Trivy CLIs).
+    await kitSelect.selectOption('cybersecurity');
+    await expect(section.locator('.kit-panel')).toContainText('threat-modeling');
+    await expect(section.locator('.kit-panel')).toContainText('appsec-audit');
+    const secRow = section.locator('.rec-row', { hasText: 'supply-chain-secret-audit' });
+    await expect(secRow).toContainText('Sandboxed script');
+    await expect(section.locator('.kit-panel')).toContainText('Socket Supply-Chain Security');
+    await expect(section.locator('.kit-panel')).toContainText('Semgrep CLI');
+    await expect(section.locator('.kit-panel')).toContainText('Trivy CLI');
 
     // Check the Game Dev & 3D Modeling kit (5 offline skills + Meshy/Tripo3D/Spline/Scenario + official CLIs).
     await kitSelect.selectOption('game-dev');
@@ -400,7 +410,7 @@ test.describe('recommended scenario tool kits in Settings', () => {
 
     const kitSelect = section.getByRole('combobox', { name: 'Workflow scenario' });
     await expect(kitSelect).toBeVisible();
-    await expect(kitSelect.locator('option')).toHaveCount(11);
+    await expect(kitSelect.locator('option')).toHaveCount(12);
     const selectBox = await kitSelect.boundingBox();
     expect(selectBox!.height).toBeGreaterThanOrEqual(44);
 

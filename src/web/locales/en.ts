@@ -3920,6 +3920,11 @@ export const en: Messages = {
           summary:
             'Review KiCad schematics and PCB layouts, audit BOM/Gerber fabrication packages, bring up MCU firmware (ESP32/STM32/nRF), and verify RTL/FPGA designs.',
         },
+        cybersecurity: {
+          name: 'Cybersecurity & AppSec',
+          summary:
+            'Run STRIDE threat models, OWASP/ASVS code audits, supply-chain & secret hygiene checks, NIST incident response, and cloud/container hardening—strictly defensive and authorization-scoped.',
+        },
       },
       items: {
         'skill:root-cause-debug': {
@@ -4161,6 +4166,31 @@ export const en: Messages = {
           name: 'RTL & FPGA verification (rtl-fpga-verification)',
           description:
             'Review synthesizable Verilog/SystemVerilog RTL for synchronous FSMs, clock-domain crossings (CDC), reset hygiene, timing constraints, and testbenches.',
+        },
+        'skill:threat-modeling': {
+          name: 'Threat modeling & attack surface (threat-modeling)',
+          description:
+            'Map trust boundaries, data flows, and STRIDE/AI-agent abuse cases with severity-ranked mitigations and verification checks before shipping.',
+        },
+        'skill:appsec-audit': {
+          name: 'Application security & OWASP audit (appsec-audit)',
+          description:
+            'White-box OWASP/ASVS audit covering access control, injection, SSRF, path/symlink safety, auth/OAuth, and crypto hygiene with file:line fixes.',
+        },
+        'skill:supply-chain-secret-audit': {
+          name: 'Supply-chain, SBOM & secret audit (supply-chain-secret-audit)',
+          description:
+            'Audit lockfiles, CVE reachability, SBOMs, CI pinning, and credential hygiene (masked reporting only, plus optional offline hygiene script).',
+        },
+        'skill:security-incident-response': {
+          name: 'Security incident response (security-incident-response)',
+          description:
+            'Defensive NIST PICERL incident response: evidence preservation, UTC IoC timelines, blast-radius scoping, secret rotation, and outbox-gated advisories.',
+        },
+        'skill:cloud-iac-hardening': {
+          name: 'Cloud, container & IaC hardening (cloud-iac-hardening)',
+          description:
+            'Audit Terraform/OpenTofu, Kubernetes, Dockerfiles, and IAM policies for least privilege, non-root containers, TLS, and secret isolation.',
         },
         'mcp:context7': {
           name: 'Context7 Library Docs',
@@ -4458,6 +4488,26 @@ export const en: Messages = {
           description:
             'Official OAuth HTTPS MCP for inspecting sites, deploy previews, build logs, and environment settings (uses Netlify OAuth permissions).',
         },
+        'mcp:socket': {
+          name: 'Socket Supply-Chain Security',
+          description:
+            'Official Socket OAuth HTTPS MCP for open-source package risk scores, malware/typosquatting alerts, and dependency threat feeds.',
+        },
+        'mcp:cloudflare-radar': {
+          name: 'Cloudflare Radar',
+          description:
+            'Official Cloudflare OAuth HTTPS MCP for internet threat intelligence, BGP/DNS anomalies, DDoS trends, and domain/ASN security lookups.',
+        },
+        'mcp:cloudflare-auditlogs': {
+          name: 'Cloudflare Audit Logs',
+          description:
+            'Official Cloudflare OAuth HTTPS MCP for investigating account configuration changes, access events, and security audit trails.',
+        },
+        'mcp:chainguard': {
+          name: 'Chainguard Packages & SBOMs',
+          description:
+            'Official Chainguard OAuth HTTPS MCP for inspecting hardened Wolfi/Chainguard container packages, advisories, and cryptographic SBOM metadata.',
+        },
         'relay:github': {
           name: 'GitHub (built-in)',
           description: 'List recent pull requests in the repository via your local gh CLI.',
@@ -4568,6 +4618,31 @@ export const en: Messages = {
           name: 'Verilator CLI (verilator)',
           description:
             'Official open-source Verilog/SystemVerilog linter and cycle-accurate RTL simulator for offline FPGA/ASIC verification.',
+        },
+        'cli:semgrep': {
+          name: 'Semgrep CLI (semgrep)',
+          description:
+            'Official static application security testing (SAST) scanner for running security rules and custom checks across local codebases.',
+        },
+        'cli:trivy': {
+          name: 'Trivy CLI (trivy)',
+          description:
+            'Official Aqua Security scanner for repository vulnerabilities, container images, IaC misconfigurations (Terraform/K8s/Docker), SBOMs, and secrets.',
+        },
+        'cli:gitleaks': {
+          name: 'Gitleaks CLI (gitleaks)',
+          description:
+            'Official fast offline secret scanner for detecting leaked API keys, tokens, and private keys across files and git commit history.',
+        },
+        'cli:osv-scanner': {
+          name: 'OSV-Scanner CLI (osv-scanner)',
+          description:
+            'Official Google vulnerability scanner matching dependency lockfiles, SBOMs, and source trees against the Open Source Vulnerabilities database.',
+        },
+        'cli:syft': {
+          name: 'Syft CLI (syft)',
+          description:
+            'Official Anchore CLI for generating CycloneDX and SPDX Software Bills of Materials (SBOMs) from source folders and container images offline.',
         },
       },
     },

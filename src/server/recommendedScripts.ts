@@ -564,6 +564,249 @@ if (fabFiles.length) {
 }
 `,
   },
+
+  'check-security-hygiene.mjs': {
+    description:
+      'Deterministic offline security hygiene check: scans a project folder for high-confidence hardcoded secret patterns (masked output only), exposed sensitive files, unpinned GitHub Actions, overly broad workflow permissions, risky package.json entries, and Dockerfile hardening gaps.',
+    content: `#!/usr/bin/env node
+// Harness Relay bundled offline fixed command (zero dependencies, no network).
+// Usage: pass a project folder path as argument or stdin (defaults to current working directory).
+// Never echoes raw secret values: only reports file:line, rule name, and a safe masked fingerprint.
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, extname, join, relative, resolve } from 'node:path';
+
+const SKIP_DIRS = new Set([
+  '.git',
+  'node_modules',
+  'dist',
+  'build',
+  '.next',
+  '.nuxt',
+  'target',
+  'vendor',
+  '.venv',
+  'venv',
+  '__pycache__',
+  '.relay-scripts',
+]);
+const BINARY_EXTS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.gif',
+  '.webp',
+  '.ico',
+  '.pdf',
+  '.zip',
+  '.gz',
+  '.tar',
+  '.woff',
+  '.woff2',
+  '.ttf',
+  '.mp4',
+  '.webm',
+  '.glb',
+  '.wasm',
+  '.sqlite',
+  '.db',
+]);
+const SENSITIVE_FILES = new Set(['.env', '.env.local', '.env.production', '.env.staging', 'id_rsa', 'id_ed25519', '.npmrc', '.pypirc']);
+const SENSITIVE_EXTS = new Set(['.pem', '.key', '.p12', '.pfx', '.jks', '.kdbx']);
+const MAX_SCAN_BYTES = 512 * 1024;
+const MAX_FILES = 4000;
+
+const SECRET_RULES = [
+  { name: 'AWS Access Key ID', re: /\\b(AKIA|ASIA)[0-9A-Z]{16}\\b/ },
+  { name: 'GitHub Token', re: /\\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\\b/ },
+  { name: 'GitHub Fine-Grained PAT', re: /\\bgithub_pat_[A-Za-z0-9_]{30,}\\b/ },
+  { name: 'GitLab Personal Access Token', re: /\\bglpat-[A-Za-z0-9_-]{20,}\\b/ },
+  { name: 'Slack Token', re: /\\bxox[baprs]-[A-Za-z0-9-]{16,}\\b/ },
+  { name: 'Stripe Live Secret Key', re: /\\bsk_live_[A-Za-z0-9]{16,}\\b/ },
+  { name: 'Anthropic API Key', re: /\\bsk-ant-api[0-9]{2}-[A-Za-z0-9_-]{20,}\\b/ },
+  { name: 'OpenAI API Key', re: /\\bsk-proj-[A-Za-z0-9_-]{20,}\\b/ },
+  { name: 'Private Key PEM Block', re: /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/ },
+  {
+    name: 'Inline Credential URI',
+    re: /\\b(?:postgres|postgresql|mysql|mongodb(?:\\+srv)?|redis|amqp):\\/\\/[^\\s:@/'"]+:[^\\s@/'"]{6,}@/i,
+  },
+];
+
+function maskMatch(value, ruleName) {
+  if (ruleName === 'Private Key PEM Block') return '[PEM header redacted]';
+  const s = String(value);
+  const prefix = s.slice(0, Math.min(4, s.length));
+  return \`\${prefix}...[len=\${s.length}, redacted]\`;
+}
+
+function walk(dir, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (out.length >= MAX_FILES) break;
+    if (entry.isSymbolicLink()) continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(entry.name)) walk(full, out);
+    } else if (entry.isFile()) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+const stdinText = !process.stdin.isTTY ? readFileSync(0, 'utf8').trim() : '';
+const arg = process.argv[2] ?? stdinText.split(/\\r?\\n/).find(Boolean);
+const target = arg ? resolve(arg) : process.cwd();
+const rootStat = statSync(target, { throwIfNoEntry: false });
+if (!rootStat || !rootStat.isDirectory()) {
+  console.log(\`MISSING or non-directory target: \${target}\`);
+  process.exit(0);
+}
+
+const files = walk(target);
+const findings = [];
+
+const gitignorePath = join(target, '.gitignore');
+const gitignoreText = statSync(gitignorePath, { throwIfNoEntry: false })?.isFile() ? readFileSync(gitignorePath, 'utf8') : '';
+
+for (const file of files) {
+  const rel = relative(target, file);
+  const name = basename(file);
+  const lowerName = name.toLowerCase();
+  const ext = extname(file).toLowerCase();
+
+  if (SENSITIVE_FILES.has(lowerName) || SENSITIVE_EXTS.has(ext)) {
+    const ignored = lowerName.startsWith('.env') && /(^|\\n)\\s*\\.env\\b/.test(gitignoreText);
+    if (!ignored) {
+      findings.push({
+        severity: 'HIGH',
+        category: 'sensitive-file',
+        where: rel,
+        detail: \`Sensitive file present (\${name}); confirm it is excluded from git and never shared.\`,
+      });
+    }
+  }
+
+  if (BINARY_EXTS.has(ext)) continue;
+  const st = statSync(file, { throwIfNoEntry: false });
+  if (!st || st.size === 0 || st.size > MAX_SCAN_BYTES) continue;
+
+  let text;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch {
+    continue;
+  }
+  if (text.includes('\\u0000')) continue;
+
+  const lines = text.split(/\\r?\\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    for (const rule of SECRET_RULES) {
+      const m = rule.re.exec(line);
+      if (m) {
+        findings.push({
+          severity: 'CRITICAL',
+          category: 'secret-pattern',
+          where: \`\${rel}:\${i + 1}\`,
+          detail: \`Possible \${rule.name} (\${maskMatch(m[0], rule.name)})\`,
+        });
+      }
+    }
+  }
+
+  const normalizedRel = rel.replaceAll('\\\\', '/');
+  if (normalizedRel.startsWith('.github/workflows/') && (ext === '.yml' || ext === '.yaml')) {
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\\s*permissions\\s*:\\s*write-all\\b/.test(line)) {
+        findings.push({
+          severity: 'HIGH',
+          category: 'ci-hygiene',
+          where: \`\${rel}:\${i + 1}\`,
+          detail: 'GitHub Actions workflow uses permissions: write-all (prefer least-privilege read/scoped permissions).',
+        });
+      }
+      const uses = /^\\s*(?:-\\s*)?uses\\s*:\\s*([A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+(?:\\/[A-Za-z0-9_.-]+)*)@([^\\s#]+)/.exec(line);
+      if (uses && !/^[0-9a-f]{40}$/i.test(uses[2])) {
+        findings.push({
+          severity: 'MEDIUM',
+          category: 'ci-hygiene',
+          where: \`\${rel}:\${i + 1}\`,
+          detail: \`Unpinned GitHub Action \${uses[1]}@\${uses[2]} (pin to a 40-char commit SHA).\`,
+        });
+      }
+    }
+  }
+
+  if (lowerName === 'dockerfile' || lowerName.startsWith('dockerfile.')) {
+    let hasUser = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\\s*USER\\s+(?!root\\b|0\\b)\\S+/i.test(line)) hasUser = true;
+      if (/^\\s*FROM\\s+\\S+:latest\\b/i.test(line)) {
+        findings.push({
+          severity: 'MEDIUM',
+          category: 'container-hygiene',
+          where: \`\${rel}:\${i + 1}\`,
+          detail: 'Dockerfile uses mutable :latest base image tag (pin version or @sha256 digest).',
+        });
+      }
+    }
+    if (!hasUser) {
+      findings.push({
+        severity: 'MEDIUM',
+        category: 'container-hygiene',
+        where: rel,
+        detail: 'Dockerfile has no non-root USER instruction.',
+      });
+    }
+  }
+
+  if (lowerName === 'package.json') {
+    try {
+      const pkg = JSON.parse(text);
+      for (const field of ['dependencies', 'devDependencies', 'optionalDependencies']) {
+        const deps = pkg[field];
+        if (!deps || typeof deps !== 'object') continue;
+        for (const [dep, ver] of Object.entries(deps)) {
+          if (typeof ver !== 'string') continue;
+          if (ver === '*' || ver === 'latest' || /^http:\\/\\//i.test(ver)) {
+            findings.push({
+              severity: 'MEDIUM',
+              category: 'dependency-hygiene',
+              where: rel,
+              detail: \`Risky \${field} version spec for \${dep}: \${ver}\`,
+            });
+          }
+        }
+      }
+    } catch {
+      findings.push({ severity: 'LOW', category: 'dependency-hygiene', where: rel, detail: 'Could not parse package.json' });
+    }
+  }
+}
+
+const order = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+findings.sort((a, b) => order[a.severity] - order[b.severity] || a.where.localeCompare(b.where));
+
+console.log('Offline Security Hygiene Audit Report');
+console.log('-------------------------------------');
+console.log(\`Scanned \${files.length} file(s) in \${target}\`);
+if (!findings.length) {
+  console.log('OK: No hardcoded secret patterns, unpinned workflow actions, or basic hygiene issues detected.');
+  process.exit(0);
+}
+
+const counts = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
+for (const f of findings) counts[f.severity]++;
+console.log(\`FINDINGS: \${findings.length} total (CRITICAL=\${counts.CRITICAL}, HIGH=\${counts.HIGH}, MEDIUM=\${counts.MEDIUM}, LOW=\${counts.LOW})\`);
+for (const f of findings.slice(0, 60)) {
+  console.log(\`  [\${f.severity}] [\${f.category}] \${f.where} — \${f.detail}\`);
+}
+if (findings.length > 60) {
+  console.log(\`  ... and \${findings.length - 60} more finding(s).\`);
+}
+`,
+  },
 };
 
 /**

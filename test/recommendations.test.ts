@@ -96,6 +96,11 @@ describe('curated recommendation catalog security audit', () => {
       if (spec.kits.includes('hr-recruiting')) {
         expect(content, `missing Outbox privacy guard on ${spec.slug}`).toContain('Outbox');
       }
+      if (spec.kits.includes('cybersecurity')) {
+        expect(content, `missing defensive authorization guard on ${spec.slug}`).toContain(
+          'Defensive authorization & responsible handling',
+        );
+      }
       if (spec.source) {
         expect(['MIT', 'Apache-2.0']).toContain(spec.source.license);
         expect(content, `missing attribution for ${spec.slug}`).toContain(spec.source.repo);
@@ -107,13 +112,13 @@ describe('curated recommendation catalog security audit', () => {
     // No orphaned bundled skill contents outside the static catalog.
     expect(Object.keys(RECOMMENDED_SKILL_CONTENTS).sort()).toEqual(skillSpecs.map((s) => s.slug).sort());
     expect(SCENARIO_KIT_IDS).toEqual(SCENARIO_KITS.map((k) => k.id));
-    expect(SCENARIO_KITS).toHaveLength(11);
-    expect(skillSpecs.length).toBe(49);
+    expect(SCENARIO_KITS).toHaveLength(12);
+    expect(skillSpecs.length).toBe(54);
   });
 
   it('audits all recommended MCP servers for official first-party HTTPS endpoints and OAuth registration', () => {
     const mcpSpecs = RECOMMENDED_TOOLS.filter((item) => item.kind === 'mcp');
-    expect(mcpSpecs.length).toBe(64);
+    expect(mcpSpecs.length).toBe(68);
     for (const spec of mcpSpecs) {
       const parsed = new URL(spec.url);
       expect(parsed.protocol, spec.id).toBe('https:');
@@ -130,7 +135,7 @@ describe('curated recommendation catalog security audit', () => {
 
   it('audits all recommended official CLIs and bundled offline pinned script templates for zero security hazards', () => {
     const cliSpecs = RECOMMENDED_TOOLS.filter((item) => item.kind === 'cli');
-    expect(cliSpecs.length).toBe(18);
+    expect(cliSpecs.length).toBe(23);
     for (const spec of cliSpecs) {
       expect(spec.binary).toMatch(/^[a-z0-9][a-z0-9._-]{0,40}$/i);
       const parsed = new URL(spec.docsUrl);
@@ -141,7 +146,7 @@ describe('curated recommendation catalog security audit', () => {
     }
 
     const scriptedSkills = RECOMMENDED_TOOLS.filter((item) => item.kind === 'skill' && item.commandTemplate);
-    expect(scriptedSkills.length).toBe(5);
+    expect(scriptedSkills.length).toBe(6);
     const forbiddenScriptPatterns = [/child_process/, /\bfetch\s*\(/, /node:http/, /node:https/, /node:net/, /\beval\s*\(/, /new Function/];
     for (const spec of scriptedSkills) {
       if (spec.kind !== 'skill' || !spec.commandTemplate) continue;
@@ -1781,5 +1786,36 @@ describe('HTTP API routes for tool recommendations', () => {
     } finally {
       db.close();
     }
+  });
+
+  it('runs the bundled check-security-hygiene.mjs script offline, catches hygiene issues, and never echoes raw secrets', () => {
+    const repo = mkTmp();
+    const mat = materializeRecommendedScript('check-security-hygiene.mjs', repo);
+    expect(mat.created).toBe(true);
+
+    const fakeSecret = ['AK', 'IA', '0123456789ABCDEF'].join('');
+    writeFileSync(join(repo, 'config.ts'), `export const key = "${fakeSecret}";\n`, 'utf8');
+    writeFileSync(join(repo, '.env'), 'API_KEY=placeholder\n', 'utf8');
+    mkdirSync(join(repo, '.github', 'workflows'), { recursive: true });
+    writeFileSync(
+      join(repo, '.github', 'workflows', 'ci.yml'),
+      'permissions: write-all\njobs:\n  build:\n    steps:\n      - uses: actions/checkout@v4\n',
+      'utf8',
+    );
+    writeFileSync(join(repo, 'Dockerfile'), 'FROM node:latest\nCMD ["node", "index.js"]\n', 'utf8');
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ dependencies: { foo: '*' } }), 'utf8');
+
+    const out = execFileSync(process.execPath, [mat.scriptPath, repo], { encoding: 'utf8' });
+    expect(out).toContain('Offline Security Hygiene Audit Report');
+    expect(out).toContain('CRITICAL');
+    expect(out).toContain('AWS Access Key ID');
+    expect(out).toContain('redacted]');
+    expect(out).not.toContain(fakeSecret);
+    expect(out).toContain('permissions: write-all');
+    expect(out).toContain('actions/checkout@v4');
+    expect(out).toContain(':latest');
+    expect(out).toContain('no non-root USER');
+    expect(out).toContain('Sensitive file present (.env)');
+    expect(out).toContain('Risky dependencies version spec for foo: *');
   });
 });
