@@ -352,6 +352,10 @@ test('converting a group supports manual start (empty or non-empty) and preserve
   const emptyId = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Empty Group')!.id;
   await (await rowMenu(page, emptyGroup)).getByRole('menuitem', { name: en.taskGroup.make }).click();
   const emptyDialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Empty Group') });
+  // Untouched empty-group dialog is not dirty: Escape closes it directly without a discard confirmation.
+  await page.keyboard.press('Escape');
+  await expect(emptyDialog).toHaveCount(0);
+  await (await rowMenu(page, emptyGroup)).getByRole('menuitem', { name: en.taskGroup.make }).click();
   // No chats in it: nothing to warn about.
   await expect(emptyDialog.getByRole('note')).toHaveCount(0);
   await expect(emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.clarify.label) })).toBeChecked();

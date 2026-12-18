@@ -35,7 +35,7 @@ export interface NewProjectDraft {
   leadReview: boolean;
   /** Optional soft spending limit draft for the project. */
   budget?: BudgetDraft;
-  /** How it starts: the lead member plans its chats for review first, by default. */
+  /** How it starts: clarify requirements with the lead member first, by default. */
   start: ProjectStart;
   /** How its tasks go on once one finishes: the user reviews each one first, by default. */
   review: TaskReview;

@@ -86,6 +86,7 @@ export function TaskGroupDialog({
   const [review, setReview] = useState<TaskReview>('manual');
   const hasExistingChats = existingChats > 0;
   const startOptions = projectStartOptions(hasExistingChats);
+  const initialStart = normalizeProjectStart('clarify', hasExistingChats);
   const effectiveStart = normalizeProjectStart(start, hasExistingChats);
   /**
    * Its folder (one: the last chosen), required: the one it had as a project, else the server's suggestion
@@ -174,7 +175,7 @@ export function TaskGroupDialog({
         root[0] !== kept ||
         permission !== initialPermission ||
         leadReview !== initialLeadReview ||
-        effectiveStart !== 'review' ||
+        effectiveStart !== initialStart ||
         review !== 'manual'
       }
       closeDisabled={busy}
