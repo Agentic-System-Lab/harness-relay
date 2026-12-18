@@ -3276,6 +3276,36 @@ law planned_member_perm_edit_conv_clamps_full_to_inherit:
 law planned_member_perm_edit_conv_keeps_readonly_cap:
   {Perm.normalize_planned_member_permission(Perm.Edit{}, Perm.CapPerm{Perm.ReadOnly{}}) == Perm.CapPerm{Perm.ReadOnly{}} : Perm.MemberPerm}
 
+law auto_team_member_perm_never_exceeds_conv:
+  for c: Perm.Permission
+  for m: Perm.MemberPerm
+  {Perm.perm_le(Perm.effective_member_permission(c, Perm.normalize_auto_team_member_permission(c, m)), c) == True{} : Bool}
+
+law auto_team_member_perm_full_conv_always_inherits:
+  for m: Perm.MemberPerm
+  {Perm.normalize_auto_team_member_permission(Perm.Full{}, m) == Perm.InheritConv{} : Perm.MemberPerm}
+
+law auto_team_member_perm_edit_conv_keeps_readonly_cap:
+  {Perm.normalize_auto_team_member_permission(Perm.Edit{}, Perm.CapPerm{Perm.ReadOnly{}}) == Perm.CapPerm{Perm.ReadOnly{}} : Perm.MemberPerm}
+
+law member_perm_on_conv_change_readonly_to_full_clears_cap:
+  for m: Perm.MemberPerm
+  {Perm.member_permission_on_conv_change(Perm.ReadOnly{}, Perm.Full{}, m) == Perm.InheritConv{} : Perm.MemberPerm}
+
+law member_perm_on_conv_change_edit_to_full_clears_cap:
+  for m: Perm.MemberPerm
+  {Perm.member_permission_on_conv_change(Perm.Edit{}, Perm.Full{}, m) == Perm.InheritConv{} : Perm.MemberPerm}
+
+law member_perm_on_conv_change_staying_full_keeps_manual_cap:
+  for m: Perm.MemberPerm
+  {Perm.member_permission_on_conv_change(Perm.Full{}, Perm.Full{}, m) == m : Perm.MemberPerm}
+
+law member_perm_on_conv_change_never_exceeds_next_conv:
+  for prev: Perm.Permission
+  for next: Perm.Permission
+  for m: Perm.MemberPerm
+  {Perm.perm_le(Perm.effective_member_permission(next, Perm.member_permission_on_conv_change(prev, next, m)), next) == True{} : Bool}
+
 # --- 17. Hierarchical Soft Budgets & Proactive Auth Expiry Alerts -----------
 
 law budget_conv_exceeded_stops:

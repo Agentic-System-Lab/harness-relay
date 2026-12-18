@@ -29,6 +29,50 @@ describe('isReadOnlyCommand', () => {
     ["sed -n '20,$p' src/app.ts", true],
     ["sed -n '1,5p' -- -weird.ts", true],
     ['cat src/a.ts | sed -n "1,10p"', true],
+    // Harmless /dev/null discard and 2>&1 stderr merge redirections are allowed.
+    ['ls server/src 2>/dev/null | head -100', true],
+    ['ls server/src 2> /dev/null | head -100', true],
+    ['ls server/src 2>>/dev/null', true],
+    ['cat src/a.ts >/dev/null', true],
+    ['cat src/a.ts 1>/dev/null', true],
+    ['ls src &>/dev/null', true],
+    ['ls src &>>/dev/null', true],
+    ['rg -n foo src 2>&1 | head -n 20', true],
+    ['ls src >/dev/null 2>&1', true],
+    ['2>/dev/null ls src', true],
+    [
+      "cd /home/user/repo && ls && ls server/src 2>/dev/null | head -100; find . -path ./node_modules -prune -o -path ./data -prune -o \\( -name 'a.ts' -o -name 'b.ts' \\) -print",
+      true,
+    ],
+    // Malformed or file-writing redirections remain rejected.
+    ['ls 2>/dev/nullfoo', false],
+    ['ls 2>/dev/null/bar', false],
+    ['ls 2>&10', false],
+    ['ls 2>&1>out.txt', false],
+    ['ls 2>/tmp/out.txt', false],
+    ['ls &>/tmp/out.txt', false],
+    ['cat < /dev/null', false],
+    ['ls 2>/dev/null &', false],
+    ['ls & >/dev/null', false],
+    ['2>/dev/null', false],
+    ['cat src/a.ts |& head -n 10', false],
+    // Explicit single-target `cd` is allowed; bare `cd`, `cd -`, multi-arg `cd`, and unknown flags are rejected.
+    ['cd /tmp && ls', true],
+    ['cd ./src && cat app.ts', true],
+    ['cd -P /tmp && ls', true],
+    ['cd -- /tmp && ls', true],
+    ['cd src && ls', true],
+    ['cd', false],
+    ['cd -', false],
+    ['cd a b', false],
+    ['cd -z src', false],
+    // `tr` and single-input `uniq` are allowed; 2-operand output-writing `uniq` is rejected.
+    ['rg -n foo src | sort | uniq -c', true],
+    ['uniq -ic src/app.ts', true],
+    ['cat src/app.ts | tr a-z A-Z', true],
+    ['uniq src/a.ts src/out.ts', false],
+    ['uniq -c src/a.ts src/out.ts', false],
+    ['uniq -- src/a.ts src/out.ts', false],
     // Dangerous sed forms are always rejected.
     ["sed -i 's/a/b/' src/app.ts", false],
     ["sed -n '1e rm -rf /' src/app.ts", false],
@@ -264,6 +308,42 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
     expect(check('cat app.ts', { commandCwd: 'src/does-not-exist' })).toBe(false);
     expect(check('cat app.ts', { commandCwd: 'src/app.ts' })).toBe(false);
     expect(check('cat app.ts', { commandCwd: null })).toBe(false);
+  });
+
+  it('tracks chained cd, /dev/null redirections, and uniq safely when unsandboxed', () => {
+    // Valid workspace-contained `cd` + harmless redirections.
+    expect(check(`cd ${shQuote(src)} && cat app.ts`)).toBe(true);
+    expect(check('cd ./src && cat app.ts')).toBe(true);
+    expect(check(`cd ${shQuote(src)} && ls 2>/dev/null | head -100`)).toBe(true);
+    expect(check(`cd ${shQuote(src)} && find . -type f 2>/dev/null`)).toBe(true);
+    expect(check(`cd ${shQuote(src)} && rg -n export . 2>&1 | sort | uniq -c`)).toBe(true);
+    expect(check('uniq -c src/app.ts')).toBe(true);
+    expect(check('cat src/app.ts | tr a-z A-Z')).toBe(true);
+
+    // Escapes and protected paths via `cd`, `CDPATH`-eligible bare names, symlinks, and control operators.
+    expect(check(`cd ${shQuote(outside)} && cat secret.txt`)).toBe(false);
+    expect(check('cd ../outside && cat secret.txt')).toBe(false);
+    expect(check(`cd ${shQuote(src)} && cat ../data/relay.db`)).toBe(false);
+    expect(check(`cd ${shQuote(src)} && cat ../../outside/secret.txt`)).toBe(false);
+    expect(check(`cd ${shQuote(join(work, 'does-not-exist'))} && ls`)).toBe(false);
+    expect(check(`cd ${shQuote(join(src, 'app.ts'))} && ls`)).toBe(false);
+    // Bare relative `cd src` is rejected unsandboxed (CDPATH safety) but allowed sandboxed.
+    expect(check('cd src && cat app.ts')).toBe(false);
+    expect(check('cd src && cat app.ts', { sandboxed: true })).toBe(true);
+    // Pipeline subshell does not change outer cwd; `;` and `||` keep fallback cwds enclosing `data/relay.db`.
+    expect(check(`cd ${shQuote(src)} | cat ../outside/secret.txt`)).toBe(false);
+    expect(check(`cd ${shQuote(src)}; find . -type f`)).toBe(false);
+    expect(check(`cd ${shQuote(src)} && cat app.ts || find . -type f`)).toBe(false);
+    // `cd A || cd B && cmd`: if `cd A` succeeded, `cmd` runs in A (`data/relay.db` must be caught).
+    expect(check(`cd ${shQuote(protectedDirInWork)} || cd ${shQuote(src)} && cat relay.db`)).toBe(false);
+    // Harmless redirections never hide unsafe operands.
+    expect(check('cat /etc/passwd >/dev/null')).toBe(false);
+    expect(check('cat data/relay.db 2>/dev/null')).toBe(false);
+    expect(check('uniq /etc/passwd')).toBe(false);
+    expect(check('uniq data/relay.db')).toBe(false);
+    if (process.platform !== 'win32') {
+      expect(check('cd ./link-outside-dir && cat secret.txt')).toBe(false);
+    }
   });
 
   it('never auto-allows sandbox escapes, network checks, PowerShell, or Windows', () => {

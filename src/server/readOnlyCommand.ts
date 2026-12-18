@@ -11,15 +11,19 @@ import { canonicalPath } from './settings';
  * 1. It is not a sandbox escalation (`outsideSandbox`) or a network check (`network`).
  * 2. It runs in a POSIX shell on a non-Windows platform (POSIX grammar never governs PowerShell / cmd).
  * 3. Every command in the line passes `isReadOnlyCommand()`: only POSIX whitespace (` `, `\t`, `\n`),
- *    no shell expansion, glob, brace, tilde, zsh `=cmd`, subshell, comment, redirection, background job,
+ *    no shell expansion, glob, brace, tilde, zsh `=cmd`, subshell, comment, background job,
  *    variable assignment, privileged wrapper, dynamic program, or non-POSIX double-quote backslash escape;
- *    every program and every option is on the strict read-only allowlist.
+ *    no file redirection other than strictly harmless output discard/dup (`2>/dev/null`, `>/dev/null`,
+ *    `1>/dev/null`, `&>/dev/null`, `2>&1`); every program and every option is on the strict read-only allowlist.
  * 4. If the CLI runs without an OS sandbox enforcing `protectedPaths` (Cursor, Antigravity), every
- *    file/directory operand (and any per-command `cwd` override, which must be an existing directory with
- *    no `~`) resolves inside the turn's readable roots (`cwd`, `addDirs`, `readDirs`, `attachmentsDir`),
+ *    file/directory operand (and any per-command `cwd` override or `cd` target, which must be an existing
+ *    directory with no `~` and, for `cd`, an explicit path `/`, `./`, `../`, `.`, or `..` so `CDPATH` cannot
+ *    redirect it) resolves inside the turn's readable roots (`cwd`, `addDirs`, `readDirs`, `attachmentsDir`),
  *    outside every protected path, never through a dangling or escaping symlink, never using options or
  *    programs (`jq`) that read arbitrary paths or follow symlinks, never passing directory operands to
  *    `diff`, and for recursive traversal never over a directory containing a protected path.
+ *    Chained `cd` commands track all possible resulting working directories across `&&`, `||`, `;`, `\n`,
+ *    and `|` (both physical and logical paths).
  *
  * `git` is intentionally excluded: even its read subcommands can run programs configured in `.git/config`
  * (`core.fsmonitor`, diff drivers, `textconv`, aliases).
@@ -149,6 +153,7 @@ const READ_PROGRAMS: Record<string, ReadOptions> = {
   // subscript bash evaluates as code).
   printf: {},
   true: { any: true },
+  tr: { flags: 'cdst', long: ['complement', 'delete', 'squeeze-repeats', 'truncate-set1'] },
   wc: { flags: 'clmwL', long: ['lines', 'words', 'chars', 'bytes', 'max-line-length', 'files0-from='] },
   // Not -C / --compile (writes a compiled magic file), -z / -Z / --uncompress / --uncompress-noreport (run decompression programs).
   file: {
@@ -504,12 +509,87 @@ function parseReadOnlySed(args: readonly string[]): string[] | undefined {
   return files;
 }
 
+/** Parse strictly read-only `cd [-L|-P] [--] <dir>`: one explicit directory operand (never bare `cd` or `cd -`). */
+function parseReadOnlyCd(args: readonly string[]): string | undefined {
+  let afterDoubleDash = false;
+  let dir: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (!afterDoubleDash && a === '--') {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (!afterDoubleDash && a.startsWith('-') && a !== '-') {
+      if (a !== '-L' && a !== '-P') return undefined;
+      continue;
+    }
+    if (dir !== undefined) return undefined; // reject multi-operand cd (e.g. zsh `cd old new`)
+    if (!a || (!afterDoubleDash && a === '-')) return undefined; // reject empty or `cd -` ($OLDPWD)
+    dir = a;
+  }
+  return dir;
+}
+
+const UNIQ_LONG = new Set([
+  'count',
+  'repeated',
+  'all-repeated',
+  'ignore-case',
+  'unique',
+  'zero-terminated',
+  'skip-fields',
+  'skip-chars',
+  'check-chars',
+]);
+const UNIQ_LONG_VALUES = new Set(['skip-fields', 'skip-chars', 'check-chars']);
+
+/**
+ * Parse strictly read-only `uniq [options] [input]`: allows 0 or 1 positional operand (never 2,
+ * because `uniq INPUT OUTPUT` overwrites `OUTPUT`).
+ */
+function parseReadOnlyUniq(args: readonly string[]): string[] | undefined {
+  const files: string[] = [];
+  let afterDoubleDash = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (!afterDoubleDash && a === '--') {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (!afterDoubleDash && a.startsWith('-') && a !== '-') {
+      if (a.startsWith('--')) {
+        const name = a.slice(2).split('=')[0]!;
+        if (!UNIQ_LONG.has(name)) return undefined;
+        if (UNIQ_LONG_VALUES.has(name) && !a.includes('=')) {
+          if (++i >= args.length) return undefined;
+        }
+        continue;
+      }
+      for (let k = 1; k < a.length; k++) {
+        const ch = a[k]!;
+        if ('cdiuDz'.includes(ch)) continue;
+        if (!'fsw'.includes(ch)) return undefined;
+        if (k === a.length - 1) {
+          if (++i >= args.length) return undefined;
+        }
+        break;
+      }
+      continue;
+    }
+    files.push(a);
+    if (files.length > 1) return undefined; // 2nd positional operand is an output file
+  }
+  return files;
+}
+
 const isKnownReadProgram = (program: string): boolean =>
-  program === 'find' || program === 'sed' || Object.hasOwn(COMPILED_PROGRAMS, program);
+  program === 'find' || program === 'sed' || program === 'cd' || program === 'uniq' || Object.hasOwn(COMPILED_PROGRAMS, program);
 
 /** Whether every option of a reading program's arguments is on its allowlist. */
 function readOptionsOk(program: string, args: readonly string[]): boolean {
   if (program === 'sed') return parseReadOnlySed(args) !== undefined;
+  if (program === 'cd') return parseReadOnlyCd(args) !== undefined;
+  if (program === 'uniq') return parseReadOnlyUniq(args) !== undefined;
   if (program === 'find') {
     for (let i = 0; i < args.length; i++) {
       const a = args[i]!;
@@ -594,42 +674,109 @@ export function shellMask(line: string): string | undefined {
 }
 
 /**
- * Parse and validate a read-only command line, returning all parsed `SimpleCommand`s from both readings
+ * Strictly harmless output redirections that cannot read or write any real file:
+ * - discarding stdout/stderr to `/dev/null` (`2>/dev/null`, `2>>/dev/null`, `>/dev/null`,
+ *   `1>/dev/null`, `&>/dev/null`, `&>>/dev/null`, with optional POSIX spaces/tabs before `/dev/null`);
+ * - merging stderr into stdout (`2>&1`).
+ * Must stand at POSIX token boundaries so prefixes like `2>/dev/nullfoo` or `2>&10` never match.
+ */
+const SAFE_NULL_OR_DUP_REDIR = /(^|[ \t;\n|&])(?:(?:[12]?>>?|&>>?)[ \t]*\/dev\/null|2>&1)(?=$|[ \t;\n|&])/g;
+
+type ShellOp = '&&' | '||' | '|' | ';' | '\n';
+
+interface MaskedSegment {
+  opAfter?: ShellOp;
+  inPipe: boolean;
+}
+
+/**
+ * Split a redirection-cleaned masked command line into non-empty command segments with their
+ * separating shell operators (`&&`, `||`, `|`, `;`, `\n`).
+ */
+function splitMaskedSegments(cleaned: string): MaskedSegment[] {
+  const raw: { text: string; opAfter?: ShellOp }[] = [];
+  let cur = '';
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i]!;
+    if (ch === '&' && cleaned[i + 1] === '&') {
+      raw.push({ text: cur, opAfter: '&&' });
+      cur = '';
+      i++;
+    } else if (ch === '|' && cleaned[i + 1] === '|') {
+      raw.push({ text: cur, opAfter: '||' });
+      cur = '';
+      i++;
+    } else if (ch === '|' || ch === ';' || ch === '\n') {
+      raw.push({ text: cur, opAfter: ch });
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  raw.push({ text: cur });
+  const out: MaskedSegment[] = [];
+  let prevOp: ShellOp | undefined;
+  for (const seg of raw) {
+    if (seg.text.trim()) {
+      out.push({ opAfter: seg.opAfter, inPipe: prevOp === '|' || seg.opAfter === '|' });
+    }
+    prevOp = seg.opAfter;
+  }
+  return out;
+}
+
+interface VerifiedReadOnlyLine {
+  /** Commands from `parseCommandLine(line)`, in shell execution order. */
+  primary: SimpleCommand[];
+  /** Matching top-level operator metadata for `primary`. */
+  segments: MaskedSegment[];
+}
+
+/**
+ * Parse and validate a read-only command line, returning ordered primary commands and operator metadata
  * or `undefined` if any part fails validation.
  */
-function parseVerifiedReadOnlyCommands(line: string): SimpleCommand[] | undefined {
+function parseVerifiedReadOnlyCommands(line: string): VerifiedReadOnlyLine | undefined {
   const masked = shellMask(line);
-  if (!masked?.trim() || /[<>]/.test(masked) || /(^|[^&])&([^&]|$)/.test(masked)) return undefined;
+  if (!masked?.trim()) return undefined;
+  const cleaned = masked.replace(SAFE_NULL_OR_DUP_REDIR, '$1 ');
+  if (!cleaned.trim() || /[<>]/.test(cleaned) || /(^|[^&])&([^&]|$)/.test(cleaned)) return undefined;
   // Zsh `EQUALS` expansion: an unquoted word starting with `=` (`cat =ls`) expands to `/bin/ls` on macOS.
-  if (/(?:^|[ \t;\n|&])=/.test(masked)) return undefined;
+  if (/(?:^|[ \t;\n|&])=/.test(cleaned)) return undefined;
   // Every command, as the shell splits them, starts with a reading program's own name.
-  const firsts = masked
+  const firsts = cleaned
     .split(/[;&|\n]/)
     .map((segment) => segment.trim().split(/[ \t]+/)[0] ?? '')
     .filter(Boolean);
   if (!firsts.length || !firsts.every(isKnownReadProgram)) return undefined;
-  let commands: SimpleCommand[];
+  let primary: SimpleCommand[];
+  let syntax: SimpleCommand[];
   try {
-    commands = [...parseCommandLine(line), ...parseShellSyntax(line)]; // every command of both readings
+    primary = parseCommandLine(line);
+    syntax = parseShellSyntax(line);
   } catch {
     return undefined;
   }
-  if (!commands.length) return undefined;
+  const commands = [...primary, ...syntax]; // every command of both readings
+  if (!primary.length || !commands.length) return undefined;
   const ok = commands.every((c) => {
     if (c.privileged.length || c.dynamic || c.exact || c.assignments.length) return false;
     const [program, ...args] = c.args;
     if (!program || !isKnownReadProgram(program)) return false;
     return readOptionsOk(program, args);
   });
-  return ok ? commands : undefined;
+  if (!ok) return undefined;
+  const segments = splitMaskedSegments(cleaned);
+  return { primary, segments };
 }
 
 /**
  * A command line that only reads, as bash will run it: no word the shell rewrites (`shellMask`: no
  * expansion, glob, brace, tilde, zsh `=cmd`, non-POSIX whitespace, or ambiguous double-quote escape),
- * no redirection or background job; each command begins with a reading program named on its own (not
- * `./cat`, not behind `xargs`, `env`, `nohup`, `eval`, a shell, a variable set for it or on its own,
- * a reserved word), and each of its options is on that program's allowlist (`readOptionsOk`).
+ * no background job, and no redirection except harmless `/dev/null` discard or `2>&1`; each command
+ * begins with a reading program named on its own (not `./cat`, not behind `xargs`, `env`, `nohup`,
+ * `eval`, a shell, a variable set for it or on its own, a reserved word), and each of its options
+ * is on that program's allowlist (`readOptionsOk`).
  */
 export function isReadOnlyCommand(line: string): boolean {
   return parseVerifiedReadOnlyCommands(line) !== undefined;
@@ -638,7 +785,7 @@ export function isReadOnlyCommand(line: string): boolean {
 // --- Unsandboxed path containment ----------------------------------------------------------------
 
 /** Programs that never open filesystem paths from their arguments. */
-const NO_PATH_PROGRAMS = new Set(['pwd', 'echo', 'printf', 'true', 'basename', 'dirname', 'whoami', 'uname', 'id', 'which']);
+const NO_PATH_PROGRAMS = new Set(['pwd', 'echo', 'printf', 'true', 'tr', 'basename', 'dirname', 'whoami', 'uname', 'id', 'which']);
 
 /** Options that read indirect path lists, follow symlinks, or vary across BSD/GNU: disallowed without a sandbox. */
 const UNSANDBOXED_FORBIDDEN: Record<string, { short?: string; long?: readonly string[] }> = {
@@ -684,6 +831,10 @@ function extractUnsandboxedPaths(program: string, args: readonly string[]): Extr
   if (program === 'jq') return undefined;
   if (program === 'sed') {
     const files = parseReadOnlySed(args);
+    return files ? { paths: files, subtreeCheck: false } : undefined;
+  }
+  if (program === 'uniq') {
+    const files = parseReadOnlyUniq(args);
     return files ? { paths: files, subtreeCheck: false } : undefined;
   }
   if (program === 'find') {
@@ -895,8 +1046,8 @@ export function allowReadOnlyCommand(input: ReadOnlyCommandCheck): boolean {
   if (input.shell === 'other' || platform === 'win32') return false;
   const line = input.command;
   if (!line) return false;
-  const commands = parseVerifiedReadOnlyCommands(line);
-  if (!commands) return false;
+  const verified = parseVerifiedReadOnlyCommands(line);
+  if (!verified) return false;
   if (input.sandboxed) return true;
 
   // Unsandboxed CLI: every operand of every command must stay inside the turn's readable roots
@@ -908,22 +1059,133 @@ export function allowReadOnlyCommand(input: ReadOnlyCommandCheck): boolean {
   if (!roots.length) return false;
   const denied = (input.protectedPaths ?? []).filter(Boolean).map((p) => ({ lex: resolve(p), real: canonicalPath(resolve(p)) }));
 
-  let effectiveCwd = input.cwd;
+  let effectiveCwd = canonicalPath(resolve(input.cwd));
+  let effectiveLogCwd = resolve(input.cwd);
   if (input.commandCwd !== undefined) {
     // Reject tilde overrides (`~/.ssh`) and non-existent or non-directory cwd overrides.
     if (input.commandCwd === '~' || /^~[\\/]/.test(input.commandCwd)) return false;
     if (!safeUnsandboxedPath(input.commandCwd, input.cwd, roots, denied, false, platform)) return false;
-    effectiveCwd = canonicalPath(resolve(input.cwd, input.commandCwd));
+    effectiveLogCwd = resolve(input.cwd, input.commandCwd);
+    effectiveCwd = canonicalPath(effectiveLogCwd);
     if (!isDirectory(effectiveCwd)) return false;
   }
 
-  return commands.every((c) => {
-    const [program, ...args] = c.args;
+  const { primary, segments } = verified;
+  if (primary.length !== segments.length) return false;
+
+  interface CwdState {
+    phys: string;
+    log: string;
+  }
+  const dedupCwds = (list: readonly CwdState[]): CwdState[] => {
+    const seen = new Set<string>();
+    const out: CwdState[] = [];
+    for (const item of list) {
+      const key = `${item.phys}\0${item.log}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(item);
+      }
+    }
+    return out;
+  };
+  const baseDirsOf = (list: readonly CwdState[]): string[] => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of list) {
+      for (const b of [item.phys, canonicalPath(item.log)]) {
+        if (!seen.has(b)) {
+          seen.add(b);
+          out.push(b);
+        }
+      }
+    }
+    return out;
+  };
+
+  // Track all possible working directories across chained `cd` commands and POSIX control operators
+  // (`&&`, `||`, `;`, `\n`, `|`) so every subsequent command is validated under every cwd it could run in.
+  let cwds: CwdState[] = [{ phys: effectiveCwd, log: effectiveLogCwd }];
+  let failedCwds: CwdState[] = [];
+  let inOrChain = false;
+  const MAX_POSSIBLE_CWDS = 8;
+
+  for (let i = 0; i < primary.length; i++) {
+    const [program, ...args] = primary[i]!.args;
+    const seg = segments[i]!;
     if (!program) return false;
+
+    if (program === 'cd') {
+      const dir = parseReadOnlyCd(args);
+      if (!dir) return false;
+      // Without an OS sandbox, reject bare relative names (`cd foo`) that POSIX `CDPATH` could redirect.
+      if (dir !== '.' && dir !== '..' && !dir.startsWith('/') && !dir.startsWith('./') && !dir.startsWith('../')) return false;
+      const nextCwds: CwdState[] = [];
+      for (const c of cwds) {
+        if (!safeUnsandboxedPath(dir, c.phys, roots, denied, false, platform)) return false;
+        const nextPhys = canonicalPath(resolve(c.phys, dir));
+        if (!isDirectory(nextPhys)) return false;
+        const nextLog = resolve(c.log, dir);
+        if (!safeUnsandboxedPath(dir, c.log, roots, denied, false, platform)) return false;
+        if (!isDirectory(canonicalPath(nextLog))) return false;
+        nextCwds.push({ phys: nextPhys, log: nextLog });
+      }
+      if (seg.inPipe) {
+        // `cd` inside a pipeline runs in a subshell and never changes the outer cwd.
+        if (seg.opAfter === '&&') failedCwds = dedupCwds([...failedCwds, ...cwds]);
+        else if (seg.opAfter === '||') {
+          inOrChain = true;
+          cwds = dedupCwds([...cwds, ...failedCwds]);
+          failedCwds = [];
+        } else if (seg.opAfter === ';' || seg.opAfter === '\n') {
+          cwds = dedupCwds([...cwds, ...failedCwds]);
+          failedCwds = [];
+          inOrChain = false;
+        }
+      } else if (seg.opAfter === '&&' && !inOrChain) {
+        failedCwds = dedupCwds([...failedCwds, ...cwds]);
+        cwds = dedupCwds(nextCwds);
+      } else if (seg.opAfter === '&&') {
+        // Inside an `||` chain (`cd A || cd B && cmd`), `cmd` may run after either branch succeeded.
+        failedCwds = dedupCwds([...failedCwds, ...cwds]);
+        cwds = dedupCwds([...cwds, ...nextCwds]);
+      } else if (seg.opAfter === '||') {
+        inOrChain = true;
+        cwds = dedupCwds([...cwds, ...nextCwds, ...failedCwds]);
+        failedCwds = [];
+      } else {
+        cwds = dedupCwds([...cwds, ...nextCwds, ...failedCwds]);
+        failedCwds = [];
+        inOrChain = false;
+      }
+      if (cwds.length > MAX_POSSIBLE_CWDS || failedCwds.length > MAX_POSSIBLE_CWDS) return false;
+      continue;
+    }
+
     const extracted = extractUnsandboxedPaths(program, args);
     if (!extracted) return false;
-    return extracted.paths.every((p) =>
-      safeUnsandboxedPath(p, effectiveCwd, roots, denied, extracted.subtreeCheck, platform, extracted.requireRegularFile),
-    );
-  });
+    const bases = baseDirsOf(cwds);
+    for (const base of bases) {
+      if (
+        !extracted.paths.every((p) =>
+          safeUnsandboxedPath(p, base, roots, denied, extracted.subtreeCheck, platform, extracted.requireRegularFile),
+        )
+      ) {
+        return false;
+      }
+    }
+    if (seg.opAfter === '&&') {
+      failedCwds = dedupCwds([...failedCwds, ...cwds]);
+    } else if (seg.opAfter === '||') {
+      inOrChain = true;
+      cwds = dedupCwds([...cwds, ...failedCwds]);
+      failedCwds = [];
+    } else if (seg.opAfter === ';' || seg.opAfter === '\n') {
+      cwds = dedupCwds([...cwds, ...failedCwds]);
+      failedCwds = [];
+      inOrChain = false;
+    }
+    if (cwds.length > MAX_POSSIBLE_CWDS || failedCwds.length > MAX_POSSIBLE_CWDS) return false;
+  }
+  return true;
 }

@@ -97,6 +97,7 @@ import {
   effectiveMemberPermission,
   levelSettings,
   memberInheritsConvAllowRules,
+  normalizeAutoTeamMemberPermission,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
 import type {
@@ -10763,7 +10764,15 @@ export class Orchestrator {
   /** The lead agent's team becomes the conversation's team (members and how they take turns). */
   private applyPlan(conv: Conversation, plan: NonNullable<ChatMessage['plan']>): void {
     if (!plan.agents?.length || !plan.settings) return;
-    conv.agents = plan.agents.map((a) => ({ ...a }));
+    conv.agents = plan.agents.map((a) => {
+      const next = { ...a };
+      if (plan.source !== 'kept') {
+        const perm = normalizeAutoTeamMemberPermission(conv.settings.permission, next.permission);
+        if (perm) next.permission = perm;
+        else delete next.permission;
+      }
+      return next;
+    });
     this.dropLeftMembers(conv);
     conv.settings = { ...conv.settings, ...plan.settings, ...this.templateChecks(conv, plan) };
     this.store.saveMeta(conv);

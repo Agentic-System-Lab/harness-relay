@@ -436,13 +436,15 @@
             </dd>
             <dt>Member file permission</dt>
             <dd>
-              Defaults to <b>Inherit conversation permission</b>. You—or the lead member during team design and
+              Defaults to <b>Inherit conversation permission</b>. You—or the lead member during team design in an
+              <b>Allow file changes</b> / <b>Approve for me</b> chat, or when you explicitly ask during team
               revision—can optionally cap an individual member lower than the conversation’s permission (for example,
-              keeping a reviewer or evaluator <b>Read-only</b> in an <b>Allow file changes</b>, <b>Approve for me</b>,
-              or <b>Full access</b> chat). A member’s effective permission never exceeds the conversation’s, capped
-              members show a badge on the team design card and chat header, do not inherit the conversation’s
-              always-allow rules, and can still inspect teammates’ diffs and observe the running app preview
-              (<code>preview_observe</code>) without write access.
+              keeping a reviewer or evaluator <b>Read-only</b>). Switching a conversation to <b>Full access</b> clears
+              existing member caps and Auto Team plans under <b>Full access</b> keep every member at full access, while
+              still letting you manually cap a specific member afterward. A member’s effective permission never exceeds
+              the conversation’s, capped members show a badge on the team design card and chat header, do not inherit
+              the conversation’s always-allow rules, and can still inspect teammates’ diffs and observe the running app
+              preview (<code>preview_observe</code>) without write access.
               <a href="../permissions/#levels">Permission levels</a>
             </dd>
             <dt>Tools</dt>

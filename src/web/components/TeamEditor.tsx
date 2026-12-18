@@ -4,6 +4,7 @@ import {
   PERMISSION_ORDER,
   PROVIDERS,
   PROVIDER_LABEL,
+  applyConvPermissionToAgents,
   catalogFor,
   cwdsOf,
   effectiveMemberPermission,
@@ -699,7 +700,9 @@ export function TeamEditor({
                   onClick={() => {
                     // In a project, Full access bypasses its folders' isolation and its share's checks: asked first.
                     if (p === 'full' && inProject && level !== 'full' && !confirm(t.team.fullInProject)) return;
-                    setSettings(levelSettings(p, settings));
+                    const nextSettings = { ...settings, ...levelSettings(p, settings) };
+                    const nextAgents = applyConvPermissionToAgents(settings.permission, nextSettings.permission, agents);
+                    onChange({ ...value, settings: nextSettings, agents: nextAgents });
                   }}
                   aria-pressed={level === p}
                 >

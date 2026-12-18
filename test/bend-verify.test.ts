@@ -63,6 +63,8 @@ import {
   effectiveMemberPermission,
   levelSettings,
   memberInheritsConvAllowRules,
+  memberPermissionOnConvChange,
+  normalizeAutoTeamMemberPermission,
   normalizePlannedMemberPermission,
   permissionAbove,
   permissionLevel,
@@ -4329,7 +4331,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(memberInheritsConvAllowRules(convPerm, memPerm), `allowRules conv=${convPerm} member=${memPerm}`).toBe(
           permMod.member_inherits_conv_allow_rules!(bendConv, { $: 'CapPerm', perm: bendMem }),
         );
-        // Planned/revised member permission normalization matches Bend model and real planner functions.
+        // Revised member permission normalization matches `normalize_planned_member_permission` in Bend.
         const norm = normalizePlannedMemberPermission(convPerm, memPerm);
         const bendNorm = permMod.normalize_planned_member_permission!(bendConv, { $: 'CapPerm', perm: bendMem }) as {
           $: string;
@@ -4337,6 +4339,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         };
         const expectedFromBend = bendNorm.$ === 'InheritConv' ? undefined : bendNorm.perm!.$;
         expect(norm ? permTag(norm) : undefined, `normalize conv=${convPerm} proposed=${memPerm}`).toBe(expectedFromBend);
+
+        // Auto Team permission normalization matches `normalize_auto_team_member_permission` in Bend (`full` -> inherit `full`).
+        const autoNorm = normalizeAutoTeamMemberPermission(convPerm, memPerm);
+        const bendAutoNorm = permMod.normalize_auto_team_member_permission!(bendConv, { $: 'CapPerm', perm: bendMem }) as {
+          $: string;
+          perm?: { $: string };
+        };
+        const expectedAutoFromBend = bendAutoNorm.$ === 'InheritConv' ? undefined : bendAutoNorm.perm!.$;
+        expect(autoNorm ? permTag(autoNorm) : undefined, `autoNorm conv=${convPerm} proposed=${memPerm}`).toBe(expectedAutoFromBend);
 
         const planCtx: PlannerContext = { available: ['claude'], catalog: [], presets: [] };
         const leadCfg = { provider: 'claude' as const };
@@ -4355,7 +4366,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           convPerm,
         );
         const planPerm = planned.agents[0]!.permission;
-        expect(planPerm ? permTag(planPerm) : undefined, `decidePlan conv=${convPerm} proposed=${memPerm}`).toBe(expectedFromBend);
+        expect(planPerm ? permTag(planPerm) : undefined, `decidePlan conv=${convPerm} proposed=${memPerm}`).toBe(expectedAutoFromBend);
 
         const revised = decideRevision(
           {
@@ -4375,6 +4386,17 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         );
         const revPerm = revised.agents[0]!.permission;
         expect(revPerm ? permTag(revPerm) : undefined, `decideRevision conv=${convPerm} proposed=${memPerm}`).toBe(expectedFromBend);
+
+        // Conversation permission transitions match `member_permission_on_conv_change` in Bend.
+        for (const [nextConvPerm, bendNextConv] of perms) {
+          const tsNext = memberPermissionOnConvChange(convPerm, nextConvPerm, memPerm);
+          const bendNext = permMod.member_permission_on_conv_change!(bendConv, bendNextConv, {
+            $: 'CapPerm',
+            perm: bendMem,
+          }) as { $: string; perm?: { $: string } };
+          const expectedNext = bendNext.$ === 'InheritConv' ? undefined : bendNext.perm!.$;
+          expect(tsNext ? permTag(tsNext) : undefined, `transition ${convPerm}->${nextConvPerm} cap=${memPerm}`).toBe(expectedNext);
+        }
       }
     }
 
@@ -4718,6 +4740,30 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(allowReadOnlyCommand({ command: 'cat a.txt', sandboxed, shell: 'other', cwd: work, platform: 'linux' })).toBe(
           permMod.allow_read_only_command!(false, false, false, true, sandboxed, true),
         );
+      }
+
+      // Cross-check chained `cd` + safe `/dev/null` redirections against the Bend model (both sandboxed and unsandboxed).
+      for (const sandboxed of bools) {
+        expect(
+          allowReadOnlyCommand({
+            command: `cd '${work}' && ls 2>/dev/null | head -10`,
+            sandboxed,
+            shell: 'posix',
+            cwd: work,
+            protectedPaths: [secret],
+            platform: 'linux',
+          }),
+        ).toBe(permMod.allow_read_only_command!(false, false, true, true, sandboxed, true));
+        expect(
+          allowReadOnlyCommand({
+            command: `cd '${secret}' && cat key.txt 2>/dev/null`,
+            sandboxed,
+            shell: 'posix',
+            cwd: work,
+            protectedPaths: [secret],
+            platform: 'linux',
+          }),
+        ).toBe(permMod.allow_read_only_command!(false, false, true, true, sandboxed, false));
       }
 
       // Cross-check real adapter entry points against the Bend model on Linux POSIX.
