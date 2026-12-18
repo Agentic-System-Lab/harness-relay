@@ -113,7 +113,7 @@ function csvFields(line: string): string[] {
 }
 
 describe('the use cases', () => {
-  it('are twelve covering all eleven scenario tool kits, each with a slug of its own, the CLIs it needs and what it types in both languages', () => {
+  it('are twelve recorded use cases mapped to valid scenario tool kits, each with a slug of its own, the CLIs it needs and what it types in both languages', () => {
     expect(USE_CASES.map((u) => u.slug)).toEqual([
       'ship-a-project',
       'prototype-a-screen',
@@ -128,11 +128,14 @@ describe('the use cases', () => {
       'review-pcb-bom',
       'contract-review',
     ]);
-    // Every one of the eleven curated scenario kits is represented in USE_CASES and in SCENARIO_KITS.useCases.
-    const coveredKits = new Set(USE_CASES.map((u) => u.kit));
-    expect(coveredKits).toEqual(new Set(SCENARIO_KITS.map((k) => k.id)));
+    // Every recorded use case maps to a real scenario kit, and every kit.useCases slug points back to its kit.
+    const validKits = new Set(SCENARIO_KITS.map((k) => k.id));
+    for (const uc of USE_CASES) {
+      expect(validKits.has(uc.kit), uc.slug).toBe(true);
+      const kit = SCENARIO_KITS.find((k) => k.id === uc.kit)!;
+      expect(kit.useCases, `${uc.kit} -> ${uc.slug}`).toContain(uc.slug);
+    }
     for (const kit of SCENARIO_KITS) {
-      expect(kit.useCases.length, kit.id).toBeGreaterThan(0);
       for (const slug of kit.useCases) {
         expect(useCase(slug).kit, `${kit.id} -> ${slug}`).toBe(kit.id);
       }

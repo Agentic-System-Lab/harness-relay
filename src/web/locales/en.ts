@@ -3780,9 +3780,11 @@ export const en: Messages = {
       hint: 'Pick a workflow to apply vetted offline skills, official HTTPS MCP servers, and built-in apps to your tool library. Applied items default to on-demand so they cost zero tokens on unrelated chats, never auto-upgrade, and remain fully customizable alongside your own tools.',
       safetyNote:
         'Security guarantee: only audited Markdown offline skills (with optional zero-network SHA-256 locked scripts), official first-party HTTPS MCPs, official local CLIs (never auto-installed; one-click installs stay isolated in Relay’s private folder), and built-in sandboxed apps. Never auto-upgraded and never overwrites skills you customize.',
-      appliedCount: (applied, total) => `${applied}/${total} applied`,
+      appliedCount: (applied, total, clisInstalled = 0, clisTotal = 0) =>
+        clisTotal > 0
+          ? `${applied}/${total} applied · ${clisInstalled}/${clisTotal} ${clisTotal === 1 ? 'CLI' : 'CLIs'} installed`
+          : `${applied}/${total} applied`,
       kitPickerLabel: 'Workflow scenario',
-      kitOption: (name, count) => `${name} (${count})`,
       summaryMeta: (kits, applied) => (applied ? `${kits} kits · ${applied} applied` : `${kits} kits`),
       applyKitOnDemand: 'Apply kit (on-demand)',
       switchKitOnDemand: 'Set all to on-demand',
@@ -3919,6 +3921,11 @@ export const en: Messages = {
           name: 'Hardware Design & Embedded',
           summary:
             'Review KiCad schematics and PCB layouts, audit BOM/Gerber fabrication packages, bring up MCU firmware (ESP32/STM32/nRF), and verify RTL/FPGA designs.',
+        },
+        cybersecurity: {
+          name: 'Cybersecurity & AppSec',
+          summary:
+            'Run STRIDE threat models, OWASP/ASVS code audits, LLM & AI agent security reviews, supply-chain & secret hygiene checks, pentest/SARIF triage, NIST incident response, cloud/container hardening, and SOC 2/ISO 27001 audit readiness—strictly defensive and authorization-scoped.',
         },
       },
       items: {
@@ -4161,6 +4168,46 @@ export const en: Messages = {
           name: 'RTL & FPGA verification (rtl-fpga-verification)',
           description:
             'Review synthesizable Verilog/SystemVerilog RTL for synchronous FSMs, clock-domain crossings (CDC), reset hygiene, timing constraints, and testbenches.',
+        },
+        'skill:threat-modeling': {
+          name: 'Threat modeling & attack surface (threat-modeling)',
+          description:
+            'Map trust boundaries, data flows, and STRIDE/AI-agent abuse cases with severity-ranked mitigations and verification checks before shipping.',
+        },
+        'skill:appsec-audit': {
+          name: 'Application security & OWASP audit (appsec-audit)',
+          description:
+            'White-box OWASP/ASVS audit covering access control, injection, SSRF, path/symlink safety, auth/OAuth, and crypto hygiene with file:line fixes.',
+        },
+        'skill:supply-chain-secret-audit': {
+          name: 'Supply-chain, SBOM & secret audit (supply-chain-secret-audit)',
+          description:
+            'Audit lockfiles, CVE reachability, SBOMs, CI pinning, and credential hygiene (masked reporting only, plus optional offline hygiene script).',
+        },
+        'skill:security-incident-response': {
+          name: 'Security incident response (security-incident-response)',
+          description:
+            'Defensive NIST PICERL incident response: evidence preservation, UTC IoC timelines, blast-radius scoping, secret rotation, and outbox-gated advisories.',
+        },
+        'skill:cloud-iac-hardening': {
+          name: 'Cloud, container & IaC hardening (cloud-iac-hardening)',
+          description:
+            'Audit Terraform/OpenTofu, Kubernetes, Dockerfiles, and IAM policies for least privilege, non-root containers, TLS, and secret isolation.',
+        },
+        'skill:llm-agent-security': {
+          name: 'LLM & AI agent security audit (llm-agent-security)',
+          description:
+            'Audit OWASP LLM/Agentic risks: prompt/indirect injection boundaries, MCP & tool least privilege, confused-deputy guards, RAG/memory isolation, and red-team eval gates.',
+        },
+        'skill:vuln-triage-remediation': {
+          name: 'Vulnerability, pentest & SARIF triage (vuln-triage-remediation)',
+          description:
+            'Deduplicate SARIF, pentest, and bug-bounty reports, verify reachability, prioritize by CVSS and blast radius, ship minimal-diff patches with regression tests, and draft advisories.',
+        },
+        'skill:security-compliance-evidence': {
+          name: 'Security compliance & audit readiness (security-compliance-evidence)',
+          description:
+            'Map verified code and IaC controls to SOC 2, ISO 27001, and NIST CSF 2.0, answer customer security questionnaires strictly from evidence, and track audit gaps.',
         },
         'mcp:context7': {
           name: 'Context7 Library Docs',
@@ -4458,6 +4505,26 @@ export const en: Messages = {
           description:
             'Official OAuth HTTPS MCP for inspecting sites, deploy previews, build logs, and environment settings (uses Netlify OAuth permissions).',
         },
+        'mcp:socket': {
+          name: 'Socket Supply-Chain Security',
+          description:
+            'Official Socket OAuth HTTPS MCP for open-source package risk scores, malware/typosquatting alerts, and dependency threat feeds.',
+        },
+        'mcp:cloudflare-radar': {
+          name: 'Cloudflare Radar',
+          description:
+            'Official Cloudflare OAuth HTTPS MCP for internet threat intelligence, BGP/DNS anomalies, DDoS trends, and domain/ASN security lookups.',
+        },
+        'mcp:cloudflare-auditlogs': {
+          name: 'Cloudflare Audit Logs',
+          description:
+            'Official Cloudflare OAuth HTTPS MCP for investigating account configuration changes, access events, and security audit trails.',
+        },
+        'mcp:chainguard': {
+          name: 'Chainguard Packages & SBOMs',
+          description:
+            'Official Chainguard OAuth HTTPS MCP for inspecting hardened Wolfi/Chainguard container packages, advisories, and cryptographic SBOM metadata.',
+        },
         'relay:github': {
           name: 'GitHub (built-in)',
           description: 'List recent pull requests in the repository via your local gh CLI.',
@@ -4568,6 +4635,41 @@ export const en: Messages = {
           name: 'Verilator CLI (verilator)',
           description:
             'Official open-source Verilog/SystemVerilog linter and cycle-accurate RTL simulator for offline FPGA/ASIC verification.',
+        },
+        'cli:semgrep': {
+          name: 'Semgrep CLI (semgrep)',
+          description:
+            'Official static application security testing (SAST) scanner for running security rules and custom checks across local codebases.',
+        },
+        'cli:trivy': {
+          name: 'Trivy CLI (trivy)',
+          description:
+            'Official Aqua Security scanner for repository vulnerabilities, container images, IaC misconfigurations (Terraform/K8s/Docker), SBOMs, and secrets.',
+        },
+        'cli:gitleaks': {
+          name: 'Gitleaks CLI (gitleaks)',
+          description:
+            'Official fast offline secret scanner for detecting leaked API keys, tokens, and private keys across files and git commit history.',
+        },
+        'cli:osv-scanner': {
+          name: 'OSV-Scanner CLI (osv-scanner)',
+          description:
+            'Official Google vulnerability scanner matching dependency lockfiles, SBOMs, and source trees against the Open Source Vulnerabilities database.',
+        },
+        'cli:syft': {
+          name: 'Syft CLI (syft)',
+          description:
+            'Official Anchore CLI for generating CycloneDX and SPDX Software Bills of Materials (SBOMs) from source folders and container images offline.',
+        },
+        'cli:promptfoo': {
+          name: 'Promptfoo CLI (promptfoo)',
+          description:
+            'Official open-source CLI for automated LLM/agent red-teaming, prompt-injection testing, and CI security eval gates on your own models and apps.',
+        },
+        'cli:garak': {
+          name: 'NVIDIA garak CLI (garak)',
+          description:
+            'Official NVIDIA LLM vulnerability scanner for probing authorized models and endpoints for prompt injection, data leakage, and safety gaps.',
         },
       },
     },

@@ -502,6 +502,9 @@
 .kit-panel-copy p {
   margin: 0;
 }
+.kit-panel-stats {
+  font-variant-numeric: tabular-nums;
+}
 .kit-panel-actions {
   display: flex;
   flex-wrap: wrap;

@@ -24,8 +24,16 @@ const SAFETY_RULES = `## Safety Boundaries
 
 const CONFIDENTIALITY_RULE = `- Confidentiality & local-model guard: when working on confidential contracts, financial statements, or a private/local model endpoint, never send document text, counterparty names, or financial figures to external web or cloud tools (such as Notion, Drive, or Mail) unless explicitly instructed by the user.`;
 
-function skillDoc(name: string, description: string, body: string, opts?: { confidential?: boolean; attribution?: string }): string {
-  const safety = opts?.confidential ? `${SAFETY_RULES}\n${CONFIDENTIALITY_RULE}` : SAFETY_RULES;
+const SECURITY_DEFENSE_RULE = `- Defensive authorization & responsible handling: restrict all security audits, threat modeling, and hardening strictly to codebases, infrastructure, and environments the user explicitly owns or has written authorization to assess. Never generate malware, unauthorized exploit payloads, or active attacks against third-party targets, and never echo raw secrets, private keys, or vulnerability findings to external services without explicit user approval.`;
+
+function skillDoc(
+  name: string,
+  description: string,
+  body: string,
+  opts?: { confidential?: boolean; security?: boolean; attribution?: string },
+): string {
+  const extra = [opts?.confidential ? CONFIDENTIALITY_RULE : '', opts?.security ? SECURITY_DEFENSE_RULE : ''].filter(Boolean).join('\n');
+  const safety = extra ? `${SAFETY_RULES}\n${extra}` : SAFETY_RULES;
   const footer = opts?.attribution ? `\n\n---\n_${opts.attribution}_` : '';
   return `---\nname: ${name}\ndescription: ${description}\n---\n\n${body.trim()}\n\n${safety}${footer}\n`;
 }
@@ -1182,6 +1190,175 @@ Keep editable source scenes separate from exported game deliveries, and always v
 ## 3. Lint, Simulation & Timing Closure
 - Run strict RTL linting (e.g., \`verilator --lint-only -Wall\`) and resolve width-truncation, undriven-net, and sensitivity warnings before synthesis.
 - Build self-checking testbenches with reference scoreboards covering reset recovery, boundary values, back-to-back transactions, stalls/backpressure, and error injection; verify timing constraints (SDC/XDC), setup/hold slack, and resource utilization (LUT/FF/BRAM/DSP) before generating bitstreams.`,
+  ),
+
+  // === Kit 12: Cybersecurity & AppSec ===
+  'threat-modeling': skillDoc(
+    'threat-modeling',
+    'Map system trust boundaries, data flows, and STRIDE threats (including auth bypass, SSRF, and AI prompt/tool injection) with risk-ranked mitigations and verification checks before shipping.',
+    `# Threat Modeling & Attack-Surface Review
+
+## 1. Scope, Assets & Trust Boundaries
+- Enumerate the exact assets to protect (credentials, tokens, PII, tenant data, signing keys, execution privileges), entry points (APIs, webhooks, uploads, CLIs, MCP/tool inputs), and actors (anonymous user, authenticated tenant, admin, compromised dependency, untrusted external content).
+- Draw a concise Data Flow Diagram (DFD) in Markdown or Mermaid showing every process, data store, external entity, and explicit **trust boundary** crossing.
+- State security assumptions and out-of-scope items explicitly so hidden assumptions are surfaced early.
+
+## 2. STRIDE & Modern Abuse-Case Analysis
+Walk every trust-boundary crossing through STRIDE plus AI/agent boundaries when applicable:
+- **Spoofing**: forged identities, weak session binding, OAuth mix-up, unverified webhooks.
+- **Tampering**: parameter/body manipulation, path/symlink substitution, unsigned artifacts, race conditions (TOCTOU).
+- **Repudiation**: missing audit trails on sensitive mutations, spoofable log entries, unattributed actions.
+- **Information Disclosure**: cross-tenant data leaks (IDOR/BOLA), verbose error traces, secret exposure in logs/args/UI, SSRF to internal metadata/loopback services.
+- **Denial of Service**: unbounded payloads, regex backtracking (ReDoS), missing rate limits/timeouts, zip/XML bombs.
+- **Elevation of Privilege**: broken RBAC/ABAC, confused-deputy tool calls, sandbox escapes, untrusted data steering agent/tool execution (prompt injection).
+
+## 3. Risk Ranking & Verifiable Mitigations
+- Rank threats by **Severity (Critical / High / Medium / Low)** based on realistic exploitability and blast radius, citing exact components or \`file:line\` locations.
+- For each Critical and High threat, specify a concrete architectural control (prefer fail-closed defaults, allowlists, and defense in depth) AND a concrete negative security test or invariant check that proves the control holds before release.`,
+    { security: true, attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
+  ),
+
+  'appsec-audit': skillDoc(
+    'appsec-audit',
+    'White-box OWASP/ASVS application security audit covering access control, injection, SSRF, path/symlink traversal, auth/session/OAuth flaws, crypto hygiene, and severity-ranked file:line fixes.',
+    `# Application Security & OWASP Audit
+
+## 1. Systematic White-Box Audit Checklist
+Inspect source code, routes, middleware, and configuration across core OWASP Top 10 / ASVS / API Security categories:
+- **Access Control & Multi-Tenancy**: verify authentication AND object-level/function-level authorization on every route and RPC handler; check for IDOR/BOLA, mass assignment, missing CSRF/Origin checks, and privilege escalation paths.
+- **Injection & Encoding**: audit SQL/NoSQL queries (parameterized only), OS command execution (direct argv exec, never interpolated shell strings), template rendering, HTML/DOM sinks (XSS), and single-pass sanitization bugs (ensure global escaping rather than first-match string replacement).
+- **SSRF, Path & Symlink Safety**: check outbound URL fetches for scheme/host/IP allowlists, DNS rebinding/redirect pinning, and loopback/private-range blocks; verify filesystem operations against path traversal, symlink escapes, and TOCTOU races.
+- **Auth, Session & OAuth**: inspect password hashing (Argon2id/scrypt/bcrypt), constant-time secret/token comparison, JWT algorithm/audience/issuer validation, cookie flags (\`HttpOnly\`, \`Secure\`, \`SameSite\`), PKCE S256, and OAuth state/nonce replay protection.
+- **Cryptography & Headers**: flag hardcoded keys, weak hashes (MD5/SHA-1 for security), predictable RNGs, ECB/static IVs, overly permissive CORS (\`*\` with credentials), and missing CSP/HSTS/frame-ancestors protections.
+
+## 2. Evidence-Backed Findings Report
+- Group findings into **Critical**, **High**, **Medium**, **Low**, and **Hardening Notes** (zero speculative filler).
+- For every finding, provide:
+  - Exact \`file:line\` reference and CWE category
+  - Concrete preconditions and step-by-step defensive impact trace (no weaponized external attack tooling)
+  - Minimal-diff secure code fix
+  - Targeted regression test verifying both the blocked attack vector and valid behavior
+- If no Critical or High issues are found in the reviewed scope, state **"No Critical or High findings in audited scope"** and list exact files checked plus any unreviewed areas.`,
+    { security: true, attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
+  ),
+
+  'supply-chain-secret-audit': skillDoc(
+    'supply-chain-secret-audit',
+    'Audit dependency lockfiles, CVE reachability, SBOMs, CI/GitHub Actions pinning, and leaked credential hygiene with safe masked reporting and rotate-first remediation.',
+    `# Supply-Chain, SBOM & Secret Hygiene Audit
+
+## 1. Secret & Credential Hygiene (Mask Everything)
+- Scan working trees, config files, CI workflows, environment templates, and container build args for accidentally committed API keys, private keys, OAuth tokens, or inline database passwords.
+- **Never print raw secret values** in reports, commits, or chat messages—report only \`file:line\`, credential type, and a short masked fingerprint (for example first 4 characters plus length).
+- When a real credential is found in git history or a shared repo, prescribe **rotate and revoke immediately** first, then remove from tracked files, update \`.gitignore\`, and plan history scrubbing separately.
+- When the user has saved the optional offline fixed command \`check-security-hygiene\` (\`node .relay-scripts/check-security-hygiene.mjs\`), suggest running it for deterministic offline checks of secret patterns, \`.gitignore\` gaps, CI pinning, and manifest hygiene.
+
+## 2. Dependency, Lockfile & CVE Reachability Triage
+- Verify reproducible lockfiles exist and match manifests; flag floating ranges (\`*\`, \`latest\`), unencrypted registry/package links, unexpected git URLs, typosquatted package names, and suspicious install lifecycle scripts.
+- For vulnerability scan results (from \`osv-scanner\`, \`trivy\`, \`syft\`, or Socket alerts), triage by **actual reachability**: distinguish directly reachable runtime code paths from dev/build-only or unreachable transitive warnings, and prioritize minimal safe upgrades or overrides with regression tests.
+
+## 3. CI/CD & Artifact Provenance
+- Check CI workflows (such as GitHub Actions) for least-privilege \`permissions:\` blocks (never \`write-all\`), third-party actions pinned to full 40-character commit SHAs, untrusted PR trigger isolation (avoid running privileged secrets on untrusted fork code), and pinned container base images (avoid mutable \`:latest\` tags).`,
+    { security: true, attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
+  ),
+
+  'security-incident-response': skillDoc(
+    'security-incident-response',
+    'Defensive NIST PICERL security incident response: preserve evidence, correlate UTC IoC timelines, scope identity/data blast radius, rotate compromised secrets, and draft outbox-gated advisories.',
+    `# Security Incident Response & Containment
+
+## 1. Preparation & Evidence Preservation
+- Before restarting compromised services or deleting artifacts, advise preserving volatile evidence and immutable audit logs (UTC timestamps, request IDs, auth logs, process/container metadata, and hashes of suspicious artifacts).
+- Separate **confirmed facts** (with exact log/source pointers) from **hypotheses** (labeled High / Medium / Low confidence) throughout the investigation.
+
+## 2. Identification, Blast-Radius Scoping & Containment
+- Build a chronological **UTC timeline** correlating initial access indicators (IoCs), affected identities/service accounts, API keys/tokens, hosts/containers, and impacted data classes (PII, credentials, financial/source records).
+- Prioritize reversible, high-leverage containment actions for explicit human execution:
+  1. Revoke compromised sessions, OAuth grants, API keys, and signing credentials (rotate downstream secrets in dependency order).
+  2. Isolate affected workloads, block malicious egress/ingress rules, or disable compromised endpoints/feature flags.
+  3. Confirm no persistence mechanisms remain (scheduled jobs, SSH keys, rogue IAM roles, webhook endpoints, OAuth apps, CI tokens).
+
+## 3. Eradication, Recovery & Outbox-Gated Communications
+- Verify root-cause patches and fresh integrity checks before restoring traffic; elevate monitoring/alerting on related IoCs during recovery.
+- Draft stakeholder updates, customer security advisories, or regulatory breach-notice templates clearly marking placeholders and legal-review gates—keep all external emails or chat posts strictly **outbox-gated** and never auto-send.
+- Conclude with a blameless post-incident review listing concrete **Prevent / Detect / Contain** engineering actions with owners and verification tests.`,
+    { security: true, attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
+  ),
+
+  'cloud-iac-hardening': skillDoc(
+    'cloud-iac-hardening',
+    'Audit Terraform/OpenTofu, Kubernetes, Dockerfiles, reverse proxies, and IAM policies for least-privilege access, non-root hardened containers, network exposure, TLS, and secret isolation.',
+    `# Cloud, Container & IaC Hardening
+
+## 1. Identity, Access & Secret Isolation
+- Audit IAM policies, service accounts, and Kubernetes RBAC for least privilege: flag wildcard actions/resources (\`*:*\`), long-lived static credentials where workload identity/OIDC federation is available, and cross-account trust policies lacking external IDs or condition keys.
+- Ensure secrets are never hardcoded in Terraform variables, \`terraform.tfstate\`, Docker \`ENV\`/\`ARG\` layers, or plaintext Kubernetes \`ConfigMap\` manifests; require dedicated secret managers and encrypted state backends.
+
+## 2. Network Exposure, TLS & Storage Security
+- Inspect security groups, firewall rules, reverse proxies, and ingress configs for unintended public exposure (for example management ports open to \`0.0.0.0/0\`), missing TLS 1.2+/1.3 enforcement, permissive CORS, or missing egress controls.
+- Verify object storage buckets, databases, and queues disable public read/write access by default, enforce encryption in transit and at rest, and enable access/audit logging with retention policies.
+
+## 3. Container & Runtime Hardening
+- Audit Dockerfiles and Kubernetes pod specs for minimal pinned base images (digest-pinned or hardened distroless/Wolfi images), explicit non-root \`USER\` / \`runAsNonRoot: true\`, \`readOnlyRootFilesystem: true\`, \`allowPrivilegeEscalation: false\`, dropped Linux capabilities (\`drop: ["ALL"]\`), no \`privileged: true\`, and bounded CPU/memory limits.
+- Deliver severity-ranked findings with exact \`file:line\` locations, minimal-diff hardened config snippets, and read-only validation commands (such as \`trivy config\` or \`terraform plan\`); never apply live cloud infrastructure changes without explicit user approval.`,
+    { security: true, attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
+  ),
+
+  'llm-agent-security': skillDoc(
+    'llm-agent-security',
+    'Audit LLM apps and AI agents against OWASP LLM/Agentic risks: prompt/indirect injection boundaries, MCP & tool least privilege, confused-deputy guards, memory/RAG tenant isolation, and authorized red-team eval gates.',
+    `# LLM & AI Agent Security Audit
+
+## 1. Prompt Injection & Instruction/Data Separation
+- Map every untrusted input path entering model prompts—user text, RAG chunks, web pages, emails, issue/PR bodies, file attachments, webhook payloads, and MCP tool outputs—and verify explicit data-vs-instruction boundaries (structured quoting, escaping, or delimiter isolation).
+- Audit indirect prompt-injection blast radius: assume an adversary controls external content the model reads and trace whether that content can steer tool arguments, exfiltrate private context via markdown images/links, or override system policies.
+- Validate and sanitize model outputs before passing them to downstream sinks (HTML rendering, SQL, shell/process execution, file paths, or outbound HTTP requests).
+
+## 2. Tool, MCP & Confused-Deputy Boundaries
+- Audit every tool and MCP server exposed to an agent for **least privilege**: separate read-only tools from state-mutating or external-communication tools, and enforce explicit human confirmation (approval or outbox gates) before side effects.
+- Verify OAuth and credential isolation: confirm tokens are scoped per server/audience, never passed through to third-party endpoints, and never injected into model prompts, logs, or command-line arguments.
+- Check agent sandboxes, browser/fetch SSRF defenses (blocking loopback/private metadata ranges and unpinned redirects), and autonomous loop/recursion/budget caps to prevent runaway spend or denial of service.
+
+## 3. Memory, RAG Isolation & Supply-Chain Integrity
+- Verify tenant and permission ACLs on RAG vector stores, long-term memory, and conversation caches so one user or lower-privilege task cannot retrieve secrets or records belonging to another.
+- Audit AI supply-chain components: prefer safe model serialization formats (Safetensors over arbitrary pickle checkpoints), pin agent skills/MCP servers to audited snapshots without silent auto-upgrades, and gate prompt/model changes with authorized offline security evaluation suites (such as \`promptfoo\` or \`garak\` against your own endpoints).`,
+    { security: true, attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
+  ),
+
+  'vuln-triage-remediation': skillDoc(
+    'vuln-triage-remediation',
+    'Triage SARIF/SAST/SCA scan results, pentest findings, and bug-bounty/VDP reports: eliminate false positives, confirm reachability, rank by CVSS and blast radius, ship minimal-diff fixes with regression tests, and draft coordinated advisories.',
+    `# Vulnerability, Pentest & SARIF Triage
+
+## 1. Deduplication & Reachability Verification
+- Ingest scanner outputs (SARIF, Semgrep, Trivy, OSV-Scanner, CodeQL), authorized pentest reports, or VDP/bug-bounty submissions, and group duplicate findings by root cause (\`file:line\`, CWE, or vulnerable package).
+- Verify each finding against actual code and runtime configuration: clearly classify as **Confirmed Reachable**, **Defense-in-Depth / Hardening**, **Mitigated by Upstream Control** (cite the exact guard), or **False Positive** (explain why). Never dismiss a finding without inspecting the exact code path.
+
+## 2. Severity & Prioritization
+- Score confirmed issues using **CVSS v3.1/v4.0** fundamentals plus real deployment context (internet-exposed vs internal, auth required, data sensitivity, exploitability preconditions) to produce a crisp **P0 / P1 / P2 / P3** remediation queue.
+
+## 3. Minimal-Diff Remediation, Regression Tests & Advisories
+- For each prioritized issue, deliver a minimal-diff fix targeting the root cause (not brittle blocklists) paired with an automated negative security regression test that fails before the fix and passes after.
+- When external disclosure is needed, draft a coordinated **GHSA / CVE / release advisory** (affected versions, patched version, workaround, credit placeholder, and verification steps)—never publish or send advisories without explicit human approval.`,
+    { security: true, attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
+  ),
+
+  'security-compliance-evidence': skillDoc(
+    'security-compliance-evidence',
+    'Map verified code, IaC, and operational controls to SOC 2, ISO 27001, and NIST CSF 2.0, answer customer security questionnaires strictly from workspace evidence, and produce prioritized audit gap plans.',
+    `# Security Compliance, Audit Readiness & Questionnaires
+
+## 1. Evidence-Only Control Mapping
+- Map security controls to the user's target framework (**SOC 2 Trust Services Criteria**, **ISO/IEC 27001 Annex A**, **NIST CSF 2.0**, or **PCI-DSS**) strictly from controls verified directly in workspace code, IaC, CI workflows, or policy docs.
+- For every mapped control, cite the exact **artifact pointer** (\`file:line\`, config key, test name, or CI check). Never claim a control is implemented unless direct evidence was inspected in this run.
+
+## 2. Customer Security Questionnaires (SIG / CAIQ / Vendor Reviews)
+- Answer each questionnaire item concisely and accurately with **Status (Implemented / Partial / Planned / Not Applicable)**, **Evidence Pointer**, and **Customer-Safe Explanation**.
+- Flag ambiguous, organizational, or unverified questions as **Needs Human Owner Confirmation** (for example legal entity details, penetration-test dates, insurance coverage, or physical office controls) rather than guessing.
+
+## 3. Audit Gap & Readiness Plan
+- Summarize missing controls or evidence gaps in a severity-ranked remediation table (**Control ID | Gap | Concrete Engineering or Policy Fix | Evidence to Capture | Owner**), distinguishing quick configuration/evidence wins from longer architectural changes.`,
+    { security: true, attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
   ),
 };
 

@@ -58,6 +58,10 @@ export const APP_SERVERS = {
   framer: 'https://mcp.framer.com/mcp',
   honeycomb: 'https://mcp.honeycomb.io/mcp',
   netlify: 'https://netlify-mcp.netlify.app/mcp',
+  socket: 'https://mcp.socket.dev/',
+  'cloudflare-radar': 'https://radar.mcp.cloudflare.com/mcp',
+  'cloudflare-auditlogs': 'https://auditlogs.mcp.cloudflare.com/mcp',
+  chainguard: 'https://apk.cgr.dev/mcp',
 } as const;
 
 /** Recognize the official Slack host even when a user types a different path or adds a trailing slash. */
