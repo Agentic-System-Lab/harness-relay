@@ -282,6 +282,13 @@ export interface AgentConfig {
    * Absent means inherit the conversation's permission.
    */
   permission?: Permission;
+  /**
+   * For a project requirements-clarification (`taskRole: 'discovery'`) chat's default lead member:
+   * `true` means this member automatically follows `settings.lead` (provider, model, effort, account)
+   * when the user switches the lead member in Settings; `false` means the user explicitly customized
+   * this chat's member in Team settings and pinned it.
+   */
+  followsLead?: boolean;
 }
 
 // --- A member's own limits: what one turn (or session) of its CLI may spend --------------------

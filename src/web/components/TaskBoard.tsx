@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  PROJECT_BRIEF_FILENAME,
   TASK_CARD_STATUSES,
   TASK_LIMITS,
   isFolderAttachment,
@@ -53,6 +54,7 @@ import { ProjectSectionNav } from './ProjectSectionNav';
 import { PendingProjectMessages } from './PendingProjectMessages';
 import { ProjectAdjustments, ProjectAdjustmentToggle } from './ProjectAdjustments';
 import { ProjectFolderDialog, ProjectSettingsDrawer } from './TaskDialogs';
+import { ProjectBriefViewerDialog } from './ProjectBriefDialog';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
@@ -186,6 +188,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   const [error, setError] = useState('');
   /** The project's Files panel, and the dialog that sets an older project's folder. */
   const [files, setFiles] = useState(false);
+  const [viewingBriefId, setViewingBriefId] = useState<string | null>(null);
   const [settingRoot, setSettingRoot] = useState(false);
   const [addingCard, setAddingCard] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(Boolean(adjustments));
@@ -205,6 +208,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     clearTimeout(highlightTimer.current);
     setHighlightedCardId(null);
     setJumpTarget(null);
+    setViewingBriefId(null);
     return () => clearTimeout(highlightTimer.current);
   }, [id]);
   const jumpToCard = useCallback((cardId: string) => {
@@ -462,7 +466,12 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               <div className="task-goal-files">
                 {board.goalAttachments.map((file) => {
                   const folder = isFolderAttachment(file);
-                  const label = folder ? t.message.downloadFolder(file.name) : t.message.download(file.name);
+                  const isBrief = !folder && file.name === PROJECT_BRIEF_FILENAME;
+                  const label = isBrief
+                    ? k.discovery.briefViewAction
+                    : folder
+                      ? t.message.downloadFolder(file.name)
+                      : t.message.download(file.name);
                   return (
                     <button
                       type="button"
@@ -471,6 +480,10 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                       aria-label={label}
                       title={label}
                       onClick={async () => {
+                        if (isBrief) {
+                          setViewingBriefId(file.id);
+                          return;
+                        }
                         try {
                           const blob = await api.goalAttachment(id, file.id);
                           const link = document.createElement('a');
@@ -484,7 +497,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                       }}
                     >
                       {folder ? <FolderIcon size={14} /> : <PaperclipIcon size={14} />}
-                      <span className="ellipsis">{file.name}</span>
+                      <span className="ellipsis">{isBrief ? k.discovery.briefChip : file.name}</span>
                       <span className="muted">{formatBytes(file.size)}</span>
                     </button>
                   );
@@ -676,6 +689,9 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
         </div>
       </div>
       <ProjectSectionNav id={id} page={pageRef} start={section} />
+      {viewingBriefId && (
+        <ProjectBriefViewerDialog groupId={id} groupName={board.name} fileId={viewingBriefId} onClose={() => setViewingBriefId(null)} />
+      )}
     </>
   );
 }

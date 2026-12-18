@@ -1079,6 +1079,8 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE conversation_groups ADD COLUMN task_lead_review INTEGER NOT NULL DEFAULT 0;`,
   // 81: special role of a conversation inside a project (`conversations.task_role`, e.g. 'discovery' for clarification chats).
   `ALTER TABLE conversations ADD COLUMN task_role TEXT;`,
+  // 82: whether a discovery chat's default lead member automatically follows `settings.lead` (`conversation_agents.follows_lead`, 1/0/NULL).
+  `ALTER TABLE conversation_agents ADD COLUMN follows_lead INTEGER;`,
 ];
 
 /**

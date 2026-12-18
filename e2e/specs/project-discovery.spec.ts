@@ -52,15 +52,52 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
 
   const goalBox = dialog.getByRole('textbox', { name: en.taskGroup.discovery.goalLabel });
   await expect(goalBox).toHaveValue(/Build an internal dashboard \(clarified scope/, { timeout: TURN_MS });
+
+  // Defaults to formatted Preview (no raw Markdown `#` syntax in a textbox) so non-Markdown users read cleanly.
+  const preview = dialog.getByRole('region', { name: en.taskGroup.discovery.briefLabel });
+  await expect(preview.getByRole('heading', { name: 'Requirements Brief', exact: true })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: en.taskGroup.discovery.briefPreview })).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog.getByRole('textbox', { name: en.taskGroup.discovery.briefLabel })).toHaveCount(0);
+
+  // Brief dialog stays clean with >= 44px touch targets at 320px and 390px narrow widths.
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 740 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+    expect(overflow).toBe(false);
+    const editBox = await dialog.getByRole('button', { name: en.taskGroup.discovery.briefEdit }).boundingBox();
+    expect(editBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // One-click Remove + Undo works without ever entering raw edit mode.
+  await dialog.getByRole('button', { name: en.taskGroup.discovery.briefRemove }).click();
+  await expect(dialog).toContainText(en.taskGroup.discovery.briefEmpty);
+  await dialog.getByRole('button', { name: en.taskGroup.discovery.briefUndoRemove }).click();
+  await expect(preview.getByRole('heading', { name: 'Requirements Brief', exact: true })).toBeVisible();
+
+  // Switching to Edit reveals the plain-language formatting toolbar and editable textarea; switching back previews again.
+  await dialog.getByRole('button', { name: en.taskGroup.discovery.briefEdit }).click();
+  await expect(dialog.getByRole('toolbar', { name: en.taskGroup.discovery.briefFormatLabel })).toBeVisible();
   const briefBox = dialog.getByRole('textbox', { name: en.taskGroup.discovery.briefLabel });
   await expect(briefBox).toHaveValue(/# Requirements Brief/);
+  await dialog.getByRole('button', { name: en.taskGroup.discovery.briefPreview }).click();
+  await expect(preview.getByRole('heading', { name: 'Requirements Brief', exact: true })).toBeVisible();
 
-  // User explicitly confirms Save & plan tasks -> opens the project board with updated goal, brief attachment, and PlanCard.
+  // User explicitly confirms Save & plan tasks -> opens the project board with updated goal, friendly brief chip, and PlanCard.
   await dialog.getByRole('button', { name: en.taskGroup.discovery.saveAndPlan }).click();
   await expect(page).toHaveURL(/#\/task\/[^/]+$/, { timeout: TURN_MS });
   await expect(page.getByRole('heading', { level: 1, name: 'Discovery app' })).toBeVisible();
   await expect(page.locator('.task-goal-text')).toContainText('clarified scope & acceptance criteria');
-  await expect(page.locator('.task-goal-files')).toContainText('project-brief.md');
+  const briefChip = page.locator('.task-goal-files').getByRole('button', { name: en.taskGroup.discovery.briefViewAction });
+  await expect(briefChip).toContainText(en.taskGroup.discovery.briefChip);
+
+  // Clicking the brief chip opens a formatted reader dialog (with Download file) instead of forcing a raw .md download.
+  await briefChip.click();
+  const viewer = page.getByRole('dialog');
+  await expect(viewer.getByRole('heading', { name: 'Requirements Brief', exact: true })).toBeVisible();
+  await expect(viewer.getByRole('button', { name: en.taskGroup.discovery.briefDownload })).toBeVisible();
+  await viewer.locator('.relay-dialog-primary').click();
+  await expect(viewer).toHaveCount(0);
 
   const plan = page.getByRole('region', { name: en.taskGroup.plan.title });
   await expect(plan).toContainText('The fake lead agent splits the work', { timeout: TURN_MS });
@@ -136,7 +173,7 @@ test('Brief synthesis failure offers Try again and Fill in myself manual fallbac
 
   await expect(page).toHaveURL(new RegExp(`#/task/${group.id}$`), { timeout: TURN_MS });
   await expect(page.locator('.task-goal-text')).toContainText('Build a standalone CLI tool with JSON output');
-  await expect(page.locator('.task-goal-files')).toContainText('project-brief.md');
+  await expect(page.locator('.task-goal-files')).toContainText(en.taskGroup.discovery.briefChip);
   const briefRes = await relay.api<{ brief: string }>(`/api/groups/${group.id}/task/brief`);
   expect(briefRes.brief).toContain('Zero runtime dependencies');
 });

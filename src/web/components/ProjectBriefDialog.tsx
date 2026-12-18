@@ -1,16 +1,22 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { PROJECT_BRIEF_LIMITS, TASK_LIMITS, type ConversationGroup } from '../../shared/types';
+import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { PROJECT_BRIEF_FILENAME, PROJECT_BRIEF_LIMITS, TASK_LIMITS, type ConversationGroup } from '../../shared/types';
 import { api } from '../api';
 import { navigate } from '../App';
+import { applyBriefFormat, type BriefFormatKind } from '../briefFormat';
 import { useT } from '../i18n';
 import { DialogShell } from './DialogShell';
+import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import '../taskBoard.css';
 
+const Markdown = lazy(() => import('./Markdown').then((m) => ({ default: m.Markdown })));
+
 /**
  * Dialog opened from a project's clarification (discovery) chat when the user is ready to finalize
- * the refined project goal and lossless Markdown brief (`project-brief.md`) and optionally trigger
- * task planning. Synthesis is strictly read-only; nothing is saved until the user explicitly confirms.
+ * the refined project goal and detailed requirements brief (`project-brief.md`) and optionally
+ * trigger task planning. Shows the brief as a clean formatted document by default so users who do
+ * not know Markdown never have to read raw syntax, with an optional plain-language Edit mode and
+ * formatting toolbar. Synthesis is strictly read-only; nothing is saved until the user confirms.
  */
 export function ProjectBriefDialog({
   group,
@@ -35,6 +41,8 @@ export function ProjectBriefDialog({
   const [brief, setBrief] = useState('');
   const [initialGoal, setInitialGoal] = useState(group.task?.goal ?? '');
   const [initialBrief, setInitialBrief] = useState('');
+  const [briefMode, setBriefMode] = useState<'preview' | 'edit'>('preview');
+  const [removedBrief, setRemovedBrief] = useState<string | null>(null);
   const [planAfter, setPlanAfter] = useState(true);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -42,6 +50,7 @@ export function ProjectBriefDialog({
   const abortRef = useRef<AbortController | null>(null);
   const reqIdRef = useRef(0);
   const mountedRef = useRef(true);
+  const briefRef = useRef<HTMLTextAreaElement | null>(null);
   const dRef = useRef(d);
   dRef.current = d;
 
@@ -52,6 +61,7 @@ export function ProjectBriefDialog({
     const req = ++reqIdRef.current;
     setPhase('synthesizing');
     setError('');
+    setRemovedBrief(null);
     api
       .synthesizeProjectBrief(group.id, convId, ac.signal)
       .then((draft) => {
@@ -61,6 +71,7 @@ export function ProjectBriefDialog({
         setSummary(draft.summary);
         setInitialGoal(draft.goal);
         setInitialBrief(draft.brief);
+        setBriefMode(draft.brief.trim() ? 'preview' : 'edit');
         setPhase('ready');
       })
       .catch((e: Error) => {
@@ -84,6 +95,7 @@ export function ProjectBriefDialog({
     abortRef.current?.abort();
     const req = ++reqIdRef.current;
     setError('');
+    setRemovedBrief(null);
     const currentBrief = await api
       .projectBrief(group.id)
       .then((r) => r.brief)
@@ -95,7 +107,32 @@ export function ProjectBriefDialog({
     setInitialGoal(currentGoal);
     setInitialBrief(currentBrief);
     setSummary('');
+    setBriefMode('edit');
     setPhase('ready');
+  };
+
+  const applyFormat = (kind: BriefFormatKind) => {
+    const el = briefRef.current;
+    const start = el?.selectionStart ?? brief.length;
+    const end = el?.selectionEnd ?? brief.length;
+    const placeholder =
+      kind === 'heading'
+        ? d.briefFormat.headingPlaceholder
+        : kind === 'bold'
+          ? d.briefFormat.boldPlaceholder
+          : kind === 'bullet'
+            ? d.briefFormat.bulletPlaceholder
+            : d.briefFormat.numberedPlaceholder;
+    const next = applyBriefFormat(brief, start, end, kind, placeholder);
+    setBrief(next.text);
+    setRemovedBrief(null);
+    setError('');
+    requestAnimationFrame(() => {
+      const box = briefRef.current;
+      if (!box) return;
+      box.focus();
+      box.setSelectionRange(next.selectionStart, next.selectionEnd);
+    });
   };
 
   const trimmedGoal = goal.trim();
@@ -221,25 +258,121 @@ export function ProjectBriefDialog({
             )}
           </div>
           <div className="task-dialog-field">
-            <label className="task-dialog-label" htmlFor={briefId}>
-              {d.briefLabel}
-            </label>
+            <div className="project-brief-head">
+              <label className="task-dialog-label" htmlFor={briefMode === 'edit' ? briefId : undefined}>
+                {d.briefLabel}
+              </label>
+              <div className="project-brief-controls">
+                <div className="skill-preview-modes" role="group" aria-label={d.briefViewMode}>
+                  <button
+                    type="button"
+                    className={`ghost small-button${briefMode === 'preview' ? ' on' : ''}`}
+                    aria-pressed={briefMode === 'preview'}
+                    disabled={saving}
+                    onClick={() => setBriefMode('preview')}
+                  >
+                    {d.briefPreview}
+                  </button>
+                  <button
+                    type="button"
+                    className={`ghost small-button${briefMode === 'edit' ? ' on' : ''}`}
+                    aria-pressed={briefMode === 'edit'}
+                    disabled={saving}
+                    onClick={() => setBriefMode('edit')}
+                  >
+                    {d.briefEdit}
+                  </button>
+                </div>
+                {trimmedBrief && (
+                  <button
+                    type="button"
+                    className="ghost small-button"
+                    disabled={saving}
+                    onClick={() => {
+                      setRemovedBrief(brief);
+                      setBrief('');
+                      setBriefMode('preview');
+                      setError('');
+                    }}
+                  >
+                    {d.briefRemove}
+                  </button>
+                )}
+              </div>
+            </div>
             <span className="muted small" id={briefId + '-help'}>
               {d.briefHelp}
             </span>
-            <textarea
-              id={briefId}
-              rows={8}
-              value={brief}
-              maxLength={PROJECT_BRIEF_LIMITS.briefChars}
-              aria-describedby={briefTooLong ? `${briefId}-help ${briefId}-error` : `${briefId}-help`}
-              aria-invalid={briefTooLong || undefined}
-              disabled={saving}
-              onChange={(e) => {
-                setBrief(e.target.value);
-                setError('');
-              }}
-            />
+            {briefMode === 'preview' ? (
+              trimmedBrief ? (
+                <div className="project-brief-preview" role="region" aria-label={d.briefLabel} aria-describedby={briefId + '-help'}>
+                  <Suspense fallback={<Loading />}>
+                    <Markdown text={brief} />
+                  </Suspense>
+                </div>
+              ) : (
+                <div className="project-brief-empty" role="region" aria-label={d.briefLabel}>
+                  <p className="muted small">{d.briefEmpty}</p>
+                  <div className="project-brief-empty-actions">
+                    {removedBrief && (
+                      <button
+                        type="button"
+                        className="ghost small-button"
+                        disabled={saving}
+                        onClick={() => {
+                          setBrief(removedBrief);
+                          setRemovedBrief(null);
+                          setBriefMode('preview');
+                        }}
+                      >
+                        {d.briefUndoRemove}
+                      </button>
+                    )}
+                    <button type="button" className="ghost small-button" disabled={saving} onClick={() => setBriefMode('edit')}>
+                      {d.briefWrite}
+                    </button>
+                  </div>
+                </div>
+              )
+            ) : (
+              <div className="project-brief-edit-wrap">
+                <div className="project-brief-toolbar" role="toolbar" aria-label={d.briefFormatLabel}>
+                  <button type="button" className="ghost small-button" disabled={saving} onClick={() => applyFormat('heading')}>
+                    {d.briefFormat.heading}
+                  </button>
+                  <button type="button" className="ghost small-button" disabled={saving} onClick={() => applyFormat('bold')}>
+                    <strong>{d.briefFormat.bold}</strong>
+                  </button>
+                  <button type="button" className="ghost small-button" disabled={saving} onClick={() => applyFormat('bullet')}>
+                    {d.briefFormat.bullet}
+                  </button>
+                  <button type="button" className="ghost small-button" disabled={saving} onClick={() => applyFormat('numbered')}>
+                    {d.briefFormat.numbered}
+                  </button>
+                </div>
+                <span className="muted small" id={briefId + '-edit-hint'}>
+                  {d.briefEditHint}
+                </span>
+                <textarea
+                  ref={briefRef}
+                  id={briefId}
+                  className="project-brief-editor"
+                  rows={10}
+                  value={brief}
+                  maxLength={PROJECT_BRIEF_LIMITS.briefChars}
+                  aria-describedby={
+                    briefTooLong ? `${briefId}-help ${briefId}-edit-hint ${briefId}-error` : `${briefId}-help ${briefId}-edit-hint`
+                  }
+                  aria-invalid={briefTooLong || undefined}
+                  disabled={saving}
+                  onChange={(e) => {
+                    setBrief(e.target.value);
+                    setRemovedBrief(null);
+                    setError('');
+                  }}
+                />
+              </div>
+            )}
             {briefTooLong && (
               <p id={briefId + '-error'} className="group-error" role="alert">
                 {d.briefTooLong(PROJECT_BRIEF_LIMITS.briefChars)}
@@ -256,6 +389,87 @@ export function ProjectBriefDialog({
             </p>
           )}
         </>
+      )}
+    </DialogShell>
+  );
+}
+
+/** Read-only formatted viewer opened from the Project Board's requirements brief chip (with optional file download). */
+export function ProjectBriefViewerDialog({
+  groupId,
+  groupName,
+  fileId,
+  onClose,
+}: {
+  groupId: string;
+  groupName: string;
+  fileId: string;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const d = t.taskGroup.discovery;
+  const [brief, setBrief] = useState<string | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let alive = true;
+    setBrief(null);
+    setError('');
+    api
+      .projectBrief(groupId)
+      .then((res) => {
+        if (alive) setBrief(res.brief);
+      })
+      .catch((e: Error) => {
+        if (alive) setError(e.message);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [groupId]);
+
+  const download = async () => {
+    try {
+      const blob = await api.goalAttachment(groupId, fileId);
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = PROJECT_BRIEF_FILENAME;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30_000);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  return (
+    <DialogShell
+      title={d.briefViewerTitle(groupName)}
+      onClose={onClose}
+      portal
+      className="task-dialog project-brief-dialog"
+      footer={(close) => (
+        <>
+          <button type="button" className="ghost" onClick={() => void download()}>
+            {d.briefDownload}
+          </button>
+          <button type="button" className="primary relay-dialog-primary" data-autofocus onClick={close}>
+            {t.common.close}
+          </button>
+        </>
+      )}
+    >
+      {error && (
+        <p className="group-error" role="alert">
+          {error}
+        </p>
+      )}
+      {brief === null && !error && <Loading />}
+      {brief !== null && (
+        <div className="project-brief-preview project-brief-preview-tall" role="region" aria-label={d.briefChip}>
+          <Suspense fallback={<Loading />}>
+            <Markdown text={brief} />
+          </Suspense>
+        </div>
       )}
     </DialogShell>
   );

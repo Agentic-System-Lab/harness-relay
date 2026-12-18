@@ -2,7 +2,10 @@ import {
   PROJECT_BRIEF_FILENAME,
   PROJECT_BRIEF_LIMITS,
   TASK_LIMITS,
+  type AgentConfig,
   type ChatMessage,
+  type Conversation,
+  type LeadAgentSettings,
   type ProjectBriefDraft,
   type ProjectPlan,
 } from '../shared/types';
@@ -150,7 +153,7 @@ ${discussion}
 </discussion>
 
 Produce:
-1. "goal": A clear, self-contained, actionable project goal (at most ${TASK_LIMITS.goalChars} characters, ideally 2 to 6 crisp sentences) incorporating every confirmed decision, scope boundary, and acceptance criterion from the discussion. Every future task thread receives this goal directly in its context.
+1. "goal": A clear, self-contained, actionable project goal (at most ${TASK_LIMITS.goalChars} characters, ideally 2 to 6 crisp sentences) in plain text without Markdown syntax, incorporating every confirmed decision, scope boundary, and acceptance criterion from the discussion. Every future task thread receives this goal directly in its context.
 2. "brief": A complete, well-structured Markdown requirements brief (at most ${PROJECT_BRIEF_LIMITS.briefChars} characters) that will be saved as ${PROJECT_BRIEF_FILENAME} and shared with the task planner and every execution task so no details are lost. Include sections such as Scope, Non-goals, Key Decisions & Trade-offs, Constraints, and Acceptance Criteria (only sections supported by the discussion or existing goal — never invent unconfirmed facts). Leave "brief" as "" only if "goal" alone already captures every single detail with zero loss.
 3. "summary": One or two short sentences explaining what was clarified or updated compared to the initial goal (at most ${PROJECT_BRIEF_LIMITS.summaryChars} characters).
 - Write in the language the user used in the discussion and goal.
@@ -228,4 +231,72 @@ export function buildDiscoveryOpeningMessage(o: {
     );
   }
   return lines.join('\n');
+}
+
+const LEGACY_DISCOVERY_LEAD_NAMES = new Set(['Lead', 'Lead member', '首席成員']);
+
+/** Whether `conv`'s sole member tracks the configured global lead member (`settings.lead`). */
+export function tracksDiscoveryLead(conv: Pick<Conversation, 'taskRole' | 'agents'>): boolean {
+  if (conv.taskRole !== 'discovery' || conv.agents.length !== 1) return false;
+  const agent = conv.agents[0]!;
+  if (agent.followsLead === true) return true;
+  if (agent.followsLead === false) return false;
+  return LEGACY_DISCOVERY_LEAD_NAMES.has(agent.name);
+}
+
+/**
+ * Synchronizes a discovery chat's default lead member with the current global `lead` settings.
+ * Returns the updated `AgentConfig` when `provider`, `model`, `effort`, or `account` changed
+ * (dropping provider-specific `limits` when switching CLIs), or `undefined` when already in sync
+ * or not tracking `settings.lead`.
+ */
+export function syncedDiscoveryLeadAgent(
+  conv: Pick<Conversation, 'taskRole' | 'agents'>,
+  lead: Pick<LeadAgentSettings, 'provider' | 'model' | 'effort' | 'account'>,
+): AgentConfig | undefined {
+  if (!tracksDiscoveryLead(conv)) return undefined;
+  const current = conv.agents[0]!;
+  const nextModel = lead.model?.trim() || undefined;
+  const nextEffort = lead.effort?.trim() || undefined;
+  const nextAccount = lead.account?.trim() || undefined;
+  const providerChanged = current.provider !== lead.provider;
+  const configChanged =
+    providerChanged ||
+    (current.model ?? undefined) !== nextModel ||
+    (current.effort ?? undefined) !== nextEffort ||
+    (current.account ?? undefined) !== nextAccount;
+  if (!configChanged) return undefined;
+  const { model: _m, effort: _e, account: _a, limits, ...rest } = current;
+  return {
+    ...rest,
+    provider: lead.provider,
+    followsLead: true,
+    ...(nextModel ? { model: nextModel } : {}),
+    ...(nextEffort ? { effort: nextEffort } : {}),
+    ...(nextAccount ? { account: nextAccount } : {}),
+    ...(!providerChanged && limits ? { limits } : {}),
+  };
+}
+
+/**
+ * Preserves or clears `followsLead` when the user saves Team settings (`PATCH /api/conversations/:id`)
+ * on a discovery chat: keeping the lead member's identity/provider/model/effort/account unchanged keeps
+ * tracking `settings.lead`, while any manual customization pins the member (`followsLead: false`).
+ */
+export function applyDiscoveryLeadEdit(conv: Pick<Conversation, 'taskRole' | 'agents'>, nextAgents: readonly AgentConfig[]): AgentConfig[] {
+  if (conv.taskRole !== 'discovery' || nextAgents.length !== 1) return [...nextAgents];
+  const prev = conv.agents.length === 1 ? conv.agents[0] : undefined;
+  const next = nextAgents[0]!;
+  const wasTracking = tracksDiscoveryLead(conv);
+  const unchanged =
+    wasTracking &&
+    prev !== undefined &&
+    next.id === prev.id &&
+    next.name === prev.name &&
+    next.role === prev.role &&
+    next.provider === prev.provider &&
+    (next.model ?? undefined) === (prev.model ?? undefined) &&
+    (next.effort ?? undefined) === (prev.effort ?? undefined) &&
+    (next.account ?? undefined) === (prev.account ?? undefined);
+  return [{ ...next, followsLead: unchanged }];
 }

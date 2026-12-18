@@ -259,6 +259,7 @@ interface AgentRow {
   account: string | null;
   limits: string | null;
   permission: string | null;
+  follows_lead?: number | null;
 }
 
 interface MessageRow {
@@ -611,6 +612,8 @@ function toAgent(r: AgentRow): AgentConfig {
   if (limits) agent.limits = limits;
   const permission = PERMISSION_ORDER.find((p) => p === r.permission);
   if (permission) agent.permission = permission;
+  if (r.follows_lead === 1) agent.followsLead = true;
+  else if (r.follows_lead === 0) agent.followsLead = false;
   return agent;
 }
 
@@ -1824,7 +1827,7 @@ export class Store {
     const agents = (
       this.db
         .prepare(
-          'SELECT agent_id, name, provider, role, model, effort, tools, account, limits, permission FROM conversation_agents WHERE conversation_id = ? ORDER BY position',
+          'SELECT agent_id, name, provider, role, model, effort, tools, account, limits, permission, follows_lead FROM conversation_agents WHERE conversation_id = ? ORDER BY position',
         )
         .all(id) as unknown as AgentRow[]
     ).map(toAgent);
@@ -2234,8 +2237,8 @@ export class Store {
   private writeAgents(conv: Conversation): void {
     this.db.prepare('DELETE FROM conversation_agents WHERE conversation_id = ?').run(conv.id);
     const insert = this.db.prepare(
-      `INSERT INTO conversation_agents (conversation_id, agent_id, position, name, provider, role, model, effort, tools, account, limits, permission)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO conversation_agents (conversation_id, agent_id, position, name, provider, role, model, effort, tools, account, limits, permission, follows_lead)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     conv.agents.forEach((a, i) =>
       insert.run(
@@ -2251,6 +2254,7 @@ export class Store {
         a.account || null,
         limitsJson(a),
         nul(a.permission),
+        a.followsLead === undefined ? null : a.followsLead ? 1 : 0,
       ),
     );
   }
@@ -3597,6 +3601,19 @@ export class Store {
       if (role) cached.taskRole = role;
       else delete cached.taskRole;
     }
+  }
+
+  /** Conversation ids currently acting as project requirements-clarification (`discovery`) threads. */
+  discoveryIds(): string[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT c.id FROM conversations c
+           JOIN conversation_groups g ON g.id = c.group_id
+           WHERE g.task_since IS NOT NULL AND c.task_role = 'discovery'`,
+        )
+        .all() as { id: string }[]
+    ).map((r) => r.id);
   }
 
   /** What each of a project's tasks depends on: tasks of `ids` (the project's, in its order), in that order. */

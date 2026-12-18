@@ -307,6 +307,7 @@ src/
     stopMarks.ts           瀏覽器依對話記下使用者按的停止，按下送出之後才按了停止的訊息就不送出（它的檔案還在讀、請求還在做）
     meetingCapture.ts meetingCutter.ts meetingManager.ts meetingSetup.ts   會議筆記：錄下麥克風與電腦的聲音（MeetingCaptureSession）、在停頓處切段送去轉錄（PauseCutter）、跨對話錄音中的會議（meetingManager），以及何時預熱語音引擎
     notebook.ts            讀取 Jupyter notebook 來預覽：儲存格與輸出，圖片只用 notebook 自己的
+    briefFormat.ts         `ProjectBriefDialog` 友善排版工具列的純函式邏輯（`applyBriefFormat`）
     projectMessages.ts     看板的訊息：列、日期、寄件與收件對象，以及搜尋（messageRows、searchMessages）
     questionUsage.ts       問題用量明細的邏輯：一個問題已完成的階段，以及它們的 token 與費用各列
     connectors.ts          郵件與行事曆帳號表單的非 React 部分：各服務常用的伺服器、新帳號的 id、表單要儲存什麼
@@ -359,7 +360,7 @@ src/
                            AppPreview（對話旁的 app 預覽）、PreviewTerminal（容器預覽的終端機）、PreviewDockerDialog（為容器預覽安裝 Docker）、GitInstallDialog（需要 Git，以及安裝它）、
                            ConnectorsSettings（設定 → 工具 → 郵件與行事曆帳號）、ICloudCalendar（iCloud 行事曆的表單）、GithubConnectionRow、GoogleProjectConnection（常用 App 裡的 GitHub 與 Google 列）、PhoneLink（在其他裝置打開，附手機的狀態）、
                            MeetingPanel（對話旁的會議筆記：即時逐字稿、隨手筆記與錄音）、MeetingCard（對話裡的會議卡片）、GlobalMeetingStrip（在別的對話錄音中的會議）、
-                           ProjectMessages（看板的訊息、篩選與搜尋）、PendingProjectMessages（看板的待我處理）、ProjectSectionNav（專案頁的區段捷徑）、PlanThreadEditor（在方框裡修改 lead 規劃中的一個對話）、ProjectBriefDialog（檢視並儲存需求釐清對話整理出的目標與完整規格 project-brief.md）、
+                           ProjectMessages（看板的訊息、篩選與搜尋）、PendingProjectMessages（看板的待我處理）、ProjectSectionNav（專案頁的區段捷徑）、PlanThreadEditor（在方框裡修改 lead 規劃中的一個對話）、ProjectBriefDialog（預設以排版預覽檢視需求釐清整理出的目標與需求規格，並支援預覽／編輯切換與友善排版工具列，另附專案頁唯讀檢視用的 ProjectBriefViewerDialog）、
                            Highlight（在文字裡標出搜尋的字）、ScheduleTracking（自動任務追蹤的目標進行到哪裡：ScheduleProgress；它的 webhook：ScheduleHookPanel）、
                            WithheldEnvDialog（伺服器環境裡某個 CLI 不再拿到的金鑰，在新對話打開時說一次）、
                            BudgetFields（軟預算的欄位：費用與 token 上限，用在對話、團隊、專案與自動任務；BudgetBadge：標題旁的花費）、FocusDigest（重點閱讀的一輪摘要，src/web/focus.ts）、LimitsSettings（設定 → 進階 → 執行上限與環境參數）、

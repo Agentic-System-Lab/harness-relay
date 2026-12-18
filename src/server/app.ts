@@ -108,6 +108,7 @@ import {
   REVISE_REQUEST_MAX,
 } from '../shared/types';
 import { ADJUSTMENT_LIMIT } from './projectAdjustments';
+import { applyDiscoveryLeadEdit } from './projectDiscovery';
 import { plannedThreads } from './projectPlan';
 import { projectRoot } from './projectFolders';
 import { repoRoot } from './workspace';
@@ -2937,7 +2938,7 @@ export function createApp({
       conv.id,
       t().busySettings,
       async () => {
-        const agents = b.agents ? validateAgents(b.agents, getLimits().maxTeamAgents) : conv.agents;
+        const agents = b.agents ? applyDiscoveryLeadEdit(conv, validateAgents(b.agents, getLimits().maxTeamAgents)) : conv.agents;
         // After the agents: creating a missing working directory is a side effect.
         if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
         const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };

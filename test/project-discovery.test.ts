@@ -16,10 +16,13 @@ import {
   type TaskBoard,
 } from '../src/shared/types';
 import {
+  applyDiscoveryLeadEdit,
   buildDiscoveryOpeningMessage,
   buildProjectBriefPrompt,
   clarificationTranscript,
   decideProjectBrief,
+  syncedDiscoveryLeadAgent,
+  tracksDiscoveryLead,
 } from '../src/server/projectDiscovery';
 import { adjustmentContext, adjustmentPrompt, decideAdjustments } from '../src/server/projectAdjustments';
 
@@ -492,5 +495,124 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
 
     vi.spyOn(orchestrator, 'isRunning').mockReturnValueOnce(true);
     expect((await send('POST', `/api/groups/${g1.id}/task/clarify/synthesize`, { conversationId: 'c-empty' })).status).toBe(409);
+  });
+
+  it('tracks global lead member switches for discovery chats (resend, retry, legacy chats) while respecting manual Team settings overrides', async () => {
+    // Pure helper checks: followsLead, legacy Chinese/English names, provider-specific limits, and Team settings edits.
+    const legacyZh = {
+      taskRole: 'discovery' as const,
+      agents: [{ id: 'a1', name: '首席成員', provider: 'claude' as const, role: 'role', limits: { usd: 2 } }],
+    };
+    expect(tracksDiscoveryLead(legacyZh)).toBe(true);
+    const synced = syncedDiscoveryLeadAgent(legacyZh, { provider: 'codex', model: 'gpt-5', effort: 'high' });
+    expect(synced).toEqual({
+      id: 'a1',
+      name: '首席成員',
+      provider: 'codex',
+      role: 'role',
+      model: 'gpt-5',
+      effort: 'high',
+      followsLead: true,
+    });
+    expect(
+      syncedDiscoveryLeadAgent({ taskRole: 'discovery', agents: [synced!] }, { provider: 'codex', model: 'gpt-5', effort: 'high' }),
+    ).toBeUndefined();
+
+    // Unchanged member in Team settings keeps followsLead: true; customized provider pins followsLead: false.
+    const kept = applyDiscoveryLeadEdit({ taskRole: 'discovery', agents: [synced!] }, [
+      { id: 'a1', name: '首席成員', provider: 'codex', role: 'role', model: 'gpt-5', effort: 'high' },
+    ]);
+    expect(kept[0]!.followsLead).toBe(true);
+    const pinned = applyDiscoveryLeadEdit({ taskRole: 'discovery', agents: [synced!] }, [
+      { id: 'a1', name: '首席成員', provider: 'grok', role: 'role' },
+    ]);
+    expect(pinned[0]!.followsLead).toBe(false);
+    expect(tracksDiscoveryLead({ taskRole: 'discovery', agents: pinned })).toBe(false);
+
+    // End-to-end HTTP + Orchestrator check: start discovery chat on Claude, switch lead to Codex,
+    // edit & resend the opening question, and retry the reply — Codex (not Claude) answers.
+    const originalClaude = runners.claude;
+    const originalCodex = runners.codex;
+    const called: string[] = [];
+    runners.claude = {
+      ...originalClaude,
+      run: async (opts) => {
+        called.push(`claude:${opts.model ?? ''}`);
+        opts.onEvent({ type: 'text', text: 'Claude reply' });
+        return { text: 'Claude reply', sessionId: 'sess-claude' };
+      },
+    };
+    runners.codex = {
+      ...originalCodex,
+      run: async (opts) => {
+        called.push(`codex:${opts.model ?? ''}:${opts.effort ?? ''}`);
+        opts.onEvent({ type: 'text', text: 'Codex reply' });
+        return { text: 'Codex reply', sessionId: 'sess-codex' };
+      },
+    };
+    try {
+      const group = (await (await send('POST', '/api/groups', { name: 'LeadSwitchProj' })).json()) as { id: string };
+      await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Promote Harness Relay' });
+      const startRes = await send('POST', `/api/groups/${group.id}/task/clarify`, {});
+      expect(startRes.status).toBe(201);
+      const { conversationId } = (await startRes.json()) as { conversationId: string };
+
+      await vi.waitFor(() => {
+        expect(orchestrator.isRunning(conversationId)).toBe(false);
+        expect(store.get(conversationId)?.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true);
+      });
+      expect(called).toEqual(['claude:']);
+      expect(store.get(conversationId)?.agents[0]?.provider).toBe('claude');
+      expect(store.get(conversationId)?.agents[0]?.followsLead).toBe(true);
+
+      // Switch the global lead member to Codex via PUT /api/settings.
+      const switchRes = await send('PUT', '/api/settings', { lead: { provider: 'codex', model: 'gpt-5', effort: 'high' } });
+      expect(switchRes.status).toBe(200);
+      // Discovery chat immediately reflects the new lead member.
+      expect(store.get(conversationId)?.agents[0]?.provider).toBe('codex');
+      expect(store.get(conversationId)?.agents[0]?.model).toBe('gpt-5');
+      expect(store.get(conversationId)?.agents[0]?.effort).toBe('high');
+
+      // Edit the original opening question and resend — Codex must answer, not Claude.
+      const openingId = store.get(conversationId)!.messages.find((m) => m.author.kind === 'user')!.id;
+      const resendRes = await send('PUT', `/api/conversations/${conversationId}/messages/${openingId}`, {
+        text: 'Edited opening: clarify promotion channels',
+      });
+      expect(resendRes.status).toBe(202);
+      await vi.waitFor(() => {
+        expect(orchestrator.isRunning(conversationId)).toBe(false);
+        expect(store.get(conversationId)?.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true);
+      });
+      expect(called).toEqual(['claude:', 'codex:gpt-5:high']);
+      const replyAfterResend = store.get(conversationId)!.messages.find((m) => m.author.kind === 'agent')!;
+      expect(replyAfterResend.provider).toBe('codex');
+
+      // Switch back to Claude and click Retry on the reply — Claude must answer now.
+      const switchBackRes = await send('PUT', '/api/settings', { lead: { provider: 'claude' } });
+      expect(switchBackRes.status).toBe(200);
+      const retryRes = await send('POST', `/api/conversations/${conversationId}/messages/${replyAfterResend.id}/retry`, {});
+      expect(retryRes.status).toBe(202);
+      await vi.waitFor(() => {
+        expect(orchestrator.isRunning(conversationId)).toBe(false);
+        expect(store.get(conversationId)?.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true);
+      });
+      expect(called).toEqual(['claude:', 'codex:gpt-5:high', 'claude:']);
+      expect(store.get(conversationId)!.messages.find((m) => m.author.kind === 'agent')!.provider).toBe('claude');
+
+      // If the user explicitly customizes this discovery chat's member in Team settings, later lead switches do not overwrite it.
+      const currentAgent = store.get(conversationId)!.agents[0]!;
+      const patchRes = await send('PATCH', `/api/conversations/${conversationId}`, {
+        agents: [{ id: currentAgent.id, name: 'Lead', provider: 'codex', role: currentAgent.role }],
+      });
+      expect(patchRes.status).toBe(200);
+      expect(store.get(conversationId)?.agents[0]?.provider).toBe('codex');
+      expect(store.get(conversationId)?.agents[0]?.followsLead).toBe(false);
+
+      await send('PUT', '/api/settings', { lead: { provider: 'claude', model: 'sonnet' } });
+      expect(store.get(conversationId)?.agents[0]?.provider).toBe('codex');
+    } finally {
+      runners.claude = originalClaude;
+      runners.codex = originalCodex;
+    }
   });
 });

@@ -1212,6 +1212,17 @@ export class SettingsStore {
     };
   }
 
+  private leadListeners: Array<() => void> = [];
+
+  /** Subscribe to changes to the configured lead member (`setLead()`). Returns an unsubscribe callback. */
+  onLeadChange(fn: () => void): () => void {
+    this.leadListeners.push(fn);
+    return () => {
+      const i = this.leadListeners.indexOf(fn);
+      if (i >= 0) this.leadListeners.splice(i, 1);
+    };
+  }
+
   /** Whether a lead member was saved, by the user or adopted (`adoptFirstLead()`): it is never changed then. */
   get leadChosen(): boolean {
     return this.leadSaved;
@@ -1230,6 +1241,7 @@ export class SettingsStore {
     this.db
       .prepare("INSERT INTO app_settings (key, value) VALUES ('lead_agent', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
       .run(JSON.stringify(this.leadAgent));
+    for (const fn of [...this.leadListeners]) fn();
   }
 
   /**

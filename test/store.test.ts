@@ -49,8 +49,10 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 81 takes away: its column, which cannot be added twice. */
-const UNDO_SCHEMA_81 = 'ALTER TABLE conversations DROP COLUMN task_role;';
+/** What a rewind to before schema 82 takes away: its column, which cannot be added twice. */
+const UNDO_SCHEMA_82 = 'ALTER TABLE conversation_agents DROP COLUMN follows_lead;';
+/** What a rewind to before schema 81 takes away: its column, and what came after (82), which cannot be added twice. */
+const UNDO_SCHEMA_81 = `${UNDO_SCHEMA_82} ALTER TABLE conversations DROP COLUMN task_role;`;
 /** What a rewind to before schema 80 takes away: its column, and what came after (81), which cannot be added twice. */
 const UNDO_SCHEMA_80 = `${UNDO_SCHEMA_81} ALTER TABLE conversation_groups DROP COLUMN task_lead_review;`;
 /** What a rewind to before schema 78 takes away: its columns, and what came after (80), which cannot be added twice. */
@@ -4440,5 +4442,44 @@ describe('Store schedules', () => {
     const reloaded = new Store(reopen());
     expect(reloaded.get('c-pre81')?.taskRole).toBe('discovery');
     expect(reloaded.taskThreads('pre81')[0]?.role).toBe('discovery');
+  });
+
+  it('migrates schema 81 to 82 and persists conversation_agents.follows_lead and discoveryIds()', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'pre82', name: 'Pre82 Project' });
+    store.setTaskGroup('pre82', true, 'Clarify goal', 1000);
+    store.create({
+      id: 'c-pre82',
+      title: 'Discovery',
+      createdAt: 1000,
+      updatedAt: 1000,
+      agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: 'Lead role' }],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: dir },
+      taskRole: 'discovery',
+    });
+    store.moveToGroup('c-pre82', 'pre82');
+    store.setTaskRole('c-pre82', 'discovery');
+
+    db.exec(`${UNDO_SCHEMA_82} PRAGMA user_version = 81;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(81);
+
+    const upgraded = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(82);
+    expect(upgraded.get('c-pre82')?.agents[0]?.followsLead).toBeUndefined();
+    expect(upgraded.discoveryIds()).toEqual(['c-pre82']);
+
+    const conv = upgraded.get('c-pre82')!;
+    conv.agents = [{ ...conv.agents[0]!, followsLead: true }];
+    upgraded.saveMeta(conv);
+    const reloadedTrue = new Store(reopen());
+    expect(reloadedTrue.get('c-pre82')?.agents[0]?.followsLead).toBe(true);
+
+    const conv2 = reloadedTrue.get('c-pre82')!;
+    conv2.agents = [{ ...conv2.agents[0]!, followsLead: false }];
+    reloadedTrue.saveMeta(conv2);
+    expect(new Store(reopen()).get('c-pre82')?.agents[0]?.followsLead).toBe(false);
   });
 });
