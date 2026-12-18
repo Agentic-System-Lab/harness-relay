@@ -113,7 +113,7 @@ function csvFields(line: string): string[] {
 }
 
 describe('the use cases', () => {
-  it('are twelve covering all eleven scenario tool kits, each with a slug of its own, the CLIs it needs and what it types in both languages', () => {
+  it('are twelve recorded use cases mapped to valid scenario tool kits, each with a slug of its own, the CLIs it needs and what it types in both languages', () => {
     expect(USE_CASES.map((u) => u.slug)).toEqual([
       'ship-a-project',
       'prototype-a-screen',

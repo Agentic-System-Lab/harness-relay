@@ -1898,6 +1898,7 @@ describe('HTTP API routes for tool recommendations', () => {
         'Agreement between {{CLIENT_NAME}} and [COMPANY NAME].',
         '## 1.1 Duplicate Heading',
         'See Section 9.9 for indemnity caps. NOTE TO COUNSEL: verify cap.',
+        'Section 8.8 governs termination survival.',
         'Signed on ____.',
       ].join('\n'),
       'utf8',
@@ -1915,16 +1916,35 @@ describe('HTTP API routes for tool recommendations', () => {
     expect(out).toContain('Stray internal drafting marker: NOTE TO COUNSEL');
     expect(out).toContain('Duplicate numbered section heading "1.1"');
     expect(out).toContain('Possible dangling cross-reference "Section 9.9"');
+    expect(out).toContain('Possible dangling cross-reference "Section 8.8"');
     expect(out).not.toContain('linked.md');
 
-    // Clean legal doc passed via stdin passes cleanly.
+    // Clean legal doc with Markdown numbered lists inside multiple sections passes cleanly via stdin and direct file path.
     const cleanDir = mkTmp();
+    const cleanFile = join(cleanDir, 'policy.md');
     writeFileSync(
-      join(cleanDir, 'policy.md'),
-      ['# Acceptable Use Policy', '## 1.1 Scope', 'This policy applies as described in Section 1.1.'].join('\n'),
+      cleanFile,
+      [
+        '# Acceptable Use Policy',
+        '## 1. Scope',
+        '1. Authorized users must follow this policy.',
+        '2. Affiliates are covered under Section 1.',
+        '## 2. Remedies',
+        '1. First notice requires remediation within 5 business days.',
+        '2. Suspension follows Section 2.',
+      ].join('\n'),
       'utf8',
     );
     const cleanOut = execFileSync(process.execPath, [mat.scriptPath], { input: `${cleanDir}\n`, encoding: 'utf8' });
     expect(cleanOut).toContain('OK: No unreplaced placeholders');
+    const singleFileOut = execFileSync(process.execPath, [mat.scriptPath, cleanFile], { encoding: 'utf8' });
+    expect(singleFileOut).toContain('Scanned 1 document(s)');
+    expect(singleFileOut).toContain('OK: No unreplaced placeholders');
+
+    // Folder without supported text/Markdown docs reports zero matching files rather than false OK.
+    const emptyDir = mkTmp();
+    writeFileSync(join(emptyDir, 'contract.pdf'), '%PDF-1.4\n', 'utf8');
+    const emptyOut = execFileSync(process.execPath, [mat.scriptPath, emptyDir], { encoding: 'utf8' });
+    expect(emptyOut).toContain('No .md, .markdown, or .txt files found');
   });
 });

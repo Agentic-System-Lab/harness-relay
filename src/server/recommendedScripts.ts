@@ -939,7 +939,10 @@ function auditDoc(file, baseDir) {
       });
     }
 
-    const heading = /^\\s*(?:#{1,6}\\s+)?(?:(?:Section|Article|Clause)\\s+)?(\\d+(?:\\.\\d+){0,3})\\.?\\s+\\S/i.exec(line);
+    const heading =
+      /^\\s*#{1,6}\\s+(?:(?:Section|Article|Clause)\\s+)?(\\d+(?:\\.\\d+){0,3})\\.?(?:\\s|$)/i.exec(line) ||
+      /^(\\d+\\.\\d+(?:\\.\\d+){0,2})\\.?\\s+\\S/.exec(line) ||
+      /^(?:Section|Article|Clause)\\s+(\\d+(?:\\.\\d+){0,3})\\s*[.:–—-]\\s*\\S/i.exec(line);
     if (heading) {
       const sec = heading[1];
       if (seenSections.has(sec)) {
@@ -1003,6 +1006,10 @@ findings.sort((a, b) => order[a.severity] - order[b.severity] || a.where.localeC
 
 console.log('Offline Legal Document Hygiene Report');
 console.log('-------------------------------------');
+if (!files.length) {
+  console.log(\`No .md, .markdown, or .txt files found in \${target}.\`);
+  process.exit(0);
+}
 console.log(\`Scanned \${files.length} document(s)\${truncated ? \` (capped at \${MAX_FILES} files)\` : ''} in \${target}\`);
 if (!findings.length) {
   console.log('OK: No unreplaced placeholders, internal drafting markers, duplicate headings, or dangling section references detected.');
