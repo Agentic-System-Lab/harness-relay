@@ -1592,7 +1592,9 @@ test.describe('projects', () => {
     await expect(mapNode(page, cut)).toHaveClass(/\bdim\b/);
     // Scrolled into sight in turn, it left a gap under the pointer: clicked there, nothing is selected or pointed at.
     await expect.poll(() => shownWhole(page, next)).toBe(true);
-    expect(await page.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest('.task-map-node') ?? null, [x, y])).toBeNull();
+    await expect
+      .poll(() => page.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest('.task-map-node') ?? null, [x, y]))
+      .toBeNull();
     await page.mouse.click(x, y);
     await expect(map.locator('.task-map-node[aria-pressed="true"]')).toHaveCount(0);
     await expect(map.locator('.task-map-node.dim')).toHaveCount(0);

@@ -223,6 +223,7 @@ test.describe('private side follow-ups', () => {
     await panel.locator('textarea').press('Enter');
     await expect(panel.locator('.side-follow-up-msg.agent .typing')).toHaveCount(0);
     await panel.getByRole('button', { name: 'Close' }).click();
+    await expect(panel).toBeHidden();
 
     for (const [width, height, expectDialog] of [
       [320, 640, true],

@@ -246,13 +246,14 @@ test.describe('the guided tour', () => {
     await expect(tour(page)).toContainText('take control any time');
     // Settings' Computer (Cua) row itself, not only its card.
     await expect(tour(page).getByRole('link', { name: 'Install Cua' })).toHaveAttribute('href', /#\/settings\/apps\/computer$/);
-    // Projects: both ways to create one, verified cards, budget and where to handle member requests.
+    // Projects: both ways to create one, read-only requirements clarification, full brief, plan assumptions, verified cards and budgets.
     await listed(page, 'Projects').click();
     await expect(tour(page)).toContainText('New project');
     await expect(tour(page)).toContainText('Make it a project');
-    await expect(tour(page)).toContainText('verified cards');
-    await expect(tour(page)).toContainText('project budget');
-    await expect(tour(page)).toContainText('handle requests from members');
+    await expect(tour(page)).toContainText('read-only chat');
+    await expect(tour(page)).toContainText('full brief');
+    await expect(tour(page)).toContainText('plan assumptions');
+    await expect(tour(page)).toContainText('verified cards and budgets');
     // Automations: schedules, events, and optional soft budget limit in More settings.
     await listed(page, 'Automations').click();
     await expect(tour(page)).toContainText('soft budget limit');
