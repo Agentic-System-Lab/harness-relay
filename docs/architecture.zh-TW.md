@@ -598,21 +598,22 @@ CLI 有這種上限時（`src/shared/types.ts` 的 `AGENT_LIMITS`），成員可
 
 | 層級 | 儲存位置 | 累計用量來源 | 設定方式 |
 | --- | --- | --- | --- |
-| **對話** | `conversations.budget`（`conv.budget`） | 此對話中所有已記錄的 agent 回覆（`Store.conversationUsage()`） | `POST /api/conversations`、`PATCH /api/conversations/:id`、新對話（**更多設定**，在**進階設定**上方）、團隊設定（在**進階設定**上方） |
-| **專案** | `conversation_groups.task_budget`（`group.task.budget`） | 此專案內所有討論串的 agent 回覆總和（`Store.projectUsage()`） | `PUT /api/groups/:id/task`、新專案（**更多設定**，在**檔案權限**下方）、專案設定（在**檔案權限**下方） |
+| **對話** | `conversations.budget`（`conv.budget`） | 此對話中所有已記錄的 agent 回覆，外加它自己排程以 `newChat` 開啟的對話回覆（`Store.conversationUsage()`，不重複計算同對話內的排程回覆） | `POST /api/conversations`、`PATCH /api/conversations/:id`、新對話（**更多設定**，在**進階設定**上方）、團隊設定（在**進階設定**上方） |
+| **專案** | `conversation_groups.task_budget`（`group.task.budget`） | 此專案內所有討論串的 agent 回覆總和，外加其排程以 `newChat` 開啟的對話回覆（`Store.projectUsage()`） | `PUT /api/groups/:id/task`、新專案（**更多設定**，在**檔案權限**下方）、專案設定（在**檔案權限**下方） |
 | **自動任務（排程）** | `schedules.budget`（`schedule.budget`） | 所有標記為該排程 `messages.schedule_id` 的 agent 回覆，橫跨同對話與每次開新對話的執行（`Store.scheduleUsage()`） | `PUT /api/conversations/:id/schedule`、`POST /api/schedules`、新自動任務（**更多設定**，在**進階設定**上方）、自動任務抽屜 |
 
+- **自主執行的預設軟預算安全網（`DEFAULT_AUTONOMOUS_BUDGET`）。** 使用者主動互動的一般對話未設定預算時仍不設限；但所有無人值守／自主執行（排程、事件與 webhook 觸發、背景工作喚醒、團隊檢查自動修正、成員發起的專案喚醒，以及其重試與續跑）若在對話、專案、自動任務三層皆**未**設定任何明確上限，`checkBudgetHierarchy()` 會以 fail-closed 套用內建安全網（`DEFAULT_AUTONOMOUS_BUDGET`：`$5` USD／`2,000,000` tokens），並同步收緊 Claude `--max-budget-usd`，直到使用者明確設定或調高上限。
 - **全入口 Fail-closed 閘門。** 每個啟動或延續回合的路徑，都會在啟動 CLI 回合或產生副作用之前，經由 `checkBudgetHierarchy()` 依序檢查 `對話 → 專案 → 自動任務`：
 
 | 入口 | 檢查層級 | 達上限時的行為 |
 | --- | --- | --- |
-| `send()`／`start()`（含 `resend()`、`answerSteps()`、`answerUi()`、佇列中的排程／工作訊息、`opts.restart`） | 對話 → 專案 → 自動任務（直接來源 + 符合條件的佇列訊息） | 以 `409 BUDGET_EXCEEDED` 拒絕、交還一次（`handBack: 'budget'`）、不留下使用者訊息或執行紀錄；卡片回答自動還原 |
+| `send()`／`start()`（含 `resend()`、`answerSteps()`、`answerUi()`、佇列中的排程／工作訊息、`opts.restart`） | 對話 → 專案 → 自動任務（直接來源 + 符合條件的佇列訊息；自主啟動且未設上限時套用 `DEFAULT_AUTONOMOUS_BUDGET`） | 以 `409 BUDGET_EXCEEDED` 拒絕、交還一次（`handBack: 'budget'`）、不留下使用者訊息或執行紀錄；卡片回答自動還原 |
 | `retry()` | 對話 → 專案 → 自動任務 | 以 `409 BUDGET_EXCEEDED` 拒絕、交還一次、不截斷歷史 |
-| `trySendScheduled()` | （同對話時含對話）→ 專案 → 自動任務 | 回傳 `{ result: 'skipped' }`、交還一次、不建立 `newChat` 新對話 |
-| `teamTurns()`（接力／平行／圓桌） | 對話 → 專案 → 自動任務 | 在下一位成員、下一輪或下一棒前停下並交還一次 |
-| `turn()` 重試迴圈與回覆後修補（`askedAgain`） | 對話 → 專案 → 自動任務 + 本回合 `spent` | 透過 `effectiveClaudeBudgetUsd()` 收緊 Claude `--max-budget-usd`；略過重試或修補回合並交還一次 |
-| `jobEnded()`／`startAutoFix()`／`wakeThread()`／`makeUpTurn()`／`recoverRun()`／`reviewsNow()` | 對話 → 專案 → 自動任務 | 略過或中止、不啟動 CLI 回合、交還一次（不附加重複的 `runFailed` 系統訊息） |
-| 調高／清除預算（`PATCH /api/conversations/:id`、`PUT /api/groups/:id/task`、`PUT/DELETE /api/conversations/:id/schedule`、`leftProject()`） | 重新檢查對話、專案討論串與 `newChat` 排程對話 | 解除 `'budget'` 交還狀態（`clearBudgetHandBack()`）並即時推送最新 `budgetStatuses` |
+| `trySendScheduled()`（同對話、`newChat`、`commandOnly`） | 來源對話 → 專案 → 自動任務（未設上限時套用 `DEFAULT_AUTONOMOUS_BUDGET`） | 回傳 `{ result: 'skipped' }`、交還一次、不執行固定指令也不建立 `newChat` 新對話 |
+| `teamTurns()`（接力／平行／圓桌） | 對話（含 `newChat` 的來源對話）→ 專案 → 自動任務（含自主預設上限） | 在下一位成員、下一輪或下一棒前停下並交還一次 |
+| `turn()` 重試迴圈與回覆後修補（`askedAgain`） | 對話（含 `newChat` 的來源對話）→ 專案 → 自動任務 + 本回合 `spent`（含自主預設上限） | 透過 `effectiveClaudeBudgetUsd()` 收緊 Claude `--max-budget-usd`；略過重試或修補回合並交還一次 |
+| `jobEnded()`／`startAutoFix()`／`wakeThread()`／`makeUpTurn()`／`recoverRun()`／`reviewsNow()` | 對話 → 專案 → 自動任務（含自主預設上限） | 略過或中止、不啟動 CLI 回合、交還一次（不附加重複的 `runFailed` 系統訊息） |
+| 調高／清除預算（`PATCH /api/conversations/:id`、`PUT /api/groups/:id/task`、`PUT/DELETE /api/conversations/:id/schedule`、`leftProject()`） | 重新檢查對話、專案討論串與 `newChat` 排程對話 | 解除 `'budget'` 交還狀態（`clearBudgetHandBack()`／`clearScheduleBudgetHandBacks()`）並即時推送最新 `budgetStatuses` |
 
   觸發上限時會在 `run_events` 寫入 `budget_exceeded`、透過 `emitConversation()` 即時推送最新 `budgetStatuses`（任何受預算涵蓋的對話在回合／執行結束時亦會推送），並發送標準的 `handBack` 收件匣與推播通知。
 - **首席成員團隊編制參考（唯讀）。** 當對話、專案或自動任務任一層有設定軟預算上限（或現有成員設有單回合／工作階段上限）時，`designTeam()` 與 `reviseTeam()` 會將 `budgetStatusesFor(conv)` 傳入 `buildPlannerPrompt()`／`buildRevisePrompt()`，以唯讀方式列出已用、上限與剩餘的美元／token，讓首席成員在餘額吃緊時優先編制更精簡的團隊，且無法修改上限。
@@ -745,7 +746,7 @@ agent 的 CLI 在這段期間會一直等待；每回合的安全逾時（1 天�
 - 沒說要做什麼的請求（沒有指令、檔案、網址或細節：只有工具名稱；或 `noRule`，沒有東西能把它和其他請求分開）不送審，照原本的方式詢問。Harness Relay 從不讓首席 agent 放行的請求也不送審（`neverReviewed()`）：推送或發佈的指令（`isPublishCommand()`，看不懂的複雜指令也算），以及在這一輪剩下的時間取得更多權限（`ApprovalRequest.grant`：Codex 的 permissions 請求）；它立即標為 `skipped`，附上 Harness Relay 的理由，等使用者決定。同一次執行中審查已核准過、完全相同的請求（`reviewKey()`：種類、工具、實際執行的指令，以及是否在沙箱外執行），不再審查就核准（`Run.reviewed`）；但工具呼叫（`other`）的細節可能只是參數的摘要，所以每次都審查。使用者自己的訊息送進這次執行後，這份清單會清空，已核准的動作會依那則訊息再審查一次。
 - 其他請求的 part 會帶上 `review: { status: 'reviewing' }`，並立即登記到 `orchestrator.approvals`，讓使用者在審查中也能回答，但標為 `reviewing`：`isWaiting()` 不算它，所以對話不是 `waiting`，也不會發出提醒、推播或提示列（`alertDetail()` 與對話的提示列也跳過它）。首席 agent 以唯讀執行（被告知不要使用工具；它的 CLI 的唯讀工具仍在），沒有 `requestApproval`（所以既不能詢問，也拿不到目錄鎖），沒有 state key（每次都是自己的 session，開源 agent 也有自己的狀態資料夾），在這一輪自己的工作目錄中執行（平行模式下是 agent 的 worktree，prompt 也會寫明），使用 `APPROVAL_REVIEWER_BRIEFING` 與 `APPROVAL_SCHEMA`，開始後最多三分鐘；同時最多三個審查（`reviewSlot()`），其餘的等其中一個結束。它的 session 會在 AgentsView 中連結，和首席 agent 審閱的一樣。它的 prompt 把使用者最近的訊息（只有文字：不含 agent 的回覆，不含 `<event>` 區塊的資料，也不含探索提議的對話、或專案規劃與檢視開啟的對話的第一則訊息，`ChatMessage.suggested`，那是首席 agent 寫的、沒有人看過：它放在 `<suggested_message>` 區塊裡，並說明這個對話不是使用者開始的，絕不因為這則訊息要求就核准請求；`userMessages()`、`buildApprovalPrompt()`）當成使用者要的事；專案裡的對話還有專案目標，放在 `<project_goal>` 區塊，也算使用者自己的話：只有使用者會寫它（`PUT /api/groups/:id/task`，規劃、檢視和回覆都不會：`bend/projects.bend` 的 `may_write_project_goal`，它的交叉檢查會找出每個寫入的地方），而且對專案裡每個對話都成立，包括首席成員寫開場訊息的那些，那則訊息仍只是背景（`userWords()`；Labs 決策模型的快速判斷讀的也一樣），並附上專案資料夾：agent 可以讀，絕不寫，只在這一回合的執行拿到可讀的專案資料夾時才寫出來；把請求放在 `<request>` 區塊中當成資料，裡面的標籤都先拆除。沙箱中的指令要開的連線（`ApprovalRequest.connection`：Claude Code 的 `SandboxNetworkAccess`、Harness Relay 自己的沙箱要連的主機）只給主機，並說明這代表什麼：內容不明，所以只核准請求明顯需要的下載或文件主機，從不核准接受上傳、推送或發文的主機；工具呼叫則會說明細節可能只是摘要。只有明確的 `"approve"` 才會放行（`parseApprovalReply()`）。
 - 核准：如同使用者回答「允許」（仍會取得目錄鎖），part 為 `review: { status: 'approved', reason }`。標記為可能不安全，或審查失敗（錯誤、沒有決定、超過時間；以使用者的語言說明）：part 寫明結果與原因，這筆不再是 `reviewing`，請求如步驟 3 等使用者決定。使用者先回答時審查會停止，同時送到的審查結果不會改變任何事，part 不保留 `review`。它從不新增 `allowRules`，使用者對它標記的請求的回答也不會新增。
-- 在自動任務啟動的執行中（`refuseApprovals`），審查核准的動作會放行；被標記、審查失敗或不送審的（推送、更多權限）會被拒絕，卡片的說明寫明是哪一種，agent 收到的則和沒有審查時一樣（`UNATTENDED_REFUSAL`）。agent 的簡報會說明超出「可編輯」的動作會被審查，自動任務的規則在拒絕時也會說明。
+- **無人值守執行（`run.refuseApprovals`／`run.unattended`）。** 無人值守期間會停用「替我核准」（`startReview()`、Labs `decisionModel.ts` 與首席 agent 審閱）：在預設 `approvals: 'deny'`（`run.refuseApprovals`）下，所有不在對話既定「永遠允許」規則內的核准請求都會直接拒絕（`UNATTENDED_REFUSAL`），絕不呼叫決策模型或首席成員放行；在 `approvals: 'ask'` 下則直接以核准卡等待使用者親自點選。此外，無人值守回合會將 `permission: 'full'` 降載至完全存取以下（`effectiveTurnPermission()`：降為 `'edit'`，若該資料夾拒絕編輯模式則降為 `'read-only'`），`gatewayDecision()` 會將非 `send` 的 `tier: 'act'` 呼叫導回核准流程而非直接執行，瀏覽器主機閘門亦不再因 `full` 自動放行，背景工作一律在沙箱內執行。統一的排程前閘門（`Orchestrator.scheduleBrake()`：Stop、`conv.pause`、交還狀態擋下 `OriginScheduled`／`relayMade()` 與軟預算）在任何固定指令執行或建立新對話前，一律同時套用於同對話、`newChat` 與 `commandOnly` 三種自動任務。相關不變量已於 `bend/budget_auth.bend`、`bend/automations.bend`、`bend/orchestrator.bend` 與 `bend/permissions.bend` 建模、在 `PROOF.bend` 證明，並於 `test/bend-verify.test.ts` 與實際程式交叉驗證。
 
 ## 密鑰與固定指令
 

@@ -239,64 +239,44 @@ describe('schedules', () => {
     await finish(conv.id);
   });
 
-  it('with "Approve for me", allows in the runs it starts what the lead agent approves, and refuses what it flags', async () => {
+  it('with "Approve for me", never auto-approves unattended runs (refuses on deny, waits for human on ask)', async () => {
     const conv = solo({ permission: 'edit', approvals: 'auto' });
+    const approverBefore = calls.filter((c) => c.name === 'approver').length;
     schedule(conv, { text: 'please install' });
     now = T0 + HOUR;
     await scheduler().tick();
     await finish(conv.id);
-    expect(textOf(agentMessages(conv).at(-1)!)).toBe('Alice installed');
-    expect(approvalParts(conv)[0]).toMatchObject({ status: 'allowed', review: { status: 'approved' } });
-    expect(calls.find((c) => c.name === 'Alice')!.systemPrompt).toContain('reviewed by the lead agent: what it judges safe goes ahead');
+    // Unattended run (default approvals: 'deny') refuses immediately without invoking the lead reviewer.
+    expect(calls.filter((c) => c.name === 'approver')).toHaveLength(approverBefore);
+    expect(textOf(agentMessages(conv).at(-1)!)).toMatch(/^Alice skipped \(This run was started by a schedule and nobody may be watching/);
+    expect(approvalParts(conv)[0]).toMatchObject({
+      status: 'denied',
+      note: 'Refused automatically: nobody may be watching an automation run',
+    });
+    expect(approvalParts(conv)[0]!.review).toBeUndefined();
+    expect(calls.find((c) => c.name === 'Alice')!.systemPrompt).toContain('Approve for me does not auto-approve unattended runs');
 
-    // Flagged: nobody may be watching, so it is refused, and the card says why.
-    fake.approverReply = '{"decision": "ask", "reason": "Unclear why it is needed."}';
-    schedule(conv, { text: 'please install', nextRunAt: T0 + 2 * HOUR });
+    // Pushing is also refused immediately with zero reviewer invocations.
+    fake.inTurn = async (_name, o) => void (await o.requestApproval!({ kind: 'command', detail: 'git push' }));
+    schedule(conv, { text: 'push', nextRunAt: T0 + 2 * HOUR });
     now = T0 + 2 * HOUR;
     await scheduler().tick();
     await finish(conv.id);
-    expect(textOf(agentMessages(conv).at(-1)!)).toMatch(/^Alice skipped \(This run was started by a schedule and nobody may be watching/);
+    expect(calls.filter((c) => c.name === 'approver')).toHaveLength(approverBefore);
     expect(approvalParts(conv)[1]).toMatchObject({
       status: 'denied',
-      review: { status: 'flagged', reason: 'Unclear why it is needed.' },
-      note: 'Refused automatically: the lead member judged it potentially unsafe, and nobody may be watching an automation run (Unclear why it is needed.)',
-    });
-
-    // Pushing is refused at once, never reviewed.
-    const before = calls.filter((c) => c.name === 'approver').length;
-    fake.inTurn = async (_name, o) => void (await o.requestApproval!({ kind: 'command', detail: 'git push' }));
-    schedule(conv, { text: 'push', nextRunAt: T0 + 3 * HOUR });
-    now = T0 + 3 * HOUR;
-    await scheduler().tick();
-    await finish(conv.id);
-    expect(calls.filter((c) => c.name === 'approver')).toHaveLength(before);
-    expect(approvalParts(conv)[2]).toMatchObject({
-      status: 'denied',
-      review: { status: 'skipped' },
       note: 'Refused automatically: nobody may be watching an automation run',
     });
 
-    // A review that could not be done is refused too, and the card says so, not that it was judged unsafe.
+    // A schedule that explicitly sets approvals: 'ask' waits for the human directly without LLM auto-approval.
     fake.inTurn = undefined;
-    fake.approverFail = 'not signed in';
-    schedule(conv, { text: 'please install', nextRunAt: T0 + 3.5 * HOUR });
-    now = T0 + 3.5 * HOUR;
-    await scheduler().tick();
-    await finish(conv.id);
-    expect(approvalParts(conv)[3]).toMatchObject({
-      status: 'denied',
-      review: { status: 'failed' },
-      note: 'Refused automatically: the lead member could not review it, and nobody may be watching an automation run (The lead member could not review it: not signed in)',
-    });
-    fake.approverFail = undefined;
-
-    // A schedule that asks: what the lead agent flags waits for the user.
-    fake.inTurn = undefined;
-    schedule(conv, { text: 'please install', approvals: 'ask', nextRunAt: T0 + 4 * HOUR });
-    now = T0 + 4 * HOUR;
+    schedule(conv, { text: 'please install', approvals: 'ask', nextRunAt: T0 + 3 * HOUR });
+    now = T0 + 3 * HOUR;
     await scheduler().tick();
     await vi.waitFor(() => expect(orchestrator.isWaiting(conv.id)).toBe(true));
-    orchestrator.answerApproval(conv.id, approvalParts(conv)[4]!.id, { allow: true });
+    expect(calls.filter((c) => c.name === 'approver')).toHaveLength(approverBefore);
+    expect(approvalParts(conv)[2]!.review).toBeUndefined();
+    orchestrator.answerApproval(conv.id, approvalParts(conv)[2]!.id, { allow: true });
     await finish(conv.id);
     expect(textOf(agentMessages(conv).at(-1)!)).toBe('Alice installed');
   });
@@ -1359,7 +1339,7 @@ describe('schedules', () => {
       expect(textOf(agentMessages(asks).at(-1)!)).toBe('Alice installed');
     });
 
-    it("goes ahead whatever this conversation is doing: waiting for the user's answer, or replying", async () => {
+    it("skips while waiting for the user's answer, and still opens a new chat while this conversation is actively replying", async () => {
       const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
       schedule(conv, { newChat: true });
       fake.asking = new Set(['Alice']);
@@ -1368,16 +1348,16 @@ describe('schedules', () => {
       expect(conv.pause).toBeDefined();
       fake.asking = new Set();
 
+      // Waiting for user's answer (`conv.pause`) brakes `newChat` without spawning a new chat.
       now = T0 + HOUR;
       await scheduler().tick();
-      const chat = store.get(conv.schedule!.lastChatId!)!;
-      await finish(chat.id);
-      expect(said(chat)).toEqual(['note', 'scheduled check', '@Alice', '@Bob']);
-      // This conversation still waits for the answer, with nothing taken for it or queued.
-      expect(said(conv)).toEqual(['which one?', '@Alice']);
+      expect(conv.schedule).toMatchObject({ lastResult: 'skipped', nextRunAt: T0 + 2 * HOUR });
+      expect(conv.schedule?.lastChatId).toBeUndefined();
+      expect(opened(conv)).toHaveLength(0);
       expect(conv.pause).toBeDefined();
       expect(conv.queue ?? []).toEqual([]);
 
+      // Once the user answers and the conversation is actively replying, `newChat` opens as usual.
       const alice = hold('Alice');
       await orchestrator.send(conv.id, 'ANSWER: A');
       await vi.waitFor(() => expect(orchestrator.isRunning(conv.id)).toBe(true));
@@ -1387,7 +1367,9 @@ describe('schedules', () => {
       expect(conv.queue ?? []).toEqual([]);
       alice();
       await finish(conv.id);
-      await finish(conv.schedule!.lastChatId!);
+      const chat = store.get(conv.schedule!.lastChatId!)!;
+      await finish(chat.id);
+      expect(said(chat)).toEqual(['note', 'scheduled check', '@Alice', '@Bob']);
     });
 
     it("opens its chat while this conversation writes in the same folder: the new chat's team works in a worktree of its own", async () => {

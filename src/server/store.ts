@@ -4305,9 +4305,13 @@ export class Store {
     };
   }
 
-  /** Cumulative recorded agent usage for one conversation (flushes any dirty message writes first). */
+  /**
+   * Cumulative recorded agent usage for one conversation, including messages in `newChat`
+   * conversations spawned by its own schedule (`schedules.made_id`) without double counting
+   * in-chat scheduled messages.
+   */
   conversationUsage(convId: string): BudgetUsage {
-    this.flush(convId);
+    if (this.dirty.size) this.flushAll();
     const row = this.db
       .prepare(
         `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
@@ -4317,19 +4321,26 @@ export class Store {
          FROM (
            SELECT cost_usd, input_tokens, output_tokens
            FROM messages
-           WHERE conversation_id = ? AND author_kind = 'agent'
+           WHERE author_kind = 'agent'
+             AND (
+               conversation_id = ?
+               OR schedule_id IN (SELECT made_id FROM schedules WHERE conversation_id = ? AND made_id IS NOT NULL)
+             )
            UNION ALL
            SELECT cost_usd, input_tokens, output_tokens
            FROM side_follow_up_messages
            WHERE conversation_id = ? AND role = 'agent'
          )`,
       )
-      .get(convId, convId) as
+      .get(convId, convId, convId) as
       { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
     return this.usageRowToBudgetUsage(row);
   }
 
-  /** Cumulative recorded agent usage across all threads in a project (`groupId`). */
+  /**
+   * Cumulative recorded agent usage across all threads in a project (`groupId`), including
+   * `newChat` conversations spawned by schedules owned by threads in that project.
+   */
   projectUsage(groupId: string): BudgetUsage {
     if (this.dirty.size) this.flushAll();
     const row = this.db
@@ -4342,7 +4353,16 @@ export class Store {
            SELECT m.cost_usd, m.input_tokens, m.output_tokens
            FROM messages m
            JOIN conversations c ON c.id = m.conversation_id
-           WHERE c.group_id = ? AND m.author_kind = 'agent'
+           WHERE m.author_kind = 'agent'
+             AND (
+               c.group_id = ?
+               OR m.schedule_id IN (
+                 SELECT s.made_id
+                 FROM schedules s
+                 JOIN conversations sc ON sc.id = s.conversation_id
+                 WHERE sc.group_id = ? AND s.made_id IS NOT NULL
+               )
+             )
            UNION ALL
            SELECT s.cost_usd, s.input_tokens, s.output_tokens
            FROM side_follow_up_messages s
@@ -4350,7 +4370,7 @@ export class Store {
            WHERE c.group_id = ? AND s.role = 'agent'
          )`,
       )
-      .get(groupId, groupId) as
+      .get(groupId, groupId, groupId) as
       { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
     return this.usageRowToBudgetUsage(row);
   }

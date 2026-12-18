@@ -2228,7 +2228,8 @@ export function createApp({
       for (const th of store.taskThreads(group.id)) {
         const ch = store.get(th.id);
         if (ch) {
-          orchestrator.clearBudgetHandBack(ch);
+          if (ch.schedule) orchestrator.clearScheduleBudgetHandBacks(ch, ch.schedule.id);
+          else orchestrator.clearBudgetHandBack(ch);
           orchestrator.emitConversation(ch);
         }
       }
@@ -2947,7 +2948,10 @@ export function createApp({
       }
       conv.updatedAt = Date.now();
       store.saveMeta(conv);
-      if (hasBudget) orchestrator.clearBudgetHandBack(conv);
+      if (hasBudget) {
+        if (conv.schedule) orchestrator.clearScheduleBudgetHandBacks(conv, conv.schedule.id);
+        else orchestrator.clearBudgetHandBack(conv);
+      }
       orchestrator.emitConversation(conv);
       // AgentsView shows the title as the thread's name (not for a conversation being deleted).
       if (b.title !== undefined) orchestrator.trace(conv);
@@ -3026,7 +3030,8 @@ export function createApp({
       for (const th of store.taskThreads(left)) {
         const ch = store.get(th.id);
         if (ch) {
-          orchestrator.clearBudgetHandBack(ch);
+          if (ch.schedule) orchestrator.clearScheduleBudgetHandBacks(ch, ch.schedule.id);
+          else orchestrator.clearBudgetHandBack(ch);
           orchestrator.emitConversation(ch);
         }
       }

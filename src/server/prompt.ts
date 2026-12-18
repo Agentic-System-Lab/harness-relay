@@ -776,17 +776,13 @@ function ownSchedule(conv: Conversation): Conversation['schedule'] {
  * message — a conversation a schedule opened has the message but no schedule of its own): the user
  * may be away, so a question can wait for hours. `unattended`: this run refuses approval requests.
  */
-function scheduleRules(conv: Conversation, unattended: boolean, agent?: Pick<AgentConfig, 'permission'>): string {
+function scheduleRules(conv: Conversation, unattended: boolean, _agent?: Pick<AgentConfig, 'permission'>): string {
   const s = ownSchedule(conv);
   if (!s && !conv.messages.some((m) => m.scheduled)) return '';
-  const perm = effectiveMemberPermission(conv.settings.permission, agent?.permission);
-  const effApprovals = effectiveMemberApprovals(conv.settings.permission, conv.settings.approvals, agent?.permission);
-  // Full access asks nothing, so nothing is refused.
+  // Unattended runs never run unsandboxed full access and never auto-approve via Approve for me.
   const refused =
-    (unattended || s?.approvals === 'deny') && perm !== 'full'
-      ? effApprovals === 'auto'
-        ? ' In the runs a schedule starts, anything your file access does not cover is reviewed by the lead agent: what it judges safe goes ahead, and the rest is refused automatically (unless the user always allows it in this chat), so work within it.'
-        : ' In the runs a schedule starts, anything your file access does not cover is refused automatically (unless the user always allows it in this chat), so work within it.'
+    unattended || s?.approvals === 'deny'
+      ? ' In the runs a schedule starts, full access is capped and anything your file access does not cover is refused automatically (unless the user always allows it in this chat; Approve for me does not auto-approve unattended runs), so work within it.'
       : '';
   const fromHook = conv.messages.some((m) => m.event !== undefined && !m.eventSource) || Boolean(s?.hook);
   /** The sources an <event> block came from in this conversation, or that its automation waits for (any of them). */

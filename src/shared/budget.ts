@@ -69,6 +69,22 @@ export function normalizeBudgetLimit(input: unknown): BudgetLimit | undefined {
   return out.maxCostUsd !== undefined || out.maxTokens !== undefined ? out : undefined;
 }
 
+/**
+ * Default soft budget safety net applied to autonomous/unattended runs (schedules, event/webhook
+ * triggers, background job wakes, auto-fixes, agent project wakes, and their retries/resumes)
+ * whenever no explicit conversation, project, or schedule budget cap is configured.
+ * Interactive human-initiated chats without an explicit budget stay uncapped.
+ */
+export const DEFAULT_AUTONOMOUS_BUDGET: Readonly<Required<BudgetLimit>> = {
+  maxCostUsd: 5,
+  maxTokens: 2_000_000,
+};
+
+/** Whether a budget limit configures at least one active cap (`maxCostUsd` or `maxTokens`). */
+export function hasConfiguredBudget(limit: BudgetLimit | undefined): limit is BudgetLimit {
+  return Boolean(limit && (limit.maxCostUsd !== undefined || limit.maxTokens !== undefined));
+}
+
 /** One scope entry in the budget hierarchy (Conversation -> Project -> Schedule). */
 export interface BudgetScopeEntry {
   scope: BudgetScope;
@@ -77,29 +93,56 @@ export interface BudgetScopeEntry {
 }
 
 /**
- * Evaluate a single scope against its configured soft limit.
+ * Evaluate a single scope against its configured soft limit (or optional `fallback` cap when
+ * unconfigured, e.g. `DEFAULT_AUTONOMOUS_BUDGET` for autonomous/unattended runs).
  * Cost (USD) is checked first, then total tokens (input + output).
- * Returns the first exceeded hit, or undefined when under budget or unconfigured.
+ * Returns the first exceeded hit, or undefined when under budget or unconfigured with no fallback.
  */
-export function checkBudgetScope(scope: BudgetScope, limit: BudgetLimit | undefined, usage: BudgetUsage): BudgetCheckHit | undefined {
-  if (!limit) return undefined;
-  if (limit.maxCostUsd !== undefined && roundUsd(usage.costUsd) >= roundUsd(limit.maxCostUsd)) {
-    return { scope, metric: 'costUsd', used: roundUsd(usage.costUsd), limit: roundUsd(limit.maxCostUsd) };
+export function checkBudgetScope(
+  scope: BudgetScope,
+  limit: BudgetLimit | undefined,
+  usage: BudgetUsage,
+  opts?: { fallback?: BudgetLimit },
+): BudgetCheckHit | undefined {
+  const effective = hasConfiguredBudget(limit) ? limit : opts?.fallback;
+  if (!hasConfiguredBudget(effective)) return undefined;
+  if (effective.maxCostUsd !== undefined && roundUsd(usage.costUsd) >= roundUsd(effective.maxCostUsd)) {
+    return { scope, metric: 'costUsd', used: roundUsd(usage.costUsd), limit: roundUsd(effective.maxCostUsd) };
   }
-  if (limit.maxTokens !== undefined && usage.totalTokens >= limit.maxTokens) {
-    return { scope, metric: 'tokens', used: usage.totalTokens, limit: limit.maxTokens };
+  if (effective.maxTokens !== undefined && usage.totalTokens >= effective.maxTokens) {
+    return { scope, metric: 'tokens', used: usage.totalTokens, limit: effective.maxTokens };
   }
   return undefined;
+}
+
+export interface BudgetHierarchyOptions {
+  /** Autonomous/unattended execution: enforces `fallbackLimit` (default `DEFAULT_AUTONOMOUS_BUDGET`) when no scope configures an explicit cap. */
+  autonomous?: boolean;
+  /** Scope reported if the autonomous fallback cap is hit (defaults to `'conversation'`). */
+  fallbackScope?: BudgetScope;
+  /** Cumulative usage compared against the autonomous fallback cap. */
+  fallbackUsage?: BudgetUsage;
+  /** Optional override for the autonomous fallback cap (defaults to `DEFAULT_AUTONOMOUS_BUDGET`). */
+  fallbackLimit?: BudgetLimit;
 }
 
 /**
  * Evaluate the full budget hierarchy in order (Conversation -> Project -> Schedule).
  * Stops and returns the first exceeded scope if ANY configured limit is reached or exceeded.
+ * When `opts.autonomous` is true and no entry configures an explicit limit, falls back to
+ * `opts.fallbackLimit ?? DEFAULT_AUTONOMOUS_BUDGET` so unattended runs are never unbounded.
  */
-export function checkBudgetHierarchy(entries: readonly BudgetScopeEntry[]): BudgetCheckHit | undefined {
+export function checkBudgetHierarchy(entries: readonly BudgetScopeEntry[], opts?: BudgetHierarchyOptions): BudgetCheckHit | undefined {
+  let configured = false;
   for (const entry of entries) {
+    if (hasConfiguredBudget(entry.limit)) configured = true;
     const hit = checkBudgetScope(entry.scope, entry.limit, entry.usage);
     if (hit) return hit;
+  }
+  if (opts?.autonomous && !configured) {
+    return checkBudgetScope(opts.fallbackScope ?? 'conversation', undefined, opts.fallbackUsage ?? emptyBudgetUsage(), {
+      fallback: opts.fallbackLimit ?? DEFAULT_AUTONOMOUS_BUDGET,
+    });
   }
   return undefined;
 }

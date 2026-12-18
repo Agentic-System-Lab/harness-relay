@@ -170,6 +170,17 @@ export function effectiveMemberPermission(convPermission: Permission, memberPerm
 }
 
 /**
+ * Effective file-system permission for a turn once unattended status is applied: an unattended run
+ * (an automation or unattended job wake) NEVER runs with unsandboxed `'full'` access; `'full'` is
+ * capped to `'edit'` (or `'read-only'` when edit mode is refused in the conversation's folder).
+ * Mirrors `unattended_turn_permission` in `bend/permissions.bend`.
+ */
+export function effectiveTurnPermission(memberPermission: Permission, unattended: boolean, editAllowed = true): Permission {
+  if (!unattended || memberPermission !== 'full') return memberPermission;
+  return editAllowed ? 'edit' : 'read-only';
+}
+
+/**
  * Effective approval policy for a member's turn: `"auto"` ("Approve for me") only applies when
  * the member's effective permission is `'edit'`; otherwise it degrades via `approvalsOf()`.
  */

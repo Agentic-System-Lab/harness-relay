@@ -2235,17 +2235,19 @@ describe('a schedule that only runs its fixed command (commandOnly)', () => {
     }
   });
 
-  it('runs while the team waits for the user, and without a team', async () => {
+  it('skips while the team waits for the user, and still runs without a team once clear', async () => {
     const { conv } = await commandOnly();
     const c = store.get(conv.id)!;
     c.pause = { mode: 'relay', askers: ['x'], rest: [], participants: [], round: 1 } as never;
     store.saveMeta(c);
     play = () => ({ code: 0 });
-    expect((await orchestrator.sendScheduled(conv.id)).result).toBe('ran');
+    expect((await orchestrator.sendScheduled(conv.id)).result).toBe('skipped');
+    expect(ran).toHaveLength(0);
+    delete c.pause;
     c.agents = [];
     store.saveMeta(c);
     expect((await orchestrator.sendScheduled(conv.id)).result).toBe('ran');
-    expect(ran).toHaveLength(2);
+    expect(ran).toHaveLength(1);
   });
 
   it("records its times through the scheduler: one note of its own (never the scheduler's too), and `noted`", async () => {

@@ -61,6 +61,7 @@ import {
   canSetCardEvidence,
   effectiveMemberApprovals,
   effectiveMemberPermission,
+  effectiveTurnPermission,
   levelSettings,
   memberInheritsConvAllowRules,
   memberPermissionOnConvChange,
@@ -116,7 +117,14 @@ import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
 import { AlertTracker, alertFor, needsOf, suggestedAdjustments } from '../src/shared/notify';
 import { handBackOf, handedBack, pendingJobHandBack, relayMade } from '../src/shared/handBack';
-import { checkBudgetHierarchy, checkBudgetScope, effectiveClaudeBudgetUsd, remainingBudgetUsd } from '../src/shared/budget';
+import {
+  DEFAULT_AUTONOMOUS_BUDGET,
+  checkBudgetHierarchy,
+  checkBudgetScope,
+  effectiveClaudeBudgetUsd,
+  remainingBudgetUsd,
+} from '../src/shared/budget';
+import { gatewayDecision } from '../src/server/gateway';
 import { authAlertDecision, authStateAfterEvent } from '../src/shared/authAlert';
 import { jobWakesInARow } from '../src/server/jobs';
 import {
@@ -5090,5 +5098,197 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
+  });
+
+  it('cross-checks unattended safety gates (autonomous budget fallback, scheduleBrake across all modes, unattended approvals & full-permission clamp) against Bend models', async () => {
+    const ba = await load('budget_auth');
+    const auto = await load('automations');
+    const perm = await load('permissions');
+    const orchMod = await load('orchestrator');
+    const bools = [false, true] as const;
+    const tagOf = (v: unknown) => (v as { $?: string })?.$;
+    const usage = (usd: number) => ({ costUsd: usd, totalTokens: 0, costReportedReplies: 1, costUnreportedReplies: 0 });
+
+    // 1. budget_auth.bend: check_budget_with_fallback vs checkBudgetHierarchy(entries, { autonomous, fallbackScope, fallbackUsage })
+    for (const convCfg of bools)
+      for (const convEx of bools)
+        for (const projCfg of bools)
+          for (const projEx of bools)
+            for (const schedCfg of bools)
+              for (const schedEx of bools)
+                for (const autonomous of bools)
+                  for (const fbEx of bools) {
+                    const entries = [
+                      ...(convCfg ? [{ scope: 'conversation' as const, limit: { maxCostUsd: 1 }, usage: usage(convEx ? 1 : 0.5) }] : []),
+                      ...(projCfg ? [{ scope: 'project' as const, limit: { maxCostUsd: 1 }, usage: usage(projEx ? 1 : 0.5) }] : []),
+                      ...(schedCfg ? [{ scope: 'schedule' as const, limit: { maxCostUsd: 1 }, usage: usage(schedEx ? 1 : 0.5) }] : []),
+                    ];
+                    const hit = checkBudgetHierarchy(entries, {
+                      autonomous,
+                      fallbackScope: 'schedule',
+                      fallbackUsage: usage(fbEx ? DEFAULT_AUTONOMOUS_BUDGET.maxCostUsd : 0.5),
+                    });
+                    const bendDec = ba.check_budget_with_fallback!(
+                      convCfg,
+                      convEx,
+                      projCfg,
+                      projEx,
+                      schedCfg,
+                      schedEx,
+                      autonomous,
+                      { $: 'ScopeSchedule' },
+                      fbEx,
+                    );
+                    const label = JSON.stringify({ convCfg, convEx, projCfg, projEx, schedCfg, schedEx, autonomous, fbEx });
+                    expect(hit === undefined, label).toBe(ba.is_budget_allowed!(bendDec));
+                    if (hit) {
+                      const want =
+                        hit.scope === 'conversation' ? 'ScopeConversation' : hit.scope === 'project' ? 'ScopeProject' : 'ScopeSchedule';
+                      expect(tagOf((bendDec as { scope?: unknown }).scope), label).toBe(want);
+                    }
+                  }
+
+    // 2. orchestrator.bend: OriginScheduled NEVER goes on after hand-back
+    expect(orchMod.goes_on_after_hand_back!({ $: 'OriginScheduled' })).toBe(false);
+    expect(orchMod.may_start_while!({ $: 'OriginScheduled' }, true)).toBe(false);
+    expect(relayMade({ scheduled: true })).toBe(true);
+
+    // 3. automations.bend: schedule_brake_allows vs real Orchestrator.sendScheduled across all 3 modes & brake flags
+    const dir = mkdtempSync(join(tmpdir(), 'relay-bend-brake-'));
+    try {
+      const d = openDatabase(join(dir, 'relay.db'));
+      const st = new Store(d);
+      const set = new SettingsStore(d);
+      const orch = new Orchestrator(st, new Hub(), set);
+      // Stub dispatch targets so we strictly test the pre-dispatch brake decision without spawning CLIs/processes
+      const own = orch as unknown as {
+        runCommandOnly: () => Promise<{ result: 'ran' }>;
+        deliverScheduled: () => Promise<{ result: 'sent' }>;
+      };
+      own.runCommandOnly = async () => ({ result: 'ran' });
+      own.deliverScheduled = async () => ({ result: 'sent' });
+
+      const modeCases = [
+        ['ModeInChat', { newChat: false, commandOnly: false }],
+        ['ModeNewChat', { newChat: true, commandOnly: false }],
+        ['ModeCommandOnly', { newChat: false, commandOnly: true, command: 'cmd-1' }],
+      ] as const;
+
+      let brakeSeq = 0;
+      for (const [modeTag, modeFlags] of modeCases) {
+        for (const paused of bools)
+          for (const stopped of bools)
+            for (const back of bools)
+              for (const byUser of bools)
+                for (const budgetEx of bools) {
+                  const id = `brake-${++brakeSeq}`;
+                  const conv: Conversation = {
+                    id,
+                    title: 'Brake Check',
+                    createdAt: 0,
+                    updatedAt: 0,
+                    agents: [{ id: 'a1', name: 'Alice', provider: 'claude', role: '' }],
+                    settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: dir },
+                    messages: [],
+                    agentState: {},
+                    worktrees: {},
+                    ...(paused
+                      ? { pause: { askers: ['a1'], rest: [], mode: 'roundtable', participants: ['a1'], round: 1, rounds: 1 } }
+                      : {}),
+                    ...(stopped ? { heldByStop: true as const } : {}),
+                    ...(budgetEx ? { budget: { maxCostUsd: 0.2 } } : {}),
+                  };
+                  st.create(conv);
+                  conv.schedule = {
+                    text: 'tick',
+                    repeat: { kind: 'manual' },
+                    timeZone: 'UTC',
+                    lang: 'en',
+                    enabled: true,
+                    approvals: 'deny',
+                    missed: 'skip',
+                    newChat: modeFlags.newChat,
+                    ...(modeFlags.commandOnly ? { command: modeFlags.command, commandOnly: true } : {}),
+                    updatedAt: 0,
+                  };
+                  st.saveSchedule(conv);
+                  if (budgetEx) {
+                    const reply: ChatMessage = {
+                      id: `reply-${brakeSeq}`,
+                      author: { kind: 'agent', agentId: 'a1' },
+                      agentName: 'Alice',
+                      provider: 'claude',
+                      createdAt: 1,
+                      status: 'done',
+                      parts: [{ type: 'text', text: 'spent' }],
+                      meta: { costUsd: 0.5 },
+                    };
+                    conv.messages.push(reply);
+                    st.saveMessage(id, reply, true);
+                  }
+                  if (back) {
+                    const hb: ChatMessage = {
+                      id: `hb-${brakeSeq}`,
+                      author: { kind: 'system' },
+                      createdAt: 2,
+                      status: 'done',
+                      parts: [{ type: 'text', text: 'handed back', handBack: 'relay' }],
+                    };
+                    conv.messages.push(hb);
+                    st.saveMessage(id, hb, true);
+                  }
+                  const res = await orch.sendScheduled(id, Date.now(), byUser ? { byUser: true } : { retries: true });
+                  const allowed = res.result === 'sent' || res.result === 'ran';
+                  const expected = auto.schedule_brake_allows!({ $: modeTag }, false, paused, stopped, back, byUser, budgetEx);
+                  expect(allowed, JSON.stringify({ modeTag, paused, stopped, back, byUser, budgetEx, res })).toBe(expected);
+                }
+      }
+      d.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    // 4. permissions.bend: unattended approval_review_gate, unattended_turn_permission, and gateway_decision
+    for (const p of bools)
+      for (const g of bools)
+        for (const o of bools)
+          for (const r of bools) {
+            const out = perm.approval_review_gate!({
+              $: 'ApprovalReq',
+              is_publish: p,
+              is_grant: g,
+              is_opaque: o,
+              is_unattended: true,
+              reviewer_approved: r,
+            });
+            expect(tagOf(out)).toBe('RefuseUnattended');
+            expect(perm.is_auto_approved!(out)).toBe(false);
+          }
+
+    const toPerm = (p: Permission) => ({ $: p === 'read-only' ? 'ReadOnly' : p === 'edit' ? 'Edit' : 'Full' });
+    const perms: Permission[] = ['read-only', 'edit', 'full'];
+    for (const p of perms)
+      for (const unattended of bools)
+        for (const editAllowed of bools) {
+          const tsPerm = effectiveTurnPermission(p, unattended, editAllowed);
+          const bendPerm = perm.unattended_turn_permission!(toPerm(p), unattended, editAllowed);
+          expect(tagOf(bendPerm), JSON.stringify({ p, unattended, editAllowed })).toBe(toPerm(tsPerm).$);
+        }
+
+    const tiers = [
+      ['read', 'GwRead'],
+      ['act', 'GwAct'],
+      ['send', 'GwSend'],
+    ] as const;
+    const gwOutMap = { run: 'GwRun', ask: 'GwAsk', refuse: 'GwRefuse', outbox: 'GwOutbox' } as const;
+    for (const [tier, tierTag] of tiers)
+      for (const p of perms)
+        for (const canAsk of bools)
+          for (const unattended of bools) {
+            const tsDec = gatewayDecision(tier, p, canAsk, unattended);
+            const bendDec = perm.gateway_decision!({ $: tierTag }, toPerm(p), canAsk, unattended);
+            expect(tagOf(bendDec), JSON.stringify({ tier, p, canAsk, unattended })).toBe(gwOutMap[tsDec]);
+            expect(tsDec === 'run').toBe(perm.is_gateway_run!(bendDec));
+          }
   });
 });

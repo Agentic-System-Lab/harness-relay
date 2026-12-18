@@ -450,9 +450,11 @@
               <b>Refuse automatically</b>, at first: whatever a member wants to do beyond the chat's permission is refused,
               except what you already allowed always in this chat; the member is told and works around it, and the chat
               shows what was refused. Choose <b>Ask me</b> to be asked in the chat as usual; the member then waits for you,
-              up to a day per turn. With the <b>Approve for me</b> permission, what the lead member approves goes ahead in
-              these runs too, and this choice decides only the rest. While a member waits for your answer, the automation
-              skips its times. Once, 4 hours later, a note in the chat says so and you are notified of the question again
+              up to a day per turn. <b>Approve for me</b> does not auto-approve during unattended automation runs: with
+              <b>Refuse automatically</b> it refuses without calling the decision model or lead member, and with
+              <b>Ask me</b> it waits for your click. Whenever the chat is stopped, waiting for your answer, or handed back
+              to you, automatic runs (including <b>Start a new chat each time</b> and <b>Only run the fixed command</b>)
+              pause until you continue. Once, 4 hours later, a note in the chat says so and you are notified of the question again
               (change the hours, or 0 to turn the reminder off, in <a href="../tools/#runtime-limits"><b>Settings → Advanced → Runtime limits</b></a>).
             </dd>
             <dt>Missed times</dt>
@@ -477,8 +479,9 @@
             <svg aria-hidden="true"><use href="#i-shield" /></svg>
             <div>
               <p>
-                With full access, an automation's members can run any command without asking, with nobody there to see it.
-                Team settings warns you when a chat with an automation has full access. See
+                Even when a chat uses full access, unattended automation runs are capped below full access (sandboxed) and
+                route acting tool calls through approvals instead of executing them silently without you. Team settings still
+                warns you when a chat with an automation has full access. See
                 <a href="../permissions/">Permissions and approvals</a>.
               </p>
             </div>
@@ -492,8 +495,8 @@
           </p>
           <p>
             To bound cumulative spend on recurring work, set optional <b>Max spend (USD)</b> and/or <b>Max tokens</b> soft budget limits under <b>More settings</b> right above <b>Advanced settings</b> when creating an automation (its value also appears in the summary line under <b>More settings</b>), or later in the automation's drawer:
-            usage is summed across every run it triggers (including when <b>Start a new chat each time</b> is checked), and once reached, further runs pause cleanly
-            and hand the chat back to you until you raise or clear the cap. If a member's sign-in expires during an unattended run and no backup account can take over,
+            usage is summed across every run it triggers (including when <b>Start a new chat each time</b> is checked, which also counts toward the source conversation's and project's budgets), and when no explicit budget is set on any scope, autonomous runs still enforce a built-in safety cap ($5 USD / 2M tokens). Once reached, further runs pause cleanly
+            and hand the chat back to you until you raise or configure a higher cap. If a member's sign-in expires during an unattended run and no backup account can take over,
             Harness Relay sends one deduplicated alert linking to <b>Settings → Members</b> instead of spamming retries every schedule tick.
           </p>
         </section>

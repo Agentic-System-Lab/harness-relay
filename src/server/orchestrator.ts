@@ -96,6 +96,7 @@ import {
   applyConvPermissionToAgents,
   effectiveMemberApprovals,
   effectiveMemberPermission,
+  effectiveTurnPermission,
   levelSettings,
   memberInheritsConvAllowRules,
   normalizeAutoTeamMemberPermission,
@@ -120,7 +121,14 @@ import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '.
 import { splitHtmlWidgets, splitUi, uiAnswerSummary, uiPartsOfMessage, validateUiAnswer } from '../shared/ui';
 import { eventRefusal, nextRun, signalEventFrom, type EventFrom, type EventRefusal } from '../shared/schedule';
 import { freshTracking, replyBlocksGoal, retryDelayMs, splitProgress, withNote } from '../shared/tracking';
-import { addBudgetUsage, budgetStatuses, checkBudgetHierarchy, effectiveClaudeBudgetUsd, type BudgetScopeEntry } from '../shared/budget';
+import {
+  DEFAULT_AUTONOMOUS_BUDGET,
+  addBudgetUsage,
+  budgetStatuses,
+  checkBudgetHierarchy,
+  effectiveClaudeBudgetUsd,
+  type BudgetScopeEntry,
+} from '../shared/budget';
 import { AuthAlertTracker } from '../shared/authAlert';
 import {
   CHECK_LIMITS,
@@ -669,6 +677,12 @@ interface Run {
    * worktrees hold nothing that is not applied): they are removed before the first turn.
    */
   dropTeamWorktrees?: boolean;
+  /**
+   * Autonomous/unattended run (started by an automation, unattended job wake, auto-fix, or non-user
+   * wake): subject to `DEFAULT_AUTONOMOUS_BUDGET` whenever no explicit soft budget is configured.
+   * Cleared once one of the user's own messages reaches the run.
+   */
+  autonomous?: boolean;
   /**
    * A schedule started it and nobody may be watching: actions the permission does not cover are
    * refused automatically instead of asked (the schedule's `approvals`), unless the conversation
@@ -2878,6 +2892,7 @@ export class Orchestrator {
     run: { unattended: boolean; automation?: string },
     beforeCard: () => void,
     turn: AbortSignal,
+    permission: Permission = effectiveMemberPermission(conv.settings.permission, agent.permission),
   ): GatewayJobs {
     const own = (id: string): JobPart => {
       const part = this.jobParts(conv).find((p) => p.id === id);
@@ -2889,12 +2904,7 @@ export class Orchestrator {
         const stopping = () => new JobRefused('Harness Relay is stopping: no background job can start now.');
         if (this.closing) throw stopping();
         // What it may not reach, the project's secret files found first (without holding the event loop).
-        const where = await this.jobPlace(
-          conv,
-          place.cwd,
-          place.addDirs,
-          effectiveMemberPermission(conv.settings.permission, agent.permission),
-        );
+        const where = await this.jobPlace(conv, place.cwd, place.addDirs, permission);
         if (this.closing) throw stopping();
         // The turn stopped or ended meanwhile: its reply is done, and nobody may be woken for a job of it.
         if (turn.aborted) throw new JobRefused('This turn has ended: no background job can start from it now.');
@@ -2998,7 +3008,7 @@ export class Orchestrator {
     if (!job.part.wake || (job.part.status === 'stopped' && job.stopReason)) return woke('off');
     const limit = this.jobs.limits.jobWakesInARow;
     const replying = this.runs.has(conv.id) || this.claims.has(conv.id);
-    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: job.automation });
+    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: job.automation, autonomous: true });
     if (budgetHit) {
       woke('limit');
       if (!replying) this.handleBudgetExceeded(conv, budgetHit);
@@ -4439,6 +4449,7 @@ export class Orchestrator {
     // the lead agent approved before it is reviewed again in its light.
     run.refuseApprovals = false;
     run.unattended = undefined;
+    run.autonomous = undefined;
     run.reviewed = undefined;
     return true;
   }
@@ -4470,6 +4481,45 @@ export class Orchestrator {
   }
 
   /**
+   * Unified conversation brake gate shared across EVERY automation dispatch mode (`commandOnly`,
+   * `newChat`, and in-chat): enforces Stop (`conv.heldByStop`), waiting for the user's answer
+   * (`conv.pause`), hand-back (`handedBack(conv.messages)` for automatic triggers), and soft budgets
+   * (including source conversation/project/schedule budgets and `DEFAULT_AUTONOMOUS_BUDGET` when
+   * unconfigured). Returns a `ScheduledSend` refusal when blocked, or `undefined` when clear.
+   * When `recordBudget` is false (read-only `scheduledHold()` pre-check), nothing is mutated.
+   */
+  private scheduleBrake(conv: Conversation, opts: { act?: Act; byUser?: boolean; recordBudget?: boolean }): ScheduledSend | undefined {
+    const convId = conv.id;
+    const act = opts.act;
+    // The user's Stop holds the chat for EVERY automation mode (commandOnly, newChat, and in-chat).
+    if (this.outdated(convId, act) || !stopGate(conv.heldByStop !== undefined, this.actorOf(convId, act)).starts) {
+      return { result: 'held', reason: stopHeldReason(act) };
+    }
+    // Waiting for the user's answer (`conv.pause` while not replying) holds EVERY automation mode.
+    const replying = this.runs.has(convId) || this.claims.has(convId);
+    if (conv.pause && !replying) return { result: 'skipped', reason: t().scheduleWaitsForAnswer };
+    // A conversation handed back to the user waits for the user: an automatic trigger (`!byUser`)
+    // never resumes it (`goes_on_after_hand_back(OriginScheduled) == False`). Budget hand-backs
+    // fall through to the budget check below so the caller sees the budget reason (and raises clear it).
+    const backReason = handBackReason(conv.messages);
+    if (!opts.byUser && backReason && backReason !== 'budget') {
+      return { result: 'skipped', reason: t().scheduleHandedBack };
+    }
+    // Soft budget hierarchy check (always includes source conversation, project, schedule, and
+    // `DEFAULT_AUTONOMOUS_BUDGET` when unconfigured) before running any command, opening a new chat,
+    // or posting a scheduled message.
+    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: conv.id, autonomous: true });
+    if (budgetHit) {
+      const reason = opts.recordBudget ? this.handleBudgetExceeded(conv, budgetHit) : t().budgetReached(budgetHit);
+      return { result: 'skipped', reason };
+    }
+    if (!opts.byUser && backReason) {
+      return { result: 'skipped', reason: t().scheduleHandedBack };
+    }
+    return undefined;
+  }
+
+  /**
    * Why the team could not take a scheduled message now (`sendScheduled` would answer busy or
    * skipped), or undefined when it could: asked before an automation that starts when something
    * happens reads again what it holds for the team, so that a team waiting for the user is not the
@@ -4480,8 +4530,10 @@ export class Orchestrator {
     const s = conv?.schedule;
     if (!conv || !s) return undefined;
     if (this.closing) return t().shuttingDown;
-    // The user's Stop holds the chat: it waits for them, as its send would (`trySendScheduled()`).
-    if (!s.newChat && conv.heldByStop !== undefined) return t().scheduleStopHeld;
+    // Shared conversation brakes (Stop, pause, hand-back, soft budget) hold EVERY automation mode.
+    const braked = this.scheduleBrake(conv, { byUser: false, recordBudget: false });
+    if (braked && 'reason' in braked) return braked.reason;
+    if (s.command && s.commandOnly) return undefined;
     if ((conv.agents.length === 0 && !leadOnlySkills(s.skills)) || pendingPlan(conv.messages)) return t().scheduleNoTeam;
     // Another conversation writing in its folders holds nothing up: the team works in a worktree of its own.
     if (s.newChat) return this.newChatHeld(conv)?.reason;
@@ -4490,7 +4542,6 @@ export class Orchestrator {
     if (s.skills?.length && scheduledSkillSend(replying, Boolean(conv.queue?.length), Boolean(conv.pause)) === 'busy') {
       return t().scheduleSkillBusy;
     }
-    if (conv.pause && !replying) return t().scheduleWaitsForAnswer;
     if (replying && conv.queue?.some((m) => m.scheduled)) return t().scheduleStillQueued;
     if (this.designing.has(convId) && !conv.settings.autoConfirm) return t().scheduleDesigning;
     if (replying && (conv.queue?.length ?? 0) >= MAX_QUEUE) return t().scheduleQueueFull;
@@ -4533,21 +4584,13 @@ export class Orchestrator {
       const refused = opts.from ? eventRefusal(s, opts.from, { retry: false }) : 'gone';
       if (refused) return { result: 'skipped', reason: t().eventRefused(refused) };
     }
-    // Only its fixed command runs, never the team: whatever the team does, also while the user's Stop holds the chat, as
-    // while it waits for their answer. A webhook's call, whose body only the team would read, is refused before it gets
-    // here (`POST /api/hooks/:id`).
+    // Enforce all conversation brakes (Stop, pause, hand-back, soft budget) BEFORE commandOnly,
+    // newChat, or in-chat delivery so no mode can bypass the source conversation's brakes.
+    const braked = this.scheduleBrake(conv, { act, byUser: opts.byUser, recordBudget: true });
+    if (braked) return braked;
+    // Only its fixed command runs, never the team (needs no team, but still respects the brakes above).
+    // A webhook's call, whose body only the team would read, is refused before it gets here (`POST /api/hooks/:id`).
     if (s.command && s.commandOnly) return this.runCommandOnly(conv, s);
-    // The user's Stop holds the chat: it waits for them, its command not run (`stopGate()`). A new chat each time is a
-    // chat of its own, which no Stop holds.
-    if (!s.newChat && !stopGate(conv.heldByStop !== undefined, this.actorOf(convId, act)).starts) {
-      return { result: 'held', reason: stopHeldReason(act) };
-    }
-    // Soft budget hierarchy check before opening a new chat, running a fixed command, or posting a scheduled message.
-    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: conv.id, includeConv: !s.newChat });
-    if (budgetHit) {
-      const reason = this.handleBudgetExceeded(conv, budgetHit);
-      return { result: 'skipped', reason };
-    }
     // The current team takes it (a schedule never has the lead agent design a team: nobody may be
     // there to confirm it), so there must be one.
     if ((conv.agents.length === 0 && !leadOnlySkills(s.skills)) || pendingPlan(conv.messages)) {
@@ -4797,9 +4840,10 @@ export class Orchestrator {
     // Deleted or made again while its skills were looked up: never sent as the new one's.
     const gone = this.automationGone(convId, s.id);
     if (gone) return { result: 'skipped', reason: t().eventRefused(gone) };
-    // The user's Run once now, which a Stop of theirs came after while its command ran or its skills were looked up:
-    // refused, held or not (`refuseOutdated()`), a new chat of its own included; what its command found waits.
-    if (this.outdated(convId, act)) return { result: 'held', reason: stopHeldReason(act) };
+    // Re-check all source conversation brakes after any await (fixed command execution or skill lookup):
+    // Stop, pause, hand-back, or budget could have engaged meanwhile.
+    const brakedAfterWait = this.scheduleBrake(conv, { act, byUser: Boolean(act), recordBudget: true });
+    if (brakedAfterWait) return brakedAfterWait;
     // What started it (`DurableRunOrigin`), and the signal that did, on the run it starts (`start()`).
     const started = {
       origin: (opts.event !== undefined
@@ -7459,22 +7503,29 @@ export class Orchestrator {
       if (!stopGate(conv.heldByStop !== undefined, this.actorOf(conv.id, opts.act)).starts)
         throw new HttpError(409, t().stopHeld, STOP_HELD);
     }
-    // Soft budget hierarchy gate (Conversation -> Project -> Schedule) before any reservation, message post, or durable run.
+    // Soft budget hierarchy gate (Conversation -> Project -> Schedule, plus autonomous fallback when unconfigured)
+    // before any reservation, message post, or durable run.
     const scheduleSources = new Set<string>();
     const directScheduleSource =
       opts.unattended ?? opts.scheduleSource ?? opts.restart?.record.unattended ?? (opts.scheduled ? conv.id : undefined);
     if (directScheduleSource) scheduleSources.add(directScheduleSource);
-    if (opts.queue) {
-      for (const m of conv.queue ?? []) {
-        const eligible = m.scheduled ? !conv.pause : !opts.scheduledQueueOnly;
-        if (!eligible) continue;
-        if (m.scheduled) scheduleSources.add(conv.id);
-        if (m.job?.automation) scheduleSources.add(m.job.automation);
-      }
+    const eligibleQueued = opts.queue ? (conv.queue ?? []).filter((m) => (m.scheduled ? !conv.pause : !opts.scheduledQueueOnly)) : [];
+    for (const m of eligibleQueued) {
+      if (m.scheduled) scheduleSources.add(conv.id);
+      if (m.job?.automation) scheduleSources.add(m.job.automation);
     }
+    const autonomousStart =
+      !opts.act &&
+      (Boolean(directScheduleSource) ||
+        Boolean(opts.refuseApprovals) ||
+        Boolean(opts.autoFix) ||
+        Boolean(opts.jobWake) ||
+        Boolean(opts.taskWake && !('byUser' in opts.taskWake)) ||
+        Boolean(opts.restart?.record.refuseApprovals || opts.restart?.record.unattended || opts.restart?.record.autoFix) ||
+        (eligibleQueued.length > 0 && eligibleQueued.every(relayMade) && !text.trim() && files.length === 0));
     const budgetHit = scheduleSources.size
-      ? [...scheduleSources].map((id) => this.checkBudgetHit(conv, { scheduleSourceId: id })).find(Boolean)
-      : this.checkBudgetHit(conv);
+      ? [...scheduleSources].map((id) => this.checkBudgetHit(conv, { scheduleSourceId: id, autonomous: autonomousStart })).find(Boolean)
+      : this.checkBudgetHit(conv, { autonomous: autonomousStart });
     if (budgetHit) {
       const msg = this.handleBudgetExceeded(conv, budgetHit);
       throw new HttpError(409, msg, BUDGET_EXCEEDED);
@@ -7714,6 +7765,7 @@ export class Orchestrator {
         ...(dropTeamWorktrees ? { dropTeamWorktrees } : {}),
         // Only while nothing the user wrote starts it: when they write, they are here.
         ...(opts.refuseApprovals && posted.every((m) => !byUser(m)) ? { refuseApprovals: true } : {}),
+        ...(autonomousStart && posted.every((m) => !byUser(m)) ? { autonomous: true } : {}),
         ...(planning ? { designs: true } : {}),
         ...(opts.reviewOnly ? { reviewOnly: opts.reviewOnly } : {}),
         ...(opts.checkPlan ? { checkPlan: opts.checkPlan } : {}),
@@ -10365,7 +10417,7 @@ export class Orchestrator {
       this.emitStatus(conv.id);
       return false;
     }
-    const budgetHit = this.checkBudgetHit(conv);
+    const budgetHit = this.checkBudgetHit(conv, { autonomous: !byUser });
     if (budgetHit) {
       this.handleBudgetExceeded(conv, budgetHit);
       return false;
@@ -10432,7 +10484,7 @@ export class Orchestrator {
       !this.mayStart(conv)
     )
       return this.startNext(conv, undefined);
-    const budgetHit = this.checkBudgetHit(conv);
+    const budgetHit = this.checkBudgetHit(conv, { autonomous: true });
     if (budgetHit) {
       this.handleBudgetExceeded(conv, budgetHit);
       return false;
@@ -11388,7 +11440,7 @@ export class Orchestrator {
     if (!conv.settings.leadReview || run.abort.signal.aborted || this.closing) return false;
     if (this.deleting.has(conv.id) || this.store.get(conv.id) !== conv) return false;
     if (conv.pause || conv.queue?.length) return false;
-    if (this.checkBudgetHit(conv, { scheduleSourceId: run.unattended })) return false;
+    if (this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) })) return false;
     return hasNewReplies(conv.messages);
   }
 
@@ -11442,7 +11494,7 @@ export class Orchestrator {
       const queue = [...s.first];
       let hopsLeft = s.hopsLeft;
       while (queue.length && !aborted()) {
-        const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended });
+        const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) });
         if (budgetHit) {
           this.handleBudgetExceeded(conv, budgetHit, run.durableRunId);
           break;
@@ -11538,7 +11590,7 @@ export class Orchestrator {
         // Nobody speaks this round when the user let the team go on without answering: on to the next. Never in a run
         // that answers one member: a restart that finds that member's turn done ends it there (`restartSchedule()`).
         if (!speakers.length) continue;
-        const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended });
+        const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) });
         if (budgetHit) {
           this.handleBudgetExceeded(conv, budgetHit, run.durableRunId);
           return;
@@ -11569,7 +11621,7 @@ export class Orchestrator {
       } else {
         for (const [i, a] of speakers.entries()) {
           if (aborted()) break;
-          const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended });
+          const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) });
           if (budgetHit) {
             this.handleBudgetExceeded(conv, budgetHit, run.durableRunId);
             return;
@@ -11613,6 +11665,7 @@ export class Orchestrator {
     if (delivered.some(byUser)) {
       run.refuseApprovals = false;
       run.unattended = undefined;
+      run.autonomous = undefined;
       // What the lead agent approved before it is reviewed again in its light ("Approve for me").
       run.reviewed = undefined;
     }
@@ -11924,7 +11977,10 @@ export class Orchestrator {
       case 'resume_fresh':
         break;
     }
-    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: cp.resume?.unattended });
+    const budgetHit = this.checkBudgetHit(conv, {
+      scheduleSourceId: cp.resume?.unattended,
+      autonomous: Boolean(cp.resume?.unattended || cp.resume?.refuseApprovals || cp.resume?.autoFix),
+    });
     if (budgetHit) {
       durable.transition(runId, 'aborted', { detail: { reason: 'budget', scope: budgetHit.scope, metric: budgetHit.metric } });
       this.handleBudgetExceeded(conv, budgetHit, runId);
@@ -12099,6 +12155,7 @@ export class Orchestrator {
     if (this.makeUpStepFor(conv, timer) !== 'take') return false;
     const budgetHit = this.checkBudgetHit(conv, {
       scheduleSourceId: typeof timer.payload.unattended === 'string' ? timer.payload.unattended : undefined,
+      autonomous: Boolean(timer.payload.unattended || timer.payload.refuseApprovals),
     });
     if (budgetHit) {
       this.handleBudgetExceeded(conv, budgetHit);
@@ -12622,7 +12679,13 @@ export class Orchestrator {
     // is in the other home, and the folder in this one may hold what an older run, at any permission,
     // left there. All of it is recorded in the database before the run, never in a file the agent can
     // write, and the flag that the folder must be emptied stays there until it has been.
-    const permission = effectiveMemberPermission(conv.settings.permission, agent.permission);
+    const basePermission = effectiveMemberPermission(conv.settings.permission, agent.permission);
+    const unattendedRun = Boolean(run.refuseApprovals || run.unattended);
+    const editAllowed =
+      basePermission !== 'full' ||
+      !unattendedRun ||
+      relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
+    const permission = effectiveTurnPermission(basePermission, unattendedRun, editAllowed);
     const memberApprovals = effectiveMemberApprovals(conv.settings.permission, conv.settings.approvals, agent.permission);
     const home = isOpenProvider(agent.provider) ? this.settings.openAgentHome(agent.provider) : undefined;
     // Saved before the record per CLI: the latest run's permission, when it was on this CLI.
@@ -13008,16 +13071,22 @@ export class Orchestrator {
               saveReply(true);
               return busy ? { allow: false, note: busy } : { allow: true };
             }
-            const review =
-              memberApprovals === 'auto' ? this.startReview(conv, run, agent, req, [cwd, ...addDirs], msg, readRoot) : undefined;
-            if (review) part.review = review.first;
-            const reviewing = part.review?.status === 'reviewing';
-            if (run.refuseApprovals && !reviewing && part.review?.status !== 'approved') {
+            // Unattended runs (`run.refuseApprovals`) refuse immediately and NEVER invoke Approve-for-me
+            // (`startReview()` / decisionModel / lead agent). Even when an automation opted into
+            // `approvals: 'ask'` (`run.unattended` set, `run.refuseApprovals` false), Approve-for-me is
+            // disabled while unattended so the human explicitly answers the approval card.
+            if (run.refuseApprovals) {
               Object.assign(part, { status: 'denied', note: t().scheduleRefused });
               this.hub.emit(conv.id, { type: 'message', message: msg });
               saveReply(true);
               return { allow: false, note: UNATTENDED_REFUSAL };
             }
+            const review =
+              memberApprovals === 'auto' && !run.unattended
+                ? this.startReview(conv, run, agent, req, [cwd, ...addDirs], msg, readRoot)
+                : undefined;
+            if (review) part.review = review.first;
+            const reviewing = part.review?.status === 'reviewing';
             this.hub.emit(conv.id, { type: 'message', message: msg });
             saveReply(true);
 
@@ -13333,13 +13402,14 @@ export class Orchestrator {
       const baseLimits = agentLimitsFor(agent.provider, agent.limits) ?? this.settings.defaultLimits(agent.provider, account);
       let limits = baseLimits;
       if (agent.provider === 'claude') {
+        const autonomous = this.isAutonomousRun(run);
         const effUsd = effectiveClaudeBudgetUsd(
-          this.budgetEntries(conv, { scheduleSourceId: run.unattended }),
+          this.budgetEntries(conv, { scheduleSourceId: run.unattended, autonomous }),
           baseLimits?.usd,
           spent.costUsd ?? 0,
         );
         if (effUsd === 0) {
-          const hit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, extra: spent });
+          const hit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous, extra: spent });
           const message = hit ? this.handleBudgetExceeded(conv, hit, run.durableRunId) : t().claudeBudgetReached(baseLimits?.usd ?? 0);
           throw new AgentRunError(message, false);
         }
@@ -13417,8 +13487,8 @@ export class Orchestrator {
           : undefined;
       const turnSignal = AbortSignal.any([run.abort.signal, turnEnd.signal]);
       const hooks = this.turnHooksOf(conv, agent, [cwd, ...addDirs], workspace, turnSignal, notice);
-      // The background job tools, with the user's groups, while the tool library has them on and the chat may edit files.
-      const jobsOn = this.jobsOn(conv, agent);
+      // The background job tools, with the user's groups, while the tool library has them on and the turn may edit files.
+      const jobsOn = permission !== 'read-only' && this.jobsOn(conv, agent);
       const hasMeeting = Boolean(this.meetings?.hasMeeting(conv.id));
       const hasPreview = Boolean(this.previews && (this.previews.hasSession(conv.id) || conversationHasPreviewCandidate(conv)));
       const meetingDelta =
@@ -13442,7 +13512,7 @@ export class Orchestrator {
                 cwd,
                 permission,
                 lang: currentLang(),
-                unattended: Boolean(run.refuseApprovals),
+                unattended: Boolean(run.refuseApprovals || run.unattended),
                 ...(requestApproval ? { ask: requestApproval } : {}),
                 ...(handoverCard ? { handoverCard } : {}),
                 toOutbox,
@@ -13458,11 +13528,15 @@ export class Orchestrator {
                         agent,
                         msg,
                         { cwd, addDirs },
-                        { unattended: Boolean(run.refuseApprovals), ...(run.unattended ? { automation: run.unattended } : {}) },
+                        {
+                          unattended: Boolean(run.refuseApprovals || run.unattended),
+                          ...(run.unattended ? { automation: run.unattended } : {}),
+                        },
                         () => {
                           textOpen = false;
                         },
                         turnSignal,
+                        permission,
                       ),
                     }
                   : {}),
@@ -13710,7 +13784,8 @@ export class Orchestrator {
       for (;;) {
         // Before any retry / switch attempt, re-check hierarchical budget including in-turn spend so retries never bypass soft caps.
         if (retries > 0 || switches > 0 || fresh) {
-          const retryHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, extra: spent });
+          const autonomous = this.isAutonomousRun(run);
+          const retryHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous, extra: spent });
           if (retryHit) {
             const msgText = this.handleBudgetExceeded(conv, retryHit, run.durableRunId);
             throw new AgentRunError(msgText, false);
@@ -13718,7 +13793,7 @@ export class Orchestrator {
           if (agent.provider === 'claude') {
             const agentUsd = (agentLimitsFor('claude', agent.limits) ?? this.settings.defaultLimits('claude', account))?.usd;
             const effUsd = effectiveClaudeBudgetUsd(
-              this.budgetEntries(conv, { scheduleSourceId: run.unattended }),
+              this.budgetEntries(conv, { scheduleSourceId: run.unattended, autonomous }),
               agentUsd,
               spent.costUsd ?? 0,
             );
@@ -13898,7 +13973,11 @@ export class Orchestrator {
         undone: first.length > 0,
       });
       if (askedAgain) {
-        const repairHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, extra: spent });
+        const repairHit = this.checkBudgetHit(conv, {
+          scheduleSourceId: run.unattended,
+          autonomous: this.isAutonomousRun(run),
+          extra: spent,
+        });
         if (repairHit) {
           this.handleBudgetExceeded(conv, repairHit, run.durableRunId);
           askedAgain = false;
@@ -14183,28 +14262,60 @@ export class Orchestrator {
     return { root, base: before.commit, head: after.commit, files, isolated: false };
   }
 
-  /** Budget scope entries for `conv` in hierarchical order: Conversation -> Project -> Schedule. */
+  /** Whether a running run is autonomous/unattended (subject to `DEFAULT_AUTONOMOUS_BUDGET` when unconfigured). */
+  private isAutonomousRun(run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix'>): boolean {
+    return Boolean(run.autonomous || run.unattended || run.refuseApprovals || run.autoFix);
+  }
+
+  /**
+   * Budget scope entries for `conv` in hierarchical order: Conversation -> Project -> Schedule.
+   * Always includes `conv.budget` (and for `newChat` runs, the source conversation's and source
+   * project's budgets as well, whose usage includes all `newChat` runs spawned by their schedules).
+   * When `opts.autonomous` is true and no explicit scope cap is configured, appends
+   * `DEFAULT_AUTONOMOUS_BUDGET` as a fail-closed fallback so autonomous runs are never unbounded.
+   */
   private budgetEntries(
     conv: Conversation,
     opts: {
       scheduleSourceId?: string;
-      includeConv?: boolean;
+      autonomous?: boolean;
       extra?: { costUsd?: number; inputTokens?: number; outputTokens?: number };
     } = {},
   ): BudgetScopeEntry[] {
     const entries: BudgetScopeEntry[] = [];
     const applyExtra = (u: BudgetUsage) => (opts.extra ? addBudgetUsage(u, opts.extra) : u);
-    if (opts.includeConv !== false && conv.budget) {
+    const source = opts.scheduleSourceId ? (opts.scheduleSourceId === conv.id ? conv : this.store.get(opts.scheduleSourceId)) : undefined;
+    if (conv.budget) {
       entries.push({ scope: 'conversation', limit: conv.budget, usage: applyExtra(this.store.conversationUsage(conv.id)) });
+    }
+    if (source && source.id !== conv.id && source.budget) {
+      entries.push({ scope: 'conversation', limit: source.budget, usage: applyExtra(this.store.conversationUsage(source.id)) });
     }
     const group = this.store.taskGroupOf(conv.id);
     if (group?.task?.budget) {
       entries.push({ scope: 'project', limit: group.task.budget, usage: applyExtra(this.store.projectUsage(group.id)) });
+    } else if (source && source.id !== conv.id) {
+      const sourceGroup = this.store.taskGroupOf(source.id);
+      if (sourceGroup?.task?.budget) {
+        entries.push({ scope: 'project', limit: sourceGroup.task.budget, usage: applyExtra(this.store.projectUsage(sourceGroup.id)) });
+      }
     }
-    if (opts.scheduleSourceId) {
-      const source = opts.scheduleSourceId === conv.id ? conv : this.store.get(opts.scheduleSourceId);
-      if (source?.schedule?.budget && source.schedule.id) {
-        entries.push({ scope: 'schedule', limit: source.schedule.budget, usage: applyExtra(this.store.scheduleUsage(source.schedule.id)) });
+    if (source?.schedule?.budget && source.schedule.id) {
+      entries.push({ scope: 'schedule', limit: source.schedule.budget, usage: applyExtra(this.store.scheduleUsage(source.schedule.id)) });
+    }
+    if (opts.autonomous && entries.length === 0) {
+      if (source?.schedule?.id) {
+        entries.push({
+          scope: 'schedule',
+          limit: DEFAULT_AUTONOMOUS_BUDGET,
+          usage: applyExtra(this.store.scheduleUsage(source.schedule.id)),
+        });
+      } else {
+        entries.push({
+          scope: 'conversation',
+          limit: DEFAULT_AUTONOMOUS_BUDGET,
+          usage: applyExtra(this.store.conversationUsage(conv.id)),
+        });
       }
     }
     return entries;
@@ -14224,7 +14335,10 @@ export class Orchestrator {
   private hasBudgetScope(conv: Conversation, scheduleSourceId?: string): boolean {
     if (conv.budget || conv.schedule?.budget || this.store.taskGroupOf(conv.id)?.task?.budget) return true;
     const sourceId = scheduleSourceId ?? this.scheduleSourceFor(conv);
-    return Boolean(sourceId && this.store.get(sourceId)?.schedule?.budget);
+    if (!sourceId) return false;
+    const source = sourceId === conv.id ? conv : this.store.get(sourceId);
+    if (!source) return false;
+    return Boolean(source.schedule?.budget || source.budget || this.store.taskGroupOf(source.id)?.task?.budget);
   }
 
   /** Live budget status across any configured Conversation / Project / Schedule caps for client display. */
@@ -14273,7 +14387,7 @@ export class Orchestrator {
     conv: Conversation,
     opts: {
       scheduleSourceId?: string;
-      includeConv?: boolean;
+      autonomous?: boolean;
       extra?: { costUsd?: number; inputTokens?: number; outputTokens?: number };
     } = {},
   ): BudgetCheckHit | undefined {
