@@ -122,16 +122,20 @@ def surfaces_adjustment(state: AdjustmentState, has_items: Bool, is_retry: Bool)
 
 # Project start mode when creating a new project or converting a sidebar group into a project
 # (`normalizeProjectStart()` in src/web/taskGroups.ts). Converting a group that already holds
-# conversations NEVER auto-starts or auto-mutates tasks without user review: `StartAuto` falls
-# back to `StartReview`, while `StartReview` and `StartManual` stay as chosen.
+# conversations NEVER auto-starts or opens a fresh blank clarification chat without reviewing
+# existing chats: `StartAuto` and `StartClarify` fall back to `StartReview`, while `StartReview`
+# and `StartManual` stay as chosen.
 type ProjectStartMode is Data:
   StartReview{}
+  StartClarify{}
   StartAuto{}
   StartManual{}
 
 def effective_project_start(chosen: ProjectStartMode, has_existing_chats: Bool) -> ProjectStartMode:
   match chosen has_existing_chats:
     case StartAuto{} True{}:
+      StartReview{}
+    case StartClarify{} True{}:
       StartReview{}
     case mode _:
       mode
@@ -211,14 +215,17 @@ def write_owned_field(current: Owner, actor: Actor) -> WriteOutcome:
 def project_writes_in_root(in_project_folder: Bool) -> Bool:
   Bool.not(in_project_folder)
 
-# Who writes a project's goal: the user only (New project, Make it a project, the board's goal: the route
-# `PUT /api/groups/:id/task`). The lead member's plan and reviews and an agent's reply NEVER do (`applyTaskOps()` has no
-# goal op, and nothing else writes `task_goal`), so the Approve-for-me reviewer may read it as the user's words
+# Who writes a project's goal (and its lossless brief `project-brief.md`): the user only (New project, Make it a
+# project, the board's goal, and saving from the discovery brief dialog: the route `PUT /api/groups/:id/task`).
+# The lead member's plan and reviews, an agent's reply, and discovery synthesis (`POST .../task/clarify/synthesize`,
+# which returns a read-only draft for user confirmation) NEVER do (`applyTaskOps()` has no goal op, and nothing else
+# writes `task_goal` or `project-brief.md`), so the Approve-for-me reviewer may read the goal as the user's words
 # (`Perm.is_user_words_for_approval`).
 type GoalWriter is Data:
   GoalByUser{}
   GoalByLead{}
   GoalByAgentReply{}
+  GoalByDiscoverySynthesis{}
 
 def may_write_project_goal(writer: GoalWriter) -> Bool:
   match writer:
@@ -674,6 +681,15 @@ def holds_task_message(mode: TaskReviewMode, to_user: Bool) -> Bool:
     case ReviewAuto{}:
       False{}
 
+# A discovery (requirements clarification) chat never enters task-review, so a project message
+# it emits is never held waiting for task approval (`holdsTaskMessage(..., discovery = true)`).
+def task_holds_message(mode: TaskReviewMode, to_user: Bool, discovery: Bool) -> Bool:
+  match discovery:
+    case True{}:
+      False{}
+    case False{}:
+      holds_task_message(mode, to_user)
+
 # A held message is read by no task and wakes none (`held IS NULL` in `Store.taskMessagesFor()`, `taskWaiting()`,
 # `pendingTaskWake()`) until `Store.releaseTaskMessages()` sends it out.
 def task_message_readable(held: Bool) -> Bool:
@@ -720,6 +736,15 @@ def run_end_step(mode: TaskReviewMode, settled: Bool, handed_back: Bool) -> RunE
               StepNone{}
             case False{}:
               StepRelease{}
+
+# A requirements-clarification (discovery) chat is a 1-on-1 Q&A with the lead member, never an
+# execution task waiting for approval or holding dependent tasks (`runEndStep(..., discovery = true)`).
+def task_run_end_step(mode: TaskReviewMode, settled: Bool, handed_back: Bool, discovery: Bool) -> RunEndStep:
+  match discovery:
+    case True{}:
+      StepNone{}
+    case False{}:
+      run_end_step(mode, settled, handed_back)
 
 def releases_dependents(step: RunEndStep) -> Bool:
   match step:
@@ -898,4 +923,54 @@ def evidence_kind_eq(a: EvidenceKind, b: EvidenceKind) -> Bool:
 
 def may_set_card_evidence(actor: EvidenceActor, requested: EvidenceKind) -> Bool:
   evidence_kind_eq(requested, card_evidence_kind_for(actor))
+
+# Post-save follow-up action when saving a clarified project goal & brief from `ProjectBriefDialog`
+# (`briefSaveAction()` in src/web/briefFormat.ts): when the project already has execution tasks,
+# saving NEVER triggers a fresh initial task plan (`BriefSavePlan{}`) — it reviews & adjusts existing
+# tasks (`BriefSaveAdjust{}`) when follow-up is enabled, or saves only (`BriefSaveNone{}`).
+type BriefSaveAction is Data:
+  BriefSaveNone{}
+  BriefSavePlan{}
+  BriefSaveAdjust{}
+
+def brief_save_action(has_execution_tasks: Bool, run_follow_up: Bool) -> BriefSaveAction:
+  match has_execution_tasks run_follow_up:
+    case _ False{}:
+      BriefSaveNone{}
+    case False{} True{}:
+      BriefSavePlan{}
+    case True{} True{}:
+      BriefSaveAdjust{}
+
+def is_brief_save_plan(action: BriefSaveAction) -> Bool:
+  match action:
+    case BriefSavePlan{}:
+      True{}
+    case BriefSaveNone{}:
+      False{}
+    case BriefSaveAdjust{}:
+      False{}
+
+# Whether a conversation's member automatically tracks global `settings.lead` changes
+# (`tracksDiscoveryLead()` in src/server/projectDiscovery.ts): only a sole default lead member
+# in a discovery chat tracks `settings.lead`; a user-customized/pinned member (`LeadFollowPinned{}`),
+# any multi-member team, or any non-discovery chat is NEVER overwritten.
+type LeadFollowMode is Data:
+  LeadFollowOn{}
+  LeadFollowPinned{}
+  LeadFollowLegacy{}
+
+def discovery_lead_tracks(is_discovery: Bool, sole_member: Bool, mode: LeadFollowMode, legacy_name: Bool) -> Bool:
+  match is_discovery sole_member mode:
+    case False{} _ _:
+      False{}
+    case True{} False{} _:
+      False{}
+    case True{} True{} LeadFollowOn{}:
+      True{}
+    case True{} True{} LeadFollowPinned{}:
+      False{}
+    case True{} True{} LeadFollowLegacy{}:
+      legacy_name
+
 

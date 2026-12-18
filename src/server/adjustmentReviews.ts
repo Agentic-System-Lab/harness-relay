@@ -54,6 +54,7 @@ export class AdjustmentReviews {
   /** The goal write and its pending flag committed together. Open an outstanding accepted batch first. */
   changedGoal(id: string): void {
     if (!this.store.goalReviewPending(id) || this.active(id) || this.chats.unavailable(id)) return;
+    if (!this.store.taskThreads(id).some((th) => th.role !== 'discovery')) return;
     const current = this.store.storedAdjustments(id);
     const initial = this.store.storedTaskPlan(id);
     if ((current?.launch && !current.launch.complete) || (initial?.launch && !initial.launch.complete)) return;

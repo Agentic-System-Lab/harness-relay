@@ -1757,6 +1757,12 @@ const zhTW = {
   projectPlanChanged: '規劃已變更。請重新查看專案看板。',
   projectPlanInterrupted: '伺服器在規劃或開始對話時停止。請查看專案裡已建立的對話，再繼續。',
   projectPlanStarting: '這個規劃的對話已經在開始了',
+  projectDiscoveryTitle: '需求釐清',
+  projectDiscoveryPurpose: '與首席成員透過對話釐清專案範圍、限制與驗收標準，再整理成目標並規劃任務。',
+  projectDiscoveryRole:
+    '首席成員：在動工前先透過簡潔、有結構的問題釐清專案需求、範圍、非目標、限制與驗收標準。只讀取資料夾與附加檔案，不修改檔案。',
+  projectBriefEmpty: '這則對話還沒有可以整理的需求討論內容',
+  projectBriefWrongGroup: '這個對話不屬於這個專案',
   projectRootInRepo: (root: string) =>
     `這個資料夾在另一個 git repository 裡（${root}）。請選那個 repository 的最上層資料夾，或一個不在 repository 裡的資料夾`,
   projectCopyTooBig: (files: number) => `原本的資料夾太大，無法複製到專案（最多 ${files.toLocaleString('zh-TW')} 個檔案）`,
@@ -3717,6 +3723,12 @@ const en: ServerMessages = {
   projectPlanChanged: 'The plan has changed. Review the project board again.',
   projectPlanInterrupted: 'The server stopped while planning or starting chats. Review the chats already in the project before continuing.',
   projectPlanStarting: 'The chats of this plan are starting already',
+  projectDiscoveryTitle: 'Clarify requirements',
+  projectDiscoveryPurpose: 'Clarify project scope, constraints, and acceptance criteria with the lead member before planning tasks.',
+  projectDiscoveryRole:
+    'Lead member: clarify project requirements, scope, non-goals, constraints, and acceptance criteria through concise, structured questions before planning or implementation. Read-only.',
+  projectBriefEmpty: 'This conversation has no discussion to summarize yet',
+  projectBriefWrongGroup: 'This conversation does not belong to this project',
   projectRootInRepo: (root: string) =>
     `This folder is inside another git repository (${root}). Choose that repository's top folder, or a folder in no repository`,
   projectCopyTooBig: (files: number) =>

@@ -25,6 +25,8 @@ import {
 } from '../src/server/agents/copilot';
 import { CLI_RECIPES, installerEnv, npmInstallArgs } from '../src/server/cliInstall';
 import { showsEndpointContextWarning } from '../src/web/backends';
+import { briefSaveAction } from '../src/web/briefFormat';
+import { tracksDiscoveryLead } from '../src/server/projectDiscovery';
 import { runProtectedPaths, runners } from '../src/server/agents/index';
 import { versionBefore } from '../src/shared/cliVersions';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
@@ -84,6 +86,8 @@ import {
   ENDPOINT_CONTEXT_IGNORED,
   endpointContextIgnored,
 } from '../src/shared/types';
+import { createApp } from '../src/server/app';
+import { ProviderService } from '../src/server/providers';
 import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
 import { previewFrameError, previewFrameSelect, startsByItself } from '../src/web/appPreview';
 import { neverReviewed, nothingToReview, userMessages, userWords } from '../src/server/approvalReview';
@@ -431,18 +435,26 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const projects = await load('projects');
     const modes = [
       ['review', 'StartReview'],
+      ['clarify', 'StartClarify'],
       ['auto', 'StartAuto'],
       ['manual', 'StartManual'],
     ] as const;
-    const toTs = (v: unknown) =>
-      (v as { $?: string })?.$ === 'StartReview' ? 'review' : (v as { $?: string })?.$ === 'StartAuto' ? 'auto' : 'manual';
+    const toTs = (v: unknown) => {
+      const tag = (v as { $?: string })?.$;
+      if (tag === 'StartReview') return 'review';
+      if (tag === 'StartClarify') return 'clarify';
+      if (tag === 'StartAuto') return 'auto';
+      return 'manual';
+    };
     for (const hasExistingChats of [false, true]) {
       for (const [mode, tag] of modes) {
         const expected = toTs(projects.effective_project_start!({ $: tag }, hasExistingChats));
         expect(normalizeProjectStart(mode, hasExistingChats)).toBe(expected);
         if (hasExistingChats) {
           expect(projectStartOptions(true)).not.toContain('auto');
+          expect(projectStartOptions(true)).not.toContain('clarify');
           expect(normalizeProjectStart(mode, true)).not.toBe('auto');
+          expect(normalizeProjectStart(mode, true)).not.toBe('clarify');
         }
       }
     }
@@ -954,11 +966,24 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     ] as const;
     const steps = { none: 'StepNone', review: 'StepReview', release: 'StepRelease' } as const;
     for (const [review, tag] of modes) {
-      for (const toUser of [false, true]) expect(holdsTaskMessage(review, toUser)).toBe(model.holds_task_message!({ $: tag }, toUser));
+      for (const toUser of [false, true]) {
+        expect(holdsTaskMessage(review, toUser)).toBe(model.holds_task_message!({ $: tag }, toUser));
+        for (const discovery of [false, true]) {
+          expect(holdsTaskMessage(review, toUser, discovery), JSON.stringify({ review, toUser, discovery })).toBe(
+            model.task_holds_message!({ $: tag }, toUser, discovery),
+          );
+        }
+      }
       for (const settled of [false, true]) {
         for (const handed of [false, true]) {
           const step = model.run_end_step!({ $: tag }, settled, handed) as { $: string };
           expect(steps[runEndStep(review, settled, handed)], JSON.stringify({ review, settled, handed })).toBe(step.$);
+          for (const discovery of [false, true]) {
+            const dstep = model.task_run_end_step!({ $: tag }, settled, handed, discovery) as { $: string };
+            expect(steps[runEndStep(review, settled, handed, discovery)], JSON.stringify({ review, settled, handed, discovery })).toBe(
+              dstep.$,
+            );
+          }
         }
       }
     }
@@ -1018,6 +1043,30 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(store.heldTaskMessages(g, ids[0]!)).toBe(held ? 2 : 0);
         expect(store.releaseTaskMessages(g, ids[0]!)).toBe(held ? 2 : 0);
         expect(store.taskWaiting(g)[ids[1]!]).toBe(2);
+
+        // A discovery chat never enters task-review, so any project message it emits is never held.
+        const discId = `${g}-disc`;
+        store.create({
+          id: discId,
+          title: 'Clarify',
+          createdAt: 3,
+          updatedAt: 3,
+          agents: [{ id: 'a', name: 'Ann', provider: 'claude', role: '' }],
+          settings: { mode: 'roundtable', rounds: 1, maxHops: 5, permission: 'read-only', cwd: tmpdir() },
+          messages: [],
+          agentState: {},
+          worktrees: {},
+          taskRole: 'discovery',
+        });
+        store.moveToGroup(discId, g);
+        store.setTaskRole(discId, 'discovery');
+        applyTaskOps(
+          store,
+          store.get(discId)!,
+          { id: 'a', name: 'Ann', provider: 'claude', role: '' },
+          splitTask('<task-message to="API">Confirmed scope</task-message>').ops,
+        );
+        expect(store.heldTaskMessages(g, discId)).toBe(0);
       }
     } finally {
       db.close();
@@ -1326,6 +1375,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       return 'outside a route';
     };
     const columns: string[] = [];
+    const briefWrites: string[] = [];
     // Who calls them in the server (the page's own `api.setTaskGroup` reaches that route alone).
     const callers: string[] = [];
     for (const file of sources(join(process.cwd(), 'src'))) {
@@ -1341,6 +1391,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           columns.push(`${name(file)} ${write ? methodOf(lines, i) : `line ${i + 1}`}`);
         }
         if (
+          name(file) !== 'src/server/db.ts' &&
+          (/(?:DELETE\s+FROM|INSERT\s+INTO|UPDATE)\s+project_attachments\b/i.test(line) || /addStoredFiles\(\s*['"]project['"]/.test(line))
+        ) {
+          briefWrites.push(`${name(file)} ${methodOf(lines, i) ?? `line ${i + 1}`}`);
+        }
+        if (
           /\.setTaskGroup\(|\.setTaskGoal\(|\bsetTask(?:Group|Goal)\b(?!\()/.test(line) &&
           name(file).startsWith('src/server/') &&
           name(file) !== 'src/server/store.ts'
@@ -1350,9 +1406,74 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       });
     }
     expect(columns.sort()).toEqual(['src/server/store.ts setTaskGoal', 'src/server/store.ts setTaskGroup']);
+    expect([...new Set(briefWrites)].sort()).toEqual(['src/server/store.ts setTaskGroup']);
     expect(callers).toEqual(["src/server/app.ts app.put('/api/groups/:id/task')"]);
     expect(model.may_write_project_goal!({ $: 'GoalByUser' })).toBe(true);
     expect(model.may_write_project_goal!({ $: 'GoalByLead' })).toBe(false);
+    expect(model.may_write_project_goal!({ $: 'GoalByAgentReply' })).toBe(false);
+    expect(model.may_write_project_goal!({ $: 'GoalByDiscoverySynthesis' })).toBe(false);
+
+    // Runtime HTTP cross-check: POST /api/groups/:id/task/clarify/synthesize is strictly read-only
+    // (GoalByDiscoverySynthesis -> False); only user PUT /api/groups/:id/task (GoalByUser -> True) writes goal & brief.
+    const synthDb = openDatabase(':memory:');
+    const synthDir = mkdtempSync(join(tmpdir(), 'relay-bend-synth-'));
+    try {
+      const store = new Store(synthDb);
+      const settings = new SettingsStore(synthDb);
+      const hub = new Hub();
+      const orch = new Orchestrator(store, hub, settings);
+      const app = createApp({ auth: null, store, settings, hub, orchestrator: orch, providers: new ProviderService(settings) });
+      store.createGroup({ id: 'g-synth', name: 'Discovery Invariant' });
+      store.setTaskGroup('g-synth', true, 'Initial goal', 1);
+      store.create({
+        id: 'c-synth',
+        title: 'Clarify',
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: synthDir },
+        messages: [
+          {
+            id: 'm1',
+            createdAt: 1,
+            status: 'done',
+            author: { kind: 'user' },
+            parts: [{ type: 'text', text: 'Scope is CLI only, no web UI.' }],
+          },
+        ],
+        agentState: {},
+        worktrees: {},
+        taskRole: 'discovery',
+      });
+      store.moveToGroup('c-synth', 'g-synth');
+      store.setTaskRole('c-synth', 'discovery');
+      vi.spyOn(orch.drafts, 'projectBrief').mockResolvedValue({
+        goal: 'Synthesized goal',
+        brief: '## Scope\n- CLI only',
+        summary: 'Clarified scope.',
+      });
+      const headers = { Host: '127.0.0.1:8789', Origin: 'http://127.0.0.1:8789', 'Content-Type': 'application/json' };
+      const synthRes = await app.request('/api/groups/g-synth/task/clarify/synthesize', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ conversationId: 'c-synth' }),
+      });
+      expect(synthRes.status).toBe(200);
+      expect(store.getGroup('g-synth')!.task!.goal).toBe('Initial goal');
+      expect(store.projectBriefText('g-synth')).toBeUndefined();
+
+      const putRes = await app.request('/api/groups/g-synth/task', {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ task: true, goal: 'Synthesized goal', brief: '## Scope\n- CLI only', skipAdjustmentReview: true }),
+      });
+      expect(putRes.status).toBe(200);
+      expect(store.getGroup('g-synth')!.task!.goal).toBe('Synthesized goal');
+      expect(store.projectBriefText('g-synth')).toBe('## Scope\n- CLI only');
+    } finally {
+      synthDb.close();
+      rmSync(synthDir, { recursive: true, force: true });
+    }
   });
 
   it('checks project note ownership and renaming', async () => {
@@ -4862,5 +4983,56 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   JSON.stringify({ inCat, hasTpl, userOk, dirOk, exists, hostsEmpty }),
                 ).toBe(featMod.rec_can_materialize_script!(inCat, hasTpl, userOk, dirOk, exists, hostsEmpty));
               }
+  });
+
+  it('cross-checks ProjectBriefDialog post-save action and discovery lead tracking against Bend projects.bend', async () => {
+    const projects = await load('projects');
+    const bools = [false, true] as const;
+
+    // 1. briefSaveAction vs Proj.brief_save_action (all 4 combinations)
+    const tagToAction = (v: unknown) => {
+      const tag = (v as { $?: string })?.$;
+      if (tag === 'BriefSavePlan') return 'plan';
+      if (tag === 'BriefSaveAdjust') return 'adjust';
+      return 'none';
+    };
+    for (const hasExecutionTasks of bools) {
+      for (const runFollowUp of bools) {
+        const bendVal = projects.brief_save_action!(hasExecutionTasks, runFollowUp);
+        const actual = briefSaveAction(hasExecutionTasks, runFollowUp);
+        expect(actual, JSON.stringify({ hasExecutionTasks, runFollowUp })).toBe(tagToAction(bendVal));
+        expect(actual === 'plan').toBe(projects.is_brief_save_plan!(bendVal));
+      }
+    }
+
+    // 2. tracksDiscoveryLead vs Proj.discovery_lead_tracks (all 24 combinations)
+    const followModes = [
+      [true, 'LeadFollowOn'],
+      [false, 'LeadFollowPinned'],
+      [undefined, 'LeadFollowLegacy'],
+    ] as const;
+    for (const isDiscovery of bools) {
+      for (const soleMember of bools) {
+        for (const [followsLead, tag] of followModes) {
+          for (const legacyName of bools) {
+            const first: AgentConfig = {
+              id: 'a1',
+              name: legacyName ? '首席成員' : 'CustomReviewer',
+              provider: 'claude',
+              role: 'role',
+              ...(followsLead !== undefined ? { followsLead } : {}),
+            };
+            const agents: AgentConfig[] = soleMember ? [first] : [first, { id: 'a2', name: 'Helper', provider: 'codex', role: 'helper' }];
+            const conv = {
+              ...(isDiscovery ? { taskRole: 'discovery' as const } : {}),
+              agents,
+            };
+            expect(tracksDiscoveryLead(conv), JSON.stringify({ isDiscovery, soleMember, followsLead, legacyName })).toBe(
+              projects.discovery_lead_tracks!(isDiscovery, soleMember, { $: tag }, legacyName),
+            );
+          }
+        }
+      }
+    }
   });
 });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  PROJECT_BRIEF_FILENAME,
   TASK_CARD_STATUSES,
   TASK_LIMITS,
   isFolderAttachment,
@@ -15,6 +16,7 @@ import {
   type TaskThread,
 } from '../../shared/types';
 import { api, projectFilesId } from '../api';
+import { navigate } from '../App';
 import { BudgetBadge } from './BudgetFields';
 import { checkBudgetScope, emptyBudgetUsage } from '../../shared/budget';
 import { OPEN_ADJUSTMENTS } from '../alerts';
@@ -52,6 +54,7 @@ import { ProjectSectionNav } from './ProjectSectionNav';
 import { PendingProjectMessages } from './PendingProjectMessages';
 import { ProjectAdjustments, ProjectAdjustmentToggle } from './ProjectAdjustments';
 import { ProjectFolderDialog, ProjectSettingsDrawer } from './TaskDialogs';
+import { ProjectBriefViewerDialog } from './ProjectBriefDialog';
 import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
@@ -185,6 +188,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   const [error, setError] = useState('');
   /** The project's Files panel, and the dialog that sets an older project's folder. */
   const [files, setFiles] = useState(false);
+  const [viewingBriefId, setViewingBriefId] = useState<string | null>(null);
   const [settingRoot, setSettingRoot] = useState(false);
   const [addingCard, setAddingCard] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(Boolean(adjustments));
@@ -204,6 +208,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     clearTimeout(highlightTimer.current);
     setHighlightedCardId(null);
     setJumpTarget(null);
+    setViewingBriefId(null);
     return () => clearTimeout(highlightTimer.current);
   }, [id]);
   const jumpToCard = useCallback((cardId: string) => {
@@ -461,7 +466,12 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               <div className="task-goal-files">
                 {board.goalAttachments.map((file) => {
                   const folder = isFolderAttachment(file);
-                  const label = folder ? t.message.downloadFolder(file.name) : t.message.download(file.name);
+                  const isBrief = !folder && file.name === PROJECT_BRIEF_FILENAME;
+                  const label = isBrief
+                    ? k.discovery.briefViewAction
+                    : folder
+                      ? t.message.downloadFolder(file.name)
+                      : t.message.download(file.name);
                   return (
                     <button
                       type="button"
@@ -470,6 +480,10 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                       aria-label={label}
                       title={label}
                       onClick={async () => {
+                        if (isBrief) {
+                          setViewingBriefId(file.id);
+                          return;
+                        }
                         try {
                           const blob = await api.goalAttachment(id, file.id);
                           const link = document.createElement('a');
@@ -483,7 +497,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                       }}
                     >
                       {folder ? <FolderIcon size={14} /> : <PaperclipIcon size={14} />}
-                      <span className="ellipsis">{file.name}</span>
+                      <span className="ellipsis">{isBrief ? k.discovery.briefChip : file.name}</span>
                       <span className="muted">{formatBytes(file.size)}</span>
                     </button>
                   );
@@ -549,6 +563,18 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
               plan={board.plan}
               onStart={(threads, version) => act(() => api.startProjectPlan(id, threads, version))}
               onPlan={(ask) => act(() => api.planProject(id, board.plan?.mode ?? 'review', ask))}
+              onClarify={async () => {
+                setError('');
+                try {
+                  const res = await api.startProjectClarification(id, true);
+                  await onChanged?.();
+                  navigate({ page: 'chat', id: res.conversationId });
+                  return true;
+                } catch (e) {
+                  setError((e as Error).message);
+                  return false;
+                }
+              }}
               onDismiss={() => act(() => api.dropProjectPlan(id))}
               projectTitles={board.threads.map((thread) => thread.title)}
               onEditing={onPlanEditing}
@@ -663,6 +689,9 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
         </div>
       </div>
       <ProjectSectionNav id={id} page={pageRef} start={section} />
+      {viewingBriefId && (
+        <ProjectBriefViewerDialog groupId={id} groupName={board.name} fileId={viewingBriefId} onClose={() => setViewingBriefId(null)} />
+      )}
     </>
   );
 }
@@ -678,6 +707,7 @@ function PlanCard({
   projectTitles,
   onStart,
   onPlan,
+  onClarify,
   onDismiss,
   onEdit,
   onEditing,
@@ -687,6 +717,8 @@ function PlanCard({
   projectTitles: readonly string[];
   onStart: (threads: PlannedThread[], version: string) => Promise<boolean>;
   onPlan: (ask: string) => Promise<boolean>;
+  /** Pivots from the proposed or failed plan into a read-only clarification chat with the lead member. */
+  onClarify: () => Promise<boolean>;
   onDismiss: () => Promise<boolean>;
   /** Saves a chat as edited; answers why it was refused, or nothing once saved. */
   onEdit: (index: number, thread: PlannedThread, renameMentions: boolean, version: string) => Promise<string | undefined>;
@@ -778,6 +810,9 @@ function PlanCard({
           <button type="button" className="ghost" disabled={busy} onClick={() => replace(onDismiss)}>
             {k.dismiss}
           </button>
+          <button type="button" className="ghost" disabled={busy} title={k.clarifyHint} onClick={() => replace(onClarify)}>
+            {k.clarify}
+          </button>
         </div>
       </section>
     );
@@ -791,6 +826,30 @@ function PlanCard({
         </p>
       )}
       {plan.direction && <p className="task-plan-direction">{plan.direction}</p>}
+      {Boolean(plan.assumptions?.length) && (
+        <div className="task-plan-notes">
+          <p className="task-plan-notes-title small">{k.assumptions}</p>
+          <ul>
+            {plan.assumptions!.map((item, i) => (
+              <li key={i} className="small muted">
+                {item}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {Boolean(plan.openQuestions?.length) && (
+        <div className="task-plan-notes task-plan-questions">
+          <p className="task-plan-notes-title small">{k.openQuestions}</p>
+          <ul>
+            {plan.openQuestions!.map((item, i) => (
+              <li key={i} className="small">
+                {item}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <ul className="task-plan-threads">
         {threads.map((th, i) =>
           editing.has(i) ? (
@@ -865,6 +924,11 @@ function PlanCard({
         <button type="button" className="ghost" disabled={busy} onClick={() => replace(onDismiss)}>
           {k.dismiss}
         </button>
+        {!plan.retryStart && (
+          <button type="button" className="ghost" disabled={busy} title={k.clarifyHint} onClick={() => replace(onClarify)}>
+            {k.clarify}
+          </button>
+        )}
         <button
           type="button"
           className="primary"
@@ -1039,6 +1103,7 @@ function ThreadRow({
           )}
           <span className="conv-title-text">{conv.title}</span>
         </a>
+        {thread?.role === 'discovery' && <span className="task-tag">{k.discovery.tag}</span>}
         {status && <span className={`conv-status ${status}`}>{statusLabel(status, conv, t.sidebar)}</span>}
         <MemberDots agents={conv.agents} className="conv-dots" />
         <MenuButton triggerRef={more} className="icon-button task-thread-more" label={t.sidebar.moreFor(conv.title)} items={actions}>

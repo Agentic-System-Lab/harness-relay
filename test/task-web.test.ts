@@ -558,12 +558,14 @@ describe('project overview automations & goal copy', () => {
   });
 
   it('restricts group-to-project start choices to review or manual when the group already has conversations', () => {
-    expect(projectStartOptions(false)).toEqual(['review', 'auto', 'manual']);
+    expect(projectStartOptions(false)).toEqual(['clarify', 'review', 'auto', 'manual']);
     expect(projectStartOptions(true)).toEqual(['review', 'manual']);
     expect(normalizeProjectStart('review', false)).toBe('review');
+    expect(normalizeProjectStart('clarify', false)).toBe('clarify');
     expect(normalizeProjectStart('auto', false)).toBe('auto');
     expect(normalizeProjectStart('manual', false)).toBe('manual');
     expect(normalizeProjectStart('review', true)).toBe('review');
+    expect(normalizeProjectStart('clarify', true)).toBe('review');
     expect(normalizeProjectStart('auto', true)).toBe('review');
     expect(normalizeProjectStart('manual', true)).toBe('manual');
   });

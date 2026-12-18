@@ -347,14 +347,19 @@ test('converting a group supports manual start (empty or non-empty) and preserve
   page,
   relay,
 }) => {
-  // 1. Converting an empty group offers all three start options; choosing manual opens #/task/<id> without planning.
+  // 1. Converting an empty group defaults to clarify and offers all four start options; choosing manual opens #/task/<id> without planning.
   const emptyGroup = await newGroup(page, 'Empty Group');
   const emptyId = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Empty Group')!.id;
   await (await rowMenu(page, emptyGroup)).getByRole('menuitem', { name: en.taskGroup.make }).click();
   const emptyDialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Empty Group') });
+  // Untouched empty-group dialog is not dirty: Escape closes it directly without a discard confirmation.
+  await page.keyboard.press('Escape');
+  await expect(emptyDialog).toHaveCount(0);
+  await (await rowMenu(page, emptyGroup)).getByRole('menuitem', { name: en.taskGroup.make }).click();
   // No chats in it: nothing to warn about.
   await expect(emptyDialog.getByRole('note')).toHaveCount(0);
-  await expect(emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.review.label) })).toBeChecked();
+  await expect(emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.clarify.label) })).toBeChecked();
+  await expect(emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.review.label) })).toBeVisible();
   await expect(emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.auto.label) })).toBeVisible();
   await emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.manual.label) }).check();
   await emptyDialog.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Empty group manual start.');

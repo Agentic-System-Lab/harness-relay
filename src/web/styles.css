@@ -15657,3 +15657,141 @@ mark.side-follow-up-mark:focus-visible {
     min-height: 44px;
   }
 }
+
+/* Project discovery (requirements clarification) bar above the chat composer and its brief dialog. */
+.discovery-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  margin: 0 auto 8px;
+  width: 100%;
+  max-width: var(--chat-max, 820px);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--info);
+  border-radius: 0 10px 10px 0;
+  background: var(--surface);
+}
+.discovery-bar-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 220px;
+  min-width: 0;
+}
+.discovery-bar-copy strong {
+  font-size: 13px;
+}
+.discovery-bar button {
+  flex: 0 0 auto;
+}
+.modal-scrim > .modal.relay-dialog.project-brief-dialog {
+  width: min(680px, 100%);
+}
+.project-brief-working {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+}
+.project-brief-working p {
+  margin: 0;
+  color: var(--muted);
+}
+.project-brief-summary {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.project-brief-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+.project-brief-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.project-brief-preview {
+  max-height: 44vh;
+  overflow: auto;
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface, var(--bg-soft));
+  line-height: 1.65;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.project-brief-preview-tall {
+  max-height: 62vh;
+}
+.project-brief-preview > :first-child {
+  margin-top: 0;
+}
+.project-brief-preview > :last-child {
+  margin-bottom: 0;
+}
+.project-brief-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  background: var(--surface, var(--bg-soft));
+}
+.project-brief-empty p {
+  margin: 0;
+}
+.project-brief-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.project-brief-edit-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.project-brief-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.project-brief-editor {
+  font-family: inherit;
+  line-height: 1.6;
+}
+.project-brief-plan-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  min-height: 36px;
+}
+.project-brief-plan-check input {
+  margin: 0;
+  flex: none;
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .discovery-bar button,
+  .project-brief-controls button,
+  .project-brief-empty-actions button,
+  .project-brief-toolbar button,
+  .project-brief-plan-check {
+    min-height: 44px;
+  }
+}

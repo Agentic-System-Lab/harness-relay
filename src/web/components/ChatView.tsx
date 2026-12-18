@@ -144,6 +144,7 @@ import { MessageItem } from './MessageItem';
 import { QuestionUsage } from './QuestionUsage';
 import { questionUsage } from '../questionUsage';
 import { QueueTray } from './QueueTray';
+import { ProjectBriefDialog } from './ProjectBriefDialog';
 import { RoleText } from './RoleText';
 import { TeamEditor, teamProblems, type Team } from './TeamEditor';
 import { BudgetBadge, BudgetFields } from './BudgetFields';
@@ -539,6 +540,7 @@ export function ChatView({
   const [gone, setGone] = useState(false);
   const [teamOpen, setTeamOpen] = useState(false);
   const [teamFocusBudget, setTeamFocusBudget] = useState(false);
+  const [briefDialogOpen, setBriefDialogOpen] = useState(false);
   // Open at once for a webhook New automation made with it: the drawer shows its token, once.
   const [scheduleOpen, setScheduleOpen] = useState(() => handedHook(id) !== undefined);
   /** A schedule a reply proposed, opened in the schedule drawer to be changed before saving it. */
@@ -2429,6 +2431,29 @@ export function ChatView({
           onSendNow={() => send('', [], sendsStop(true, { running, locked: awaitingConfirm || designing, reviewing }))}
           onWithdraw={withdraw}
         />
+        {taskGroup &&
+          conv.taskRole === 'discovery' &&
+          (() => {
+            const hasExecutionTasks = Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'));
+            return (
+              <div className="discovery-bar" role="region" aria-label={t.taskGroup.discovery.barLabel}>
+                <div className="discovery-bar-copy">
+                  <strong>{t.taskGroup.discovery.barTitle}</strong>
+                  <span className="muted small">
+                    {hasExecutionTasks ? t.taskGroup.discovery.barHintWithTasks : t.taskGroup.discovery.barHint}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="primary small-button"
+                  disabled={!connected || running || !conv.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')}
+                  onClick={() => setBriefDialogOpen(true)}
+                >
+                  {hasExecutionTasks ? t.taskGroup.discovery.finalizeWithTasks : t.taskGroup.discovery.finalize}
+                </button>
+              </div>
+            );
+          })()}
         <Composer
           sources={sources}
           followUpChoice={followUpChoice}
@@ -2516,6 +2541,15 @@ export function ChatView({
             }}
           />
         </Deferred>
+      )}
+      {briefDialogOpen && taskGroup && conv.taskRole === 'discovery' && (
+        <ProjectBriefDialog
+          group={taskGroup}
+          convId={conv.id}
+          hasExecutionTasks={Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'))}
+          onClose={() => setBriefDialogOpen(false)}
+          onSaved={onChanged}
+        />
       )}
       {teamOpen && (
         <TeamDrawer

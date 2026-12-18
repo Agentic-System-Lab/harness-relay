@@ -251,9 +251,14 @@ def Laws.non_proposed_adjustment_never_surfaces(has_items, is_retry):
 def Laws.group_with_chats_never_auto_starts():
   {==}
 
+def Laws.group_with_chats_never_starts_clarify():
+  {==}
+
 def Laws.empty_group_keeps_start_mode(mode):
   match mode:
     case Proj.StartReview{}:
+      {==}
+    case Proj.StartClarify{}:
       {==}
     case Proj.StartAuto{}:
       {==}
@@ -412,6 +417,9 @@ def Laws.message_to_user_never_held(m):
 def Laws.auto_review_never_holds(u):
   {==}
 
+def Laws.discovery_chat_never_holds_message(m, u):
+  {==}
+
 def Laws.held_message_never_read():
   {==}
 
@@ -446,6 +454,9 @@ def Laws.reviewed_run_end_never_releases(s, h):
       {==}
 
 def Laws.settled_reviewed_task_asks_for_review():
+  {==}
+
+def Laws.discovery_chat_never_asks_for_review_or_releases(m, s, h):
   {==}
 
 def Laws.handed_back_task_never_finished(s):
@@ -556,6 +567,9 @@ def Laws.lead_never_writes_project_goal():
   {==}
 
 def Laws.agent_reply_never_writes_project_goal():
+  {==}
+
+def Laws.discovery_synthesis_never_writes_project_goal():
   {==}
 
 def Laws.project_folder_unreadable_unprotected(r, s, w):
@@ -5014,3 +5028,42 @@ def Laws.rec_cli_remove_requires_user_click(in_cat, is_cli, relay_managed):
               {==}
             case True{}:
               {==}
+
+def Laws.brief_save_with_tasks_never_plans(f):
+  match f:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.brief_save_without_followup_is_none(t):
+  match t:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.brief_save_with_tasks_and_followup_adjusts():
+  {==}
+
+def Laws.brief_save_without_tasks_and_followup_plans():
+  {==}
+
+def Laws.pinned_discovery_member_never_tracks_lead(d, s, l):
+  match d s:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.non_discovery_chat_never_tracks_lead(s, m, l):
+  {==}
+
+def Laws.multi_member_discovery_never_tracks_lead(d, m, l):
+  match d:
+    case False{}:
+      {==}
+    case True{}:
+      {==}

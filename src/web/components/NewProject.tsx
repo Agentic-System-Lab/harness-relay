@@ -35,7 +35,7 @@ export interface NewProjectDraft {
   leadReview: boolean;
   /** Optional soft spending limit draft for the project. */
   budget?: BudgetDraft;
-  /** How it starts: the lead member plans its chats for review first, by default. */
+  /** How it starts: clarify requirements with the lead member first, by default. */
   start: ProjectStart;
   /** How its tasks go on once one finishes: the user reviews each one first, by default. */
   review: TaskReview;
@@ -52,7 +52,7 @@ export const emptyProjectDraft: NewProjectDraft = {
   files: [],
   permission: 'auto',
   leadReview: false,
-  start: 'review',
+  start: 'clarify',
   review: 'manual',
 };
 
@@ -192,6 +192,17 @@ export function NewProject({
       return;
     }
     const start = normalizeProjectStart(draft.start, false);
+    if (start === 'clarify') {
+      try {
+        const res = await api.startProjectClarification(id);
+        made(res.conversationId, false);
+      } catch (e) {
+        setError(k.startFailed((e as Error).message));
+        setBusy(false);
+        onChanged();
+      }
+      return;
+    }
     // The plan is made in the background; its board shows it (and a failure to start it, with Plan again).
     if (start !== 'manual') await api.planProject(id, start).catch(() => undefined);
     made(id, true);

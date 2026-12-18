@@ -46,6 +46,7 @@ import {
   type FileUploadRequest,
   keyOnlyAccount,
   GROUP_LIMITS,
+  PROJECT_BRIEF_LIMITS,
   PROJECT_PLAN_LIMITS,
   TASK_LIMITS,
   LANGS,
@@ -107,6 +108,7 @@ import {
   REVISE_REQUEST_MAX,
 } from '../shared/types';
 import { ADJUSTMENT_LIMIT } from './projectAdjustments';
+import { applyDiscoveryLeadEdit } from './projectDiscovery';
 import { plannedThreads } from './projectPlan';
 import { projectRoot } from './projectFolders';
 import { repoRoot } from './workspace';
@@ -2104,11 +2106,37 @@ export function createApp({
       start?: unknown;
       budget?: unknown;
       attachments?: unknown;
+      brief?: unknown;
+      skipAdjustmentReview?: unknown;
     }>(c);
     const group = getGroup(c.req.param('id'));
     if (typeof b.task !== 'boolean') throw new HttpError(400, t().invalidField('task'));
-    if (!b.task && (b.review !== undefined || b.start !== undefined || b.budget !== undefined))
-      throw new HttpError(400, t().invalidField(b.review !== undefined ? 'review' : b.start !== undefined ? 'start' : 'budget'));
+    if (
+      !b.task &&
+      (b.review !== undefined ||
+        b.start !== undefined ||
+        b.budget !== undefined ||
+        b.brief !== undefined ||
+        b.skipAdjustmentReview !== undefined)
+    )
+      throw new HttpError(
+        400,
+        t().invalidField(
+          b.review !== undefined
+            ? 'review'
+            : b.start !== undefined
+              ? 'start'
+              : b.brief !== undefined
+                ? 'brief'
+                : b.skipAdjustmentReview !== undefined
+                  ? 'skipAdjustmentReview'
+                  : 'budget',
+        ),
+      );
+    if (b.skipAdjustmentReview !== undefined && typeof b.skipAdjustmentReview !== 'boolean') {
+      throw new HttpError(400, t().invalidField('skipAdjustmentReview'));
+    }
+    const brief = b.brief === undefined ? undefined : taskText(b.brief, 'brief', PROJECT_BRIEF_LIMITS.briefChars);
     const budget = b.budget === undefined ? undefined : validateBudget(b.budget, 'budget');
     const review = b.review === undefined ? undefined : TASK_REVIEWS.find((r) => r === b.review);
     if (b.review !== undefined && !review) throw new HttpError(400, t().invalidField('review'));
@@ -2183,6 +2211,8 @@ export function createApp({
         start,
         ...(b.budget !== undefined ? { budget: budget ?? null } : {}),
         attachments,
+        ...(brief !== undefined ? { brief } : {}),
+        ...(b.skipAdjustmentReview === true ? { skipAdjustmentReview: true } : {}),
       })
     )
       throw new HttpError(404, t().groupNotFound);
@@ -2197,7 +2227,7 @@ export function createApp({
     }
     // A plain group again: a review its chats waited for is settled.
     if (!b.task) orchestrator.leftProject(group.id, threads);
-    if (b.task && goal !== undefined) orchestrator.adjustments.changedGoal(group.id);
+    if (b.task && goal !== undefined && b.skipAdjustmentReview !== true) orchestrator.adjustments.changedGoal(group.id);
     // Its tasks no longer wait for the user's review: what waited goes on.
     if (b.task && review !== undefined && review !== reviewBefore) orchestrator.taskReviewChanged(group.id);
     return c.json(store.getGroup(group.id));
@@ -2316,6 +2346,31 @@ export function createApp({
   app.delete('/api/groups/:id/task/plan', (c) => {
     orchestrator.dropProjectPlan(getTaskGroup(c.req.param('id')).id);
     return c.json({ ok: true });
+  });
+
+  // Reads the saved lossless requirements brief (`project-brief.md`) for a project, when present.
+  app.get('/api/groups/:id/task/brief', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    return c.json({ brief: store.projectBriefText(group.id) ?? '' });
+  });
+
+  // Starts a read-only 1-on-1 requirements-clarification chat with the lead member inside the project.
+  app.post('/api/groups/:id/task/clarify', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ fromPlan?: unknown }>(c);
+    if (b.fromPlan !== undefined && typeof b.fromPlan !== 'boolean') throw new HttpError(400, t().invalidField('fromPlan'));
+    const chat = await orchestrator.startProjectClarification(group.id, { fromPlan: b.fromPlan === true });
+    return c.json({ conversationId: chat.id }, 201);
+  });
+
+  // Synthesizes a clarification chat into a read-only draft of the refined project goal and lossless brief.
+  // Never writes project state; only the user's explicit save (`PUT /api/groups/:id/task`) writes them.
+  app.post('/api/groups/:id/task/clarify/synthesize', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const b = await body<{ conversationId?: unknown }>(c);
+    if (typeof b.conversationId !== 'string' || !b.conversationId.trim()) throw new HttpError(400, t().invalidField('conversationId'));
+    const draft = await orchestrator.synthesizeProjectBrief(group.id, b.conversationId.trim(), c.req.raw.signal);
+    return c.json(draft);
   });
 
   app.post('/api/groups/:id/task/adjustments', async (c) => {
@@ -2901,7 +2956,7 @@ export function createApp({
       conv.id,
       t().busySettings,
       async () => {
-        const agents = b.agents ? validateAgents(b.agents, getLimits().maxTeamAgents) : conv.agents;
+        const agents = b.agents ? applyDiscoveryLeadEdit(conv, validateAgents(b.agents, getLimits().maxTeamAgents)) : conv.agents;
         // After the agents: creating a missing working directory is a side effect.
         if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
         const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };

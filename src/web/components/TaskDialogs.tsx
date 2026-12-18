@@ -78,14 +78,15 @@ export function TaskGroupDialog({
   const overLimit = fullGoal.length > TASK_LIMITS.goalChars;
   const [busy, setBusy] = useState(false);
   /**
-   * How it starts: the lead member plans its chats (or reviews and adjusts the chats it has), or the user manages
-   * its tasks. Always review first.
+   * How it starts: clarify requirements with the lead member first by default on an empty group
+   * (normalized to `review` when the group already holds conversations).
    */
-  const [start, setStart] = useState<ProjectStart>('review');
+  const [start, setStart] = useState<ProjectStart>('clarify');
   /** How its tasks go on once one finishes: the user reviews each one first, by default. */
   const [review, setReview] = useState<TaskReview>('manual');
   const hasExistingChats = existingChats > 0;
   const startOptions = projectStartOptions(hasExistingChats);
+  const initialStart = normalizeProjectStart('clarify', hasExistingChats);
   const effectiveStart = normalizeProjectStart(start, hasExistingChats);
   /**
    * Its folder (one: the last chosen), required: the one it had as a project, else the server's suggestion
@@ -148,6 +149,13 @@ export function TaskGroupDialog({
       // A group with chats: the lead reviews the goal, current files and existing chats to propose adjustments and
       // new tasks for the user to select and apply.
       if (finalStart !== 'manual') await api.reviewProject(id, null, '', true).catch(() => undefined);
+    } else if (finalStart === 'clarify') {
+      const res = await api.startProjectClarification(id).catch(() => undefined);
+      onDone();
+      onClose();
+      if (res) navigate({ page: 'chat', id: res.conversationId });
+      else navigate({ page: 'task', id });
+      return;
     } else if (finalStart !== 'manual') {
       // The plan is made in the background; its board shows it (and a failure to start it, with Plan again).
       await api.planProject(id, finalStart).catch(() => undefined);
@@ -167,7 +175,7 @@ export function TaskGroupDialog({
         root[0] !== kept ||
         permission !== initialPermission ||
         leadReview !== initialLeadReview ||
-        effectiveStart !== 'review' ||
+        effectiveStart !== initialStart ||
         review !== 'manual'
       }
       closeDisabled={busy}
@@ -317,7 +325,7 @@ export function PermissionField({
   );
 }
 
-/** How a project starts (`ProjectStart`): a new or empty one's three ways, or one with tasks' two (`existing`). */
+/** How a project starts (`ProjectStart`): a new or empty one's four ways, or one with tasks' two (`existing`). */
 export function StartField({
   value,
   options,
@@ -405,7 +413,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
   const goalId = useId();
   const headingId = useId();
   const drawer = useRef<HTMLElement>(null);
-  const hasTasks = board.threads.length > 0;
+  const hasTasks = board.threads.some((th) => th.role !== 'discovery');
   const startOptions = projectStartOptions(hasTasks);
   const initialStart = normalizeProjectStart(board.start ?? 'manual', hasTasks);
   const initialPermission: PermissionLevel = board.permission ?? 'auto';
@@ -459,18 +467,22 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
         );
       }
       // A new way to start: the lead member plans now (with tasks, it suggests changes for the user to decide on).
+      let clarifyChatId: string | undefined;
       if (changed.start && start !== 'manual') {
         if (hasTasks) await api.reviewProject(board.groupId, board.adjustmentPlan?.version ?? null, '');
+        else if (start === 'clarify') clarifyChatId = (await api.startProjectClarification(board.groupId)).conversationId;
         else await api.planProject(board.groupId, start === 'auto' ? 'auto' : 'review');
       }
+      onDone();
+      onClose();
+      if (clarifyChatId) navigate({ page: 'chat', id: clarifyChatId });
+      return;
     } catch (e) {
       setError(s.saveFailed((e as Error).message));
       setBusy(false);
       onDone();
       return;
     }
-    onDone();
-    onClose();
   };
 
   // Escape, Close, a click beside it, Cancel: asked first while something typed would be lost; never while it saves.

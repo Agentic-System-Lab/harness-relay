@@ -116,20 +116,26 @@ export function isPermission(v: unknown): v is Permission {
 /**
  * Whether a task's project message is held until the user approves its sender's work (`TaskMessage.held`): in a
  * project whose tasks the user reviews (`TaskReview` `manual`), every message to another task or to every task;
- * never one to the user, which is theirs already (`holds_task_message` in `bend/projects.bend`).
+ * never one to the user, which is theirs already, and never one from a discovery (requirements clarification) chat,
+ * which never enters task-review (`holds_task_message` / `task_holds_message` in `bend/projects.bend`).
  */
-export function holdsTaskMessage(review: TaskReview | undefined, toUser: boolean): boolean {
-  return review === 'manual' && !toUser;
+export function holdsTaskMessage(review: TaskReview | undefined, toUser: boolean, discovery = false): boolean {
+  return !discovery && review === 'manual' && !toUser;
 }
 
 /**
  * What a project task's run ending does (`Orchestrator.taskRunEnded()`), once nothing else started after it and the run
- * was not stopped: nothing while it is not settled or is handed back already; else, where the user reviews the tasks,
- * a hand-back for their review (`task-review`); otherwise the tasks that wait for it may start (`run_end_step` in
- * `bend/projects.bend`).
+ * was not stopped: nothing for a discovery (requirements clarification) chat, while it is not settled, or when it is
+ * handed back already; else, where the user reviews the tasks, a hand-back for their review (`task-review`); otherwise
+ * the tasks that wait for it may start (`run_end_step` / `task_run_end_step` in `bend/projects.bend`).
  */
-export function runEndStep(review: TaskReview | undefined, settled: boolean, handedBack: boolean): 'none' | 'review' | 'release' {
-  if (!settled || handedBack) return 'none';
+export function runEndStep(
+  review: TaskReview | undefined,
+  settled: boolean,
+  handedBack: boolean,
+  discovery = false,
+): 'none' | 'review' | 'release' {
+  if (discovery || !settled || handedBack) return 'none';
   return review === 'manual' ? 'review' : 'release';
 }
 
@@ -397,7 +403,8 @@ export function applyTaskOps(
   const threads = store.taskThreads(group.id);
   const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
   // In a project whose tasks the user reviews, what a task tells the other tasks waits for the user to approve its work.
-  const held = holdsTaskMessage(group.task.review, false) ? { held: true as const } : {};
+  // Discovery chats never enter task-review, so their messages are never held indefinitely.
+  const held = holdsTaskMessage(group.task.review, false, conv.taskRole === 'discovery') ? { held: true as const } : {};
   // One block applied: what its line says. Each write is whole on its own (`Store`).
   const apply = (op: Exclude<TaskOp, { kind: 'share' } | { kind: 'stray' }>): TaskPartAction => {
     if (op.kind === 'message') {

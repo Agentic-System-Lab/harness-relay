@@ -79,6 +79,7 @@ import type {
   SecretAsk,
   ShareWorkOptions,
   HandoffBlock,
+  ProjectBriefDraft,
   StepsPart,
   TaskUndone,
 } from '../shared/types';
@@ -184,7 +185,8 @@ import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
 import { projectInputs } from './projectInputs';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
-import { editPlannedThread, needsPlanOpening, planEditable, type PlannedThreadEdit } from './projectPlan';
+import { buildDiscoveryOpeningMessage, clarificationTranscript, syncedDiscoveryLeadAgent } from './projectDiscovery';
+import { editPlannedThread, needsPlanOpening, planEditable, projectTitleKey, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
 import { nativeProblemText, probeCompleteness, type NativeProbe } from './native';
 import { cliSkillOptions, isDoctor, leadSkillGroup, skillGroup } from './skillMenu';
@@ -1897,6 +1899,7 @@ export class Orchestrator {
 
   private readonly planner: PlannerSource;
   private readonly hasPlanner: boolean;
+  private unsubscribeLead?: () => void;
 
   constructor(
     private store: Store,
@@ -1942,6 +1945,8 @@ export class Orchestrator {
     this.useJobs(new JobManager({ ...defaultJobDeps(), limits: () => this.settings.limits() }));
     store.recoverTaskPlans();
     for (const id of store.pendingGoalReviews()) this.adjustments.changedGoal(id);
+    this.syncDiscoveryLeads();
+    this.unsubscribeLead = settings.onLeadChange?.(() => this.syncDiscoveryLeads());
   }
 
   /** The background jobs' manager (one with stand-ins, in tests): its cards and ends come here. */
@@ -4170,6 +4175,7 @@ export class Orchestrator {
     const content = Boolean(text || uploads?.length);
     const found = this.store.get(convId);
     if (!found) throw new HttpError(404, t().conversationNotFound);
+    this.syncDiscoveryLead(found);
     // Soft budget hierarchy check before any side effect (stopping a run, posting or queuing a message).
     const preBudgetHit = this.checkBudgetHit(found);
     if (preBudgetHit) {
@@ -5696,6 +5702,8 @@ export class Orchestrator {
           mode: effectiveMode,
           version,
           direction: plan.direction,
+          ...(plan.assumptions?.length ? { assumptions: plan.assumptions } : {}),
+          ...(plan.openQuestions?.length ? { openQuestions: plan.openQuestions } : {}),
           threads: plan.threads,
           at: Date.now(),
         });
@@ -5719,6 +5727,123 @@ export class Orchestrator {
     this.planning.delete(groupId);
     // A delayed dismissal of the already-closed card must leave its completed start receipt intact.
     if (this.store.taskPlan(groupId)) this.store.setTaskPlan(groupId, null);
+  }
+
+  /**
+   * Starts a read-only 1-on-1 requirements-clarification chat with the configured lead member inside a project
+   * (`start: 'clarify'`, or pivoting from a proposed PlanCard's assumptions and open questions).
+   */
+  async startProjectClarification(groupId: string, options: { fromPlan?: boolean } = {}): Promise<Conversation> {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
+    const group = this.store.getGroup(groupId);
+    if (!group?.task) throw new HttpError(404, t().groupNotFound);
+    const existing = this.store.taskThreads(groupId);
+    const used = new Set(existing.map((th) => projectTitleKey(th.title)));
+    const baseTitle = t().projectDiscoveryTitle;
+    let title = baseTitle;
+    for (let n = 2; used.has(projectTitleKey(title)); n++) title = `${baseTitle} ${n}`;
+    const lead = this.settings.lead;
+    const member: AgentConfig = {
+      id: randomUUID(),
+      name: t().leadSkillName,
+      provider: lead.provider,
+      role: t().projectDiscoveryRole,
+      followsLead: true,
+      ...(lead.model ? { model: lead.model } : {}),
+      ...(lead.effort ? { effort: lead.effort } : {}),
+      ...(lead.account ? { account: lead.account } : {}),
+    };
+    const root = group.task.root;
+    const where = root ? { cwd: root, extraCwds: [] } : { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
+    const settings = validateSettings(
+      {
+        mode: 'roundtable',
+        rounds: 1,
+        maxHops: 8,
+        permission: 'read-only',
+        autoTeam: false,
+        leadReview: false,
+      },
+      where,
+    );
+    const now = Date.now();
+    const chat: Conversation = {
+      id: randomUUID(),
+      title,
+      createdAt: now,
+      updatedAt: now,
+      agents: [member],
+      settings,
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      taskRole: 'discovery',
+    };
+    this.store.create(chat);
+    try {
+      this.store.moveToGroup(chat.id, groupId);
+      this.store.setTaskPurpose(chat.id, t().projectDiscoveryPurpose, 'user');
+      this.store.setTaskRole(chat.id, 'discovery');
+      const plan = options.fromPlan ? this.store.taskPlan(groupId) : undefined;
+      const opening = buildDiscoveryOpeningMessage({
+        name: group.name,
+        goal: group.task.goal,
+        ...(plan && (plan.direction || plan.assumptions?.length || plan.openQuestions?.length) ? { plan } : {}),
+        lang: currentLang(),
+      });
+      // Mark the auto-seeded opening with `openingSource: 'project'` so Relay-generated text and any
+      // lead-authored plan direction/assumptions/openQuestions stay `OriginSuggested{}` (never trusted as user words).
+      await this.send(chat.id, opening, undefined, false, undefined, { followUp: 'team', openingSource: 'project' });
+    } catch (err) {
+      if (!this.runs.has(chat.id)) this.store.delete(chat.id);
+      throw err;
+    }
+    return chat;
+  }
+
+  /**
+   * Keeps an idle discovery chat's default lead member in sync with `settings.lead`
+   * when the user switches the lead member in Settings.
+   */
+  syncDiscoveryLead(conv: Conversation): boolean {
+    if (this.closing || this.deleting.has(conv.id) || this.isBusy(conv.id)) return false;
+    const updated = syncedDiscoveryLeadAgent(conv, this.settings.lead);
+    if (!updated) return false;
+    conv.agents = [updated];
+    this.store.saveMeta(conv);
+    this.emitConversation(conv);
+    return true;
+  }
+
+  /** Syncs every idle discovery chat whose default lead member tracks `settings.lead`. */
+  syncDiscoveryLeads(): void {
+    if (this.closing) return;
+    for (const id of this.store.discoveryIds()) {
+      const conv = this.store.get(id);
+      if (conv) this.syncDiscoveryLead(conv);
+    }
+  }
+
+  /**
+   * Read-only synthesis of a clarification chat's full redacted transcript into a refined project goal and
+   * lossless Markdown brief (`project-brief.md`). Never writes project state; only the user's explicit save does.
+   */
+  async synthesizeProjectBrief(groupId: string, convId: string, signal?: AbortSignal): Promise<ProjectBriefDraft> {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const group = this.store.getGroup(groupId);
+    if (!group?.task) throw new HttpError(404, t().groupNotFound);
+    const conv = this.store.get(convId);
+    if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    if (this.store.groupOf(convId) !== groupId) throw new HttpError(400, t().projectBriefWrongGroup);
+    if (this.isRunning(convId)) throw new HttpError(409, t().busy);
+    const known = await this.threadSecrets(conv);
+    if (group.task.root && !cwdsOf(conv.settings).includes(group.task.root)) {
+      known.push(...(await knownSecrets({ folders: [group.task.root], env: {}, saved: [] })));
+    }
+    const transcript = clarificationTranscript(conv.messages, undefined, known);
+    if (!transcript.length) throw new HttpError(400, t().projectBriefEmpty);
+    return this.drafts.projectBrief({ groupId, name: group.name, goal: group.task.goal, transcript }, signal);
   }
 
   /**
@@ -6414,6 +6539,7 @@ export class Orchestrator {
     // The user's act, as their request reached the server (`userAct()`: refused here if a Stop of theirs came after it).
     const act = this.userAct(convId);
     const conv = this.getIdle(convId);
+    this.syncDiscoveryLead(conv);
     const text = rawText.trim();
     const target = conv.messages.find((m) => m.id === messageId);
     if (target?.author.kind !== 'user') throw new HttpError(404, t().messageNotFound);
@@ -6472,6 +6598,7 @@ export class Orchestrator {
     // The user's act, as their request reached the server (`userAct()`: refused here if a Stop of theirs came after it).
     const act = this.userAct(convId);
     const conv = this.getIdle(convId);
+    this.syncDiscoveryLead(conv);
     const index = conv.messages.findIndex((m) => m.id === messageId);
     const target = conv.messages[index];
     if (target?.author.kind !== 'agent') throw new HttpError(404, t().messageNotFound);
@@ -6610,6 +6737,10 @@ export class Orchestrator {
       throw err;
     }
     this.store.placeBranch(id, kind === 'topic' ? conv.id : id, kind === 'topic');
+    if (kind === 'child' && conv.taskRole && this.store.taskGroupOf(id)) {
+      this.store.setTaskRole(id, conv.taskRole);
+      chat = this.store.get(id) ?? chat;
+    }
     // A branch that joined a project with a folder works in it, its team's worktree of it with its source's work:
     // its source's team's worktree when it worked there too, else its source's folder.
     const joined = this.store.taskGroupOf(id)?.task?.root;
@@ -7345,6 +7476,15 @@ export class Orchestrator {
       const msg = this.handleBudgetExceeded(conv, budgetHit);
       throw new HttpError(409, msg, BUDGET_EXCEEDED);
     }
+    if (!opts.restart && this.syncDiscoveryLead(conv)) {
+      const refreshed = conv.agents[0];
+      if (refreshed && opts.only) {
+        opts = { ...opts, only: opts.only.map((a) => (a.id === refreshed.id ? refreshed : a)) };
+      }
+      if (refreshed && opts.followUp && opts.followUp.agent.id === refreshed.id) {
+        opts = { ...opts, followUp: { ...opts.followUp, agent: refreshed } };
+      }
+    }
     // The lead member alone, in a chat that still has no team: its team of one from now on.
     let sole = opts.soleMember && !conv.agents.length ? opts.soleMember : undefined;
     let only = opts.followUp ? [opts.followUp.agent] : sole ? [sole] : opts.only;
@@ -7675,6 +7815,7 @@ export class Orchestrator {
           this.runs.delete(convId);
           this.designing.delete(convId);
           this.reviewOnly.delete(convId);
+          if (!this.closing && !this.deleting.has(conv.id)) this.syncDiscoveryLead(conv);
           // Checked before anything else starts in the folder (`checkCommandPin()` looks at once).
           for (const id of run.pinChecks ?? []) void this.checkCommandPin(conv.id, id);
           if (run.tracking) this.trackedRunEnded(conv, run);
@@ -8129,6 +8270,8 @@ export class Orchestrator {
   /** Shutting down: stop every run, and refuse new runs, applies and settings changes. */
   stopAll(): void {
     this.closing = true;
+    this.unsubscribeLead?.();
+    this.unsubscribeLead = undefined;
     for (const r of this.runs.values()) this.stoppedRuns.add(r.durableRunId);
     // A run being set up (one a restart carries on, held) stops before any CLI of its ran: cleanly too.
     for (const id of this.claims.runIds()) this.stoppedRuns.add(id);
@@ -10004,7 +10147,7 @@ export class Orchestrator {
     if (this.store.get(conv.id) !== conv) return;
     const group = this.store.taskGroupOf(conv.id);
     if (!group) return;
-    const step = runEndStep(group.task.review, this.taskSettled(conv), handedBack(conv.messages));
+    const step = runEndStep(group.task.review, this.taskSettled(conv), handedBack(conv.messages), conv.taskRole === 'discovery');
     if (step === 'review') {
       const held = this.store.heldTaskMessages(group.id, conv.id);
       // Not one the user started by writing in it: it waits for nothing (`taskBoard()`).
