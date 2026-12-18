@@ -93,11 +93,13 @@ import {
   INTERACTIVE_LIMITS,
   STOP_HELD,
   attachmentLabel,
+  applyConvPermissionToAgents,
   effectiveMemberApprovals,
   effectiveMemberPermission,
   levelSettings,
   memberInheritsConvAllowRules,
   normalizeAutoTeamMemberPermission,
+  normalizePlannedMemberPermission,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
 import type {
@@ -9210,7 +9212,7 @@ export class Orchestrator {
             // What the lead answered: its text, or the structured answer its CLI gave.
             const raw = reply.trim() || (result?.structured !== undefined ? JSON.stringify(result.structured) : '');
             const diagnostic = raw && raw !== failure ? `${failure}\n\n${raw}` : failure;
-            decision = fallbackPlan(ctx, lead, diagnostic, current);
+            decision = fallbackPlan(ctx, lead, diagnostic, current, conv.settings.permission);
           } catch (fallbackError) {
             failure = (fallbackError as Error).message;
           }
@@ -10764,13 +10766,14 @@ export class Orchestrator {
   /** The lead agent's team becomes the conversation's team (members and how they take turns). */
   private applyPlan(conv: Conversation, plan: NonNullable<ChatMessage['plan']>): void {
     if (!plan.agents?.length || !plan.settings) return;
+    const keepsManualCaps = plan.source === 'kept' || (plan.source === 'fallback' && !plan.presetId);
     conv.agents = plan.agents.map((a) => {
       const next = { ...a };
-      if (plan.source !== 'kept') {
-        const perm = normalizeAutoTeamMemberPermission(conv.settings.permission, next.permission);
-        if (perm) next.permission = perm;
-        else delete next.permission;
-      }
+      const perm = keepsManualCaps
+        ? normalizePlannedMemberPermission(conv.settings.permission, next.permission)
+        : normalizeAutoTeamMemberPermission(conv.settings.permission, next.permission);
+      if (perm) next.permission = perm;
+      else delete next.permission;
       return next;
     });
     this.dropLeftMembers(conv);
@@ -10993,8 +10996,19 @@ export class Orchestrator {
    * conversation has (`planFollowsTeam`). Returns whether a waiting design was settled (the caller
    * then lets the team answer, `startConfirmed`).
    */
-  teamSetByHand(conv: Conversation, members: boolean): boolean {
+  teamSetByHand(conv: Conversation, members: boolean, prevPermission?: Permission): boolean {
     if (members) this.dropLeftMembers(conv);
+    if (!members && prevPermission) {
+      const pending = pendingPlan(conv.messages);
+      if (pending?.plan?.agents?.length) {
+        const updated = applyConvPermissionToAgents(prevPermission, conv.settings.permission, pending.plan.agents);
+        if (updated !== pending.plan.agents) {
+          pending.plan.agents = updated;
+          this.store.saveMessage(conv.id, pending, true);
+          this.hub.emit(conv.id, { type: 'message', message: pending });
+        }
+      }
+    }
     const waiting = members ? pendingPlan(conv.messages) : undefined;
     const msg = waiting ?? currentPlan(conv.messages);
     if (!msg) return false;

@@ -1781,6 +1781,7 @@ export function fallbackPlan(
   lead: LeadAgentSettings,
   why: string,
   current?: PlanConversation['current'],
+  convPermission?: Permission,
 ): PlanDecision {
   const fallback: NonNullable<TeamPlan['fallback']> = { diagnostic: why };
   if (ctx.staffing) {
@@ -1801,7 +1802,7 @@ export function fallbackPlan(
   const usable = usablePresets(ctx);
   const preset =
     usable.find((p) => p.id === FALLBACK_PRESET) ?? usable[0] ?? ctx.presets.find((p) => p.id === FALLBACK_PRESET) ?? ctx.presets[0]!;
-  return { ...templateDecision(preset, 'fallback', '', ctx, lead), fallback };
+  return { ...templateDecision(preset, 'fallback', '', ctx, lead, undefined, convPermission), fallback };
 }
 
 /**

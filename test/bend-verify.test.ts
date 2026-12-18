@@ -4316,6 +4316,16 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const bendNormInherit = permMod.normalize_planned_member_permission!(bendConv, { $: 'InheritConv' }) as { $: string };
       expect(normInherit).toBeUndefined();
       expect(bendNormInherit.$).toBe('InheritConv');
+      const autoInherit = normalizeAutoTeamMemberPermission(convPerm, undefined);
+      const bendAutoInherit = permMod.normalize_auto_team_member_permission!(bendConv, { $: 'InheritConv' }) as { $: string };
+      expect(autoInherit).toBeUndefined();
+      expect(bendAutoInherit.$).toBe('InheritConv');
+      for (const [nextConvPerm, bendNextConv] of perms) {
+        const tsNextInherit = memberPermissionOnConvChange(convPerm, nextConvPerm, undefined);
+        const bendNextInherit = permMod.member_permission_on_conv_change!(bendConv, bendNextConv, { $: 'InheritConv' }) as { $: string };
+        expect(tsNextInherit).toBeUndefined();
+        expect(bendNextInherit.$).toBe('InheritConv');
+      }
       // Explicit member permission caps
       for (const [memPerm, bendMem] of perms) {
         const eff = effectiveMemberPermission(convPerm, memPerm);

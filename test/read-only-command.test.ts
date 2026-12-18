@@ -29,14 +29,12 @@ describe('isReadOnlyCommand', () => {
     ["sed -n '20,$p' src/app.ts", true],
     ["sed -n '1,5p' -- -weird.ts", true],
     ['cat src/a.ts | sed -n "1,10p"', true],
-    // Harmless /dev/null discard and 2>&1 stderr merge redirections are allowed.
+    // Harmless POSIX /dev/null discard and 2>&1 stderr merge redirections are allowed.
     ['ls server/src 2>/dev/null | head -100', true],
     ['ls server/src 2> /dev/null | head -100', true],
     ['ls server/src 2>>/dev/null', true],
     ['cat src/a.ts >/dev/null', true],
     ['cat src/a.ts 1>/dev/null', true],
-    ['ls src &>/dev/null', true],
-    ['ls src &>>/dev/null', true],
     ['rg -n foo src 2>&1 | head -n 20', true],
     ['ls src >/dev/null 2>&1', true],
     ['2>/dev/null ls src', true],
@@ -44,7 +42,9 @@ describe('isReadOnlyCommand', () => {
       "cd /home/user/repo && ls && ls server/src 2>/dev/null | head -100; find . -path ./node_modules -prune -o -path ./data -prune -o \\( -name 'a.ts' -o -name 'b.ts' \\) -print",
       true,
     ],
-    // Malformed or file-writing redirections remain rejected.
+    // Malformed, non-POSIX (`&>`), redirection-only, or file-writing redirections remain rejected.
+    ['ls src &>/dev/null', false],
+    ['ls src &>>/dev/null', false],
     ['ls 2>/dev/nullfoo', false],
     ['ls 2>/dev/null/bar', false],
     ['ls 2>&10', false],
@@ -55,8 +55,11 @@ describe('isReadOnlyCommand', () => {
     ['ls 2>/dev/null &', false],
     ['ls & >/dev/null', false],
     ['2>/dev/null', false],
+    ['ls && 2>/dev/null; cat src/a.ts', false],
+    ['ls && 2>/dev/null || cat src/a.ts', false],
+    ['ls && 2>/dev/null\ncat src/a.ts', false],
     ['cat src/a.ts |& head -n 10', false],
-    // Explicit single-target `cd` is allowed; bare `cd`, `cd -`, multi-arg `cd`, and unknown flags are rejected.
+    // Explicit single-target `cd` is allowed; bare `cd`, `cd -`, `cd -- -`, trailing args (`cd . -P` in zsh), and unknown flags are rejected.
     ['cd /tmp && ls', true],
     ['cd ./src && cat app.ts', true],
     ['cd -P /tmp && ls', true],
@@ -64,15 +67,21 @@ describe('isReadOnlyCommand', () => {
     ['cd src && ls', true],
     ['cd', false],
     ['cd -', false],
+    ['cd -- -', false],
+    ['cd . -P', false],
+    ['cd src --', false],
     ['cd a b', false],
     ['cd -z src', false],
-    // `tr` and single-input `uniq` are allowed; 2-operand output-writing `uniq` is rejected.
+    // `tr` and single-input `uniq` are allowed; any 2nd arg to `uniq` (even `-c`/`--` on BSD/POSIX) is rejected.
     ['rg -n foo src | sort | uniq -c', true],
     ['uniq -ic src/app.ts', true],
     ['cat src/app.ts | tr a-z A-Z', true],
     ['uniq src/a.ts src/out.ts', false],
     ['uniq -c src/a.ts src/out.ts', false],
     ['uniq -- src/a.ts src/out.ts', false],
+    ['echo pwned | uniq - -c', false],
+    ['echo pwned | uniq - --', false],
+    ['uniq src/a.ts -c', false],
     // Dangerous sed forms are always rejected.
     ["sed -i 's/a/b/' src/app.ts", false],
     ["sed -n '1e rm -rf /' src/app.ts", false],
@@ -336,13 +345,34 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
     expect(check(`cd ${shQuote(src)} && cat app.ts || find . -type f`)).toBe(false);
     // `cd A || cd B && cmd`: if `cd A` succeeded, `cmd` runs in A (`data/relay.db` must be caught).
     expect(check(`cd ${shQuote(protectedDirInWork)} || cd ${shQuote(src)} && cat relay.db`)).toBe(false);
-    // Harmless redirections never hide unsafe operands.
+    // Harmless redirections never hide unsafe operands, drop barriers, or allow non-POSIX `&>`.
     expect(check('cat /etc/passwd >/dev/null')).toBe(false);
     expect(check('cat data/relay.db 2>/dev/null')).toBe(false);
+    expect(check('ls ./nonexistent && cd ./src && 2>/dev/null; cat ../outside/secret.txt')).toBe(false);
+    expect(check('ls ./nonexistent && cd ./src && 2>/dev/null\ncat ../outside/secret.txt')).toBe(false);
+    expect(check('ls ./nonexistent && cd ./src && 2>/dev/null || cat data/relay.db')).toBe(false);
+    expect(check('cd ./src &>/dev/null && cat ../outside/secret.txt')).toBe(false);
+    // zsh/ksh last-stage pipeline `cd` runs in the current shell: must still catch protected paths.
+    expect(check('echo hi | cd ./data && cat relay.db')).toBe(false);
     expect(check('uniq /etc/passwd')).toBe(false);
     expect(check('uniq data/relay.db')).toBe(false);
     if (process.platform !== 'win32') {
       expect(check('cd ./link-outside-dir && cat secret.txt')).toBe(false);
+      // Logical vs physical symlink state-splitting regression test (`cd ./link1 && cd .. && cd ./otherlink && cd -P ..`).
+      const deepDir = join(work, 'deep', 'dir');
+      const aDir = join(work, 'a');
+      const abDir = join(aDir, 'b');
+      const protectedSecret = join(aDir, 'secret.db');
+      mkdirSync(deepDir, { recursive: true });
+      mkdirSync(abDir, { recursive: true });
+      writeFileSync(protectedSecret, 'db-secret\n');
+      symlinkSync(deepDir, join(work, 'link1'));
+      symlinkSync(abDir, join(work, 'otherlink'));
+      expect(
+        check('cd ./link1 && cd .. && cd ./otherlink && cd -P .. && cat secret.db', {
+          protectedPaths: [protectedInWork, protectedOutside, protectedSecret],
+        }),
+      ).toBe(false);
     }
   });
 

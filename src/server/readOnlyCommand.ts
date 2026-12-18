@@ -13,8 +13,8 @@ import { canonicalPath } from './settings';
  * 3. Every command in the line passes `isReadOnlyCommand()`: only POSIX whitespace (` `, `\t`, `\n`),
  *    no shell expansion, glob, brace, tilde, zsh `=cmd`, subshell, comment, background job,
  *    variable assignment, privileged wrapper, dynamic program, or non-POSIX double-quote backslash escape;
- *    no file redirection other than strictly harmless output discard/dup (`2>/dev/null`, `>/dev/null`,
- *    `1>/dev/null`, `&>/dev/null`, `2>&1`); every program and every option is on the strict read-only allowlist.
+ *    no file redirection other than strictly harmless POSIX output discard/dup (`2>/dev/null`, `>/dev/null`,
+ *    `1>/dev/null`, `2>&1`); every program and every option is on the strict read-only allowlist.
  * 4. If the CLI runs without an OS sandbox enforcing `protectedPaths` (Cursor, Antigravity), every
  *    file/directory operand (and any per-command `cwd` override or `cd` target, which must be an existing
  *    directory with no `~` and, for `cd`, an explicit path `/`, `./`, `../`, `.`, or `..` so `CDPATH` cannot
@@ -509,12 +509,14 @@ function parseReadOnlySed(args: readonly string[]): string[] | undefined {
   return files;
 }
 
-/** Parse strictly read-only `cd [-L|-P] [--] <dir>`: one explicit directory operand (never bare `cd` or `cd -`). */
+/** Parse strictly read-only `cd [-L|-P] [--] <dir>`: one explicit directory operand (never bare `cd`, `cd -`, or trailing args). */
 function parseReadOnlyCd(args: readonly string[]): string | undefined {
   let afterDoubleDash = false;
   let dir: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
+    // Reject any trailing argument after the operand (e.g. zsh `cd old new` substitution such as `cd . -P`).
+    if (dir !== undefined) return undefined;
     if (!afterDoubleDash && a === '--') {
       afterDoubleDash = true;
       continue;
@@ -523,8 +525,8 @@ function parseReadOnlyCd(args: readonly string[]): string | undefined {
       if (a !== '-L' && a !== '-P') return undefined;
       continue;
     }
-    if (dir !== undefined) return undefined; // reject multi-operand cd (e.g. zsh `cd old new`)
-    if (!a || (!afterDoubleDash && a === '-')) return undefined; // reject empty or `cd -` ($OLDPWD)
+    // Always reject empty or `-` (`cd -- -` still jumps to $OLDPWD in sh/bash/zsh).
+    if (!a || a === '-') return undefined;
     dir = a;
   }
   return dir;
@@ -544,14 +546,16 @@ const UNIQ_LONG = new Set([
 const UNIQ_LONG_VALUES = new Set(['skip-fields', 'skip-chars', 'check-chars']);
 
 /**
- * Parse strictly read-only `uniq [options] [input]`: allows 0 or 1 positional operand (never 2,
- * because `uniq INPUT OUTPUT` overwrites `OUTPUT`).
+ * Parse strictly read-only `uniq [options] [input]`: allows 0 or 1 positional operand (never any
+ * argument after the first operand, because BSD/POSIX `uniq INPUT OUTPUT` treats a 2nd argument —
+ * even `-c` or `--` — as an output file to create/overwrite).
  */
 function parseReadOnlyUniq(args: readonly string[]): string[] | undefined {
   const files: string[] = [];
   let afterDoubleDash = false;
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
+    if (files.length > 0) return undefined; // any 2nd arg is an output file in BSD/POSIX uniq
     if (!afterDoubleDash && a === '--') {
       afterDoubleDash = true;
       continue;
@@ -577,7 +581,6 @@ function parseReadOnlyUniq(args: readonly string[]): string[] | undefined {
       continue;
     }
     files.push(a);
-    if (files.length > 1) return undefined; // 2nd positional operand is an output file
   }
   return files;
 }
@@ -674,13 +677,14 @@ export function shellMask(line: string): string | undefined {
 }
 
 /**
- * Strictly harmless output redirections that cannot read or write any real file:
+ * Strictly harmless POSIX output redirections that cannot read or write any real file:
  * - discarding stdout/stderr to `/dev/null` (`2>/dev/null`, `2>>/dev/null`, `>/dev/null`,
- *   `1>/dev/null`, `&>/dev/null`, `&>>/dev/null`, with optional POSIX spaces/tabs before `/dev/null`);
+ *   `1>/dev/null`, `>>/dev/null`, `1>>/dev/null`, with optional POSIX spaces/tabs before `/dev/null`);
  * - merging stderr into stdout (`2>&1`).
+ * Excludes non-POSIX `&>`/`&>>` (parsed as background `&` + `>` in dash/ash).
  * Must stand at POSIX token boundaries so prefixes like `2>/dev/nullfoo` or `2>&10` never match.
  */
-const SAFE_NULL_OR_DUP_REDIR = /(^|[ \t;\n|&])(?:(?:[12]?>>?|&>>?)[ \t]*\/dev\/null|2>&1)(?=$|[ \t;\n|&])/g;
+const SAFE_NULL_OR_DUP_REDIR = /(^|[ \t;\n|&])(?:[12]?>>?[ \t]*\/dev\/null|2>&1)(?=$|[ \t;\n|&])/g;
 
 type ShellOp = '&&' | '||' | '|' | ';' | '\n';
 
@@ -689,20 +693,21 @@ interface MaskedSegment {
   inPipe: boolean;
 }
 
-/**
- * Split a redirection-cleaned masked command line into non-empty command segments with their
- * separating shell operators (`&&`, `||`, `|`, `;`, `\n`).
- */
-function splitMaskedSegments(cleaned: string): MaskedSegment[] {
-  const raw: { text: string; opAfter?: ShellOp }[] = [];
+interface RawSegment {
+  text: string;
+  opAfter?: ShellOp;
+}
+
+function splitRawSegments(s: string): RawSegment[] {
+  const raw: RawSegment[] = [];
   let cur = '';
-  for (let i = 0; i < cleaned.length; i++) {
-    const ch = cleaned[i]!;
-    if (ch === '&' && cleaned[i + 1] === '&') {
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
+    if (ch === '&' && s[i + 1] === '&') {
       raw.push({ text: cur, opAfter: '&&' });
       cur = '';
       i++;
-    } else if (ch === '|' && cleaned[i + 1] === '|') {
+    } else if (ch === '|' && s[i + 1] === '|') {
       raw.push({ text: cur, opAfter: '||' });
       cur = '';
       i++;
@@ -714,13 +719,37 @@ function splitMaskedSegments(cleaned: string): MaskedSegment[] {
     }
   }
   raw.push({ text: cur });
+  return raw;
+}
+
+/**
+ * Split a redirection-cleaned masked command line into non-empty command segments with their
+ * separating shell operators (`&&`, `||`, `|`, `;`, `\n`). Returns `undefined` if any segment
+ * consisted solely of redirections (which would otherwise drop a following `;`/`||`/`\n` barrier)
+ * or if an empty segment carries an operator other than a trailing `;` or blank `\n`.
+ */
+function splitMaskedSegments(masked: string, cleaned: string): MaskedSegment[] | undefined {
+  const maskedRaw = splitRawSegments(masked);
+  const cleanedRaw = splitRawSegments(cleaned);
+  if (maskedRaw.length !== cleanedRaw.length) return undefined;
   const out: MaskedSegment[] = [];
   let prevOp: ShellOp | undefined;
-  for (const seg of raw) {
-    if (seg.text.trim()) {
-      out.push({ opAfter: seg.opAfter, inPipe: prevOp === '|' || seg.opAfter === '|' });
+  for (let i = 0; i < cleanedRaw.length; i++) {
+    const mSeg = maskedRaw[i]!;
+    const cSeg = cleanedRaw[i]!;
+    const hasCleaned = Boolean(cSeg.text.trim());
+    if (!hasCleaned) {
+      // Disallow redirection-only segments (e.g. `cd ./src && 2>/dev/null; cat ...`).
+      if (mSeg.text.trim()) return undefined;
+      // Allow only trailing empty segment after `;`/`\n`, or blank newline lines.
+      const isLast = i === cleanedRaw.length - 1;
+      if (!isLast && cSeg.opAfter !== '\n') return undefined;
+      if (isLast && cSeg.opAfter !== undefined) return undefined;
+      prevOp = cSeg.opAfter ?? prevOp;
+      continue;
     }
-    prevOp = seg.opAfter;
+    out.push({ opAfter: cSeg.opAfter, inPipe: prevOp === '|' || cSeg.opAfter === '|' });
+    prevOp = cSeg.opAfter;
   }
   return out;
 }
@@ -766,7 +795,8 @@ function parseVerifiedReadOnlyCommands(line: string): VerifiedReadOnlyLine | und
     return readOptionsOk(program, args);
   });
   if (!ok) return undefined;
-  const segments = splitMaskedSegments(cleaned);
+  const segments = splitMaskedSegments(masked, cleaned);
+  if (!segments) return undefined;
   return { primary, segments };
 }
 
@@ -1127,20 +1157,32 @@ export function allowReadOnlyCommand(input: ReadOnlyCommandCheck): boolean {
         if (!isDirectory(nextPhys)) return false;
         const nextLog = resolve(c.log, dir);
         if (!safeUnsandboxedPath(dir, c.log, roots, denied, false, platform)) return false;
-        if (!isDirectory(canonicalPath(nextLog))) return false;
-        nextCwds.push({ phys: nextPhys, log: nextLog });
+        const nextLogReal = canonicalPath(nextLog);
+        if (!isDirectory(nextLogReal)) return false;
+        // Preserve the invariant `phys === canonicalPath(log)` so logical (`cd -L`) and physical
+        // (`cd -P`) symlink branches stay independently tracked across subsequent `cd` steps.
+        nextCwds.push({ phys: nextLogReal, log: nextLog });
+        if (nextPhys !== nextLogReal) {
+          nextCwds.push({ phys: nextPhys, log: nextPhys });
+        }
       }
       if (seg.inPipe) {
-        // `cd` inside a pipeline runs in a subshell and never changes the outer cwd.
-        if (seg.opAfter === '&&') failedCwds = dedupCwds([...failedCwds, ...cwds]);
-        else if (seg.opAfter === '||') {
+        // `cd` inside a pipeline runs in a subshell on bash/dash, but in the current shell when it
+        // is the last pipeline stage on zsh/ksh/bash-lastpipe: conservatively keep both outcomes.
+        const both = dedupCwds([...cwds, ...nextCwds]);
+        if (seg.opAfter === '&&') {
+          failedCwds = dedupCwds([...failedCwds, ...cwds]);
+          cwds = both;
+        } else if (seg.opAfter === '||') {
           inOrChain = true;
-          cwds = dedupCwds([...cwds, ...failedCwds]);
+          cwds = dedupCwds([...both, ...failedCwds]);
           failedCwds = [];
         } else if (seg.opAfter === ';' || seg.opAfter === '\n') {
-          cwds = dedupCwds([...cwds, ...failedCwds]);
+          cwds = dedupCwds([...both, ...failedCwds]);
           failedCwds = [];
           inOrChain = false;
+        } else {
+          cwds = both;
         }
       } else if (seg.opAfter === '&&' && !inOrChain) {
         failedCwds = dedupCwds([...failedCwds, ...cwds]);

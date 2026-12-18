@@ -26,7 +26,15 @@ import { gatewayDecision, ToolGateway } from '../src/server/gateway';
 import { Outbox } from '../src/server/outbox';
 import { AppPreviews } from '../src/server/appPreviews';
 import { previewObserveTool } from '../src/server/previewObserve';
-import { buildPlannerPrompt, buildRevisePrompt, decidePlan, decideRevision, fromTemplate, sameTeam } from '../src/server/planner';
+import {
+  buildPlannerPrompt,
+  buildRevisePrompt,
+  decidePlan,
+  decideRevision,
+  fallbackPlan,
+  fromTemplate,
+  sameTeam,
+} from '../src/server/planner';
 import { calls, db, fake, finish, orchestrator, project, root, runners, settings, Store, store } from './orchestrator-harness';
 
 function mkAgent(name: string, permission?: Permission): AgentConfig {
@@ -521,6 +529,24 @@ describe('lead-member proactive per-member permission caps (planner)', () => {
     );
     expect(templateFull.agents.every((a) => a.permission === undefined)).toBe(true);
 
+    // Template fallback in a `full` conversation strips template read-only caps immediately.
+    const fbTemplateFull = fallbackPlan(ctxWithPreset, lead, 'lead failed', undefined, 'full');
+    expect(fbTemplateFull.source).toBe('fallback');
+    expect(fbTemplateFull.presetId).toBe('review-preset');
+    expect(fbTemplateFull.agents.every((a) => a.permission === undefined)).toBe(true);
+
+    // Current-team fallback in a `full` conversation preserves manually capped members (`!presetId`).
+    const fbCurrentFull = fallbackPlan(
+      ctxWithPreset,
+      lead,
+      'lead failed',
+      { settings: { mode: 'roundtable', rounds: 1, maxHops: 4 }, agents: [mkAgent('Builder'), mkAgent('Reviewer', 'read-only')] },
+      'full',
+    );
+    expect(fbCurrentFull.source).toBe('fallback');
+    expect(fbCurrentFull.presetId).toBeUndefined();
+    expect(fbCurrentFull.agents.find((a) => a.name === 'Reviewer')?.permission).toBe('read-only');
+
     // buildPlannerPrompt in `full` mode instructs the lead not to cap members and strips template caps.
     const fullPrompt = buildPlannerPrompt(
       'Investigate and fix',
@@ -585,6 +611,36 @@ describe('lead-member proactive per-member permission caps (planner)', () => {
     expect(
       effectiveMemberPermission(afterManualCap.settings.permission, afterManualCap.agents.find((a) => a.name === 'Reviewer')?.permission),
     ).toBe('read-only');
+
+    // 3. Settings-only PATCH switching edit -> full also clears caps on a pending `kept` plan awaiting confirmation.
+    const pendingConv = mkConv('conv-pending-plan-full', 'edit', [mkAgent('Builder'), mkAgent('Reviewer', 'read-only')], {
+      autoTeam: true,
+    });
+    pendingConv.messages.push({
+      id: 'plan-msg-1',
+      author: { kind: 'system' },
+      status: 'done',
+      parts: [],
+      createdAt: 2,
+      plan: {
+        status: 'ready',
+        source: 'kept',
+        lead,
+        awaitingConfirmation: true,
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4 },
+        agents: [mkAgent('Builder'), mkAgent('Reviewer', 'read-only')],
+      },
+    });
+    store.create(pendingConv);
+    const pendingToFullRes = await app.request(`/api/conversations/${pendingConv.id}`, {
+      method: 'PATCH',
+      headers: { host: '127.0.0.1:8787', 'content-type': 'application/json' },
+      body: JSON.stringify({ settings: { ...pendingConv.settings, permission: 'full' } }),
+    });
+    expect(pendingToFullRes.status).toBe(200);
+    const updatedPending = store.get(pendingConv.id)!;
+    const planMsg = updatedPending.messages.find((m) => m.id === 'plan-msg-1')!;
+    expect(planMsg.plan?.agents?.every((a) => a.permission === undefined)).toBe(true);
   });
 
   it('keeps a proposed read-only Reviewer in an edit chat while Builder inherits edit', () => {

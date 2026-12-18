@@ -2986,10 +2986,11 @@ export function createApp({
           if (conv.settings.steer) next.steer = true;
           else delete next.steer;
         }
-        const nextAgents = b.agents ? agents : applyConvPermissionToAgents(conv.settings.permission, next.permission, agents);
+        const prevPermission = conv.settings.permission;
+        const nextAgents = b.agents ? agents : applyConvPermissionToAgents(prevPermission, next.permission, agents);
         conv.agents = nextAgents;
         conv.settings = next;
-        confirmed = orchestrator.teamSetByHand(conv, Boolean(b.agents));
+        confirmed = orchestrator.teamSetByHand(conv, Boolean(b.agents), prevPermission);
         return save();
       },
       {
