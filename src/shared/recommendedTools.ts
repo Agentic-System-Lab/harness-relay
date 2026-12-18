@@ -14,8 +14,9 @@ import type { RecommendedCliSandbox, RecommendedCommandTemplate, RecommendedSkil
  * - Recommended MCP servers are strictly official first-party HTTPS endpoints verified live against
  *   Harness Relay's OAuth 2.1 + PKCE S256 + RFC 7591 DCR flow (no stdio npx/uvx downloads, no
  *   unverified third-party relays). OAuth MCP servers are never handed to agents before sign-in.
- * - Unapplied catalog items are never silently installed by autoConfirm; user-disabled items are
- *   never proposed by the lead agent or applied from a team plan.
+ * - When waiting for confirmation (`autoConfirm` off), only user-selected catalog items are applied;
+ *   when `autoConfirm` is enabled, valid non-disabled catalog items suggested on the plan are applied
+ *   on demand automatically. User-disabled items are never proposed by the lead agent or applied.
  */
 
 export const SCENARIO_KIT_IDS: readonly ScenarioKitId[] = [
@@ -2077,8 +2078,10 @@ export function canProposeRecommendation(inCatalog: boolean, applied: boolean, d
 
 /**
  * Whether a proposed catalog item on a team plan may be applied into the tool library.
- * autoConfirm MUST NEVER silently install unapplied catalog items; only an explicit user selection
- * of a non-disabled catalog item on the plan (and not autoConfirm) may apply it.
+ * Unknown, off-plan, or user-disabled items are NEVER applied. When waiting for confirmation
+ * (`autoConfirm === false`), only items explicitly selected by the user may be applied; when the
+ * user opted into direct start (`autoConfirm === true`), all valid non-disabled suggested items on
+ * the plan are applied on demand automatically.
  */
 export function canApplyPlanRecommendation(
   inCatalog: boolean,
@@ -2087,25 +2090,34 @@ export function canApplyPlanRecommendation(
   userSelected: boolean,
   autoConfirm: boolean,
 ): boolean {
-  return inCatalog && onPlan && !disabled && userSelected && !autoConfirm;
+  return inCatalog && onPlan && !disabled && (userSelected || autoConfirm);
 }
 
 /**
- * Whether an auto-confirmed chat plan must pause before running the team to wait for the user's
- * explicit decision on recommended tools (never silently skipping or auto-continuing past unapplied
- * tool suggestions on a chat turn).
+ * Whether a ready team plan should automatically apply all suggested catalog recommendations
+ * immediately without pausing or notifying the user: when `autoConfirm` is enabled and the plan
+ * has suggested tools.
  */
-export function shouldPauseForPlanRecommendations(autoConfirm: boolean, hasRecommendedTools: boolean, forSchedule: boolean): boolean {
-  return autoConfirm && hasRecommendedTools && !forSchedule;
+export function shouldAutoApplyPlanRecommendations(autoConfirm: boolean, hasRecommendedTools: boolean): boolean {
+  return autoConfirm && hasRecommendedTools;
+}
+
+/**
+ * Whether a ready team plan should wait for the user's explicit confirmation (auto-expanding the
+ * team design card with selectable recommended tools and surfacing notifications / "For me to
+ * handle"): whenever `autoConfirm` is off.
+ */
+export function shouldAwaitPlanConfirmation(autoConfirm: boolean): boolean {
+  return !autoConfirm;
 }
 
 /**
  * Whether a ready team plan may immediately start answering without waiting for a user click:
- * only when `autoConfirm` is enabled, it is not a schedule-only design, AND there are no unapplied
- * recommended tools waiting for the user's decision.
+ * when `autoConfirm` is enabled and it is not a schedule-only design (suggested scenario tools are
+ * applied automatically rather than pausing the chat).
  */
-export function canAutoProceedPlan(autoConfirm: boolean, hasRecommendedTools: boolean, forSchedule: boolean): boolean {
-  return autoConfirm && !hasRecommendedTools && !forSchedule;
+export function canAutoProceedPlan(autoConfirm: boolean, forSchedule: boolean): boolean {
+  return autoConfirm && !forSchedule;
 }
 
 /**

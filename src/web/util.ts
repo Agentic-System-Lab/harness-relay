@@ -22,7 +22,6 @@ import type { ConvStatus } from './locales/zh-TW';
 export function convStatus(c: ConversationSummary, seenAt: number | undefined): ConvStatus | undefined {
   if (c.waiting) return 'waiting';
   if (c.confirmTeam) return 'confirm';
-  if (c.confirmTools) return 'tools';
   if (c.asking && !c.running) return 'answer';
   if (c.blocked && !c.running) return 'blocked';
   if (c.handedBack && !c.running) return 'handback';

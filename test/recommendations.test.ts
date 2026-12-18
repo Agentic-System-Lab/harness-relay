@@ -15,6 +15,7 @@ import {
 } from '../src/shared/recommendedTools';
 import { toolKey, type AgentConfig, type Conversation, type LeadAgentSettings, type ProviderModels } from '../src/shared/types';
 import { createApp } from '../src/server/app';
+import { runners } from '../src/server/agents';
 import * as apps from '../src/server/connectors/apps';
 import { TeamsGraph } from '../src/server/connectors/teams';
 import { openDatabase } from '../src/server/db';
@@ -363,7 +364,7 @@ describe('Auto Team planner and orchestrator recommendation flow', () => {
     }
   });
 
-  it('applies selected recommendations on confirmPlan and supports post-confirm apply/dismiss without autoConfirm silent installs', () => {
+  it('applies selected recommendations on confirmPlan and supports post-confirm apply/dismiss', () => {
     const dataDir = mkTmp();
     const db = openDatabase(':memory:');
     try {
@@ -1105,7 +1106,156 @@ describe('HTTP API routes for tool recommendations', () => {
     }
   });
 
-  it('pauses awaitingTools plans, surfaces confirmTools alerts/inbox/focus, and starts on resolve', async () => {
+  it('auto-applies all recommended tools immediately on autoConfirm without notifications or For me to handle', async () => {
+    const dataDir = mkTmp();
+    const db = openDatabase(':memory:');
+    const origClaude = runners.claude;
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      Object.defineProperty(settings, 'tools', { value: new ToolLibrary(db, undefined, dataDir) });
+      const hub = new Hub();
+      const observedTools: { readDirs: string[]; mcps: string[] }[] = [];
+      runners.claude = {
+        provider: 'claude',
+        run: async (opts) => {
+          if (opts.outputSchema) {
+            // Lead agent designing the team: proposes a bundled skill, a no-auth MCP, and an unconnected relay tool.
+            return {
+              structured: {
+                kind: 'custom',
+                name: 'Hardware Review',
+                settings: { mode: 'roundtable', rounds: 1, maxHops: 4 },
+                agents: [{ name: 'Hardware_Architect', provider: 'claude', model: 'sonnet', role: 'Review PCB schematics' }],
+                recommendedTools: [
+                  {
+                    id: 'skill:pcb-schematic-layout-review',
+                    members: ['Hardware_Architect'],
+                    reason: 'Structured PCB review checklist.',
+                  },
+                  {
+                    id: 'mcp:microchip',
+                    members: ['Hardware_Architect'],
+                    reason: 'Official MCU datasheets.',
+                  },
+                  {
+                    id: 'relay:mail',
+                    members: ['Hardware_Architect'],
+                    reason: 'Optional mail summary (unconnected).',
+                  },
+                ],
+                reason: 'One focused hardware architect with domain tools.',
+              },
+            };
+          }
+          // Member turn: capture the tools handed to this turn.
+          observedTools.push({
+            readDirs: opts.readDirs ?? [],
+            mcps: (opts.mcpServers ?? []).map((m) => m.name),
+          });
+          opts.onEvent({ type: 'text', text: 'PCB review complete using suggested tools.' });
+          return {};
+        },
+      };
+
+      const recView = settings.tools.recommendationsView({ browser: true, mail: false });
+      const ctx: PlannerContext = {
+        available: ['claude'],
+        catalog: [
+          {
+            provider: 'claude',
+            models: [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }],
+            efforts: ['medium'],
+            defaultModel: 'sonnet',
+            source: 'builtin',
+          },
+        ],
+        presets: [],
+        library: libraryForLead(settings.tools.view()),
+        recommendations: recommendationsForLead(recView),
+      };
+      const orchestrator = new Orchestrator(store, hub, settings, {
+        context: async () => ctx,
+        defaultModel: async () => 'sonnet',
+      });
+
+      const conv: Conversation = {
+        id: 'conv-autoconfirm-tools',
+        title: 'PCB Review',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        settings: { cwd: dataDir, mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', autoTeam: true, autoConfirm: true },
+        agents: [],
+        agentState: {},
+        worktrees: {},
+        messages: [],
+      };
+      store.create(conv);
+
+      const tracker = new Inbox({
+        list: () =>
+          store.list(
+            (id) => orchestrator.isRunning(id),
+            () => false,
+          ),
+        get: (id) => store.get(id),
+        store,
+      });
+      tracker.check(); // baseline
+
+      await orchestrator.send(conv.id, 'Review this PCB schematic');
+      await vi.waitFor(
+        () => {
+          const cur = store.get(conv.id)!;
+          expect(orchestrator.isRunning(conv.id)).toBe(false);
+          expect(cur.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true);
+        },
+        { timeout: 5000 },
+      );
+
+      const after = store.get(conv.id)!;
+      const planMsg = after.messages.find((m) => m.plan?.status === 'ready')!;
+      expect(planMsg.plan?.autoConfirmed).toBe(true);
+      expect(planMsg.plan?.confirmedAt).toBeTruthy();
+      expect(planMsg.plan?.awaitingConfirmation).toBeUndefined();
+
+      // Both ready catalog recommendations (skill + public MCP) were auto-applied on demand and delivered on turn 1.
+      const pcbRec = planMsg.plan?.recommendedTools?.find((r) => r.id === 'skill:pcb-schematic-layout-review');
+      const mcuRec = planMsg.plan?.recommendedTools?.find((r) => r.id === 'mcp:microchip');
+      const mailRec = planMsg.plan?.recommendedTools?.find((r) => r.id === 'relay:mail');
+      expect(pcbRec?.appliedAt).toBeTruthy();
+      expect(mcuRec?.appliedAt).toBeTruthy();
+      // Unconnected relay tool was safely left unapplied without blocking or crashing the turn.
+      expect(mailRec?.appliedAt).toBeUndefined();
+
+      const expectedSkillKey = toolKey('skill', join(dataDir, 'skills', 'pcb-schematic-layout-review'));
+      const expectedMcpKey = settings.tools.resolveRecommendedToolKey('mcp:microchip')!.key;
+      expect(after.agents[0]?.tools?.[expectedSkillKey]).toBe(true);
+      expect(after.agents[0]?.tools?.[expectedMcpKey]).toBe(true);
+      expect(observedTools).toHaveLength(1);
+      expect(observedTools[0]?.readDirs).toContain(join(dataDir, 'skills', 'pcb-schematic-layout-review'));
+      expect(observedTools[0]?.mcps).toContain('microchip');
+
+      // Zero waiting/confirmation notifications and NOT listed in Project Board "For me to handle".
+      const listed = store.list(
+        () => false,
+        () => false,
+      );
+      const summary = listed.find((c) => c.id === conv.id)!;
+      expect(summary.confirmTeam).toBeUndefined();
+      expect(needsOf(summary)).toBeUndefined();
+      expect(decisionThreads(listed)).toEqual([]);
+      expect(needsYou({ messages: after.messages, running: false })).toEqual([]);
+      tracker.touch();
+      const recorded = tracker.check();
+      expect(recorded.some((n) => n.kind === 'confirm')).toBe(false);
+    } finally {
+      runners.claude = origClaude;
+      db.close();
+    }
+  });
+
+  it('waits on awaitingConfirmation when autoConfirm is off, surfaces confirm alerts/inbox/focus/For me to handle, and applies only checked tools on confirm', async () => {
     const dataDir = mkTmp();
     const db = openDatabase(':memory:');
     try {
@@ -1119,12 +1269,12 @@ describe('HTTP API routes for tool recommendations', () => {
       const headers = { 'content-type': 'application/json', host: '127.0.0.1:8787', origin: 'http://127.0.0.1:8787' };
 
       const conv: Conversation = {
-        id: 'conv-awaiting-tools',
+        id: 'conv-wait-confirm-tools',
         title: 'PCB Review',
         createdAt: Date.now(),
         updatedAt: Date.now(),
-        settings: { cwd: dataDir, mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', autoTeam: true, autoConfirm: true },
-        agents: [{ id: 'a1', name: 'Hardware_Architect', provider: 'claude', role: 'Review PCB' }],
+        settings: { cwd: dataDir, mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', autoTeam: true, autoConfirm: false },
+        agents: [],
         agentState: {},
         worktrees: {},
         messages: [
@@ -1136,7 +1286,7 @@ describe('HTTP API routes for tool recommendations', () => {
             status: 'done',
           },
           {
-            id: 'p-tools',
+            id: 'p-confirm',
             author: { kind: 'system' },
             parts: [],
             createdAt: Date.now(),
@@ -1148,9 +1298,7 @@ describe('HTTP API routes for tool recommendations', () => {
               name: 'Hardware Review',
               settings: { mode: 'roundtable', rounds: 1, maxHops: 4 },
               agents: [{ id: 'a1', name: 'Hardware_Architect', provider: 'claude', role: 'Review PCB' }],
-              confirmedAt: Date.now(),
-              autoConfirmed: true,
-              awaitingTools: true,
+              awaitingConfirmation: true,
               recommendedTools: [
                 {
                   id: 'skill:pcb-schematic-layout-review',
@@ -1175,32 +1323,30 @@ describe('HTTP API routes for tool recommendations', () => {
       };
       store.create(conv);
 
-      // Both live cache and cold SQLite list report confirmTools (not confirmTeam) so alerts/sidebar/inbox show tool decision.
+      // Both live cache and cold SQLite list report confirmTeam so alerts/sidebar/inbox/For me to handle surface the waiting team.
       const listed = store.list(
         () => false,
         () => false,
       );
-      expect(listed.find((c) => c.id === conv.id)?.confirmTools).toBe(true);
-      expect(listed.find((c) => c.id === conv.id)?.confirmTeam).toBeUndefined();
+      expect(listed.find((c) => c.id === conv.id)?.confirmTeam).toBe(true);
       const coldBefore = new Store(db).list(
         () => false,
         () => false,
       );
-      expect(coldBefore.find((c) => c.id === conv.id)?.confirmTools).toBe(true);
-      expect(coldBefore.find((c) => c.id === conv.id)?.confirmTeam).toBeUndefined();
-      expect(needsOf(listed.find((c) => c.id === conv.id)!)).toBe('tools');
-      expect(alertDetail(conv, 'tools').text).toContain('pcb-schematic-layout-review');
+      expect(coldBefore.find((c) => c.id === conv.id)?.confirmTeam).toBe(true);
+      expect(needsOf(listed.find((c) => c.id === conv.id)!)).toBe('confirm');
+      expect(alertDetail(conv, 'confirm')).toEqual({});
 
-      // Focus reading points directly at the standalone recommended tools card outside the folded plan card.
+      // Focus reading points directly at the expanded team design card (#plan-p-confirm).
       const focusNeeds = needsYou({ messages: conv.messages, running: false });
-      expect(focusNeeds).toEqual([{ kind: 'tools', anchor: 'plan-tools-p-tools' }]);
+      expect(focusNeeds).toEqual([{ kind: 'design', anchor: 'plan-p-confirm' }]);
 
-      // In a project, a thread awaiting tool recommendations also appears in the board's "For me to handle".
+      // In a project, a thread awaiting team confirmation appears in the board's "For me to handle".
       const pendingInProject = decisionThreads(listed);
-      expect(pendingInProject.map((d) => ({ id: d.conv.id, status: d.status }))).toEqual([{ id: conv.id, status: 'tools' }]);
+      expect(pendingInProject.map((d) => ({ id: d.conv.id, status: d.status }))).toEqual([{ id: conv.id, status: 'confirm' }]);
 
-      // Notification Inbox records a `tools` alert when the conversation transitions into confirmTools.
-      const baseSummary = listed.map((c) => ({ ...c, confirmTools: undefined }));
+      // Notification Inbox records a `confirm` alert when the conversation transitions into confirmTeam.
+      const baseSummary = listed.map((c) => ({ ...c, confirmTeam: undefined }));
       const tracker = new Inbox({
         list: (() => {
           let first = true;
@@ -1222,10 +1368,9 @@ describe('HTTP API routes for tool recommendations', () => {
       tracker.touch();
       const recorded = tracker.check();
       expect(recorded).toHaveLength(1);
-      expect(recorded[0]?.kind).toBe('tools');
-      expect(recorded[0]?.text).toContain('pcb-schematic-layout-review');
+      expect(recorded[0]?.kind).toBe('confirm');
 
-      // Empty Continue is rejected (409) and follow-up messages are queued while awaitingTools is pending.
+      // Empty Continue is rejected (409) and follow-up messages are queued while awaitingConfirmation is pending.
       expect(
         (
           await app.request(`/api/conversations/${conv.id}/messages`, {
@@ -1244,10 +1389,10 @@ describe('HTTP API routes for tool recommendations', () => {
       expect(((await queuedRes.json()) as { queued?: boolean }).queued).toBe(true);
       expect(store.get(conv.id)?.queue?.length).toBe(1);
 
-      // Single-item post-confirm apply is rejected while awaitingTools is pending (must use /recommendations/resolve).
+      // Single-item post-confirm apply is rejected while awaitingConfirmation is pending.
       expect(
         (
-          await app.request(`/api/conversations/${conv.id}/messages/p-tools/recommendations/apply`, {
+          await app.request(`/api/conversations/${conv.id}/messages/p-confirm/recommendations/apply`, {
             method: 'POST',
             headers,
             body: JSON.stringify({ itemIds: ['skill:pcb-schematic-layout-review'] }),
@@ -1255,24 +1400,24 @@ describe('HTTP API routes for tool recommendations', () => {
         ).status,
       ).toBe(409);
 
-      // Stub startConfirmed to observe that resolving starts the team immediately with selected tools attached.
+      // Stub startConfirmed to observe that confirming starts the team immediately with ONLY selected tools attached.
       let started = 0;
       (orchestrator as unknown as { startConfirmed: () => boolean }).startConfirmed = () => {
         started++;
         return true;
       };
 
-      const resolveRes = await app.request(`/api/conversations/${conv.id}/messages/p-tools/recommendations/resolve`, {
+      const confirmRes = await app.request(`/api/conversations/${conv.id}/messages/p-confirm/confirm-plan`, {
         method: 'POST',
         headers,
         body: JSON.stringify({ applyRecommendations: ['skill:pcb-schematic-layout-review'] }),
       });
-      expect(resolveRes.status).toBe(200);
+      expect(confirmRes.status).toBe(200);
       expect(started).toBe(1);
 
       const after = store.get(conv.id)!;
-      const planAfter = after.messages.find((m) => m.id === 'p-tools')!.plan!;
-      expect(planAfter.awaitingTools).toBeUndefined();
+      const planAfter = after.messages.find((m) => m.id === 'p-confirm')!.plan!;
+      expect(planAfter.awaitingConfirmation).toBeUndefined();
       expect(planAfter.recommendedTools?.find((r) => r.id === 'skill:pcb-schematic-layout-review')?.appliedAt).toBeTruthy();
       expect(planAfter.recommendedTools?.find((r) => r.id === 'mcp:microchip')?.skipped).toBe(true);
       const expectedKey = toolKey('skill', join(dataDir, 'skills', 'pcb-schematic-layout-review'));
@@ -1283,7 +1428,7 @@ describe('HTTP API routes for tool recommendations', () => {
             () => false,
             () => false,
           )
-          .find((c) => c.id === conv.id)?.confirmTools,
+          .find((c) => c.id === conv.id)?.confirmTeam,
       ).toBeUndefined();
       expect(
         new Store(db)
@@ -1291,39 +1436,310 @@ describe('HTTP API routes for tool recommendations', () => {
             () => false,
             () => false,
           )
-          .find((c) => c.id === conv.id)?.confirmTools,
+          .find((c) => c.id === conv.id)?.confirmTeam,
       ).toBeUndefined();
     } finally {
       db.close();
     }
   });
 
-  it('allows resolving awaitingTools after dismissing all items and settles awaitingTools on manual team edit', async () => {
+  it('autoConfirm respects disabled items, gates unsigned OAuth MCPs, and survives tool-library ceiling errors without blocking the team', async () => {
     const dataDir = mkTmp();
     const db = openDatabase(':memory:');
+    const origClaude = runners.claude;
     try {
       const store = new Store(db);
       const settings = new SettingsStore(db);
       Object.defineProperty(settings, 'tools', { value: new ToolLibrary(db, undefined, dataDir) });
       const hub = new Hub();
-      const providers = new ProviderService(settings);
-      const orchestrator = new Orchestrator(store, hub, settings);
-      const app = createApp({ auth: null, store, orchestrator, hub, providers, settings });
-      const headers = { 'content-type': 'application/json', host: '127.0.0.1:8787', origin: 'http://127.0.0.1:8787' };
 
-      const mkWaitingConv = (id: string): Conversation => ({
-        id,
-        title: `Tools ${id}`,
+      const observedMcps: string[][] = [];
+      let shouldHitLimit = false;
+      runners.claude = {
+        provider: 'claude',
+        run: async (opts) => {
+          if (opts.outputSchema) {
+            if (!shouldHitLimit) {
+              // Simulate the user disabling skill:contract-redline right before auto-apply executes:
+              // it was in ctx.recommendations so decidePlan keeps it on msg.plan.recommendedTools,
+              // forcing applyRecommendedIdsToPlan(..., autoConfirm=true) to enforce the disabled guard!
+              settings.tools.setRecommendationDisabled('skill:contract-redline', true);
+            }
+            return {
+              structured: {
+                kind: 'custom',
+                name: 'Research Team',
+                settings: { mode: 'roundtable', rounds: 1, maxHops: 4 },
+                agents: [{ name: 'Researcher', provider: 'claude', model: 'sonnet', role: 'Research papers' }],
+                recommendedTools: shouldHitLimit
+                  ? [{ id: 'skill:incident-triage', members: ['Researcher'], reason: 'Triage checklist.' }]
+                  : [
+                      { id: 'mcp:openalex', members: ['Researcher'], reason: 'Academic paper metadata.' },
+                      { id: 'skill:contract-redline', members: ['Researcher'], reason: 'Disabled mid-design — must be refused.' },
+                    ],
+                reason: 'One researcher is enough.',
+              },
+            };
+          }
+          observedMcps.push((opts.mcpServers ?? []).map((m) => m.name));
+          opts.onEvent({ type: 'text', text: 'Done researching.' });
+          return {};
+        },
+      };
+
+      const mkCtx = (): PlannerContext => ({
+        available: ['claude'],
+        catalog: [
+          {
+            provider: 'claude',
+            models: [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }],
+            efforts: ['medium'],
+            defaultModel: 'sonnet',
+            source: 'builtin',
+          },
+        ],
+        presets: [],
+        library: libraryForLead(settings.tools.view()),
+        recommendations: recommendationsForLead(settings.tools.recommendationsView({ browser: true })),
+      });
+      const orchestrator = new Orchestrator(store, hub, settings, {
+        context: async () => mkCtx(),
+        defaultModel: async () => 'sonnet',
+      });
+
+      // 1. OAuth MCP (openalex) is added on-demand on autoConfirm, NOT handed to the agent turn before OAuth sign-in,
+      //    and skill:contract-redline (present on plan but disabled) is refused even on autoConfirm: true.
+      const conv1: Conversation = {
+        id: 'conv-autoconfirm-oauth',
+        title: 'Literature Search',
         createdAt: Date.now(),
         updatedAt: Date.now(),
         settings: { cwd: dataDir, mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', autoTeam: true, autoConfirm: true },
-        agents: [{ id: 'a1', name: 'Hardware_Architect', provider: 'claude', role: 'Review PCB' }],
+        agents: [],
+        agentState: {},
+        worktrees: {},
+        messages: [],
+      };
+      store.create(conv1);
+      await orchestrator.send(conv1.id, 'Find recent papers on RLHF');
+      await vi.waitFor(
+        () => {
+          expect(orchestrator.isRunning(conv1.id)).toBe(false);
+          expect(store.get(conv1.id)!.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true);
+        },
+        { timeout: 5000 },
+      );
+      const plan1 = store.get(conv1.id)!.messages.find((m) => m.plan?.status === 'ready')!.plan!;
+      expect(plan1.recommendedTools?.some((r) => r.id === 'skill:contract-redline')).toBe(true);
+      expect(plan1.recommendedTools?.find((r) => r.id === 'skill:contract-redline')?.appliedAt).toBeUndefined();
+      expect(plan1.recommendedTools?.find((r) => r.id === 'mcp:openalex')?.appliedAt).toBeTruthy();
+      expect(settings.tools.view().mcpServers.some((m) => m.name === 'openalex' && m.onDemand)).toBe(true);
+      expect(observedMcps[0]).not.toContain('openalex');
+      expect(settings.tools.view().skills.some((s) => s.name === 'contract-redline')).toBe(false);
+
+      // 2. If applyRecommendations throws (e.g. skill limit reached), autoConfirm warns and STILL starts the team cleanly.
+      shouldHitLimit = true;
+      const applySpy = vi.spyOn(settings.tools, 'applyRecommendations').mockImplementation(() => {
+        throw new Error('Too many skills');
+      });
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const conv2: Conversation = {
+          id: 'conv-autoconfirm-limit',
+          title: 'Limit Resilience',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          settings: { cwd: dataDir, mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', autoTeam: true, autoConfirm: true },
+          agents: [],
+          agentState: {},
+          worktrees: {},
+          messages: [],
+        };
+        store.create(conv2);
+        await orchestrator.send(conv2.id, 'Investigate alert spike');
+        await vi.waitFor(
+          () => {
+            expect(orchestrator.isRunning(conv2.id)).toBe(false);
+            expect(store.get(conv2.id)!.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true);
+          },
+          { timeout: 5000 },
+        );
+        const plan2 = store.get(conv2.id)!.messages.find((m) => m.plan?.status === 'ready')!.plan!;
+        expect(plan2.autoConfirmed).toBe(true);
+        expect(plan2.recommendedTools?.[0]?.appliedAt).toBeUndefined();
+        expect(warnSpy).toHaveBeenCalled();
+      } finally {
+        applySpy.mockRestore();
+        warnSpy.mockRestore();
+      }
+    } finally {
+      runners.claude = origClaude;
+      db.close();
+    }
+  });
+
+  it('handles schedule team designs (designForSchedule) for both autoConfirm: true and autoConfirm: false', async () => {
+    const dataDir = mkTmp();
+    const db = openDatabase(':memory:');
+    const origClaude = runners.claude;
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      Object.defineProperty(settings, 'tools', { value: new ToolLibrary(db, undefined, dataDir) });
+      const hub = new Hub();
+
+      let memberTurns = 0;
+      runners.claude = {
+        provider: 'claude',
+        run: async (opts) => {
+          if (opts.outputSchema) {
+            return {
+              structured: {
+                kind: 'custom',
+                name: 'Weekly Ops',
+                settings: { mode: 'roundtable', rounds: 1, maxHops: 4 },
+                agents: [{ name: 'OpsLead', provider: 'claude', model: 'sonnet', role: 'Monitor weekly metrics' }],
+                recommendedTools: [{ id: 'skill:incident-triage', members: ['OpsLead'], reason: 'Structured triage.' }],
+                reason: 'Focused ops monitor.',
+              },
+            };
+          }
+          memberTurns++;
+          opts.onEvent({ type: 'text', text: 'Should not run during schedule design.' });
+          return {};
+        },
+      };
+
+      const mkCtx = (): PlannerContext => ({
+        available: ['claude'],
+        catalog: [
+          {
+            provider: 'claude',
+            models: [{ id: 'sonnet', label: 'Sonnet', efforts: ['medium'] }],
+            efforts: ['medium'],
+            defaultModel: 'sonnet',
+            source: 'builtin',
+          },
+        ],
+        presets: [],
+        library: libraryForLead(settings.tools.view()),
+        recommendations: recommendationsForLead(settings.tools.recommendationsView({ browser: true })),
+      });
+      const orchestrator = new Orchestrator(store, hub, settings, {
+        context: async () => mkCtx(),
+        defaultModel: async () => 'sonnet',
+      });
+
+      const baseSchedule = {
+        enabled: true,
+        text: 'Check weekly error rate',
+        timeZone: 'UTC',
+        repeat: { kind: 'daily' as const, time: '09:00' },
+        nextRunAt: Date.now() + 86_400_000,
+        lang: 'en' as const,
+        approvals: 'deny' as const,
+        missed: 'skip' as const,
+        newChat: false,
+        updatedAt: Date.now(),
+      };
+
+      // 1. Schedule with autoConfirm: false waits on awaitingConfirmation and does NOT auto-apply recommended tools.
+      const waitSched: Conversation = {
+        id: 'conv-sched-wait',
+        title: 'Wait Schedule',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        settings: { cwd: dataDir, mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', autoTeam: true, autoConfirm: false },
+        agents: [],
+        agentState: {},
+        worktrees: {},
+        schedule: baseSchedule,
+        messages: [],
+      };
+      store.create(waitSched);
+      await orchestrator.designForSchedule(waitSched.id);
+      await vi.waitFor(
+        () => {
+          expect(orchestrator.isRunning(waitSched.id)).toBe(false);
+          expect(store.get(waitSched.id)!.messages.some((m) => m.plan?.status === 'ready')).toBe(true);
+        },
+        { timeout: 5000 },
+      );
+      const waitPlan = store.get(waitSched.id)!.messages.find((m) => m.plan?.status === 'ready')!.plan!;
+      expect(waitPlan.awaitingConfirmation).toBe(true);
+      expect(waitPlan.recommendedTools?.[0]?.appliedAt).toBeUndefined();
+      expect(settings.tools.view().skills.some((s) => s.name === 'incident-triage')).toBe(false);
+      expect(
+        store
+          .list(
+            () => false,
+            () => false,
+          )
+          .find((c) => c.id === waitSched.id)?.confirmTeam,
+      ).toBe(true);
+
+      // 2. Schedule with autoConfirm: true auto-applies recommended tools onto conv.agents, does NOT start answering,
+      //    and surfaces zero confirmTeam / notifications.
+      const autoSched: Conversation = {
+        id: 'conv-sched-auto',
+        title: 'Auto Schedule',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        settings: { cwd: dataDir, mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', autoTeam: true, autoConfirm: true },
+        agents: [],
+        agentState: {},
+        worktrees: {},
+        schedule: baseSchedule,
+        messages: [],
+      };
+      store.create(autoSched);
+      await orchestrator.designForSchedule(autoSched.id);
+      await vi.waitFor(
+        () => {
+          expect(orchestrator.isRunning(autoSched.id)).toBe(false);
+          expect(store.get(autoSched.id)!.messages.some((m) => m.plan?.status === 'ready')).toBe(true);
+        },
+        { timeout: 5000 },
+      );
+      const autoAfter = store.get(autoSched.id)!;
+      const autoPlan = autoAfter.messages.find((m) => m.plan?.status === 'ready')!.plan!;
+      expect(autoPlan.autoConfirmed).toBe(true);
+      expect(autoPlan.awaitingConfirmation).toBeUndefined();
+      expect(autoPlan.recommendedTools?.[0]?.appliedAt).toBeTruthy();
+      const expectedKey = toolKey('skill', join(dataDir, 'skills', 'incident-triage'));
+      expect(autoAfter.agents[0]?.tools?.[expectedKey]).toBe(true);
+      expect(memberTurns).toBe(0);
+      expect(
+        store
+          .list(
+            () => false,
+            () => false,
+          )
+          .find((c) => c.id === autoSched.id)?.confirmTeam,
+      ).toBeUndefined();
+    } finally {
+      runners.claude = origClaude;
+      db.close();
+    }
+  });
+
+  it('ignores legacy kind="tools" notification rows and legacy plan.awaitingTools records without phantom unread badges or deadlocks', () => {
+    const dataDir = mkTmp();
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const conv: Conversation = {
+        id: 'conv-legacy-tools',
+        title: 'Legacy Tools Chat',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        settings: { cwd: dataDir, mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', autoTeam: true, autoConfirm: true },
+        agents: [{ id: 'a1', name: 'Claude', provider: 'claude', role: 'Help' }],
         agentState: {},
         worktrees: {},
         messages: [
-          { id: 'u1', author: { kind: 'user' }, parts: [{ type: 'text', text: 'Check PCB' }], createdAt: Date.now(), status: 'done' },
           {
-            id: 'p1',
+            id: 'p-legacy',
             author: { kind: 'system' },
             parts: [],
             createdAt: Date.now(),
@@ -1332,67 +1748,36 @@ describe('HTTP API routes for tool recommendations', () => {
               status: 'ready',
               lead: { provider: 'claude' },
               source: 'custom',
-              name: 'Hardware Review',
+              name: 'Legacy',
               settings: { mode: 'roundtable', rounds: 1, maxHops: 4 },
-              agents: [{ id: 'a1', name: 'Hardware_Architect', provider: 'claude', role: 'Review PCB' }],
+              agents: [{ id: 'a1', name: 'Claude', provider: 'claude', role: 'Help' }],
               confirmedAt: Date.now(),
               autoConfirmed: true,
-              awaitingTools: true,
-              recommendedTools: [
-                {
-                  id: 'skill:pcb-schematic-layout-review',
-                  kind: 'skill',
-                  slug: 'pcb-schematic-layout-review',
-                  members: ['Hardware_Architect'],
-                  reason: 'Structured PCB review checklist.',
-                  auth: 'none',
-                },
-              ],
+              ...({ awaitingTools: true } as Record<string, unknown>),
             },
           },
         ],
-      });
-
-      // Case 1: Dismiss all suggested tools while awaitingTools is true, then resolve with empty selection.
-      store.create(mkWaitingConv('conv-dismiss-all'));
-      const dismissRes = await app.request('/api/conversations/conv-dismiss-all/messages/p1/recommendations/dismiss', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ itemId: 'skill:pcb-schematic-layout-review', disable: false }),
-      });
-      expect(dismissRes.status).toBe(200);
-      expect(store.get('conv-dismiss-all')?.messages.find((m) => m.id === 'p1')?.plan?.awaitingTools).toBe(true);
-
-      let started = 0;
-      (orchestrator as unknown as { startConfirmed: () => boolean }).startConfirmed = () => {
-        started++;
-        return true;
       };
-      const resolveEmptyRes = await app.request('/api/conversations/conv-dismiss-all/messages/p1/recommendations/resolve', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ applyRecommendations: [] }),
-      });
-      expect(resolveEmptyRes.status).toBe(200);
-      expect(started).toBe(1);
-      expect(store.get('conv-dismiss-all')?.messages.find((m) => m.id === 'p1')?.plan?.awaitingTools).toBeUndefined();
+      store.create(conv);
 
-      // Case 2: Saving the team by hand settles awaitingTools and marks unapplied recs as skipped.
-      store.create(mkWaitingConv('conv-manual-team'));
-      const convManual = store.get('conv-manual-team')!;
-      convManual.agents = [{ id: 'a1', name: 'Hardware_Architect', provider: 'claude', role: 'Updated role' }];
-      expect(orchestrator.teamSetByHand(convManual, true)).toBe(true);
-      const settledPlan = store.get('conv-manual-team')?.messages.find((m) => m.id === 'p1')?.plan;
-      expect(settledPlan?.awaitingTools).toBeUndefined();
-      expect(settledPlan?.recommendedTools?.[0]?.skipped).toBe(true);
-      expect(
-        new Store(db)
-          .list(
-            () => false,
-            () => false,
-          )
-          .find((c) => c.id === 'conv-manual-team')?.confirmTools,
-      ).toBeUndefined();
+      // Insert a raw legacy unread 'tools' notification directly in SQLite (as written by 2026-12-17.1).
+      db.prepare(
+        `INSERT INTO notifications (id, conversation_id, group_id, kind, agent, text, created_at, read_at)
+         VALUES (?, ?, NULL, 'tools', NULL, ?, ?, NULL)`,
+      ).run('n-legacy-tools', conv.id, 'incident-triage', Date.now());
+
+      // Both notifications() AND notificationSummary() MUST ignore legacy 'tools' rows (no stuck phantom unread badge).
+      expect(store.notifications()).toEqual([]);
+      expect(store.notificationSummary()).toEqual({ unread: 0, unreadIn: [] });
+
+      // Legacy plan.awaitingTools does not surface confirmTeam or needsOf or deadlock the conversation.
+      const listed = new Store(db).list(
+        () => false,
+        () => false,
+      );
+      const summary = listed.find((c) => c.id === conv.id)!;
+      expect(summary.confirmTeam).toBeUndefined();
+      expect(needsOf(summary)).toBeUndefined();
     } finally {
       db.close();
     }

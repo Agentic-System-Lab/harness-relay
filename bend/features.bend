@@ -151,13 +151,12 @@ def handed_back(msgs_rev: List<&2, ChatEntry>) -> Bool:
       False{}
 
 # What a chat needs from the user now, the most urgent first (`needsOf()` in src/shared/notify.ts):
-# an approval, a team to confirm, and recommended tools to decide on whatever else; a question, a
-# goal held up and a hand-back only while no run goes on.
+# an approval and a team to confirm whatever else; a question, a goal held up and a hand-back
+# only while no run goes on.
 type NeedKind is Data:
   NeedNone{}
   NeedApproval{}
   NeedConfirm{}
-  NeedTools{}
   NeedAnswer{}
   NeedBlocked{}
   NeedHandBack{}
@@ -165,20 +164,17 @@ type NeedKind is Data:
 def needs_of(
   waiting: Bool,
   confirm: Bool,
-  confirm_tools: Bool,
   running: Bool,
   asking: Bool,
   blocked: Bool,
   handed_back: Bool
 ) -> NeedKind:
-  match waiting confirm confirm_tools:
-    case True{} _ _:
+  match waiting confirm:
+    case True{} _:
       NeedApproval{}
-    case False{} True{} _:
+    case False{} True{}:
       NeedConfirm{}
-    case False{} False{} True{}:
-      NeedTools{}
-    case False{} False{} False{}:
+    case False{} False{}:
       match running:
         case True{}:
           NeedNone{}
@@ -641,9 +637,10 @@ def rec_can_propose(in_catalog: Bool, applied: Bool, disabled: Bool) -> Bool:
         case False{}:
           Bool.not(disabled)
 
-# Confirming a plan may apply a recommended catalog item only when it is in the static catalog,
-# listed on the plan, not disabled, explicitly selected by the user, and NOT autoConfirm
-# (`canApplyPlanRecommendation()`).
+# Applying a recommended catalog item from a team plan requires that it is in the static catalog,
+# listed on the plan, and not disabled by the user; when waiting for confirmation (`auto_confirm == False`),
+# it ALSO requires explicit user selection, while `auto_confirm == True` applies all valid suggested items
+# automatically (`canApplyPlanRecommendation()`).
 def rec_can_apply_on_plan(
   in_catalog: Bool,
   on_plan: Bool,
@@ -663,38 +660,24 @@ def rec_can_apply_on_plan(
             case True{}:
               False{}
             case False{}:
-              match user_selected:
-                case False{}:
-                  False{}
-                case True{}:
-                  Bool.not(auto_confirm)
+              Bool.or(user_selected, auto_confirm)
 
-# When autoConfirm is enabled and the lead agent proposes unapplied catalog tools on a chat turn
-# (not a schedule-only design), the plan MUST pause in awaitingTools until the user clicks
-# (`shouldPauseForPlanRecommendations()`).
-def rec_should_pause_for_tools(auto_confirm: Bool, has_recs: Bool, for_schedule: Bool) -> Bool:
-  match auto_confirm:
-    case False{}:
-      False{}
-    case True{}:
-      match has_recs:
-        case False{}:
-          False{}
-        case True{}:
-          Bool.not(for_schedule)
+# When autoConfirm is enabled and the lead agent proposes catalog tools, all valid suggested items
+# are applied on demand automatically without pausing or notifying the user
+# (`shouldAutoApplyPlanRecommendations()`).
+def rec_should_auto_apply_on_plan(auto_confirm: Bool, has_recs: Bool) -> Bool:
+  Bool.and(auto_confirm, has_recs)
 
-# A ready plan may auto-proceed without waiting for a user click ONLY when autoConfirm is enabled,
-# there are NO unapplied recommended tools, and it is not a schedule-only design (`canAutoProceedPlan()`).
-def rec_can_auto_proceed_plan(auto_confirm: Bool, has_recs: Bool, for_schedule: Bool) -> Bool:
-  match auto_confirm:
-    case False{}:
-      False{}
-    case True{}:
-      match has_recs:
-        case True{}:
-          False{}
-        case False{}:
-          Bool.not(for_schedule)
+# When autoConfirm is off, the plan waits for explicit user confirmation (auto-expanding the team
+# design card with selectable recommended tools and surfacing notifications / "For me to handle")
+# (`shouldAwaitPlanConfirmation()`).
+def rec_should_await_confirmation(auto_confirm: Bool) -> Bool:
+  Bool.not(auto_confirm)
+
+# A ready plan immediately starts answering without waiting for a user click whenever autoConfirm
+# is enabled and it is not a schedule-only design (`canAutoProceedPlan()`).
+def rec_can_auto_proceed_plan(auto_confirm: Bool, for_schedule: Bool) -> Bool:
+  Bool.and(auto_confirm, Bool.not(for_schedule))
 
 # Materializing a bundled recommended skill NEVER overwrites an existing SKILL.md on disk
 # (no auto-upgrade; user customizations are preserved: `mayOverwriteExistingSkill()`).

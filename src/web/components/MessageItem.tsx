@@ -118,16 +118,7 @@ import { DocumentPreview, DocumentResult } from './DocumentPreview';
 import { CommandCard, CommandChanges, InteractiveCard, SecretsCard } from './HandoffCards';
 import { NotePreview } from './NotePreview';
 import { RoleText } from './RoleText';
-import {
-  markQuotes,
-  planElementId,
-  planToolsElementId,
-  replyElementId,
-  revealMessage,
-  revealQuote,
-  reviewElementId,
-  UNFOLD_EVENT,
-} from '../review';
+import { markQuotes, planElementId, replyElementId, revealMessage, revealQuote, reviewElementId, UNFOLD_EVENT } from '../review';
 import { answerIndex, flagged, foldsAway, leadCut, replyFolds, segmentLayers, waitsOnUser } from '../focus';
 import { browserTimeZone, describeRepeat, formatWhen, shownEvent } from '../schedule';
 import { proposalGaps, proposalUpdate, withoutScheduleBlocks } from '../../shared/scheduleProposal';
@@ -1094,8 +1085,6 @@ interface Props {
   onResend: (messageId: string, text: string) => Promise<boolean>;
   /** Accept the team the lead agent designed for a question (auto team), so it answers. */
   onConfirmPlan: (messageId: string, applyRecommendations?: string[]) => Promise<void>;
-  /** Resolve a plan paused on recommended tools: apply selected (or skip) and start the team. */
-  onResolvePlanRec?: (messageId: string, applyRecommendations?: string[]) => Promise<void>;
   /** Apply recommended tools from an already-confirmed (or auto-confirmed) plan card. */
   onApplyPlanRec?: (messageId: string, itemIds: string[]) => Promise<void>;
   /** Dismiss a recommended tool on a plan card (optionally disabling it globally). */
@@ -1197,7 +1186,6 @@ function PlanCard({
   fallbackStatus,
   scheduleText,
   onConfirmPlan,
-  onResolvePlanRec,
   onApplyPlanRec,
   onDismissPlanRec,
   onDeclinePlan,
@@ -1220,7 +1208,6 @@ function PlanCard({
   | 'fallbackStatus'
   | 'scheduleText'
   | 'onConfirmPlan'
-  | 'onResolvePlanRec'
   | 'onApplyPlanRec'
   | 'onDismissPlanRec'
   | 'onDeclinePlan'
@@ -1320,7 +1307,6 @@ function PlanCard({
   };
 
   const awaiting = Boolean(plan.awaitingConfirmation);
-  const awaitingTools = Boolean(plan.awaitingTools);
   // Declining keeps the current team: offered when there is one and the design is another team.
   const keepsTeam = plan.source === 'kept' || (plan.source === 'fallback' && !plan.presetId);
   const declinable = awaiting && agents.length > 0 && !keepsTeam;
@@ -1350,157 +1336,120 @@ function PlanCard({
   };
 
   const activeRecs = plan.declinedAt ? [] : (plan.recommendedTools ?? []).filter((r) => !r.skipped || r.appliedAt);
-  const canApplyPostConfirm = Boolean(plan.confirmedAt) && !awaiting && !awaitingTools && !plan.declinedAt;
-  const selectable = awaiting || awaitingTools;
+  const canApplyPostConfirm = Boolean(plan.confirmedAt) && !awaiting && !plan.declinedAt;
   const recCopyMap = t.tools.recommendations.items as Record<string, { name: string; description: string } | undefined>;
-  const recommendationsCard = !plan.declinedAt && (activeRecs.length > 0 || awaitingTools) && (
-    <section
-      id={planToolsElementId(msg.id)}
-      className={`plan-recommendations plan-recommendations-card${awaitingTools ? ' decision-card' : ''}`}
-      aria-label={t.plan.recommendedTitle}
-    >
-      <header className="plan-recommendations-head">
-        <div className="plan-recommendations-title-row">
-          <strong>{t.plan.recommendedTitle}</strong>
-          {awaitingTools && <span className="approval-waiting">{t.approval.waiting}</span>}
-        </div>
+  const recommendationsBlock = activeRecs.length > 0 && (
+    <div className="plan-recommendations">
+      <div className="plan-recommendations-head">
+        <strong>{t.plan.recommendedTitle}</strong>
         <span className="muted small">
-          {awaitingTools
-            ? activeRecs.length > 0
-              ? t.plan.recommendedHintWait
-              : t.plan.recommendedHintEmptyWait
-            : awaiting
-              ? t.plan.recommendedHint
-              : activeRecs.length > 0 && activeRecs.every((r) => Boolean(r.appliedAt))
-                ? t.plan.recommendedHintApplied
-                : t.plan.recommendedHintAfter}
+          {awaiting
+            ? t.plan.recommendedHint
+            : activeRecs.every((r) => Boolean(r.appliedAt))
+              ? t.plan.recommendedHintApplied
+              : t.plan.recommendedHintAfter}
         </span>
-      </header>
-      {activeRecs.length > 0 && (
-        <ul className="plan-recommendations-list">
-          {activeRecs.map((rec) => {
-            const itemCopy = recCopyMap[rec.id];
-            const label = itemCopy?.name ?? rec.slug;
-            const checked = selectedRecs.includes(rec.id);
-            const membersText = rec.members.map((m) => `@${m}`).join(t.common.listSeparator);
-            const authNote =
-              rec.auth === 'oauth' ? t.plan.recommendedNeedsSignIn : rec.auth === 'connection' ? t.plan.recommendedNeedsConnection : '';
-            return (
-              <li key={rec.id} className={`plan-rec-row${rec.appliedAt ? ' applied' : ''}`}>
-                <div className="plan-rec-main">
-                  {selectable && !rec.appliedAt ? (
-                    <label className="plan-rec-check">
-                      <input type="checkbox" checked={checked} onChange={() => toggleRec(rec.id)} disabled={confirming || running} />
-                      <span className="plan-rec-name">{label}</span>
-                    </label>
-                  ) : (
+      </div>
+      <ul className="plan-recommendations-list">
+        {activeRecs.map((rec) => {
+          const itemCopy = recCopyMap[rec.id];
+          const label = itemCopy?.name ?? rec.slug;
+          const checked = selectedRecs.includes(rec.id);
+          const membersText = rec.members.map((m) => `@${m}`).join(t.common.listSeparator);
+          const authNote =
+            rec.auth === 'oauth' ? t.plan.recommendedNeedsSignIn : rec.auth === 'connection' ? t.plan.recommendedNeedsConnection : '';
+          const attachedOnPlan = (plan.attachedTools ?? []).some(
+            (a) => a.kind === rec.kind && (a.name === `${rec.kind}:${rec.slug}` || a.name === rec.slug),
+          );
+          const showAuthNote = Boolean(authNote) && (!rec.appliedAt || (rec.auth === 'oauth' && !attachedOnPlan));
+          return (
+            <li key={rec.id} className={`plan-rec-row${rec.appliedAt ? ' applied' : ''}`}>
+              <div className="plan-rec-main">
+                {awaiting && !rec.appliedAt ? (
+                  <label className="plan-rec-check">
+                    <input type="checkbox" checked={checked} onChange={() => toggleRec(rec.id)} disabled={confirming || running} />
                     <span className="plan-rec-name">{label}</span>
-                  )}
-                  <span className="badge rec-kind">{t.tools.recommendations.kind[rec.kind]}</span>
-                  <span className="muted small">{t.plan.recommendedFor(membersText)}</span>
-                  {rec.appliedAt && <span className="badge plan-rec-applied">✓ {t.plan.recommendedApplied}</span>}
-                </div>
-                <p className="plan-rec-reason small muted">
-                  {rec.reason}
-                  {authNote && !rec.appliedAt ? ` · ${authNote}` : ''}
-                </p>
-                {(!rec.appliedAt || rec.kind === 'skill') && (
-                  <div className="plan-rec-actions">
-                    {rec.kind === 'skill' && (
-                      <button
-                        type="button"
-                        className="ghost small-button"
-                        onClick={() => setPreviewTarget({ kind: 'recommended', itemId: rec.id, title: label })}
-                      >
-                        {t.tools.recommendations.actions.preview}
-                      </button>
-                    )}
-                    {!rec.appliedAt && canApplyPostConfirm && onApplyPlanRec && (
-                      <button
-                        type="button"
-                        className="primary small-button"
-                        disabled={recBusy !== null}
-                        onClick={async () => {
-                          setRecBusy(rec.id);
-                          try {
-                            await onApplyPlanRec(msg.id, [rec.id]);
-                          } finally {
-                            setRecBusy(null);
-                          }
-                        }}
-                      >
-                        {recBusy === rec.id ? t.plan.recommendedApplying : t.plan.recommendedApplyNow}
-                      </button>
-                    )}
-                    {!rec.appliedAt && canApplyPostConfirm && onDismissPlanRec && (
-                      <button
-                        type="button"
-                        className="ghost small-button"
-                        disabled={recBusy !== null}
-                        onClick={async () => {
-                          setRecBusy(rec.id);
-                          try {
-                            await onDismissPlanRec(msg.id, rec.id, false);
-                          } finally {
-                            setRecBusy(null);
-                          }
-                        }}
-                      >
-                        {t.plan.recommendedDismiss}
-                      </button>
-                    )}
-                    {!rec.appliedAt && (selectable || canApplyPostConfirm) && onDismissPlanRec && (
-                      <button
-                        type="button"
-                        className="link-button small-button"
-                        disabled={recBusy !== null || confirming}
-                        onClick={async () => {
-                          setRecBusy(rec.id);
-                          try {
-                            await onDismissPlanRec(msg.id, rec.id, true);
-                          } finally {
-                            setRecBusy(null);
-                          }
-                        }}
-                      >
-                        {t.plan.recommendedNeverSuggest}
-                      </button>
-                    )}
-                  </div>
+                  </label>
+                ) : (
+                  <span className="plan-rec-name">{label}</span>
                 )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {awaitingTools && onResolvePlanRec && (
-        <div className="plan-recommendations-footer">
-          <button
-            type="button"
-            className="primary small-button"
-            disabled={confirming || running || recBusy !== null}
-            onClick={() => answer((id) => onResolvePlanRec(id, selectedRecs.length ? selectedRecs : undefined))}
-          >
-            {confirming
-              ? t.plan.recommendedStarting
-              : selectedRecs.length > 0
-                ? t.plan.recommendedApplyAndStart
-                : t.plan.recommendedStartWithoutTools}
-          </button>
-          {selectedRecs.length > 0 && (
-            <button
-              type="button"
-              className="ghost small-button"
-              disabled={confirming || running || recBusy !== null}
-              onClick={() => answer((id) => onResolvePlanRec(id, undefined))}
-            >
-              {t.plan.recommendedSkipAndStart}
-            </button>
-          )}
-        </div>
-      )}
-      {previewTarget && <SkillPreviewDialog target={previewTarget} onClose={() => setPreviewTarget(null)} />}
-    </section>
+                <span className="badge rec-kind">{t.tools.recommendations.kind[rec.kind]}</span>
+                <span className="muted small">{t.plan.recommendedFor(membersText)}</span>
+                {rec.appliedAt && <span className="badge plan-rec-applied">✓ {t.plan.recommendedApplied}</span>}
+              </div>
+              <p className="plan-rec-reason small muted">
+                {rec.reason}
+                {showAuthNote ? ` · ${authNote}` : ''}
+              </p>
+              {(!rec.appliedAt || rec.kind === 'skill') && (
+                <div className="plan-rec-actions">
+                  {rec.kind === 'skill' && (
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      onClick={() => setPreviewTarget({ kind: 'recommended', itemId: rec.id, title: label })}
+                    >
+                      {t.tools.recommendations.actions.preview}
+                    </button>
+                  )}
+                  {!rec.appliedAt && canApplyPostConfirm && onApplyPlanRec && (
+                    <button
+                      type="button"
+                      className="primary small-button"
+                      disabled={recBusy !== null}
+                      onClick={async () => {
+                        setRecBusy(rec.id);
+                        try {
+                          await onApplyPlanRec(msg.id, [rec.id]);
+                        } finally {
+                          setRecBusy(null);
+                        }
+                      }}
+                    >
+                      {recBusy === rec.id ? t.plan.recommendedApplying : t.plan.recommendedApplyNow}
+                    </button>
+                  )}
+                  {!rec.appliedAt && canApplyPostConfirm && onDismissPlanRec && (
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      disabled={recBusy !== null}
+                      onClick={async () => {
+                        setRecBusy(rec.id);
+                        try {
+                          await onDismissPlanRec(msg.id, rec.id, false);
+                        } finally {
+                          setRecBusy(null);
+                        }
+                      }}
+                    >
+                      {t.plan.recommendedDismiss}
+                    </button>
+                  )}
+                  {!rec.appliedAt && (awaiting || canApplyPostConfirm) && onDismissPlanRec && (
+                    <button
+                      type="button"
+                      className="link-button small-button"
+                      disabled={recBusy !== null || confirming}
+                      onClick={async () => {
+                        setRecBusy(rec.id);
+                        try {
+                          await onDismissPlanRec(msg.id, rec.id, true);
+                        } finally {
+                          setRecBusy(null);
+                        }
+                      }}
+                    >
+                      {t.plan.recommendedNeverSuggest}
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 
   const confirmation = awaiting && (
@@ -1530,7 +1479,7 @@ function PlanCard({
     !fallback &&
     !plan.leadUnavailable &&
     !plan.declinedAt &&
-    (plan.autoConfirmed ? Boolean(answeredBy) || awaitingTools : Boolean(plan.confirmedAt));
+    (plan.autoConfirmed ? Boolean(answeredBy) : Boolean(plan.confirmedAt));
   // One line (design 3): only the names give way, cut with an ellipsis, never the words around them
   // ("answered", before them in English and after them in Chinese) nor View team.
   const foldedSummary = (() => {
@@ -1649,6 +1598,7 @@ function PlanCard({
       )}
       {/* Before the user lets a team with a Grok member answer: Grok may not load this project's own setup. */}
       {(awaiting || (plan.autoConfirmed && latestPlan)) && asksGrokTrust(plan.agents ?? [], cwd) && <GrokTrustNote cwd={cwd} />}
+      {recommendationsBlock}
       {!fallback && confirmation}
       <div className="plan-actions">
         {plan.confirmedAt && <span className="small plan-saved">✓ {plan.autoConfirmed ? t.plan.autoConfirmed : t.plan.confirmed}</span>}
@@ -1675,29 +1625,22 @@ function PlanCard({
           {foldedSummary}
         </div>
       )}
+      {!copy && previewTarget && <SkillPreviewDialog target={previewTarget} onClose={() => setPreviewTarget(null)} />}
     </PlanCardLayout>
   );
   if (foldable && !open) {
     return (
-      <>
-        <section className="plan-card plan-folded" aria-label={t.plan.title} id={planElementId(msg.id)}>
-          {foldedSummary}
-          {/* The whole design, kept in its line (a share copies each message on its own) for a shared page,
-              where the line opens it (sharePage). */}
-          <div className="plan-folded-full" hidden>
-            {card(true)}
-          </div>
-        </section>
-        {recommendationsCard}
-      </>
+      <section className="plan-card plan-folded" aria-label={t.plan.title} id={planElementId(msg.id)}>
+        {foldedSummary}
+        {/* The whole design, kept in its line (a share copies each message on its own) for a shared page,
+            where the line opens it (sharePage). */}
+        <div className="plan-folded-full" hidden>
+          {card(true)}
+        </div>
+      </section>
     );
   }
-  return (
-    <>
-      {card(false)}
-      {recommendationsCard}
-    </>
-  );
+  return card(false);
 }
 
 /**
@@ -2217,7 +2160,6 @@ export const MessageItem = memo(function MessageItem({
   worktreesKey,
   onResend,
   onConfirmPlan,
-  onResolvePlanRec,
   onApplyPlanRec,
   onDismissPlanRec,
   onDeclinePlan,
@@ -2293,7 +2235,6 @@ export const MessageItem = memo(function MessageItem({
           fallbackStatus={fallbackStatus}
           scheduleText={scheduleText}
           onConfirmPlan={onConfirmPlan}
-          onResolvePlanRec={onResolvePlanRec}
           onApplyPlanRec={onApplyPlanRec}
           onDismissPlanRec={onDismissPlanRec}
           onDeclinePlan={onDeclinePlan}

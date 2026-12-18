@@ -928,7 +928,8 @@ ${items.join('\n')}
 
 /**
  * Unapplied curated tools from Harness Relay's built-in recommendation catalog that the user has not
- * disabled. The lead may optionally suggest 1-3 of them; Harness Relay never installs them silently.
+ * disabled. The lead may optionally suggest 1-3 of them (applied automatically on demand when
+ * autoConfirm is enabled, or selectable inside the team design card when waiting for confirmation).
  */
 function recommendationsForPrompt(ctx: PlannerContext): string {
   if (!ctx.recommendations?.length) return '';
@@ -1316,7 +1317,8 @@ export const PLAN_SCHEMA: OutputSchema = strictObject({
       },
       { type: 'null' },
     ],
-    description: 'Optional: suggest up to 3 unapplied curated tools for this task (never silently installed)',
+    description:
+      'Optional: suggest up to 3 unapplied curated tools for this task (applied on demand on confirm or automatically on autoConfirm)',
   },
   reason: { type: 'string' },
 });

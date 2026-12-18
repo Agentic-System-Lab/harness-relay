@@ -202,9 +202,8 @@ export function unfoldReply(el: Element): boolean {
 /** The element ids a review links: a reply, and a review card. */
 export const replyElementId = (messageId: string) => `msg-${messageId}`;
 export const reviewElementId = (messageId: string) => `review-${messageId}`;
-/** The element ids of a team design card, its standalone recommended-tools card, and a team checks card: focus reading's digest links them. */
+/** The element ids of a team design card and a team checks card: focus reading's digest links them. */
 export const planElementId = (messageId: string) => `plan-${messageId}`;
-export const planToolsElementId = (messageId: string) => `plan-tools-${messageId}`;
 export const checksElementId = (messageId: string) => `checks-${messageId}`;
 /** A shared page's mark around the words a review's point quotes (the `index`-th of review `reviewId`): what its @name links to. */
 export const quoteElementId = (reviewId: string, index: number) => `quote-${reviewId}-${index}`;

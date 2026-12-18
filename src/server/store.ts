@@ -128,7 +128,7 @@ import {
   taskCardEvidenceKindFor,
   approvalsOf,
   cwdSettings,
-  pendingRecommendedTools,
+  pendingPlan,
   type ScheduleTrigger,
 } from '../shared/types';
 import { byAge, families, familyOf, type FamilyMember } from '../shared/family';
@@ -1717,17 +1717,10 @@ export class Store {
       .all(JSON.stringify(HAND_BACK_REASONS)) as { conversation_id: string; reason: HandBackReason; undone: unknown }[]) {
       handedBackReasons.set(r.conversation_id, { reason: r.reason, undone: r.undone });
     }
-    // Team designs waiting for the user's confirmation or recommended tool decision (JSON.stringify writes the flags this way).
+    // Team designs waiting for the user's confirmation (JSON.stringify writes the flag this way).
     const confirming = new Set(
       (
         this.db.prepare(`SELECT DISTINCT conversation_id FROM messages WHERE plan LIKE '%"awaitingConfirmation":true%'`).all() as {
-          conversation_id: string;
-        }[]
-      ).map((r) => r.conversation_id),
-    );
-    const confirmingTools = new Set(
-      (
-        this.db.prepare(`SELECT DISTINCT conversation_id FROM messages WHERE plan LIKE '%"awaitingTools":true%'`).all() as {
           conversation_id: string;
         }[]
       ).map((r) => r.conversation_id),
@@ -1779,10 +1772,7 @@ export class Store {
           running: running(r.id),
           ...((live ? live.queue?.length : r.queued) ? { hasQueuedMessages: true } : {}),
           ...(waiting(r.id) ? { waiting: true } : {}),
-          ...((live ? live.messages.some((m) => m.plan?.status === 'ready' && m.plan.awaitingConfirmation) : confirming.has(r.id))
-            ? { confirmTeam: true }
-            : {}),
-          ...((live ? pendingRecommendedTools(live.messages) : confirmingTools.has(r.id)) ? { confirmTools: true } : {}),
+          ...((live ? pendingPlan(live.messages) : confirming.has(r.id)) ? { confirmTeam: true } : {}),
           ...((live ? live.pause : r.asking) ? { asking: true } : {}),
           ...(backReason ? { handedBack: true, handBackReason: backReason } : {}),
           ...(reviewUndone ? { reviewUndone } : {}),
@@ -4673,22 +4663,23 @@ export class Store {
 
   /** How many are unread, in which conversations and projects, and the newest one's id. */
   notificationSummary(): InboxSummary {
+    const kindPlaceholders = ALERT_KINDS.map(() => '?').join(', ');
     const unreadConv = this.db
       .prepare(
         `SELECT n.conversation_id, COUNT(*) AS n
          FROM notifications n JOIN conversations c ON c.id = n.conversation_id
-         WHERE n.read_at IS NULL
+         WHERE n.read_at IS NULL AND n.kind IN (${kindPlaceholders})
          GROUP BY n.conversation_id ORDER BY MAX(n.created_at) DESC`,
       )
-      .all() as { conversation_id: string; n: number }[];
+      .all(...ALERT_KINDS) as { conversation_id: string; n: number }[];
     const unreadProj = this.db
       .prepare(
         `SELECT n.group_id, COUNT(*) AS n
          FROM notifications n JOIN conversation_groups g ON g.id = n.group_id
-         WHERE n.read_at IS NULL AND g.task_since IS NOT NULL
+         WHERE n.read_at IS NULL AND n.kind IN (${kindPlaceholders}) AND g.task_since IS NOT NULL
          GROUP BY n.group_id ORDER BY MAX(n.created_at) DESC`,
       )
-      .all() as { group_id: string; n: number }[];
+      .all(...ALERT_KINDS) as { group_id: string; n: number }[];
     const adjustments = this.db
       .prepare(
         `SELECT n.id, n.group_id, g.name AS title, n.text
@@ -4702,10 +4693,10 @@ export class Store {
         `SELECT n.id FROM notifications n
          LEFT JOIN conversations c ON c.id = n.conversation_id
          LEFT JOIN conversation_groups g ON g.id = n.group_id
-         WHERE c.id IS NOT NULL OR (g.id IS NOT NULL AND g.task_since IS NOT NULL)
+         WHERE n.kind IN (${kindPlaceholders}) AND (c.id IS NOT NULL OR (g.id IS NOT NULL AND g.task_since IS NOT NULL))
          ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1`,
       )
-      .get() as { id: string } | undefined;
+      .get(...ALERT_KINDS) as { id: string } | undefined;
     const projectAdjustments: InboxProjectAdjustment[] = adjustments.map((a) => ({
       id: a.id,
       groupId: a.group_id,

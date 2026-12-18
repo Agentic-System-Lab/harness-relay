@@ -1990,10 +1990,10 @@ def Laws.idle_hand_back_needs_the_user():
 def Laws.hand_back_needs_nothing_while_the_team_works(a, b, h):
   {==}
 
-def Laws.approval_comes_before_a_hand_back(c, t, a, b, h, r):
+def Laws.approval_comes_before_a_hand_back(c, a, b, h, r):
   {==}
 
-def Laws.tools_recommendation_needs_the_user(r, a, b, h):
+def Laws.confirm_team_needs_the_user(r, a, b, h):
   {==}
 
 def Laws.question_comes_before_a_hand_back(b, h):
@@ -4480,13 +4480,10 @@ def Laws.auth_never_blind_retries_same_account(said, cont, r, rl, sw, sl, fb):
 
 # --- 18. Search Modal Quick-Switch Thread Classification --------------------
 
-def Laws.search_waiting_always_needs_reply(confirm, confirm_tools, running, asking, blocked, handed_back, unseen, last_reply):
+def Laws.search_waiting_always_needs_reply(confirm, running, asking, blocked, handed_back, unseen, last_reply):
   {==}
 
-def Laws.search_confirm_always_needs_reply(confirm_tools, running, asking, blocked, handed_back, unseen, last_reply):
-  {==}
-
-def Laws.search_tools_always_needs_reply(running, asking, blocked, handed_back, unseen, last_reply):
+def Laws.search_confirm_always_needs_reply(running, asking, blocked, handed_back, unseen, last_reply):
   {==}
 
 def Laws.search_running_without_decision_is_in_progress(asking, blocked, handed_back, unseen, last_reply):
@@ -4695,25 +4692,6 @@ def Laws.rec_disabled_never_proposed(in_cat, applied):
         case True{}:
           {==}
 
-def Laws.rec_autoconfirm_never_installs_unapplied(in_cat, on_plan, disabled, user_sel):
-  match in_cat:
-    case False{}:
-      {==}
-    case True{}:
-      match on_plan:
-        case False{}:
-          {==}
-        case True{}:
-          match disabled:
-            case False{}:
-              match user_sel:
-                case False{}:
-                  {==}
-                case True{}:
-                  {==}
-            case True{}:
-              {==}
-
 def Laws.rec_disabled_never_applied_by_plan(in_cat, on_plan, user_sel, auto_c):
   match in_cat:
     case False{}:
@@ -4725,7 +4703,7 @@ def Laws.rec_disabled_never_applied_by_plan(in_cat, on_plan, user_sel, auto_c):
         case True{}:
           {==}
 
-def Laws.rec_unselected_never_applied_by_plan(in_cat, on_plan, disabled, auto_c):
+def Laws.rec_wait_for_confirm_requires_user_selection(in_cat, on_plan, disabled):
   match in_cat:
     case False{}:
       {==}
@@ -4739,6 +4717,13 @@ def Laws.rec_unselected_never_applied_by_plan(in_cat, on_plan, disabled, auto_c)
               {==}
             case True{}:
               {==}
+
+def Laws.rec_autoconfirm_applies_valid_plan_recommendations(user_sel):
+  match user_sel:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
 
 def Laws.rec_skill_apply_never_overwrites_existing():
   {==}
@@ -4763,41 +4748,35 @@ def Laws.rec_off_plan_never_applied_by_plan(in_cat, disabled, user_sel, auto_c):
     case True{}:
       {==}
 
-def Laws.rec_never_auto_proceeds_when_tools_recommended(auto_c, for_sched):
-  match auto_c:
-    case False{}:
-      {==}
-    case True{}:
-      {==}
-
-def Laws.rec_autoconfirm_pauses_for_recommended_tools():
+def Laws.rec_autoconfirm_auto_applies_recommended_tools():
   {==}
 
-def Laws.rec_schedule_never_pauses_for_tools(auto_c, has_recs):
-  match auto_c:
-    case False{}:
-      {==}
-    case True{}:
-      match has_recs:
-        case False{}:
-          {==}
-        case True{}:
-          {==}
+def Laws.rec_wait_for_confirm_never_auto_applies(has_recs):
+  {==}
 
-def Laws.rec_never_both_pause_and_auto_proceed(auto_c, has_recs, for_sched):
+def Laws.rec_autoconfirm_chat_always_auto_proceeds():
+  {==}
+
+def Laws.rec_schedule_never_auto_proceeds(auto_c):
   match auto_c:
     case False{}:
       {==}
     case True{}:
-      match has_recs:
-        case False{}:
-          {==}
-        case True{}:
-          match for_sched:
-            case False{}:
-              {==}
-            case True{}:
-              {==}
+      {==}
+
+def Laws.rec_never_both_await_confirmation_and_auto_apply(auto_c, has_recs):
+  match auto_c:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.rec_never_both_await_confirmation_and_auto_proceed(auto_c, for_sched):
+  match auto_c:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
 
 def Laws.rec_ondemand_requires_usable(in_lib, on_demand):
   match in_lib:

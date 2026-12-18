@@ -461,7 +461,7 @@ test.describe('recommended scenario tool kits in Settings', () => {
 });
 
 test.describe('Auto Team dynamic tool recommendations and on-demand auto-attach', () => {
-  test('renders recommended tools outside the team design card, lets the user tick/untick them, and only installs checked ones on confirm', async ({
+  test('auto-expands the team design card with recommended tools inside when waiting for confirmation, surfaces notifications and For me to handle, and only installs checked ones on confirm', async ({
     page,
     relay,
   }) => {
@@ -469,98 +469,40 @@ test.describe('Auto Team dynamic tool recommendations and on-demand auto-attach'
       autoConfirm: false,
     });
 
+    // Team design card is automatically expanded (not folded) with recommended tools nested INSIDE .plan-card.
     const card = await proposedTeam(page);
     await expect(card).toBeVisible({ timeout: DESIGN_MS });
-    // Recommended tools render as a standalone card OUTSIDE .plan-card so folding the team design never hides them.
-    await expect(card.locator('.plan-recommendations')).toHaveCount(0);
-    const recCard = page.locator('.plan-recommendations-card');
-    await expect(recCard).toBeVisible();
-    await expect(recCard).toContainText('Recommended tools for this task');
+    await expect(page.locator('.plan-card.plan-folded')).toHaveCount(0);
+    await expect(page.locator('.plan-recommendations-card')).toHaveCount(0);
+    const recBlock = card.locator('.plan-recommendations');
+    await expect(recBlock).toBeVisible();
+    await expect(recBlock).toContainText('Recommended tools for this task');
 
-    // Both zero-config items start checked; preview the proposed skill right from the standalone card before confirming.
-    const redlineBox = recCard.getByRole('checkbox', { name: /contract-redline/ });
-    const context7Box = recCard.getByRole('checkbox', { name: /Context7/ });
-    await expect(redlineBox).toBeChecked();
-    await expect(context7Box).toBeChecked();
-    await recCard.getByRole('button', { name: 'Preview', exact: true }).click();
-    await expect(page.getByRole('dialog')).toContainText('Contract Playbook Review & Redline');
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog')).toBeHidden();
-    await context7Box.uncheck();
-
-    await card.getByRole('button', { name: 'Confirm team', exact: true }).click();
-    const reply = await finishedReply(page, 'Claude');
-    await settled(relay, id);
-
-    // Team design folds into one line, while the applied recommended tool card stays visible outside it.
-    await expect(page.locator('.plan-card.plan-folded')).toBeVisible();
-    await expect(recCard).toBeVisible();
-    await expect(recCard).toContainText('Applied (on-demand)');
-
-    // Claude actually received and read the newly applied bundled skill!
-    await expect(reply).toContainText('I read the skill contract-redline: “# Contract Playbook Review & Redline”.');
-
-    // Tool library holds contract-redline (on-demand), NOT unchecked context7.
-    const lib = await relay.api<ToolLibraryView>('/api/tools');
-    expect(lib.skills.some((s) => s.name === 'contract-redline' && s.onDemand && s.providers.length === 0)).toBe(true);
-    expect(lib.mcpServers.some((m) => m.name === 'context7')).toBe(false);
-  });
-
-  test('pauses autoConfirm outside the folded team card until user decides, notifies inbox/sidebar/project board, and attaches on-demand tools cleanly', async ({
-    page,
-    relay,
-  }) => {
-    // Pre-apply root-cause-debug in on-demand mode via API.
-    await relay.api('/api/tools/recommendations/apply', {
-      method: 'POST',
-      body: { itemIds: ['skill:root-cause-debug'], mode: 'on-demand' },
-    });
-
-    // 1. Even on autoConfirm, when the lead recommends unapplied tools, the team design folds, the standalone
-    //    decision card appears OUTSIDE it, the team pauses (never auto-continuing or silently installing),
-    //    and notifications + sidebar + project "For me to handle" surface the pending tool decision!
-    const id1 = await startChat(page, 'Quick note e2e:team=claude e2e:recommend=skill:incident-triage e2e:skills', {
-      autoConfirm: true,
-    });
-
-    // Team design card is already folded, and recommended tools appear outside it as a decision card.
-    const recCard = page.locator('.plan-recommendations-card.decision-card');
-    await expect(recCard).toBeVisible({ timeout: DESIGN_MS });
-    await expect(page.locator('.plan-card.plan-folded')).toBeVisible();
-    await expect(page.locator('.plan-card .plan-recommendations')).toHaveCount(0);
-    await expect(recCard).toContainText('Needs your decision');
-    await expect(recCard).toContainText('incident-triage');
-
-    // Team has NOT auto-continued (no agent reply yet) and incident-triage was NOT silently installed.
-    await page.waitForTimeout(400);
-    await expect(page.locator('.msg-agent')).toHaveCount(0);
-    const libBefore = await relay.api<ToolLibraryView>('/api/tools');
-    expect(libBefore.skills.some((s) => s.name === 'incident-triage')).toBe(false);
-
-    // Sidebar status and Notification Inbox record the `tools` notification.
-    await expect(page.locator('.conv-status.tools')).toContainText('Review tools');
+    // Sidebar status and Notification Inbox surface the `confirm` notification.
+    await expect(page.locator('.conv-status.confirm')).toContainText('Confirm the team');
     await expect
       .poll(async () => {
-        const items = await relay.api<{ conversationId?: string; kind: string; text?: string }[]>('/api/notifications');
-        return items.find((n) => n.conversationId === id1 && n.kind === 'tools');
+        const items = await relay.api<{ conversationId?: string; kind: string }[]>('/api/notifications');
+        return items.find((n) => n.conversationId === id && n.kind === 'confirm');
       })
-      .toMatchObject({ kind: 'tools', text: expect.stringContaining('incident-triage') });
+      .toMatchObject({ kind: 'confirm' });
 
     // Moving this chat into a project also surfaces it in the project board's "For me to handle".
     const group = await relay.api<{ id: string }>('/api/groups', {
       method: 'POST',
-      body: { name: 'Tools Project' },
+      body: { name: 'Confirm Team Project' },
     });
     await relay.api(`/api/groups/${group.id}/task`, {
       method: 'PUT',
-      body: { task: true, goal: 'Check pending tools decision' },
+      body: { task: true, goal: 'Review contract with recommended tools' },
     });
-    await relay.api(`/api/conversations/${id1}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+    await relay.api(`/api/conversations/${id}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
     await page.goto(`${relay.base}/#/task/${group.id}`);
     const pendingBox = page.locator('.project-pending');
-    await expect(pendingBox).toContainText('Review tools');
-    await pendingBox.getByRole('link', { name: /Review tools/ }).click();
-    await expect(recCard).toBeVisible();
+    await expect(pendingBox).toContainText('Review team');
+    await pendingBox.getByRole('link', { name: /Review team/ }).click();
+    await expect(card).toBeVisible();
+    await expect(recBlock).toBeVisible();
 
     // Responsive check across phone/tablet/desktop viewports: zero horizontal overflow and >= 44px touch targets on narrow screens.
     for (const viewport of [
@@ -573,46 +515,107 @@ test.describe('Auto Team dynamic tool recommendations and on-demand auto-attach'
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow).toBeLessThanOrEqual(1);
       if (viewport.width <= 600) {
-        const btnBox = await recCard.locator('.plan-recommendations-footer button').first().boundingBox();
-        expect(btnBox!.height).toBeGreaterThanOrEqual(44);
+        const checkBox = await recBlock.locator('.plan-rec-check').first().boundingBox();
+        expect(checkBox!.height).toBeGreaterThanOrEqual(44);
       }
     }
     await page.setViewportSize({ width: 1280, height: 900 });
 
-    // Clicking "Skip & start" starts the team WITHOUT installing incident-triage and without leaking root-cause-debug.
-    await recCard.getByRole('button', { name: 'Skip & start', exact: true }).click();
-    const reply1 = await finishedReply(page, 'Claude');
-    await settled(relay, id1);
-    await expect(reply1).toContainText('I was given no skills.');
-    const libAfterSkip = await relay.api<ToolLibraryView>('/api/tools');
-    expect(libAfterSkip.skills.some((s) => s.name === 'incident-triage')).toBe(false);
+    // Both zero-config items start checked; preview the proposed skill right inside the team design card before confirming.
+    const redlineBox = recBlock.getByRole('checkbox', { name: /contract-redline/ });
+    const context7Box = recBlock.getByRole('checkbox', { name: /Context7/ });
+    await expect(redlineBox).toBeChecked();
+    await expect(context7Box).toBeChecked();
+    await recBlock.getByRole('button', { name: 'Preview', exact: true }).click();
+    await expect(page.getByRole('dialog')).toContainText('Contract Playbook Review & Redline');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toBeHidden();
+    await context7Box.uncheck();
 
-    // 2. On another autoConfirm chat with recommended tools, clicking "Apply selected & start" installs the checked
-    //    skill on demand and immediately delivers it to Claude on the very first turn!
-    const id2 = await startChat(page, 'Triage this outage e2e:team=claude e2e:recommend=skill:incident-triage e2e:skills', {
+    await card.getByRole('button', { name: 'Confirm team', exact: true }).click();
+    const reply = await finishedReply(page, 'Claude');
+    await settled(relay, id);
+
+    // Team design folds into one line (no standalone card outside it); expanding View team shows the applied tool inside.
+    await expect(page.locator('.plan-card.plan-folded')).toBeVisible();
+    await expect(page.locator('.plan-recommendations-card')).toHaveCount(0);
+    await page.locator('.plan-card.plan-folded').getByRole('button', { name: 'View team', exact: true }).click();
+    const unfoldedRec = page.locator('.plan-card .plan-recommendations');
+    await expect(unfoldedRec).toBeVisible();
+    await expect(unfoldedRec).toContainText('Applied (on-demand)');
+
+    // Claude actually received and read the newly applied bundled skill!
+    await expect(reply).toContainText('I read the skill contract-redline: “# Contract Playbook Review & Redline”.');
+
+    // Tool library holds contract-redline (on-demand), NOT unchecked context7.
+    const lib = await relay.api<ToolLibraryView>('/api/tools');
+    expect(lib.skills.some((s) => s.name === 'contract-redline' && s.onDemand && s.providers.length === 0)).toBe(true);
+    expect(lib.mcpServers.some((m) => m.name === 'context7')).toBe(false);
+  });
+
+  test('auto-applies all recommended tools immediately on autoConfirm without pausing, notifications, or For me to handle, and attaches on-demand tools cleanly', async ({
+    page,
+    relay,
+  }) => {
+    // Pre-apply root-cause-debug in on-demand mode via API.
+    await relay.api('/api/tools/recommendations/apply', {
+      method: 'POST',
+      body: { itemIds: ['skill:root-cause-debug'], mode: 'on-demand' },
+    });
+
+    // 1. On autoConfirm ("start answering right away"), all suggested scenario tools are applied immediately
+    //    on demand, Claude starts answering without pausing, and no confirm notification or project "For me to handle" appears.
+    const id1 = await startChat(page, 'Triage this outage e2e:team=claude e2e:recommend=skill:incident-triage,mcp:context7 e2e:skills', {
       autoConfirm: true,
     });
-    const recCard2 = page.locator('.plan-recommendations-card.decision-card');
-    await expect(recCard2).toBeVisible({ timeout: DESIGN_MS });
-    await expect(page.locator('.msg-agent')).toHaveCount(0);
-    await recCard2.getByRole('button', { name: 'Apply selected & start', exact: true }).click();
-    const reply2 = await finishedReply(page, 'Claude');
-    await settled(relay, id2);
-    await expect(reply2).toContainText('I read the skill incident-triage');
-    const libAfterApply = await relay.api<ToolLibraryView>('/api/tools');
-    expect(libAfterApply.skills.some((s) => s.name === 'incident-triage' && s.onDemand)).toBe(true);
 
-    // 3. A chat where the lead agent attaches already-applied on-demand skill:root-cause-debug delivers it straight to Claude!
-    const id3 = await startChat(page, 'Debug this crash e2e:team=claude e2e:attachtools=skill:root-cause-debug e2e:skills', {
+    const reply1 = await finishedReply(page, 'Claude');
+    await settled(relay, id1);
+
+    // Claude immediately received and read the auto-applied skill on the very first turn (without leaking root-cause-debug).
+    await expect(reply1).toContainText('I read the skill incident-triage');
+    await expect(reply1).not.toContainText('root-cause-debug');
+
+    const libAfter = await relay.api<ToolLibraryView>('/api/tools');
+    expect(libAfter.skills.some((s) => s.name === 'incident-triage' && s.onDemand && s.providers.length === 0)).toBe(true);
+    expect(libAfter.mcpServers.some((m) => m.name === 'context7' && m.onDemand && m.providers.length === 0)).toBe(true);
+
+    // No standalone card outside .plan-card; unfolding View team shows the applied recommended tools inside .plan-card.
+    await expect(page.locator('.plan-recommendations-card')).toHaveCount(0);
+    await expect(page.locator('.plan-card.plan-folded')).toBeVisible();
+    await page.locator('.plan-card.plan-folded').getByRole('button', { name: 'View team', exact: true }).click();
+    const unfoldedRec = page.locator('.plan-card .plan-recommendations');
+    await expect(unfoldedRec).toBeVisible();
+    await expect(unfoldedRec).toContainText('incident-triage');
+    await expect(unfoldedRec).toContainText('Context7');
+    await expect(unfoldedRec).toContainText('Applied (on-demand)');
+
+    // No confirm notification recorded and not surfaced in Project Board "For me to handle".
+    const notifications = await relay.api<{ conversationId?: string; kind: string }[]>('/api/notifications');
+    expect(notifications.some((n) => n.conversationId === id1 && n.kind === 'confirm')).toBe(false);
+    const group = await relay.api<{ id: string }>('/api/groups', {
+      method: 'POST',
+      body: { name: 'Auto Tools Project' },
+    });
+    await relay.api(`/api/groups/${group.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Verify no pending decision on autoConfirm' },
+    });
+    await relay.api(`/api/conversations/${id1}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+    await page.goto(`${relay.base}/#/task/${group.id}`);
+    await expect(page.locator('.project-pending')).toContainText('Nothing to handle');
+
+    // 2. A chat where the lead agent attaches already-applied on-demand skill:root-cause-debug delivers it straight to Claude!
+    const id2 = await startChat(page, 'Debug this crash e2e:team=claude e2e:attachtools=skill:root-cause-debug e2e:skills', {
       autoConfirm: false,
     });
-    const card3 = await proposedTeam(page);
-    await expect(card3).toBeVisible({ timeout: DESIGN_MS });
-    await expect(card3.locator('.plan-attached-tool')).toContainText('skill:root-cause-debug');
-    await card3.getByRole('button', { name: 'Confirm team', exact: true }).click();
-    const reply3 = await finishedReply(page, 'Claude');
-    await settled(relay, id3);
-    await expect(reply3).toContainText('I read the skill root-cause-debug: “# Root-Cause Debugging”.');
+    const card2 = await proposedTeam(page);
+    await expect(card2).toBeVisible({ timeout: DESIGN_MS });
+    await expect(card2.locator('.plan-attached-tool')).toContainText('skill:root-cause-debug');
+    await card2.getByRole('button', { name: 'Confirm team', exact: true }).click();
+    const reply2 = await finishedReply(page, 'Claude');
+    await settled(relay, id2);
+    await expect(reply2).toContainText('I read the skill root-cause-debug: “# Root-Cause Debugging”.');
   });
 
   test('Suggest a tool or kit opens Tell us what is not working switched directly to the Idea tab', async ({ page, relay }) => {

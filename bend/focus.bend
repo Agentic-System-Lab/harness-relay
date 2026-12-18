@@ -149,9 +149,9 @@ def at_reading_end(at_bottom: Bool, landed_on_last: Bool, at_landing: Bool) -> B
 # Quick-switch search dialog thread classification (`convStatus()` in src/web/util.ts and
 # `searchThreadBucket()` in src/web/sidebar.ts):
 # Before a query is typed, the search modal auto-lists conversations in three disjoint sections:
-# - Needs your reply (`SecNeedsReply`): waiting, confirmTeam, confirmTools, or (when idle) asking/blocked/handedBack
+# - Needs your reply (`SecNeedsReply`): waiting, confirmTeam, or (when idle) asking/blocked/handedBack
 # - New replies (`SecUnread`): idle, unseen, finished with done or error
-# - In progress (`SecRunning`): running without a pending decision, team confirmation, or tool recommendation decision
+# - In progress (`SecRunning`): running without a pending decision or team confirmation
 # Idle, seen (or aborted/empty) conversations map to `SecNone`.
 type LastReplyState is Data:
   LastNone{}
@@ -168,7 +168,6 @@ type SearchSection is Data:
 def search_thread_section(
   waiting: Bool,
   confirm: Bool,
-  confirm_tools: Bool,
   running: Bool,
   asking: Bool,
   blocked: Bool,
@@ -184,36 +183,32 @@ def search_thread_section(
         case True{}:
           SecNeedsReply{}
         case False{}:
-          match confirm_tools:
+          match running:
             case True{}:
-              SecNeedsReply{}
+              SecRunning{}
             case False{}:
-              match running:
+              match asking:
                 case True{}:
-                  SecRunning{}
+                  SecNeedsReply{}
                 case False{}:
-                  match asking:
+                  match blocked:
                     case True{}:
                       SecNeedsReply{}
                     case False{}:
-                      match blocked:
+                      match handed_back:
                         case True{}:
                           SecNeedsReply{}
                         case False{}:
-                          match handed_back:
-                            case True{}:
-                              SecNeedsReply{}
+                          match unseen:
                             case False{}:
-                              match unseen:
-                                case False{}:
+                              SecNone{}
+                            case True{}:
+                              match last_reply:
+                                case LastDone{}:
+                                  SecUnread{}
+                                case LastError{}:
+                                  SecUnread{}
+                                case LastNone{}:
                                   SecNone{}
-                                case True{}:
-                                  match last_reply:
-                                    case LastDone{}:
-                                      SecUnread{}
-                                    case LastError{}:
-                                      SecUnread{}
-                                    case LastNone{}:
-                                      SecNone{}
-                                    case LastAborted{}:
-                                      SecNone{}
+                                case LastAborted{}:
+                                  SecNone{}
