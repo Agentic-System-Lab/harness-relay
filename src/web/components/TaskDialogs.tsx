@@ -413,7 +413,7 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
   const goalId = useId();
   const headingId = useId();
   const drawer = useRef<HTMLElement>(null);
-  const hasTasks = board.threads.length > 0;
+  const hasTasks = board.threads.some((th) => th.role !== 'discovery');
   const startOptions = projectStartOptions(hasTasks);
   const initialStart = normalizeProjectStart(board.start ?? 'manual', hasTasks);
   const initialPermission: PermissionLevel = board.permission ?? 'auto';

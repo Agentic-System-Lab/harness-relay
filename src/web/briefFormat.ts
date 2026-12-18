@@ -6,6 +6,20 @@
 
 export type BriefFormatKind = 'heading' | 'bold' | 'bullet' | 'numbered';
 
+export type BriefSaveAction = 'none' | 'plan' | 'adjust';
+
+/**
+ * Decides what follow-up action runs after saving a clarified goal and brief in `ProjectBriefDialog`
+ * (mirrors `brief_save_action` in `bend/projects.bend`):
+ * - When the user unticks the follow-up checkbox: `'none'` (save goal & brief only).
+ * - When the project has no execution tasks yet: `'plan'` (plan initial tasks for user review).
+ * - When the project already has execution tasks: `'adjust'` (review & suggest adjustments for existing tasks).
+ */
+export function briefSaveAction(hasExecutionTasks: boolean, runFollowUp: boolean): BriefSaveAction {
+  if (!runFollowUp) return 'none';
+  return hasExecutionTasks ? 'adjust' : 'plan';
+}
+
 export interface BriefFormatResult {
   text: string;
   selectionStart: number;
@@ -52,14 +66,13 @@ export function applyBriefFormat(text: string, start: number, end: number, kind:
   }
 
   // Line-based actions (`heading`, `bullet`, `numbered`) operate on the full lines covered by `[from, to]`.
-  const lineStart = text.lastIndexOf('\n', Math.max(0, from - 1)) + 1;
+  const lineStart = from === 0 ? 0 : text.lastIndexOf('\n', from - 1) + 1;
   const nextNl = text.indexOf('\n', to);
   const lineEnd = nextNl === -1 ? text.length : nextNl;
   const block = text.slice(lineStart, lineEnd);
   const lines = block.split('\n');
 
   if (kind === 'heading') {
-    const allHeadings = lines.every((l) => /^#{1,6}\s+/.test(l));
     if (lines.length === 1 && !block.trim()) {
       const inserted = `## ${placeholder}`;
       return {
@@ -68,6 +81,8 @@ export function applyBriefFormat(text: string, start: number, end: number, kind:
         selectionEnd: lineStart + inserted.length,
       };
     }
+    const nonEmpty = lines.filter((l) => l.trim().length > 0);
+    const allHeadings = nonEmpty.length > 0 && nonEmpty.every((l) => /^#{1,6}\s+/.test(l));
     const nextBlock = lines
       .map((l) => {
         if (allHeadings) return l.replace(/^#{1,6}\s+/, '');

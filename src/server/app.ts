@@ -2111,10 +2111,27 @@ export function createApp({
     }>(c);
     const group = getGroup(c.req.param('id'));
     if (typeof b.task !== 'boolean') throw new HttpError(400, t().invalidField('task'));
-    if (!b.task && (b.review !== undefined || b.start !== undefined || b.budget !== undefined || b.brief !== undefined))
+    if (
+      !b.task &&
+      (b.review !== undefined ||
+        b.start !== undefined ||
+        b.budget !== undefined ||
+        b.brief !== undefined ||
+        b.skipAdjustmentReview !== undefined)
+    )
       throw new HttpError(
         400,
-        t().invalidField(b.review !== undefined ? 'review' : b.start !== undefined ? 'start' : b.brief !== undefined ? 'brief' : 'budget'),
+        t().invalidField(
+          b.review !== undefined
+            ? 'review'
+            : b.start !== undefined
+              ? 'start'
+              : b.brief !== undefined
+                ? 'brief'
+                : b.skipAdjustmentReview !== undefined
+                  ? 'skipAdjustmentReview'
+                  : 'budget',
+        ),
       );
     if (b.skipAdjustmentReview !== undefined && typeof b.skipAdjustmentReview !== 'boolean') {
       throw new HttpError(400, t().invalidField('skipAdjustmentReview'));
@@ -2195,6 +2212,7 @@ export function createApp({
         ...(b.budget !== undefined ? { budget: budget ?? null } : {}),
         attachments,
         ...(brief !== undefined ? { brief } : {}),
+        ...(b.skipAdjustmentReview === true ? { skipAdjustmentReview: true } : {}),
       })
     )
       throw new HttpError(404, t().groupNotFound);

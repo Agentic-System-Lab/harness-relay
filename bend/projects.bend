@@ -924,3 +924,53 @@ def evidence_kind_eq(a: EvidenceKind, b: EvidenceKind) -> Bool:
 def may_set_card_evidence(actor: EvidenceActor, requested: EvidenceKind) -> Bool:
   evidence_kind_eq(requested, card_evidence_kind_for(actor))
 
+# Post-save follow-up action when saving a clarified project goal & brief from `ProjectBriefDialog`
+# (`briefSaveAction()` in src/web/briefFormat.ts): when the project already has execution tasks,
+# saving NEVER triggers a fresh initial task plan (`BriefSavePlan{}`) — it reviews & adjusts existing
+# tasks (`BriefSaveAdjust{}`) when follow-up is enabled, or saves only (`BriefSaveNone{}`).
+type BriefSaveAction is Data:
+  BriefSaveNone{}
+  BriefSavePlan{}
+  BriefSaveAdjust{}
+
+def brief_save_action(has_execution_tasks: Bool, run_follow_up: Bool) -> BriefSaveAction:
+  match has_execution_tasks run_follow_up:
+    case _ False{}:
+      BriefSaveNone{}
+    case False{} True{}:
+      BriefSavePlan{}
+    case True{} True{}:
+      BriefSaveAdjust{}
+
+def is_brief_save_plan(action: BriefSaveAction) -> Bool:
+  match action:
+    case BriefSavePlan{}:
+      True{}
+    case BriefSaveNone{}:
+      False{}
+    case BriefSaveAdjust{}:
+      False{}
+
+# Whether a conversation's member automatically tracks global `settings.lead` changes
+# (`tracksDiscoveryLead()` in src/server/projectDiscovery.ts): only a sole default lead member
+# in a discovery chat tracks `settings.lead`; a user-customized/pinned member (`LeadFollowPinned{}`),
+# any multi-member team, or any non-discovery chat is NEVER overwritten.
+type LeadFollowMode is Data:
+  LeadFollowOn{}
+  LeadFollowPinned{}
+  LeadFollowLegacy{}
+
+def discovery_lead_tracks(is_discovery: Bool, sole_member: Bool, mode: LeadFollowMode, legacy_name: Bool) -> Bool:
+  match is_discovery sole_member mode:
+    case False{} _ _:
+      False{}
+    case True{} False{} _:
+      False{}
+    case True{} True{} LeadFollowOn{}:
+      True{}
+    case True{} True{} LeadFollowPinned{}:
+      False{}
+    case True{} True{} LeadFollowLegacy{}:
+      legacy_name
+
+

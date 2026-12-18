@@ -5028,3 +5028,42 @@ def Laws.rec_cli_remove_requires_user_click(in_cat, is_cli, relay_managed):
               {==}
             case True{}:
               {==}
+
+def Laws.brief_save_with_tasks_never_plans(f):
+  match f:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.brief_save_without_followup_is_none(t):
+  match t:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.brief_save_with_tasks_and_followup_adjusts():
+  {==}
+
+def Laws.brief_save_without_tasks_and_followup_plans():
+  {==}
+
+def Laws.pinned_discovery_member_never_tracks_lead(d, s, l):
+  match d s:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.non_discovery_chat_never_tracks_lead(s, m, l):
+  {==}
+
+def Laws.multi_member_discovery_never_tracks_lead(d, m, l):
+  match d:
+    case False{}:
+      {==}
+    case True{}:
+      {==}

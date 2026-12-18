@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 
 import { PROJECT_BRIEF_FILENAME, PROJECT_BRIEF_LIMITS, TASK_LIMITS, type ConversationGroup } from '../../shared/types';
 import { api } from '../api';
 import { navigate } from '../App';
-import { applyBriefFormat, type BriefFormatKind } from '../briefFormat';
+import { applyBriefFormat, briefSaveAction, type BriefFormatKind } from '../briefFormat';
 import { useT } from '../i18n';
 import { DialogShell } from './DialogShell';
 import { Loading } from './Loading';
@@ -21,11 +21,14 @@ const Markdown = lazy(() => import('./Markdown').then((m) => ({ default: m.Markd
 export function ProjectBriefDialog({
   group,
   convId,
+  hasExecutionTasks = false,
   onClose,
   onSaved,
 }: {
   group: ConversationGroup;
   convId: string;
+  /** Initial hint from sidebar summaries; verified against `GET /api/groups/:id/task` when opened and before saving. */
+  hasExecutionTasks?: boolean;
   onClose: () => void;
   onSaved?: () => void;
 }) {
@@ -43,7 +46,8 @@ export function ProjectBriefDialog({
   const [initialBrief, setInitialBrief] = useState('');
   const [briefMode, setBriefMode] = useState<'preview' | 'edit'>('preview');
   const [removedBrief, setRemovedBrief] = useState<string | null>(null);
-  const [planAfter, setPlanAfter] = useState(true);
+  const [hasTasks, setHasTasks] = useState(hasExecutionTasks);
+  const [followUpAfter, setFollowUpAfter] = useState(true);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -84,12 +88,18 @@ export function ProjectBriefDialog({
   useEffect(() => {
     mountedRef.current = true;
     synthesize();
+    void api
+      .taskBoard(group.id)
+      .then((board) => {
+        if (mountedRef.current) setHasTasks(board.threads.some((th) => th.role !== 'discovery'));
+      })
+      .catch(() => undefined);
     return () => {
       mountedRef.current = false;
       reqIdRef.current += 1;
       abortRef.current?.abort();
     };
-  }, [synthesize]);
+  }, [group.id, synthesize]);
 
   const openManual = async () => {
     abortRef.current?.abort();
@@ -141,6 +151,7 @@ export function ProjectBriefDialog({
   const briefTooLong = trimmedBrief.length > PROJECT_BRIEF_LIMITS.briefChars;
   const canSave = phase === 'ready' && Boolean(trimmedGoal) && !goalTooLong && !briefTooLong && !saving;
   const dirty = phase === 'ready' && (goal !== initialGoal || brief !== initialBrief);
+  const saveAction = briefSaveAction(hasTasks, followUpAfter);
 
   const save = async () => {
     if (!canSave) return;
@@ -149,7 +160,7 @@ export function ProjectBriefDialog({
     try {
       await api.setTaskGroup(group.id, true, trimmedGoal, undefined, false, undefined, undefined, {
         brief: trimmedBrief,
-        skipAdjustmentReview: planAfter,
+        skipAdjustmentReview: true,
       });
     } catch (e) {
       if (!mountedRef.current) return;
@@ -161,7 +172,12 @@ export function ProjectBriefDialog({
     if (!mountedRef.current) return;
     setInitialGoal(trimmedGoal);
     setInitialBrief(trimmedBrief);
-    if (planAfter) {
+    const board = followUpAfter ? await api.taskBoard(group.id).catch(() => null) : null;
+    if (!mountedRef.current) return;
+    const authoritativeHasTasks = board ? board.threads.some((th) => th.role !== 'discovery') : hasTasks;
+    if (board) setHasTasks(authoritativeHasTasks);
+    const nextAction = briefSaveAction(authoritativeHasTasks, followUpAfter);
+    if (nextAction === 'plan') {
       try {
         await api.planProject(group.id, 'review');
       } catch (e) {
@@ -170,6 +186,26 @@ export function ProjectBriefDialog({
         setSaving(false);
         return;
       }
+      onClose();
+      navigate({ page: 'task', id: group.id });
+      return;
+    }
+    if (nextAction === 'adjust') {
+      try {
+        await api.reviewProject(
+          group.id,
+          board?.adjustmentPlan?.version ?? null,
+          'The user updated the project goal and requirements brief from the clarification chat. Compare current tasks with the updated goal and brief.',
+        );
+      } catch (e) {
+        if (!mountedRef.current) return;
+        setError(dRef.current.reviewFailed((e as Error).message));
+        setSaving(false);
+        return;
+      }
+      onClose();
+      navigate({ page: 'task', id: group.id, adjustments: true });
+      return;
     }
     onClose();
     navigate({ page: 'task', id: group.id });
@@ -203,7 +239,7 @@ export function ProjectBriefDialog({
           )}
           {phase === 'ready' && (
             <button type="button" className="primary relay-dialog-primary" disabled={!canSave} onClick={() => void save()}>
-              {saving ? d.saving : planAfter ? d.saveAndPlan : d.saveOnly}
+              {saving ? d.saving : saveAction === 'plan' ? d.saveAndPlan : saveAction === 'adjust' ? d.saveAndReview : d.saveOnly}
             </button>
           )}
         </>
@@ -380,8 +416,14 @@ export function ProjectBriefDialog({
             )}
           </div>
           <label className="project-brief-plan-check" htmlFor={planId}>
-            <input id={planId} type="checkbox" checked={planAfter} disabled={saving} onChange={(e) => setPlanAfter(e.target.checked)} />
-            <span>{d.planAfter}</span>
+            <input
+              id={planId}
+              type="checkbox"
+              checked={followUpAfter}
+              disabled={saving}
+              onChange={(e) => setFollowUpAfter(e.target.checked)}
+            />
+            <span>{hasTasks ? d.reviewAfter : d.planAfter}</span>
           </label>
           {error && (
             <p className="group-error" role="alert">
@@ -464,13 +506,16 @@ export function ProjectBriefViewerDialog({
         </p>
       )}
       {brief === null && !error && <Loading />}
-      {brief !== null && (
-        <div className="project-brief-preview project-brief-preview-tall" role="region" aria-label={d.briefChip}>
-          <Suspense fallback={<Loading />}>
-            <Markdown text={brief} />
-          </Suspense>
-        </div>
-      )}
+      {brief !== null &&
+        (brief.trim() ? (
+          <div className="project-brief-preview project-brief-preview-tall" role="region" aria-label={d.briefChip}>
+            <Suspense fallback={<Loading />}>
+              <Markdown text={brief} />
+            </Suspense>
+          </div>
+        ) : (
+          <p className="muted small">{d.briefEmpty}</p>
+        ))}
     </DialogShell>
   );
 }

@@ -2431,22 +2431,29 @@ export function ChatView({
           onSendNow={() => send('', [], sendsStop(true, { running, locked: awaitingConfirm || designing, reviewing }))}
           onWithdraw={withdraw}
         />
-        {taskGroup && conv.taskRole === 'discovery' && (
-          <div className="discovery-bar" role="region" aria-label={t.taskGroup.discovery.barLabel}>
-            <div className="discovery-bar-copy">
-              <strong>{t.taskGroup.discovery.barTitle}</strong>
-              <span className="muted small">{t.taskGroup.discovery.barHint}</span>
-            </div>
-            <button
-              type="button"
-              className="primary small-button"
-              disabled={!connected || running || !conv.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')}
-              onClick={() => setBriefDialogOpen(true)}
-            >
-              {t.taskGroup.discovery.finalize}
-            </button>
-          </div>
-        )}
+        {taskGroup &&
+          conv.taskRole === 'discovery' &&
+          (() => {
+            const hasExecutionTasks = Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'));
+            return (
+              <div className="discovery-bar" role="region" aria-label={t.taskGroup.discovery.barLabel}>
+                <div className="discovery-bar-copy">
+                  <strong>{t.taskGroup.discovery.barTitle}</strong>
+                  <span className="muted small">
+                    {hasExecutionTasks ? t.taskGroup.discovery.barHintWithTasks : t.taskGroup.discovery.barHint}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="primary small-button"
+                  disabled={!connected || running || !conv.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')}
+                  onClick={() => setBriefDialogOpen(true)}
+                >
+                  {hasExecutionTasks ? t.taskGroup.discovery.finalizeWithTasks : t.taskGroup.discovery.finalize}
+                </button>
+              </div>
+            );
+          })()}
         <Composer
           sources={sources}
           followUpChoice={followUpChoice}
@@ -2536,7 +2543,13 @@ export function ChatView({
         </Deferred>
       )}
       {briefDialogOpen && taskGroup && conv.taskRole === 'discovery' && (
-        <ProjectBriefDialog group={taskGroup} convId={conv.id} onClose={() => setBriefDialogOpen(false)} onSaved={onChanged} />
+        <ProjectBriefDialog
+          group={taskGroup}
+          convId={conv.id}
+          hasExecutionTasks={Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'))}
+          onClose={() => setBriefDialogOpen(false)}
+          onSaved={onChanged}
+        />
       )}
       {teamOpen && (
         <TeamDrawer

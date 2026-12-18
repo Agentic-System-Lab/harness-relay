@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { applyBriefFormat } from '../src/web/briefFormat';
+import { applyBriefFormat, briefSaveAction } from '../src/web/briefFormat';
+
+describe('briefSaveAction', () => {
+  it('plans initial tasks when no execution tasks exist, reviews adjustments when tasks exist, and skips both when unchecked', () => {
+    expect(briefSaveAction(false, true)).toBe('plan');
+    expect(briefSaveAction(true, true)).toBe('adjust');
+    expect(briefSaveAction(false, false)).toBe('none');
+    expect(briefSaveAction(true, false)).toBe('none');
+  });
+});
 
 describe('applyBriefFormat', () => {
   it('wraps selected text in bold and toggles bold off when already bold', () => {
@@ -50,5 +59,17 @@ describe('applyBriefFormat', () => {
     expect(n.text).toBe('1. First\n2. Second');
     const nOff = applyBriefFormat(n.text, 0, n.text.length, 'numbered', 'Step');
     expect(nOff.text).toBe('First\nSecond');
+  });
+
+  it('handles index 0 on a leading newline without duplicating it, and toggles headings across blank lines', () => {
+    const leadingHeading = applyBriefFormat('\nHello', 0, 0, 'heading', 'Section');
+    expect(leadingHeading.text).toBe('## Section\nHello');
+    expect(leadingHeading.text.slice(leadingHeading.selectionStart, leadingHeading.selectionEnd)).toBe('Section');
+
+    const leadingBullet = applyBriefFormat('\nHello', 0, 0, 'bullet', 'Item');
+    expect(leadingBullet.text).toBe('- Item\nHello');
+
+    const headingToggleBlank = applyBriefFormat('## Scope\n\n## Goals', 0, 18, 'heading', 'Section');
+    expect(headingToggleBlank.text).toBe('Scope\n\nGoals');
   });
 });

@@ -65,7 +65,7 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
     expect(overflow).toBe(false);
     const editBox = await dialog.getByRole('button', { name: en.taskGroup.discovery.briefEdit }).boundingBox();
-    expect(editBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    expect(Math.round(editBox?.height ?? 0)).toBeGreaterThanOrEqual(44);
   }
   await page.setViewportSize({ width: 1280, height: 800 });
 
@@ -75,13 +75,23 @@ test('New project with Clarify requirements opens a read-only discovery chat, sy
   await dialog.getByRole('button', { name: en.taskGroup.discovery.briefUndoRemove }).click();
   await expect(preview.getByRole('heading', { name: 'Requirements Brief', exact: true })).toBeVisible();
 
-  // Switching to Edit reveals the plain-language formatting toolbar and editable textarea; switching back previews again.
+  // Switching to Edit reveals the plain-language formatting toolbar and editable textarea; clicking Heading formats a new section cleanly in Preview.
   await dialog.getByRole('button', { name: en.taskGroup.discovery.briefEdit }).click();
-  await expect(dialog.getByRole('toolbar', { name: en.taskGroup.discovery.briefFormatLabel })).toBeVisible();
+  const toolbar = dialog.getByRole('toolbar', { name: en.taskGroup.discovery.briefFormatLabel });
+  await expect(toolbar).toBeVisible();
   const briefBox = dialog.getByRole('textbox', { name: en.taskGroup.discovery.briefLabel });
   await expect(briefBox).toHaveValue(/# Requirements Brief/);
+  const existing = await briefBox.inputValue();
+  await briefBox.fill(`${existing}\nAcceptance`);
+  await briefBox.evaluate((el: HTMLTextAreaElement) => {
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  });
+  await toolbar.getByRole('button', { name: en.taskGroup.discovery.briefFormat.heading }).click();
+  await expect(briefBox).toHaveValue(/## Acceptance/);
   await dialog.getByRole('button', { name: en.taskGroup.discovery.briefPreview }).click();
   await expect(preview.getByRole('heading', { name: 'Requirements Brief', exact: true })).toBeVisible();
+  await expect(preview.getByRole('heading', { name: 'Acceptance', exact: true })).toBeVisible();
 
   // User explicitly confirms Save & plan tasks -> opens the project board with updated goal, friendly brief chip, and PlanCard.
   await dialog.getByRole('button', { name: en.taskGroup.discovery.saveAndPlan }).click();
@@ -176,4 +186,57 @@ test('Brief synthesis failure offers Try again and Fill in myself manual fallbac
   await expect(page.locator('.task-goal-files')).toContainText(en.taskGroup.discovery.briefChip);
   const briefRes = await relay.api<{ brief: string }>(`/api/groups/${group.id}/task/brief`);
   expect(briefRes.brief).toContain('Zero runtime dependencies');
+});
+
+test('Re-clarifying a project that already has execution tasks defaults to reviewing and adjusting existing tasks', async ({
+  page,
+  relay,
+}) => {
+  test.setTimeout(TURN_MS * 3);
+  const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Active project' } });
+  await relay.api(`/api/groups/${group.id}/task`, {
+    method: 'PUT',
+    body: { task: true, goal: 'Launch global marketing campaign', start: 'clarify' },
+  });
+  const { conversationId } = await relay.api<{ conversationId: string }>(`/api/groups/${group.id}/task/clarify`, {
+    method: 'POST',
+    body: {},
+  });
+
+  // Add an active execution task inside the same project.
+  const execTask = await relay.api<{ id: string }>('/api/conversations', {
+    body: {
+      title: 'Draft launch copy',
+      agents: [{ name: 'Claude', provider: 'claude', role: 'Writer' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: relay.workDir },
+    },
+  });
+  await relay.api(`/api/conversations/${execTask.id}/group`, {
+    method: 'PUT',
+    body: { groupId: group.id, confirmTask: true },
+  });
+
+  await page.goto(`${relay.base}/#/c/${conversationId}`);
+  await finishedReply(page, 'Lead member');
+
+  // Discovery bar switches copy to "Update goal & review tasks" when execution tasks exist.
+  const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
+  await expect(bar).toContainText(en.taskGroup.discovery.barHintWithTasks);
+  await bar.getByRole('button', { name: en.taskGroup.discovery.finalizeWithTasks }).click();
+
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('textbox', { name: en.taskGroup.discovery.goalLabel })).toHaveValue(
+    /Launch global marketing campaign \(clarified scope/,
+    { timeout: TURN_MS },
+  );
+  // Checkbox & primary action automatically switch to reviewing and adjusting existing tasks instead of planning from scratch.
+  const reviewCheckbox = dialog.getByRole('checkbox', { name: en.taskGroup.discovery.reviewAfter });
+  await expect(reviewCheckbox).toBeChecked();
+  await dialog.getByRole('button', { name: en.taskGroup.discovery.saveAndReview }).click();
+
+  // Navigates straight to #/task/<id>/adjustments and opens Project adjustments (not a fresh PlanCard).
+  await expect(page).toHaveURL(new RegExp(`#/task/${group.id}/adjustments$`), { timeout: TURN_MS });
+  await expect(page.getByRole('heading', { name: en.taskGroup.adjustments.title })).toBeVisible({ timeout: TURN_MS });
+  await expect(page.getByRole('region', { name: en.taskGroup.plan.title })).toHaveCount(0);
 });

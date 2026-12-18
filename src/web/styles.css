@@ -15687,8 +15687,8 @@ mark.side-follow-up-mark:focus-visible {
 .discovery-bar button {
   flex: 0 0 auto;
 }
-.project-brief-dialog {
-  width: min(680px, calc(100vw - 32px));
+.modal-scrim > .modal.relay-dialog.project-brief-dialog {
+  width: min(680px, 100%);
 }
 .project-brief-working {
   display: flex;

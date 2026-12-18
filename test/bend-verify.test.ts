@@ -25,6 +25,8 @@ import {
 } from '../src/server/agents/copilot';
 import { CLI_RECIPES, installerEnv, npmInstallArgs } from '../src/server/cliInstall';
 import { showsEndpointContextWarning } from '../src/web/backends';
+import { briefSaveAction } from '../src/web/briefFormat';
+import { tracksDiscoveryLead } from '../src/server/projectDiscovery';
 import { runProtectedPaths, runners } from '../src/server/agents/index';
 import { versionBefore } from '../src/shared/cliVersions';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
@@ -4981,5 +4983,56 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   JSON.stringify({ inCat, hasTpl, userOk, dirOk, exists, hostsEmpty }),
                 ).toBe(featMod.rec_can_materialize_script!(inCat, hasTpl, userOk, dirOk, exists, hostsEmpty));
               }
+  });
+
+  it('cross-checks ProjectBriefDialog post-save action and discovery lead tracking against Bend projects.bend', async () => {
+    const projects = await load('projects');
+    const bools = [false, true] as const;
+
+    // 1. briefSaveAction vs Proj.brief_save_action (all 4 combinations)
+    const tagToAction = (v: unknown) => {
+      const tag = (v as { $?: string })?.$;
+      if (tag === 'BriefSavePlan') return 'plan';
+      if (tag === 'BriefSaveAdjust') return 'adjust';
+      return 'none';
+    };
+    for (const hasExecutionTasks of bools) {
+      for (const runFollowUp of bools) {
+        const bendVal = projects.brief_save_action!(hasExecutionTasks, runFollowUp);
+        const actual = briefSaveAction(hasExecutionTasks, runFollowUp);
+        expect(actual, JSON.stringify({ hasExecutionTasks, runFollowUp })).toBe(tagToAction(bendVal));
+        expect(actual === 'plan').toBe(projects.is_brief_save_plan!(bendVal));
+      }
+    }
+
+    // 2. tracksDiscoveryLead vs Proj.discovery_lead_tracks (all 24 combinations)
+    const followModes = [
+      [true, 'LeadFollowOn'],
+      [false, 'LeadFollowPinned'],
+      [undefined, 'LeadFollowLegacy'],
+    ] as const;
+    for (const isDiscovery of bools) {
+      for (const soleMember of bools) {
+        for (const [followsLead, tag] of followModes) {
+          for (const legacyName of bools) {
+            const first: AgentConfig = {
+              id: 'a1',
+              name: legacyName ? '首席成員' : 'CustomReviewer',
+              provider: 'claude',
+              role: 'role',
+              ...(followsLead !== undefined ? { followsLead } : {}),
+            };
+            const agents: AgentConfig[] = soleMember ? [first] : [first, { id: 'a2', name: 'Helper', provider: 'codex', role: 'helper' }];
+            const conv = {
+              ...(isDiscovery ? { taskRole: 'discovery' as const } : {}),
+              agents,
+            };
+            expect(tracksDiscoveryLead(conv), JSON.stringify({ isDiscovery, soleMember, followsLead, legacyName })).toBe(
+              projects.discovery_lead_tracks!(isDiscovery, soleMember, { $: tag }, legacyName),
+            );
+          }
+        }
+      }
+    }
   });
 });

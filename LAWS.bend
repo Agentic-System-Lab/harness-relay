@@ -3840,3 +3840,39 @@ law rec_cli_remove_requires_user_click:
   for is_cli: Bool
   for relay_managed: Bool
   {Feat.rec_can_remove_cli(in_cat, is_cli, relay_managed, False{}) == False{} : Bool}
+
+# Saving a clarified project brief when execution tasks already exist NEVER starts a fresh initial
+# task plan (it reviews & adjusts existing tasks, or saves only when follow-up is unchecked).
+law brief_save_with_tasks_never_plans:
+  for f: Bool
+  {Proj.is_brief_save_plan(Proj.brief_save_action(True{}, f)) == False{} : Bool}
+
+law brief_save_without_followup_is_none:
+  for t: Bool
+  {Proj.brief_save_action(t, False{}) == Proj.BriefSaveNone{} : Proj.BriefSaveAction}
+
+law brief_save_with_tasks_and_followup_adjusts:
+  {Proj.brief_save_action(True{}, True{}) == Proj.BriefSaveAdjust{} : Proj.BriefSaveAction}
+
+law brief_save_without_tasks_and_followup_plans:
+  {Proj.brief_save_action(False{}, True{}) == Proj.BriefSavePlan{} : Proj.BriefSaveAction}
+
+# Switching the global lead member NEVER overwrites a manually pinned discovery member, a
+# multi-member team, or a non-discovery conversation.
+law pinned_discovery_member_never_tracks_lead:
+  for d: Bool
+  for s: Bool
+  for l: Bool
+  {Proj.discovery_lead_tracks(d, s, Proj.LeadFollowPinned{}, l) == False{} : Bool}
+
+law non_discovery_chat_never_tracks_lead:
+  for s: Bool
+  for m: Proj.LeadFollowMode
+  for l: Bool
+  {Proj.discovery_lead_tracks(False{}, s, m, l) == False{} : Bool}
+
+law multi_member_discovery_never_tracks_lead:
+  for d: Bool
+  for m: Proj.LeadFollowMode
+  for l: Bool
+  {Proj.discovery_lead_tracks(d, False{}, m, l) == False{} : Bool}

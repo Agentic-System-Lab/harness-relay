@@ -615,4 +615,96 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       runners.codex = originalCodex;
     }
   });
+
+  it('atomically clears pending project_goal_review flag when PUT /task passes skipAdjustmentReview: true', async () => {
+    const group = (await (await send('POST', '/api/groups', { name: 'SkipGoalReviewProj' })).json()) as { id: string };
+    await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Initial goal' });
+    store.create({
+      id: 'c-exec-1',
+      title: 'Execution task',
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: root },
+    });
+    store.moveToGroup('c-exec-1', group.id);
+
+    const res = await send('PUT', `/api/groups/${group.id}/task`, {
+      task: true,
+      goal: 'Updated goal without automatic review',
+      brief: '# Updated Brief\n- Details',
+      skipAdjustmentReview: true,
+    });
+    expect(res.status).toBe(200);
+    expect(store.goalReviewPending(group.id)).toBe(false);
+    expect(store.getGroup(group.id)?.task?.goal).toBe('Updated goal without automatic review');
+
+    // skipAdjustmentReview is rejected when task: false (consistent with brief/start/review).
+    expect((await send('PUT', `/api/groups/${group.id}/task`, { task: false, skipAdjustmentReview: true })).status).toBe(400);
+  });
+
+  it('defers syncing a switched lead member while a discovery turn is running and catches up once the turn ends', async () => {
+    const originalClaude = runners.claude;
+    const originalCodex = runners.codex;
+    let releaseFirstTurn!: () => void;
+    const firstTurnStarted = new Promise<void>((resolve) => {
+      runners.claude = {
+        ...originalClaude,
+        run: async (opts) => {
+          resolve();
+          await new Promise<void>((done) => {
+            releaseFirstTurn = done;
+          });
+          opts.onEvent({ type: 'text', text: 'Finished old lead turn' });
+          return { text: 'Finished old lead turn', sessionId: 'sess-old' };
+        },
+      };
+    });
+    const codexCalls: string[] = [];
+    runners.codex = {
+      ...originalCodex,
+      run: async (opts) => {
+        codexCalls.push(opts.model ?? '');
+        opts.onEvent({ type: 'text', text: 'New lead turn' });
+        return { text: 'New lead turn', sessionId: 'sess-new' };
+      },
+    };
+    try {
+      const group = (await (await send('POST', '/api/groups', { name: 'MidRunLeadSwitch' })).json()) as { id: string };
+      await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Ship feature' });
+      const startRes = await send('POST', `/api/groups/${group.id}/task/clarify`, {});
+      expect(startRes.status).toBe(201);
+      const { conversationId } = (await startRes.json()) as { conversationId: string };
+
+      await firstTurnStarted;
+      expect(orchestrator.isRunning(conversationId)).toBe(true);
+
+      // Switch lead mid-run: must NOT mutate the in-flight conversation while running.
+      const switchRes = await send('PUT', '/api/settings', { lead: { provider: 'codex', model: 'gpt-5' } });
+      expect(switchRes.status).toBe(200);
+      expect(store.get(conversationId)?.agents[0]?.provider).toBe('claude');
+
+      // Once the in-flight turn ends, `finally` syncs the discovery chat to Codex automatically.
+      releaseFirstTurn();
+      await vi.waitFor(() => {
+        expect(orchestrator.isRunning(conversationId)).toBe(false);
+        expect(store.get(conversationId)?.agents[0]?.provider).toBe('codex');
+      });
+      expect(store.get(conversationId)?.agents[0]?.model).toBe('gpt-5');
+
+      // Next message immediately uses Codex.
+      const followRes = await send('POST', `/api/conversations/${conversationId}/messages`, { text: 'Continue with new lead' });
+      expect(followRes.status).toBe(202);
+      await vi.waitFor(() => {
+        expect(orchestrator.isRunning(conversationId)).toBe(false);
+        expect(codexCalls).toEqual(['gpt-5']);
+      });
+    } finally {
+      runners.claude = originalClaude;
+      runners.codex = originalCodex;
+    }
+  });
 });

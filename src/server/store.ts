@@ -3233,6 +3233,8 @@ export class Store {
       attachments?: AttachmentData[];
       /** Optional lossless requirements brief (`project-brief.md`); non-empty upserts it, empty string removes it, preserving other attachments. */
       brief?: string;
+      /** When true, clears any `project_goal_review` trigger flag atomically because the caller handles post-save planning or explicitly skipped review. */
+      skipAdjustmentReview?: boolean;
     } = {},
   ): boolean {
     return transaction(this.db, () => {
@@ -3263,6 +3265,9 @@ export class Store {
           'UPDATE conversation_groups SET task_since = COALESCE(task_since, ?), task_updated_at = COALESCE(task_updated_at, ?), task_goal = COALESCE(?, task_goal) WHERE id = ?',
         )
         .run(now, now, nul(goal), id);
+      if (options.skipAdjustmentReview) {
+        this.db.prepare('UPDATE project_adjustments SET review_goal = 0 WHERE group_id = ?').run(id);
+      }
       if (options.attachments !== undefined) {
         const files = identifiedFiles(id, options.attachments);
         const saved = this.storedFileList('project', id);
