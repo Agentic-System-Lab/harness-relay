@@ -936,6 +936,30 @@ test.describe('container previews', () => {
     await expect.poll(() => container.runs).toEqual([{}, { command: 'python app.py --debug' }, { command: '/bin/sh' }]);
   });
 
+  test('switching back from Page to a scrolled Terminal keeps the latest output in view', async ({ page, relay }) => {
+    mkdirSync(join(relay.workDir, 'longbuild'));
+    writeFileSync(join(relay.workDir, 'longbuild', 'Dockerfile'), 'FROM python:3.13-slim\nCMD ["python", "app.py"]\n');
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    const buildLines = Array.from(
+      { length: 45 },
+      (_, i) => `#${i + 1} exporting manifest sha256:${String(i).padStart(64, 'a')} done\r\n`,
+    ).join('');
+    await mockContainer(page, [
+      output(buildLines, true),
+      { type: 'phase', phase: 'running', command: 'python app.py' },
+      output(' Container relay-preview-1234567890abcdef-app-1 Starting \r\n Container relay-preview-1234567890abcdef-app-1 Started \r\n'),
+      output('serving on 8000\r\n'),
+      { type: 'page' },
+    ]);
+    await send(page, 'Try it.\n[Long build](longbuild/Dockerfile)');
+    await (await finishedReply(page, 'Claude')).getByRole('button', { name: 'Preview app' }).click();
+    const panel = page.getByLabel('App preview', { exact: true });
+    await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Served from a container');
+    await expect(panel.getByRole('radio', { name: 'Page' })).toBeChecked();
+    await panel.getByRole('radio', { name: 'Terminal' }).click();
+    await expect(panel.locator('.xterm-rows')).toContainText('serving on 8000');
+  });
+
   test('a failed build says so and its terminal goes into the report to the agent', async ({ page, relay }) => {
     writeFileSync(join(relay.workDir, 'compose.yaml'), 'services:\n  app:\n    build: .\n');
     writeFileSync(join(relay.workDir, 'Dockerfile'), 'FROM python:3.13-slim\nRUN pip install nothing-here\n');
