@@ -470,6 +470,19 @@ export async function plannerContext(
   addDirs: readonly string[] = [],
 ): Promise<PlannerContext> {
   const usage = src.usage;
+  // Start recommendations lookup immediately so it overlaps with statuses/catalog/native probes.
+  const recommendationsPromise: Promise<CatalogPromptItem[] | undefined> = src.recommendations
+    ? Promise.resolve()
+        .then(() => src.recommendations!())
+        .then((recView) => {
+          const list = recommendationsForLead(recView);
+          return list.length ? list : undefined;
+        })
+        .catch((err) => {
+          console.warn('[planner] could not read tool recommendations:', (err as Error).message);
+          return undefined;
+        })
+    : Promise.resolve(undefined);
   const signedIn = src
     .statuses()
     .then((statuses) =>
@@ -508,42 +521,33 @@ export async function plannerContext(
   } catch (err) {
     console.warn('[planner] could not read the tool library:', (err as Error).message);
   }
-  let recommendations: CatalogPromptItem[] | undefined;
-  if (src.recommendations) {
-    try {
-      const recView = await src.recommendations();
-      const list = recommendationsForLead(recView);
-      if (list.length) recommendations = list;
-    } catch (err) {
-      console.warn('[planner] could not read tool recommendations:', (err as Error).message);
-    }
-  }
   const native: Partial<Record<Provider, CliTools>> = {};
-  if (cwd) {
-    await Promise.all(
-      available.map(async (p) => {
-        let timer: NodeJS.Timeout | undefined;
-        const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), waitMs)));
-        try {
-          const probe = await Promise.race([src.native(p, cwd, accounts[p]![0]!, addDirs), late]);
-          if (!probe) {
-            native[p] = { skills: [], mcpServers: [], unknown: 'late' };
-            return;
+  const nativePromise = cwd
+    ? Promise.all(
+        available.map(async (p) => {
+          let timer: NodeJS.Timeout | undefined;
+          const late = new Promise<undefined>((resolve) => (timer = setTimeout(() => resolve(undefined), waitMs)));
+          try {
+            const probe = await Promise.race([src.native(p, cwd, accounts[p]![0]!, addDirs), late]);
+            if (!probe) {
+              native[p] = { skills: [], mcpServers: [], unknown: 'late' };
+              return;
+            }
+            // A question it refused, or a part it did not answer, leaves its other answers standing (also
+            // empty ones: it has nothing of its own); only a CLI that could not be asked at all is unknown.
+            const got = probeCompleteness(probe);
+            if (got === 'late' || got === 'failed') native[p] = { skills: [], mcpServers: [], unknown: got };
+            else native[p] = got === 'incomplete' ? { ...cliToolsForLead(probe), incomplete: true } : cliToolsForLead(probe);
+          } catch (err) {
+            console.warn(`[planner] could not ask ${p} what it loads:`, (err as Error).message);
+            native[p] = { skills: [], mcpServers: [], unknown: 'failed' };
+          } finally {
+            clearTimeout(timer);
           }
-          // A question it refused, or a part it did not answer, leaves its other answers standing (also
-          // empty ones: it has nothing of its own); only a CLI that could not be asked at all is unknown.
-          const got = probeCompleteness(probe);
-          if (got === 'late' || got === 'failed') native[p] = { skills: [], mcpServers: [], unknown: got };
-          else native[p] = got === 'incomplete' ? { ...cliToolsForLead(probe), incomplete: true } : cliToolsForLead(probe);
-        } catch (err) {
-          console.warn(`[planner] could not ask ${p} what it loads:`, (err as Error).message);
-          native[p] = { skills: [], mcpServers: [], unknown: 'failed' };
-        } finally {
-          clearTimeout(timer);
-        }
-      }),
-    );
-  }
+        }),
+      )
+    : Promise.resolve();
+  const [recommendations] = await Promise.all([recommendationsPromise, nativePromise]);
   const liveLimits = src.limits?.();
   return {
     available,

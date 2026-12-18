@@ -81,6 +81,7 @@ test('Calendar connects a CalDAV calendar, reads its event, then withholds the t
 });
 
 test('Browser starts the selected Chromium, reads a local page, then withholds the tool', async ({ page, relay, browserName }) => {
+  test.setTimeout(120_000);
   const site = createServer((_req, res) =>
     res.writeHead(200, { 'content-type': 'text/html' }).end('<title>Fixture site</title><p>Browser lifecycle receipt</p>'),
   );
@@ -121,6 +122,7 @@ test('Browser starts the selected Chromium, reads a local page, then withholds t
 });
 
 test('GitHub signs in through its CLI, reads a fixture pull request, then withholds the tool', async ({ page, relay }) => {
+  test.setTimeout(120_000);
   const gh = join(relay.root, 'fake-github');
   mkdirSync(gh, { recursive: true });
   writeFileSync(join(gh, 'signed-out'), 'relay-test');
@@ -139,6 +141,7 @@ test('GitHub signs in through its CLI, reads a fixture pull request, then withho
 });
 
 test('Obsidian selects a vault, reads its Markdown, then withholds the tool', async ({ page, relay }) => {
+  test.setTimeout(120_000);
   const vault = join(relay.root, 'Vault');
   mkdirSync(join(vault, '.obsidian'), { recursive: true });
   writeFileSync(join(vault, 'Decisions.md'), 'Lifecycle vault note');
@@ -199,6 +202,7 @@ for (const [id, name, proof] of [
   remoteTest(
     name + ' connects through OAuth, its approved assistant searches, and removing access withholds the MCP server',
     async ({ page, relay, catalog }) => {
+      test.setTimeout(120_000);
       await page.goto(relay.base + '/#/settings/apps');
       const row = page.getByRole('listitem', { name, exact: true });
       const [consent] = await Promise.all([

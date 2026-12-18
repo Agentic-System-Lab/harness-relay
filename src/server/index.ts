@@ -178,11 +178,14 @@ const orchestrator = new Orchestrator(
               githubStatus().catch(() => ({ status: 'missing' as const })),
               teams.status().catch(() => ({ status: 'signed-out' as const })),
             ]);
+            // recommendationsForLead() omits kind === 'cli' items, so skip PATH probes for CLIs here.
             return settings.tools.recommendationsView(
               settings.relayConnectionReady({
                 github: gh.status === 'connected',
                 ...(tm.status === 'connected' ? { teams: true } : {}),
               }),
+              undefined,
+              () => ({ installed: false, managed: false, canInstall: false }),
             );
           },
           native: (p, dir, account, dirs) => native.recent(p, dir, account || undefined, dirs),

@@ -69,7 +69,7 @@ jobs:
         run: node scripts/ci-scope.ts
 
   e2e:
-    name: End-to-end (${{ matrix.os }}, Node ${{ matrix.node }}, part ${{ matrix.part }} of 2)
+    name: End-to-end (${{ matrix.os }}, Node ${{ matrix.node }}, part ${{ matrix.part }} of 4)
     needs: changes
     # The script decides for a pull request only: anything but its plain no runs them, an output it did
     # not write too. Any other run (by hand, the Release workflow's call, whatever started that) runs
@@ -79,14 +79,16 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      # Each system in two jobs, half the tests each (Playwright's --shard, by test count): in one job
-      # Windows ran about 22 minutes, macOS about 13 and Linux about 11, nearly all of it the tests; the
-      # halves come out within a few minutes of each other.
+      # Each system in four jobs, a quarter of the tests each (Playwright's --shard, by test count):
+      # with two jobs Windows had grown past the 45-minute job limit as the suite reached ~850 tests
+      # (and macOS approached it on slow runners); four jobs keep Windows around 20-25 minutes,
+      # macOS around 15-20 and Linux around 12-15, while staying within GitHub's 5-macOS concurrency
+      # limit alongside the release workflow's macOS build job.
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         # The one supported major (package.json engines: >=24.11).
         node: [24]
-        part: [1, 2]
+        part: [1, 2, 3, 4]
     env:
       E2E_BROWSERS: ${{ inputs.browsers || 'chromium' }}
     steps:
@@ -172,7 +174,7 @@ jobs:
       # In bash on every system: Windows PowerShell may drop the `--`, and npm would take --shard as its own.
       - name: Run the end-to-end tests
         shell: bash
-        run: npm run test:e2e -- --shard=${{ matrix.part }}/2
+        run: npm run test:e2e -- --shard=${{ matrix.part }}/4
         env:
           # Built in the steps above.
           E2E_BUILD: never
@@ -185,7 +187,7 @@ jobs:
 
       # The tests that passed but used most of their own time limit, which a slower runner would see time
       # out, as warnings, and the slowest (scripts/e2e-budget.ts). It never fails the job: the whole
-      # suite's time is checked against its budget in the last check, once both halves ran.
+      # suite's time is checked against its budget in the last check, once every part ran.
       - name: Report the tests' time
         run: node scripts/e2e-budget.ts test-results/e2e-results.json
 
@@ -224,7 +226,7 @@ jobs:
             esac
           done
 
-      # The whole suite's time against its budget, for each system and Node.js (both halves, from their
+      # The whole suite's time against its budget, for each system and Node.js (all parts, from their
       # reports): over it, or not counted, this check fails on Linux, whose runners take about the same
       # time each run, and it is reported on macOS and Windows (scripts/e2e-budget.ts). Only once the tests
       # ran and passed, in Chromium (the budget's browser; a run by hand may choose others).
@@ -244,4 +246,4 @@ jobs:
 
       - name: The tests' time against their budget
         if: needs.e2e.result == 'success' && contains(inputs.browsers || 'chromium', 'chromium')
-        run: node scripts/e2e-budget.ts --runs "$RUNNER_TEMP/e2e-reports" --parts 2
+        run: node scripts/e2e-budget.ts --runs "$RUNNER_TEMP/e2e-reports" --parts 4

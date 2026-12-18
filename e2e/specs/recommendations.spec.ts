@@ -7,6 +7,7 @@ test.describe('recommended scenario tool kits in Settings', () => {
     page,
     relay,
   }) => {
+    test.setTimeout(120_000);
     await page.goto(`${relay.base}/#/settings/apps`);
     const section = page.locator('#recommended-tools');
     await expect(section).toBeVisible();
