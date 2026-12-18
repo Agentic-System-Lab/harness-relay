@@ -3925,12 +3925,7 @@ export const en: Messages = {
         cybersecurity: {
           name: 'Cybersecurity & AppSec',
           summary:
-            'Run STRIDE threat models, OWASP/ASVS code audits, LLM & AI agent security reviews, supply-chain & secret hygiene checks, NIST incident response, and cloud/container hardening—strictly defensive and authorization-scoped.',
-        },
-        'legal-compliance': {
-          name: 'Legal & Compliance',
-          summary:
-            'Redline contracts, screen NDAs, audit GDPR/PDPA & DPA clauses, draft IRAC legal research memos and governance policies, and build verifiable case chronologies—works offline (not legal advice).',
+            'Run STRIDE threat models, OWASP/ASVS code audits, LLM & AI agent security reviews, supply-chain & secret hygiene checks, pentest/SARIF triage, NIST incident response, cloud/container hardening, and SOC 2/ISO 27001 audit readiness—strictly defensive and authorization-scoped.',
         },
       },
       items: {
@@ -4204,25 +4199,15 @@ export const en: Messages = {
           description:
             'Audit OWASP LLM/Agentic risks: prompt/indirect injection boundaries, MCP & tool least privilege, confused-deputy guards, RAG/memory isolation, and red-team eval gates.',
         },
-        'skill:privacy-dpa-compliance': {
-          name: 'Privacy, GDPR/PDPA & DPA review (privacy-dpa-compliance)',
+        'skill:vuln-triage-remediation': {
+          name: 'Vulnerability, pentest & SARIF triage (vuln-triage-remediation)',
           description:
-            'Audit Privacy Policies, DPAs, sub-processors, cross-border transfers, AI/ML data restrictions, and breach notice windows (not legal advice).',
+            'Deduplicate SARIF, pentest, and bug-bounty reports, verify reachability, prioritize by CVSS and blast radius, ship minimal-diff patches with regression tests, and draft advisories.',
         },
-        'skill:legal-research-memo': {
-          name: 'Legal research & issue-spotting memo (legal-research-memo)',
+        'skill:security-compliance-evidence': {
+          name: 'Security compliance & audit readiness (security-compliance-evidence)',
           description:
-            'Draft IRAC/CREAC legal research memos with explicit jurisdiction scoping, primary-vs-secondary tags, anti-hallucination citation rules, and counterarguments (not legal advice).',
-        },
-        'skill:compliance-policy-drafting': {
-          name: 'Policy, ToS & governance drafting (compliance-policy-drafting)',
-          description:
-            'Draft and review Terms of Service, Acceptable Use Policies, AI governance policies, and SOPs with defined-term checks and optional offline doc-hygiene script (not legal advice).',
-        },
-        'skill:litigation-evidence-chronology': {
-          name: 'Case chronology & evidence matrix (litigation-evidence-chronology)',
-          description:
-            'Build verifiable date-ordered case timelines, witness/entity maps, contradiction logs, privilege flags, and claim-to-evidence matrices strictly from source records (not legal advice).',
+            'Map verified code and IaC controls to SOC 2, ISO 27001, and NIST CSF 2.0, answer customer security questionnaires strictly from evidence, and track audit gaps.',
         },
         'mcp:context7': {
           name: 'Context7 Library Docs',

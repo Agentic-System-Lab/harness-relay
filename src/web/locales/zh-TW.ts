@@ -3967,12 +3967,7 @@ export const zhTW = {
         cybersecurity: {
           name: '資安防護與應用安全',
           summary:
-            '執行 STRIDE 威脅建模、OWASP／ASVS 程式碼安全稽核、LLM 與 AI 代理安全審查、供應鏈與機密憑證健檢、NIST 資安事件應變與雲端／容器安全強化——嚴格限於防禦與已授權範圍。',
-        },
-        'legal-compliance': {
-          name: '法律實務與合規審查',
-          summary:
-            '逐條修訂商業合約、篩檢 NDA、審查 GDPR／個資法與 DPA 條款、撰寫 IRAC 法律研究備忘錄與治理政策，以及彙整案件證據時間軸——支援全程離線（僅供輔助，非正式法律意見）。',
+            '執行 STRIDE 威脅建模、OWASP／ASVS 程式碼安全稽核、LLM 與 AI 代理安全審查、供應鏈與機密憑證健檢、滲透測試與 SARIF 弱點分類修補、NIST 資安事件應變、雲端／容器強化與 SOC 2／ISO 27001 稽核整備——嚴格限於防禦與已授權範圍。',
         },
       },
       items: {
@@ -4197,25 +4192,13 @@ export const zhTW = {
           name: 'LLM 與 AI 代理安全稽核（llm-agent-security）',
           description: '依據 OWASP LLM／Agentic 風險稽核提示詞注入邊界、MCP 與工具最小權限、混淆代理人防護、RAG／記憶隔離與紅隊評測關卡。',
         },
-        'skill:privacy-dpa-compliance': {
-          name: '隱私法規、個資與 DPA 合規審查（privacy-dpa-compliance）',
-          description:
-            '逐項審查隱私政策、DPA、次處理者、跨境傳輸、AI 資料使用限制與外洩通報時限，涵蓋 GDPR、CCPA 與個資法（非正式法律意見）。',
+        'skill:vuln-triage-remediation': {
+          name: '弱點、滲透測試與 SARIF 分類修補（vuln-triage-remediation）',
+          description: '去重 SARIF、滲透測試與漏洞回報，驗證可達性並依 CVSS 與影響範圍排序，產出最小修補與回歸測試並草擬安全公告。',
         },
-        'skill:legal-research-memo': {
-          name: '法律研究與爭點分析備忘錄（legal-research-memo）',
-          description:
-            '以 IRAC／CREAC 架構撰寫附管轄法域界定、一次／二次法源標註、反幻覺引註規則與反方論點的法律備忘錄（非正式法律意見）。',
-        },
-        'skill:compliance-policy-drafting': {
-          name: '企業政策、條款與治理文件草擬（compliance-policy-drafting）',
-          description:
-            '草擬與審查服務條款、可接受使用政策、AI 治理規範與合規 SOP，檢查定義詞與條號參照，並附可選離線文件健檢腳本（非正式法律意見）。',
-        },
-        'skill:litigation-evidence-chronology': {
-          name: '案件時間軸、證據盤點與爭點對照表（litigation-evidence-chronology）',
-          description:
-            '嚴格依據原始檔案彙整可驗證的日期時間軸、證人／實體清單、矛盾與缺漏紀錄、律師保密特權標記及主張證據矩陣（非正式法律意見）。',
+        'skill:security-compliance-evidence': {
+          name: '資安合規、稽核整備與安全問卷（security-compliance-evidence）',
+          description: '依據實際程式碼與 IaC 證據對應 SOC 2、ISO 27001 與 NIST CSF 2.0 控制項，回覆客戶資安問卷並整理稽核缺口計畫。',
         },
         'mcp:context7': {
           name: 'Context7 套件文件',

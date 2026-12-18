@@ -101,12 +101,6 @@ describe('curated recommendation catalog security audit', () => {
           'Defensive authorization & responsible handling',
         );
       }
-      if (spec.kits.includes('legal-compliance')) {
-        expect(content, `missing confidentiality guard on ${spec.slug}`).toContain('Confidentiality & local-model guard');
-        if (!spec.kits.includes('finance-legal')) {
-          expect(content, `missing legal disclaimer guard on ${spec.slug}`).toContain('Not Legal Advice & Counsel Sign-Off');
-        }
-      }
       if (spec.source) {
         expect(['MIT', 'Apache-2.0']).toContain(spec.source.license);
         expect(content, `missing attribution for ${spec.slug}`).toContain(spec.source.repo);
@@ -118,8 +112,8 @@ describe('curated recommendation catalog security audit', () => {
     // No orphaned bundled skill contents outside the static catalog.
     expect(Object.keys(RECOMMENDED_SKILL_CONTENTS).sort()).toEqual(skillSpecs.map((s) => s.slug).sort());
     expect(SCENARIO_KIT_IDS).toEqual(SCENARIO_KITS.map((k) => k.id));
-    expect(SCENARIO_KITS).toHaveLength(13);
-    expect(skillSpecs.length).toBe(59);
+    expect(SCENARIO_KITS).toHaveLength(12);
+    expect(skillSpecs.length).toBe(57);
   });
 
   it('audits all recommended MCP servers for official first-party HTTPS endpoints and OAuth registration', () => {
@@ -152,7 +146,7 @@ describe('curated recommendation catalog security audit', () => {
     }
 
     const scriptedSkills = RECOMMENDED_TOOLS.filter((item) => item.kind === 'skill' && item.commandTemplate);
-    expect(scriptedSkills.length).toBe(7);
+    expect(scriptedSkills.length).toBe(6);
     const forbiddenScriptPatterns = [/child_process/, /\bfetch\s*\(/, /node:http/, /node:https/, /node:net/, /\beval\s*\(/, /new Function/];
     for (const spec of scriptedSkills) {
       if (spec.kind !== 'skill' || !spec.commandTemplate) continue;
@@ -1883,68 +1877,5 @@ describe('HTTP API routes for tool recommendations', () => {
     } finally {
       db.close();
     }
-  });
-
-  it('runs the bundled check-legal-doc-hygiene.mjs script offline, catches draft issues, skips symlinks, and passes clean docs', () => {
-    const repo = mkTmp();
-    const mat = materializeRecommendedScript('check-legal-doc-hygiene.mjs', repo);
-    expect(mat.created).toBe(true);
-
-    writeFileSync(
-      join(repo, 'msa.md'),
-      [
-        '# Master Services Agreement',
-        '## 1.1 Definitions',
-        'Agreement between {{CLIENT_NAME}} and [COMPANY NAME].',
-        '## 1.1 Duplicate Heading',
-        'See Section 9.9 for indemnity caps. NOTE TO COUNSEL: verify cap.',
-        'Section 8.8 governs termination survival.',
-        'Signed on ____.',
-      ].join('\n'),
-      'utf8',
-    );
-    const outside = mkTmp();
-    const outsideDoc = join(outside, 'secret-draft.md');
-    writeFileSync(outsideDoc, 'TODO: should never be scanned via symlink\n', 'utf8');
-    symlinkSync(outsideDoc, join(repo, 'linked.md'));
-
-    const out = execFileSync(process.execPath, [mat.scriptPath, repo], { encoding: 'utf8' });
-    expect(out).toContain('Offline Legal Document Hygiene Report');
-    expect(out).toContain('Mustache template placeholder');
-    expect(out).toContain('Bracketed placeholder');
-    expect(out).toContain('Blank fill-in line');
-    expect(out).toContain('Stray internal drafting marker: NOTE TO COUNSEL');
-    expect(out).toContain('Duplicate numbered section heading "1.1"');
-    expect(out).toContain('Possible dangling cross-reference "Section 9.9"');
-    expect(out).toContain('Possible dangling cross-reference "Section 8.8"');
-    expect(out).not.toContain('linked.md');
-
-    // Clean legal doc with Markdown numbered lists inside multiple sections passes cleanly via stdin and direct file path.
-    const cleanDir = mkTmp();
-    const cleanFile = join(cleanDir, 'policy.md');
-    writeFileSync(
-      cleanFile,
-      [
-        '# Acceptable Use Policy',
-        '## 1. Scope',
-        '1. Authorized users must follow this policy.',
-        '2. Affiliates are covered under Section 1.',
-        '## 2. Remedies',
-        '1. First notice requires remediation within 5 business days.',
-        '2. Suspension follows Section 2.',
-      ].join('\n'),
-      'utf8',
-    );
-    const cleanOut = execFileSync(process.execPath, [mat.scriptPath], { input: `${cleanDir}\n`, encoding: 'utf8' });
-    expect(cleanOut).toContain('OK: No unreplaced placeholders');
-    const singleFileOut = execFileSync(process.execPath, [mat.scriptPath, cleanFile], { encoding: 'utf8' });
-    expect(singleFileOut).toContain('Scanned 1 document(s)');
-    expect(singleFileOut).toContain('OK: No unreplaced placeholders');
-
-    // Folder without supported text/Markdown docs reports zero matching files rather than false OK.
-    const emptyDir = mkTmp();
-    writeFileSync(join(emptyDir, 'contract.pdf'), '%PDF-1.4\n', 'utf8');
-    const emptyOut = execFileSync(process.execPath, [mat.scriptPath, emptyDir], { encoding: 'utf8' });
-    expect(emptyOut).toContain('No .md, .markdown, or .txt files found');
   });
 });

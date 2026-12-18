@@ -26,21 +26,13 @@ const CONFIDENTIALITY_RULE = `- Confidentiality & local-model guard: when workin
 
 const SECURITY_DEFENSE_RULE = `- Defensive authorization & responsible handling: restrict all security audits, threat modeling, and hardening strictly to codebases, infrastructure, and environments the user explicitly owns or has written authorization to assess. Never generate malware, unauthorized exploit payloads, or active attacks against third-party targets, and never echo raw secrets, private keys, or vulnerability findings to external services without explicit user approval.`;
 
-const LEGAL_DISCLAIMER_RULE = `- Not Legal Advice & Counsel Sign-Off: outputs are structured legal research, issue-spotting, and drafting aids only—not licensed legal advice and do not create an attorney-client relationship. Never fabricate statute numbers, case citations, or regulatory clauses; mark unverified authorities \`[UNVERIFIED]\` and flag all material legal conclusions for review by qualified counsel in the relevant jurisdiction.`;
-
 function skillDoc(
   name: string,
   description: string,
   body: string,
-  opts?: { confidential?: boolean; security?: boolean; legal?: boolean; attribution?: string },
+  opts?: { confidential?: boolean; security?: boolean; attribution?: string },
 ): string {
-  const extra = [
-    opts?.confidential ? CONFIDENTIALITY_RULE : '',
-    opts?.security ? SECURITY_DEFENSE_RULE : '',
-    opts?.legal ? LEGAL_DISCLAIMER_RULE : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const extra = [opts?.confidential ? CONFIDENTIALITY_RULE : '', opts?.security ? SECURITY_DEFENSE_RULE : ''].filter(Boolean).join('\n');
   const safety = extra ? `${SAFETY_RULES}\n${extra}` : SAFETY_RULES;
   const footer = opts?.attribution ? `\n\n---\n_${opts.attribution}_` : '';
   return `---\nname: ${name}\ndescription: ${description}\n---\n\n${body.trim()}\n\n${safety}${footer}\n`;
@@ -1333,86 +1325,40 @@ Inspect source code, routes, middleware, and configuration across core OWASP Top
     { security: true, attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
   ),
 
-  // === Kit 13: Legal & Compliance ===
-  'privacy-dpa-compliance': skillDoc(
-    'privacy-dpa-compliance',
-    'Review Privacy Policies, DPAs, sub-processor lists, cross-border transfer clauses, retention/deletion terms, and breach notice windows across GDPR, CCPA/CPRA, and PDPA (not legal advice).',
-    `# Privacy, Data Protection & DPA Compliance Review
+  'vuln-triage-remediation': skillDoc(
+    'vuln-triage-remediation',
+    'Triage SARIF/SAST/SCA scan results, pentest findings, and bug-bounty/VDP reports: eliminate false positives, confirm reachability, rank by CVSS and blast radius, ship minimal-diff fixes with regression tests, and draft coordinated advisories.',
+    `# Vulnerability, Pentest & SARIF Triage
 
-## 1. Scope, Roles & Data Inventory
-- Identify the applicable legal regimes stated by the user (for example GDPR, UK GDPR, CCPA/CPRA, or Taiwan PDPA) and classify each party's role (**Controller / Business** vs **Processor / Service Provider** vs **Sub-processor**).
-- Map data categories processed (PII, sensitive/special-category data, telemetry, AI training/inference inputs), lawful bases or consent requirements, and purpose limitation clauses.
+## 1. Deduplication & Reachability Verification
+- Ingest scanner outputs (SARIF, Semgrep, Trivy, OSV-Scanner, CodeQL), authorized pentest reports, or VDP/bug-bounty submissions, and group duplicate findings by root cause (\`file:line\`, CWE, or vulnerable package).
+- Verify each finding against actual code and runtime configuration: clearly classify as **Confirmed Reachable**, **Defense-in-Depth / Hardening**, **Mitigated by Upstream Control** (cite the exact guard), or **False Positive** (explain why). Never dismiss a finding without inspecting the exact code path.
 
-## 2. Clause-by-Clause DPA & Privacy Policy Audit
-Check and rate each core area (**GREEN / YELLOW / RED**):
-- **Processing & AI/ML Use Restrictions**: confirm processors act only on documented instructions and explicitly prohibit training third-party models on customer data unless opt-in is authorized.
-- **Sub-Processors & Cross-Border Transfers**: verify prior notice/objection rights for new sub-processors, flow-down obligations, and valid international transfer safeguards (SCCs, adequacy decisions, or localization requirements).
-- **Security, Breach Notification & Audit Rights**: check technical/organizational security measures, concrete breach-notification timelines (for example 24–72 hours without undue delay), cooperation duties, and audit/SOC 2 report rights.
-- **Data Subject Rights, Retention & Deletion**: verify timelines for access/deletion/portability requests and mandatory deletion or return of customer data upon termination.
+## 2. Severity & Prioritization
+- Score confirmed issues using **CVSS v3.1/v4.0** fundamentals plus real deployment context (internet-exposed vs internal, auth required, data sensitivity, exploitability preconditions) to produce a crisp **P0 / P1 / P2 / P3** remediation queue.
 
-## 3. Actionable Redline & Counsel Escalation Table
-- Output an executive summary, a severity-ranked clause table with exact section citations and minimal-diff fallback wording, and a short list of commercial/regulatory decisions requiring licensed counsel sign-off.`,
-    { confidential: true, legal: true, attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
+## 3. Minimal-Diff Remediation, Regression Tests & Advisories
+- For each prioritized issue, deliver a minimal-diff fix targeting the root cause (not brittle blocklists) paired with an automated negative security regression test that fails before the fix and passes after.
+- When external disclosure is needed, draft a coordinated **GHSA / CVE / release advisory** (affected versions, patched version, workaround, credit placeholder, and verification steps)—never publish or send advisories without explicit human approval.`,
+    { security: true, attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
   ),
 
-  'legal-research-memo': skillDoc(
-    'legal-research-memo',
-    'Draft structured IRAC/CREAC legal issue-spotting memos with jurisdiction scoping, primary-vs-secondary source tagging, strict anti-hallucination citation rules, counterarguments, and counsel sign-off checks (not legal advice).',
-    `# Legal Research & Issue-Spotting Memo
+  'security-compliance-evidence': skillDoc(
+    'security-compliance-evidence',
+    'Map verified code, IaC, and operational controls to SOC 2, ISO 27001, and NIST CSF 2.0, answer customer security questionnaires strictly from workspace evidence, and produce prioritized audit gap plans.',
+    `# Security Compliance, Audit Readiness & Questionnaires
 
-## 1. Jurisdiction, Facts & Issue Framing
-- State the exact **jurisdiction(s)**, governing law, relevant date/version of rules, and key factual assumptions up front—never blend legal standards across jurisdictions without explicitly separating them.
-- Frame each legal question neutrally and concretely before analyzing it, flagging missing facts that could change the outcome.
+## 1. Evidence-Only Control Mapping
+- Map security controls to the user's target framework (**SOC 2 Trust Services Criteria**, **ISO/IEC 27001 Annex A**, **NIST CSF 2.0**, or **PCI-DSS**) strictly from controls verified directly in workspace code, IaC, CI workflows, or policy docs.
+- For every mapped control, cite the exact **artifact pointer** (\`file:line\`, config key, test name, or CI check). Never claim a control is implemented unless direct evidence was inspected in this run.
 
-## 2. IRAC / CREAC Analysis & Citation Discipline
-For each legal issue, structure the analysis clearly:
-- **Conclusion (BLUF)**: crisp preliminary answer with confidence level and key conditions.
-- **Rule / Framework**: summarize governing statutory, regulatory, or contractual provisions from provided documents or verified primary sources, explicitly distinguishing **Primary Authority** (statutes, regulations, binding decisions, contract clauses) from **Secondary Commentary**.
-- **Anti-Hallucination Citation Rule**: NEVER invent case names, docket numbers, statute sections, or quotes. If an authority has not been directly inspected in the workspace or an official source during this run, mark it explicitly as \`[UNVERIFIED — confirm in primary source]\`.
-- **Application & Counterarguments**: apply the rule to the specific facts AND present the strongest opposing interpretation or enforcement risk.
+## 2. Customer Security Questionnaires (SIG / CAIQ / Vendor Reviews)
+- Answer each questionnaire item concisely and accurately with **Status (Implemented / Partial / Planned / Not Applicable)**, **Evidence Pointer**, and **Customer-Safe Explanation**.
+- Flag ambiguous, organizational, or unverified questions as **Needs Human Owner Confirmation** (for example legal entity details, penetration-test dates, insurance coverage, or physical office controls) rather than guessing.
 
-## 3. Practical Options & Counsel Checklist
-- Summarize concrete risk-mitigation options (trade-offs, operational impact) and end with a concise checklist of open legal questions and primary authorities for licensed counsel to verify before action.`,
-    { confidential: true, legal: true, attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
-  ),
-
-  'compliance-policy-drafting': skillDoc(
-    'compliance-policy-drafting',
-    'Draft and audit Terms of Service, Acceptable Use Policies, AI governance policies, and compliance SOPs with defined-term consistency, section cross-reference checks, and counsel decision callouts (not legal advice).',
-    `# Corporate Policy, ToS & Governance Drafting
-
-## 1. Document Purpose, Audience & Alignment
-- Confirm the document type (Terms of Service, Acceptable Use Policy, AI Governance/Usage Policy, Vendor Security Addendum, or internal Compliance SOP), target audience (enterprise B2B, consumer, employees), and governing jurisdiction.
-- Check alignment with existing workspace policies, product capabilities, pricing/SLA commitments, and privacy notices so public terms never promise controls the product does not actually enforce.
-
-## 2. Drafting & Structural Hygiene Checks
-- Enforce **defined-term consistency**: capitalize defined terms only when defined, define each term once, and flag undefined capitalized terms or conflicting definitions.
-- Verify **structural integrity**: check sequential section numbering, valid internal cross-references (every referenced \`Section X.Y\` or \`Clause X.Y\` exists), clear effective dates, notice/amendment mechanisms, and zero unreplaced template placeholders (\`[TBD]\`, \`[INSERT ...]\`, \`{{...}}\`).
-- Keep operational obligations concrete and auditable (who owns approval, exception handling, review cadence, and evidence retention).
-- When the user has saved the optional offline fixed command \`check-legal-doc-hygiene\` (\`node .relay-scripts/check-legal-doc-hygiene.mjs\`), suggest running it on the draft folder for deterministic offline checks of placeholders, stray internal notes, duplicate headings, and dangling section cross-references.
-
-## 3. Clean Draft & Open Decisions Summary
-- Deliver the clean draft (or minimal-diff redline when revising an existing policy) plus a concise **Decisions for Counsel & Leadership** table highlighting jurisdiction-specific clauses, liability/indemnity choices, and mandatory consumer/employment carve-outs.`,
-    { confidential: true, legal: true, attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
-  ),
-
-  'litigation-evidence-chronology': skillDoc(
-    'litigation-evidence-chronology',
-    'Compile verifiable date-ordered case chronologies, witness/entity maps, contradiction logs, privilege-screening flags, and claim-to-evidence matrices strictly grounded in provided records (not legal advice).',
-    `# Case Chronology, Discovery & Evidence Matrix
-
-## 1. Source Grounding & Privilege Screening
-- Work strictly from documents, emails, contracts, logs, and exhibits present in the authorized workspace—never speculate or fill factual gaps without explicitly labeling them as **Gap / Needs Verification**.
-- Flag potential **Privilege & Confidentiality** items immediately (communications involving legal counsel, litigation-anticipation work product, trade secrets, or personal data requiring redaction) so counsel can review and segregate them before any production or sharing.
-
-## 2. Verifiable Fact Chronology & Entity Map
-- Build a chronological timeline table (**Date / UTC Timestamp | Actor(s) | Event / Statement | Exact Source File & Page/Line | Significance**), strictly distinguishing direct verbatim quotes from paraphrases.
-- Maintain a **Witness & Entity Map** listing every person, organization, role, relevant date range, and key documents tied to them.
-
-## 3. Contradiction Log & Claim-to-Evidence Matrix
-- Highlight **Contradictions, Missing Records & Timeline Gaps**: point out conflicting dates, unsigned versions, missing attachments, or inconsistent statements across exhibits with exact source pointers.
-- Map each asserted claim, defense, or contractual obligation to **Supporting Evidence**, **Adverse / Challenging Evidence**, and **Open Discovery Requests** so counsel can quickly assess case strength and next steps.`,
-    { confidential: true, legal: true, attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
+## 3. Audit Gap & Readiness Plan
+- Summarize missing controls or evidence gaps in a severity-ranked remediation table (**Control ID | Gap | Concrete Engineering or Policy Fix | Evidence to Capture | Owner**), distinguishing quick configuration/evidence wins from longer architectural changes.`,
+    { security: true, attribution: 'Harness Relay first-party offline skill; never auto-upgraded.' },
   ),
 };
 

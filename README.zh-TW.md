@@ -35,7 +35,7 @@
 
 ## 使用情境
 
-和 AI 一起打造作品不只限於寫程式。這十二個實際執行的範例涵蓋十三種推薦情境工具包中的十一種——軟體開發與發佈、產品規格與原型設計、資料工程分析與 AI、投資與市場研究、財務對帳與法務審閱、客戶溝通與營運、行銷文案與影音、深度研究與學習、招募與人資、遊戲開發與 3D、硬體設計與嵌入式系統。每個範例都有實際執行的錄影，可到[官網](https://harnessrelay.app/zh-TW/use-cases/)依章節觀看。
+和 AI 一起打造作品不只限於寫程式。這十二個實際執行的範例涵蓋十二種推薦情境工具包中的十一種——軟體開發與發佈、產品規格與原型設計、資料工程分析與 AI、投資與市場研究、財務對帳與法務審閱、客戶溝通與營運、行銷文案與影音、深度研究與學習、招募與人資、遊戲開發與 3D、硬體設計與嵌入式系統。每個範例都有實際執行的錄影，可到[官網](https://harnessrelay.app/zh-TW/use-cases/)依章節觀看。
 
 - **[把一次發佈拆成多任務專案](https://harnessrelay.app/zh-TW/use-cases/#ship-a-project)**：從新專案草稿入口一鍵按需套用「軟體開發與發佈」工具包，由首席成員規劃具相依關係的關聯圖；平行任務在各自 worktree 執行、互傳訊息交棒並把成品分享回專案資料夾。
 - **[做出可互動原型，點畫面就能改](https://harnessrelay.app/zh-TW/use-cases/#prototype-a-screen)**：附上三張註冊畫面截圖，預覽並按需套用自動推薦的「產品規格與原型設計」技能；接力完成無障礙審查與單檔互動原型，點「圈選請成員調整」標註成員修改後預覽自動重整。
@@ -75,7 +75,7 @@
 - **檔案、語音與分享**：附加檔案、資料夾與截圖、瀏覽工作目錄並在其中編輯、上傳或刪除檔案（用手機也行）、用只在你電腦上執行的語音輸入說話，並把對話分享成 Markdown 或連結。（[瀏覽檔案](docs/user-guide.zh-TW.md#瀏覽檔案)、[語音輸入](docs/user-guide.zh-TW.md#語音輸入)、[分享對話](docs/user-guide.zh-TW.md#分享對話)）
 - **專案**：用專案把一個複雜任務拆成數個子任務（對話）一起做（**新專案**，或把群組轉成專案）；它們共用目標、看板和資料夾，成員能互傳訊息，每個對話仍保有自己的團隊、脈絡和資料夾，成果經 Relay 檢查過密鑰與衝突才進到專案。每個任務完成都可以先等你審核，再往下進行。對話移進移出前都會先提醒你。（[專案](docs/user-guide.zh-TW.md#專案)）
 - **井然有序**：群組、釘選在最上面的對話、搜尋、側邊欄上每個對話的狀態、通知與提示音（手機上是推播通知），以及收著每一則通知的鈴鐺（每個瀏覽器都一樣）。（[群組](docs/user-guide.zh-TW.md#群組)、[釘選](docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](docs/user-guide.zh-TW.md#搜尋)、[通知與提示音](docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](docs/user-guide.zh-TW.md#通知收件匣)）
-- **設定 → 工具（推薦情境工具包、常用 App 與工具庫）**：從十三種工作情境一鍵套用 59 個離線純 Markdown 技能（含可選的零相依已鎖定沙盒驗證腳本）、68 個官方第一方 HTTPS MCP（含 Expo、BrowserStack、Figma、PostHog、Dagster+、Neon、Supabase、Greenhouse、Ramp、Mercury、Klaviyo、Mux、Microchip、Espressif、Nordic、Socket、Cloudflare Radar 與稽核日誌、Chainguard、Linear、Sentry、Notion、Meshy 3D 等）、25 個官方 CLI（含 `dbt`、`mb`（Metabase）、`uv`、`kicad-cli`、`pio`、`verilator`、`semgrep`、`trivy`、`gitleaks`、`osv-scanner`、`syft`、`promptfoo`、`garak`，其中 `gh`、`duckdb`、`pandoc`、`uv`、`metabase`、`eas`、`firebase` 支援於專用 `clis/` 資料夾一鍵安裝與移除，不改動系統 PATH）與常用 App，預設按需自動掛載省 token、支援預覽與線上編輯格式檢查且不做自動升版，並可在同頁下方直接管理自訂工具庫；自動組隊也能依問題在確認卡上動態推薦工具。[推薦情境工具包與常用 App](docs/user-guide.zh-TW.md#常用-app)
+- **設定 → 工具（推薦情境工具包、常用 App 與工具庫）**：從十二種工作情境一鍵套用 57 個離線純 Markdown 技能（含可選的零相依已鎖定沙盒驗證腳本）、68 個官方第一方 HTTPS MCP（含 Expo、BrowserStack、Figma、PostHog、Dagster+、Neon、Supabase、Greenhouse、Ramp、Mercury、Klaviyo、Mux、Microchip、Espressif、Nordic、Socket、Cloudflare Radar 與稽核日誌、Chainguard、Linear、Sentry、Notion、Meshy 3D 等）、25 個官方 CLI（含 `dbt`、`mb`（Metabase）、`uv`、`kicad-cli`、`pio`、`verilator`、`semgrep`、`trivy`、`gitleaks`、`osv-scanner`、`syft`、`promptfoo`、`garak`，其中 `gh`、`duckdb`、`pandoc`、`uv`、`metabase`、`eas`、`firebase` 支援於專用 `clis/` 資料夾一鍵安裝與移除，不改動系統 PATH）與常用 App，預設按需自動掛載省 token、支援預覽與線上編輯格式檢查且不做自動升版，並可在同頁下方直接管理自訂工具庫；自動組隊也能依問題在確認卡上動態推薦工具。[推薦情境工具包與常用 App](docs/user-guide.zh-TW.md#常用-app)
 - **agent 自己的功能**：每個帳號開關各 CLI 自己的 subagent 與 Claude Code 的 workflow；subagent 的步驟收在啟動它的那一步底下；訊息直接送進正在發言的成員進行中的回合；你自己模型的上下文長度；成員自己的上限。（[Subagent 與 workflow](docs/user-guide.zh-TW.md#subagent-與-workflow)）
 - **背景工作**：成員把要跑很久的指令（訓練、很長的測試）交給 Harness Relay，在成員的回合結束後繼續執行，低於完全存取時在 Harness Relay 自己的沙箱裡，跑完叫醒成員；預設開啟，設定在工具庫。（[背景工作](docs/user-guide.zh-TW.md#背景工作)）
 - **互動式回覆**：十二個 CLI 的成員（含唯讀對話）都能回傳互動卡片（指標卡、原生圖表、可排序表格、方案比較、時間軸、即時試算器與決策卡）與無網路沙盒互動畫布，也能展開到對話旁的面板；預設開啟，設定在工具庫。（[互動式回覆](docs/user-guide.zh-TW.md#互動式回覆)）
