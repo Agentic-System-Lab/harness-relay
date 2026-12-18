@@ -741,11 +741,11 @@ function splitMaskedSegments(masked: string, cleaned: string): MaskedSegment[] |
     if (!hasCleaned) {
       // Disallow redirection-only segments (e.g. `cd ./src && 2>/dev/null; cat ...`).
       if (mSeg.text.trim()) return undefined;
-      // Allow only trailing empty segment after `;`/`\n`, or blank newline lines.
+      // Allow only trailing empty segment after `;`/`\n`, or blank newline lines (preserving `prevOp`
+      // so line continuations like `echo hi |\ncd ./sub` keep `prevOp === '|'`).
       const isLast = i === cleanedRaw.length - 1;
       if (!isLast && cSeg.opAfter !== '\n') return undefined;
       if (isLast && cSeg.opAfter !== undefined) return undefined;
-      prevOp = cSeg.opAfter ?? prevOp;
       continue;
     }
     out.push({ opAfter: cSeg.opAfter, inPipe: prevOp === '|' || cSeg.opAfter === '|' });

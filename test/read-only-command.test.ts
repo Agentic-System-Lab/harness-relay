@@ -354,6 +354,11 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
     expect(check('cd ./src &>/dev/null && cat ../outside/secret.txt')).toBe(false);
     // zsh/ksh last-stage pipeline `cd` runs in the current shell: must still catch protected paths.
     expect(check('echo hi | cd ./data && cat relay.db')).toBe(false);
+    // Pipe followed by newline (`|\n` / `|\n\n`) is still a pipeline continuation: `cd` in bash runs in a subshell.
+    const nestedDir = join(src, 'a', 'b');
+    mkdirSync(nestedDir, { recursive: true });
+    expect(check('echo hi |\ncd ./src/a/b && cat ../outside/secret.txt')).toBe(false);
+    expect(check('echo hi |\n\ncd ./src/a/b && cat ../outside/secret.txt')).toBe(false);
     expect(check('uniq /etc/passwd')).toBe(false);
     expect(check('uniq data/relay.db')).toBe(false);
     if (process.platform !== 'win32') {
