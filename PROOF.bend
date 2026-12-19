@@ -5540,6 +5540,22 @@ def Laws.role_guide_replace_never_emits_open_fallback():
 def Laws.role_guide_replace_never_emits_parent_family():
   {==}
 
+def Laws.role_guide_replace_emits_standalone():
+  {==}
+
+def Laws.role_guide_only_replace_or_extend_is_specific(r):
+  match r:
+    case RG.ResReplace{}:
+      {==}
+    case RG.ResExtend{}:
+      {==}
+    case RG.ResFamily{}:
+      {==}
+    case RG.ResOpenFallback{}:
+      {==}
+    case RG.ResNone{}:
+      {==}
+
 def Laws.role_guide_extend_always_emits_parent_and_delta():
   {==}
 
@@ -5557,8 +5573,25 @@ def Laws.role_guide_relay_rules_always_win(other):
     case RG.LayerNone{}:
       {==}
 
+def Laws.role_guide_relay_rules_always_win_right(other):
+  match other:
+    case RG.LayerRelayRules{}:
+      {==}
+    case RG.LayerModelGuide{}:
+      {==}
+    case RG.LayerFamilyGuide{}:
+      {==}
+    case RG.LayerNone{}:
+      {==}
+
 def Laws.role_guide_model_layer_beats_family_layer():
   {==}
 
+def Laws.role_guide_model_layer_beats_family_layer_right():
+  {==}
+
 def Laws.role_guide_family_layer_beats_none():
+  {==}
+
+def Laws.role_guide_layer_ranks_strictly_ordered():
   {==}

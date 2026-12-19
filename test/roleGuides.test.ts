@@ -118,9 +118,13 @@ describe('model-level role guide resolution and priority', () => {
       ['gemini-3.1-pro', false, { family: 'gemini', model: 'gemini-pro' }],
       ['gemini-3.8-flash', false, { family: 'gemini', model: 'gemini-flash' }],
       ['gemini-4-argon', false, { family: 'gemini' }],
-      // Grok: non-reasoning/fast beats reasoning; 4.5+ is reasoning; 4.3 stays on family
+      // Grok: non-reasoning beats explicit reasoning, explicit reasoning beats fast, fast beats 4.5+
       ['xai/grok-4.20-0309-non-reasoning', false, { family: 'grok', model: 'grok-non-reasoning' }],
+      ['grok-4-fast-non-reasoning', false, { family: 'grok', model: 'grok-non-reasoning' }],
+      ['grok-4-fast-reasoning', false, { family: 'grok', model: 'grok-reasoning' }],
+      ['grok-4-1-fast-reasoning', false, { family: 'grok', model: 'grok-reasoning' }],
       ['grok-code-fast-1', false, { family: 'grok', model: 'grok-non-reasoning' }],
+      ['grok-4.5-fast', false, { family: 'grok', model: 'grok-non-reasoning' }],
       ['grok-4.7', false, { family: 'grok', model: 'grok-reasoning' }],
       ['grok-4.5', false, { family: 'grok', model: 'grok-reasoning' }],
       ['grok-4-reasoning', false, { family: 'grok', model: 'grok-reasoning' }],
@@ -138,6 +142,7 @@ describe('model-level role guide resolution and priority', () => {
       ['composer-2', false, { family: 'composer' }],
       // Open-weight standalone replace profiles vs generic open fallback
       ['qwen3-coder', false, { family: 'open', model: 'open-qwen-coder' }],
+      ['qwen3_coder', false, { family: 'open', model: 'open-qwen-coder' }],
       ['Qwen/Qwen3-Coder-30B-A3B', true, { family: 'open', model: 'open-qwen-coder' }],
       ['Qwen/Qwen3-30B-A3B', true, { family: 'open' }],
       ['deepseek-r1', true, { family: 'open', model: 'open-deepseek-reasoner' }],
@@ -149,6 +154,7 @@ describe('model-level role guide resolution and priority', () => {
       ['kimi-k2.5', true, { family: 'open', model: 'open-kimi' }],
       ['kimi-k3', true, { family: 'open', model: 'open-kimi' }],
       ['devstral-small', true, { family: 'open', model: 'open-devstral' }],
+      ['devstralv2', false, { family: 'open' }],
       ['router/openai/gpt-oss-120b', true, { family: 'open', model: 'open-gpt-oss' }],
       ['llama3.3:70b', true, { family: 'open' }],
       ['homelab/my-finetune', true, { family: 'open' }],
@@ -172,6 +178,11 @@ describe('model-level role guide resolution and priority', () => {
       family: 'open',
       model: 'open-qwen-coder',
     });
+    // Unlisted endpoint defaultModel on endpoint CLIs (without ModelOption) still strips prefix and isolates hosted families.
+    expect(resolveRoleGuide('codex', 'homelab/muse-spark-30b')).toEqual({ family: 'open' });
+    expect(resolveRoleGuide('codex', 'qwen-box/claude-sonnet-5')).toEqual({ family: 'claude', model: 'claude-sonnet' });
+    expect(resolveRoleGuide('codex', 'homelab/my-finetune')).toEqual({ family: 'open' });
+    expect(resolveRoleGuide('claude', 'homelab/composer-2')).toEqual({ family: 'open' });
     expect(resolveRoleGuide('goose', 'homelab/muse-spark-30b')).toEqual({ family: 'open' });
     expect(resolveRoleGuide('goose', 'xai/unnamed-1')).toEqual({ family: 'grok' });
     expect(resolveRoleGuide('opencode', 'openai/gpt-5.4')).toEqual({ family: 'gpt', model: 'gpt-5-core' });
@@ -328,9 +339,12 @@ describe('the rendered guides the lead reads', () => {
     expect(text).not.toContain('DeepSeek Reasoner');
   });
 
-  it('emits nothing when no family or standalone guide is known', () => {
+  it('emits nothing when no family or standalone guide is known, and omits Family > Model priority text if no extended note is rendered', () => {
     expect(roleGuidesForLead([], 'full')).toBe('');
     expect(roleGuidesForLead({ families: [], extended: [], standalone: [] }, 'full')).toBe('');
+    const orphaned = roleGuidesForLead({ families: ['gpt'], extended: ['claude-haiku'], standalone: [] }, 'edit');
+    expect(orphaned).not.toContain('Family > Model');
+    expect(orphaned).not.toContain('Claude > Haiku');
   });
 
   it('asks for edits only when the team may edit, across every family and model guide', () => {

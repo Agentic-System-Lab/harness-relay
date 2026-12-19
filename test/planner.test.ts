@@ -373,6 +373,34 @@ describe('lead agent reply', () => {
     const fallbackPrompt = buildPlannerPrompt('q', settings, localFallback);
     expect(fallbackPrompt).toContain(guide('open'));
     expect(fallbackPrompt).toContain('homelab/my-finetune (efforts low/medium/high; guide: Open-weight)');
+    // Staffing-filtered models: quota-exhausted models hidden from agentsForLead do not emit their model-specific guides,
+    // and an exhausted staffing snapshot with zero available CLIs emits no guides at all.
+    const exhaustedOpus: PlannerContext = {
+      ...ctx,
+      available: ['claude'],
+      accounts: { claude: [''] },
+      catalog: [catalog[0]!],
+      staffing: {
+        now: 1_000,
+        usage: [
+          {
+            provider: 'claude',
+            account: '',
+            limits: [{ scope: 'opus', usedPercent: 100, resetsAt: 9_000 }],
+            checkedAt: 1_000,
+          },
+        ],
+      },
+    };
+    const filteredPrompt = buildPlannerPrompt('q', settings, exhaustedOpus);
+    expect(filteredPrompt).toContain('Models: haiku (efforts low; guide: Claude > Haiku)');
+    expect(filteredPrompt).toContain(modelNote('claude-haiku'));
+    expect(filteredPrompt).not.toContain('Claude > Opus');
+    const noneEligible: PlannerContext = {
+      ...exhaustedOpus,
+      available: [],
+    };
+    expect(buildPlannerPrompt('q', settings, noneEligible)).not.toContain('How to write a role for the model');
     // No family known (Copilot listed no models): no guides and no marks, and the roles are asked for without them.
     const unknown: PlannerContext = {
       ...ctx,
@@ -2301,6 +2329,22 @@ describe('a template the lead agent writes', () => {
     expect(prompt).toContain('<templates>');
     expect(prompt).toContain('"name": "Claude"');
     expect(prompt).toContain('Every member must end up with a role.');
+    expect(prompt).toContain('Models: opus (efforts low/medium/high; guide: Claude > Opus), haiku (efforts low; guide: Claude > Haiku)');
+    expect(prompt).toContain(`  - Claude > Opus: ${MODEL_GUIDES['claude-opus'].text(true)}`);
+    expect(prompt).toContain('a specific model note ("Family > Model") overrides or narrows its family guide wherever they differ');
+    const localTemplatePrompt = buildTemplatePrompt(
+      'local coder',
+      fresh,
+      {
+        ...ctx,
+        available: ['opencode'],
+        catalog: [{ provider: 'opencode', models: [{ id: 'homelab/qwen3-coder', endpoint: 'homelab' }], efforts: [], source: 'cli' }],
+      },
+      true,
+    );
+    expect(localTemplatePrompt).toContain('homelab/qwen3-coder (guide: Qwen3-Coder)');
+    expect(localTemplatePrompt).toContain(`- Qwen3-Coder (Alibaba): ${MODEL_GUIDES['open-qwen-coder'].text(true)}`);
+    expect(localTemplatePrompt).not.toContain(ROLE_GUIDES.open.about);
     expect(buildTemplatePrompt('x', { ...fresh, name: 'Mine' }, ctx, false)).not.toContain('only a starting point');
     expect((TEMPLATE_SCHEMA as { required: string[] }).required).toEqual([
       'name',

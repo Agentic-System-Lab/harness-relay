@@ -4215,6 +4215,13 @@ law role_guide_replace_never_emits_open_fallback:
 law role_guide_replace_never_emits_parent_family:
   {RG.emits_parent_family(RG.ResReplace{}) == False{} : Bool}
 
+law role_guide_replace_emits_standalone:
+  {RG.emits_standalone(RG.ResReplace{}) == True{} : Bool}
+
+law role_guide_only_replace_or_extend_is_specific:
+  for r: RG.ResolvedGuide
+  {RG.is_specific_model_guide(r) == Bool.or(RG.emits_standalone(r), RG.emits_model_delta(r)) : Bool}
+
 law role_guide_extend_always_emits_parent_and_delta:
   {Bool.and(RG.emits_parent_family(RG.ResExtend{}), RG.emits_model_delta(RG.ResExtend{})) == True{} : Bool}
 
@@ -4226,8 +4233,18 @@ law role_guide_relay_rules_always_win:
   for other: RG.GuideLayer
   {RG.winning_layer(RG.LayerRelayRules{}, other) == RG.LayerRelayRules{} : RG.GuideLayer}
 
+law role_guide_relay_rules_always_win_right:
+  for other: RG.GuideLayer
+  {RG.winning_layer(other, RG.LayerRelayRules{}) == RG.LayerRelayRules{} : RG.GuideLayer}
+
 law role_guide_model_layer_beats_family_layer:
   {RG.winning_layer(RG.LayerModelGuide{}, RG.LayerFamilyGuide{}) == RG.LayerModelGuide{} : RG.GuideLayer}
 
+law role_guide_model_layer_beats_family_layer_right:
+  {RG.winning_layer(RG.LayerFamilyGuide{}, RG.LayerModelGuide{}) == RG.LayerModelGuide{} : RG.GuideLayer}
+
 law role_guide_family_layer_beats_none:
   {RG.winning_layer(RG.LayerFamilyGuide{}, RG.LayerNone{}) == RG.LayerFamilyGuide{} : RG.GuideLayer}
+
+law role_guide_layer_ranks_strictly_ordered:
+  {Bool.and(Nat.is_lt(RG.layer_rank(RG.LayerNone{}), RG.layer_rank(RG.LayerFamilyGuide{})), Bool.and(Nat.is_lt(RG.layer_rank(RG.LayerFamilyGuide{}), RG.layer_rank(RG.LayerModelGuide{})), Nat.is_lt(RG.layer_rank(RG.LayerModelGuide{}), RG.layer_rank(RG.LayerRelayRules{})))) == True{} : Bool}

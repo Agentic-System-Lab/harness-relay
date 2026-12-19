@@ -32,6 +32,7 @@ import {
   resolveRoleGuide,
   roleGuidesForLead,
   ROLE_GUIDES,
+  unlistedFamily,
 } from '../src/server/roleGuides';
 import { showsEndpointContextWarning } from '../src/web/backends';
 import { briefSaveAction } from '../src/web/briefFormat';
@@ -5518,14 +5519,20 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             let actual: ReturnType<typeof resolveRoleGuide>;
             if (onEndpoint) {
               actual = resolveRoleGuide('codex', `homelab/${sample.id}`, { endpoint: 'homelab' });
+              // Unlisted endpoint defaultModel on an endpoint CLI (no ModelOption) must resolve identically.
+              expect(resolveRoleGuide('codex', `homelab/${sample.id}`), `unlisted endpoint ${sample.id}`).toEqual(actual);
             } else if (hasApiFamily) {
               actual = resolveRoleGuide('goose', `openai/${sample.id}`);
             } else {
               actual = resolveModelId(sample.id, false);
-              if (!actual && hasCliFamily) actual = { family: 'claude' };
+              if (!actual && hasCliFamily) {
+                const own = unlistedFamily('claude', { models: [] });
+                if (own) actual = { family: own };
+              }
             }
             const actualTag = classifyActual(actual);
             expect(actualTag, JSON.stringify({ sample, onEndpoint, hasApiFamily, hasCliFamily })).toBe(bendRes.$);
+            expect(Boolean(actual?.model), `is_specific_model_guide ${bendRes.$}`).toBe(rg.is_specific_model_guide!(bendRes));
 
             // Cross-check emission invariants on real guidesForLead() for a single-model catalog.
             if (actual) {
@@ -5565,28 +5572,63 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 2. Cross-check permission precedence: read-only never allows edit directives across all resolved guide kinds.
+    // 2. Cross-check permission precedence across ALL 21 MODEL_GUIDES and ALL 7 ROLE_GUIDES:
+    //    read-only must never emit any edit directive.
     const perms = [
       ['read-only', 'PermReadOnly'],
       ['edit', 'PermEdit'],
       ['full', 'PermFull'],
     ] as const;
-    const sampleGuides = [
-      { tag: 'ResReplace', selection: { families: [], extended: [], standalone: ['open-qwen-coder' as const] } },
-      { tag: 'ResExtend', selection: { families: ['claude' as const], extended: ['claude-sonnet' as const], standalone: [] } },
-      { tag: 'ResFamily', selection: { families: ['claude' as const], extended: [], standalone: [] } },
-      { tag: 'ResOpenFallback', selection: { families: ['open' as const], extended: [], standalone: [] } },
-      { tag: 'ResNone', selection: { families: [], extended: [], standalone: [] } },
-    ] as const;
+    const editPhrases = [
+      'Ask for the action itself',
+      'make the changes itself',
+      'the files it may change',
+      'state explicit edit boundaries',
+      'a failing test to make pass',
+      'may over-refactor nearby code',
+      'make targeted edits with its tools',
+      'exact edit scope',
+      'before multi-file edits',
+      'to run after each change',
+      'edit with its tools and verify via tests',
+      'direct tool edits and verification',
+    ];
+    const allModelIds = Object.keys(MODEL_GUIDES) as (keyof typeof MODEL_GUIDES)[];
+    const allFamilies = Object.keys(ROLE_GUIDES) as (keyof typeof ROLE_GUIDES)[];
     for (const [perm, permTag] of perms) {
-      for (const { tag, selection } of sampleGuides) {
+      for (const id of allModelIds) {
+        const mg = MODEL_GUIDES[id];
+        const tag = mg.mode === 'replace' ? 'ResReplace' : 'ResExtend';
+        const selection =
+          mg.mode === 'replace'
+            ? { families: [], extended: [], standalone: [id] }
+            : { families: [mg.family], extended: [id], standalone: [] };
         const allows = rg.guide_allows_edits!({ $: permTag }, { $: tag }) as boolean;
         const rendered = roleGuidesForLead(selection, perm);
-        const hasEditAsk =
-          rendered.includes('Ask for the action itself') ||
-          rendered.includes('make targeted edits with its tools') ||
-          rendered.includes('make the changes itself') ||
-          rendered.includes('state explicit edit boundaries');
+        if (!allows) {
+          for (const phrase of editPhrases) expect(rendered, `${perm}/${id}/${phrase}`).not.toContain(phrase);
+        }
+      }
+      for (const f of allFamilies) {
+        const tag = f === 'open' ? 'ResOpenFallback' : 'ResFamily';
+        const allows = rg.guide_allows_edits!({ $: permTag }, { $: tag }) as boolean;
+        const rendered = roleGuidesForLead({ families: [f], extended: [], standalone: [] }, perm);
+        if (!allows) {
+          for (const phrase of editPhrases) expect(rendered, `${perm}/${f}/${phrase}`).not.toContain(phrase);
+        }
+      }
+      // Verify edit-mode guides actually emit edit phrases when Bend says edits are allowed.
+      const editableCheck = [
+        { tag: 'ResReplace', selection: { families: [], extended: [], standalone: ['open-qwen-coder' as const] } },
+        { tag: 'ResExtend', selection: { families: ['claude' as const], extended: ['claude-sonnet' as const], standalone: [] } },
+        { tag: 'ResFamily', selection: { families: ['claude' as const], extended: [], standalone: [] } },
+        { tag: 'ResOpenFallback', selection: { families: ['open' as const], extended: [], standalone: [] } },
+        { tag: 'ResNone', selection: { families: [], extended: [], standalone: [] } },
+      ] as const;
+      for (const { tag, selection } of editableCheck) {
+        const allows = rg.guide_allows_edits!({ $: permTag }, { $: tag }) as boolean;
+        const rendered = roleGuidesForLead(selection, perm);
+        const hasEditAsk = editPhrases.some((phrase) => rendered.includes(phrase));
         expect(hasEditAsk, `${perm}/${tag}`).toBe(allows);
       }
     }

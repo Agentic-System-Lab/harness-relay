@@ -1,6 +1,7 @@
 import {
   catalogFor,
   isApiBackend,
+  isEndpointCli,
   isOpenProvider,
   parseBackendModel,
   PROVIDERS,
@@ -342,6 +343,7 @@ export function roleGuidesForLead(selection: readonly ModelFamily[] | LeadRoleGu
   if (!families.length && !standalone.length) return '';
   const edits = permission !== 'read-only';
   const lines: string[] = [];
+  let hasExtended = false;
   for (const f of PROPRIETARY_FAMILIES) {
     if (!families.includes(f)) continue;
     lines.push(`- ${ROLE_GUIDES[f].label} (${ROLE_GUIDES[f].about}): ${ROLE_GUIDES[f].text(edits)}`);
@@ -349,6 +351,7 @@ export function roleGuidesForLead(selection: readonly ModelFamily[] | LeadRoleGu
       const mg = MODEL_GUIDES[id];
       if (mg.family === f && extended.includes(id)) {
         lines.push(`  - ${ROLE_GUIDES[f].label} > ${mg.label}: ${mg.text(edits)}`);
+        hasExtended = true;
       }
     }
   }
@@ -360,7 +363,7 @@ export function roleGuidesForLead(selection: readonly ModelFamily[] | LeadRoleGu
   if (families.includes('open')) {
     lines.push(`- ${ROLE_GUIDES.open.label} (${ROLE_GUIDES.open.about}): ${ROLE_GUIDES.open.text(edits)}`);
   }
-  const priority = extended.length
+  const priority = hasExtended
     ? ' Priority: Harness Relay\'s rules above (permission, secrets, first-line summary, relay handoffs) always win; next, a specific model note ("Family > Model") overrides or narrows its family guide wherever they differ; otherwise follow the family guide.'
     : " Priority: Harness Relay's rules above (permission, secrets, first-line summary, relay handoffs) always win.";
   return `
@@ -408,12 +411,12 @@ export function resolveModelId(id: string, onEndpoint = false): ResolvedRoleGuid
 
   // 1. Open-weight models (specific official guides first, then generic open-weight names).
   if (/gpt-oss/.test(m)) return { family: 'open', model: 'open-gpt-oss' };
-  if (/qwen3(?:\.\d+)?-coder(?![a-z])/.test(m)) return { family: 'open', model: 'open-qwen-coder' };
+  if (/qwen3(?:\.\d+)?[-_.]coder(?![a-z])/.test(m)) return { family: 'open', model: 'open-qwen-coder' };
   if (/deepseek[-_.]?(r1|reasoner)(?![a-z0-9])/.test(m)) return { family: 'open', model: 'open-deepseek-reasoner' };
   if (/(^|[/._-])glm[-_.]?(?:4\.[5-9]|[5-9])(?![a-z0-9])/.test(m)) return { family: 'open', model: 'open-glm' };
   if (/(^|[/._-])kimi[-_.]?k[2-9](?![a-z])/.test(m)) return { family: 'open', model: 'open-kimi' };
   if (/(^|[/._-])devstral(?![a-z])/.test(m)) return { family: 'open', model: 'open-devstral' };
-  if (/qwen|deepseek|glm|kimi|llama|mistral|codestral|mixtral|minimax|gemma|nemotron|granite|phi-?\d|olmo|seed-oss|hermes/.test(m))
+  if (/qwen|deepseek|glm|kimi|llama|mistral|devstral|codestral|mixtral|minimax|gemma|nemotron|granite|phi-?\d|olmo|seed-oss|hermes/.test(m))
     return { family: 'open' };
 
   // 2. Proprietary families & their model-specific `extend` profiles.
@@ -426,7 +429,7 @@ export function resolveModelId(id: string, onEndpoint = false): ResolvedRoleGuid
     return { family: 'claude' };
   }
   if (/(^|[/._-])(gpt|codex|o[1-9])(?![a-z])|chatgpt/.test(m)) {
-    if (/(^|[/._-])codex(?![a-z])|[-_.]codex(?![a-z])/.test(m)) return { family: 'gpt', model: 'gpt-codex' };
+    if (/(^|[/._-])codex(?![a-z])/.test(m)) return { family: 'gpt', model: 'gpt-codex' };
     if (/(^|[/._-])(gpt|o[1-9])[^/]*[-_.](mini|nano)(?![a-z])/.test(m)) return { family: 'gpt', model: 'gpt-mini-nano' };
     if (/(^|[/._-])gpt[-_.]?6(?![0-9a-z])/.test(m)) return { family: 'gpt', model: 'gpt-6' };
     if (/(^|[/._-])gpt[-_.]?5\.[2-9](?![0-9])/.test(m)) return { family: 'gpt', model: 'gpt-5-core' };
@@ -438,8 +441,10 @@ export function resolveModelId(id: string, onEndpoint = false): ResolvedRoleGuid
     return { family: 'gemini' };
   }
   if (/grok/.test(m)) {
-    if (/non[-_.]?reasoning|(^|[/._-])fast(?![a-z])/.test(m)) return { family: 'grok', model: 'grok-non-reasoning' };
-    if (/[-_.]reasoning(?![a-z])|(^|[/._-])grok[-_.]?4\.[5-9](?![0-9])/.test(m)) return { family: 'grok', model: 'grok-reasoning' };
+    if (/non[-_.]?reasoning/.test(m)) return { family: 'grok', model: 'grok-non-reasoning' };
+    if (/[-_.]reasoning(?![a-z])/.test(m)) return { family: 'grok', model: 'grok-reasoning' };
+    if (/(^|[/._-])fast(?![a-z])/.test(m)) return { family: 'grok', model: 'grok-non-reasoning' };
+    if (/(^|[/._-])grok[-_.]?4\.[5-9](?![0-9])/.test(m)) return { family: 'grok', model: 'grok-reasoning' };
     return { family: 'grok' };
   }
 
@@ -490,9 +495,9 @@ const API_FAMILY: Record<ApiBackend, ModelFamily> = { openai: 'gpt', anthropic: 
  * API backend's family when its name says nothing.
  */
 export function resolveRoleGuide(p: Provider, id: string, option?: Pick<ModelOption, 'endpoint'>): ResolvedRoleGuide | undefined {
-  const parsed = option?.endpoint || isOpenProvider(p) ? parseBackendModel(id) : undefined;
+  const parsed = option?.endpoint || isOpenProvider(p) || isEndpointCli(p) ? parseBackendModel(id) : undefined;
   if (!parsed) return resolveModelId(id, Boolean(option?.endpoint));
-  const api = !option?.endpoint && isApiBackend(parsed.backend) ? parsed.backend : undefined;
+  const api = !option?.endpoint && isOpenProvider(p) && isApiBackend(parsed.backend) ? parsed.backend : undefined;
   return resolveModelId(parsed.model, !api) ?? (api ? { family: API_FAMILY[api] } : undefined);
 }
 
@@ -522,11 +527,16 @@ export function guidesForLead(ctx: {
   available: Provider[];
   catalog: ProviderModels[];
   accounts?: Partial<Record<Provider, string[]>>;
+  /** When true, an empty `available` list means zero CLIs are eligible (do not fall back to all PROVIDERS). */
+  strictAvailable?: boolean;
+  /** CLIs whose unlisted default model is unavailable and must not emit `unlistedFamily()`. */
+  skipUnlisted?: readonly Provider[];
 }): LeadRoleGuides {
   const families = new Set<ModelFamily>();
   const extended = new Set<ModelGuideId>();
   const standalone = new Set<ModelGuideId>();
-  for (const p of ctx.available.length ? ctx.available : PROVIDERS) {
+  const providers = ctx.strictAvailable || ctx.available.length ? ctx.available : PROVIDERS;
+  for (const p of providers) {
     const c = catalogFor(ctx.catalog, p, ctx.accounts?.[p]?.[0]);
     const ids = [...(c?.models.map((m) => m.id) ?? []), ...(c?.defaultModel ? [c.defaultModel] : [])];
     for (const id of ids) {
@@ -545,7 +555,7 @@ export function guidesForLead(ctx: {
       }
       families.add(resolved.family);
     }
-    const own = unlistedFamily(p, c);
+    const own = ctx.skipUnlisted?.includes(p) ? undefined : unlistedFamily(p, c);
     if (own) families.add(own);
   }
   return {

@@ -820,6 +820,51 @@ function modelsForLead(p: Provider, c: ProviderModels, guided: boolean, paid?: (
 }
 
 /**
+ * The exact providers and staffing-filtered catalogs visible to the lead agent (`agentsForLead()` and
+ * `leadRoleGuidesForPrompt()` share this single source of truth so quota-exhausted or failed models
+ * never leak their guides when hidden from the CLI list).
+ */
+function visibleProvidersForLead(ctx: PlannerContext): {
+  provider: Provider;
+  account: string | undefined;
+  catalog: ProviderModels | undefined;
+  defaultAllowed: boolean;
+}[] {
+  const available = ctx.staffing || ctx.available.length ? ctx.available : PROVIDERS;
+  return available.map((provider) => {
+    // As its new members run it: in the home of the account they get, with that account's defaults.
+    const account = ctx.accounts?.[provider]?.[0];
+    const raw = catalogFor(ctx.catalog, provider, account);
+    const defaultAllowed = memberAvailable(ctx, { provider, account });
+    const catalog =
+      raw && ctx.staffing
+        ? {
+            ...raw,
+            models: raw.models.filter((m) => memberAvailable(ctx, { provider, account, model: m.id })),
+            defaultModel: defaultAllowed ? raw.defaultModel : undefined,
+          }
+        : raw;
+    return { provider, account, catalog, defaultAllowed };
+  });
+}
+
+function leadRoleGuidesForPrompt(ctx: PlannerContext, permission: Permission): string {
+  const visible = visibleProvidersForLead(ctx);
+  const catalog = visible.flatMap((v) => (v.catalog ? [v.catalog] : []));
+  const skipUnlisted = visible.filter((v) => !v.defaultAllowed).map((v) => v.provider);
+  return roleGuidesForLead(
+    guidesForLead({
+      available: visible.map((v) => v.provider),
+      catalog,
+      accounts: ctx.accounts,
+      strictAvailable: Boolean(ctx.staffing),
+      skipUnlisted,
+    }),
+    permission,
+  );
+}
+
+/**
  * The coding agents the lead may staff: the signed-in CLIs, each with its models (and each model's
  * efforts and default effort, and with `guided` the role guide it follows: also a default model the CLI
  * does not list, and its own models when it lists none), what it loads by itself in the working directory
@@ -827,22 +872,9 @@ function modelsForLead(p: Provider, c: ProviderModels, guided: boolean, paid?: (
  * from the tool library by default.
  */
 function agentsForLead(ctx: PlannerContext, guided: boolean): string {
-  const available = ctx.staffing || ctx.available.length ? ctx.available : PROVIDERS;
-  return available
-    .map((p) => {
+  return visibleProvidersForLead(ctx)
+    .map(({ provider: p, account, catalog: c, defaultAllowed }) => {
       const lines = [`- ${p} (${PROVIDER_LABEL[p]})`];
-      // As its new members run it: in the home of the account they get, with that account's defaults.
-      const account = ctx.accounts?.[p]?.[0];
-      const catalog = catalogFor(ctx.catalog, p, account);
-      const defaultAllowed = memberAvailable(ctx, { provider: p, account });
-      const c =
-        catalog && ctx.staffing
-          ? {
-              ...catalog,
-              models: catalog.models.filter((m) => memberAvailable(ctx, { provider: p, account, model: m.id })),
-              defaultModel: defaultAllowed ? catalog.defaultModel : undefined,
-            }
-          : catalog;
       if (!defaultAllowed) lines.push('  The default model is unavailable. Choose an explicit model below.');
       // Models whose plan usage is used up but that run on, billed: all of them in one line.
       const hasDefault = defaultAllowed && (Boolean(c?.defaultModel) || !c?.models.length);
@@ -1047,7 +1079,7 @@ export function buildPlannerPrompt(
   ctx: PlannerContext,
   conv: PlanConversation = {},
 ): string {
-  const guides = roleGuidesForLead(guidesForLead(ctx), settings.permission);
+  const guides = leadRoleGuidesForPrompt(ctx, settings.permission);
   const agents = agentsForLead(ctx, Boolean(guides));
   const templates = JSON.stringify(usablePresets(ctx).map((p) => templateForLead(p, ctx.library, settings.permission)));
   const current = conv.current?.agents.length ? conv.current : undefined;
@@ -1976,7 +2008,7 @@ export function buildRevisePrompt(
 ): string {
   const history = conv.history?.trim();
   const scheduled = conv.schedule?.text.trim();
-  const guides = roleGuidesForLead(guidesForLead(ctx), settings.permission);
+  const guides = leadRoleGuidesForPrompt(ctx, settings.permission);
   const opening =
     conv.pending === 'schedule' && !conv.schedule
       ? "The user is reviewing the team you designed for the conversation's schedule, which has been deleted since, and asks you to change it. Once the user saves the team, it is the conversation's team."
@@ -2222,7 +2254,7 @@ export const TEMPLATE_TEXT_MAX = { name: 100, description: 2000 };
  * coding agent that can run here with no role (`blankAgents()` in the client), which the lead may drop.
  */
 export function buildTemplatePrompt(request: string, draft: TemplateDraft, ctx: PlannerContext, fresh: boolean): string {
-  const guides = roleGuidesForLead(guidesForLead(ctx), 'edit');
+  const guides = leadRoleGuidesForPrompt(ctx, 'edit');
   const now = {
     name: draft.name,
     description: draft.description,
