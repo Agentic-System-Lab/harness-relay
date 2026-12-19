@@ -11,6 +11,7 @@ import ./bend/focus.bend as Focus
 import ./bend/durable.bend as Dur
 import ./bend/budget_auth.bend as BudAuth
 import ./bend/ollama.bend as Oll
+import ./bend/role_guides.bend as RG
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -5509,3 +5510,55 @@ def Laws.ollama_disconnect_allowed_when_idle(same):
       {==}
     case True{}:
       {==}
+
+# --- 13. Model-level role guide priority & composition ----------------------
+
+def Laws.role_guide_replace_beats_fallbacks(ep, api, cli):
+  {==}
+
+def Laws.role_guide_extend_beats_fallbacks(ep, api, cli):
+  {==}
+
+def Laws.role_guide_hosted_extend_isolated_on_endpoint(api, cli):
+  {==}
+
+def Laws.role_guide_hosted_family_isolated_on_endpoint(api, cli):
+  {==}
+
+def Laws.role_guide_hosted_extend_active_off_endpoint(api, cli):
+  {==}
+
+def Laws.role_guide_unknown_on_endpoint_is_open_fallback(api, cli):
+  {==}
+
+def Laws.role_guide_unknown_without_fallbacks_is_none():
+  {==}
+
+def Laws.role_guide_replace_never_emits_open_fallback():
+  {==}
+
+def Laws.role_guide_replace_never_emits_parent_family():
+  {==}
+
+def Laws.role_guide_extend_always_emits_parent_and_delta():
+  {==}
+
+def Laws.role_guide_read_only_never_allows_edits(r):
+  {==}
+
+def Laws.role_guide_relay_rules_always_win(other):
+  match other:
+    case RG.LayerRelayRules{}:
+      {==}
+    case RG.LayerModelGuide{}:
+      {==}
+    case RG.LayerFamilyGuide{}:
+      {==}
+    case RG.LayerNone{}:
+      {==}
+
+def Laws.role_guide_model_layer_beats_family_layer():
+  {==}
+
+def Laws.role_guide_family_layer_beats_none():
+  {==}

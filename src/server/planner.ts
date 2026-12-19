@@ -52,7 +52,7 @@ import { dataAttr, dataBody, dataLine } from './gateway';
 import { CONFIG } from './config';
 import { t } from './i18n';
 import { probeCompleteness, type NativeProblem } from './native';
-import { familiesForLead, familyOf, guideMark, roleGuidesForLead, unlistedFamily } from './roleGuides';
+import { guideMark, guidesForLead, resolveRoleGuide, roleGuidesForLead, unlistedFamily } from './roleGuides';
 import { validateAgents } from './validate';
 import type { OutputSchema } from './agents/types';
 
@@ -796,13 +796,13 @@ function paidFor(ctx: PlannerContext, provider: Provider, account: string | unde
  * A CLI's models as the lead reads them: each one's name, its efforts and its default effort (when it is
  * the one the model runs at: the account's own comes first, which the line of its defaults says, but on
  * an endpoint model that does not offer it, `inheritedEffort()`), and with `guided` (the lead reads role
- * guides) the guide its role follows (`familyOf`).
+ * guides) the guide its role follows (`resolveRoleGuide`).
  */
 function modelsForLead(p: Provider, c: ProviderModels, guided: boolean, paid?: (model: string) => UsagePayer | undefined): string {
   return c.models
     .map((m) => {
       const efforts = effortsFor(c, m.id);
-      const family = guided ? familyOf(p, m.id, m) : undefined;
+      const guide = guided ? resolveRoleGuide(p, m.id, m) : undefined;
       const payer = paid?.(m.id);
       const notes = [
         m.label && m.label !== m.id ? m.label : '',
@@ -812,7 +812,7 @@ function modelsForLead(p: Provider, c: ProviderModels, guided: boolean, paid?: (
         m.defaultEffort && (!c.defaultEffort || (m.endpoint && !m.efforts?.includes(c.defaultEffort)))
           ? `default effort ${m.defaultEffort}`
           : '',
-        family ? guideMark(family) : '',
+        guide ? guideMark(guide) : '',
       ].filter(Boolean);
       return notes.length ? `${m.id} (${notes.join('; ')})` : m.id;
     })
@@ -864,7 +864,7 @@ function agentsForLead(ctx: PlannerContext, guided: boolean): string {
       const paid = allPaid ? undefined : (model: string) => paidFor(ctx, p, account, model);
       if (c?.models.length) lines.push(`  Models: ${modelsForLead(p, c, guided, paid)}`);
       const unlisted =
-        guided && c?.defaultModel && !c.models.some((m) => m.id === c.defaultModel) ? familyOf(p, c.defaultModel) : undefined;
+        guided && c?.defaultModel && !c.models.some((m) => m.id === c.defaultModel) ? resolveRoleGuide(p, c.defaultModel) : undefined;
       const defaults = [
         c?.defaultModel ? `model ${c.defaultModel}${unlisted ? ` (${guideMark(unlisted)})` : ''}` : '',
         c?.defaultEffort ? `effort ${c.defaultEffort}` : '',
@@ -1047,7 +1047,7 @@ export function buildPlannerPrompt(
   ctx: PlannerContext,
   conv: PlanConversation = {},
 ): string {
-  const guides = roleGuidesForLead(familiesForLead(ctx), settings.permission);
+  const guides = roleGuidesForLead(guidesForLead(ctx), settings.permission);
   const agents = agentsForLead(ctx, Boolean(guides));
   const templates = JSON.stringify(usablePresets(ctx).map((p) => templateForLead(p, ctx.library, settings.permission)));
   const current = conv.current?.agents.length ? conv.current : undefined;
@@ -1976,7 +1976,7 @@ export function buildRevisePrompt(
 ): string {
   const history = conv.history?.trim();
   const scheduled = conv.schedule?.text.trim();
-  const guides = roleGuidesForLead(familiesForLead(ctx), settings.permission);
+  const guides = roleGuidesForLead(guidesForLead(ctx), settings.permission);
   const opening =
     conv.pending === 'schedule' && !conv.schedule
       ? "The user is reviewing the team you designed for the conversation's schedule, which has been deleted since, and asks you to change it. Once the user saves the team, it is the conversation's team."
@@ -2222,7 +2222,7 @@ export const TEMPLATE_TEXT_MAX = { name: 100, description: 2000 };
  * coding agent that can run here with no role (`blankAgents()` in the client), which the lead may drop.
  */
 export function buildTemplatePrompt(request: string, draft: TemplateDraft, ctx: PlannerContext, fresh: boolean): string {
-  const guides = roleGuidesForLead(familiesForLead(ctx), 'edit');
+  const guides = roleGuidesForLead(guidesForLead(ctx), 'edit');
   const now = {
     name: draft.name,
     description: draft.description,
