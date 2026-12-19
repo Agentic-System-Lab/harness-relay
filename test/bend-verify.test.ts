@@ -24,6 +24,16 @@ import {
   copilotTurnStarts,
 } from '../src/server/agents/copilot';
 import { CLI_RECIPES, installerEnv, npmInstallArgs } from '../src/server/cliInstall';
+import {
+  guideMark,
+  guidesForLead,
+  MODEL_GUIDES,
+  resolveModelId,
+  resolveRoleGuide,
+  roleGuidesForLead,
+  ROLE_GUIDES,
+  unlistedFamily,
+} from '../src/server/roleGuides';
 import { showsEndpointContextWarning } from '../src/web/backends';
 import { briefSaveAction } from '../src/web/briefFormat';
 import { tracksDiscoveryLead } from '../src/server/projectDiscovery';
@@ -5473,6 +5483,154 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       db.close();
     } finally {
       rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks model-level role guide resolution priority, extend/replace composition, endpoint isolation, and read-only precedence against Bend role_guides.bend', async () => {
+    const rg = await load('role_guides');
+    const bools = [false, true] as const;
+
+    // Representative model ids covering every MatchKind in bend/role_guides.bend.
+    const samples: { kind: string; id: string }[] = [
+      { kind: 'MatchReplace', id: 'qwen3-coder' },
+      { kind: 'MatchGenericOpen', id: 'llama3.3:70b' },
+      { kind: 'MatchExtend', id: 'claude-haiku-5-5' },
+      { kind: 'MatchFamily', id: 'opusplan' },
+      { kind: 'MatchHostedExtend', id: 'muse-spark-1.3' },
+      { kind: 'MatchHostedFamily', id: 'composer-1' },
+      { kind: 'MatchNone', id: 'auto' },
+    ];
+
+    const classifyActual = (
+      r: ReturnType<typeof resolveRoleGuide>,
+    ): 'ResReplace' | 'ResExtend' | 'ResFamily' | 'ResOpenFallback' | 'ResNone' => {
+      if (!r) return 'ResNone';
+      if (r.model) return MODEL_GUIDES[r.model].mode === 'replace' ? 'ResReplace' : 'ResExtend';
+      return r.family === 'open' ? 'ResOpenFallback' : 'ResFamily';
+    };
+
+    // 1. Exhaustive cross-check across all 7 MatchKinds x onEndpoint x hasApiFamily x hasCliFamily (56 cases)
+    for (const sample of samples) {
+      for (const onEndpoint of bools) {
+        for (const hasApiFamily of bools) {
+          for (const hasCliFamily of bools) {
+            const bendRes = rg.resolve_guide!({ $: sample.kind }, onEndpoint, hasApiFamily, hasCliFamily) as { $: string };
+            // Drive real resolveRoleGuide() + unlistedFamily fallback via guidesForLead():
+            let actual: ReturnType<typeof resolveRoleGuide>;
+            if (onEndpoint) {
+              actual = resolveRoleGuide('codex', `homelab/${sample.id}`, { endpoint: 'homelab' });
+              // Unlisted endpoint defaultModel on an endpoint CLI (no ModelOption) must resolve identically.
+              expect(resolveRoleGuide('codex', `homelab/${sample.id}`), `unlisted endpoint ${sample.id}`).toEqual(actual);
+            } else if (hasApiFamily) {
+              actual = resolveRoleGuide('goose', `openai/${sample.id}`);
+            } else {
+              actual = resolveModelId(sample.id, false);
+              if (!actual && hasCliFamily) {
+                const own = unlistedFamily('claude', { models: [] });
+                if (own) actual = { family: own };
+              }
+            }
+            const actualTag = classifyActual(actual);
+            expect(actualTag, JSON.stringify({ sample, onEndpoint, hasApiFamily, hasCliFamily })).toBe(bendRes.$);
+            expect(Boolean(actual?.model), `is_specific_model_guide ${bendRes.$}`).toBe(rg.is_specific_model_guide!(bendRes));
+
+            // Cross-check emission invariants on real guidesForLead() for a single-model catalog.
+            if (actual) {
+              const catalog = onEndpoint
+                ? [
+                    {
+                      provider: 'opencode' as const,
+                      models: [{ id: `homelab/${sample.id}`, endpoint: 'homelab' }],
+                      efforts: [],
+                      source: 'cli' as const,
+                    },
+                  ]
+                : hasApiFamily
+                  ? [{ provider: 'goose' as const, models: [{ id: `openai/${sample.id}` }], efforts: [], source: 'cli' as const }]
+                  : hasCliFamily && sample.kind === 'MatchNone'
+                    ? [{ provider: 'claude' as const, models: [], efforts: [], source: 'builtin' as const }]
+                    : [{ provider: 'copilot' as const, models: [{ id: sample.id }], efforts: [], source: 'cli' as const }];
+              const selected = guidesForLead({ available: [catalog[0]!.provider], catalog });
+              const emitsParent = selected.families.some((f) => f !== 'open');
+              const emitsOpen = selected.families.includes('open');
+              const emitsDelta = selected.extended.length > 0;
+              const emitsStandalone = selected.standalone.length > 0;
+              expect(emitsParent, `emitsParent ${bendRes.$}`).toBe(rg.emits_parent_family!(bendRes));
+              expect(emitsOpen, `emitsOpen ${bendRes.$}`).toBe(rg.emits_open_fallback!(bendRes));
+              expect(emitsDelta, `emitsDelta ${bendRes.$}`).toBe(rg.emits_model_delta!(bendRes));
+              expect(emitsStandalone, `emitsStandalone ${bendRes.$}`).toBe(rg.emits_standalone!(bendRes));
+
+              // Verify guideMark and rendered prompt align with Bend emission flags.
+              const rendered = roleGuidesForLead(selected, 'edit');
+              const mark = guideMark(actual).replace(/^guide:\s*/, '');
+              expect(rendered).toContain(mark);
+              if (emitsStandalone) expect(rendered).not.toContain(ROLE_GUIDES.open.about);
+              if (emitsDelta) expect(rendered).toContain('overrides or narrows its family guide');
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Cross-check permission precedence across ALL 21 MODEL_GUIDES and ALL 7 ROLE_GUIDES:
+    //    read-only must never emit any edit directive.
+    const perms = [
+      ['read-only', 'PermReadOnly'],
+      ['edit', 'PermEdit'],
+      ['full', 'PermFull'],
+    ] as const;
+    const editPhrases = [
+      'Ask for the action itself',
+      'make the changes itself',
+      'the files it may change',
+      'state explicit edit boundaries',
+      'a failing test to make pass',
+      'may over-refactor nearby code',
+      'make targeted edits with its tools',
+      'exact edit scope',
+      'before multi-file edits',
+      'to run after each change',
+      'edit with its tools and verify via tests',
+      'direct tool edits and verification',
+    ];
+    const allModelIds = Object.keys(MODEL_GUIDES) as (keyof typeof MODEL_GUIDES)[];
+    const allFamilies = Object.keys(ROLE_GUIDES) as (keyof typeof ROLE_GUIDES)[];
+    for (const [perm, permTag] of perms) {
+      for (const id of allModelIds) {
+        const mg = MODEL_GUIDES[id];
+        const tag = mg.mode === 'replace' ? 'ResReplace' : 'ResExtend';
+        const selection =
+          mg.mode === 'replace'
+            ? { families: [], extended: [], standalone: [id] }
+            : { families: [mg.family], extended: [id], standalone: [] };
+        const allows = rg.guide_allows_edits!({ $: permTag }, { $: tag }) as boolean;
+        const rendered = roleGuidesForLead(selection, perm);
+        if (!allows) {
+          for (const phrase of editPhrases) expect(rendered, `${perm}/${id}/${phrase}`).not.toContain(phrase);
+        }
+      }
+      for (const f of allFamilies) {
+        const tag = f === 'open' ? 'ResOpenFallback' : 'ResFamily';
+        const allows = rg.guide_allows_edits!({ $: permTag }, { $: tag }) as boolean;
+        const rendered = roleGuidesForLead({ families: [f], extended: [], standalone: [] }, perm);
+        if (!allows) {
+          for (const phrase of editPhrases) expect(rendered, `${perm}/${f}/${phrase}`).not.toContain(phrase);
+        }
+      }
+      // Verify edit-mode guides actually emit edit phrases when Bend says edits are allowed.
+      const editableCheck = [
+        { tag: 'ResReplace', selection: { families: [], extended: [], standalone: ['open-qwen-coder' as const] } },
+        { tag: 'ResExtend', selection: { families: ['claude' as const], extended: ['claude-sonnet' as const], standalone: [] } },
+        { tag: 'ResFamily', selection: { families: ['claude' as const], extended: [], standalone: [] } },
+        { tag: 'ResOpenFallback', selection: { families: ['open' as const], extended: [], standalone: [] } },
+        { tag: 'ResNone', selection: { families: [], extended: [], standalone: [] } },
+      ] as const;
+      for (const { tag, selection } of editableCheck) {
+        const allows = rg.guide_allows_edits!({ $: permTag }, { $: tag }) as boolean;
+        const rendered = roleGuidesForLead(selection, perm);
+        const hasEditAsk = editPhrases.some((phrase) => rendered.includes(phrase));
+        expect(hasEditAsk, `${perm}/${tag}`).toBe(allows);
+      }
     }
   });
 });
