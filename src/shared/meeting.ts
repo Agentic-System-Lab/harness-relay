@@ -340,7 +340,12 @@ export function meetingSummaryTemplate(value: unknown): MeetingSummaryTemplate {
  */
 export function meetingSummaryInstructions(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const cleaned = value.replace(/\r\n?/g, '\n').trim().slice(0, MEETING_LIMITS.maxSummaryInstructionsChars).trim();
+  const normalized = value.replace(/\r\n?/g, '\n').trim();
+  const bounded =
+    normalized.length > MEETING_LIMITS.maxSummaryInstructionsChars
+      ? normalized.slice(0, MEETING_LIMITS.maxSummaryInstructionsChars).replace(/[\uD800-\uDBFF]$/u, '')
+      : normalized;
+  const cleaned = bounded.trim();
   return cleaned || undefined;
 }
 

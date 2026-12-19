@@ -92,6 +92,34 @@ test.describe('End & summarize', () => {
       await expect(confirm).toBeHidden();
       await expect(extra).toHaveValue('最後用簡報呈現');
 
+      // Confirming discard closes the dialog and resets the field when opened again.
+      await dialog.getByRole('button', { name: '關閉' }).click();
+      await expect(confirm).toBeVisible();
+      await confirm.getByRole('button', { name: '放棄' }).click();
+      await expect(dialog).toBeHidden();
+
+      await page.getByRole('button', { name: '開始整理' }).first().click();
+      await expect(dialog).toBeVisible();
+      await expect(extra).toHaveValue('');
+
+      // Whitespace-only input is not considered dirty on close, and is omitted on submit.
+      await extra.fill('   ');
+      await dialog.getByRole('button', { name: '關閉' }).click();
+      await expect(dialog).toBeHidden();
+      await expect(confirm).toBeHidden();
+
+      await page.getByRole('button', { name: '開始整理' }).first().click();
+      await expect(dialog).toBeVisible();
+      await extra.fill('   ');
+      const blankRequest = summarized(page);
+      await dialog.getByRole('button', { name: '開始整理' }).click();
+      expect((await blankRequest).postDataJSON()).toEqual({ runner: 'team', template: 'auto' });
+      await expect(dialog).toBeHidden();
+
+      // Reopen and submit with real instructions.
+      await page.getByRole('button', { name: '開始整理' }).first().click();
+      await expect(dialog).toBeVisible();
+      await extra.fill('最後用簡報呈現');
       const request = summarized(page);
       await dialog.getByRole('button', { name: '開始整理' }).click();
       expect((await request).postDataJSON()).toEqual({ runner: 'team', template: 'auto', instructions: '最後用簡報呈現' });

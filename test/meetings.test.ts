@@ -192,6 +192,11 @@ Bob: Agreed, can you confirm the deadline?`;
     expect(meetingSummaryInstructions('Line 1\r\nLine 2\rLine 3')).toBe('Line 1\nLine 2\nLine 3');
     const oversized = 'a'.repeat(MEETING_LIMITS.maxSummaryInstructionsChars + 250);
     expect(meetingSummaryInstructions(oversized)).toHaveLength(MEETING_LIMITS.maxSummaryInstructionsChars);
+    // Truncating across an emoji surrogate pair drops the lone trailing high surrogate cleanly.
+    const splitEmoji = 'a'.repeat(MEETING_LIMITS.maxSummaryInstructionsChars - 1) + '😀';
+    expect(meetingSummaryInstructions(splitEmoji)).toBe('a'.repeat(MEETING_LIMITS.maxSummaryInstructionsChars - 1));
+    const exactEmoji = 'a'.repeat(MEETING_LIMITS.maxSummaryInstructionsChars - 2) + '😀';
+    expect(meetingSummaryInstructions(exactEmoji)).toBe(exactEmoji);
 
     const meeting = { title: 'Q4 Sync', context: {}, notes: '', elapsedMs: 90_000, segments: [] };
     // Empty/whitespace instructions leave the prompt identical to omitting them.
@@ -203,6 +208,24 @@ Bob: Agreed, can you confirm the deadline?`;
     expect(zhPrompt).toContain('其他整理需求：最後用簡報呈現');
     expect(zhPrompt.indexOf('其他整理需求：')).toBeLessThan(zhPrompt.indexOf('規則：'));
     expect(isMeetingSummaryRequest(zhPrompt)).toBe(true);
+
+    const zhMultiline = buildMeetingSummaryPrompt(meeting, {
+      lang: 'zh-TW',
+      template: 'onepage',
+      instructions: '最後用簡報呈現\n補上風險清單',
+    });
+    expect(zhMultiline).toContain('其他整理需求：\n最後用簡報呈現\n補上風險清單');
+    expect(zhMultiline.indexOf('其他整理需求：')).toBeLessThan(zhMultiline.indexOf('規則：'));
+    expect(isMeetingSummaryRequest(zhMultiline)).toBe(true);
+
+    const enSingle = buildMeetingSummaryPrompt(meeting, {
+      lang: 'en',
+      template: 'auto',
+      instructions: 'Present as slides at the end',
+    });
+    expect(enSingle).toContain('Additional instructions: Present as slides at the end');
+    expect(enSingle.indexOf('Additional instructions:')).toBeLessThan(enSingle.indexOf('Rules:'));
+    expect(isMeetingSummaryRequest(enSingle)).toBe(true);
 
     const enPrompt = buildMeetingSummaryPrompt(meeting, {
       lang: 'en',

@@ -52,11 +52,11 @@
   margin: 0;
 }
 
-.relay-dialog-body .field input {
+.relay-dialog-body .field > input:not([type='checkbox']):not([type='radio']):not([type='file']) {
   width: 100%;
 }
 
-.relay-dialog-body .field input:focus-visible {
+.relay-dialog-body .field > input:not([type='checkbox']):not([type='radio']):not([type='file']):focus-visible {
   outline: 2px solid var(--info);
   outline-offset: 2px;
 }
@@ -471,7 +471,7 @@
   .dialog-result button,
   .dialog-failure button,
   .choice-card,
-  .relay-dialog-body .field input {
+  .relay-dialog-body .field > input:not([type='checkbox']):not([type='radio']):not([type='file']) {
     min-height: 44px;
   }
 
