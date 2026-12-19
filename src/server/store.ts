@@ -296,6 +296,7 @@ interface MessageRow {
   interrupted: number | null;
   scheduled: number | null;
   schedule_id: string | null;
+  autonomous: number | null;
   tracked: string | null;
   event: string | null;
   event_source: string | null;
@@ -328,6 +329,8 @@ interface ScheduleRow {
   skills: string | null;
   made_id: string | null;
   budget: string | null;
+  consecutive_failures: number | null;
+  idle_runs: number | null;
 }
 
 interface ChangeRow {
@@ -1077,6 +1080,7 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     ...(r.interrupted ? { interrupted: true } : {}),
     scheduled: r.scheduled ? true : undefined,
     ...(r.schedule_id ? { scheduleId: r.schedule_id } : {}),
+    ...(r.autonomous ? { autonomous: true as const } : {}),
     ...(r.event ? { event: r.event } : {}),
     ...(r.event && isEventSource(r.event_source) ? { eventSource: r.event_source } : {}),
     ...trackedOf(r.tracked),
@@ -1114,6 +1118,8 @@ function toSchedule(r: ScheduleRow): ConversationSchedule | undefined {
     ...(r.command ? { command: r.command, ...(r.command_only ? { commandOnly: true } : {}) } : {}),
     ...withSkills(r.command_only ? null : r.skills),
     ...(parseBudget(r.budget) ? { budget: parseBudget(r.budget) } : {}),
+    ...(r.consecutive_failures ? { consecutiveFailures: r.consecutive_failures } : {}),
+    ...(r.idle_runs ? { idleRuns: r.idle_runs } : {}),
   };
 }
 
@@ -1425,9 +1431,9 @@ function checkListOf(json: string | null): Pick<ConversationSettings, 'checks'> 
 const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at,
                        status, passed, error, round, duration_ms, cost_usd, input_tokens, output_tokens,
                        change_root, change_base, change_head, change_isolated, change_branch, more_changes, plan, review, queued,
-                       asked, scheduled, schedule_id, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, decisions,
+                       asked, scheduled, schedule_id, autonomous, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, decisions,
                        interrupted)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    seq = excluded.seq, status = excluded.status, passed = excluded.passed, error = excluded.error,
    round = excluded.round, duration_ms = excluded.duration_ms, cost_usd = excluded.cost_usd,
@@ -1435,7 +1441,8 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    change_root = excluded.change_root, change_base = excluded.change_base, change_head = excluded.change_head,
    change_isolated = excluded.change_isolated, change_branch = excluded.change_branch,
    more_changes = excluded.more_changes, plan = excluded.plan, review = excluded.review,
-   queued = excluded.queued, asked = excluded.asked, scheduled = excluded.scheduled, schedule_id = excluded.schedule_id, event = excluded.event,
+   queued = excluded.queued, asked = excluded.asked, scheduled = excluded.scheduled, schedule_id = excluded.schedule_id,
+   autonomous = excluded.autonomous, event = excluded.event,
    tracked = excluded.tracked, event_source = excluded.event_source, checks = excluded.checks, steered = excluded.steered,
    auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested,
    ui_reply = excluded.ui_reply, decisions = excluded.decisions, interrupted = excluded.interrupted`;
@@ -2496,8 +2503,8 @@ export class Store {
       .prepare(
         `INSERT INTO schedules (conversation_id, text, repeat, time_zone, lang, enabled, approvals, missed, new_chat, updated_at,
                                 next_run_at, last_run_at, last_result, last_error, last_chat_id, goal, tracking, hook, watch, command,
-                                command_only, skills, made_id, budget)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                command_only, skills, made_id, budget, consecutive_failures, idle_runs)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(conversation_id) DO UPDATE SET text = excluded.text, repeat = excluded.repeat,
            time_zone = excluded.time_zone, lang = excluded.lang, enabled = excluded.enabled, approvals = excluded.approvals,
            missed = excluded.missed, new_chat = excluded.new_chat, updated_at = excluded.updated_at,
@@ -2505,6 +2512,7 @@ export class Store {
            last_error = excluded.last_error, last_chat_id = excluded.last_chat_id, goal = excluded.goal,
            tracking = excluded.tracking, hook = excluded.hook, watch = excluded.watch, command = excluded.command,
            command_only = excluded.command_only, skills = excluded.skills, budget = excluded.budget,
+           consecutive_failures = excluded.consecutive_failures, idle_runs = excluded.idle_runs,
            held_event = CASE WHEN schedules.command IS excluded.command AND excluded.command_only = 0
                              THEN schedules.held_event END,
            made_id = COALESCE(schedules.made_id, excluded.made_id)
@@ -2535,6 +2543,8 @@ export class Store {
         s.skills?.length && !(s.command && s.commandOnly) ? JSON.stringify(s.skills) : null,
         s.id ?? randomUUID(),
         s.budget ? JSON.stringify(s.budget) : null,
+        Math.max(0, Math.floor(s.consecutiveFailures ?? 0)),
+        Math.max(0, Math.floor(s.idleRuns ?? 0)),
       ) as { made_id: string };
     s.id = saved.made_id;
     // A schedule without a webhook has no token either.
@@ -2749,6 +2759,7 @@ export class Store {
         m.asked ? 1 : null,
         m.scheduled ? 1 : null,
         nul(m.scheduleId),
+        m.autonomous ? 1 : 0,
         nul(m.event),
         m.tracked ? JSON.stringify(m.tracked) : null,
         m.event !== undefined ? nul(m.eventSource) : null,
@@ -4331,7 +4342,15 @@ export class Store {
   // Cumulative budget usage queries ---------------------------------------------------------
 
   private usageRowToBudgetUsage(
-    row: { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined,
+    row:
+      | {
+          cost_usd: number | null;
+          total_tokens: number | null;
+          reported: number | null;
+          unreported: number | null;
+          unmetered?: number | null;
+        }
+      | undefined,
   ): BudgetUsage {
     if (!row) return emptyBudgetUsage();
     return {
@@ -4339,6 +4358,7 @@ export class Store {
       totalTokens: Math.max(0, Math.floor(Number(row.total_tokens ?? 0))),
       costReportedReplies: Math.max(0, Math.floor(Number(row.reported ?? 0))),
       costUnreportedReplies: Math.max(0, Math.floor(Number(row.unreported ?? 0))),
+      unmeteredReplies: Math.max(0, Math.floor(Number(row.unmetered ?? 0))),
     };
   }
 
@@ -4354,9 +4374,10 @@ export class Store {
         `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
                 COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
                 SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported
+                SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+                SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
          FROM (
-           SELECT cost_usd, input_tokens, output_tokens
+           SELECT cost_usd, input_tokens, output_tokens, status
            FROM messages
            WHERE author_kind = 'agent'
              AND (
@@ -4364,13 +4385,20 @@ export class Store {
                OR schedule_id IN (SELECT made_id FROM schedules WHERE conversation_id = ? AND made_id IS NOT NULL)
              )
            UNION ALL
-           SELECT cost_usd, input_tokens, output_tokens
+           SELECT cost_usd, input_tokens, output_tokens, status
            FROM side_follow_up_messages
            WHERE conversation_id = ? AND role = 'agent'
          )`,
       )
       .get(convId, convId, convId) as
-      { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
+      | {
+          cost_usd: number | null;
+          total_tokens: number | null;
+          reported: number | null;
+          unreported: number | null;
+          unmetered: number | null;
+        }
+      | undefined;
     return this.usageRowToBudgetUsage(row);
   }
 
@@ -4385,9 +4413,10 @@ export class Store {
         `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
                 COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
                 SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported
+                SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+                SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
          FROM (
-           SELECT m.cost_usd, m.input_tokens, m.output_tokens
+           SELECT m.cost_usd, m.input_tokens, m.output_tokens, m.status
            FROM messages m
            JOIN conversations c ON c.id = m.conversation_id
            WHERE m.author_kind = 'agent'
@@ -4401,14 +4430,21 @@ export class Store {
                )
              )
            UNION ALL
-           SELECT s.cost_usd, s.input_tokens, s.output_tokens
+           SELECT s.cost_usd, s.input_tokens, s.output_tokens, s.status
            FROM side_follow_up_messages s
            JOIN conversations c ON c.id = s.conversation_id
            WHERE c.group_id = ? AND s.role = 'agent'
          )`,
       )
       .get(groupId, groupId, groupId) as
-      { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
+      | {
+          cost_usd: number | null;
+          total_tokens: number | null;
+          reported: number | null;
+          unreported: number | null;
+          unmetered: number | null;
+        }
+      | undefined;
     return this.usageRowToBudgetUsage(row);
   }
 
@@ -4420,12 +4456,71 @@ export class Store {
         `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
                 COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
                 SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported
+                SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+                SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
          FROM messages
          WHERE schedule_id = ? AND author_kind = 'agent'`,
       )
       .get(scheduleId) as
-      { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
+      | {
+          cost_usd: number | null;
+          total_tokens: number | null;
+          reported: number | null;
+          unreported: number | null;
+          unmetered: number | null;
+        }
+      | undefined;
+    return this.usageRowToBudgetUsage(row);
+  }
+
+  /**
+   * Rolling-window recorded usage for the autonomous safety net (`AUTONOMOUS_BUDGET_WINDOW_MS`, 24h):
+   * - When `scheduleId` is provided: counts only agent replies produced by that automation (`schedule_id = ?`)
+   *   since `sinceMs`, so long-running daily health briefs never freeze from lifetime accumulation.
+   * - Otherwise (non-scheduled autonomous runs: project wakes, auto-explore, auto-fix, job wakes): counts only
+   *   autonomous agent replies (`autonomous = 1`) in `convId` since `sinceMs`, excluding human interactive spend.
+   */
+  autonomousUsage(convId: string, sinceMs: number, scheduleId?: string): BudgetUsage {
+    if (this.dirty.size) this.flushAll();
+    const row = scheduleId
+      ? (this.db
+          .prepare(
+            `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
+                    COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
+                    SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
+                    SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+                    SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
+             FROM messages
+             WHERE schedule_id = ? AND author_kind = 'agent' AND created_at >= ?`,
+          )
+          .get(scheduleId, sinceMs) as
+          | {
+              cost_usd: number | null;
+              total_tokens: number | null;
+              reported: number | null;
+              unreported: number | null;
+              unmetered: number | null;
+            }
+          | undefined)
+      : (this.db
+          .prepare(
+            `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
+                    COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
+                    SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
+                    SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+                    SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
+             FROM messages
+             WHERE conversation_id = ? AND author_kind = 'agent' AND autonomous = 1 AND created_at >= ?`,
+          )
+          .get(convId, sinceMs) as
+          | {
+              cost_usd: number | null;
+              total_tokens: number | null;
+              reported: number | null;
+              unreported: number | null;
+              unmetered: number | null;
+            }
+          | undefined);
     return this.usageRowToBudgetUsage(row);
   }
 

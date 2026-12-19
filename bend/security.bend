@@ -247,3 +247,8 @@ def copilot_endpoint_keeps_inherited(v: CopilotByokVar) -> Bool:
 # (`showsEndpointContextWarning()`, `src/web/backends.ts`, `ENDPOINT_CONTEXT_IGNORED`, `src/shared/types.ts`).
 def endpoint_context_warning_shown(cli_ignores_context: Bool, model_is_endpoint: Bool) -> Bool:
   Bool.and(cli_ignores_context, model_is_endpoint)
+
+# Local-only webhook peer gate (`isLoopbackWebhookRequest()` in src/server/app.ts):
+# `POST /api/hooks/:id` rejects any request from a non-loopback peer OR carrying proxy forwarding headers.
+def hook_peer_allowed(is_loopback: Bool, has_forwarded: Bool) -> Bool:
+  Bool.and(is_loopback, Bool.not(has_forwarded))

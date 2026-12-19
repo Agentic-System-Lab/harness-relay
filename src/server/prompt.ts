@@ -238,7 +238,9 @@ function workspaceAccess(
       : '';
   const unattendedCapped =
     perm !== basePerm
-      ? ` (Unattended runs cap full access at ${perm}${perm === 'read-only' ? ' because edit access is not permitted in this folder' : ''}.)`
+      ? unattended
+        ? ` (Unattended runs cap full access at ${perm}${perm === 'read-only' ? ' because edit access is not permitted in this folder' : ''}.)`
+        : ` (This turn is enforced at ${perm} — do not modify files.)`
       : '';
   const capped = memberCapped + unattendedCapped;
   // "Approve for me": the lead agent reads the request, and what the agent said it is for (never in unattended runs).
@@ -802,12 +804,13 @@ function scheduleRules(
 ): string {
   const s = ownSchedule(conv);
   if (!s && !conv.messages.some((m) => m.scheduled)) return '';
-  // Unattended runs never run unsandboxed full access and never auto-approve via Approve for me.
+  // Unattended runs never run unsandboxed full access, never auto-approve via Approve for me,
+  // and never bypass approvals via conversation always-allow rules.
   const refused =
     refuseApprovals || s?.approvals === 'deny'
-      ? ' In the runs a schedule starts, full access is capped and anything your file access does not cover is refused automatically (unless the user always allows it in this chat; Approve for me does not auto-approve unattended runs), so work within it.'
+      ? ' In the runs a schedule starts, full access is capped and anything your file access does not cover is refused automatically (Approve for me does not auto-approve unattended runs, and always-allow rules do not apply while unattended), so work within it.'
       : turnUnattended
-        ? ' In the runs a schedule starts, full access is capped and Approve for me does not auto-approve unattended runs; anything your file access does not cover waits for the user.'
+        ? ' In the runs a schedule starts, full access is capped, Approve for me does not auto-approve unattended runs, and always-allow rules do not apply while unattended; anything your file access does not cover waits for the user.'
         : '';
   const fromHook = conv.messages.some((m) => m.event !== undefined && !m.eventSource) || Boolean(s?.hook);
   /** The sources an <event> block came from in this conversation, or that its automation waits for (any of them). */

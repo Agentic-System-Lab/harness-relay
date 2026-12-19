@@ -15,11 +15,20 @@ import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { calls, conversation, fake, finish, orchestrator, project, runners, settings, store, withLang } from './orchestrator-harness';
-import { DEFAULT_AUTONOMOUS_BUDGET, checkBudgetHierarchy, checkBudgetScope, emptyBudgetUsage } from '../src/shared/budget';
+import { calls, conversation, db, fake, finish, orchestrator, project, runners, settings, store, withLang } from './orchestrator-harness';
+import {
+  AUTONOMOUS_BUDGET_WINDOW_MS,
+  DEFAULT_AUTONOMOUS_BUDGET,
+  checkBudgetHierarchy,
+  checkBudgetScope,
+  emptyBudgetUsage,
+} from '../src/shared/budget';
 import { handBackReason, handedBack, relayMade } from '../src/shared/handBack';
 import {
+  SCHEDULE_LIMITS,
+  allowRuleApplies,
   effectiveTurnPermission,
+  memberPermissionOnConvChange,
   type ChatMessage,
   type Conversation,
   type ConversationSchedule,
@@ -31,6 +40,16 @@ import { BrowserService } from '../src/server/browser/session';
 import { buildBriefing } from '../src/server/prompt';
 import { takePin } from '../src/server/fixedCommands';
 import type { CheckCommandPlace } from '../src/server/checkCommands';
+import { createApp, isLoopbackWebhookRequest } from '../src/server/app';
+import { Hub } from '../src/server/hub';
+import { ProviderService } from '../src/server/providers';
+import { Scheduler } from '../src/server/scheduler';
+import { Inbox } from '../src/server/inbox';
+import { AlertWatcher, batchPayload, commandOnlyPayload } from '../src/server/alerts';
+import { PushService } from '../src/server/push';
+import { commandOnlyAlertKind, inQuietHours, quietHoursDefers } from '../src/shared/notify';
+import { nextScheduleHealth, shouldHibernateIdle } from '../src/shared/schedule';
+import { formatBudgetBadge } from '../src/web/budget';
 
 function makeConv(over: Partial<Conversation['settings']> = {}, agents?: Conversation['agents']): Conversation {
   const c = conversation({ mode: 'roundtable', permission: 'edit', rounds: 1, ...over });
@@ -42,14 +61,14 @@ function makeConv(over: Partial<Conversation['settings']> = {}, agents?: Convers
 
 function addAgentReply(
   conv: Conversation,
-  usage: { costUsd?: number; inputTokens?: number; outputTokens?: number; scheduleId?: string },
+  usage: { costUsd?: number; inputTokens?: number; outputTokens?: number; scheduleId?: string; autonomous?: true; createdAt?: number },
 ): ChatMessage {
   const msg: ChatMessage = {
     id: randomUUID(),
     author: { kind: 'agent', agentId: conv.agents[0]?.id ?? 'a1' },
     agentName: conv.agents[0]?.name ?? 'Alice',
     provider: 'claude',
-    createdAt: Date.now(),
+    createdAt: usage.createdAt ?? Date.now(),
     status: 'done',
     parts: [{ type: 'text', text: 'done' }],
     meta: {
@@ -58,6 +77,7 @@ function addAgentReply(
       ...(usage.outputTokens !== undefined ? { outputTokens: usage.outputTokens } : {}),
     },
     ...(usage.scheduleId ? { scheduleId: usage.scheduleId } : {}),
+    ...(usage.autonomous ? { autonomous: true as const } : {}),
   };
   conv.messages.push(msg);
   store.saveMessage(conv.id, msg, true);
@@ -117,14 +137,19 @@ describe('Gap 1: Unconfigured autonomous soft budget & newChat source budget acc
     });
     expect(checkBudgetHierarchy([], { autonomous: true, fallbackScope: 'schedule', fallbackUsage: under })).toBeUndefined();
 
-    // Explicit higher limit overrides fallback cleanly
+    // Explicit higher limit NEVER displaces or bypasses the autonomous safety net!
     expect(
-      checkBudgetHierarchy([{ scope: 'schedule', limit: { maxCostUsd: 50 }, usage: overUsd }], {
+      checkBudgetHierarchy([{ scope: 'schedule', limit: { maxCostUsd: 500 }, usage: overUsd }], {
         autonomous: true,
         fallbackScope: 'schedule',
         fallbackUsage: overUsd,
       }),
-    ).toBeUndefined();
+    ).toEqual({
+      scope: 'schedule',
+      metric: 'costUsd',
+      used: DEFAULT_AUTONOMOUS_BUDGET.maxCostUsd,
+      limit: DEFAULT_AUTONOMOUS_BUDGET.maxCostUsd,
+    });
   });
 
   it('respects configurable autonomousBudgetUsd / autonomousBudgetTokens runtime limits and clears budget hand-backs when raised', async () => {
@@ -142,7 +167,14 @@ describe('Gap 1: Unconfigured autonomous soft budget & newChat source budget acc
       expect(handBackReason(store.get(conv.id)!.messages)).toBe('budget');
       // Active fallback cap is surfaced in budgetStatusesFor once handed back for budget
       expect(orchestrator.budgetStatusesFor(store.get(conv.id)!)).toEqual([
-        expect.objectContaining({ scope: 'schedule', limit: { maxCostUsd: 2, maxTokens: 100_000 } }),
+        expect.objectContaining({
+          scope: 'schedule',
+          limit: {
+            maxCostUsd: 2,
+            maxTokens: 100_000,
+            maxUnmeteredTurns: DEFAULT_AUTONOMOUS_BUDGET.maxUnmeteredTurns,
+          },
+        }),
       ]);
 
       // Raising autonomousBudgetUsd above $2.50 clears the budget hand-back cleanly
@@ -294,7 +326,7 @@ describe('Gap 1: Unconfigured autonomous soft budget & newChat source budget acc
   it('blocks unconfigured autonomous jobEnded, agent wakeThread, and startAutoFix once DEFAULT_AUTONOMOUS_BUDGET is reached', async () => {
     // 1. jobEnded
     const jConv = makeConv({ permission: 'read-only' });
-    const jReply = addAgentReply(jConv, { costUsd: DEFAULT_AUTONOMOUS_BUDGET.maxCostUsd });
+    const jReply = addAgentReply(jConv, { costUsd: DEFAULT_AUTONOMOUS_BUDGET.maxCostUsd, autonomous: true });
     const jobPart = {
       type: 'job' as const,
       id: 'job-fb',
@@ -336,7 +368,7 @@ describe('Gap 1: Unconfigured autonomous soft budget & newChat source budget acc
     const rConv = makeConv({ permission: 'read-only' });
     store.moveToGroup(sConv.id, groupId);
     store.moveToGroup(rConv.id, groupId);
-    addAgentReply(rConv, { costUsd: DEFAULT_AUTONOMOUS_BUDGET.maxCostUsd });
+    addAgentReply(rConv, { costUsd: DEFAULT_AUTONOMOUS_BUDGET.maxCostUsd, autonomous: true });
     store.addTaskMessage(groupId, {
       from: { threadId: sConv.id, title: sConv.title, name: 'Alice' },
       to: { threadId: rConv.id, title: rConv.title },
@@ -348,7 +380,7 @@ describe('Gap 1: Unconfigured autonomous soft budget & newChat source budget acc
 
     // 3. startAutoFix
     const fConv = makeConv({ permission: 'read-only' });
-    const fReply = addAgentReply(fConv, { inputTokens: DEFAULT_AUTONOMOUS_BUDGET.maxTokens, outputTokens: 0 });
+    const fReply = addAgentReply(fConv, { inputTokens: DEFAULT_AUTONOMOUS_BUDGET.maxTokens, outputTokens: 0, autonomous: true });
     fReply.checks = {
       status: 'failed',
       when: 'run',
@@ -810,5 +842,630 @@ describe('Gap 3: Unattended Approve-for-me & full permission hardening', () => {
       },
     );
     expect(autoBriefing).not.toContain('reviewed by the lead agent before the user is asked');
+  });
+});
+
+describe('Gap 4: Autonomous/unattended unification, rolling 24h non-replaceable safety net, forced read-only, and operational gates', () => {
+  it('treats interactive teammate !byUser project wakes as unattended: clamps full access, disables Approve-for-me, and blocks always-allow', async () => {
+    const groupId = randomUUID();
+    store.createGroup({ id: groupId, name: 'UnifiedUnattended' });
+    store.setTaskGroup(groupId, true, 'Goal');
+
+    const sender = makeConv({ permission: 'full' });
+    const target = makeConv({ permission: 'full', approvals: 'auto' });
+    target.allowRules = [{ kind: 'command', key: 'npm install' }];
+    store.saveMeta(target);
+    store.moveToGroup(sender.id, groupId);
+    store.moveToGroup(target.id, groupId);
+
+    // Interactive teammate sends a message to target (NOT from an unattended schedule).
+    store.addTaskMessage(groupId, {
+      from: { threadId: sender.id, title: sender.title, name: 'Alice' },
+      fromPermission: 'full',
+      to: { threadId: target.id, title: target.title },
+      text: 'please install',
+    });
+
+    const seenPerms: Permission[] = [];
+    const origRun = runners.claude.run;
+    runners.claude.run = async (opts) => {
+      seenPerms.push(opts.permission);
+      if (opts.requestApproval) {
+        await opts.requestApproval({ kind: 'command', tool: 'Bash', command: 'npm install', detail: 'npm install' });
+      }
+      return { sessionId: 's-wake' };
+    };
+    try {
+      const approverBefore = calls.filter((c) => c.name === 'approver').length;
+      const woke = withLang('en', () => orchestrator.wakeThread(target.id));
+      expect(woke).toBe(true);
+      // Because target is woken by a teammate (!byUser), it is unattended:
+      // 1) permission: 'full' is clamped to 'edit' (never 'full')
+      // 2) existing conv.allowRules ('npm install') MUST NOT auto-approve
+      // 3) Approve-for-me (approver) MUST NOT run -> waits explicitly for the human on the approval card
+      await vi.waitFor(() => expect(orchestrator.isWaiting(target.id)).toBe(true));
+      expect(seenPerms).toEqual(['edit']);
+      expect(calls.filter((c) => c.name === 'approver')).toHaveLength(approverBefore);
+      orchestrator.stop(target.id);
+      await finish(target.id);
+    } finally {
+      runners.claude.run = origRun;
+    }
+  });
+
+  it('enforces rolling 24h window for schedules, excludes human spend from non-scheduled autonomous budget, and never lets explicit caps displace the safety net', async () => {
+    const now = Date.now();
+    // 1. Long-running health brief: $25 spent 48 hours ago does NOT freeze today's scheduled run
+    const digest = makeConv({ permission: 'read-only' });
+    digest.schedule = baseSchedule({ newChat: false });
+    store.saveSchedule(digest);
+    addAgentReply(digest, {
+      costUsd: 25,
+      scheduleId: digest.schedule.id!,
+      autonomous: true,
+      createdAt: now - 2 * AUTONOMOUS_BUDGET_WINDOW_MS,
+    });
+    const sentToday = await withLang('en', () => orchestrator.sendScheduled(digest.id, now, { retries: true }));
+    expect(sentToday.result).toBe('sent');
+    await finish(digest.id);
+
+    // 2. Non-scheduled autonomous run (project wake): $50 of interactive human spend does NOT prematurely freeze it,
+    //    whereas $20 of autonomous spend in the last 24h DOES stop it even with a $500 explicit budget!
+    const groupId = randomUUID();
+    store.createGroup({ id: groupId, name: 'LongProject' });
+    store.setTaskGroup(groupId, true, 'Goal', now, { budget: { maxCostUsd: 500 } });
+    const sConv = makeConv({ permission: 'read-only' });
+    const rConv = makeConv({ permission: 'read-only' });
+    rConv.budget = { maxCostUsd: 500 };
+    store.saveMeta(rConv);
+    store.moveToGroup(sConv.id, groupId);
+    store.moveToGroup(rConv.id, groupId);
+
+    // $50 interactive human reply (autonomous unset)
+    addAgentReply(rConv, { costUsd: 50, createdAt: now - 60_000 });
+    store.addTaskMessage(groupId, {
+      from: { threadId: sConv.id, title: sConv.title, name: 'Alice' },
+      to: { threadId: rConv.id, title: rConv.title },
+      text: 'Ping 1',
+    });
+    expect(withLang('en', () => orchestrator.wakeThread(rConv.id))).toBe(true);
+    await finish(rConv.id);
+
+    // Now add $20 of autonomous spend in the last 24h -> MUST be blocked by the $20 rolling autonomous safety net
+    // even though BOTH conversation and project explicit budgets are $500!
+    addAgentReply(rConv, { costUsd: DEFAULT_AUTONOMOUS_BUDGET.maxCostUsd, autonomous: true, createdAt: now - 30_000 });
+    store.addTaskMessage(groupId, {
+      from: { threadId: sConv.id, title: sConv.title, name: 'Alice' },
+      to: { threadId: rConv.id, title: rConv.title },
+      text: 'Ping 2',
+    });
+    expect(withLang('en', () => orchestrator.wakeThread(rConv.id))).toBe(false);
+    expect(handBackReason(rConv.messages)).toBe('budget');
+  });
+
+  it('enforces forcedReadOnly via effectiveTurnPermission even on full-access conversations after member caps are cleared (#341)', async () => {
+    const conv = makeConv({ permission: 'edit' }, [{ id: 'a1', name: 'Alice', provider: 'claude', role: '', permission: 'read-only' }]);
+    // Switching conversation to 'full' clears per-member permission caps (#341).
+    conv.agents[0]!.permission = memberPermissionOnConvChange('edit', 'full', conv.agents[0]!.permission);
+    conv.settings.permission = 'full';
+    store.saveMeta(conv);
+    expect(conv.agents[0]!.permission).toBeUndefined();
+
+    // Pure check: forcedReadOnly ALWAYS forces 'read-only'.
+    expect(effectiveTurnPermission('full', false, true, true)).toBe('read-only');
+    expect(effectiveTurnPermission('full', true, true, true)).toBe('read-only');
+
+    // Live Orchestrator turn with forcedReadOnly: true MUST pass permission: 'read-only' to adapter.
+    const seenPerms: Permission[] = [];
+    const origRun = runners.claude.run;
+    runners.claude.run = async (opts) => {
+      seenPerms.push(opts.permission);
+      return { sessionId: 's-ro' };
+    };
+    try {
+      await orchestrator.send(conv.id, 'Silent draft', undefined, false, undefined, { forcedReadOnly: true });
+      await finish(conv.id);
+      expect(seenPerms).toEqual(['read-only']);
+    } finally {
+      runners.claude.run = origRun;
+    }
+  });
+
+  it('fails closed on unmetered autonomous replies (e.g. custom endpoint / local Ollama omitting USD and tokens)', async () => {
+    const conv = makeConv({ permission: 'read-only' });
+    conv.schedule = baseSchedule({ newChat: false });
+    store.saveSchedule(conv);
+
+    // Seed 40 unmetered replies (no costUsd, no inputTokens, no outputTokens) in the last 24h
+    for (let i = 0; i < DEFAULT_AUTONOMOUS_BUDGET.maxUnmeteredTurns; i++) {
+      addAgentReply(conv, { scheduleId: conv.schedule.id!, autonomous: true });
+    }
+    const res = await withLang('en', () => orchestrator.sendScheduled(conv.id, Date.now(), { retries: true }));
+    expect(res.result).toBe('skipped');
+    expect(handBackReason(store.get(conv.id)!.messages)).toBe('budget');
+    expect(store.get(conv.id)!.messages.at(-1)?.parts[0]).toMatchObject({
+      type: 'text',
+      handBack: 'budget',
+    });
+  });
+
+  it('enforces loopback peer and rejects proxy forwarding headers on POST /api/hooks/:id before token lookup', async () => {
+    expect(isLoopbackWebhookRequest('127.0.0.1', true, false)).toBe(true);
+    expect(isLoopbackWebhookRequest('::1', true, false)).toBe(true);
+    expect(isLoopbackWebhookRequest('::ffff:127.0.0.1', true, false)).toBe(true);
+    expect(isLoopbackWebhookRequest('100.64.0.9', true, false)).toBe(false);
+    expect(isLoopbackWebhookRequest(undefined, true, false)).toBe(false);
+    expect(isLoopbackWebhookRequest('127.0.0.1', true, true)).toBe(false);
+
+    const app = createApp({ auth: null, store, settings, hub: new Hub(), orchestrator, providers: new ProviderService(settings) });
+    const conv = makeConv({ permission: 'read-only' });
+    conv.schedule = baseSchedule({ newChat: false });
+    store.saveSchedule(conv);
+
+    // Proxy forwarding headers are rejected with 403 BEFORE token check (even with missing/bogus token).
+    for (const hdr of ['x-forwarded-for', 'forwarded', 'x-forwarded-host', 'x-forwarded-proto']) {
+      const res = await app.request(`/api/hooks/${conv.id}`, {
+        method: 'POST',
+        headers: { host: '127.0.0.1:8787', 'content-type': 'application/json', [hdr]: '203.0.113.5' },
+        body: '{}',
+      });
+      expect(res.status, hdr).toBe(403);
+    }
+
+    // Non-loopback incoming socket peer is rejected with 403 BEFORE token check.
+    const remoteRes = await app.fetch(
+      new Request(`http://127.0.0.1:8787/api/hooks/${conv.id}`, {
+        method: 'POST',
+        headers: { host: '127.0.0.1:8787', 'content-type': 'application/json' },
+        body: '{}',
+      }),
+      { incoming: { socket: { remoteAddress: '100.64.0.9' } } },
+    );
+    expect(remoteRes.status).toBe(403);
+
+    // Direct loopback peer proceeds to token validation (404 for missing token, not 403).
+    const localRes = await app.fetch(
+      new Request(`http://127.0.0.1:8787/api/hooks/${conv.id}`, {
+        method: 'POST',
+        headers: { host: '127.0.0.1:8787', 'content-type': 'application/json' },
+        body: '{}',
+      }),
+      { incoming: { socket: { remoteAddress: '127.0.0.1' } } },
+    );
+    expect(localRes.status).toBe(404);
+  });
+
+  it('trips A1 automation health gate after consecutive failures and D3 idle hibernation independently of budgets', async () => {
+    // 1. A1 Health Gate: 5 consecutive failures auto-pause schedule & hand back with 'health'
+    expect(nextScheduleHealth(4, 'failed')).toEqual({ consecutiveFailures: 5, tripHealthGate: true });
+    // Dispatch ('sent'/'queued') does NOT reset failures before the async team run completes; synchronous commandOnly ('ran'/'noted') does.
+    expect(nextScheduleHealth(4, 'sent')).toEqual({ consecutiveFailures: 4, tripHealthGate: false });
+    expect(nextScheduleHealth(4, 'queued')).toEqual({ consecutiveFailures: 4, tripHealthGate: false });
+    expect(nextScheduleHealth(4, 'ran')).toEqual({ consecutiveFailures: 0, tripHealthGate: false });
+    expect(nextScheduleHealth(4, 'noted')).toEqual({ consecutiveFailures: 0, tripHealthGate: false });
+
+    const conv = makeConv({ permission: 'read-only' });
+    const baseTime = Date.UTC(2026, 0, 1, 9, 0, 0);
+    let now = baseTime;
+    conv.schedule = baseSchedule({
+      repeat: { kind: 'interval', hours: 1 },
+      nextRunAt: baseTime,
+      updatedAt: baseTime,
+    });
+    store.saveSchedule(conv);
+
+    const origSend = orchestrator.sendScheduled.bind(orchestrator);
+    const sendSpy = vi.spyOn(orchestrator, 'sendScheduled').mockResolvedValue({ result: 'failed', reason: 'boom' });
+    try {
+      const sched = new Scheduler(store, orchestrator, () => now);
+      for (let i = 0; i < SCHEDULE_LIMITS.maxConsecutiveFailures; i++) {
+        await sched.tick();
+        now += 3_600_000;
+      }
+      const updated = store.get(conv.id)!;
+      expect(updated.schedule?.enabled).toBe(false);
+      expect(updated.schedule?.consecutiveFailures).toBe(SCHEDULE_LIMITS.maxConsecutiveFailures);
+      expect(handBackReason(updated.messages)).toBe('health');
+      // clearBudgetHandBack MUST NOT clear a 'health' hand-back!
+      orchestrator.clearBudgetHandBack(updated);
+      expect(handBackReason(updated.messages)).toBe('health');
+    } finally {
+      sendSpy.mockRestore();
+      void origSend;
+    }
+
+    // 2. D3 Idle Hibernation: >= 14 unattended runs AND >= 7 days since human interaction
+    expect(shouldHibernateIdle({ idleRuns: 14, lastHumanAt: 0, now: 7 * 86_400_000 })).toBe(true);
+    expect(shouldHibernateIdle({ idleRuns: 13, lastHumanAt: 0, now: 10 * 86_400_000 })).toBe(false);
+    expect(shouldHibernateIdle({ idleRuns: 20, lastHumanAt: 0, now: 3 * 86_400_000 })).toBe(false);
+
+    const idleConv = makeConv({ permission: 'read-only' });
+    const t0 = Date.UTC(2026, 0, 1, 9, 0, 0);
+    idleConv.createdAt = t0;
+    idleConv.schedule = baseSchedule({
+      repeat: { kind: 'daily', time: '09:00' },
+      updatedAt: t0,
+      idleRuns: SCHEDULE_LIMITS.idleHibernateRuns,
+    });
+    store.saveSchedule(idleConv);
+    const hibRes = await withLang('en', () =>
+      orchestrator.sendScheduled(idleConv.id, t0 + (SCHEDULE_LIMITS.idleHibernateDays + 1) * 86_400_000, { retries: true }),
+    );
+    expect(hibRes.result).toBe('skipped');
+    expect(store.get(idleConv.id)!.schedule?.enabled).toBe(false);
+    expect(handBackReason(store.get(idleConv.id)!.messages)).toBe('idle');
+    // clearBudgetHandBack MUST NOT clear an 'idle' hand-back!
+    orchestrator.clearBudgetHandBack(store.get(idleConv.id)!);
+    expect(handBackReason(store.get(idleConv.id)!.messages)).toBe('idle');
+  });
+
+  it('records C1 commandOnly inbox/alert notifications and enforces D1 quiet hours & D2 notification batching', async () => {
+    // 1. C1 commandOnly alert mapping & Inbox persistence
+    expect(commandOnlyAlertKind('passed')).toBeUndefined();
+    expect(commandOnlyAlertKind('news')).toBe('done');
+    expect(commandOnlyAlertKind('changed')).toBe('approval');
+    expect(commandOnlyAlertKind('failed')).toBe('error');
+
+    const conv = makeConv({ permission: 'read-only' });
+    const inbox = new Inbox({ list: () => [], get: (id) => store.get(id), store });
+    const nNews = inbox.recordCommandOnly({ convId: conv.id, status: 'news', commandName: 'check-ci', detail: 'new release' });
+    const nChanged = inbox.recordCommandOnly({ convId: conv.id, status: 'changed', commandName: 'check-ci', detail: 'script changed' });
+    const nFailed = inbox.recordCommandOnly({ convId: conv.id, status: 'failed', commandName: 'check-ci', detail: 'exit 1' });
+    expect(nNews?.kind).toBe('done');
+    expect(nChanged?.kind).toBe('approval');
+    expect(nFailed?.kind).toBe('error');
+    expect(
+      commandOnlyPayload({ convId: conv.id, convTitle: conv.title, status: 'changed', commandName: 'check-ci' }, 'approval', {
+        lang: 'en',
+        prefs: { done: true, needs: true, sound: true },
+      }).body,
+    ).toContain('changed and needs your approval');
+
+    // 2. D1 Quiet Hours & D2 Notification Batching in AlertWatcher
+    const quiet = { enabled: true, startHour: 22, endHour: 7, timeZone: 'UTC' };
+    const at23 = Date.UTC(2026, 0, 1, 23, 0, 0);
+    const at08 = Date.UTC(2026, 0, 2, 8, 0, 0);
+    expect(inQuietHours(quiet, at23)).toBe(true);
+    expect(inQuietHours(quiet, at08)).toBe(false);
+    expect(quietHoursDefers('done', quiet, at23)).toBe(true);
+    expect(quietHoursDefers('approval', quiet, at23)).toBe(false);
+
+    let clock = at23;
+    const pushed: { title: string; tag: string; kind: string }[] = [];
+    const push = new PushService(
+      db,
+      async () => ({ status: 201, text: '' }),
+      () => clock,
+    );
+    vi.spyOn(push, 'push').mockImplementation(async (_sub, payload) => {
+      pushed.push({ title: payload.title, tag: payload.tag, kind: payload.kind });
+      return 'sent';
+    });
+    // Use real valid P-256 keys generated via PushService's ECDH format by subscribing via fake subscriptions()
+    const sub = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/sub-q',
+      p256dh: 'x',
+      auth: 'y',
+      prefs: { done: true, needs: true, sound: true, quietHours: quiet },
+      lang: 'en' as const,
+    };
+    vi.spyOn(push, 'hasSubscriptions').mockReturnValue(true);
+    vi.spyOn(push, 'subscriptions').mockReturnValue([sub]);
+
+    let summaries = [
+      { id: 'c1', title: 'Alpha', createdAt: 0, updatedAt: 0, agents: [], running: true, lastReplyId: 'm0', lastStatus: 'done' as const },
+      { id: 'c2', title: 'Beta', createdAt: 0, updatedAt: 0, agents: [], running: true, lastReplyId: 'm0', lastStatus: 'done' as const },
+    ];
+    const watcher = new AlertWatcher({ list: () => summaries, get: () => undefined, push, now: () => clock });
+    await watcher.check(); // baseline
+
+    // Two non-urgent replies finish during quiet hours (23:00 UTC) -> deferred, NOT pushed yet!
+    summaries = [
+      { id: 'c1', title: 'Alpha', createdAt: 0, updatedAt: 0, agents: [], running: false, lastReplyId: 'm1', lastStatus: 'done' as const },
+      { id: 'c2', title: 'Beta', createdAt: 0, updatedAt: 0, agents: [], running: false, lastReplyId: 'm2', lastStatus: 'done' as const },
+    ];
+    watcher.touch();
+    await watcher.check();
+    expect(pushed).toHaveLength(0);
+
+    // Urgent approval during quiet hours (23:00 UTC) -> delivered immediately!
+    await watcher.announceCommandOnly({ convId: 'c3', convTitle: 'Ops', status: 'changed', commandName: 'deploy' });
+    expect(pushed).toEqual([{ title: 'Ops', tag: 'relay-c3', kind: 'approval' }]);
+
+    // Quiet hours end (08:00 UTC) -> the 2 deferred non-urgent notifications are released as ONE batched summary push (D2)!
+    clock = at08;
+    watcher.touch();
+    await watcher.check();
+    expect(pushed).toHaveLength(2);
+    expect(pushed[1]).toEqual({ title: '2 new notifications', tag: 'relay-batch', kind: 'done' });
+    expect(
+      batchPayload(
+        [
+          { payload: { title: 'A', body: 'hi', tag: 't1', url: '/', silent: false, kind: 'done' } },
+          { payload: { title: 'B', body: 'yo', tag: 't2', url: '/', silent: false, kind: 'done' } },
+        ],
+        sub,
+      ).url,
+    ).toBe('/#/inbox');
+  });
+
+  it('blocks allowRuleApplies whenever unattended or forcedReadOnly is true', () => {
+    expect(allowRuleApplies('edit', undefined, false, false)).toBe(true);
+    expect(allowRuleApplies('edit', undefined, true, false)).toBe(false);
+    expect(allowRuleApplies('full', undefined, true, false)).toBe(false);
+    expect(allowRuleApplies('read-only', undefined, true, false)).toBe(false);
+    expect(allowRuleApplies('edit', undefined, false, true)).toBe(false);
+    expect(allowRuleApplies('full', undefined, false, true)).toBe(false);
+  });
+
+  it('excludes in-flight streaming agent messages from unmeteredReplies and costUnreportedReplies', () => {
+    const conv = makeConv({ permission: 'read-only' });
+    conv.schedule = baseSchedule({ newChat: false });
+    store.saveSchedule(conv);
+    const groupId = randomUUID();
+    store.createGroup({ id: groupId, name: 'Streaming Proj' });
+    store.setTaskGroup(groupId, true, 'Track streaming');
+    store.moveToGroup(conv.id, groupId);
+
+    const streamingMsg: ChatMessage = {
+      id: randomUUID(),
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Alice',
+      provider: 'claude',
+      createdAt: Date.now(),
+      status: 'streaming',
+      parts: [{ type: 'text', text: 'working...' }],
+      scheduleId: conv.schedule.id!,
+      autonomous: true,
+    };
+    conv.messages.push(streamingMsg);
+    store.saveMessage(conv.id, streamingMsg, true);
+
+    const since = Date.now() - AUTONOMOUS_BUDGET_WINDOW_MS;
+    expect(store.conversationUsage(conv.id)).toMatchObject({ costUnreportedReplies: 0, unmeteredReplies: 0 });
+    expect(store.projectUsage(groupId)).toMatchObject({ costUnreportedReplies: 0, unmeteredReplies: 0 });
+    expect(store.scheduleUsage(conv.schedule.id!)).toMatchObject({ costUnreportedReplies: 0, unmeteredReplies: 0 });
+    expect(store.autonomousUsage(conv.id, since, conv.schedule.id!)).toMatchObject({ costUnreportedReplies: 0, unmeteredReplies: 0 });
+    expect(store.autonomousUsage(conv.id, since)).toMatchObject({ costUnreportedReplies: 0, unmeteredReplies: 0 });
+
+    // Once finished without usage metadata, it counts as unmetered/unreported.
+    streamingMsg.status = 'done';
+    store.saveMessage(conv.id, streamingMsg, true);
+    expect(store.conversationUsage(conv.id)).toMatchObject({ costUnreportedReplies: 1, unmeteredReplies: 1 });
+    expect(store.autonomousUsage(conv.id, since, conv.schedule.id!)).toMatchObject({ costUnreportedReplies: 1, unmeteredReplies: 1 });
+    expect(store.autonomousUsage(conv.id, since)).toMatchObject({ costUnreportedReplies: 1, unmeteredReplies: 1 });
+  });
+
+  it('blocks handoff cards as automation during autonomous (!byUser) runs and skips cardGaps repair', async () => {
+    const conv = makeConv({ permission: 'edit', approvals: 'ask' });
+    const handoffReply = '<interactive reason="sign in">gcloud auth login</interactive>';
+    const origRun = runners.claude.run;
+    const origInteractiveDeps = orchestrator.interactiveDeps;
+    orchestrator.interactiveDeps = { ...origInteractiveDeps, platform: 'linux' };
+    runners.claude.run = async (opts) => {
+      opts.onEvent({ type: 'text', text: handoffReply });
+      return { sessionId: 's-handoff' };
+    };
+    try {
+      await orchestrator.send(conv.id, 'autonomous explore', undefined, false, undefined, {
+        openingSource: 'exploration',
+        by: 'relay',
+        refuseApprovals: true,
+      });
+      await finish(conv.id);
+
+      const saved = store.get(conv.id)!;
+      const reply = saved.messages.find((m) => m.author.kind === 'agent')!;
+      const part = reply.parts.find((p) => p.type === 'interactive');
+      expect(part).toBeDefined();
+      expect(part && part.type === 'interactive' ? part.blocked : undefined).toBe('automation');
+    } finally {
+      runners.claude.run = origRun;
+      orchestrator.interactiveDeps = origInteractiveDeps;
+    }
+  });
+
+  it('blocks conv.allowRules and rule persistence on interactive forcedReadOnly turns and adjusts briefing wording', async () => {
+    const conv = makeConv({ permission: 'edit', approvals: 'ask' });
+    conv.allowRules = [{ kind: 'command', key: 'rm' }];
+    store.saveMeta(conv);
+
+    let approvalResult: { allow: boolean } | undefined;
+    const origRun = runners.claude.run;
+    runners.claude.run = async (opts) => {
+      const p = opts.requestApproval!({ kind: 'command', command: 'rm -rf tmp', detail: 'rm -rf tmp' });
+      await new Promise((r) => setTimeout(r, 15));
+      const live = store.get(conv.id)!;
+      const msg = live.messages.find((m) => m.author.kind === 'agent')!;
+      const part = msg.parts.find((x) => x.type === 'approval');
+      expect(part?.type === 'approval' && part.status).toBe('pending');
+      // Forced read-only turns must not offer a conversation-wide always-allow rule label.
+      expect(part?.type === 'approval' ? part.ruleLabel : 'x').toBeUndefined();
+      if (part?.type === 'approval') orchestrator.answerApproval(conv.id, part.id, { allow: false });
+      approvalResult = await p;
+      opts.onEvent({ type: 'text', text: 'checked' });
+      return { sessionId: 's-fro' };
+    };
+    try {
+      await orchestrator.send(conv.id, 'inspect only', undefined, false, undefined, { forcedReadOnly: true });
+      await finish(conv.id);
+      expect(approvalResult).toEqual({ allow: false });
+    } finally {
+      runners.claude.run = origRun;
+    }
+
+    // Interactive forcedReadOnly briefing wording should NOT claim "Unattended runs cap..."
+    const briefing = buildBriefing(conv, conv.agents[0]!, { kind: 'shared' }, { skills: [] }, [], {}, false, undefined, undefined, {
+      permission: 'read-only',
+      unattended: false,
+    });
+    expect(briefing).toContain('This turn is enforced at read-only');
+    expect(briefing).not.toContain('Unattended runs cap');
+  });
+
+  it('trips A1 health gate on consecutive runtime turn failures and never lets retryTracked re-enable a tripped once schedule', async () => {
+    const conv = makeConv({ permission: 'read-only' });
+    conv.schedule = baseSchedule({
+      repeat: { kind: 'once', at: Date.UTC(2026, 0, 1, 9, 0, 0) },
+      nextRunAt: Date.UTC(2026, 0, 1, 9, 0, 0),
+      goal: 'Ship release',
+      consecutiveFailures: SCHEDULE_LIMITS.maxConsecutiveFailures - 1,
+    });
+    store.saveSchedule(conv);
+
+    // 1. Failing runtime turn on the 5th consecutive failure trips health gate AND prevents retryTracked() re-enable!
+    const origRun = runners.claude.run;
+    runners.claude.run = async () => {
+      throw new Error('CLI crashed');
+    };
+    try {
+      const res = await withLang('en', () => orchestrator.sendScheduled(conv.id, Date.UTC(2026, 0, 1, 9, 0, 0), { retries: true }));
+      expect(res.result).toBe('sent');
+      await finish(conv.id);
+    } finally {
+      runners.claude.run = origRun;
+    }
+
+    const updated = store.get(conv.id)!;
+    expect(updated.schedule?.enabled).toBe(false);
+    expect(updated.schedule?.consecutiveFailures).toBe(SCHEDULE_LIMITS.maxConsecutiveFailures);
+    expect(handBackReason(updated.messages)).toBe('health');
+
+    // Explicit retryTracked call on a health-gated 'once' schedule must NOT re-enable it.
+    orchestrator.retryTracked(updated, Date.UTC(2026, 0, 1, 9, 0, 0), 1);
+    expect(store.get(conv.id)!.schedule?.enabled).toBe(false);
+  });
+
+  it('preserves held commandOnly changed alerts on flush, routes suggestions through quiet hours, drops unsubscribed deferred alerts, and coalesces tick+flush batches', async () => {
+    const quiet = { enabled: true, startHour: 22, endHour: 7, timeZone: 'UTC' };
+    const at23 = Date.UTC(2026, 0, 1, 23, 0, 0);
+    const at08 = Date.UTC(2026, 0, 2, 8, 0, 0);
+    let clock = at23;
+
+    const pushed: { endpoint: string; title: string; tag: string; kind: string }[] = [];
+    const push = new PushService(
+      db,
+      async () => ({ status: 201, text: '' }),
+      () => clock,
+    );
+    vi.spyOn(push, 'push').mockImplementation(async (sub, payload) => {
+      pushed.push({ endpoint: sub.endpoint, title: payload.title, tag: payload.tag, kind: payload.kind });
+      return 'sent';
+    });
+
+    const subA = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/sub-a',
+      sessionId: 'sess-a',
+      p256dh: 'x',
+      auth: 'y',
+      prefs: { done: true, needs: true, sound: true, quietHours: quiet },
+      lang: 'en' as const,
+    };
+    const subB = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/sub-b',
+      sessionId: 'sess-b',
+      p256dh: 'x',
+      auth: 'y',
+      prefs: { done: true, needs: true, sound: true, quietHours: quiet },
+      lang: 'en' as const,
+    };
+    let activeSubs = [subA, subB];
+    vi.spyOn(push, 'hasSubscriptions').mockImplementation(() => activeSubs.length > 0);
+    vi.spyOn(push, 'subscriptions').mockImplementation(() => activeSubs);
+
+    let summaries = [
+      { id: 'c1', title: 'Alpha', createdAt: 0, updatedAt: 0, agents: [], running: true, lastReplyId: 'm0', lastStatus: 'done' as const },
+    ];
+    const watcher = new AlertWatcher({ list: () => summaries, get: () => undefined, push, now: () => clock });
+    await watcher.check(); // baseline
+
+    // 1. Hold a commandOnly 'changed' (urgent) alert while subA's tab is in front, then background it -> MUST NOT be dropped by flush!
+    watcher.seen('sess-a', 'p1', true);
+    await watcher.announceCommandOnly({ convId: 'cmd-1', convTitle: 'Deploy Check', status: 'changed', commandName: 'deploy' });
+    // subB received immediately; subA held while visible
+    expect(pushed.filter((p) => p.endpoint === subB.endpoint)).toHaveLength(1);
+    expect(pushed.filter((p) => p.endpoint === subA.endpoint)).toHaveLength(0);
+    watcher.seen('sess-a', 'p1', false);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(pushed.filter((p) => p.endpoint === subA.endpoint)).toEqual([
+      { endpoint: subA.endpoint, title: 'Deploy Check', tag: 'relay-cmd-1', kind: 'approval' },
+    ]);
+
+    // 2. Suggestions announce() respects D1 quiet hours during 23:00 UTC (deferred for both subA and subB)
+    pushed.length = 0;
+    await watcher.announce([
+      {
+        id: 's1',
+        topic: 'Explore caching',
+        why: 'came up often',
+        prompt: 'Check caching',
+        sources: [{ kind: 'chat', conversationId: 'c1', title: 'Alpha' }],
+        state: 'waiting',
+        createdAt: at23,
+        read: false,
+      },
+    ]);
+    expect(pushed).toHaveLength(0);
+
+    // 3. Unsubscribe subB before quiet hours end -> its deferred suggestion MUST be dropped on flush!
+    // Meanwhile at 08:00 UTC, conversation c1 ALSO finishes on the same check() tick -> coalesced into ONE batch push for subA!
+    activeSubs = [subA];
+    clock = at08;
+    summaries = [
+      { id: 'c1', title: 'Alpha', createdAt: 0, updatedAt: 0, agents: [], running: false, lastReplyId: 'm1', lastStatus: 'done' as const },
+    ];
+    watcher.touch();
+    await watcher.check();
+    expect(pushed.filter((p) => p.endpoint === subB.endpoint)).toHaveLength(0);
+    expect(pushed.filter((p) => p.endpoint === subA.endpoint)).toEqual([
+      { endpoint: subA.endpoint, title: '2 new notifications', tag: 'relay-batch', kind: 'done' },
+    ]);
+  });
+
+  it('rejects non-local Host (extraHosts) on POST /api/hooks/:id even from loopback socket and formats unmeteredTurns badges', async () => {
+    const app = createApp({
+      auth: null,
+      store,
+      settings,
+      hub: new Hub(),
+      orchestrator,
+      providers: new ProviderService(settings),
+      extraHosts: ['relay.example.ts.net'],
+    });
+    const conv = makeConv({ permission: 'read-only' });
+    conv.schedule = baseSchedule({ newChat: false });
+    store.saveSchedule(conv);
+
+    // Reverse proxy on loopback forwarding an extraHost without X-Forwarded-* headers is STILL rejected with 403!
+    const proxiedRes = await app.fetch(
+      new Request(`http://relay.example.ts.net/api/hooks/${conv.id}`, {
+        method: 'POST',
+        headers: { host: 'relay.example.ts.net', 'content-type': 'application/json' },
+        body: '{}',
+      }),
+      { incoming: { socket: { remoteAddress: '127.0.0.1' } } },
+    );
+    expect(proxiedRes.status).toBe(403);
+
+    // formatBudgetBadge displays unmeteredTurns when exceeded or sole cap; budgetStatusesFor marks safetyNet: true
+    expect(
+      formatBudgetBadge({
+        scope: 'conversation',
+        limit: { maxCostUsd: 20, maxTokens: 5_000_000, maxUnmeteredTurns: 40 },
+        usage: { costUsd: 0, totalTokens: 0, costReportedReplies: 0, costUnreportedReplies: 40, unmeteredReplies: 40 },
+        exceeded: { scope: 'conversation', metric: 'unmeteredTurns', used: 40, limit: 40 },
+        safetyNet: true,
+      }),
+    ).toContain('40/40 turns');
+
+    conv.budget = { maxCostUsd: 100 };
+    store.saveMeta(conv);
+    for (let i = 0; i < DEFAULT_AUTONOMOUS_BUDGET.maxUnmeteredTurns; i++) {
+      addAgentReply(conv, { scheduleId: conv.schedule.id!, autonomous: true });
+    }
+    await withLang('en', () => orchestrator.sendScheduled(conv.id, Date.now(), { retries: true }));
+    const statuses = orchestrator.budgetStatusesFor(store.get(conv.id)!);
+    expect(statuses.some((s) => s.scope === 'conversation' && !s.safetyNet)).toBe(true);
+    expect(statuses.some((s) => s.scope === 'schedule' && s.safetyNet === true)).toBe(true);
   });
 });

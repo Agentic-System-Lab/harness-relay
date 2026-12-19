@@ -15,6 +15,7 @@ import type {
   HandBackReason,
   ProjectAdjustment,
   ProjectAdjustmentPlan,
+  QuietHours,
 } from './types';
 
 /** The kinds that need the user, in the order the sidebar puts them. */
@@ -23,6 +24,66 @@ export const NEEDS_KINDS: readonly AlertKind[] = ['approval', 'confirm', 'answer
 /** Whether `kind` is one `prefs` asks for. */
 export function wanted(kind: AlertKind, prefs: Pick<AlertPrefs, 'done' | 'needs'>): boolean {
   return NEEDS_KINDS.includes(kind) ? prefs.needs : prefs.done;
+}
+
+/**
+ * Whether `nowMs` falls within the user's configured quiet hours (D1).
+ * Handles both same-day windows (e.g. 13→17) and overnight wrap-around windows (e.g. 22→7).
+ * Invalid or equal start/end hours (or disabled quiet hours) always return false.
+ */
+export function inQuietHours(quiet: QuietHours | undefined, nowMs: number): boolean {
+  if (!quiet?.enabled) return false;
+  const { startHour, endHour } = quiet;
+  if (
+    !Number.isInteger(startHour) ||
+    !Number.isInteger(endHour) ||
+    startHour < 0 ||
+    startHour > 23 ||
+    endHour < 0 ||
+    endHour > 23 ||
+    startHour === endHour
+  ) {
+    return false;
+  }
+  let hour: number;
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      hourCycle: 'h23',
+      ...(quiet.timeZone ? { timeZone: quiet.timeZone } : {}),
+    }).formatToParts(new Date(nowMs));
+    const h = Number(parts.find((p) => p.type === 'hour')?.value);
+    hour = Number.isInteger(h) ? h % 24 : new Date(nowMs).getHours();
+  } catch {
+    hour = new Date(nowMs).getHours();
+  }
+  return startHour < endHour ? hour >= startHour && hour < endHour : hour >= startHour || hour < endHour;
+}
+
+/**
+ * Whether a push notification should be deferred during quiet hours (D1):
+ * - Urgent human-action alerts (`NEEDS_KINDS`: approval, confirm, answer, blocked, handback,
+ *   adjustments, auth) NEVER wait for quiet hours to end.
+ * - Non-urgent notifications (`done`, `error`) are deferred while quiet hours are active.
+ * Mirrors `quiet_hours_defers` in `bend/automations.bend`.
+ */
+export function quietHoursDefers(kind: AlertKind, quiet: QuietHours | undefined, nowMs: number): boolean {
+  if (NEEDS_KINDS.includes(kind)) return false;
+  return inQuietHours(quiet, nowMs);
+}
+
+/** Map a `commandOnly` fixed-command outcome (`news`, `changed`, `failed`) to its inbox/alert kind (C1). */
+export function commandOnlyAlertKind(status: 'passed' | 'news' | 'changed' | 'failed'): AlertKind | undefined {
+  switch (status) {
+    case 'news':
+      return 'done';
+    case 'changed':
+      return 'approval';
+    case 'failed':
+      return 'error';
+    case 'passed':
+      return undefined;
+  }
 }
 
 /** What a conversation needs from the user now, the most urgent first (as `convStatus` in the sidebar). */

@@ -67,6 +67,7 @@ import {
   SUBAGENTS_FULL_ACCESS_ONLY,
   isOpenProvider,
   TASK_LIMITS,
+  allowRuleApplies,
   approvalsOf,
   canSetCardEvidence,
   effectiveMemberApprovals,
@@ -99,7 +100,7 @@ import {
   ENDPOINT_CONTEXT_IGNORED,
   endpointContextIgnored,
 } from '../src/shared/types';
-import { createApp } from '../src/server/app';
+import { createApp, isLoopbackWebhookRequest } from '../src/server/app';
 import { ProviderService } from '../src/server/providers';
 import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
 import { previewFrameError, previewFrameSelect, startsByItself } from '../src/web/appPreview';
@@ -125,7 +126,8 @@ import { memoryNeedsReview } from '../src/shared/memory';
 import { LongTermMemory, applyTidy } from '../src/server/memory';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
-import { AlertTracker, alertFor, needsOf, suggestedAdjustments } from '../src/shared/notify';
+import { AlertTracker, alertFor, commandOnlyAlertKind, needsOf, quietHoursDefers, suggestedAdjustments } from '../src/shared/notify';
+import { nextScheduleHealth, shouldHibernateIdle } from '../src/shared/schedule';
 import { handBackOf, handedBack, pendingJobHandBack, relayMade } from '../src/shared/handBack';
 import {
   DEFAULT_AUTONOMOUS_BUDGET,
@@ -1317,8 +1319,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(source.match(/= applyTaskOps\(/g)).toHaveLength(1);
     expect(source).toContain('applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished, provenance)');
     expect(source).toContain('attempt(false, replyRepairPrompt(');
-    // Each run of a reply takes its hand-off cards with the reply's run's automation, and blocks them through it alone.
-    expect(source).toContain('const handoffRun = { automation: Boolean(run.unattended) };');
+    // Each run of a reply takes its hand-off cards with the reply's run's unattended state, and blocks them through it alone.
+    expect(source).toContain('const handoffRun = { automation: automationHandoff };');
     expect(source.match(/\bthis\.takeHandoffs\(/g)).toHaveLength(2);
     expect(source).toContain('const handedOff = this.takeHandoffs(conv, msg, agent, handoffRun);');
     expect(source).toContain('this.takeHandoffs(conv, msg, agent, { ...handoffRun, again: true })');
@@ -5632,5 +5634,115 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(hasEditAsk, `${perm}/${tag}`).toBe(allows);
       }
     }
+  });
+
+  it('cross-checks forced read-only, always-allow unattended block, unmetered turns, webhook peer, health/idle gates, commandOnly alerts, and quiet hours against Bend', async () => {
+    const perm = await load('permissions');
+    const ba = await load('budget_auth');
+    const auto = await load('automations');
+    const sec = await load('security');
+    const bools = [false, true] as const;
+    const perms: Permission[] = ['read-only', 'edit', 'full'];
+    const tagOf = (v: unknown) => (v as { $?: string })?.$;
+    const toPerm = (p: Permission) => ({ $: p === 'read-only' ? 'ReadOnly' : p === 'edit' ? 'Edit' : 'Full' });
+    const toMemberPerm = (p: Permission | undefined) => (p ? { $: 'CapPerm', perm: toPerm(p) } : { $: 'InheritConv' });
+
+    // 1. permissions.bend: effective_turn_permission (including forcedReadOnly), is_unattended_run & allow_rule_applies
+    for (const p of perms)
+      for (const unattended of bools)
+        for (const editAllowed of bools)
+          for (const forcedReadOnly of bools) {
+            const tsPerm = effectiveTurnPermission(p, unattended, editAllowed, forcedReadOnly);
+            const bendPerm = perm.effective_turn_permission!(toPerm(p), unattended, editAllowed, forcedReadOnly);
+            expect(tagOf(bendPerm), JSON.stringify({ p, unattended, editAllowed, forcedReadOnly })).toBe(toPerm(tsPerm).$);
+          }
+
+    for (const autonomous of bools)
+      for (const unattended of bools)
+        for (const refuseApprovals of bools)
+          for (const autoFix of bools) {
+            const expected = autonomous || unattended || refuseApprovals || autoFix;
+            expect(
+              perm.is_unattended_run!(autonomous, unattended, refuseApprovals, autoFix),
+              JSON.stringify({ autonomous, unattended, refuseApprovals, autoFix }),
+            ).toBe(expected);
+          }
+
+    for (const unattended of bools)
+      for (const forcedReadOnly of bools)
+        for (const convPerm of perms)
+          for (const memPerm of [undefined, ...perms] as (Permission | undefined)[]) {
+            const tsAllow = allowRuleApplies(convPerm, memPerm, unattended, forcedReadOnly);
+            const bendAllow = perm.allow_rule_applies!(unattended, forcedReadOnly, toPerm(convPerm), toMemberPerm(memPerm));
+            expect(tsAllow, JSON.stringify({ unattended, forcedReadOnly, convPerm, memPerm })).toBe(bendAllow);
+            if (unattended || forcedReadOnly) expect(tsAllow).toBe(false);
+          }
+
+    // 2. budget_auth.bend: scope_exceeded_metrics (including unmeteredTurns when cost=0 and tokens=0)
+    for (const hasLimit of bools)
+      for (const costEx of bools)
+        for (const tokEx of bools)
+          for (const unmetEx of bools) {
+            const limit = hasLimit ? { maxCostUsd: 10, maxTokens: 10_000, maxUnmeteredTurns: 5 } : undefined;
+            const usage = {
+              costUsd: costEx ? 10 : 0,
+              totalTokens: tokEx ? 10_000 : 0,
+              costReportedReplies: costEx ? 1 : 0,
+              costUnreportedReplies: unmetEx ? 5 : 0,
+              unmeteredReplies: unmetEx ? 5 : 0,
+            };
+            const hit = checkBudgetScope('conversation', limit, usage);
+            const bendEx = ba.scope_exceeded_metrics!(hasLimit, costEx, tokEx, unmetEx);
+            expect(hit !== undefined, JSON.stringify({ hasLimit, costEx, tokEx, unmetEx })).toBe(bendEx);
+          }
+
+    // 3. security.bend: hook_peer_allowed vs isLoopbackWebhookRequest
+    for (const isLoopback of bools)
+      for (const hasForwarded of bools) {
+        const peer = isLoopback ? '127.0.0.1' : '100.64.0.9';
+        const tsAllowed = isLoopbackWebhookRequest(peer, true, hasForwarded);
+        const bendAllowed = sec.hook_peer_allowed!(isLoopback, hasForwarded);
+        expect(tsAllowed, JSON.stringify({ isLoopback, hasForwarded })).toBe(bendAllowed);
+      }
+
+    // 4. automations.bend: schedule_health_trips, schedule_idle_hibernates, command_only_notifies, quiet_hours_defers
+    for (const isFailed of bools)
+      for (const prev of [0, 1, 3, 4, 5]) {
+        const outcome = isFailed ? ('failed' as const) : ('sent' as const);
+        const tsTrips = nextScheduleHealth(prev, outcome, 5).tripHealthGate;
+        const bendTrips = auto.schedule_health_trips!(isFailed, prev, 5);
+        expect(tsTrips, JSON.stringify({ isFailed, prev })).toBe(bendTrips);
+      }
+
+    for (const runsReached of bools)
+      for (const idleElapsed of bools) {
+        const tsHib = shouldHibernateIdle({
+          idleRuns: runsReached ? 14 : 3,
+          lastHumanAt: 0,
+          now: idleElapsed ? 8 * 86_400_000 : 2 * 86_400_000,
+        });
+        const bendHib = auto.schedule_idle_hibernates!(runsReached, idleElapsed);
+        expect(tsHib, JSON.stringify({ runsReached, idleElapsed })).toBe(bendHib);
+      }
+
+    const cmdCases = [
+      ['passed', 'CmdPassed'],
+      ['news', 'CmdNews'],
+      ['changed', 'CmdChanged'],
+      ['failed', 'CmdFailed'],
+    ] as const;
+    for (const [status, tag] of cmdCases) {
+      expect(commandOnlyAlertKind(status) !== undefined, status).toBe(auto.command_only_notifies!({ $: tag }));
+    }
+
+    const quietCfg = { enabled: true, startHour: 22, endHour: 7, timeZone: 'UTC' };
+    for (const inQuiet of bools)
+      for (const isUrgent of bools) {
+        const nowMs = inQuiet ? Date.UTC(2026, 0, 1, 23, 0, 0) : Date.UTC(2026, 0, 1, 12, 0, 0);
+        const kind = isUrgent ? ('approval' as const) : ('done' as const);
+        expect(quietHoursDefers(kind, quietCfg, nowMs), JSON.stringify({ inQuiet, isUrgent })).toBe(
+          auto.quiet_hours_defers!(inQuiet, isUrgent),
+        );
+      }
   });
 });

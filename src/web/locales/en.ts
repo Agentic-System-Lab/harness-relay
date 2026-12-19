@@ -1143,6 +1143,8 @@ export const en: Messages = {
       checks: 'Back to you: team checks still fail after automatic fixes; waiting for you to fix or skip.',
       'task-review': 'Done, waiting for your review: if the result looks right, approve it and the project goes on.',
       budget: 'Back to you: a soft budget limit was reached; raise or clear it in settings to continue.',
+      health: 'Back to you: this automation paused after repeated failures; inspect the error and re-enable it.',
+      idle: 'Back to you: this automation hibernated after being idle; re-enable the schedule to resume.',
     },
     decideIn: (action: string, task: string) => `${action}: ${task}`,
     wakeTag: (attempt, of) => `Relay, for project messages ${attempt}/${of}`,
@@ -1944,7 +1946,7 @@ export const en: Messages = {
     enabled: 'Suggest topics to explore from my chats',
     autoExplore: "Explore without asking, and tell me when it's done",
     autoExploreHint:
-      'Each new suggestion opens a chat at once, with a team the lead member designs, on Approve for me: it may change files, but its changes stay in a worktree of its own until you apply them; anything beyond its permission is reviewed by the lead member first, and only what may not be safe is asked of you.',
+      'Each new suggestion opens an unattended chat at once, with a team the lead member designs: it may edit files only inside its own isolated worktree until you apply them, and anything beyond its permission is refused automatically without Approve for me.',
     outside: 'Also read my own sessions with these programs outside Harness Relay',
     outsideHint:
       "Only what you typed in Claude Code, Codex and the other members' programs yourself: not their replies, the commands they ran or your files; anything that looks like a key, token or password is blanked first. Sessions Harness Relay ran are left out, and so are older ones it cannot tell apart from them. Read from:",
@@ -3217,7 +3219,11 @@ export const en: Messages = {
           ? 'A task is done and waits for your review'
           : reason === 'budget'
             ? 'A budget limit was reached and the chat was handed back to you'
-            : 'The team reached a limit and handed the chat back to you',
+            : reason === 'health'
+              ? 'An automation paused after repeated failures and was handed back to you'
+              : reason === 'idle'
+                ? 'An automation hibernated after being idle and was handed back to you'
+                : 'The team reached a limit and handed the chat back to you',
       adjustments: () => 'The lead member suggested task adjustments',
       auth: (agent) =>
         agent ? `${agent} sign-in expired — open Settings to sign in again` : 'A CLI sign-in expired — open Settings to sign in again',

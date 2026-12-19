@@ -49,9 +49,11 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 83 takes away: its columns, which cannot be added twice. */
-const UNDO_SCHEMA_83 =
-  'ALTER TABLE task_messages DROP COLUMN from_unattended; ALTER TABLE task_messages DROP COLUMN from_refuse_approvals;';
+/** What a rewind to before schema 84 takes away: its columns and indexes, which cannot be added twice. */
+const UNDO_SCHEMA_84 =
+  'DROP INDEX IF EXISTS messages_autonomous_created; DROP INDEX IF EXISTS messages_schedule_created; ALTER TABLE messages DROP COLUMN autonomous; ALTER TABLE schedules DROP COLUMN consecutive_failures; ALTER TABLE schedules DROP COLUMN idle_runs;';
+/** What a rewind to before schema 83 takes away: its columns, and what came after (84), which cannot be added twice. */
+const UNDO_SCHEMA_83 = `${UNDO_SCHEMA_84} ALTER TABLE task_messages DROP COLUMN from_unattended; ALTER TABLE task_messages DROP COLUMN from_refuse_approvals;`;
 /** What a rewind to before schema 82 takes away: its column, and what came after (83), which cannot be added twice. */
 const UNDO_SCHEMA_82 = `${UNDO_SCHEMA_83} ALTER TABLE conversation_agents DROP COLUMN follows_lead;`;
 /** What a rewind to before schema 81 takes away: its column, and what came after (82), which cannot be added twice. */
@@ -4320,6 +4322,7 @@ describe('Store schedules', () => {
       totalTokens: 1250,
       costReportedReplies: 1,
       costUnreportedReplies: 0,
+      unmeteredReplies: 0,
     });
 
     // New budget columns & schedule_id round-trip cleanly after migration
@@ -4346,6 +4349,7 @@ describe('Store schedules', () => {
       totalTokens: 500,
       costReportedReplies: 1,
       costUnreportedReplies: 0,
+      unmeteredReplies: 0,
     });
   });
 
@@ -4534,6 +4538,94 @@ describe('Store schedules', () => {
       senderPermissions: ['edit'],
       unattended: 'sched-src',
       refuseApprovals: true,
+    });
+  });
+
+  it('migrates schema 83 to 84 and persists messages.autonomous, schedules.consecutive_failures, schedules.idle_runs, and autonomousUsage()', () => {
+    const store = new Store(db);
+    const conv: Conversation = {
+      id: 'c84',
+      title: 'Schema 84 Chat',
+      createdAt: 1000,
+      updatedAt: 1000,
+      agents: [{ id: 'a1', name: 'Alice', provider: 'claude', role: '' }],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: dir },
+    };
+    store.create(conv);
+
+    db.exec(`${UNDO_SCHEMA_84} PRAGMA user_version = 83;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(83);
+
+    const upgraded = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(84);
+
+    const live = upgraded.get('c84')!;
+    live.schedule = {
+      text: 'digest',
+      repeat: { kind: 'daily', time: '09:00' },
+      timeZone: 'UTC',
+      lang: 'en',
+      enabled: true,
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: false,
+      updatedAt: 1000,
+      consecutiveFailures: 3,
+      idleRuns: 9,
+    };
+    upgraded.saveSchedule(live);
+    const now = 10_000_000;
+    const autoMsg: ChatMessage = {
+      id: 'm-auto',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Alice',
+      provider: 'claude',
+      createdAt: now - 1000,
+      status: 'done',
+      parts: [{ type: 'text', text: 'auto' }],
+      meta: { costUsd: 1.25 },
+      autonomous: true,
+    };
+    const humanMsg: ChatMessage = {
+      id: 'm-human',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Alice',
+      provider: 'claude',
+      createdAt: now - 500,
+      status: 'done',
+      parts: [{ type: 'text', text: 'human' }],
+      meta: { costUsd: 50 },
+    };
+    const unmeteredAutoMsg: ChatMessage = {
+      id: 'm-unmetered',
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Alice',
+      provider: 'claude',
+      createdAt: now - 200,
+      status: 'done',
+      parts: [{ type: 'text', text: 'ollama' }],
+      autonomous: true,
+    };
+    live.messages.push(autoMsg, humanMsg, unmeteredAutoMsg);
+    upgraded.saveMessage(live.id, autoMsg, true);
+    upgraded.saveMessage(live.id, humanMsg, true);
+    upgraded.saveMessage(live.id, unmeteredAutoMsg, true);
+
+    const reloaded = new Store(reopen());
+    const c = reloaded.get('c84')!;
+    expect(c.schedule?.consecutiveFailures).toBe(3);
+    expect(c.schedule?.idleRuns).toBe(9);
+    expect(c.messages.find((m) => m.id === 'm-auto')?.autonomous).toBe(true);
+    expect(c.messages.find((m) => m.id === 'm-human')?.autonomous).toBeUndefined();
+    expect(reloaded.autonomousUsage('c84', now - 86_400_000)).toEqual({
+      costUsd: 1.25,
+      totalTokens: 0,
+      costReportedReplies: 1,
+      costUnreportedReplies: 1,
+      unmeteredReplies: 1,
     });
   });
 });

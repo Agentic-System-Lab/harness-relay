@@ -369,23 +369,51 @@ def allow_read_only_command(
     case _ _ _ _:
       False{}
 
-# Unattended turn permission clamp (`effectiveTurnPermission()` in src/shared/types.ts):
-# an unattended run NEVER executes with unsandboxed `Full{}` access; `Full{}` degrades to `Edit{}`
-# (or `ReadOnly{}` when edit mode is refused in the conversation's folder).
-def unattended_turn_permission(member_perm: Permission, unattended: Bool, edit_allowed: Bool) -> Permission:
-  match member_perm unattended:
-    case Full{} True{}:
-      match edit_allowed:
-        case True{}:
-          Edit{}
-        case False{}:
-          ReadOnly{}
-    case ReadOnly{} _:
+# Unattended & forced read-only turn permission clamp (`effectiveTurnPermission()` in src/shared/types.ts):
+# - When `forced_read_only == True{}`, ALWAYS returns `ReadOnly{}` regardless of conversation permission
+#   (even after switching to `Full{}` clears per-member caps).
+# - An unattended/autonomous run NEVER executes with unsandboxed `Full{}` access; `Full{}` degrades to
+#   `Edit{}` (or `ReadOnly{}` when edit mode is refused in the conversation's folder).
+def effective_turn_permission(
+  member_perm: Permission,
+  unattended: Bool,
+  edit_allowed: Bool,
+  forced_read_only: Bool
+) -> Permission:
+  match member_perm unattended edit_allowed forced_read_only:
+    case _ _ _ True{}:
       ReadOnly{}
-    case Edit{} _:
+    case Full{} True{} True{} False{}:
       Edit{}
-    case Full{} False{}:
+    case Full{} True{} False{} False{}:
+      ReadOnly{}
+    case ReadOnly{} _ _ False{}:
+      ReadOnly{}
+    case Edit{} _ _ False{}:
+      Edit{}
+    case Full{} False{} _ False{}:
       Full{}
+
+def unattended_turn_permission(member_perm: Permission, unattended: Bool, edit_allowed: Bool) -> Permission:
+  effective_turn_permission(member_perm, unattended, edit_allowed, False{})
+
+# Unified unattended/autonomous run predicate (`Orchestrator.isAutonomousRun()`):
+# ANY autonomous run (auto-exploration, teammate !byUser project wake, auto-fix, job wake, or schedule)
+# is enforced as unattended (never unsandboxed Full, never Approve-for-me, never always-allow bypass).
+def is_unattended_run(autonomous: Bool, unattended: Bool, refuse_approvals: Bool, auto_fix: Bool) -> Bool:
+  Bool.or(autonomous, Bool.or(unattended, Bool.or(refuse_approvals, auto_fix)))
+
+# Whether conversation-wide `conv.allowRules` may auto-approve a request (`allowRuleApplies()` in src/shared/types.ts):
+# NEVER applies during unattended/autonomous turns (`unattended == True{}`) OR forced read-only turns
+# (`forced_read_only == True{}`), even if the member inherits conv rules.
+def allow_rule_applies(unattended: Bool, forced_read_only: Bool, conv_perm: Permission, member_perm: MemberPerm) -> Bool:
+  match unattended forced_read_only:
+    case True{} _:
+      False{}
+    case False{} True{}:
+      False{}
+    case False{} False{}:
+      member_inherits_conv_allow_rules(conv_perm, member_perm)
 
 # Gateway tool call decision (`gatewayDecision()` in src/server/gateway.ts):
 # `GwSend` -> `GwOutbox`; `GwRead` -> `GwRun`; `GwAct` -> `GwRun` ONLY when `Full{}` AND attended

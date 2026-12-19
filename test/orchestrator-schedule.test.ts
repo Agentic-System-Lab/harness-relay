@@ -198,7 +198,7 @@ describe('schedules', () => {
       { type: 'approval' }
     >[];
 
-  it('refuses approvals in the runs it starts, except what the chat always allows, unless the schedule says to ask', async () => {
+  it('refuses approvals in unattended runs even when the chat has always-allow rules, unless the schedule asks', async () => {
     const conv = solo();
     schedule(conv, { text: 'please install' });
     now = T0 + HOUR;
@@ -211,18 +211,20 @@ describe('schedules', () => {
       note: 'Refused automatically: nobody may be watching an automation run',
     });
 
-    // What the user always allows in this chat goes through.
+    // Existing conversation always-allow rules MUST NOT auto-approve unattended runs.
     conv.allowRules = [{ kind: 'command', key: 'npm install' }];
     store.saveMeta(conv);
     schedule(conv, { text: 'please install', nextRunAt: T0 + 2 * HOUR });
     now = T0 + 2 * HOUR;
     await scheduler().tick();
     await finish(conv.id);
-    expect(textOf(agentMessages(conv).at(-1)!)).toBe('Alice installed');
-    expect(approvalParts(conv)[1]).toMatchObject({ status: 'allowed', auto: true });
-    conv.allowRules = undefined;
-    store.saveMeta(conv);
+    expect(textOf(agentMessages(conv).at(-1)!)).toMatch(/^Alice skipped \(This run was started by a schedule and nobody may be watching/);
+    expect(approvalParts(conv)[1]).toMatchObject({
+      status: 'denied',
+      note: 'Refused automatically: nobody may be watching an automation run',
+    });
 
+    // With `approvals: 'ask'`, always-allow rules still do not auto-bypass unattended runs: waits explicitly for the human.
     schedule(conv, { text: 'please install', approvals: 'ask', nextRunAt: T0 + 3 * HOUR });
     now = T0 + 3 * HOUR;
     await scheduler().tick();
@@ -232,7 +234,15 @@ describe('schedules', () => {
     await finish(conv.id);
     expect(textOf(agentMessages(conv).at(-1)!)).toBe('Alice installed');
 
-    // A run the user starts asks as usual.
+    // Interactive user runs still honor conversation always-allow rules.
+    await orchestrator.send(conv.id, 'please install');
+    await finish(conv.id);
+    expect(textOf(agentMessages(conv).at(-1)!)).toBe('Alice installed');
+    expect(approvalParts(conv).at(-1)).toMatchObject({ status: 'allowed', auto: true });
+
+    // Without allow rules, a run the user starts asks as usual.
+    conv.allowRules = undefined;
+    store.saveMeta(conv);
     await orchestrator.send(conv.id, 'please install');
     await vi.waitFor(() => expect(orchestrator.isWaiting(conv.id)).toBe(true));
     orchestrator.stop(conv.id);

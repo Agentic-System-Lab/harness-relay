@@ -1,5 +1,5 @@
 import type { Conversation, ConversationSchedule, ScheduleResult, ScheduleTrigger, ScheduleWatch, WatchState } from '../shared/types';
-import { eventFromPayload, nextRun, triggerKey, watchOf, type EventFrom } from '../shared/schedule';
+import { eventFromPayload, nextRun, nextScheduleHealth, triggerKey, watchOf, type EventFrom } from '../shared/schedule';
 import { DURABLE_LIMITS } from '../shared/durable';
 import { HttpError } from './errors';
 import { t, withLang } from './i18n';
@@ -463,19 +463,31 @@ export class Scheduler {
       // automation was saved meanwhile and still waits for the same source.
       const current = conv.schedule;
       if (!current || current.repeat.kind !== 'event' || !current.repeat.triggers.some((tr) => triggerKey(tr) === key)) return;
-      const { lastError: _error, lastChatId: _chat, ...rest } = current;
+      const { lastError: _error, lastChatId: _chat, consecutiveFailures: _cf, idleRuns: _ir, ...rest } = current;
+      const health = nextScheduleHealth(current.consecutiveFailures ?? 0, sent.result);
+      const nextIdleRuns =
+        sent.result === 'sent' || sent.result === 'queued' || sent.result === 'ran' || sent.result === 'noted'
+          ? (current.idleRuns ?? 0) + 1
+          : (current.idleRuns ?? 0);
       // The run it started, when it writes in the folder, locks it: the next check sees the count change.
       conv.schedule = {
         ...rest,
+        enabled: health.tripHealthGate ? false : rest.enabled,
         watches: withWatch(current, seen),
         lastRunAt: now,
         lastResult: sent.result,
+        ...(health.consecutiveFailures ? { consecutiveFailures: health.consecutiveFailures } : {}),
+        ...(nextIdleRuns ? { idleRuns: nextIdleRuns } : {}),
         ...('reason' in sent && sent.reason ? { lastError: sent.reason } : {}),
         ...(sent.result === 'sent' && sent.chatId ? { lastChatId: sent.chatId } : {}),
       };
       this.store.saveSchedule(conv);
       this.orchestrator.emitConversation(conv);
-      if (sent.result === 'failed') this.orchestrator.systemNote(conv, t().watchFailedNote(sent.reason.replace(/[.。]\s*$/, '')));
+      if (health.tripHealthGate) {
+        this.orchestrator.handBackScheduleHealth(conv, health.consecutiveFailures);
+      } else if (sent.result === 'failed') {
+        this.orchestrator.systemNote(conv, t().watchFailedNote(sent.reason.replace(/[.。]\s*$/, '')));
+      }
     });
   }
 
@@ -529,30 +541,42 @@ export class Scheduler {
       this.retrying.delete(convId);
       // Changed or removed while it was being sent: the new one keeps its own times.
       if (conv.schedule !== s) return;
-      this.record(conv, s, due, now, outcome);
-      // A tracking schedule's run that could not start is tried again too.
-      if (outcome.result === 'failed' && s.goal) this.orchestrator.retryTracked(conv, retry?.due ?? due, (retry?.attempt ?? 0) + 1, now);
+      const tripped = this.record(conv, s, due, now, outcome);
+      // A tracking schedule's run that could not start is tried again too, unless the health gate tripped.
+      if (outcome.result === 'failed' && s.goal && !tripped)
+        this.orchestrator.retryTracked(conv, retry?.due ?? due, (retry?.attempt ?? 0) + 1, now);
     });
   }
 
-  private record(conv: Conversation, s: ConversationSchedule, due: number, now: number, outcome: Outcome): void {
-    const { nextRunAt: _done, lastError: _error, lastChatId: _chat, ...rest } = s;
-    const next = s.repeat.kind === 'once' ? undefined : nextRun(s, Math.max(now, due));
+  private record(conv: Conversation, s: ConversationSchedule, due: number, now: number, outcome: Outcome): boolean {
+    const { nextRunAt: _done, lastError: _error, lastChatId: _chat, consecutiveFailures: _cf, idleRuns: _ir, ...rest } = s;
+    const health = nextScheduleHealth(s.consecutiveFailures ?? 0, outcome.result);
+    const nextIdleRuns =
+      outcome.result === 'sent' || outcome.result === 'queued' || outcome.result === 'ran' || outcome.result === 'noted'
+        ? (s.idleRuns ?? 0) + 1
+        : (s.idleRuns ?? 0);
+    const next = s.repeat.kind === 'once' || health.tripHealthGate ? undefined : nextRun(s, Math.max(now, due));
     // A retry is used up by the time it came due for, whatever happened then.
     const { retry: _retry, ...tracking } = s.tracking ?? { status: 'working', notes: [] };
     conv.schedule = {
       ...rest,
       ...(s.tracking ? { tracking } : {}),
-      // A one-time schedule is done; it stays, switched off, to be set again.
-      enabled: next !== undefined && s.enabled,
+      // A one-time schedule is done, or health gate tripped on consecutive failures: switched off.
+      enabled: !health.tripHealthGate && next !== undefined && s.enabled,
       ...(next !== undefined ? { nextRunAt: next } : {}),
       lastRunAt: due,
       lastResult: outcome.result,
+      ...(health.consecutiveFailures ? { consecutiveFailures: health.consecutiveFailures } : {}),
+      ...(nextIdleRuns ? { idleRuns: nextIdleRuns } : {}),
       ...(outcome.reason ? { lastError: outcome.reason } : {}),
       ...(outcome.chatId ? { lastChatId: outcome.chatId } : {}),
     };
     this.store.saveSchedule(conv);
     this.orchestrator.emitConversation(conv);
+    if (health.tripHealthGate) {
+      this.orchestrator.handBackScheduleHealth(conv, health.consecutiveFailures);
+      return true;
+    }
     const when = scheduleTime(due, s);
     // The note ends the sentence itself.
     const why = (outcome.reason ?? '').replace(/[.。]\s*$/, '');
@@ -560,5 +584,6 @@ export class Scheduler {
     else if (outcome.result === 'missed') this.orchestrator.systemNote(conv, t().scheduleMissedNote(when));
     else if (outcome.result === 'failed' && !outcome.noted)
       this.orchestrator.systemNote(conv, t().scheduleFailedNote(when, outcome.reason ?? ''));
+    return false;
   }
 }

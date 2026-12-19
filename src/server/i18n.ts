@@ -690,7 +690,7 @@ const zhTW = {
     unparsable: '首席成員的回覆裡沒有 JSON 格式的提議。',
     chatNote: (why: string) => `首席成員從你的對話裡看到你可能想進一步了解這件事，所以提議探索：${why}`,
     autoNote:
-      '你在「設定 → 成員 → 首席成員」開了「不先問我，直接探索」：這個對話不經詢問就開始了，權限是「替我核准」。團隊在自己的 worktree（資料夾的副本）裡工作，修改要等你按「套用到資料夾」才會寫進資料夾；超出權限的動作會先交給首席成員審查，它認為安全的直接放行，只有可能不安全的才問你，推送與發佈一律問你。',
+      '你在「設定 → 成員 → 首席成員」開了「不先問我，直接探索」：這個對話不經詢問就開始了。團隊在自己的 worktree（資料夾的副本）裡工作，修改要等你按「套用到資料夾」才會寫進資料夾；無人值守期間不會使用「替我核准」或「一律允許」，需要你核准的事都會先拒絕。',
     autoNoteReadOnly:
       '你在「設定 → 成員 → 首席成員」開了「不先問我，直接探索」：這個對話不經詢問就開始了。它沒有可以修改檔案的專屬資料夾，所以以唯讀執行，需要你核准的事都會被拒絕。',
     pushTitle: (n: number) => (n === 1 ? '有一個主題可以探索' : `有 ${n} 個主題可以探索`),
@@ -715,9 +715,21 @@ const zhTW = {
     answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
     blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
     handback: (_agent?: string, reason?: HandBackReason): string =>
-      reason === 'task-review' ? '任務完成了，等你審核' : reason === 'budget' ? '已達預算上限，交還給你' : '團隊到了上限，交還給你',
+      reason === 'task-review'
+        ? '任務完成了，等你審核'
+        : reason === 'budget'
+          ? '已達預算上限，交還給你'
+          : reason === 'health'
+            ? '自動任務連續失敗已暫停，交還給你'
+            : reason === 'idle'
+              ? '自動任務久未互動已休眠，交還給你'
+              : '團隊到了上限，交還給你',
     adjustments: (_agent?: string) => '首席成員建議調整任務',
     auth: (agent?: string) => (agent ? `${agent} 的登入已過期，請前往設定重新登入` : '有 CLI 帳號的登入已過期，請前往設定重新登入'),
+    commandOnlyNews: (name: string) => `固定指令「${name}」發現新結果`,
+    commandOnlyChanged: (name: string) => `固定指令「${name}」內容已變更，需要你重新確認`,
+    commandOnlyFailed: (name: string) => `固定指令「${name}」執行失敗`,
+    batchTitle: (n: number) => `${n} 則新通知`,
     reminder: '提醒：還在等你回答',
     testTitle: 'Harness Relay',
     testBody: '通知已開啟：成員回覆完或需要你的時候，會在這裡通知你。',
@@ -1088,12 +1100,19 @@ const zhTW = {
   noChanges: '這則訊息沒有檔案修改',
   budgetReached: (hit: BudgetCheckHit) => {
     const scope = hit.scope === 'conversation' ? '這段對話' : hit.scope === 'project' ? '這個專案' : '這個自動任務';
+    if (hit.metric === 'unmeteredTurns') {
+      const detail = `${hit.used.toLocaleString('zh-TW')} / ${hit.limit.toLocaleString('zh-TW')} 次未計量回覆`;
+      return `${scope}在過去 24 小時內已達自主安全網的未計量回覆上限（${detail}），團隊先停在這裡交還給你。請確認模型用量回報或直接回覆以繼續。`;
+    }
     const detail =
       hit.metric === 'costUsd'
         ? `$${hit.used.toFixed(2)} / $${hit.limit.toFixed(2)} USD`
         : `${hit.used.toLocaleString('zh-TW')} / ${hit.limit.toLocaleString('zh-TW')} tokens`;
     return `${scope}已達軟預算上限（${detail}），團隊先停在這裡交還給你。請到設定調高或移除預算上限後再繼續。`;
   },
+  scheduleHealthPaused: (failures: number) => `自動任務連續失敗 ${failures} 次，健康閘已自動暫停排程並交還給你。請檢查錯誤後重新開啟排程。`,
+  scheduleIdleHibernated: (runs: number, days: number) =>
+    `自動任務已連續無人值守執行 ${runs} 次且超過 ${days} 天沒有你的互動，已自動休眠並交還給你。重新開啟排程即可恢復。`,
   relayLimit: (hops: number) => `已達接力上限（${hops} 棒），交還給你。可按「讓團隊繼續」接著做。`,
 
   // Team checks
@@ -2637,7 +2656,7 @@ const en: ServerMessages = {
     chatNote: (why: string) =>
       `The lead member saw in your chats that you may want to know more about this, so it suggested exploring it: ${why}`,
     autoNote:
-      'You turned on "Explore without asking" in Settings → Members → Lead member: this chat started without asking you, on Approve for me. Its team works in a worktree of its own (a copy of the folder): its changes reach the folder when you apply them ("Apply to folder"). Anything beyond its permission is reviewed by the lead member first, which lets through what it finds safe and asks you only about what may not be; pushing and publishing are always asked.',
+      'You turned on "Explore without asking" in Settings → Members → Lead member: this chat started without asking you. Its team works in a worktree of its own (a copy of the folder): its changes reach the folder when you apply them ("Apply to folder"). Unattended runs never use Approve for me or always-allow rules, so anything needing your approval is refused automatically.',
     autoNoteReadOnly:
       'You turned on "Explore without asking" in Settings → Members → Lead member: this chat started without asking you. It has no folder of its own where it may change files, so it runs read-only, and anything that would need your approval is refused.',
     pushTitle: (n: number) => (n === 1 ? 'Something to explore' : `${n} things to explore`),
@@ -2666,10 +2685,18 @@ const en: ServerMessages = {
         ? 'A task is done and waits for your review'
         : reason === 'budget'
           ? 'A budget limit was reached and the chat was handed back to you'
-          : 'The team reached a limit and handed the chat back to you',
+          : reason === 'health'
+            ? 'An automation paused after repeated failures and was handed back to you'
+            : reason === 'idle'
+              ? 'An automation hibernated after being idle and was handed back to you'
+              : 'The team reached a limit and handed the chat back to you',
     adjustments: (_agent?: string) => 'The lead member suggested task adjustments',
     auth: (agent?: string) =>
       agent ? `${agent} sign-in expired — open Settings to sign in again` : 'A CLI sign-in expired — open Settings to sign in again',
+    commandOnlyNews: (name: string) => `Fixed command "${name}" found something new`,
+    commandOnlyChanged: (name: string) => `Fixed command "${name}" changed and needs your approval`,
+    commandOnlyFailed: (name: string) => `Fixed command "${name}" failed`,
+    batchTitle: (n: number) => `${n} new notifications`,
     reminder: 'Reminder: still waiting for your answer',
     testTitle: 'Harness Relay',
     testBody: "Notifications are on: you'll be told here when a member finishes or needs you.",
@@ -3051,12 +3078,20 @@ const en: ServerMessages = {
   noChanges: 'This message changed no files',
   budgetReached: (hit: BudgetCheckHit) => {
     const scope = hit.scope === 'conversation' ? 'This conversation' : hit.scope === 'project' ? 'This project' : 'This automation';
+    if (hit.metric === 'unmeteredTurns') {
+      const detail = `${hit.used.toLocaleString('en-US')} / ${hit.limit.toLocaleString('en-US')} unmetered replies`;
+      return `${scope} reached its 24-hour autonomous safety cap for unmetered replies (${detail}). The team paused and handed the chat back to you — check model usage reporting or reply to continue.`;
+    }
     const detail =
       hit.metric === 'costUsd'
         ? `$${hit.used.toFixed(2)} / $${hit.limit.toFixed(2)} USD`
         : `${hit.used.toLocaleString('en-US')} / ${hit.limit.toLocaleString('en-US')} tokens`;
     return `${scope} reached its soft budget limit (${detail}). The team paused and handed the chat back to you — raise or remove the budget limit in settings to continue.`;
   },
+  scheduleHealthPaused: (failures: number) =>
+    `This automation paused automatically after ${failures} consecutive failures and handed the chat back to you. Inspect the error and re-enable the schedule to resume.`,
+  scheduleIdleHibernated: (runs: number, days: number) =>
+    `This automation hibernated automatically after ${runs} unattended runs with no human interaction for ${days} days. Re-enable the schedule to resume.`,
   relayLimit: (hops) => `Reached the relay limit (${hops} hand-offs); back to you. Press "Let the team continue" to keep going.`,
 
   checksTooManyFiles: (max) =>

@@ -170,14 +170,43 @@ export function effectiveMemberPermission(convPermission: Permission, memberPerm
 }
 
 /**
- * Effective file-system permission for a turn once unattended status is applied: an unattended run
- * (an automation or unattended job wake) NEVER runs with unsandboxed `'full'` access; `'full'` is
- * capped to `'edit'` (or `'read-only'` when edit mode is refused in the conversation's folder).
+ * Effective file-system permission for a turn once unattended status and turn-level forced read-only
+ * are applied:
+ * - When `forcedReadOnly` is true (e.g., silent read-only drafts/passes even on a `'full'` conversation
+ *   whose per-member caps were cleared on switch to `'full'`), ALWAYS enforces `'read-only'`.
+ * - An unattended/autonomous run NEVER runs with unsandboxed `'full'` access; `'full'` is capped to
+ *   `'edit'` (or `'read-only'` when edit mode is refused in the conversation's folder).
  * Mirrors `unattended_turn_permission` in `bend/permissions.bend`.
  */
-export function effectiveTurnPermission(memberPermission: Permission, unattended: boolean, editAllowed = true): Permission {
+export function effectiveTurnPermission(
+  memberPermission: Permission,
+  unattended: boolean,
+  editAllowed = true,
+  forcedReadOnly = false,
+): Permission {
+  if (forcedReadOnly) return 'read-only';
   if (!unattended || memberPermission !== 'full') return memberPermission;
   return editAllowed ? 'edit' : 'read-only';
+}
+
+/**
+ * Whether conversation-wide `conv.allowRules` ("always allow in this conversation") may auto-approve
+ * a request during a turn.
+ * - NEVER applies during unattended/autonomous turns (`unattended === true`), so pre-existing
+ *   interactive always-allow rules cannot silently bypass unattended refusal or human-in-the-loop ask.
+ * - NEVER applies during a turn with `forcedReadOnly === true`, so conversation-wide edit/full allow
+ *   rules cannot bypass a turn-level forced read-only pass (even after member caps were cleared).
+ * - Otherwise follows `memberInheritsConvAllowRules()` (capped members never inherit conv rules).
+ * Mirrors `allow_rule_applies` in `bend/permissions.bend`.
+ */
+export function allowRuleApplies(
+  convPermission: Permission,
+  memberPermission: Permission | undefined,
+  unattended: boolean,
+  forcedReadOnly = false,
+): boolean {
+  if (unattended || forcedReadOnly) return false;
+  return memberInheritsConvAllowRules(convPermission, memberPermission);
 }
 
 /**
@@ -382,12 +411,17 @@ export const AGENT_LIMITS: Partial<Record<Provider, AgentLimitSpec>> = {
   opencode: { key: 'steps', min: 1, max: 10_000, integer: true },
 };
 
-/** Soft spending limit on cumulative USD cost and/or total tokens (input + output). */
+/** Soft spending limit on cumulative USD cost, total tokens (input + output), and/or unmetered turns. */
 export interface BudgetLimit {
   /** Maximum cumulative cost in US dollars (soft cap checked before each turn/retry/run). */
   maxCostUsd?: number;
   /** Maximum cumulative total tokens (input + output, soft cap checked before each turn/retry/run). */
   maxTokens?: number;
+  /**
+   * Maximum number of unmetered agent replies (reporting neither USD cost nor tokens, e.g. custom
+   * endpoints / local Ollama adapters that omit usage) before stopping fail-closed.
+   */
+  maxUnmeteredTurns?: number;
 }
 
 /** Bounds for a soft budget limit (`validateBudget()`). */
@@ -396,12 +430,14 @@ export const BUDGET_LIMITS = {
   maxCostUsd: 100_000,
   minTokens: 1_000,
   maxTokens: 10_000_000_000,
+  minUnmeteredTurns: 1,
+  maxUnmeteredTurns: 10_000,
 } as const;
 
 export type BudgetScope = 'conversation' | 'project' | 'schedule';
-export type BudgetMetric = 'costUsd' | 'tokens';
+export type BudgetMetric = 'costUsd' | 'tokens' | 'unmeteredTurns';
 
-/** Cumulative recorded usage for one scope, plus USD coverage counts across agent replies. */
+/** Cumulative recorded usage for one scope, plus USD/token metering coverage counts across agent replies. */
 export interface BudgetUsage {
   costUsd: number;
   totalTokens: number;
@@ -409,6 +445,8 @@ export interface BudgetUsage {
   costReportedReplies: number;
   /** Agent replies that did not report a USD cost (e.g., Cursor, Muse, or custom endpoints). */
   costUnreportedReplies: number;
+  /** Agent replies that reported neither a positive USD cost nor positive input/output tokens. */
+  unmeteredReplies?: number;
 }
 
 /** Which scope and limit was reached or exceeded. */
@@ -425,6 +463,8 @@ export interface BudgetStatus {
   limit: BudgetLimit;
   usage: BudgetUsage;
   exceeded?: BudgetCheckHit;
+  /** True when this status represents the rolling-24h autonomous safety net rather than an explicit user cap. */
+  safetyNet?: true;
 }
 
 /** Whether `v` is a value `spec` takes. */
@@ -2048,7 +2088,17 @@ export interface AuthSessionView {
  * for `checks`): the chat needs the user until then (`ConversationSummary.handedBack`, the alert `handback`),
  * and nothing Harness Relay sends by itself starts it meanwhile (`relayMade()` in `src/shared/handBack.ts`).
  */
-export const HAND_BACK_REASONS = ['relay', 'job-wakes', 'checks', 'task-wakes', 'task-permission', 'task-review', 'budget'] as const;
+export const HAND_BACK_REASONS = [
+  'relay',
+  'job-wakes',
+  'checks',
+  'task-wakes',
+  'task-permission',
+  'task-review',
+  'budget',
+  'health',
+  'idle',
+] as const;
 export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
 
 /**
@@ -2183,8 +2233,9 @@ export interface SuggestionSettings {
   /** On by default (unless `RELAY_SUGGESTIONS=off`); off, no pass runs and nothing is read. */
   enabled: boolean;
   /**
-   * Explore each new suggestion at once, on Approve for me in a worktree of its own (read-only with no folder of
-   * its own: `Orchestrator.startExploration`), and tell the user when its reply is done. Off by default.
+   * Explore each new suggestion at once, in unattended mode (approvals refused, isolated worktree when a
+   * folder allows edits; read-only otherwise: `Orchestrator.startExploration`), and tell the user when its
+   * reply is done. Off by default.
    */
   autoExplore: boolean;
   /**
@@ -2255,14 +2306,26 @@ export const SUGGESTION_LIMITS = {
   kept: 300,
 } as const;
 
+/** Quiet hours for push notifications: defers non-urgent pushes until the window ends. */
+export interface QuietHours {
+  enabled: boolean;
+  /** Local hour (0–23) when quiet hours begin (inclusive). */
+  startHour: number;
+  /** Local hour (0–23) when quiet hours end (exclusive); may be smaller than `startHour` for overnight windows. */
+  endHour: number;
+  /** Optional IANA time zone (defaults to the server's local time zone). */
+  timeZone?: string;
+}
+
 /**
  * Which alerts a browser wants (Settings → Notifications): replies that ended (`done` and `error`),
- * what needs the user (`approval`, `confirm`, `answer`), and with a sound or without.
+ * what needs the user (`approval`, `confirm`, `answer`), with a sound or without, and optional quiet hours.
  */
 export interface AlertPrefs {
   done: boolean;
   needs: boolean;
   sound: boolean;
+  quietHours?: QuietHours;
 }
 
 /**
@@ -4136,6 +4199,8 @@ export interface ChatMessage {
   scheduled?: boolean;
   /** The automation (`ConversationSchedule.id`) whose run produced this agent reply, for cumulative schedule budgets. */
   scheduleId?: string;
+  /** Whether this agent reply was produced by an autonomous/unattended run (used for rolling 24h autonomous budget attribution). */
+  autonomous?: true;
   /**
    * A lead-written opening sent by Relay for an exploration or project task. Approval review keeps
    * its contents separate from instructions the user personally gave (`buildApprovalPrompt()`).
@@ -4339,7 +4404,17 @@ export const WATCH_LIMITS = {
 export type ScheduleResult = 'sent' | 'queued' | 'missed' | 'skipped' | 'failed' | 'ran' | 'noted';
 
 /** Longest scheduled message, and the longest interval in hours; `maxGoal`: the longest goal a schedule tracks. */
-export const SCHEDULE_LIMITS = { maxText: 4000, maxHours: 168, maxGoal: 2000 };
+export const SCHEDULE_LIMITS = {
+  maxText: 4000,
+  maxHours: 168,
+  maxGoal: 2000,
+  /** Consecutive failed runs before the automation health gate automatically pauses the schedule. */
+  maxConsecutiveFailures: 5,
+  /** Consecutive unattended runs without human interaction (together with `idleHibernateDays`) before idle hibernation pauses the schedule. */
+  idleHibernateRuns: 14,
+  /** Minimum elapsed days since the user last interacted with the chat before idle hibernation triggers. */
+  idleHibernateDays: 7,
+};
 
 /** Where a tracked goal stands: still being worked on, reached, or held up by something only the user can settle. */
 export type ProgressStatus = 'working' | 'done' | 'blocked';
@@ -4476,6 +4551,10 @@ export interface ConversationSchedule {
   skills?: SkillUse[];
   /** Optional cumulative soft spending limit across all runs triggered by this automation. */
   budget?: BudgetLimit;
+  /** Consecutive failed runs since the last successful run or user reset (health gate). */
+  consecutiveFailures?: number;
+  /** Consecutive unattended runs since the user last spoke in this chat or updated the schedule (idle hibernation). */
+  idleRuns?: number;
 }
 
 /** A moment's wall-clock date and time in a time zone (`zonedParts()`). */
@@ -4564,6 +4643,7 @@ export interface RunResume {
   refuseApprovals?: boolean;
   unattended?: string;
   autonomous?: boolean;
+  forcedReadOnly?: boolean;
   scheduledQueueOnly?: boolean;
   fixChecks?: string;
   autoFix?: number;
@@ -4614,8 +4694,8 @@ export interface DurableCheckpoint {
   resume?: RunResume;
   tracking?: TrackedRun;
   signalId?: string;
-  /** The team the lead agent designed answers once the run ends (`startConfirmed()`), keeping its unattended/autonomous flags. */
-  answerNext?: { refuseApprovals: boolean; unattended?: string; autonomous?: boolean };
+  /** The team the lead agent designed answers once the run ends (`startConfirmed()`), keeping its unattended/autonomous/read-only flags. */
+  answerNext?: { refuseApprovals: boolean; unattended?: string; autonomous?: boolean; forcedReadOnly?: boolean };
   /** The team checks' fix the run's end starts (`startAutoFix()`). */
   autoFixNext?: { messageId: string; agentId: string; attempt: number };
   /**

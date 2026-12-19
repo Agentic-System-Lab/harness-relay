@@ -22,7 +22,7 @@ export function roundUsd(v: number): number {
 
 /** An empty cumulative usage record. */
 export function emptyBudgetUsage(): BudgetUsage {
-  return { costUsd: 0, totalTokens: 0, costReportedReplies: 0, costUnreportedReplies: 0 };
+  return { costUsd: 0, totalTokens: 0, costReportedReplies: 0, costUnreportedReplies: 0, unmeteredReplies: 0 };
 }
 
 /** Add a turn's (or in-flight attempt's) usage to a cumulative total. */
@@ -37,11 +37,14 @@ export function addBudgetUsage(
   const outTok =
     typeof delta.outputTokens === 'number' && Number.isFinite(delta.outputTokens) && delta.outputTokens > 0 ? delta.outputTokens : 0;
   const totalTokens = base.totalTokens + inTok + outTok;
+  const hasTokens = inTok + outTok > 0;
+  const unmetered = (base.unmeteredReplies ?? 0) + (delta.countReply && !hasCost && !hasTokens ? 1 : 0);
   return {
     costUsd,
     totalTokens,
     costReportedReplies: base.costReportedReplies + (delta.countReply && hasCost ? 1 : 0),
     costUnreportedReplies: base.costUnreportedReplies + (delta.countReply && !hasCost ? 1 : 0),
+    unmeteredReplies: unmetered,
   };
 }
 
@@ -66,23 +69,42 @@ export function normalizeBudgetLimit(input: unknown): BudgetLimit | undefined {
   ) {
     out.maxTokens = raw.maxTokens;
   }
-  return out.maxCostUsd !== undefined || out.maxTokens !== undefined ? out : undefined;
+  if (
+    typeof raw.maxUnmeteredTurns === 'number' &&
+    Number.isInteger(raw.maxUnmeteredTurns) &&
+    raw.maxUnmeteredTurns >= BUDGET_LIMITS.minUnmeteredTurns &&
+    raw.maxUnmeteredTurns <= BUDGET_LIMITS.maxUnmeteredTurns
+  ) {
+    out.maxUnmeteredTurns = raw.maxUnmeteredTurns;
+  }
+  return out.maxCostUsd !== undefined || out.maxTokens !== undefined || out.maxUnmeteredTurns !== undefined ? out : undefined;
 }
 
+/** Rolling time window (24 hours) over which the default autonomous safety net is evaluated. */
+export const AUTONOMOUS_BUDGET_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 /**
- * Default soft budget safety net applied to autonomous/unattended runs (schedules, event/webhook
- * triggers, background job wakes, auto-fixes, agent project wakes, and their retries/resumes)
- * whenever no explicit conversation, project, or schedule budget cap is configured.
- * Interactive human-initiated chats without an explicit budget stay uncapped.
+ * Default rolling-24h soft budget safety net applied to ALL autonomous/unattended runs (schedules,
+ * event/webhook triggers, background job wakes, auto-fixes, auto-exploration, agent project wakes,
+ * and their retries/resumes) IN ADDITION TO any explicit conversation, project, or schedule caps.
+ *
+ * - Evaluated over a rolling 24-hour window of autonomous spend only (never freezing long-running
+ *   daily digests from lifetime spend, and never counting interactive human spend in project threads).
+ * - Never displaced by a larger explicit cap: even if a user sets a $500 explicit project cap, an
+ *   autonomous run still stops once its rolling-24h spend hits the autonomous safety net.
+ * - Includes `maxUnmeteredTurns` so adapters/custom endpoints (e.g. local Ollama) that omit both
+ *   USD cost and token counts still fail closed instead of running unbounded.
+ * - Interactive human-initiated chats without an explicit budget stay uncapped.
  */
 export const DEFAULT_AUTONOMOUS_BUDGET: Readonly<Required<BudgetLimit>> = {
   maxCostUsd: 20,
   maxTokens: 20_000_000,
+  maxUnmeteredTurns: 40,
 };
 
-/** Whether a budget limit configures at least one active cap (`maxCostUsd` or `maxTokens`). */
+/** Whether a budget limit configures at least one active cap (`maxCostUsd`, `maxTokens`, or `maxUnmeteredTurns`). */
 export function hasConfiguredBudget(limit: BudgetLimit | undefined): limit is BudgetLimit {
-  return Boolean(limit && (limit.maxCostUsd !== undefined || limit.maxTokens !== undefined));
+  return Boolean(limit && (limit.maxCostUsd !== undefined || limit.maxTokens !== undefined || limit.maxUnmeteredTurns !== undefined));
 }
 
 /** One scope entry in the budget hierarchy (Conversation -> Project -> Schedule). */
@@ -90,12 +112,14 @@ export interface BudgetScopeEntry {
   scope: BudgetScope;
   limit?: BudgetLimit;
   usage: BudgetUsage;
+  /** True for the rolling-24h autonomous safety net entry (distinguishes it from an explicit cap on the same scope). */
+  safetyNet?: true;
 }
 
 /**
  * Evaluate a single scope against its configured soft limit (or optional `fallback` cap when
  * unconfigured, e.g. `DEFAULT_AUTONOMOUS_BUDGET` for autonomous/unattended runs).
- * Cost (USD) is checked first, then total tokens (input + output).
+ * Cost (USD) is checked first, then total tokens (input + output), then unmetered agent turns.
  * Returns the first exceeded hit, or undefined when under budget or unconfigured with no fallback.
  */
 export function checkBudgetScope(
@@ -112,34 +136,40 @@ export function checkBudgetScope(
   if (effective.maxTokens !== undefined && usage.totalTokens >= effective.maxTokens) {
     return { scope, metric: 'tokens', used: usage.totalTokens, limit: effective.maxTokens };
   }
+  const unmetered = usage.unmeteredReplies ?? 0;
+  if (effective.maxUnmeteredTurns !== undefined && unmetered >= effective.maxUnmeteredTurns) {
+    return { scope, metric: 'unmeteredTurns', used: unmetered, limit: effective.maxUnmeteredTurns };
+  }
   return undefined;
 }
 
 export interface BudgetHierarchyOptions {
-  /** Autonomous/unattended execution: enforces `fallbackLimit` (default `DEFAULT_AUTONOMOUS_BUDGET`) when no scope configures an explicit cap. */
+  /**
+   * Autonomous/unattended execution: ALWAYS enforces `fallbackLimit` (default `DEFAULT_AUTONOMOUS_BUDGET`)
+   * against `fallbackUsage` IN ADDITION TO any explicit caps in `entries`, so a larger explicit cap
+   * can never displace or bypass the autonomous safety net.
+   */
   autonomous?: boolean;
-  /** Scope reported if the autonomous fallback cap is hit (defaults to `'conversation'`). */
+  /** Scope reported if the autonomous safety net is hit (defaults to `'conversation'`). */
   fallbackScope?: BudgetScope;
-  /** Cumulative usage compared against the autonomous fallback cap. */
+  /** Rolling-24h autonomous usage compared against the autonomous safety net. */
   fallbackUsage?: BudgetUsage;
-  /** Optional override for the autonomous fallback cap (defaults to `DEFAULT_AUTONOMOUS_BUDGET`). */
+  /** Optional override for the autonomous safety net cap (defaults to `DEFAULT_AUTONOMOUS_BUDGET`). */
   fallbackLimit?: BudgetLimit;
 }
 
 /**
- * Evaluate the full budget hierarchy in order (Conversation -> Project -> Schedule).
- * Stops and returns the first exceeded scope if ANY configured limit is reached or exceeded.
- * When `opts.autonomous` is true and no entry configures an explicit limit, falls back to
- * `opts.fallbackLimit ?? DEFAULT_AUTONOMOUS_BUDGET` so unattended runs are never unbounded.
+ * Evaluate the full budget hierarchy in order (Conversation -> Project -> Schedule), followed by
+ * the autonomous safety net whenever `opts.autonomous` is true.
+ * Stops and returns the first exceeded scope if ANY explicit limit OR the autonomous safety net is
+ * reached or exceeded. Explicit caps NEVER replace or disable the autonomous safety net.
  */
 export function checkBudgetHierarchy(entries: readonly BudgetScopeEntry[], opts?: BudgetHierarchyOptions): BudgetCheckHit | undefined {
-  let configured = false;
   for (const entry of entries) {
-    if (hasConfiguredBudget(entry.limit)) configured = true;
     const hit = checkBudgetScope(entry.scope, entry.limit, entry.usage);
     if (hit) return hit;
   }
-  if (opts?.autonomous && !configured) {
+  if (opts?.autonomous) {
     return checkBudgetScope(opts.fallbackScope ?? 'conversation', undefined, opts.fallbackUsage ?? emptyBudgetUsage(), {
       fallback: opts.fallbackLimit ?? DEFAULT_AUTONOMOUS_BUDGET,
     });
@@ -158,6 +188,7 @@ export function budgetStatuses(entries: readonly BudgetScopeEntry[]): BudgetStat
       limit: entry.limit,
       usage: entry.usage,
       ...(exceeded ? { exceeded } : {}),
+      ...(entry.safetyNet ? { safetyNet: true } : {}),
     });
   }
   return out;

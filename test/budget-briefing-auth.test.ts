@@ -111,6 +111,7 @@ describe('Item 1: Hierarchical Soft Budget Limits', () => {
       totalTokens: 5500,
       costReportedReplies: 2,
       costUnreportedReplies: 1,
+      unmeteredReplies: 0,
     });
 
     // IEEE 754 safe exact threshold check (0.1 + 0.2 === 0.3)
@@ -192,6 +193,7 @@ describe('Item 1: Hierarchical Soft Budget Limits', () => {
       totalTokens: 2800,
       costReportedReplies: 2,
       costUnreportedReplies: 1,
+      unmeteredReplies: 0,
     });
 
     // Schedule usage across both in-chat and newChat conversations via schedule_id
@@ -208,6 +210,7 @@ describe('Item 1: Hierarchical Soft Budget Limits', () => {
       totalTokens: 1500,
       costReportedReplies: 2,
       costUnreportedReplies: 0,
+      unmeteredReplies: 0,
     });
   });
 

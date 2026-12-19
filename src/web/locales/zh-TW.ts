@@ -1209,6 +1209,8 @@ export const zhTW = {
       checks: '交還給你：團隊檢查自動修正多次仍未通過，等你決定修正或略過。',
       'task-review': '完成了，等你審核：看過結果沒問題，就確認往下進行。',
       budget: '交還給你：已達軟預算上限，請到設定調高或移除上限後再繼續。',
+      health: '交還給你：自動任務連續失敗已暫停，請檢查錯誤後重新開啟排程。',
+      idle: '交還給你：自動任務久未互動已自動休眠，重新開啟排程即可恢復。',
     } as Record<HandBackReason, string>,
     /** The link in For me to handle, for a screen reader: the action and the task it opens. */
     decideIn: (action: string, task: string) => `${action}：${task}`,
@@ -2008,7 +2010,7 @@ export const zhTW = {
     enabled: '從我的對話整理出可能感興趣的主題，主動提議探索',
     autoExplore: '不先問我，直接探索，完成後通知我',
     autoExploreHint:
-      '每則新提議會立刻開一個對話，由首席成員組隊回答，權限是「替我核准」：它可能修改檔案，但修改先留在自己的 worktree，你套用了才會進到資料夾；超出權限的動作先由首席成員審查，只有可能不安全的才問你。',
+      '每則新提議會立刻以無人值守模式開一個對話，由首席成員組隊回答：若資料夾允許修改，修改只會留在自己的 worktree，你套用了才會進到資料夾；超出權限的動作會自動拒絕，不會啟用「替我核准」。',
     outside: '也讀取我在 Harness Relay 以外，自己直接使用這些程式的對話',
     outsideHint:
       '只讀你在 Claude Code、Codex 等成員的程式裡自己打的字，不讀它們的回覆、執行的指令或檔案；看起來像金鑰、權杖或密碼的字會先遮掉。Harness Relay 自己執行的對話不讀，分不出是不是它執行的舊對話也不讀。讀這些地方：',
@@ -3275,7 +3277,15 @@ export const zhTW = {
       answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
       blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
       handback: (_agent?: string, reason?: HandBackReason): string =>
-        reason === 'task-review' ? '任務完成了，等你審核' : reason === 'budget' ? '已達預算上限，交還給你' : '團隊到了上限，交還給你',
+        reason === 'task-review'
+          ? '任務完成了，等你審核'
+          : reason === 'budget'
+            ? '已達預算上限，交還給你'
+            : reason === 'health'
+              ? '自動任務連續失敗已暫停，交還給你'
+              : reason === 'idle'
+                ? '自動任務久未互動已休眠，交還給你'
+                : '團隊到了上限，交還給你',
       adjustments: (_agent?: string) => '首席成員建議調整任務',
       auth: (agent?: string) => (agent ? `${agent} 的登入已過期，請前往設定重新登入` : '有 CLI 帳號的登入已過期，請前往設定重新登入'),
     },

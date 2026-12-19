@@ -4248,3 +4248,108 @@ law role_guide_family_layer_beats_none:
 
 law role_guide_layer_ranks_strictly_ordered:
   {Bool.and(Nat.is_lt(RG.layer_rank(RG.LayerNone{}), RG.layer_rank(RG.LayerFamilyGuide{})), Bool.and(Nat.is_lt(RG.layer_rank(RG.LayerFamilyGuide{}), RG.layer_rank(RG.LayerModelGuide{})), Nat.is_lt(RG.layer_rank(RG.LayerModelGuide{}), RG.layer_rank(RG.LayerRelayRules{})))) == True{} : Bool}
+
+# --- 14. Autonomous/Unattended Unification, Non-Replaceable Safety Net, Forced Read-Only & Operational Gates ---
+
+# Autonomous safety net is NEVER replaced or bypassed by configuring larger explicit caps.
+law budget_autonomous_safety_net_never_replaced_by_explicit:
+  for cc: Bool
+  for ce: Bool
+  for pc: Bool
+  for pe: Bool
+  for sc: Bool
+  for se: Bool
+  for fs: BudAuth.BudgetScope
+  {BudAuth.is_budget_allowed(BudAuth.check_budget_with_fallback(cc, ce, pc, pe, sc, se, True{}, fs, True{})) == False{} : Bool}
+
+# Unmetered turns (e.g. custom endpoint / local Ollama reporting neither USD nor tokens) still fail closed.
+law budget_unmetered_turns_stops_without_cost_or_tokens:
+  {BudAuth.scope_exceeded_metrics(True{}, False{}, False{}, True{}) == True{} : Bool}
+
+# Turn-level forced read-only ALWAYS enforces ReadOnly even on Full conversations after member caps are cleared.
+law forced_read_only_always_read_only:
+  for p: Perm.Permission
+  for u: Bool
+  for e: Bool
+  {Perm.effective_turn_permission(p, u, e, True{}) == Perm.ReadOnly{} : Perm.Permission}
+
+# Conversation always-allow rules NEVER auto-approve during unattended/autonomous or forced read-only turns.
+law unattended_always_allow_never_applies:
+  for fr: Bool
+  for cp: Perm.Permission
+  for mp: Perm.MemberPerm
+  {Perm.allow_rule_applies(True{}, fr, cp, mp) == False{} : Bool}
+
+law forced_read_only_always_allow_never_applies:
+  for u: Bool
+  for cp: Perm.Permission
+  for mp: Perm.MemberPerm
+  {Perm.allow_rule_applies(u, True{}, cp, mp) == False{} : Bool}
+
+# Autonomous and auto-fix runs are ALWAYS unified as unattended.
+law autonomous_run_always_unattended:
+  for u: Bool
+  for r: Bool
+  for f: Bool
+  {Perm.is_unattended_run(True{}, u, r, f) == True{} : Bool}
+
+law auto_fix_run_always_unattended:
+  for a: Bool
+  for u: Bool
+  for r: Bool
+  {Perm.is_unattended_run(a, u, r, True{}) == True{} : Bool}
+
+# Local-only webhook peer gate: non-loopback peers and proxy forwarding headers are ALWAYS rejected.
+law hook_non_loopback_always_denied:
+  for f: Bool
+  {Sec.hook_peer_allowed(False{}, f) == False{} : Bool}
+
+law hook_forwarded_header_always_denied:
+  for l: Bool
+  {Sec.hook_peer_allowed(l, True{}) == False{} : Bool}
+
+law hook_direct_loopback_allowed:
+  {Sec.hook_peer_allowed(True{}, False{}) == True{} : Bool}
+
+# Automation health gate (A1) & idle hibernation gate (D3).
+law schedule_health_gate_never_trips_on_non_failure:
+  for n: Nat
+  for lim: Nat
+  {Auto.schedule_health_trips(False{}, n, lim) == False{} : Bool}
+
+law schedule_health_gate_trips_at_or_above_limit:
+  for lim: Nat
+  for extra: Nat
+  {Auto.schedule_health_trips(True{}, Nat.add(lim, extra), 1n+lim) == True{} : Bool}
+
+law schedule_idle_requires_runs:
+  for e: Bool
+  {Auto.schedule_idle_hibernates(False{}, e) == False{} : Bool}
+
+law schedule_idle_requires_elapsed_time:
+  for r: Bool
+  {Auto.schedule_idle_hibernates(r, False{}) == False{} : Bool}
+
+law schedule_idle_hibernates_when_both_met:
+  {Auto.schedule_idle_hibernates(True{}, True{}) == True{} : Bool}
+
+# commandOnly inbox/alert status (C1).
+law command_only_passed_silent:
+  {Auto.command_only_notifies(Auto.CmdPassed{}) == False{} : Bool}
+
+law command_only_news_notifies:
+  {Auto.command_only_notifies(Auto.CmdNews{}) == True{} : Bool}
+
+law command_only_changed_notifies:
+  {Auto.command_only_notifies(Auto.CmdChanged{}) == True{} : Bool}
+
+law command_only_failed_notifies:
+  {Auto.command_only_notifies(Auto.CmdFailed{}) == True{} : Bool}
+
+# Quiet hours (D1): urgent human-action alerts NEVER deferred; non-urgent deferred during quiet hours.
+law quiet_hours_never_defers_urgent:
+  for q: Bool
+  {Auto.quiet_hours_defers(q, True{}) == False{} : Bool}
+
+law quiet_hours_defers_non_urgent:
+  {Auto.quiet_hours_defers(True{}, False{}) == True{} : Bool}

@@ -1461,11 +1461,37 @@ export function validatePushSubscription(input: unknown): { subscription: PushSu
   const auth = typeof keys.auth === 'string' ? keys.auth : '';
   if (!subscriptionKeys({ p256dh, auth })) bad(t().pushBadKeys);
   const p = (u.prefs ?? {}) as Record<string, unknown>;
-  const flag = (name: keyof AlertPrefs) => {
+  const flag = (name: 'done' | 'needs' | 'sound') => {
     if (typeof p[name] !== 'boolean') bad(t().invalidField(`prefs.${name}`));
     return p[name] as boolean;
   };
-  return { subscription: { endpoint, keys: { p256dh, auth } }, prefs: { done: flag('done'), needs: flag('needs'), sound: flag('sound') } };
+  let quietHours: AlertPrefs['quietHours'];
+  if (p.quietHours !== undefined && p.quietHours !== null) {
+    if (typeof p.quietHours !== 'object' || Array.isArray(p.quietHours)) bad(t().invalidField('prefs.quietHours'));
+    const q = p.quietHours as Record<string, unknown>;
+    if (typeof q.enabled !== 'boolean') bad(t().invalidField('prefs.quietHours.enabled'));
+    if (typeof q.startHour !== 'number' || !Number.isInteger(q.startHour) || q.startHour < 0 || q.startHour > 23) {
+      bad(t().invalidField('prefs.quietHours.startHour'));
+    }
+    if (typeof q.endHour !== 'number' || !Number.isInteger(q.endHour) || q.endHour < 0 || q.endHour > 23) {
+      bad(t().invalidField('prefs.quietHours.endHour'));
+    }
+    let timeZone: string | undefined;
+    if (q.timeZone !== undefined && q.timeZone !== null && q.timeZone !== '') {
+      if (typeof q.timeZone !== 'string' || !validTimeZone(q.timeZone)) bad(t().invalidField('prefs.quietHours.timeZone'));
+      timeZone = q.timeZone;
+    }
+    quietHours = {
+      enabled: q.enabled,
+      startHour: q.startHour,
+      endHour: q.endHour,
+      ...(timeZone ? { timeZone } : {}),
+    };
+  }
+  return {
+    subscription: { endpoint, keys: { p256dh, auth } },
+    prefs: { done: flag('done'), needs: flag('needs'), sound: flag('sound'), ...(quietHours ? { quietHours } : {}) },
+  };
 }
 
 // --- Mail accounts and calendars (the mail and calendar tools) ------------------------------------
