@@ -1143,6 +1143,8 @@ export const en: Messages = {
       checks: 'Back to you: team checks still fail after automatic fixes; waiting for you to fix or skip.',
       'task-review': 'Done, waiting for your review: if the result looks right, approve it and the project goes on.',
       budget: 'Back to you: a soft budget limit was reached; raise or clear it in settings to continue.',
+      health: 'Back to you: this automation paused after repeated failures; inspect the error and re-enable it.',
+      idle: 'Back to you: this automation hibernated after being idle; reply or re-enable the schedule to resume.',
     },
     decideIn: (action: string, task: string) => `${action}: ${task}`,
     wakeTag: (attempt, of) => `Relay, for project messages ${attempt}/${of}`,
@@ -3217,7 +3219,11 @@ export const en: Messages = {
           ? 'A task is done and waits for your review'
           : reason === 'budget'
             ? 'A budget limit was reached and the chat was handed back to you'
-            : 'The team reached a limit and handed the chat back to you',
+            : reason === 'health'
+              ? 'An automation paused after repeated failures and was handed back to you'
+              : reason === 'idle'
+                ? 'An automation hibernated after being idle and was handed back to you'
+                : 'The team reached a limit and handed the chat back to you',
       adjustments: () => 'The lead member suggested task adjustments',
       auth: (agent) =>
         agent ? `${agent} sign-in expired — open Settings to sign in again` : 'A CLI sign-in expired — open Settings to sign in again',

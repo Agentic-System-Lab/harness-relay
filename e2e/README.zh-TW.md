@@ -590,7 +590,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 ## 主動提議探索
 
-[`suggestions.spec.ts`](specs/suggestions.spec.ts)：首席 agent 從使用者的對話（除非關掉，也從他在 Harness Relay 以外自己用各 CLI 的對話，在測試伺服器自己的家目錄裡：只有測試寫進去的）找出值得探索的主題，屬於首席成員（**設定 → 成員 → 首席成員 → 主動提議探索**），預設開啟。測試用的伺服器啟動時把它關掉（`RELAY_SUGGESTIONS=off`，`support/relay.ts`），讓測試的對話不會自己被查看；第一個測試讓伺服器照新安裝的樣子開著它。假首席 agent 對拿到的每個對話或外部對話，用使用者在其中的第一則訊息提議一個主題（*More on “…”*、*Outside: “…”*），已經告訴它使用者回覆過、或還在等回覆的主題則不提（`fake-cli/lib/plan.cjs` 的 `suggestReply`）。
+[`suggestions.spec.ts`](specs/suggestions.spec.ts)：首席 agent 從使用者的對話（以及在使用者勾選開啟 `outside` 時，從他在 Harness Relay 以外自己用各 CLI 的對話，在測試伺服器自己的家目錄裡：只有測試寫進去的）找出值得探索的主題，屬於首席成員（**設定 → 成員 → 首席成員 → 主動提議探索**），預設開啟。測試用的伺服器啟動時把它關掉（`RELAY_SUGGESTIONS=off`，`support/relay.ts`），讓測試的對話不會自己被查看；第一個測試讓伺服器照新安裝的樣子開著它。假首席 agent 對拿到的每個對話或外部對話，用使用者在其中的第一則訊息提議一個主題（*More on “…”*、*Outside: “…”*），已經告訴它使用者回覆過、或還在等回覆的主題則不提（`fake-cli/lib/plan.cjs` 的 `suggestReply`）。
 
 | 情境 | CLI | 檢查內容 |
 | --- | --- | --- |

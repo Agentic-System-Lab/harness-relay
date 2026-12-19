@@ -1209,6 +1209,8 @@ export const zhTW = {
       checks: '交還給你：團隊檢查自動修正多次仍未通過，等你決定修正或略過。',
       'task-review': '完成了，等你審核：看過結果沒問題，就確認往下進行。',
       budget: '交還給你：已達軟預算上限，請到設定調高或移除上限後再繼續。',
+      health: '交還給你：自動任務連續失敗已暫停，請檢查錯誤後重新開啟排程。',
+      idle: '交還給你：自動任務久未互動已自動休眠，回覆訊息或重新開啟排程即可恢復。',
     } as Record<HandBackReason, string>,
     /** The link in For me to handle, for a screen reader: the action and the task it opens. */
     decideIn: (action: string, task: string) => `${action}：${task}`,
@@ -3275,7 +3277,15 @@ export const zhTW = {
       answer: (agent?: string) => (agent ? `${agent} 問了你一個問題` : '有成員問了你一個問題'),
       blocked: (agent?: string) => (agent ? `${agent} 回報目標卡住了，需要你處理` : '自動任務的目標卡住了，需要你處理'),
       handback: (_agent?: string, reason?: HandBackReason): string =>
-        reason === 'task-review' ? '任務完成了，等你審核' : reason === 'budget' ? '已達預算上限，交還給你' : '團隊到了上限，交還給你',
+        reason === 'task-review'
+          ? '任務完成了，等你審核'
+          : reason === 'budget'
+            ? '已達預算上限，交還給你'
+            : reason === 'health'
+              ? '自動任務連續失敗已暫停，交還給你'
+              : reason === 'idle'
+                ? '自動任務久未互動已休眠，交還給你'
+                : '團隊到了上限，交還給你',
       adjustments: (_agent?: string) => '首席成員建議調整任務',
       auth: (agent?: string) => (agent ? `${agent} 的登入已過期，請前往設定重新登入` : '有 CLI 帳號的登入已過期，請前往設定重新登入'),
     },

@@ -438,6 +438,22 @@ function proposalEdits(value: unknown): Partial<CommandProposal> {
   };
 }
 
+/**
+ * Whether an incoming webhook call (`POST /api/hooks/:id`) came directly from a local loopback peer
+ * without proxy forwarding headers. Mirrors `hook_peer_allowed` in `bend/security.bend`.
+ * - When the HTTP runtime provides `incoming.socket` (`hasIncoming === true`), `peer` MUST be a
+ *   loopback address (`127.0.0.1`, `::1`, or `::ffff:127.0.0.1`); missing/unknown peer fails closed.
+ * - Any forwarding header (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`)
+ *   is ALWAYS rejected so a reverse proxy or tailnet forwarder cannot reach local-only webhooks.
+ */
+export function isLoopbackWebhookRequest(peer: string | undefined, hasIncoming: boolean, hasForwardedHeaders: boolean): boolean {
+  if (hasForwardedHeaders) return false;
+  if (!hasIncoming) return true;
+  return peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1';
+}
+
+const FORWARDED_HEADERS = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto'] as const;
+
 export function createApp({
   auth,
   store,
@@ -3257,6 +3273,7 @@ export function createApp({
     if (next !== undefined) schedule.nextRunAt = next;
     store.setSchedule(conv, schedule, files.add, files.remove);
     orchestrator.clearScheduleBudgetHandBacks(conv, schedule.id ?? prev?.id, prev?.lastChatId);
+    if (update.enabled) orchestrator.clearScheduleOperationalHandBacks(conv);
     orchestrator.emitConversation(conv);
     // Saved either way: a design that could not start says why in the chat, and Design again (`…/schedule/design`) tries
     // again. One the user's Stop called off (pressed while this was on its way) is no failure to tell, as a start's is not.
@@ -3327,9 +3344,16 @@ export function createApp({
   });
 
   // A program on this computer calls the schedule's webhook: the schedule's message goes now, with the JSON
-  // body it posted in an <event> block. Its token stands in for a browser's sign-in; a wrong one, or none,
-  // is the same 404 as a conversation that does not exist.
+  // body it posted in an <event> block. Loopback peers only (no remote peer, no proxy forwarding headers),
+  // checked BEFORE token lookup so remote callers can neither trigger nor probe webhooks. Its token stands in
+  // for a browser's sign-in; a wrong one, or none, is the same 404 as a conversation that does not exist.
   app.post('/api/hooks/:id', async (c) => {
+    const incoming = (c.env as Partial<HttpBindings> | undefined)?.incoming;
+    const peer = incoming?.socket?.remoteAddress;
+    const hasForwarded = FORWARDED_HEADERS.some((header) => c.req.header(header) !== undefined);
+    if (!isLoopbackWebhookRequest(peer, Boolean(incoming), hasForwarded)) {
+      return c.json({ error: 'Webhooks accept loopback requests only' }, 403);
+    }
     const id = c.req.param('id');
     const given = /^Bearer\s+(\S+)$/i.exec(c.req.header('authorization') ?? '')?.[1];
     const stored = store.hookHash(id);

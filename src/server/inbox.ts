@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { AlertTracker, alertDetail, needsOf } from '../shared/notify';
+import { AlertTracker, alertDetail, commandOnlyAlertKind, needsOf } from '../shared/notify';
 import type { Conversation, ConversationSummary, InboxItem } from '../shared/types';
 import type { Store } from './store';
 
@@ -106,6 +106,28 @@ export class Inbox {
       kind: 'auth',
       agent: label,
       ...(detail ? { text: detail } : {}),
+      createdAt: this.now(),
+    });
+  }
+
+  /**
+   * Record an inbox notification for a `commandOnly` schedule outcome (`news`, `changed`, `failed`) (C1):
+   * since `commandOnly` runs no agent turn, `AlertTracker` would otherwise never see its status.
+   */
+  recordCommandOnly(ev: {
+    convId: string;
+    status: 'news' | 'changed' | 'failed';
+    commandName: string;
+    detail?: string;
+  }): InboxItem | undefined {
+    const kind = commandOnlyAlertKind(ev.status);
+    if (!kind) return undefined;
+    return this.deps.store.addNotification({
+      id: this.newId(),
+      conversationId: ev.convId,
+      kind,
+      agent: ev.commandName,
+      ...(ev.detail ? { text: ev.detail } : {}),
       createdAt: this.now(),
     });
   }

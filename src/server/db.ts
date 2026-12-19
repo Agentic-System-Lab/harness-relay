@@ -1086,6 +1086,14 @@ const MIGRATIONS: string[] = [
   // schedule budget attribution instead of escaping into interactive/full-access sibling threads.
   `ALTER TABLE task_messages ADD COLUMN from_unattended TEXT;
   ALTER TABLE task_messages ADD COLUMN from_refuse_approvals INTEGER NOT NULL DEFAULT 0;`,
+  // 84: record autonomous reply attribution (`messages.autonomous`) for rolling 24h autonomous budget
+  // accounting (excluding human interactive spend), plus schedule health gate (`consecutive_failures`)
+  // and idle hibernation (`idle_runs`) counters.
+  `ALTER TABLE messages ADD COLUMN autonomous INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX IF NOT EXISTS messages_autonomous_created ON messages(conversation_id, autonomous, created_at) WHERE autonomous = 1;
+  CREATE INDEX IF NOT EXISTS messages_schedule_created ON messages(schedule_id, created_at) WHERE schedule_id IS NOT NULL;
+  ALTER TABLE schedules ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE schedules ADD COLUMN idle_runs INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 /**

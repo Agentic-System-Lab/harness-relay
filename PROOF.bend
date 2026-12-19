@@ -5509,3 +5509,122 @@ def Laws.ollama_disconnect_allowed_when_idle(same):
       {==}
     case True{}:
       {==}
+
+# --- 14. Autonomous/Unattended Unification, Non-Replaceable Safety Net, Forced Read-Only & Operational Gates ---
+
+def Laws.budget_autonomous_safety_net_never_replaced_by_explicit(cc, ce, pc, pe, sc, se, fs):
+  match cc ce pc pe sc se:
+    case True{} True{} _ _ _ _:
+      {==}
+    case True{} False{} True{} True{} _ _:
+      {==}
+    case True{} False{} True{} False{} True{} True{}:
+      {==}
+    case True{} False{} True{} False{} True{} False{}:
+      {==}
+    case True{} False{} True{} False{} False{} _:
+      {==}
+    case True{} False{} False{} _ True{} True{}:
+      {==}
+    case True{} False{} False{} _ True{} False{}:
+      {==}
+    case True{} False{} False{} _ False{} _:
+      {==}
+    case False{} _ True{} True{} _ _:
+      {==}
+    case False{} _ True{} False{} True{} True{}:
+      {==}
+    case False{} _ True{} False{} True{} False{}:
+      {==}
+    case False{} _ True{} False{} False{} _:
+      {==}
+    case False{} _ False{} _ True{} True{}:
+      {==}
+    case False{} _ False{} _ True{} False{}:
+      {==}
+    case False{} _ False{} _ False{} _:
+      {==}
+
+def Laws.budget_unmetered_turns_stops_without_cost_or_tokens():
+  {==}
+
+def Laws.forced_read_only_always_read_only(p, u, e):
+  match p u e:
+    case Perm.ReadOnly{} _ _:
+      {==}
+    case Perm.Edit{} _ _:
+      {==}
+    case Perm.Full{} True{} True{}:
+      {==}
+    case Perm.Full{} True{} False{}:
+      {==}
+    case Perm.Full{} False{} _:
+      {==}
+
+def Laws.unattended_always_allow_never_applies(cp, mp):
+  {==}
+
+def Laws.autonomous_run_always_unattended(u, r, f):
+  {==}
+
+def Laws.auto_fix_run_always_unattended(a, u, r):
+  match a u r:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.hook_non_loopback_always_denied(f):
+  {==}
+
+def Laws.hook_forwarded_header_always_denied(l):
+  match l:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.hook_direct_loopback_allowed():
+  {==}
+
+def Laws.schedule_health_gate_never_trips_on_non_failure(n, lim):
+  {==}
+
+def Laws.schedule_idle_requires_runs(e):
+  {==}
+
+def Laws.schedule_idle_requires_elapsed_time(r):
+  match r:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.schedule_idle_hibernates_when_both_met():
+  {==}
+
+def Laws.command_only_passed_silent():
+  {==}
+
+def Laws.command_only_news_notifies():
+  {==}
+
+def Laws.command_only_changed_notifies():
+  {==}
+
+def Laws.command_only_failed_notifies():
+  {==}
+
+def Laws.quiet_hours_never_defers_urgent(q):
+  match q:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.quiet_hours_defers_non_urgent():
+  {==}

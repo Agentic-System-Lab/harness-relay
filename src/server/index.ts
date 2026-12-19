@@ -407,6 +407,14 @@ orchestrator.onAuthExpired = (ev) => {
   void alerts.announceAuthExpired(ev).catch((err) => console.warn('[alerts] could not push auth expiry:', err));
 };
 orchestrator.onAuthRecovered = ({ provider, account }) => providers.clearAuthExpired(provider, account);
+orchestrator.onCommandOnly = (ev) => {
+  try {
+    inbox.recordCommandOnly(ev);
+  } catch (err) {
+    console.warn('[inbox] could not record command-only schedule alert:', err);
+  }
+  void alerts.announceCommandOnly(ev).catch((err) => console.warn('[alerts] could not push command-only alert:', err));
+};
 providers.onAuthCleared = (provider, account) => orchestrator.clearAuthExpired(provider, account, 'signed_in');
 orchestrator.suggestions.start();
 // A conversation's event (a run starting or ending, a message): the watcher and the inbox read the states again.

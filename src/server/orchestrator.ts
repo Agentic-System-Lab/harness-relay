@@ -95,6 +95,7 @@ import {
   STOP_HELD,
   attachmentLabel,
   applyConvPermissionToAgents,
+  allowRuleApplies,
   effectiveMemberApprovals,
   effectiveMemberPermission,
   effectiveTurnPermission,
@@ -102,6 +103,7 @@ import {
   memberInheritsConvAllowRules,
   normalizeAutoTeamMemberPermission,
   normalizePlannedMemberPermission,
+  SCHEDULE_LIMITS,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
 import type {
@@ -120,9 +122,10 @@ import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHa
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
 import { splitHtmlWidgets, splitUi, uiAnswerSummary, uiPartsOfMessage, validateUiAnswer } from '../shared/ui';
-import { eventRefusal, nextRun, signalEventFrom, type EventFrom, type EventRefusal } from '../shared/schedule';
+import { eventRefusal, nextRun, shouldHibernateIdle, signalEventFrom, type EventFrom, type EventRefusal } from '../shared/schedule';
 import { freshTracking, replyBlocksGoal, retryDelayMs, splitProgress, withNote } from '../shared/tracking';
 import {
+  AUTONOMOUS_BUDGET_WINDOW_MS,
   DEFAULT_AUTONOMOUS_BUDGET,
   addBudgetUsage,
   budgetStatuses,
@@ -679,11 +682,16 @@ interface Run {
    */
   dropTeamWorktrees?: boolean;
   /**
-   * Autonomous/unattended run (started by an automation, unattended job wake, auto-fix, or non-user
-   * wake): subject to `DEFAULT_AUTONOMOUS_BUDGET` whenever no explicit soft budget is configured.
-   * Cleared once one of the user's own messages reaches the run.
+   * Autonomous/unattended run (started by an automation, unattended job wake, auto-fix, auto-exploration,
+   * or non-user project wake): subject to unattended permission/approval hardening and the rolling-24h
+   * autonomous budget safety net. Cleared once one of the user's own messages reaches the run.
    */
   autonomous?: boolean;
+  /**
+   * Enforces strictly read-only execution at `effectiveTurnPermission()` for every turn in this run,
+   * even if the conversation is on `'full'` access (where per-member caps are cleared).
+   */
+  forcedReadOnly?: boolean;
   /**
    * A schedule started it and nobody may be watching: actions the permission does not cover are
    * refused automatically instead of asked (the schedule's `approvals`), unless the conversation
@@ -882,6 +890,8 @@ interface StartOptions {
   unattended?: string;
   /** Autonomous run carried across a checkpoint, usage-limit retry, or auto-confirmed team plan (`Run.autonomous`). */
   autonomous?: boolean;
+  /** Enforces strictly read-only execution for every turn in this run regardless of conversation permission (`Run.forcedReadOnly`). */
+  forcedReadOnly?: boolean;
 }
 
 /** The one timer of a member's turn put off until its plan's usage limit resets, in a conversation (`usage_reset`). */
@@ -1827,6 +1837,14 @@ export class Orchestrator {
   }) => void;
   /** Called when an account that had an expired sign-in succeeds a turn or signs in again. */
   onAuthRecovered?: (ev: { provider: Provider; account: string }) => void;
+  /** Called when a `commandOnly` schedule finishes with news, a changed script pin, or a failure (inbox/alerts). */
+  onCommandOnly?: (ev: {
+    convId: string;
+    convTitle: string;
+    status: 'news' | 'changed' | 'failed';
+    commandName: string;
+    detail?: string;
+  }) => void;
   /** How team checks' commands are run (swapped in tests). */
   checkCommandDeps: CheckCommandDeps = defaultCheckCommandDeps;
   /** How fixed commands run (swapped in tests). */
@@ -4164,6 +4182,8 @@ export class Orchestrator {
       only,
       soleMember,
       uiReply,
+      refuseApprovals,
+      forcedReadOnly,
       skill: oneRequest,
       skills: requests,
       by,
@@ -4180,6 +4200,8 @@ export class Orchestrator {
       only?: AgentConfig[];
       soleMember?: AgentConfig;
       uiReply?: ChatMessage['uiReply'];
+      refuseApprovals?: boolean;
+      forcedReadOnly?: boolean;
       /** A skill the user picked (`/name`): the message goes to that member alone, now, with no team designed. */
       skill?: SkillRequest;
       /**
@@ -4329,6 +4351,8 @@ export class Orchestrator {
           openingSource,
           request,
           act,
+          ...(refuseApprovals ? { refuseApprovals: true } : {}),
+          ...(forcedReadOnly ? { forcedReadOnly: true } : {}),
           ...(only?.length ? { only } : {}),
           ...(soleMember ? { soleMember } : {}),
           ...(picked ? (picked.sole ? { soleMember: picked.agent } : { only: [picked.agent] }) : {}),
@@ -4456,6 +4480,7 @@ export class Orchestrator {
     run.unattended = undefined;
     run.autonomous = undefined;
     run.reviewed = undefined;
+    this.noteHumanInteraction(conv);
     return true;
   }
 
@@ -4485,15 +4510,28 @@ export class Orchestrator {
     return msg!;
   }
 
+  /** Record human interaction in `conv`, resetting automation idle-hibernation and consecutive failure counters. */
+  private noteHumanInteraction(conv: Conversation): void {
+    const s = conv.schedule;
+    if (!s || (!s.idleRuns && !s.consecutiveFailures)) return;
+    const { idleRuns: _ir, consecutiveFailures: _cf, ...rest } = s;
+    conv.schedule = rest;
+    this.store.saveSchedule(conv);
+    this.emitConversation(conv);
+  }
+
   /**
    * Unified conversation brake gate shared across EVERY automation dispatch mode (`commandOnly`,
    * `newChat`, and in-chat): enforces Stop (`conv.heldByStop`), waiting for the user's answer
-   * (`conv.pause`), hand-back (`handedBack(conv.messages)` for automatic triggers), and soft budgets
-   * (including source conversation/project/schedule budgets and `DEFAULT_AUTONOMOUS_BUDGET` when
-   * unconfigured). Returns a `ScheduledSend` refusal when blocked, or `undefined` when clear.
+   * (`conv.pause`), hand-back (`handedBack(conv.messages)` for automatic triggers), idle hibernation
+   * (`shouldHibernateIdle()`), and soft budgets (explicit scopes + rolling-24h autonomous safety net).
+   * Returns a `ScheduledSend` refusal when blocked, or `undefined` when clear.
    * When `recordBudget` is false (read-only `scheduledHold()` pre-check), nothing is mutated.
    */
-  private scheduleBrake(conv: Conversation, opts: { act?: Act; byUser?: boolean; recordBudget?: boolean }): ScheduledSend | undefined {
+  private scheduleBrake(
+    conv: Conversation,
+    opts: { act?: Act; byUser?: boolean; recordBudget?: boolean; now?: number },
+  ): ScheduledSend | undefined {
     const convId = conv.id;
     const act = opts.act;
     // The user's Stop holds the chat for EVERY automation mode (commandOnly, newChat, and in-chat).
@@ -4510,10 +4548,30 @@ export class Orchestrator {
     if (!opts.byUser && backReason && backReason !== 'budget') {
       return { result: 'skipped', reason: t().scheduleHandedBack };
     }
+    // Idle hibernation gate (D3): pause automations after repeated unattended runs with no human
+    // interaction over the idle threshold. Independent of budgets (`clearBudgetHandBack()` never clears `'idle'`).
+    const s = conv.schedule;
+    if (!opts.byUser && s) {
+      const lastHuman = conv.messages.findLast(byUser);
+      const lastHumanAt = Math.max(lastHuman?.createdAt ?? 0, s.updatedAt, conv.createdAt);
+      const now = opts.now ?? this.clock();
+      if (shouldHibernateIdle({ idleRuns: s.idleRuns ?? 0, lastHumanAt, now })) {
+        const reason = t().scheduleIdleHibernated(s.idleRuns ?? 0, SCHEDULE_LIMITS.idleHibernateDays);
+        if (opts.recordBudget) {
+          const { nextRunAt: _drop, ...rest } = s;
+          conv.schedule = { ...rest, enabled: false };
+          this.store.saveSchedule(conv);
+          this.handBack(conv, 'idle', reason);
+          this.emitStatus(conv.id);
+          this.emitConversation(conv);
+        }
+        return { result: 'skipped', reason };
+      }
+    }
     // Soft budget hierarchy check (always includes source conversation, project, schedule, and
-    // `DEFAULT_AUTONOMOUS_BUDGET` when unconfigured) before running any command, opening a new chat,
+    // the rolling-24h autonomous safety net) before running any command, opening a new chat,
     // or posting a scheduled message.
-    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: conv.id, autonomous: true });
+    const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: conv.id, autonomous: true, now: opts.now });
     if (budgetHit) {
       const reason = opts.recordBudget ? this.handleBudgetExceeded(conv, budgetHit) : t().budgetReached(budgetHit);
       return { result: 'skipped', reason };
@@ -4589,9 +4647,9 @@ export class Orchestrator {
       const refused = opts.from ? eventRefusal(s, opts.from, { retry: false }) : 'gone';
       if (refused) return { result: 'skipped', reason: t().eventRefused(refused) };
     }
-    // Enforce all conversation brakes (Stop, pause, hand-back, soft budget) BEFORE commandOnly,
+    // Enforce all conversation brakes (Stop, pause, hand-back, idle hibernation, soft budget) BEFORE commandOnly,
     // newChat, or in-chat delivery so no mode can bypass the source conversation's brakes.
-    const braked = this.scheduleBrake(conv, { act, byUser: opts.byUser, recordBudget: true });
+    const braked = this.scheduleBrake(conv, { act, byUser: opts.byUser, recordBudget: true, now: at });
     if (braked) return braked;
     // Only its fixed command runs, never the team (needs no team, but still respects the brakes above).
     // A webhook's call, whose body only the team would read, is refused before it gets here (`POST /api/hooks/:id`).
@@ -4846,8 +4904,8 @@ export class Orchestrator {
     const gone = this.automationGone(convId, s.id);
     if (gone) return { result: 'skipped', reason: t().eventRefused(gone) };
     // Re-check all source conversation brakes after any await (fixed command execution or skill lookup):
-    // Stop, pause, hand-back, or budget could have engaged meanwhile.
-    const brakedAfterWait = this.scheduleBrake(conv, { act, byUser: Boolean(act), recordBudget: true });
+    // Stop, pause, hand-back, idle hibernation, or budget could have engaged meanwhile.
+    const brakedAfterWait = this.scheduleBrake(conv, { act, byUser: Boolean(act), recordBudget: true, now: at });
     if (brakedAfterWait) return brakedAfterWait;
     // What started it (`DurableRunOrigin`), and the signal that did, on the run it starts (`start()`).
     const started = {
@@ -4947,12 +5005,37 @@ export class Orchestrator {
         return { result: 'ran' };
       case 'news':
         this.systemNote(now, t().handoffs.scheduleRunNote(cmd.name, run));
+        this.onCommandOnly?.({
+          convId: now.id,
+          convTitle: now.title,
+          status: 'news',
+          commandName: cmd.name,
+          detail: run.output?.trim().slice(0, 200) || t().handoffs.runLine(run),
+        });
         return { result: 'noted' };
-      case 'changed':
-        return this.changedNote(now, cmd, run);
-      default:
+      case 'changed': {
+        const res = this.changedNote(now, cmd, run);
+        this.onCommandOnly?.({
+          convId: now.id,
+          convTitle: now.title,
+          status: 'changed',
+          commandName: cmd.name,
+          detail: 'reason' in res ? res.reason : undefined,
+        });
+        return res;
+      }
+      default: {
+        const line = t().handoffs.runLine(run);
         this.systemNote(now, t().handoffs.scheduleRunNote(cmd.name, run));
-        return { result: 'failed', reason: t().handoffs.runLine(run), noted: true };
+        this.onCommandOnly?.({
+          convId: now.id,
+          convTitle: now.title,
+          status: 'failed',
+          commandName: cmd.name,
+          detail: line,
+        });
+        return { result: 'failed', reason: line, noted: true };
+      }
     }
   }
 
@@ -5036,7 +5119,13 @@ export class Orchestrator {
     const where = { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
     const base = { autoTeam: true, autoConfirm: true, ...own };
     const edits = auto && own !== undefined;
-    let settings = validateSettings({ ...base, ...(edits ? levelSettings('auto', {}) : { permission: 'read-only' }) }, where);
+    // Explored without asking (`auto`): NEVER uses Approve-for-me (`approvals: 'auto'`), since nobody is watching;
+    // edits stay isolated in the team's own worktree with `approvals: 'deny'` (refusing anything needing approval),
+    // and fall back to read-only when there is no editable folder of its own or edit mode is refused there.
+    let settings = validateSettings(
+      { ...base, ...(edits ? { permission: 'edit' as const, approvals: 'deny' as const } : { permission: 'read-only' as const }) },
+      where,
+    );
     const readOnly = auto && (!edits || relayFolderRefusal(settings, agentFolderOptions(this.settings)) !== undefined);
     if (readOnly) settings = validateSettings({ ...base, permission: 'read-only', approvals: 'deny' }, where);
     const now = Date.now();
@@ -5057,7 +5146,7 @@ export class Orchestrator {
       if (auto) this.systemNote(chat, readOnly ? t().suggestions.autoNoteReadOnly : t().suggestions.autoNote);
       await this.send(chat.id, s.prompt, undefined, false, undefined, {
         openingSource: 'exploration',
-        ...(auto ? { by: 'relay' as const } : {}),
+        ...(auto ? { by: 'relay' as const, refuseApprovals: true } : {}),
       });
     } catch (err) {
       if (!this.runs.has(chat.id)) this.store.delete(chat.id);
@@ -6529,7 +6618,7 @@ export class Orchestrator {
     conv: Conversation,
     refuseApprovals: boolean,
     act: Act | undefined,
-    carry?: { unattended?: string; autonomous?: boolean },
+    carry?: { unattended?: string; autonomous?: boolean; forcedReadOnly?: boolean },
   ): boolean {
     const design = conv.messages.findLast((m) => m.plan?.status === 'ready');
     if (design?.plan?.forSchedule) return this.startNext(conv, act);
@@ -6547,6 +6636,7 @@ export class Orchestrator {
       usageQuestionId: question,
       ...(carry?.unattended ? { unattended: carry.unattended } : {}),
       ...(carry?.autonomous ? { autonomous: true } : {}),
+      ...(carry?.forcedReadOnly ? { forcedReadOnly: true } : {}),
     });
     return true;
   }
@@ -7666,10 +7756,11 @@ export class Orchestrator {
         }
       }
       if (planning) this.designing.add(convId);
-      // The review alone writes nothing: it reads the folders as they are, making no repository (and no note).
-      const ws = opts.reviewOnly ? await this.readWorkspace(conv) : await this.prepareWorkspace(conv);
+      // The review alone or a forced read-only run writes nothing: it reads the folders as they are, making no repository.
+      const forcedReadOnly = Boolean(opts.forcedReadOnly || opts.restart?.record.forcedReadOnly);
+      const ws = opts.reviewOnly || forcedReadOnly ? await this.readWorkspace(conv) : await this.prepareWorkspace(conv);
       // The repositories the team would write in, taking turns there (not in parallel mode's worktrees).
-      const writes = ws.folders && !ws.isolated && !planning ? rootsOf(ws) : undefined;
+      const writes = ws.folders && !ws.isolated && !planning && !forcedReadOnly ? rootsOf(ws) : undefined;
       // Its own worktrees still hold work that is not applied: it goes on there, whoever writes in the folders.
       const pending = writes ? await this.teamWorkPending(conv, writes) : false;
       // Deleted meanwhile (the delete may even have finished already), or the server is stopping.
@@ -7813,6 +7904,7 @@ export class Orchestrator {
         // Only while nothing the user wrote starts it: when they write, they are here.
         ...(opts.refuseApprovals && posted.every((m) => !byUser(m)) ? { refuseApprovals: true } : {}),
         ...(autonomousStart && posted.every((m) => !byUser(m)) ? { autonomous: true } : {}),
+        ...(forcedReadOnly ? { forcedReadOnly: true } : {}),
         ...(planning ? { designs: true } : {}),
         ...(opts.reviewOnly ? { reviewOnly: opts.reviewOnly } : {}),
         ...(opts.checkPlan ? { checkPlan: opts.checkPlan } : {}),
@@ -7840,6 +7932,7 @@ export class Orchestrator {
               ...(restarted.refuseApprovals ? { refuseApprovals: true } : {}),
               ...(restarted.unattended ? { unattended: restarted.unattended } : {}),
               ...(restarted.autonomous ? { autonomous: true } : {}),
+              ...(restarted.forcedReadOnly ? { forcedReadOnly: true } : {}),
               ...(restarted.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
               ...(restarted.fixChecks ? { fixChecks: restarted.fixChecks } : {}),
               ...(restarted.autoFix ? { autoFix: restarted.autoFix } : {}),
@@ -7857,6 +7950,7 @@ export class Orchestrator {
       this.markInFlight(tracking, runId);
       if (preDecision && run.usageQuestionId) this.recordDecision(conv, run.usageQuestionId, preDecision);
       this.runs.set(convId, run);
+      if (posted.some(byUser)) this.noteHumanInteraction(conv);
       // Stopped while it was being set up: it ends as a run stopped does, its record and signal with it.
       if (claim.stopped) run.abort.abort();
     } catch (err) {
@@ -7938,6 +8032,7 @@ export class Orchestrator {
                         refuseApprovals: Boolean(run.refuseApprovals),
                         ...(run.unattended ? { unattended: run.unattended } : {}),
                         ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+                        ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
                       },
                     }
                   : {}),
@@ -7963,7 +8058,7 @@ export class Orchestrator {
   private afterRunEnd(
     conv: Conversation,
     next: {
-      answerNext?: { refuseApprovals: boolean; unattended?: string; autonomous?: boolean };
+      answerNext?: { refuseApprovals: boolean; unattended?: string; autonomous?: boolean; forcedReadOnly?: boolean };
       autoFixNext?: NonNullable<Run['autoFixNext']>;
     },
   ): boolean {
@@ -7971,6 +8066,7 @@ export class Orchestrator {
       ? this.startConfirmed(conv, next.answerNext.refuseApprovals, undefined, {
           ...(next.answerNext.unattended ? { unattended: next.answerNext.unattended } : {}),
           ...(next.answerNext.autonomous ? { autonomous: true } : {}),
+          ...(next.answerNext.forcedReadOnly ? { forcedReadOnly: true } : {}),
         })
       : next.autoFixNext
         ? this.startAutoFix(conv, next.autoFixNext)
@@ -8012,6 +8108,7 @@ export class Orchestrator {
               refuseApprovals: Boolean(run.refuseApprovals),
               ...(run.unattended ? { unattended: run.unattended } : {}),
               ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+              ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
             }
           : null,
         autoFixNext: run.autoFixNext ?? null,
@@ -8030,7 +8127,16 @@ export class Orchestrator {
       durable.patchCheckpoint(id, {
         resume: null,
         outcome: failed ? 'failed' : 'completed',
-        ...(run.answerNext ? { answerNext: { refuseApprovals: Boolean(run.refuseApprovals) } } : {}),
+        ...(run.answerNext
+          ? {
+              answerNext: {
+                refuseApprovals: Boolean(run.refuseApprovals),
+                ...(run.unattended ? { unattended: run.unattended } : {}),
+                ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+                ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+              },
+            }
+          : {}),
         ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
       });
   }
@@ -10067,12 +10173,12 @@ export class Orchestrator {
     );
     if (run.checks) this.store.saveChecksBaseline(conv.id, msg.id, run.checks.baseline);
     if (commands.length && !skipped) {
-      const unattendedRun = Boolean(run.refuseApprovals || run.unattended);
+      const unattendedRun = this.isAutonomousRun(run);
       const editAllowed =
         conv.settings.permission !== 'full' ||
         !unattendedRun ||
         relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
-      const checkPerm = effectiveTurnPermission(conv.settings.permission, unattendedRun, editAllowed);
+      const checkPerm = effectiveTurnPermission(conv.settings.permission, unattendedRun, editAllowed, Boolean(run.forcedReadOnly));
       try {
         if (!why) {
           await this.runResultCommands(conv, msg, commands, {
@@ -11820,6 +11926,7 @@ export class Orchestrator {
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(run.unattended ? { unattended: run.unattended } : {}),
         ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+        ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
         ...(run.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
         ...(run.fixChecks ? { fixChecks: run.fixChecks } : {}),
         ...(run.autoFix ? { autoFix: run.autoFix } : {}),
@@ -12257,7 +12364,7 @@ export class Orchestrator {
       if (claimed && this.makeUpStepFor(conv, claimed) === 'take') taken.push(claimed);
     }
     for (const t of taken) this.liftUsageCooldowns(t.payload.provider, t.payload.account);
-    const { refuseApprovals, unattended, autonomous } = timer.payload;
+    const { refuseApprovals, unattended, autonomous, forcedReadOnly } = timer.payload;
     this.startInBackground(conv, {
       // Harness Relay's own start.
       act: undefined,
@@ -12267,6 +12374,7 @@ export class Orchestrator {
       ...(refuseApprovals === true ? { refuseApprovals: true } : {}),
       ...(typeof unattended === 'string' ? { unattended } : {}),
       ...(autonomous === true ? { autonomous: true } : {}),
+      ...(forcedReadOnly === true ? { forcedReadOnly: true } : {}),
     });
     return true;
   }
@@ -12439,6 +12547,7 @@ export class Orchestrator {
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(run.unattended ? { unattended: run.unattended } : {}),
         ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+        ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
       },
     });
     this.store.durable.appendEvent(conv.id, run.durableRunId, 'turn_put_off', { agent: agent.name, wakeAt });
@@ -12766,13 +12875,13 @@ export class Orchestrator {
     // left there. All of it is recorded in the database before the run, never in a file the agent can
     // write, and the flag that the folder must be emptied stays there until it has been.
     const basePermission = effectiveMemberPermission(conv.settings.permission, agent.permission);
-    const unattendedRun = Boolean(run.refuseApprovals || run.unattended);
+    const unattendedRun = this.isAutonomousRun(run);
     const editAllowed =
       basePermission !== 'full' ||
       !unattendedRun ||
       relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
-    const permission = effectiveTurnPermission(basePermission, unattendedRun, editAllowed);
-    const memberApprovals = effectiveMemberApprovals(conv.settings.permission, conv.settings.approvals, agent.permission);
+    const permission = effectiveTurnPermission(basePermission, unattendedRun, editAllowed, Boolean(run.forcedReadOnly));
+    const memberApprovals = effectiveMemberApprovals(permission, conv.settings.approvals, undefined);
     const home = isOpenProvider(agent.provider) ? this.settings.openAgentHome(agent.provider) : undefined;
     // Saved before the record per CLI: the latest run's permission, when it was on this CLI.
     const lastRun = state.byCli
@@ -12818,6 +12927,7 @@ export class Orchestrator {
       usageQuestionId: run.usageQuestionId,
       meta: info.mode === 'relay' ? {} : { round: info.round },
       ...(scheduleSource?.schedule?.id ? { scheduleId: scheduleSource.schedule.id } : {}),
+      ...(unattendedRun ? { autonomous: true as const } : {}),
       // A tracking schedule's run: kept with the reply (also one that fails), so a Retry or Continue of it goes on with the goal.
       ...(run.tracking && this.trackingSource(run) ? { tracked: runOf(run.tracking) } : {}),
     };
@@ -13150,17 +13260,17 @@ export class Orchestrator {
             };
             textOpen = false;
             msg.parts.push(part);
-            if (inheritsConvRules && isAllowed(conv.allowRules, req.kind, keys)) {
+            const allowRuleOk = allowRuleApplies(conv.settings.permission, agent.permission, unattendedRun);
+            if (allowRuleOk && isAllowed(conv.allowRules, req.kind, keys)) {
               const busy = req.noLock ? undefined : this.lockForApproval(conv, run);
               Object.assign(part, busy ? { status: 'denied', note: busy } : { status: 'allowed', always: true, auto: true });
               this.hub.emit(conv.id, { type: 'message', message: msg });
               saveReply(true);
               return busy ? { allow: false, note: busy } : { allow: true };
             }
-            // Unattended runs (`run.refuseApprovals`) refuse immediately and NEVER invoke Approve-for-me
-            // (`startReview()` / decisionModel / lead agent). Even when an automation opted into
-            // `approvals: 'ask'` (`run.unattended` set, `run.refuseApprovals` false), Approve-for-me is
-            // disabled while unattended so the human explicitly answers the approval card.
+            // Unattended/autonomous runs NEVER bypass approvals via `conv.allowRules` and NEVER invoke
+            // Approve-for-me (`startReview()` / decisionModel / lead agent). When `run.refuseApprovals` is
+            // set, refuse immediately; otherwise wait explicitly for the human on the approval card.
             if (run.refuseApprovals) {
               Object.assign(part, { status: 'denied', note: t().scheduleRefused });
               this.hub.emit(conv.id, { type: 'message', message: msg });
@@ -13168,7 +13278,7 @@ export class Orchestrator {
               return { allow: false, note: UNATTENDED_REFUSAL };
             }
             const review =
-              memberApprovals === 'auto' && !run.unattended
+              memberApprovals === 'auto' && !unattendedRun
                 ? this.startReview(conv, run, agent, req, [cwd, ...addDirs], msg, readRoot)
                 : undefined;
             if (review) part.review = review.first;
@@ -13585,7 +13695,7 @@ export class Orchestrator {
                 cwd,
                 permission,
                 lang: currentLang(),
-                unattended: Boolean(run.refuseApprovals || run.unattended),
+                unattended: unattendedRun,
                 ...(requestApproval ? { ask: requestApproval } : {}),
                 ...(handoverCard ? { handoverCard } : {}),
                 toOutbox,
@@ -14349,11 +14459,12 @@ export class Orchestrator {
   }
 
   /**
-   * Budget scope entries for `conv` in hierarchical order: Conversation -> Project -> Schedule.
+   * Explicit budget scope entries for `conv` in hierarchical order: Conversation -> Project -> Schedule.
    * Always includes `conv.budget` (and for `newChat` runs, the source conversation's and source
    * project's budgets as well, whose usage includes all `newChat` runs spawned by their schedules).
-   * When `opts.autonomous` is true and no explicit scope cap is configured, appends
-   * `DEFAULT_AUTONOMOUS_BUDGET` as a fail-closed fallback so autonomous runs are never unbounded.
+   * When `opts.autonomous` is true, ALSO appends the rolling-24h autonomous safety net entry
+   * (`autonomousSafetyNetEntry()`) regardless of whether explicit scopes are configured, so a large
+   * explicit cap can NEVER displace or bypass the autonomous safety net.
    */
   private budgetEntries(
     conv: Conversation,
@@ -14361,6 +14472,7 @@ export class Orchestrator {
       scheduleSourceId?: string;
       autonomous?: boolean;
       extra?: { costUsd?: number; inputTokens?: number; outputTokens?: number };
+      now?: number;
     } = {},
   ): BudgetScopeEntry[] {
     const entries: BudgetScopeEntry[] = [];
@@ -14385,31 +14497,46 @@ export class Orchestrator {
     if (source?.schedule?.budget && source.schedule.id) {
       entries.push({ scope: 'schedule', limit: source.schedule.budget, usage: applyExtra(this.store.scheduleUsage(source.schedule.id)) });
     }
-    if (opts.autonomous && entries.length === 0) {
-      const fallback = this.autonomousFallbackBudget();
-      if (source?.schedule?.id) {
-        entries.push({
-          scope: 'schedule',
-          limit: fallback,
-          usage: applyExtra(this.store.scheduleUsage(source.schedule.id)),
-        });
-      } else {
-        entries.push({
-          scope: 'conversation',
-          limit: fallback,
-          usage: applyExtra(this.store.conversationUsage(conv.id)),
-        });
-      }
+    if (opts.autonomous) {
+      entries.push(this.autonomousSafetyNetEntry(conv, opts));
     }
     return entries;
   }
 
-  /** Effective default safety budget for autonomous runs when no explicit conversation/project/schedule budget is configured. */
+  /** Rolling-24h autonomous-only safety net scope entry (`AUTONOMOUS_BUDGET_WINDOW_MS`). */
+  private autonomousSafetyNetEntry(
+    conv: Conversation,
+    opts: {
+      scheduleSourceId?: string;
+      extra?: { costUsd?: number; inputTokens?: number; outputTokens?: number };
+      now?: number;
+    } = {},
+  ): BudgetScopeEntry {
+    const applyExtra = (u: BudgetUsage) => (opts.extra ? addBudgetUsage(u, opts.extra) : u);
+    const source = opts.scheduleSourceId ? (opts.scheduleSourceId === conv.id ? conv : this.store.get(opts.scheduleSourceId)) : undefined;
+    const sinceMs = (opts.now ?? this.clock()) - AUTONOMOUS_BUDGET_WINDOW_MS;
+    const fallback = this.autonomousFallbackBudget();
+    if (source?.schedule?.id) {
+      return {
+        scope: 'schedule',
+        limit: fallback,
+        usage: applyExtra(this.store.autonomousUsage(conv.id, sinceMs, source.schedule.id)),
+      };
+    }
+    return {
+      scope: 'conversation',
+      limit: fallback,
+      usage: applyExtra(this.store.autonomousUsage(conv.id, sinceMs)),
+    };
+  }
+
+  /** Effective rolling-24h safety budget for autonomous runs (always enforced alongside explicit caps). */
   private autonomousFallbackBudget(): BudgetLimit {
     const { autonomousBudgetUsd, autonomousBudgetTokens } = this.settings.limits();
     return {
       maxCostUsd: autonomousBudgetUsd ?? DEFAULT_AUTONOMOUS_BUDGET.maxCostUsd,
       maxTokens: autonomousBudgetTokens ?? DEFAULT_AUTONOMOUS_BUDGET.maxTokens,
+      maxUnmeteredTurns: DEFAULT_AUTONOMOUS_BUDGET.maxUnmeteredTurns,
     };
   }
 
@@ -14442,6 +14569,22 @@ export class Orchestrator {
         autonomous: handBackReason(conv.messages) === 'budget',
       }),
     );
+  }
+
+  /** Clear `'health'` or `'idle'` hand-backs when the user explicitly re-enables the schedule. */
+  clearScheduleOperationalHandBacks(conv: Conversation): void {
+    const reason = handBackReason(conv.messages);
+    if (reason === 'health' || reason === 'idle') this.settleHandBack(conv, reason);
+  }
+
+  /** Hand back the conversation when an automation trips the consecutive-failure health gate (A1). */
+  handBackScheduleHealth(conv: Conversation, failures: number): void {
+    const message = t().scheduleHealthPaused(failures);
+    if (handBackReason(conv.messages) !== 'health') {
+      this.handBack(conv, 'health', message);
+      this.emitStatus(conv.id);
+    }
+    this.emitConversation(conv);
   }
 
   /** Clear a `'budget'` hand-back once the user raised or removed the cap so the conversation is under budget again. */
@@ -14493,13 +14636,14 @@ export class Orchestrator {
     }
   }
 
-  /** Evaluate Conversation -> Project -> Schedule budgets before starting or continuing a run, turn, or retry. */
+  /** Evaluate Conversation -> Project -> Schedule budgets (plus rolling-24h autonomous safety net) before starting or continuing a run, turn, or retry. */
   private checkBudgetHit(
     conv: Conversation,
     opts: {
       scheduleSourceId?: string;
       autonomous?: boolean;
       extra?: { costUsd?: number; inputTokens?: number; outputTokens?: number };
+      now?: number;
     } = {},
   ): BudgetCheckHit | undefined {
     return checkBudgetHierarchy(this.budgetEntries(conv, opts));

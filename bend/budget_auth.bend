@@ -30,6 +30,21 @@ def scope_exceeded(has_limit: Bool, used: Nat, limit: Nat) -> Bool:
     case True{}:
       Bool.not(Nat.is_lt(used, limit))
 
+# Multi-metric scope check including unmetered turns (`checkBudgetScope()` in src/shared/budget.ts):
+# even if USD cost and tokens are both unreported/0 (e.g. custom endpoint / local Ollama adapter),
+# reaching `maxUnmeteredTurns` (`unmetered_exceeded == True{}`) stops fail-closed.
+def scope_exceeded_metrics(
+  has_limit: Bool,
+  cost_exceeded: Bool,
+  tokens_exceeded: Bool,
+  unmetered_exceeded: Bool
+) -> Bool:
+  match has_limit:
+    case False{}:
+      False{}
+    case True{}:
+      Bool.or(cost_exceeded, Bool.or(tokens_exceeded, unmetered_exceeded))
+
 # Hierarchy check (`checkBudgetHierarchy()`): Conversation -> Project -> Schedule.
 # Any exceeded configured scope stops further autonomous turns and hands back to the user.
 def check_budget_hierarchy(conv_exceeded: Bool, proj_exceeded: Bool, sched_exceeded: Bool) -> BudgetDecision:
@@ -43,10 +58,10 @@ def check_budget_hierarchy(conv_exceeded: Bool, proj_exceeded: Bool, sched_excee
     case False{} False{} False{}:
       BudgetAllow{}
 
-# Autonomous fallback budget check (`checkBudgetHierarchy(entries, { autonomous, fallbackScope, ... })`):
-# When `autonomous == True{}` and NO scope configures an explicit cap (`conv_configured == False{}`,
-# `proj_configured == False{}`, `sched_configured == False{}`), enforces `DEFAULT_AUTONOMOUS_BUDGET`
-# (`fallback_exceeded`) so unattended runs are never unbounded.
+# Autonomous safety net check (`checkBudgetHierarchy(entries, { autonomous, fallbackScope, ... })`):
+# Evaluates Conversation -> Project -> Schedule explicit caps, and when `autonomous == True{}`
+# ALWAYS enforces the rolling-24h autonomous safety net (`fallback_exceeded`) IN ADDITION TO any
+# explicit caps — a larger explicit cap NEVER displaces or bypasses the autonomous safety net.
 def check_budget_with_fallback(
   conv_configured: Bool,
   conv_exceeded: Bool,
@@ -58,21 +73,23 @@ def check_budget_with_fallback(
   fallback_scope: BudgetScope,
   fallback_exceeded: Bool
 ) -> BudgetDecision:
-  match conv_configured conv_exceeded proj_configured proj_exceeded sched_configured sched_exceeded:
-    case True{} True{} _ _ _ _:
+  match conv_configured conv_exceeded:
+    case True{} True{}:
       BudgetStop{ScopeConversation{}}
-    case _ _ True{} True{} _ _:
-      BudgetStop{ScopeProject{}}
-    case _ _ _ _ True{} True{}:
-      BudgetStop{ScopeSchedule{}}
-    case False{} _ False{} _ False{} _:
-      match autonomous fallback_exceeded:
+    case _ _:
+      match proj_configured proj_exceeded:
         case True{} True{}:
-          BudgetStop{fallback_scope}
+          BudgetStop{ScopeProject{}}
         case _ _:
-          BudgetAllow{}
-    case _ _ _ _ _ _:
-      BudgetAllow{}
+          match sched_configured sched_exceeded:
+            case True{} True{}:
+              BudgetStop{ScopeSchedule{}}
+            case _ _:
+              match autonomous fallback_exceeded:
+                case True{} True{}:
+                  BudgetStop{fallback_scope}
+                case _ _:
+                  BudgetAllow{}
 
 # `newChat` schedule budget check: ALWAYS includes the source conversation's budget (never `includeConv: false`),
 # along with project and schedule budgets.

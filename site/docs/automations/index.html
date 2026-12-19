@@ -447,14 +447,16 @@
           <dl class="doc-terms">
             <dt>Actions outside the permission</dt>
             <dd>
-              <b>Refuse automatically</b>, at first: whatever a member wants to do beyond the chat's permission is refused,
-              except what you already allowed always in this chat; the member is told and works around it, and the chat
-              shows what was refused. Choose <b>Ask me</b> to be asked in the chat as usual; the member then waits for you,
-              up to a day per turn. <b>Approve for me</b> does not auto-approve during unattended automation runs: with
+              <b>Refuse automatically</b>, at first: whatever a member wants to do beyond the chat's permission is refused;
+              the member is told and works around it, and the chat shows what was refused. Choose <b>Ask me</b> to be asked
+              in the chat as usual; the member then waits for you, up to a day per turn. Neither <b>Approve for me</b> nor
+              existing <b>always-allow</b> rules auto-approve during unattended/autonomous runs: with
               <b>Refuse automatically</b> it refuses without calling the decision model or lead member, and with
               <b>Ask me</b> it waits for your click. Whenever the chat is stopped, waiting for your answer, or handed back
               to you, automatic runs (including <b>Start a new chat each time</b> and <b>Only run the fixed command</b>)
-              pause until you continue. Once, 4 hours later, a note in the chat says so and you are notified of the question again
+              pause until you continue. Repeated failures (5 in a row) trip the health gate and pause the automation, and
+              extended unattended runs without human interaction (14+ runs and 7+ idle days) automatically hibernate it until
+              you reply or re-enable it. Once, 4 hours later, a note in the chat says so and you are notified of the question again
               (change the hours, or 0 to turn the reminder off, in <a href="../tools/#runtime-limits"><b>Settings → Advanced → Runtime limits</b></a>).
             </dd>
             <dt>Missed times</dt>
@@ -495,8 +497,8 @@
           </p>
           <p>
             To bound cumulative spend on recurring work, set optional <b>Max spend (USD)</b> and/or <b>Max tokens</b> soft budget limits under <b>More settings</b> right above <b>Advanced settings</b> when creating an automation (its value also appears in the summary line under <b>More settings</b>), or later in the automation's drawer:
-            usage is summed across every run it triggers (including when <b>Start a new chat each time</b> is checked, which also counts toward the source conversation's and project's budgets), and when no explicit budget is set on any scope, autonomous runs still enforce a default safety cap ($20 USD / 20M tokens across all members, adjustable in <b>Settings → Advanced → Runtime limits</b> or via <code>RELAY_AUTONOMOUS_BUDGET_USD</code> / <code>RELAY_AUTONOMOUS_BUDGET_TOKENS</code>). Once reached, further runs pause cleanly
-            and hand the chat back to you until you raise or configure a higher cap. If a member's sign-in expires during an unattended run and no backup account can take over,
+            usage is summed across every run it triggers (including when <b>Start a new chat each time</b> is checked, which also counts toward the source conversation's and project's budgets). In addition to any explicit cap, every autonomous run enforces a rolling 24-hour safety net ($20 USD / 20M tokens / 40 unmetered replies across autonomous turns only, adjustable in <b>Settings → Advanced → Runtime limits</b> or via <code>RELAY_AUTONOMOUS_BUDGET_USD</code> / <code>RELAY_AUTONOMOUS_BUDGET_TOKENS</code>) that larger explicit caps never displace. Once reached, further runs pause cleanly
+            and hand the chat back to you until you raise or configure a higher cap. Fixed-command-only outcomes (news, changed scripts, failures) also surface in your notification inbox, push subscriptions support quiet hours and automatic batching for non-urgent alerts, and if a member's sign-in expires during an unattended run and no backup account can take over,
             Harness Relay sends one deduplicated alert linking to <b>Settings → Members</b> instead of spamming retries every schedule tick.
           </p>
         </section>
