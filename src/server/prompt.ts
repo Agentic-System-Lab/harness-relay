@@ -238,7 +238,9 @@ function workspaceAccess(
       : '';
   const unattendedCapped =
     perm !== basePerm
-      ? ` (Unattended runs cap full access at ${perm}${perm === 'read-only' ? ' because edit access is not permitted in this folder' : ''}.)`
+      ? unattended
+        ? ` (Unattended runs cap full access at ${perm}${perm === 'read-only' ? ' because edit access is not permitted in this folder' : ''}.)`
+        : ` (This turn is enforced at ${perm} — do not modify files.)`
       : '';
   const capped = memberCapped + unattendedCapped;
   // "Approve for me": the lead agent reads the request, and what the agent said it is for (never in unattended runs).

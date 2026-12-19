@@ -281,8 +281,10 @@ export function eventRefusal(
  * Automation health gate (A1): update consecutive failure count after a scheduled or event-triggered
  * outcome and determine whether to trip the circuit breaker and pause the schedule.
  * - `'failed'` increments `consecutiveFailures`.
- * - Successful dispatches (`'sent'`, `'queued'`, `'ran'`, `'noted'`) reset `consecutiveFailures` to 0.
- * - Non-failure holds (`'skipped'`, `'missed'`) leave `consecutiveFailures` unchanged.
+ * - Synchronous completed command-only outcomes (`'ran'`, `'noted'`) reset `consecutiveFailures` to 0.
+ * - Async run dispatches (`'sent'`, `'queued'`) and non-failure holds (`'skipped'`, `'missed'`) leave
+ *   `consecutiveFailures` unchanged; async runs update health when the run itself completes
+ *   (`Orchestrator.recordScheduleRunHealth()`).
  * Mirrors `schedule_health_trips` in `bend/automations.bend`.
  */
 export function nextScheduleHealth(
@@ -295,7 +297,7 @@ export function nextScheduleHealth(
     const next = prev + 1;
     return { consecutiveFailures: next, tripHealthGate: next >= limit };
   }
-  if (outcome === 'sent' || outcome === 'queued' || outcome === 'ran' || outcome === 'noted') {
+  if (outcome === 'ran' || outcome === 'noted') {
     return { consecutiveFailures: 0, tripHealthGate: false };
   }
   return { consecutiveFailures: prev, tripHealthGate: false };

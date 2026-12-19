@@ -49,6 +49,7 @@ import { AlertWatcher, batchPayload, commandOnlyPayload } from '../src/server/al
 import { PushService } from '../src/server/push';
 import { commandOnlyAlertKind, inQuietHours, quietHoursDefers } from '../src/shared/notify';
 import { nextScheduleHealth, shouldHibernateIdle } from '../src/shared/schedule';
+import { formatBudgetBadge } from '../src/web/budget';
 
 function makeConv(over: Partial<Conversation['settings']> = {}, agents?: Conversation['agents']): Conversation {
   const c = conversation({ mode: 'roundtable', permission: 'edit', rounds: 1, ...over });
@@ -1037,7 +1038,11 @@ describe('Gap 4: Autonomous/unattended unification, rolling 24h non-replaceable 
   it('trips A1 automation health gate after consecutive failures and D3 idle hibernation independently of budgets', async () => {
     // 1. A1 Health Gate: 5 consecutive failures auto-pause schedule & hand back with 'health'
     expect(nextScheduleHealth(4, 'failed')).toEqual({ consecutiveFailures: 5, tripHealthGate: true });
-    expect(nextScheduleHealth(4, 'sent')).toEqual({ consecutiveFailures: 0, tripHealthGate: false });
+    // Dispatch ('sent'/'queued') does NOT reset failures before the async team run completes; synchronous commandOnly ('ran'/'noted') does.
+    expect(nextScheduleHealth(4, 'sent')).toEqual({ consecutiveFailures: 4, tripHealthGate: false });
+    expect(nextScheduleHealth(4, 'queued')).toEqual({ consecutiveFailures: 4, tripHealthGate: false });
+    expect(nextScheduleHealth(4, 'ran')).toEqual({ consecutiveFailures: 0, tripHealthGate: false });
+    expect(nextScheduleHealth(4, 'noted')).toEqual({ consecutiveFailures: 0, tripHealthGate: false });
 
     const conv = makeConv({ permission: 'read-only' });
     const baseTime = Date.UTC(2026, 0, 1, 9, 0, 0);
@@ -1184,10 +1189,280 @@ describe('Gap 4: Autonomous/unattended unification, rolling 24h non-replaceable 
     ).toBe('/#/inbox');
   });
 
-  it('blocks allowRuleApplies whenever unattended is true', () => {
-    expect(allowRuleApplies('edit', undefined, false)).toBe(true);
-    expect(allowRuleApplies('edit', undefined, true)).toBe(false);
-    expect(allowRuleApplies('full', undefined, true)).toBe(false);
-    expect(allowRuleApplies('read-only', undefined, true)).toBe(false);
+  it('blocks allowRuleApplies whenever unattended or forcedReadOnly is true', () => {
+    expect(allowRuleApplies('edit', undefined, false, false)).toBe(true);
+    expect(allowRuleApplies('edit', undefined, true, false)).toBe(false);
+    expect(allowRuleApplies('full', undefined, true, false)).toBe(false);
+    expect(allowRuleApplies('read-only', undefined, true, false)).toBe(false);
+    expect(allowRuleApplies('edit', undefined, false, true)).toBe(false);
+    expect(allowRuleApplies('full', undefined, false, true)).toBe(false);
+  });
+
+  it('excludes in-flight streaming agent messages from unmeteredReplies and costUnreportedReplies', () => {
+    const conv = makeConv({ permission: 'read-only' });
+    conv.schedule = baseSchedule({ newChat: false });
+    store.saveSchedule(conv);
+    const groupId = randomUUID();
+    store.createGroup({ id: groupId, name: 'Streaming Proj' });
+    store.setTaskGroup(groupId, true, 'Track streaming');
+    store.moveToGroup(conv.id, groupId);
+
+    const streamingMsg: ChatMessage = {
+      id: randomUUID(),
+      author: { kind: 'agent', agentId: 'a1' },
+      agentName: 'Alice',
+      provider: 'claude',
+      createdAt: Date.now(),
+      status: 'streaming',
+      parts: [{ type: 'text', text: 'working...' }],
+      scheduleId: conv.schedule.id!,
+      autonomous: true,
+    };
+    conv.messages.push(streamingMsg);
+    store.saveMessage(conv.id, streamingMsg, true);
+
+    const since = Date.now() - AUTONOMOUS_BUDGET_WINDOW_MS;
+    expect(store.conversationUsage(conv.id)).toMatchObject({ costUnreportedReplies: 0, unmeteredReplies: 0 });
+    expect(store.projectUsage(groupId)).toMatchObject({ costUnreportedReplies: 0, unmeteredReplies: 0 });
+    expect(store.scheduleUsage(conv.schedule.id!)).toMatchObject({ costUnreportedReplies: 0, unmeteredReplies: 0 });
+    expect(store.autonomousUsage(conv.id, since, conv.schedule.id!)).toMatchObject({ costUnreportedReplies: 0, unmeteredReplies: 0 });
+    expect(store.autonomousUsage(conv.id, since)).toMatchObject({ costUnreportedReplies: 0, unmeteredReplies: 0 });
+
+    // Once finished without usage metadata, it counts as unmetered/unreported.
+    streamingMsg.status = 'done';
+    store.saveMessage(conv.id, streamingMsg, true);
+    expect(store.conversationUsage(conv.id)).toMatchObject({ costUnreportedReplies: 1, unmeteredReplies: 1 });
+    expect(store.autonomousUsage(conv.id, since, conv.schedule.id!)).toMatchObject({ costUnreportedReplies: 1, unmeteredReplies: 1 });
+    expect(store.autonomousUsage(conv.id, since)).toMatchObject({ costUnreportedReplies: 1, unmeteredReplies: 1 });
+  });
+
+  it('blocks handoff cards as automation during autonomous (!byUser) runs and skips cardGaps repair', async () => {
+    const conv = makeConv({ permission: 'edit', approvals: 'ask' });
+    const handoffReply = '<interactive reason="sign in">gcloud auth login</interactive>';
+    const origRun = runners.claude.run;
+    runners.claude.run = async (opts) => {
+      opts.onEvent({ type: 'text', text: handoffReply });
+      return { sessionId: 's-handoff' };
+    };
+    try {
+      await orchestrator.send(conv.id, 'autonomous explore', undefined, false, undefined, {
+        openingSource: 'exploration',
+        by: 'relay',
+        refuseApprovals: true,
+      });
+      await finish(conv.id);
+
+      const saved = store.get(conv.id)!;
+      const reply = saved.messages.find((m) => m.author.kind === 'agent')!;
+      const part = reply.parts.find((p) => p.type === 'interactive');
+      expect(part).toBeDefined();
+      expect(part && part.type === 'interactive' ? part.blocked : undefined).toBe('automation');
+    } finally {
+      runners.claude.run = origRun;
+    }
+  });
+
+  it('blocks conv.allowRules and rule persistence on interactive forcedReadOnly turns and adjusts briefing wording', async () => {
+    const conv = makeConv({ permission: 'edit', approvals: 'ask' });
+    conv.allowRules = [{ kind: 'command', key: 'rm' }];
+    store.saveMeta(conv);
+
+    let approvalResult: { allow: boolean } | undefined;
+    const origRun = runners.claude.run;
+    runners.claude.run = async (opts) => {
+      const p = opts.requestApproval!({ kind: 'command', command: 'rm -rf tmp', detail: 'rm -rf tmp' });
+      await new Promise((r) => setTimeout(r, 15));
+      const live = store.get(conv.id)!;
+      const msg = live.messages.find((m) => m.author.kind === 'agent')!;
+      const part = msg.parts.find((x) => x.type === 'approval');
+      expect(part?.type === 'approval' && part.status).toBe('pending');
+      // Forced read-only turns must not offer a conversation-wide always-allow rule label.
+      expect(part?.type === 'approval' ? part.ruleLabel : 'x').toBeUndefined();
+      if (part?.type === 'approval') orchestrator.answerApproval(conv.id, part.id, { allow: false });
+      approvalResult = await p;
+      opts.onEvent({ type: 'text', text: 'checked' });
+      return { sessionId: 's-fro' };
+    };
+    try {
+      await orchestrator.send(conv.id, 'inspect only', undefined, false, undefined, { forcedReadOnly: true });
+      await finish(conv.id);
+      expect(approvalResult).toEqual({ allow: false });
+    } finally {
+      runners.claude.run = origRun;
+    }
+
+    // Interactive forcedReadOnly briefing wording should NOT claim "Unattended runs cap..."
+    const briefing = buildBriefing(conv, conv.agents[0]!, { kind: 'shared' }, { skills: [] }, [], {}, false, undefined, undefined, {
+      permission: 'read-only',
+      unattended: false,
+    });
+    expect(briefing).toContain('This turn is enforced at read-only');
+    expect(briefing).not.toContain('Unattended runs cap');
+  });
+
+  it('trips A1 health gate on consecutive runtime turn failures and never lets retryTracked re-enable a tripped once schedule', async () => {
+    const conv = makeConv({ permission: 'read-only' });
+    conv.schedule = baseSchedule({
+      repeat: { kind: 'once', at: Date.UTC(2026, 0, 1, 9, 0, 0) },
+      nextRunAt: Date.UTC(2026, 0, 1, 9, 0, 0),
+      goal: 'Ship release',
+      consecutiveFailures: SCHEDULE_LIMITS.maxConsecutiveFailures - 1,
+    });
+    store.saveSchedule(conv);
+
+    // 1. Failing runtime turn on the 5th consecutive failure trips health gate AND prevents retryTracked() re-enable!
+    const origRun = runners.claude.run;
+    runners.claude.run = async () => {
+      throw new Error('CLI crashed');
+    };
+    try {
+      const res = await withLang('en', () => orchestrator.sendScheduled(conv.id, Date.UTC(2026, 0, 1, 9, 0, 0), { retries: true }));
+      expect(res.result).toBe('sent');
+      await finish(conv.id);
+    } finally {
+      runners.claude.run = origRun;
+    }
+
+    const updated = store.get(conv.id)!;
+    expect(updated.schedule?.enabled).toBe(false);
+    expect(updated.schedule?.consecutiveFailures).toBe(SCHEDULE_LIMITS.maxConsecutiveFailures);
+    expect(handBackReason(updated.messages)).toBe('health');
+
+    // Explicit retryTracked call on a health-gated 'once' schedule must NOT re-enable it.
+    orchestrator.retryTracked(updated, Date.UTC(2026, 0, 1, 9, 0, 0), 1);
+    expect(store.get(conv.id)!.schedule?.enabled).toBe(false);
+  });
+
+  it('preserves held commandOnly changed alerts on flush, routes suggestions through quiet hours, drops unsubscribed deferred alerts, and coalesces tick+flush batches', async () => {
+    const quiet = { enabled: true, startHour: 22, endHour: 7, timeZone: 'UTC' };
+    const at23 = Date.UTC(2026, 0, 1, 23, 0, 0);
+    const at08 = Date.UTC(2026, 0, 2, 8, 0, 0);
+    let clock = at23;
+
+    const pushed: { endpoint: string; title: string; tag: string; kind: string }[] = [];
+    const push = new PushService(
+      db,
+      async () => ({ status: 201, text: '' }),
+      () => clock,
+    );
+    vi.spyOn(push, 'push').mockImplementation(async (sub, payload) => {
+      pushed.push({ endpoint: sub.endpoint, title: payload.title, tag: payload.tag, kind: payload.kind });
+      return 'sent';
+    });
+
+    const subA = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/sub-a',
+      sessionId: 'sess-a',
+      p256dh: 'x',
+      auth: 'y',
+      prefs: { done: true, needs: true, sound: true, quietHours: quiet },
+      lang: 'en' as const,
+    };
+    const subB = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/sub-b',
+      sessionId: 'sess-b',
+      p256dh: 'x',
+      auth: 'y',
+      prefs: { done: true, needs: true, sound: true, quietHours: quiet },
+      lang: 'en' as const,
+    };
+    let activeSubs = [subA, subB];
+    vi.spyOn(push, 'hasSubscriptions').mockImplementation(() => activeSubs.length > 0);
+    vi.spyOn(push, 'subscriptions').mockImplementation(() => activeSubs);
+
+    let summaries = [
+      { id: 'c1', title: 'Alpha', createdAt: 0, updatedAt: 0, agents: [], running: true, lastReplyId: 'm0', lastStatus: 'done' as const },
+    ];
+    const watcher = new AlertWatcher({ list: () => summaries, get: () => undefined, push, now: () => clock });
+    await watcher.check(); // baseline
+
+    // 1. Hold a commandOnly 'changed' (urgent) alert while subA's tab is in front, then background it -> MUST NOT be dropped by flush!
+    watcher.seen('sess-a', 'p1', true);
+    await watcher.announceCommandOnly({ convId: 'cmd-1', convTitle: 'Deploy Check', status: 'changed', commandName: 'deploy' });
+    // subB received immediately; subA held while visible
+    expect(pushed.filter((p) => p.endpoint === subB.endpoint)).toHaveLength(1);
+    expect(pushed.filter((p) => p.endpoint === subA.endpoint)).toHaveLength(0);
+    watcher.seen('sess-a', 'p1', false);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(pushed.filter((p) => p.endpoint === subA.endpoint)).toEqual([
+      { endpoint: subA.endpoint, title: 'Deploy Check', tag: 'relay-cmd-1', kind: 'approval' },
+    ]);
+
+    // 2. Suggestions announce() respects D1 quiet hours during 23:00 UTC (deferred for both subA and subB)
+    pushed.length = 0;
+    await watcher.announce([
+      {
+        id: 's1',
+        topic: 'Explore caching',
+        why: 'came up often',
+        prompt: 'Check caching',
+        sources: [{ kind: 'chat', conversationId: 'c1', title: 'Alpha' }],
+        state: 'waiting',
+        createdAt: at23,
+        read: false,
+      },
+    ]);
+    expect(pushed).toHaveLength(0);
+
+    // 3. Unsubscribe subB before quiet hours end -> its deferred suggestion MUST be dropped on flush!
+    // Meanwhile at 08:00 UTC, conversation c1 ALSO finishes on the same check() tick -> coalesced into ONE batch push for subA!
+    activeSubs = [subA];
+    clock = at08;
+    summaries = [
+      { id: 'c1', title: 'Alpha', createdAt: 0, updatedAt: 0, agents: [], running: false, lastReplyId: 'm1', lastStatus: 'done' as const },
+    ];
+    watcher.touch();
+    await watcher.check();
+    expect(pushed.filter((p) => p.endpoint === subB.endpoint)).toHaveLength(0);
+    expect(pushed.filter((p) => p.endpoint === subA.endpoint)).toEqual([
+      { endpoint: subA.endpoint, title: '2 new notifications', tag: 'relay-batch', kind: 'done' },
+    ]);
+  });
+
+  it('rejects non-local Host (extraHosts) on POST /api/hooks/:id even from loopback socket and formats unmeteredTurns badges', async () => {
+    const app = createApp({
+      auth: null,
+      store,
+      settings,
+      hub: new Hub(),
+      orchestrator,
+      providers: new ProviderService(settings),
+      extraHosts: ['relay.example.ts.net'],
+    });
+    const conv = makeConv({ permission: 'read-only' });
+    conv.schedule = baseSchedule({ newChat: false });
+    store.saveSchedule(conv);
+
+    // Reverse proxy on loopback forwarding an extraHost without X-Forwarded-* headers is STILL rejected with 403!
+    const proxiedRes = await app.fetch(
+      new Request(`http://relay.example.ts.net/api/hooks/${conv.id}`, {
+        method: 'POST',
+        headers: { host: 'relay.example.ts.net', 'content-type': 'application/json' },
+        body: '{}',
+      }),
+      { incoming: { socket: { remoteAddress: '127.0.0.1' } } },
+    );
+    expect(proxiedRes.status).toBe(403);
+
+    // formatBudgetBadge displays unmeteredTurns when exceeded or sole cap; budgetStatusesFor marks safetyNet: true
+    expect(
+      formatBudgetBadge({
+        scope: 'conversation',
+        limit: { maxCostUsd: 20, maxTokens: 5_000_000, maxUnmeteredTurns: 40 },
+        usage: { costUsd: 0, totalTokens: 0, costReportedReplies: 0, costUnreportedReplies: 40, unmeteredReplies: 40 },
+        exceeded: { scope: 'conversation', metric: 'unmeteredTurns', used: 40, limit: 40 },
+        safetyNet: true,
+      }),
+    ).toContain('40/40 turns');
+
+    conv.budget = { maxCostUsd: 100 };
+    store.saveMeta(conv);
+    for (let i = 0; i < DEFAULT_AUTONOMOUS_BUDGET.maxUnmeteredTurns; i++) {
+      addAgentReply(conv, { scheduleId: conv.schedule.id!, autonomous: true });
+    }
+    await withLang('en', () => orchestrator.sendScheduled(conv.id, Date.now(), { retries: true }));
+    const statuses = orchestrator.budgetStatusesFor(store.get(conv.id)!);
+    expect(statuses.some((s) => s.scope === 'conversation' && !s.safetyNet)).toBe(true);
+    expect(statuses.some((s) => s.scope === 'schedule' && s.safetyNet === true)).toBe(true);
   });
 });

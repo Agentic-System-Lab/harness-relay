@@ -3351,7 +3351,8 @@ export function createApp({
     const incoming = (c.env as Partial<HttpBindings> | undefined)?.incoming;
     const peer = incoming?.socket?.remoteAddress;
     const hasForwarded = FORWARDED_HEADERS.some((header) => c.req.header(header) !== undefined);
-    if (!isLoopbackWebhookRequest(peer, Boolean(incoming), hasForwarded)) {
+    const localHost = LOCAL_HOST.test(c.req.header('host') ?? '');
+    if (!localHost || !isLoopbackWebhookRequest(peer, Boolean(incoming), hasForwarded)) {
       return c.json({ error: 'Webhooks accept loopback requests only' }, 403);
     }
     const id = c.req.param('id');

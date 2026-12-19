@@ -112,6 +112,8 @@ export interface BudgetScopeEntry {
   scope: BudgetScope;
   limit?: BudgetLimit;
   usage: BudgetUsage;
+  /** True for the rolling-24h autonomous safety net entry (distinguishes it from an explicit cap on the same scope). */
+  safetyNet?: true;
 }
 
 /**
@@ -186,6 +188,7 @@ export function budgetStatuses(entries: readonly BudgetScopeEntry[]): BudgetStat
       limit: entry.limit,
       usage: entry.usage,
       ...(exceeded ? { exceeded } : {}),
+      ...(entry.safetyNet ? { safetyNet: true } : {}),
     });
   }
   return out;

@@ -99,6 +99,8 @@ interface Held {
   /** For `auth`: the CLI provider and account checked before a held push goes out. */
   provider?: Provider;
   account?: string;
+  /** For `commandOnly` schedule alerts (C1): not tied to `needsOf(conv)` state. */
+  commandOnly?: true;
   at: number;
 }
 
@@ -231,8 +233,9 @@ export class AlertWatcher {
         }
       }
     }
-    // Sent without holding up the next check: a push service that is slow to answer delays nothing else.
-    await Promise.all([this.deliverBatch(ready), this.flush()]);
+    // Collect due held/deferred items into the same batch so simultaneous alerts coalesce cleanly.
+    this.collectFlushDue(ready);
+    await this.deliverBatch(ready);
   }
 
   /**
@@ -312,6 +315,7 @@ export class AlertWatcher {
         payload: commandOnlyPayload(ev, kind, sub),
         kind,
         convId: ev.convId,
+        commandOnly: true,
         at: this.now(),
       };
       if (this.inFront(sub.sessionId)) this.held.push(held);
@@ -322,18 +326,19 @@ export class AlertWatcher {
 
   /**
    * New suggestions to explore (`src/server/suggestions.ts`): each subscribed browser that wants to hear of
-   * replies is told, held as any alert while one of its pages is in front (the page tells it then).
+   * replies is told, held as any alert while one of its pages is in front (the page tells it then), and
+   * subject to quiet hours (D1) and batching (D2) like any other non-urgent notification.
    */
   async announce(made: readonly Suggestion[]): Promise<void> {
     if (!made.length || !this.deps.push.hasSubscriptions()) return;
-    const sends: Promise<unknown>[] = [];
+    const ready: Held[] = [];
     for (const sub of this.deps.push.subscriptions()) {
       if (!wanted('done', sub.prefs)) continue;
       const held: Held = { sub, payload: suggestionPayload(made, sub), kind: 'done', convId: SUGGESTIONS_TOPIC, at: this.now() };
       if (this.inFront(sub.sessionId)) this.held.push(held);
-      else sends.push(this.send(held));
+      else this.enqueueOrReady(held, ready);
     }
-    await Promise.all(sends);
+    await this.deliverBatch(ready);
   }
 
   /**
@@ -410,18 +415,19 @@ export class AlertWatcher {
     await Promise.all(sends);
   }
 
-  /** Sends what was held for browsers whose pages are no longer in front, plus deferred alerts whose quiet/batch window ended. */
-  private async flush(): Promise<void> {
+  /** Collect held items whose browser left the foreground and deferred items whose quiet/batch window ended. */
+  private collectFlushDue(ready: Held[]): void {
     const now = this.now();
     const due = this.held.filter((h) => !this.inFront(h.sub.sessionId));
     if (due.length) this.held = this.held.filter((h) => !due.includes(h));
-    const ready: Held[] = [];
     if (due.length) {
       // What still matters: a conversation or project that needed the user and no longer does is no news now.
       const states = new Map(this.deps.list().map((c) => [c.id, c]));
       for (const h of due) {
         let valid = true;
-        if (h.kind === 'adjustments') {
+        if (h.commandOnly) {
+          valid = true;
+        } else if (h.kind === 'adjustments') {
           valid =
             !this.deps.hasAdjustments ||
             (h.groupId !== undefined && h.version !== undefined && this.deps.hasAdjustments(h.groupId, h.version));
@@ -434,17 +440,27 @@ export class AlertWatcher {
       }
     }
     if (this.deferred.length) {
+      const liveSubs = new Map(this.deps.push.subscriptions().map((s) => [s.endpoint, s]));
       const batchMs = this.deps.batchWindowMs ?? 0;
       const stillDeferred: Held[] = [];
       for (const d of this.deferred) {
-        if (this.inFront(d.sub.sessionId)) continue; // page came back in front; it already saw the state
-        const inQuiet = quietHoursDefers(d.kind, d.sub.prefs.quietHours, now);
-        const batchReady = batchMs <= 0 || now - d.at >= batchMs;
-        if (!inQuiet && batchReady) ready.push(d);
-        else stillDeferred.push(d);
+        const liveSub = liveSubs.get(d.sub.endpoint);
+        if (!liveSub) continue; // unsubscribed while deferred: drop
+        if (this.inFront(liveSub.sessionId)) continue; // page came back in front; it already saw the state
+        const current: Held = { ...d, sub: liveSub };
+        const inQuiet = quietHoursDefers(current.kind, liveSub.prefs.quietHours, now);
+        const batchReady = batchMs <= 0 || now - current.at >= batchMs;
+        if (!inQuiet && batchReady) ready.push(current);
+        else stillDeferred.push(current);
       }
       this.deferred = stillDeferred;
     }
+  }
+
+  /** Sends what was held for browsers whose pages are no longer in front, plus deferred alerts whose quiet/batch window ended. */
+  private async flush(): Promise<void> {
+    const ready: Held[] = [];
+    this.collectFlushDue(ready);
     await this.deliverBatch(ready);
   }
 

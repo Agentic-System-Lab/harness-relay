@@ -541,13 +541,14 @@ export class Scheduler {
       this.retrying.delete(convId);
       // Changed or removed while it was being sent: the new one keeps its own times.
       if (conv.schedule !== s) return;
-      this.record(conv, s, due, now, outcome);
-      // A tracking schedule's run that could not start is tried again too.
-      if (outcome.result === 'failed' && s.goal) this.orchestrator.retryTracked(conv, retry?.due ?? due, (retry?.attempt ?? 0) + 1, now);
+      const tripped = this.record(conv, s, due, now, outcome);
+      // A tracking schedule's run that could not start is tried again too, unless the health gate tripped.
+      if (outcome.result === 'failed' && s.goal && !tripped)
+        this.orchestrator.retryTracked(conv, retry?.due ?? due, (retry?.attempt ?? 0) + 1, now);
     });
   }
 
-  private record(conv: Conversation, s: ConversationSchedule, due: number, now: number, outcome: Outcome): void {
+  private record(conv: Conversation, s: ConversationSchedule, due: number, now: number, outcome: Outcome): boolean {
     const { nextRunAt: _done, lastError: _error, lastChatId: _chat, consecutiveFailures: _cf, idleRuns: _ir, ...rest } = s;
     const health = nextScheduleHealth(s.consecutiveFailures ?? 0, outcome.result);
     const nextIdleRuns =
@@ -574,7 +575,7 @@ export class Scheduler {
     this.orchestrator.emitConversation(conv);
     if (health.tripHealthGate) {
       this.orchestrator.handBackScheduleHealth(conv, health.consecutiveFailures);
-      return;
+      return true;
     }
     const when = scheduleTime(due, s);
     // The note ends the sentence itself.
@@ -583,5 +584,6 @@ export class Scheduler {
     else if (outcome.result === 'missed') this.orchestrator.systemNote(conv, t().scheduleMissedNote(when));
     else if (outcome.result === 'failed' && !outcome.noted)
       this.orchestrator.systemNote(conv, t().scheduleFailedNote(when, outcome.reason ?? ''));
+    return false;
   }
 }

@@ -404,12 +404,15 @@ def is_unattended_run(autonomous: Bool, unattended: Bool, refuse_approvals: Bool
   Bool.or(autonomous, Bool.or(unattended, Bool.or(refuse_approvals, auto_fix)))
 
 # Whether conversation-wide `conv.allowRules` may auto-approve a request (`allowRuleApplies()` in src/shared/types.ts):
-# NEVER applies during unattended/autonomous turns (`unattended == True{}`), even if the member inherits conv rules.
-def allow_rule_applies(unattended: Bool, conv_perm: Permission, member_perm: MemberPerm) -> Bool:
-  match unattended:
-    case True{}:
+# NEVER applies during unattended/autonomous turns (`unattended == True{}`) OR forced read-only turns
+# (`forced_read_only == True{}`), even if the member inherits conv rules.
+def allow_rule_applies(unattended: Bool, forced_read_only: Bool, conv_perm: Permission, member_perm: MemberPerm) -> Bool:
+  match unattended forced_read_only:
+    case True{} _:
       False{}
-    case False{}:
+    case False{} True{}:
+      False{}
+    case False{} False{}:
       member_inherits_conv_allow_rules(conv_perm, member_perm)
 
 # Gateway tool call decision (`gatewayDecision()` in src/server/gateway.ts):

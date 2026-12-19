@@ -4195,11 +4195,18 @@ law forced_read_only_always_read_only:
   for e: Bool
   {Perm.effective_turn_permission(p, u, e, True{}) == Perm.ReadOnly{} : Perm.Permission}
 
-# Conversation always-allow rules NEVER auto-approve during unattended/autonomous turns.
+# Conversation always-allow rules NEVER auto-approve during unattended/autonomous or forced read-only turns.
 law unattended_always_allow_never_applies:
+  for fr: Bool
   for cp: Perm.Permission
   for mp: Perm.MemberPerm
-  {Perm.allow_rule_applies(True{}, cp, mp) == False{} : Bool}
+  {Perm.allow_rule_applies(True{}, fr, cp, mp) == False{} : Bool}
+
+law forced_read_only_always_allow_never_applies:
+  for u: Bool
+  for cp: Perm.Permission
+  for mp: Perm.MemberPerm
+  {Perm.allow_rule_applies(u, True{}, cp, mp) == False{} : Bool}
 
 # Autonomous and auto-fix runs are ALWAYS unified as unattended.
 law autonomous_run_always_unattended:
@@ -4231,6 +4238,11 @@ law schedule_health_gate_never_trips_on_non_failure:
   for n: Nat
   for lim: Nat
   {Auto.schedule_health_trips(False{}, n, lim) == False{} : Bool}
+
+law schedule_health_gate_trips_at_or_above_limit:
+  for lim: Nat
+  for extra: Nat
+  {Auto.schedule_health_trips(True{}, Nat.add(lim, extra), 1n+lim) == True{} : Bool}
 
 law schedule_idle_requires_runs:
   for e: Bool

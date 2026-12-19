@@ -1100,17 +1100,19 @@ const zhTW = {
   noChanges: '這則訊息沒有檔案修改',
   budgetReached: (hit: BudgetCheckHit) => {
     const scope = hit.scope === 'conversation' ? '這段對話' : hit.scope === 'project' ? '這個專案' : '這個自動任務';
+    if (hit.metric === 'unmeteredTurns') {
+      const detail = `${hit.used.toLocaleString('zh-TW')} / ${hit.limit.toLocaleString('zh-TW')} 次未計量回覆`;
+      return `${scope}在過去 24 小時內已達自主安全網的未計量回覆上限（${detail}），團隊先停在這裡交還給你。請確認模型用量回報或直接回覆以繼續。`;
+    }
     const detail =
       hit.metric === 'costUsd'
         ? `$${hit.used.toFixed(2)} / $${hit.limit.toFixed(2)} USD`
-        : hit.metric === 'unmeteredTurns'
-          ? `${hit.used.toLocaleString('zh-TW')} / ${hit.limit.toLocaleString('zh-TW')} 次未計量回覆`
-          : `${hit.used.toLocaleString('zh-TW')} / ${hit.limit.toLocaleString('zh-TW')} tokens`;
+        : `${hit.used.toLocaleString('zh-TW')} / ${hit.limit.toLocaleString('zh-TW')} tokens`;
     return `${scope}已達軟預算上限（${detail}），團隊先停在這裡交還給你。請到設定調高或移除預算上限後再繼續。`;
   },
   scheduleHealthPaused: (failures: number) => `自動任務連續失敗 ${failures} 次，健康閘已自動暫停排程並交還給你。請檢查錯誤後重新開啟排程。`,
   scheduleIdleHibernated: (runs: number, days: number) =>
-    `自動任務已連續無人值守執行 ${runs} 次且超過 ${days} 天沒有你的互動，已自動休眠並交還給你。回覆訊息或重新開啟排程即可恢復。`,
+    `自動任務已連續無人值守執行 ${runs} 次且超過 ${days} 天沒有你的互動，已自動休眠並交還給你。重新開啟排程即可恢復。`,
   relayLimit: (hops: number) => `已達接力上限（${hops} 棒），交還給你。可按「讓團隊繼續」接著做。`,
 
   // Team checks
@@ -3076,18 +3078,20 @@ const en: ServerMessages = {
   noChanges: 'This message changed no files',
   budgetReached: (hit: BudgetCheckHit) => {
     const scope = hit.scope === 'conversation' ? 'This conversation' : hit.scope === 'project' ? 'This project' : 'This automation';
+    if (hit.metric === 'unmeteredTurns') {
+      const detail = `${hit.used.toLocaleString('en-US')} / ${hit.limit.toLocaleString('en-US')} unmetered replies`;
+      return `${scope} reached its 24-hour autonomous safety cap for unmetered replies (${detail}). The team paused and handed the chat back to you — check model usage reporting or reply to continue.`;
+    }
     const detail =
       hit.metric === 'costUsd'
         ? `$${hit.used.toFixed(2)} / $${hit.limit.toFixed(2)} USD`
-        : hit.metric === 'unmeteredTurns'
-          ? `${hit.used.toLocaleString('en-US')} / ${hit.limit.toLocaleString('en-US')} unmetered replies`
-          : `${hit.used.toLocaleString('en-US')} / ${hit.limit.toLocaleString('en-US')} tokens`;
+        : `${hit.used.toLocaleString('en-US')} / ${hit.limit.toLocaleString('en-US')} tokens`;
     return `${scope} reached its soft budget limit (${detail}). The team paused and handed the chat back to you — raise or remove the budget limit in settings to continue.`;
   },
   scheduleHealthPaused: (failures: number) =>
     `This automation paused automatically after ${failures} consecutive failures and handed the chat back to you. Inspect the error and re-enable the schedule to resume.`,
   scheduleIdleHibernated: (runs: number, days: number) =>
-    `This automation hibernated automatically after ${runs} unattended runs with no human interaction for ${days} days. Reply in the chat or re-enable the schedule to resume.`,
+    `This automation hibernated automatically after ${runs} unattended runs with no human interaction for ${days} days. Re-enable the schedule to resume.`,
   relayLimit: (hops) => `Reached the relay limit (${hops} hand-offs); back to you. Press "Let the team continue" to keep going.`,
 
   checksTooManyFiles: (max) =>

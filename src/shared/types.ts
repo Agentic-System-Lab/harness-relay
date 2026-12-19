@@ -194,11 +194,18 @@ export function effectiveTurnPermission(
  * a request during a turn.
  * - NEVER applies during unattended/autonomous turns (`unattended === true`), so pre-existing
  *   interactive always-allow rules cannot silently bypass unattended refusal or human-in-the-loop ask.
+ * - NEVER applies during a turn with `forcedReadOnly === true`, so conversation-wide edit/full allow
+ *   rules cannot bypass a turn-level forced read-only pass (even after member caps were cleared).
  * - Otherwise follows `memberInheritsConvAllowRules()` (capped members never inherit conv rules).
  * Mirrors `allow_rule_applies` in `bend/permissions.bend`.
  */
-export function allowRuleApplies(convPermission: Permission, memberPermission: Permission | undefined, unattended: boolean): boolean {
-  if (unattended) return false;
+export function allowRuleApplies(
+  convPermission: Permission,
+  memberPermission: Permission | undefined,
+  unattended: boolean,
+  forcedReadOnly = false,
+): boolean {
+  if (unattended || forcedReadOnly) return false;
   return memberInheritsConvAllowRules(convPermission, memberPermission);
 }
 
@@ -456,6 +463,8 @@ export interface BudgetStatus {
   limit: BudgetLimit;
   usage: BudgetUsage;
   exceeded?: BudgetCheckHit;
+  /** True when this status represents the rolling-24h autonomous safety net rather than an explicit user cap. */
+  safetyNet?: true;
 }
 
 /** Whether `v` is a value `spec` takes. */
@@ -2224,8 +2233,9 @@ export interface SuggestionSettings {
   /** On by default (unless `RELAY_SUGGESTIONS=off`); off, no pass runs and nothing is read. */
   enabled: boolean;
   /**
-   * Explore each new suggestion at once, on Approve for me in a worktree of its own (read-only with no folder of
-   * its own: `Orchestrator.startExploration`), and tell the user when its reply is done. Off by default.
+   * Explore each new suggestion at once, in unattended mode (approvals refused, isolated worktree when a
+   * folder allows edits; read-only otherwise: `Orchestrator.startExploration`), and tell the user when its
+   * reply is done. Off by default.
    */
   autoExplore: boolean;
   /**

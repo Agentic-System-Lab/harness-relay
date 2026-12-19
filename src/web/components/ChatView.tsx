@@ -2086,7 +2086,7 @@ export function ChatView({
             )}
             {conv.budgetStatuses?.map((bs) => (
               <BudgetBadge
-                key={bs.scope}
+                key={`${bs.scope}${bs.safetyNet ? ':safety' : ''}`}
                 status={bs}
                 onClick={
                   bs.scope === 'schedule'

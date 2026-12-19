@@ -1309,8 +1309,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(source.match(/= applyTaskOps\(/g)).toHaveLength(1);
     expect(source).toContain('applyTaskOps(this.store, conv, agent, ops, Date.now(), known, msg.id, finished, provenance)');
     expect(source).toContain('attempt(false, replyRepairPrompt(');
-    // Each run of a reply takes its hand-off cards with the reply's run's automation, and blocks them through it alone.
-    expect(source).toContain('const handoffRun = { automation: Boolean(run.unattended) };');
+    // Each run of a reply takes its hand-off cards with the reply's run's unattended state, and blocks them through it alone.
+    expect(source).toContain('const handoffRun = { automation: automationHandoff };');
     expect(source.match(/\bthis\.takeHandoffs\(/g)).toHaveLength(2);
     expect(source).toContain('const handedOff = this.takeHandoffs(conv, msg, agent, handoffRun);');
     expect(source).toContain('this.takeHandoffs(conv, msg, agent, { ...handoffRun, again: true })');
@@ -5489,7 +5489,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const toPerm = (p: Permission) => ({ $: p === 'read-only' ? 'ReadOnly' : p === 'edit' ? 'Edit' : 'Full' });
     const toMemberPerm = (p: Permission | undefined) => (p ? { $: 'CapPerm', perm: toPerm(p) } : { $: 'InheritConv' });
 
-    // 1. permissions.bend: effective_turn_permission (including forcedReadOnly) & allow_rule_applies
+    // 1. permissions.bend: effective_turn_permission (including forcedReadOnly), is_unattended_run & allow_rule_applies
     for (const p of perms)
       for (const unattended of bools)
         for (const editAllowed of bools)
@@ -5499,14 +5499,26 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             expect(tagOf(bendPerm), JSON.stringify({ p, unattended, editAllowed, forcedReadOnly })).toBe(toPerm(tsPerm).$);
           }
 
+    for (const autonomous of bools)
+      for (const unattended of bools)
+        for (const refuseApprovals of bools)
+          for (const autoFix of bools) {
+            const expected = autonomous || unattended || refuseApprovals || autoFix;
+            expect(
+              perm.is_unattended_run!(autonomous, unattended, refuseApprovals, autoFix),
+              JSON.stringify({ autonomous, unattended, refuseApprovals, autoFix }),
+            ).toBe(expected);
+          }
+
     for (const unattended of bools)
-      for (const convPerm of perms)
-        for (const memPerm of [undefined, ...perms] as (Permission | undefined)[]) {
-          const tsAllow = allowRuleApplies(convPerm, memPerm, unattended);
-          const bendAllow = perm.allow_rule_applies!(unattended, toPerm(convPerm), toMemberPerm(memPerm));
-          expect(tsAllow, JSON.stringify({ unattended, convPerm, memPerm })).toBe(bendAllow);
-          if (unattended) expect(tsAllow).toBe(false);
-        }
+      for (const forcedReadOnly of bools)
+        for (const convPerm of perms)
+          for (const memPerm of [undefined, ...perms] as (Permission | undefined)[]) {
+            const tsAllow = allowRuleApplies(convPerm, memPerm, unattended, forcedReadOnly);
+            const bendAllow = perm.allow_rule_applies!(unattended, forcedReadOnly, toPerm(convPerm), toMemberPerm(memPerm));
+            expect(tsAllow, JSON.stringify({ unattended, forcedReadOnly, convPerm, memPerm })).toBe(bendAllow);
+            if (unattended || forcedReadOnly) expect(tsAllow).toBe(false);
+          }
 
     // 2. budget_auth.bend: scope_exceeded_metrics (including unmeteredTurns when cost=0 and tokens=0)
     for (const hasLimit of bools)

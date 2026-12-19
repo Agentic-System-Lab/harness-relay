@@ -4374,10 +4374,10 @@ export class Store {
         `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
                 COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
                 SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported,
-                SUM(CASE WHEN COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
+                SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+                SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
          FROM (
-           SELECT cost_usd, input_tokens, output_tokens
+           SELECT cost_usd, input_tokens, output_tokens, status
            FROM messages
            WHERE author_kind = 'agent'
              AND (
@@ -4385,7 +4385,7 @@ export class Store {
                OR schedule_id IN (SELECT made_id FROM schedules WHERE conversation_id = ? AND made_id IS NOT NULL)
              )
            UNION ALL
-           SELECT cost_usd, input_tokens, output_tokens
+           SELECT cost_usd, input_tokens, output_tokens, status
            FROM side_follow_up_messages
            WHERE conversation_id = ? AND role = 'agent'
          )`,
@@ -4413,10 +4413,10 @@ export class Store {
         `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
                 COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
                 SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported,
-                SUM(CASE WHEN COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
+                SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+                SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
          FROM (
-           SELECT m.cost_usd, m.input_tokens, m.output_tokens
+           SELECT m.cost_usd, m.input_tokens, m.output_tokens, m.status
            FROM messages m
            JOIN conversations c ON c.id = m.conversation_id
            WHERE m.author_kind = 'agent'
@@ -4430,7 +4430,7 @@ export class Store {
                )
              )
            UNION ALL
-           SELECT s.cost_usd, s.input_tokens, s.output_tokens
+           SELECT s.cost_usd, s.input_tokens, s.output_tokens, s.status
            FROM side_follow_up_messages s
            JOIN conversations c ON c.id = s.conversation_id
            WHERE c.group_id = ? AND s.role = 'agent'
@@ -4456,8 +4456,8 @@ export class Store {
         `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
                 COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
                 SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported,
-                SUM(CASE WHEN COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
+                SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+                SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
          FROM messages
          WHERE schedule_id = ? AND author_kind = 'agent'`,
       )
@@ -4488,8 +4488,8 @@ export class Store {
             `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
                     COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
                     SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                    SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported,
-                    SUM(CASE WHEN COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
+                    SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+                    SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
              FROM messages
              WHERE schedule_id = ? AND author_kind = 'agent' AND created_at >= ?`,
           )
@@ -4507,8 +4507,8 @@ export class Store {
             `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
                     COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
                     SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                    SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported,
-                    SUM(CASE WHEN COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
+                    SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+                    SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
              FROM messages
              WHERE conversation_id = ? AND author_kind = 'agent' AND autonomous = 1 AND created_at >= ?`,
           )

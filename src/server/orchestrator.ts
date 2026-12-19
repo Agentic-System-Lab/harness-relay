@@ -122,7 +122,15 @@ import { checkProposal, interactiveLine, maskValues, refusedHostsToTell, splitHa
 import { askingReplies, splitAsk } from '../shared/ask';
 import { splitSteps, stepsAnswerText, stepsOfMessage, withoutStepsTail } from '../shared/steps';
 import { splitHtmlWidgets, splitUi, uiAnswerSummary, uiPartsOfMessage, validateUiAnswer } from '../shared/ui';
-import { eventRefusal, nextRun, shouldHibernateIdle, signalEventFrom, type EventFrom, type EventRefusal } from '../shared/schedule';
+import {
+  eventRefusal,
+  nextRun,
+  nextScheduleHealth,
+  shouldHibernateIdle,
+  signalEventFrom,
+  type EventFrom,
+  type EventRefusal,
+} from '../shared/schedule';
 import { freshTracking, replyBlocksGoal, retryDelayMs, splitProgress, withNote } from '../shared/tracking';
 import {
   AUTONOMOUS_BUDGET_WINDOW_MS,
@@ -688,6 +696,13 @@ interface Run {
    */
   autonomous?: boolean;
   /**
+   * True when this run is a wake from a background job started by an interactive (user-watched) turn
+   * (`opts.jobWake && !opts.jobWake.automation && !opts.refuseApprovals`). Still bounded by autonomous
+   * budget and unattended turn clamps, while allowing handoff cards (`<interactive>` / `<command>`) for
+   * the user who started the job.
+   */
+  watchedJobWake?: boolean;
+  /**
    * Enforces strictly read-only execution at `effectiveTurnPermission()` for every turn in this run,
    * even if the conversation is on `'full'` access (where per-member caps are cleared).
    */
@@ -914,7 +929,13 @@ type SignalFailReason = 'held' | 'not started' | 'restart';
  * other waits for it, and may give up).
  */
 function takenAlike(a: DurableTimerRecord, b: DurableTimerRecord, questionOf: (t: DurableTimerRecord) => string | undefined): boolean {
-  const way = (t: DurableTimerRecord) => [t.payload.refuseApprovals === true, t.payload.unattended ?? null, questionOf(t) ?? null];
+  const way = (t: DurableTimerRecord) => [
+    t.payload.refuseApprovals === true,
+    t.payload.unattended ?? null,
+    t.payload.autonomous === true,
+    t.payload.forcedReadOnly === true,
+    questionOf(t) ?? null,
+  ];
   return JSON.stringify(way(a)) === JSON.stringify(way(b));
 }
 
@@ -4351,6 +4372,7 @@ export class Orchestrator {
           openingSource,
           request,
           act,
+          ...(by === 'relay' ? { autonomous: true } : {}),
           ...(refuseApprovals ? { refuseApprovals: true } : {}),
           ...(forcedReadOnly ? { forcedReadOnly: true } : {}),
           ...(only?.length ? { only } : {}),
@@ -6374,8 +6396,9 @@ export class Orchestrator {
    */
   retryTracked(conv: Conversation, due: number, attempt: number, now = this.clock(), restarted = false): void {
     const s = conv.schedule;
-    // Reached, or switched off by the user meanwhile (a one-time schedule is off once it has sent).
-    if (!s?.goal || s.tracking?.status === 'done' || (!s.enabled && s.repeat.kind !== 'once')) return;
+    // Reached, paused by health/idle gate, or switched off by the user meanwhile (a one-time schedule is off once it has sent).
+    const hb = handBackReason(conv.messages);
+    if (!s?.goal || s.tracking?.status === 'done' || hb === 'health' || hb === 'idle' || (!s.enabled && s.repeat.kind !== 'once')) return;
     const when = scheduleTime(due, s);
     const wait = retryDelayMs(attempt);
     const delay = wait === undefined ? undefined : restarted ? 0 : wait;
@@ -7904,6 +7927,14 @@ export class Orchestrator {
         // Only while nothing the user wrote starts it: when they write, they are here.
         ...(opts.refuseApprovals && posted.every((m) => !byUser(m)) ? { refuseApprovals: true } : {}),
         ...(autonomousStart && posted.every((m) => !byUser(m)) ? { autonomous: true } : {}),
+        ...(opts.jobWake &&
+        !opts.jobWake.automation &&
+        !opts.refuseApprovals &&
+        !opts.unattended &&
+        posted.length > 0 &&
+        posted.every((m) => m.eventSource === 'job' && !m.job?.automation)
+          ? { watchedJobWake: true }
+          : {}),
         ...(forcedReadOnly ? { forcedReadOnly: true } : {}),
         ...(planning ? { designs: true } : {}),
         ...(opts.reviewOnly ? { reviewOnly: opts.reviewOnly } : {}),
@@ -8118,6 +8149,11 @@ export class Orchestrator {
     }
     const stopped = run.abort.signal.aborted;
     if (run.signalId) this.settleRunSignal(conv, run.signalId, id, { failed, stopped });
+    // Automation health gate (A1): update consecutive failure count from actual scheduled run completion
+    // (before `trackedRunEnded()` runs, so a tripped health gate cannot be re-enabled by `retryTracked()`).
+    if (run.unattended && !stopped && !conv.pause) {
+      this.recordScheduleRunHealth(run.unattended, !failed);
+    }
     if (conv.pause) durable.transition(id, 'waiting_user', { patch: { resume: null } });
     else if (stopped) durable.transition(id, 'aborted', { detail: { reason: 'stopped' } });
     // Over, and handing what comes next to the run its end starts (`afterRunEnd()`: an answer, a fix, the queue, a
@@ -11852,6 +11888,7 @@ export class Orchestrator {
     if (!takesWaitingMessages(ownMessage(run))) return;
     const delivered = this.deliverQueued(conv, { recipients, scheduledOnly: run.scheduledQueueOnly });
     if (delivered.some(byUser)) {
+      this.noteHumanInteraction(conv);
       run.refuseApprovals = false;
       run.unattended = undefined;
       run.autonomous = undefined;
@@ -13232,7 +13269,7 @@ export class Orchestrator {
     // (in a schedule's run too), and the user is asked about the rest as before. A CLI that stops
     // waiting for the answer while its turn goes on (`withdrawn`, from its adapter) has its card say so
     // at once: neither the user's answer nor the lead agent's verdict would reach it any more.
-    const inheritsConvRules = memberInheritsConvAllowRules(conv.settings.permission, agent.permission);
+    const inheritsConvRules = !run.forcedReadOnly && memberInheritsConvAllowRules(conv.settings.permission, agent.permission);
     const requestApproval =
       conv.settings.approvals === 'deny'
         ? undefined
@@ -13243,7 +13280,7 @@ export class Orchestrator {
             if (turnOver || withdrawn?.aborted) return { allow: false };
             // Keys come from the command as it will run; `detail` may be tidied up for display.
             // A request nothing tells apart gets no keys: no "always allow" (it would allow every such request).
-            // A member capped stricter than the conversation neither inherits nor writes conversation-wide allow rules.
+            // A member capped stricter than the conversation (or a forced read-only turn) neither inherits nor writes conversation-wide allow rules.
             const keys = req.noRule || !inheritsConvRules ? [] : approvalKeys(req.kind, req.command ?? req.detail, req.tool);
             const part: Extract<MessagePart, { type: 'approval' }> = {
               type: 'approval',
@@ -13260,7 +13297,7 @@ export class Orchestrator {
             };
             textOpen = false;
             msg.parts.push(part);
-            const allowRuleOk = allowRuleApplies(conv.settings.permission, agent.permission, unattendedRun);
+            const allowRuleOk = allowRuleApplies(conv.settings.permission, agent.permission, unattendedRun, Boolean(run.forcedReadOnly));
             if (allowRuleOk && isAllowed(conv.allowRules, req.kind, keys)) {
               const busy = req.noLock ? undefined : this.lockForApproval(conv, run);
               Object.assign(part, busy ? { status: 'denied', note: busy } : { status: 'allowed', always: true, auto: true });
@@ -14118,10 +14155,11 @@ export class Orchestrator {
       owed.undone = first;
       // Its share done, the chats it sent messages to by name take them up: once the blocks it is asked to write again
       // are in too, when it is (below), so that none starts on part of what it was sent.
+      const automationHandoff = unattendedRun && !run.watchedJobWake;
       const asksBlocks = asksAgain({
         stopped: run.abort.signal.aborted,
         session: Boolean(state.sessionId),
-        unattended: Boolean(run.unattended),
+        unattended: automationHandoff,
         cardGaps: false,
         undone: first.length > 0,
       });
@@ -14129,8 +14167,8 @@ export class Orchestrator {
       owed.wake = !wakesBefore(asksBlocks);
       if (wakesBefore(asksBlocks)) this.doneSending(conv, msg, sending, true);
       // Secrets asked for and fixed commands proposed wait for the user, as a question does: never acted on from a card
-      // an automation's run wrote, whichever of the reply's runs wrote it (`handoffCardBlock()`).
-      const handoffRun = { automation: Boolean(run.unattended) };
+      // an unattended/autonomous run wrote (except a user-watched job wake), whichever of the reply's runs wrote it (`handoffCardBlock()`).
+      const handoffRun = { automation: automationHandoff };
       const handedOff = this.takeHandoffs(conv, msg, agent, handoffRun);
       // A reply about a tracked goal ends with its <progress> block, before or after an ask marker.
       const tracked = this.trackingSource(run);
@@ -14153,11 +14191,11 @@ export class Orchestrator {
       await recordChanges();
       const worktrees = run.ws.isolated ? wts : undefined;
       let { gaps, scripts } = await this.replyGaps(conv, msg, { worktrees });
-      const cardGaps = run.unattended ? [] : gaps;
+      const cardGaps = automationHandoff ? [] : gaps;
       let askedAgain = asksAgain({
         stopped: run.abort.signal.aborted,
         session: Boolean(state.sessionId),
-        unattended: Boolean(run.unattended),
+        unattended: automationHandoff,
         cardGaps: cardGaps.length > 0,
         undone: first.length > 0,
       });
@@ -14521,12 +14559,14 @@ export class Orchestrator {
         scope: 'schedule',
         limit: fallback,
         usage: applyExtra(this.store.autonomousUsage(conv.id, sinceMs, source.schedule.id)),
+        safetyNet: true,
       };
     }
     return {
       scope: 'conversation',
       limit: fallback,
       usage: applyExtra(this.store.autonomousUsage(conv.id, sinceMs)),
+      safetyNet: true,
     };
   }
 
@@ -14585,6 +14625,41 @@ export class Orchestrator {
       this.emitStatus(conv.id);
     }
     this.emitConversation(conv);
+  }
+
+  /**
+   * Update an automation's consecutive-failure health counter (A1) when its actual team run completes.
+   * - Succeeded run resets `consecutiveFailures` to 0.
+   * - Failed run (threw or every reply failed) increments `consecutiveFailures` and trips the health gate
+   *   at `SCHEDULE_LIMITS.maxConsecutiveFailures`, disabling the schedule and handing the chat back.
+   */
+  private recordScheduleRunHealth(sourceId: string, succeeded: boolean): void {
+    const source = this.store.get(sourceId);
+    const s = source?.schedule;
+    if (!source || !s || this.deleting.has(source.id)) return;
+    const prev = s.consecutiveFailures ?? 0;
+    if (succeeded) {
+      if (!prev) return;
+      const { consecutiveFailures: _cf, ...rest } = s;
+      source.schedule = rest;
+      this.store.saveSchedule(source);
+      this.emitConversation(source);
+      return;
+    }
+    const health = nextScheduleHealth(prev, 'failed');
+    const { consecutiveFailures: _cf, nextRunAt: _next, ...rest } = s;
+    source.schedule = {
+      ...rest,
+      enabled: health.tripHealthGate ? false : rest.enabled,
+      ...(!health.tripHealthGate && _next !== undefined ? { nextRunAt: _next } : {}),
+      consecutiveFailures: health.consecutiveFailures,
+    };
+    this.store.saveSchedule(source);
+    if (health.tripHealthGate) {
+      withLang(s.lang, () => this.handBackScheduleHealth(source, health.consecutiveFailures));
+    } else {
+      this.emitConversation(source);
+    }
   }
 
   /** Clear a `'budget'` hand-back once the user raised or removed the cap so the conversation is under budget again. */

@@ -5561,8 +5561,15 @@ def Laws.forced_read_only_always_read_only(p, u, e):
     case Perm.Full{} False{} _:
       {==}
 
-def Laws.unattended_always_allow_never_applies(cp, mp):
+def Laws.unattended_always_allow_never_applies(fr, cp, mp):
   {==}
+
+def Laws.forced_read_only_always_allow_never_applies(u, cp, mp):
+  match u:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
 
 def Laws.autonomous_run_always_unattended(u, r, f):
   {==}
@@ -5591,8 +5598,25 @@ def Laws.hook_forwarded_header_always_denied(l):
 def Laws.hook_direct_loopback_allowed():
   {==}
 
+def not_is_lt_zero(b: Nat) -> {Bool.not(Nat.is_lt(b, 0n)) == True{} : Bool}:
+  match b:
+    case 0n:
+      {==}
+    case 1n+_:
+      {==}
+
+def not_is_lt_add_r(a: Nat, b: Nat) -> {Bool.not(Nat.is_lt(Nat.add(a, b), a)) == True{} : Bool}:
+  match a:
+    case 0n:
+      not_is_lt_zero(b)
+    case 1n+k:
+      not_is_lt_add_r(k, b)
+
 def Laws.schedule_health_gate_never_trips_on_non_failure(n, lim):
   {==}
+
+def Laws.schedule_health_gate_trips_at_or_above_limit(lim, extra):
+  not_is_lt_add_r(lim, extra)
 
 def Laws.schedule_idle_requires_runs(e):
   {==}
