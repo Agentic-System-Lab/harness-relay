@@ -58,23 +58,6 @@ import {
 } from '../scripts/cli-check/cua';
 import { keepIssues, runGh } from '../scripts/cli-check/issues';
 import { CUA_SIZES, CUA_SUMS, CUA_TARGETS, CUA_VERSION } from '../src/server/computer/release';
-import {
-  OLLAMA_LATEST_RELEASE,
-  keepOllamaIssue,
-  ollamaIssueBody,
-  ollamaIssueTitle,
-  ollamaLine,
-  ollamaMarker,
-  ollamaRow,
-  ollamaStatus,
-  ollamaTables,
-  parseOllamaChecksums,
-  parseOllamaMarker,
-  planOllamaIssue,
-  readOllamaRelease,
-  type OllamaRow,
-} from '../scripts/cli-check/ollama';
-import { OLLAMA_ASSETS, OLLAMA_ASSET_TARGETS, OLLAMA_VERSION } from '../src/server/ollama';
 import { LIVE_CLOUD_CLIS, LIVE_ENDPOINT_CLIS, NO_SHAPES, SHAPES_DIR, liveCommands, verdict } from '../scripts/cli-check/layers';
 import {
   MUSE_MODEL,
@@ -415,7 +398,7 @@ describe("layer 1: the CLI versions workflow's issues", () => {
       'issue close',
     ]);
     expect(calls[0]!.args).toContain('--force');
-    expect(calls[0]!.args).toContain('A new CLI version to review (readable release notes or Linux check issue), or a Cua/Ollama release');
+    expect(calls[0]!.args).toContain('A new CLI version to review (readable release notes or Linux check issue), or a Cua release');
     expect(calls[2]!.args).toEqual(['issue', 'edit', '7', '--title', expect.stringContaining(NEWER), '--body-file', '-']);
     expect(parseMarker(calls[2]!.stdin!)?.latest).toBe(NEWER);
     expect(calls[3]!.stdin).toContain(`${NEWER} is out now`);
@@ -646,142 +629,6 @@ describe('layer 1: Cua, the computer tools’ program (scripts/cli-check/cua.ts)
     expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue list']);
     open = [];
     expect(await keepCuaIssue(row('0.31.2', '0.31.2'), true, gh)).toEqual(["Cua's issue: nothing to change."]);
-  });
-});
-
-describe('Ollama in layer 1 and its issue (scripts/cli-check/ollama.ts)', () => {
-  const releaseJson = (version: string, opts: { prerelease?: boolean; draft?: boolean; dropFirst?: boolean } = {}) => {
-    const targets = opts.dropFirst ? OLLAMA_ASSET_TARGETS.slice(1) : OLLAMA_ASSET_TARGETS;
-    return JSON.stringify({
-      tag_name: `v${version}`,
-      prerelease: opts.prerelease ?? false,
-      draft: opts.draft ?? false,
-      assets: [
-        ...targets.map((t, i) => ({
-          name: OLLAMA_ASSETS[t].filename,
-          size: 200_000_000 + i,
-          browser_download_url: `https://github.com/ollama/ollama/releases/download/v${version}/${OLLAMA_ASSETS[t].filename}`,
-        })),
-        {
-          name: 'sha256sum.txt',
-          size: 1024,
-          browser_download_url: `https://github.com/ollama/ollama/releases/download/v${version}/sha256sum.txt`,
-        },
-      ],
-    });
-  };
-  const sumsTxt = () => OLLAMA_ASSET_TARGETS.map((t, i) => `${String(i + 1).repeat(64)}  ./${OLLAMA_ASSETS[t].filename}`).join('\n') + '\n';
-  const archives = () =>
-    OLLAMA_ASSET_TARGETS.map((target, i) => ({
-      target,
-      filename: OLLAMA_ASSETS[target].filename,
-      archive: OLLAMA_ASSETS[target].archive,
-      size: 200_000_000 + i,
-      sha256: String(i + 1).repeat(64),
-    }));
-  const row = (latest: string, checked = '0.40.24'): OllamaRow => ({
-    checked,
-    latest,
-    archives: archives(),
-    status: ollamaStatus(checked, latest),
-  });
-  const issue = (number: number, latest: string, checked = '0.40.24') => ({
-    number,
-    title: ollamaIssueTitle({ checked, latest }),
-    body: `…\n${ollamaMarker(latest)}`,
-  });
-
-  it('reads GitHub release JSON and sha256sum.txt, refusing drafts, prereleases, duplicates and incomplete archives', () => {
-    expect(parseOllamaChecksums(sumsTxt()).get('ollama-darwin.tgz')).toBe('1'.repeat(64));
-    expect(
-      parseOllamaChecksums(`${'a'.repeat(64)}  *ollama-darwin.tgz\n${'b'.repeat(64)}  ollama-linux-amd64.tar.zst\n`).get(
-        'ollama-darwin.tgz',
-      ),
-    ).toBe('a'.repeat(64));
-    // Duplicate checksum lines are rejected
-    expect(
-      parseOllamaChecksums(`${'a'.repeat(64)}  ./ollama-darwin.tgz\n${'b'.repeat(64)}  ./ollama-darwin.tgz\n`).get('ollama-darwin.tgz'),
-    ).toBeUndefined();
-    const parsed = readOllamaRelease(releaseJson('0.41.0'), sumsTxt());
-    expect(parsed?.latest).toBe('0.41.0');
-    expect(parsed?.archives).toHaveLength(6);
-    expect(readOllamaRelease(releaseJson('0.41.0', { prerelease: true }), sumsTxt())).toBeUndefined();
-    expect(readOllamaRelease(releaseJson('0.41.0', { draft: true }), sumsTxt())).toBeUndefined();
-    expect(readOllamaRelease(releaseJson('0.41.0', { dropFirst: true }), sumsTxt())?.archives).toBeUndefined();
-    // Duplicate release asset names invalidate archives
-    const dupRel = JSON.parse(releaseJson('0.41.0'));
-    dupRel.assets.push({ name: 'ollama-darwin.tgz', size: 999 });
-    expect(readOllamaRelease(JSON.stringify(dupRel), sumsTxt())?.archives).toBeUndefined();
-    expect(readOllamaRelease('{bad')).toBeUndefined();
-  });
-
-  it('compares checked vs newest Ollama release and handles errors', async () => {
-    expect(ollamaStatus('0.40.24', '0.41.0')).toBe('behind');
-    expect(ollamaStatus('0.40.24', '0.40.24')).toBe('current');
-    expect(ollamaStatus('0.41.0', '0.40.24')).toBe('ahead');
-    expect(ollamaStatus('0.40.24', undefined)).toBe('unknown');
-
-    const okFetch = async (url: string | URL) => {
-      const s = String(url);
-      if (s === OLLAMA_LATEST_RELEASE) return new Response(releaseJson('0.41.0'), { status: 200 });
-      if (s.endsWith('/sha256sum.txt')) return new Response(sumsTxt(), { status: 200 });
-      return new Response('', { status: 404 });
-    };
-    const r = await ollamaRow(okFetch, '0.40.24');
-    expect(r).toMatchObject({ checked: '0.40.24', latest: '0.41.0', status: 'behind' });
-    expect(r.archives).toHaveLength(6);
-
-    const errRow = await ollamaRow(async () => new Response('', { status: 503 }), '0.40.24');
-    expect(errRow).toEqual({ checked: '0.40.24', error: `${OLLAMA_LATEST_RELEASE}: HTTP 503`, status: 'unknown' });
-    expect(ollamaLine(row('0.41.0'))).toBe('Ollama (local models): installs 0.40.24, newest 0.41.0, behind');
-  });
-
-  it('formats OLLAMA_ASSETS matching src/server/ollama.ts and opens/updates/closes issues idempotently', async () => {
-    const current = OLLAMA_ASSET_TARGETS.map((target) => ({ target, ...OLLAMA_ASSETS[target] }));
-    expect(read('src/server/ollama.ts')).toContain(ollamaTables(current));
-    expect(OLLAMA_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
-
-    // Open when behind and no existing issue
-    const [created] = planOllamaIssue(row('0.41.0'), []);
-    expect(created).toMatchObject({ kind: 'create', title: 'Move Ollama to 0.41.0 (Settings installs 0.40.24)' });
-    const body = created!.kind === 'create' ? created!.body : '';
-    expect(parseOllamaMarker(body)).toBe('0.41.0');
-    expect(parseCuaMarker(body)).toBeUndefined();
-    expect(parseMarker(body)).toBeUndefined();
-    expect(body).toContain('src/server/ollama.ts');
-    expect(body).toContain('v0.41.0/sha256sum.txt');
-
-    // Without all 6 archives, explains where to get them
-    expect(ollamaIssueBody({ checked: '0.40.24', latest: '0.41.0', status: 'behind' })).toContain('did not list all six archives');
-
-    // Update on newer release; no-op on same; respect manually closed issue
-    expect(planOllamaIssue(row('0.41.0'), [issue(7, '0.41.0')])).toEqual([]);
-    const [updated] = planOllamaIssue(row('0.42.0'), [issue(7, '0.41.0')]);
-    expect(updated).toMatchObject({ kind: 'update', number: 7, comment: 'Ollama 0.42.0 is out now (this issue told of 0.41.0).' });
-    expect(planOllamaIssue(row('0.41.0'), [{ ...issue(7, '0.41.0'), state: 'CLOSED' }])).toEqual([]);
-    expect(planOllamaIssue(row('0.42.0'), [{ ...issue(7, '0.41.0'), state: 'CLOSED' }])).toEqual([
-      expect.objectContaining({ kind: 'create' }),
-    ]);
-
-    // Close when caught up, never touch Cua or CLI issues
-    expect(planOllamaIssue(row('0.41.0', '0.41.0'), [issue(7, '0.41.0')])).toEqual([
-      { kind: 'close', number: 7, comment: 'Settings installs Ollama 0.41.0 now, the newest.' },
-    ]);
-    expect(planOllamaIssue(row('0.40.24', '0.40.24'), [{ number: 4, title: 'Move Cua', body: cuaMarker('0.32.0') }])).toEqual([]);
-
-    // keepOllamaIssue via gh (live & dry-run)
-    const calls: { args: string[]; stdin?: string }[] = [];
-    const gh = async (args: string[], stdin?: string) => {
-      calls.push({ args, ...(stdin !== undefined ? { stdin } : {}) });
-      return args[1] === 'list' ? '[]' : '';
-    };
-    expect(await keepOllamaIssue(row('0.41.0'), true, gh)).toEqual([
-      'Would have: Opened an issue: Move Ollama to 0.41.0 (Settings installs 0.40.24)',
-    ]);
-    expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue list']);
-    calls.length = 0;
-    expect(await keepOllamaIssue(row('0.41.0'), false, gh)).toEqual(['Opened an issue: Move Ollama to 0.41.0 (Settings installs 0.40.24)']);
-    expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue list', 'issue create']);
   });
 });
 

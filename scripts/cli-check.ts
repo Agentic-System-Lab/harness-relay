@@ -46,7 +46,6 @@ import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
 import { PROVIDERS, type Provider } from '../src/shared/types';
 import { USAGE, parseArgs } from './cli-check/args';
 import { cuaLine, cuaRow, keepCuaIssue } from './cli-check/cua';
-import { keepOllamaIssue, ollamaLine, ollamaRow } from './cli-check/ollama';
 import { keepIssues, runGh } from './cli-check/issues';
 import { cliEnv, isolate, makeScratch, type Scratch } from './cli-check/scratch';
 import { versionRows, versionStatus, versionTable, type VersionRow } from './cli-check/versions';
@@ -110,8 +109,8 @@ async function main(): Promise<number> {
     const rows = await layerVersions(provider ? [provider] : PROVIDERS);
     console.log(versionTable(rows));
     for (const line of await keepIssues(rows, args.dryRun, runGh)) console.log(line);
-    // Cua's and Ollama's issues, with every CLI's: their own markers, opened as soon as a newer release is out.
-    // A failure is logged, never failing the step: the CLIs' checks that follow still run.
+    // Cua's issue, with every CLI's: its own marker, opened as soon as a newer release is out. Its failure is
+    // said, never the step's: the CLIs' checks that follow still run.
     if (!provider) {
       const cua = await cuaRow();
       console.log(cuaLine(cua));
@@ -119,13 +118,6 @@ async function main(): Promise<number> {
         for (const line of await keepCuaIssue(cua, args.dryRun, runGh)) console.log(line);
       } catch (err) {
         console.error(`Cua's issue could not be kept: ${(err as Error).message}`);
-      }
-      const ollama = await ollamaRow();
-      console.log(ollamaLine(ollama));
-      try {
-        for (const line of await keepOllamaIssue(ollama, args.dryRun, runGh)) console.log(line);
-      } catch (err) {
-        console.error(`Ollama's issue could not be kept: ${(err as Error).message}`);
       }
     }
     return 0;
@@ -153,10 +145,7 @@ async function main(): Promise<number> {
       if (args.command === 'versions') {
         const rows = await layerVersions(provider ? [provider] : PROVIDERS, scratch);
         console.log(args.json ? JSON.stringify(rows, null, 2) : versionTable(rows));
-        if (!provider && !args.json) {
-          console.log(cuaLine(await cuaRow()));
-          console.log(ollamaLine(await ollamaRow()));
-        }
+        if (!provider && !args.json) console.log(cuaLine(await cuaRow()));
         return 0;
       }
       const layers = await import('./cli-check/layers');

@@ -148,8 +148,7 @@ describe('settings search: ranking', () => {
     expect(first('zh-TW', 'dark')).toBe('theme');
     expect(first('en', 'Gmail')).toBe('mail');
     expect(first('zh-TW', '信箱')).toBe('mail');
-    expect(first('en', 'Ollama')).toBe('backends#ollama');
-    expect(first('zh-TW', 'Ollama')).toBe('backends#ollama');
+    expect(first('en', 'Ollama')).toBe('backends');
     expect(first('en', 'OAuth')).toBe('apps#oauth');
     expect(first('zh-TW', '密鑰')).toBe('handoffs');
     expect(first('en', 'deploy')).toBe('publish');
@@ -301,8 +300,6 @@ describe('settings search: ranking', () => {
     // Subheadings across Model connections, Labs, Sessions, Voice, and Phone/Home Screen.
     expect(first('en', 'API keys for open-source members')).toBe('backends#keys');
     expect(first('zh-TW', '開源成員的 API Key')).toBe('backends#keys');
-    expect(first('en', 'Ollama (local)')).toBe('backends#ollama');
-    expect(first('zh-TW', 'Ollama（本機）')).toBe('backends#ollama');
     expect(first('en', 'Custom endpoints')).toBe('backends#endpoints');
     expect(first('zh-TW', '自訂端點')).toBe('backends#endpoints');
     expect(first('en', 'Decision model')).toBe('labs#decision');

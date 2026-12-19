@@ -70,7 +70,6 @@ export const LEAD_ROWS = {
 
 export const BACKENDS_ROWS = {
   keys: 'settings-backends-keys',
-  ollama: 'settings-backends-ollama',
   endpoints: 'settings-backends-endpoints',
 } as const;
 
@@ -197,16 +196,6 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
       description: s.backends.hint,
       where: [cat.members, s.backends.title],
       keywords: ['OpenAI', 'Anthropic', 'Gemini', 'Google', 'xAI', 'Grok', 'OpenRouter', 'API key'],
-      shared: [],
-    },
-    {
-      id: 'backends#ollama',
-      section: 'backends',
-      anchor: BACKENDS_ROWS.ollama,
-      title: s.backends.ollama.title,
-      description: s.backends.ollama.hint,
-      where: [cat.members, s.backends.title],
-      keywords: [s.backends.ollama.installButton, s.backends.ollama.removeButton, 'Ollama', 'local', '本機模型', 'warm-up', '預熱'],
       shared: [],
     },
     {

@@ -551,15 +551,6 @@ export function voiceFolder(dataDir = DATA_DIR): string {
 }
 
 /**
- * Where Harness Relay installs its managed local Ollama runtime and models (`ollama.ts`): `ollama`
- * in the data folder. It holds the unsandboxed `ollama` binary, so it is one of the folders that
- * agents below full access cannot edit (`agentFolders`).
- */
-export function ollamaFolder(dataDir = DATA_DIR): string {
-  return join(dataDir, 'ollama');
-}
-
-/**
  * Where the CLIs Harness Relay installs from Settings go (`cliInstall.ts`), each in a folder of its
  * own: `clis/<provider>` in the data folder. It holds their programs, so it is one of the folders that
  * decide how the agents run (`agentFolders`).
@@ -676,7 +667,6 @@ export function agentFolders(o: AgentFolderOptions = {}): string[] {
     ...(o.agentHome ? [o.agentHome] : []),
     ...(o.accountsDir && o.accountsDir !== o.agentHome ? [o.accountsDir] : []),
     o.clis ?? cliFolder(),
-    ollamaFolder(),
     ...(o.bins ?? []).map((bin) => dirname(bin)),
     // In WSL2, the Windows folders the desktop app names: also the Windows home, which holds AppData.
     ...windowsProtectedDirs(env),

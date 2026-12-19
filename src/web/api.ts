@@ -27,7 +27,6 @@ import type {
   BudgetStatus,
   BudgetUsage,
   ModelBackendsView,
-  OllamaStatusView,
   DecisionPresetId,
   DecisionSetupStatus,
   LabSettings,
@@ -1254,13 +1253,6 @@ export const api = {
     request<ModelBackendsView>('PUT', `/api/backends/endpoints/${encodeURIComponent(id)}`, { ...b, verifyModels: true }),
   deleteEndpoint: (id: string) => request<ModelBackendsView>('DELETE', `/api/backends/endpoints/${encodeURIComponent(id)}`),
   forgetDeletedEndpoint: (id: string) => request<ModelBackendsView>('DELETE', `/api/backends/deleted-endpoints/${encodeURIComponent(id)}`),
-  ollamaStatus: () => request<OllamaStatusView>('GET', '/api/backends/ollama'),
-  installOllama: () => request<OllamaStatusView>('POST', '/api/backends/ollama/install', {}),
-  uninstallOllama: () => request<{ ollama: OllamaStatusView; backends: ModelBackendsView }>('DELETE', '/api/backends/ollama/install', {}),
-  connectOllamaModel: (model: string) => request<OllamaStatusView>('POST', '/api/backends/ollama/models', { model }),
-  disconnectOllamaModel: (model: string) =>
-    request<{ ollama: OllamaStatusView; backends: ModelBackendsView }>('DELETE', '/api/backends/ollama/models', { model }),
-  cancelOllama: () => request<OllamaStatusView>('POST', '/api/backends/ollama/cancel', {}),
   // The options as booleans: the server merges the patch into the default, so `false` turns one off.
   updateCheckDefaults: (patch: Omit<CheckList, 'fromDefault' | 'previewApp' | 'autoFix'> & { previewApp?: boolean; autoFix?: boolean }) =>
     request<CheckList>('PATCH', '/api/settings/checks-default', patch),

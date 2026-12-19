@@ -122,7 +122,6 @@ import { projectRoot } from './projectFolders';
 import { repoRoot } from './workspace';
 import { testDecisionEndpoint } from './decisionModel';
 import { DecisionModelManager, detectDecisionHardware, managedDecisionPreset } from './decisionSetup';
-import { OllamaManager } from './ollama';
 import type { AgentsViewSync } from './agentsview';
 import { freshTracking } from '../shared/tracking';
 import { dependsGraph, dependsProblem } from '../shared/taskDepends';
@@ -270,8 +269,6 @@ export interface AppDeps {
   voice?: VoiceService;
   /** Managed System 1 decision model daemon (`ollaya`); created on demand when not given. */
   decisionManager?: DecisionModelManager;
-  /** Local Ollama one-click installer/uninstaller and quick-connect model manager; created on demand when not given. */
-  ollama?: OllamaManager;
   /** Local meeting notes; created on demand when not given. */
   meetings?: MeetingService;
   /** Installs and removes the CLIs from Settings; created when not given (it does nothing until asked). */
@@ -447,7 +444,6 @@ export function createApp({
   providers,
   voice = new VoiceService(settings),
   decisionManager = new DecisionModelManager(),
-  ollama = new OllamaManager(DATA_DIR),
   meetings = new MeetingService(store.database, voice, hub),
   clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }),
   recommendedCli = createRecommendedCliManager(),
@@ -986,33 +982,6 @@ export function createApp({
     settings.backends.forgetDeletedEndpoint(validEndpointId(c.req.param('id')));
     return c.json(settings.backends.view());
   });
-
-  // --- Local Ollama: one-click install/uninstall and quick-connect models ---------------------
-
-  app.get('/api/backends/ollama', async (c) => c.json(await ollama.status(settings)));
-
-  app.post('/api/backends/ollama/install', async (c) => c.json(await ollama.startInstall(settings, true)));
-
-  app.delete('/api/backends/ollama/install', async (c) => {
-    const status = await ollama.uninstall(settings, () => providers.backendsChanged());
-    return c.json({ ollama: status, backends: settings.backends.view() });
-  });
-
-  app.post('/api/backends/ollama/models', async (c) => {
-    const raw = await body<{ model?: unknown }>(c);
-    const model = typeof raw?.model === 'string' ? raw.model : '';
-    const status = await ollama.prepareModel(model, settings, () => providers.backendsChanged());
-    return c.json(status);
-  });
-
-  app.delete('/api/backends/ollama/models', async (c) => {
-    const raw = await body<{ model?: unknown }>(c);
-    const model = typeof raw?.model === 'string' ? raw.model : '';
-    const status = await ollama.disconnectModel(model, settings, () => providers.backendsChanged());
-    return c.json({ ollama: status, backends: settings.backends.view() });
-  });
-
-  app.post('/api/backends/ollama/cancel', async (c) => c.json(await ollama.cancel(settings)));
 
   // --- Tool library: MCP servers, skills and memory for the agents --------------
 

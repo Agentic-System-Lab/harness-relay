@@ -524,9 +524,6 @@
                 展開<b>開源成員的 API Key</b>，即可為上述五位成員設定金鑰。<b>OpenAI</b>、<b>Anthropic</b>、<b>xAI</b> 各一把。貼上後按<b>儲存</b>。這裡不能用你的 Claude 訂閱或 Grok 登入：Anthropic 不允許在其他應用程式中使用它的訂閱。
               </li>
               <li>
-                <b>Ollama（本機）</b>讓你按一下<b>一鍵安裝 Ollama</b> 就將通過檢查碼驗證的官方 Ollama 裝進 Harness Relay 專用資料夾，隨時可按<b>移除 Ollama</b> 刪除（不會移除系統原有的 Ollama），或沿用已啟動的本機 Ollama。展開後會顯示目前可用的模型記憶體，並可逐一快速連線多個模型給五位開源成員以及 Claude Code、Codex、Grok 與 GitHub Copilot 使用。每個模型連線前都會先檢查記憶體並完成預熱確認，通過後才以 <code>ollama/…</code> 加入成員選單；一次僅能準備一個模型，也可個別中斷連線。
-              </li>
-              <li>
                 <b>自訂端點</b>即使收合也會列出支援的成員。上述五位開源成員，加上 Claude Code、Codex、Grok 與 GitHub Copilot，都能使用自己的伺服器。展開後即可連接 vLLM、Ollama、LM Studio、llama.cpp 等 OpenAI 相容伺服器。
                 按<b>新增端點</b>，填寫名稱、簡短的 ID（例如 <code>homelab</code>）、端點網址（本機的 Ollama 是 <code>http://localhost:11434/v1</code>）與金鑰（選填）。
                 按<b>載入模型</b>，勾選要在成員選單中顯示的模型 ID，也可以展開<b>手動輸入模型 ID</b> 來新增 ID。先前已儲存的 ID 會保持勾選。
