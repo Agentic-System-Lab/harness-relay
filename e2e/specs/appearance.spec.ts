@@ -207,10 +207,10 @@ test.describe('the guided tour', () => {
     await appShown(page);
     await expect(nudge(page)).toContainText(`The guided tour has ${titles.length - 2} topics you have not read.`);
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
-    // Getting a member ready changed since: it tells of the lead member's long-term memory, suggestions and agent config, and Settings' search, now.
+    // Getting a member ready changed since: it tells of one-click Ollama, the lead member's memory, suggestions and agent config, and Settings' search, now.
     await expect(shown(page)).toHaveText('Get a member ready');
-    await expect(tour(page)).toContainText('The lead member keeps long-term memory, suggests topics and has its own agent config.');
-    await expect(tour(page)).toContainText('Search settings finds any setting.');
+    await expect(tour(page)).toContainText('Lead keeps memory, suggests topics and has its own agent config.');
+    await expect(tour(page)).toContainText('Search settings finds it.');
     // Apps & scenario kits sits right under Get a member ready and updated since version 47.
     await expect(listed(page, 'Apps & scenario kits')).toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
