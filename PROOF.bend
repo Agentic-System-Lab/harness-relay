@@ -2339,6 +2339,33 @@ def Laws.meeting_audio_refused_when_ended(lim):
 def Laws.meeting_audio_allowed_while_paused_flush():
   {==}
 
+def Laws.meeting_summary_instructions_require_string(non_blank):
+  {==}
+
+def Laws.meeting_summary_instructions_require_non_blank(is_str):
+  match is_str:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.meeting_summary_instructions_included_when_present():
+  {==}
+
+def Laws.meeting_summary_keeps_opening_marker(tmpl, runner, is_str, non_blank):
+  {==}
+
+def Laws.meeting_summary_lead_never_gets_team_format_note(tmpl):
+  match tmpl:
+    case Feat.SumAuto{}:
+      {==}
+    case Feat.SumOnepage{}:
+      {==}
+    case Feat.SumDecisions{}:
+      {==}
+    case Feat.SumClient{}:
+      {==}
+
 def Laws.voice_cloud_ready_without_local_engine():
   {==}
 

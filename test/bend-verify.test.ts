@@ -185,6 +185,12 @@ import { normalizeProjectStart, projectStartOptions } from '../src/web/taskGroup
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
 import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
 import { adjustmentTarget } from '../src/server/projectAdjustments';
+import {
+  buildMeetingSummaryPrompt,
+  isMeetingSummaryRequest,
+  meetingSummaryInstructions,
+  MEETING_SUMMARY_TEMPLATES,
+} from '../src/shared/meeting';
 import { MeetingService } from '../src/server/meetings';
 import { resolveCloudApi, VoiceService } from '../src/server/voice';
 import { uiSpecAsks, validateUiAnswer } from '../src/shared/ui';
@@ -2555,6 +2561,55 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(featMod.can_agent_read_meeting!(true, true)).toBe(true);
       expect(meetings.queryTranscript('m-a')).toContain('ok');
       expect(meetings.queryTranscript('m-b')).not.toContain('ok');
+
+      // 6. End & summarize optional instructions and prompt shape: Bend model vs. real shared/meeting helpers
+      const instrCases: Array<[unknown, boolean, boolean]> = [
+        [undefined, false, false],
+        [null, false, false],
+        [42, false, false],
+        [{}, false, false],
+        ['', true, false],
+        ['   \n\t  ', true, false],
+        ['最後用簡報呈現', true, true],
+        ['  Present as slides\nInclude risks  ', true, true],
+      ];
+      const tmplBend = {
+        auto: 'SumAuto',
+        onepage: 'SumOnepage',
+        decisions: 'SumDecisions',
+        client: 'SumClient',
+      } as const;
+      const sampleMeeting = { title: 'Weekly Sync', context: {}, notes: '', elapsedMs: 65_000, segments: [] };
+      for (const [raw, isStr, nonBlank] of instrCases) {
+        const cleaned = meetingSummaryInstructions(raw);
+        expect(Boolean(cleaned)).toBe(featMod.meeting_summary_includes_instructions!(isStr, nonBlank));
+        for (const template of MEETING_SUMMARY_TEMPLATES) {
+          for (const runner of ['team', 'lead'] as const) {
+            const shape = featMod.meeting_summary_prompt_shape!(
+              { $: tmplBend[template] },
+              { $: runner === 'team' ? 'SumTeam' : 'SumLead' },
+              isStr,
+              nonBlank,
+            ) as { keeps_opening: boolean; includes_team_format_note: boolean; includes_instructions: boolean };
+            for (const lang of ['zh-TW', 'en'] as const) {
+              const prompt = buildMeetingSummaryPrompt(sampleMeeting, {
+                runner,
+                template,
+                instructions: typeof raw === 'string' ? raw : undefined,
+                lang,
+              });
+              expect(isMeetingSummaryRequest(prompt)).toBe(shape.keeps_opening);
+              const teamNote =
+                lang === 'zh-TW'
+                  ? '若已有成員先選定格式，請沿用同一種。'
+                  : 'If another member already chose a format, keep to the same one.';
+              expect(prompt.includes(teamNote)).toBe(shape.includes_team_format_note);
+              const instrPrefix = lang === 'zh-TW' ? '其他整理需求：' : 'Additional instructions:';
+              expect(prompt.includes(instrPrefix)).toBe(shape.includes_instructions);
+            }
+          }
+        }
+      }
 
       meetings.shutdown();
 

@@ -97,7 +97,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [各 CLI 自己載入的內容，以及 Grok 的信任](#各-cli-自己載入的內容以及-grok-的信任) | [`native.spec.ts`](specs/native.spec.ts) | 7 | [使用者說明 → 各 CLI 自己載入的內容](../docs/user-guide.zh-TW.md#各-cli-自己載入的內容)、[Subagent 與 workflow](../docs/user-guide.zh-TW.md#subagent-與-workflow)、[架構 → 各 CLI 自己載入的內容](../docs/architecture.zh-TW.md#各-cli-自己載入的內容) |
 | [成員的工作紀錄與 AgentsView](#成員的工作紀錄與-agentsview) | [`sessions.spec.ts`](specs/sessions.spec.ts) | 10 | [使用者說明 → 成員的工作紀錄](../docs/user-guide.zh-TW.md#成員的工作紀錄各-cli-自己的資料夾與-agentsview)、[架構 → Agent 的家目錄與 AgentsView](../docs/architecture.zh-TW.md#agent-的家目錄與-agentsview) |
 | [語音輸入的安裝](#語音輸入的安裝) | [`voice.spec.ts`](specs/voice.spec.ts) | 5 | [使用者說明 → 語音輸入](../docs/user-guide.zh-TW.md#語音輸入)、[架構 → 語音輸入](../docs/architecture.zh-TW.md#語音輸入) |
-| [整理會議筆記](#整理會議筆記) | [`meetings.spec.ts`](specs/meetings.spec.ts) | 2 | [使用者說明 → 會議筆記](../docs/user-guide.zh-TW.md#會議筆記)、[架構 → 會議筆記](../docs/architecture.zh-TW.md#會議筆記) |
+| [整理會議筆記](#整理會議筆記) | [`meetings.spec.ts`](specs/meetings.spec.ts) | 4 | [使用者說明 → 會議筆記](../docs/user-guide.zh-TW.md#會議筆記)、[架構 → 會議筆記](../docs/architecture.zh-TW.md#會議筆記) |
 | [回報問題](#回報問題) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [使用者說明 → 回報問題](../docs/user-guide.zh-TW.md#回報問題)、[架構 → 回報問題](../docs/architecture.zh-TW.md#回報問題) |
 | [使用導覽與主題](#使用導覽與主題) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 13 | [使用者說明 → 介面語言與使用導覽](../docs/user-guide.zh-TW.md#介面語言與使用導覽) |
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 7 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
@@ -1047,8 +1047,10 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 
 | 情境 | 檢查的內容 |
 | --- | --- |
-| 由誰整理與摘要格式都是卡片，預設選自動偵測，在窄手機上照選的送出（中文，320px） | 兩組單選卡片，以標題命名（由誰整理、摘要格式）：選的是整個團隊與自動偵測，格式依序是自動偵測、一頁摘要、決策紀錄、客戶跟進，自動偵測的卡片說明由成員決定；每張卡片都在對話框內，畫面不會左右捲動；按**開始整理**送出 `{ runner: 'team', template: 'auto' }`，對話框關閉。 |
-| 選了首席成員與另一種格式就照選的送出（英文） | 點標題選 **Lead member (fast)**，點卡片上那一行說明選決策紀錄；按 **Summarize now** 送出 `{ runner: 'lead', template: 'decisions' }`。 |
+| 由誰整理、摘要格式卡片與選填的其他整理需求，預設選自動偵測，在窄手機上照預設送出（中文，320px） | 兩組單選卡片，以標題命名（由誰整理、摘要格式），摘要格式下方放選填輸入欄（其他整理需求（選填））：選的是整個團隊與自動偵測，格式依序是自動偵測、一頁摘要、決策紀錄、客戶跟進，自動偵測的卡片說明由成員決定；每張卡片與輸入欄都在對話框內，畫面不會左右捲動；按**開始整理**送出 `{ runner: 'team', template: 'auto' }`，對話框關閉。 |
+| 填寫其他整理需求時會一起送出，關閉前會確認放棄未送出內容（中文） | 在**其他整理需求（選填）**輸入文字後按關閉，會先詢問是否放棄；選**繼續編輯**會保留內容，按**開始整理**送出 `{ runner: 'team', template: 'auto', instructions: '最後用簡報呈現' }`。 |
+| 選了首席成員、另一種格式並填寫整理需求就照選的送出（英文） | 點標題選 **Lead member (fast)**、點卡片上那一行說明選決策紀錄，並在 **Additional instructions (optional)** 輸入前後有空白的文字；按 **Summarize now** 送出 `{ runner: 'lead', template: 'decisions', instructions: 'Present as slides at the end' }`。 |
+| 手機觸控目標高度（Pixel 7） | 選填的整理需求輸入欄在觸控裝置上高度至少 44px，不超出對話框、沒有左右捲動。 |
 
 ## 使用導覽與主題
 

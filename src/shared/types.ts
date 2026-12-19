@@ -7770,6 +7770,8 @@ export const MEETING_LIMITS = {
   maxNotesChars: 40_000,
   /** Maximum length of one context field (agenda / attendees). */
   maxContextChars: 4_000,
+  /** Maximum length of optional additional instructions in End & summarize. */
+  maxSummaryInstructionsChars: 2_000,
   /** Maximum characters of transcript injected into a turn prompt. */
   maxTranscriptPromptChars: 24_000,
   /** Maximum characters returned by one `meeting_transcript` tool call. */
@@ -7844,4 +7846,6 @@ export interface ActiveMeetingSummary {
 export interface MeetingSummaryRequest {
   runner?: MeetingSummaryRunner;
   template?: MeetingSummaryTemplate;
+  /** Optional user-entered additional requirements for organizing or presenting the meeting notes. */
+  instructions?: string;
 }

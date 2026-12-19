@@ -52,6 +52,15 @@
   margin: 0;
 }
 
+.relay-dialog-body .field input {
+  width: 100%;
+}
+
+.relay-dialog-body .field input:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
 /* The paragraph of what this does: body text, not a hint. */
 .relay-dialog-intro {
   font-size: 15px;
@@ -461,7 +470,8 @@
   .relay-dialog-foot a,
   .dialog-result button,
   .dialog-failure button,
-  .choice-card {
+  .choice-card,
+  .relay-dialog-body .field input {
     min-height: 44px;
   }
 

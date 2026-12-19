@@ -334,6 +334,16 @@ export function meetingSummaryTemplate(value: unknown): MeetingSummaryTemplate {
   return MEETING_SUMMARY_TEMPLATES.find((t) => t === value) ?? 'auto';
 }
 
+/**
+ * Normalizes optional additional summary instructions from a request body: line endings normalized,
+ * trimmed, and bounded to `MEETING_LIMITS.maxSummaryInstructionsChars`, or undefined when missing/blank.
+ */
+export function meetingSummaryInstructions(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const cleaned = value.replace(/\r\n?/g, '\n').trim().slice(0, MEETING_LIMITS.maxSummaryInstructionsChars).trim();
+  return cleaned || undefined;
+}
+
 /** What each summary format asks for, in the summary prompt's language; `auto` leaves the format to the members. */
 const FORMAT_NOTES: Record<Lang, Record<MeetingSummaryTemplate, string>> = {
   'zh-TW': {
@@ -353,9 +363,10 @@ const FORMAT_NOTES: Record<Lang, Record<MeetingSummaryTemplate, string>> = {
 /** Builds the post-meeting synthesis prompt sent when the user clicks "End & summarize". */
 export function buildMeetingSummaryPrompt(
   meeting: Pick<MeetingView, 'title' | 'context' | 'notes' | 'segments' | 'elapsedMs'>,
-  options: { runner?: MeetingSummaryRunner; template?: MeetingSummaryTemplate; lang: Lang },
+  options: { runner?: MeetingSummaryRunner; template?: MeetingSummaryTemplate; instructions?: string; lang: Lang },
 ): string {
   const { template = 'auto', lang } = options;
+  const extra = meetingSummaryInstructions(options.instructions);
   const starred = meeting.segments.filter((s) => s.starred && !s.gap);
   const needsTitle = isDefaultMeetingTitle(meeting.title);
   const team = options.runner !== 'lead';
@@ -364,6 +375,7 @@ export function buildMeetingSummaryPrompt(
       summaryOpening('zh-TW', meeting.title, meeting.elapsedMs),
       FORMAT_NOTES['zh-TW'][template],
       ...(template === 'auto' && team ? ['若已有成員先選定格式，請沿用同一種。'] : []),
+      ...(extra ? [extra.includes('\n') ? `其他整理需求：\n${extra}` : `其他整理需求：${extra}`] : []),
       '規則：',
       ...(needsTitle ? ['- 請在回覆第一行以 `# <簡短具體的會議主題>`（15 字以內）作為主標題。'] : []),
       '- 若我有寫「我的速記」，請以我的速記為結構骨架，再用逐字稿補齊細節與原話佐證。',
@@ -379,6 +391,7 @@ export function buildMeetingSummaryPrompt(
     summaryOpening('en', meeting.title, meeting.elapsedMs),
     FORMAT_NOTES.en[template],
     ...(template === 'auto' && team ? ['If another member already chose a format, keep to the same one.'] : []),
+    ...(extra ? [extra.includes('\n') ? `Additional instructions:\n${extra}` : `Additional instructions: ${extra}`] : []),
     'Rules:',
     ...(needsTitle ? ['- Start the reply with a concise `# <Specific meeting topic>` heading (under 10 words).'] : []),
     '- If I wrote personal scratch notes, use them as the structural backbone and enrich them with details and verbatim evidence from the transcript.',

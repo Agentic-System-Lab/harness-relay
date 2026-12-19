@@ -1928,6 +1928,28 @@ law meeting_audio_refused_when_ended:
 law meeting_audio_allowed_while_paused_flush:
   {Feat.can_append_meeting_audio(Feat.MeetPaused{}, True{}) == True{} : Bool}
 
+law meeting_summary_instructions_require_string:
+  for non_blank: Bool
+  {Feat.meeting_summary_includes_instructions(False{}, non_blank) == False{} : Bool}
+
+law meeting_summary_instructions_require_non_blank:
+  for is_str: Bool
+  {Feat.meeting_summary_includes_instructions(is_str, False{}) == False{} : Bool}
+
+law meeting_summary_instructions_included_when_present:
+  {Feat.meeting_summary_includes_instructions(True{}, True{}) == True{} : Bool}
+
+law meeting_summary_keeps_opening_marker:
+  for tmpl: Feat.SummaryTemplate
+  for runner: Feat.SummaryRunner
+  for is_str: Bool
+  for non_blank: Bool
+  {Feat.meeting_summary_keeps_opening(Feat.meeting_summary_prompt_shape(tmpl, runner, is_str, non_blank)) == True{} : Bool}
+
+law meeting_summary_lead_never_gets_team_format_note:
+  for tmpl: Feat.SummaryTemplate
+  {Feat.meeting_summary_team_format_note(tmpl, Feat.SumLead{}) == False{} : Bool}
+
 law voice_cloud_ready_without_local_engine:
   {Feat.voice_is_ready(Feat.VoiceCloud{}, False{}, False{}, True{}, True{}) == True{} : Bool}
 

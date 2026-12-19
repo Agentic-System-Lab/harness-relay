@@ -241,6 +241,49 @@ def can_append_meeting_audio(state: MeetingState, within_segment_limit: Bool) ->
     case _ _:
       False{}
 
+# End & summarize (`src/shared/meeting.ts`): optional custom instructions are included only when
+# provided as a non-blank string, and never alter the first-line summary request marker or the
+# team auto-format consistency rule.
+type SummaryTemplate is Data:
+  SumAuto{}
+  SumOnepage{}
+  SumDecisions{}
+  SumClient{}
+
+type SummaryRunner is Data:
+  SumTeam{}
+  SumLead{}
+
+type SummaryPromptShape is Data:
+  SumPrompt{keeps_opening: Bool, includes_team_format_note: Bool, includes_instructions: Bool}
+
+def meeting_summary_includes_instructions(is_string: Bool, non_blank: Bool) -> Bool:
+  Bool.and(is_string, non_blank)
+
+def meeting_summary_team_format_note(template: SummaryTemplate, runner: SummaryRunner) -> Bool:
+  match template runner:
+    case SumAuto{} SumTeam{}:
+      True{}
+    case _ _:
+      False{}
+
+def meeting_summary_prompt_shape(
+  template: SummaryTemplate,
+  runner: SummaryRunner,
+  instr_is_string: Bool,
+  instr_non_blank: Bool
+) -> SummaryPromptShape:
+  SumPrompt{
+    True{},
+    meeting_summary_team_format_note(template, runner),
+    meeting_summary_includes_instructions(instr_is_string, instr_non_blank)
+  }
+
+def meeting_summary_keeps_opening(shape: SummaryPromptShape) -> Bool:
+  match shape:
+    case SumPrompt{keeps, _, _}:
+      keeps
+
 # Voice input (`src/server/voice.ts`): local vs. cloud readiness and OpenAI-compatible API routing.
 type VoiceMode is Data:
   VoiceLocal{}

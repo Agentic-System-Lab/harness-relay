@@ -963,7 +963,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/conversations/:id/meeting/gap` | `{ stream, startMs, endMs }` → `{ segment }`：前端佇列丟棄音訊時記錄缺口標記 |
 | `POST /api/conversations/:id/meeting/segments/:segId/star` | `{ starred? }` → `{ segment }`：切換或設定逐字稿段落的星號重點 |
 | `POST /api/conversations/:id/meeting/import` | `{ text, title? }` → `{ meeting }`：匯入貼上的純文字、VTT 或 SRT 逐字稿 |
-| `POST /api/conversations/:id/meeting/summarize` | `{ runner?, template?, elapsedMs? }` → `{ meeting }`：結束進行中錄音、重設提示游標並觸發摘要回合（`runner: 'lead'` 僅執行首席成員，對話還沒有團隊時給它一人的團隊：首席 agent 的 CLI、帳號、模型與推理強度，以它的 CLI 命名，不先設計團隊：`Orchestrator.leadAlone()`，執行開始時才成為團隊，`soleMember`；設計等待確認、對話忙碌或首席 agent 現在無法執行時不給，摘要照全團隊的方式送出；`'team'` 由全團隊協作；`template`：`auto`（預設，自動偵測：格式交給成員決定）、`onepage`、`decisions` 或 `client`，沒給或其他值都當成 `auto`：`meetingSummaryTemplate()`） |
+| `POST /api/conversations/:id/meeting/summarize` | `{ runner?, template?, instructions?, elapsedMs? }` → `{ meeting }`：結束進行中錄音、重設提示游標並觸發摘要回合（`runner: 'lead'` 僅執行首席成員，對話還沒有團隊時給它一人的團隊：首席 agent 的 CLI、帳號、模型與推理強度，以它的 CLI 命名，不先設計團隊：`Orchestrator.leadAlone()`，執行開始時才成為團隊，`soleMember`；設計等待確認、對話忙碌或首席 agent 現在無法執行時不給，摘要照全團隊的方式送出；`'team'` 由全團隊協作；`template`：`auto`（預設，自動偵測：格式交給成員決定）、`onepage`、`decisions` 或 `client`，沒給或其他值都當成 `auto`：`meetingSummaryTemplate()`；選填的 `instructions` 字串由 `meetingSummaryInstructions()` 正規化並限制在 `MEETING_LIMITS.maxSummaryInstructionsChars` 字元內） |
 | `DELETE /api/conversations/:id/meeting` | → `{ meeting }`：清除逐字稿段落與速記並重設回 `'prep'` |
 
 建立對話與傳送訊息可附上 `requestId`（隨機 32 位小寫十六進位字元）。同一路徑用相同 ID 與內容重試，回傳原對話或原本的 `queued` 結果。不同內容使用同一 ID 會收到 409。
