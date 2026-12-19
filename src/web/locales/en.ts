@@ -252,11 +252,11 @@ export const en: Messages = {
     searchPlaceholder: 'Search conversations',
     clearSearch: 'Clear search',
     searchSections: {
+      running: 'In progress',
       needsReply: 'Needs your reply',
       unread: 'New replies',
-      running: 'In progress',
     },
-    searchQuickEmpty: 'No chats need your reply, have new replies, or are in progress right now. Type to search all conversations.',
+    searchQuickEmpty: 'No chats are in progress, need your reply, or have new replies right now. Type to search all conversations.',
     searching: 'Searching…',
     searchCount: (n) => (n === 1 ? '1 conversation matches' : `${n} conversations match`),
     noResults: (query) => `No conversations match "${query}"`,
@@ -6365,7 +6365,7 @@ export const en: Messages = {
       },
       {
         title: 'While the team works',
-        body: 'Follow replies, step in or stop; click Search to jump to waiting, new-reply or active chats. ⋯ → Files browses or edits writable folders. Long commands run as jobs that wake members.',
+        body: 'Follow replies, step in or stop; click Search to jump to active, waiting or new-reply chats. ⋯ → Files browses or edits writable folders. Long commands run as jobs that wake members.',
         action: 'Open background jobs',
       },
       {

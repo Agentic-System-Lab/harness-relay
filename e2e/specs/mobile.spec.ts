@@ -2469,10 +2469,15 @@ test.describe('on a phone', () => {
     await searchBtn.tap();
     const dialog = page.getByRole('dialog', { name: 'Search conversations' });
     await expect(dialog).toBeVisible();
-    const needsSection = dialog.locator('.search-thread-section[data-section="needsReply"]');
-    const runningSection = dialog.locator('.search-thread-section[data-section="running"]');
-    await expect(needsSection).toContainText('Needs answer');
-    await expect(runningSection).toContainText('Still working');
+    const sections = dialog.locator('.search-thread-section');
+    await expect(sections).toHaveCount(2);
+    await expect(sections.nth(0)).toHaveAttribute('data-section', 'running');
+    await expect(sections.nth(0).locator('h3')).toHaveText('In progress');
+    await expect(sections.nth(0)).toContainText('Still working');
+    await expect(sections.nth(1)).toHaveAttribute('data-section', 'needsReply');
+    await expect(sections.nth(1).locator('h3')).toHaveText('Needs your reply');
+    await expect(sections.nth(1)).toContainText('Needs answer');
+    const needsSection = sections.nth(1);
 
     for (const width of [320, 390, 768, 1024]) {
       await page.setViewportSize({ width, height: 800 });
@@ -2507,8 +2512,12 @@ test.describe('on a phone', () => {
     await page.getByRole('button', { name: /開啟選單/ }).tap();
     await sidebar.getByRole('button', { name: '搜尋', exact: true }).tap();
     const zhDialog = page.getByRole('dialog', { name: '搜尋對話' });
-    await expect(zhDialog.locator('.search-thread-section[data-section="needsReply"] h3')).toHaveText('需要你回覆');
-    await expect(zhDialog.locator('.search-thread-section[data-section="running"] h3')).toHaveText('正在進行中');
+    const zhSections = zhDialog.locator('.search-thread-section');
+    await expect(zhSections).toHaveCount(2);
+    await expect(zhSections.nth(0)).toHaveAttribute('data-section', 'running');
+    await expect(zhSections.nth(0).locator('h3')).toHaveText('正在進行中');
+    await expect(zhSections.nth(1)).toHaveAttribute('data-section', 'needsReply');
+    await expect(zhSections.nth(1).locator('h3')).toHaveText('需要你回覆');
     const zhOverflow = await zhDialog.evaluate((el) => ({
       page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       dialog: el.scrollWidth - el.clientWidth,

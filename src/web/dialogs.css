@@ -241,7 +241,7 @@
 }
 
 /* The search dialog (design §8.4, §10.1): pinned search field over scrollable quick-switch sections
-   (needs your reply, new replies, in progress) or search matches. */
+   (in progress, needs your reply, new replies) or search matches. */
 .modal-scrim > .modal.relay-dialog.search-dialog {
   max-height: min(640px, 85dvh);
 }

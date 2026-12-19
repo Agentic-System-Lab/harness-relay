@@ -4686,6 +4686,29 @@ def Laws.search_empty_idle_without_need_is_none(unseen):
     case True{}:
       {==}
 
+def Laws.search_running_section_comes_first():
+  {==}
+
+def Laws.search_needs_reply_section_comes_second():
+  {==}
+
+def Laws.search_unread_section_comes_third():
+  {==}
+
+def Laws.search_running_precedes_needs_reply_and_unread():
+  {==}
+
+def Laws.search_nothing_precedes_running(s):
+  match s:
+    case Focus.SecNone{}:
+      {==}
+    case Focus.SecNeedsReply{}:
+      {==}
+    case Focus.SecUnread{}:
+      {==}
+    case Focus.SecRunning{}:
+      {==}
+
 # --- 19. Pure File-Reading Shell Command Auto-Allow -------------------------
 
 def Laws.read_only_cmd_never_allows_outside_sandbox(net, posix, ro, sbx, contained):

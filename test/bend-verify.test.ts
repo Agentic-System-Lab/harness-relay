@@ -201,7 +201,7 @@ import {
   waitsOnUser,
   type NeedsItem,
 } from '../src/web/focus';
-import { searchThreadBucket, searchThreadSections } from '../src/web/sidebar';
+import { SEARCH_SECTION_ORDER, searchThreadBucket, searchThreadSections } from '../src/web/sidebar';
 import type { Segment } from '../src/web/chat';
 import { decideApproval, decideLeadReviewNeeded, decideRoundContinue, type DecisionDeps } from '../src/server/decisionModel';
 import { recommendedDecisionPreset } from '../src/server/decisionSetup';
@@ -4662,6 +4662,39 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                     const appearances = sections.flatMap((s) => s.items.map((item) => s.key));
                     expect(appearances).toEqual(bucket ? [bucket.key] : []);
                   }
+
+    // Display order cross-check: SEARCH_SECTION_ORDER and searchThreadSections() match search_section_rank / search_section_before.
+    const orderedTags = SEARCH_SECTION_ORDER.map((k) => sectionTag(k));
+    expect(orderedTags.map((tag) => Number(focus.search_section_rank!({ $: tag })))).toEqual([0, 1, 2]);
+    expect(Number(focus.search_section_rank!({ $: 'SecNone' }))).toBe(3);
+    for (let i = 0; i < orderedTags.length; i++) {
+      for (let j = 0; j < orderedTags.length; j++) {
+        expect(Boolean(focus.search_section_before!({ $: orderedTags[i]! }, { $: orderedTags[j]! }))).toBe(i < j);
+      }
+    }
+    const sampleByKey: Record<'running' | 'needsReply' | 'unread', ConversationSummary> = {
+      running: { id: 'c-run', title: 'Run', createdAt: 100, updatedAt: 200, agents: [], running: true },
+      needsReply: { id: 'c-ask', title: 'Ask', createdAt: 100, updatedAt: 200, agents: [], running: false, asking: true },
+      unread: { id: 'c-unread', title: 'Unread', createdAt: 100, updatedAt: 200, agents: [], running: false, lastStatus: 'done' },
+    };
+    // Every subset of {running, needsReply, unread} comes out in strict Bend rank order (running always first when present).
+    for (const hasRun of bools)
+      for (const hasNeeds of bools)
+        for (const hasUnread of bools) {
+          const input: ConversationSummary[] = [
+            ...(hasUnread ? [sampleByKey.unread] : []),
+            ...(hasNeeds ? [sampleByKey.needsReply] : []),
+            ...(hasRun ? [sampleByKey.running] : []),
+          ];
+          const out = searchThreadSections(input, { 'c-unread': 100 });
+          const expectedKeys = SEARCH_SECTION_ORDER.filter(
+            (k) => (k === 'running' && hasRun) || (k === 'needsReply' && hasNeeds) || (k === 'unread' && hasUnread),
+          );
+          expect(out.map((s) => s.key)).toEqual(expectedKeys);
+          for (let i = 1; i < out.length; i++) {
+            expect(Boolean(focus.search_section_before!({ $: sectionTag(out[i - 1]!.key) }, { $: sectionTag(out[i]!.key) }))).toBe(true);
+          }
+        }
   });
 
   it('cross-checks isolated side follow-up permissions, start gate, isolation, and share filtering against features.bend', async () => {

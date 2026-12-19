@@ -147,11 +147,11 @@ def at_reading_end(at_bottom: Bool, landed_on_last: Bool, at_landing: Bool) -> B
   Bool.or(at_bottom, Bool.and(landed_on_last, at_landing))
 
 # Quick-switch search dialog thread classification (`convStatus()` in src/web/util.ts and
-# `searchThreadBucket()` in src/web/sidebar.ts):
-# Before a query is typed, the search modal auto-lists conversations in three disjoint sections:
+# `searchThreadBucket()` / `SEARCH_SECTION_ORDER` in src/web/sidebar.ts):
+# Before a query is typed, the search modal auto-lists conversations in three disjoint sections, in display order:
+# - In progress (`SecRunning`): running without a pending decision or team confirmation
 # - Needs your reply (`SecNeedsReply`): waiting, confirmTeam, or (when idle) asking/blocked/handedBack
 # - New replies (`SecUnread`): idle, unseen, finished with done or error
-# - In progress (`SecRunning`): running without a pending decision or team confirmation
 # Idle, seen (or aborted/empty) conversations map to `SecNone`.
 type LastReplyState is Data:
   LastNone{}
@@ -212,3 +212,52 @@ def search_thread_section(
                                   SecNone{}
                                 case LastAborted{}:
                                   SecNone{}
+
+# Display rank of each quick-switch section in the search modal (`SEARCH_SECTION_ORDER` in src/web/sidebar.ts):
+# 0: In progress (`SecRunning`), 1: Needs your reply (`SecNeedsReply`), 2: New replies (`SecUnread`), 3: omitted (`SecNone`).
+def search_section_rank(s: SearchSection) -> Nat:
+  match s:
+    case SecRunning{}:
+      0n
+    case SecNeedsReply{}:
+      1n
+    case SecUnread{}:
+      2n
+    case SecNone{}:
+      3n
+
+# Whether section `a` is displayed strictly before section `b` in the search modal.
+def search_section_before(a: SearchSection, b: SearchSection) -> Bool:
+  match a:
+    case SecRunning{}:
+      match b:
+        case SecRunning{}:
+          False{}
+        case SecNeedsReply{}:
+          True{}
+        case SecUnread{}:
+          True{}
+        case SecNone{}:
+          True{}
+    case SecNeedsReply{}:
+      match b:
+        case SecRunning{}:
+          False{}
+        case SecNeedsReply{}:
+          False{}
+        case SecUnread{}:
+          True{}
+        case SecNone{}:
+          True{}
+    case SecUnread{}:
+      match b:
+        case SecRunning{}:
+          False{}
+        case SecNeedsReply{}:
+          False{}
+        case SecUnread{}:
+          False{}
+        case SecNone{}:
+          True{}
+    case SecNone{}:
+      False{}
