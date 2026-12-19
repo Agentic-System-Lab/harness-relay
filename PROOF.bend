@@ -4709,6 +4709,20 @@ def Laws.search_nothing_precedes_running(s):
     case Focus.SecRunning{}:
       {==}
 
+def Laws.search_none_precedes_nothing(s):
+  {==}
+
+def Laws.search_section_before_irreflexive(s):
+  match s:
+    case Focus.SecNone{}:
+      {==}
+    case Focus.SecNeedsReply{}:
+      {==}
+    case Focus.SecUnread{}:
+      {==}
+    case Focus.SecRunning{}:
+      {==}
+
 # --- 19. Pure File-Reading Shell Command Auto-Allow -------------------------
 
 def Laws.read_only_cmd_never_allows_outside_sandbox(net, posix, ro, sbx, contained):

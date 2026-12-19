@@ -18,7 +18,7 @@ export const TOUR_STEPS = [
   { id: 'agents', revision: 71 }, // signing in, the open agents' model connections (incl. one-click local Ollama install & quick-connect), the lead member's memory, suggestions and agent config, Settings' search
   { id: 'apps', revision: 69 }, // recommended scenario kits, on-demand tool scoping, Auto Team tool suggestions, common apps and the tool library
   { id: 'chat', revision: 64 }, // examples, meeting notes, More settings, per-member read-only cap in Team settings, attachments, local/cloud voice input
-  { id: 'team', revision: 65 }, // replies as they come, Search modal quick-switch across active/new-reply/waiting chats, the Files panel, background jobs (their row)
+  { id: 'team', revision: 65 }, // replies as they come, Search modal quick-switch across active/waiting/new-reply chats, the Files panel, background jobs (their row)
   { id: 'replies', revision: 67, introduced: 47 }, // interactive cards & canvases, private side follow-ups (whole reply or selected text with history cues & share page), whoever answered alone answers next, skills picked with /, share through a reply, each stage's usage
   { id: 'previews', revision: 66, introduced: 66 }, // unified interactive views (HTML, SVG, Mermaid) and live App Previews: version history, live editing, Point & ask @member tagging, auto-refresh
   { id: 'automations', revision: 64 }, // scheduled/event tasks and optional soft budget limits in More settings

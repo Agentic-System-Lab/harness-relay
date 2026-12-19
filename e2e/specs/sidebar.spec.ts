@@ -297,12 +297,14 @@ test.describe('the sidebar', () => {
     // Idle chat is already seen, so it is not listed in the quick-switch overview.
     await expect(dialog).not.toContainText('Idle chat');
 
-    // Keyboard navigation between the search box and quick-switch rows.
+    // Keyboard navigation between the search box and quick-switch rows (ArrowDown/ArrowUp/End/Home).
     await input.press('ArrowDown');
     await expect(sections.nth(0).locator('.conv-link').first()).toBeFocused();
     await page.keyboard.press('ArrowDown');
     await expect(sections.nth(1).locator('.conv-link').first()).toBeFocused();
-    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('End');
+    await expect(sections.nth(2).locator('.conv-link').first()).toBeFocused();
+    await page.keyboard.press('Home');
     await expect(sections.nth(0).locator('.conv-link').first()).toBeFocused();
     await page.keyboard.press('ArrowUp');
     await expect(input).toBeFocused();

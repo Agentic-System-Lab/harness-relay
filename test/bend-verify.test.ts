@@ -201,7 +201,7 @@ import {
   waitsOnUser,
   type NeedsItem,
 } from '../src/web/focus';
-import { SEARCH_SECTION_ORDER, searchThreadBucket, searchThreadSections } from '../src/web/sidebar';
+import { SEARCH_SECTION_ORDER, searchThreadBucket, searchThreadSections, type SearchThreadSectionKey } from '../src/web/sidebar';
 import type { Segment } from '../src/web/chat';
 import { decideApproval, decideLeadReviewNeeded, decideRoundContinue, type DecisionDeps } from '../src/server/decisionModel';
 import { recommendedDecisionPreset } from '../src/server/decisionSetup';
@@ -4618,7 +4618,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
   it('cross-checks search modal quick-switch thread classification exhaustively against focus.bend', async () => {
     const focus = await load('focus');
     const tagOf = (v: unknown) => (v as { $?: string })?.$;
-    const sectionTag = (key: 'needsReply' | 'unread' | 'running' | undefined) =>
+    const sectionTag = (key: SearchThreadSectionKey | undefined) =>
       key === 'needsReply' ? 'SecNeedsReply' : key === 'unread' ? 'SecUnread' : key === 'running' ? 'SecRunning' : 'SecNone';
     const lastReplies: readonly [ConversationSummary['lastStatus'], string][] = [
       [undefined, 'LastNone'],
@@ -4664,12 +4664,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   }
 
     // Display order cross-check: SEARCH_SECTION_ORDER and searchThreadSections() match search_section_rank / search_section_before.
-    const orderedTags = SEARCH_SECTION_ORDER.map((k) => sectionTag(k));
-    expect(orderedTags.map((tag) => Number(focus.search_section_rank!({ $: tag })))).toEqual([0, 1, 2]);
-    expect(Number(focus.search_section_rank!({ $: 'SecNone' }))).toBe(3);
-    for (let i = 0; i < orderedTags.length; i++) {
-      for (let j = 0; j < orderedTags.length; j++) {
-        expect(Boolean(focus.search_section_before!({ $: orderedTags[i]! }, { $: orderedTags[j]! }))).toBe(i < j);
+    const allTags = [...SEARCH_SECTION_ORDER.map((k) => sectionTag(k)), 'SecNone'] as const;
+    expect(allTags.map((tag) => Number(focus.search_section_rank!({ $: tag })))).toEqual([0, 1, 2, 3]);
+    for (let i = 0; i < allTags.length; i++) {
+      for (let j = 0; j < allTags.length; j++) {
+        expect(Boolean(focus.search_section_before!({ $: allTags[i]! }, { $: allTags[j]! }))).toBe(i < j);
       }
     }
     const sampleByKey: Record<'running' | 'needsReply' | 'unread', ConversationSummary> = {

@@ -3474,6 +3474,14 @@ law search_nothing_precedes_running:
   for s: Focus.SearchSection
   {Focus.search_section_before(s, Focus.SecRunning{}) == False{} : Bool}
 
+law search_none_precedes_nothing:
+  for s: Focus.SearchSection
+  {Focus.search_section_before(Focus.SecNone{}, s) == False{} : Bool}
+
+law search_section_before_irreflexive:
+  for s: Focus.SearchSection
+  {Focus.search_section_before(s, s) == False{} : Bool}
+
 # --- 19. Pure File-Reading Shell Command Auto-Allow -------------------------
 
 law read_only_cmd_never_allows_outside_sandbox:
