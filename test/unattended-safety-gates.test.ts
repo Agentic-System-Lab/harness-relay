@@ -1240,6 +1240,8 @@ describe('Gap 4: Autonomous/unattended unification, rolling 24h non-replaceable 
     const conv = makeConv({ permission: 'edit', approvals: 'ask' });
     const handoffReply = '<interactive reason="sign in">gcloud auth login</interactive>';
     const origRun = runners.claude.run;
+    const origInteractiveDeps = orchestrator.interactiveDeps;
+    orchestrator.interactiveDeps = { ...origInteractiveDeps, platform: 'linux' };
     runners.claude.run = async (opts) => {
       opts.onEvent({ type: 'text', text: handoffReply });
       return { sessionId: 's-handoff' };
@@ -1259,6 +1261,7 @@ describe('Gap 4: Autonomous/unattended unification, rolling 24h non-replaceable 
       expect(part && part.type === 'interactive' ? part.blocked : undefined).toBe('automation');
     } finally {
       runners.claude.run = origRun;
+      orchestrator.interactiveDeps = origInteractiveDeps;
     }
   });
 
