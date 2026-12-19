@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  MEETING_LIMITS,
   levelSettings,
   type Conversation,
   type MeetingSegment,
@@ -140,6 +141,7 @@ export function MeetingPanel({
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [runner, setRunner] = useState<MeetingSummaryRunner>('team');
   const [template, setTemplate] = useState<MeetingSummaryTemplate>('auto');
+  const [summaryInstructions, setSummaryInstructions] = useState('');
   const choiceId = useId();
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState('');
@@ -279,12 +281,17 @@ export function MeetingPanel({
     }
   };
 
+  const closeSummary = () => {
+    setSummaryOpen(false);
+    setSummaryInstructions('');
+  };
+
   const handleStopOnly = async () => {
     setBusy(true);
     try {
       const ended = await meetingManager.stop(conv.id);
       onMeeting(ended);
-      setSummaryOpen(false);
+      closeSummary();
     } catch (err) {
       setLocalError((err as Error).message);
     } finally {
@@ -295,9 +302,14 @@ export function MeetingPanel({
   const handleSummarize = async () => {
     setBusy(true);
     try {
-      const ended = await meetingManager.summarize(conv.id, { runner, template });
+      const instructions = summaryInstructions.trim();
+      const ended = await meetingManager.summarize(conv.id, {
+        runner,
+        template,
+        ...(instructions ? { instructions } : {}),
+      });
       onMeeting(ended);
-      setSummaryOpen(false);
+      closeSummary();
     } catch (err) {
       setLocalError((err as Error).message);
     } finally {
@@ -931,7 +943,8 @@ export function MeetingPanel({
         <DialogShell
           portal
           title={m.summaryModalTitle}
-          onClose={() => setSummaryOpen(false)}
+          onClose={closeSummary}
+          dirty={Boolean(summaryInstructions.trim())}
           closeDisabled={busy}
           footer={() => (
             <>
@@ -981,6 +994,17 @@ export function MeetingPanel({
               </label>
             ))}
           </fieldset>
+          <label className="field">
+            <span>{m.summaryInstructionsLabel}</span>
+            <input
+              type="text"
+              value={summaryInstructions}
+              maxLength={MEETING_LIMITS.maxSummaryInstructionsChars}
+              placeholder={m.summaryInstructionsPlaceholder}
+              disabled={busy}
+              onChange={(e) => setSummaryInstructions(e.target.value)}
+            />
+          </label>
         </DialogShell>
       )}
 

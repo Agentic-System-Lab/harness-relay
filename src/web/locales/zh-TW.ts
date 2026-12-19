@@ -6447,6 +6447,8 @@ export const zhTW = {
       decisions: '決定、理由、風險與未決事項',
       client: '可直接寄給客戶的摘要、確認事項與下一步',
     },
+    summaryInstructionsLabel: '其他整理需求（選填）',
+    summaryInstructionsPlaceholder: '例如：最後用簡報呈現、列出每位負責人的截止日…',
     endOnly: '先結束，稍後整理',
     startSummarize: '開始整理',
     importModalTitle: '匯入逐字稿或文字',

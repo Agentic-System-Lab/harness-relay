@@ -240,7 +240,7 @@ import {
   validSkillPath,
   validSkillRequests,
 } from './validate';
-import { buildMeetingSummaryPrompt, meetingSummaryTemplate } from '../shared/meeting';
+import { buildMeetingSummaryPrompt, meetingSummaryInstructions, meetingSummaryTemplate } from '../shared/meeting';
 import { MeetingService } from './meetings';
 import { VoiceService } from './voice';
 import { existingFolder, systemFolderPicker, type FolderPicker } from './folderPicker';
@@ -1987,7 +1987,7 @@ export function createApp({
   app.post('/api/conversations/:id/meeting/summarize', async (c) => {
     const id = c.req.param('id');
     const conv = getConv(id);
-    const b = await body<{ runner?: unknown; template?: unknown; elapsedMs?: unknown }>(c);
+    const b = await body<{ runner?: unknown; template?: unknown; instructions?: unknown; elapsedMs?: unknown }>(c);
     const current = meetings.get(id);
     if (!current) throw new HttpError(404, t().meetingNotFound);
     // The user's act, as their request reached the server: refused before the recording is touched when a Stop of
@@ -1998,6 +1998,7 @@ export function createApp({
     const meeting = await meetings.refineSpeakers(id);
     const runner = b.runner === 'lead' ? 'lead' : 'team';
     const template = meetingSummaryTemplate(b.template);
+    const instructions = meetingSummaryInstructions(b.instructions);
     let only: Conversation['agents'] | undefined;
     if (runner === 'lead' && conv.agents.length > 0) {
       const lead = settings.lead;
@@ -2013,7 +2014,12 @@ export function createApp({
     // cursor is moved: nothing is awaited from here until `send()` takes the act.
     orchestrator.userAct(id);
     meetings.resetPromptCursor(id);
-    const promptText = buildMeetingSummaryPrompt(meeting, { runner, template, lang: currentLang() });
+    const promptText = buildMeetingSummaryPrompt(meeting, {
+      runner,
+      template,
+      ...(instructions ? { instructions } : {}),
+      lang: currentLang(),
+    });
     // The chat is named after the summary once the team answered it (`Orchestrator.nameMeetingChat()`).
     await orchestrator.send(id, promptText, undefined, false, undefined, {
       ...(only ? { only } : {}),

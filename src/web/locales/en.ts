@@ -6555,6 +6555,8 @@ export const en: Messages = {
       decisions: 'Decisions, their reasons, risks and open questions',
       client: 'Ready to send the client: what was agreed and next steps',
     },
+    summaryInstructionsLabel: 'Additional instructions (optional)',
+    summaryInstructionsPlaceholder: 'e.g. Present as slides at the end, highlight owners and deadlines…',
     endOnly: 'End only, summarize later',
     startSummarize: 'Summarize now',
     importModalTitle: 'Import transcript or notes',

@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 870 tests in 71 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 872 tests in 71 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -97,7 +97,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [What each CLI loads by itself, and Grok's trust](#what-each-cli-loads-by-itself-and-groks-trust) | [`native.spec.ts`](specs/native.spec.ts) | 7 | [User guide → What each CLI loads by itself](../docs/user-guide.md#what-each-cli-loads-by-itself), [Subagents and workflows](../docs/user-guide.md#subagents-and-workflows), [Architecture → What each CLI loads by itself](../docs/architecture.md#what-each-cli-loads-by-itself) |
 | [Members' work history and AgentsView](#members-work-history-and-agentsview) | [`sessions.spec.ts`](specs/sessions.spec.ts) | 10 | [User guide → Members' work history](../docs/user-guide.md#members-work-history-the-clis-own-folder-and-agentsview), [Architecture → Agent homes and AgentsView](../docs/architecture.md#agent-homes-and-agentsview) |
 | [Voice input's install](#voice-inputs-install) | [`voice.spec.ts`](specs/voice.spec.ts) | 5 | [User guide → Voice input](../docs/user-guide.md#voice-input), [Architecture → Voice input](../docs/architecture.md#voice-input) |
-| [Meeting notes' summary](#meeting-notes-summary) | [`meetings.spec.ts`](specs/meetings.spec.ts) | 2 | [User guide → Meeting notes](../docs/user-guide.md#meeting-notes), [Architecture → Meeting notes](../docs/architecture.md#meeting-notes) |
+| [Meeting notes' summary](#meeting-notes-summary) | [`meetings.spec.ts`](specs/meetings.spec.ts) | 4 | [User guide → Meeting notes](../docs/user-guide.md#meeting-notes), [Architecture → Meeting notes](../docs/architecture.md#meeting-notes) |
 | [Reporting a problem](#reporting-a-problem) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [User guide → Reporting a problem](../docs/user-guide.md#reporting-a-problem), [Architecture → Reporting a problem](../docs/architecture.md#reporting-a-problem) |
 | [The guided tour and the theme](#the-guided-tour-and-the-theme) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 13 | [User guide → Language and the guided tour](../docs/user-guide.md#language-and-the-guided-tour) |
 | [Notifications and sound](#notifications-and-sound) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 7 | [User guide → Notifications and sound](../docs/user-guide.md#notifications-and-sound), [Notification inbox](../docs/user-guide.md#notification-inbox), [Architecture → Notifications](../docs/architecture.md#notifications) |
@@ -1045,8 +1045,10 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 
 | Scenario | What is checked |
 | --- | --- |
-| Who summarizes and the format are cards, Auto-detect chosen, sent as they are on a narrow phone (Chinese, 320px) | Two groups of radio cards named by their titles (由誰整理, 摘要格式): the whole team and 自動偵測 checked, the formats in order (自動偵測, 一頁摘要, 決策紀錄, 客戶跟進), Auto-detect's card saying the members decide; every card inside the dialog, nothing scrolling sideways; **開始整理** sends `{ runner: 'team', template: 'auto' }` and closes the dialog. |
-| The lead member alone and another format are sent when picked (English) | **Lead member (fast)** picked by its title and the decision log by the line on its card; **Summarize now** sends `{ runner: 'lead', template: 'decisions' }`. |
+| Who summarizes, the format cards, and optional instructions are shown, Auto-detect chosen, sent as defaults on a narrow phone (Chinese, 320px) | Two groups of radio cards named by their titles (由誰整理, 摘要格式) with the optional text field (其他整理需求（選填）) directly below 摘要格式: the whole team and 自動偵測 checked, the formats in order (自動偵測, 一頁摘要, 決策紀錄, 客戶跟進), Auto-detect's card saying the members decide; every card and the input inside the dialog, nothing scrolling sideways; **開始整理** sends `{ runner: 'team', template: 'auto' }` and closes the dialog. |
+| Optional instructions are sent when filled and guarded on close (Chinese) | Typing into **其他整理需求（選填）** triggers the unsaved-input discard prompt when closing; choosing **繼續編輯** keeps the text, confirming **放棄** clears it on reopen, whitespace-only input closes without prompting and is omitted on submit, and **開始整理** sends `{ runner: 'team', template: 'auto', instructions: '最後用簡報呈現' }`. |
+| The lead member alone, another format, and trimmed optional instructions are sent when entered (English) | **Lead member (fast)** picked by its title, the decision log by the line on its card, and trimmed text in **Additional instructions (optional)**; **Summarize now** sends `{ runner: 'lead', template: 'decisions', instructions: 'Present as slides at the end' }`. |
+| Touch target on mobile (Pixel 7) | The optional instructions input is at least 44px tall and fits inside the dialog without sideways scroll. |
 
 ## The guided tour and the theme
 
