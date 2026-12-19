@@ -49,7 +49,7 @@ import {
 import { builtinPresets } from '../src/server/presets';
 import { REVIEWER_BRIEFING, REVIEW_SCHEMA } from '../src/server/reviewer';
 import { GROUP_SCHEMA } from '../src/server/grouping';
-import { ROLE_GUIDES } from '../src/server/roleGuides';
+import { MODEL_GUIDES, ROLE_GUIDES } from '../src/server/roleGuides';
 
 const catalog: ProviderModels[] = [
   {
@@ -314,7 +314,7 @@ describe('lead agent reply', () => {
     expect(prompt).toContain('How do I bake bread?');
     // Each model with the efforts it takes (its own list, else the CLI's), and the defaults.
     expect(prompt).toContain(
-      '- claude (Claude Code)\n  Models: opus (efforts low/medium/high; guide: Claude), haiku (efforts low; guide: Claude)\n  Default model opus',
+      '- claude (Claude Code)\n  Models: opus (efforts low/medium/high; guide: Claude > Opus), haiku (efforts low; guide: Claude > Haiku)\n  Default model opus',
     );
     expect(prompt).not.toContain('- grok');
     const catalog = /<templates>\n(.*?)\n<\/templates>/s.exec(prompt)![1]!;
@@ -334,29 +334,73 @@ describe('lead agent reply', () => {
     };
     const guide = (f: keyof typeof ROLE_GUIDES, edits = true) =>
       `- ${ROLE_GUIDES[f].label} (${ROLE_GUIDES[f].about}): ${ROLE_GUIDES[f].text(edits)}`;
-    // Claude Code runs Claude, Codex lists no models here: GPT, its own.
+    const modelNote = (id: keyof typeof MODEL_GUIDES, edits = true) => {
+      const mg = MODEL_GUIDES[id];
+      return mg.mode === 'replace'
+        ? `- ${mg.label}${mg.about ? ` (${mg.about})` : ''}: ${mg.text(edits)}`
+        : `  - ${ROLE_GUIDES[mg.family].label} > ${mg.label}: ${mg.text(edits)}`;
+    };
+    // Claude Code runs Claude (Opus + Haiku extended notes), Codex lists no models here: GPT, its own.
     for (const prompt of [buildPlannerPrompt('q', settings, ctx), buildRevisePrompt('add a tester', draft, settings, ctx)]) {
-      expect(prompt).toContain(`${guide('claude')}\n${guide('gpt')}\n`);
-      expect(prompt).toContain('Models: opus (efforts low/medium/high; guide: Claude), haiku (efforts low; guide: Claude)');
+      expect(prompt).toContain(`${guide('claude')}\n${modelNote('claude-opus')}\n${modelNote('claude-haiku')}\n${guide('gpt')}\n`);
+      expect(prompt).toContain('Models: opus (efforts low/medium/high; guide: Claude > Opus), haiku (efforts low; guide: Claude > Haiku)');
+      expect(prompt).toContain('a specific model note ("Family > Model") overrides or narrows its family guide wherever they differ');
       expect(prompt).toContain('- codex (Codex)\n  Its own models (not listed): guide: GPT');
       expect(prompt).toContain(' Write it for its model as the guides below say.');
+      expect(prompt).not.toContain('Claude > Fable');
       for (const f of ['gemini', 'grok', 'muse', 'composer', 'open'] as const) expect(prompt).not.toContain(ROLE_GUIDES[f].about);
     }
     // Read-only: the guides ask for no edits.
     const readOnly = buildPlannerPrompt('q', { ...settings, permission: 'read-only' }, ctx);
     expect(readOnly).toContain(guide('claude', false));
     expect(readOnly).not.toContain('Ask for the action itself');
-    // A model on the user's own server is open weights, and so marked; a default the CLI does not list is marked too.
-    const local: PlannerContext = {
+    // Dedicated open-weight model (Qwen3-Coder) replaces generic Open-weight fallback; unknown endpoint model gets Open-weight fallback.
+    const localStandalone: PlannerContext = {
       ...ctx,
       catalog: [
         { ...catalog[0]!, defaultModel: 'opus[1m]', models: [...catalog[0]!.models, { id: 'homelab/qwen3-coder', endpoint: 'homelab' }] },
       ],
     };
-    const prompt = buildPlannerPrompt('q', settings, local);
-    expect(prompt).toContain(guide('open'));
-    expect(prompt).toContain('homelab/qwen3-coder (efforts low/medium/high; guide: Open-weight)');
-    expect(prompt).toContain('Default model opus[1m] (guide: Claude)');
+    const standalonePrompt = buildPlannerPrompt('q', settings, localStandalone);
+    expect(standalonePrompt).toContain(modelNote('open-qwen-coder'));
+    expect(standalonePrompt).not.toContain(ROLE_GUIDES.open.about);
+    expect(standalonePrompt).toContain('homelab/qwen3-coder (efforts low/medium/high; guide: Qwen3-Coder)');
+    expect(standalonePrompt).toContain('Default model opus[1m] (guide: Claude > Opus)');
+    const localFallback: PlannerContext = {
+      ...ctx,
+      catalog: [{ ...catalog[0]!, models: [...catalog[0]!.models, { id: 'homelab/my-finetune', endpoint: 'homelab' }] }],
+    };
+    const fallbackPrompt = buildPlannerPrompt('q', settings, localFallback);
+    expect(fallbackPrompt).toContain(guide('open'));
+    expect(fallbackPrompt).toContain('homelab/my-finetune (efforts low/medium/high; guide: Open-weight)');
+    // Staffing-filtered models: quota-exhausted models hidden from agentsForLead do not emit their model-specific guides,
+    // and an exhausted staffing snapshot with zero available CLIs emits no guides at all.
+    const exhaustedOpus: PlannerContext = {
+      ...ctx,
+      available: ['claude'],
+      accounts: { claude: [''] },
+      catalog: [catalog[0]!],
+      staffing: {
+        now: 1_000,
+        usage: [
+          {
+            provider: 'claude',
+            account: '',
+            limits: [{ scope: 'opus', usedPercent: 100, resetsAt: 9_000 }],
+            checkedAt: 1_000,
+          },
+        ],
+      },
+    };
+    const filteredPrompt = buildPlannerPrompt('q', settings, exhaustedOpus);
+    expect(filteredPrompt).toContain('Models: haiku (efforts low; guide: Claude > Haiku)');
+    expect(filteredPrompt).toContain(modelNote('claude-haiku'));
+    expect(filteredPrompt).not.toContain('Claude > Opus');
+    const noneEligible: PlannerContext = {
+      ...exhaustedOpus,
+      available: [],
+    };
+    expect(buildPlannerPrompt('q', settings, noneEligible)).not.toContain('How to write a role for the model');
     // No family known (Copilot listed no models): no guides and no marks, and the roles are asked for without them.
     const unknown: PlannerContext = {
       ...ctx,
@@ -1368,7 +1412,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
     );
     // The account's default effort comes before a model's own (inheritedEffort()): only it is said.
     expect(prompt).toContain(
-      "  Models: fable (Fable; always its family's newest; efforts low/high/max; guide: Claude), haiku (efforts low/medium; guide: Claude)",
+      "  Models: fable (Fable; always its family's newest; efforts low/high/max; guide: Claude > Fable), haiku (efforts low/medium; guide: Claude > Haiku)",
     );
     expect(prompt).toContain('  Default model fable, effort medium');
     // With none, each model's own (Muse Code with its catalog: each model's top effort).
@@ -1379,7 +1423,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       { current },
     );
     expect(own).toContain(
-      "  Models: fable (Fable; always its family's newest; efforts low/high/max; default effort high; guide: Claude), haiku (efforts low/medium; guide: Claude)",
+      "  Models: fable (Fable; always its family's newest; efforts low/high/max; default effort high; guide: Claude > Fable), haiku (efforts low/medium; guide: Claude > Haiku)",
     );
     expect(own).toContain('  Default model fable\n');
     // An endpoint model that does not offer the account's effort runs at its own (inheritedEffort()).
@@ -1425,7 +1469,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       },
       { current },
     );
-    expect(work).toContain('  Models: sonnet (efforts low; guide: Claude)');
+    expect(work).toContain('  Models: sonnet (efforts low; guide: Claude > Sonnet)');
     expect(work).toContain('  Default model sonnet, effort low');
     expect(work).not.toContain('Default model fable');
     expect(prompt).toContain('  Built-in tools: Bash, WebSearch');
@@ -1599,7 +1643,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
     expect(prompt).toContain(
       "  Its plan's included usage is used up: it runs on paid credits, billed for each turn. Prefer other coding agents when they fit the role as well.",
     );
-    expect(prompt).toContain('Models: gpt-6.2 (guide: GPT), gpt-6.1-spark (guide: GPT)');
+    expect(prompt).toContain('Models: gpt-6.2 (guide: GPT > GPT-6), gpt-6.1-spark (guide: GPT > GPT-6)');
     // Only a model's own limit is paid past: that model is marked.
     const scoped = await plannerContext(
       src({ provider: 'codex', account: '', checkedAt: now, limits: [{ ...spark, paidPast: true }], payer: 'additionalUsage' }),
@@ -1607,7 +1651,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       50,
     );
     const marked = buildPlannerPrompt('q', settings, scoped);
-    expect(marked).toContain('Models: gpt-6.2 (guide: GPT), gpt-6.1-spark (plan limit reached; guide: GPT)');
+    expect(marked).toContain('Models: gpt-6.2 (guide: GPT > GPT-6), gpt-6.1-spark (plan limit reached; guide: GPT > GPT-6)');
     expect(marked).toContain('Models marked "plan limit reached" run on paid additional usage, billed for each turn.');
     expect(marked).not.toContain("Its plan's included usage is used up");
     // Nothing used up, or nothing paying: no note.
@@ -1699,7 +1743,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
     expect(listed).toContain(
       'Models marked "plan limit reached" run on paid usage credits (extra usage), billed for each turn (the default model too).',
     );
-    expect(listed).toContain('Models: gpt-6.2 (plan limit reached; guide: GPT), gpt-6.1-spark (guide: GPT)');
+    expect(listed).toContain('Models: gpt-6.2 (plan limit reached; guide: GPT > GPT-6), gpt-6.1-spark (guide: GPT > GPT-6)');
     // A default the CLI does not list: only the default is billed, and no model is marked.
     const unlisted = prompt('gpt-6.3', { limits: [own('gpt-6.3')] });
     expect(unlisted).toContain(
@@ -2285,6 +2329,22 @@ describe('a template the lead agent writes', () => {
     expect(prompt).toContain('<templates>');
     expect(prompt).toContain('"name": "Claude"');
     expect(prompt).toContain('Every member must end up with a role.');
+    expect(prompt).toContain('Models: opus (efforts low/medium/high; guide: Claude > Opus), haiku (efforts low; guide: Claude > Haiku)');
+    expect(prompt).toContain(`  - Claude > Opus: ${MODEL_GUIDES['claude-opus'].text(true)}`);
+    expect(prompt).toContain('a specific model note ("Family > Model") overrides or narrows its family guide wherever they differ');
+    const localTemplatePrompt = buildTemplatePrompt(
+      'local coder',
+      fresh,
+      {
+        ...ctx,
+        available: ['opencode'],
+        catalog: [{ provider: 'opencode', models: [{ id: 'homelab/qwen3-coder', endpoint: 'homelab' }], efforts: [], source: 'cli' }],
+      },
+      true,
+    );
+    expect(localTemplatePrompt).toContain('homelab/qwen3-coder (guide: Qwen3-Coder)');
+    expect(localTemplatePrompt).toContain(`- Qwen3-Coder (Alibaba): ${MODEL_GUIDES['open-qwen-coder'].text(true)}`);
+    expect(localTemplatePrompt).not.toContain(ROLE_GUIDES.open.about);
     expect(buildTemplatePrompt('x', { ...fresh, name: 'Mine' }, ctx, false)).not.toContain('only a starting point');
     expect((TEMPLATE_SCHEMA as { required: string[] }).required).toEqual([
       'name',
