@@ -315,11 +315,11 @@ export const zhTW = {
     searchPlaceholder: '搜尋對話內容',
     clearSearch: '清除搜尋',
     searchSections: {
+      running: '正在進行中',
       needsReply: '需要你回覆',
       unread: '新回覆',
-      running: '正在進行中',
     } as Record<SearchThreadSectionKey, string>,
-    searchQuickEmpty: '目前沒有需要你回覆、有新回覆或正在進行中的對話。輸入關鍵字就能搜尋所有對話。',
+    searchQuickEmpty: '目前沒有正在進行中、需要你回覆或有新回覆的對話。輸入關鍵字就能搜尋所有對話。',
     searching: '搜尋中…',
     searchCount: (n: number) => `${n} 個對話符合`,
     noResults: (query: string) => `找不到符合「${query}」的對話`,
@@ -6270,7 +6270,7 @@ export const zhTW = {
       },
       {
         title: '團隊工作時',
-        body: '回覆即時顯示，你可以插話或停止；點「搜尋」可快速切到需要你回覆、有新回覆或正在進行中的對話。「⋯ → 檔案」可瀏覽、下載，資料夾可寫入且閒置時也可編輯或刪除。耗時的指令會交給背景工作，跑完再叫醒成員。',
+        body: '回覆即時顯示，你可以插話或停止；點「搜尋」可快速切到正在進行中、需要你回覆或有新回覆的對話。「⋯ → 檔案」可瀏覽、下載，資料夾可寫入且閒置時也可編輯或刪除。耗時的指令會交給背景工作，跑完再叫醒成員。',
         action: '開啟背景工作設定',
       },
       {

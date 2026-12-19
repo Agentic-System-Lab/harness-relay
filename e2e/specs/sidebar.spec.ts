@@ -236,7 +236,7 @@ test.describe('the sidebar', () => {
     await expect(page.locator('.chat-title')).toHaveText('About pelicans');
   });
 
-  test('search modal auto-lists threads needing your reply, with new replies, and in progress in separate sections', async ({
+  test('search modal auto-lists threads in progress, needing your reply, and with new replies in separate sections', async ({
     page,
     relay,
   }) => {
@@ -282,27 +282,29 @@ test.describe('the sidebar', () => {
 
     const sections = dialog.locator('.search-thread-section');
     await expect(sections).toHaveCount(3);
-    await expect(sections.nth(0)).toHaveAttribute('data-section', 'needsReply');
-    await expect(sections.nth(0).locator('h3')).toHaveText('Needs your reply');
-    await expect(sections.nth(0)).toContainText('Needs reply chat');
+    await expect(sections.nth(0)).toHaveAttribute('data-section', 'running');
+    await expect(sections.nth(0).locator('h3')).toHaveText('In progress');
+    await expect(sections.nth(0)).toContainText('Running chat');
 
-    await expect(sections.nth(1)).toHaveAttribute('data-section', 'unread');
-    await expect(sections.nth(1).locator('h3')).toHaveText('New replies');
-    await expect(sections.nth(1)).toContainText('New reply chat');
+    await expect(sections.nth(1)).toHaveAttribute('data-section', 'needsReply');
+    await expect(sections.nth(1).locator('h3')).toHaveText('Needs your reply');
+    await expect(sections.nth(1)).toContainText('Needs reply chat');
 
-    await expect(sections.nth(2)).toHaveAttribute('data-section', 'running');
-    await expect(sections.nth(2).locator('h3')).toHaveText('In progress');
-    await expect(sections.nth(2)).toContainText('Running chat');
+    await expect(sections.nth(2)).toHaveAttribute('data-section', 'unread');
+    await expect(sections.nth(2).locator('h3')).toHaveText('New replies');
+    await expect(sections.nth(2)).toContainText('New reply chat');
 
     // Idle chat is already seen, so it is not listed in the quick-switch overview.
     await expect(dialog).not.toContainText('Idle chat');
 
-    // Keyboard navigation between the search box and quick-switch rows.
+    // Keyboard navigation between the search box and quick-switch rows (ArrowDown/ArrowUp/End/Home).
     await input.press('ArrowDown');
     await expect(sections.nth(0).locator('.conv-link').first()).toBeFocused();
     await page.keyboard.press('ArrowDown');
     await expect(sections.nth(1).locator('.conv-link').first()).toBeFocused();
-    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('End');
+    await expect(sections.nth(2).locator('.conv-link').first()).toBeFocused();
+    await page.keyboard.press('Home');
     await expect(sections.nth(0).locator('.conv-link').first()).toBeFocused();
     await page.keyboard.press('ArrowUp');
     await expect(input).toBeFocused();
@@ -334,7 +336,7 @@ test.describe('the sidebar', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
 
     // Clicking a running thread switches directly to it, closes the modal, and does not bounce focus back to Search.
-    await sections.nth(2).locator('.conv-link', { hasText: 'Running chat' }).click();
+    await sections.nth(0).locator('.conv-link', { hasText: 'Running chat' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.locator('.chat-title')).toHaveText('Running chat');
     await expect(page.locator('.sidebar-actions').getByRole('button', { name: 'Search' })).not.toBeFocused();

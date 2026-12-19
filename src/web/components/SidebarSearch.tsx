@@ -19,9 +19,9 @@ const composing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode =
 const opensElsewhere = (e: MouseEvent<HTMLAnchorElement>) => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0;
 
 /**
- * The search modal dialog (design §8.4, §10.1): before a query is typed, it lists the threads that need
- * your reply, have new replies not yet opened, or are in progress, each in its own section so you can
- * jump straight to them; typing searches all conversations' titles and messages.
+ * The search modal dialog (design §8.4, §10.1): before a query is typed, it lists the threads that are in
+ * progress, need your reply, or have new replies not yet opened, each in its own section so you can jump
+ * straight to them; typing searches all conversations' titles and messages.
  */
 export function SearchDialog({
   route,

@@ -3458,6 +3458,30 @@ law search_empty_idle_without_need_is_none:
   for unseen: Bool
   {Focus.search_thread_section(False{}, False{}, False{}, False{}, False{}, False{}, unseen, Focus.LastNone{}) == Focus.SecNone{} : Focus.SearchSection}
 
+law search_running_section_comes_first:
+  {Focus.search_section_rank(Focus.SecRunning{}) == 0n : Nat}
+
+law search_needs_reply_section_comes_second:
+  {Focus.search_section_rank(Focus.SecNeedsReply{}) == 1n : Nat}
+
+law search_unread_section_comes_third:
+  {Focus.search_section_rank(Focus.SecUnread{}) == 2n : Nat}
+
+law search_running_precedes_needs_reply_and_unread:
+  {Bool.and(Focus.search_section_before(Focus.SecRunning{}, Focus.SecNeedsReply{}), Focus.search_section_before(Focus.SecNeedsReply{}, Focus.SecUnread{})) == True{} : Bool}
+
+law search_nothing_precedes_running:
+  for s: Focus.SearchSection
+  {Focus.search_section_before(s, Focus.SecRunning{}) == False{} : Bool}
+
+law search_none_precedes_nothing:
+  for s: Focus.SearchSection
+  {Focus.search_section_before(Focus.SecNone{}, s) == False{} : Bool}
+
+law search_section_before_irreflexive:
+  for s: Focus.SearchSection
+  {Focus.search_section_before(s, s) == False{} : Bool}
+
 # --- 19. Pure File-Reading Shell Command Auto-Allow -------------------------
 
 law read_only_cmd_never_allows_outside_sandbox:
