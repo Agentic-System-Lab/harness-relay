@@ -6666,6 +6666,204 @@ export function parseBackendModel(id: string): BackendModel | undefined {
   return { backend, model: text.slice(at + 1) };
 }
 
+// --- Local Ollama: one-click install/uninstall and quick-connect models ----------------------
+
+/** The managed endpoint ID used in ModelBackendStore for local Ollama quick-connect models. */
+export const OLLAMA_ENDPOINT_ID = 'ollama';
+
+/** Memory fit assessment for connecting a local Ollama model on this machine. */
+export type OllamaMemoryFit = 'fits' | 'tight' | 'insufficient' | 'unknown';
+
+/** Curated local Ollama models offered for quick one-click connect, spanning memory tiers. */
+export interface OllamaPresetModel {
+  /** Ollama model tag (e.g. `qwen3:8b`). */
+  id: string;
+  /** Short display name. */
+  name: string;
+  /** Parameter count label (e.g. `8B`). */
+  params: string;
+  /** Approximate download / disk size in bytes. */
+  diskBytes: number;
+  /** Estimated minimum runtime memory (RAM/VRAM) required in bytes (weights + KV cache + overhead). */
+  minMemoryBytes: number;
+  /** Default context window in tokens when known. */
+  contextWindow: number;
+  /** Category for quick scanning (`light`, `balanced`, `coding`, `heavy`). */
+  tier: 'light' | 'balanced' | 'coding' | 'heavy';
+}
+
+const GIB = 1024 * 1024 * 1024;
+
+export const OLLAMA_PRESET_MODELS: readonly OllamaPresetModel[] = [
+  {
+    id: 'qwen3:4b',
+    name: 'Qwen 3 4B',
+    params: '4B',
+    diskBytes: Math.round(2.6 * GIB),
+    minMemoryBytes: Math.round(4.0 * GIB),
+    contextWindow: 32768,
+    tier: 'light',
+  },
+  {
+    id: 'gemma4:e4b',
+    name: 'Gemma 4 E4B',
+    params: '4B',
+    diskBytes: Math.round(5.0 * GIB),
+    minMemoryBytes: Math.round(6.8 * GIB),
+    contextWindow: 32768,
+    tier: 'balanced',
+  },
+  {
+    id: 'qwen2.5-coder:7b',
+    name: 'Qwen 2.5 Coder 7B',
+    params: '7B',
+    diskBytes: Math.round(4.7 * GIB),
+    minMemoryBytes: Math.round(6.5 * GIB),
+    contextWindow: 32768,
+    tier: 'coding',
+  },
+  {
+    id: 'qwen3:8b',
+    name: 'Qwen 3 8B',
+    params: '8B',
+    diskBytes: Math.round(5.2 * GIB),
+    minMemoryBytes: Math.round(7.2 * GIB),
+    contextWindow: 32768,
+    tier: 'balanced',
+  },
+  {
+    id: 'llama3.1:8b',
+    name: 'Llama 3.1 8B',
+    params: '8B',
+    diskBytes: Math.round(4.9 * GIB),
+    minMemoryBytes: Math.round(6.8 * GIB),
+    contextWindow: 32768,
+    tier: 'balanced',
+  },
+  {
+    id: 'qwen2.5-coder:14b',
+    name: 'Qwen 2.5 Coder 14B',
+    params: '14B',
+    diskBytes: Math.round(9.0 * GIB),
+    minMemoryBytes: Math.round(12.0 * GIB),
+    contextWindow: 32768,
+    tier: 'coding',
+  },
+  {
+    id: 'qwen3:14b',
+    name: 'Qwen 3 14B',
+    params: '14B',
+    diskBytes: Math.round(9.3 * GIB),
+    minMemoryBytes: Math.round(12.5 * GIB),
+    contextWindow: 32768,
+    tier: 'heavy',
+  },
+  {
+    id: 'gemma4:26b',
+    name: 'Gemma 4 26B',
+    params: '26B',
+    diskBytes: Math.round(17.0 * GIB),
+    minMemoryBytes: Math.round(22.0 * GIB),
+    contextWindow: 32768,
+    tier: 'heavy',
+  },
+  {
+    id: 'qwen3:32b',
+    name: 'Qwen 3 32B',
+    params: '32B',
+    diskBytes: Math.round(20.0 * GIB),
+    minMemoryBytes: Math.round(26.0 * GIB),
+    contextWindow: 32768,
+    tier: 'heavy',
+  },
+];
+
+/** Detected host memory and GPU VRAM budget for local Ollama models. */
+export interface OllamaMemoryInfo {
+  totalRamBytes: number;
+  availableRamBytes: number;
+  gpuVramTotalBytes?: number;
+  gpuVramFreeBytes?: number;
+  /** True on Apple Silicon unified-memory machines. */
+  unifiedMemory: boolean;
+  /** Memory currently held by evictable idle Ollama models (from `/api/ps`). */
+  evictableOllamaBytes: number;
+  /** Effective memory ceiling in bytes available for loading one local Ollama model. */
+  effectiveBudgetBytes: number;
+  /** Short hardware description, e.g. `Apple Silicon · 36 GB` or `NVIDIA GPU · 16 GB VRAM`. */
+  label: string;
+}
+
+/** A model already downloaded in the local Ollama daemon (`/api/tags`). */
+export interface OllamaLocalModel {
+  name: string;
+  sizeBytes: number;
+  parameterSize?: string;
+  quantization?: string;
+  requiredMemoryBytes: number;
+  fit: OllamaMemoryFit;
+  connected: boolean;
+}
+
+/** A preset model enriched with local download, connection, and memory-fit state. */
+export interface OllamaPresetView extends OllamaPresetModel {
+  fit: OllamaMemoryFit;
+  downloaded: boolean;
+  connected: boolean;
+}
+
+/** A local Ollama model currently connected to Harness Relay's model backends. */
+export interface OllamaConnectedModel {
+  name: string;
+  /** Warm-up latency in ms recorded during this server session, if warmed now. */
+  warmupMs?: number;
+  sizeBytes?: number;
+  contextWindow?: number;
+}
+
+export type OllamaRuntimeSource = 'none' | 'managed' | 'system';
+
+export type OllamaOpKind = 'idle' | 'installing' | 'preparing' | 'uninstalling';
+
+export type OllamaPrepStage = 'checking-memory' | 'pulling' | 'verifying' | 'warming-up';
+
+/** Current single-flight operation state of the local Ollama manager. */
+export interface OllamaOpStatus {
+  op: OllamaOpKind;
+  stage?: OllamaPrepStage;
+  /** Model being prepared when `op === 'preparing'`, or last prepared model on completion/error. */
+  model?: string;
+  /** Progress percentage 0..100 while installing or preparing. */
+  progress?: number;
+  /** Human-readable status line (localized per request or runtime detail). */
+  message?: string;
+  /** Set when the last install/prepare/uninstall failed. */
+  error?: string;
+  /** Warm-up latency in ms of the last successfully connected model. */
+  warmupMs?: number;
+}
+
+/** Full status payload returned by `GET /api/backends/ollama` and mutating Ollama endpoints. */
+export interface OllamaStatusView {
+  runtime: {
+    source: OllamaRuntimeSource;
+    version?: string;
+    running: boolean;
+    url?: string;
+    /** Whether Harness Relay's own private copy of Ollama is installed on disk (and can be removed here). */
+    managedInstalled: boolean;
+    /** Whether this OS/architecture supports one-click managed Ollama installation. */
+    canInstall: boolean;
+    /** Endpoint ID used in ModelBackendStore (`ollama`, or `ollama-local` if `ollama` points remotely). */
+    endpointId: string;
+  };
+  memory: OllamaMemoryInfo;
+  connectedModels: OllamaConnectedModel[];
+  localModels: OllamaLocalModel[];
+  presets: OllamaPresetView[];
+  operation: OllamaOpStatus;
+}
+
 /**
  * The CLIs RLM mode's sub-model can be asked through (Settings → Advanced → Labs), as one of their accounts, with
  * their plan rather than a model connection's key: those whose runs Harness Relay can give no tool at all

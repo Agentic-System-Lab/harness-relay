@@ -41,7 +41,7 @@ export async function keepIssues(rows: readonly VersionRow[], dryRun: boolean, g
       '--color',
       '5319E7',
       '--description',
-      'A new CLI version to review (readable release notes or Linux check issue), or a Cua release',
+      'A new CLI version to review (readable release notes or Linux check issue), or a Cua/Ollama release',
       '--force',
     ]);
   }

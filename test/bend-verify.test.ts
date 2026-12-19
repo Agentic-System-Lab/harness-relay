@@ -126,6 +126,16 @@ import {
 } from '../src/shared/budget';
 import { gatewayDecision } from '../src/server/gateway';
 import { authAlertDecision, authStateAfterEvent } from '../src/shared/authAlert';
+import {
+  ollamaDisconnectAllowed,
+  ollamaInstallGate,
+  ollamaMayCommitConnect,
+  ollamaMayPublishInstall,
+  ollamaMayWarmup,
+  ollamaPrepareGate,
+  ollamaUninstallGate,
+} from '../src/shared/ollama';
+import { OllamaManager } from '../src/server/ollama';
 import { jobWakesInARow } from '../src/server/jobs';
 import {
   sideFollowUpMayStart,
@@ -5312,5 +5322,157 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           const expected = byUser ? newerUnattended : senderUnattended;
           expect(proj.wake_propagates_unattended!(byUser, senderUnattended, newerUnattended)).toBe(expected);
         }
+  });
+
+  it('cross-checks local Ollama install/uninstall, memory check, warm-up and single-flight gates against Bend ollama.bend', async () => {
+    const ollamaBend = await load('ollama');
+    const bools = [false, true] as const;
+    const ops = [
+      ['idle', 'OpIdle'],
+      ['installing', 'OpInstalling'],
+      ['preparing', 'OpPreparing'],
+      ['uninstalling', 'OpUninstalling'],
+    ] as const;
+
+    const prepTag = (v: unknown) => {
+      switch ((v as { $?: string })?.$) {
+        case 'PrepAllowed':
+          return 'allowed';
+        case 'PrepRefusedBusy':
+          return 'refused-busy';
+        case 'PrepRefusedNoRuntime':
+          return 'refused-no-runtime';
+        case 'PrepRefusedInvalidModel':
+          return 'refused-invalid-model';
+        case 'PrepRefusedModelLimit':
+          return 'refused-model-limit';
+        default:
+          return 'refused-insufficient-memory';
+      }
+    };
+    const installTag = (v: unknown) => {
+      switch ((v as { $?: string })?.$) {
+        case 'InstallAllowed':
+          return 'allowed';
+        case 'InstallRefusedBusy':
+          return 'refused-busy';
+        case 'InstallRefusedNotUser':
+          return 'refused-not-user';
+        default:
+          return 'refused-unsupported';
+      }
+    };
+    const uninstallTag = (v: unknown) => {
+      switch ((v as { $?: string })?.$) {
+        case 'UninstallAllowed':
+          return 'allowed';
+        case 'UninstallRefusedBusy':
+          return 'refused-busy';
+        case 'UninstallRefusedSystem':
+          return 'refused-system';
+        default:
+          return 'refused-outside-data';
+      }
+    };
+
+    // 1. Exhaustive cross-check of ollamaPrepareGate (4 * 2^4 = 64 combinations)
+    for (const [op, opTag] of ops)
+      for (const runtimeReady of bools)
+        for (const modelNameValid of bools)
+          for (const atModelLimit of bools)
+            for (const memorySufficient of bools) {
+              const bendVal = ollamaBend.ollama_prepare_gate!({ $: opTag }, runtimeReady, modelNameValid, atModelLimit, memorySufficient);
+              const actual = ollamaPrepareGate({ op, runtimeReady, modelNameValid, atModelLimit, memorySufficient });
+              expect(actual, JSON.stringify({ op, runtimeReady, modelNameValid, atModelLimit, memorySufficient })).toBe(prepTag(bendVal));
+              expect(actual === 'allowed').toBe(ollamaBend.is_prepare_allowed!(bendVal));
+            }
+
+    // 2. Exhaustive cross-check of ollamaMayWarmup (8 combinations) and ollamaMayCommitConnect (16 combinations)
+    for (const present of bools)
+      for (const memOk of bools)
+        for (const notCancelled of bools) {
+          expect(ollamaMayWarmup(present, memOk, notCancelled)).toBe(ollamaBend.ollama_may_warmup!(present, memOk, notCancelled));
+          for (const warmOk of bools) {
+            expect(ollamaMayCommitConnect(present, memOk, warmOk, notCancelled)).toBe(
+              ollamaBend.ollama_may_commit_connect!(present, memOk, warmOk, notCancelled),
+            );
+          }
+        }
+
+    // 3. Exhaustive cross-check of ollamaInstallGate (16) and ollamaMayPublishInstall (8)
+    for (const [op, opTag] of ops)
+      for (const userInitiated of bools)
+        for (const canInstall of bools) {
+          const bendVal = ollamaBend.ollama_install_gate!({ $: opTag }, userInitiated, canInstall);
+          const actual = ollamaInstallGate(op, userInitiated, canInstall);
+          expect(actual).toBe(installTag(bendVal));
+          expect(actual === 'allowed').toBe(ollamaBend.is_install_allowed!(bendVal));
+        }
+    for (const sha of bools)
+      for (const probe of bools)
+        for (const notCancelled of bools) {
+          expect(ollamaMayPublishInstall(sha, probe, notCancelled)).toBe(ollamaBend.ollama_may_publish_install!(sha, probe, notCancelled));
+        }
+
+    // 4. Exhaustive cross-check of ollamaUninstallGate (16) and ollamaDisconnectAllowed (8)
+    for (const [op, opTag] of ops) {
+      for (const managedInstalled of bools)
+        for (const insideRelayData of bools) {
+          const bendVal = ollamaBend.ollama_uninstall_gate!({ $: opTag }, managedInstalled, insideRelayData);
+          const actual = ollamaUninstallGate(op, managedInstalled, insideRelayData);
+          expect(actual).toBe(uninstallTag(bendVal));
+          expect(actual === 'allowed').toBe(ollamaBend.is_uninstall_allowed!(bendVal));
+        }
+      for (const isSame of bools) {
+        expect(ollamaDisconnectAllowed(op, isSame ? 'qwen3:8b' : 'gemma4:e4b', 'qwen3:8b')).toBe(
+          ollamaBend.ollama_disconnect_allowed!({ $: opTag }, isSame),
+        );
+      }
+    }
+
+    // 5. Drive the live OllamaManager to confirm single-flight refusal & system-uninstall protection at runtime.
+    const tmp = mkdtempSync(join(tmpdir(), 'relay-bend-ollama-'));
+    try {
+      const db = openDatabase(join(tmp, 'test.db'));
+      const settings = new SettingsStore(db);
+      let releaseWarmup!: () => void;
+      const warmupBlocked = new Promise<void>((r) => {
+        releaseWarmup = r;
+      });
+      const fakeFetch = (async (input: string | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/version')) return new Response(JSON.stringify({ version: '0.40.24' }), { status: 200 });
+        if (url.endsWith('/api/ps')) return new Response(JSON.stringify({ models: [] }), { status: 200 });
+        if (url.endsWith('/api/tags'))
+          return new Response(JSON.stringify({ models: [{ name: 'qwen3:4b', size: 2_000_000_000 }] }), { status: 200 });
+        if (url.endsWith('/api/generate')) {
+          await warmupBlocked;
+          return new Response(JSON.stringify({ done: true, response: 'ok' }), { status: 200 });
+        }
+        return new Response('{}', { status: 200 });
+      }) as typeof fetch;
+
+      const mgr = new OllamaManager(tmp, {
+        platform: 'darwin',
+        arch: 'arm64',
+        env: { OLLAMA_HOST: 'http://127.0.0.1:11434' },
+        fetch: fakeFetch,
+        probeHostMemory: async () => ({
+          totalRamBytes: 32 * 1024 ** 3,
+          availableRamBytes: 24 * 1024 ** 3,
+          unifiedMemory: true,
+        }),
+      });
+      // System Ollama cannot be uninstalled (matches Bend UninstallRefusedSystem).
+      await expect(mgr.uninstall(settings, () => undefined)).rejects.toMatchObject({ status: 400 });
+      // First model preparation acquires single-flight lock; concurrent second preparation MUST fail 409.
+      await mgr.prepareModel('qwen3:4b', settings, () => undefined);
+      await expect(mgr.prepareModel('gemma4:e4b', settings, () => undefined)).rejects.toMatchObject({ status: 409 });
+      releaseWarmup();
+      mgr.stop();
+      db.close();
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

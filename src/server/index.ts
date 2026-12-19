@@ -86,6 +86,7 @@ import { Store } from './store';
 import { MeetingService, meetingTranscriptTool } from './meetings';
 import { VoiceService } from './voice';
 import { DecisionModelManager } from './decisionSetup';
+import { OllamaManager } from './ollama';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
 import { commonAppDependencies } from './appDependencies';
@@ -147,6 +148,7 @@ const providers = new ProviderService(settings);
 const native = new NativeSetupService(settings);
 const voice = new VoiceService(settings);
 const decisionManager = new DecisionModelManager(DATA_DIR);
+const ollama = new OllamaManager(DATA_DIR);
 const meetings = new MeetingService(db, voice, hub);
 // Sends each conversation to AgentsView, when its address is set.
 const agentsView = new AgentsViewSync(() => settings.agentsViewUrl);
@@ -481,6 +483,7 @@ const app = createApp({
   providers,
   voice,
   decisionManager,
+  ollama,
   meetings,
   clis,
   sandboxSetup,
@@ -602,6 +605,8 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
   inbox.start();
   // Reconnect a previously configured managed ollaya decision model in the background.
   void decisionManager.restore(settings);
+  // Reconnect or restart a managed local Ollama daemon if local Ollama models were connected.
+  void ollama.restore(settings, () => providers.backendsChanged());
 });
 // A preview app's WebSockets (see `AppPreviews.upgrade`); no other route of this server upgrades.
 (server as import('node:http').Server).on('upgrade', (request, socket, head) => {
@@ -645,6 +650,7 @@ async function shutdown(code = 0): Promise<void> {
   meetings.shutdown();
   voice.shutdown();
   decisionManager.stop();
+  ollama.stop();
   // Installs under way stop; each cleans up after itself (on Windows, the user's PATH put back).
   const installsStopped = Promise.all([
     previews.close(),
@@ -682,5 +688,6 @@ parent?.onBusy(
     appDependencies.running() +
     computer.busy() +
     teams.running() +
-    publisher.busy(),
+    publisher.busy() +
+    ollama.running(),
 );
