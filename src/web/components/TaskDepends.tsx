@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { closesLoop, type DependsGraph } from '../../shared/taskDepends';
-import { TASK_LIMITS } from '../../shared/types';
+import { TASK_LIMITS, type TaskThreadRole } from '../../shared/types';
 import { useI18n } from '../i18n';
 
 /**
@@ -18,7 +18,7 @@ export function DependsPicker({
   help = true,
   disabled,
 }: {
-  tasks: readonly { id: string; title: string }[];
+  tasks: readonly { id: string; title: string; role?: TaskThreadRole; taskRole?: TaskThreadRole }[];
   value: readonly string[];
   onChange: (next: string[]) => void;
   graph?: DependsGraph;
@@ -32,7 +32,7 @@ export function DependsPicker({
   const helpId = useId();
   const fullId = useId();
   const atLimit = value.length >= TASK_LIMITS.dependsOn;
-  const others = tasks.filter((task) => task.id !== self);
+  const others = tasks.filter((task) => task.id !== self && task.role !== 'discovery' && task.taskRole !== 'discovery');
   // Its own dependencies are being replaced: only a path from another task back to it would close a loop.
   const rest = new Map(graph);
   if (self) rest.delete(self);
@@ -98,7 +98,7 @@ export function DependsEditor({
 }: {
   title: string;
   self: string;
-  tasks: readonly { id: string; title: string }[];
+  tasks: readonly { id: string; title: string; role?: TaskThreadRole; taskRole?: TaskThreadRole }[];
   graph: DependsGraph;
   current: readonly string[];
   onSave: (dependsOn: string[]) => Promise<boolean>;
@@ -110,7 +110,10 @@ export function DependsEditor({
     const at = document.activeElement;
     onClose(saved, !at || at === document.body || !!form.current?.contains(at));
   };
-  const [draft, setDraft] = useState<string[]>([...current]);
+  const selectable = new Set(
+    tasks.filter((task) => task.id !== self && task.role !== 'discovery' && task.taskRole !== 'discovery').map((task) => task.id),
+  );
+  const [draft, setDraft] = useState<string[]>(() => current.filter((id) => selectable.has(id)));
   const [busy, setBusy] = useState(false);
   const same = draft.length === current.length && draft.every((id) => current.includes(id));
   return (

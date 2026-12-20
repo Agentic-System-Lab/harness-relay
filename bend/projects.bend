@@ -657,9 +657,12 @@ def may_set_depends(writer: DependsWriter) -> Bool:
       True{}
 
 # Mirrors `dependsProblem()`: only tasks of the same project, at most `TASK_LIMITS.dependsOn`,
-# and never a loop (the task itself, or a task depending on it, directly or not).
+# never a loop, and never targeting a requirements-clarification (`discovery`) chat.
 def depends_accepted(in_project: Bool, closes_loop: Bool, within_limit: Bool) -> Bool:
   Bool.and(in_project, Bool.and(Bool.not(closes_loop), within_limit))
+
+def depends_accepted_target(in_project: Bool, closes_loop: Bool, within_limit: Bool, target_is_discovery: Bool) -> Bool:
+  Bool.and(depends_accepted(in_project, closes_loop, within_limit), Bool.not(target_is_discovery))
 
 # Mirrors `Store.relocate()` and `Store.setTaskGroup(false)`: a dependency survives only while
 # both of its tasks stay in the project, and the project stays one.
@@ -713,6 +716,7 @@ type RunEndStep is Data:
   StepNone{}
   StepReview{}
   StepRelease{}
+  StepUnshared{}
 
 def run_end_step(mode: TaskReviewMode, settled: Bool, handed_back: Bool) -> RunEndStep:
   match mode:
@@ -745,6 +749,30 @@ def task_run_end_step(mode: TaskReviewMode, settled: Bool, handed_back: Bool, di
       StepNone{}
     case False{}:
       run_end_step(mode, settled, handed_back)
+
+# Share gate (`runEndStep(..., discovery, unsharedBlocksAuto)`): in auto mode, a settled task with
+# unshared worktree changes and waiting downstream dependents hands back (`StepUnshared{}`) rather
+# than releasing downstream tasks onto stale project files.
+def task_run_end_step_unshared(
+  mode: TaskReviewMode,
+  settled: Bool,
+  handed_back: Bool,
+  discovery: Bool,
+  unshared_blocks_auto: Bool
+) -> RunEndStep:
+  match mode settled handed_back discovery unshared_blocks_auto:
+    case _ _ _ True{} _:
+      StepNone{}
+    case _ False{} _ False{} _:
+      StepNone{}
+    case _ True{} True{} False{} _:
+      StepNone{}
+    case ReviewManual{} True{} False{} False{} _:
+      StepReview{}
+    case ReviewAuto{} True{} False{} False{} True{}:
+      StepUnshared{}
+    case ReviewAuto{} True{} False{} False{} False{}:
+      StepRelease{}
 
 def releases_dependents(step: RunEndStep) -> Bool:
   match step:
@@ -847,6 +875,61 @@ def undone_line_kept(not_taken: Bool, passed_alone: Bool) -> Bool:
 # when the user starts it now.
 def opening_starts(waits_for_depends: Bool, by_user: Bool) -> Bool:
   Bool.or(by_user, Bool.not(waits_for_depends))
+
+# Mirrors `openingAutoGoes()`: a held opening that already failed automatic delivery is not silently
+# retried on background release ticks unless `retry_failed` (startup) or `by_user` (explicit retry/start).
+def opening_auto_starts(waits_for_depends: Bool, has_failed_error: Bool, retry_failed: Bool, by_user: Bool) -> Bool:
+  match waits_for_depends has_failed_error retry_failed by_user:
+    case _ _ _ True{}:
+      True{}
+    case True{} _ _ False{}:
+      False{}
+    case False{} False{} _ False{}:
+      True{}
+    case False{} True{} True{} False{}:
+      True{}
+    case False{} True{} False{} False{}:
+      False{}
+
+# Mirrors `jobEndChecksTask()`: a silent or stopped background job finishing re-checks `taskRunEnded()`
+# when no run is active, no remaining jobs are running for this chat, and the job end did not wake the team.
+def job_end_checks_task(replying: Bool, has_remaining_jobs: Bool, woke: Bool) -> Bool:
+  Bool.and(Bool.not(replying), Bool.and(Bool.not(has_remaining_jobs), Bool.not(woke)))
+
+# Mirrors `taskStallReason()`: classifies an idle upstream task that blocks downstream held tasks without
+# already surfacing via an existing user decision or hand-back.
+type StallKind is Data:
+  StallNone{}
+  StallError{}
+  StallStopped{}
+  StallNotStarted{}
+
+def task_stalled_blocker(
+  has_dependents: Bool,
+  active_or_decided: Bool,
+  last_error: Bool,
+  stopped: Bool,
+  has_agent_reply: Bool
+) -> StallKind:
+  match has_dependents active_or_decided:
+    case False{} _:
+      StallNone{}
+    case True{} True{}:
+      StallNone{}
+    case True{} False{}:
+      match last_error:
+        case True{}:
+          StallError{}
+        case False{}:
+          match stopped:
+            case True{}:
+              StallStopped{}
+            case False{}:
+              match has_agent_reply:
+                case False{}:
+                  StallNotStarted{}
+                case True{}:
+                  StallNone{}
 
 # Walks whose result protects something (src/server/treeScan.ts: a project's secret files, `secretScan()`;
 # the team's protected paths as names, `scanGuard()`; the `.env` files `knownSecrets()` reads).

@@ -915,12 +915,50 @@ export const en: Messages = {
       n === 1
         ? 'Something it wrote for the project was not sent or applied: approving goes on without it'
         : `${n} things it wrote for the project were not sent or applied: approving goes on without them`,
+    reviewUnshared: 'Still has unshared worktree changes: approving without sharing leaves dependent tasks without those files',
     heldMessage: 'Goes out once you approve',
     held: (titles) => `Starts once ${quoted(titles)} ${titles.length > 1 ? 'are' : 'is'} done`,
     heldReview: (titles) => `Starts once you approve ${quoted(titles)}`,
+    heldUnshared: (titles) => `Starts once ${quoted(titles)} ${titles.length > 1 ? 'share their changes' : 'shares its changes'}`,
+    heldStalled: (titles) => `Waiting on stalled upstream ${quoted(titles)}`,
+    heldReady: 'Dependencies are done; ready to start…',
+    heldFailed: (reason) => `Automatic start failed: ${reason}`,
     startNow: 'Start now',
+    retryStart: 'Retry start',
     heldShort: 'Not started',
     heldShortTitle: 'Starts once the tasks it depends on are done',
+    heldFailedShort: 'Start failed',
+    stalledShort: 'Blocking',
+    stalledReason: {
+      error: (n) =>
+        n === 1
+          ? 'Last turn failed, blocking 1 downstream task waiting on it.'
+          : `Last turn failed, blocking ${n} downstream tasks waiting on it.`,
+      stopped: (n) =>
+        n === 1
+          ? 'This task was stopped, blocking 1 downstream task waiting on it.'
+          : `This task was stopped, blocking ${n} downstream tasks waiting on it.`,
+      'not-started': (n) =>
+        n === 1
+          ? 'This task has not started yet, blocking 1 downstream task waiting on it.'
+          : `This task has not started yet, blocking ${n} downstream tasks waiting on it.`,
+    },
+    resolveBlocker: 'Open task',
+    waitForDepends: 'Wait for selected dependencies to finish before sending the first message',
+    waitForDependsDisabled: 'Tasks with attachments or slash skills start right away.',
+    heldOpening: {
+      barLabel: 'Pending planned task opening',
+      title: 'This task is waiting for its dependencies to finish',
+      titleReady: 'Dependencies are done; this task has not started yet',
+      titleFailed: 'Automatic start failed for this task',
+      waitsFor: (titles) => `Waiting on: ${quoted(titles)}`,
+      preview: 'View planned first message',
+      startNow: 'Start with planned message',
+      retryStart: 'Retry start',
+      discard: 'Discard planned message',
+      confirmOverwrite:
+        'This task still has a planned first message waiting to be sent. Sending your own message will discard the planned opening — continue?',
+    },
     plan: {
       title: 'The lead member’s plan',
       planning: 'The lead member is planning which tasks this project needs…',
@@ -1142,6 +1180,8 @@ export const en: Messages = {
       'job-wakes': 'Back to you: background jobs woke the team too many times in a row; paused for you to check in.',
       checks: 'Back to you: team checks still fail after automatic fixes; waiting for you to fix or skip.',
       'task-review': 'Done, waiting for your review: if the result looks right, approve it and the project goes on.',
+      'task-unshared':
+        'Back to you: this task has unshared worktree changes, so dependent tasks are paused; share changes with the project first.',
       budget: 'Back to you: a soft budget limit was reached; raise or clear it in settings to continue.',
       health: 'Back to you: this automation paused after repeated failures; inspect the error and re-enable it.',
       idle: 'Back to you: this automation hibernated after being idle; re-enable the schedule to resume.',
@@ -3217,13 +3257,15 @@ export const en: Messages = {
       handback: (_agent, reason) =>
         reason === 'task-review'
           ? 'A task is done and waits for your review'
-          : reason === 'budget'
-            ? 'A budget limit was reached and the chat was handed back to you'
-            : reason === 'health'
-              ? 'An automation paused after repeated failures and was handed back to you'
-              : reason === 'idle'
-                ? 'An automation hibernated after being idle and was handed back to you'
-                : 'The team reached a limit and handed the chat back to you',
+          : reason === 'task-unshared'
+            ? 'A task has unshared changes, so dependent tasks are paused'
+            : reason === 'budget'
+              ? 'A budget limit was reached and the chat was handed back to you'
+              : reason === 'health'
+                ? 'An automation paused after repeated failures and was handed back to you'
+                : reason === 'idle'
+                  ? 'An automation hibernated after being idle and was handed back to you'
+                  : 'The team reached a limit and handed the chat back to you',
       adjustments: () => 'The lead member suggested task adjustments',
       auth: (agent) =>
         agent ? `${agent} sign-in expired — open Settings to sign in again` : 'A CLI sign-in expired — open Settings to sign in again',

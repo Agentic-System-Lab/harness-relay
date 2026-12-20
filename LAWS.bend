@@ -267,6 +267,12 @@ law depends_bounded:
   for l: Bool
   {Proj.depends_accepted(p, l, False{}) == False{} : Bool}
 
+law depends_never_targets_discovery:
+  for p: Bool
+  for l: Bool
+  for w: Bool
+  {Proj.depends_accepted_target(p, l, w, True{}) == False{} : Bool}
+
 law leaving_task_drops_its_depends:
   for other: Bool
   for kept: Bool
@@ -333,6 +339,15 @@ law discovery_chat_never_asks_for_review_or_releases:
   for h: Bool
   {Proj.task_run_end_step(m, s, h, True{}) == Proj.StepNone{} : Proj.RunEndStep}
 
+law unshared_auto_task_never_releases:
+  for s: Bool
+  for h: Bool
+  for d: Bool
+  {Proj.releases_dependents(Proj.task_run_end_step_unshared(Proj.ReviewAuto{}, s, h, d, True{})) == False{} : Bool}
+
+law settled_unshared_auto_task_hands_back:
+  {Proj.task_run_end_step_unshared(Proj.ReviewAuto{}, True{}, False{}, False{}, True{}) == Proj.StepUnshared{} : Proj.RunEndStep}
+
 # A task handed back (waiting for the user's review among others) is never finished, so a task that depends on it
 # never starts by itself: only the user's Start now does.
 law handed_back_task_never_finished:
@@ -345,6 +360,47 @@ law opening_never_starts_before_its_dependencies:
 law opening_waits_for_handed_back_dependency:
   for s: Bool
   {Proj.opening_starts(Bool.not(Proj.task_finished(s, True{})), False{}) == False{} : Bool}
+
+law failed_opening_not_auto_retried_silently:
+  for w: Bool
+  {Proj.opening_auto_starts(w, True{}, False{}, False{}) == False{} : Bool}
+
+law user_always_retries_failed_opening:
+  for w: Bool
+  for f: Bool
+  for r: Bool
+  {Proj.opening_auto_starts(w, f, r, True{}) == True{} : Bool}
+
+law silent_last_job_checks_task_end:
+  {Proj.job_end_checks_task(False{}, False{}, False{}) == True{} : Bool}
+
+law busy_chat_job_end_never_checks_task_end:
+  for rem: Bool
+  for w: Bool
+  {Proj.job_end_checks_task(True{}, rem, w) == False{} : Bool}
+
+law remaining_jobs_never_check_task_end:
+  for rep: Bool
+  for w: Bool
+  {Proj.job_end_checks_task(rep, True{}, w) == False{} : Bool}
+
+law no_dependents_never_stalled_blocker:
+  for a: Bool
+  for e: Bool
+  for s: Bool
+  for r: Bool
+  {Proj.task_stalled_blocker(False{}, a, e, s, r) == Proj.StallNone{} : Proj.StallKind}
+
+law active_or_decided_never_stalled_blocker:
+  for e: Bool
+  for s: Bool
+  for r: Bool
+  {Proj.task_stalled_blocker(True{}, True{}, e, s, r) == Proj.StallNone{} : Proj.StallKind}
+
+law errored_upstream_with_dependents_is_stalled:
+  for s: Bool
+  for r: Bool
+  {Proj.task_stalled_blocker(True{}, False{}, True{}, s, r) == Proj.StallError{} : Proj.StallKind}
 
 # A project block a reply wrote is applied only from a reply that finished, taken as a block and within the blocks a reply
 # may hold; one that is not is never applied, whatever it says.

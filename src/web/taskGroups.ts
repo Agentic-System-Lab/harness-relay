@@ -105,20 +105,49 @@ export function awaitsReview(conv: Pick<ConversationSummary, 'handedBack' | 'han
   return Boolean(conv.handedBack && !conv.running && conv.handBackReason === 'task-review');
 }
 
+/** Whether a project's task waits for its unshared worktree changes to be shared (`HandBackReason` `task-unshared`). */
+export function awaitsShare(conv: Pick<ConversationSummary, 'handedBack' | 'handBackReason' | 'running'>): boolean {
+  return Boolean(conv.handedBack && !conv.running && conv.handBackReason === 'task-unshared');
+}
+
+/** Why a task with a held opening (`TaskThread.held`) has not started yet, as its row says it. */
+export type HeldStatus = {
+  kind: 'failed' | 'review' | 'unshared' | 'stalled' | 'waiting' | 'ready';
+  /** For `review`: tasks waiting for review; `unshared`: waiting to share; `stalled`: stalled blockers; `waiting`: unfinished deps. */
+  titles: string[];
+  /** Kept for compatibility with `kind === 'review'`. */
+  review: boolean;
+  /** For `failed`: why the last opening delivery attempt failed. */
+  error?: string;
+};
+
 /**
- * What a task that waits to start (`TaskThread.held`) waits for, as its row says it: of the tasks it depends on that
- * are not finished yet (`waitsFor`, else every one it depends on), those that wait for the user's review (`review`),
- * when any do, else all of them; their titles, in the project's order. Undefined when it does not wait.
+ * What a task that waits to start (`TaskThread.held`) waits for, as its row says it:
+ * - `failed`: all deps finished (or user retried) but delivering the opening failed (`openingError`).
+ * - `review`: at least one unfinished dependency waits for the user's review (`task-review`).
+ * - `unshared`: at least one unfinished dependency finished with unshared worktree changes (`task-unshared`).
+ * - `stalled`: at least one unfinished dependency is idle in a stalled state (`error` / `stopped` / `not-started`).
+ * - `waiting`: unfinished dependencies are running or waiting further upstream.
+ * - `ready`: all dependencies are already finished (never renders an empty title list).
+ * Undefined when it does not wait.
  */
 export function heldBy(
-  thread: Pick<TaskThread, 'held' | 'dependsOn' | 'waitsFor'> | undefined,
+  thread: Pick<TaskThread, 'held' | 'dependsOn' | 'waitsFor' | 'openingError'> | undefined,
   tasks: readonly Pick<ConversationSummary, 'id' | 'title' | 'handedBack' | 'handBackReason' | 'running'>[],
-): { review: boolean; titles: string[] } | undefined {
+  boardThreads: readonly Pick<TaskThread, 'id' | 'stalled'>[] = [],
+): HeldStatus | undefined {
   if (!thread?.held) return undefined;
+  if (thread.openingError) return { kind: 'failed', review: false, titles: [], error: thread.openingError };
   const deps = (thread.waitsFor ?? thread.dependsOn ?? []).flatMap((id) => tasks.find((task) => task.id === id) ?? []);
   const reviewing = deps.filter(awaitsReview);
-  if (reviewing.length) return { review: true, titles: reviewing.map((task) => task.title) };
-  return { review: false, titles: deps.map((task) => task.title) };
+  if (reviewing.length) return { kind: 'review', review: true, titles: reviewing.map((task) => task.title) };
+  const unshared = deps.filter(awaitsShare);
+  if (unshared.length) return { kind: 'unshared', review: false, titles: unshared.map((task) => task.title) };
+  const stalledIds = new Set(boardThreads.filter((th) => th.stalled).map((th) => th.id));
+  const stalled = deps.filter((task) => stalledIds.has(task.id));
+  if (stalled.length) return { kind: 'stalled', review: false, titles: stalled.map((task) => task.title) };
+  if (deps.length) return { kind: 'waiting', review: false, titles: deps.map((task) => task.title) };
+  return { kind: 'ready', review: false, titles: [] };
 }
 
 /**

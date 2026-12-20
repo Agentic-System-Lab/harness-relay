@@ -14,6 +14,7 @@ import {
   type TaskMessageHandoff,
   type TaskMessageRefusal,
   type TaskPartAction,
+  type TaskStallReason,
   type TaskUndone,
   type TaskReview,
 } from '../shared/types';
@@ -126,17 +127,21 @@ export function holdsTaskMessage(review: TaskReview | undefined, toUser: boolean
 /**
  * What a project task's run ending does (`Orchestrator.taskRunEnded()`), once nothing else started after it and the run
  * was not stopped: nothing for a discovery (requirements clarification) chat, while it is not settled, or when it is
- * handed back already; else, where the user reviews the tasks, a hand-back for their review (`task-review`); otherwise
- * the tasks that wait for it may start (`run_end_step` / `task_run_end_step` in `bend/projects.bend`).
+ * handed back already; else, where the user reviews the tasks, a hand-back for their review (`task-review`); in auto
+ * mode, if the task works in the project folder with unshared worktree changes and downstream held tasks wait on it,
+ * a hand-back (`task-unshared`) so downstream tasks do not start on stale files; otherwise the tasks that wait for it
+ * may start (`run_end_step` / `task_run_end_step` / `task_run_end_step_unshared` in `bend/projects.bend`).
  */
 export function runEndStep(
   review: TaskReview | undefined,
   settled: boolean,
   handedBack: boolean,
   discovery = false,
-): 'none' | 'review' | 'release' {
+  unsharedBlocksAuto = false,
+): 'none' | 'review' | 'release' | 'unshared' {
   if (discovery || !settled || handedBack) return 'none';
-  return review === 'manual' ? 'review' : 'release';
+  if (review === 'manual') return 'review';
+  return unsharedBlocksAuto ? 'unshared' : 'release';
 }
 
 /**
@@ -148,11 +153,57 @@ export function taskDone(settled: boolean, handedBack: boolean): boolean {
 }
 
 /**
- * Whether a lead-planned chat's first message goes out (`Orchestrator.openPlannedChat()`, `releaseOpenings()`): when no
- * task it depends on is unfinished, or the user starts it now (`opening_starts` in `bend/projects.bend`).
+ * Whether a lead-planned (or user-deferred) chat's first message goes out (`Orchestrator.openPlannedChat()`,
+ * `releaseOpenings()`): when no task it depends on is unfinished, or the user starts it now (`opening_starts` in
+ * `bend/projects.bend`).
  */
 export function openingGoes(waitsForDepends: boolean, byUser: boolean): boolean {
   return byUser || !waitsForDepends;
+}
+
+/**
+ * Whether a held opening attempts delivery during automatic `releaseOpenings()` (`opening_auto_starts` in
+ * `bend/projects.bend`): user-initiated starts always proceed; automatic releases proceed only when all dependencies
+ * are finished and either there is no recorded failure or `retryFailed` is explicitly requested (e.g. on server startup).
+ */
+export function openingAutoGoes(waitsForDepends: boolean, hasFailedError: boolean, retryFailed: boolean, byUser: boolean): boolean {
+  if (byUser) return true;
+  if (waitsForDepends) return false;
+  return retryFailed || !hasFailedError;
+}
+
+/**
+ * Whether a silent or stopped background job ending must re-check `taskRunEnded()` (`job_end_checks_task` in
+ * `bend/projects.bend`): only when no team run is active, no other background jobs remain running for this chat,
+ * and the job end did not itself wake the team.
+ */
+export function jobEndChecksTask(replying: boolean, remainingJobs: number, woke: boolean): boolean {
+  return !replying && remainingJobs === 0 && !woke;
+}
+
+/**
+ * Why an idle upstream task is stalling downstream held tasks (`task_stalled_blocker` in `bend/projects.bend`), or
+ * undefined when nobody waits on it, it is actively running/queued, it already surfaces via a user decision/hand-back,
+ * or it is itself held waiting upstream.
+ */
+export function taskStallReason(o: {
+  hasDependents: boolean;
+  held: boolean;
+  running: boolean;
+  queued: boolean;
+  needsUser: boolean;
+  handedBack: boolean;
+  runningJobs: number;
+  lastReplyStatus?: 'streaming' | 'done' | 'error' | 'aborted';
+  stoppedLast: boolean;
+  heldByStop: boolean;
+  hasAnyAgentReply: boolean;
+}): TaskStallReason | undefined {
+  if (!o.hasDependents || o.held || o.running || o.queued || o.needsUser || o.handedBack || o.runningJobs > 0) return undefined;
+  if (o.lastReplyStatus === 'error') return 'error';
+  if (o.lastReplyStatus === 'aborted' || o.stoppedLast || o.heldByStop) return 'stopped';
+  if (!o.hasAnyAgentReply) return 'not-started';
+  return undefined;
 }
 
 /** Whether moving a conversation to `to` (`null`: "Other") takes it into or out of a task group. */

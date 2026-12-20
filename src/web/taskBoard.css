@@ -100,6 +100,10 @@ a.group-board {
   scroll-padding-top: 24px;
 }
 
+.task-page.has-plan-banner {
+  scroll-padding-top: calc(24px + var(--task-plan-banner-h, 0px));
+}
+
 /* The band at the top of the page under a phone's menu button (TaskBoard's `band`): only where that button is. */
 .task-band {
   display: none;
@@ -1263,6 +1267,10 @@ a.task-badge span {
     scroll-padding-top: 64px;
   }
 
+  .task-page.has-plan-banner {
+    scroll-padding-top: calc(64px + var(--task-plan-banner-h, 0px));
+  }
+
   .task-band.scrolled,
   .task-band.named {
     box-shadow: 0 1px 0 var(--border);
@@ -1456,6 +1464,53 @@ a.task-badge span {
   font-weight: 500;
 }
 
+/* Pinned top-of-page container for the lead member's active planning / starting state so it stays
+   prominent above the project header and while scrolling. */
+.task-plan-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bg);
+  margin: -12px -4px -16px;
+  padding: 12px 4px 8px;
+}
+
+/* Stay clear of the floating sidebar expand + bell buttons when collapsed on mid-width desktops. */
+@media (min-width: 821px) and (max-width: 1140px) {
+  .sidebar-collapsed .task-plan-sticky {
+    top: 52px;
+  }
+
+  .sidebar-collapsed .task-page.has-plan-banner {
+    scroll-padding-top: calc(76px + var(--task-plan-banner-h, 0px));
+  }
+}
+
+/* Below the sticky mobile menu band (56px) on phones and narrow tablets, with zero gap between them. */
+@media (max-width: 820px) {
+  .task-plan-sticky {
+    top: 56px;
+    margin: -4px -4px -16px;
+    padding: 8px 4px 8px;
+  }
+}
+
+@media (max-width: 420px) {
+  .task-plan.working {
+    padding: 12px;
+    gap: 10px;
+  }
+}
+
+@media (pointer: coarse), (max-width: 600px) {
+  .task-plan.working button {
+    min-height: 44px;
+  }
+}
+
 /* The lead member's plan on the board: as a reply's project card, an info border on its left. */
 .task-plan {
   border: 1px solid var(--border);
@@ -1475,12 +1530,29 @@ a.task-badge span {
 .task-plan.working {
   flex-direction: row;
   align-items: center;
+  gap: 12px;
+  background: color-mix(in srgb, var(--info) 9%, var(--bg));
+  border-color: color-mix(in srgb, var(--info) 38%, var(--border));
+  border-left-color: var(--info);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+.task-plan.working .logo-spinner {
+  flex-shrink: 0;
 }
 
 .task-plan.working p {
   margin: 0;
   flex: 1;
-  color: var(--muted);
+  min-width: 0;
+  color: var(--text);
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.task-plan.working button {
+  flex-shrink: 0;
 }
 
 .task-plan-direction {
@@ -1685,7 +1757,8 @@ a.task-badge span {
   }
 
   .task-plan-field input,
-  .task-plan-form .small-button {
+  .task-plan-form .small-button,
+  .task-plan.working button {
     min-height: 44px;
   }
 
@@ -2501,7 +2574,22 @@ a.task-badge span {
   white-space: nowrap;
 }
 
+.task-map-held.warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+
 /* Which of the project's tasks one depends on: a checkbox for each, side by side, wrapping. */
+.task-wait-depends {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.task-wait-depends p {
+  margin: 0;
+}
+
 .task-depends-picker {
   display: flex;
   flex-direction: column;

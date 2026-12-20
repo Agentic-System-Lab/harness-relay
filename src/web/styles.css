@@ -15932,6 +15932,24 @@ mark.side-follow-up-mark:focus-visible {
 .discovery-bar button {
   flex: 0 0 auto;
 }
+.held-opening-bar.warn {
+  border-left-color: var(--warn);
+}
+.held-opening-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.held-opening-preview {
+  margin-top: 4px;
+}
+.held-opening-preview p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
 .modal-scrim > .modal.relay-dialog.project-brief-dialog {
   width: min(680px, 100%);
 }

@@ -991,13 +991,41 @@ export const zhTW = {
     approve: '確認，往下進行',
     /** Beside Approve: what the task's replies did not send or apply, which approving goes on without (its review note says why). */
     reviewUndone: (n: number) => `有 ${n} 項專案內容沒有送出或套用，確認後會在沒有它們的情況下往下進行`,
+    reviewUnshared: '這個任務的 worktree 還有尚未分享到專案資料夾的修改，若直接確認，後續任務將看不到這些檔案',
     heldMessage: '等你審核後送出',
     held: (titles: string[]) => `等${titles.map((x) => `「${x}」`).join('、')}完成後開始`,
     heldReview: (titles: string[]) => `等你審核${titles.map((x) => `「${x}」`).join('、')}後開始`,
+    heldUnshared: (titles: string[]) => `等${titles.map((x) => `「${x}」`).join('、')}分享變更後開始`,
+    heldStalled: (titles: string[]) => `上游${titles.map((x) => `「${x}」`).join('、')}目前已卡住，暫時無法自動開始`,
+    heldReady: '上游任務皆已完成，準備啟動中…',
+    heldFailed: (reason: string) => `自動啟動失敗：${reason}`,
     startNow: '現在開始',
+    retryStart: '重試啟動',
     /** The same, short, on the task's box in the map. */
     heldShort: '等待開始',
     heldShortTitle: '等它依賴的任務完成後才開始',
+    heldFailedShort: '啟動失敗',
+    stalledShort: '卡住上游',
+    stalledReason: {
+      error: (n: number) => `上一回合執行失敗，正卡住 ${n} 個等待它的後續任務。`,
+      stopped: (n: number) => `這個任務已停止，正卡住 ${n} 個等待它的後續任務。`,
+      'not-started': (n: number) => `這個任務尚未開始，正卡住 ${n} 個等待它的後續任務。`,
+    },
+    resolveBlocker: '前往處理',
+    waitForDepends: '等所選依賴任務完成後再自動送出第一則訊息',
+    waitForDependsDisabled: '附帶檔案或斜線技能時會立刻送出，無法延後啟動。',
+    heldOpening: {
+      barLabel: '等待開始的任務規劃',
+      title: '這個任務正在等依賴的任務完成',
+      titleReady: '上游任務已完成，這個任務尚未啟動',
+      titleFailed: '這個任務的自動啟動失敗了',
+      waitsFor: (titles: string[]) => `等待：${titles.map((x) => `「${x}」`).join('、')}`,
+      preview: '查看預定的第一則訊息',
+      startNow: '現在依原規劃開始',
+      retryStart: '重試啟動',
+      discard: '捨棄原規劃',
+      confirmOverwrite: '這個任務還有預定的第一則訊息尚未送出。送出你自己的訊息會捨棄原本的規劃指令，確定繼續嗎？',
+    },
     plan: {
       title: '首席成員的規劃',
       planning: '首席成員正在規劃這個專案需要哪些任務…',
@@ -1208,6 +1236,7 @@ export const zhTW = {
       'job-wakes': '交還給你：背景工作連續自動觸發多次，先暫停等你確認。',
       checks: '交還給你：團隊檢查自動修正多次仍未通過，等你決定修正或略過。',
       'task-review': '完成了，等你審核：看過結果沒問題，就確認往下進行。',
+      'task-unshared': '交還給你：有尚未分享到專案資料夾的修改，已先暫停啟動依賴它的後續任務，請先分享到專案。',
       budget: '交還給你：已達軟預算上限，請到設定調高或移除上限後再繼續。',
       health: '交還給你：自動任務連續失敗已暫停，請檢查錯誤後重新開啟排程。',
       idle: '交還給你：自動任務久未互動已自動休眠，重新開啟排程即可恢復。',
@@ -3279,13 +3308,15 @@ export const zhTW = {
       handback: (_agent?: string, reason?: HandBackReason): string =>
         reason === 'task-review'
           ? '任務完成了，等你審核'
-          : reason === 'budget'
-            ? '已達預算上限，交還給你'
-            : reason === 'health'
-              ? '自動任務連續失敗已暫停，交還給你'
-              : reason === 'idle'
-                ? '自動任務久未互動已休眠，交還給你'
-                : '團隊到了上限，交還給你',
+          : reason === 'task-unshared'
+            ? '任務有尚未分享的修改，已先暫停啟動後續任務'
+            : reason === 'budget'
+              ? '已達預算上限，交還給你'
+              : reason === 'health'
+                ? '自動任務連續失敗已暫停，交還給你'
+                : reason === 'idle'
+                  ? '自動任務久未互動已休眠，交還給你'
+                  : '團隊到了上限，交還給你',
       adjustments: (_agent?: string) => '首席成員建議調整任務',
       auth: (agent?: string) => (agent ? `${agent} 的登入已過期，請前往設定重新登入` : '有 CLI 帳號的登入已過期，請前往設定重新登入'),
     },

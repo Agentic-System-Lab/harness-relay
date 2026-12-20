@@ -1256,6 +1256,150 @@ describe('task groups API', () => {
     expect(waits(gone.id)).toBe(false);
   });
 
+  it('rejects depending on discovery chats, surfaces failed openings and stalled blockers, supports discarding openings, and defers manual tasks when waitForDepends is set', async () => {
+    const group = await taskGroup('DepReliability');
+    const disc = conv('dep-disc', 'Clarify');
+    const up = conv('dep-up', 'Upstream');
+    const down = conv('dep-down', 'Downstream');
+    store.moveToGroup(disc.id, group.id);
+    store.setTaskRole(disc.id, 'discovery');
+    store.moveToGroup(up.id, group.id);
+    store.moveToGroup(down.id, group.id);
+
+    // P0-3: depending on a discovery chat is refused via both task-depends and POST /api/conversations.
+    expect((await send('PUT', `/api/conversations/${down.id}/task-depends`, { dependsOn: [disc.id] })).status).toBe(400);
+    expect(
+      (
+        await send('POST', '/api/conversations', {
+          title: 'Bad',
+          groupId: group.id,
+          dependsOn: [disc.id],
+          agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: 'Helper' }],
+          settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: root },
+        })
+      ).status,
+    ).toBe(400);
+
+    // P0-4: upstream never started -> surfaced as stalled ('not-started') while downstream waits on it.
+    await json(await send('PUT', `/api/conversations/${down.id}/task-depends`, { dependsOn: [up.id] }));
+    store.holdTaskOpening(group.id, down.id, 'Build downstream', false);
+    const boardNotStarted = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(boardNotStarted.threads.find((th) => th.id === up.id)).toMatchObject({ stalled: 'not-started', blockingCount: 1 });
+
+    // Upstream errored -> surfaced as stalled ('error').
+    const errMsg: ChatMessage = {
+      id: 'err-1',
+      author: { kind: 'agent', agentId: 'a' },
+      agentName: 'Alice',
+      createdAt: 10,
+      status: 'error',
+      parts: [{ type: 'text', text: 'boom' }],
+    };
+    up.messages.push(errMsg);
+    store.saveMessage(up.id, errMsg, true);
+    const boardErr = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(boardErr.threads.find((th) => th.id === up.id)).toMatchObject({ stalled: 'error', blockingCount: 1 });
+
+    // Upstream stopped by user -> surfaced as stalled ('stopped').
+    const abortMsg: ChatMessage = {
+      id: 'abort-1',
+      author: { kind: 'agent', agentId: 'a' },
+      agentName: 'Alice',
+      createdAt: 20,
+      status: 'aborted',
+      interrupted: true,
+      parts: [{ type: 'text', text: '' }],
+    };
+    up.messages.push(abortMsg);
+    store.saveMessage(up.id, abortMsg, true);
+    const boardStopped = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(boardStopped.threads.find((th) => th.id === up.id)).toMatchObject({ stalled: 'stopped', blockingCount: 1 });
+
+    // Upstream had a prior done reply followed by an unanswered user turn (e.g. failed design) -> surfaced as 'error'.
+    const priorDone: ChatMessage = {
+      id: 'prior-done',
+      author: { kind: 'agent', agentId: 'a' },
+      agentName: 'Alice',
+      createdAt: 22,
+      status: 'done',
+      parts: [{ type: 'text', text: 'first pass' }],
+    };
+    const unansweredUser: ChatMessage = {
+      id: 'unanswered-user',
+      author: { kind: 'user' },
+      createdAt: 24,
+      status: 'done',
+      parts: [{ type: 'text', text: 'follow up that failed before reply' }],
+    };
+    up.messages.push(priorDone, unansweredUser);
+    store.saveMessage(up.id, priorDone, true);
+    store.saveMessage(up.id, unansweredUser, true);
+    const boardUnanswered = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(boardUnanswered.threads.find((th) => th.id === up.id)).toMatchObject({ stalled: 'error', blockingCount: 1 });
+
+    // P1-6: GET /api/conversations/:id exposes heldOpening, and DELETE discards it cleanly.
+    const downConv = await json<Conversation>(await get(`/api/conversations/${down.id}`));
+    expect(downConv.heldOpening).toEqual({ message: 'Build downstream', waitsFor: ['Upstream'] });
+    await json(await send('DELETE', `/api/conversations/${down.id}/task-opening`));
+    expect(store.taskOpenings(group.id)).toEqual([]);
+    const downAfterDiscard = await json<Conversation>(await get(`/api/conversations/${down.id}`));
+    expect(downAfterDiscard.heldOpening).toBeUndefined();
+    expect((await send('DELETE', `/api/conversations/${down.id}/task-opening`)).status).toBe(409);
+
+    // P1-7: POST /api/conversations with waitForDepends: true holds text-only opening and derives title when omitted.
+    const sendSpy = vi.spyOn(orchestrator, 'send').mockResolvedValue(undefined as never);
+    const created = await json<Conversation>(
+      await send('POST', '/api/conversations', {
+        firstMessage: 'Run after upstream finishes',
+        groupId: group.id,
+        dependsOn: [up.id],
+        waitForDepends: true,
+        agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: 'Helper' }],
+        settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: root },
+      }),
+    );
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(created.title).toBe('Run after upstream finishes');
+    expect(created.heldOpening).toEqual({ message: 'Run after upstream finishes', waitsFor: ['Upstream'] });
+
+    // PUT /api/conversations/:id/task-depends emits a conversation SSE event for still-held tasks.
+    const emitSpy = vi.spyOn(orchestrator, 'emitConversation');
+    await json(await send('PUT', `/api/conversations/${created.id}/task-depends`, { dependsOn: [up.id] }));
+    expect(emitSpy).toHaveBeenCalledWith(expect.objectContaining({ id: created.id }));
+    emitSpy.mockRestore();
+
+    // P0-1: failed release (even with empty error message) records non-empty openingError, skips silent retry, and succeeds on manual retry.
+    const doneMsg: ChatMessage = {
+      id: 'done-1',
+      author: { kind: 'agent', agentId: 'a' },
+      agentName: 'Alice',
+      createdAt: 30,
+      status: 'done',
+      parts: [{ type: 'text', text: 'all done' }],
+    };
+    up.messages.push(doneMsg);
+    store.saveMessage(up.id, doneMsg, true);
+    sendSpy.mockRejectedValueOnce(new Error(''));
+    orchestrator.releaseOpenings(group.id);
+    await vi.waitFor(() => expect(store.taskOpening(created.id)?.lastError).toBe('Unknown error'));
+    const boardFailed = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(boardFailed.threads.find((th) => th.id === created.id)).toMatchObject({
+      held: true,
+      waitsFor: [],
+      openingError: 'Unknown error',
+    });
+    // Subsequent automatic releaseOpenings does not blindly retry the failed opening.
+    const callsBefore = sendSpy.mock.calls.length;
+    orchestrator.releaseOpenings(group.id);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(sendSpy.mock.calls.length).toBe(callsBefore);
+    // Explicit user retry succeeds and drops the opening.
+    sendSpy.mockResolvedValueOnce(undefined as never);
+    await json(await send('POST', `/api/conversations/${created.id}/task-opening`));
+    expect(store.taskOpening(created.id)).toBeUndefined();
+    sendSpy.mockRestore();
+  });
+
   it('validates and forwards initial flag on project adjustment reviews', async () => {
     const draft = vi.spyOn(orchestrator.drafts, 'adjustments').mockResolvedValue([]);
     const group = await taskGroup();

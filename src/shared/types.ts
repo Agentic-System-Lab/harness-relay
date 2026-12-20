@@ -2095,6 +2095,7 @@ export const HAND_BACK_REASONS = [
   'task-wakes',
   'task-permission',
   'task-review',
+  'task-unshared',
   'budget',
   'health',
   'idle',
@@ -3524,6 +3525,11 @@ export type MessagePart =
        * wherever the user approves it.
        */
       undone?: number;
+      /**
+       * A project task's review note (`task-review`): whether the task still had unshared worktree changes when it
+       * entered review, which approving without sharing leaves out of the project folder.
+       */
+      unshared?: boolean;
       /** A project task's review note the user approved: the replies before it were reviewed (`outstandingBlocks()`). */
       approved?: true;
     }
@@ -4909,6 +4915,15 @@ export interface Conversation {
   /** An agent asked the user something and the team waits for the answer. */
   pause?: RunPause;
   /**
+   * A project task whose opening message waits for dependencies (`task_openings`), surfaced to `ChatView` so the user
+   * sees the planned prompt, can start or discard it explicitly, and is warned before overwriting it with a custom send.
+   */
+  heldOpening?: {
+    message: string;
+    waitsFor: string[];
+    error?: string;
+  };
+  /**
    * The user pressed Stop, and has not gone on since. The chat waits for them, as it does for an answer to an agent's
    * question: Harness Relay starts nothing here by itself (`userHolds()`), neither the messages that wait, an
    * automation's time, event or webhook call, a job's end, a turn put off until a usage limit reset, a retry, nor a
@@ -5043,6 +5058,8 @@ export interface ConversationSummary {
   handBackReason?: HandBackReason;
   /** A project task waiting for the user's review: the project blocks it did not pass on, which approving goes on without (its note's `undone`). */
   reviewUndone?: number;
+  /** A project task waiting for the user's review: whether it still has unshared worktree changes (its note's `unshared`). */
+  reviewUnshared?: boolean;
   /** How the latest agent reply ended (absent before the first one). */
   lastStatus?: MessageStatus;
   /**
@@ -5157,6 +5174,9 @@ export interface TaskGroupInfo {
 /** Special role of a thread inside a project (`'discovery'` for a read-only requirements clarification chat). */
 export type TaskThreadRole = 'discovery';
 
+/** Why an idle upstream project task is blocking downstream held tasks (`TaskThread.stalled`). */
+export type TaskStallReason = 'error' | 'stopped' | 'not-started';
+
 /** One thread of a task group (a conversation in it), as its agents and the board know it. */
 export interface TaskThread {
   id: string;
@@ -5180,12 +5200,19 @@ export interface TaskThread {
    */
   dependsOn?: string[];
   /**
-   * A chat of the lead member's (its plan's, or one a review added) whose first message waits for the tasks it depends
-   * on to finish (and, in a project whose tasks the user reviews, to be approved): it has not started yet.
+   * A chat of the lead member's (its plan's, or one a review added) or a user-deferred task whose first message waits
+   * for the tasks it depends on to finish (and, in a project whose tasks the user reviews, to be approved): it has not
+   * started yet.
    */
   held?: true;
   /** While `held`: the tasks it depends on that are not finished yet (`Orchestrator.taskBoard()`), the project's order. */
   waitsFor?: string[];
+  /** While `held`: why the last automatic or manual attempt to deliver its opening message failed (`task_openings.last_error`). */
+  openingError?: string;
+  /** When idle and blocking downstream `held` tasks without an existing user decision: why it is stalled. */
+  stalled?: TaskStallReason;
+  /** While `stalled`: how many downstream `held` tasks are waiting on this task. */
+  blockingCount?: number;
 }
 
 /** A task board card's column, in the board's order. */
@@ -5773,6 +5800,7 @@ export type ServerEvent =
       schedule?: ConversationSchedule;
       budget?: BudgetLimit;
       budgetStatuses?: BudgetStatus[];
+      heldOpening?: Conversation['heldOpening'];
     }
   | { type: 'meeting'; meeting: MeetingView | null }
   | { type: 'meeting-segment'; meetingId: string; segment: MeetingSegment }

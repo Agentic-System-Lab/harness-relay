@@ -238,6 +238,7 @@ function reducer(s: State, e: ServerEvent): State {
           schedule: e.schedule,
           budget: e.budget,
           budgetStatuses: e.budgetStatuses,
+          heldOpening: e.heldOpening,
         },
       };
     case 'side_follow_up_thread':
@@ -535,6 +536,7 @@ export function ChatView({
   const { t, lang } = useI18n();
   const [state, dispatch] = useReducer(reducer, { conv: null, running: false, active: [], command: false, held: false, preparing: false });
   const [error, setError] = useState('');
+  const [openingBusy, setOpeningBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   /** The conversation is gone (deleted): stop reconnecting. */
   const [gone, setGone] = useState(false);
@@ -1676,6 +1678,17 @@ export function ChatView({
     }
   }, [id]);
 
+  const onShareTask = useCallback(async () => {
+    setError('');
+    try {
+      const res = await api.shareWithProject(id);
+      if (res.status === 'refused') setError(res.detail || t.taskGroup.part.notShared[res.reason ?? 'failed']);
+      onChangedRef.current();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [id]);
+
   const { conv, running, active, command, held } = state;
   if (!conv) return <div className="page-center muted">{error || <Loading page />}</div>;
 
@@ -1717,6 +1730,8 @@ export function ChatView({
   });
   // The task's finished work waits for the user's review: approved from its note, the project goes on.
   const canApproveTask = Boolean(taskGroup && connected && !running && activeHandBack && handBackOf(activeHandBack) === 'task-review');
+  // The task holds unshared worktree changes blocking dependent tasks (`task-unshared`): share directly from its note.
+  const canShareTask = Boolean(taskGroup && connected && !running && activeHandBack && handBackOf(activeHandBack) === 'task-unshared');
   // The lead agent is designing the team: what the user sends meanwhile waits for the confirmed team.
   const designing = running && conv.messages.some((m) => m.plan?.status === 'planning' && m.status === 'streaming');
   // The lead agent is reviewing the team's replies: what the user sends meanwhile stops the review and goes now.
@@ -1812,6 +1827,10 @@ export function ChatView({
     skills?: SkillRequest[],
     since?: number,
   ) => {
+    // Protect a pending held opening message from being silently discarded by an accidental user message.
+    if (conv.heldOpening && (text.trim() || attachments.length) && !confirm(t.taskGroup.heldOpening.confirmOverwrite)) {
+      return false;
+    }
     setError('');
     try {
       stick.current = true;
@@ -2291,6 +2310,7 @@ export function ChatView({
                 }
                 onReadTaskMessages={canReadTaskNow && activeHandBack?.id === m.id ? onReadTaskMessages : undefined}
                 onApproveTask={canApproveTask && activeHandBack?.id === m.id ? onApproveTask : undefined}
+                onShareTask={canShareTask && activeHandBack?.id === m.id ? onShareTask : undefined}
                 onLeadReview={onLeadReview}
                 latestChecks={m.checks ? m.id === latestChecksId : undefined}
                 onRecheckChecks={onRecheckChecks}
@@ -2431,6 +2451,74 @@ export function ChatView({
           onSendNow={() => send('', [], sendsStop(true, { running, locked: awaitingConfirm || designing, reviewing }))}
           onWithdraw={withdraw}
         />
+        {taskGroup && conv.heldOpening && (
+          <div
+            className={`discovery-bar held-opening-bar${conv.heldOpening.error ? ' warn' : ''}`}
+            role="region"
+            aria-label={t.taskGroup.heldOpening.barLabel}
+          >
+            <div className="discovery-bar-copy">
+              <strong>
+                {conv.heldOpening.error
+                  ? t.taskGroup.heldOpening.titleFailed
+                  : conv.heldOpening.waitsFor.length
+                    ? t.taskGroup.heldOpening.title
+                    : t.taskGroup.heldOpening.titleReady}
+              </strong>
+              {conv.heldOpening.error ? (
+                <span className="task-review-undone">{t.taskGroup.heldFailed(conv.heldOpening.error)}</span>
+              ) : (
+                conv.heldOpening.waitsFor.length > 0 && (
+                  <span className="muted small">{t.taskGroup.heldOpening.waitsFor(conv.heldOpening.waitsFor)}</span>
+                )
+              )}
+              <details className="task-plan-message held-opening-preview">
+                <summary className="small">{t.taskGroup.heldOpening.preview}</summary>
+                <p>{conv.heldOpening.message}</p>
+              </details>
+            </div>
+            <div className="held-opening-actions">
+              <button
+                type="button"
+                className="ghost small-button"
+                disabled={!connected || running || openingBusy}
+                onClick={async () => {
+                  setOpeningBusy(true);
+                  setError('');
+                  try {
+                    await api.discardTaskOpening(conv.id);
+                    await onChanged();
+                  } catch (e) {
+                    setError((e as Error).message);
+                  } finally {
+                    setOpeningBusy(false);
+                  }
+                }}
+              >
+                {t.taskGroup.heldOpening.discard}
+              </button>
+              <button
+                type="button"
+                className="primary small-button"
+                disabled={!connected || running || openingBusy}
+                onClick={async () => {
+                  setOpeningBusy(true);
+                  setError('');
+                  try {
+                    await api.openTaskNow(conv.id);
+                    await onChanged();
+                  } catch (e) {
+                    setError((e as Error).message);
+                  } finally {
+                    setOpeningBusy(false);
+                  }
+                }}
+              >
+                {conv.heldOpening.error ? t.taskGroup.heldOpening.retryStart : t.taskGroup.heldOpening.startNow}
+              </button>
+            </div>
+          </div>
+        )}
         {taskGroup &&
           conv.taskRole === 'discovery' &&
           (() => {

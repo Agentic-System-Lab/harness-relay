@@ -171,9 +171,12 @@ import {
   holdsTaskMessage,
   blockApplied,
   messageSent,
+  jobEndChecksTask,
+  openingAutoGoes,
   openingGoes,
   runEndStep,
   taskDone,
+  taskStallReason,
   stillUndone,
   undoneOf,
   wakePermissionCeiling,
@@ -971,6 +974,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
       const many = Array.from({ length: TASK_LIMITS.dependsOn + 1 }, (_, i) => `t${i}`);
       expect(dependsProblem(new Set(many), new Map(), 'x', many) === undefined).toBe(model.depends_accepted!(true, false, false));
+      // Discovery chats are never accepted as dependency targets.
+      for (const isDiscovery of [false, true]) {
+        const disallowed = isDiscovery ? new Set([c1]) : new Set<string>();
+        expect(dependsProblem(tasks, new Map(), c2, [c1], disallowed) === undefined, JSON.stringify({ isDiscovery })).toBe(
+          model.depends_accepted_target!(true, false, true, isDiscovery),
+        );
+      }
 
       // A move out of either task, or the project made a plain group: the dependency is gone, and stays gone.
       for (const [dependentLeft, prerequisiteLeft, projectKept] of [
@@ -1002,7 +1012,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       ['auto', 'ReviewAuto'],
       [undefined, 'ReviewAuto'],
     ] as const;
-    const steps = { none: 'StepNone', review: 'StepReview', release: 'StepRelease' } as const;
+    const steps = { none: 'StepNone', review: 'StepReview', release: 'StepRelease', unshared: 'StepUnshared' } as const;
     for (const [review, tag] of modes) {
       for (const toUser of [false, true]) {
         expect(holdsTaskMessage(review, toUser)).toBe(model.holds_task_message!({ $: tag }, toUser));
@@ -1021,6 +1031,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             expect(steps[runEndStep(review, settled, handed, discovery)], JSON.stringify({ review, settled, handed, discovery })).toBe(
               dstep.$,
             );
+            for (const unsharedBlocksAuto of [false, true]) {
+              const ustep = model.task_run_end_step_unshared!({ $: tag }, settled, handed, discovery, unsharedBlocksAuto) as {
+                $: string;
+              };
+              expect(
+                steps[runEndStep(review, settled, handed, discovery, unsharedBlocksAuto)],
+                JSON.stringify({ review, settled, handed, discovery, unsharedBlocksAuto }),
+              ).toBe(ustep.$);
+            }
           }
         }
       }
@@ -1030,6 +1049,62 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
     for (const waits of [false, true]) {
       for (const byUser of [false, true]) expect(openingGoes(waits, byUser)).toBe(model.opening_starts!(waits, byUser));
+      for (const failed of [false, true]) {
+        for (const retry of [false, true]) {
+          for (const byUser of [false, true]) {
+            expect(openingAutoGoes(waits, failed, retry, byUser), JSON.stringify({ waits, failed, retry, byUser })).toBe(
+              model.opening_auto_starts!(waits, failed, retry, byUser),
+            );
+          }
+        }
+      }
+    }
+    for (const replying of [false, true]) {
+      for (const rem of [false, true]) {
+        for (const woke of [false, true]) {
+          expect(jobEndChecksTask(replying, rem ? 1 : 0, woke), JSON.stringify({ replying, rem, woke })).toBe(
+            model.job_end_checks_task!(replying, rem, woke),
+          );
+        }
+      }
+    }
+    const stalls = { none: 'StallNone', error: 'StallError', stopped: 'StallStopped', 'not-started': 'StallNotStarted' } as const;
+    const suppressionCases = [
+      { label: 'none', active: false, flags: {} },
+      { label: 'held', active: true, flags: { held: true } },
+      { label: 'running', active: true, flags: { running: true } },
+      { label: 'queued', active: true, flags: { queued: true } },
+      { label: 'needsUser', active: true, flags: { needsUser: true } },
+      { label: 'handedBack', active: true, flags: { handedBack: true } },
+      { label: 'runningJobs', active: true, flags: { runningJobs: 1 } },
+    ] as const;
+    for (const hasDeps of [false, true]) {
+      for (const sup of suppressionCases) {
+        for (const lastErr of [false, true]) {
+          for (const stopMode of ['none', 'stoppedLast', 'abortedReply', 'heldByStop'] as const) {
+            const stopped = stopMode !== 'none';
+            for (const hasReply of [false, true]) {
+              const actual =
+                taskStallReason({
+                  hasDependents: hasDeps,
+                  held: false,
+                  running: false,
+                  queued: false,
+                  needsUser: false,
+                  handedBack: false,
+                  runningJobs: 0,
+                  ...sup.flags,
+                  lastReplyStatus: lastErr ? 'error' : stopMode === 'abortedReply' ? 'aborted' : hasReply ? 'done' : undefined,
+                  stoppedLast: stopMode === 'stoppedLast',
+                  heldByStop: stopMode === 'heldByStop',
+                  hasAnyAgentReply: hasReply,
+                }) ?? 'none';
+              const expected = model.task_stalled_blocker!(hasDeps, sup.active, lastErr, stopped, hasReply) as { $: string };
+              expect(stalls[actual], JSON.stringify({ hasDeps, sup: sup.label, lastErr, stopMode, hasReply })).toBe(expected.$);
+            }
+          }
+        }
+      }
     }
     expect(model.may_approve_task!({ $: 'ActorAgent' })).toBe(false);
     expect(model.may_approve_task!({ $: 'ActorUser' })).toBe(true);

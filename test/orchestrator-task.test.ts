@@ -1229,7 +1229,9 @@ describe('the lead agent plans a new project’s chats', () => {
     mkdirSync(root, { recursive: true });
     writeFileSync(join(root, 'README.md'), 'game\n');
     store.setTaskRoot(g, await projectRoot(root));
-    fake.draftReply = json(PLAN);
+    // Independent threads so both start immediately in parallel worktrees (a dependent thread pauses at the share gate
+    // while upstream holds unshared worktree changes).
+    fake.draftReply = json({ ...PLAN, threads: PLAN.threads.map(({ dependsOn: _, ...th }) => th) });
     orchestrator.planProject(g, 'auto');
     await vi.waitFor(() => expect(store.taskThreads(g)).toHaveLength(2));
     await vi.waitFor(() => expect(store.taskPlan(g)).toBeUndefined());

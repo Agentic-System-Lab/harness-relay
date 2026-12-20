@@ -224,6 +224,8 @@ import {
   TASK_READ_SEEN,
   TASK_SEEN,
   applyTaskOps,
+  jobEndChecksTask,
+  openingAutoGoes,
   openingGoes,
   outstandingBlocks,
   projectFolderOf,
@@ -231,6 +233,7 @@ import {
   stoppedLast,
   taskDone,
   taskNow,
+  taskStallReason,
   sharesWithProject,
   stillUndone,
   undoneOf,
@@ -2216,6 +2219,7 @@ export class Orchestrator {
       await jobsStopped;
       this.jobs.remove(convId);
       const conv = this.store.get(convId);
+      const taskGroupId = this.store.taskGroupOf(convId)?.id;
       if (conv) {
         await this.cleanupWorktrees(conv);
         // What each open agent kept for its members, its lead agent and its group sorter.
@@ -2232,6 +2236,7 @@ export class Orchestrator {
         const linked = this.store.get(id);
         if (linked) this.emitConversation(linked);
       }
+      if (taskGroupId) this.settleUnneededUnsharedGates(taskGroupId);
       this.traces?.forget?.(convId);
       this.outbox?.forget(convId);
       this.skipNotes.delete(convId);
@@ -3046,8 +3051,14 @@ export class Orchestrator {
     if (this.closing || this.deleting.has(job.convId)) return woke('none');
     const conv = this.store.get(job.convId);
     if (!conv) return;
-    // Stopped by the user or by a member: whoever stopped it knows.
-    if (!job.part.wake || (job.part.status === 'stopped' && job.stopReason)) return woke('off');
+    // Stopped by the user or by a member, or silent (`wake: false`): whoever stopped it knows, but a project task
+    // whose run settled while this job ran may now be settled and ready for review or to release downstream openings.
+    if (!job.part.wake || (job.part.status === 'stopped' && job.stopReason)) {
+      woke('off');
+      const replying = this.runs.has(conv.id) || this.claims.has(conv.id);
+      if (jobEndChecksTask(replying, this.jobs.running(conv.id).length, false)) this.taskRunEnded(conv);
+      return;
+    }
     const limit = this.jobs.limits.jobWakesInARow;
     const replying = this.runs.has(conv.id) || this.claims.has(conv.id);
     const budgetHit = this.checkBudgetHit(conv, { scheduleSourceId: job.automation, autonomous: true });
@@ -5480,12 +5491,20 @@ export class Orchestrator {
     };
     const work = runShare();
     if (!signal) this.checkWork.add(work);
+    let done: Extract<TaskPartAction, { kind: 'share' }>;
     try {
-      return await work;
+      done = await work;
     } finally {
       if (!signal) this.checkWork.delete(work);
       this.sharing.delete(share);
     }
+    // Once unshared changes are cleared (shared or nothing left), clear any unshared warning on an active
+    // task-review note and settle a task-unshared gate so waiting downstream tasks can launch on the fresh files.
+    if (done.status === 'shared' || done.reason === 'nothing') {
+      this.clearReviewUnshared(conv);
+      this.settleHandBack(conv, 'task-unshared');
+    }
+    return done;
   }
 
   /** `shareWork()` in the project's folder, its other writers held off. */
@@ -8331,6 +8350,15 @@ export class Orchestrator {
         throw err;
       }
       this.hub.emit(conv.id, { type: 'message', message: msg });
+      // A user message typed directly into a held task supersedes its deferred opening: drop it immediately so
+      // `ChatView` clears `.held-opening-bar` over SSE and any upstream `task-unshared` gate settles if unneeded.
+      if (!marks.taskWake && !marks.openingSource && !marks.autoFix && !this.opening.has(conv.id)) {
+        const groupId = this.store.taskGroupOf(conv.id)?.id;
+        if (this.store.dropTaskOpening(conv.id)) {
+          this.emitConversation(conv);
+          if (groupId) this.settleUnneededUnsharedGates(groupId);
+        }
+      }
       if (!marks.taskWake && !marks.autoFix) {
         const named = this.nameAfter(conv, msg);
         // The first message says what the conversation is about: sort it into one of the user's groups,
@@ -8557,6 +8585,7 @@ export class Orchestrator {
 
   emitConversation(conv: Conversation): void {
     const statuses = this.budgetStatusesFor(conv);
+    const heldOpening = this.heldOpeningInfo(conv.id);
     this.hub.emit(conv.id, {
       type: 'conversation',
       title: conv.title,
@@ -8567,6 +8596,7 @@ export class Orchestrator {
       schedule: conv.schedule && scheduleForClient(conv.schedule),
       budget: conv.budget,
       ...(statuses.length ? { budgetStatuses: statuses } : {}),
+      ...(heldOpening ? { heldOpening } : {}),
     });
   }
 
@@ -10374,23 +10404,118 @@ export class Orchestrator {
 
   /**
    * The project's board as the browser reads it (`Store.taskBoard()`): a task that waits to start says which of the
-   * tasks it depends on are not finished yet (`TaskThread.waitsFor`), so that its row names only those.
+   * tasks it depends on are not finished yet (`TaskThread.waitsFor`), so that its row names only those; idle upstream
+   * tasks blocking waiting dependents in a stalled state (`error`, `stopped`, `not-started`) are marked with `stalled`
+   * and `blockingCount` so the board and For me to handle surface them.
    */
   taskBoard(groupId: string): TaskBoard | undefined {
     const board = this.store.taskBoard(groupId);
+    const dependentCounts = new Map<string, number>();
     for (const thread of board?.threads ?? []) {
       if (!thread.held) continue;
       // Started by the user writing in it: it waits for nothing (`releaseOpenings()` forgets its first message).
       if (this.userWroteIn(thread.id)) {
         delete thread.held;
+        delete thread.openingError;
         continue;
       }
       thread.waitsFor = (thread.dependsOn ?? []).filter((on) => {
         const dep = this.store.get(on);
         return dep !== undefined && !this.taskFinished(dep);
       });
+      for (const on of thread.waitsFor) dependentCounts.set(on, (dependentCounts.get(on) ?? 0) + 1);
+    }
+    for (const thread of board?.threads ?? []) {
+      const blockingCount = dependentCounts.get(thread.id) ?? 0;
+      if (!blockingCount) continue;
+      const conv = this.store.get(thread.id);
+      if (!conv) continue;
+      const last = conv.messages.findLast((m) => m.author.kind !== 'system');
+      const hasAnyAgentReply = conv.messages.some((m) => m.author.kind === 'agent');
+      const designFailed = latestDesignSinceReply(conv.messages)?.status === 'failed';
+      const lastReplyStatus =
+        last?.author.kind === 'agent'
+          ? last.status
+          : last?.author.kind === 'user' && (designFailed || hasAnyAgentReply)
+            ? 'error'
+            : undefined;
+      const stalled = taskStallReason({
+        hasDependents: true,
+        held: Boolean(thread.held),
+        running: this.isRunning(conv.id),
+        queued: Boolean(conv.queue?.length),
+        needsUser: this.projectNeedsUser(conv),
+        handedBack: handedBack(conv.messages),
+        runningJobs: this.jobs?.running(conv.id).length ?? 0,
+        lastReplyStatus,
+        stoppedLast: stoppedLast(conv.messages),
+        heldByStop: conv.heldByStop !== undefined,
+        hasAnyAgentReply,
+      });
+      if (stalled) {
+        thread.stalled = stalled;
+        thread.blockingCount = blockingCount;
+      }
     }
     return board;
+  }
+
+  /** Pending held opening details for `ChatView`, when this chat waits for dependencies and the user hasn't written yet. */
+  heldOpeningInfo(convId: string): Conversation['heldOpening'] | undefined {
+    const opening = this.store.taskOpening(convId);
+    if (!opening) return undefined;
+    if (this.store.groupOf(convId) !== opening.groupId || this.userWroteIn(convId)) return undefined;
+    const threads = this.store.taskThreads(opening.groupId);
+    const self = threads.find((th) => th.id === convId);
+    const waitsFor = (self?.dependsOn ?? [])
+      .filter((on) => {
+        const dep = this.store.get(on);
+        return dep !== undefined && !this.taskFinished(dep);
+      })
+      .map((on) => threads.find((th) => th.id === on)?.title)
+      .filter((title): title is string => Boolean(title));
+    return {
+      message: opening.message,
+      waitsFor,
+      ...(opening.lastError ? { error: opening.lastError } : {}),
+    };
+  }
+
+  /** Whether a task of `groupId` depends on any unfinished task (used by `POST /api/conversations` when deferring start). */
+  hasUnfinishedDepends(groupId: string, convId: string): boolean {
+    return this.waitsForDepends(groupId, convId);
+  }
+
+  /** Discards a pending held opening (`DELETE /api/conversations/:id/task-opening`) without sending it. */
+  discardTaskOpening(convId: string): void {
+    const conv = this.store.get(convId);
+    if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    const groupId = this.store.taskGroupOf(convId)?.id;
+    if (!groupId || !this.store.dropTaskOpening(convId)) throw new HttpError(409, t().taskReview.started);
+    this.emitConversation(conv);
+    this.settleUnneededUnsharedGates(groupId);
+  }
+
+  /**
+   * Settles any active `task-unshared` hand-back in `groupId` once no held dependent still waits on it (for example
+   * after the user clicked Start now, discarded the dependent's opening, changed dependencies, or moved/deleted it).
+   */
+  settleUnneededUnsharedGates(groupId: string): void {
+    if (this.closing || this.deletingProjects.has(groupId)) return;
+    const threads = this.store.taskThreads(groupId);
+    const needed = new Set<string>();
+    for (const th of threads) {
+      if (!th.held || this.userWroteIn(th.id)) continue;
+      for (const dep of th.dependsOn ?? []) needed.add(dep);
+    }
+    for (const th of threads) {
+      if (needed.has(th.id)) continue;
+      const conv = this.store.get(th.id);
+      if (!conv || this.isRunning(conv.id)) continue;
+      if (handBackReason(conv.messages) !== 'task-unshared') continue;
+      this.settleHandBack(conv, 'task-unshared');
+      this.wakeThread(conv.id);
+    }
   }
 
   /** Whether the user wrote in a chat themselves: not Relay's wakes, nor a plan's first message, nor a suggestion. */
@@ -10420,20 +10545,58 @@ export class Orchestrator {
     if (this.store.get(conv.id) !== conv) return;
     const group = this.store.taskGroupOf(conv.id);
     if (!group) return;
-    const step = runEndStep(group.task.review, this.taskSettled(conv), handedBack(conv.messages), conv.taskRole === 'discovery');
+    // Not one the user started by writing in it: it waits for nothing (`taskBoard()`).
+    const waiting = this.store
+      .taskThreads(group.id)
+      .filter((thread) => thread.held && thread.dependsOn?.includes(conv.id) && !this.userWroteIn(thread.id)).length;
+    const unshared = projectFolderOf(this.store, conv) !== undefined && this.store.taskUnshared(conv.id) === true;
+    const step = runEndStep(
+      group.task.review,
+      this.taskSettled(conv),
+      handedBack(conv.messages),
+      conv.taskRole === 'discovery',
+      unshared && waiting > 0,
+    );
     if (step === 'review') {
       const held = this.store.heldTaskMessages(group.id, conv.id);
-      // Not one the user started by writing in it: it waits for nothing (`taskBoard()`).
-      const waiting = this.store
-        .taskThreads(group.id)
-        .filter((thread) => thread.held && thread.dependsOn?.includes(conv.id) && !this.userWroteIn(thread.id)).length;
       // What its replies did not pass on since its last approval, which approving goes on without: said too, wherever the
       // user approves it (its note's `undone`, the board's and For me to handle's rows).
       const undone = outstandingBlocks(conv.messages, group.id);
-      this.handBack(conv, 'task-review', t().taskReview.note(held, waiting, undone), undone ? { undone } : {});
+      this.handBack(conv, 'task-review', t().taskReview.note(held, waiting, undone, unshared), {
+        ...(undone ? { undone } : {}),
+        ...(unshared ? { unshared: true } : {}),
+      });
       // While Relay stops, a note only (the review is asked for all the same); nothing starts (`releaseOpenings()`
       // refuses then, and the next start sends what waited).
+    } else if (step === 'unshared') {
+      this.handBack(conv, 'task-unshared', t().taskUnshared.note(waiting));
     } else if (step === 'release') this.releaseOpenings(group.id);
+  }
+
+  /** Clears the `unshared` warning flag (and updates its prose) on an active `task-review` note once shared. */
+  private clearReviewUnshared(conv: Conversation): void {
+    const note = handBackNote(conv.messages);
+    if (!note || handBackOf(note) !== 'task-review') return;
+    const group = this.store.taskGroupOf(conv.id);
+    const held = group ? this.store.heldTaskMessages(group.id, conv.id) : 0;
+    const waiting = group
+      ? this.store
+          .taskThreads(group.id)
+          .filter((thread) => thread.held && thread.dependsOn?.includes(conv.id) && !this.userWroteIn(thread.id)).length
+      : 0;
+    let changed = false;
+    note.parts = note.parts.map((part) => {
+      if (part.type === 'text' && part.handBack === 'task-review' && part.unshared) {
+        changed = true;
+        const { unshared: _, ...rest } = part;
+        return { ...rest, text: t().taskReview.note(held, waiting, part.undone ?? 0, false) };
+      }
+      return part;
+    });
+    if (!changed) return;
+    this.hub.emit(conv.id, { type: 'message', message: note });
+    this.store.saveMessage(conv.id, note, true);
+    this.emitStatus(conv.id);
   }
 
   /**
@@ -10536,6 +10699,7 @@ export class Orchestrator {
       if (!conv || this.store.taskGroupOf(id)?.id === groupId) continue;
       this.clearHeldTags(id);
       this.settleHandBack(conv, 'task-review');
+      this.settleHandBack(conv, 'task-unshared');
       this.clearBudgetHandBack(conv);
       this.emitConversation(conv);
     }
@@ -10543,28 +10707,34 @@ export class Orchestrator {
 
   /** At startup: the chats whose first message waited, and whose tasks finished meanwhile, start (`releaseOpenings()`). */
   releaseAllOpenings(): void {
-    for (const groupId of this.store.taskOpeningGroups()) this.releaseOpenings(groupId);
+    for (const groupId of this.store.taskOpeningGroups()) this.releaseOpenings(groupId, { retryFailed: true });
   }
 
   /**
-   * The lead-planned chats of a project whose first message waits for the tasks they depend on (`TaskThread.held`) start
-   * once none of those is unfinished (`waitsForDepends()`): finished, approved where the user reviews them, or no longer
-   * one they depend on (moved out, deleted, taken off the list). A chat no longer in the project forgets its message.
+   * The lead-planned (or user-deferred) chats of a project whose first message waits for the tasks they depend on
+   * (`TaskThread.held`) start once none of those is unfinished (`waitsForDepends()`): finished, approved where the user
+   * reviews them, or no longer one they depend on (moved out, deleted, taken off the list). A chat no longer in the
+   * project forgets its message. Openings that already failed are skipped on background triggers until retried by the
+   * user (`openTaskNow()`) or on startup (`retryFailed: true`).
    */
-  releaseOpenings(groupId: string): void {
+  releaseOpenings(groupId: string, opts?: { retryFailed?: boolean }): void {
     if (this.closing || this.deletingProjects.has(groupId)) return;
     const openings = this.store.taskOpenings(groupId);
-    if (!openings.length) return;
-    const ids = new Set(this.store.taskThreads(groupId).map((thread) => thread.id));
-    for (const opening of openings) {
-      // Gone from the project, or started by the user writing in it: its first message is never sent.
-      if (!ids.has(opening.convId) || this.userWroteIn(opening.convId)) this.store.dropTaskOpening(opening.convId);
-      else if (openingGoes(this.waitsForDepends(groupId, opening.convId), false)) {
-        void this.sendOpening(groupId, opening).catch((err: unknown) =>
-          console.warn('[orchestrator] could not start a task that waited:', (err as Error).message),
-        );
+    if (openings.length) {
+      const ids = new Set(this.store.taskThreads(groupId).map((thread) => thread.id));
+      for (const opening of openings) {
+        // Gone from the project, or started by the user writing in it: its first message is never sent.
+        if (!ids.has(opening.convId) || this.userWroteIn(opening.convId)) this.store.dropTaskOpening(opening.convId);
+        else if (
+          openingAutoGoes(this.waitsForDepends(groupId, opening.convId), Boolean(opening.lastError), Boolean(opts?.retryFailed), false)
+        ) {
+          void this.sendOpening(groupId, opening).catch((err: unknown) =>
+            console.warn('[orchestrator] could not start a task that waited:', (err as Error).message),
+          );
+        }
       }
     }
+    this.settleUnneededUnsharedGates(groupId);
   }
 
   /** The user starts a task that waits for the tasks it depends on, now (`POST /api/conversations/:id/task-opening`). */
@@ -10580,7 +10750,8 @@ export class Orchestrator {
 
   /**
    * Sends the first message a chat waited with, once (its receipt keeps it from going twice), and forgets it. `act`: the
-   * user's Start now; none when its tasks let it go, Harness Relay's own.
+   * user's Start now; none when its tasks let it go, Harness Relay's own. On failure, records `last_error` on the
+   * opening row so the board and For me to handle surface the error with a retry action instead of silently stalling.
    */
   private async sendOpening(
     groupId: string,
@@ -10590,11 +10761,23 @@ export class Orchestrator {
     if (this.opening.has(opening.convId)) return;
     this.opening.add(opening.convId);
     try {
+      this.store.clearTaskOpeningError(opening.convId);
       // In the language it was planned in, whatever released it (another task's run, the server starting).
       await withLang(opening.lang ?? currentLang(), () =>
         this.openPlannedChat(groupId, opening.convId, opening.message, opening.suggested, true, true, act),
       );
       this.store.dropTaskOpening(opening.convId);
+      const opened = this.store.get(opening.convId);
+      if (opened) this.emitConversation(opened);
+      this.settleUnneededUnsharedGates(groupId);
+    } catch (err) {
+      if (!this.closing && !this.deleting.has(opening.convId)) {
+        const msg = (err instanceof Error ? err.message : String(err)).trim() || 'Unknown error';
+        this.store.recordTaskOpeningError(opening.convId, msg);
+        const conv = this.store.get(opening.convId);
+        if (conv) this.emitConversation(conv);
+      }
+      throw err;
     } finally {
       this.opening.delete(opening.convId);
     }
@@ -15202,7 +15385,12 @@ export class Orchestrator {
    * a project's wake by another task's member waits (`wakeThread()`). The user's own messages, and their
    * automation's, go on.
    */
-  private handBack(conv: Conversation, reason: HandBackReason, text: string, more: { undone?: number } = {}): ChatMessage {
+  private handBack(
+    conv: Conversation,
+    reason: HandBackReason,
+    text: string,
+    more: { undone?: number; unshared?: boolean } = {},
+  ): ChatMessage {
     return this.systemNote(conv, text, [], reason, more);
   }
 
@@ -15273,13 +15461,22 @@ export class Orchestrator {
     text: string,
     more: MessagePart[] = [],
     handBack?: HandBackReason,
-    note: { undone?: number } = {},
+    note: { undone?: number; unshared?: boolean } = {},
   ): ChatMessage {
     const msg: ChatMessage = {
       id: randomUUID(),
       author: { kind: 'system' },
       createdAt: Date.now(),
-      parts: [{ type: 'text', text, ...(handBack ? { handBack } : {}), ...(note.undone ? { undone: note.undone } : {}) }, ...more],
+      parts: [
+        {
+          type: 'text',
+          text,
+          ...(handBack ? { handBack } : {}),
+          ...(note.undone ? { undone: note.undone } : {}),
+          ...(note.unshared ? { unshared: true } : {}),
+        },
+        ...more,
+      ],
       status: 'done',
     };
     conv.messages.push(msg);
