@@ -10710,7 +10710,7 @@ export class Orchestrator {
     const hasExecutionThreads = threads.length > 0;
     if (!hasExecutionThreads) return;
     let allIdle = true;
-    let hasUserDecision = false;
+    let hasUserDecision = this.store.hasPendingUserMessages(groupId) || this.store.hasPendingScheduleProposals(threads);
     let hasPendingWake = false;
     for (const th of threads) {
       const conv = this.store.get(th.id);

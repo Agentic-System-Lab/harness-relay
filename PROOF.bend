@@ -322,23 +322,53 @@ def Laws.quiescence_never_triggers_when_busy_or_proposed(e, i, u, d, w, c):
     case False{} _ _ _ _ _:
       {==}
 
+def Laws.quiescence_never_triggers_without_execution_threads(i, u, d, w, c, b):
+  {==}
+
 def Laws.quiescence_triggers_when_all_conditions_met():
   {==}
 
-def Laws.adjustment_message_never_targets_discovery(ex, h):
+def Laws.adjustment_message_never_targets_missing(d, h, hb, uw):
+  {==}
+
+def Laws.adjustment_message_never_targets_discovery(ex, h, hb, uw):
   match ex:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def Laws.adjustment_message_never_targets_held(ex, d):
+def Laws.adjustment_message_never_targets_held(ex, d, hb, uw):
   match ex d:
     case True{} False{}:
       {==}
     case True{} True{}:
       {==}
     case False{} _:
+      {==}
+
+def Laws.adjustment_message_never_targets_handed_back(ex, d, h, uw):
+  match ex d h:
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+    case True{} True{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.adjustment_message_never_targets_unread_agent_wake(ex, d, h, hb):
+  match ex d h hb:
+    case True{} False{} False{} False{}:
+      {==}
+    case True{} False{} False{} True{}:
+      {==}
+    case True{} False{} True{} _:
+      {==}
+    case True{} True{} _ _:
+      {==}
+    case False{} _ _ _:
       {==}
 
 def Laws.adjustment_message_targets_active_execution():

@@ -4,7 +4,7 @@ import { HttpError } from './errors';
 import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
 import { closesLoop, keptDepends } from '../shared/taskDepends';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
-import { adjustmentTarget, ADJUSTMENT_MESSAGES, type AdjustmentBoard } from './projectAdjustments';
+import { adjustmentTarget, ADJUSTMENT_MESSAGES, canTargetAdjustmentMessage, type AdjustmentBoard } from './projectAdjustments';
 import type { AttachmentData, AttachmentPart, FolderFileData } from './attachments';
 import type {
   AgentConfig,
@@ -3492,6 +3492,36 @@ export class Store {
     return out;
   }
 
+  /** Highest unread named incoming agent message `seq` per target thread in `groupId`. */
+  unreadAgentWakeSeqByThread(groupId: string): Record<string, number> {
+    const rows = this.db
+      .prepare(
+        `SELECT m.to_conversation_id AS id, MAX(m.seq) AS maxSeq
+         FROM task_messages m
+         JOIN conversations c ON c.id = m.to_conversation_id AND c.group_id = m.group_id
+         WHERE m.group_id = ?
+           AND m.to_user = 0
+           AND m.held IS NULL
+           AND m.from_conversation_id IS NOT NULL
+           AND m.seq > COALESCE(c.task_read_seq, 0)
+         GROUP BY m.to_conversation_id`,
+      )
+      .all(groupId) as { id: string; maxSeq: number }[];
+    return Object.fromEntries(rows.filter((r) => !this.deleted.has(r.id)).map((r) => [r.id, r.maxSeq]));
+  }
+
+  /** Whether `groupId` has any unhandled user-directed project messages (`to_user = 1 AND handled_at IS NULL`). */
+  hasPendingUserMessages(groupId: string): boolean {
+    return Boolean(
+      this.db.prepare('SELECT 1 FROM task_messages WHERE group_id = ? AND to_user = 1 AND handled_at IS NULL LIMIT 1').get(groupId),
+    );
+  }
+
+  /** Whether any thread in `threads` has a pending schedule proposal waiting for the user on the board. */
+  hasPendingScheduleProposals(threads: readonly TaskThread[]): boolean {
+    return this.taskScheduleProposals(threads).length > 0;
+  }
+
   /** The lead reviews recent board activity without loading the full user inbox, goal files or chat histories. */
   adjustmentBoard(id: string): AdjustmentBoard | undefined {
     const group = this.getGroup(id);
@@ -3501,6 +3531,12 @@ export class Store {
     for (const [from, targets] of this.openReplyWaitGraph(id, false)) {
       for (const to of targets) openReplyWaits.push({ from, to });
     }
+    const handedBackThreads: string[] = [];
+    for (const th of threads) {
+      const conv = this.get(th.id);
+      if (conv && handBackReason(conv.messages)) handedBackThreads.push(th.id);
+    }
+    const unreadAgentWakeSeq = this.unreadAgentWakeSeqByThread(id);
     return {
       groupId: id,
       name: group.name,
@@ -3511,6 +3547,8 @@ export class Store {
       messages: this.taskMessages(id, ADJUSTMENT_MESSAGES),
       links: this.taskLinks(id, threads),
       ...(openReplyWaits.length ? { openReplyWaits } : {}),
+      ...(handedBackThreads.length ? { handedBackThreads } : {}),
+      ...(Object.keys(unreadAgentWakeSeq).length ? { unreadAgentWakeSeq } : {}),
     };
   }
 
@@ -3592,8 +3630,15 @@ export class Store {
           if (!result.changes) throw changed();
         }
         if (item.kind === 'message') {
-          const target = board.threads.find((th) => th.id === item.threadId && th.role !== 'discovery' && !th.held);
-          if (!target) throw changed();
+          const target = board.threads.find((th) => th.id === item.threadId);
+          const isHandedBack = Boolean(board.handedBackThreads?.includes(item.threadId));
+          const hasUnreadAgentWake = Boolean(board.unreadAgentWakeSeq?.[item.threadId]);
+          if (
+            !target ||
+            !canTargetAdjustmentMessage(true, target.role === 'discovery', Boolean(target.held), isHandedBack, hasUnreadAgentWake)
+          ) {
+            throw changed();
+          }
           // User explicitly selected and applied this nudge: recorded as a user-originated named board message.
           this.insertTaskMessageRow(id, { to: { threadId: target.id, title: target.title }, text: item.message }, Date.now());
         }

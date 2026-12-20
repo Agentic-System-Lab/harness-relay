@@ -71,15 +71,20 @@ export class AdjustmentReviews {
     },
     now = Date.now(),
   ): boolean {
-    if (this.chats.unavailable(id)) return false;
+    if (this.chats.unavailable(id) || !this.store.adjustmentBoard(id)) return false;
     const current = this.store.storedAdjustments(id);
     const busyOrProposed =
+      this.active(id) ||
       Boolean(this.store.taskPlan(id)) ||
       Boolean(current && !current.launch?.complete && (current.state === 'planning' || current.launch || current.items?.length));
     const cooldownElapsed = this.store.adjustmentReviewedAt(id) + ADJUSTMENT_COOLDOWN <= now;
     if (!shouldTriggerQuiescenceReview({ ...check, cooldownElapsed, busyOrProposed })) return false;
-    this.startReview(id, QUIESCENCE_REVIEW_REQUEST, true);
-    return true;
+    try {
+      this.startReview(id, QUIESCENCE_REVIEW_REQUEST, true);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** The goal write and its pending flag committed together. Open an outstanding accepted batch first. */

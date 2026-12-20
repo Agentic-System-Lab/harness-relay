@@ -49,10 +49,16 @@ export type AdjustmentBoard = Pick<TaskBoard, 'groupId' | 'name' | 'goal' | 'sin
   links?: TaskLink[];
   /** Open unanswered `expect-reply` edges (`from` waiting on `to`) among active project threads. */
   openReplyWaits?: { from: string; to: string }[];
+  /** Active project thread ids currently handed back to the user (`handBackReason() !== undefined`). */
+  handedBackThreads?: string[];
+  /** Highest unread named incoming agent message `seq` per target thread id (blocks `kind: 'message'` piggybacking). */
+  unreadAgentWakeSeq?: Record<string, number>;
 };
 export const ADJUSTMENT_MESSAGES = 16;
 /** Maximum bidirectional task pairs included in the lead's adjustment context. */
 export const ADJUSTMENT_BIDIRECTIONAL_LIMIT = 10;
+/** Maximum open `expect-reply` waits included in the lead's adjustment context. */
+export const ADJUSTMENT_REPLY_WAITS_LIMIT = 20;
 /** A chat's title is at most this long (`PATCH /api/conversations/:id` cuts it), whole in the lead's context. */
 const CHAT_TITLE_CHARS = 200;
 
@@ -130,9 +136,20 @@ export function shouldTriggerQuiescenceReview(o: {
   );
 }
 
-/** Whether `kind === 'message'` may target a thread (`adjustment_message_target_allowed` in `bend/projects.bend`). */
-export function canTargetAdjustmentMessage(exists: boolean, isDiscovery: boolean, isHeld: boolean): boolean {
-  return exists && !isDiscovery && !isHeld;
+/**
+ * Whether `kind === 'message'` may target a thread (`adjustment_message_target_allowed` in `bend/projects.bend`):
+ * only an existing, non-discovery, non-held execution thread that is not currently handed back to the user and has
+ * no unread incoming agent named messages (so applying a lead-proposed nudge can never silently clear a hand-back
+ * or allow an unread lower-permission / unattended / reply-cycle agent message to piggyback on a user-originated wake).
+ */
+export function canTargetAdjustmentMessage(
+  exists: boolean,
+  isDiscovery: boolean,
+  isHeld: boolean,
+  isHandedBack = false,
+  hasUnreadAgentWake = false,
+): boolean {
+  return exists && !isDiscovery && !isHeld && !isHandedBack && !hasUnreadAgentWake;
 }
 
 export function adjustmentContext(
@@ -140,22 +157,28 @@ export function adjustmentContext(
   excerpts?: Readonly<Record<string, readonly ThreadExcerptMessage[]>>,
   brief?: string,
 ) {
+  const shownThreads = board.threads.slice(-40);
   const titleOf = new Map(board.threads.map((th) => [th.id, th.title.slice(0, CHAT_TITLE_CHARS)]));
+  const shownTitleOf = new Map(shownThreads.map((th) => [th.id, th.title.slice(0, CHAT_TITLE_CHARS)]));
+  const handedBackSet = new Set(board.handedBackThreads ?? []);
+  const unreadAgentWakeSeq = board.unreadAgentWakeSeq ?? {};
   const trimmedBrief = brief?.trim();
   const briefText = trimmedBrief
     ? [...trimmedBrief].length > PROJECT_BRIEF_LIMITS.promptBriefChars
       ? [...trimmedBrief].slice(0, PROJECT_BRIEF_LIMITS.promptBriefChars).join('')
       : trimmedBrief
     : undefined;
-  const bidirectionalLinks = bidirectionalTaskLinks(board.links ?? [], board.threads);
+  const bidirectionalLinks = bidirectionalTaskLinks(board.links ?? [], shownThreads);
   const openReplyWaits = (board.openReplyWaits ?? [])
-    .filter((w) => titleOf.has(w.from) && titleOf.has(w.to))
-    .map((w) => ({ from: w.from, fromTitle: titleOf.get(w.from)!, to: w.to, toTitle: titleOf.get(w.to)! }));
+    .filter((w) => shownTitleOf.has(w.from) && shownTitleOf.has(w.to))
+    .sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
+    .slice(0, ADJUSTMENT_REPLY_WAITS_LIMIT)
+    .map((w) => ({ from: w.from, fromTitle: shownTitleOf.get(w.from)!, to: w.to, toTitle: shownTitleOf.get(w.to)! }));
   return {
     name: board.name,
     goal: board.goal.slice(0, TASK_LIMITS.goalChars),
     ...(briefText ? { brief: briefText } : {}),
-    threads: board.threads.slice(-40).map(({ id, title, purpose, purposeBy, role, held, dependsOn }) => {
+    threads: shownThreads.map(({ id, title, purpose, purposeBy, role, held, dependsOn }) => {
       const recent = excerpts?.[id];
       return {
         id,
@@ -164,6 +187,8 @@ export function adjustmentContext(
         purposeBy,
         ...(role ? { role } : {}),
         ...(held ? { held: true as const } : {}),
+        ...(handedBackSet.has(id) ? { handedBack: true as const } : {}),
+        ...(unreadAgentWakeSeq[id] ? { hasUnreadAgentWake: true as const } : {}),
         // What it waits for, by title, so that the lead sees the order the tasks are in.
         ...(dependsOn?.length ? { dependsOn: dependsOn.map((on) => titleOf.get(on)).filter((title) => title !== undefined) } : {}),
         ...(recent?.length ? { recent } : {}),
@@ -250,7 +275,16 @@ export function decideAdjustments(raw: Record<string, unknown>, board: Adjustmen
     if (o.kind === 'message') {
       const th = context.threads.find((t) => t.id === o.threadId);
       const message = field(o, 'message', TASK_LIMITS.messageChars);
-      if (!canTargetAdjustmentMessage(Boolean(th), th?.role === 'discovery', Boolean(th?.held)) || targets.has('message:' + th!.id)) {
+      if (
+        !canTargetAdjustmentMessage(
+          Boolean(th),
+          th?.role === 'discovery',
+          Boolean(th?.held),
+          Boolean(th?.handedBack),
+          Boolean(th?.hasUnreadAgentWake),
+        ) ||
+        targets.has('message:' + th!.id)
+      ) {
         throw new Error('Invalid task message target');
       }
       targets.add('message:' + th!.id);
@@ -282,6 +316,8 @@ export function decideAdjustments(raw: Record<string, unknown>, board: Adjustmen
  */
 export function adjustmentTarget(board: AdjustmentBoard, item: ProjectAdjustment): string {
   const named = (title: string) => board.threads.find((th) => projectTitleKey(th.title) === projectTitleKey(title))?.id ?? null;
+  const handedBackSet = new Set(board.handedBackThreads ?? []);
+  const unreadAgentWakeSeq = board.unreadAgentWakeSeq ?? {};
   const target =
     item.kind === 'add'
       ? item.dependsOn?.length
@@ -291,8 +327,24 @@ export function adjustmentTarget(board: AdjustmentBoard, item: ProjectAdjustment
         ? board.cards.find((c) => c.id === item.cardId)
         : item.kind === 'message'
           ? board.threads
-              .filter((th) => th.id === item.threadId && canTargetAdjustmentMessage(true, th.role === 'discovery', Boolean(th.held)))
-              .map(({ id, title, purpose }) => ({ id, title, purpose }))
+              .filter(
+                (th) =>
+                  th.id === item.threadId &&
+                  canTargetAdjustmentMessage(
+                    true,
+                    th.role === 'discovery',
+                    Boolean(th.held),
+                    handedBackSet.has(th.id),
+                    Boolean(unreadAgentWakeSeq[th.id]),
+                  ),
+              )
+              .map(({ id, title, purpose }) => ({
+                id,
+                title,
+                purpose,
+                handedBack: handedBackSet.has(id),
+                unreadAgentWakeSeq: unreadAgentWakeSeq[id] ?? 0,
+              }))
           : board.threads
               .filter((th) => th.id === item.threadId)
               .map(({ id, title, purpose, purposeBy }) => ({ id, title, purpose, purposeBy }));

@@ -141,12 +141,20 @@ def quiescence_triggers_review(
       False{}
 
 # Mirrors `canTargetAdjustmentMessage()` in src/server/projectAdjustments.ts:
-# a `kind: 'message'` adjustment may target only an existing, non-discovery, non-held execution thread.
-def adjustment_message_target_allowed(exists: Bool, is_discovery: Bool, is_held: Bool) -> Bool:
-  match exists is_discovery is_held:
-    case True{} False{} False{}:
+# a `kind: 'message'` adjustment may target only an existing, non-discovery, non-held execution thread
+# that is not handed back and has no unread incoming agent named messages (preventing stale applies
+# from clearing a hand-back or letting blocked/tainted unread agent messages piggyback on a user wake).
+def adjustment_message_target_allowed(
+  exists: Bool,
+  is_discovery: Bool,
+  is_held: Bool,
+  is_handed_back: Bool,
+  has_unread_agent_wake: Bool
+) -> Bool:
+  match exists is_discovery is_held is_handed_back has_unread_agent_wake:
+    case True{} False{} False{} False{} False{}:
       True{}
-    case _ _ _:
+    case _ _ _ _ _:
       False{}
 
 # Project start mode when creating a new project or converting a sidebar group into a project

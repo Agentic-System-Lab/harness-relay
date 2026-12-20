@@ -458,11 +458,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 }
     for (const exists of bools)
       for (const isDiscovery of bools)
-        for (const isHeld of bools) {
-          expect(canTargetAdjustmentMessage(exists, isDiscovery, isHeld)).toBe(
-            projects.adjustment_message_target_allowed!(exists, isDiscovery, isHeld),
-          );
-        }
+        for (const isHeld of bools)
+          for (const isHandedBack of bools)
+            for (const hasUnreadAgentWake of bools) {
+              expect(canTargetAdjustmentMessage(exists, isDiscovery, isHeld, isHandedBack, hasUnreadAgentWake)).toBe(
+                projects.adjustment_message_target_allowed!(exists, isDiscovery, isHeld, isHandedBack, hasUnreadAgentWake),
+              );
+            }
   });
 
   it('cross-checks a new task whose dependency was renamed since the review as a stale target', async () => {
