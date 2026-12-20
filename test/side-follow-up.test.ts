@@ -10,6 +10,7 @@ import { findAllQuotes, findQuoteOccurrence } from '../src/shared/review';
 import {
   findExistingSideFollowUp,
   isValidSideFollowUpQuote,
+  SIDE_FOLLOW_UP_QUESTION_MAX,
   sideFollowUpElementId,
   sideFollowUpMayStart,
   sideFollowUpQuestionCount,
@@ -627,7 +628,8 @@ describe('side follow-up orchestrator, isolation, persistence, and HTTP API', ()
         body: JSON.stringify(payload),
       });
 
-    // Turn 1 with attachment 1.
+    // Turn 1 with attachment 1 and reported runner usage/cost.
+    fake.runUsage = { costUsd: 0.02, inputTokens: 150, outputTokens: 45 };
     fake.reply = () => 'Answer 1 about backoff.';
     const first = await orchestrator.sendSideFollowUp(conv.id, {
       messageId: reply.id,
@@ -636,6 +638,7 @@ describe('side follow-up orchestrator, isolation, persistence, and HTTP API', ()
       attachments: [{ name: 'first.txt', mimeType: 'text/plain', data: Buffer.from('FILE_ONE').toString('base64') }],
     });
     const th1 = await waitForSideDone(conv.id, first.threadId);
+    expect(th1.messages[1]!.meta?.costUsd).toBe(0.02);
     const firstFile = th1.messages[0]!.attachments![0]!;
     expect(existsSync(sideAttachmentPath(conv.id, first.threadId, firstFile))).toBe(true);
     // Simulate a persisted CLI session id on the side thread.
@@ -654,8 +657,11 @@ describe('side follow-up orchestrator, isolation, persistence, and HTTP API', ()
     const secondFile = th2.messages[2]!.attachments![0]!;
     expect(existsSync(sideAttachmentPath(conv.id, first.threadId, secondFile))).toBe(true);
 
-    // Validation errors on PUT resend: non-string text -> 400, unknown thread -> 404, agent message id -> 404.
+    // Validation errors on PUT resend: non-string text -> 400, oversized text -> 400, unknown thread -> 404, agent message id -> 404.
     expect((await putResend(conv.id, first.threadId, second.userMessageId, { text: 123 })).status).toBe(400);
+    expect(
+      (await putResend(conv.id, first.threadId, second.userMessageId, { text: 'a'.repeat(SIDE_FOLLOW_UP_QUESTION_MAX + 1) })).status,
+    ).toBe(400);
     expect((await putResend(conv.id, 'no-such-thread', second.userMessageId, { text: 'Edited' })).status).toBe(404);
     expect((await putResend(conv.id, first.threadId, second.agentMessageId, { text: 'Edited' })).status).toBe(404);
 
@@ -665,6 +671,7 @@ describe('side follow-up orchestrator, isolation, persistence, and HTTP API', ()
     const edit2Res = await putResend(conv.id, first.threadId, second.userMessageId, { text: 'Question 2 edited' });
     expect(edit2Res.status).toBe(202);
     const afterEdit2 = await waitForSideDone(conv.id, first.threadId);
+    expect(afterEdit2.messages[3]!.meta?.costUsd).toBe(0.02);
     expect(afterEdit2.messages.map((m) => [m.role, m.text])).toEqual([
       ['user', 'Question 1 original'],
       ['agent', 'Answer 1 about backoff.'],
@@ -690,6 +697,7 @@ describe('side follow-up orchestrator, isolation, persistence, and HTTP API', ()
     const edit1Res = await putResend(conv.id, first.threadId, first.userMessageId, { text: 'Question 1 edited' });
     expect(edit1Res.status).toBe(202);
     const afterEdit1 = await waitForSideDone(conv.id, first.threadId);
+    expect(afterEdit1.messages[1]!.meta?.costUsd).toBe(0.02);
     expect(afterEdit1.messages.map((m) => [m.role, m.text])).toEqual([
       ['user', 'Question 1 edited'],
       ['agent', 'Answer 1 revised.'],
@@ -713,6 +721,12 @@ describe('side follow-up orchestrator, isolation, persistence, and HTTP API', ()
     await waitForSideDone(conv.id, first.threadId);
     expect((await putResend(conv.id, first.threadId, textOnly.userMessageId, { text: '   ' })).status).toBe(400);
 
+    // Budget exceeded refuses PUT resend (409 BUDGET_EXCEEDED).
+    conv.budget = { maxCostUsd: 0.001 };
+    const overBudget = await putResend(conv.id, first.threadId, textOnly.userMessageId, { text: 'Over budget edit' });
+    expect(overBudget.status).toBe(409);
+    conv.budget = undefined;
+
     // Concurrent edit while thread is busy returns 409.
     let release!: () => void;
     fake.gate = new Promise((r) => (release = r));
@@ -729,11 +743,12 @@ describe('side follow-up orchestrator, isolation, persistence, and HTTP API', ()
     }
     await waitForSideDone(conv.id, first.threadId);
 
-    // Main conversation is untouched and edited thread persists across reload.
+    // Main conversation is untouched and edited thread (including persisted costUsd) survives SQLite reload.
     expect(conv.messages).toHaveLength(mainCountBefore);
     const reloaded = new Store(db).get(conv.id)!;
     const reloadedThread = reloaded.sideFollowUps!.find((t) => t.id === first.threadId)!;
     expect(reloadedThread.messages[0]!.attachments?.map((a) => a.name)).toEqual(['first.txt']);
+    expect(reloadedThread.messages[1]!.meta?.costUsd).toBe(0.02);
     expect(reloadedThread.messages.some((m) => m.text === 'Question 1 original')).toBe(false);
     expect(reloadedThread.messages.some((m) => m.text === 'Question 2 edited')).toBe(false);
   });

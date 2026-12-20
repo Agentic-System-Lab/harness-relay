@@ -290,6 +290,15 @@ test.describe('private side follow-ups', () => {
     await expect(narrowDialog.locator('.side-follow-up-edit-box')).toBeHidden();
     await expect(narrowDialog).toBeVisible();
 
+    // Escape from a focused button inside the edit box also cancels only editing without closing the dialog.
+    await narrowUserMsg.hover();
+    await narrowUserMsg.getByRole('button', { name: 'Edit', exact: true }).click();
+    const cancelBtn = narrowDialog.locator('.side-follow-up-edit-box').getByRole('button', { name: 'Cancel' });
+    await cancelBtn.focus();
+    await cancelBtn.press('Escape');
+    await expect(narrowDialog.locator('.side-follow-up-edit-box')).toBeHidden();
+    await expect(narrowDialog).toBeVisible();
+
     // Reload confirms edited thread persisted and main chat stayed untouched.
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.reload();

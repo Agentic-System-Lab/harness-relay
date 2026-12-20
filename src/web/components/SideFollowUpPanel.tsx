@@ -101,6 +101,9 @@ export function SideFollowUpPanel({
   const [draft, setDraft] = useState('');
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [sending, setSending] = useState(false);
+  const [resending, setResending] = useState(false);
+  const sendingRef = useRef(false);
+  const resendingRef = useRef(false);
   const [error, setError] = useState('');
   const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, setFiles, setError);
   const draftRef = useRef(draft);
@@ -132,7 +135,7 @@ export function SideFollowUpPanel({
     el.scrollTop = el.scrollHeight;
   }, [messages.length, lastMsg?.text.length, lastMsg?.status]);
 
-  const busy = sending || streaming;
+  const busy = sending || resending || streaming;
   const canSubmit = (Boolean(draft.trim()) || files.length > 0) && !busy && canSend && connected;
 
   const insertVoice = (spoken: string) => {
@@ -150,7 +153,8 @@ export function SideFollowUpPanel({
 
   const submit = async () => {
     const text = draft.trim();
-    if ((!text && !files.length) || busy || !canSend || !connected) return;
+    if ((!text && !files.length) || busy || sendingRef.current || resendingRef.current || !canSend || !connected) return;
+    sendingRef.current = true;
     setError('');
     setSending(true);
     try {
@@ -176,6 +180,7 @@ export function SideFollowUpPanel({
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
@@ -191,7 +196,9 @@ export function SideFollowUpPanel({
   };
 
   const resend = async (sideMessageId: string, text: string): Promise<boolean> => {
-    if (!thread || busy || !canSend || !connected) return false;
+    if (!thread || busy || sendingRef.current || resendingRef.current || !canSend || !connected) return false;
+    resendingRef.current = true;
+    setResending(true);
     setError('');
     try {
       await api.resendSideFollowUp(convId, thread.id, sideMessageId, text);
@@ -199,6 +206,9 @@ export function SideFollowUpPanel({
     } catch (e) {
       setError((e as Error).message);
       return false;
+    } finally {
+      resendingRef.current = false;
+      setResending(false);
     }
   };
 
@@ -514,14 +524,19 @@ function SideUserMessage({
     }
   };
 
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+  const onBoxKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e)) return; // IME (注音/拼音) candidate selection
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       e.nativeEvent.stopPropagation();
-      setDraft(null);
-    } else if (enterSends(e, isTouchScreen())) {
+      if (!saving) setDraft(null);
+    }
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposing(e)) return; // IME (注音/拼音) candidate selection
+    if (enterSends(e, isTouchScreen())) {
       e.preventDefault();
       void submit();
     }
@@ -534,7 +549,7 @@ function SideUserMessage({
           <SideAttachments files={m.attachments} convId={convId} />
         </div>
       ) : null}
-      <div className="edit-box side-follow-up-edit-box">
+      <div className="edit-box side-follow-up-edit-box" onKeyDown={onBoxKeyDown}>
         <textarea
           ref={ref}
           value={draft}
@@ -545,8 +560,8 @@ function SideUserMessage({
           aria-label={t.message.editLabel}
         />
         <div className="edit-foot">
-          <span className="muted small">{canEdit ? s.resendNote : s.busyNote}</span>
-          <button type="button" className="ghost small-button" onClick={() => setDraft(null)}>
+          <span className="muted small">{canEdit || saving ? s.resendNote : s.busyNote}</span>
+          <button type="button" className="ghost small-button" disabled={saving} onClick={() => setDraft(null)}>
             {t.common.cancel}
           </button>
           <button type="button" className="primary small-button" disabled={!ready} onClick={() => void submit()}>
