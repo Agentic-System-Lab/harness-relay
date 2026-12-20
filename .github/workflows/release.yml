@@ -191,9 +191,70 @@ jobs:
           fi
           exit 1
 
+  # macOS Developer ID signing and notarization settings, checked before anything is installed or
+  # built, in a job of its own with nothing checked out and no npm packages: a runner keeps the
+  # secrets a job names for the whole job, so no job that installs packages names Apple's signing
+  # secrets. When APPLE_TEAM_ID is unset and none of the five secrets is set, macOS stays ad-hoc
+  # signed (enabled=false); a partial or malformed configuration stops the run here.
+  signing:
+    name: Check macOS signing settings
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - name: Check macOS signing configuration
+        id: check
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; printf '%s' "$v"; }
+          team=$(trim "$APPLE_TEAM_ID")
+          key_id=$(trim "$APPLE_API_KEY_ID")
+          issuer=$(trim "$APPLE_API_ISSUER")
+          present=()
+          missing=()
+          for name in APPLE_CERT_P12 APPLE_CERT_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            val="${!name}"
+            if [ "$name" != "APPLE_CERT_PASSWORD" ]; then val=$(trim "$val"); fi
+            if [ -n "$val" ]; then present+=("$name"); else missing+=("$name"); fi
+          done
+          if [ -z "$team" ]; then
+            if [ "${#present[@]}" -gt 0 ]; then
+              echo "::error::Apple signing secrets are set (${present[*]}), but the APPLE_TEAM_ID variable is not set. Set APPLE_TEAM_ID to your 10-character Apple Team ID (docs/developer-guide.md, \"Releasing\"), or remove the secrets to build without signing."
+              exit 1
+            fi
+            echo "::notice::macOS signing is not configured (APPLE_TEAM_ID is not set): the macOS installer will stay ad-hoc signed."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ ! "$team" =~ ^[A-Z0-9]{10}$ ]]; then
+            echo "::error::APPLE_TEAM_ID must be a 10-character uppercase alphanumeric Apple Team ID."
+            exit 1
+          fi
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::APPLE_TEAM_ID is set, but required Apple signing secrets are missing: ${missing[*]} (docs/developer-guide.md, \"Releasing\")."
+            exit 1
+          fi
+          if [[ ! "$key_id" =~ ^[A-Z0-9]{6,20}$ ]]; then
+            echo "::error::APPLE_API_KEY_ID must be 6-20 uppercase alphanumeric characters."
+            exit 1
+          fi
+          if [[ ! "$issuer" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+            echo "::error::APPLE_API_ISSUER must be a UUID."
+            exit 1
+          fi
+          echo "macOS signing and notarization enabled for Apple Team ID $team."
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
   check:
     name: Check the code
-    needs: [tokens, version]
+    needs: [tokens, version, signing]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -399,6 +460,53 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Signs, notarizes and staples the macOS installer in a job of its own that installs no npm packages
+  # (scripts/sign-mac.ts, plain Node 24 + macOS system tools): Apple's signing certificate and notary
+  # key never enter `build`. Runs only when `signing` enabled it (APPLE_TEAM_ID and all five secrets
+  # set); uploads the signed .dmg under its own artifact name so Re-run failed jobs can start again
+  # from `build`'s original installer-macOS.
+  sign_mac:
+    name: Sign and notarize (macOS)
+    needs: [version, signing, build]
+    if: needs.signing.outputs.enabled == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer-macOS
+          path: unsigned
+
+      - name: Sign, notarize and staple the macOS installer
+        env:
+          RELAY_VERSION: ${{ needs.version.outputs.tag }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          mkdir -p signed
+          dmg="Harness-Relay-${RELAY_VERSION}-mac-arm64.dmg"
+          node scripts/sign-mac.ts "unsigned/$dmg" "signed/$dmg"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-installer-macOS
+          overwrite: true
+          path: signed/Harness-Relay-*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
   # The end-to-end tests (e2e.yml, as for a pull request: every system, in halves), for a release
   # candidate only, beside the builds: it is published only once they pass. A release runs none, as it
   # is made only once its newest release candidate is out (the version job's check), which passed them.
@@ -411,11 +519,13 @@ jobs:
 
   release:
     name: Publish the release
-    needs: [version, check, build, e2e]
+    needs: [version, check, signing, build, sign_mac, e2e]
     # A job a needed one skipped is skipped too, unless its condition says otherwise: the end-to-end
-    # tests are skipped for a release, and must pass for a release candidate.
+    # tests are skipped for a release, and must pass for a release candidate; sign_mac is skipped only
+    # when signing is disabled, and must pass whenever it is enabled.
     if: >-
-      !cancelled() && needs.version.result == 'success' && needs.check.result == 'success' && needs.build.result == 'success' &&
+      !cancelled() && needs.version.result == 'success' && needs.check.result == 'success' && needs.signing.result == 'success' && needs.build.result == 'success' &&
+      (needs.sign_mac.result == 'success' || (needs.sign_mac.result == 'skipped' && needs.signing.outputs.enabled == 'false')) &&
       (needs.e2e.result == 'success' || (needs.e2e.result == 'skipped' && needs.version.outputs.prerelease == 'false'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -466,6 +576,25 @@ jobs:
           pattern: installer-*
           path: installers
           merge-multiple: true
+
+      - name: Download the signed macOS installer
+        if: needs.signing.outputs.enabled == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: signed-installer-macOS
+          path: signed-mac
+
+      - name: Replace the ad-hoc macOS installer with the signed one
+        if: needs.signing.outputs.enabled == 'true'
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          dmg="Harness-Relay-${TAG}-mac-arm64.dmg"
+          if [ ! -f "signed-mac/$dmg" ]; then
+            echo "::error::Expected signed macOS installer signed-mac/$dmg."
+            exit 1
+          fi
+          mv -f "signed-mac/$dmg" "installers/$dmg"
 
       # One folder for each build's: checked against this run's below.
       - uses: actions/download-artifact@v8
@@ -662,6 +791,7 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
           TITLE: ${{ needs.version.outputs.title }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          MACOS_SIGNED: ${{ needs.signing.outputs.enabled }}
         run: |
           if [ "$PRERELEASE" = true ]; then
             channel=(--prerelease --latest=false)
@@ -672,9 +802,14 @@ jobs:
             kind='A release.'
             offered='A Harness Relay already installed offers this release in its menu (**Update to …**) and in its chat, and updates itself.'
           fi
+          if [ "$MACOS_SIGNED" = true ]; then
+            signing_note='The macOS installer is signed and notarized with Apple. The Windows installer is not signed yet: click **More info → Run anyway**; on Linux, make the AppImage executable, and on Ubuntu 24.04 and later start it with `--no-sandbox`.'
+          else
+            signing_note='The installers are not signed yet: on macOS, open **System Settings → Privacy & Security** and click **Open Anyway**; on Windows, click **More info → Run anyway**; on Linux, make the AppImage executable, and on Ubuntu 24.04 and later start it with `--no-sandbox`.'
+          fi
           notes="$kind
 
-          **Download:** \`.dmg\` for macOS 13 or later on Apple Silicon (no Intel Macs), \`.exe\` for Windows 10 or later (\`win-x64\`, or \`win-arm64\` for Windows on Arm), \`.AppImage\` for Linux (\`linux-x86_64\`, or \`linux-arm64\` for Arm). The installers are not signed yet: on macOS, open **System Settings → Privacy & Security** and click **Open Anyway**; on Windows, click **More info → Run anyway**; on Linux, make the AppImage executable, and on Ubuntu 24.04 and later start it with \`--no-sandbox\`. $offered See [Desktop app](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/user-guide.md#desktop-app) ([繁體中文](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/user-guide.zh-TW.md#桌面-app))."
+          **Download:** \`.dmg\` for macOS 13 or later on Apple Silicon (no Intel Macs), \`.exe\` for Windows 10 or later (\`win-x64\`, or \`win-arm64\` for Windows on Arm), \`.AppImage\` for Linux (\`linux-x86_64\`, or \`linux-arm64\` for Arm). $signing_note Verify any installer with \`gh attestation verify <file> --repo ${GITHUB_REPOSITORY}\`. $offered See [Desktop app](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/user-guide.md#desktop-app) ([繁體中文](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/user-guide.zh-TW.md#桌面-app))."
           # Then the changes since the version before (for a release, the release before it, its release
           # candidates' changes included, the notes for its users first; for a release candidate, the
           # version before it, release or release candidate), listed by the step above.
@@ -750,6 +885,69 @@ jobs:
             echo "Removing $tag from the download mirror."
             aws s3 rm "s3://$MIRROR_BUCKET/$tag/" --recursive --endpoint-url "$MIRROR_ENDPOINT" --only-show-errors || echo "::warning::Could not remove $tag from the download mirror."
           done
+
+  # GitHub's signed build provenance for all five published installers (actions/attest@v4: an artifact
+  # attestation kept by GitHub, its signature in Sigstore's public transparency log, verified by anyone
+  # with `gh attestation verify <installer> --repo Agentic-System-Lab/harness-relay`). Runs in a job of
+  # its own after `release` succeeds, with no secrets and read-only repository access, checking first
+  # that the local files match the published release assets byte for byte (their SHA-256 digests).
+  attest:
+    name: Attest the installers' provenance
+    needs: [version, signing, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: installer-*
+          path: installers
+          merge-multiple: true
+
+      - name: Download the signed macOS installer
+        if: needs.signing.outputs.enabled == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: signed-installer-macOS
+          path: signed-mac
+
+      - name: Replace the ad-hoc macOS installer with the signed one
+        if: needs.signing.outputs.enabled == 'true'
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          dmg="Harness-Relay-${TAG}-mac-arm64.dmg"
+          if [ ! -f "signed-mac/$dmg" ]; then
+            echo "::error::Expected signed macOS installer signed-mac/$dmg."
+            exit 1
+          fi
+          mv -f "signed-mac/$dmg" "installers/$dmg"
+
+      - name: Check that the installers match the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | "\(.digest)\t\(.name)"' | sort > "$RUNNER_TEMP/published.tsv"
+          if [ ! -s "$RUNNER_TEMP/published.tsv" ]; then
+            echo "::error::No release assets found for $TAG."
+            exit 1
+          fi
+          (cd installers && for f in *; do printf 'sha256:%s\t%s\n' "$(sha256sum "$f" | awk '{print $1}')" "$f"; done) | sort > "$RUNNER_TEMP/local.tsv"
+          if ! diff -u "$RUNNER_TEMP/published.tsv" "$RUNNER_TEMP/local.tsv"; then
+            echo "::error::Downloaded installers do not match the assets published on $TAG."
+            exit 1
+          fi
+          echo "Verified $(wc -l < "$RUNNER_TEMP/local.tsv" | tr -d ' ') published installers before attesting."
+
+      - name: Attest the installers
+        uses: actions/attest@v4
+        with:
+          subject-path: 'installers/*'
 
   # Harness Relay's image on Docker Hub (docker-publish.yml), for a release only, once it is out:
   # tagged with its version, and `latest`. Only the two Docker Hub secrets are passed on, never the

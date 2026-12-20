@@ -117,6 +117,8 @@ npm run desktop:dist
 - **Windows**：SmartScreen 顯示「Windows 已保護您的電腦」。按 **其他資訊**，再按 **仍要執行**。
 - **Linux**：在 Ubuntu 24.04 這類限制非特權 user namespace 的系統上，AppImage 可能一啟動就結束，並提到 *SUID sandbox helper*。請加上 `--no-sandbox` 啟動（`./Harness-Relay-….AppImage --no-sandbox`）；之後 **登入時自動啟動** 也會這樣啟動它。
 
+想驗證下載到的安裝檔（macOS、Windows 或 Linux）確實來自這個儲存庫的發佈流程，可以用 [GitHub CLI](https://cli.github.com/) 執行 `gh attestation verify <安裝檔> --repo Agentic-System-Lab/harness-relay`。
+
 **登入。** App 會向它的伺服器拿一個一次性的登入連結來打開對話，所以視窗不用輸入代碼就已登入；**在瀏覽器打開** 則在預設瀏覽器做同樣的事。這個連結不會印出，也不會寫進記錄檔，而且只在一分鐘內有效。視窗本身就是一個獨立的瀏覽器：它會列在 **設定 → 進階 → 已登入的瀏覽器** 裡，使用導覽與介面語言也是它自己的。要讓手機登入，在選單選 **分享到手機（Tailscale）…**，依[手機配對說明](remote-access.zh-TW.md#用桌面-app)安裝 Tailscale 並掃描登入碼。如果視窗出現登入頁（它的登入被撤銷，或登入連結沒有及時使用），從 app 的選單選 **打開 Harness Relay**：視窗會用新的連結重新登入。如果是瀏覽器出現登入頁，就選 **在瀏覽器打開**。視窗的登入資訊放在 app 資料夾裡的 `browser` 資料夾，權限低於完全存取的 agent 讀不到它（在 macOS 與 Linux 上，由它們的沙箱強制執行）。
 
 **視窗。** 關掉視窗後，Harness Relay 會繼續在選單列或系統匣執行（macOS 上它的 Dock 圖示會消失，直到視窗再次打開）；選 **結束**（macOS 上是 ⌘Q）才會停止。連到其他網站的連結會在預設瀏覽器打開，從對話下載的檔案則透過一般的儲存對話框儲存。第一次使用語音輸入時會詢問麥克風權限；影片本身的全螢幕按鈕也能用。在 Windows 與 Linux 上，按 Alt 會顯示視窗的選單列，裡面也有 **結束**。

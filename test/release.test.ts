@@ -1742,7 +1742,7 @@ describe('the release workflow', () => {
     expect(version).not.toMatch(/^ {4}needs:/m);
     expect(version).toContain('run: node scripts/release.ts check "$VERSION" --remote --own-tag');
     const check = job('check');
-    expect(check).toMatch(/^ {4}needs: \[tokens, version\]$/m);
+    expect(check).toMatch(/^ {4}needs: \[tokens, version, signing\]$/m);
     expect(check).not.toContain('release.ts check');
     const release = job('release');
     expect(release).toContain('node scripts/release.ts check "$VERSION" --remote --own-tag --today "$TODAY"');
@@ -1776,7 +1776,7 @@ describe('the release workflow', () => {
     expect(packaged).toBeLessThan(build.indexOf('uses: actions/upload-artifact'));
     expect(build).toContain('xvfb-run -a npx tsx desktop/scripts/check-package.ts');
     expect(build).toMatch(/needs: \[version, check\]/);
-    expect(job('release')).toMatch(/needs: \[version, check, build, e2e\]/);
+    expect(job('release')).toMatch(/needs: \[version, check, signing, build, sign_mac, e2e\]/);
     // One installer of each kind goes up, named after the version.
     expect(build).toContain("-c.artifactName='Harness-Relay-${env.RELAY_VERSION}-${os}-${arch}.${ext}'");
     expect(build).toContain('RELAY_VERSION: ${{ needs.version.outputs.tag }}');
@@ -1812,7 +1812,9 @@ describe('the release workflow', () => {
   });
 
   it('hands the write token to the copies’ step and the tokens job only, and the read token to the app’s build, the tokens job and the checks only', () => {
-    expect(workflow.match(/secrets\.[A-Z_]+/g)?.filter((s) => !s.startsWith('secrets.MIRROR_'))).toEqual([
+    expect(
+      workflow.match(/secrets\.[A-Z0-9_]+/g)?.filter((s) => !s.startsWith('secrets.MIRROR_') && !s.startsWith('secrets.APPLE_')),
+    ).toEqual([
       // That it is set at all, in the shell alone, in the tokens job.
       'secrets.UPDATES_TOKEN',
       // The comparison of the two, in the shell alone, in the tokens job.
@@ -1861,8 +1863,9 @@ describe('the release workflow', () => {
     expect(tokensJob).not.toMatch(/-H "Authorization/);
     expect(tokensJob.match(/READ_TOKEN: \$\{\{ secrets\.UPDATES_READ_TOKEN \}\}/g)).toHaveLength(2);
     expect(tokensJob).not.toMatch(/\buses:|\bnode\b|\bgh\b|\bnpm\b/);
-    expect(job('check')).toMatch(/^\s+needs: \[tokens, version\]$/m);
-    for (const name of ['version', 'check', 'build']) expect(job(name), name).not.toContain('secrets.UPDATES_TOKEN');
+    expect(job('check')).toMatch(/^\s+needs: \[tokens, version, signing\]$/m);
+    for (const name of ['version', 'signing', 'check', 'build', 'sign_mac', 'attest'])
+      expect(job(name), name).not.toContain('secrets.UPDATES_TOKEN');
     const checkJob = job('check');
     const source = checkJob.slice(checkJob.indexOf('- name: Check the update source'), checkJob.indexOf('- name: Install'));
     expect(source).toContain('RELAY_UPDATES_TOKEN: ${{ secrets.UPDATES_READ_TOKEN }}');
@@ -1978,12 +1981,18 @@ describe('the release workflow', () => {
       needs: Record<string, { result: string; outputs?: Record<string, string> }>,
       cancelled: () => boolean,
     ) => boolean;
-    const outcome = (prerelease: string, e2eResult: string, o: { build?: string; cancelled?: boolean } = {}) =>
+    const outcome = (
+      prerelease: string,
+      e2eResult: string,
+      o: { build?: string; signing?: string; signMac?: string; signingEnabled?: string; cancelled?: boolean } = {},
+    ) =>
       publishes(
         {
           version: { result: 'success', outputs: { prerelease } },
           check: { result: 'success' },
+          signing: { result: o.signing ?? 'success', outputs: { enabled: o.signingEnabled ?? 'false' } },
           build: { result: o.build ?? 'success' },
+          sign_mac: { result: o.signMac ?? (o.signingEnabled === 'true' ? 'success' : 'skipped') },
           e2e: { result: e2eResult },
         },
         () => o.cancelled ?? false,
@@ -1998,6 +2007,57 @@ describe('the release workflow', () => {
     expect(outcome('false', 'skipped', { build: 'failure' })).toBe(false);
     expect(outcome('true', 'success', { build: 'skipped' })).toBe(false);
     expect(outcome('true', 'success', { cancelled: true })).toBe(false);
+    // macOS signing: skipped only when disabled; required to succeed whenever enabled.
+    expect(outcome('false', 'skipped', { signingEnabled: 'true', signMac: 'success' })).toBe(true);
+    expect(outcome('false', 'skipped', { signingEnabled: 'true', signMac: 'skipped' })).toBe(false);
+    expect(outcome('false', 'skipped', { signingEnabled: 'true', signMac: 'failure' })).toBe(false);
+    expect(outcome('false', 'skipped', { signing: 'failure' })).toBe(false);
+  });
+
+  it('isolates Apple signing secrets from jobs that install npm packages, and signs macOS in its own job when enabled', () => {
+    const signing = job('signing');
+    expect(signing).not.toMatch(/\buses:|\bnode\b|\bgh\b|\bnpm\b/);
+    expect(signing).toContain('APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}');
+    const appleSecrets = [
+      'secrets.APPLE_CERT_P12',
+      'secrets.APPLE_CERT_PASSWORD',
+      'secrets.APPLE_API_KEY',
+      'secrets.APPLE_API_KEY_ID',
+      'secrets.APPLE_API_ISSUER',
+    ];
+    expect(workflow.match(/secrets\.APPLE_[A-Z0-9_]+/g)).toEqual([...appleSecrets, ...appleSecrets]);
+    for (const name of ['tokens', 'version', 'check', 'build', 'e2e', 'release', 'attest', 'docker']) {
+      expect(job(name), name).not.toContain('secrets.APPLE_');
+    }
+
+    const signMac = job('sign_mac');
+    expect(signMac).toMatch(/^ {4}needs: \[version, signing, build\]$/m);
+    expect(signMac).toMatch(/^ {4}if: needs\.signing\.outputs\.enabled == 'true'$/m);
+    expect(signMac).toMatch(/^ {4}runs-on: macos-latest$/m);
+    expect(signMac).not.toMatch(/\bnpm\b|\bnpx\b/);
+    expect(signMac).not.toContain('cache:');
+    expect(signMac).toContain('node scripts/sign-mac.ts "unsigned/$dmg" "signed/$dmg"');
+    expect(signMac).toContain('name: signed-installer-macOS');
+
+    const release = job('release');
+    expect(release).toContain('name: signed-installer-macOS');
+    expect(release).toContain('MACOS_SIGNED: ${{ needs.signing.outputs.enabled }}');
+    expect(release).toContain('The macOS installer is signed and notarized with Apple.');
+  });
+
+  it('attests all five published installers after release in a dedicated job with minimal permissions', () => {
+    const attest = job('attest');
+    expect(attest).toMatch(/^ {4}needs: \[version, signing, release\]$/m);
+    expect(attest).toMatch(/^ {4}if: \$\{\{ !cancelled\(\) && needs\.release\.result == 'success' \}\}$/m);
+    expect(attest).toContain('contents: read');
+    expect(attest).toContain('id-token: write');
+    expect(attest).toContain('attestations: write');
+    expect(attest).not.toContain('contents: write');
+    expect(attest).not.toMatch(/secrets\.|\bnpm\b|\bnpx\b/);
+    expect(attest).toContain('uses: actions/attest@v4');
+    expect(attest).toContain("subject-path: 'installers/*'");
+    expect(attest).toContain('name: signed-installer-macOS');
+    expect(attest).toContain('Check that the installers match the published release');
   });
 
   it('makes one release at a time, never cancelling one under way', () => {

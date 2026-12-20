@@ -1341,10 +1341,16 @@ export function macStaging(app: string): { staged: string; old: string } {
   return { staged: join(dirname(app), `.${basename(app)}.update`), old: join(dirname(app), `.${basename(app)}.old`) };
 }
 
+/** Extracts the 10-character Apple TeamIdentifier from `codesign -dvv` stderr, or undefined when ad-hoc / unset. */
+export function macTeamIdentifier(codesignStderr: string): string | undefined {
+  return /^TeamIdentifier=([A-Z0-9]{10})$/m.exec(codesignStderr)?.[1];
+}
+
 /**
  * Copies the app out of the downloaded .dmg next to the running one (same volume: the swap is two
- * renames), and checks it: its signature holds, and it is this app (`bundleId`) at the release's
- * version (`semver`). Returns where it is.
+ * renames), and checks it: its signature holds (and matches the running app's Apple Team ID when the
+ * running app is signed with one), and it is this app (`bundleId`) at the release's version (`semver`).
+ * Returns where it is.
  */
 export async function stageMacApp(o: {
   dmg: string;
@@ -1352,6 +1358,7 @@ export async function stageMacApp(o: {
   bundleId: string;
   semver: string;
   env: NodeJS.ProcessEnv;
+  expectedTeamId?: string;
 }): Promise<string> {
   const { staged } = macStaging(o.app);
   rmSync(staged, { recursive: true, force: true });
@@ -1387,6 +1394,14 @@ export async function stageMacApp(o: {
   try {
     const signature = await capture('/usr/bin/codesign', ['--verify', '--deep', '--strict', staged], o.env, { timeoutMs: 120_000 });
     if (signature.code !== 0) throw new UpdateError('verify', signature.stderr.trim() || 'codesign --verify failed');
+    const expectedTeam =
+      o.expectedTeamId ?? macTeamIdentifier((await capture('/usr/bin/codesign', ['-dvv', o.app], o.env, { timeoutMs: 60_000 })).stderr);
+    if (expectedTeam) {
+      const stagedTeam = macTeamIdentifier((await capture('/usr/bin/codesign', ['-dvv', staged], o.env, { timeoutMs: 60_000 })).stderr);
+      if (stagedTeam !== expectedTeam) {
+        throw new UpdateError('verify', `team id ${stagedTeam ?? 'not set'}, expected ${expectedTeam}`);
+      }
+    }
     const plist = join(staged, 'Contents', 'Info.plist');
     const read = async (key: string) =>
       (await capture('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist], o.env, { timeoutMs: 10_000 })).stdout.trim();
