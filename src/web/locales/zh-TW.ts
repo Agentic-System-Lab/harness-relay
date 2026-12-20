@@ -995,6 +995,7 @@ export const zhTW = {
     heldMessage: '等你審核後送出',
     held: (titles: string[]) => `等${titles.map((x) => `「${x}」`).join('、')}完成後開始`,
     heldReview: (titles: string[]) => `等你審核${titles.map((x) => `「${x}」`).join('、')}後開始`,
+    heldUnshared: (titles: string[]) => `等${titles.map((x) => `「${x}」`).join('、')}分享變更後開始`,
     heldStalled: (titles: string[]) => `上游${titles.map((x) => `「${x}」`).join('、')}目前已卡住，暫時無法自動開始`,
     heldReady: '上游任務皆已完成，準備啟動中…',
     heldFailed: (reason: string) => `自動啟動失敗：${reason}`,

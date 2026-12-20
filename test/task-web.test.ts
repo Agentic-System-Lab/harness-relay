@@ -385,6 +385,18 @@ describe('a project’s task review', () => {
       review: false,
       titles: ['Rules'],
     });
+    expect(
+      heldBy({ held: true, dependsOn: ['c4'], waitsFor: ['c4'] }, [
+        ...tasks,
+        conv('c4', { title: 'Schema', handedBack: true, handBackReason: 'task-unshared' }),
+      ]),
+    ).toEqual({
+      kind: 'unshared',
+      review: false,
+      titles: ['Schema'],
+    });
+    expect(en.taskGroup.heldUnshared(['Schema'])).toBe('Starts once “Schema” shares its changes');
+    expect(zhTW.taskGroup.heldUnshared(['Schema'])).toBe('等「Schema」分享變更後開始');
     // All upstream tasks finished with no opening error: never produces an empty title sentence.
     expect(heldBy({ held: true, dependsOn: ['c1'], waitsFor: [] }, tasks)).toEqual({
       kind: 'ready',

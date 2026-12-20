@@ -1123,6 +1123,8 @@ interface Props {
   onReadTaskMessages?: () => Promise<void>;
   /** Approve the task's finished work from its active `task-review` hand-back note: the project goes on. */
   onApproveTask?: () => Promise<void>;
+  /** Share the task's unshared worktree changes directly from an active `task-unshared` hand-back note. */
+  onShareTask?: () => Promise<void>;
   /** This reply's question waits for the user's answer (the team stopped for it). */
   waitingAnswer?: boolean;
   /** The other agents that wait for the user's answer too, as `@name`s (its steps card says an answer there is this reply's alone). */
@@ -2209,6 +2211,7 @@ export const MessageItem = memo(function MessageItem({
   onReviewAgain,
   onReadTaskMessages,
   onApproveTask,
+  onShareTask,
 }: Props) {
   const t = useT();
 
@@ -2264,7 +2267,11 @@ export const MessageItem = memo(function MessageItem({
     return (
       <div
         className={
-          changed.length || block ? 'msg-system with-card' : onReadTaskMessages || onApproveTask ? 'msg-system with-action' : 'msg-system'
+          changed.length || block
+            ? 'msg-system with-card'
+            : onReadTaskMessages || onApproveTask || onShareTask
+              ? 'msg-system with-action'
+              : 'msg-system'
         }
       >
         {block ? (
@@ -2282,6 +2289,7 @@ export const MessageItem = memo(function MessageItem({
         )}
         {onReadTaskMessages && <SystemReadNowButton onRead={onReadTaskMessages} label={t.taskGroup.readNow} />}
         {onApproveTask && <SystemReadNowButton onRead={onApproveTask} label={t.taskGroup.approve} primary />}
+        {onShareTask && <SystemReadNowButton onRead={onShareTask} label={t.taskGroup.share} primary />}
         {changed.map((p, i) => (
           <CommandChangedCard key={`${p.commandId}-${i}`} part={p} convId={convId} />
         ))}

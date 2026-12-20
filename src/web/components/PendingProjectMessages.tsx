@@ -5,7 +5,7 @@ import type { ConversationSummary, ProjectAdjustmentPlan, TaskMessage, TaskSched
 import { useI18n } from '../i18n';
 import { hashFor } from '../route';
 import { browserTimeZone, describeRepeat } from '../schedule';
-import { awaitsReview, offersReadNow, type TaskDecision } from '../taskGroups';
+import { awaitsReview, awaitsShare, offersReadNow, type TaskDecision } from '../taskGroups';
 import { ClockIcon } from './icons';
 
 const PREVIEW = 3;
@@ -32,6 +32,7 @@ export function PendingProjectMessages({
   onHandle,
   onReadNow,
   onApprove,
+  onShare,
   onStartNow,
 }: {
   heading: string;
@@ -51,6 +52,8 @@ export function PendingProjectMessages({
   onReadNow: (convId: string) => Promise<boolean>;
   /** The user approves a finished task's work (`task-review`) from here: the project goes on. */
   onApprove?: (convId: string) => Promise<boolean>;
+  /** Shares an unshared task's worktree (`task-unshared`) directly from For me to handle. */
+  onShare?: (convId: string) => Promise<boolean>;
   /** Retries starting a held task whose automatic opening failed. */
   onStartNow?: (convId: string) => Promise<boolean>;
 }) {
@@ -100,7 +103,8 @@ export function PendingProjectMessages({
           {decisions.map(({ conv, status }) => {
             const waitingCount = waiting[conv.id] ?? 0;
             const reviewing = awaitsReview(conv);
-            const canReadNow = status === 'handback' && !reviewing && offersReadNow(conv, waitingCount, status);
+            const sharing = awaitsShare(conv);
+            const canReadNow = status === 'handback' && !reviewing && !sharing && offersReadNow(conv, waitingCount, status);
             const link = reviewing ? k.reviewTask : k.taskDecision[status];
             const undone = reviewing ? (conv.reviewUndone ?? 0) : 0;
             const unshared = reviewing && Boolean(conv.reviewUnshared);
@@ -174,6 +178,29 @@ export function PendingProjectMessages({
                       }}
                     >
                       {k.approve}
+                    </button>
+                  )}
+                  {sharing && onShare && (
+                    <button
+                      type="button"
+                      className="primary small-button"
+                      disabled={reading !== undefined}
+                      aria-label={k.decideIn(k.share, conv.title)}
+                      onClick={async () => {
+                        setReading(conv.id);
+                        try {
+                          const ok = await onShare(conv.id);
+                          if (ok) {
+                            requestAnimationFrame(() => {
+                              if (document.activeElement === document.body) title.current?.focus({ preventScroll: true });
+                            });
+                          }
+                        } finally {
+                          setReading(undefined);
+                        }
+                      }}
+                    >
+                      {k.share}
                     </button>
                   )}
                 </div>

@@ -105,10 +105,15 @@ export function awaitsReview(conv: Pick<ConversationSummary, 'handedBack' | 'han
   return Boolean(conv.handedBack && !conv.running && conv.handBackReason === 'task-review');
 }
 
+/** Whether a project's task waits for its unshared worktree changes to be shared (`HandBackReason` `task-unshared`). */
+export function awaitsShare(conv: Pick<ConversationSummary, 'handedBack' | 'handBackReason' | 'running'>): boolean {
+  return Boolean(conv.handedBack && !conv.running && conv.handBackReason === 'task-unshared');
+}
+
 /** Why a task with a held opening (`TaskThread.held`) has not started yet, as its row says it. */
 export type HeldStatus = {
-  kind: 'failed' | 'review' | 'stalled' | 'waiting' | 'ready';
-  /** For `review`: tasks waiting for review; for `stalled`: stalled blockers; for `waiting`: unfinished deps. */
+  kind: 'failed' | 'review' | 'unshared' | 'stalled' | 'waiting' | 'ready';
+  /** For `review`: tasks waiting for review; `unshared`: waiting to share; `stalled`: stalled blockers; `waiting`: unfinished deps. */
   titles: string[];
   /** Kept for compatibility with `kind === 'review'`. */
   review: boolean;
@@ -120,6 +125,7 @@ export type HeldStatus = {
  * What a task that waits to start (`TaskThread.held`) waits for, as its row says it:
  * - `failed`: all deps finished (or user retried) but delivering the opening failed (`openingError`).
  * - `review`: at least one unfinished dependency waits for the user's review (`task-review`).
+ * - `unshared`: at least one unfinished dependency finished with unshared worktree changes (`task-unshared`).
  * - `stalled`: at least one unfinished dependency is idle in a stalled state (`error` / `stopped` / `not-started`).
  * - `waiting`: unfinished dependencies are running or waiting further upstream.
  * - `ready`: all dependencies are already finished (never renders an empty title list).
@@ -135,6 +141,8 @@ export function heldBy(
   const deps = (thread.waitsFor ?? thread.dependsOn ?? []).flatMap((id) => tasks.find((task) => task.id === id) ?? []);
   const reviewing = deps.filter(awaitsReview);
   if (reviewing.length) return { kind: 'review', review: true, titles: reviewing.map((task) => task.title) };
+  const unshared = deps.filter(awaitsShare);
+  if (unshared.length) return { kind: 'unshared', review: false, titles: unshared.map((task) => task.title) };
   const stalledIds = new Set(boardThreads.filter((th) => th.stalled).map((th) => th.id));
   const stalled = deps.filter((task) => stalledIds.has(task.id));
   if (stalled.length) return { kind: 'stalled', review: false, titles: stalled.map((task) => task.title) };

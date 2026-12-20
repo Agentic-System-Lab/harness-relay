@@ -345,7 +345,7 @@ export class JobManager {
 
   /** The jobs running now, of one conversation or all. */
   running(convId?: string): Job[] {
-    return [...this.jobs.values()].filter((j) => convId === undefined || j.convId === convId);
+    return [...this.jobs.values()].filter((j) => j.part.status === 'running' && (convId === undefined || j.convId === convId));
   }
 
   get(id: string): Job | undefined {

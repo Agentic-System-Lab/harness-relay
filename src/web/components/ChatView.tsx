@@ -1678,6 +1678,17 @@ export function ChatView({
     }
   }, [id]);
 
+  const onShareTask = useCallback(async () => {
+    setError('');
+    try {
+      const res = await api.shareWithProject(id);
+      if (res.status === 'refused') setError(res.detail || t.taskGroup.part.notShared[res.reason ?? 'failed']);
+      onChangedRef.current();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [id]);
+
   const { conv, running, active, command, held } = state;
   if (!conv) return <div className="page-center muted">{error || <Loading page />}</div>;
 
@@ -1719,6 +1730,8 @@ export function ChatView({
   });
   // The task's finished work waits for the user's review: approved from its note, the project goes on.
   const canApproveTask = Boolean(taskGroup && connected && !running && activeHandBack && handBackOf(activeHandBack) === 'task-review');
+  // The task holds unshared worktree changes blocking dependent tasks (`task-unshared`): share directly from its note.
+  const canShareTask = Boolean(taskGroup && connected && !running && activeHandBack && handBackOf(activeHandBack) === 'task-unshared');
   // The lead agent is designing the team: what the user sends meanwhile waits for the confirmed team.
   const designing = running && conv.messages.some((m) => m.plan?.status === 'planning' && m.status === 'streaming');
   // The lead agent is reviewing the team's replies: what the user sends meanwhile stops the review and goes now.
@@ -2297,6 +2310,7 @@ export function ChatView({
                 }
                 onReadTaskMessages={canReadTaskNow && activeHandBack?.id === m.id ? onReadTaskMessages : undefined}
                 onApproveTask={canApproveTask && activeHandBack?.id === m.id ? onApproveTask : undefined}
+                onShareTask={canShareTask && activeHandBack?.id === m.id ? onShareTask : undefined}
                 onLeadReview={onLeadReview}
                 latestChecks={m.checks ? m.id === latestChecksId : undefined}
                 onRecheckChecks={onRecheckChecks}

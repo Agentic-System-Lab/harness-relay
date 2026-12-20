@@ -601,6 +601,12 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
             onHandle={(messageId) => act(() => api.handleTaskMessage(board.groupId, messageId))}
             onReadNow={(convId) => act(() => api.readTaskMessages(id, convId))}
             onApprove={(convId) => act(() => api.approveTask(convId))}
+            onShare={(convId) =>
+              act(async () => {
+                const res = await api.shareWithProject(convId);
+                if (res.status === 'refused') throw new Error(res.detail || k.part.notShared[res.reason ?? 'failed']);
+              })
+            }
             onStartNow={(convId) => act(() => api.openTaskNow(convId))}
           />
 
@@ -647,7 +653,18 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 <p className="muted small">{threads.length && view === 'map' ? k.map.help : k.threadsHelp}</p>
               </div>
               <div className="project-task-actions">
-                <ProjectAdjustmentToggle id={id} plan={board.adjustmentPlan} open={reviewOpen} toggle={() => setReviewOpen(!reviewOpen)} />
+                <ProjectAdjustmentToggle
+                  id={id}
+                  plan={board.adjustmentPlan}
+                  open={reviewOpen}
+                  toggle={() => {
+                    if (adjustmentWorking) {
+                      pageRef.current?.scrollTo({ top: 0, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+                      return;
+                    }
+                    setReviewOpen(!reviewOpen);
+                  }}
+                />
                 <a className="ghost task-new-chat" href={hashFor({ page: 'new', group: id })} aria-label={k.newTaskIn(board.name)}>
                   <PlusIcon size={14} /> {k.newTask}
                 </a>
@@ -1336,11 +1353,13 @@ function ThreadRow({
               ? k.heldFailed(held.error ?? '')
               : held.kind === 'review'
                 ? k.heldReview(held.titles)
-                : held.kind === 'stalled'
-                  ? k.heldStalled(held.titles)
-                  : held.kind === 'waiting'
-                    ? k.held(held.titles)
-                    : k.heldReady}
+                : held.kind === 'unshared'
+                  ? k.heldUnshared(held.titles)
+                  : held.kind === 'stalled'
+                    ? k.heldStalled(held.titles)
+                    : held.kind === 'waiting'
+                      ? k.held(held.titles)
+                      : k.heldReady}
           </span>
           <button
             type="button"

@@ -201,7 +201,7 @@ export function taskStallReason(o: {
 }): TaskStallReason | undefined {
   if (!o.hasDependents || o.held || o.running || o.queued || o.needsUser || o.handedBack || o.runningJobs > 0) return undefined;
   if (o.lastReplyStatus === 'error') return 'error';
-  if (o.stoppedLast || o.heldByStop) return 'stopped';
+  if (o.lastReplyStatus === 'aborted' || o.stoppedLast || o.heldByStop) return 'stopped';
   if (!o.hasAnyAgentReply) return 'not-started';
   return undefined;
 }

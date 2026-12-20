@@ -1483,6 +1483,10 @@ a.task-badge span {
   .sidebar-collapsed .task-plan-sticky {
     top: 52px;
   }
+
+  .sidebar-collapsed .task-page.has-plan-banner {
+    scroll-padding-top: calc(76px + var(--task-plan-banner-h, 0px));
+  }
 }
 
 /* Below the sticky mobile menu band (56px) on phones and narrow tablets, with zero gap between them. */

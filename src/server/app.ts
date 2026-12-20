@@ -2796,6 +2796,14 @@ export function createApp({
           still?.length &&
           orchestrator.hasUnfinishedDepends(groupId, conv.id)
         ) {
+          // Derive an initial title from the opening message so the deferred task doesn't stay "New conversation" while held.
+          if (conv.title === t().defaultTitle) {
+            const derived = titleFrom(first.text);
+            if (derived) {
+              conv.title = derived;
+              store.saveMeta(conv);
+            }
+          }
           store.holdTaskOpening(groupId, conv.id, first.text, false, currentLang());
           if (request) store.recordTask(request, conv.id, false);
           deferredOpening = true;
@@ -3180,6 +3188,8 @@ export function createApp({
     store.setTaskDepends(conv.id, group.id, taskDependsOn(b.dependsOn, group.id, conv.id));
     // A task that waited to start may wait no longer (or for others: then it keeps waiting).
     orchestrator.releaseOpenings(group.id);
+    // Refresh an open ChatView's `.held-opening-bar` `waitsFor` list if this task remains held.
+    if (store.taskOpening(conv.id)) orchestrator.emitConversation(conv);
     return c.json({ ok: true });
   });
 

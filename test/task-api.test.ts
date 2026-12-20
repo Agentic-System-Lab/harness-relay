@@ -1307,12 +1307,35 @@ describe('task groups API', () => {
       agentName: 'Alice',
       createdAt: 20,
       status: 'aborted',
+      interrupted: true,
       parts: [{ type: 'text', text: '' }],
     };
     up.messages.push(abortMsg);
     store.saveMessage(up.id, abortMsg, true);
     const boardStopped = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
     expect(boardStopped.threads.find((th) => th.id === up.id)).toMatchObject({ stalled: 'stopped', blockingCount: 1 });
+
+    // Upstream had a prior done reply followed by an unanswered user turn (e.g. failed design) -> surfaced as 'error'.
+    const priorDone: ChatMessage = {
+      id: 'prior-done',
+      author: { kind: 'agent', agentId: 'a' },
+      agentName: 'Alice',
+      createdAt: 22,
+      status: 'done',
+      parts: [{ type: 'text', text: 'first pass' }],
+    };
+    const unansweredUser: ChatMessage = {
+      id: 'unanswered-user',
+      author: { kind: 'user' },
+      createdAt: 24,
+      status: 'done',
+      parts: [{ type: 'text', text: 'follow up that failed before reply' }],
+    };
+    up.messages.push(priorDone, unansweredUser);
+    store.saveMessage(up.id, priorDone, true);
+    store.saveMessage(up.id, unansweredUser, true);
+    const boardUnanswered = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(boardUnanswered.threads.find((th) => th.id === up.id)).toMatchObject({ stalled: 'error', blockingCount: 1 });
 
     // P1-6: GET /api/conversations/:id exposes heldOpening, and DELETE discards it cleanly.
     const downConv = await json<Conversation>(await get(`/api/conversations/${down.id}`));
@@ -1323,11 +1346,10 @@ describe('task groups API', () => {
     expect(downAfterDiscard.heldOpening).toBeUndefined();
     expect((await send('DELETE', `/api/conversations/${down.id}/task-opening`)).status).toBe(409);
 
-    // P1-7: POST /api/conversations with waitForDepends: true holds text-only opening while dependency is unfinished.
+    // P1-7: POST /api/conversations with waitForDepends: true holds text-only opening and derives title when omitted.
     const sendSpy = vi.spyOn(orchestrator, 'send').mockResolvedValue(undefined as never);
     const created = await json<Conversation>(
       await send('POST', '/api/conversations', {
-        title: 'Deferred',
         firstMessage: 'Run after upstream finishes',
         groupId: group.id,
         dependsOn: [up.id],
@@ -1337,9 +1359,16 @@ describe('task groups API', () => {
       }),
     );
     expect(sendSpy).not.toHaveBeenCalled();
+    expect(created.title).toBe('Run after upstream finishes');
     expect(created.heldOpening).toEqual({ message: 'Run after upstream finishes', waitsFor: ['Upstream'] });
 
-    // P0-1: failed release records openingError, skips silent background retry, and succeeds on manual retry.
+    // PUT /api/conversations/:id/task-depends emits a conversation SSE event for still-held tasks.
+    const emitSpy = vi.spyOn(orchestrator, 'emitConversation');
+    await json(await send('PUT', `/api/conversations/${created.id}/task-depends`, { dependsOn: [up.id] }));
+    expect(emitSpy).toHaveBeenCalledWith(expect.objectContaining({ id: created.id }));
+    emitSpy.mockRestore();
+
+    // P0-1: failed release (even with empty error message) records non-empty openingError, skips silent retry, and succeeds on manual retry.
     const doneMsg: ChatMessage = {
       id: 'done-1',
       author: { kind: 'agent', agentId: 'a' },
@@ -1350,14 +1379,14 @@ describe('task groups API', () => {
     };
     up.messages.push(doneMsg);
     store.saveMessage(up.id, doneMsg, true);
-    sendSpy.mockRejectedValueOnce(new Error('temporary CLI error'));
+    sendSpy.mockRejectedValueOnce(new Error(''));
     orchestrator.releaseOpenings(group.id);
-    await vi.waitFor(() => expect(store.taskOpening(created.id)?.lastError).toBe('temporary CLI error'));
+    await vi.waitFor(() => expect(store.taskOpening(created.id)?.lastError).toBe('Unknown error'));
     const boardFailed = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
     expect(boardFailed.threads.find((th) => th.id === created.id)).toMatchObject({
       held: true,
       waitsFor: [],
-      openingError: 'temporary CLI error',
+      openingError: 'Unknown error',
     });
     // Subsequent automatic releaseOpenings does not blindly retry the failed opening.
     const callsBefore = sendSpy.mock.calls.length;

@@ -1069,27 +1069,38 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
     const stalls = { none: 'StallNone', error: 'StallError', stopped: 'StallStopped', 'not-started': 'StallNotStarted' } as const;
+    const suppressionCases = [
+      { label: 'none', active: false, flags: {} },
+      { label: 'held', active: true, flags: { held: true } },
+      { label: 'running', active: true, flags: { running: true } },
+      { label: 'queued', active: true, flags: { queued: true } },
+      { label: 'needsUser', active: true, flags: { needsUser: true } },
+      { label: 'handedBack', active: true, flags: { handedBack: true } },
+      { label: 'runningJobs', active: true, flags: { runningJobs: 1 } },
+    ] as const;
     for (const hasDeps of [false, true]) {
-      for (const active of [false, true]) {
+      for (const sup of suppressionCases) {
         for (const lastErr of [false, true]) {
-          for (const stopped of [false, true]) {
+          for (const stopMode of ['none', 'stoppedLast', 'abortedReply', 'heldByStop'] as const) {
+            const stopped = stopMode !== 'none';
             for (const hasReply of [false, true]) {
               const actual =
                 taskStallReason({
                   hasDependents: hasDeps,
                   held: false,
-                  running: active,
+                  running: false,
                   queued: false,
                   needsUser: false,
                   handedBack: false,
                   runningJobs: 0,
-                  lastReplyStatus: lastErr ? 'error' : hasReply ? 'done' : undefined,
-                  stoppedLast: stopped,
-                  heldByStop: false,
+                  ...sup.flags,
+                  lastReplyStatus: lastErr ? 'error' : stopMode === 'abortedReply' ? 'aborted' : hasReply ? 'done' : undefined,
+                  stoppedLast: stopMode === 'stoppedLast',
+                  heldByStop: stopMode === 'heldByStop',
                   hasAnyAgentReply: hasReply,
                 }) ?? 'none';
-              const expected = model.task_stalled_blocker!(hasDeps, active, lastErr, stopped, hasReply) as { $: string };
-              expect(stalls[actual], JSON.stringify({ hasDeps, active, lastErr, stopped, hasReply })).toBe(expected.$);
+              const expected = model.task_stalled_blocker!(hasDeps, sup.active, lastErr, stopped, hasReply) as { $: string };
+              expect(stalls[actual], JSON.stringify({ hasDeps, sup: sup.label, lastErr, stopMode, hasReply })).toBe(expected.$);
             }
           }
         }

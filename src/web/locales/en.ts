@@ -919,6 +919,7 @@ export const en: Messages = {
     heldMessage: 'Goes out once you approve',
     held: (titles) => `Starts once ${quoted(titles)} ${titles.length > 1 ? 'are' : 'is'} done`,
     heldReview: (titles) => `Starts once you approve ${quoted(titles)}`,
+    heldUnshared: (titles) => `Starts once ${quoted(titles)} ${titles.length > 1 ? 'share their changes' : 'shares its changes'}`,
     heldStalled: (titles) => `Waiting on stalled upstream ${quoted(titles)}`,
     heldReady: 'Dependencies are done; ready to start…',
     heldFailed: (reason) => `Automatic start failed: ${reason}`,

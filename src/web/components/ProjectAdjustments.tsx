@@ -17,12 +17,19 @@ export function ProjectAdjustmentToggle({
   toggle: () => void;
 }) {
   const k = useT().taskGroup.adjustments;
+  const working = plan?.state === 'planning' || plan?.state === 'applying';
   const count = plan?.items?.length ?? 0;
   let label = k.toggle;
   if (plan?.state === 'proposed') label = plan.retryIds ? k.needsRetry : count ? k.count(count) : k.noSuggestions;
   else if (plan) label = k.state[plan.state];
   return (
-    <button type="button" className="project-adjustment-toggle" aria-expanded={open} aria-controls={`${id}-adjustments`} onClick={toggle}>
+    <button
+      type="button"
+      className="project-adjustment-toggle"
+      aria-expanded={open && (!working || Boolean(plan?.error))}
+      aria-controls={`${id}-adjustments`}
+      onClick={toggle}
+    >
       <span aria-live="polite">{label}</span>
       <ChevronIcon size={13} />
     </button>
@@ -67,7 +74,9 @@ export function ProjectAdjustments({
       await reload();
       setBusy(false);
       requestAnimationFrame(() => {
-        if (document.activeElement === document.body) title.current?.focus({ preventScroll: true });
+        if (document.activeElement !== document.body) return;
+        if (title.current && !title.current.closest('[hidden]')) title.current.focus({ preventScroll: true });
+        else document.querySelector<HTMLElement>('.task-plan-sticky .task-plan.working button')?.focus({ preventScroll: true });
       });
     }
   }

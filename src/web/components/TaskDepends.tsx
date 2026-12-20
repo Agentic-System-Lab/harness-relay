@@ -110,7 +110,10 @@ export function DependsEditor({
     const at = document.activeElement;
     onClose(saved, !at || at === document.body || !!form.current?.contains(at));
   };
-  const [draft, setDraft] = useState<string[]>([...current]);
+  const selectable = new Set(
+    tasks.filter((task) => task.id !== self && task.role !== 'discovery' && task.taskRole !== 'discovery').map((task) => task.id),
+  );
+  const [draft, setDraft] = useState<string[]>(() => current.filter((id) => selectable.has(id)));
   const [busy, setBusy] = useState(false);
   const same = draft.length === current.length && draft.every((id) => current.includes(id));
   return (
