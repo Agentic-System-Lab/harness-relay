@@ -624,6 +624,38 @@ def wake_permission_hands_back(
               Bool.and(Bool.not(has_queue),
                 Bool.and(Bool.not(stopped_last), has_team))))))
 
+# Explicit reply-expectation contract (`expectReplyOutcome()` in src/server/taskGroups.ts,
+# `applyTaskOps()`): `expect-reply="yes"` applies only to a named-thread message; when adding
+# the wait edge would close a direct or transitive wait-for cycle (`closes_wait_loop`), the
+# message is delivered without opening a cyclic wait edge and flagged `ExpectReplyCycle`.
+type ExpectReplyOutcome is Data:
+  ExpectReplyIgnored{}
+  ExpectReplyCycle{}
+  ExpectReplyOpen{}
+
+def expect_reply_outcome(to_named_thread: Bool, closes_wait_loop: Bool) -> ExpectReplyOutcome:
+  match to_named_thread:
+    case False{}:
+      ExpectReplyIgnored{}
+    case True{}:
+      match closes_wait_loop:
+        case True{}:
+          ExpectReplyCycle{}
+        case False{}:
+          ExpectReplyOpen{}
+
+# Cross-thread reply-wait cycle gate (`wakeReplyCycleBlocked()` in src/server/taskGroups.ts,
+# `Orchestrator.wakeThread()`): an agent-originated wake (`by_user = False{}`) hands the chat
+# back (`handBack: 'task-reply-cycle'`) whenever any unread named message carries `replyCycle`,
+# and a newer agent `replyCycle` message arriving after an unreceipted user board message
+# (`has_newer_agent_cycle = True{}`) cannot piggyback on `by_user = True{}`.
+def wake_reply_cycle_hands_back(by_user: Bool, has_reply_cycle: Bool, has_newer_agent_cycle: Bool) -> Bool:
+  match by_user:
+    case True{}:
+      has_newer_agent_cycle
+    case False{}:
+      has_reply_cycle
+
 # The protected parent hides every goal copy from ordinary sandbox profiles. A reader's
 # sibling boundaries instead grant the uniquely numbered node that holds that run's files.
 def may_read_goal_copy(has_reader_slot: Bool, same_slot: Bool) -> Bool:
@@ -903,6 +935,7 @@ type StallKind is Data:
   StallError{}
   StallStopped{}
   StallNotStarted{}
+  StallAwaitingReply{}
 
 def task_stalled_blocker(
   has_dependents: Bool,
@@ -930,6 +963,51 @@ def task_stalled_blocker(
                   StallNotStarted{}
                 case True{}:
                   StallNone{}
+
+# Mirrors `taskStallReason()` with `hasAwaitingReplies`: an idle task with unanswered `expect-reply`
+# senders (or downstream held dependents) surfaces its stall reason unless active/decided; when it
+# finished cleanly without replying, it surfaces `StallAwaitingReply`.
+def task_stalled_with_replies(
+  has_dependents: Bool,
+  has_awaiting_replies: Bool,
+  active_or_decided: Bool,
+  last_error: Bool,
+  stopped: Bool,
+  has_agent_reply: Bool
+) -> StallKind:
+  match has_dependents has_awaiting_replies active_or_decided:
+    case False{} False{} _:
+      StallNone{}
+    case _ _ True{}:
+      StallNone{}
+    case True{} False{} False{}:
+      match last_error:
+        case True{}:
+          StallError{}
+        case False{}:
+          match stopped:
+            case True{}:
+              StallStopped{}
+            case False{}:
+              match has_agent_reply:
+                case False{}:
+                  StallNotStarted{}
+                case True{}:
+                  StallNone{}
+    case _ True{} False{}:
+      match last_error:
+        case True{}:
+          StallError{}
+        case False{}:
+          match stopped:
+            case True{}:
+              StallStopped{}
+            case False{}:
+              match has_agent_reply:
+                case False{}:
+                  StallNotStarted{}
+                case True{}:
+                  StallAwaitingReply{}
 
 # Walks whose result protects something (src/server/treeScan.ts: a project's secret files, `secretScan()`;
 # the team's protected paths as names, `scanGuard()`; the `.env` files `knownSecrets()` reads).

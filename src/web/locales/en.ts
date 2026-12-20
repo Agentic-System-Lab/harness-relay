@@ -917,6 +917,8 @@ export const en: Messages = {
         : `${n} things it wrote for the project were not sent or applied: approving goes on without them`,
     reviewUnshared: 'Still has unshared worktree changes: approving without sharing leaves dependent tasks without those files',
     heldMessage: 'Goes out once you approve',
+    expectReplyMessage: 'Expects reply',
+    replyCycleMessage: 'Reply-wait cycle (handed back)',
     held: (titles) => `Starts once ${quoted(titles)} ${titles.length > 1 ? 'are' : 'is'} done`,
     heldReview: (titles) => `Starts once you approve ${quoted(titles)}`,
     heldUnshared: (titles) => `Starts once ${quoted(titles)} ${titles.length > 1 ? 'share their changes' : 'shares its changes'}`,
@@ -942,6 +944,10 @@ export const en: Messages = {
         n === 1
           ? 'This task has not started yet, blocking 1 downstream task waiting on it.'
           : `This task has not started yet, blocking ${n} downstream tasks waiting on it.`,
+      'awaiting-reply': (n) =>
+        n === 1
+          ? 'This task is idle without replying to 1 task awaiting its answer.'
+          : `This task is idle without replying to ${n} tasks awaiting its answer.`,
     },
     resolveBlocker: 'Open task',
     waitForDepends: 'Wait for selected dependencies to finish before sending the first message',
@@ -1176,6 +1182,7 @@ export const en: Messages = {
     handBackReason: {
       'task-wakes': 'Back to you: other tasks triggered this task several times in a row; paused to avoid a loop.',
       'task-permission': 'Back to you: a lower-permission task messaged this task; paused for your confirmation.',
+      'task-reply-cycle': 'Back to you: a message expecting a reply would form a circular wait; paused for you to break the loop.',
       relay: 'Back to you: relay reached its hand-off limit; paused for you to check in.',
       'job-wakes': 'Back to you: background jobs woke the team too many times in a row; paused for you to check in.',
       checks: 'Back to you: team checks still fail after automatic fixes; waiting for you to fix or skip.',

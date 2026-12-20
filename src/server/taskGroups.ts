@@ -19,6 +19,7 @@ import {
   type TaskReview,
 } from '../shared/types';
 import { findThread, isUndone, messageTarget, threadKey, toNobody, type TaskOp } from '../shared/task';
+import { closesLoop } from '../shared/taskDepends';
 import { HttpError } from './errors';
 import { isApprovedTaskNote, t } from './i18n';
 import { TASK_LEFT, taskContext, taskMessagesSection } from './prompt';
@@ -109,6 +110,26 @@ export function wakePermissionCeiling(
   return { allowed: !permissionAbove(receiver, lowestSender), lowestSender };
 }
 
+/**
+ * What `expect-reply="yes"` on a `<task-message>` does (`expect_reply_outcome` in `bend/projects.bend`):
+ * ignored unless addressed to a specific other thread (`toNamedThread`); if recording the wait edge would close a
+ * cycle in the open wait-for graph (`closesWaitLoop`), the message is delivered without opening a cyclic wait edge
+ * and marked `replyCycle` so waking the recipient hands it back to the user (`task-reply-cycle`).
+ */
+export function expectReplyOutcome(toNamedThread: boolean, closesWaitLoop: boolean): 'ignored' | 'cycle' | 'open' {
+  if (!toNamedThread) return 'ignored';
+  return closesWaitLoop ? 'cycle' : 'open';
+}
+
+/**
+ * Whether a cross-thread wake is blocked by a reply-wait cycle (`wake_reply_cycle_hands_back` in `bend/projects.bend`):
+ * an agent-originated wake (`!byUser`) is handed back whenever any unread named message carries `replyCycle`, and a
+ * newer agent `replyCycle` message sent after an unreceipted user board message cannot piggyback on `byUser`.
+ */
+export function wakeReplyCycleBlocked(byUser: boolean, hasReplyCycle: boolean, hasNewerAgentReplyCycle: boolean): boolean {
+  return byUser ? hasNewerAgentReplyCycle : hasReplyCycle;
+}
+
 /** Whether a string is a valid `Permission` (`read-only | edit | full`). */
 export function isPermission(v: unknown): v is Permission {
   return typeof v === 'string' && (PERMISSION_ORDER as readonly string[]).includes(v);
@@ -182,12 +203,14 @@ export function jobEndChecksTask(replying: boolean, remainingJobs: number, woke:
 }
 
 /**
- * Why an idle upstream task is stalling downstream held tasks (`task_stalled_blocker` in `bend/projects.bend`), or
- * undefined when nobody waits on it, it is actively running/queued, it already surfaces via a user decision/hand-back,
- * or it is itself held waiting upstream.
+ * Why an idle task is stalling downstream held tasks or unanswered `expect-reply` senders
+ * (`task_stalled_blocker` / `task_stalled_with_replies` in `bend/projects.bend`), or undefined when nobody waits
+ * on it, it is actively running/queued, it already surfaces via a user decision/hand-back, or it is itself held
+ * waiting upstream.
  */
 export function taskStallReason(o: {
   hasDependents: boolean;
+  hasAwaitingReplies?: boolean;
   held: boolean;
   running: boolean;
   queued: boolean;
@@ -199,10 +222,13 @@ export function taskStallReason(o: {
   heldByStop: boolean;
   hasAnyAgentReply: boolean;
 }): TaskStallReason | undefined {
-  if (!o.hasDependents || o.held || o.running || o.queued || o.needsUser || o.handedBack || o.runningJobs > 0) return undefined;
+  const awaiting = Boolean(o.hasAwaitingReplies);
+  if ((!o.hasDependents && !awaiting) || o.held || o.running || o.queued || o.needsUser || o.handedBack || o.runningJobs > 0)
+    return undefined;
   if (o.lastReplyStatus === 'error') return 'error';
   if (o.lastReplyStatus === 'aborted' || o.stoppedLast || o.heldByStop) return 'stopped';
   if (!o.hasAnyAgentReply) return 'not-started';
+  if (awaiting) return 'awaiting-reply';
   return undefined;
 }
 
@@ -525,6 +551,14 @@ export function applyTaskOps(
       }
       // Held until the user approves this task's work, where they review the tasks; never one to the user.
       const hold = target === 'user' ? {} : held;
+      const replyMode = op.expectReply
+        ? expectReplyOutcome(
+            Boolean(to && target === 'thread'),
+            Boolean(to && closesLoop(store.openReplyWaitGraph(group.id, true), conv.id, to.id)),
+          )
+        : 'ignored';
+      const expectReply = replyMode === 'open' ? { expectReply: true as const } : {};
+      const replyCycle = replyMode === 'cycle' ? { replyCycle: true as const } : {};
       store.addTaskMessage(
         group.id,
         {
@@ -536,11 +570,23 @@ export function applyTaskOps(
           ...(target === 'user' ? { toUser: true as const } : {}),
           text,
           ...(handoff ? { handoff } : {}),
+          ...expectReply,
+          ...replyCycle,
           ...hold,
         },
         now,
       );
-      return { kind: 'message', ...recipient, text, ...(handoff ? { handoff } : {}), status: 'sent', ...hidden, ...hold };
+      return {
+        kind: 'message',
+        ...recipient,
+        text,
+        ...(handoff ? { handoff } : {}),
+        status: 'sent',
+        ...hidden,
+        ...hold,
+        ...expectReply,
+        ...replyCycle,
+      };
     }
     if (op.kind === 'purpose') {
       const blanked = blank(op.text);
@@ -741,6 +787,8 @@ export interface TaskNow {
   keys: string[];
   /** The newest message given: the thread's agents took the task's messages up to it, once the turn ends well. */
   readSeq?: number;
+  /** Active sender threads whose delivered messages in this turn requested a reply (`expect-reply="yes"`) and remain unanswered. */
+  expectingReplies?: { threadId: string; title: string }[];
 }
 
 /**
@@ -787,9 +835,33 @@ export function taskNow(
   const fresh = !seen.has(key);
   if (!fresh && !messages.length) return undefined;
   const readSeq = messages.length ? messages[messages.length - 1]!.seq : after;
+  const openSenders = store.openReplyExpectationsFor(group.id).get(conv.id) ?? [];
+  const expectingSeen = new Set<string>();
+  const expectingReplies: { threadId: string; title: string }[] = [];
+  if (messages.length && openSenders.length) {
+    // Include senders whose `expect-reply` arrived in this turn first, then any still-open earlier senders
+    // (e.g. Alpha waiting on Beta after Gamma answered Beta's delegated request).
+    for (const m of messages) {
+      if (!m.expectReply || !m.from || m.to?.threadId !== conv.id) continue;
+      const id = m.from.threadId;
+      if (!openSenders.includes(id) || expectingSeen.has(id)) continue;
+      const live = threads.find((th) => th.id === id);
+      if (!live) continue;
+      expectingSeen.add(id);
+      expectingReplies.push({ threadId: id, title: live.title });
+    }
+    for (const id of openSenders) {
+      if (expectingSeen.has(id)) continue;
+      const live = threads.find((th) => th.id === id);
+      if (!live) continue;
+      expectingSeen.add(id);
+      expectingReplies.push({ threadId: id, title: live.title });
+    }
+  }
   return {
     ...(fresh ? { task: context } : {}),
     ...(messages.length ? { taskMessages: taskMessagesSection(messages, total - messages.length), readSeq } : {}),
+    ...(expectingReplies.length ? { expectingReplies } : {}),
     keys: [key, `${readPrefix}${readSeq}`],
   };
 }
