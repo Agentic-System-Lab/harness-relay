@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   LEAD_SKILL_AGENT_ID,
   PROVIDER_LABEL,
@@ -11,18 +11,24 @@ import {
 } from '../../shared/types';
 import { sideFollowUpQuestionCount } from '../../shared/sideFollowUp';
 import { api } from '../api';
-import { enterSends, isTouchScreen } from '../chat';
+import { enterSends, isImeComposing, isTouchScreen } from '../chat';
 import { messageText, speaker } from '../copy';
 import { useT } from '../i18n';
 import { clip, plainLine } from '../plainText';
 import { revealMessage, revealQuote, replyElementId, unfoldReply } from '../review';
 import { prefersReducedMotion, scrollInContainer } from '../scroll';
-import { resolveSideFollowUpThread, threadsForMessage, type SideFollowUpTarget } from '../sideFollowUp';
-import { PROVIDER_COLOR, formatBytes, formatDuration, formatTokens, initials } from '../util';
+import {
+  formatSideFollowUpMeta,
+  hasSideFollowUpMeta,
+  resolveSideFollowUpThread,
+  threadsForMessage,
+  type SideFollowUpTarget,
+} from '../sideFollowUp';
+import { PROVIDER_COLOR, formatBytes, initials } from '../util';
 import { insertTranscript } from '../voice';
 import { CopyButton } from './CopyButton';
 import { DialogClose } from './DialogShell';
-import { CopyIcon, FolderIcon, FollowUpIcon, PaperclipIcon } from './icons';
+import { CopyIcon, FolderIcon, FollowUpIcon, PaperclipIcon, PencilIcon } from './icons';
 import { LogoSpinner } from './Logo';
 import { Markdown } from './Markdown';
 import { AttachmentPicker, AttachmentTray, readUploads, useMessageFiles, type PendingFile } from './MessageFiles';
@@ -95,6 +101,9 @@ export function SideFollowUpPanel({
   const [draft, setDraft] = useState('');
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [sending, setSending] = useState(false);
+  const [resending, setResending] = useState(false);
+  const sendingRef = useRef(false);
+  const resendingRef = useRef(false);
   const [error, setError] = useState('');
   const { addFiles, removeFile, onPaste, dragging, dropZone } = useMessageFiles(files, setFiles, setError);
   const draftRef = useRef(draft);
@@ -126,7 +135,7 @@ export function SideFollowUpPanel({
     el.scrollTop = el.scrollHeight;
   }, [messages.length, lastMsg?.text.length, lastMsg?.status]);
 
-  const busy = sending || streaming;
+  const busy = sending || resending || streaming;
   const canSubmit = (Boolean(draft.trim()) || files.length > 0) && !busy && canSend && connected;
 
   const insertVoice = (spoken: string) => {
@@ -144,7 +153,8 @@ export function SideFollowUpPanel({
 
   const submit = async () => {
     const text = draft.trim();
-    if ((!text && !files.length) || busy || !canSend || !connected) return;
+    if ((!text && !files.length) || busy || sendingRef.current || resendingRef.current || !canSend || !connected) return;
+    sendingRef.current = true;
     setError('');
     setSending(true);
     try {
@@ -170,6 +180,7 @@ export function SideFollowUpPanel({
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
@@ -181,6 +192,23 @@ export function SideFollowUpPanel({
       await api.stopSideFollowUp(convId, thread.id);
     } catch (e) {
       setError((e as Error).message);
+    }
+  };
+
+  const resend = async (sideMessageId: string, text: string): Promise<boolean> => {
+    if (!thread || busy || sendingRef.current || resendingRef.current || !canSend || !connected) return false;
+    resendingRef.current = true;
+    setResending(true);
+    setError('');
+    try {
+      await api.resendSideFollowUp(convId, thread.id, sideMessageId, text);
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    } finally {
+      resendingRef.current = false;
+      setResending(false);
     }
   };
 
@@ -294,12 +322,7 @@ export function SideFollowUpPanel({
           ) : (
             messages.map((m) =>
               m.role === 'user' ? (
-                <div key={m.id} className="side-follow-up-msg user">
-                  <div className="side-follow-up-bubble">
-                    {m.attachments?.length ? <SideAttachments files={m.attachments} convId={convId} /> : null}
-                    {m.text ? <Markdown text={m.text} breaks /> : null}
-                  </div>
-                </div>
+                <SideUserMessage key={m.id} m={m} convId={convId} canEdit={canSend && connected && !busy} onResend={resend} />
               ) : (
                 <div key={m.id} className="side-follow-up-msg agent">
                   {m.text ? (
@@ -316,22 +339,12 @@ export function SideFollowUpPanel({
                   )}
                   {m.status === 'error' && <div className="msg-error">⚠ {m.error}</div>}
                   {m.status === 'aborted' && <p className="muted small">{s.stopped}</p>}
-                  {m.status !== 'streaming' && (m.text || m.meta) && (
+                  {m.status !== 'streaming' && (m.text || hasSideFollowUpMeta(m.meta)) && (
                     <div className="side-follow-up-msg-foot">
                       {m.text && (
                         <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />
                       )}
-                      {m.meta && (
-                        <span className="meta">
-                          {[
-                            m.meta.durationMs !== undefined ? formatDuration(m.meta.durationMs) : '',
-                            m.meta.inputTokens !== undefined ? t.message.tokensIn(formatTokens(m.meta.inputTokens)) : '',
-                            m.meta.outputTokens !== undefined ? t.message.tokensOut(formatTokens(m.meta.outputTokens)) : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
-                      )}
+                      {hasSideFollowUpMeta(m.meta) && <span className="msg-meta">{formatSideFollowUpMeta(m.meta, t.message)}</span>}
                     </div>
                   )}
                 </div>
@@ -383,6 +396,7 @@ export function SideFollowUpPanel({
                   onChange={(e) => setDraft(e.target.value)}
                   onPaste={onPaste}
                   onKeyDown={(e) => {
+                    if (isImeComposing(e)) return; // IME (注音/拼音) candidate selection
                     if (enterSends(e, isTouchScreen())) {
                       e.preventDefault();
                       void submit();
@@ -439,6 +453,123 @@ export function SideFollowUpPanel({
         </footer>
       </aside>
     </>
+  );
+}
+
+/** One user question inside the side follow-up panel, with copy and inline edit-and-resend. */
+function SideUserMessage({
+  m,
+  convId,
+  canEdit,
+  onResend,
+}: {
+  m: SideFollowUpMessage;
+  convId: string;
+  canEdit: boolean;
+  onResend: (sideMessageId: string, text: string) => Promise<boolean>;
+}) {
+  const t = useT();
+  const s = t.sideFollowUp;
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+  }, [draft]);
+
+  if (draft === null) {
+    return (
+      <div className="side-follow-up-msg user">
+        <div className="side-follow-up-bubble">
+          {m.attachments?.length ? <SideAttachments files={m.attachments} convId={convId} /> : null}
+          {m.text ? <Markdown text={m.text} breaks /> : null}
+        </div>
+        {(m.text || canEdit) && (
+          <div className="msg-actions side-follow-up-user-actions">
+            {m.text && <CopyButton className="msg-action icon-action" iconOnly icon={<CopyIcon size={14} />} text={() => m.text} />}
+            {canEdit && (
+              <button
+                type="button"
+                className="msg-action icon-action"
+                title={t.message.edit}
+                aria-label={t.message.edit}
+                onClick={() => setDraft(m.text)}
+              >
+                <PencilIcon size={14} />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const hasFiles = Boolean(m.attachments?.length);
+  const ready = (draft.trim().length > 0 || hasFiles) && canEdit && !saving;
+  const submit = async () => {
+    if (!ready || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    try {
+      const ok = await onResend(m.id, draft);
+      if (ok) setDraft(null);
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
+  const onBoxKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(e)) return; // IME (注音/拼音) candidate selection
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent.stopPropagation();
+      if (!saving) setDraft(null);
+    }
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposing(e)) return; // IME (注音/拼音) candidate selection
+    if (enterSends(e, isTouchScreen())) {
+      e.preventDefault();
+      void submit();
+    }
+  };
+
+  return (
+    <div className="side-follow-up-msg user editing">
+      {m.attachments?.length ? (
+        <div className="side-follow-up-bubble">
+          <SideAttachments files={m.attachments} convId={convId} />
+        </div>
+      ) : null}
+      <div className="edit-box side-follow-up-edit-box" onKeyDown={onBoxKeyDown}>
+        <textarea
+          ref={ref}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={onKeyDown}
+          rows={2}
+          autoFocus
+          aria-label={t.message.editLabel}
+        />
+        <div className="edit-foot">
+          <span className="muted small">{canEdit || saving ? s.resendNote : s.busyNote}</span>
+          <button type="button" className="ghost small-button" disabled={saving} onClick={() => setDraft(null)}>
+            {t.common.cancel}
+          </button>
+          <button type="button" className="primary small-button" disabled={!ready} onClick={() => void submit()}>
+            {saving ? t.common.sending : t.common.send}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 

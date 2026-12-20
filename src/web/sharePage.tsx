@@ -19,6 +19,7 @@ import {
   type SideFollowUpThread,
 } from '../shared/types';
 import { api } from './api';
+import { formatSideFollowUpMeta, hasSideFollowUpMeta } from './sideFollowUp';
 import { formatBytes } from './util';
 import { remarkMath } from '../shared/math';
 import { sideFollowUpElementId, sideFollowUpShareThreads } from '../shared/sideFollowUp';
@@ -554,6 +555,7 @@ function attachSideFollowUps(page: HTMLElement, convId: string | undefined, thre
       role: m.role,
       html: m.text ? renderStaticMarkdown(m.text, m.role === 'user', resolvedConvId) : '',
       attachmentsHtml: m.role === 'user' ? renderStaticSideAttachments(resolvedConvId, m.attachments, t) : undefined,
+      metaText: m.role === 'agent' && hasSideFollowUpMeta(m.meta) ? formatSideFollowUpMeta(m.meta, t.message) : undefined,
       status: m.status,
       error: m.error,
     }));

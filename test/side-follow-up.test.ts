@@ -10,6 +10,7 @@ import { findAllQuotes, findQuoteOccurrence } from '../src/shared/review';
 import {
   findExistingSideFollowUp,
   isValidSideFollowUpQuote,
+  SIDE_FOLLOW_UP_QUESTION_MAX,
   sideFollowUpElementId,
   sideFollowUpMayStart,
   sideFollowUpQuestionCount,
@@ -19,6 +20,8 @@ import {
 import type { SideFollowUpThread } from '../src/shared/types';
 import {
   appendSideFollowUpDelta,
+  formatSideFollowUpMeta,
+  hasSideFollowUpMeta,
   markSideFollowUpsInHast,
   resolveSideFollowUpThread,
   selectionPopoverPosition,
@@ -28,7 +31,7 @@ import {
 } from '../src/web/sideFollowUp';
 import { SHARE_KEEP_BUTTONS, shareSideFollowUpPanel } from '../src/web/share';
 import { createApp } from '../src/server/app';
-import { attachmentsDir, sideAttachmentsDir, sideAttachmentsRoot } from '../src/server/attachments';
+import { attachmentsDir, sideAttachmentPath, sideAttachmentsDir, sideAttachmentsRoot } from '../src/server/attachments';
 import { Hub } from '../src/server/hub';
 import { ProviderService } from '../src/server/providers';
 import {
@@ -213,7 +216,7 @@ describe('side follow-up HAST highlighting & share HTML', () => {
       },
       messagesHtml: [
         { role: 'user', html: '<p>What does this mean?</p>', status: 'done' },
-        { role: 'agent', html: '<p>It explains the retry backoff.</p>', status: 'done' },
+        { role: 'agent', html: '<p>It explains the retry backoff.</p>', metaText: '1.2s · $0.015 · 200 in / 80 out', status: 'done' },
       ],
       badge: 'Side follow-up',
       selectedTextLabel: 'Selected passage',
@@ -225,7 +228,22 @@ describe('side follow-up HAST highlighting & share HTML', () => {
     expect(html).toContain('href="#msg-m-reply"');
     expect(html).toContain('important excerpt');
     expect(html).toContain('It explains the retry backoff.');
+    expect(html).toContain('$0.015');
     expect(html).not.toContain('<script');
+  });
+
+  it('formats side follow-up metadata with duration, USD cost when available, and tokens', () => {
+    const labels = { tokensIn: (n: string) => `${n} in`, tokensOut: (n: string) => `${n} out` };
+    expect(hasSideFollowUpMeta(undefined)).toBe(false);
+    expect(hasSideFollowUpMeta({ durationMs: 1200, costUsd: 0.015, inputTokens: 1200, outputTokens: 340 })).toBe(true);
+    expect(formatSideFollowUpMeta({ durationMs: 1200, costUsd: 0.015, inputTokens: 1200, outputTokens: 340 }, labels)).toBe(
+      '1.2s · $0.015 · 1.2k in / 340 out',
+    );
+    // Omits cost when provider does not report it.
+    expect(formatSideFollowUpMeta({ durationMs: 800, inputTokens: 100, outputTokens: 50 }, labels)).toBe('800ms · 100 in / 50 out');
+    // Shows zero cost explicitly when reported as 0, and ignores non-finite values.
+    expect(formatSideFollowUpMeta({ durationMs: 500, costUsd: 0 }, labels)).toBe('500ms · $0.000');
+    expect(formatSideFollowUpMeta({ durationMs: 500, costUsd: Number.NaN }, labels)).toBe('500ms');
   });
 
   it('updates client side follow-up state helpers immutably', () => {
@@ -592,5 +610,146 @@ describe('side follow-up orchestrator, isolation, persistence, and HTTP API', ()
     expect(sideFollowUpMayStart({ ...base, threadBusy: true })).toBe(false);
     expect(sideFollowUpMayStart({ ...base, budgetExceeded: true })).toBe(false);
     expect(sideFollowUpMayStart({ ...base, afterCutoff: false })).toBe(false);
+  });
+
+  it('edits and resends a side follow-up question, resets CLI session, cleans dropped attachments, enforces gates, and persists cost', async () => {
+    const app = createApp({ auth: null, store, orchestrator, settings, hub: new Hub(), providers: new ProviderService(settings) });
+    const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'full' });
+    fake.reply = () => 'Main reply about retry backoff and cache TTL.';
+    await orchestrator.send(conv.id, 'Explain retry and cache');
+    await finish(conv.id);
+    const reply = agentMessages(conv)[0]!;
+    const mainCountBefore = conv.messages.length;
+
+    const putResend = (convId: string, threadId: string, sideMessageId: string, payload: Record<string, unknown>) =>
+      app.request(`/api/conversations/${convId}/side-follow-ups/${threadId}/messages/${sideMessageId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Host: 'localhost:8787', Origin: 'http://localhost:8787' },
+        body: JSON.stringify(payload),
+      });
+
+    // Turn 1 with attachment 1 and reported runner usage/cost.
+    fake.runUsage = { costUsd: 0.02, inputTokens: 150, outputTokens: 45 };
+    fake.reply = () => 'Answer 1 about backoff.';
+    const first = await orchestrator.sendSideFollowUp(conv.id, {
+      messageId: reply.id,
+      kind: 'message',
+      text: 'Question 1 original',
+      attachments: [{ name: 'first.txt', mimeType: 'text/plain', data: Buffer.from('FILE_ONE').toString('base64') }],
+    });
+    const th1 = await waitForSideDone(conv.id, first.threadId);
+    expect(th1.messages[1]!.meta?.costUsd).toBe(0.02);
+    const firstFile = th1.messages[0]!.attachments![0]!;
+    expect(existsSync(sideAttachmentPath(conv.id, first.threadId, firstFile))).toBe(true);
+    // Simulate a persisted CLI session id on the side thread.
+    store.saveSideFollowUpSession(conv.id, first.threadId, 'side-sess-1');
+
+    // Turn 2 with attachment 2.
+    fake.reply = () => 'Answer 2 about cache TTL.';
+    const second = await orchestrator.sendSideFollowUp(conv.id, {
+      messageId: reply.id,
+      threadId: first.threadId,
+      text: 'Question 2 original',
+      attachments: [{ name: 'second.txt', mimeType: 'text/plain', data: Buffer.from('FILE_TWO').toString('base64') }],
+    });
+    const th2 = await waitForSideDone(conv.id, first.threadId);
+    expect(th2.messages).toHaveLength(4);
+    const secondFile = th2.messages[2]!.attachments![0]!;
+    expect(existsSync(sideAttachmentPath(conv.id, first.threadId, secondFile))).toBe(true);
+
+    // Validation errors on PUT resend: non-string text -> 400, oversized text -> 400, unknown thread -> 404, agent message id -> 404.
+    expect((await putResend(conv.id, first.threadId, second.userMessageId, { text: 123 })).status).toBe(400);
+    expect(
+      (await putResend(conv.id, first.threadId, second.userMessageId, { text: 'a'.repeat(SIDE_FOLLOW_UP_QUESTION_MAX + 1) })).status,
+    ).toBe(400);
+    expect((await putResend(conv.id, 'no-such-thread', second.userMessageId, { text: 'Edited' })).status).toBe(404);
+    expect((await putResend(conv.id, first.threadId, second.agentMessageId, { text: 'Edited' })).status).toBe(404);
+
+    // Edit Question 2: keeps Turn 1, keeps Question 2's attachment, resets CLI session (fresh prompt with Turn 1 only, no old Question 2/Answer 2).
+    calls.length = 0;
+    fake.reply = () => 'Answer 2 revised.';
+    const edit2Res = await putResend(conv.id, first.threadId, second.userMessageId, { text: 'Question 2 edited' });
+    expect(edit2Res.status).toBe(202);
+    const afterEdit2 = await waitForSideDone(conv.id, first.threadId);
+    expect(afterEdit2.messages[3]!.meta?.costUsd).toBe(0.02);
+    expect(afterEdit2.messages.map((m) => [m.role, m.text])).toEqual([
+      ['user', 'Question 1 original'],
+      ['agent', 'Answer 1 about backoff.'],
+      ['user', 'Question 2 edited'],
+      ['agent', 'Answer 2 revised.'],
+    ]);
+    expect(afterEdit2.messages[2]!.attachments?.map((a) => a.name)).toEqual(['second.txt']);
+    expect(existsSync(sideAttachmentPath(conv.id, first.threadId, secondFile))).toBe(true);
+    // Ran fresh (no stale sessionId), strictly read-only, with Turn 1 in history and without old Turn 2.
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.permission).toBe('read-only');
+    expect(calls[0]!.asksApproval).toBeFalsy();
+    expect(calls[0]!.sessionId).toBeUndefined();
+    expect(calls[0]!.prompt).toContain('Question 1 original');
+    expect(calls[0]!.prompt).toContain('Answer 1 about backoff.');
+    expect(calls[0]!.prompt).toContain('Question 2 edited');
+    expect(calls[0]!.prompt).not.toContain('Question 2 original');
+    expect(calls[0]!.prompt).not.toContain('Answer 2 about cache TTL.');
+
+    // Edit Question 1: drops Turn 2 AND deletes second.txt from disk while keeping first.txt!
+    calls.length = 0;
+    fake.reply = () => 'Answer 1 revised.';
+    const edit1Res = await putResend(conv.id, first.threadId, first.userMessageId, { text: 'Question 1 edited' });
+    expect(edit1Res.status).toBe(202);
+    const afterEdit1 = await waitForSideDone(conv.id, first.threadId);
+    expect(afterEdit1.messages[1]!.meta?.costUsd).toBe(0.02);
+    expect(afterEdit1.messages.map((m) => [m.role, m.text])).toEqual([
+      ['user', 'Question 1 edited'],
+      ['agent', 'Answer 1 revised.'],
+    ]);
+    expect(afterEdit1.messages[0]!.attachments?.map((a) => a.name)).toEqual(['first.txt']);
+    expect(existsSync(sideAttachmentPath(conv.id, first.threadId, firstFile))).toBe(true);
+    expect(existsSync(sideAttachmentPath(conv.id, first.threadId, secondFile))).toBe(false);
+    expect(calls[0]!.prompt).not.toContain('Question 1 original');
+    expect(calls[0]!.prompt).not.toContain('Question 2 edited');
+
+    // Empty text is allowed when the edited question still has attachments, and rejected when it has none.
+    const editAttachOnly = await putResend(conv.id, first.threadId, afterEdit1.messages[0]!.id, { text: '   ' });
+    expect(editAttachOnly.status).toBe(202);
+    await waitForSideDone(conv.id, first.threadId);
+
+    const textOnly = await orchestrator.sendSideFollowUp(conv.id, {
+      messageId: reply.id,
+      threadId: first.threadId,
+      text: 'Text-only question',
+    });
+    await waitForSideDone(conv.id, first.threadId);
+    expect((await putResend(conv.id, first.threadId, textOnly.userMessageId, { text: '   ' })).status).toBe(400);
+
+    // Budget exceeded refuses PUT resend (409 BUDGET_EXCEEDED).
+    conv.budget = { maxCostUsd: 0.001 };
+    const overBudget = await putResend(conv.id, first.threadId, textOnly.userMessageId, { text: 'Over budget edit' });
+    expect(overBudget.status).toBe(409);
+    conv.budget = undefined;
+
+    // Concurrent edit while thread is busy returns 409.
+    let release!: () => void;
+    fake.gate = new Promise((r) => (release = r));
+    try {
+      const inflight = await orchestrator.sendSideFollowUp(conv.id, {
+        messageId: reply.id,
+        threadId: first.threadId,
+        text: 'Busy turn',
+      });
+      expect((await putResend(conv.id, first.threadId, textOnly.userMessageId, { text: 'While busy' })).status).toBe(409);
+      orchestrator.stopSideFollowUp(conv.id, inflight.threadId);
+    } finally {
+      release();
+    }
+    await waitForSideDone(conv.id, first.threadId);
+
+    // Main conversation is untouched and edited thread (including persisted costUsd) survives SQLite reload.
+    expect(conv.messages).toHaveLength(mainCountBefore);
+    const reloaded = new Store(db).get(conv.id)!;
+    const reloadedThread = reloaded.sideFollowUps!.find((t) => t.id === first.threadId)!;
+    expect(reloadedThread.messages[0]!.attachments?.map((a) => a.name)).toEqual(['first.txt']);
+    expect(reloadedThread.messages[1]!.meta?.costUsd).toBe(0.02);
+    expect(reloadedThread.messages.some((m) => m.text === 'Question 1 original')).toBe(false);
+    expect(reloadedThread.messages.some((m) => m.text === 'Question 2 edited')).toBe(false);
   });
 });

@@ -2149,6 +2149,67 @@ export class Store {
     });
   }
 
+  /**
+   * Truncates a side follow-up thread from `fromIndex` (inclusive), clears its CLI session id (since CLI
+   * sessions cannot be rewound), and inserts the edited user question and fresh streaming agent placeholder
+   * atomically. Returns `false` if the thread no longer exists.
+   */
+  replaceSideFollowUpFrom(
+    convId: string,
+    threadId: string,
+    fromIndex: number,
+    userMsg: SideFollowUpMessage,
+    agentMsg: SideFollowUpMessage,
+    agentName: string,
+    provider: Provider,
+    updatedAt: number,
+  ): boolean {
+    if (this.deleted.has(convId)) return false;
+    let saved = false;
+    transaction(this.db, () => {
+      if (!this.db.prepare('SELECT 1 FROM side_follow_up_threads WHERE id = ? AND conversation_id = ?').get(threadId, convId)) {
+        return;
+      }
+      this.db
+        .prepare('DELETE FROM side_follow_up_messages WHERE conversation_id = ? AND thread_id = ? AND seq >= ?')
+        .run(convId, threadId, fromIndex);
+      this.db
+        .prepare(
+          'UPDATE side_follow_up_threads SET agent_name = ?, provider = ?, session_id = NULL, updated_at = MAX(updated_at, ?) WHERE conversation_id = ? AND id = ?',
+        )
+        .run(agentName, provider, updatedAt, convId, threadId);
+      const insert = this.db.prepare(
+        `INSERT INTO side_follow_up_messages (
+           id, thread_id, conversation_id, seq, role, text, attachments_json, status, error, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const [offset, msg] of [
+        [0, userMsg],
+        [1, agentMsg],
+      ] as const) {
+        const m = msg.meta;
+        insert.run(
+          msg.id,
+          msg.threadId,
+          convId,
+          fromIndex + offset,
+          msg.role,
+          msg.text,
+          msg.attachments?.length ? JSON.stringify(msg.attachments) : null,
+          msg.status,
+          nul(msg.error),
+          msg.createdAt,
+          nul(m?.durationMs),
+          nul(m?.costUsd),
+          nul(m?.inputTokens),
+          nul(m?.outputTokens),
+        );
+      }
+      saved = true;
+    });
+    return saved;
+  }
+
   taskReceipt(request: TaskRequest) {
     return this.db
       .prepare('SELECT conversation_id AS conversationId, digest, queued FROM task_requests WHERE scope = ? AND request_id = ?')

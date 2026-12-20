@@ -3697,6 +3697,19 @@ export function createApp({
     return c.json({ ok: true, stopped });
   });
 
+  // Edit a user question in a private side follow-up thread and ask again from there.
+  app.put('/api/conversations/:id/side-follow-ups/:threadId/messages/:sideMessageId', async (c) => {
+    const b = await body<{ text?: unknown }>(c);
+    if (b.text !== undefined && typeof b.text !== 'string') throw new HttpError(400, t().sideFollowUpEmpty);
+    const res = await orchestrator.resendSideFollowUp(
+      c.req.param('id'),
+      c.req.param('threadId'),
+      c.req.param('sideMessageId'),
+      typeof b.text === 'string' ? b.text : '',
+    );
+    return c.json({ ok: true, ...res }, 202);
+  });
+
   // The message box's `/` menu: the skills of the agents a message can be for (`Orchestrator.skillMenu()`).
   app.get('/api/conversations/:id/skills', async (c) => c.json(await orchestrator.skillMenu(getConv(c.req.param('id')).id)));
 

@@ -6481,6 +6481,8 @@ export const zhTW = {
     stop: '停止',
     stopped: '已停止。',
     thinking: '思考中…',
+    resendNote: '重新傳送後，這段追問裡這則之後的內容會被刪除，並從這裡重新回答。',
+    busyNote: '正在回覆中，請先停止再重送。',
     readOnlyNote: '唯讀側邊追問',
     memberUnavailable: '這位成員已不在團隊中，僅可查看過往追問紀錄。',
     shareBadge: '私下追問',
