@@ -1072,10 +1072,15 @@ def wake_stamped_permission(member_perm: P.Permission, sender_unattended: Bool, 
   P.unattended_turn_permission(member_perm, sender_unattended, edit_allowed)
 
 # Whether opening a user-approved project plan/adjustment chat (`openPlannedChat()`) runs unattended
-# (`projectOpeningUnattended()` in src/shared/types.ts): FALSE for user-initiated plan starts, adjustment
-# acceptances, manual Start-now, and dependency releases after an attended upstream run; TRUE whenever
-# released by an unattended upstream run (`upstream_unattended == True{}`).
-def project_opening_unattended(upstream_unattended: Bool) -> Bool:
-  upstream_unattended
+# (`projectOpeningUnattended()` in src/shared/types.ts): FALSE whenever started directly by the user
+# (`by_user == True{}`, e.g. Start now) or when no upstream dependency ran unattended; TRUE whenever
+# released automatically (`by_user == False{}`) with durable unattended taint from any upstream dependency
+# (`any_dep_unattended == True{}`), including multi-dependency fan-in and startup retries.
+def project_opening_unattended(by_user: Bool, any_dep_unattended: Bool) -> Bool:
+  match by_user:
+    case True{}:
+      False{}
+    case False{}:
+      any_dep_unattended
 
 

@@ -5832,11 +5832,33 @@ def Laws.project_wake_still_budget_autonomous(a, u, r, f):
 def Laws.interactive_project_wake_preserves_permission():
   {==}
 
+def Laws.unattended_implies_autonomous_budget(a, u, r, f, pw):
+  match a u r f pw:
+    case True{} _ _ _ _:
+      {==}
+    case False{} True{} _ _ _:
+      {==}
+    case False{} False{} True{} _ _:
+      {==}
+    case False{} False{} False{} True{} _:
+      {==}
+    case False{} False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{} False{}:
+      {==}
+
 def Laws.unattended_release_keeps_project_opening_unattended():
   {==}
 
-def Laws.attended_project_opening_not_unattended():
+def Laws.user_start_now_clears_project_opening_unattended(dep):
   {==}
+
+def Laws.attended_project_opening_not_unattended(by_user):
+  match by_user:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
 
 def Laws.hook_non_loopback_always_denied(f):
   {==}

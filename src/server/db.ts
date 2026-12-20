@@ -1098,6 +1098,11 @@ const MIGRATIONS: string[] = [
   // task whose automatic start failed surfaces in the board and For me to handle with a retry action instead of silently stalling.
   `ALTER TABLE task_openings ADD COLUMN last_error TEXT;
   ALTER TABLE task_openings ADD COLUMN failed_at INTEGER;`,
+  // 86: durable unattended provenance on held `task_openings` rows so multi-dependency fan-in,
+  //     startup `releaseAllOpenings()` retries, and mid-release restarts never drop unattended taint
+  //     when an unattended upstream dependency settles before the opening is delivered.
+  `ALTER TABLE task_openings ADD COLUMN unattended_source TEXT;
+  ALTER TABLE task_openings ADD COLUMN refuse_approvals INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 /**

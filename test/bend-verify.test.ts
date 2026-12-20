@@ -5840,11 +5840,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               ).toBe(isUnattendedRun(runFlags));
             }
 
-    for (const upstreamUnattended of bools) {
-      expect(proj.project_opening_unattended!(upstreamUnattended), JSON.stringify({ upstreamUnattended })).toBe(
-        projectOpeningUnattended(upstreamUnattended),
-      );
-    }
+    for (const byUser of bools)
+      for (const anyDepUnattended of bools) {
+        expect(proj.project_opening_unattended!(byUser, anyDepUnattended), JSON.stringify({ byUser, anyDepUnattended })).toBe(
+          projectOpeningUnattended(byUser, anyDepUnattended),
+        );
+      }
 
     for (const unattended of bools)
       for (const forcedReadOnly of bools)

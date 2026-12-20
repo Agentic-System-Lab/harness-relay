@@ -427,7 +427,7 @@ def is_unattended_run(
   Bool.or(unattended, Bool.or(refuse_approvals, Bool.or(auto_fix, Bool.and(autonomous, Bool.not(project_wake)))))
 
 # Whether conversation-wide `conv.allowRules` may auto-approve a request (`allowRuleApplies()` in src/shared/types.ts):
-# NEVER applies during unattended/autonomous turns (`unattended == True{}`) OR forced read-only turns
+# NEVER applies during unattended turns (`unattended == True{}`) OR forced read-only turns
 # (`forced_read_only == True{}`), even if the member inherits conv rules.
 def allow_rule_applies(unattended: Bool, forced_read_only: Bool, conv_perm: Permission, member_perm: MemberPerm) -> Bool:
   match unattended forced_read_only:

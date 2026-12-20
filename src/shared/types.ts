@@ -231,12 +231,13 @@ export function isUnattendedRun(run: {
 
 /**
  * Whether a user-approved project plan/adjustment opening (`openPlannedChat()`) must run unattended:
- * FALSE for user-initiated plan starts, adjustment acceptances, manual Start-now, and dependency releases
- * after an attended upstream run; TRUE whenever released by an unattended upstream run.
+ * - FALSE whenever started explicitly by the user (`byUser === true`, e.g. Start now).
+ * - Otherwise TRUE whenever any upstream dependency settled via an unattended run (`anyDepUnattended === true`),
+ *   persisted durably on `task_openings` across multi-dependency fan-in and server restarts.
  * Mirrors `project_opening_unattended` in `bend/projects.bend`.
  */
-export function projectOpeningUnattended(upstreamUnattended: boolean): boolean {
-  return upstreamUnattended;
+export function projectOpeningUnattended(byUser: boolean, anyDepUnattended: boolean): boolean {
+  return !byUser && anyDepUnattended;
 }
 
 /**

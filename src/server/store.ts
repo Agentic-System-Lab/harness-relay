@@ -4196,6 +4196,24 @@ export class Store {
   }
 
   /**
+   * Durably taints any pending `task_openings` rows in `groupId` that depend on `depConvId` with
+   * unattended provenance, preserving the earliest `unattended_source` and OR-ing `refuse_approvals`.
+   */
+  taintTaskOpeningsDependingOn(groupId: string, depConvId: string, taint: { unattended: string; refuseApprovals?: boolean }): void {
+    this.db
+      .prepare(
+        `UPDATE task_openings
+            SET unattended_source = COALESCE(unattended_source, ?),
+                refuse_approvals = MAX(refuse_approvals, ?)
+          WHERE group_id = ?
+            AND conversation_id IN (
+              SELECT conversation_id FROM task_dependencies WHERE group_id = ? AND depends_on = ?
+            )`,
+      )
+      .run(taint.unattended, taint.refuseApprovals ? 1 : 0, groupId, groupId, depConvId);
+  }
+
+  /**
    * The first messages a project's chats wait with, the oldest first (`holdTaskOpening()`), each with the language it
    * was planned in (`lang`, when known), which its sending speaks whatever started it.
    */
@@ -4206,10 +4224,12 @@ export class Store {
     lang?: Lang;
     lastError?: string;
     failedAt?: number;
+    unattended?: string;
+    refuseApprovals?: boolean;
   }[] {
     const rows = this.db
       .prepare(
-        'SELECT conversation_id, message, suggested, lang, last_error, failed_at FROM task_openings WHERE group_id = ? ORDER BY created_at, conversation_id',
+        'SELECT conversation_id, message, suggested, lang, last_error, failed_at, unattended_source, refuse_approvals FROM task_openings WHERE group_id = ? ORDER BY created_at, conversation_id',
       )
       .all(groupId) as {
       conversation_id: string;
@@ -4218,6 +4238,8 @@ export class Store {
       lang: string | null;
       last_error: string | null;
       failed_at: number | null;
+      unattended_source: string | null;
+      refuse_approvals: number;
     }[];
     return rows
       .filter((r) => !this.deleted.has(r.conversation_id))
@@ -4228,19 +4250,29 @@ export class Store {
         ...(r.lang === 'en' || r.lang === 'zh-TW' ? { lang: r.lang } : {}),
         ...(r.last_error ? { lastError: r.last_error } : {}),
         ...(r.failed_at !== null ? { failedAt: r.failed_at } : {}),
+        ...(r.unattended_source ? { unattended: r.unattended_source } : {}),
+        ...(r.refuse_approvals ? { refuseApprovals: true } : {}),
       }));
   }
 
   /** A single chat's pending held opening, if any. */
-  taskOpening(
-    convId: string,
-  ):
-    | { groupId: string; convId: string; message: string; suggested: boolean; lang?: Lang; lastError?: string; failedAt?: number }
+  taskOpening(convId: string):
+    | {
+        groupId: string;
+        convId: string;
+        message: string;
+        suggested: boolean;
+        lang?: Lang;
+        lastError?: string;
+        failedAt?: number;
+        unattended?: string;
+        refuseApprovals?: boolean;
+      }
     | undefined {
     if (this.deleted.has(convId)) return undefined;
     const r = this.db
       .prepare(
-        'SELECT group_id, conversation_id, message, suggested, lang, last_error, failed_at FROM task_openings WHERE conversation_id = ?',
+        'SELECT group_id, conversation_id, message, suggested, lang, last_error, failed_at, unattended_source, refuse_approvals FROM task_openings WHERE conversation_id = ?',
       )
       .get(convId) as
       | {
@@ -4251,6 +4283,8 @@ export class Store {
           lang: string | null;
           last_error: string | null;
           failed_at: number | null;
+          unattended_source: string | null;
+          refuse_approvals: number;
         }
       | undefined;
     if (!r) return undefined;
@@ -4262,6 +4296,8 @@ export class Store {
       ...(r.lang === 'en' || r.lang === 'zh-TW' ? { lang: r.lang } : {}),
       ...(r.last_error ? { lastError: r.last_error } : {}),
       ...(r.failed_at !== null ? { failedAt: r.failed_at } : {}),
+      ...(r.unattended_source ? { unattended: r.unattended_source } : {}),
+      ...(r.refuse_approvals ? { refuseApprovals: true } : {}),
     };
   }
 

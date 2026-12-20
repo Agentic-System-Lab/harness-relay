@@ -1002,6 +1002,214 @@ describe('Gap 4: Autonomous budget vs. unattended boundary, rolling 24h non-repl
     expect(store.get(downstream.id)!.messages.find((m) => m.author.kind === 'agent')?.autonomous).toBe(true);
   });
 
+  it('keeps unattended provenance and refuseApprovals across suggested=false openings, multi-dep fan-in, startup releaseAllOpenings, crash recovery, silent unattended jobs, and clears on Start now', async () => {
+    settings.setDefaultCwd(project);
+
+    // 1. Multi-dependency fan-in + suggested: false + approvals: 'deny':
+    //    CronA (unattended, deny) finishes first -> taints Downstream (suggested=false, full).
+    //    Then AttendedB finishes interactively -> releases Downstream, which MUST run at 'edit',
+    //    auto-refuse approval requests (refuseApprovals preserved), and NOT call noteHumanInteraction.
+    const gFan = randomUUID();
+    store.createGroup({ id: gFan, name: 'FanInProj' });
+    store.setTaskGroup(gFan, true, 'Fan-in test', Date.now(), { permission: 'full', review: 'auto' });
+
+    const cronA = makeConv({ permission: 'full' });
+    cronA.title = 'CronA';
+    cronA.schedule = baseSchedule({ text: 'CronA work', approvals: 'deny' });
+    store.saveMeta(cronA);
+    store.saveSchedule(cronA);
+    store.moveToGroup(cronA.id, gFan);
+
+    const attendedB = makeConv({ permission: 'full' });
+    attendedB.title = 'AttendedB';
+    store.saveMeta(attendedB);
+    store.moveToGroup(attendedB.id, gFan);
+
+    const fanChild = makeConv({ permission: 'full', autoTeam: false });
+    fanChild.title = 'FanChild';
+    fanChild.schedule = baseSchedule({ enabled: false, idleRuns: 10 });
+    store.saveMeta(fanChild);
+    store.saveSchedule(fanChild);
+    store.moveToGroup(fanChild.id, gFan);
+    store.setTaskDepends(fanChild.id, gFan, [cronA.id, attendedB.id]);
+    // User-reviewed / waitForDepends opening has suggested = false!
+    store.holdTaskOpening(gFan, fanChild.id, 'FanChild work', false, 'en');
+
+    const fanPerms: Record<string, Permission[]> = {};
+    let fanApproval: { allow: boolean; note?: string } | undefined;
+    fake.inTurn = async (_name, opts) => {
+      for (const key of ['CronA work', 'AttendedB work', 'FanChild work', 'StartupChild work', 'ManualStart work']) {
+        if (opts.prompt.includes(key)) (fanPerms[key] ??= []).push(opts.permission);
+      }
+      if (opts.prompt.includes('FanChild work') && opts.requestApproval) {
+        fanApproval = await opts.requestApproval({ kind: 'command', command: 'rm -rf /tmp/x', detail: 'rm -rf /tmp/x' });
+      }
+    };
+    fake.reply = () => 'Done';
+
+    // CronA finishes first while AttendedB is still unfinished -> taints FanChild durably without releasing yet.
+    expect((await withLang('en', () => orchestrator.sendScheduled(cronA.id))).result).toBe('sent');
+    await finish(cronA.id);
+    expect(store.taskOpening(fanChild.id)).toMatchObject({ unattended: cronA.id, refuseApprovals: true });
+
+    // Now AttendedB finishes interactively -> releases FanChild using the durable taint.
+    await withLang('en', () => orchestrator.send(attendedB.id, 'AttendedB work'));
+    await finish(attendedB.id);
+    await vi.waitFor(() =>
+      expect(store.get(fanChild.id)!.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true),
+    );
+    await finish(fanChild.id);
+
+    expect(fanPerms['CronA work']).toEqual(['edit']);
+    expect(fanPerms['AttendedB work']).toEqual(['full']);
+    expect(fanPerms['FanChild work']).toEqual(['edit']);
+    expect(fanApproval?.allow).toBe(false);
+    // noteHumanInteraction MUST NOT reset idleRuns on an unattended suggested=false opening!
+    expect(store.get(fanChild.id)!.schedule?.idleRuns).toBe(10);
+
+    // 2. Startup releaseAllOpenings() retries a failed/pending tainted opening -> MUST stay clamped & unattended.
+    const gStart = randomUUID();
+    store.createGroup({ id: gStart, name: 'StartupTaintProj' });
+    store.setTaskGroup(gStart, true, 'Startup taint', Date.now(), { permission: 'full', review: 'auto' });
+    const doneDep = makeConv({ permission: 'full' });
+    addAgentReply(doneDep, { autonomous: true });
+    store.moveToGroup(doneDep.id, gStart);
+    const startupChild = makeConv({ permission: 'full', autoTeam: false });
+    store.moveToGroup(startupChild.id, gStart);
+    store.setTaskDepends(startupChild.id, gStart, [doneDep.id]);
+    store.holdTaskOpening(gStart, startupChild.id, 'StartupChild work', false, 'en');
+    store.taintTaskOpeningsDependingOn(gStart, doneDep.id, { unattended: doneDep.id, refuseApprovals: true });
+    store.recordTaskOpeningError(startupChild.id, 'transient failure');
+
+    orchestrator.releaseAllOpenings();
+    await vi.waitFor(() =>
+      expect(store.get(startupChild.id)!.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true),
+    );
+    await finish(startupChild.id);
+    expect(fanPerms['StartupChild work']).toEqual(['edit']);
+
+    // 3. Explicit user Start now (openTaskNow) on a tainted opening clears unattended and runs at 'full'.
+    const gManual = randomUUID();
+    store.createGroup({ id: gManual, name: 'ManualStartProj' });
+    store.setTaskGroup(gManual, true, 'Manual start', Date.now(), { permission: 'full', review: 'auto' });
+    const manualDep = makeConv({ permission: 'full' });
+    store.moveToGroup(manualDep.id, gManual);
+    const manualChild = makeConv({ permission: 'full', autoTeam: false });
+    store.moveToGroup(manualChild.id, gManual);
+    store.setTaskDepends(manualChild.id, gManual, [manualDep.id]);
+    store.holdTaskOpening(gManual, manualChild.id, 'ManualStart work', true, 'en');
+    store.taintTaskOpeningsDependingOn(gManual, manualDep.id, { unattended: manualDep.id, refuseApprovals: true });
+
+    await withLang('en', () => orchestrator.openTaskNow(manualChild.id));
+    await finish(manualChild.id);
+    expect(fanPerms['ManualStart work']).toEqual(['full']);
+    expect(store.get(manualChild.id)!.messages.find((m) => m.author.kind === 'agent')?.autonomous).toBeUndefined();
+
+    // 4. Crash during checks/lead_review after clearCheckpoint (resume: null, only unattendedEnd persisted):
+    //    recoverRun() MUST still propagate unattended taint to dependent task_openings!
+    const gCrash = randomUUID();
+    store.createGroup({ id: gCrash, name: 'CrashTaintProj' });
+    store.setTaskGroup(gCrash, true, 'Crash taint', Date.now(), { permission: 'full', review: 'auto' });
+    const crashedDep = makeConv({ permission: 'full' });
+    addAgentReply(crashedDep, { autonomous: true });
+    store.moveToGroup(crashedDep.id, gCrash);
+    const crashedChild = makeConv({ permission: 'full', autoTeam: false });
+    store.moveToGroup(crashedChild.id, gCrash);
+    store.setTaskDepends(crashedChild.id, gCrash, [crashedDep.id]);
+    store.holdTaskOpening(gCrash, crashedChild.id, 'Post-crash child', true, 'en');
+    const crashedRun = store.durable.createRun({
+      conversationId: crashedDep.id,
+      origin: 'schedule',
+      phase: 'checks',
+      checkpoint: { unattendedEnd: { unattended: crashedDep.id, refuseApprovals: true }, lang: 'en' },
+    });
+    await (orchestrator as unknown as { recoverRun: (id: string) => Promise<unknown> }).recoverRun(crashedRun.id);
+    await vi.waitFor(() =>
+      expect(store.get(crashedChild.id)!.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true),
+    );
+    await finish(crashedChild.id);
+    expect(store.get(crashedChild.id)!.messages.find((m) => m.author.kind === 'agent')?.autonomous).toBe(true);
+
+    // 5. Silent unattended background job completing (`jobEnded()` with wake=false) propagates unattended taint
+    //    when settling an upstream dependency and releasing a dependent opening!
+    const gJob = randomUUID();
+    store.createGroup({ id: gJob, name: 'JobTaintProj' });
+    store.setTaskGroup(gJob, true, 'Job taint', Date.now(), { permission: 'full', review: 'auto' });
+    const jobDep = makeConv({ permission: 'full' });
+    addAgentReply(jobDep, { autonomous: true });
+    store.moveToGroup(jobDep.id, gJob);
+    const jobChild = makeConv({ permission: 'full', autoTeam: false });
+    store.moveToGroup(jobChild.id, gJob);
+    store.setTaskDepends(jobChild.id, gJob, [jobDep.id]);
+    store.holdTaskOpening(gJob, jobChild.id, 'Post-job child', false, 'en');
+    (orchestrator as unknown as { jobEnded: (job: unknown) => void }).jobEnded({
+      id: 'j-silent',
+      convId: jobDep.id,
+      messageId: jobDep.messages[0]!.id,
+      unattended: true,
+      automation: jobDep.id,
+      part: { type: 'job', id: 'j-silent', name: 'build', status: 'done', wake: false, startedAt: Date.now() },
+      tail: '',
+    });
+    await vi.waitFor(() =>
+      expect(store.get(jobChild.id)!.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true),
+    );
+    await finish(jobChild.id);
+    expect(store.get(jobChild.id)!.messages.find((m) => m.author.kind === 'agent')?.autonomous).toBe(true);
+  });
+
+  it('allows manual Explore click and clears explicit budget hand-back on interactive project-planned chats even when autonomous safety budget is full', async () => {
+    settings.setDefaultCwd(project);
+    settings.setLimits({ autonomousBudgetUsd: 1 });
+    try {
+      // Exhaust autonomous budget on an interactive project-planned chat's conversation? No, test clearBudgetHandBack:
+      const g = randomUUID();
+      store.createGroup({ id: g, name: 'BudgetClearProj' });
+      store.setTaskGroup(g, true, 'Budget clear', Date.now(), { permission: 'full', budget: { maxCostUsd: 0.5 } });
+      const projChat = makeConv({ permission: 'full' });
+      projChat.budget = { maxCostUsd: 0.5 };
+      store.saveMeta(projChat);
+      store.moveToGroup(projChat.id, g);
+      // Opening message has openingSource: 'project' (suggested: true), interactive reply spent $0.60,
+      // and a separate autonomous reply in the same chat spent $1.50 (above $1 autonomous fallback).
+      projChat.messages.push({
+        id: randomUUID(),
+        author: { kind: 'user' },
+        createdAt: Date.now() - 20_000,
+        status: 'done',
+        parts: [{ type: 'text', text: 'Plan opening' }],
+        suggested: true,
+        openingSource: 'project',
+      });
+      store.saveMessage(projChat.id, projChat.messages[0]!, true);
+      addAgentReply(projChat, { costUsd: 0.6 });
+      // Hand back on explicit budget
+      orchestrator.systemNote(projChat, 'Budget reached', [], 'budget');
+      expect(handBackReason(projChat.messages)).toBe('budget');
+      // Raise explicit budgets above $0.60 -> clearBudgetHandBack MUST clear it for this interactive project chat!
+      projChat.budget = { maxCostUsd: 5 };
+      store.saveMeta(projChat);
+      store.setTaskGroup(g, true, 'Budget clear', Date.now(), { permission: 'full', budget: { maxCostUsd: 5 } });
+      orchestrator.clearBudgetHandBack(projChat);
+      expect(handBackReason(projChat.messages)).toBeUndefined();
+
+      // Manual Explore click (auto=false, by=undefined) MUST NOT be rejected by autonomous preBudgetHit.
+      const exploreConv = makeConv({ permission: 'read-only' });
+      addAgentReply(exploreConv, { costUsd: 2, autonomous: true });
+      fake.reply = () => 'Explored interactively';
+      await expect(
+        withLang('en', () =>
+          orchestrator.send(exploreConv.id, 'Explore this manually', undefined, false, undefined, {
+            openingSource: 'exploration',
+          }),
+        ),
+      ).resolves.toMatchObject({ queued: false });
+      await finish(exploreConv.id);
+    } finally {
+      settings.setLimits({ autonomousBudgetUsd: null });
+    }
+  });
+
   it('enforces rolling 24h window for schedules, excludes human spend from non-scheduled autonomous budget, and never lets explicit caps displace the safety net', async () => {
     const now = Date.now();
     // 1. Long-running health brief: $25 spent 48 hours ago does NOT freeze today's scheduled run

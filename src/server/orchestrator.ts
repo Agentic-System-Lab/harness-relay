@@ -3069,7 +3069,11 @@ export class Orchestrator {
     if (!job.part.wake || (job.part.status === 'stopped' && job.stopReason)) {
       woke('off');
       const replying = this.runs.has(conv.id) || this.claims.has(conv.id);
-      if (jobEndChecksTask(replying, this.jobs.running(conv.id).length, false)) this.taskRunEnded(conv);
+      const jobUnattended =
+        job.automation || job.unattended
+          ? { unattended: job.automation ?? conv.id, ...(job.unattended ? { refuseApprovals: true } : {}) }
+          : undefined;
+      if (jobEndChecksTask(replying, this.jobs.running(conv.id).length, false)) this.taskRunEnded(conv, jobUnattended);
       return;
     }
     const limit = this.jobs.limits.jobWakesInARow;
@@ -4269,9 +4273,7 @@ export class Orchestrator {
     // User-approved project plan/adjustment openings (`openPlannedChat()`) are interactive project work unless
     // released by an unattended upstream run; any other `by: 'relay'` call (e.g. `autoExplore`) fails closed as autonomous.
     const isProjectPlanOpening = Boolean(projectOpening && this.store.taskGroupOf(convId));
-    const autonomousSend = Boolean(
-      unattended || refuseApprovals || openingSource === 'exploration' || (by === 'relay' && !isProjectPlanOpening),
-    );
+    const autonomousSend = Boolean(unattended || refuseApprovals || (by === 'relay' && !isProjectPlanOpening));
     // Soft budget hierarchy check before any side effect (stopping a run, posting or queuing a message).
     const preBudgetHit = this.checkBudgetHit(found, {
       ...(unattended ? { scheduleSourceId: unattended } : {}),
@@ -4542,6 +4544,7 @@ export class Orchestrator {
     run.autonomous = undefined;
     run.projectWake = undefined;
     run.reviewed = undefined;
+    this.store.durable.patchCheckpoint(run.durableRunId, { unattendedEnd: null });
     this.noteHumanInteraction(conv);
     return true;
   }
@@ -6203,9 +6206,11 @@ export class Orchestrator {
     // is theirs, and the plan's first message is never sent into the conversation under way (`sendOpening()` forgets
     // it). One the user applies or starts by hand goes as asked (refused while the chat is busy).
     if (held && this.userWroteIn(id)) return;
-    const propagateUnattended = !act && projectOpeningUnattended(Boolean(unattended));
+    const propagateUnattended = projectOpeningUnattended(Boolean(act), Boolean(unattended));
     await this.send(id, message, undefined, false, receipt, {
-      openingSource: suggested ? 'project' : undefined,
+      // Mark unattended openings with `openingSource: 'project'` even when `suggested` was false so
+      // `byUser(own)` is false, preserving `run.refuseApprovals` and never calling `noteHumanInteraction()`.
+      openingSource: suggested || propagateUnattended ? 'project' : undefined,
       followUp: 'team',
       // Harness Relay's own as its tasks let it go; the user's act on their Start now (`act`). Either way it goes only to
       // a chat they never wrote in (above).
@@ -8049,6 +8054,10 @@ export class Orchestrator {
       // What the run's record holds is written before the run is registered: one that cannot be written leaves no run
       // (the record ends below, its signal given back), never one registered that nothing ends.
       // A tracking schedule's message goes out now (or one that waited in the queue): its time is in flight.
+      // Persist unattended provenance on the durable checkpoint immediately at run start (and clear on human arrival)
+      // so a crash after `clearCheckpoint()` during `checks` or `lead_review` still propagates unattended taint.
+      const initialUnattendedEnd = this.unattendedProvenance(conv, run);
+      if (initialUnattendedEnd) this.store.durable.patchCheckpoint(runId, { unattendedEnd: initialUnattendedEnd });
       this.markInFlight(tracking, runId);
       if (preDecision && run.usageQuestionId) this.recordDecision(conv, run.usageQuestionId, preDecision);
       this.runs.set(convId, run);
@@ -10609,6 +10618,10 @@ export class Orchestrator {
     if (this.store.get(conv.id) !== conv) return;
     const group = this.store.taskGroupOf(conv.id);
     if (!group) return;
+    // Persist unattended taint onto every dependent held opening immediately, before checking whether other
+    // dependencies still hold it or whether this task enters review/unshared/release, so multi-dependency
+    // fan-in and startup `releaseAllOpenings()` never lose unattended provenance.
+    if (unattendedFrom) this.store.taintTaskOpeningsDependingOn(group.id, conv.id, unattendedFrom);
     // Not one the user started by writing in it: it waits for nothing (`taskBoard()`).
     const waiting = this.store
       .taskThreads(group.id)
@@ -10792,7 +10805,14 @@ export class Orchestrator {
         else if (
           openingAutoGoes(this.waitsForDepends(groupId, opening.convId), Boolean(opening.lastError), Boolean(opts?.retryFailed), false)
         ) {
-          void this.sendOpening(groupId, opening, undefined, opts?.unattended).catch((err: unknown) =>
+          const taint =
+            opening.unattended || opening.refuseApprovals || opts?.unattended
+              ? {
+                  unattended: opening.unattended ?? opts?.unattended?.unattended ?? opening.convId,
+                  ...(opening.refuseApprovals || opts?.unattended?.refuseApprovals ? { refuseApprovals: true } : {}),
+                }
+              : undefined;
+          void this.sendOpening(groupId, opening, undefined, taint).catch((err: unknown) =>
             console.warn('[orchestrator] could not start a task that waited:', (err as Error).message),
           );
         }
@@ -12143,6 +12163,7 @@ export class Orchestrator {
       run.projectWake = undefined;
       // What the lead agent approved before it is reviewed again in its light ("Approve for me").
       run.reviewed = undefined;
+      this.store.durable.patchCheckpoint(run.durableRunId, { unattendedEnd: null });
     }
     // A tracking schedule's message that waited in the queue joins this run: the goal is reported on at the run's end
     // (`trackedRunEnded()`), but the run stays the one it was (the user's, say), carried on after a restart where its
@@ -12468,7 +12489,7 @@ export class Orchestrator {
     }
     const budgetHit = this.checkBudgetHit(conv, {
       scheduleSourceId: cp.resume?.unattended,
-      autonomous: Boolean(cp.resume?.autonomous || cp.resume?.unattended || cp.resume?.refuseApprovals || cp.resume?.autoFix),
+      autonomous: cp.resume ? isAutonomousBudgetRun(cp.resume) : false,
     });
     if (budgetHit) {
       durable.transition(runId, 'aborted', { detail: { reason: 'budget', scope: budgetHit.scope, metric: budgetHit.metric } });
@@ -12644,7 +12665,12 @@ export class Orchestrator {
     if (this.makeUpStepFor(conv, timer) !== 'take') return false;
     const budgetHit = this.checkBudgetHit(conv, {
       scheduleSourceId: typeof timer.payload.unattended === 'string' ? timer.payload.unattended : undefined,
-      autonomous: Boolean(timer.payload.autonomous || timer.payload.unattended || timer.payload.refuseApprovals),
+      autonomous: isAutonomousBudgetRun({
+        autonomous: timer.payload.autonomous === true,
+        unattended: typeof timer.payload.unattended === 'string',
+        refuseApprovals: timer.payload.refuseApprovals === true,
+        projectWake: timer.payload.projectWake === true,
+      }),
     });
     if (budgetHit) {
       this.handleBudgetExceeded(conv, budgetHit);
@@ -14953,7 +14979,13 @@ export class Orchestrator {
     if (handBackReason(conv.messages) !== 'budget') return;
     const scheduleSourceId = this.scheduleSourceFor(conv);
     const lastUser = conv.messages.findLast((m) => m.author.kind === 'user');
-    const autonomous = Boolean(conv.schedule || scheduleSourceId || (lastUser && relayMade(lastUser)));
+    const lastAgent = conv.messages.findLast((m) => m.author.kind === 'agent');
+    const autonomous = Boolean(
+      conv.schedule ||
+      scheduleSourceId ||
+      lastAgent?.autonomous ||
+      (lastUser && relayMade(lastUser) && lastUser.openingSource !== 'project'),
+    );
     if (this.checkBudgetHit(conv, { scheduleSourceId, autonomous })) return;
     this.settleHandBack(conv, 'budget');
   }
