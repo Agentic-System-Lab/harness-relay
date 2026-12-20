@@ -4,7 +4,7 @@ import { HttpError } from './errors';
 import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
 import { closesLoop, keptDepends } from '../shared/taskDepends';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
-import { adjustmentTarget, ADJUSTMENT_MESSAGES, type AdjustmentBoard } from './projectAdjustments';
+import { adjustmentTarget, ADJUSTMENT_MESSAGES, canTargetAdjustmentMessage, type AdjustmentBoard } from './projectAdjustments';
 import type { AttachmentData, AttachmentPart, FolderFileData } from './attachments';
 import type {
   AgentConfig,
@@ -3492,18 +3492,63 @@ export class Store {
     return out;
   }
 
+  /** Highest unread named incoming agent message `seq` per target thread in `groupId`. */
+  unreadAgentWakeSeqByThread(groupId: string): Record<string, number> {
+    const rows = this.db
+      .prepare(
+        `SELECT m.to_conversation_id AS id, MAX(m.seq) AS maxSeq
+         FROM task_messages m
+         JOIN conversations c ON c.id = m.to_conversation_id AND c.group_id = m.group_id
+         WHERE m.group_id = ?
+           AND m.to_user = 0
+           AND m.held IS NULL
+           AND m.from_conversation_id IS NOT NULL
+           AND m.seq > COALESCE(c.task_read_seq, 0)
+         GROUP BY m.to_conversation_id`,
+      )
+      .all(groupId) as { id: string; maxSeq: number }[];
+    return Object.fromEntries(rows.filter((r) => !this.deleted.has(r.id)).map((r) => [r.id, r.maxSeq]));
+  }
+
+  /** Whether `groupId` has any unhandled user-directed project messages (`to_user = 1 AND handled_at IS NULL`). */
+  hasPendingUserMessages(groupId: string): boolean {
+    return Boolean(
+      this.db.prepare('SELECT 1 FROM task_messages WHERE group_id = ? AND to_user = 1 AND handled_at IS NULL LIMIT 1').get(groupId),
+    );
+  }
+
+  /** Whether any thread in `threads` has a pending schedule proposal waiting for the user on the board. */
+  hasPendingScheduleProposals(threads: readonly TaskThread[]): boolean {
+    return this.taskScheduleProposals(threads).length > 0;
+  }
+
   /** The lead reviews recent board activity without loading the full user inbox, goal files or chat histories. */
   adjustmentBoard(id: string): AdjustmentBoard | undefined {
     const group = this.getGroup(id);
     if (!group?.task) return undefined;
+    const threads = this.taskThreads(id);
+    const openReplyWaits: { from: string; to: string }[] = [];
+    for (const [from, targets] of this.openReplyWaitGraph(id, false)) {
+      for (const to of targets) openReplyWaits.push({ from, to });
+    }
+    const handedBackThreads: string[] = [];
+    for (const th of threads) {
+      const conv = this.get(th.id);
+      if (conv && handBackReason(conv.messages)) handedBackThreads.push(th.id);
+    }
+    const unreadAgentWakeSeq = this.unreadAgentWakeSeqByThread(id);
     return {
       groupId: id,
       name: group.name,
       goal: group.task.goal,
       since: group.task.since,
       cards: this.taskCards(id),
-      threads: this.taskThreads(id),
+      threads,
       messages: this.taskMessages(id, ADJUSTMENT_MESSAGES),
+      links: this.taskLinks(id, threads),
+      ...(openReplyWaits.length ? { openReplyWaits } : {}),
+      ...(handedBackThreads.length ? { handedBackThreads } : {}),
+      ...(Object.keys(unreadAgentWakeSeq).length ? { unreadAgentWakeSeq } : {}),
     };
   }
 
@@ -3583,6 +3628,19 @@ export class Store {
             )
             .run(Date.now(), id, id, item.cardId);
           if (!result.changes) throw changed();
+        }
+        if (item.kind === 'message') {
+          const target = board.threads.find((th) => th.id === item.threadId);
+          const isHandedBack = Boolean(board.handedBackThreads?.includes(item.threadId));
+          const hasUnreadAgentWake = Boolean(board.unreadAgentWakeSeq?.[item.threadId]);
+          if (
+            !target ||
+            !canTargetAdjustmentMessage(true, target.role === 'discovery', Boolean(target.held), isHandedBack, hasUnreadAgentWake)
+          ) {
+            throw changed();
+          }
+          // User explicitly selected and applied this nudge: recorded as a user-originated named board message.
+          this.insertTaskMessageRow(id, { to: { threadId: target.id, title: target.title }, text: item.message }, Date.now());
         }
       }
       this.insertPlannedChats(id, chats, additions);
@@ -4029,6 +4087,28 @@ export class Store {
     >,
     now = Date.now(),
   ): TaskMessage {
+    return transaction(this.db, () => this.insertTaskMessageRow(groupId, m, now));
+  }
+
+  /** Inserts a single `task_messages` row inside the caller's active transaction (must not nest `transaction()`). */
+  private insertTaskMessageRow(
+    groupId: string,
+    m: Pick<
+      TaskMessage,
+      | 'from'
+      | 'fromPermission'
+      | 'fromUnattended'
+      | 'fromRefuseApprovals'
+      | 'to'
+      | 'toUser'
+      | 'text'
+      | 'handoff'
+      | 'expectReply'
+      | 'replyCycle'
+      | 'held'
+    >,
+    now = Date.now(),
+  ): TaskMessage {
     const id = randomUUID();
     const hold = m.from && !m.toUser ? (m.held ? HELD_REVIEW : this.sending.has(m.from.threadId) ? HELD_SENDING : null) : null;
     const held = hold !== null;
@@ -4042,41 +4122,39 @@ export class Store {
     const fromRefuseApprovals = m.from && m.fromRefuseApprovals ? 1 : 0;
     const expectReply = m.from && m.to && !m.toUser && m.expectReply && !m.replyCycle ? 1 : 0;
     const replyCycle = m.from && m.to && !m.toUser && m.replyCycle ? 1 : 0;
-    return transaction(this.db, () => {
-      this.db
-        .prepare(
-          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, text, handoff, expect_reply, reply_cycle, reply_resolved_at, created_at, history_order, held)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
-        )
-        .run(
-          id,
-          groupId,
-          nul(m.from?.threadId),
-          nul(m.from?.title),
-          nul(m.from?.name),
-          nul(fromPermission),
-          nul(fromUnattended),
-          fromRefuseApprovals,
-          nul(m.to?.threadId),
-          nul(m.to?.title),
-          m.toUser ? 1 : 0,
-          m.text,
-          handoffJson,
-          expectReply,
-          replyCycle,
-          now,
-          // Held: out of the history (and its cap) until it goes out (`releaseTaskMessages()`), as requests until handled.
-          m.toUser || held ? null : this.nextTaskHistoryOrder(groupId),
-          hold,
-        );
-      // Delivering a named-thread message from `from` to `to` answers any open `expect-reply` request `to` sent `from`.
-      if (!m.toUser && !held && m.from && m.to) {
-        this.markExpectRepliesResolved(groupId, m.to.threadId, m.from.threadId, now);
-      }
-      const sent = messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
-      if (!m.toUser && !held) this.trimTaskHistory(groupId);
-      return sent;
-    });
+    this.db
+      .prepare(
+        `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, text, handoff, expect_reply, reply_cycle, reply_resolved_at, created_at, history_order, held)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        groupId,
+        nul(m.from?.threadId),
+        nul(m.from?.title),
+        nul(m.from?.name),
+        nul(fromPermission),
+        nul(fromUnattended),
+        fromRefuseApprovals,
+        nul(m.to?.threadId),
+        nul(m.to?.title),
+        m.toUser ? 1 : 0,
+        m.text,
+        handoffJson,
+        expectReply,
+        replyCycle,
+        now,
+        // Held: out of the history (and its cap) until it goes out (`releaseTaskMessages()`), as requests until handled.
+        m.toUser || held ? null : this.nextTaskHistoryOrder(groupId),
+        hold,
+      );
+    // Delivering a named-thread message from `from` to `to` answers any open `expect-reply` request `to` sent `from`.
+    if (!m.toUser && !held && m.from && m.to) {
+      this.markExpectRepliesResolved(groupId, m.to.threadId, m.from.threadId, now);
+    }
+    const sent = messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
+    if (!m.toUser && !held) this.trimTaskHistory(groupId);
+    return sent;
   }
 
   /**

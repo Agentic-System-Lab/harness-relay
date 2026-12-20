@@ -260,7 +260,7 @@ function AdjustmentChoice({
             <span className="muted">{k.previous}</span> {item.previous || t.taskGroup.noPurpose}
           </p>
         )}
-        {item.kind !== 'reopen' && (
+        {(item.kind === 'add' || item.kind === 'purpose') && (
           <p>
             <span className="muted">{k.purpose}</span> {item.purpose}
           </p>
@@ -272,6 +272,12 @@ function AdjustmentChoice({
         {item.kind === 'add' && (
           <details className="task-plan-message">
             <summary>{t.taskGroup.plan.firstMessage}</summary>
+            <p>{item.message}</p>
+          </details>
+        )}
+        {item.kind === 'message' && (
+          <details className="task-plan-message" open>
+            <summary>{k.message}</summary>
             <p>{item.message}</p>
           </details>
         )}

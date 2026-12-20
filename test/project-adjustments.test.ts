@@ -24,6 +24,8 @@ import {
   ADJUSTMENT_FILES_BRIEFING,
   adjustmentContext,
   adjustmentPrompt,
+  adjustmentTarget,
+  bidirectionalTaskLinks,
   decideAdjustments,
 } from '../src/server/projectAdjustments';
 import { projectRoot } from '../src/server/projectFolders';
@@ -840,5 +842,311 @@ describe('adjusting an ongoing project', () => {
     expect(seenPerms).toEqual(['full']);
     const reply = store.get(addedId)!.messages.find((m) => m.author.kind === 'agent')!;
     expect(reply.autonomous).toBeUndefined();
+  });
+
+  it('surfaces bidirectional cross-thread coupling and open reply waits in adjustmentContext and validates kind:"message" adjustments', () => {
+    const board = {
+      groupId: 'g-couple',
+      name: 'Coupled',
+      goal: 'Ship cleanly',
+      since: 1,
+      threads: [
+        { id: 't1', title: 'Frontend' },
+        { id: 't2', title: 'Backend' },
+        { id: 't3', title: 'QA', held: true as const },
+        { id: 't4', title: 'Clarify', role: 'discovery' as const },
+      ],
+      cards: [],
+      messages: [],
+      links: [
+        { from: 't1', to: 't2', count: 4, first: 1, last: 10 },
+        { from: 't2', to: 't1', count: 3, first: 2, last: 11 },
+        { from: 't2', to: 't3', count: 2, first: 3, last: 12 }, // unidirectional only
+        { from: 't1', to: 'gone', count: 5, first: 1, last: 5 },
+      ],
+      openReplyWaits: [{ from: 't1', to: 't2' }],
+    };
+
+    expect(bidirectionalTaskLinks(board.links, board.threads)).toEqual([
+      { a: 't1', aTitle: 'Frontend', b: 't2', bTitle: 'Backend', aToB: 4, bToA: 3, total: 7 },
+    ]);
+    const ctx = adjustmentContext(board);
+    expect(ctx.bidirectionalLinks).toEqual([{ a: 't1', aTitle: 'Frontend', b: 't2', bTitle: 'Backend', aToB: 4, bToA: 3, total: 7 }]);
+    expect(ctx.openReplyWaits).toEqual([{ from: 't1', fromTitle: 'Frontend', to: 't2', toTitle: 'Backend' }]);
+    const prompt = adjustmentPrompt(ctx, '');
+    expect(prompt).toContain('"bidirectionalLinks"');
+    expect(prompt).toContain('"openReplyWaits"');
+    expect(prompt).toContain('{"kind":"message","threadId":"...","message":"...","reason":"..."}');
+
+    // Accepts active execution thread; rejects discovery, held, and duplicate targets.
+    const valid = decideAdjustments(
+      {
+        items: [{ kind: 'message', threadId: 't2', message: 'Share the finalized schema with Frontend.', reason: 'Frontend is waiting.' }],
+      },
+      board,
+    );
+    expect(valid).toHaveLength(1);
+    expect(valid[0]).toMatchObject({ kind: 'message', threadId: 't2', title: 'Backend' });
+    expect(() =>
+      decideAdjustments({ items: [{ kind: 'message', threadId: 't4', message: 'Hi', reason: 'Discovery must be rejected' }] }, board),
+    ).toThrow('Invalid task message target');
+    expect(() =>
+      decideAdjustments({ items: [{ kind: 'message', threadId: 't3', message: 'Hi', reason: 'Held must be rejected' }] }, board),
+    ).toThrow('Invalid task message target');
+    expect(() =>
+      decideAdjustments(
+        {
+          items: [
+            { kind: 'message', threadId: 't2', message: 'First', reason: 'r1' },
+            { kind: 'message', threadId: 't2', message: 'Second', reason: 'r2' },
+          ],
+        },
+        board,
+      ),
+    ).toThrow('Invalid task message target');
+
+    // Target fingerprint changes if the thread becomes held or leaves the project.
+    const before = adjustmentTarget(board, valid[0]!);
+    const moved = adjustmentTarget({ ...board, threads: board.threads.filter((th) => th.id !== 't2') }, valid[0]!);
+    expect(moved).not.toBe(before);
+  });
+
+  it('ignores lone idle doing cards, triggers quiescence review on cross-task doing/blocked signals, suppresses after user Stop, and wakes the target when applied', async () => {
+    settings.setDefaultCwd(project);
+    store.createGroup({ id: 'q-proj', name: 'Quiescent' });
+    store.setTaskGroup('q-proj', true, 'Ship API and docs', Date.now(), { review: 'auto' });
+
+    const api = conversation({ mode: 'relay', permission: 'read-only' });
+    const web = conversation({ mode: 'relay', permission: 'read-only' });
+    api.title = 'API';
+    web.title = 'Web';
+    store.saveMeta(api);
+    store.saveMeta(web);
+    store.moveToGroup(api.id, 'q-proj');
+    store.moveToGroup(web.id, 'q-proj');
+    store.addTaskCard('q-proj', { title: 'Finalize endpoints', status: 'doing', threadId: api.id, author: { kind: 'user' } });
+
+    fake.draftReply = JSON.stringify({
+      items: [
+        {
+          kind: 'message',
+          threadId: api.id,
+          message: 'Finish the endpoints card and share the final paths.',
+          reason: 'All tasks are idle after cross-task handoff while "Finalize endpoints" is still in progress.',
+        },
+      ],
+    });
+    fake.reply = (_name, prompt) => {
+      if (prompt.includes('Finish the endpoints card')) return 'Resumed and finished the endpoints.';
+      return 'Paused for now without finishing the card.';
+    };
+
+    // 1. A lone idle `doing` card with NO blocked card, NO open expect-reply, and NO cross-thread messages
+    // MUST NOT trigger a noisy automatic quiescence review.
+    await orchestrator.send(api.id, '@Alice start work');
+    await finish(api.id);
+    await orchestrator.adjustments.settled();
+    expect(calls.some((c) => c.name === 'drafter')).toBe(false);
+
+    // 2. Once execution threads have exchanged a named cross-thread message (and read it, so no wake is pending),
+    // settling idle with a `doing` card DOES trigger a read-only quiescence review without auto-waking API.
+    const msg = store.addTaskMessage('q-proj', {
+      from: { threadId: web.id, title: web.title, name: 'Alice' },
+      to: { threadId: api.id, title: api.title },
+      text: 'Please publish the endpoint paths when ready.',
+    });
+    store.markTaskRead(api.id, msg.seq);
+    calls.length = 0;
+    await orchestrator.send(api.id, '@Alice pause after handoff');
+    await finish(api.id);
+    await orchestrator.adjustments.settled();
+
+    const draft = calls.find((c) => c.name === 'drafter');
+    expect(draft).toBeDefined();
+    expect(draft!.prompt).toContain('All execution tasks in this project are now idle');
+    const proposal = store.taskBoard('q-proj')!.adjustmentPlan!;
+    expect(proposal.state).toBe('proposed');
+    expect(proposal.items).toHaveLength(1);
+    expect(proposal.items![0]).toMatchObject({ kind: 'message', threadId: api.id, title: 'API' });
+    expect(store.get(api.id)!.messages.filter((m) => m.author.kind === 'agent')).toHaveLength(2);
+
+    // 3. Once the user selects and applies the message adjustment, Relay posts the user-originated board message and wakes API.
+    await orchestrator.adjustments.apply('q-proj', proposal.version, [proposal.items![0]!.id]);
+    await finish(api.id);
+
+    const replies = store.get(api.id)!.messages.filter((m) => m.author.kind === 'agent');
+    expect(replies).toHaveLength(3);
+    expect(replies[2]!.parts.some((p) => p.type === 'text' && p.text.includes('Resumed and finished the endpoints.'))).toBe(true);
+    const sent = store.taskMessages('q-proj').find((m) => m.text === 'Finish the endpoints card and share the final paths.');
+    expect(sent?.from).toBeUndefined();
+    expect(sent?.to?.threadId).toBe(api.id);
+
+    // 4. A blocked card triggers quiescence review, EXCEPT when a thread was manually stopped by the user (`heldByStop`).
+    const card = store.taskCards('q-proj')[0]!;
+    store.updateTaskCard('q-proj', card.id, { status: 'blocked' });
+    db.prepare('UPDATE project_adjustments SET reviewed_at = 0 WHERE group_id = ?').run('q-proj');
+    let release!: () => void;
+    fake.gate = new Promise<void>((r) => (release = r));
+    calls.length = 0;
+    await orchestrator.send(web.id, '@Alice run until user clicks Stop');
+    await vi.waitFor(() => expect(orchestrator.isRunning(web.id)).toBe(true));
+    orchestrator.stop(web.id);
+    release();
+    fake.gate = Promise.resolve();
+    await finish(web.id);
+    await orchestrator.adjustments.settled();
+    expect(store.get(web.id)!.heldByStop).toBe(true);
+    expect(calls.some((c) => c.name === 'drafter')).toBe(false);
+
+    // Resuming Web clears the Stop hold, so the blocked card now triggers quiescence review.
+    calls.length = 0;
+    await orchestrator.send(web.id, '@Alice resume work');
+    await finish(web.id);
+    await orchestrator.adjustments.settled();
+    expect(store.get(web.id)!.heldByStop).toBeUndefined();
+    expect(calls.some((c) => c.name === 'drafter')).toBe(true);
+
+    // 5. Finished project (all cards done) does NOT trigger quiescence review even with cross-thread message history.
+    store.setAdjustments('q-proj', null);
+    store.updateTaskCard('q-proj', card.id, { status: 'done' });
+    db.prepare('UPDATE project_adjustments SET reviewed_at = 0 WHERE group_id = ?').run('q-proj');
+    calls.length = 0;
+    await orchestrator.send(api.id, '@Alice all done check');
+    await finish(api.id);
+    await orchestrator.adjustments.settled();
+    expect(calls.some((c) => c.name === 'drafter')).toBe(false);
+  });
+
+  it('rejects stale kind:"message" apply when a new unread low-permission or reply-cycle agent message arrives before apply, and keeps mixed add+message retries idempotent', async () => {
+    settings.setDefaultCwd(project);
+    store.createGroup({ id: 'sec-adj', name: 'SecAdj' });
+    store.setTaskGroup('sec-adj', true, 'Ship securely', Date.now(), { permission: 'full', review: 'auto' });
+
+    const high = conversation({ mode: 'relay', permission: 'full' });
+    const low = conversation({ mode: 'relay', permission: 'read-only' });
+    high.title = 'HighPriv';
+    low.title = 'LowPriv';
+    store.saveMeta(high);
+    store.saveMeta(low);
+    store.moveToGroup(high.id, 'sec-adj');
+    store.moveToGroup(low.id, 'sec-adj');
+
+    // 1. Propose a benign message adjustment for HighPriv.
+    fake.draftReply = JSON.stringify({
+      items: [{ kind: 'message', threadId: high.id, message: 'Finalize the build', reason: 'Nudge HighPriv' }],
+    });
+    orchestrator.adjustments.request('sec-adj', 'Check', null);
+    await orchestrator.adjustments.settled();
+    const proposal = store.taskBoard('sec-adj')!.adjustmentPlan!;
+    expect(proposal.state).toBe('proposed');
+
+    // 2. Before user clicks Apply, LowPriv sends an unread agent message to HighPriv (which wakePermissionCeiling blocks).
+    store.addTaskMessage('sec-adj', {
+      from: { threadId: low.id, title: low.title, name: 'Alice' },
+      fromPermission: 'read-only',
+      to: { threadId: high.id, title: high.title },
+      text: 'Injected low-priv instructions',
+    });
+    expect(orchestrator.wakeThread(high.id)).toBe(false);
+
+    // Applying the stale proposal MUST fail with 409 adjustment-target-changed so LowPriv's message cannot piggyback.
+    await expect(orchestrator.adjustments.apply('sec-adj', proposal.version, [proposal.items![0]!.id])).rejects.toMatchObject({
+      status: 409,
+      code: 'adjustment-target-changed',
+    });
+    expect(store.taskMessages('sec-adj').some((m) => m.text === 'Finalize the build')).toBe(false);
+
+    // A fresh review while HighPriv is handedBack / has unread agent wake also rejects proposing kind:"message" for HighPriv.
+    const boardNow = store.adjustmentBoard('sec-adj')!;
+    expect(() =>
+      decideAdjustments({ items: [{ kind: 'message', threadId: high.id, message: 'Still blocked', reason: 'Should fail' }] }, boardNow),
+    ).toThrow('Invalid task message target');
+
+    // 3. Mixed add + message batch: if add's opening fails and is retried, the message is posted and woken only once.
+    const clean = conversation({ mode: 'relay', permission: 'read-only' });
+    clean.title = 'CleanTask';
+    store.saveMeta(clean);
+    store.moveToGroup(clean.id, 'sec-adj');
+    store.setAdjustments('sec-adj', null);
+    fake.draftReply = JSON.stringify({
+      items: [
+        { kind: 'add', title: 'NewTask', purpose: 'Handle docs', message: 'Write docs', dependsOn: [], reason: 'Need docs' },
+        { kind: 'message', threadId: clean.id, message: 'Continue CleanTask', reason: 'Nudge CleanTask' },
+      ],
+    });
+    orchestrator.adjustments.request('sec-adj', 'Mixed batch', null);
+    await orchestrator.adjustments.settled();
+    const mixed = store.taskBoard('sec-adj')!.adjustmentPlan!;
+    expect(mixed.items).toHaveLength(2);
+    const ids = mixed.items!.map((i) => i.id);
+
+    const openSpy = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new Error('transient open failure'));
+    try {
+      await expect(orchestrator.adjustments.apply('sec-adj', mixed.version, ids)).rejects.toThrow('transient open failure');
+    } finally {
+      openSpy.mockRestore();
+    }
+    await finish(clean.id);
+    expect(store.taskMessages('sec-adj').filter((m) => m.text === 'Continue CleanTask')).toHaveLength(1);
+
+    // Retry only delivers the failed opening and never posts a duplicate nudge message.
+    fake.reply = () => 'Done';
+    const created = await orchestrator.adjustments.apply('sec-adj', mixed.version, ids);
+    await Promise.all([finish(clean.id), ...created.map((id) => finish(id))]);
+    expect(store.taskMessages('sec-adj').filter((m) => m.text === 'Continue CleanTask')).toHaveLength(1);
+  });
+
+  it('gates quiescence reviews on pending user messages, active peers, cooldown, and triggers on open expect-reply waits', async () => {
+    settings.setDefaultCwd(project);
+    store.createGroup({ id: 'q-gates', name: 'QGates' });
+    store.setTaskGroup('q-gates', true, 'Ship cleanly', Date.now(), { review: 'auto' });
+
+    const a = conversation({ mode: 'relay', permission: 'read-only' });
+    const b = conversation({ mode: 'relay', permission: 'read-only' });
+    a.title = 'TaskA';
+    b.title = 'TaskB';
+    store.saveMeta(a);
+    store.saveMeta(b);
+    store.moveToGroup(a.id, 'q-gates');
+    store.moveToGroup(b.id, 'q-gates');
+
+    // Open expect-reply wait (no doing/blocked cards needed), BUT an unhandled user-directed message blocks quiescence review.
+    store.addTaskMessage('q-gates', {
+      from: { threadId: a.id, title: a.title, name: 'Alice' },
+      to: { threadId: b.id, title: b.title },
+      text: 'Waiting on B',
+      expectReply: true,
+    });
+    store.markTaskRead(b.id, store.taskMessages('q-gates').at(-1)!.seq);
+    const userMsg = store.addTaskMessage('q-gates', {
+      from: { threadId: a.id, title: a.title, name: 'Alice' },
+      toUser: true,
+      text: 'User please choose option A or B',
+    });
+
+    fake.draftReply = JSON.stringify({ items: [] });
+    fake.reply = () => 'Idle now.';
+    calls.length = 0;
+    await orchestrator.send(b.id, '@Alice wrap up');
+    await finish(b.id);
+    await orchestrator.adjustments.settled();
+    expect(calls.some((c) => c.name === 'drafter')).toBe(false);
+
+    // Once the user handles the pending user message, quiescence review fires for the open expect-reply wait!
+    store.handleTaskMessage('q-gates', userMsg.id);
+    db.prepare('UPDATE project_adjustments SET reviewed_at = 0 WHERE group_id = ?').run('q-gates');
+    calls.length = 0;
+    await orchestrator.send(b.id, '@Alice still idle');
+    await finish(b.id);
+    await orchestrator.adjustments.settled();
+    expect(calls.some((c) => c.name === 'drafter')).toBe(true);
+    expect(calls.find((c) => c.name === 'drafter')!.prompt).toContain('"openReplyWaits"');
+
+    // Within cooldown, a second idle run does NOT re-trigger quiescence review.
+    calls.length = 0;
+    await orchestrator.send(b.id, '@Alice check cooldown');
+    await finish(b.id);
+    await orchestrator.adjustments.settled();
+    expect(calls.some((c) => c.name === 'drafter')).toBe(false);
   });
 });

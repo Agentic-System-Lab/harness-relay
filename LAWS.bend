@@ -166,6 +166,135 @@ law non_proposed_adjustment_never_surfaces:
     Bool.or(Proj.surfaces_adjustment(Proj.AdjApplying{}, has_items, is_retry), Proj.surfaces_adjustment(Proj.AdjFailed{}, has_items, is_retry))
   ) == False{} : Bool}
 
+law quiescence_never_triggers_while_active:
+  for e: Bool
+  for u: Bool
+  for d: Bool
+  for w: Bool
+  for c: Bool
+  for b: Bool
+  {Proj.quiescence_triggers_review(e, False{}, u, d, w, c, b) == False{} : Bool}
+
+law quiescence_never_triggers_when_finished:
+  for e: Bool
+  for i: Bool
+  for d: Bool
+  for w: Bool
+  for c: Bool
+  for b: Bool
+  {Proj.quiescence_triggers_review(e, i, False{}, d, w, c, b) == False{} : Bool}
+
+law quiescence_never_triggers_with_user_decision:
+  for e: Bool
+  for i: Bool
+  for u: Bool
+  for w: Bool
+  for c: Bool
+  for b: Bool
+  {Proj.quiescence_triggers_review(e, i, u, True{}, w, c, b) == False{} : Bool}
+
+law quiescence_never_triggers_with_pending_wake:
+  for e: Bool
+  for i: Bool
+  for u: Bool
+  for d: Bool
+  for c: Bool
+  for b: Bool
+  {Proj.quiescence_triggers_review(e, i, u, d, True{}, c, b) == False{} : Bool}
+
+law quiescence_never_triggers_during_cooldown:
+  for e: Bool
+  for i: Bool
+  for u: Bool
+  for d: Bool
+  for w: Bool
+  for b: Bool
+  {Proj.quiescence_triggers_review(e, i, u, d, w, False{}, b) == False{} : Bool}
+
+law quiescence_never_triggers_when_busy_or_proposed:
+  for e: Bool
+  for i: Bool
+  for u: Bool
+  for d: Bool
+  for w: Bool
+  for c: Bool
+  {Proj.quiescence_triggers_review(e, i, u, d, w, c, True{}) == False{} : Bool}
+
+law quiescence_never_triggers_without_execution_threads:
+  for i: Bool
+  for u: Bool
+  for d: Bool
+  for w: Bool
+  for c: Bool
+  for b: Bool
+  {Proj.quiescence_triggers_review(False{}, i, u, d, w, c, b) == False{} : Bool}
+
+law quiescence_signal_never_on_lone_doing:
+  for d: Bool
+  {Proj.quiescence_has_signal(False{}, False{}, d, False{}) == False{} : Bool}
+
+law quiescence_signal_never_without_work_or_wait:
+  for m: Bool
+  {Proj.quiescence_has_signal(False{}, False{}, False{}, m) == False{} : Bool}
+
+law quiescence_signal_on_blocked:
+  for w: Bool
+  for d: Bool
+  for m: Bool
+  {Proj.quiescence_has_signal(True{}, w, d, m) == True{} : Bool}
+
+law quiescence_signal_on_open_reply_wait:
+  for b: Bool
+  for d: Bool
+  for m: Bool
+  {Proj.quiescence_has_signal(b, True{}, d, m) == True{} : Bool}
+
+law quiescence_signal_on_doing_with_cross_thread_msgs:
+  for b: Bool
+  for w: Bool
+  {Proj.quiescence_has_signal(b, w, True{}, True{}) == True{} : Bool}
+
+law quiescence_triggers_when_all_conditions_met:
+  {Proj.quiescence_triggers_review(True{}, True{}, True{}, False{}, False{}, True{}, False{}) == True{} : Bool}
+
+law adjustment_message_never_targets_missing:
+  for d: Bool
+  for h: Bool
+  for hb: Bool
+  for uw: Bool
+  {Proj.adjustment_message_target_allowed(False{}, d, h, hb, uw) == False{} : Bool}
+
+law adjustment_message_never_targets_discovery:
+  for ex: Bool
+  for h: Bool
+  for hb: Bool
+  for uw: Bool
+  {Proj.adjustment_message_target_allowed(ex, True{}, h, hb, uw) == False{} : Bool}
+
+law adjustment_message_never_targets_held:
+  for ex: Bool
+  for d: Bool
+  for hb: Bool
+  for uw: Bool
+  {Proj.adjustment_message_target_allowed(ex, d, True{}, hb, uw) == False{} : Bool}
+
+law adjustment_message_never_targets_handed_back:
+  for ex: Bool
+  for d: Bool
+  for h: Bool
+  for uw: Bool
+  {Proj.adjustment_message_target_allowed(ex, d, h, True{}, uw) == False{} : Bool}
+
+law adjustment_message_never_targets_unread_agent_wake:
+  for ex: Bool
+  for d: Bool
+  for h: Bool
+  for hb: Bool
+  {Proj.adjustment_message_target_allowed(ex, d, h, hb, True{}) == False{} : Bool}
+
+law adjustment_message_targets_active_execution:
+  {Proj.adjustment_message_target_allowed(True{}, False{}, False{}, False{}, False{}) == True{} : Bool}
+
 law group_with_chats_never_auto_starts:
   {Proj.effective_project_start(Proj.StartAuto{}, True{}) == Proj.StartReview{} : Proj.ProjectStartMode}
 
