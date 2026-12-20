@@ -1552,6 +1552,9 @@ describe('what a member’s turn is told of its task', () => {
     const parsed = splitTask(
       [
         '<task-message to="API" expect-reply="yes">Need schema</task-message>',
+        "<task-message to='API' EXPECT-REPLY='true'>Case and single quotes</task-message>",
+        '<task-message to="API" expect_reply=1>Underscore unquoted</task-message>',
+        '<task-message to="API" owner="note expect-reply=yes">Nested inside owner</task-message>',
         '<task-message to="all" expect-reply="yes">FYI everyone</task-message>',
         '<task-message to="user" expect-reply="yes">Please confirm</task-message>',
         '<task-message to="API" expect-reply="no">No reply needed</task-message>',
@@ -1559,6 +1562,9 @@ describe('what a member’s turn is told of its task', () => {
     );
     expect(parsed.ops).toEqual([
       { kind: 'message', to: 'API', text: 'Need schema', expectReply: true },
+      { kind: 'message', to: 'API', text: 'Case and single quotes', expectReply: true },
+      { kind: 'message', to: 'API', text: 'Underscore unquoted', expectReply: true },
+      { kind: 'message', to: 'API', text: 'Nested inside owner', handoff: { owner: 'note expect-reply=yes' } },
       { kind: 'message', to: 'all', text: 'FYI everyone', expectReply: true },
       { kind: 'message', to: 'user', text: 'Please confirm', expectReply: true },
       { kind: 'message', to: 'API', text: 'No reply needed' },
@@ -1570,6 +1576,14 @@ describe('what a member’s turn is told of its task', () => {
     const cB = conv('cb', 'B');
     const cC = conv('cc', 'C');
     for (const c of [cA, cB, cC]) store.moveToGroup(c.id, 'g-reply');
+
+    // Refused messages (self, unknown-thread, too-long) never open wait-for edges.
+    applyTaskOps(store, cA, alice, [
+      { kind: 'message', to: 'A', text: 'Self', expectReply: true },
+      { kind: 'message', to: 'Ghost', text: 'Missing', expectReply: true },
+      { kind: 'message', to: 'B', text: 'x'.repeat(TASK_LIMITS.messageChars + 1), expectReply: true },
+    ]);
+    expect(store.openReplyWaitGraph('g-reply').size).toBe(0);
 
     // Broadcast and user messages ignore expect-reply; named A -> B opens an expectation.
     const rA = applyTaskOps(store, cA, alice, [

@@ -51,7 +51,7 @@ function reopen(): Database {
 
 /** What a rewind to before schema 86 takes away: its columns, which cannot be added twice. */
 const UNDO_SCHEMA_87 =
-  'ALTER TABLE task_messages DROP COLUMN expect_reply; ALTER TABLE task_messages DROP COLUMN reply_cycle; ALTER TABLE task_messages DROP COLUMN reply_resolved_at;';
+  'DROP INDEX IF EXISTS task_messages_open_reply; ALTER TABLE task_messages DROP COLUMN expect_reply; ALTER TABLE task_messages DROP COLUMN reply_cycle; ALTER TABLE task_messages DROP COLUMN reply_resolved_at;';
 const UNDO_SCHEMA_86 = `${UNDO_SCHEMA_87} ALTER TABLE task_openings DROP COLUMN unattended_source; ALTER TABLE task_openings DROP COLUMN refuse_approvals;`;
 /** What a rewind to before schema 85 takes away: its columns, and what came after (86), which cannot be added twice. */
 const UNDO_SCHEMA_85 = `${UNDO_SCHEMA_86} ALTER TABLE task_openings DROP COLUMN last_error; ALTER TABLE task_openings DROP COLUMN failed_at;`;
@@ -4780,5 +4780,60 @@ describe('Store schedules', () => {
     expect(pending?.newerAgentReplyCycle).toBe(true);
     // Sending from b -> a also resolved a's open expectation on b.
     expect(s2.openReplyWaitGraph('g87').size).toBe(0);
+
+    // Releasing multiple HELD_REVIEW expect-reply messages that would form a 3-node cycle breaks the cycle at release time.
+    const c = mk('c87');
+    s2.create(c);
+    s2.moveToGroup(c.id, 'g87');
+    s2.addTaskMessage('g87', {
+      from: { threadId: a.id, title: a.title, name: 'Alice' },
+      to: { threadId: b.id, title: b.title },
+      text: 'A -> B',
+      expectReply: true,
+      held: true,
+    });
+    s2.addTaskMessage('g87', {
+      from: { threadId: b.id, title: b.title, name: 'Bob' },
+      to: { threadId: c.id, title: c.title },
+      text: 'B -> C',
+      expectReply: true,
+      held: true,
+    });
+    s2.addTaskMessage('g87', {
+      from: { threadId: c.id, title: c.title, name: 'Carol' },
+      to: { threadId: a.id, title: a.title },
+      text: 'C -> A',
+      expectReply: true,
+      held: true,
+    });
+    // resolveExpectRepliesFrom() must NOT touch HELD_REVIEW rows.
+    s2.resolveExpectRepliesFrom('g87', a.id);
+    s2.releaseTaskMessages('g87');
+    const waitGraph = s2.openReplyWaitGraph('g87');
+    expect(waitGraph.get(a.id)).toEqual([b.id]);
+    expect(waitGraph.get(b.id)).toEqual([c.id]);
+    expect(waitGraph.has(c.id)).toBe(false);
+    expect(s2.pendingTaskWake(a.id)?.replyCycle).toBe(true);
+
+    // Moving a thread out and back in does not resurrect stale wait-for edges from before re-entry.
+    s2.moveToGroup(a.id, null);
+    expect(s2.openReplyWaitGraph('g87').has(a.id)).toBe(false);
+    s2.moveToGroup(a.id, 'g87');
+    expect(s2.openReplyWaitGraph('g87').has(a.id)).toBe(false);
+
+    // trimTaskHistory() retains unresolved expect_reply rows even past TASK_LIMITS.messagesKept.
+    s2.addTaskMessage('g87', {
+      from: { threadId: a.id, title: a.title, name: 'Alice' },
+      to: { threadId: b.id, title: b.title },
+      text: 'Important open request',
+      expectReply: true,
+    });
+    for (let i = 0; i < 505; i++) {
+      s2.addTaskMessage('g87', {
+        from: { threadId: c.id, title: c.title, name: 'Carol' },
+        text: `noise ${i}`,
+      });
+    }
+    expect(s2.openReplyWaitGraph('g87').get(a.id)).toEqual([b.id]);
   });
 });

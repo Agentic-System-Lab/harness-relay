@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DurableRunStore } from './durableRuns';
 import { HttpError } from './errors';
 import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
-import { keptDepends } from '../shared/taskDepends';
+import { closesLoop, keptDepends } from '../shared/taskDepends';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
 import { adjustmentTarget, ADJUSTMENT_MESSAGES, type AdjustmentBoard } from './projectAdjustments';
 import type { AttachmentData, AttachmentPart, FolderFileData } from './attachments';
@@ -3997,7 +3997,9 @@ export class Store {
     this.db
       .prepare(
         `DELETE FROM task_messages WHERE seq IN (
-           SELECT seq FROM task_messages WHERE group_id = ? AND history_order IS NOT NULL
+           SELECT seq FROM task_messages
+           WHERE group_id = ? AND history_order IS NOT NULL
+             AND NOT (expect_reply = 1 AND reply_resolved_at IS NULL)
            ORDER BY history_order DESC LIMIT -1 OFFSET ?)`,
       )
       .run(groupId, TASK_LIMITS.messagesKept);
@@ -4148,6 +4150,16 @@ export class Store {
     const named = new Set<string>();
     for (const r of rows) {
       const hold = r.from_conversation_id && this.sending.has(r.from_conversation_id) ? HELD_SENDING : null;
+      // Re-validate `expect_reply` against the live wait-for graph when releasing held messages (e.g. `HELD_REVIEW`
+      // approved in manual review mode) so releasing multiple held expectations can never create a live wait-for cycle.
+      let expectReply = r.expect_reply ?? 0;
+      let replyCycle = r.reply_cycle ?? 0;
+      if (hold === null && expectReply === 1 && r.reply_resolved_at === null && r.from_conversation_id && r.to_conversation_id) {
+        if (closesLoop(this.openReplyWaitGraph(r.group_id, true), r.from_conversation_id, r.to_conversation_id)) {
+          expectReply = 0;
+          replyCycle = 1;
+        }
+      }
       remove.run(r.seq);
       insert.run(
         r.id,
@@ -4162,8 +4174,8 @@ export class Store {
         r.to_title,
         r.text,
         r.handoff,
-        r.expect_reply ?? 0,
-        r.reply_cycle ?? 0,
+        expectReply,
+        replyCycle,
         r.reply_resolved_at ?? null,
         now,
         hold === null ? this.nextTaskHistoryOrder(r.group_id) : null,
@@ -4201,17 +4213,32 @@ export class Store {
     this.markExpectRepliesResolved(groupId, fromConvId, toConvId, now);
   }
 
-  /** Resolves all open outgoing `expect-reply` requests from `convId` (e.g. when the user steps into `convId`). */
-  resolveExpectRepliesFrom(convId: string, now = Date.now()): void {
+  /** Resolves all open, already-released outgoing `expect-reply` requests from `convId` in `groupId` (when the user steps in). */
+  resolveExpectRepliesFrom(groupId: string, convId: string, now = Date.now()): void {
     this.db
       .prepare(
         `UPDATE task_messages
          SET reply_resolved_at = ?
-         WHERE from_conversation_id = ?
+         WHERE group_id = ?
+           AND from_conversation_id = ?
            AND expect_reply = 1
-           AND reply_resolved_at IS NULL`,
+           AND reply_resolved_at IS NULL
+           AND held IS NULL`,
       )
-      .run(now, convId);
+      .run(now, groupId, convId);
+  }
+
+  /** Whether a reply from `fromConvId` to `toConvId` is currently buffered in `HELD_SENDING` (e.g. parallel teammate). */
+  hasSendingReply(groupId: string, fromConvId: string, toConvId: string): boolean {
+    return Boolean(
+      this.db
+        .prepare(
+          `SELECT 1 FROM task_messages
+           WHERE group_id = ? AND from_conversation_id = ? AND to_conversation_id = ? AND to_user = 0 AND held = ${HELD_SENDING}
+           LIMIT 1`,
+        )
+        .get(groupId, fromConvId, toConvId),
+    );
   }
 
   /**
@@ -4231,6 +4258,8 @@ export class Store {
            AND m.to_user = 0
            AND m.expect_reply = 1
            AND m.reply_resolved_at IS NULL
+           AND m.seq > COALESCE(f.task_joined_seq, 0)
+           AND m.seq > COALESCE(t.task_joined_seq, 0)
            AND ${heldClause}`,
       )
       .all(groupId) as { sender: string; target: string }[];

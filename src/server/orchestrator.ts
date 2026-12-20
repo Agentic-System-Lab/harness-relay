@@ -3782,14 +3782,16 @@ export class Orchestrator {
     if (part?.type === 'task' && part.groupId === group.id) {
       for (const a of part.actions) {
         if (a.kind !== 'message' || a.status !== 'sent' || !a.to) continue;
-        if (a.expectReply) delegated = true;
+        if (a.expectReply || a.replyCycle) delegated = true;
         const target = findThread(threads, a.to);
         if (target) replied.add(target.id);
       }
     }
-    // Delegating to another thread with `expect-reply="yes"` means this thread is waiting on a sub-reply first.
+    // Delegating to another thread with `expect-reply="yes"` (or hitting a cycle hand-back) means this thread is waiting on a sub-reply or user break first.
     if (delegated) return [];
-    return expecting.filter((r) => openSenders.has(r.threadId) && !replied.has(r.threadId));
+    return expecting.filter(
+      (r) => openSenders.has(r.threadId) && !replied.has(r.threadId) && !this.store.hasSendingReply(group.id, conv.id, r.threadId),
+    );
   }
 
   /** The note of a reply's project blocks still not done (`untold`): to the user, and once to its writer at its next turn (`forAgent`). */
@@ -8464,7 +8466,9 @@ export class Orchestrator {
       // `ChatView` clears `.held-opening-bar` over SSE and any upstream `task-unshared` gate settles if unneeded.
       if (!marks.taskWake && !marks.openingSource && !marks.autoFix && !this.opening.has(conv.id)) {
         const groupId = this.store.taskGroupOf(conv.id)?.id;
-        this.store.resolveExpectRepliesFrom(conv.id);
+        if (groupId && !scheduled && event.eventSource !== 'job') {
+          this.store.resolveExpectRepliesFrom(groupId, conv.id);
+        }
         if (this.store.dropTaskOpening(conv.id)) {
           this.emitConversation(conv);
           if (groupId) this.settleUnneededUnsharedGates(groupId);

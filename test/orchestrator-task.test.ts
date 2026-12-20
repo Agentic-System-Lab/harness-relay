@@ -2007,11 +2007,19 @@ describe('sharing a chat’s team worktree with its project', () => {
     for (const conv of [a, b, c]) store.moveToGroup(conv.id, g);
 
     // 3-node cycle: Alpha -> Beta -> Gamma -> Alpha (with expect-reply="yes").
-    // Beta delegates to Gamma with expect-reply="yes" (so Beta is not prematurely repaired); Gamma's expect-reply back to Alpha closes the cycle.
+    // Beta delegates to Gamma with expect-reply="yes" (not prematurely repaired); Gamma hits replyCycle back to Alpha (also not spuriously repaired).
+    let gammaCalls = 0;
     fake.reply = (_name, prompt) => {
       if (prompt.includes('start cycle')) return 'Asking Beta.\n\n<task-message to="Beta" expect-reply="yes">Need Beta</task-message>';
       if (prompt.includes('Need Beta')) return 'Asking Gamma.\n\n<task-message to="Gamma" expect-reply="yes">Need Gamma</task-message>';
-      if (prompt.includes('Need Gamma')) return 'Asking Alpha.\n\n<task-message to="Alpha" expect-reply="yes">Need Alpha</task-message>';
+      if (prompt.includes('Need Gamma')) {
+        gammaCalls++;
+        return 'Asking Alpha.\n\n<task-message to="Alpha" expect-reply="yes">Need Alpha</task-message>';
+      }
+      if (prompt.includes('these threads are waiting for a reply from you')) {
+        gammaCalls += 100;
+        return 'unexpected repair';
+      }
       return 'ok';
     };
 
@@ -2021,6 +2029,8 @@ describe('sharing a chat’s team worktree with its project', () => {
     await finish(c.id);
     await finish(a.id);
 
+    // Gamma ran exactly once without a spurious repair turn.
+    expect(gammaCalls).toBe(1);
     // Alpha was handed back with `task-reply-cycle` instead of auto-waking into an infinite cycle.
     const aMsgs = store.get(a.id)!.messages;
     expect(handedBack(aMsgs)).toBe(true);
@@ -2031,6 +2041,12 @@ describe('sharing a chat’s team worktree with its project', () => {
     expect(betaThread.stalled).toBe('awaiting-reply');
     expect(betaThread.replyExpectedBy).toEqual([a.id]);
     expect(betaThread.blockingCount).toBe(1);
+
+    // Explicit user readTaskMessages() on Alpha clears the task-reply-cycle hand-back and processes the waiting message.
+    fake.reply = () => 'Breaking the cycle now.';
+    await orchestrator.readTaskMessages(g, a.id);
+    await finish(a.id);
+    expect(handedBack(store.get(a.id)!.messages)).toBe(false);
 
     // Once the user steps into Alpha directly, Alpha's outgoing expectation resolves and Beta's stall clears.
     fake.reply = () => 'User handled it.';
@@ -2063,5 +2079,80 @@ describe('sharing a chat’s team worktree with its project', () => {
 
     expect(store.openReplyWaitGraph(g).size).toBe(0);
     expect(orchestrator.taskBoard(g)!.threads.find((th) => th.id === b.id)?.stalled).toBeUndefined();
+  });
+
+  it('exempts relay @mention handoffs from premature repair, reminds after delegated sub-replies return, and blocks newer replyCycle piggybacking on user board wakes', async () => {
+    const g = taskGroup();
+    const a = conversation({ mode: 'relay', permission: 'read-only' });
+    const b = conversation({ mode: 'relay', permission: 'read-only' });
+    const c = conversation({ mode: 'relay', permission: 'read-only' });
+    a.title = 'Client';
+    b.title = 'Gateway';
+    c.title = 'Auth';
+    store.saveMeta(a);
+    store.saveMeta(b);
+    store.saveMeta(c);
+    for (const conv of [a, b, c]) store.moveToGroup(conv.id, g);
+
+    // 1. Relay @mention handoff: Alice mentions @Bob in Gateway without replying to Client -> Alice not repaired, Bob delegates to Auth.
+    // 2. Auth replies to Gateway -> Gateway's captain (Alice) forgets to reply back to Client -> repaired on that turn and closes the loop!
+    let authCalled = false;
+    let repairedBeforeAuth = false;
+    let repairedAfterAuth = false;
+    let clientGotFinal = false;
+    fake.reply = (name, prompt) => {
+      if (prompt.includes('ask gateway')) return '<task-message to="Gateway" expect-reply="yes">Need token</task-message>';
+      if (name === 'Alice' && prompt.includes('Need token')) return '@Bob please check with Auth.';
+      if (name === 'Bob' && prompt.includes('please check with Auth')) {
+        return '<task-message to="Auth" expect-reply="yes">Issue token</task-message>';
+      }
+      if (prompt.includes('Issue token')) {
+        authCalled = true;
+        return '<task-message to="Gateway">Token is tok_123</task-message>';
+      }
+      if (prompt.includes('Token is tok_123')) {
+        return 'Got tok_123 locally (forgot to message Client).';
+      }
+      if (prompt.includes('these threads are waiting for a reply from you')) {
+        if (!authCalled) {
+          repairedBeforeAuth = true;
+          return '[PASS]';
+        }
+        repairedAfterAuth = true;
+        return '<task-message to="Client">Your token is tok_123</task-message>';
+      }
+      if (prompt.includes('Your token is tok_123')) {
+        clientGotFinal = true;
+        return 'Done!';
+      }
+      return 'ok';
+    };
+
+    await orchestrator.send(a.id, '@Alice ask gateway');
+    await finish(a.id);
+    await finish(b.id);
+    await finish(c.id);
+    await finish(b.id);
+    await finish(a.id);
+
+    expect(repairedBeforeAuth).toBe(false);
+    expect(repairedAfterAuth).toBe(true);
+    expect(clientGotFinal).toBe(true);
+    expect(store.openReplyWaitGraph(g).size).toBe(0);
+
+    // 3. Newer replyCycle agent message after an unreceipted user board message cannot piggyback on byUser.
+    store.addTaskMessage(g, { to: { threadId: a.id, title: a.title }, text: 'User board nudge' }, 1000);
+    store.addTaskMessage(
+      g,
+      {
+        from: { threadId: b.id, title: b.title, name: 'Bob' },
+        to: { threadId: a.id, title: a.title },
+        text: 'Circular ask',
+        replyCycle: true,
+      },
+      2000,
+    );
+    expect(orchestrator.wakeThread(a.id)).toBe(false);
+    expect(store.get(a.id)!.messages.some((m) => handBackOf(m) === 'task-reply-cycle')).toBe(true);
   });
 });

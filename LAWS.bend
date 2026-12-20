@@ -413,6 +413,10 @@ law reply_cycle_agent_wake_hands_back:
   for n: Bool
   {Proj.wake_reply_cycle_hands_back(False{}, True{}, n) == True{} : Bool}
 
+law non_cyclic_agent_wake_not_blocked:
+  for n: Bool
+  {Proj.wake_reply_cycle_hands_back(False{}, False{}, n) == False{} : Bool}
+
 law newer_agent_reply_cycle_never_piggybacks_user_wake:
   for c: Bool
   {Proj.wake_reply_cycle_hands_back(True{}, c, True{}) == True{} : Bool}

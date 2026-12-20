@@ -1108,7 +1108,9 @@ const MIGRATIONS: string[] = [
   //     via hand-back (`task-reply-cycle`), and surface stalled unanswered requests on the board.
   `ALTER TABLE task_messages ADD COLUMN expect_reply INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE task_messages ADD COLUMN reply_cycle INTEGER NOT NULL DEFAULT 0;
-  ALTER TABLE task_messages ADD COLUMN reply_resolved_at INTEGER;`,
+  ALTER TABLE task_messages ADD COLUMN reply_resolved_at INTEGER;
+  CREATE INDEX IF NOT EXISTS task_messages_open_reply ON task_messages(group_id, from_conversation_id, to_conversation_id)
+    WHERE expect_reply = 1 AND reply_resolved_at IS NULL;`,
 ];
 
 /**

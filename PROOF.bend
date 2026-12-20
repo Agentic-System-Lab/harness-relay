@@ -552,6 +552,9 @@ def Laws.cyclic_expect_reply_never_opens():
 def Laws.reply_cycle_agent_wake_hands_back(n):
   {==}
 
+def Laws.non_cyclic_agent_wake_not_blocked(n):
+  {==}
+
 def Laws.newer_agent_reply_cycle_never_piggybacks_user_wake(c):
   {==}
 

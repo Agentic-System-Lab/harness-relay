@@ -1121,7 +1121,7 @@ interface Props {
   onRetry: (messageId: string) => Promise<void>;
   /** Have the replies reviewed again (a failed or skipped review's card that ends the chat, the team not working). */
   onReviewAgain?: (messageId: string) => void;
-  /** Process waiting project messages directly from an active `task-wakes` hand-back note. */
+  /** Process waiting project messages directly from an active `task-wakes`, `task-permission`, or `task-reply-cycle` hand-back note. */
   onReadTaskMessages?: () => Promise<void>;
   /** Approve the task's finished work from its active `task-review` hand-back note: the project goes on. */
   onApproveTask?: () => Promise<void>;
