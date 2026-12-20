@@ -1547,4 +1547,80 @@ describe('what a member’s turn is told of its task', () => {
     expect(stoppedLast([user, stopped, user])).toBe(false);
     expect(stoppedLast([user, done])).toBe(false);
   });
+
+  it('parses expect-reply on <task-message>, tracks open wait-for edges, resolves them on reply, and catches direct & transitive cycles', () => {
+    const parsed = splitTask(
+      [
+        '<task-message to="API" expect-reply="yes">Need schema</task-message>',
+        '<task-message to="all" expect-reply="yes">FYI everyone</task-message>',
+        '<task-message to="user" expect-reply="yes">Please confirm</task-message>',
+        '<task-message to="API" expect-reply="no">No reply needed</task-message>',
+      ].join('\n'),
+    );
+    expect(parsed.ops).toEqual([
+      { kind: 'message', to: 'API', text: 'Need schema', expectReply: true },
+      { kind: 'message', to: 'all', text: 'FYI everyone', expectReply: true },
+      { kind: 'message', to: 'user', text: 'Please confirm', expectReply: true },
+      { kind: 'message', to: 'API', text: 'No reply needed' },
+    ]);
+
+    store.createGroup({ id: 'g-reply', name: 'ReplyCheck' });
+    store.setTaskGroup('g-reply', true);
+    const cA = conv('ca', 'A');
+    const cB = conv('cb', 'B');
+    const cC = conv('cc', 'C');
+    for (const c of [cA, cB, cC]) store.moveToGroup(c.id, 'g-reply');
+
+    // Broadcast and user messages ignore expect-reply; named A -> B opens an expectation.
+    const rA = applyTaskOps(store, cA, alice, [
+      { kind: 'message', to: 'all', text: 'Hi all', expectReply: true },
+      { kind: 'message', to: 'user', text: 'Hi user', expectReply: true },
+      { kind: 'message', to: 'B', text: 'Need endpoint', expectReply: true },
+    ])!;
+    expect(rA.actions[0]).not.toHaveProperty('expectReply');
+    expect(rA.actions[1]).not.toHaveProperty('expectReply');
+    expect(rA.actions[2]).toMatchObject({ kind: 'message', to: 'B', status: 'sent', expectReply: true });
+    expect(store.openReplyWaitGraph('g-reply')).toEqual(new Map([['ca', ['cb']]]));
+    expect(store.openReplyExpectationsFor('g-reply')).toEqual(new Map([['cb', ['ca']]]));
+
+    // taskNow() delivers [expects reply] and records expectingReplies for B.
+    const nowB = taskNow(store, cB, new Set(), alice)!;
+    expect(nowB.taskMessages).toContain('expect-reply="yes"');
+    expect(nowB.taskMessages).toContain('[expects reply');
+    expect(nowB.expectingReplies).toEqual([{ threadId: 'ca', title: 'A' }]);
+
+    // Transitive cycle: B -> C (open), then C -> A (cycle detected, delivered with replyCycle and no cyclic edge).
+    const rB = applyTaskOps(store, cB, alice, [{ kind: 'message', to: 'C', text: 'Need auth', expectReply: true }])!;
+    expect(rB.actions[0]).toMatchObject({ kind: 'message', to: 'C', status: 'sent', expectReply: true });
+    expect(store.openReplyWaitGraph('g-reply')).toEqual(
+      new Map([
+        ['ca', ['cb']],
+        ['cb', ['cc']],
+      ]),
+    );
+    const rC = applyTaskOps(store, cC, alice, [{ kind: 'message', to: 'A', text: 'Need A first', expectReply: true }])!;
+    expect(rC.actions[0]).toMatchObject({ kind: 'message', to: 'A', status: 'sent', replyCycle: true });
+    expect(rC.actions[0]).not.toHaveProperty('expectReply');
+    // Wait-for graph remains acyclic (no cc -> ca edge).
+    expect(store.openReplyWaitGraph('g-reply').has('cc')).toBe(false);
+    expect(store.pendingTaskWake('ca')?.replyCycle).toBe(true);
+
+    // Direct reply C -> B resolves B -> C; direct reply B -> A resolves A -> B.
+    applyTaskOps(store, cC, alice, [{ kind: 'message', to: 'B', text: 'Here is auth' }]);
+    expect(store.openReplyWaitGraph('g-reply')).toEqual(new Map([['ca', ['cb']]]));
+    applyTaskOps(store, cB, alice, [{ kind: 'message', to: 'A', text: 'Here is endpoint' }]);
+    expect(store.openReplyWaitGraph('g-reply').size).toBe(0);
+
+    // Direct 2-node cycle: A -> B (open), then B -> A with expect-reply="yes" -> replyCycle flagged, no cyclic wait edge.
+    applyTaskOps(store, cA, alice, [{ kind: 'message', to: 'B', text: 'Question 2', expectReply: true }]);
+    const rB2 = applyTaskOps(store, cB, alice, [{ kind: 'message', to: 'A', text: 'Need you first', expectReply: true }])!;
+    expect(rB2.actions[0]).toMatchObject({ kind: 'message', to: 'A', status: 'sent', replyCycle: true });
+    expect(rB2.actions[0]).not.toHaveProperty('expectReply');
+    expect(store.openReplyWaitGraph('g-reply').size).toBe(0);
+
+    // replyRepairPrompt includes missingReplies cleanly alongside or without undone blocks.
+    const onlyReplies = replyRepairPrompt([], [], { missingReplies: [{ threadId: 'ca', title: 'A' }] });
+    expect(onlyReplies).toContain('"A" (id ca) sent a message expecting a reply');
+    expect(onlyReplies).toContain('reply with [PASS] alone');
+  });
 });

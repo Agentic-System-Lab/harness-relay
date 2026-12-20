@@ -688,24 +688,48 @@ function howToWrite(shares: boolean): string {
 }
 
 /**
- * What an agent is asked in the same turn, once, when its reply left the user without a card it needs (`handoffGaps()`)
- * or wrote project blocks Harness Relay did not send or apply (`undone`, `applyTaskOps()`): the missing blocks and nothing
- * else. The cards alone: `handoffRepairPrompt()`, as it was. Its pass token answers the cards only: beside the blocks it
- * writes again, it says no card was needed. `shares`: its chat shares its work with the project's folder.
+ * What an agent is asked in the same turn, once, when its reply left the user without a card it needs (`handoffGaps()`),
+ * wrote project blocks Harness Relay did not send or apply (`undone`, `applyTaskOps()`), or left unanswered
+ * `expect-reply` requests delivered in this turn (`missingReplies`): the missing blocks and nothing else. The cards
+ * alone: `handoffRepairPrompt()`, as it was. Its pass token answers the cards or confirms no reply is needed: beside
+ * the blocks it writes again, it says no card was needed. `shares`: its chat shares its work with the project's folder.
  */
-export function replyRepairPrompt(gaps: readonly HandoffGap[], undone: readonly TaskUndone[], o: { shares?: boolean } = {}): string {
-  if (!undone.length) return handoffRepairPrompt(gaps);
-  const lines = undone.map((a) => undoneLine(a)).join('\n');
-  const write = `write again each project block still needed, ${howToWrite(Boolean(o.shares))}`;
+export function replyRepairPrompt(
+  gaps: readonly HandoffGap[],
+  undone: readonly TaskUndone[],
+  o: { shares?: boolean; missingReplies?: readonly { threadId: string; title: string }[] } = {},
+): string {
+  const missingReplies = o.missingReplies ?? [];
+  if (!undone.length && !missingReplies.length) return handoffRepairPrompt(gaps);
+  const replyLines = missingReplies
+    .map(
+      (r) =>
+        `- "${dataBody(dataLine(r.title), TASK_TAGS)}" (id ${r.threadId}) sent a message expecting a reply, and your reply sent no <task-message> back to it.`,
+    )
+    .join('\n');
+  const writeParts: string[] = [];
+  if (undone.length) writeParts.push(`write again each project block still needed, ${howToWrite(Boolean(o.shares))}`);
+  if (missingReplies.length)
+    writeParts.push(
+      'send each waiting thread a <task-message to="Thread title">…</task-message> block on lines of its own with your reply',
+    );
+  const write = writeParts.join('; and ') + (writeParts.length && !writeParts[writeParts.length - 1]!.endsWith('.') ? '.' : '');
   const files = o.shares ? 'Change no files but one a block you write again needs, to share it.' : 'Change no files.';
-  if (!gaps.length)
-    return `Harness Relay checked your reply: it did not send or apply these project blocks of yours.
-${lines}
+  if (!gaps.length) {
+    const sections: string[] = [];
+    if (undone.length)
+      sections.push(`it did not send or apply these project blocks of yours.\n${undone.map((a) => undoneLine(a)).join('\n')}`);
+    if (missingReplies.length) sections.push(`these threads are waiting for a reply from you.\n${replyLines}`);
+    return `Harness Relay checked your reply: ${sections.join('\nAlso, ')}
 Now ${write} Write nothing else: your reply stands as it is. ${files} If none is needed after all, reply with ${PASS_TOKEN} alone.`;
+  }
+  const extra: string[] = [];
+  if (undone.length)
+    extra.push(`It did not send or apply these project blocks of yours either.\n${undone.map((a) => undoneLine(a)).join('\n')}`);
+  if (missingReplies.length) extra.push(`These threads are also waiting for a reply from you.\n${replyLines}`);
   return `Harness Relay checked your reply before the user answers it: the user gets a card only for a block in the reply, and yours left these out.
 ${cardGapLines(gaps)}
-It did not send or apply these project blocks of yours either.
-${lines}
+${extra.join('\n')}
 Now write the missing cards, each on lines of its own: ${CARD_BLOCKS}; and ${write} Write nothing else: your reply stands as it is. ${files} If none of the cards above is needed (${NO_CARD_NEEDED}), write ${PASS_TOKEN} on a line of its own, beside the project blocks you write again, or alone when none of them is needed either.`;
 }
 
@@ -1204,7 +1228,7 @@ Board:
 ${cards.length ? cards.join('\n') : '- no cards yet'}
 To work with the task, write blocks on lines of their own in your reply, never in code:
 - <task-message to="user">…</task-message> asks the user to take an action or make a decision. It stays pending on the project board until the user marks it handled. Only the user receives it. Address a thread named User by its thread id.
-- <task-message to="Thread title">…</task-message> sends a message to another thread (its title or id; to="all": every other thread). Optional structured handoff attributes may be added when handing off work: owner="…" criteria="…" scope="…" risks="…" artifact="…" (plain <task-message> without them works as before). Sent to a thread by name, it starts that thread's turn once your reply is done, when its team is not at work (${TASK_LIMITS.wakes} times in a row at most before it waits for the user); to="all", it waits for each thread's next turn. Either way it is read after your turn, so don't wait for an answer in this turn. Send it by name when that thread should act now (what it waits for from you is done and shared, or you need its answer); to="all" for what every thread should know but none need act on. Make it self-contained: what you need from them, or what you found, decided or changed and where. A message (and a <task-share>'s summary, which goes as one) holds at most ${TASK_LIMITS.messageChars} characters, a card's title ${TASK_LIMITS.cardTitleChars} and its notes ${TASK_LIMITS.cardNotesChars}, a purpose ${TASK_LIMITS.purposeChars}, and a reply at most ${TASK_LIMITS.blocksPerReply} project blocks besides <task-share>; each block is on lines of its own (not in a list, a quote or a sentence), closed, with nothing after its closing tag and no code fence or other task tag inside it, and a task tag you only mention goes in backticks. Harness Relay sends or applies no block past these, never one cut, and asks you to write it again (or, when it cannot ask, tells you at your next turn). ${
+- <task-message to="Thread title">…</task-message> sends a message to another thread (its title or id; to="all": every other thread). Add expect-reply="yes" on a named-thread message when you need a reply from that thread before continuing (Harness Relay tracks unanswered requests, reminds the recipient if it forgets to reply, and hands circular waits back to the user). Optional structured handoff attributes may be added when handing off work: owner="…" criteria="…" scope="…" risks="…" artifact="…" (plain <task-message> without them works as before). Sent to a thread by name, it starts that thread's turn once your reply is done, when its team is not at work (${TASK_LIMITS.wakes} times in a row at most before it waits for the user); to="all", it waits for each thread's next turn. Either way it is read after your turn, so don't wait for an answer in this turn. Send it by name when that thread should act now (what it waits for from you is done and shared, or you need its answer); to="all" for what every thread should know but none need act on. Make it self-contained: what you need from them, or what you found, decided or changed and where. A message (and a <task-share>'s summary, which goes as one) holds at most ${TASK_LIMITS.messageChars} characters, a card's title ${TASK_LIMITS.cardTitleChars} and its notes ${TASK_LIMITS.cardNotesChars}, a purpose ${TASK_LIMITS.purposeChars}, and a reply at most ${TASK_LIMITS.blocksPerReply} project blocks besides <task-share>; each block is on lines of its own (not in a list, a quote or a sentence), closed, with nothing after its closing tag and no code fence or other task tag inside it, and a task tag you only mention goes in backticks. Harness Relay sends or applies no block past these, never one cut, and asks you to write it again (or, when it cannot ask, tells you at your next turn). ${
     o.folders?.inIt && !o.folders.readOnly
       ? "Put a longer result, or code, in a file shared with the project's folder and say in the message where it is."
       : 'Send a longer result in several messages, each whole on its own: this chat shares no files with the project, so never point the other tasks to a file of its own.'
@@ -1242,7 +1266,13 @@ export function taskMessagesSection(messages: readonly TaskMessage[], omitted: n
       }
     }
     const header = meta.length ? `[handoff] ${dataBody(meta.join(' | '), TASK_TAGS)}\n` : '';
-    return `<task_message from="${from}" to="${m.to ? 'this thread' : 'every thread'}" at="${at} UTC">\n${header}${dataBody(m.text, TASK_TAGS)}\n</task_message>`;
+    const replyTag = m.expectReply ? ' expect-reply="yes"' : '';
+    const replyNote = m.expectReply
+      ? '[expects reply — send a <task-message> back to this thread once you have the answer]\n'
+      : m.replyCycle
+        ? '[reply-wait cycle — handed back to user to break circular waiting]\n'
+        : '';
+    return `<task_message from="${from}" to="${m.to ? 'this thread' : 'every thread'}" at="${at} UTC"${replyTag}>\n${replyNote}${header}${dataBody(m.text, TASK_TAGS)}\n</task_message>`;
   });
   const older =
     omitted > 0 ? `\n(${omitted} older message(s) for this thread were left out; the user can show them on the task board.)` : '';

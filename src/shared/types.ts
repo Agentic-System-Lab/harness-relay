@@ -2145,6 +2145,7 @@ export const HAND_BACK_REASONS = [
   'checks',
   'task-wakes',
   'task-permission',
+  'task-reply-cycle',
   'task-review',
   'task-unshared',
   'budget',
@@ -5228,8 +5229,8 @@ export interface TaskGroupInfo {
 /** Special role of a thread inside a project (`'discovery'` for a read-only requirements clarification chat). */
 export type TaskThreadRole = 'discovery';
 
-/** Why an idle upstream project task is blocking downstream held tasks (`TaskThread.stalled`). */
-export type TaskStallReason = 'error' | 'stopped' | 'not-started';
+/** Why an idle project task is stalling downstream held tasks or another task awaiting its reply (`TaskThread.stalled`). */
+export type TaskStallReason = 'error' | 'stopped' | 'not-started' | 'awaiting-reply';
 
 /** One thread of a task group (a conversation in it), as its agents and the board know it. */
 export interface TaskThread {
@@ -5263,10 +5264,12 @@ export interface TaskThread {
   waitsFor?: string[];
   /** While `held`: why the last automatic or manual attempt to deliver its opening message failed (`task_openings.last_error`). */
   openingError?: string;
-  /** When idle and blocking downstream `held` tasks without an existing user decision: why it is stalled. */
+  /** When idle and blocking downstream `held` tasks or unanswered `expect-reply` senders without an existing user decision: why it is stalled. */
   stalled?: TaskStallReason;
-  /** While `stalled`: how many downstream `held` tasks are waiting on this task. */
+  /** While `stalled`: how many downstream `held` tasks or waiting senders are waiting on this task. */
   blockingCount?: number;
+  /** Project thread ids currently awaiting a reply to an `expect-reply` message sent to this thread. */
+  replyExpectedBy?: string[];
 }
 
 /** A task board card's column, in the board's order. */
@@ -5385,6 +5388,10 @@ export interface TaskMessage {
   text: string;
   /** Optional structured handoff metadata (owner, criteria, scope, risks, artifact/version). */
   handoff?: TaskMessageHandoff;
+  /** True when the sender explicitly requested a reply (`expect-reply="yes"` on a named-thread `<task-message>`). */
+  expectReply?: true;
+  /** True when `expect-reply="yes"` would have closed a wait-for cycle, so the wake hands back to the user (`task-reply-cycle`). */
+  replyCycle?: true;
   createdAt: number;
   /**
    * Sent by a task of a project whose tasks the user reviews (`TaskReview` `manual`): it goes out to the other tasks once
@@ -5655,6 +5662,10 @@ export type TaskPartAction =
       hidden?: number;
       /** Sent, but held until the user approves this task's work (`TaskMessage.held`). */
       held?: true;
+      /** Sender requested a reply (`expect-reply="yes"`). */
+      expectReply?: true;
+      /** `expect-reply="yes"` would have closed a wait-for cycle; message delivered without opening a cyclic wait and recipient handed back. */
+      replyCycle?: true;
     }
   | {
       kind: 'card';

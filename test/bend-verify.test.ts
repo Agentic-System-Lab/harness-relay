@@ -171,6 +171,7 @@ import { attemptsOf } from './turnAttempts';
 import { messageTarget, splitTask } from '../src/shared/task';
 import {
   applyTaskOps,
+  expectReplyOutcome,
   holdsTaskMessage,
   blockApplied,
   messageSent,
@@ -183,6 +184,7 @@ import {
   stillUndone,
   undoneOf,
   wakePermissionCeiling,
+  wakeReplyCycleBlocked,
   wakesInARow,
   withdrawnOnPass,
 } from '../src/server/taskGroups';
@@ -1071,7 +1073,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
-    const stalls = { none: 'StallNone', error: 'StallError', stopped: 'StallStopped', 'not-started': 'StallNotStarted' } as const;
+    const stalls = {
+      none: 'StallNone',
+      error: 'StallError',
+      stopped: 'StallStopped',
+      'not-started': 'StallNotStarted',
+      'awaiting-reply': 'StallAwaitingReply',
+    } as const;
     const suppressionCases = [
       { label: 'none', active: false, flags: {} },
       { label: 'held', active: true, flags: { held: true } },
@@ -1104,8 +1112,48 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 }) ?? 'none';
               const expected = model.task_stalled_blocker!(hasDeps, sup.active, lastErr, stopped, hasReply) as { $: string };
               expect(stalls[actual], JSON.stringify({ hasDeps, sup: sup.label, lastErr, stopMode, hasReply })).toBe(expected.$);
+              for (const awaiting of [false, true]) {
+                const actualWithReplies =
+                  taskStallReason({
+                    hasDependents: hasDeps,
+                    hasAwaitingReplies: awaiting,
+                    held: false,
+                    running: false,
+                    queued: false,
+                    needsUser: false,
+                    handedBack: false,
+                    runningJobs: 0,
+                    ...sup.flags,
+                    lastReplyStatus: lastErr ? 'error' : stopMode === 'abortedReply' ? 'aborted' : hasReply ? 'done' : undefined,
+                    stoppedLast: stopMode === 'stoppedLast',
+                    heldByStop: stopMode === 'heldByStop',
+                    hasAnyAgentReply: hasReply,
+                  }) ?? 'none';
+                const expectedWithReplies = model.task_stalled_with_replies!(hasDeps, awaiting, sup.active, lastErr, stopped, hasReply) as {
+                  $: string;
+                };
+                expect(stalls[actualWithReplies], JSON.stringify({ hasDeps, awaiting, sup: sup.label, lastErr, stopMode, hasReply })).toBe(
+                  expectedWithReplies.$,
+                );
+              }
             }
           }
+        }
+      }
+    }
+    const expectOutcomes = { ignored: 'ExpectReplyIgnored', cycle: 'ExpectReplyCycle', open: 'ExpectReplyOpen' } as const;
+    for (const toNamed of [false, true]) {
+      for (const loop of [false, true]) {
+        const expected = model.expect_reply_outcome!(toNamed, loop) as { $: string };
+        expect(expectOutcomes[expectReplyOutcome(toNamed, loop)], JSON.stringify({ toNamed, loop })).toBe(expected.$);
+      }
+    }
+    for (const byUser of [false, true]) {
+      for (const hasCycle of [false, true]) {
+        for (const newerCycle of [false, true]) {
+          expect(wakeReplyCycleBlocked(byUser, hasCycle, newerCycle), JSON.stringify({ byUser, hasCycle, newerCycle })).toBe(
+            model.wake_reply_cycle_hands_back!(byUser, hasCycle, newerCycle),
+          );
         }
       }
     }

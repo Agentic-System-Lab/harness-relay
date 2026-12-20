@@ -205,7 +205,7 @@ export function offersChatReadNow(o: {
   reason: HandBackReason | undefined;
 }): boolean {
   return (
-    (o.reason === 'task-wakes' || o.reason === 'task-permission') &&
+    (o.reason === 'task-wakes' || o.reason === 'task-permission' || o.reason === 'task-reply-cycle') &&
     o.inProject &&
     o.connected &&
     o.hasTeam &&

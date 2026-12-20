@@ -633,6 +633,8 @@ function TaskPartCard({ part }: { part: TaskPart }) {
               <li key={i}>
                 {a.toUser ? p.sentToUser : a.to ? p.sentTo(a.to) : p.sentAll}
                 {a.held && <span className="task-tag task-message-held">{k.heldMessage}</span>}
+                {a.expectReply && <span className="task-tag">{k.expectReplyMessage}</span>}
+                {a.replyCycle && <span className="task-tag task-message-held">{k.replyCycleMessage}</span>}
                 <span className="task-part-quote">{a.text}</span>
                 {hidden}
               </li>

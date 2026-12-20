@@ -579,6 +579,9 @@ interface TaskMessageRow {
   to_title: string | null;
   text: string;
   handoff: string | null;
+  expect_reply: number;
+  reply_cycle: number;
+  reply_resolved_at: number | null;
   created_at: number;
 }
 
@@ -597,6 +600,8 @@ function messageOfRow(r: TaskMessageRow): TaskMessage {
     ...(r.to_conversation_id ? { to: { threadId: r.to_conversation_id, title: r.to_title ?? '' } } : {}),
     text: r.text,
     ...(handoff ? { handoff } : {}),
+    ...(r.expect_reply ? { expectReply: true as const } : {}),
+    ...(r.reply_cycle ? { replyCycle: true as const } : {}),
     createdAt: r.created_at,
     // Waiting for the user's review; one waiting for its reply to be done is shown as any (it goes out in moments).
     ...(r.held === HELD_REVIEW ? { held: true as const } : {}),
@@ -4008,7 +4013,17 @@ export class Store {
     groupId: string,
     m: Pick<
       TaskMessage,
-      'from' | 'fromPermission' | 'fromUnattended' | 'fromRefuseApprovals' | 'to' | 'toUser' | 'text' | 'handoff' | 'held'
+      | 'from'
+      | 'fromPermission'
+      | 'fromUnattended'
+      | 'fromRefuseApprovals'
+      | 'to'
+      | 'toUser'
+      | 'text'
+      | 'handoff'
+      | 'expectReply'
+      | 'replyCycle'
+      | 'held'
     >,
     now = Date.now(),
   ): TaskMessage {
@@ -4023,11 +4038,13 @@ export class Store {
       : undefined;
     const fromUnattended = m.from ? m.fromUnattended : undefined;
     const fromRefuseApprovals = m.from && m.fromRefuseApprovals ? 1 : 0;
+    const expectReply = m.from && m.to && !m.toUser && m.expectReply && !m.replyCycle ? 1 : 0;
+    const replyCycle = m.from && m.to && !m.toUser && m.replyCycle ? 1 : 0;
     return transaction(this.db, () => {
       this.db
         .prepare(
-          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, text, handoff, created_at, history_order, held)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, text, handoff, expect_reply, reply_cycle, reply_resolved_at, created_at, history_order, held)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
         )
         .run(
           id,
@@ -4043,11 +4060,17 @@ export class Store {
           m.toUser ? 1 : 0,
           m.text,
           handoffJson,
+          expectReply,
+          replyCycle,
           now,
           // Held: out of the history (and its cap) until it goes out (`releaseTaskMessages()`), as requests until handled.
           m.toUser || held ? null : this.nextTaskHistoryOrder(groupId),
           hold,
         );
+      // Delivering a named-thread message from `from` to `to` answers any open `expect-reply` request `to` sent `from`.
+      if (!m.toUser && !held && m.from && m.to) {
+        this.markExpectRepliesResolved(groupId, m.to.threadId, m.from.threadId, now);
+      }
       const sent = messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
       if (!m.toUser && !held) this.trimTaskHistory(groupId);
       return sent;
@@ -4118,8 +4141,8 @@ export class Store {
   private sendOut(rows: readonly (TaskMessageRow & { created_at: number })[], now: number): string[] {
     const remove = this.db.prepare('DELETE FROM task_messages WHERE seq = ?');
     const insert = this.db.prepare(
-      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, text, handoff, created_at, history_order, held)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, text, handoff, expect_reply, reply_cycle, reply_resolved_at, created_at, history_order, held)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const groups = new Set<string>();
     const named = new Set<string>();
@@ -4139,16 +4162,99 @@ export class Store {
         r.to_title,
         r.text,
         r.handoff,
+        r.expect_reply ?? 0,
+        r.reply_cycle ?? 0,
+        r.reply_resolved_at ?? null,
         now,
         hold === null ? this.nextTaskHistoryOrder(r.group_id) : null,
         hold,
       );
       if (hold !== null) continue;
+      if (r.from_conversation_id && r.to_conversation_id) {
+        this.markExpectRepliesResolved(r.group_id, r.to_conversation_id, r.from_conversation_id, now);
+      }
       groups.add(r.group_id);
       if (r.to_conversation_id) named.add(r.to_conversation_id);
     }
     for (const groupId of groups) this.trimTaskHistory(groupId);
     return [...named];
+  }
+
+  /** Marks open `expect-reply` requests sent from `fromConvId` to `toConvId` as answered/resolved. */
+  private markExpectRepliesResolved(groupId: string, fromConvId: string, toConvId: string, now = Date.now()): void {
+    this.db
+      .prepare(
+        `UPDATE task_messages
+         SET reply_resolved_at = ?
+         WHERE group_id = ?
+           AND from_conversation_id = ?
+           AND to_conversation_id = ?
+           AND expect_reply = 1
+           AND reply_resolved_at IS NULL
+           AND held IS NULL`,
+      )
+      .run(now, groupId, fromConvId, toConvId);
+  }
+
+  /** Explicitly resolves open `expect-reply` requests from `fromConvId` to `toConvId` (e.g. `[PASS]` on repair). */
+  resolveExpectReplies(groupId: string, fromConvId: string, toConvId: string, now = Date.now()): void {
+    this.markExpectRepliesResolved(groupId, fromConvId, toConvId, now);
+  }
+
+  /** Resolves all open outgoing `expect-reply` requests from `convId` (e.g. when the user steps into `convId`). */
+  resolveExpectRepliesFrom(convId: string, now = Date.now()): void {
+    this.db
+      .prepare(
+        `UPDATE task_messages
+         SET reply_resolved_at = ?
+         WHERE from_conversation_id = ?
+           AND expect_reply = 1
+           AND reply_resolved_at IS NULL`,
+      )
+      .run(now, convId);
+  }
+
+  /**
+   * Open `expect-reply` wait-for graph for `groupId`: maps each waiting sender thread id to the active project
+   * thread ids it awaits a reply from. `includeSending` also includes messages buffered in `HELD_SENDING` so
+   * multi-block replies in the same turn cannot introduce a wait-for cycle.
+   */
+  openReplyWaitGraph(groupId: string, includeSending = false): Map<string, string[]> {
+    const heldClause = includeSending ? `(m.held IS NULL OR m.held = ${HELD_SENDING})` : 'm.held IS NULL';
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT m.from_conversation_id AS sender, m.to_conversation_id AS target
+         FROM task_messages m
+         JOIN conversations f ON f.id = m.from_conversation_id AND f.group_id = m.group_id
+         JOIN conversations t ON t.id = m.to_conversation_id AND t.group_id = m.group_id
+         WHERE m.group_id = ?
+           AND m.to_user = 0
+           AND m.expect_reply = 1
+           AND m.reply_resolved_at IS NULL
+           AND ${heldClause}`,
+      )
+      .all(groupId) as { sender: string; target: string }[];
+    const graph = new Map<string, string[]>();
+    for (const r of rows) {
+      if (this.deleted.has(r.sender) || this.deleted.has(r.target) || r.sender === r.target) continue;
+      const list = graph.get(r.sender) ?? [];
+      list.push(r.target);
+      graph.set(r.sender, list);
+    }
+    return graph;
+  }
+
+  /** Reverse of `openReplyWaitGraph()`: maps each target thread id to the active project thread ids awaiting its reply. */
+  openReplyExpectationsFor(groupId: string): Map<string, string[]> {
+    const rev = new Map<string, string[]>();
+    for (const [sender, targets] of this.openReplyWaitGraph(groupId, false)) {
+      for (const target of targets) {
+        const list = rev.get(target) ?? [];
+        list.push(sender);
+        rev.set(target, list);
+      }
+    }
+    return rev;
   }
 
   /** How many messages a task holds for the user's review (`TaskMessage.held`). */
@@ -4405,6 +4511,8 @@ export class Store {
         lowestSenderPermission?: Permission;
         unattended?: string;
         refuseApprovals: boolean;
+        replyCycle: boolean;
+        newerAgentReplyCycle: boolean;
       }
     | undefined {
     // The newest unread named user send authorizes one uncapped wake for messages at or before its seq.
@@ -4412,7 +4520,8 @@ export class Store {
     const rows = this.db
       .prepare(
         `SELECT m.id, m.seq, m.from_conversation_id AS fromId, m.from_permission AS fromPerm,
-                m.from_unattended AS fromUnattended, m.from_refuse_approvals AS fromRefuseApprovals
+                m.from_unattended AS fromUnattended, m.from_refuse_approvals AS fromRefuseApprovals,
+                m.reply_cycle AS replyCycle
        FROM task_messages m
        JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
        WHERE m.to_conversation_id = c.id AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)
@@ -4425,6 +4534,7 @@ export class Store {
       fromPerm: string | null;
       fromUnattended: string | null;
       fromRefuseApprovals: number;
+      replyCycle: number;
     }[];
     if (!rows.length) return undefined;
     const userRow = rows.find((r) => r.fromId === null);
@@ -4435,6 +4545,8 @@ export class Store {
     let lowestSenderPermission: Permission | undefined;
     let unattended: string | undefined;
     let refuseApprovals = false;
+    let replyCycle = false;
+    let newerAgentReplyCycle = false;
     for (const r of rows) {
       if (r.fromId === null) continue;
       // Fail-closed: pre-migration rows (`from_permission IS NULL`) or unknown values are treated as `read-only`.
@@ -4442,6 +4554,10 @@ export class Store {
       senderPermissions.push(perm);
       const newerThanUser = Boolean(request && userRow && r.seq > userRow.seq);
       if (newerThanUser) newerAgentPermissions.push(perm);
+      if (r.replyCycle) {
+        replyCycle = true;
+        if (newerThanUser) newerAgentReplyCycle = true;
+      }
       if (lowestSenderPermission === undefined || permissionAbove(lowestSenderPermission, perm)) lowestSenderPermission = perm;
       // Propagate unattended provenance for agent-originated wakes, and for any unread agent message sent AFTER
       // the newest unreceipted user board message so unattended runs cannot escape via cross-thread wakes.
@@ -4460,6 +4576,8 @@ export class Store {
       ...(lowestSenderPermission ? { lowestSenderPermission } : {}),
       ...(unattended ? { unattended } : {}),
       refuseApprovals,
+      replyCycle,
+      newerAgentReplyCycle,
     };
   }
 

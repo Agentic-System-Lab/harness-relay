@@ -1103,6 +1103,12 @@ const MIGRATIONS: string[] = [
   //     when an unattended upstream dependency settles before the opening is delivered.
   `ALTER TABLE task_openings ADD COLUMN unattended_source TEXT;
   ALTER TABLE task_openings ADD COLUMN refuse_approvals INTEGER NOT NULL DEFAULT 0;`,
+  // 87: explicit reply-expectation contract (`expect-reply="yes"`) and wait-for cycle flag on project
+  //     `<task-message>` rows so Harness Relay can auto-repair missed replies, break reply-wait cycles
+  //     via hand-back (`task-reply-cycle`), and surface stalled unanswered requests on the board.
+  `ALTER TABLE task_messages ADD COLUMN expect_reply INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE task_messages ADD COLUMN reply_cycle INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE task_messages ADD COLUMN reply_resolved_at INTEGER;`,
 ];
 
 /**

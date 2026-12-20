@@ -402,6 +402,37 @@ law errored_upstream_with_dependents_is_stalled:
   for r: Bool
   {Proj.task_stalled_blocker(True{}, False{}, True{}, s, r) == Proj.StallError{} : Proj.StallKind}
 
+law unnamed_expect_reply_always_ignored:
+  for c: Bool
+  {Proj.expect_reply_outcome(False{}, c) == Proj.ExpectReplyIgnored{} : Proj.ExpectReplyOutcome}
+
+law cyclic_expect_reply_never_opens:
+  {Proj.expect_reply_outcome(True{}, True{}) == Proj.ExpectReplyCycle{} : Proj.ExpectReplyOutcome}
+
+law reply_cycle_agent_wake_hands_back:
+  for n: Bool
+  {Proj.wake_reply_cycle_hands_back(False{}, True{}, n) == True{} : Bool}
+
+law newer_agent_reply_cycle_never_piggybacks_user_wake:
+  for c: Bool
+  {Proj.wake_reply_cycle_hands_back(True{}, c, True{}) == True{} : Bool}
+
+law user_wake_without_newer_cycle_not_blocked:
+  for c: Bool
+  {Proj.wake_reply_cycle_hands_back(True{}, c, False{}) == False{} : Bool}
+
+law idle_done_task_with_awaiting_replies_is_stalled:
+  for d: Bool
+  {Proj.task_stalled_with_replies(d, True{}, False{}, False{}, False{}, True{}) == Proj.StallAwaitingReply{} : Proj.StallKind}
+
+law active_or_decided_never_stalled_with_replies:
+  for d: Bool
+  for w: Bool
+  for e: Bool
+  for s: Bool
+  for r: Bool
+  {Proj.task_stalled_with_replies(d, w, True{}, e, s, r) == Proj.StallNone{} : Proj.StallKind}
+
 # A project block a reply wrote is applied only from a reply that finished, taken as a block and within the blocks a reply
 # may hold; one that is not is never applied, whatever it says.
 law unfinished_reply_applies_no_block:

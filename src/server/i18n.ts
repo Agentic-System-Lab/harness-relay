@@ -1146,6 +1146,10 @@ const zhTW = {
     `其他任務已連續自動觸發這個任務 ${n} 次，為避免無限循環先暫停交還給你。新傳來的專案訊息會先保留，可按「立即處理待讀訊息」或傳訊息讓團隊繼續。`,
   taskWakePermission: (sender: Permission, receiver: Permission) =>
     `權限較低的任務（${zhTW.permission[sender]}）傳來了專案訊息，因此不會自動啟動這個「${zhTW.permission[receiver]}」任務，已交還給你確認。確認訊息無誤後，可按「立即處理待讀訊息」或直接回覆讓團隊處理。`,
+  taskWakeReplyCycle:
+    '其他任務傳來了要求回覆的訊息，但會與目前等待中的回覆形成循環等待，已先暫停自動喚醒並交還給你。確認內容後可按「立即處理待讀訊息」或直接回覆打破僵局。',
+  taskReplyAsked: (agent: string, titles: readonly string[]) =>
+    `有其他任務（${titles.map((title) => `「${title}」`).join('、')}）正在等待回覆，但這則回覆沒有送出 <task-message>；Harness Relay 已請 @${agent} 補回。`,
   // A reply's project blocks not sent or applied (`TaskUndone`): its writer asked again in the same reply, or told later.
   taskUndoneAsked: (agent: string, n: number) =>
     `這則回覆寫給專案的內容有 ${n} 項沒有送出或套用，原因寫在這則回覆的專案卡片上；Harness Relay 已請 @${agent} 重寫。`,
@@ -3136,6 +3140,12 @@ const en: ServerMessages = {
     `Other tasks triggered this task ${n} times in a row; paused to avoid a loop. Messages wait — press "Process pending messages now" or reply.`,
   taskWakePermission: (sender, receiver) =>
     `A lower-permission task (${en.permission[sender]}) sent project messages to this "${en.permission[receiver]}" task, so Relay did not wake it automatically. Review the messages, then press "Process pending messages now" or reply to continue.`,
+  taskWakeReplyCycle:
+    'Another task sent a message expecting a reply that would close a circular wait-for loop, so Relay paused auto-wake and handed this chat back to you. Review the messages, then press "Process pending messages now" or reply to break the cycle.',
+  taskReplyAsked: (agent, titles) =>
+    titles.length === 1
+      ? `Task "${titles[0]}" is waiting for a reply, and this reply did not send a <task-message> back, so Harness Relay asked @${agent} to reply.`
+      : `Tasks ${titles.map((title) => `"${title}"`).join(', ')} are waiting for a reply, and this reply did not send a <task-message> back, so Harness Relay asked @${agent} to reply.`,
   taskUndoneAsked: (agent, n) =>
     n === 1
       ? `Something this reply wrote for the project was not sent or applied (this reply's project card says why), so Harness Relay asked @${agent} to write it again.`

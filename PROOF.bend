@@ -543,6 +543,39 @@ def Laws.active_or_decided_never_stalled_blocker(e, s, r):
 def Laws.errored_upstream_with_dependents_is_stalled(s, r):
   {==}
 
+def Laws.unnamed_expect_reply_always_ignored(c):
+  {==}
+
+def Laws.cyclic_expect_reply_never_opens():
+  {==}
+
+def Laws.reply_cycle_agent_wake_hands_back(n):
+  {==}
+
+def Laws.newer_agent_reply_cycle_never_piggybacks_user_wake(c):
+  {==}
+
+def Laws.user_wake_without_newer_cycle_not_blocked(c):
+  {==}
+
+def Laws.idle_done_task_with_awaiting_replies_is_stalled(d):
+  match d:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.active_or_decided_never_stalled_with_replies(d, w, e, s, r):
+  match d w:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
 def Laws.unfinished_reply_applies_no_block(w, b):
   {==}
 

@@ -222,7 +222,7 @@ import { LongTermMemory, memorySeenKey, type MemoryCardRef } from './memory';
 import { Suggestions } from './suggestions';
 import { splitMemory, type MemoryOp } from '../shared/memory';
 import { mayReviewAgain, reviewStart, unfinishedReview } from '../shared/review';
-import { splitTask, type TaskOp } from '../shared/task';
+import { findThread, splitTask, type TaskOp } from '../shared/task';
 import {
   TASK_READ_SEEN,
   TASK_SEEN,
@@ -241,6 +241,7 @@ import {
   stillUndone,
   undoneOf,
   wakePermissionCeiling,
+  wakeReplyCycleBlocked,
   wakesInARow,
   withdrawnOnPass,
 } from './taskGroups';
@@ -3753,6 +3754,42 @@ export class Orchestrator {
         this.adjustments.activity(done.groupId);
     }
     return { shares, undone: undoneOf(done?.actions ?? []) };
+  }
+
+  /**
+   * Sender threads whose `expect-reply="yes"` messages were delivered in this turn and have not been answered by
+   * a sent `<task-message>` in `msg`: empty when the agent passed (`[PASS]`) or asked the user (`[ASK]`).
+   */
+  private missingTaskReplies(
+    conv: Conversation,
+    msg: ChatMessage,
+    agent: AgentConfig,
+    expecting: readonly { threadId: string; title: string }[],
+    mode: TurnInfo['mode'],
+  ): { threadId: string; title: string }[] {
+    if (!expecting.length) return [];
+    const group = this.store.taskGroupOf(conv.id);
+    if (!group) return [];
+    const text = textOf(msg);
+    if (isPass(text) || msg.parts.some((p) => p.type === 'text' && splitAsk(p.text).asks)) return [];
+    // In relay mode, handing off to a teammate means the teammate can still send the reply in this run.
+    if (mode === 'relay' && parseMentions(text, conv.agents, agent.id).length > 0) return [];
+    const threads = this.store.taskThreads(group.id);
+    const openSenders = new Set(this.store.openReplyExpectationsFor(group.id).get(conv.id) ?? []);
+    const part = msg.parts.find((p) => p.type === 'task');
+    const replied = new Set<string>();
+    let delegated = false;
+    if (part?.type === 'task' && part.groupId === group.id) {
+      for (const a of part.actions) {
+        if (a.kind !== 'message' || a.status !== 'sent' || !a.to) continue;
+        if (a.expectReply) delegated = true;
+        const target = findThread(threads, a.to);
+        if (target) replied.add(target.id);
+      }
+    }
+    // Delegating to another thread with `expect-reply="yes"` means this thread is waiting on a sub-reply first.
+    if (delegated) return [];
+    return expecting.filter((r) => openSenders.has(r.threadId) && !replied.has(r.threadId));
   }
 
   /** The note of a reply's project blocks still not done (`untold`): to the user, and once to its writer at its next turn (`forAgent`). */
@@ -8427,6 +8464,7 @@ export class Orchestrator {
       // `ChatView` clears `.held-opening-bar` over SSE and any upstream `task-unshared` gate settles if unneeded.
       if (!marks.taskWake && !marks.openingSource && !marks.autoFix && !this.opening.has(conv.id)) {
         const groupId = this.store.taskGroupOf(conv.id)?.id;
+        this.store.resolveExpectRepliesFrom(conv.id);
         if (this.store.dropTaskOpening(conv.id)) {
           this.emitConversation(conv);
           if (groupId) this.settleUnneededUnsharedGates(groupId);
@@ -10498,9 +10536,12 @@ export class Orchestrator {
       });
       for (const on of thread.waitsFor) dependentCounts.set(on, (dependentCounts.get(on) ?? 0) + 1);
     }
+    const awaitingReplies = this.store.openReplyExpectationsFor(groupId);
     for (const thread of board?.threads ?? []) {
       const blockingCount = dependentCounts.get(thread.id) ?? 0;
-      if (!blockingCount) continue;
+      const waitingSenders = awaitingReplies.get(thread.id) ?? [];
+      if (waitingSenders.length) thread.replyExpectedBy = waitingSenders;
+      if (!blockingCount && !waitingSenders.length) continue;
       const conv = this.store.get(thread.id);
       if (!conv) continue;
       const last = conv.messages.findLast((m) => m.author.kind !== 'system');
@@ -10513,7 +10554,8 @@ export class Orchestrator {
             ? 'error'
             : undefined;
       const stalled = taskStallReason({
-        hasDependents: true,
+        hasDependents: blockingCount > 0,
+        hasAwaitingReplies: waitingSenders.length > 0,
         held: Boolean(thread.held),
         running: this.isRunning(conv.id),
         queued: Boolean(conv.queue?.length),
@@ -10527,7 +10569,8 @@ export class Orchestrator {
       });
       if (stalled) {
         thread.stalled = stalled;
-        thread.blockingCount = blockingCount;
+        thread.blockingCount =
+          stalled === 'awaiting-reply' ? waitingSenders.length : blockingCount > 0 ? blockingCount : waitingSenders.length;
       }
     }
     return board;
@@ -10899,6 +10942,15 @@ export class Orchestrator {
     if (!ceiling.allowed) {
       if (!handedBack(conv.messages)) {
         this.handBack(conv, 'task-permission', t().taskWakePermission(ceiling.lowestSender!, conv.settings.permission));
+      }
+      this.emitStatus(conv.id);
+      return false;
+    }
+    // Wait-for cycle isolation (`wake_reply_cycle_hands_back` in `bend/projects.bend`):
+    // an unread `expect-reply` that would have closed a circular wait hands back to the user instead of auto-waking.
+    if (wakeReplyCycleBlocked(byUser, pending.replyCycle, pending.newerAgentReplyCycle)) {
+      if (!handedBack(conv.messages)) {
+        this.handBack(conv, 'task-reply-cycle', t().taskWakeReplyCycle);
       }
       this.emitStatus(conv.id);
       return false;
@@ -13753,6 +13805,8 @@ export class Orchestrator {
     const subModel: SubModelTokens = { inputTokens: 0, outputTokens: 0 };
     /** The newest of the task's messages this turn's prompt gave (`taskNow()`): taken once the turn ends well. */
     let taskReadSeq: number | undefined;
+    /** Active project threads whose `expect-reply="yes"` messages were delivered in this turn. */
+    let taskExpectingReplies: { threadId: string; title: string }[] = [];
     let spent: ReportedUsage = {};
     // `repair`: the turn's reply left out cards it needs (`handoffGaps()`), and this one more run of the same
     // session asks for them, in the same reply: its prompt alone, nothing of the chat delivered nor seen.
@@ -13803,6 +13857,7 @@ export class Orchestrator {
         // for this thread that came since its last turn (`task:` and `task-read:` keys).
         const tasked = taskNow(this.store, conv, seen, agent);
         taskReadSeq = tasked?.readSeq;
+        taskExpectingReplies = tasked?.expectingReplies ?? [];
         // Its background jobs still running, told each turn: their ends come as messages of their own.
         const jobsRunning = this.jobs.running(conv.id);
         // A skill the user picked for this member, in a message it has not seen: how to use it (the doctor's report
@@ -14441,6 +14496,7 @@ export class Orchestrator {
       const shared = await this.shareFromReply(conv, msg, agent, task.shares, run.abort.signal, turnProvenance);
       // Its blocks not sent or applied: its own, and a share that did not reach the project's folder.
       const first = [...task.undone, ...undoneOf(shared ? [shared] : [])];
+      const missingReplies = this.missingTaskReplies(conv, msg, agent, taskExpectingReplies, info.mode);
       const shares = sharesWithProject(this.store, conv, agent);
       owed.undone = first;
       // Its share done, the chats it sent messages to by name take them up: once the blocks it is asked to write again
@@ -14451,7 +14507,7 @@ export class Orchestrator {
         session: Boolean(state.sessionId),
         unattended: automationHandoff,
         cardGaps: false,
-        undone: first.length > 0,
+        undone: first.length > 0 || missingReplies.length > 0,
       });
       // Owed until it starts, never twice: a wake that throws is not tried again.
       owed.wake = !wakesBefore(asksBlocks);
@@ -14487,7 +14543,7 @@ export class Orchestrator {
         session: Boolean(state.sessionId),
         unattended: automationHandoff,
         cardGaps: cardGaps.length > 0,
-        undone: first.length > 0,
+        undone: first.length > 0 || missingReplies.length > 0,
       });
       if (askedAgain) {
         const repairHit = this.checkBudgetHit(conv, {
@@ -14512,6 +14568,16 @@ export class Orchestrator {
           ? { type: 'notice', text: t().taskUndoneAsked(agent.name, first.length) }
           : undefined;
         if (askingBlocks) msg.parts.push(askingBlocks);
+        const askingReplies: Extract<MessagePart, { type: 'notice' }> | undefined = missingReplies.length
+          ? {
+              type: 'notice',
+              text: t().taskReplyAsked(
+                agent.name,
+                missingReplies.map((r) => r.title),
+              ),
+            }
+          : undefined;
+        if (askingReplies) msg.parts.push(askingReplies);
         // The lines of what that run writes follow the reply's own on its card (`outstandingBlocks()`).
         const card = msg.parts.find((p) => p.type === 'task');
         if (card?.type === 'task') card.againFrom = card.actions.length;
@@ -14523,7 +14589,7 @@ export class Orchestrator {
         saveReply(true);
         let failed = false;
         try {
-          await attempt(false, replyRepairPrompt(cardGaps, first, { shares }));
+          await attempt(false, replyRepairPrompt(cardGaps, first, { shares, missingReplies }));
         } catch (err) {
           // Stopped, or its CLI failed: the reply stands as it was, what that run wrote of the hand-off
           // and steps blocks taken out unacted (as from a reply that failed), what it spent added, and
@@ -14589,6 +14655,13 @@ export class Orchestrator {
           if (mentions.length) this.withdrawLines(msg, mentions);
           if (mentions.length && mentions.length === first.length) msg.parts.splice(msg.parts.indexOf(askingBlocks), 1);
           else if (mentions.length) askingBlocks.text = t().taskUndoneAsked(agent.name, first.length - mentions.length);
+        }
+        if (askingReplies && passedAlone) {
+          msg.parts.splice(msg.parts.indexOf(askingReplies), 1);
+          const group = this.store.taskGroupOf(conv.id);
+          if (group) {
+            for (const r of missingReplies) this.store.resolveExpectReplies(group.id, r.threadId, conv.id);
+          }
         }
       }
       // The chats its messages name take them up, once: those it was asked to write again are in by now. A run that
