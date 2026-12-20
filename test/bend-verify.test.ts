@@ -73,6 +73,8 @@ import {
   effectiveMemberApprovals,
   effectiveMemberPermission,
   effectiveTurnPermission,
+  isAutonomousBudgetRun,
+  isUnattendedRun,
   levelSettings,
   memberInheritsConvAllowRules,
   memberPermissionOnConvChange,
@@ -80,6 +82,7 @@ import {
   normalizePlannedMemberPermission,
   permissionAbove,
   permissionLevel,
+  projectOpeningUnattended,
   taskCardEvidenceKindFor,
   leadRunForcedAllOff,
   leadRunMayTurnOn,
@@ -5800,6 +5803,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
 
   it('cross-checks forced read-only, always-allow unattended block, unmetered turns, webhook peer, health/idle gates, commandOnly alerts, and quiet hours against Bend', async () => {
     const perm = await load('permissions');
+    const proj = await load('projects');
     const ba = await load('budget_auth');
     const auto = await load('automations');
     const sec = await load('security');
@@ -5809,7 +5813,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     const toPerm = (p: Permission) => ({ $: p === 'read-only' ? 'ReadOnly' : p === 'edit' ? 'Edit' : 'Full' });
     const toMemberPerm = (p: Permission | undefined) => (p ? { $: 'CapPerm', perm: toPerm(p) } : { $: 'InheritConv' });
 
-    // 1. permissions.bend: effective_turn_permission (including forcedReadOnly), is_unattended_run & allow_rule_applies
+    // 1. permissions.bend & projects.bend: effective_turn_permission, is_autonomous_budget_run, is_unattended_run,
+    //    project_opening_unattended & allow_rule_applies
     for (const p of perms)
       for (const unattended of bools)
         for (const editAllowed of bools)
@@ -5822,13 +5827,25 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     for (const autonomous of bools)
       for (const unattended of bools)
         for (const refuseApprovals of bools)
-          for (const autoFix of bools) {
-            const expected = autonomous || unattended || refuseApprovals || autoFix;
-            expect(
-              perm.is_unattended_run!(autonomous, unattended, refuseApprovals, autoFix),
-              JSON.stringify({ autonomous, unattended, refuseApprovals, autoFix }),
-            ).toBe(expected);
-          }
+          for (const autoFix of bools)
+            for (const projectWake of bools) {
+              const runFlags = { autonomous, unattended, refuseApprovals, autoFix, projectWake };
+              expect(
+                perm.is_autonomous_budget_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake),
+                JSON.stringify({ kind: 'budget', ...runFlags }),
+              ).toBe(isAutonomousBudgetRun(runFlags));
+              expect(
+                perm.is_unattended_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake),
+                JSON.stringify({ kind: 'unattended', ...runFlags }),
+              ).toBe(isUnattendedRun(runFlags));
+            }
+
+    for (const byUser of bools)
+      for (const anyDepUnattended of bools) {
+        expect(proj.project_opening_unattended!(byUser, anyDepUnattended), JSON.stringify({ byUser, anyDepUnattended })).toBe(
+          projectOpeningUnattended(byUser, anyDepUnattended),
+        );
+      }
 
     for (const unattended of bools)
       for (const forcedReadOnly of bools)

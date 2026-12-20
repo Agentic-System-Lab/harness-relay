@@ -190,9 +190,60 @@ export function effectiveTurnPermission(
 }
 
 /**
+ * Whether a run counts as autonomous for rolling-24h budget safety-net enforcement and autonomous spend
+ * attribution (`messages.autonomous`): TRUE for schedules (`unattended`), approval-refusing background
+ * runs (`refuseApprovals`, e.g. `autoExplore` and automation job wakes), automatic check fixes (`autoFix`),
+ * background job wakes, and teammate `!byUser` cross-thread project wakes (`projectWake`).
+ * Mirrors `is_autonomous_budget_run` in `bend/permissions.bend`.
+ */
+export function isAutonomousBudgetRun(run: {
+  autonomous?: boolean;
+  unattended?: string | boolean;
+  refuseApprovals?: boolean;
+  autoFix?: number | boolean;
+  projectWake?: boolean;
+}): boolean {
+  return Boolean(run.autonomous || run.unattended || run.refuseApprovals || run.autoFix || run.projectWake);
+}
+
+/**
+ * Whether a run is enforced as unattended (clamping `'full'` to `'edit'`/`'read-only'`, disabling
+ * Approve-for-me, ignoring `conv.allowRules`, sandboxing hooks/checks, gating gateway `act` and browser
+ * hosts, and stamping unattended provenance on outgoing project messages):
+ * - ALWAYS TRUE for schedules (`unattended`), approval-refusing background runs (`refuseApprovals`,
+ *   including `autoExplore` and automation job wakes), automatic check fixes (`autoFix`), and non-project
+ *   autonomous runs (`autonomous && !projectWake`, e.g. background job wakes).
+ * - FALSE for interactive teammate cross-thread project wakes (`projectWake === true` with no unattended,
+ *   refuseApprovals, or autoFix flag), which are already privilege-gated by `wakePermissionCeiling`
+ *   (so lower-privilege or unattended senders can never wake a `'full'` thread) and budget-bounded by
+ *   `isAutonomousBudgetRun()`.
+ * Mirrors `is_unattended_run` in `bend/permissions.bend`.
+ */
+export function isUnattendedRun(run: {
+  autonomous?: boolean;
+  unattended?: string | boolean;
+  refuseApprovals?: boolean;
+  autoFix?: number | boolean;
+  projectWake?: boolean;
+}): boolean {
+  return Boolean(run.unattended || run.refuseApprovals || run.autoFix || (run.autonomous && !run.projectWake));
+}
+
+/**
+ * Whether a user-approved project plan/adjustment opening (`openPlannedChat()`) must run unattended:
+ * - FALSE whenever started explicitly by the user (`byUser === true`, e.g. Start now).
+ * - Otherwise TRUE whenever any upstream dependency settled via an unattended run (`anyDepUnattended === true`),
+ *   persisted durably on `task_openings` across multi-dependency fan-in and server restarts.
+ * Mirrors `project_opening_unattended` in `bend/projects.bend`.
+ */
+export function projectOpeningUnattended(byUser: boolean, anyDepUnattended: boolean): boolean {
+  return !byUser && anyDepUnattended;
+}
+
+/**
  * Whether conversation-wide `conv.allowRules` ("always allow in this conversation") may auto-approve
  * a request during a turn.
- * - NEVER applies during unattended/autonomous turns (`unattended === true`), so pre-existing
+ * - NEVER applies during unattended turns (`unattended === true`), so pre-existing
  *   interactive always-allow rules cannot silently bypass unattended refusal or human-in-the-loop ask.
  * - NEVER applies during a turn with `forcedReadOnly === true`, so conversation-wide edit/full allow
  *   rules cannot bypass a turn-level forced read-only pass (even after member caps were cleared).
@@ -4649,6 +4700,7 @@ export interface RunResume {
   refuseApprovals?: boolean;
   unattended?: string;
   autonomous?: boolean;
+  projectWake?: boolean;
   forcedReadOnly?: boolean;
   scheduledQueueOnly?: boolean;
   fixChecks?: string;
@@ -4701,7 +4753,9 @@ export interface DurableCheckpoint {
   tracking?: TrackedRun;
   signalId?: string;
   /** The team the lead agent designed answers once the run ends (`startConfirmed()`), keeping its unattended/autonomous/read-only flags. */
-  answerNext?: { refuseApprovals: boolean; unattended?: string; autonomous?: boolean; forcedReadOnly?: boolean };
+  answerNext?: { refuseApprovals: boolean; unattended?: string; autonomous?: boolean; projectWake?: boolean; forcedReadOnly?: boolean };
+  /** Unattended provenance recorded at run end so dependency-released project openings inherit it across restarts. */
+  unattendedEnd?: { unattended: string; refuseApprovals?: boolean };
   /** The team checks' fix the run's end starts (`startAutoFix()`). */
   autoFixNext?: { messageId: string; agentId: string; attempt: number };
   /**

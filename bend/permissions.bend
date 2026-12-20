@@ -397,14 +397,37 @@ def effective_turn_permission(
 def unattended_turn_permission(member_perm: Permission, unattended: Bool, edit_allowed: Bool) -> Permission:
   effective_turn_permission(member_perm, unattended, edit_allowed, False{})
 
-# Unified unattended/autonomous run predicate (`Orchestrator.isAutonomousRun()`):
-# ANY autonomous run (auto-exploration, teammate !byUser project wake, auto-fix, job wake, or schedule)
-# is enforced as unattended (never unsandboxed Full, never Approve-for-me, never always-allow bypass).
-def is_unattended_run(autonomous: Bool, unattended: Bool, refuse_approvals: Bool, auto_fix: Bool) -> Bool:
-  Bool.or(autonomous, Bool.or(unattended, Bool.or(refuse_approvals, auto_fix)))
+# Autonomous budget predicate (`isAutonomousBudgetRun()` in src/shared/types.ts / `Orchestrator.isAutonomousRun()`):
+# ANY autonomous run (schedules, `refuseApprovals` / `autoExplore`, `autoFix`, background job wakes,
+# or teammate `!byUser` cross-thread project wakes) is bounded by the rolling-24h autonomous budget safety net.
+def is_autonomous_budget_run(
+  autonomous: Bool,
+  unattended: Bool,
+  refuse_approvals: Bool,
+  auto_fix: Bool,
+  project_wake: Bool
+) -> Bool:
+  Bool.or(autonomous, Bool.or(unattended, Bool.or(refuse_approvals, Bool.or(auto_fix, project_wake))))
+
+# Unattended permission/approval hardening predicate (`isUnattendedRun()` in src/shared/types.ts /
+# `Orchestrator.isUnattendedRun()`): schedules (`unattended`), approval-refusing background runs
+# (`refuse_approvals`, including `autoExplore` and unattended jobs), `auto_fix`, and non-project
+# autonomous runs (`autonomous && !project_wake`, e.g. background job wakes) are ALWAYS enforced as
+# unattended (never unsandboxed Full, never Approve-for-me, never always-allow bypass).
+# Interactive teammate cross-thread project wakes (`project_wake == True{}` with no `unattended`,
+# `refuse_approvals`, or `auto_fix` provenance) are already privilege-gated by `wake_permission_allowed`
+# and budget-bounded by `is_autonomous_budget_run`, so they keep the project's configured permission.
+def is_unattended_run(
+  autonomous: Bool,
+  unattended: Bool,
+  refuse_approvals: Bool,
+  auto_fix: Bool,
+  project_wake: Bool
+) -> Bool:
+  Bool.or(unattended, Bool.or(refuse_approvals, Bool.or(auto_fix, Bool.and(autonomous, Bool.not(project_wake)))))
 
 # Whether conversation-wide `conv.allowRules` may auto-approve a request (`allowRuleApplies()` in src/shared/types.ts):
-# NEVER applies during unattended/autonomous turns (`unattended == True{}`) OR forced read-only turns
+# NEVER applies during unattended turns (`unattended == True{}`) OR forced read-only turns
 # (`forced_read_only == True{}`), even if the member inherits conv rules.
 def allow_rule_applies(unattended: Bool, forced_read_only: Bool, conv_perm: Permission, member_perm: MemberPerm) -> Bool:
   match unattended forced_read_only:

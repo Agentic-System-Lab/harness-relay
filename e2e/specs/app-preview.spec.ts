@@ -612,7 +612,7 @@ test('users can manually edit an artifact live and select a region inside it to 
   // 2. Pinpoint an element inside the HTML canvas, verify Reselect clears all selection boxes and no Fill input box button exists.
   await panel.getByRole('button', { name: 'Point & ask' }).click();
   await panel.frameLocator('iframe').getByRole('heading').click();
-  const annotForm = panel.getByRole('form', { name: 'Select a region and ask a member to adjust it' });
+  const annotForm = panel.getByRole('form', { name: 'Select a region to ask a member a question or request a change' });
   await expect(annotForm).toBeVisible();
   await expect(annotForm).toContainText('h1');
   await expect(annotForm.getByRole('button', { name: 'Fill input box' })).toHaveCount(0);
@@ -1134,4 +1134,53 @@ test('user can edit files live inside App Preview and select a region to tag a t
   await finishedReply(page, 'Codex');
   await expect(replies(page, 'Claude')).toHaveCount(0);
   await expect(frame.locator('body')).toContainText('Written by Codex');
+});
+
+test.describe('zh-TW Point & ask', () => {
+  test.use({ lang: 'zh-TW' });
+  test('zh-TW App Preview shows 圈選提問 and supports asking a question across desktop and 320px mobile', async ({ page, relay }) => {
+    const site = join(relay.workDir, 'demo-zh');
+    mkdirSync(site);
+    writeFileSync(
+      join(site, 'index.html'),
+      `<!doctype html><meta charset="utf-8"><title>Demo</title><style>body{font-family:system-ui;padding:24px;background:#f8fafc;color:#0f172a}h1{margin:0 0 12px}button{padding:10px 18px;border-radius:8px;border:0;background:#2563eb;color:#fff;font-size:15px}</style><h1 id="hero">系統架構總覽</h1><p>點選任何區塊即可向成員提問或提出調整。</p><button id="cta">立即開始</button>`,
+    );
+    await openTeamChat(page, relay, [
+      { name: 'Claude', provider: 'claude' },
+      { name: 'Codex', provider: 'codex' },
+    ]);
+    await chooseChatAction(page, '檔案');
+    const files = page.getByRole('dialog', { name: '檔案' });
+    await files.getByRole('button', { name: 'demo-zh', exact: true }).click();
+    await files.getByRole('button', { name: '預覽這個資料夾' }).click();
+
+    const panel = page.getByLabel('應用程式預覽', { exact: true });
+    await previewControls(panel);
+    const frame = panel.frameLocator('iframe');
+    await expect(frame.locator('#hero')).toHaveText('系統架構總覽');
+
+    const selectBtn = panel.getByRole('button', { name: '圈選提問' });
+    await expect(selectBtn).toBeVisible();
+    await selectBtn.click();
+    await expect(panel.locator('.ui-annotate-hint')).toContainText('提問或請成員調整');
+
+    await frame.locator('#cta').click();
+    const annotBar = panel.locator('.ui-annotate-bar');
+    await expect(annotBar).toBeVisible();
+    await expect(annotBar.locator('input.ui-input')).toHaveAttribute('placeholder', zhTW.generativeUi.annotatePlaceholder);
+
+    // Check 320px narrow mobile fits without horizontal page overflow.
+    await page.setViewportSize({ width: 320, height: 640 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Send a pure question (not an edit request) to @Claude.
+    await annotBar.getByRole('button', { name: '@Claude' }).click();
+    await annotBar.locator('input.ui-input').fill('這個按鈕的點擊事件預計連到哪個 API？先說明就好不用改檔');
+    await annotBar.getByRole('button', { name: '送出給成員', exact: true }).click();
+    await expect(page.locator('.msg-user').last()).toContainText('@Claude 這個按鈕的點擊事件預計連到哪個 API？');
+    await expect(page.locator('.msg-user').last()).toContainText('<preview_annotation');
+    await finishedReply(page, 'Claude');
+  });
 });

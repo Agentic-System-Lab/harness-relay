@@ -1069,7 +1069,7 @@ const prototypeAScreen: UseCase = {
       { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
       { at: 'q1-answered', kind: 'team', team: 'q1', say: '無障礙檢視與改良後的單檔互動原型都已完成。' },
       { at: 'preview', kind: 'you', say: '在對話右側的「應用程式預覽」直接操作新的原型畫面。' },
-      { at: 'point-ask', kind: 'you', say: '點「圈選請成員調整」，直接點畫面上的主要按鈕並標註成員提出修改。' },
+      { at: 'point-ask', kind: 'you', say: '點「圈選提問」，直接點畫面上的主要按鈕並標註成員提出修改。' },
       { at: 'refreshed', kind: 'team', team: 'q1', say: '被標註的成員更新 prototype/index.html，右側預覽隨即自動重新整理。' },
     ],
   },

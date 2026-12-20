@@ -49,8 +49,10 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 85 takes away: its columns, which cannot be added twice. */
-const UNDO_SCHEMA_85 = 'ALTER TABLE task_openings DROP COLUMN last_error; ALTER TABLE task_openings DROP COLUMN failed_at;';
+/** What a rewind to before schema 86 takes away: its columns, which cannot be added twice. */
+const UNDO_SCHEMA_86 = 'ALTER TABLE task_openings DROP COLUMN unattended_source; ALTER TABLE task_openings DROP COLUMN refuse_approvals;';
+/** What a rewind to before schema 85 takes away: its columns, and what came after (86), which cannot be added twice. */
+const UNDO_SCHEMA_85 = `${UNDO_SCHEMA_86} ALTER TABLE task_openings DROP COLUMN last_error; ALTER TABLE task_openings DROP COLUMN failed_at;`;
 /** What a rewind to before schema 84 takes away: its columns and indexes, and what came after (85), which cannot be added twice. */
 const UNDO_SCHEMA_84 = `${UNDO_SCHEMA_85} DROP INDEX IF EXISTS messages_autonomous_created; DROP INDEX IF EXISTS messages_schedule_created; ALTER TABLE messages DROP COLUMN autonomous; ALTER TABLE schedules DROP COLUMN consecutive_failures; ALTER TABLE schedules DROP COLUMN idle_runs;`;
 /** What a rewind to before schema 83 takes away: its columns, and what came after (84), which cannot be added twice. */
@@ -4677,5 +4679,45 @@ describe('Store schedules', () => {
     reloaded.clearTaskOpeningError('c85');
     expect(reloaded.taskOpening('c85')?.lastError).toBeUndefined();
     expect(reloaded.taskOpening('c85')?.failedAt).toBeUndefined();
+  });
+
+  it('migrates schema 85 to 86 and durably taints dependent task_openings with unattended provenance', () => {
+    const s = new Store(db);
+    s.createGroup({ id: 'g86', name: 'Proj 86' });
+    s.setTaskGroup('g86', true, 'Goal', Date.now());
+    const mk = (id: string): Conversation => ({
+      id,
+      title: id,
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'full', cwd: dir },
+    });
+    const dep = mk('dep86');
+    const child = mk('child86');
+    s.create(dep);
+    s.create(child);
+    s.moveToGroup(dep.id, 'g86');
+    s.moveToGroup(child.id, 'g86');
+    s.setTaskDepends(child.id, 'g86', [dep.id]);
+    s.holdTaskOpening('g86', child.id, 'Start child', false, 'en');
+
+    db.exec(`${UNDO_SCHEMA_86} PRAGMA user_version = 85;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(85);
+    const s2 = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(86);
+
+    expect(s2.taskOpening(child.id)?.unattended).toBeUndefined();
+    expect(s2.taskOpening(child.id)?.refuseApprovals).toBeUndefined();
+    s2.taintTaskOpeningsDependingOn('g86', dep.id, { unattended: dep.id, refuseApprovals: false });
+    expect(s2.taskOpening(child.id)).toMatchObject({ unattended: dep.id });
+    expect(s2.taskOpening(child.id)?.refuseApprovals).toBeUndefined();
+    // Second taint preserves earliest unattended_source while OR-ing refuse_approvals.
+    s2.taintTaskOpeningsDependingOn('g86', dep.id, { unattended: 'other-sched', refuseApprovals: true });
+    expect(s2.taskOpening(child.id)).toMatchObject({ unattended: dep.id, refuseApprovals: true });
+    expect(s2.taskOpenings('g86')[0]).toMatchObject({ convId: child.id, unattended: dep.id, refuseApprovals: true });
   });
 });

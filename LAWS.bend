@@ -4375,7 +4375,7 @@ law forced_read_only_always_read_only:
   for e: Bool
   {Perm.effective_turn_permission(p, u, e, True{}) == Perm.ReadOnly{} : Perm.Permission}
 
-# Conversation always-allow rules NEVER auto-approve during unattended/autonomous or forced read-only turns.
+# Conversation always-allow rules NEVER auto-approve during unattended or forced read-only turns.
 law unattended_always_allow_never_applies:
   for fr: Bool
   for cp: Perm.Permission
@@ -4388,18 +4388,65 @@ law forced_read_only_always_allow_never_applies:
   for mp: Perm.MemberPerm
   {Perm.allow_rule_applies(u, True{}, cp, mp) == False{} : Bool}
 
-# Autonomous and auto-fix runs are ALWAYS unified as unattended.
-law autonomous_run_always_unattended:
+# Unattended run classification: schedules, refuseApprovals, autoFix, and non-project autonomous runs
+# are ALWAYS unattended; interactive teammate project wakes stay budget-autonomous without silently
+# clamping Full access; and unattended upstream releases keep downstream project openings unattended.
+law schedule_run_always_unattended:
+  for a: Bool
+  for r: Bool
+  for f: Bool
+  for pw: Bool
+  {Perm.is_unattended_run(a, True{}, r, f, pw) == True{} : Bool}
+
+law refuse_approvals_run_always_unattended:
+  for a: Bool
+  for u: Bool
+  for f: Bool
+  for pw: Bool
+  {Perm.is_unattended_run(a, u, True{}, f, pw) == True{} : Bool}
+
+law non_project_autonomous_run_always_unattended:
   for u: Bool
   for r: Bool
   for f: Bool
-  {Perm.is_unattended_run(True{}, u, r, f) == True{} : Bool}
+  {Perm.is_unattended_run(True{}, u, r, f, False{}) == True{} : Bool}
 
 law auto_fix_run_always_unattended:
   for a: Bool
   for u: Bool
   for r: Bool
-  {Perm.is_unattended_run(a, u, r, True{}) == True{} : Bool}
+  for pw: Bool
+  {Perm.is_unattended_run(a, u, r, True{}, pw) == True{} : Bool}
+
+law project_wake_still_budget_autonomous:
+  for a: Bool
+  for u: Bool
+  for r: Bool
+  for f: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, f, True{}) == True{} : Bool}
+
+law interactive_project_wake_preserves_permission:
+  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, True{}) == False{} : Bool}
+
+# Monotonicity: every unattended run ALWAYS counts toward the autonomous budget safety net.
+law unattended_implies_autonomous_budget:
+  for a: Bool
+  for u: Bool
+  for r: Bool
+  for f: Bool
+  for pw: Bool
+  {Bool.or(Perm.is_autonomous_budget_run(a, u, r, f, pw), Bool.not(Perm.is_unattended_run(a, u, r, f, pw))) == True{} : Bool}
+
+law unattended_release_keeps_project_opening_unattended:
+  {Proj.project_opening_unattended(False{}, True{}) == True{} : Bool}
+
+law user_start_now_clears_project_opening_unattended:
+  for dep: Bool
+  {Proj.project_opening_unattended(True{}, dep) == False{} : Bool}
+
+law attended_project_opening_not_unattended:
+  for by_user: Bool
+  {Proj.project_opening_unattended(by_user, False{}) == False{} : Bool}
 
 # Local-only webhook peer gate: non-loopback peers and proxy forwarding headers are ALWAYS rejected.
 law hook_non_loopback_always_denied:
