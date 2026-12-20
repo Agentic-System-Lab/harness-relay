@@ -111,9 +111,8 @@ npm run desktop:dist
 
 有 Harness Relay 正從 `desktop/release/` 執行時，`npm run desktop:dist` 會拒絕開始，因為它會替換那些檔案：請先結束那一個，或用 `npm run desktop:dist -- --output <資料夾>` 建置到其他地方。打開新建置的 app 之前，也要先結束正在執行的 Harness Relay，否則 macOS 只會把正在執行的那一個帶到前面（同時只會有一個 Harness Relay 在執行）。之後可以用 `npx tsx desktop/scripts/check-package.ts` 像檢查正式版本一樣檢查剛建置的 app。
 
-安裝檔還沒有為發佈簽章（macOS 上是 ad hoc 簽章），所以第一次開啟時系統會警告：
+macOS 安裝檔已完成 Apple Developer ID 簽章與公證，可直接開啟。Windows 與 Linux 安裝檔還沒有為發佈簽章，第一次開啟時：
 
-- **macOS**：「Apple 無法驗證 "Harness Relay"」。打開 **系統設定 → 隱私權與安全性**，在 Harness Relay 旁按 **強制打開**。
 - **Windows**：SmartScreen 顯示「Windows 已保護您的電腦」。按 **其他資訊**，再按 **仍要執行**。
 - **Linux**：在 Ubuntu 24.04 這類限制非特權 user namespace 的系統上，AppImage 可能一啟動就結束，並提到 *SUID sandbox helper*。請加上 `--no-sandbox` 啟動（`./Harness-Relay-….AppImage --no-sandbox`）；之後 **登入時自動啟動** 也會這樣啟動它。
 

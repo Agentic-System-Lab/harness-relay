@@ -111,9 +111,8 @@ npm run desktop:dist
 
 `npm run desktop:dist` refuses to start while a Harness Relay runs from `desktop/release/`, whose files it would replace: quit that one first, or build elsewhere with `npm run desktop:dist -- --output <folder>`. Quit any running Harness Relay before you open the new build too, or macOS brings the running one forward instead (one Harness Relay runs at a time). `npx tsx desktop/scripts/check-package.ts` then checks the app it made, as a release is checked.
 
-The installers are not signed for distribution yet (on macOS they are signed ad hoc), so the system warns the first time the app opens:
+The macOS installer is signed and notarized with Apple Developer ID, so it opens directly without Gatekeeper warnings. The Windows and Linux installers are not signed for distribution yet, so on the first run:
 
-- **macOS**: *Apple could not verify "Harness Relay"*. Open **System Settings → Privacy & Security** and click **Open Anyway** next to Harness Relay.
 - **Windows**: SmartScreen says *Windows protected your PC*. Click **More info**, then **Run anyway**.
 - **Linux**: on Ubuntu 24.04 and other systems that restrict unprivileged user namespaces, the AppImage may stop at once with a message about the *SUID sandbox helper*. Start it with `--no-sandbox` (`./Harness-Relay-….AppImage --no-sandbox`); **Open at login** then starts it the same way.
 

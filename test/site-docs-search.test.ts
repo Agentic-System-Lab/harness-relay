@@ -277,7 +277,7 @@ describe('a docs page as Markdown', () => {
     expect(permissions).toContain('> When file changes are allowed, tests, builds');
 
     const install = pageToMarkdown(read('site/docs/install/index.html'), 'https://harnessrelay.app/docs/install/');
-    expect(install).toContain('**System Settings → Privacy & Security**');
+    expect(install).toContain('**Apps & features**');
     expect(install).not.toContain('&amp;');
   });
 
