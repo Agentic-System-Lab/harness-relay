@@ -250,6 +250,100 @@ def Laws.proposed_non_empty_adjustment_surfaces():
 def Laws.non_proposed_adjustment_never_surfaces(has_items, is_retry):
   {==}
 
+def Laws.quiescence_never_triggers_while_active(e, u, d, w, c, b):
+  match e:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.quiescence_never_triggers_when_finished(e, i, d, w, c, b):
+  match e i:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.quiescence_never_triggers_with_user_decision(e, i, u, w, c, b):
+  match e i u:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.quiescence_never_triggers_with_pending_wake(e, i, u, d, c, b):
+  match e i u d:
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{}:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.quiescence_never_triggers_during_cooldown(e, i, u, d, w, b):
+  match e i u d w:
+    case True{} True{} True{} False{} False{}:
+      {==}
+    case True{} True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} True{} _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case False{} _ _ _ _:
+      {==}
+
+def Laws.quiescence_never_triggers_when_busy_or_proposed(e, i, u, d, w, c):
+  match e i u d w c:
+    case True{} True{} True{} False{} False{} True{}:
+      {==}
+    case True{} True{} True{} False{} False{} False{}:
+      {==}
+    case True{} True{} True{} False{} True{} _:
+      {==}
+    case True{} True{} True{} True{} _ _:
+      {==}
+    case True{} True{} False{} _ _ _:
+      {==}
+    case True{} False{} _ _ _ _:
+      {==}
+    case False{} _ _ _ _ _:
+      {==}
+
+def Laws.quiescence_triggers_when_all_conditions_met():
+  {==}
+
+def Laws.adjustment_message_never_targets_discovery(ex, h):
+  match ex:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.adjustment_message_never_targets_held(ex, d):
+  match ex d:
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.adjustment_message_targets_active_execution():
+  {==}
+
 def Laws.group_with_chats_never_auto_starts():
   {==}
 

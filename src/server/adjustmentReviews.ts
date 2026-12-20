@@ -4,7 +4,7 @@ import type { Conversation, PlannedThread, ProjectAdjustment, ProjectAdjustmentP
 import { HttpError } from './errors';
 import { t } from './i18n';
 import type { LeadDrafts } from './leadDrafts';
-import { ADJUSTMENT_COOLDOWN, adjustmentTarget } from './projectAdjustments';
+import { ADJUSTMENT_COOLDOWN, adjustmentTarget, shouldTriggerQuiescenceReview } from './projectAdjustments';
 import type { Store } from './store';
 
 /** A newly proposed batch of project task adjustments, for push notifications. */
@@ -15,10 +15,15 @@ export interface ProposedProjectAdjustments {
   items: ProjectAdjustment[];
 }
 
+const QUIESCENCE_REVIEW_REQUEST =
+  'All execution tasks in this project are now idle with no pending user decisions, while unfinished (in-progress or blocked) cards or unanswered reply expectations remain. Check whether any task stalled or forgot a handoff, and propose concrete adjustments (such as messaging a task to continue, clarifying a purpose, or adding a missing step) only if warranted.';
+
 interface ProjectChats {
   unavailable(groupId: string): HttpError | undefined;
   create(groupId: string, threads: PlannedThread[]): Conversation[];
   open(groupId: string, id: string, message: string): Promise<void>;
+  /** Wakes an existing task after a user-approved `kind: 'message'` adjustment was posted to it. */
+  wake?(convId: string): void;
   /** Called once a review finishes with at least one suggested adjustment. */
   proposed?(proposal: ProposedProjectAdjustments): void;
 }
@@ -49,6 +54,32 @@ export class AdjustmentReviews {
     const current = this.store.storedAdjustments(id);
     if (current && !current.launch?.complete && (current.state === 'planning' || current.launch || current.items?.length)) return;
     this.startReview(id, '', true);
+  }
+
+  /**
+   * Triggered when every execution task of an active project has gone idle while unfinished (`doing`/`blocked`)
+   * cards or open `expect-reply` waits remain and no user decision/hand-back or pending wake is already queued.
+   */
+  quiescent(
+    id: string,
+    check: {
+      hasExecutionThreads: boolean;
+      allIdle: boolean;
+      hasUnfinishedWork: boolean;
+      hasUserDecision: boolean;
+      hasPendingWake: boolean;
+    },
+    now = Date.now(),
+  ): boolean {
+    if (this.chats.unavailable(id)) return false;
+    const current = this.store.storedAdjustments(id);
+    const busyOrProposed =
+      Boolean(this.store.taskPlan(id)) ||
+      Boolean(current && !current.launch?.complete && (current.state === 'planning' || current.launch || current.items?.length));
+    const cooldownElapsed = this.store.adjustmentReviewedAt(id) + ADJUSTMENT_COOLDOWN <= now;
+    if (!shouldTriggerQuiescenceReview({ ...check, cooldownElapsed, busyOrProposed })) return false;
+    this.startReview(id, QUIESCENCE_REVIEW_REQUEST, true);
+    return true;
   }
 
   /** The goal write and its pending flag committed together. Open an outstanding accepted batch first. */
@@ -161,10 +192,15 @@ export class AdjustmentReviews {
       if (running) return running;
     }
     const additions = selected.filter((item) => item.kind === 'add');
+    const messages = selected.filter((item): item is Extract<ProjectAdjustment, { kind: 'message' }> => item.kind === 'message');
+    const freshReserve = !current.launch;
     const plan = current.launch
       ? { ...current, state: 'applying' as const, error: undefined }
       : this.store.reserveAdjustments(id, version, ids, additions.length ? this.chats.create(id, additions) : []);
     if (current.launch) this.store.setAdjustments(id, plan);
+    if (freshReserve) {
+      for (const item of messages) this.chats.wake?.(item.threadId);
+    }
     this.store.readNotifications({ groupId: id });
     const launch = plan.launch!;
     const work = Promise.resolve().then(async () => {

@@ -120,6 +120,35 @@ def surfaces_adjustment(state: AdjustmentState, has_items: Bool, is_retry: Bool)
     case _ _ _:
       False{}
 
+# Mirrors `shouldTriggerQuiescenceReview()` in src/server/projectAdjustments.ts:
+# an automatic read-only lead review triggers at full project quiescence only when there are execution
+# threads, all of them are idle, unfinished active work remains (`doing`/`blocked` cards or open
+# `expect-reply` waits), no user decision/hand-back/stop or pending wake is waiting, cooldown elapsed,
+# and no plan or adjustment review is already active or proposed.
+def quiescence_triggers_review(
+  has_exec: Bool,
+  all_idle: Bool,
+  has_unfinished: Bool,
+  has_user_decision: Bool,
+  has_pending_wake: Bool,
+  cooldown_elapsed: Bool,
+  busy_or_proposed: Bool
+) -> Bool:
+  match has_exec all_idle has_unfinished has_user_decision has_pending_wake cooldown_elapsed busy_or_proposed:
+    case True{} True{} True{} False{} False{} True{} False{}:
+      True{}
+    case _ _ _ _ _ _ _:
+      False{}
+
+# Mirrors `canTargetAdjustmentMessage()` in src/server/projectAdjustments.ts:
+# a `kind: 'message'` adjustment may target only an existing, non-discovery, non-held execution thread.
+def adjustment_message_target_allowed(exists: Bool, is_discovery: Bool, is_held: Bool) -> Bool:
+  match exists is_discovery is_held:
+    case True{} False{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
 # Project start mode when creating a new project or converting a sidebar group into a project
 # (`normalizeProjectStart()` in src/web/taskGroups.ts). Converting a group that already holds
 # conversations NEVER auto-starts or opens a fresh blank clarification chat without reviewing

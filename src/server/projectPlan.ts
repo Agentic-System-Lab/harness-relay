@@ -167,7 +167,7 @@ How to plan:
 - Say the direction you would take, in two to four sentences: how you split the work, and in what order its parts depend on each other.
 - List any non-obvious assumptions you had to make where the goal left details unspecified, in "assumptions" (at most ${PROJECT_PLAN_LIMITS.assumptions}, concise one-line items; [] when none).
 - List any critical open questions whose answers could materially change the task breakdown, in "openQuestions" (at most ${PROJECT_PLAN_LIMITS.questions}, concise one-line items; [] when the goal is clear enough to proceed).
-- Plan as few chats as the work needs, one to ${PROJECT_PLAN_LIMITS.threads}: one for each part a team of its own does better apart (other skills, other files, or a step that waits for another one's result). A small job is one chat.${
+- Plan as few chats as the work needs, one to ${PROJECT_PLAN_LIMITS.threads}: one for each part a team of its own does better apart (other skills, other files, or a step that waits for another one's result). A small job is one chat. Keep tightly coupled work that needs frequent back-and-forth alignment or edits to the same files inside ONE chat so its team collaborates directly in a shared context; split into separate chats only when boundaries are clear and work hands off primarily in one direction via "dependsOn" and shared files (<task-share>), avoiding bidirectional ping-pong between chats.${
     hasExecutionTasks ? ' Plan only the additional chats needed alongside the existing tasks, using distinct titles.' : ''
   }${
     hasDiscovery

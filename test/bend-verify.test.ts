@@ -192,7 +192,7 @@ import { asksAgain, handoffCardBlock, wakesAfter, wakesBefore } from '../src/ser
 import { normalizeProjectStart, projectStartOptions } from '../src/web/taskGroups';
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
 import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
-import { adjustmentTarget } from '../src/server/projectAdjustments';
+import { adjustmentTarget, canTargetAdjustmentMessage, shouldTriggerQuiescenceReview } from '../src/server/projectAdjustments';
 import {
   buildMeetingSummaryPrompt,
   isMeetingSummaryRequest,
@@ -425,6 +425,44 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
+    // Exhaustive cross-check of quiescence_triggers_review (2^7 = 128 states) and adjustment_message_target_allowed (2^3 = 8 states).
+    const bools = [false, true] as const;
+    for (const hasExecutionThreads of bools)
+      for (const allIdle of bools)
+        for (const hasUnfinishedWork of bools)
+          for (const hasUserDecision of bools)
+            for (const hasPendingWake of bools)
+              for (const cooldownElapsed of bools)
+                for (const busyOrProposed of bools) {
+                  expect(
+                    shouldTriggerQuiescenceReview({
+                      hasExecutionThreads,
+                      allIdle,
+                      hasUnfinishedWork,
+                      hasUserDecision,
+                      hasPendingWake,
+                      cooldownElapsed,
+                      busyOrProposed,
+                    }),
+                  ).toBe(
+                    projects.quiescence_triggers_review!(
+                      hasExecutionThreads,
+                      allIdle,
+                      hasUnfinishedWork,
+                      hasUserDecision,
+                      hasPendingWake,
+                      cooldownElapsed,
+                      busyOrProposed,
+                    ),
+                  );
+                }
+    for (const exists of bools)
+      for (const isDiscovery of bools)
+        for (const isHeld of bools) {
+          expect(canTargetAdjustmentMessage(exists, isDiscovery, isHeld)).toBe(
+            projects.adjustment_message_target_allowed!(exists, isDiscovery, isHeld),
+          );
+        }
   });
 
   it('cross-checks a new task whose dependency was renamed since the review as a stale target', async () => {

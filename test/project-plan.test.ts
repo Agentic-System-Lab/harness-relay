@@ -192,6 +192,7 @@ describe('the lead agent’s plan for a project’s chats', () => {
       }).threads,
     ).toMatchObject([{ title: cut }, { title: 'Build', dependsOn: [cut] }]);
     expect(buildProjectPlanPrompt('Game', 'Build it')).toContain('"dependsOn"');
+    expect(buildProjectPlanPrompt('Game', 'Build it')).toContain('avoiding bidirectional ping-pong between chats');
     expect(PROJECT_PLAN_SCHEMA).toMatchObject({ properties: { threads: { items: { required: expect.arrayContaining(['dependsOn']) } } } });
   });
 

@@ -2007,6 +2007,9 @@ export class Orchestrator {
       },
       create: (id, threads) => this.plannedChats(id, threads),
       open: (group, id, message) => this.openPlannedChat(group, id, message, true),
+      wake: (convId) => {
+        this.wakeThread(convId);
+      },
       proposed: (proposal) => this.onProjectAdjustments?.(proposal),
     });
     this.memory = new LongTermMemory(store, settings, {
@@ -10695,6 +10698,43 @@ export class Orchestrator {
     } else if (step === 'unshared') {
       this.handBack(conv, 'task-unshared', t().taskUnshared.note(waiting));
     } else if (step === 'release') this.releaseOpenings(group.id, unattendedFrom ? { unattended: unattendedFrom } : undefined);
+    // When every execution task of the project is now idle with unfinished work and no user decision waiting,
+    // ask the lead member to review (read-only proposal, gated by cooldown and `shouldTriggerQuiescenceReview()`).
+    if (conv.taskRole !== 'discovery') this.maybeCheckProjectQuiescence(group.id);
+  }
+
+  /** Triggers a read-only lead adjustment review when an active project settles into full quiescence with unfinished work. */
+  private maybeCheckProjectQuiescence(groupId: string): void {
+    if (this.closing || this.deletingProjects.has(groupId)) return;
+    const threads = this.store.taskThreads(groupId).filter((th) => th.role !== 'discovery');
+    const hasExecutionThreads = threads.length > 0;
+    if (!hasExecutionThreads) return;
+    let allIdle = true;
+    let hasUserDecision = false;
+    let hasPendingWake = false;
+    for (const th of threads) {
+      const conv = this.store.get(th.id);
+      if (th.held && th.openingError) hasUserDecision = true;
+      if (this.opening.has(th.id)) allIdle = false;
+      if (!conv) continue;
+      if (this.isRunning(conv.id) || conv.queue?.length || (this.jobs?.running(conv.id).length ?? 0) > 0) {
+        allIdle = false;
+      }
+      if (this.projectNeedsUser(conv) || handedBack(conv.messages) || stoppedLast(conv.messages) || conv.heldByStop !== undefined) {
+        hasUserDecision = true;
+      }
+      if (this.store.pendingTaskWake(conv.id)) hasPendingWake = true;
+    }
+    const hasUnfinishedWork =
+      this.store.taskCards(groupId).some((c) => c.status === 'doing' || c.status === 'blocked') ||
+      this.store.openReplyWaitGraph(groupId, false).size > 0;
+    this.adjustments.quiescent(groupId, {
+      hasExecutionThreads,
+      allIdle,
+      hasUnfinishedWork,
+      hasUserDecision,
+      hasPendingWake,
+    });
   }
 
   /** Clears the `unshared` warning flag (and updates its prose) on an active `task-review` note once shared. */
