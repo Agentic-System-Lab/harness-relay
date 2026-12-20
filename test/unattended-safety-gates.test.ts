@@ -845,52 +845,161 @@ describe('Gap 3: Unattended Approve-for-me & full permission hardening', () => {
   });
 });
 
-describe('Gap 4: Autonomous/unattended unification, rolling 24h non-replaceable safety net, forced read-only, and operational gates', () => {
-  it('treats interactive teammate !byUser project wakes as unattended: clamps full access, disables Approve-for-me, and blocks always-allow', async () => {
+describe('Gap 4: Autonomous budget vs. unattended boundary, rolling 24h non-replaceable safety net, forced read-only, and operational gates', () => {
+  it('preserves full access on interactive teammate !byUser project wakes (already gated by wakePermissionCeiling) while keeping autonomous budget accounting, and still clamps unattended wakes', async () => {
     const groupId = randomUUID();
-    store.createGroup({ id: groupId, name: 'UnifiedUnattended' });
-    store.setTaskGroup(groupId, true, 'Goal');
+    store.createGroup({ id: groupId, name: 'InteractiveProjectWake' });
+    store.setTaskGroup(groupId, true, 'Goal', Date.now(), { permission: 'full' });
 
     const sender = makeConv({ permission: 'full' });
-    const target = makeConv({ permission: 'full', approvals: 'auto' });
-    target.allowRules = [{ kind: 'command', key: 'npm install' }];
-    store.saveMeta(target);
+    const target = makeConv({ permission: 'full' });
     store.moveToGroup(sender.id, groupId);
     store.moveToGroup(target.id, groupId);
 
-    // Interactive teammate sends a message to target (NOT from an unattended schedule).
+    // 1. Interactive full-access teammate sends a message to full-access target (no unattended provenance).
     store.addTaskMessage(groupId, {
       from: { threadId: sender.id, title: sender.title, name: 'Alice' },
       fromPermission: 'full',
       to: { threadId: target.id, title: target.title },
-      text: 'please install',
+      text: 'ready for QA',
     });
 
     const seenPerms: Permission[] = [];
     const origRun = runners.claude.run;
     runners.claude.run = async (opts) => {
       seenPerms.push(opts.permission);
-      if (opts.requestApproval) {
-        await opts.requestApproval({ kind: 'command', tool: 'Bash', command: 'npm install', detail: 'npm install' });
-      }
-      return { sessionId: 's-wake' };
+      opts.onEvent({ type: 'text', text: 'QA done' });
+      return { sessionId: 's-wake', costUsd: 0.25, inputTokens: 100, outputTokens: 50 };
     };
     try {
-      const approverBefore = calls.filter((c) => c.name === 'approver').length;
       const woke = withLang('en', () => orchestrator.wakeThread(target.id));
       expect(woke).toBe(true);
-      // Because target is woken by a teammate (!byUser), it is unattended:
-      // 1) permission: 'full' is clamped to 'edit' (never 'full')
-      // 2) existing conv.allowRules ('npm install') MUST NOT auto-approve
-      // 3) Approve-for-me (approver) MUST NOT run -> waits explicitly for the human on the approval card
-      await vi.waitFor(() => expect(orchestrator.isWaiting(target.id)).toBe(true));
-      expect(seenPerms).toEqual(['edit']);
-      expect(calls.filter((c) => c.name === 'approver')).toHaveLength(approverBefore);
-      orchestrator.stop(target.id);
       await finish(target.id);
+      // Preserves configured 'full' permission without silently downgrading to 'edit',
+      // while STILL attributing autonomous: true for the rolling-24h autonomous budget safety net.
+      expect(seenPerms).toEqual(['full']);
+      const reply = store.get(target.id)!.messages.findLast((m) => m.author.kind === 'agent')!;
+      expect(reply.autonomous).toBe(true);
     } finally {
       runners.claude.run = origRun;
     }
+
+    // 2. An edit-permission sender is STILL blocked by wakePermissionCeiling from waking a full target.
+    const editSender = makeConv({ permission: 'edit' });
+    store.moveToGroup(editSender.id, groupId);
+    store.addTaskMessage(groupId, {
+      from: { threadId: editSender.id, title: editSender.title, name: 'Bob' },
+      fromPermission: 'edit',
+      to: { threadId: target.id, title: target.title },
+      text: 'try escalate',
+    });
+    expect(withLang('en', () => orchestrator.wakeThread(target.id))).toBe(false);
+    expect(handBackReason(store.get(target.id)!.messages)).toBe('task-permission');
+
+    // 3. An unattended sender waking an edit target STILL disables Approve-for-me and ignores conv.allowRules.
+    const editTarget = makeConv({ permission: 'edit', approvals: 'auto' });
+    editTarget.allowRules = [{ kind: 'command', key: 'npm install' }];
+    store.saveMeta(editTarget);
+    store.moveToGroup(editTarget.id, groupId);
+    store.addTaskMessage(groupId, {
+      from: { threadId: editSender.id, title: editSender.title, name: 'Cron' },
+      fromPermission: 'edit',
+      fromUnattended: editSender.id,
+      to: { threadId: editTarget.id, title: editTarget.title },
+      text: 'unattended install',
+    });
+    const origRun2 = runners.claude.run;
+    runners.claude.run = async (opts) => {
+      if (opts.requestApproval) {
+        await opts.requestApproval({ kind: 'command', tool: 'Bash', command: 'npm install', detail: 'npm install' });
+      }
+      return { sessionId: 's-unatt-wake' };
+    };
+    try {
+      const approverBefore = calls.filter((c) => c.name === 'approver').length;
+      expect(withLang('en', () => orchestrator.wakeThread(editTarget.id))).toBe(true);
+      await vi.waitFor(() => expect(orchestrator.isWaiting(editTarget.id)).toBe(true));
+      expect(calls.filter((c) => c.name === 'approver')).toHaveLength(approverBefore);
+      orchestrator.stop(editTarget.id);
+      await finish(editTarget.id);
+    } finally {
+      runners.claude.run = origRun2;
+    }
+  });
+
+  it('preserves full access for user-approved project plan/adjustment openings and attended dependency releases, while clamping openings released by unattended runs', async () => {
+    settings.setDefaultCwd(project);
+    const groupId = randomUUID();
+    store.createGroup({ id: groupId, name: 'FullProjectPlan' });
+    store.setTaskGroup(groupId, true, 'Deliver unit 04 slides', Date.now(), { permission: 'full', review: 'auto' });
+
+    const seenByPrompt: { prompt: string; permission: Permission }[] = [];
+    fake.inTurn = async (_name, opts) => {
+      seenByPrompt.push({ prompt: opts.prompt, permission: opts.permission });
+    };
+    fake.reply = () => 'Task done';
+    fake.leadReply = JSON.stringify({
+      choice: 'custom',
+      mode: 'roundtable',
+      rounds: 1,
+      agents: [{ name: 'Builder', provider: 'claude', role: 'Build' }],
+      reason: 'r',
+    });
+
+    // 1. User-approved project plan with suggested: true (openingSource: 'project') and a dependency chain:
+    //    Step 1 starts immediately, finishes, and automatically releases Step 2 via releaseOpenings().
+    const ids = await withLang('en', () =>
+      orchestrator.startPlannedThreads(
+        groupId,
+        [
+          { title: 'Step 1', purpose: 'Draft outline', message: 'Draft the outline' },
+          { title: 'Step 2', purpose: 'Build slides', message: 'Build the slides', dependsOn: ['Step 1'] },
+        ],
+        true,
+      ),
+    );
+    await vi.waitFor(() => expect(store.get(ids[0]!)!.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true));
+    await finish(ids[0]!);
+    await vi.waitFor(() => expect(store.get(ids[1]!)!.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true));
+    await finish(ids[1]!);
+
+    // Both Step 1 (immediate opening) and Step 2 (dependency release after attended Step 1) MUST run at 'full'
+    // and MUST NOT be flagged as autonomous/unattended!
+    expect(seenByPrompt.filter((s) => s.prompt.includes('Draft the outline')).map((s) => s.permission)).toEqual(['full']);
+    expect(seenByPrompt.filter((s) => s.prompt.includes('Build the slides')).map((s) => s.permission)).toEqual(['full']);
+    expect(store.get(ids[0]!)!.messages.find((m) => m.author.kind === 'agent')?.autonomous).toBeUndefined();
+    expect(store.get(ids[1]!)!.messages.find((m) => m.author.kind === 'agent')?.autonomous).toBeUndefined();
+
+    // 2. Now verify security boundary: if a SCHEDULED (unattended) upstream task finishes and releases a
+    //    dependent held project opening, the downstream opening MUST inherit unattended provenance (clamped to 'edit').
+    const schedGroup = randomUUID();
+    store.createGroup({ id: schedGroup, name: 'ScheduledDepProject' });
+    store.setTaskGroup(schedGroup, true, 'Scheduled dep', Date.now(), { permission: 'full', review: 'auto' });
+    const upstream = makeConv({ permission: 'full' });
+    upstream.title = 'CronUpstream';
+    upstream.schedule = baseSchedule({ text: 'Run cron upstream', approvals: 'deny' });
+    store.saveMeta(upstream);
+    store.saveSchedule(upstream);
+    store.moveToGroup(upstream.id, schedGroup);
+
+    const downstream = makeConv({ permission: 'full', autoTeam: false });
+    downstream.title = 'DownstreamTask';
+    downstream.allowRules = [{ kind: 'command', key: 'ls' }];
+    store.saveMeta(downstream);
+    store.moveToGroup(downstream.id, schedGroup);
+    store.setTaskDepends(downstream.id, schedGroup, [upstream.id]);
+    store.holdTaskOpening(schedGroup, downstream.id, 'Process upstream output', true, 'en');
+
+    const res = await withLang('en', () => orchestrator.sendScheduled(upstream.id));
+    expect(res.result).toBe('sent');
+    await finish(upstream.id);
+    await vi.waitFor(() =>
+      expect(store.get(downstream.id)!.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true),
+    );
+    await finish(downstream.id);
+    expect(seenByPrompt.filter((s) => s.prompt.includes('Run cron upstream')).map((s) => s.permission)).toEqual(['edit']);
+    expect(seenByPrompt.filter((s) => s.prompt.includes('Process upstream output')).map((s) => s.permission)).toEqual(['edit']);
+    expect(store.get(downstream.id)!.messages.find((m) => m.author.kind === 'agent')?.autonomous).toBe(true);
   });
 
   it('enforces rolling 24h window for schedules, excludes human spend from non-scheduled autonomous budget, and never lets explicit caps displace the safety net', async () => {

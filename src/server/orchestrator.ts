@@ -99,10 +99,13 @@ import {
   effectiveMemberApprovals,
   effectiveMemberPermission,
   effectiveTurnPermission,
+  isAutonomousBudgetRun,
+  isUnattendedRun,
   levelSettings,
   memberInheritsConvAllowRules,
   normalizeAutoTeamMemberPermission,
   normalizePlannedMemberPermission,
+  projectOpeningUnattended,
   SCHEDULE_LIMITS,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
@@ -693,11 +696,18 @@ interface Run {
    */
   dropTeamWorktrees?: boolean;
   /**
-   * Autonomous/unattended run (started by an automation, unattended job wake, auto-fix, auto-exploration,
-   * or non-user project wake): subject to unattended permission/approval hardening and the rolling-24h
-   * autonomous budget safety net. Cleared once one of the user's own messages reaches the run.
+   * Autonomous run (started by an automation, unattended job wake, auto-fix, auto-exploration,
+   * or non-user project wake): subject to the rolling-24h autonomous budget safety net and
+   * autonomous spend attribution (`messages.autonomous`). Cleared once one of the user's own
+   * messages reaches the run.
    */
   autonomous?: boolean;
+  /**
+   * True when this autonomous run is an interactive teammate cross-thread project wake (`wakeThread()`
+   * with no unattended/refuseApprovals provenance): still budget-bounded by `isAutonomousRun()`, while
+   * preserving the thread's configured permission (already privilege-gated by `wakePermissionCeiling`).
+   */
+  projectWake?: boolean;
   /**
    * True when this run is a wake from a background job started by an interactive (user-watched) turn
    * (`opts.jobWake && !opts.jobWake.automation && !opts.refuseApprovals`). Still bounded by autonomous
@@ -908,6 +918,8 @@ interface StartOptions {
   unattended?: string;
   /** Autonomous run carried across a checkpoint, usage-limit retry, or auto-confirmed team plan (`Run.autonomous`). */
   autonomous?: boolean;
+  /** Interactive teammate project wake carried across a checkpoint, usage-limit retry, or auto-confirmed team plan (`Run.projectWake`). */
+  projectWake?: boolean;
   /** Enforces strictly read-only execution for every turn in this run regardless of conversation permission (`Run.forcedReadOnly`). */
   forcedReadOnly?: boolean;
 }
@@ -936,6 +948,7 @@ function takenAlike(a: DurableTimerRecord, b: DurableTimerRecord, questionOf: (t
     t.payload.refuseApprovals === true,
     t.payload.unattended ?? null,
     t.payload.autonomous === true,
+    t.payload.projectWake === true,
     t.payload.forcedReadOnly === true,
     questionOf(t) ?? null,
   ];
@@ -4215,6 +4228,8 @@ export class Orchestrator {
       soleMember,
       uiReply,
       refuseApprovals,
+      unattended,
+      projectOpening,
       forcedReadOnly,
       skill: oneRequest,
       skills: requests,
@@ -4233,6 +4248,9 @@ export class Orchestrator {
       soleMember?: AgentConfig;
       uiReply?: ChatMessage['uiReply'];
       refuseApprovals?: boolean;
+      unattended?: string;
+      /** True only for user-approved project plan/adjustment openings (`openPlannedChat()`). */
+      projectOpening?: boolean;
       forcedReadOnly?: boolean;
       /** A skill the user picked (`/name`): the message goes to that member alone, now, with no team designed. */
       skill?: SkillRequest;
@@ -4248,8 +4266,17 @@ export class Orchestrator {
     const found = this.store.get(convId);
     if (!found) throw new HttpError(404, t().conversationNotFound);
     this.syncDiscoveryLead(found);
+    // User-approved project plan/adjustment openings (`openPlannedChat()`) are interactive project work unless
+    // released by an unattended upstream run; any other `by: 'relay'` call (e.g. `autoExplore`) fails closed as autonomous.
+    const isProjectPlanOpening = Boolean(projectOpening && this.store.taskGroupOf(convId));
+    const autonomousSend = Boolean(
+      unattended || refuseApprovals || openingSource === 'exploration' || (by === 'relay' && !isProjectPlanOpening),
+    );
     // Soft budget hierarchy check before any side effect (stopping a run, posting or queuing a message).
-    const preBudgetHit = this.checkBudgetHit(found, { autonomous: by === 'relay' });
+    const preBudgetHit = this.checkBudgetHit(found, {
+      ...(unattended ? { scheduleSourceId: unattended } : {}),
+      autonomous: autonomousSend,
+    });
     if (preBudgetHit) {
       const msg = this.handleBudgetExceeded(found, preBudgetHit);
       throw new HttpError(409, msg, BUDGET_EXCEEDED);
@@ -4383,7 +4410,8 @@ export class Orchestrator {
           openingSource,
           request,
           act,
-          ...(by === 'relay' ? { autonomous: true } : {}),
+          ...(autonomousSend ? { autonomous: true } : {}),
+          ...(unattended ? { unattended } : {}),
           ...(refuseApprovals ? { refuseApprovals: true } : {}),
           ...(forcedReadOnly ? { forcedReadOnly: true } : {}),
           ...(only?.length ? { only } : {}),
@@ -4512,6 +4540,7 @@ export class Orchestrator {
     run.refuseApprovals = false;
     run.unattended = undefined;
     run.autonomous = undefined;
+    run.projectWake = undefined;
     run.reviewed = undefined;
     this.noteHumanInteraction(conv);
     return true;
@@ -6157,6 +6186,7 @@ export class Orchestrator {
     now = false,
     held = false,
     act?: Act,
+    unattended?: { unattended: string; refuseApprovals?: boolean },
   ): Promise<void> {
     const receipt = { scope: 'project-plan', id, digest: id };
     // Deleting or moving a reserved chat is the user's decision. Never recreate it or send outside the project.
@@ -6173,12 +6203,17 @@ export class Orchestrator {
     // is theirs, and the plan's first message is never sent into the conversation under way (`sendOpening()` forgets
     // it). One the user applies or starts by hand goes as asked (refused while the chat is busy).
     if (held && this.userWroteIn(id)) return;
+    const propagateUnattended = !act && projectOpeningUnattended(Boolean(unattended));
     await this.send(id, message, undefined, false, receipt, {
       openingSource: suggested ? 'project' : undefined,
       followUp: 'team',
       // Harness Relay's own as its tasks let it go; the user's act on their Start now (`act`). Either way it goes only to
       // a chat they never wrote in (above).
       by: act ?? 'relay',
+      projectOpening: true,
+      ...(propagateUnattended && unattended
+        ? { unattended: unattended.unattended, ...(unattended.refuseApprovals ? { refuseApprovals: true } : {}) }
+        : {}),
     });
   }
 
@@ -6660,7 +6695,7 @@ export class Orchestrator {
     conv: Conversation,
     refuseApprovals: boolean,
     act: Act | undefined,
-    carry?: { unattended?: string; autonomous?: boolean; forcedReadOnly?: boolean },
+    carry?: { unattended?: string; autonomous?: boolean; projectWake?: boolean; forcedReadOnly?: boolean },
   ): boolean {
     const design = conv.messages.findLast((m) => m.plan?.status === 'ready');
     if (design?.plan?.forSchedule) return this.startNext(conv, act);
@@ -6678,6 +6713,7 @@ export class Orchestrator {
       usageQuestionId: question,
       ...(carry?.unattended ? { unattended: carry.unattended } : {}),
       ...(carry?.autonomous ? { autonomous: true } : {}),
+      ...(carry?.projectWake ? { projectWake: true } : {}),
       ...(carry?.forcedReadOnly ? { forcedReadOnly: true } : {}),
     });
     return true;
@@ -7691,17 +7727,31 @@ export class Orchestrator {
       (Boolean(directScheduleSource) ||
         Boolean(opts.refuseApprovals) ||
         Boolean(opts.autonomous) ||
+        Boolean(opts.projectWake) ||
         Boolean(opts.autoFix) ||
         Boolean(opts.jobWake) ||
         Boolean(opts.openingSource === 'exploration') ||
         Boolean(opts.taskWake && !('byUser' in opts.taskWake)) ||
         Boolean(
           opts.restart?.record.autonomous ||
+          opts.restart?.record.projectWake ||
           opts.restart?.record.refuseApprovals ||
           opts.restart?.record.unattended ||
           opts.restart?.record.autoFix,
         ) ||
         (eligibleQueued.length > 0 && eligibleQueued.every(relayMade) && !text.trim() && files.length === 0));
+    const interactiveProjectWake =
+      !opts.act &&
+      !directScheduleSource &&
+      !opts.refuseApprovals &&
+      !opts.autoFix &&
+      !opts.jobWake &&
+      opts.openingSource !== 'exploration' &&
+      (Boolean(opts.taskWake && !('byUser' in opts.taskWake)) || Boolean(opts.projectWake) || Boolean(opts.restart?.record.projectWake)) &&
+      !opts.restart?.record.unattended &&
+      !opts.restart?.record.refuseApprovals &&
+      !opts.restart?.record.autoFix &&
+      eligibleQueued.every((m) => !m.scheduled && m.eventSource !== 'job' && !m.autoFix);
     const budgetHit = scheduleSources.size
       ? [...scheduleSources].map((id) => this.checkBudgetHit(conv, { scheduleSourceId: id, autonomous: autonomousStart })).find(Boolean)
       : this.checkBudgetHit(conv, { autonomous: autonomousStart });
@@ -7946,6 +7996,7 @@ export class Orchestrator {
         // Only while nothing the user wrote starts it: when they write, they are here.
         ...(opts.refuseApprovals && posted.every((m) => !byUser(m)) ? { refuseApprovals: true } : {}),
         ...(autonomousStart && posted.every((m) => !byUser(m)) ? { autonomous: true } : {}),
+        ...(interactiveProjectWake && posted.every((m) => !byUser(m)) ? { projectWake: true } : {}),
         ...(opts.jobWake &&
         !opts.jobWake.automation &&
         !opts.refuseApprovals &&
@@ -7982,6 +8033,7 @@ export class Orchestrator {
               ...(restarted.refuseApprovals ? { refuseApprovals: true } : {}),
               ...(restarted.unattended ? { unattended: restarted.unattended } : {}),
               ...(restarted.autonomous ? { autonomous: true } : {}),
+              ...(restarted.projectWake ? { projectWake: true } : {}),
               ...(restarted.forcedReadOnly ? { forcedReadOnly: true } : {}),
               ...(restarted.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
               ...(restarted.fixChecks ? { fixChecks: restarted.fixChecks } : {}),
@@ -8075,19 +8127,24 @@ export class Orchestrator {
           // they sent as it wound down).
           const next = run.abort.signal.aborted
             ? this.startNext(conv, undefined)
-            : this.afterRunEnd(conv, {
-                ...(run.answerNext
-                  ? {
-                      answerNext: {
-                        refuseApprovals: Boolean(run.refuseApprovals),
-                        ...(run.unattended ? { unattended: run.unattended } : {}),
-                        ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
-                        ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
-                      },
-                    }
-                  : {}),
-                ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
-              });
+            : this.afterRunEnd(
+                conv,
+                {
+                  ...(run.answerNext
+                    ? {
+                        answerNext: {
+                          refuseApprovals: Boolean(run.refuseApprovals),
+                          ...(run.unattended ? { unattended: run.unattended } : {}),
+                          ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+                          ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+                          ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
+                        },
+                      }
+                    : {}),
+                  ...(run.autoFixNext ? { autoFixNext: run.autoFixNext } : {}),
+                },
+                this.unattendedProvenance(conv, run),
+              );
           if (!next) {
             // Nothing took over from it: its record ends as it ended.
             if (!this.closing && !this.deleting.has(conv.id)) this.endHandOverOf(conv.id);
@@ -8108,20 +8165,22 @@ export class Orchestrator {
   private afterRunEnd(
     conv: Conversation,
     next: {
-      answerNext?: { refuseApprovals: boolean; unattended?: string; autonomous?: boolean; forcedReadOnly?: boolean };
+      answerNext?: { refuseApprovals: boolean; unattended?: string; autonomous?: boolean; projectWake?: boolean; forcedReadOnly?: boolean };
       autoFixNext?: NonNullable<Run['autoFixNext']>;
     },
+    unattendedFrom?: { unattended: string; refuseApprovals?: boolean },
   ): boolean {
     const started = next.answerNext
       ? this.startConfirmed(conv, next.answerNext.refuseApprovals, undefined, {
           ...(next.answerNext.unattended ? { unattended: next.answerNext.unattended } : {}),
           ...(next.answerNext.autonomous ? { autonomous: true } : {}),
+          ...(next.answerNext.projectWake ? { projectWake: true } : {}),
           ...(next.answerNext.forcedReadOnly ? { forcedReadOnly: true } : {}),
         })
       : next.autoFixNext
         ? this.startAutoFix(conv, next.autoFixNext)
         : this.startNext(conv, undefined);
-    if (!started) this.taskRunEnded(conv);
+    if (!started) this.taskRunEnded(conv, unattendedFrom);
     return started;
   }
 
@@ -8149,6 +8208,7 @@ export class Orchestrator {
     const id = run.durableRunId;
     const replies = conv.messages.slice(run.from).filter((m) => m.author.kind === 'agent');
     const failed = Boolean(threw) || (replies.length > 0 && replies.every((m) => m.status === 'error'));
+    const unattendedEnd = this.unattendedProvenance(conv, run);
     if (this.closing) {
       // Its work over (a design to answer, checks to fix), it hands that over as it would have: the next start takes it.
       const over = Boolean(run.answerNext || run.autoFixNext);
@@ -8158,10 +8218,12 @@ export class Orchestrator {
               refuseApprovals: Boolean(run.refuseApprovals),
               ...(run.unattended ? { unattended: run.unattended } : {}),
               ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+              ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
               ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
             }
           : null,
         autoFixNext: run.autoFixNext ?? null,
+        ...(unattendedEnd ? { unattendedEnd } : {}),
         ...(over ? { outcome: failed ? 'failed' : 'completed' } : {}),
       });
       return;
@@ -8182,12 +8244,14 @@ export class Orchestrator {
       durable.patchCheckpoint(id, {
         resume: null,
         outcome: failed ? 'failed' : 'completed',
+        ...(unattendedEnd ? { unattendedEnd } : {}),
         ...(run.answerNext
           ? {
               answerNext: {
                 refuseApprovals: Boolean(run.refuseApprovals),
                 ...(run.unattended ? { unattended: run.unattended } : {}),
                 ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+                ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
                 ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
               },
             }
@@ -10239,7 +10303,7 @@ export class Orchestrator {
     );
     if (run.checks) this.store.saveChecksBaseline(conv.id, msg.id, run.checks.baseline);
     if (commands.length && !skipped) {
-      const unattendedRun = this.isAutonomousRun(run);
+      const unattendedRun = this.isUnattendedRun(run);
       const editAllowed =
         conv.settings.permission !== 'full' ||
         !unattendedRun ||
@@ -10541,7 +10605,7 @@ export class Orchestrator {
    * held and the tasks that depend on it waiting until they approve it (`approveTask()`); otherwise, the tasks that
    * depend on it and waited for it start (`releaseOpenings()`).
    */
-  private taskRunEnded(conv: Conversation): void {
+  private taskRunEnded(conv: Conversation, unattendedFrom?: { unattended: string; refuseApprovals?: boolean }): void {
     if (this.store.get(conv.id) !== conv) return;
     const group = this.store.taskGroupOf(conv.id);
     if (!group) return;
@@ -10570,7 +10634,7 @@ export class Orchestrator {
       // refuses then, and the next start sends what waited).
     } else if (step === 'unshared') {
       this.handBack(conv, 'task-unshared', t().taskUnshared.note(waiting));
-    } else if (step === 'release') this.releaseOpenings(group.id);
+    } else if (step === 'release') this.releaseOpenings(group.id, unattendedFrom ? { unattended: unattendedFrom } : undefined);
   }
 
   /** Clears the `unshared` warning flag (and updates its prose) on an active `task-review` note once shared. */
@@ -10717,7 +10781,7 @@ export class Orchestrator {
    * project forgets its message. Openings that already failed are skipped on background triggers until retried by the
    * user (`openTaskNow()`) or on startup (`retryFailed: true`).
    */
-  releaseOpenings(groupId: string, opts?: { retryFailed?: boolean }): void {
+  releaseOpenings(groupId: string, opts?: { retryFailed?: boolean; unattended?: { unattended: string; refuseApprovals?: boolean } }): void {
     if (this.closing || this.deletingProjects.has(groupId)) return;
     const openings = this.store.taskOpenings(groupId);
     if (openings.length) {
@@ -10728,7 +10792,7 @@ export class Orchestrator {
         else if (
           openingAutoGoes(this.waitsForDepends(groupId, opening.convId), Boolean(opening.lastError), Boolean(opts?.retryFailed), false)
         ) {
-          void this.sendOpening(groupId, opening).catch((err: unknown) =>
+          void this.sendOpening(groupId, opening, undefined, opts?.unattended).catch((err: unknown) =>
             console.warn('[orchestrator] could not start a task that waited:', (err as Error).message),
           );
         }
@@ -10757,6 +10821,7 @@ export class Orchestrator {
     groupId: string,
     opening: { convId: string; message: string; suggested: boolean; lang?: Lang },
     act?: Act,
+    unattended?: { unattended: string; refuseApprovals?: boolean },
   ): Promise<void> {
     if (this.opening.has(opening.convId)) return;
     this.opening.add(opening.convId);
@@ -10764,7 +10829,7 @@ export class Orchestrator {
       this.store.clearTaskOpeningError(opening.convId);
       // In the language it was planned in, whatever released it (another task's run, the server starting).
       await withLang(opening.lang ?? currentLang(), () =>
-        this.openPlannedChat(groupId, opening.convId, opening.message, opening.suggested, true, true, act),
+        this.openPlannedChat(groupId, opening.convId, opening.message, opening.suggested, true, true, act, unattended),
       );
       this.store.dropTaskOpening(opening.convId);
       const opened = this.store.get(opening.convId);
@@ -12075,6 +12140,7 @@ export class Orchestrator {
       run.refuseApprovals = false;
       run.unattended = undefined;
       run.autonomous = undefined;
+      run.projectWake = undefined;
       // What the lead agent approved before it is reviewed again in its light ("Approve for me").
       run.reviewed = undefined;
     }
@@ -12146,6 +12212,7 @@ export class Orchestrator {
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(run.unattended ? { unattended: run.unattended } : {}),
         ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+        ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
         ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
         ...(run.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
         ...(run.fixChecks ? { fixChecks: run.fixChecks } : {}),
@@ -12318,6 +12385,13 @@ export class Orchestrator {
       durable.transition(runId, handedOver ?? 'aborted', { detail: { reason, step } });
       this.takeHandBack(conv, false);
     };
+    const recoveredUnattended =
+      cp.unattendedEnd ??
+      (cp.resume && isUnattendedRun(cp.resume)
+        ? { unattended: cp.resume.unattended ?? conv.id, ...(cp.resume.refuseApprovals ? { refuseApprovals: true } : {}) }
+        : cp.answerNext && isUnattendedRun(cp.answerNext)
+          ? { unattended: cp.answerNext.unattended ?? conv.id, ...(cp.answerNext.refuseApprovals ? { refuseApprovals: true } : {}) }
+          : undefined);
     switch (step) {
       case 'settle':
         end('restart');
@@ -12331,12 +12405,12 @@ export class Orchestrator {
         }
         // Its run ended at the stop with nobody left to speak: a project's task is reviewed (or the tasks that wait for
         // it start) now, as at any run's end (`taskRunEnded()`, which a run ending while Relay stops never reached).
-        this.taskRunEnded(conv);
+        this.taskRunEnded(conv, recoveredUnattended);
         return undefined;
       case 'wait_user':
         durable.transition(runId, 'waiting_user', { patch: { resume: null }, detail: { step } });
         this.takeHandBack(conv, false);
-        this.taskRunEnded(conv);
+        this.taskRunEnded(conv, recoveredUnattended);
         return undefined;
       case 'stopped':
         // Over as a run the user stopped is (`endRunRecord()`): its signal settled with the record, never tried again
@@ -12345,7 +12419,7 @@ export class Orchestrator {
         // else (the user went on, a message of theirs waiting) now (`startNext()`, `stopGate()`).
         durable.transition(runId, 'aborted', { detail: { reason: 'stopped', step } });
         this.takeHandBack(conv, false);
-        if (!this.startNext(conv, undefined)) this.taskRunEnded(conv);
+        if (!this.startNext(conv, undefined)) this.taskRunEnded(conv, recoveredUnattended);
         return undefined;
       case 'retry_tracked': {
         durable.transition(runId, 'aborted', { detail: { reason: 'restart', step } });
@@ -12377,10 +12451,14 @@ export class Orchestrator {
         // Counted as a restart the run carried on, in the write that hands it over: a start that never gets past it
         // (a crash each time) ends at the restart limit, handed back (`recoveryStep()`).
         durable.takeRecoveryStep(runId, step);
-        const started = this.afterRunEnd(conv, {
-          ...(step === 'answer' ? { answerNext: cp.answerNext! } : {}),
-          ...(step === 'auto_fix' ? { autoFixNext: cp.autoFixNext! } : {}),
-        });
+        const started = this.afterRunEnd(
+          conv,
+          {
+            ...(step === 'answer' ? { answerNext: cp.answerNext! } : {}),
+            ...(step === 'auto_fix' ? { autoFixNext: cp.autoFixNext! } : {}),
+          },
+          recoveredUnattended,
+        );
         if (!started && !this.closing) durable.endHandOver(conv.id);
         return undefined;
       }
@@ -12584,7 +12662,7 @@ export class Orchestrator {
       if (claimed && this.makeUpStepFor(conv, claimed) === 'take') taken.push(claimed);
     }
     for (const t of taken) this.liftUsageCooldowns(t.payload.provider, t.payload.account);
-    const { refuseApprovals, unattended, autonomous, forcedReadOnly } = timer.payload;
+    const { refuseApprovals, unattended, autonomous, projectWake, forcedReadOnly } = timer.payload;
     this.startInBackground(conv, {
       // Harness Relay's own start.
       act: undefined,
@@ -12594,6 +12672,7 @@ export class Orchestrator {
       ...(refuseApprovals === true ? { refuseApprovals: true } : {}),
       ...(typeof unattended === 'string' ? { unattended } : {}),
       ...(autonomous === true ? { autonomous: true } : {}),
+      ...(projectWake === true ? { projectWake: true } : {}),
       ...(forcedReadOnly === true ? { forcedReadOnly: true } : {}),
     });
     return true;
@@ -12767,6 +12846,7 @@ export class Orchestrator {
         ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
         ...(run.unattended ? { unattended: run.unattended } : {}),
         ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
+        ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
         ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
       },
     });
@@ -13095,7 +13175,8 @@ export class Orchestrator {
     // left there. All of it is recorded in the database before the run, never in a file the agent can
     // write, and the flag that the folder must be emptied stays there until it has been.
     const basePermission = effectiveMemberPermission(conv.settings.permission, agent.permission);
-    const unattendedRun = this.isAutonomousRun(run);
+    const autonomousBudgetRun = this.isAutonomousRun(run);
+    const unattendedRun = this.isUnattendedRun(run);
     const editAllowed =
       basePermission !== 'full' ||
       !unattendedRun ||
@@ -13147,7 +13228,7 @@ export class Orchestrator {
       usageQuestionId: run.usageQuestionId,
       meta: info.mode === 'relay' ? {} : { round: info.round },
       ...(scheduleSource?.schedule?.id ? { scheduleId: scheduleSource.schedule.id } : {}),
-      ...(unattendedRun ? { autonomous: true as const } : {}),
+      ...(autonomousBudgetRun ? { autonomous: true as const } : {}),
       // A tracking schedule's run: kept with the reply (also one that fails), so a Retry or Continue of it goes on with the goal.
       ...(run.tracking && this.trackingSource(run) ? { tracked: runOf(run.tracking) } : {}),
     };
@@ -14674,9 +14755,31 @@ export class Orchestrator {
     return { root, base: before.commit, head: after.commit, files, isolated: false };
   }
 
-  /** Whether a running run is autonomous/unattended (subject to `DEFAULT_AUTONOMOUS_BUDGET` when unconfigured). */
-  private isAutonomousRun(run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix'>): boolean {
-    return Boolean(run.autonomous || run.unattended || run.refuseApprovals || run.autoFix);
+  /** Whether a running run is autonomous for rolling-24h budget safety-net & spend attribution (`isAutonomousBudgetRun()`). */
+  private isAutonomousRun(run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake'>): boolean {
+    return isAutonomousBudgetRun(run);
+  }
+
+  /**
+   * Whether a running run is enforced as unattended (permission clamp below `'full'`, Approve-for-me disabled,
+   * `conv.allowRules` ignored, sandboxed hooks/checks, gateway `act` / browser gating, unattended provenance).
+   * Interactive teammate cross-thread project wakes (`projectWake` without `unattended`/`refuseApprovals`/`autoFix`)
+   * stay budget-bounded via `isAutonomousRun()` without silently downgrading `'full'` to `'edit'`.
+   */
+  private isUnattendedRun(run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake'>): boolean {
+    return isUnattendedRun(run);
+  }
+
+  /** Unattended provenance to propagate when an unattended run finishes and releases dependent project openings. */
+  private unattendedProvenance(
+    conv: Conversation,
+    run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake'>,
+  ): { unattended: string; refuseApprovals?: boolean } | undefined {
+    if (!this.isUnattendedRun(run)) return undefined;
+    return {
+      unattended: run.unattended ?? conv.id,
+      ...(run.refuseApprovals ? { refuseApprovals: true } : {}),
+    };
   }
 
   /**

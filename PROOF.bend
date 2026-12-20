@@ -5786,11 +5786,18 @@ def Laws.forced_read_only_always_allow_never_applies(u, cp, mp):
     case False{}:
       {==}
 
-def Laws.autonomous_run_always_unattended(u, r, f):
+def Laws.schedule_run_always_unattended(a, r, f, pw):
   {==}
 
-def Laws.auto_fix_run_always_unattended(a, u, r):
-  match a u r:
+def Laws.refuse_approvals_run_always_unattended(a, u, f, pw):
+  match u:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.non_project_autonomous_run_always_unattended(u, r, f):
+  match u r f:
     case True{} _ _:
       {==}
     case False{} True{} _:
@@ -5799,6 +5806,37 @@ def Laws.auto_fix_run_always_unattended(a, u, r):
       {==}
     case False{} False{} False{}:
       {==}
+
+def Laws.auto_fix_run_always_unattended(a, u, r, pw):
+  match u r:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_wake_still_budget_autonomous(a, u, r, f):
+  match a u r f:
+    case True{} _ _ _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case False{} False{} True{} _:
+      {==}
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+
+def Laws.interactive_project_wake_preserves_permission():
+  {==}
+
+def Laws.unattended_release_keeps_project_opening_unattended():
+  {==}
+
+def Laws.attended_project_opening_not_unattended():
+  {==}
 
 def Laws.hook_non_loopback_always_denied(f):
   {==}

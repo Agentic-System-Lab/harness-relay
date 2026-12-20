@@ -4388,18 +4388,51 @@ law forced_read_only_always_allow_never_applies:
   for mp: Perm.MemberPerm
   {Perm.allow_rule_applies(u, True{}, cp, mp) == False{} : Bool}
 
-# Autonomous and auto-fix runs are ALWAYS unified as unattended.
-law autonomous_run_always_unattended:
+# Unattended run classification: schedules, refuseApprovals, autoFix, and non-project autonomous runs
+# are ALWAYS unattended; interactive teammate project wakes stay budget-autonomous without silently
+# clamping Full access; and unattended upstream releases keep downstream project openings unattended.
+law schedule_run_always_unattended:
+  for a: Bool
+  for r: Bool
+  for f: Bool
+  for pw: Bool
+  {Perm.is_unattended_run(a, True{}, r, f, pw) == True{} : Bool}
+
+law refuse_approvals_run_always_unattended:
+  for a: Bool
+  for u: Bool
+  for f: Bool
+  for pw: Bool
+  {Perm.is_unattended_run(a, u, True{}, f, pw) == True{} : Bool}
+
+law non_project_autonomous_run_always_unattended:
   for u: Bool
   for r: Bool
   for f: Bool
-  {Perm.is_unattended_run(True{}, u, r, f) == True{} : Bool}
+  {Perm.is_unattended_run(True{}, u, r, f, False{}) == True{} : Bool}
 
 law auto_fix_run_always_unattended:
   for a: Bool
   for u: Bool
   for r: Bool
-  {Perm.is_unattended_run(a, u, r, True{}) == True{} : Bool}
+  for pw: Bool
+  {Perm.is_unattended_run(a, u, r, True{}, pw) == True{} : Bool}
+
+law project_wake_still_budget_autonomous:
+  for a: Bool
+  for u: Bool
+  for r: Bool
+  for f: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, f, True{}) == True{} : Bool}
+
+law interactive_project_wake_preserves_permission:
+  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, True{}) == False{} : Bool}
+
+law unattended_release_keeps_project_opening_unattended:
+  {Proj.project_opening_unattended(True{}) == True{} : Bool}
+
+law attended_project_opening_not_unattended:
+  {Proj.project_opening_unattended(False{}) == False{} : Bool}
 
 # Local-only webhook peer gate: non-loopback peers and proxy forwarding headers are ALWAYS rejected.
 law hook_non_loopback_always_denied:

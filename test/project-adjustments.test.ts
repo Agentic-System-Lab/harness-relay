@@ -794,4 +794,51 @@ describe('adjusting an ongoing project', () => {
     const lastIncluded = bounded[Object.keys(bounded).at(-1)!]!;
     expect(lastIncluded.at(-1)!.text.startsWith('c')).toBe(true);
   });
+
+  it('preserves full access when applying project adjustment additions in a full-permission project', async () => {
+    settings.setDefaultCwd(project);
+    store.createGroup({ id: 'full-adj', name: 'Full Adj' });
+    store.setTaskGroup('full-adj', true, 'Ship deck', Date.now(), { permission: 'full', review: 'auto' });
+    const existing = conversation({ mode: 'roundtable', permission: 'full' });
+    existing.title = 'Existing';
+    store.saveMeta(existing);
+    store.moveToGroup(existing.id, 'full-adj');
+
+    const seenPerms: string[] = [];
+    fake.inTurn = async (_name, opts) => {
+      seenPerms.push(opts.permission);
+    };
+    fake.reply = () => 'Done';
+    fake.leadReply = JSON.stringify({
+      choice: 'custom',
+      mode: 'roundtable',
+      rounds: 1,
+      agents: [{ name: 'Builder', provider: 'claude', role: 'Build' }],
+      reason: 'r',
+    });
+    fake.draftReply = JSON.stringify({
+      items: [
+        { kind: 'add', title: 'Preview task', purpose: 'Add slide preview', message: 'Add the slide preview', reason: 'Add preview' },
+      ],
+    });
+
+    orchestrator.adjustments.request('full-adj', 'Add preview', null);
+    await orchestrator.adjustments.settled();
+    const proposal = store.taskBoard('full-adj')!.adjustmentPlan!;
+    expect(proposal.state).toBe('proposed');
+
+    const applied = await orchestrator.adjustments.apply(
+      'full-adj',
+      proposal.version,
+      proposal.items!.map((i) => i.id),
+    );
+    expect(applied).toHaveLength(1);
+    const addedId = applied[0]!;
+    await vi.waitFor(() => expect(store.get(addedId)!.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true));
+    await finish(addedId);
+
+    expect(seenPerms).toEqual(['full']);
+    const reply = store.get(addedId)!.messages.find((m) => m.author.kind === 'agent')!;
+    expect(reply.autonomous).toBeUndefined();
+  });
 });

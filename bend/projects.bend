@@ -1071,4 +1071,11 @@ def wake_propagates_unattended(by_user: Bool, sender_unattended: Bool, newer_age
 def wake_stamped_permission(member_perm: P.Permission, sender_unattended: Bool, edit_allowed: Bool) -> P.Permission:
   P.unattended_turn_permission(member_perm, sender_unattended, edit_allowed)
 
+# Whether opening a user-approved project plan/adjustment chat (`openPlannedChat()`) runs unattended
+# (`projectOpeningUnattended()` in src/shared/types.ts): FALSE for user-initiated plan starts, adjustment
+# acceptances, manual Start-now, and dependency releases after an attended upstream run; TRUE whenever
+# released by an unattended upstream run (`upstream_unattended == True{}`).
+def project_opening_unattended(upstream_unattended: Bool) -> Bool:
+  upstream_unattended
+
 

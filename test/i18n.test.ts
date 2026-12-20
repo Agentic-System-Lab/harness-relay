@@ -148,4 +148,19 @@ describe('web language', () => {
       '沒有改：看板上沒有「Old card」這張卡片',
     );
   });
+
+  it('frames preview region selection as asking a question or requesting a change in both languages', () => {
+    expect(en.generativeUi.selectRegion).toBe('Point & ask');
+    expect(en.generativeUi.annotatePanelLabel).toMatch(/question.*change/i);
+    expect(en.generativeUi.annotatePlaceholder).toMatch(/ask.*change/i);
+    expect(en.generativeUi.annotateDefaultPrompt).not.toMatch(/update|adjust/i);
+    expect(en.appPreview.annotateDefaultPrompt).not.toMatch(/update|adjust/i);
+
+    expect(zhTW.generativeUi.selectRegion).toBe('圈選提問');
+    expect(zhTW.generativeUi.annotatePanelLabel).toMatch(/提問.*調整/);
+    expect(zhTW.generativeUi.annotatePlaceholder).toMatch(/問題.*調整/);
+    expect(zhTW.generativeUi.annotateDefaultPrompt).not.toMatch(/調整|修改/);
+    expect(zhTW.appPreview.annotateDefaultPrompt).not.toMatch(/調整|修改/);
+    expect(zhTW.appPreview.readOnlyNotice).toContain('圈選提問');
+  });
 });
