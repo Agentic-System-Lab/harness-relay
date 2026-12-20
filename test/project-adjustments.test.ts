@@ -911,15 +911,19 @@ describe('adjusting an ongoing project', () => {
     expect(moved).not.toBe(before);
   });
 
-  it('triggers a read-only lead review at full project quiescence with unfinished cards and wakes the target when the user applies a message adjustment', async () => {
+  it('ignores lone idle doing cards, triggers quiescence review on cross-task doing/blocked signals, suppresses after user Stop, and wakes the target when applied', async () => {
     settings.setDefaultCwd(project);
     store.createGroup({ id: 'q-proj', name: 'Quiescent' });
     store.setTaskGroup('q-proj', true, 'Ship API and docs', Date.now(), { review: 'auto' });
 
     const api = conversation({ mode: 'relay', permission: 'read-only' });
+    const web = conversation({ mode: 'relay', permission: 'read-only' });
     api.title = 'API';
+    web.title = 'Web';
     store.saveMeta(api);
+    store.saveMeta(web);
     store.moveToGroup(api.id, 'q-proj');
+    store.moveToGroup(web.id, 'q-proj');
     store.addTaskCard('q-proj', { title: 'Finalize endpoints', status: 'doing', threadId: api.id, author: { kind: 'user' } });
 
     fake.draftReply = JSON.stringify({
@@ -928,7 +932,7 @@ describe('adjusting an ongoing project', () => {
           kind: 'message',
           threadId: api.id,
           message: 'Finish the endpoints card and share the final paths.',
-          reason: 'All tasks are idle while "Finalize endpoints" is still in progress.',
+          reason: 'All tasks are idle after cross-task handoff while "Finalize endpoints" is still in progress.',
         },
       ],
     });
@@ -937,12 +941,26 @@ describe('adjusting an ongoing project', () => {
       return 'Paused for now without finishing the card.';
     };
 
-    // Run ends with no project message/card update (so activity() does not run), leaving the project quiescent with a `doing` card.
+    // 1. A lone idle `doing` card with NO blocked card, NO open expect-reply, and NO cross-thread messages
+    // MUST NOT trigger a noisy automatic quiescence review.
     await orchestrator.send(api.id, '@Alice start work');
     await finish(api.id);
     await orchestrator.adjustments.settled();
+    expect(calls.some((c) => c.name === 'drafter')).toBe(false);
 
-    // Quiescence review ran automatically (read-only proposal) without auto-waking API before user approval.
+    // 2. Once execution threads have exchanged a named cross-thread message (and read it, so no wake is pending),
+    // settling idle with a `doing` card DOES trigger a read-only quiescence review without auto-waking API.
+    const msg = store.addTaskMessage('q-proj', {
+      from: { threadId: web.id, title: web.title, name: 'Alice' },
+      to: { threadId: api.id, title: api.title },
+      text: 'Please publish the endpoint paths when ready.',
+    });
+    store.markTaskRead(api.id, msg.seq);
+    calls.length = 0;
+    await orchestrator.send(api.id, '@Alice pause after handoff');
+    await finish(api.id);
+    await orchestrator.adjustments.settled();
+
     const draft = calls.find((c) => c.name === 'drafter');
     expect(draft).toBeDefined();
     expect(draft!.prompt).toContain('All execution tasks in this project are now idle');
@@ -950,21 +968,46 @@ describe('adjusting an ongoing project', () => {
     expect(proposal.state).toBe('proposed');
     expect(proposal.items).toHaveLength(1);
     expect(proposal.items![0]).toMatchObject({ kind: 'message', threadId: api.id, title: 'API' });
-    expect(store.get(api.id)!.messages.filter((m) => m.author.kind === 'agent')).toHaveLength(1);
+    expect(store.get(api.id)!.messages.filter((m) => m.author.kind === 'agent')).toHaveLength(2);
 
-    // Once the user selects and applies the message adjustment, Relay posts the user-originated board message and wakes API.
+    // 3. Once the user selects and applies the message adjustment, Relay posts the user-originated board message and wakes API.
     await orchestrator.adjustments.apply('q-proj', proposal.version, [proposal.items![0]!.id]);
     await finish(api.id);
 
     const replies = store.get(api.id)!.messages.filter((m) => m.author.kind === 'agent');
-    expect(replies).toHaveLength(2);
-    expect(replies[1]!.parts.some((p) => p.type === 'text' && p.text.includes('Resumed and finished the endpoints.'))).toBe(true);
+    expect(replies).toHaveLength(3);
+    expect(replies[2]!.parts.some((p) => p.type === 'text' && p.text.includes('Resumed and finished the endpoints.'))).toBe(true);
     const sent = store.taskMessages('q-proj').find((m) => m.text === 'Finish the endpoints card and share the final paths.');
     expect(sent?.from).toBeUndefined();
     expect(sent?.to?.threadId).toBe(api.id);
 
-    // Finished project (all cards done) does NOT trigger quiescence review even after cooldown expires.
+    // 4. A blocked card triggers quiescence review, EXCEPT when a thread was manually stopped by the user (`heldByStop`).
     const card = store.taskCards('q-proj')[0]!;
+    store.updateTaskCard('q-proj', card.id, { status: 'blocked' });
+    db.prepare('UPDATE project_adjustments SET reviewed_at = 0 WHERE group_id = ?').run('q-proj');
+    let release!: () => void;
+    fake.gate = new Promise<void>((r) => (release = r));
+    calls.length = 0;
+    await orchestrator.send(web.id, '@Alice run until user clicks Stop');
+    await vi.waitFor(() => expect(orchestrator.isRunning(web.id)).toBe(true));
+    orchestrator.stop(web.id);
+    release();
+    fake.gate = Promise.resolve();
+    await finish(web.id);
+    await orchestrator.adjustments.settled();
+    expect(store.get(web.id)!.heldByStop).toBe(true);
+    expect(calls.some((c) => c.name === 'drafter')).toBe(false);
+
+    // Resuming Web clears the Stop hold, so the blocked card now triggers quiescence review.
+    calls.length = 0;
+    await orchestrator.send(web.id, '@Alice resume work');
+    await finish(web.id);
+    await orchestrator.adjustments.settled();
+    expect(store.get(web.id)!.heldByStop).toBeUndefined();
+    expect(calls.some((c) => c.name === 'drafter')).toBe(true);
+
+    // 5. Finished project (all cards done) does NOT trigger quiescence review even with cross-thread message history.
+    store.setAdjustments('q-proj', null);
     store.updateTaskCard('q-proj', card.id, { status: 'done' });
     db.prepare('UPDATE project_adjustments SET reviewed_at = 0 WHERE group_id = ?').run('q-proj');
     calls.length = 0;
@@ -1048,8 +1091,8 @@ describe('adjusting an ongoing project', () => {
 
     // Retry only delivers the failed opening and never posts a duplicate nudge message.
     fake.reply = () => 'Done';
-    await orchestrator.adjustments.apply('sec-adj', mixed.version, ids);
-    await finish(clean.id);
+    const created = await orchestrator.adjustments.apply('sec-adj', mixed.version, ids);
+    await Promise.all([finish(clean.id), ...created.map((id) => finish(id))]);
     expect(store.taskMessages('sec-adj').filter((m) => m.text === 'Continue CleanTask')).toHaveLength(1);
   });
 

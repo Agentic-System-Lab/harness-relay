@@ -211,6 +211,7 @@ import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
 import { projectInputs } from './projectInputs';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
+import { quiescenceHasSignal } from './projectAdjustments';
 import { buildDiscoveryOpeningMessage, clarificationTranscript, syncedDiscoveryLeadAgent } from './projectDiscovery';
 import { editPlannedThread, needsPlanOpening, planEditable, projectTitleKey, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
@@ -10725,13 +10726,17 @@ export class Orchestrator {
       }
       if (this.store.pendingTaskWake(conv.id)) hasPendingWake = true;
     }
-    const hasUnfinishedWork =
-      this.store.taskCards(groupId).some((c) => c.status === 'doing' || c.status === 'blocked') ||
-      this.store.openReplyWaitGraph(groupId, false).size > 0;
+    const cards = this.store.taskCards(groupId);
+    const hasStallSignal = quiescenceHasSignal({
+      hasBlockedCard: cards.some((c) => c.status === 'blocked'),
+      hasOpenReplyWait: this.store.openReplyWaitGraph(groupId, false).size > 0,
+      hasDoingCard: cards.some((c) => c.status === 'doing'),
+      hasCrossThreadMessages: this.store.taskLinks(groupId, threads).length > 0,
+    });
     this.adjustments.quiescent(groupId, {
       hasExecutionThreads,
       allIdle,
-      hasUnfinishedWork,
+      hasStallSignal,
       hasUserDecision,
       hasPendingWake,
     });

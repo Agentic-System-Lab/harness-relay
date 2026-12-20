@@ -229,6 +229,31 @@ law quiescence_never_triggers_without_execution_threads:
   for b: Bool
   {Proj.quiescence_triggers_review(False{}, i, u, d, w, c, b) == False{} : Bool}
 
+law quiescence_signal_never_on_lone_doing:
+  for d: Bool
+  {Proj.quiescence_has_signal(False{}, False{}, d, False{}) == False{} : Bool}
+
+law quiescence_signal_never_without_work_or_wait:
+  for m: Bool
+  {Proj.quiescence_has_signal(False{}, False{}, False{}, m) == False{} : Bool}
+
+law quiescence_signal_on_blocked:
+  for w: Bool
+  for d: Bool
+  for m: Bool
+  {Proj.quiescence_has_signal(True{}, w, d, m) == True{} : Bool}
+
+law quiescence_signal_on_open_reply_wait:
+  for b: Bool
+  for d: Bool
+  for m: Bool
+  {Proj.quiescence_has_signal(b, True{}, d, m) == True{} : Bool}
+
+law quiescence_signal_on_doing_with_cross_thread_msgs:
+  for b: Bool
+  for w: Bool
+  {Proj.quiescence_has_signal(b, w, True{}, True{}) == True{} : Bool}
+
 law quiescence_triggers_when_all_conditions_met:
   {Proj.quiescence_triggers_review(True{}, True{}, True{}, False{}, False{}, True{}, False{}) == True{} : Bool}
 

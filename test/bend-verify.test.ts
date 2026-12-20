@@ -192,7 +192,12 @@ import { asksAgain, handoffCardBlock, wakesAfter, wakesBefore } from '../src/ser
 import { normalizeProjectStart, projectStartOptions } from '../src/web/taskGroups';
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
 import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
-import { adjustmentTarget, canTargetAdjustmentMessage, shouldTriggerQuiescenceReview } from '../src/server/projectAdjustments';
+import {
+  adjustmentTarget,
+  canTargetAdjustmentMessage,
+  quiescenceHasSignal,
+  shouldTriggerQuiescenceReview,
+} from '../src/server/projectAdjustments';
 import {
   buildMeetingSummaryPrompt,
   isMeetingSummaryRequest,
@@ -425,11 +430,20 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
-    // Exhaustive cross-check of quiescence_triggers_review (2^7 = 128 states) and adjustment_message_target_allowed (2^3 = 8 states).
+    // Exhaustive cross-check of quiescence_has_signal (2^4 = 16 states), quiescence_triggers_review (2^7 = 128 states),
+    // and adjustment_message_target_allowed (2^5 = 32 states).
     const bools = [false, true] as const;
+    for (const hasBlockedCard of bools)
+      for (const hasOpenReplyWait of bools)
+        for (const hasDoingCard of bools)
+          for (const hasCrossThreadMessages of bools) {
+            expect(quiescenceHasSignal({ hasBlockedCard, hasOpenReplyWait, hasDoingCard, hasCrossThreadMessages })).toBe(
+              projects.quiescence_has_signal!(hasBlockedCard, hasOpenReplyWait, hasDoingCard, hasCrossThreadMessages),
+            );
+          }
     for (const hasExecutionThreads of bools)
       for (const allIdle of bools)
-        for (const hasUnfinishedWork of bools)
+        for (const hasStallSignal of bools)
           for (const hasUserDecision of bools)
             for (const hasPendingWake of bools)
               for (const cooldownElapsed of bools)
@@ -438,7 +452,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                     shouldTriggerQuiescenceReview({
                       hasExecutionThreads,
                       allIdle,
-                      hasUnfinishedWork,
+                      hasStallSignal,
                       hasUserDecision,
                       hasPendingWake,
                       cooldownElapsed,
@@ -448,7 +462,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                     projects.quiescence_triggers_review!(
                       hasExecutionThreads,
                       allIdle,
-                      hasUnfinishedWork,
+                      hasStallSignal,
                       hasUserDecision,
                       hasPendingWake,
                       cooldownElapsed,

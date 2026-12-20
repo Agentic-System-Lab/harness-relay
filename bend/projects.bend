@@ -120,21 +120,43 @@ def surfaces_adjustment(state: AdjustmentState, has_items: Bool, is_retry: Bool)
     case _ _ _:
       False{}
 
+# Mirrors `quiescenceHasSignal()` in src/server/projectAdjustments.ts:
+# a quiet project produces a stall/coordination signal ONLY when a blocked card exists, an open
+# unanswered `expect-reply` wait exists, or execution threads have exchanged named cross-thread
+# messages while a `doing` card remains. A lone idle `doing` card with no block, reply wait, or
+# cross-thread exchange never produces a signal, and cross-thread history alone without unfinished
+# work or reply waits never produces a signal.
+def quiescence_has_signal(
+  has_blocked: Bool,
+  has_open_reply_wait: Bool,
+  has_doing: Bool,
+  has_cross_thread_msgs: Bool
+) -> Bool:
+  match has_blocked has_open_reply_wait has_doing has_cross_thread_msgs:
+    case True{} _ _ _:
+      True{}
+    case False{} True{} _ _:
+      True{}
+    case False{} False{} True{} True{}:
+      True{}
+    case False{} False{} _ _:
+      False{}
+
 # Mirrors `shouldTriggerQuiescenceReview()` in src/server/projectAdjustments.ts:
 # an automatic read-only lead review triggers at full project quiescence only when there are execution
-# threads, all of them are idle, unfinished active work remains (`doing`/`blocked` cards or open
-# `expect-reply` waits), no user decision/hand-back/stop or pending wake is waiting, cooldown elapsed,
-# and no plan or adjustment review is already active or proposed.
+# threads, all of them are idle, a concrete stall/coordination signal remains (`quiescence_has_signal`),
+# no user decision/hand-back/stop or pending wake is waiting, cooldown elapsed, and no plan or
+# adjustment review is already active or proposed.
 def quiescence_triggers_review(
   has_exec: Bool,
   all_idle: Bool,
-  has_unfinished: Bool,
+  has_signal: Bool,
   has_user_decision: Bool,
   has_pending_wake: Bool,
   cooldown_elapsed: Bool,
   busy_or_proposed: Bool
 ) -> Bool:
-  match has_exec all_idle has_unfinished has_user_decision has_pending_wake cooldown_elapsed busy_or_proposed:
+  match has_exec all_idle has_signal has_user_decision has_pending_wake cooldown_elapsed busy_or_proposed:
     case True{} True{} True{} False{} False{} True{} False{}:
       True{}
     case _ _ _ _ _ _ _:

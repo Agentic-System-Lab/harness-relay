@@ -16,7 +16,7 @@ export interface ProposedProjectAdjustments {
 }
 
 const QUIESCENCE_REVIEW_REQUEST =
-  'All execution tasks in this project are now idle with no pending user decisions, while unfinished (in-progress or blocked) cards or unanswered reply expectations remain. Check whether any task stalled or forgot a handoff, and propose concrete adjustments (such as messaging a task to continue, clarifying a purpose, or adding a missing step) only if warranted.';
+  'All execution tasks in this project are now idle with no pending user decisions, while a stall signal remains (a blocked card, an unanswered expect-reply wait, or cross-task messaging with an in-progress card). Check whether any task stalled or forgot a handoff, and propose concrete adjustments (such as messaging a task to continue, clarifying a purpose, or adding a missing step) only if warranted.';
 
 interface ProjectChats {
   unavailable(groupId: string): HttpError | undefined;
@@ -57,15 +57,16 @@ export class AdjustmentReviews {
   }
 
   /**
-   * Triggered when every execution task of an active project has gone idle while unfinished (`doing`/`blocked`)
-   * cards or open `expect-reply` waits remain and no user decision/hand-back or pending wake is already queued.
+   * Triggered when every execution task of an active project has gone idle while a concrete stall/coordination signal
+   * remains (`quiescenceHasSignal()`: a blocked card, an open `expect-reply` wait, or cross-thread messaging with a
+   * `doing` card) and no user decision/hand-back/stop or pending wake is already queued.
    */
   quiescent(
     id: string,
     check: {
       hasExecutionThreads: boolean;
       allIdle: boolean;
-      hasUnfinishedWork: boolean;
+      hasStallSignal: boolean;
       hasUserDecision: boolean;
       hasPendingWake: boolean;
     },

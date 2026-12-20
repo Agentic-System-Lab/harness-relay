@@ -325,6 +325,35 @@ def Laws.quiescence_never_triggers_when_busy_or_proposed(e, i, u, d, w, c):
 def Laws.quiescence_never_triggers_without_execution_threads(i, u, d, w, c, b):
   {==}
 
+def Laws.quiescence_signal_never_on_lone_doing(d):
+  match d:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.quiescence_signal_never_without_work_or_wait(m):
+  {==}
+
+def Laws.quiescence_signal_on_blocked(w, d, m):
+  {==}
+
+def Laws.quiescence_signal_on_open_reply_wait(b, d, m):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.quiescence_signal_on_doing_with_cross_thread_msgs(b, w):
+  match b w:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
 def Laws.quiescence_triggers_when_all_conditions_met():
   {==}
 
