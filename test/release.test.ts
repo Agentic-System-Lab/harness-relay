@@ -2043,6 +2043,12 @@ describe('the release workflow', () => {
     expect(release).toContain('name: signed-installer-macOS');
     expect(release).toContain('MACOS_SIGNED: ${{ needs.signing.outputs.enabled }}');
     expect(release).toContain('The macOS installer is signed and notarized with Apple.');
+    // The signed macOS installer replaces the ad-hoc one before copies, mirror upload, and publish.
+    const replaced = release.indexOf('- name: Replace the ad-hoc macOS installer with the signed one');
+    expect(replaced).toBeGreaterThan(0);
+    expect(replaced).toBeLessThan(release.indexOf("- name: Copy the installers for the app's updates"));
+    expect(replaced).toBeLessThan(release.indexOf('- name: Upload the installers to the download mirror'));
+    expect(replaced).toBeLessThan(release.indexOf('- name: Publish\n'));
   });
 
   it('attests all five published installers after release in a dedicated job with minimal permissions', () => {

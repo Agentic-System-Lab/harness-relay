@@ -470,7 +470,7 @@ jobs:
     needs: [version, signing, build]
     if: needs.signing.outputs.enabled == 'true'
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -932,12 +932,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | "\(.digest)\t\(.name)"' | sort > "$RUNNER_TEMP/published.tsv"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[] | "\(.digest)\t\(.name)"' | LC_ALL=C sort > "$RUNNER_TEMP/published.tsv"
           if [ ! -s "$RUNNER_TEMP/published.tsv" ]; then
             echo "::error::No release assets found for $TAG."
             exit 1
           fi
-          (cd installers && for f in *; do printf 'sha256:%s\t%s\n' "$(sha256sum "$f" | awk '{print $1}')" "$f"; done) | sort > "$RUNNER_TEMP/local.tsv"
+          (cd installers && for f in *; do printf 'sha256:%s\t%s\n' "$(sha256sum -- "$f" | awk '{print $1}')" "$f"; done) | LC_ALL=C sort > "$RUNNER_TEMP/local.tsv"
           if ! diff -u "$RUNNER_TEMP/published.tsv" "$RUNNER_TEMP/local.tsv"; then
             echo "::error::Downloaded installers do not match the assets published on $TAG."
             exit 1

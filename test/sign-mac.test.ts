@@ -40,13 +40,32 @@ function machO64LE(filetype: number): Buffer {
   return buf;
 }
 
-/** Builds a minimal fat Mach-O buffer wrapping a single 64-bit LE slice at offset 32. */
+/** Builds a minimal single-arch Mach-O header buffer for any of the four Mach-O magic values. */
+function machO(magic: number, filetype: number, littleEndian: boolean): Buffer {
+  const buf = Buffer.alloc(32);
+  buf.writeUInt32BE(magic, 0);
+  if (littleEndian) buf.writeUInt32LE(filetype, 12);
+  else buf.writeUInt32BE(filetype, 12);
+  return buf;
+}
+
+/** Builds a minimal 32-bit fat Mach-O buffer wrapping a single 64-bit LE slice at offset 32. */
 function fatMachO(filetype: number): Buffer {
   const buf = Buffer.alloc(64);
   buf.writeUInt32BE(0xcafebabe, 0);
   buf.writeUInt32BE(1, 4); // nfat_arch = 1
   buf.writeUInt32BE(32, 16); // slice offset = 32
   machO64LE(filetype).copy(buf, 32);
+  return buf;
+}
+
+/** Builds a minimal 64-bit fat Mach-O buffer wrapping a single 64-bit LE slice at offset 48. */
+function fatMachO64(filetype: number): Buffer {
+  const buf = Buffer.alloc(80);
+  buf.writeUInt32BE(0xcafebabf, 0);
+  buf.writeUInt32BE(1, 4); // nfat_arch = 1
+  buf.writeBigUInt64BE(48n, 16); // slice offset = 48
+  machO64LE(filetype).copy(buf, 48);
   return buf;
 }
 
@@ -76,11 +95,12 @@ describe('macOS signing configuration validation', () => {
   });
 
   it('validates Team ID, required secrets, API Key ID and Issuer UUID when enabled', () => {
-    const ok = validateMacSigningConfig(VALID_ENV);
+    const ok = validateMacSigningConfig({ ...VALID_ENV, APPLE_CERT_PASSWORD: '  keep spaces  ' });
     expect(ok.ok).toBe(true);
     if (ok.ok && ok.value.enabled) {
       expect(ok.value.teamId).toBe('ABCDE12345');
       expect(ok.value.apiKeyId).toBe('AB12CD34EF');
+      expect(ok.value.certPassword).toBe('  keep spaces  ');
     }
 
     const badTeam = validateMacSigningConfig({ ...VALID_ENV, APPLE_TEAM_ID: 'abcde12345' });
@@ -106,6 +126,7 @@ describe('macOS signing configuration validation', () => {
     const pem = '-----BEGIN PRIVATE KEY-----\nABC\n-----END PRIVATE KEY-----';
     expect(decodeApiKey(pem).toString('utf8')).toBe(`${pem}\n`);
     expect(decodeApiKey(Buffer.from(pem).toString('base64')).toString('utf8')).toBe(`${pem}\n`);
+    expect(() => decodeApiKey('-----BEGIN PRIVATE KEY-----\nABC')).toThrow(/missing its END marker/);
     expect(() => decodeApiKey(Buffer.from('hello world').toString('base64'))).toThrow(/PEM private key/);
   });
 
@@ -128,10 +149,19 @@ describe('macOS signing configuration validation', () => {
 });
 
 describe('Mach-O inspection and inside-out signing plan', () => {
-  it('identifies Mach-O executables and libraries, and ignores non-Mach-O and Java class files', () => {
+  it('identifies Mach-O executables and libraries, and ignores non-signable objects, non-Mach-O and Java class files', () => {
+    // 64-bit LE, 32-bit LE, 32-bit BE, 64-bit BE
     expect(inspectSingleMachO(machO64LE(2))).toBe('executable');
     expect(inspectSingleMachO(machO64LE(6))).toBe('library');
     expect(inspectSingleMachO(machO64LE(8))).toBe('library');
+    expect(inspectSingleMachO(machO(0xcefaedfe, 2, true))).toBe('executable');
+    expect(inspectSingleMachO(machO(0xcefaedfe, 6, true))).toBe('library');
+    expect(inspectSingleMachO(machO(0xfeedface, 2, false))).toBe('executable');
+    expect(inspectSingleMachO(machO(0xfeedfacf, 6, false))).toBe('library');
+    // Non-signable Mach-O filetypes (MH_OBJECT=1, MH_CORE=4, MH_DSYM=10) are ignored.
+    expect(inspectSingleMachO(machO64LE(1))).toBeUndefined();
+    expect(inspectSingleMachO(machO64LE(4))).toBeUndefined();
+    expect(inspectSingleMachO(machO64LE(10))).toBeUndefined();
     expect(inspectSingleMachO(Buffer.from('#!/bin/sh\necho hi\n'))).toBeUndefined();
 
     const fatExec = join(dir, 'fat-exec');
@@ -141,6 +171,10 @@ describe('Mach-O inspection and inside-out signing plan', () => {
     const fatLib = join(dir, 'fat-lib.dylib');
     writeFileSync(fatLib, fatMachO(6));
     expect(inspectMachOFile(fatLib)).toBe('library');
+
+    const fat64Exec = join(dir, 'fat64-exec');
+    writeFileSync(fat64Exec, fatMachO64(2));
+    expect(inspectMachOFile(fat64Exec)).toBe('executable');
 
     // Java .class file: 0xcafebabe followed by minor=0, major=52 (0x00000034 = 52 > 20).
     const javaClass = join(dir, 'Main.class');
@@ -157,20 +191,33 @@ describe('Mach-O inspection and inside-out signing plan', () => {
     mkdirSync(join(app, 'Contents', 'Resources', 'server', 'node_modules', '@napi-rs', 'keyring'), { recursive: true });
     mkdirSync(join(app, 'Contents', 'Frameworks', 'Core.framework', 'Versions', 'A', 'Libraries'), { recursive: true });
     mkdirSync(join(app, 'Contents', 'Frameworks', 'Core.framework', 'Versions', 'A', 'Helpers'), { recursive: true });
+    mkdirSync(join(app, 'Contents', 'Frameworks', 'Flat.framework'), { recursive: true });
     mkdirSync(join(app, 'Contents', 'Frameworks', 'Sample Helper.app', 'Contents', 'MacOS'), { recursive: true });
+    mkdirSync(join(app, 'Contents', 'Frameworks', 'Sample Helper.app', 'Contents', 'XPCServices', 'Worker.xpc', 'Contents', 'MacOS'), {
+      recursive: true,
+    });
+    mkdirSync(join(app, 'Contents', 'PlugIns', 'Extra.plugin', 'Contents', 'MacOS'), { recursive: true });
 
     // Main binaries of bundles (signed by signing their enclosing bundle).
     writeFileSync(join(app, 'Contents', 'MacOS', 'Sample'), machO64LE(2));
     writeFileSync(join(app, 'Contents', 'Frameworks', 'Core.framework', 'Versions', 'A', 'Core'), machO64LE(6));
+    writeFileSync(join(app, 'Contents', 'Frameworks', 'Flat.framework', 'Flat'), machO64LE(6));
     writeFileSync(join(app, 'Contents', 'Frameworks', 'Sample Helper.app', 'Contents', 'MacOS', 'Sample Helper'), machO64LE(2));
+    writeFileSync(
+      join(app, 'Contents', 'Frameworks', 'Sample Helper.app', 'Contents', 'XPCServices', 'Worker.xpc', 'Contents', 'MacOS', 'Worker'),
+      machO64LE(2),
+    );
+    writeFileSync(join(app, 'Contents', 'PlugIns', 'Extra.plugin', 'Contents', 'MacOS', 'Extra'), machO64LE(8));
 
-    // Nested binaries inside frameworks and resources.
+    // Nested binaries inside frameworks and resources, plus a non-signable .o object (ignored).
     const dylib = join(app, 'Contents', 'Frameworks', 'Core.framework', 'Versions', 'A', 'Libraries', 'libfoo.dylib');
     const helperExec = join(app, 'Contents', 'Frameworks', 'Core.framework', 'Versions', 'A', 'Helpers', 'crashpad');
     const nodeAddon = join(app, 'Contents', 'Resources', 'server', 'node_modules', '@napi-rs', 'keyring', 'keyring.node');
+    const strayObj = join(app, 'Contents', 'Resources', 'stray.o');
     writeFileSync(dylib, machO64LE(6));
     writeFileSync(helperExec, machO64LE(2));
     writeFileSync(nodeAddon, machO64LE(8));
+    writeFileSync(strayObj, machO64LE(1));
 
     // Plain JS file (ignored) and a symlink (never followed).
     writeFileSync(join(app, 'Contents', 'Resources', 'server', 'server.mjs'), 'console.log(1);\n');
@@ -182,25 +229,36 @@ describe('Mach-O inspection and inside-out signing plan', () => {
 
     const targets = planMacSignTargets(app);
     const paths = targets.map((t) => t.path);
+    const workerXpc = join(app, 'Contents', 'Frameworks', 'Sample Helper.app', 'Contents', 'XPCServices', 'Worker.xpc');
+    const sampleHelper = join(app, 'Contents', 'Frameworks', 'Sample Helper.app');
+    const extraPlugin = join(app, 'Contents', 'PlugIns', 'Extra.plugin');
 
-    // Every nested binary comes before its enclosing bundle, and the outer app is last.
+    // Every nested binary and nested bundle comes before its enclosing bundle, and the outer app is last.
     expect(paths.indexOf(dylib)).toBeLessThan(paths.indexOf(join(app, 'Contents', 'Frameworks', 'Core.framework')));
     expect(paths.indexOf(helperExec)).toBeLessThan(paths.indexOf(join(app, 'Contents', 'Frameworks', 'Core.framework')));
+    expect(paths.indexOf(workerXpc)).toBeLessThan(paths.indexOf(sampleHelper));
     expect(paths.indexOf(nodeAddon)).toBeLessThan(paths.indexOf(app));
     expect(paths.at(-1)).toBe(app);
 
-    // Main binaries are not signed redundantly on their own.
+    // Main binaries and non-signable objects are not signed on their own.
     expect(paths).not.toContain(join(app, 'Contents', 'MacOS', 'Sample'));
     expect(paths).not.toContain(join(app, 'Contents', 'Frameworks', 'Core.framework', 'Versions', 'A', 'Core'));
-    expect(paths).not.toContain(join(app, 'Contents', 'Frameworks', 'Sample Helper.app', 'Contents', 'MacOS', 'Sample Helper'));
+    expect(paths).not.toContain(join(app, 'Contents', 'Frameworks', 'Flat.framework', 'Flat'));
+    expect(paths).not.toContain(join(sampleHelper, 'Contents', 'MacOS', 'Sample Helper'));
+    expect(paths).not.toContain(join(workerXpc, 'Contents', 'MacOS', 'Worker'));
+    expect(paths).not.toContain(join(extraPlugin, 'Contents', 'MacOS', 'Extra'));
+    expect(paths).not.toContain(strayObj);
 
-    // Entitlements: executables and .app bundles get them; .dylib, .node and .framework do not.
+    // Entitlements: executables and .app/.xpc bundles get them; .dylib, .node, .framework and .plugin do not.
     const byPath = new Map(targets.map((t) => [t.path, t.entitlements]));
     expect(byPath.get(dylib)).toBe(false);
     expect(byPath.get(nodeAddon)).toBe(false);
     expect(byPath.get(join(app, 'Contents', 'Frameworks', 'Core.framework'))).toBe(false);
+    expect(byPath.get(join(app, 'Contents', 'Frameworks', 'Flat.framework'))).toBe(false);
+    expect(byPath.get(extraPlugin)).toBe(false);
     expect(byPath.get(helperExec)).toBe(true);
-    expect(byPath.get(join(app, 'Contents', 'Frameworks', 'Sample Helper.app'))).toBe(true);
+    expect(byPath.get(workerXpc)).toBe(true);
+    expect(byPath.get(sampleHelper)).toBe(true);
     expect(byPath.get(app)).toBe(true);
   });
 
@@ -326,5 +384,18 @@ describe.skipIf(process.platform === 'win32')('the Release workflow signing and 
     const bad = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', script], { cwd: work, encoding: 'utf8', env });
     expect(bad.status).not.toBe(0);
     expect(bad.stdout).toContain('do not match the assets published on 2026-12-20');
+
+    // Restore valid bytes, then verify fail-closed on null digest, missing asset, and extra local file.
+    writeFileSync(join(work, 'installers', 'Harness-Relay-2026-12-20-mac-arm64.dmg'), 'mac-signed-bytes');
+
+    writeFileSync(publishedFile, `null\tHarness-Relay-2026-12-20-mac-arm64.dmg\n${publishedLines[1]}\n`);
+    expect(spawnSync('bash', ['-e', '-o', 'pipefail', '-c', script], { cwd: work, encoding: 'utf8', env }).status).not.toBe(0);
+
+    writeFileSync(publishedFile, `${publishedLines[0]}\n`);
+    expect(spawnSync('bash', ['-e', '-o', 'pipefail', '-c', script], { cwd: work, encoding: 'utf8', env }).status).not.toBe(0);
+
+    writeFileSync(publishedFile, `${publishedLines.join('\n')}\n`);
+    writeFileSync(join(work, 'installers', 'extra.bin'), 'unexpected');
+    expect(spawnSync('bash', ['-e', '-o', 'pipefail', '-c', script], { cwd: work, encoding: 'utf8', env }).status).not.toBe(0);
   });
 });

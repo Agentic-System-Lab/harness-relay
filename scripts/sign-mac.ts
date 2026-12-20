@@ -185,22 +185,33 @@ export function findDeveloperIdIdentity(findIdentityStdout: string, teamId: stri
 
 export type MachOKind = 'executable' | 'library';
 
-/** Mach-O filetype for MH_EXECUTE (`<mach-o/loader.h>`). */
+/** Mach-O filetypes (`<mach-o/loader.h>`): executables vs signable shared libraries/bundles. */
 const MH_EXECUTE = 2;
+const SIGNABLE_LIBRARY_FILETYPES = new Set([
+  5, // MH_PRELOAD
+  6, // MH_DYLIB
+  7, // MH_DYLINKER
+  8, // MH_BUNDLE
+  11, // MH_KEXT_BUNDLE
+]);
 
 /**
  * Inspects a single-arch Mach-O header (first 16 bytes) and returns `'executable'` or `'library'`,
- * or `undefined` if the bytes are not a single-arch Mach-O header.
+ * or `undefined` if the bytes are not a signable Mach-O binary (e.g. `.o` object, `.dSYM`, core dump).
  */
 export function inspectSingleMachO(buf: Buffer): MachOKind | undefined {
   if (buf.length < 16) return undefined;
   const magic = buf.readUInt32BE(0);
+  let filetype: number;
   if (magic === 0xfeedface || magic === 0xfeedfacf) {
-    return buf.readUInt32BE(12) === MH_EXECUTE ? 'executable' : 'library';
+    filetype = buf.readUInt32BE(12);
+  } else if (magic === 0xcefaedfe || magic === 0xcffaedfe) {
+    filetype = buf.readUInt32LE(12);
+  } else {
+    return undefined;
   }
-  if (magic === 0xcefaedfe || magic === 0xcffaedfe) {
-    return buf.readUInt32LE(12) === MH_EXECUTE ? 'executable' : 'library';
-  }
+  if (filetype === MH_EXECUTE) return 'executable';
+  if (SIGNABLE_LIBRARY_FILETYPES.has(filetype)) return 'library';
   return undefined;
 }
 
@@ -223,10 +234,10 @@ export function inspectMachOFile(filePath: string): MachOKind | undefined {
     if (single) return single;
 
     const magic = header.readUInt32BE(0);
-    // Fat Mach-O 32-bit (0xcafebabe) or 64-bit (0xcafebabf), big-endian.
+    // Fat Mach-O 32-bit (0xcafebabe, 28-byte header+first fat_arch) or 64-bit (0xcafebabf, 40-byte header+first fat_arch_64).
     // Java .class files also start with 0xcafebabe, with classfile major version (>= 45) in bytes 6..7
     // (so uint32 at offset 4 is >= 45). Real fat binaries have nfat_arch between 1 and 20.
-    if ((magic === 0xcafebabe || magic === 0xcafebabf) && n >= 28) {
+    if ((magic === 0xcafebabe && n >= 28) || (magic === 0xcafebabf && n >= 40)) {
       const nfat = header.readUInt32BE(4);
       if (nfat < 1 || nfat > 20) return undefined;
       const sliceOffset = magic === 0xcafebabe ? header.readUInt32BE(16) : Number(header.readBigUInt64BE(16));
@@ -310,7 +321,7 @@ export function planMacSignTargets(appPath: string): SignTarget[] {
         const stem = basename(cur, ext);
         if (ext === '.framework' && inner.length === 3 && inner[0] === 'Versions' && inner[2] === stem) return true;
         if (ext === '.framework' && inner.length === 1 && inner[0] === stem) return true;
-        if (EXECUTABLE_BUNDLE_EXTS.has(ext) && inner.length === 3 && inner[0] === 'Contents' && inner[1] === 'MacOS' && inner[2] === stem) {
+        if (ext !== '.framework' && inner.length === 3 && inner[0] === 'Contents' && inner[1] === 'MacOS' && inner[2] === stem) {
           return true;
         }
         return false;
@@ -331,7 +342,7 @@ export function planMacSignTargets(appPath: string): SignTarget[] {
   inner.sort((a, b) => {
     if (b.depth !== a.depth) return b.depth - a.depth;
     if (a.isDir !== b.isDir) return a.isDir ? 1 : -1;
-    return a.path.localeCompare(b.path);
+    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
   });
 
   return [...inner.map(({ path, entitlements }) => ({ path, entitlements })), { path: root, entitlements: true }];
@@ -418,12 +429,33 @@ function notarizeArtifact(o: { artifact: string; keyPath: string; keyId: string;
   throw new Error(
     `Notarization failed for ${basename(o.artifact)} (status=${parsed?.status ?? 'unknown'}, exit=${r.status ?? 'signal'}): ${[
       parsed?.message,
+      !parsed ? r.stdout?.trim() : undefined,
       r.stderr?.trim(),
       notaryLog,
     ]
       .filter(Boolean)
       .join('\n')}`,
   );
+}
+
+/**
+ * Detaches a mounted disk image cleanly, retrying briefly when Spotlight (`mds`) or `fseventsd` holds
+ * a freshly written volume busy on macOS runners.
+ */
+function detachDmgWithRetry(mount: string, attempts = 5): void {
+  const sleep = new Int32Array(new SharedArrayBuffer(4));
+  let lastErr = '';
+  for (let i = 1; i <= attempts; i++) {
+    const r = spawnSync('/usr/bin/hdiutil', ['detach', mount], {
+      encoding: 'utf8',
+      timeout: 120_000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (r.status === 0) return;
+    lastErr = [r.stderr?.trim(), r.stdout?.trim(), r.error?.message].filter(Boolean).join('\n');
+    if (i < attempts) Atomics.wait(sleep, 0, 0, i * 2_000);
+  }
+  throw new Error(`/usr/bin/hdiutil detach failed after ${attempts} attempts${lastErr ? `:\n${lastErr}` : ''}`);
 }
 
 /**
@@ -441,7 +473,9 @@ export function resignMacDmg(o: {
   const outputDmg = resolve(o.outputDmg);
   const entitlements = resolve(o.entitlements);
   if (!existsSync(inputDmg)) throw new Error(`Input disk image not found: ${inputDmg}`);
-  if (!existsSync(entitlements)) throw new Error(`Entitlements file not found: ${entitlements}`);
+  if (!existsSync(entitlements) || !statSync(entitlements).isFile()) {
+    throw new Error(`Entitlements file not found: ${entitlements}`);
+  }
 
   const work = mkdtempSync(join(tmpdir(), 'relay-sign-mac-'));
   chmodSync(work, 0o700);
@@ -564,7 +598,7 @@ export function resignMacDmg(o: {
     rmSync(mountedApp, { recursive: true, force: true });
     execStrict('/usr/bin/ditto', [stagedApp, mountedApp], 300_000);
 
-    execStrict('/usr/bin/hdiutil', ['detach', mount], 120_000);
+    detachDmgWithRetry(mount);
     mounted = false;
 
     const tmpOut = join(work, 'out.dmg');
@@ -621,7 +655,12 @@ function main(argv: string[]): void {
   let entitlements = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'desktop', 'entitlements.mac.plist');
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--entitlements') {
-      entitlements = resolve(argv[++i] ?? '');
+      const value = argv[++i];
+      if (!value || value.startsWith('--')) {
+        console.error('::error::--entitlements requires a path to a plist file.');
+        process.exit(1);
+      }
+      entitlements = resolve(value);
     } else {
       args.push(argv[i]!);
     }

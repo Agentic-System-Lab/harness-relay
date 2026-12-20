@@ -1394,10 +1394,16 @@ export async function stageMacApp(o: {
   try {
     const signature = await capture('/usr/bin/codesign', ['--verify', '--deep', '--strict', staged], o.env, { timeoutMs: 120_000 });
     if (signature.code !== 0) throw new UpdateError('verify', signature.stderr.trim() || 'codesign --verify failed');
-    const expectedTeam =
-      o.expectedTeamId ?? macTeamIdentifier((await capture('/usr/bin/codesign', ['-dvv', o.app], o.env, { timeoutMs: 60_000 })).stderr);
+    let expectedTeam = o.expectedTeamId;
+    if (expectedTeam === undefined) {
+      const current = await capture('/usr/bin/codesign', ['-dvv', o.app], o.env, { timeoutMs: 60_000 });
+      if (current.code !== 0) throw new UpdateError('verify', current.stderr.trim() || 'codesign -dvv failed');
+      expectedTeam = macTeamIdentifier(current.stderr);
+    }
     if (expectedTeam) {
-      const stagedTeam = macTeamIdentifier((await capture('/usr/bin/codesign', ['-dvv', staged], o.env, { timeoutMs: 60_000 })).stderr);
+      const stagedInfo = await capture('/usr/bin/codesign', ['-dvv', staged], o.env, { timeoutMs: 60_000 });
+      if (stagedInfo.code !== 0) throw new UpdateError('verify', stagedInfo.stderr.trim() || 'codesign -dvv failed');
+      const stagedTeam = macTeamIdentifier(stagedInfo.stderr);
       if (stagedTeam !== expectedTeam) {
         throw new UpdateError('verify', `team id ${stagedTeam ?? 'not set'}, expected ${expectedTeam}`);
       }
