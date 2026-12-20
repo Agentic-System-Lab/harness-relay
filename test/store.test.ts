@@ -49,9 +49,10 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 84 takes away: its columns and indexes, which cannot be added twice. */
-const UNDO_SCHEMA_84 =
-  'DROP INDEX IF EXISTS messages_autonomous_created; DROP INDEX IF EXISTS messages_schedule_created; ALTER TABLE messages DROP COLUMN autonomous; ALTER TABLE schedules DROP COLUMN consecutive_failures; ALTER TABLE schedules DROP COLUMN idle_runs;';
+/** What a rewind to before schema 85 takes away: its columns, which cannot be added twice. */
+const UNDO_SCHEMA_85 = 'ALTER TABLE task_openings DROP COLUMN last_error; ALTER TABLE task_openings DROP COLUMN failed_at;';
+/** What a rewind to before schema 84 takes away: its columns and indexes, and what came after (85), which cannot be added twice. */
+const UNDO_SCHEMA_84 = `${UNDO_SCHEMA_85} DROP INDEX IF EXISTS messages_autonomous_created; DROP INDEX IF EXISTS messages_schedule_created; ALTER TABLE messages DROP COLUMN autonomous; ALTER TABLE schedules DROP COLUMN consecutive_failures; ALTER TABLE schedules DROP COLUMN idle_runs;`;
 /** What a rewind to before schema 83 takes away: its columns, and what came after (84), which cannot be added twice. */
 const UNDO_SCHEMA_83 = `${UNDO_SCHEMA_84} ALTER TABLE task_messages DROP COLUMN from_unattended; ALTER TABLE task_messages DROP COLUMN from_refuse_approvals;`;
 /** What a rewind to before schema 82 takes away: its column, and what came after (83), which cannot be added twice. */
@@ -4627,5 +4628,54 @@ describe('Store schedules', () => {
       costUnreportedReplies: 1,
       unmeteredReplies: 1,
     });
+  });
+
+  it('migrates schema 84 to 85 and persists task_openings.last_error and failed_at', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g85', name: 'Schema 85 Project' });
+    store.setTaskGroup('g85', true, 'Ship v85');
+    const conv: Conversation = {
+      id: 'c85',
+      title: 'Schema 85 Task',
+      createdAt: 1000,
+      updatedAt: 1000,
+      agents: [{ id: 'a1', name: 'Alice', provider: 'claude', role: '' }],
+      messages: [],
+      agentState: {},
+      worktrees: {},
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: dir },
+    };
+    store.create(conv);
+    store.moveToGroup('c85', 'g85');
+    store.holdTaskOpening('g85', 'c85', 'Start downstream work', true, 'en');
+
+    db.exec(`${UNDO_SCHEMA_85} PRAGMA user_version = 84;`);
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(84);
+
+    const upgraded = new Store(reopen());
+    expect((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBeGreaterThanOrEqual(85);
+    expect(upgraded.taskOpening('c85')).toEqual({
+      convId: 'c85',
+      groupId: 'g85',
+      message: 'Start downstream work',
+      suggested: true,
+      lang: 'en',
+    });
+
+    upgraded.recordTaskOpeningError('c85', 'budget exceeded', 12345);
+    const reloaded = new Store(reopen());
+    expect(reloaded.taskOpening('c85')).toMatchObject({
+      lastError: 'budget exceeded',
+      failedAt: 12345,
+    });
+    expect(reloaded.taskThreads('g85')[0]).toMatchObject({
+      id: 'c85',
+      held: true,
+      openingError: 'budget exceeded',
+    });
+
+    reloaded.clearTaskOpeningError('c85');
+    expect(reloaded.taskOpening('c85')?.lastError).toBeUndefined();
+    expect(reloaded.taskOpening('c85')?.failedAt).toBeUndefined();
   });
 });

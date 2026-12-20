@@ -2308,4 +2308,96 @@ test.describe('projects', () => {
     await card.click();
     await expect(page).toHaveURL(new RegExp(`#/c/${watcherId}$`));
   });
+
+  test('pins the lead planning waiting status at the top of the project page across viewports and while scrolling', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(60_000);
+    const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Pinned Planning' } });
+    const longGoal =
+      'e2e:slowplan=30 ' +
+      Array.from(
+        { length: 8 },
+        (_, i) =>
+          `Milestone ${i + 1}: Coordinate architecture, API design, implementation, verification, and release notes across multiple teams.`,
+      ).join('\n');
+    await relay.api(`/api/groups/${group.id}/task`, { method: 'PUT', body: { task: true, goal: longGoal } });
+    await relay.api(`/api/groups/${group.id}/task/plan`, { body: { mode: 'review' } });
+
+    await page.goto(`${relay.base}/#/task/${group.id}`);
+    const banner = page.locator('.task-plan-sticky .task-plan.working');
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText('The lead member is planning which tasks this project needs…');
+    const stopBtn = banner.getByRole('button', { name: 'Stop' });
+    await expect(stopBtn).toBeVisible();
+
+    for (const vp of [
+      { width: 1280, height: 800, mobile: false },
+      { width: 768, height: 900, mobile: true },
+      { width: 390, height: 844, mobile: true },
+      { width: 320, height: 640, mobile: true },
+    ]) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.locator('.task-page').evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+
+      const topMetrics = await page.evaluate(() => {
+        const pageEl = document.querySelector('.task-page')!;
+        const sticky = document.querySelector('.task-plan-sticky')!.getBoundingClientRect();
+        const card = document.querySelector('.task-plan.working')!.getBoundingClientRect();
+        const head = document.querySelector('.task-head')!.getBoundingClientRect();
+        const btn = document.querySelector('.task-plan.working button')!.getBoundingClientRect();
+        return {
+          bannerAboveHead: card.bottom <= head.top + 1,
+          inViewport: card.top >= 0 && card.bottom <= window.innerHeight,
+          noOverflow: pageEl.scrollWidth <= pageEl.clientWidth + 1 && document.documentElement.scrollWidth <= window.innerWidth + 1,
+          stickyTop: sticky.top,
+          btnHeight: btn.height,
+        };
+      });
+      expect(topMetrics.bannerAboveHead).toBe(true);
+      expect(topMetrics.inViewport).toBe(true);
+      expect(topMetrics.noOverflow).toBe(true);
+      if (vp.width <= 600) expect(topMetrics.btnHeight).toBeGreaterThanOrEqual(44);
+
+      // Scroll down past the header: the banner stays pinned at the top (below the 56px menu band on <= 820px).
+      await page.locator('.task-page').evaluate((el) => el.scrollTo({ top: 600, behavior: 'instant' }));
+      const scrolled = await page.evaluate(() => {
+        const sticky = document.querySelector('.task-plan-sticky')!.getBoundingClientRect();
+        const band = document.querySelector('.task-band')!.getBoundingClientRect();
+        const card = document.querySelector('.task-plan.working')!.getBoundingClientRect();
+        return { stickyTop: sticky.top, bandBottom: band.height > 0 ? band.bottom : 0, cardTop: card.top, cardBottom: card.bottom };
+      });
+      if (vp.mobile) {
+        expect(scrolled.stickyTop).toBeGreaterThanOrEqual(scrolled.bandBottom - 1);
+        expect(scrolled.stickyTop).toBeLessThanOrEqual(scrolled.bandBottom + 2);
+      } else {
+        expect(scrolled.stickyTop).toBeGreaterThanOrEqual(-1);
+        expect(scrolled.stickyTop).toBeLessThanOrEqual(2);
+      }
+      expect(scrolled.cardBottom).toBeLessThanOrEqual(vp.height);
+    }
+
+    // Stop dismisses the pinned waiting banner cleanly.
+    await stopBtn.click();
+    await expect(banner).toHaveCount(0, { timeout: 10_000 });
+
+    // Adjustment planning also pins cleanly at the top of the project page and stays sticky while scrolling.
+    await relay.api(`/api/groups/${group.id}/task/adjustments`, {
+      body: { version: null, request: 'e2e:slowadjust=30 Review tasks' },
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.task-page').evaluate((el) => el.scrollTo({ top: 500, behavior: 'instant' }));
+    await expect(banner).toBeVisible({ timeout: 10_000 });
+    await expect(banner).toContainText('The lead member is reviewing the project…');
+    const adjScrolled = await page.evaluate(() => {
+      const sticky = document.querySelector('.task-plan-sticky')!.getBoundingClientRect();
+      const band = document.querySelector('.task-band')!.getBoundingClientRect();
+      return { stickyTop: sticky.top, bandBottom: band.bottom };
+    });
+    expect(adjScrolled.stickyTop).toBeGreaterThanOrEqual(adjScrolled.bandBottom - 1);
+    expect(adjScrolled.stickyTop).toBeLessThanOrEqual(adjScrolled.bandBottom + 2);
+    await banner.getByRole('button', { name: 'Stop' }).click();
+    await expect(banner).toHaveCount(0, { timeout: 10_000 });
+  });
 });

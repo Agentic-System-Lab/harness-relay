@@ -333,7 +333,8 @@ function organizeReply(prompt) {
  */
 function projectReply(prompt) {
   const goal = tag(prompt, 'goal');
-  if (/e2e:planfail\b/.test(goal)) return 'The fake lead agent has no plan.';
+  const slow = slowMs(directivesIn(goal).slowplan);
+  if (/e2e:planfail\b/.test(goal)) return { text: 'The fake lead agent has no plan.', slow };
   const threads = [
     { title: 'Write the rules', purpose: 'Writes down the rules of the game', message: 'Write down the rules of the game e2e:team=claude' },
     {
@@ -356,7 +357,7 @@ function projectReply(prompt) {
         openQuestions: ['Should it support custom board sizes?', 'Do we need a leaderboard?'],
       }
     : {};
-  return json({ direction: 'The fake lead agent splits the work: the rules first, then the page.', ...extra, threads });
+  return { text: json({ direction: 'The fake lead agent splits the work: the rules first, then the page.', ...extra, threads }), slow };
 }
 
 /** Synthesizes a project clarification discussion into a refined goal and lossless Markdown brief (`project-brief.md`). */
@@ -375,8 +376,10 @@ function projectBriefReply(prompt) {
 /** A weekly-summary or initial group-to-project review, referring to live IDs from the board the lead was given. */
 function adjustmentReply(prompt) {
   const project = JSON.parse(tag(prompt, 'project_data'));
-  const directive = directivesIn(project.goal + ' ' + JSON.parse(tag(prompt, 'review_request'))).adjustments;
-  if (directive === 'fail') return 'Review unavailable.';
+  const d = directivesIn(project.goal + ' ' + JSON.parse(tag(prompt, 'review_request')));
+  const slow = slowMs(d.slowadjust);
+  const directive = d.adjustments;
+  if (directive === 'fail') return { text: 'Review unavailable.', slow };
   const initial = prompt.startsWith('Review this project for initial task planning and adjustments.');
   const zh = /[\u4e00-\u9fff]/.test(project.goal);
   if (initial && !directive) {
@@ -407,9 +410,9 @@ function adjustmentReply(prompt) {
           : 'The goal includes follow-up work not yet covered by existing tasks.',
       });
     }
-    return json({ items });
+    return { text: json({ items }), slow };
   }
-  if (!directive) return json({ items: [] });
+  if (!directive) return { text: json({ items: [] }), slow };
   const items = [];
   const title = zh ? '核對決議負責人' : 'Verify decision owners';
   const summary = zh ? '撰寫摘要' : 'Write the summary';
@@ -446,7 +449,7 @@ function adjustmentReply(prompt) {
       reason: zh ? '週五的補充筆記在收齊後才送達，需要補進這次摘要。' : 'Friday’s addendum arrived after the notes were collected.',
     });
   }
-  return json({ items });
+  return { text: json({ items }), slow };
 }
 
 /**
@@ -580,8 +583,10 @@ function repairReply(prompt) {
 }
 
 function plan(prompt, turn) {
-  if (/^Review this (?:ongoing project for adjustments|project for initial task planning and adjustments)\./.test(prompt))
-    return [{ type: 'text', text: adjustmentReply(prompt) }];
+  if (/^Review this (?:ongoing project for adjustments|project for initial task planning and adjustments)\./.test(prompt)) {
+    const reply = adjustmentReply(prompt);
+    return [{ type: 'text', ...(typeof reply === 'string' ? { text: reply } : reply) }];
+  }
   if (prompt.includes('Harness Relay checked your reply')) return [{ type: 'text', text: repairReply(prompt) }];
   if (prompt.includes(MODEL_CHECK_PROMPT)) {
     const fails = process.env.E2E_FAIL_MODEL_CHECK_CLIS?.split(',').includes(self.cli());
@@ -600,7 +605,7 @@ function plan(prompt, turn) {
   if (/Reply with only this JSON object, in a ```json code block:\n\{"create"/.test(prompt))
     return [{ type: 'text', text: organizeReply(prompt) }];
   if (/Reply with only this JSON object, in a ```json code block:\n\{"direction"/.test(prompt))
-    return [{ type: 'text', text: projectReply(prompt) }];
+    return [{ type: 'text', ...projectReply(prompt) }];
   if (/Reply with only this JSON object, in a ```json code block:\n\{"goal": "<refined goal>"/.test(prompt))
     return [{ type: 'text', text: projectBriefReply(prompt) }];
   if (/Reply with only this JSON object:\n\{"changes"/.test(prompt)) return [{ type: 'text', text: tidyReply(prompt) }];

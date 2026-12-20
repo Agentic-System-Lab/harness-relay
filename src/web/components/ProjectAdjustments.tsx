@@ -72,8 +72,15 @@ export function ProjectAdjustments({
     }
   }
 
+  // While planning or applying, `AdjustmentWorkingBanner` stays pinned at the top of the project page, so avoid
+  // rendering a duplicate spinner + Stop block inside the lower Tasks section unless there is an error to show.
   return (
-    <section id={`${id}-adjustments`} hidden={!visible} className="project-adjustments" aria-labelledby={heading}>
+    <section
+      id={`${id}-adjustments`}
+      hidden={!visible || (working && !error && !plan?.error)}
+      className="project-adjustments"
+      aria-labelledby={heading}
+    >
       <h3 id={heading} ref={title} tabIndex={-1}>
         {k.title}
       </h3>

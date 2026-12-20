@@ -2757,7 +2757,9 @@ export function createApp({
     resume = false,
     groupId?: string,
     dependsOn?: readonly string[],
+    waitForDepends = false,
   ): Promise<void> {
+    let deferredOpening = false;
     if (!resume) {
       store.create(conv, request);
       // Started in a group or a project (its board's New chat): in it before its first turn, which then knows
@@ -2765,8 +2767,14 @@ export function createApp({
       // with a folder, it works in the project's folder, its team in its own worktree of it.
       if (groupId) {
         store.moveToGroup(conv.id, groupId);
-        // Those still in the project now that it is (one may have left while this one was made).
-        const still = dependsOn?.filter((on) => store.groupOf(on) === groupId);
+        // Those still execution tasks in the project now that it is (one may have left while this one was made).
+        const discoveryIds = new Set(
+          store
+            .taskThreads(groupId)
+            .filter((th) => th.role === 'discovery')
+            .map((th) => th.id),
+        );
+        const still = dependsOn?.filter((on) => store.groupOf(on) === groupId && !discoveryIds.has(on));
         if (still?.length) store.setTaskDepends(conv.id, groupId, still);
         const root = store.getGroup(groupId)?.task?.root;
         if (root) {
@@ -2778,8 +2786,23 @@ export function createApp({
           }
           conv.settings = store.get(conv.id)!.settings;
         }
+        // When the user explicitly opted to wait for unfinished dependencies, hold the text-only opening message in
+        // `task_openings` (attachments/skills cannot be deferred losslessly) so it starts automatically once they finish.
+        if (
+          waitForDepends &&
+          first &&
+          !first.attachments?.length &&
+          !first.skills?.length &&
+          still?.length &&
+          orchestrator.hasUnfinishedDepends(groupId, conv.id)
+        ) {
+          store.holdTaskOpening(groupId, conv.id, first.text, false, currentLang());
+          if (request) store.recordTask(request, conv.id, false);
+          deferredOpening = true;
+        }
       }
     }
+    if (deferredOpening) return;
     // Agents that may write need a git repository; set it up now so problems surface immediately.
     try {
       // Sending the first question prepares the same workspace as opening an empty chat.
@@ -2798,7 +2821,12 @@ export function createApp({
   const clientConv = (conv: Conversation): Conversation => {
     const view = forClient(conv);
     const statuses = orchestrator.budgetStatusesFor(conv);
-    return statuses.length ? { ...view, budgetStatuses: statuses } : view;
+    const heldOpening = orchestrator.heldOpeningInfo(conv.id);
+    return {
+      ...view,
+      ...(statuses.length ? { budgetStatuses: statuses } : {}),
+      ...(heldOpening ? { heldOpening } : {}),
+    };
   };
 
   app.post('/api/conversations', async (c) => {
@@ -2810,6 +2838,7 @@ export function createApp({
         attachments?: AttachmentUpload[];
         groupId?: unknown;
         dependsOn?: unknown;
+        waitForDepends?: unknown;
         skills?: unknown;
       }
     >(c);
@@ -2858,7 +2887,7 @@ export function createApp({
         worktrees: {},
         ...(budget ? { budget } : {}),
       };
-      await newConversation(conv, first, request, false, groupId, dependsOn);
+      await newConversation(conv, first, request, false, groupId, dependsOn, b.waitForDepends === true);
       return conv;
     });
     return c.json(clientConv(created));
@@ -3135,7 +3164,8 @@ export function createApp({
     if (!dependsOn.length) return [];
     if (!groupId || !store.getGroup(groupId)?.task) throw new HttpError(400, t().taskDepends.notInProject);
     const threads = store.taskThreads(groupId);
-    const problem = dependsProblem(new Set(threads.map((thread) => thread.id)), dependsGraph(threads), id, dependsOn);
+    const discovery = new Set(threads.filter((th) => th.role === 'discovery').map((th) => th.id));
+    const problem = dependsProblem(new Set(threads.map((thread) => thread.id)), dependsGraph(threads), id, dependsOn, discovery);
     if (problem) throw new HttpError(400, t().taskDepends[problem]);
     return dependsOn;
   }
@@ -3166,6 +3196,13 @@ export function createApp({
     const conv = getConv(c.req.param('id'));
     await body<unknown>(c);
     await orchestrator.openTaskNow(conv.id);
+    return c.json({ ok: true });
+  });
+
+  // The user discards a task's held opening message without sending it.
+  app.delete('/api/conversations/:id/task-opening', (c) => {
+    const conv = getConv(c.req.param('id'));
+    orchestrator.discardTaskOpening(conv.id);
     return c.json({ ok: true });
   });
 

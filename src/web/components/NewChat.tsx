@@ -8,6 +8,7 @@ import {
   type LeadAgentSettings,
   type ProviderModels,
   type ProviderStatus,
+  type TaskThreadRole,
 } from '../../shared/types';
 import { api, orCreateCwd } from '../api';
 import type { DraftApp } from '../../shared/apps';
@@ -44,6 +45,8 @@ export interface NewChatDraft {
   teamFor?: string;
   /** New task in a project: the project's tasks it depends on (used only in that project). */
   dependsOn?: { project: string; ids: string[] };
+  /** Whether a new task with dependencies waits for them to finish before sending its first message. */
+  waitForDepends?: boolean;
   /** Skills picked with `/` in the question (those still typed are sent with it). */
   skills?: SkillPick[];
 }
@@ -63,7 +66,7 @@ interface Props {
   /** Started from a project's board: the chat joins it before its first turn. */
   project?: ConversationGroup;
   /** That project's tasks, in its order: the new one may depend on them. */
-  tasks?: readonly { id: string; title: string }[];
+  tasks?: readonly { id: string; title: string; taskRole?: TaskThreadRole }[];
 }
 
 export function NewChat({
@@ -146,9 +149,15 @@ export function NewChat({
   const leadText = leadLabel(lead);
 
   const firstMessage = taskWithApps(draft.question, draft.apps ?? [], t);
-  // Those of the project's tasks still in it: a task may have left while the page was open.
+  const selectableTasks = tasks.filter((task) => task.taskRole !== 'discovery');
+  // Those of the project's execution tasks still in it: a task may have left while the page was open.
   const dependsOn =
-    project && draft.dependsOn?.project === project.id ? draft.dependsOn.ids.filter((id) => tasks.some((task) => task.id === id)) : [];
+    project && draft.dependsOn?.project === project.id
+      ? draft.dependsOn.ids.filter((id) => selectableTasks.some((task) => task.id === id))
+      : [];
+  const plannedSkills = skillRequests(firstMessage, draft.skills ?? []);
+  const canDeferOpening = dependsOn.length > 0 && draft.files.length === 0 && !plannedSkills?.length;
+  const waitForDepends = canDeferOpening && draft.waitForDepends === true;
   const canStart = Boolean(firstMessage) && !busy && !appChoices.checkingSelection && problems.length === 0;
   const start = async () => {
     if (!canStart) return;
@@ -169,6 +178,7 @@ export function NewChat({
             createCwd,
             ...(project ? { groupId: project.id } : {}),
             ...(dependsOn.length ? { dependsOn } : {}),
+            ...(waitForDepends && !attachments.length && !skills?.length ? { waitForDepends: true } : {}),
             ...(skills ? { skills } : {}),
             ...(parsedBudget.value ? { budget: parsedBudget.value } : {}),
           });
@@ -242,14 +252,32 @@ export function NewChat({
         </div>
       )}
       {/* A new task of a project: what it depends on, at once on the project's map and told to both sides. */}
-      {project && tasks.length > 0 && (
-        <DependsPicker
-          tasks={tasks}
-          value={dependsOn}
-          onChange={(ids) => update({ dependsOn: { project: project.id, ids } })}
-          legend={t.taskGroup.depends.legend}
-          disabled={busy}
-        />
+      {project && selectableTasks.length > 0 && (
+        <>
+          <DependsPicker
+            tasks={selectableTasks}
+            value={dependsOn}
+            onChange={(ids) => update({ dependsOn: { project: project.id, ids } })}
+            legend={t.taskGroup.depends.legend}
+            disabled={busy}
+          />
+          {dependsOn.length > 0 && (
+            <div className="task-wait-depends">
+              <label className="task-plan-rename">
+                <span className="task-plan-box">
+                  <input
+                    type="checkbox"
+                    checked={waitForDepends}
+                    disabled={busy || !canDeferOpening}
+                    onChange={(e) => update({ waitForDepends: e.target.checked })}
+                  />
+                </span>
+                <span>{t.taskGroup.waitForDepends}</span>
+              </label>
+              {!canDeferOpening && <p className="muted small">{t.taskGroup.waitForDependsDisabled}</p>}
+            </div>
+          )}
+        </>
       )}
       {/* The defaults answer a first question as it is: the rest waits here, folded. */}
       <details className="chat-options more-settings">

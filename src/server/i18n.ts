@@ -717,13 +717,15 @@ const zhTW = {
     handback: (_agent?: string, reason?: HandBackReason): string =>
       reason === 'task-review'
         ? '任務完成了，等你審核'
-        : reason === 'budget'
-          ? '已達預算上限，交還給你'
-          : reason === 'health'
-            ? '自動任務連續失敗已暫停，交還給你'
-            : reason === 'idle'
-              ? '自動任務久未互動已休眠，交還給你'
-              : '團隊到了上限，交還給你',
+        : reason === 'task-unshared'
+          ? '任務有尚未分享的修改，已先暫停啟動後續任務'
+          : reason === 'budget'
+            ? '已達預算上限，交還給你'
+            : reason === 'health'
+              ? '自動任務連續失敗已暫停，交還給你'
+              : reason === 'idle'
+                ? '自動任務久未互動已休眠，交還給你'
+                : '團隊到了上限，交還給你',
     adjustments: (_agent?: string) => '首席成員建議調整任務',
     auth: (agent?: string) => (agent ? `${agent} 的登入已過期，請前往設定重新登入` : '有 CLI 帳號的登入已過期，請前往設定重新登入'),
     commandOnlyNews: (name: string) => `固定指令「${name}」發現新結果`,
@@ -1152,19 +1154,26 @@ const zhTW = {
   // A project's task review (`TaskReview` `manual`, `Orchestrator.taskRunEnded()`)
   taskReview: {
     // `untold`: the project blocks its replies did not send or apply since its last approval (`outstandingBlocks()`), which
-    // approving goes on without.
-    note: (held: number, waiting: number, untold = 0) => {
+    // approving goes on without. `unshared`: whether the task still has unshared worktree changes.
+    note: (held: number, waiting: number, untold = 0, unshared = false) => {
       const next = [held ? `它給其他任務的 ${held} 則訊息才會送出` : '', waiting ? `依賴它的 ${waiting} 個任務才會開始` : '']
         .filter(Boolean)
         .join('，');
       const lost = untold
         ? `它寫給專案的內容有 ${untold} 項沒有送出或套用（原因寫在回覆的專案卡片上），確認後專案會在沒有這些內容的情況下往下進行。`
         : '';
-      return `這個任務完成了，等你審核。${lost}看過結果沒問題就按「確認，往下進行」${next ? `：${next}` : '，專案才往下進行'}。要${untold ? '它重寫這些內容或' : ''}修改的話，直接在這裡說。`;
+      const unsharedWarn = unshared
+        ? '這個任務的 worktree 裡還有尚未分享到專案資料夾的修改，若未先分享就確認，後續任務將看不到這些檔案。'
+        : '';
+      return `這個任務完成了，等你審核。${lost}${unsharedWarn}看過結果沒問題就按「確認，往下進行」${next ? `：${next}` : '，專案才往下進行'}。要${untold ? '它重寫這些內容或' : ''}修改的話，直接在這裡說。`;
     },
     approved: '你確認了這個任務的結果，專案往下進行。',
     gone: '這個任務沒有在等你審核。',
     started: '這個任務已經開始了。',
+  },
+  taskUnshared: {
+    note: (waiting: number) =>
+      `這個任務在 worktree 裡有尚未分享到專案資料夾的修改，因此已先暫停啟動依賴它的 ${waiting} 個後續任務。請先按「分享到專案」把成果寫入專案資料夾（分享後後續任務會自動開始），或直接到後續任務按「現在開始」。`,
   },
   checksAutoFixLimit: (n: number) => `團隊檢查自動修正 ${n} 次後仍未通過，交還給你。可在檢查卡片上請成員修正或略過，或傳一則訊息給團隊。`,
   checksPreviewNoApp: '這次沒有任何一輪做出或修改應用程式。',
@@ -1851,6 +1860,7 @@ const zhTW = {
     notInProject: '依賴的任務要在同一個專案裡',
     loop: '這樣任務會互相依賴：選一個它沒有直接或間接依賴的任務',
     tooMany: `一個任務最多依賴 ${TASK_LIMITS.dependsOn} 個任務`,
+    discovery: '需求釐清對話不是執行任務，不能設為依賴對象',
   },
   taskUserMessageNotFound: '這個專案中沒有這則給你的訊息',
   taskCardNotFound: '看板上沒有這張卡片',
@@ -2683,13 +2693,15 @@ const en: ServerMessages = {
     handback: (_agent?: string, reason?: HandBackReason) =>
       reason === 'task-review'
         ? 'A task is done and waits for your review'
-        : reason === 'budget'
-          ? 'A budget limit was reached and the chat was handed back to you'
-          : reason === 'health'
-            ? 'An automation paused after repeated failures and was handed back to you'
-            : reason === 'idle'
-              ? 'An automation hibernated after being idle and was handed back to you'
-              : 'The team reached a limit and handed the chat back to you',
+        : reason === 'task-unshared'
+          ? 'A task has unshared changes, so dependent tasks are paused'
+          : reason === 'budget'
+            ? 'A budget limit was reached and the chat was handed back to you'
+            : reason === 'health'
+              ? 'An automation paused after repeated failures and was handed back to you'
+              : reason === 'idle'
+                ? 'An automation hibernated after being idle and was handed back to you'
+                : 'The team reached a limit and handed the chat back to you',
     adjustments: (_agent?: string) => 'The lead member suggested task adjustments',
     auth: (agent?: string) =>
       agent ? `${agent} sign-in expired — open Settings to sign in again` : 'A CLI sign-in expired — open Settings to sign in again',
@@ -3133,7 +3145,7 @@ const en: ServerMessages = {
       ? `Something @${agent}'s reply wrote for the project was not sent or applied (this reply's project card says why). @${agent} is told at its next turn; to have it written again now, say so here.`
       : `${n} things @${agent}'s reply wrote for the project were not sent or applied (this reply's project card says why). @${agent} is told at its next turn; to have them written again now, say so here.`,
   taskReview: {
-    note: (held, waiting, untold = 0) => {
+    note: (held, waiting, untold = 0, unshared = false) => {
       const next = [
         held ? (held === 1 ? 'its message to the other tasks goes out' : `its ${held} messages to the other tasks go out`) : '',
         waiting ? (waiting === 1 ? 'the task that depends on it starts' : `the ${waiting} tasks that depend on it start`) : '',
@@ -3144,11 +3156,20 @@ const en: ServerMessages = {
       const lost = untold
         ? ` ${untold === 1 ? 'Something it wrote for the project was' : `${untold} things it wrote for the project were`} not sent or applied (its reply's project card says why): approving goes on without ${them}.`
         : '';
-      return `This task is done and waits for your review.${lost} If the result looks right, press "Approve and continue"${next ? `: only then ${next}` : ', and the project goes on'}. To ${untold ? `have ${them} written again or ` : ''}change something, say so here.`;
+      const unsharedWarn = unshared
+        ? ' This task still has unshared worktree changes: approving without sharing leaves dependent tasks without those files.'
+        : '';
+      return `This task is done and waits for your review.${lost}${unsharedWarn} If the result looks right, press "Approve and continue"${next ? `: only then ${next}` : ', and the project goes on'}. To ${untold ? `have ${them} written again or ` : ''}change something, say so here.`;
     },
     approved: 'You approved this task’s result, and the project goes on.',
     gone: 'This task isn’t waiting for your review.',
     started: 'This task has already started.',
+  },
+  taskUnshared: {
+    note: (waiting) =>
+      waiting === 1
+        ? 'This task has unshared changes in its worktree, so the task that depends on it has been paused. Share its changes with the project first (the dependent task will start automatically once shared), or start the dependent task manually.'
+        : `This task has unshared changes in its worktree, so the ${waiting} tasks that depend on it have been paused. Share its changes with the project first (they will start automatically once shared), or start them manually.`,
   },
   checksAutoFixLimit: (n) =>
     `The team checks still fail after ${n} automatic fixes; back to you. Ask a member to fix them or skip them on the checks card, or send the team a message.`,
@@ -3869,6 +3890,7 @@ const en: ServerMessages = {
     notInProject: 'A task can depend only on tasks of its own project',
     loop: 'That would make tasks depend on each other: pick a task that does not depend on this one, directly or not',
     tooMany: `A task can depend on at most ${TASK_LIMITS.dependsOn} tasks`,
+    discovery: 'A requirements-clarification chat is not an execution task and cannot be depended on',
   },
   taskUserMessageNotFound: 'This project has no such message addressed to you',
   taskCardNotFound: 'This card is not on the board',

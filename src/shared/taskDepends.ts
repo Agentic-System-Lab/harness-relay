@@ -31,17 +31,25 @@ export function closesLoop(graph: DependsGraph, id: string, on: string): boolean
   return false;
 }
 
-export type DependsProblem = 'notInProject' | 'loop' | 'tooMany';
+export type DependsProblem = 'notInProject' | 'loop' | 'tooMany' | 'discovery';
 
-/** What is wrong with task `id` (of a project whose tasks are `tasks`) depending on `dependsOn` in place of what it did, or nothing. */
+/**
+ * What is wrong with task `id` (of a project whose tasks are `tasks`) depending on `dependsOn` in place of what it
+ * did, or nothing. `disallowed`: ids in the project that cannot be depended on (requirements-clarification `discovery`
+ * chats, which never enter task-review or release downstream openings).
+ */
 export function dependsProblem(
   tasks: ReadonlySet<string>,
   graph: DependsGraph,
   id: string,
   dependsOn: readonly string[],
+  disallowed?: ReadonlySet<string>,
 ): DependsProblem | undefined {
   if (new Set(dependsOn).size > TASK_LIMITS.dependsOn) return 'tooMany';
-  for (const on of dependsOn) if (!tasks.has(on) || on === id) return on === id ? 'loop' : 'notInProject';
+  for (const on of dependsOn) {
+    if (!tasks.has(on) || on === id) return on === id ? 'loop' : 'notInProject';
+    if (disallowed?.has(on)) return 'discovery';
+  }
   // Its own dependencies are replaced: only a path from one of the new ones back to it closes a loop.
   const others = new Map(graph);
   others.delete(id);

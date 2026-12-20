@@ -499,6 +499,8 @@ export const api = {
     groupId?: string;
     /** In a project: the project's tasks it depends on. */
     dependsOn?: string[];
+    /** Hold the text-only first message until selected dependencies finish (`task_openings`). */
+    waitForDepends?: boolean;
     /** Skills picked with `/` for the first message, each for a CLI (`newChatSkills()`'s menu). */
     skills?: SkillRequest[];
     /** Optional soft spending limit for this conversation. */
@@ -537,6 +539,8 @@ export const api = {
   approveTask: (id: string) => request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/task-review`, {}),
   /** Start a task that waits for the tasks it depends on, now. */
   openTaskNow: (id: string) => request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/task-opening`, {}),
+  /** Discard a task's held opening message without sending it. */
+  discardTaskOpening: (id: string) => request<{ ok: true }>('DELETE', `/api/conversations/${encodeURIComponent(id)}/task-opening`),
   /** Pin it to the top of the sidebar, or unpin it. */
   pinConversation: (id: string, pinned: boolean) => request<{ ok: true }>('PUT', `/api/conversations/${id}/pin`, { pinned }),
   /** Set the conversation's schedule (it replaces the one there was). */

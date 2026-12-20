@@ -308,11 +308,9 @@
               <b>Task review</b>: below <b>How it starts</b>, choose how the project goes on once a task is done. With
               <b>Notify me to review each task when it’s done; go on once I approve</b> (the default), you’re notified when a
               task is done, and it waits in <b>For me to handle</b>: its messages to the other tasks wait, and the tasks that
-              depend on it don’t start. If something it wrote for the project was not sent or applied since you last approved it, its note says
-              how many, and so does a line beside <b>Approve and continue</b>, since approving goes on without it. Look at the result, then click <b>Approve and continue</b> (under its note in the chat,
+              depend on it don’t start. If something it wrote for the project was not sent or applied since you last approved it, or if it still has unshared worktree changes, its note and a line beside <b>Approve and continue</b> say so, since approving goes on without them. Look at the result, then click <b>Approve and continue</b> (under its note in the chat,
               or in <b>For me to handle</b>), or say what to change in that task. With <b>Go on automatically when each task is
-              done</b>, its messages go out at once and the tasks that depend on it start once it’s done. Either way, a planned
-              task that depends on others waits until they’re done; <b>Start now</b> on its row starts it anyway.
+              done</b>, its messages go out at once and the tasks that depend on it start once it’s done—unless the task has unshared worktree changes in the project folder while downstream tasks wait on it, in which case Relay pauses until you share them. Either way, a waiting task whose dependencies finish starts automatically (failed starts and stalled upstream blockers surface in <b>For me to handle</b> with <b>Retry start</b>; opening the waiting chat shows a bar above the composer to preview, start, or discard its planned opening). While the lead member is planning or reviewing task adjustments, its waiting status banner stays pinned at the top of the project page.
             </li>
             <li>
               <b>Start with skills</b>: type <code>/</code> at the start of the goal to pick skills. The project then starts with one
@@ -402,7 +400,7 @@
               <b>Go to answer</b>.
             </li>
             <li>
-              When a task needs other tasks’ results first, tick them under <b>Depends on (optional)</b> as you create it, or
+              When a task needs other tasks’ results first, tick them under <b>Depends on (optional)</b> as you create it (requirements-clarification chats are excluded, and you can optionally tick <b>Wait for selected dependencies to finish before sending the first message</b>), or
               later with <b>Edit what it depends on</b> in its <b>⋯</b> menu. Members on both sides are told, and tasks never
               wait for each other in a loop. When the lead member plans the project’s chats or suggests a new task, it marks
               what each depends on too.

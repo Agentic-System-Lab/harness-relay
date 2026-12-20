@@ -1094,6 +1094,10 @@ const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS messages_schedule_created ON messages(schedule_id, created_at) WHERE schedule_id IS NOT NULL;
   ALTER TABLE schedules ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE schedules ADD COLUMN idle_runs INTEGER NOT NULL DEFAULT 0;`,
+  // 85: record failed opening release attempts (`task_openings.last_error`, `task_openings.failed_at`) so a held
+  // task whose automatic start failed surfaces in the board and For me to handle with a retry action instead of silently stalling.
+  `ALTER TABLE task_openings ADD COLUMN last_error TEXT;
+  ALTER TABLE task_openings ADD COLUMN failed_at INTEGER;`,
 ];
 
 /**

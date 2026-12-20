@@ -74,6 +74,13 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   const unshared = useMemo(() => new Set(board.threads.filter(hasUnshared).map((th) => th.id)), [board.threads]);
   /** The tasks that wait for the tasks they depend on before they start (`TaskThread.held`). */
   const held = useMemo(() => new Set(board.threads.filter((th) => th.held).map((th) => th.id)), [board.threads]);
+  /** Held tasks whose opening delivery failed (`TaskThread.openingError`). */
+  const openingErrors = useMemo(
+    () => new Map(board.threads.filter((th) => th.held && th.openingError).map((th) => [th.id, th.openingError!])),
+    [board.threads],
+  );
+  /** Idle upstream tasks stalling downstream held tasks (`TaskThread.stalled`). */
+  const stalled = useMemo(() => new Map(board.threads.filter((th) => th.stalled).map((th) => [th.id, th])), [board.threads]);
   /** Cards assigned to each task, prioritized so blocked and in-progress cards surface first. */
   const assignedCards = useMemo(() => cardsByThread(board.cards), [board.cards]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -232,10 +239,24 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
         <span className="task-map-node-foot">
           <MemberDots agents={conv.agents} className="conv-dots" />
           {status && <span className={`conv-status ${status}`}>{statusLabel(status, conv, t.sidebar)}</span>}
-          {held.has(id) && (
-            <span className="task-map-held" title={t.taskGroup.heldShortTitle}>
-              <ClockIcon size={12} />
-              <span>{t.taskGroup.heldShort}</span>
+          {held.has(id) &&
+            (openingErrors.has(id) ? (
+              <span className="task-map-held warn" title={t.taskGroup.heldFailed(openingErrors.get(id)!)}>
+                <ClockIcon size={12} />
+                <span>{t.taskGroup.heldFailedShort}</span>
+              </span>
+            ) : (
+              <span className="task-map-held" title={t.taskGroup.heldShortTitle}>
+                <ClockIcon size={12} />
+                <span>{t.taskGroup.heldShort}</span>
+              </span>
+            ))}
+          {stalled.has(id) && (
+            <span
+              className="task-map-held warn"
+              title={t.taskGroup.stalledReason[stalled.get(id)!.stalled!](stalled.get(id)!.blockingCount ?? 1)}
+            >
+              <span>{t.taskGroup.stalledShort}</span>
             </span>
           )}
           {waiting > 0 && (

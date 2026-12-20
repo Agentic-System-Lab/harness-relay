@@ -387,6 +387,17 @@ def Laws.depends_bounded(p, l):
     case True{} False{}:
       {==}
 
+def Laws.depends_never_targets_discovery(p, l, w):
+  match p l w:
+    case False{} _ _:
+      {==}
+    case True{} True{} _:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} False{} True{}:
+      {==}
+
 def Laws.leaving_task_drops_its_depends(other, kept):
   {==}
 
@@ -461,6 +472,20 @@ def Laws.settled_reviewed_task_asks_for_review():
 def Laws.discovery_chat_never_asks_for_review_or_releases(m, s, h):
   {==}
 
+def Laws.unshared_auto_task_never_releases(s, h, d):
+  match s h d:
+    case _ _ True{}:
+      {==}
+    case False{} _ False{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+
+def Laws.settled_unshared_auto_task_hands_back():
+  {==}
+
 def Laws.handed_back_task_never_finished(s):
   match s:
     case True{}:
@@ -477,6 +502,46 @@ def Laws.opening_waits_for_handed_back_dependency(s):
       {==}
     case False{}:
       {==}
+
+def Laws.failed_opening_not_auto_retried_silently(w):
+  match w:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.user_always_retries_failed_opening(w, f, r):
+  match w f r:
+    case True{} _ _:
+      {==}
+    case False{} False{} _:
+      {==}
+    case False{} True{} True{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+
+def Laws.silent_last_job_checks_task_end():
+  {==}
+
+def Laws.busy_chat_job_end_never_checks_task_end(rem, w):
+  {==}
+
+def Laws.remaining_jobs_never_check_task_end(rep, w):
+  match rep:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.no_dependents_never_stalled_blocker(a, e, s, r):
+  {==}
+
+def Laws.active_or_decided_never_stalled_blocker(e, s, r):
+  {==}
+
+def Laws.errored_upstream_with_dependents_is_stalled(s, r):
+  {==}
 
 def Laws.unfinished_reply_applies_no_block(w, b):
   {==}

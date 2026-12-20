@@ -360,12 +360,37 @@ describe('a project’s task review', () => {
     }
   });
 
-  it('says what a waiting task waits for: the user’s review of the tasks that wait for it, else every task it depends on', () => {
+  it('says what a waiting task waits for: failed start, user review, stalled upstream, unfinished deps, or ready', () => {
     const tasks = [conv('c1', { title: 'Rules' }), reviewing('c2', { title: 'Data' }), conv('c3', { title: 'Copy' })];
     expect(heldBy(undefined, tasks)).toBeUndefined();
     expect(heldBy({ dependsOn: ['c1'] }, tasks)).toBeUndefined();
-    expect(heldBy({ held: true, dependsOn: ['c1', 'c2', 'gone'] }, tasks)).toEqual({ review: true, titles: ['Data'] });
-    expect(heldBy({ held: true, dependsOn: ['c1', 'c3'] }, tasks)).toEqual({ review: false, titles: ['Rules', 'Copy'] });
+    expect(heldBy({ held: true, dependsOn: ['c1', 'c2', 'gone'] }, tasks)).toEqual({
+      kind: 'review',
+      review: true,
+      titles: ['Data'],
+    });
+    expect(heldBy({ held: true, dependsOn: ['c1', 'c3'] }, tasks)).toEqual({
+      kind: 'waiting',
+      review: false,
+      titles: ['Rules', 'Copy'],
+    });
+    expect(heldBy({ held: true, dependsOn: ['c1'], waitsFor: [], openingError: 'CLI offline' }, tasks)).toEqual({
+      kind: 'failed',
+      review: false,
+      titles: [],
+      error: 'CLI offline',
+    });
+    expect(heldBy({ held: true, dependsOn: ['c1'], waitsFor: ['c1'] }, tasks, [{ id: 'c1', stalled: 'error' }])).toEqual({
+      kind: 'stalled',
+      review: false,
+      titles: ['Rules'],
+    });
+    // All upstream tasks finished with no opening error: never produces an empty title sentence.
+    expect(heldBy({ held: true, dependsOn: ['c1'], waitsFor: [] }, tasks)).toEqual({
+      kind: 'ready',
+      review: false,
+      titles: [],
+    });
     // A failed New project try: what it does with the group made before, and when it forgets it.
     expect(projectGroupStep(undefined, 'Launch')).toBe('create');
     expect(projectGroupStep({ id: 'g', name: 'Launch' }, 'Launch')).toBe('keep');
@@ -375,7 +400,11 @@ describe('a project’s task review', () => {
     expect(forgetsMadeGroup({ status: 400 })).toBe(false);
     expect(forgetsMadeGroup(new Error('offline'))).toBe(false);
     // Those finished already are not named, when the server says which are not (`waitsFor`).
-    expect(heldBy({ held: true, dependsOn: ['c1', 'c3'], waitsFor: ['c3'] }, tasks)).toEqual({ review: false, titles: ['Copy'] });
+    expect(heldBy({ held: true, dependsOn: ['c1', 'c3'], waitsFor: ['c3'] }, tasks)).toEqual({
+      kind: 'waiting',
+      review: false,
+      titles: ['Copy'],
+    });
     expect(en.taskGroup.held(['Rules'])).toBe('Starts once “Rules” is done');
     expect(en.taskGroup.held(['Rules', 'Copy', 'Data'])).toBe('Starts once “Rules”, “Copy” and “Data” are done');
     expect(en.taskGroup.heldReview(['Data'])).toBe('Starts once you approve “Data”');

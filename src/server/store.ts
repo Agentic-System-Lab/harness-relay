@@ -1725,10 +1725,11 @@ export class Store {
     // Chats Harness Relay handed back to the user at one of its limits: a note of its own that says so, with a
     // reason this server knows (as `handBackOf()` reads it), after the latest message or reply (`handBackNote()`).
     // Ordered so the latest hand-back note and its first valid part win, matching `handBackReason()`.
-    const handedBackReasons = new Map<string, { reason: HandBackReason; undone: unknown }>();
+    const handedBackReasons = new Map<string, { reason: HandBackReason; undone: unknown; unshared: unknown }>();
     for (const r of this.db
       .prepare(
-        `SELECT m.conversation_id, json_extract(p.data, '$.handBack') AS reason, json_extract(p.data, '$.undone') AS undone
+        `SELECT m.conversation_id, json_extract(p.data, '$.handBack') AS reason, json_extract(p.data, '$.undone') AS undone,
+                json_extract(p.data, '$.unshared') AS unshared
          FROM (SELECT conversation_id, MAX(CASE WHEN author_kind <> 'system' THEN seq END) AS l, MAX(seq) AS s
                FROM messages GROUP BY conversation_id) c
          JOIN messages m ON m.conversation_id = c.conversation_id AND m.seq > COALESCE(c.l, -1)
@@ -1738,8 +1739,13 @@ export class Store {
            AND json_valid(p.data) AND json_extract(p.data, '$.handBack') IN (SELECT value FROM json_each(?))
          ORDER BY m.seq ASC, p.idx DESC`,
       )
-      .all(JSON.stringify(HAND_BACK_REASONS)) as { conversation_id: string; reason: HandBackReason; undone: unknown }[]) {
-      handedBackReasons.set(r.conversation_id, { reason: r.reason, undone: r.undone });
+      .all(JSON.stringify(HAND_BACK_REASONS)) as {
+      conversation_id: string;
+      reason: HandBackReason;
+      undone: unknown;
+      unshared: unknown;
+    }[]) {
+      handedBackReasons.set(r.conversation_id, { reason: r.reason, undone: r.undone, unshared: r.unshared });
     }
     // Team designs waiting for the user's confirmation (JSON.stringify writes the flag this way).
     const confirming = new Set(
@@ -1782,11 +1788,13 @@ export class Store {
         const branch = live ? live.branch : branchOf(r.branch).branch;
         const backReason = live ? handBackReason(live.messages) : handedBackReasons.get(r.id)?.reason;
         // What a task waiting for review did not pass on, as its note says (`outstandingBlocks()`).
-        const backUndone = live
+        const backPart = live
           ? handBackNote(live.messages)?.parts.find((p) => p.type === 'text' && p.handBack)
-          : { undone: handedBackReasons.get(r.id)?.undone };
+          : { undone: handedBackReasons.get(r.id)?.undone, unshared: handedBackReasons.get(r.id)?.unshared };
         const reviewUndone =
-          backReason === 'task-review' && backUndone && 'undone' in backUndone && isCount(backUndone.undone) ? backUndone.undone : 0;
+          backReason === 'task-review' && backPart && 'undone' in backPart && isCount(backPart.undone) ? backPart.undone : 0;
+        const reviewUnshared =
+          backReason === 'task-review' && backPart && 'unshared' in backPart && (backPart.unshared === true || backPart.unshared === 1);
         return {
           id: r.id,
           title: live?.title ?? r.title,
@@ -1800,6 +1808,7 @@ export class Store {
           ...((live ? live.pause : r.asking) ? { asking: true } : {}),
           ...(backReason ? { handedBack: true, handBackReason: backReason } : {}),
           ...(reviewUndone ? { reviewUndone } : {}),
+          ...(reviewUnshared ? { reviewUnshared: true } : {}),
           ...statusOf(live, lastStatus.get(r.id)),
           ...(r.group_id ? { groupId: r.group_id } : {}),
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),
@@ -3365,9 +3374,14 @@ export class Store {
       const purpose = threads[index]!.purpose;
       if (purpose) this.setTaskPurpose(chat.id, purpose, 'agent');
     }
-    // What each new chat depends on, by title: the other new ones first, then the project's tasks. The new chats
+    // What each new chat depends on, by title: the other new ones first, then the project's execution tasks
+    // (never discovery chats, which never enter task-review or release downstream openings). The new chats
     // depend on others, and nothing yet on them, so only a loop among them could form: `keptDepends()` breaks it.
-    const byTitle = new Map(this.taskThreads(groupId).map((thread) => [projectTitleKey(thread.title), thread.id]));
+    const byTitle = new Map(
+      this.taskThreads(groupId)
+        .filter((thread) => thread.role !== 'discovery')
+        .map((thread) => [projectTitleKey(thread.title), thread.id]),
+    );
     for (const chat of chats) byTitle.set(projectTitleKey(chat.title), chat.id);
     const kept = keptDepends(
       chats.map((chat, index) => ({ key: chat.id, dependsOn: threads[index]!.dependsOn ?? [] })),
@@ -3576,8 +3590,10 @@ export class Store {
     const rows = this.db
       .prepare(
         `SELECT c.id, c.title, c.cwd, c.task_purpose, c.task_purpose_by, c.task_role, c.task_unshared,
-                EXISTS (SELECT 1 FROM task_openings o WHERE o.conversation_id = c.id) AS held
-         FROM conversations c WHERE c.group_id = ? ORDER BY c.created_at, c.id`,
+                o.conversation_id IS NOT NULL AS held, o.last_error AS opening_error
+         FROM conversations c
+         LEFT JOIN task_openings o ON o.conversation_id = c.id
+         WHERE c.group_id = ? ORDER BY c.created_at, c.id`,
       )
       .all(groupId) as {
       id: string;
@@ -3588,6 +3604,7 @@ export class Store {
       task_role: string | null;
       task_unshared: number | null;
       held: number;
+      opening_error: string | null;
     }[];
     // Those working in the project's folder (docs/architecture.md, "Project folders"), which can share it.
     const root = (
@@ -3609,7 +3626,7 @@ export class Store {
         ? { folder: true, ...(r.task_unshared === null ? {} : { unshared: r.task_unshared === 1 }) }
         : {}),
       ...(depends.get(r.id)?.length ? { dependsOn: depends.get(r.id) } : {}),
-      ...(r.held ? { held: true as const } : {}),
+      ...(r.held ? { held: true as const, ...(r.opening_error ? { openingError: r.opening_error } : {}) } : {}),
     }));
   }
 
@@ -4082,16 +4099,34 @@ export class Store {
   }
 
   /**
-   * The first message of a lead-planned chat that waits for the tasks it depends on (`TaskThread.held`), kept until it
-   * is sent (`dropTaskOpening()`).
+   * The first message of a lead-planned (or user-deferred) chat that waits for the tasks it depends on (`TaskThread.held`),
+   * kept until it is sent or discarded (`dropTaskOpening()`).
    */
   holdTaskOpening(groupId: string, convId: string, message: string, suggested: boolean, lang?: Lang, now = Date.now()): void {
     this.db
       .prepare(
-        `INSERT INTO task_openings (conversation_id, group_id, message, suggested, lang, created_at) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(conversation_id) DO UPDATE SET message = excluded.message, suggested = excluded.suggested, lang = excluded.lang`,
+        `INSERT INTO task_openings (conversation_id, group_id, message, suggested, lang, created_at, last_error, failed_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)
+         ON CONFLICT(conversation_id) DO UPDATE SET
+           message = excluded.message,
+           suggested = excluded.suggested,
+           lang = excluded.lang,
+           last_error = NULL,
+           failed_at = NULL`,
       )
       .run(convId, groupId, message, suggested ? 1 : 0, nul(lang), now);
+  }
+
+  /** Records why delivering a held opening failed, so the board and For me to handle surface it for retry. */
+  recordTaskOpeningError(convId: string, error: string, now = Date.now()): void {
+    this.db
+      .prepare('UPDATE task_openings SET last_error = ?, failed_at = ? WHERE conversation_id = ?')
+      .run(error.slice(0, 500), now, convId);
+  }
+
+  /** Clears a previous delivery error before retrying a held opening. */
+  clearTaskOpeningError(convId: string): void {
+    this.db.prepare('UPDATE task_openings SET last_error = NULL, failed_at = NULL WHERE conversation_id = ?').run(convId);
   }
 
   /** The projects with a chat whose first message waits (`holdTaskOpening()`). */
@@ -4103,12 +4138,26 @@ export class Store {
    * The first messages a project's chats wait with, the oldest first (`holdTaskOpening()`), each with the language it
    * was planned in (`lang`, when known), which its sending speaks whatever started it.
    */
-  taskOpenings(groupId: string): { convId: string; message: string; suggested: boolean; lang?: Lang }[] {
+  taskOpenings(groupId: string): {
+    convId: string;
+    message: string;
+    suggested: boolean;
+    lang?: Lang;
+    lastError?: string;
+    failedAt?: number;
+  }[] {
     const rows = this.db
       .prepare(
-        'SELECT conversation_id, message, suggested, lang FROM task_openings WHERE group_id = ? ORDER BY created_at, conversation_id',
+        'SELECT conversation_id, message, suggested, lang, last_error, failed_at FROM task_openings WHERE group_id = ? ORDER BY created_at, conversation_id',
       )
-      .all(groupId) as { conversation_id: string; message: string; suggested: number; lang: string | null }[];
+      .all(groupId) as {
+      conversation_id: string;
+      message: string;
+      suggested: number;
+      lang: string | null;
+      last_error: string | null;
+      failed_at: number | null;
+    }[];
     return rows
       .filter((r) => !this.deleted.has(r.conversation_id))
       .map((r) => ({
@@ -4116,7 +4165,43 @@ export class Store {
         message: r.message,
         suggested: r.suggested === 1,
         ...(r.lang === 'en' || r.lang === 'zh-TW' ? { lang: r.lang } : {}),
+        ...(r.last_error ? { lastError: r.last_error } : {}),
+        ...(r.failed_at !== null ? { failedAt: r.failed_at } : {}),
       }));
+  }
+
+  /** A single chat's pending held opening, if any. */
+  taskOpening(
+    convId: string,
+  ):
+    | { groupId: string; convId: string; message: string; suggested: boolean; lang?: Lang; lastError?: string; failedAt?: number }
+    | undefined {
+    if (this.deleted.has(convId)) return undefined;
+    const r = this.db
+      .prepare(
+        'SELECT group_id, conversation_id, message, suggested, lang, last_error, failed_at FROM task_openings WHERE conversation_id = ?',
+      )
+      .get(convId) as
+      | {
+          group_id: string;
+          conversation_id: string;
+          message: string;
+          suggested: number;
+          lang: string | null;
+          last_error: string | null;
+          failed_at: number | null;
+        }
+      | undefined;
+    if (!r) return undefined;
+    return {
+      groupId: r.group_id,
+      convId: r.conversation_id,
+      message: r.message,
+      suggested: r.suggested === 1,
+      ...(r.lang === 'en' || r.lang === 'zh-TW' ? { lang: r.lang } : {}),
+      ...(r.last_error ? { lastError: r.last_error } : {}),
+      ...(r.failed_at !== null ? { failedAt: r.failed_at } : {}),
+    };
   }
 
   /** The first message a chat waited with is sent (or the chat is gone): it waits no more. Whether it waited. */
