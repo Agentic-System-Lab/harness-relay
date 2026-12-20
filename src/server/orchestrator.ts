@@ -14872,24 +14872,135 @@ export class Orchestrator {
     this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: userMsg });
     this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: agentMsg });
 
-    const abort = new AbortController();
-    const runKey = this.sideFollowUpKey(conv.id, thread.id);
-    const done = this.runSideFollowUpTurn({
-      conv,
-      reply,
-      agent: target.agent,
-      thread,
+    this.startSideFollowUpTurn({ conv, reply, agent: target.agent, thread, userMsg, agentMsg, agentSeq });
+    return { threadId: thread.id, userMessageId: userMsg.id, agentMessageId: agentMsg.id };
+  }
+
+  /**
+   * Edits a user question in a private side follow-up thread and asks again from there: the question
+   * and everything after it in that side thread are replaced, its CLI session is reset (sessions cannot
+   * be rewound), any kept attachments stay attached, and the new turn runs strictly read-only.
+   */
+  async resendSideFollowUp(
+    convId: string,
+    threadId: string,
+    sideMessageId: string,
+    rawText: string,
+  ): Promise<{ threadId: string; userMessageId: string; agentMessageId: string }> {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const convDeleted = this.deleting.has(convId);
+    const conv = convDeleted ? undefined : this.store.get(convId);
+    if (!conv) throw new HttpError(404, t().conversationNotFound);
+
+    const thread = conv.sideFollowUps?.find((th) => th.id === threadId);
+    if (!thread) throw new HttpError(404, t().sideFollowUpNotFound);
+    const index = thread.messages.findIndex((m) => m.id === sideMessageId);
+    const targetMsg = index >= 0 ? thread.messages[index] : undefined;
+    if (!targetMsg || targetMsg.role !== 'user') throw new HttpError(404, t().messageNotFound);
+
+    const question = rawText.trim();
+    const keptFiles = targetMsg.attachments ?? [];
+    if (!question && !keptFiles.length) throw new HttpError(400, t().sideFollowUpEmpty);
+    if (question.length > SIDE_FOLLOW_UP_QUESTION_MAX) throw new HttpError(400, t().sideFollowUpTooLong(SIDE_FOLLOW_UP_QUESTION_MAX));
+
+    const threadBusy = this.sideFollowUpRuns.has(this.sideFollowUpKey(convId, thread.id));
+    const budgetHit = this.checkBudgetHit(conv);
+    const at = conv.messages.findIndex((m) => m.id === thread.messageId);
+    const reply = at >= 0 ? conv.messages[at] : undefined;
+    const target = sideFollowUpTarget(conv, thread.messageId, this.leadSkillMember());
+    const validQuote = thread.kind === 'selection' ? isValidSideFollowUpQuote(thread.quote) : true;
+
+    const allowed = sideFollowUpMayStart({
+      replyExists: Boolean(reply),
+      isAgentReply: reply?.author.kind === 'agent',
+      isDone: reply?.status === 'done',
+      isPassed: Boolean(reply?.passed),
+      hasReplyText: Boolean(target?.text),
+      afterCutoff: at > topicCutoff(conv),
+      memberPresent: Boolean(target?.agent),
+      hasQuestion: question.length > 0 || keptFiles.length > 0,
+      isSelection: thread.kind === 'selection',
+      hasValidQuote: validQuote,
+      threadBusy,
+      convDeleted,
+      budgetExceeded: Boolean(budgetHit),
+    });
+
+    if (budgetHit) throw new HttpError(409, t().budgetReached(budgetHit), BUDGET_EXCEEDED);
+    if (threadBusy) throw new HttpError(409, t().sideFollowUpBusy);
+    if (!allowed || !reply || !target) throw new HttpError(409, t().sideFollowUpUnavailable);
+
+    const now = this.clock();
+    const userMsg: SideFollowUpMessage = {
+      id: randomUUID(),
+      threadId: thread.id,
+      role: 'user',
+      text: question,
+      ...(keptFiles.length ? { attachments: keptFiles } : {}),
+      createdAt: now,
+      status: 'done',
+    };
+    const agentMsg: SideFollowUpMessage = {
+      id: randomUUID(),
+      threadId: thread.id,
+      role: 'agent',
+      text: '',
+      createdAt: now + 1,
+      status: 'streaming',
+    };
+
+    const replaced = this.store.replaceSideFollowUpFrom(
+      conv.id,
+      thread.id,
+      index,
       userMsg,
       agentMsg,
-      agentSeq,
-      abort,
-    })
+      target.agent.name,
+      target.agent.provider,
+      now + 1,
+    );
+    if (!replaced) throw new HttpError(404, t().sideFollowUpNotFound);
+
+    const dropped = thread.messages.splice(index);
+    thread.messages.push(userMsg, agentMsg);
+    thread.agentName = target.agent.name;
+    thread.provider = target.agent.provider;
+    thread.updatedAt = now + 1;
+
+    const keptIds = new Set(keptFiles.map((f) => f.id));
+    const dropFiles = dropped.flatMap((m) => (m.attachments ?? []).filter((f) => !keptIds.has(f.id)));
+    if (dropFiles.length) removeSideAttachments(conv.id, thread.id, dropFiles);
+
+    this.hub.emit(conv.id, { type: 'side_follow_up_thread', thread: { ...thread, messages: [...thread.messages] } });
+    if (this.budgetStatusesFor(conv).length) this.emitConversation(conv);
+
+    this.startSideFollowUpTurn({ conv, reply, agent: target.agent, thread, userMsg, agentMsg, agentSeq: index + 1 });
+    return { threadId: thread.id, userMessageId: userMsg.id, agentMessageId: agentMsg.id };
+  }
+
+  private startSideFollowUpTurn(args: {
+    conv: Conversation;
+    reply: ChatMessage;
+    agent: AgentConfig;
+    thread: SideFollowUpThread;
+    userMsg: SideFollowUpMessage;
+    agentMsg: SideFollowUpMessage;
+    agentSeq: number;
+  }): void {
+    const abort = new AbortController();
+    const runKey = this.sideFollowUpKey(args.conv.id, args.thread.id);
+    const done = this.runSideFollowUpTurn({ ...args, abort })
       .catch(() => undefined)
       .finally(() => {
         if (this.sideFollowUpRuns.get(runKey)?.abort === abort) this.sideFollowUpRuns.delete(runKey);
       });
-    this.sideFollowUpRuns.set(runKey, { convId: conv.id, threadId: thread.id, messageId: reply.id, abort, done });
-    return { threadId: thread.id, userMessageId: userMsg.id, agentMessageId: agentMsg.id };
+    this.sideFollowUpRuns.set(runKey, {
+      convId: args.conv.id,
+      threadId: args.thread.id,
+      messageId: args.reply.id,
+      abort,
+      done,
+    });
   }
 
   /** Stops an in-flight private side follow-up turn on one thread. */

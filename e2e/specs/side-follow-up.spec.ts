@@ -102,6 +102,8 @@ test.describe('private side follow-ups', () => {
     await qaPanel.locator('textarea').press('Enter');
     await expect(qaPanel.locator('.side-follow-up-msg.agent')).toHaveCount(1);
     await expect(qaPanel.locator('.side-follow-up-msg.agent .typing')).toHaveCount(0);
+    // Claude side follow-up reply footer displays reported USD cost alongside duration/tokens.
+    await expect(qaPanel.locator('.side-follow-up-msg.agent .side-follow-up-msg-foot .msg-meta')).toContainText(/\$\d+\.\d{3}/);
 
     await qaPanel.getByRole('button', { name: 'Close' }).click();
     await expect(qaPanel).toBeHidden();
@@ -126,6 +128,8 @@ test.describe('private side follow-ups', () => {
     await qaPanel.locator('textarea').press('Enter');
     await expect(qaPanel.locator('.side-follow-up-msg.agent')).toHaveCount(1);
     await expect(qaPanel.locator('.side-follow-up-msg.agent .typing')).toHaveCount(0);
+    // Claude side follow-up reply footer displays reported USD cost alongside duration/tokens.
+    await expect(qaPanel.locator('.side-follow-up-msg.agent .side-follow-up-msg-foot .msg-meta')).toContainText(/\$\d+\.\d{3}/);
     // Thread switcher tabs show both "Whole reply" and the quoted passage, and switching works.
     const tabs = qaPanel.locator('.side-follow-up-tab');
     await expect(tabs).toHaveCount(2);
@@ -189,6 +193,7 @@ test.describe('private side follow-ups', () => {
     await expect(sharedQaPanel).toBeVisible();
     await expect(sharedQaPanel.locator('.side-follow-up-quote')).toContainText('login timeout');
     await expect(sharedQaPanel).toContainText('PRIVATE_SELECTION_QUESTION');
+    await expect(sharedQaPanel.locator('.side-follow-up-msg-foot .msg-meta')).toContainText(/\$\d+\.\d{3}/);
     await shareTab.close();
 
     // 6. Sharing "up to" QA's first reply excludes Dev's later side follow-up.
@@ -204,6 +209,99 @@ test.describe('private side follow-ups', () => {
     const upToHtml = await upToFrame.locator('body').innerHTML();
     expect(upToHtml).not.toContain('PRIVATE_WHOLE_QUESTION');
     await upToTab.close();
+  });
+
+  test('ignores IME composition Enter (isComposing and Safari keyCode 229), shows reply cost, and lets you edit and resend a question', async ({
+    page,
+    relay,
+  }) => {
+    const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Side follow-up IME and edit');
+    await send(page, 'Explain retry backoff and cache TTL');
+    const reply = await finishedReply(page, 'Claude');
+    await settled(relay, id);
+
+    await reply.getByRole('button', { name: 'Ask @Claude a follow-up question', exact: true }).click();
+    const panel = page.getByRole('region', { name: 'Follow up with @Claude' });
+    await expect(panel).toBeVisible();
+
+    const composerBox = panel.locator('.side-follow-up-input-row textarea');
+    await composerBox.fill('閱讀');
+
+    // 1. IME composition Enter (Chromium/Firefox: isComposing=true; Safari: isComposing=false + keyCode=229) must NOT send.
+    await composerBox.evaluate((el) => {
+      const chromeIme = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true });
+      if (!chromeIme.isComposing) throw new Error('expected synthetic KeyboardEvent.isComposing === true');
+      el.dispatchEvent(chromeIme);
+
+      const safariIme = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true, isComposing: false });
+      if (safariIme.keyCode !== 229) throw new Error('expected synthetic KeyboardEvent.keyCode === 229');
+      el.dispatchEvent(safariIme);
+    });
+    await expect(panel.locator('.side-follow-up-msg.user')).toHaveCount(0);
+    await expect(composerBox).toHaveValue('閱讀');
+
+    // Normal Enter sends the first question and shows cost in Claude's reply footer.
+    await composerBox.press('Enter');
+    await expect(panel.locator('.side-follow-up-msg.user')).toHaveCount(1);
+    await expect(panel.locator('.side-follow-up-msg.user').first()).toContainText('閱讀');
+    await expect(panel.locator('.side-follow-up-msg.agent')).toHaveCount(1);
+    await expect(panel.locator('.side-follow-up-msg.agent .typing')).toHaveCount(0);
+    await expect(panel.locator('.side-follow-up-msg.agent .side-follow-up-msg-foot .msg-meta')).toContainText(/\$\d+\.\d{3}/);
+
+    // Ask a second question so we can verify editing Q1 truncates Q2 and its reply.
+    await composerBox.fill('第二個追問');
+    await composerBox.press('Enter');
+    await expect(panel.locator('.side-follow-up-msg.user')).toHaveCount(2);
+    await expect(panel.locator('.side-follow-up-msg.agent')).toHaveCount(2);
+    await expect(panel.locator('.side-follow-up-msg.agent .typing')).toHaveCount(0);
+
+    // 2. Edit the first question: IME Enter inside the edit box must NOT submit; normal Enter resends and drops Q2.
+    const firstUserMsg = panel.locator('.side-follow-up-msg.user').first();
+    await firstUserMsg.hover();
+    await firstUserMsg.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editArea = panel.locator('.side-follow-up-edit-box textarea');
+    await expect(editArea).toBeVisible();
+    await editArea.fill('閱讀更多細節');
+
+    await editArea.evaluate((el) => {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, isComposing: true }));
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true, isComposing: false }));
+    });
+    await expect(editArea).toBeVisible();
+    await expect(panel.locator('.side-follow-up-msg.user')).toHaveCount(2);
+
+    await editArea.press('Enter');
+    await expect(editArea).toBeHidden();
+    await expect(panel.locator('.side-follow-up-msg.user')).toHaveCount(1);
+    await expect(panel.locator('.side-follow-up-msg.user').first()).toContainText('閱讀更多細節');
+    await expect(panel.locator('.side-follow-up-msg.agent')).toHaveCount(1);
+    await expect(panel.locator('.side-follow-up-msg.agent .typing')).toHaveCount(0);
+    await expect(panel.locator('.side-follow-up-msg.agent .side-follow-up-msg-foot .msg-meta')).toContainText(/\$\d+\.\d{3}/);
+
+    // 3. On narrow modal (<1100px), Escape while editing cancels ONLY the inline edit box and keeps the dialog open.
+    await page.setViewportSize({ width: 768, height: 1024 });
+    const narrowDialog = page.getByRole('dialog', { name: 'Follow up with @Claude' });
+    await expect(narrowDialog).toBeVisible();
+    const narrowUserMsg = narrowDialog.locator('.side-follow-up-msg.user').first();
+    await narrowUserMsg.hover();
+    await narrowUserMsg.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(narrowDialog.locator('.side-follow-up-edit-box textarea')).toBeVisible();
+    await narrowDialog.locator('.side-follow-up-edit-box textarea').press('Escape');
+    await expect(narrowDialog.locator('.side-follow-up-edit-box')).toBeHidden();
+    await expect(narrowDialog).toBeVisible();
+
+    // Reload confirms edited thread persisted and main chat stayed untouched.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.reload();
+    await expect(page.locator('.msg-user')).toHaveCount(1);
+    await replies(page, 'Claude').first().getByRole('button', { name: 'View follow-up history with @Claude (1)' }).click();
+    await expect(page.getByRole('region', { name: 'Follow up with @Claude' }).locator('.side-follow-up-msg.user')).toHaveCount(1);
+    await expect(page.getByRole('region', { name: 'Follow up with @Claude' }).locator('.side-follow-up-msg.user')).toContainText(
+      '閱讀更多細節',
+    );
+    await expect(
+      page.getByRole('region', { name: 'Follow up with @Claude' }).locator('.side-follow-up-msg.agent .side-follow-up-msg-foot .msg-meta'),
+    ).toContainText(/\$\d+\.\d{3}/);
   });
 
   test('adapts across narrow phone (320px), phone (390px), tablet (768px), and desktop (1280px) without horizontal overflow', async ({
@@ -279,6 +377,22 @@ test.describe('private side follow-ups on a touch phone', () => {
     await sendBtn.tap();
     await expect(dialog.locator('.side-follow-up-msg.agent')).toHaveCount(1);
     await expect(dialog.locator('.side-follow-up-msg.agent .typing')).toHaveCount(0);
+    await expect(dialog.locator('.side-follow-up-msg.agent .side-follow-up-msg-foot .msg-meta')).toContainText(/\$\d+\.\d{3}/);
+
+    // Edit & resend works on touch with >= 44px targets and zero horizontal overflow.
+    const editBtn = dialog.locator('.side-follow-up-msg.user').first().getByRole('button', { name: '編輯', exact: true });
+    await expect(editBtn).toBeVisible();
+    await editBtn.tap();
+    const touchEditBox = dialog.locator('.side-follow-up-edit-box');
+    await expect(touchEditBox).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect((await touchEditBox.getByRole('button', { name: '取消' }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect((await touchEditBox.getByRole('button', { name: '傳送' }).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await touchEditBox.locator('textarea').fill('這段重點與費用是多少？');
+    await touchEditBox.getByRole('button', { name: '傳送' }).tap();
+    await expect(touchEditBox).toBeHidden();
+    await expect(dialog.locator('.side-follow-up-msg.user')).toContainText('這段重點與費用是多少？');
+    await expect(dialog.locator('.side-follow-up-msg.agent .typing')).toHaveCount(0);
     await closeBtn.tap();
     await expect(dialog).toBeHidden();
 
@@ -295,7 +409,7 @@ test.describe('private side follow-ups on a touch phone', () => {
     expect(historyHitHeight).toBeGreaterThanOrEqual(44);
     await historyBtn.tap();
     await expect(dialog).toBeVisible();
-    await expect(dialog.locator('.side-follow-up-msg.user')).toContainText('這段重點是什麼？');
+    await expect(dialog.locator('.side-follow-up-msg.user')).toContainText('這段重點與費用是多少？');
     await closeBtn.tap();
 
     // Selection trigger on touch is >= 44px tall and creates a colored highlight.

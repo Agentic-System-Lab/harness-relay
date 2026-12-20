@@ -6589,6 +6589,8 @@ export const en: Messages = {
     stop: 'Stop',
     stopped: 'Stopped.',
     thinking: 'Thinking…',
+    resendNote: 'Resending deletes everything after this question in this side thread, and asks again from here.',
+    busyNote: 'Still answering; stop it to resend.',
     readOnlyNote: 'Read-only side thread',
     memberUnavailable: 'This member is no longer in the team, so past follow-ups are read-only.',
     shareBadge: 'Side follow-up',

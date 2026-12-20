@@ -757,6 +757,13 @@ export const api = {
       'POST',
       `/api/conversations/${encodeURIComponent(id)}/side-follow-ups/${encodeURIComponent(threadId)}/stop`,
     ),
+  /** Edit a private side follow-up user question and resend from there (dropping later messages in that thread). */
+  resendSideFollowUp: (id: string, threadId: string, sideMessageId: string, text: string) =>
+    request<{ ok: true; threadId: string; userMessageId: string; agentMessageId: string }>(
+      'PUT',
+      `/api/conversations/${encodeURIComponent(id)}/side-follow-ups/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(sideMessageId)}`,
+      { text },
+    ),
   /** A new conversation with the messages up to and including this agent reply; returns it. */
   branchPoint: (id: string, messageId?: string) =>
     request<BranchPoint | null>(

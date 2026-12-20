@@ -417,6 +417,7 @@ export function shareSideFollowUpPanel(o: {
     role: 'user' | 'agent';
     html: string;
     attachmentsHtml?: string;
+    metaText?: string;
     status: SideFollowUpThread['messages'][number]['status'];
     error?: string;
   }[];
@@ -452,7 +453,8 @@ export function shareSideFollowUpPanel(o: {
           : m.status === 'aborted'
             ? `<p class="muted small">${escapeHtml(o.stoppedNote)}</p>`
             : '';
-      return `<div class="side-follow-up-msg agent">${m.html}${extra}</div>`;
+      const meta = m.metaText ? `<div class="side-follow-up-msg-foot"><span class="msg-meta">${escapeHtml(m.metaText)}</span></div>` : '';
+      return `<div class="side-follow-up-msg agent">${m.html}${extra}${meta}</div>`;
     })
     .join('');
   return (

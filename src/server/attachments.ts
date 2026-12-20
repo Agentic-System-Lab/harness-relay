@@ -344,7 +344,12 @@ export function removeAttachments(convId: string, parts?: AttachmentPart[]): voi
   for (const p of parts) rmSync(join(attachmentsDir(convId), p.id), { recursive: true, force: true });
 }
 
-export function removeSideAttachments(convId: string, threadId?: string): void {
+export function removeSideAttachments(convId: string, threadId?: string, parts?: AttachmentPart[]): void {
+  if (parts) {
+    if (!threadId) return;
+    for (const p of parts) rmSync(join(sideAttachmentsDir(convId, threadId), p.id), { recursive: true, force: true });
+    return;
+  }
   rmSync(threadId ? sideAttachmentsDir(convId, threadId) : sideAttachmentsRoot(convId), { recursive: true, force: true });
 }
 

@@ -15463,7 +15463,36 @@ mark.side-follow-up-mark:focus-visible {
 
 .side-follow-up-msg.user {
   display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.side-follow-up-msg.user:hover .msg-action,
+.side-follow-up-msg.user:focus-within .msg-action {
+  opacity: 1;
+}
+
+.side-follow-up-user-actions {
   justify-content: flex-end;
+  min-height: 24px;
+}
+
+.side-follow-up-edit-box {
+  width: 100%;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.side-follow-up-edit-box textarea {
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  max-height: 240px;
+}
+
+.side-follow-up-edit-box textarea:focus {
+  outline: none;
 }
 
 .side-follow-up-bubble {
@@ -15498,6 +15527,7 @@ mark.side-follow-up-mark:focus-visible {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .side-follow-up-msg-foot .msg-action {
@@ -15613,6 +15643,9 @@ mark.side-follow-up-mark:focus-visible {
     min-height: 44px;
     display: inline-flex;
     align-items: center;
+  }
+  .side-follow-up-edit-box .edit-foot button {
+    min-height: 44px;
   }
 }
 
