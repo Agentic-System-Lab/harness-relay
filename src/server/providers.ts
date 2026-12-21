@@ -446,10 +446,12 @@ export class ProviderService {
   /**
    * The ready open agents whose runs below full access are refused on this computer
    * (`belowFullAccessRefusal()`, as `startOpenProcess()` refuses them): the lead member's runs are all
-   * read-only, so none of them is adopted as the lead. One whose check fails counts as refused.
+   * read-only, so none of them is adopted as the lead, and `plannerContext()` leaves them out below
+   * full access. One whose check fails counts as refused.
    */
-  private async refusedBelowFullAccess(list: readonly ProviderStatus[]): Promise<Set<Provider>> {
-    const ready = list
+  async refusedBelowFullAccess(list?: readonly ProviderStatus[]): Promise<Set<Provider>> {
+    const statuses = list ?? (await this.statusAll());
+    const ready = statuses
       .filter((s) => s.installed && s.auth.loggedIn === true)
       .map((s) => s.provider)
       .filter(isOpenProvider);

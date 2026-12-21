@@ -3,6 +3,7 @@ import {
   PROVIDER_LABEL,
   SUGGESTION_LIMITS,
   isSubModelCli,
+  resolveRunEffort,
   type ChatMessage,
   type Conversation,
   type InboxSuggestions,
@@ -85,6 +86,8 @@ export interface SuggestionHooks {
   announce?: (made: Suggestion[]) => void;
   /** The model the lead agent runs on (`Orchestrator.modelFor`). */
   modelFor?: (p: Provider, chosen?: string, account?: string) => Promise<string | undefined>;
+  /** The reasoning effort the lead agent runs at (`Orchestrator.effortFor`). */
+  effortFor?: (p: Provider, model: string | undefined, chosen?: string, account?: string) => Promise<string | undefined>;
   /** Where the user's sessions outside Harness Relay are (tests give their own). */
   outsideFolders?: () => OutsideFolder[];
   /** Where a pass's empty folder goes (tests give their own). */
@@ -471,6 +474,12 @@ export class Suggestions {
     const toolless = isSubModelCli(lead.provider);
     let text = '';
     try {
+      const model = this.hooks.modelFor
+        ? await this.hooks.modelFor(lead.provider, lead.model, lead.account)
+        : lead.model || this.settings.defaultModel(lead.provider, lead.account) || undefined;
+      const effort = this.hooks.effortFor
+        ? await this.hooks.effortFor(lead.provider, model, lead.effort, lead.account)
+        : resolveRunEffort(undefined, model, lead.effort, this.settings.defaultEffort(lead.provider, lead.account), lead.provider);
       const result = await runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
@@ -486,10 +495,8 @@ export class Suggestions {
         stateKey: stateKeys.suggestions(),
         // Each pass starts from the chats as they are: nothing of an earlier one is read again.
         freshState: true,
-        model: this.hooks.modelFor
-          ? await this.hooks.modelFor(lead.provider, lead.model, lead.account)
-          : lead.model || this.settings.defaultModel(lead.provider, lead.account) || undefined,
-        effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+        model,
+        effort,
         signal,
         onEvent: (e) => {
           if (e.type === 'text') text += e.text;

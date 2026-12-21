@@ -1,5 +1,6 @@
 import {
   GROUP_LIMITS,
+  resolveRunEffort,
   type Conversation,
   type ConversationGroup,
   type GroupReorganize,
@@ -161,6 +162,8 @@ export class AutoGrouper {
     private modelFor?: (p: Provider, chosen?: string, account?: string) => Promise<string | undefined>,
     /** Told once the lead agent named the conversation (saved already), to show its new title. */
     private onTitle?: (conv: Conversation) => void,
+    /** The reasoning effort the lead agent runs at (`Orchestrator.effortFor`). */
+    private effortFor?: (p: Provider, model: string | undefined, chosen?: string, account?: string) => Promise<string | undefined>,
   ) {}
 
   /** The lead agent is sorting this conversation into a group right now (not only naming it). */
@@ -229,6 +232,12 @@ export class AutoGrouper {
       leadName,
     );
     let reply = '';
+    const model = this.modelFor
+      ? await this.modelFor(lead.provider, lead.model, lead.account)
+      : lead.model || this.settings.defaultModel(lead.provider, lead.account) || undefined;
+    const effort = this.effortFor
+      ? await this.effortFor(lead.provider, model, lead.effort, lead.account)
+      : resolveRunEffort(undefined, model, lead.effort, this.settings.defaultEffort(lead.provider, lead.account), lead.provider);
     const result = await runners[lead.provider].run({
       bin: this.settings.bin(lead.provider),
       env: this.settings.env(lead.provider, lead.account),
@@ -242,10 +251,8 @@ export class AutoGrouper {
       permission: 'read-only',
       timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
       stateKey: stateKeys.sort(conv.id),
-      model: this.modelFor
-        ? await this.modelFor(lead.provider, lead.model, lead.account)
-        : lead.model || this.settings.defaultModel(lead.provider, lead.account) || undefined,
-      effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+      model,
+      effort,
       signal,
       onEvent: (e) => {
         if (e.type === 'text') reply += e.text;

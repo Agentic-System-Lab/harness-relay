@@ -57,6 +57,21 @@ export function endpointEffort(p: EndpointCli, effort: string | undefined): stri
 }
 
 /**
+ * Reasoning efforts each open agent's models on a custom endpoint offer (`discoverOpenModels()`):
+ * - OpenCode & Goose: none (OpenCode has no variants for endpoints; Goose's custom endpoints offer only `off`).
+ * - Cline & OpenHands: up to `high` (OpenAI-compatible servers do not accept `xhigh`).
+ * - Pi: `off` through `high` (`piModelsJson()` writes custom models without a `thinkingLevelMap`, so Pi's
+ *   `get_available_thinking_levels` returns `['off', 'minimal', 'low', 'medium', 'high']` and rejects `xhigh`/`max`).
+ */
+export const OPEN_ENDPOINT_EFFORTS: Record<OpenProvider, readonly string[]> = {
+  opencode: [],
+  goose: [],
+  cline: ['none', 'low', 'medium', 'high'],
+  openhands: ['none', 'low', 'medium', 'high'],
+  pi: ['off', 'minimal', 'low', 'medium', 'high'],
+};
+
+/**
  * CLIs that run on the user's own endpoints but do not apply an endpoint model's context window
  * (Cline does not compact over ACP; docs/open-agents.md, "Context windows"). Used by the UI to warn
  * when picking an endpoint model for one of them.
@@ -6616,17 +6631,91 @@ export function catalogFor(catalog: readonly ProviderModels[], provider: Provide
   return mine.find((c) => (c.account ?? '') === (account ?? '')) ?? mine.find((c) => !c.account) ?? mine[0];
 }
 
-/** Effort levels valid for a model (falls back to the provider-wide list). */
-export function effortsFor(pm: Pick<ProviderModels, 'models' | 'efforts'>, model?: string): string[] {
-  return pm.models.find((m) => m.id === model)?.efforts ?? pm.efforts;
+/** Effort levels valid for a model (falls back to the provider-wide list, or custom-endpoint efforts for unlisted open-agent endpoints). */
+export function effortsFor(
+  pm: Pick<ProviderModels, 'models' | 'efforts'> & Partial<Pick<ProviderModels, 'provider'>>,
+  model?: string,
+): string[] {
+  const found = pm.models.find((m) => m.id === model);
+  if (found) return found.efforts ?? pm.efforts;
+  if (model && pm.provider && isOpenProvider(pm.provider)) {
+    const parsed = parseBackendModel(model);
+    if (parsed && !isApiBackend(parsed.backend)) return [...OPEN_ENDPOINT_EFFORTS[pm.provider]];
+  }
+  return pm.efforts;
+}
+
+/**
+ * Whether `pm` knows the set of efforts `model` takes, and what that set is.
+ * A model listed in `pm.models` has a known set (its own `efforts` if present, even when `[]`, else
+ * `pm.efforts`). An unlisted custom-endpoint model on an open agent uses `OPEN_ENDPOINT_EFFORTS[provider]`;
+ * any other unlisted model uses `pm.efforts` when non-empty.
+ */
+export function knownModelEfforts(
+  pm: Pick<ProviderModels, 'provider' | 'models' | 'efforts' | 'defaultModel'> | undefined,
+  model?: string,
+  provider?: Provider,
+): { known: boolean; efforts: readonly string[]; option?: ModelOption } {
+  const effective = model?.trim() || pm?.defaultModel;
+  const p = pm?.provider ?? provider;
+  if (pm) {
+    const option = effective ? pm.models.find((x) => x.id === effective) : undefined;
+    if (option) return { known: true, efforts: option.efforts ?? pm.efforts, option };
+  }
+  if (effective && p && isOpenProvider(p)) {
+    const parsed = parseBackendModel(effective);
+    if (parsed && !isApiBackend(parsed.backend)) return { known: true, efforts: OPEN_ENDPOINT_EFFORTS[p] };
+  }
+  if (pm && pm.efforts.length > 0) return { known: true, efforts: pm.efforts };
+  return { known: false, efforts: [] };
+}
+
+/**
+ * Whether `effort` is allowed for `model` under `pm`: true when no effort is given or no effort set is
+ * known for the model; otherwise true iff `effort` is in that set (so `efforts: []` rejects every effort).
+ */
+export function isEffortAllowed(
+  pm: Pick<ProviderModels, 'provider' | 'models' | 'efforts' | 'defaultModel'> | undefined,
+  model: string | undefined,
+  effort: string | undefined,
+  provider?: Provider,
+): boolean {
+  const e = effort?.trim();
+  if (!e) return true;
+  const { known, efforts } = knownModelEfforts(pm, model, provider);
+  return !known || efforts.includes(e);
+}
+
+/**
+ * The effort a turn actually sends for `model`: `memberEffort` if set, else `defaultEffort`, checked
+ * against the known efforts for `model`. An effort the model does not take is replaced with its fallback
+ * (`endpointEffort()` on an endpoint CLI, or the model's `defaultEffort` when allowed), else dropped
+ * (`undefined`) so the CLI runs at its own default instead of failing with a rejected effort.
+ */
+export function resolveRunEffort(
+  pm: Pick<ProviderModels, 'provider' | 'models' | 'efforts' | 'defaultModel'> | undefined,
+  model: string | undefined,
+  memberEffort: string | undefined,
+  defaultEffort?: string,
+  provider?: Provider,
+): string | undefined {
+  const chosen = memberEffort?.trim() || defaultEffort?.trim() || undefined;
+  if (!chosen) return undefined;
+  const p = pm?.provider ?? provider;
+  const { known, efforts, option } = knownModelEfforts(pm, model, p);
+  if (!known || efforts.includes(chosen)) return chosen;
+  if (option?.endpoint && p && isEndpointCli(p)) return endpointEffort(p, chosen);
+  if (option?.defaultEffort && efforts.includes(option.defaultEffort)) return option.defaultEffort;
+  return undefined;
 }
 
 /** The effort that runs when an agent leaves effort on default, for the model it will use. */
 export function inheritedEffort(pm: ProviderModels, model?: string): string | undefined {
   const m = pm.models.find((x) => x.id === (model || pm.defaultModel));
-  // On an endpoint, an effort its models do not offer is not sent as it is (`endpointEffort`).
-  if (m?.endpoint) return pm.defaultEffort && !m.efforts?.includes(pm.defaultEffort) ? m.defaultEffort : pm.defaultEffort;
-  return pm.defaultEffort ?? m?.defaultEffort;
+  if (pm.defaultEffort) return resolveRunEffort(pm, model, undefined, pm.defaultEffort);
+  // On an endpoint, leaving effort on default sends none unless a defaultEffort was configured.
+  if (m?.endpoint) return undefined;
+  return m?.defaultEffort;
 }
 
 export interface SettingsView {

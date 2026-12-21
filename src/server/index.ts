@@ -159,10 +159,11 @@ const orchestrator = new Orchestrator(
   settings,
   {
     // What the lead agent may choose from when it designs a team.
-    context(cwd, addDirs, checkUsage) {
+    context(cwd, addDirs, checkUsage, permission) {
       return plannerContext(
         {
           statuses: () => providers.statusAll(),
+          refusedBelowFullAccess: (statuses) => providers.refusedBelowFullAccess(statuses),
           catalog: () => providers.modelsAll(),
           ...(checkUsage
             ? {
@@ -196,6 +197,7 @@ const orchestrator = new Orchestrator(
         cwd,
         undefined,
         addDirs,
+        permission,
       );
     },
     // What an open agent with no model of its own runs on: what its model picker shows as the default.

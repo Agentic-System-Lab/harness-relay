@@ -9,8 +9,10 @@ import {
   catalogFor,
   cwdSettings,
   cwdsOf,
+  effectiveMemberPermission,
   effortsFor,
   isApiBackend,
+  isEffortAllowed,
   isEndpointCli,
   isOpenProvider,
   normalizeAutoTeamMemberPermission,
@@ -142,6 +144,13 @@ export interface PlannerContext {
   maxTeamAgents?: number;
   /** Most members of a team the lead agent designs by itself; absent = `RELAY_MAX_AUTO_TEAM_AGENTS`, else 5 (capped by `maxTeamAgents`). */
   maxAutoTeamAgents?: number;
+  /**
+   * Providers whose runs below full access are refused on this computer (`belowFullAccessRefusal()`):
+   * e.g. OpenCode on Linux, OpenHands on macOS without its terminal switch, or all open agents on
+   * native Windows / when the relay sandbox cannot start. Excluded from `available` below full access,
+   * and rejected whenever a member's effective permission is below full access.
+   */
+  refusedBelowFullAccess?: Provider[];
 }
 
 /** How long a design waits for a CLI to say what it loads by itself (the CLIs' probes go on, and are kept). */
@@ -266,6 +275,8 @@ export function memberLibraryTools(
 /** What the lead agent may choose from, gathered for a design or a revision in `cwd`. */
 export interface PlannerSources {
   statuses(): Promise<ProviderStatus[]>;
+  /** Providers whose runs below full access are refused on this computer (`ProviderService.refusedBelowFullAccess`). */
+  refusedBelowFullAccess?(statuses: readonly ProviderStatus[]): Promise<Iterable<Provider>>;
   catalog(): Promise<ProviderModels[]>;
   usage?(p: Provider, account: string): Promise<AccountUsage | undefined>;
   backends?(): NonNullable<Staffing['backends']>;
@@ -398,7 +409,23 @@ function paidUsage(
   return used ? usage.payer : undefined;
 }
 
-type ModelAssignment = Pick<AgentConfig, 'provider' | 'account' | 'model'>;
+type ModelAssignment = Pick<AgentConfig, 'provider' | 'account' | 'model' | 'permission'>;
+
+/**
+ * Whether `provider` is refused by Harness Relay's sandbox on this computer at the effective permission
+ * of `(convPermission, memberPermission)` (anything below `'full'`). When `convPermission` is omitted
+ * (such as template drafting), defaults to `'edit'` unless `memberPermission` is explicitly `'full'`.
+ */
+export function providerRefusedAtPermission(
+  ctx: Pick<PlannerContext, 'refusedBelowFullAccess'>,
+  provider: Provider,
+  convPermission?: Permission,
+  memberPermission?: Permission,
+): boolean {
+  if (!ctx.refusedBelowFullAccess?.includes(provider)) return false;
+  const effective = convPermission ? effectiveMemberPermission(convPermission, memberPermission) : (memberPermission ?? 'edit');
+  return effective !== 'full';
+}
 
 export function assignmentModel(ctx: PlannerContext, { provider, account, model }: ModelAssignment): string | undefined {
   return model || catalogFor(ctx.catalog, provider, account)?.defaultModel;
@@ -410,7 +437,8 @@ export function assignmentKey(ctx: PlannerContext, member: ModelAssignment): str
 }
 
 /** Whether this exact assignment can be used, including the account's default when no model was picked. */
-export function memberAvailable(ctx: PlannerContext, member: ModelAssignment, requireListed = false): boolean {
+export function memberAvailable(ctx: PlannerContext, member: ModelAssignment, requireListed = false, convPermission?: Permission): boolean {
+  if (providerRefusedAtPermission(ctx, member.provider, convPermission, member.permission)) return false;
   if (!ctx.staffing) return true;
   if (ctx.staffing.failedModels?.has(assignmentKey(ctx, member))) return false;
   const { provider, model, account = '' } = member;
@@ -469,6 +497,7 @@ export async function plannerContext(
   cwd?: string,
   waitMs = NATIVE_WAIT_MS,
   addDirs: readonly string[] = [],
+  permission?: Permission,
 ): Promise<PlannerContext> {
   const usage = src.usage;
   // Start recommendations lookup immediately so it overlaps with statuses/catalog/native probes.
@@ -484,20 +513,27 @@ export async function plannerContext(
           return undefined;
         })
     : Promise.resolve(undefined);
-  const signedIn = src
-    .statuses()
-    .then((statuses) =>
-      statuses.map((s) => ({ provider: s.provider, ids: s.installed ? s.accounts.filter(accountUsable).map((a) => a.id) : [] })),
-    );
-  const [usable, catalog, staffing] = await Promise.all([
+  const statusesPromise = src.statuses();
+  const signedIn = statusesPromise.then((statuses) =>
+    statuses.map((s) => ({ provider: s.provider, ids: s.installed ? s.accounts.filter(accountUsable).map((a) => a.id) : [] })),
+  );
+  const refusedPromise: Promise<Set<Provider>> = src.refusedBelowFullAccess
+    ? statusesPromise.then((statuses) => Promise.resolve(src.refusedBelowFullAccess!(statuses)).then((r) => new Set(r)))
+    : Promise.resolve(new Set<Provider>());
+  const [usable, catalog, staffing, refused] = await Promise.all([
     signedIn,
     src.catalog(),
     usage && signedIn.then((accounts) => staffingUsage(usage, accounts, Math.min(waitMs, USAGE_WAIT_MS))),
+    refusedPromise,
   ]);
   if (staffing && src.backends) staffing.backends = src.backends();
+  // Below full access (including when permission is unspecified, e.g. templates), leave out providers
+  // whose sandbox is refused on this computer so the lead never assigns them there.
+  const filterBelowFull = permission !== 'full';
   // Keep accounts with at least one usable model, even when their default cannot run.
   const accounts: NonNullable<PlannerContext['accounts']> = {};
   const available = usable.flatMap(({ provider, ids }) => {
+    if (filterBelowFull && refused.has(provider)) return [];
     /** How an account runs at best: 'free' on its plan's included usage, 'paid' only past it, or not at all. */
     const runs = (id: string): 'free' | 'paid' | undefined => {
       if (!staffing) return 'free';
@@ -560,6 +596,7 @@ export async function plannerContext(
     ...(library ? { library } : {}),
     ...(recommendations ? { recommendations } : {}),
     ...(liveLimits ? { maxTeamAgents: liveLimits.maxTeamAgents, maxAutoTeamAgents: liveLimits.maxAutoTeamAgents } : {}),
+    ...(refused.size ? { refusedBelowFullAccess: [...refused] } : {}),
   };
 }
 
@@ -809,9 +846,7 @@ function modelsForLead(p: Provider, c: ProviderModels, guided: boolean, paid?: (
         payer ? 'plan limit reached' : '',
         m.latest ? "always its family's newest" : '',
         efforts.length ? `efforts ${efforts.join('/')}` : '',
-        m.defaultEffort && (!c.defaultEffort || (m.endpoint && !m.efforts?.includes(c.defaultEffort)))
-          ? `default effort ${m.defaultEffort}`
-          : '',
+        m.defaultEffort && (!c.defaultEffort || !efforts.includes(c.defaultEffort)) ? `default effort ${m.defaultEffort}` : '',
         guide ? guideMark(guide) : '',
       ].filter(Boolean);
       return notes.length ? `${m.id} (${notes.join('; ')})` : m.id;
@@ -871,10 +906,13 @@ function leadRoleGuidesForPrompt(ctx: PlannerContext, permission: Permission): s
  * (built-in tools, skills, MCP servers with their tools, subagents, plugins), and what its members get
  * from the tool library by default.
  */
-function agentsForLead(ctx: PlannerContext, guided: boolean): string {
+function agentsForLead(ctx: PlannerContext, guided: boolean, convPermission?: Permission): string {
   return visibleProvidersForLead(ctx)
     .map(({ provider: p, account, catalog: c, defaultAllowed }) => {
       const lines = [`- ${p} (${PROVIDER_LABEL[p]})`];
+      if (convPermission === 'full' && ctx.refusedBelowFullAccess?.includes(p)) {
+        lines.push('  Requires full access on this computer (cannot run with a narrower read-only or edit member permission).');
+      }
       if (!defaultAllowed) lines.push('  The default model is unavailable. Choose an explicit model below.');
       // Models whose plan usage is used up but that run on, billed: all of them in one line.
       const hasDefault = defaultAllowed && (Boolean(c?.defaultModel) || !c?.models.length);
@@ -1080,10 +1118,10 @@ export function buildPlannerPrompt(
   conv: PlanConversation = {},
 ): string {
   const guides = leadRoleGuidesForPrompt(ctx, settings.permission);
-  const agents = agentsForLead(ctx, Boolean(guides));
+  const agents = agentsForLead(ctx, Boolean(guides), settings.permission);
   const templates = JSON.stringify(usablePresets(ctx).map((p) => templateForLead(p, ctx.library, settings.permission)));
   const current = conv.current?.agents.length ? conv.current : undefined;
-  const canKeep = current && current.agents.every((a) => memberAvailable(ctx, a));
+  const canKeep = current && current.agents.every((a) => memberAvailable(ctx, a, false, settings.permission));
   const history = conv.history?.trim();
   // Like a template, without an id: it is not one.
   const currentTeam = current && JSON.stringify(teamForLead(current.settings, current.agents, ctx.library, settings.permission));
@@ -1422,12 +1460,18 @@ function clampInt(v: unknown, min: number, max: number, fallback: number): numbe
 }
 
 /** Keep the requested model if another account offers it, then try that CLI's other models. */
-function fitAssignment(ctx: PlannerContext, member: AgentConfig, lead: LeadAgentSettings, requireListed: boolean): void {
-  if (memberAvailable(ctx, member, requireListed)) {
-    if (paidFor(ctx, member.provider, member.account, member.model)) toIncludedUsage(ctx, member);
+function fitAssignment(
+  ctx: PlannerContext,
+  member: AgentConfig,
+  lead: LeadAgentSettings,
+  requireListed: boolean,
+  convPermission?: Permission,
+): void {
+  if (memberAvailable(ctx, member, requireListed, convPermission)) {
+    if (paidFor(ctx, member.provider, member.account, member.model)) toIncludedUsage(ctx, member, convPermission);
     return;
   }
-  const { provider, model, account } = member;
+  const { provider, model, permission } = member;
   const effective = assignmentModel(ctx, member);
   const staffing = ctx.staffing!;
   const endpoint = privateEndpoint(provider, effective, staffing);
@@ -1437,6 +1481,7 @@ function fitAssignment(ctx: PlannerContext, member: AgentConfig, lead: LeadAgent
 
   const providers = [...new Set([provider, lead.provider, ...ctx.available])];
   for (const p of providers) {
+    if (providerRefusedAtPermission(ctx, p, convPermission, permission)) continue;
     const accounts = ctx.accounts?.[p] ?? [];
     const sameModel =
       p === provider &&
@@ -1445,17 +1490,20 @@ function fitAssignment(ctx: PlannerContext, member: AgentConfig, lead: LeadAgent
           provider: p,
           account,
           model: !model && effective === catalogFor(ctx.catalog, p, account)?.defaultModel ? undefined : effective,
+          permission,
         }))
-        .find((a) => memberAvailable(ctx, a, true));
+        .find((a) => memberAvailable(ctx, a, true, convPermission));
     const choices = accounts.flatMap((account) => {
       const c = catalogFor(ctx.catalog, p, account);
-      return [undefined, ...(c?.models.map((m) => m.id) ?? [])].map((model) => ({ provider: p, account, model }));
+      return [undefined, ...(c?.models.map((m) => m.id) ?? [])].map((model) => ({ provider: p, account, model, permission }));
     });
     // A private member may change model or CLI within its endpoint. Never send its prompt elsewhere.
     const next =
       sameModel ||
       choices.find(
-        (a) => (!endpoint || privateEndpoint(a.provider, assignmentModel(ctx, a), staffing) === endpoint) && memberAvailable(ctx, a),
+        (a) =>
+          (!endpoint || privateEndpoint(a.provider, assignmentModel(ctx, a), staffing) === endpoint) &&
+          memberAvailable(ctx, a, false, convPermission),
       );
     if (!next) continue;
     if (provider !== next.provider || effective !== (next.model || catalogFor(ctx.catalog, p, next.account)?.defaultModel)) {
@@ -1474,8 +1522,8 @@ function fitAssignment(ctx: PlannerContext, member: AgentConfig, lead: LeadAgent
  * A member whose assignment runs billed past its account's plan (`paidFor`) moves to the same model on
  * another account of its CLI that still runs it on its plan's included usage, when there is one.
  */
-function toIncludedUsage(ctx: PlannerContext, member: AgentConfig): void {
-  const { provider, model, account = '' } = member;
+function toIncludedUsage(ctx: PlannerContext, member: AgentConfig, convPermission?: Permission): void {
+  const { provider, model, account = '', permission } = member;
   const effective = assignmentModel(ctx, member);
   const free = (ctx.accounts?.[provider] ?? [])
     .filter((id) => id !== account)
@@ -1483,8 +1531,9 @@ function toIncludedUsage(ctx: PlannerContext, member: AgentConfig): void {
       provider,
       account: id,
       model: !model && effective === catalogFor(ctx.catalog, provider, id)?.defaultModel ? undefined : effective,
+      permission,
     }))
-    .find((a) => memberAvailable(ctx, a, true) && !paidFor(ctx, provider, a.account, a.model));
+    .find((a) => memberAvailable(ctx, a, true, convPermission) && !paidFor(ctx, provider, a.account, a.model));
   if (!free) return;
   member.model = free.model;
   if (free.account) member.account = free.account;
@@ -1505,12 +1554,20 @@ export function fitAgents(
   lead: LeadAgentSettings,
   staying?: AgentConfig[],
   requireListed = true,
+  convPermission?: Permission,
 ): AgentConfig[] {
-  const fallbackProvider = ctx.available.includes(lead.provider) ? lead.provider : (ctx.available[0] ?? lead.provider);
   const taken = new Set<string>();
   return agents.map((a) => {
     const out: AgentConfig = { ...a, id: randomUUID() };
-    if (!ctx.staffing && ctx.available.length && !ctx.available.includes(out.provider)) {
+    const allowedProviders = ctx.available.filter((p) => !providerRefusedAtPermission(ctx, p, convPermission, out.permission));
+    const fallbackProvider = allowedProviders.includes(lead.provider)
+      ? lead.provider
+      : (allowedProviders[0] ?? (ctx.available.includes(lead.provider) ? lead.provider : (ctx.available[0] ?? lead.provider)));
+    if (
+      !ctx.staffing &&
+      ((ctx.available.length && !ctx.available.includes(out.provider)) ||
+        (allowedProviders.length > 0 && providerRefusedAtPermission(ctx, out.provider, convPermission, out.permission)))
+    ) {
       out.provider = fallbackProvider;
       out.model = undefined;
       out.effort = undefined;
@@ -1523,17 +1580,14 @@ export function fitAgents(
       else delete out.account;
     }
     const usable = ctx.accounts?.[out.provider];
-    if (ctx.staffing) fitAssignment(ctx, out, lead, requireListed && (!same || same.model !== out.model));
+    if (ctx.staffing) fitAssignment(ctx, out, lead, requireListed && (!same || same.model !== out.model), convPermission);
     else if (!same && usable?.length && !usable.includes(out.account ?? '')) {
       if (usable[0]) out.account = usable[0];
       else delete out.account;
     }
     const c = catalogFor(ctx.catalog, out.provider, out.account);
     if (!ctx.staffing && out.model && c?.models.length && !c.models.some((m) => m.id === out.model)) out.model = undefined;
-    if (out.effort && c) {
-      const efforts = effortsFor(c, out.model || c.defaultModel);
-      if (efforts.length && !efforts.includes(out.effort)) out.effort = undefined;
-    }
+    if (out.effort && !isEffortAllowed(c, out.model, out.effort, out.provider)) out.effort = undefined;
     return out;
   });
 }
@@ -1570,8 +1624,8 @@ function templateDecision(
   convPermission?: Permission,
 ): PlanDecision {
   // A fallback template may be larger when the team limit is low.
-  const requested = preset.agents.slice(0, teamLimit(ctx));
-  const agents = clampPlanAgents(fitAgents(requested, ctx, lead, staying, false), convPermission);
+  const requested = clampPlanAgents(preset.agents.slice(0, teamLimit(ctx)), convPermission);
+  const agents = fitAgents(requested, ctx, lead, staying, false, convPermission);
   return {
     source,
     presetId: preset.id,
@@ -1731,7 +1785,7 @@ export function decidePlan(
     .slice(0, 800);
   if (raw.choice === 'keep') {
     if (!current?.agents.length) throw new Error(t().planNoCurrentTeam);
-    if (!current.agents.every((a) => memberAvailable(ctx, a))) throw new Error(t().planCurrentUnavailable);
+    if (!current.agents.every((a) => memberAvailable(ctx, a, false, convPermission))) throw new Error(t().planCurrentUnavailable);
     return applyPlanToolsAndRecommendations(keptDecision(current, 'kept', reason || t().planKeepFits), raw, ctx);
   }
   if (raw.choice === 'template') {
@@ -1784,7 +1838,7 @@ export function decidePlan(
   // Pass rawAgents to fromTemplate so an explicit permission equal to convPermission clears the template's
   // stricter cap before clampPlanAgents strips redundant caps equal to convPermission.
   const requested = clampPlanAgents(base ? fromTemplate(rawAgents, base) : agents, convPermission);
-  const fitted = fitAgents(requested, ctx, lead, current?.agents);
+  const fitted = fitAgents(requested, ctx, lead, current?.agents, true, convPermission);
   return applyPlanToolsAndRecommendations(
     {
       source: base ? 'adapted' : 'custom',
@@ -1823,11 +1877,12 @@ export function fallbackPlan(
     if (typeof availability === 'object') fallback.limit = { span: availability.span, resetsAt: availability.resetsAt };
   }
   if (current?.agents.length) {
-    if (current.agents.every((a) => memberAvailable(ctx, a))) return { ...keptDecision(current, 'fallback', ''), fallback };
+    if (current.agents.every((a) => memberAvailable(ctx, a, false, convPermission)))
+      return { ...keptDecision(current, 'fallback', ''), fallback };
     return {
       ...keptDecision(current, 'fallback', t().planAssignmentsAdjusted),
       fallback,
-      agents: fitAgents(current.agents, ctx, lead, undefined, false),
+      agents: fitAgents(clampPlanAgents(current.agents, convPermission), ctx, lead, undefined, false, convPermission),
     };
   }
   // A template within the team limit, else the general one cut to it.
@@ -2051,7 +2106,7 @@ ${request}
 </request>
 
 Coding agents you can use (only these), with what their members can use:
-${agentsForLead(ctx, Boolean(guides))}
+${agentsForLead(ctx, Boolean(guides), settings.permission)}
 ${libraryForPrompt(ctx)}
 Conversation modes:
 ${MODES.map((m) => `- ${m}: ${MODE_HELP[m]}`).join('\n')}
@@ -2219,11 +2274,11 @@ export function decideRevision(
   });
   const agents = validateAgents(members, teamLimit(ctx)).map((a) => {
     const same = taken.get(a.id);
-    if (!same || same.provider !== a.provider) return { ...fitAgents([a], ctx, lead)[0]!, id: a.id };
+    if (!same || same.provider !== a.provider) return { ...fitAgents([a], ctx, lead, undefined, true, convPermission)[0]!, id: a.id };
     if ((a.model || undefined) === (same.model || undefined) && (a.effort || undefined) === (same.effort || undefined)) return a;
     // Its CLI and account stay (no remapping, even when signed out: the user chose them); only a model
     // or effort that CLI does not offer is dropped.
-    return { ...fitAgents([a], { ...ctx, available: [], accounts: undefined }, lead)[0]!, id: a.id };
+    return { ...fitAgents([a], { ...ctx, available: [], accounts: undefined }, lead, undefined, true, convPermission)[0]!, id: a.id };
   });
   return { agents, settings, reason };
 }
@@ -2277,7 +2332,7 @@ ${request}
 </request>
 
 Coding agents you can use (only these), with what their members can use:
-${agentsForLead(ctx, Boolean(guides))}
+${agentsForLead(ctx, Boolean(guides), 'edit')}
 ${libraryForPrompt(ctx)}
 Conversation modes:
 ${MODES.map((m) => `- ${m}: ${MODE_HELP[m]}`).join('\n')}

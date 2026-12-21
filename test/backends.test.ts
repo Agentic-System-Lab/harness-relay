@@ -1560,10 +1560,39 @@ describe('model backends over HTTP, and the open agents in Settings', () => {
       expect(goose.efforts).toEqual(['low', 'high']);
       expect(goose.cliDefaultModel).toBeUndefined(); // on a backend that is not set up
       expect(goose.source).toBe('cli');
-      // Without a catalog: the endpoints' typed models.
+      // Without a catalog: the endpoints' typed models, each marked with its endpoint and allowed efforts.
       expect((await providers.models('cline', true)).models).toEqual([
-        { id: 'homelab/muse-glimmer-30b-nvfp4', label: 'muse-glimmer-30b-nvfp4 · Homelab' },
+        {
+          id: 'homelab/muse-glimmer-30b-nvfp4',
+          label: 'muse-glimmer-30b-nvfp4 · Homelab',
+          endpoint: 'homelab',
+          efforts: ['none', 'low', 'medium', 'high'],
+        },
       ]);
+      // Every open agent's endpoint models carry their exact endpoint effort list (none include xhigh or max).
+      for (const [p, expected] of [
+        ['pi', ['off', 'minimal', 'low', 'medium', 'high']],
+        ['opencode', []],
+        ['goose', []],
+        ['cline', ['none', 'low', 'medium', 'high']],
+        ['openhands', ['none', 'low', 'medium', 'high']],
+      ] as const) {
+        const orig = openAgents[p].models;
+        openAgents[p].models = undefined;
+        try {
+          const pm = await providers.models(p, true);
+          expect(pm.models, p).toEqual([
+            {
+              id: 'homelab/muse-glimmer-30b-nvfp4',
+              label: 'muse-glimmer-30b-nvfp4 · Homelab',
+              endpoint: 'homelab',
+              efforts: [...expected],
+            },
+          ]);
+        } finally {
+          openAgents[p].models = orig;
+        }
+      }
       // Relay's own default comes first.
       settings.updateAccount('goose', '', { defaultModel: 'homelab/muse-glimmer-30b-nvfp4' });
       providers.invalidate('goose');

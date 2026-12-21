@@ -1748,3 +1748,154 @@ describe('agents asking the user', () => {
     expect(said(conv)).toEqual(['question', '@Alice', 'a note', 'ANSWER: A', '@Alice', '@Bob']);
   });
 });
+
+describe('sandbox-refused providers and reasoning effort compatibility', () => {
+  it('passes effective permission to planner.context and never assigns a below-full-access refused provider in read-only or unattended full chats', async () => {
+    const seenPerms: (string | undefined)[] = [];
+    setOrchestrator(
+      new Orchestrator(store, new Hub(), settings, {
+        context: async (_cwd, _addDirs, _checkUsage, permission) => {
+          seenPerms.push(permission);
+          return {
+            available: permission === 'full' ? ['opencode', 'pi', 'claude'] : ['pi', 'claude'],
+            refusedBelowFullAccess: ['opencode'],
+            catalog: [],
+            presets: store.listPresets(),
+          };
+        },
+      }),
+    );
+
+    // 1. Read-only auto-team conversation: planner gets 'read-only' and moves a lead-proposed OpenCode member to an allowed CLI.
+    const convRo = conversation({ mode: 'roundtable', permission: 'read-only', autoTeam: true, autoConfirm: true, rounds: 1 });
+    convRo.agents = [];
+    store.saveMeta(convRo);
+    fake.leadReply = JSON.stringify({
+      choice: 'custom',
+      name: 'Tracker',
+      mode: 'roundtable',
+      rounds: 1,
+      agents: [{ name: 'Analyst', provider: 'opencode', role: 'Check releases' }],
+      reason: 'tracks repo',
+    });
+    await orchestrator.send(convRo.id, 'Track harness-relay releases');
+    await finish(convRo.id);
+    expect(seenPerms).toContain('read-only');
+    expect(store.get(convRo.id)!.agents[0]!.provider).not.toBe('opencode');
+
+    // 2. Unattended scheduled design on a full-access chat: full degrades below full access, so OpenCode is still excluded.
+    seenPerms.length = 0;
+    const convSched = conversation({ mode: 'roundtable', permission: 'full', autoTeam: true, autoConfirm: true, rounds: 1 });
+    convSched.agents = [];
+    store.saveMeta(convSched);
+    convSched.schedule = {
+      enabled: true,
+      text: 'Track harness-relay releases',
+      timeZone: 'UTC',
+      repeat: { kind: 'daily', time: '01:08' },
+      nextRunAt: Date.now() + 86_400_000,
+      lang: 'en',
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: false,
+      updatedAt: Date.now(),
+    };
+    store.saveSchedule(convSched);
+    await orchestrator.designForSchedule(convSched.id);
+    await finish(convSched.id);
+    expect(seenPerms.some((p) => p !== 'full')).toBe(true);
+    expect(store.get(convSched.id)!.agents[0]!.provider).not.toBe('opencode');
+  });
+
+  it('drops or maps unsupported reasoning efforts across Pi, OpenHands, Muse and Codex before calling the CLI runner', async () => {
+    const catalogs: Record<string, import('../src/shared/types').ProviderModels> = {
+      pi: {
+        provider: 'pi',
+        models: [
+          { id: 'homelab/gemma4', endpoint: 'homelab', efforts: ['off', 'minimal', 'low', 'medium', 'high'] },
+          { id: 'openai/o3-mini', efforts: ['low', 'medium', 'high'] },
+        ],
+        efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+        source: 'cli',
+      },
+      openhands: {
+        provider: 'openhands',
+        models: [
+          { id: 'homelab/gemma4', endpoint: 'homelab', efforts: ['none', 'low', 'medium', 'high'] },
+          { id: 'openai/gpt-6-luna', efforts: [] },
+        ],
+        efforts: ['none', 'low', 'medium', 'high', 'xhigh'],
+        source: 'cli',
+      },
+      muse: {
+        provider: 'muse',
+        models: [{ id: 'muse-spark-1.2', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'], defaultEffort: 'xhigh' }],
+        efforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+        source: 'cli',
+      },
+      codex: {
+        provider: 'codex',
+        models: [{ id: 'homelab/gemma4', endpoint: 'homelab', efforts: ['none', 'low', 'medium', 'high'], defaultEffort: 'medium' }],
+        efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'],
+        source: 'cli',
+      },
+    };
+    const recorded: { name: string; provider: string; model?: string; effort?: string }[] = [];
+    const origRunners = { pi: runners.pi, openhands: runners.openhands, muse: runners.muse, codex: runners.codex };
+    const makeStub = (provider: 'pi' | 'openhands' | 'muse' | 'codex') => ({
+      provider,
+      run: async (o: import('../src/server/agents/types').RunOptions) => {
+        const name = /You are @([^\s.,]+)/.exec(o.systemPrompt)?.[1] ?? provider;
+        recorded.push({ name, provider, model: o.model, effort: o.effort });
+        o.onEvent({ type: 'text', text: `${name} ok` });
+        o.onEvent({ type: 'text_end' });
+        return { sessionId: `session-${name}` };
+      },
+    });
+    runners.pi = makeStub('pi');
+    runners.openhands = makeStub('openhands');
+    runners.muse = makeStub('muse');
+    runners.codex = makeStub('codex');
+    try {
+      setOrchestrator(
+        new Orchestrator(store, new Hub(), settings, {
+          context: async () => ({ available: ['pi', 'openhands', 'muse', 'codex'], catalog: Object.values(catalogs), presets: [] }),
+          models: async (p) => catalogs[p]!,
+        }),
+      );
+
+      // Explicit unsupported member effort (`xhigh`) on Pi endpoint model is dropped; supported effort (`high`) is kept.
+      const conv1 = conversation({ mode: 'roundtable', permission: 'read-only', rounds: 1 });
+      conv1.agents = [
+        { id: 'p1', name: 'PiBad', provider: 'pi', role: 'r', model: 'homelab/gemma4', effort: 'xhigh' },
+        { id: 'p2', name: 'PiOk', provider: 'pi', role: 'r', model: 'homelab/gemma4', effort: 'high' },
+        { id: 'oh', name: 'OhNone', provider: 'openhands', role: 'r', model: 'openai/gpt-6-luna', effort: 'high' },
+      ];
+      store.saveMeta(conv1);
+      await orchestrator.send(conv1.id, 'hello');
+      await finish(conv1.id);
+      expect(recorded.find((c) => c.name === 'PiBad')!.effort).toBeUndefined();
+      expect(recorded.find((c) => c.name === 'PiOk')!.effort).toBe('high');
+      expect(recorded.find((c) => c.name === 'OhNone')!.effort).toBeUndefined();
+
+      // Inherited account defaultEffort (`xhigh` on Pi/Codex, `max` on Muse) is dropped or mapped to allowed fallback.
+      settings.updateAccount('pi', '', { defaultEffort: 'xhigh' });
+      settings.updateAccount('muse', '', { defaultEffort: 'max' });
+      settings.updateAccount('codex', '', { defaultEffort: 'xhigh' });
+      const conv2 = conversation({ mode: 'roundtable', permission: 'read-only', rounds: 1 });
+      conv2.agents = [
+        { id: 'p3', name: 'PiDefault', provider: 'pi', role: 'r', model: 'openai/o3-mini' },
+        { id: 'm1', name: 'MuseSpark', provider: 'muse', role: 'r', model: 'muse-spark-1.2' },
+        { id: 'c1', name: 'CodexEp', provider: 'codex', role: 'r', model: 'homelab/gemma4' },
+      ];
+      store.saveMeta(conv2);
+      await orchestrator.send(conv2.id, 'hello again');
+      await finish(conv2.id);
+      expect(recorded.find((c) => c.name === 'PiDefault')!.effort).toBeUndefined();
+      expect(recorded.find((c) => c.name === 'MuseSpark')!.effort).toBe('xhigh');
+      expect(recorded.find((c) => c.name === 'CodexEp')!.effort).toBe('medium');
+    } finally {
+      Object.assign(runners, origRunners);
+    }
+  });
+});

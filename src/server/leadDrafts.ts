@@ -7,6 +7,8 @@ import {
   isOpenProvider,
   REVISE_REQUEST_MAX,
   cwdsOf,
+  resolveRunEffort,
+  type Permission,
   type ChecksDraftRequest,
   type ChecksRevision,
   type GroupSuggestion,
@@ -88,7 +90,7 @@ export type DraftKind = 'template' | 'checks' | 'schedule' | 'groups' | 'project
 
 /** What the drafts need of the planner: what the lead may staff a team with (`PlannerSource.context`). */
 export interface DraftPlanner {
-  context(cwd?: string, addDirs?: readonly string[]): Promise<PlannerContext>;
+  context(cwd?: string, addDirs?: readonly string[], checkUsage?: boolean, permission?: Permission): Promise<PlannerContext>;
 }
 
 interface DraftRun {
@@ -135,6 +137,8 @@ export class LeadDrafts {
     private modelFor: (p: Provider, chosen?: string, account?: string) => Promise<string | undefined>,
     /** Where its empty folders go: readable by the agents' sandboxes (tests give their own). */
     private tmp = draftsDir(),
+    /** The reasoning effort the lead agent runs at (`Orchestrator.effortFor`). */
+    private effortFor?: (p: Provider, model: string | undefined, chosen?: string, account?: string) => Promise<string | undefined>,
   ) {
     // Left by drafts a server stopped during: none runs yet.
     clearDraftDirs(this.tmp);
@@ -174,7 +178,7 @@ export class LeadDrafts {
           : validateAgents(input.agents, Math.max(this.settings.limits().maxTeamAgents, PROVIDERS.length)),
       settings: teamSettings(input.settings, { mode: 'roundtable', rounds: 1, maxHops: 8 }),
     };
-    const rawCtx = await this.planner.context();
+    const rawCtx = await this.planner.context(undefined, undefined, false, 'edit');
     const liveLimits = this.settings.limits();
     const ctx = {
       ...rawCtx,
@@ -422,6 +426,10 @@ export class LeadDrafts {
               ...(rootDenied ?? []),
             ]
           : undefined;
+      const model = await this.modelFor(lead.provider, lead.model, lead.account);
+      const effort = this.effortFor
+        ? await this.effortFor(lead.provider, model, lead.effort, lead.account)
+        : resolveRunEffort(undefined, model, lead.effort, this.settings.defaultEffort(lead.provider, lead.account), lead.provider);
       const result = await runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
@@ -442,8 +450,8 @@ export class LeadDrafts {
         freshState: true,
         permission: 'read-only',
         timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
-        model: await this.modelFor(lead.provider, lead.model, lead.account),
-        effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+        model,
+        effort,
         signal,
         onEvent: (e) => {
           if (e.type === 'text') reply += e.text;

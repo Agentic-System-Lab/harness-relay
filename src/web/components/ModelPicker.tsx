@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { effortsFor, PROVIDER_LABEL, type ProviderModels } from '../../shared/types';
+import { effortsFor, isEffortAllowed, PROVIDER_LABEL, type ProviderModels } from '../../shared/types';
 import { showsEndpointContextWarning } from '../backends';
 import { useT } from '../i18n';
 
@@ -48,9 +48,8 @@ export function ModelPicker({ catalog, model, effort, onChange, inheritModelLabe
       return;
     }
     setCustomMode(false);
-    const allowed = catalog ? effortsFor(catalog, value || catalog.defaultModel) : [];
-    // Drop an effort the newly selected model does not support.
-    onChange({ model: value, effort: effort && allowed.length && !allowed.includes(effort) ? '' : effort });
+    // Drop an effort the newly selected model does not support (including models with efforts: []).
+    onChange({ model: value, effort: effort && catalog && !isEffortAllowed(catalog, value, effort) ? '' : effort });
   };
 
   return (

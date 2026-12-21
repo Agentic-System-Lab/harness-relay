@@ -472,7 +472,9 @@
           <p>
             Each account's box has <b>Default model and reasoning effort</b>: what its members use when their own model is left
             on <i>Default</i>. Left on <b>CLI default</b>, the member uses its own settings, as in a terminal. You can always
-            give a single member another model in the team.
+            give a single member another model in the team; if a model does not support the chosen or inherited reasoning effort
+            (such as <code>xhigh</code> on a custom-endpoint model), Harness Relay uses the model's supported fallback or leaves
+            it to the CLI's default instead of failing the turn.
           </p>
           <h3 id="lead-agent">Choose the lead member</h3>
           <p>

@@ -226,14 +226,16 @@ export function openhandsModelInfo(
 }
 
 /**
- * The effort written to its settings: none when none was chosen, at `none`, or for a model LiteLLM says
- * does not reason (OpenHands would otherwise send its own default, `high`, which a model may refuse). A
- * model LiteLLM has no information on (an endpoint's) gets the effort chosen: one that refuses it fails
- * the turn with what to set instead (`openhandsError`).
+ * The effort written to its settings: none when none was chosen, at `none`, for a model LiteLLM says
+ * does not reason (OpenHands would otherwise send its own default, `high`, which a model may refuse),
+ * or `xhigh` for a model LiteLLM says does not support `xhigh`. A model LiteLLM has no information on
+ * (an endpoint's) gets the effort chosen: one that refuses it fails the turn with what to set instead
+ * (`openhandsError`).
  */
 export function openhandsSentEffort(effort: string | undefined, info: LitellmModelInfo | undefined): string | null {
   if (!effort || effort === 'none') return null;
   if (info && info.supports_reasoning !== true) return null;
+  if (effort === 'xhigh' && info && info.supports_xhigh_reasoning_effort !== true) return null;
   return effort;
 }
 
