@@ -407,3 +407,134 @@ test('converting a group supports manual start (empty or non-empty) and preserve
   await review.getByRole('button', { name: en.dialogs.retry }).click();
   expect((await retryReq).postDataJSON()).toMatchObject({ initial: true });
 });
+
+test('edits proposed add, purpose, and message adjustments by hand before applying', async ({ page, relay }) => {
+  const summary = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Write the summary');
+  const peer = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Collect slides');
+  const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Editable adjustments' } });
+  const base = `/api/groups/${group.id}/task`;
+  await relay.api(base, { method: 'PUT', body: { task: true, goal: 'Publish weekly release summary.' } });
+  await relay.api(`/api/conversations/${summary}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+  await relay.api(`/api/conversations/${peer}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+  await relay.api(`/api/conversations/${summary}/task-purpose`, { method: 'PUT', body: { purpose: 'Initial draft.' } });
+  await relay.api(`${base}/cards`, { body: { title: 'Collect the notes', status: 'done' } });
+
+  await page.goto(`${relay.base}/#/task/${group.id}`);
+  const review = page.getByRole('region', { name: k.title });
+  await page.getByRole('button', { name: k.toggle, exact: true }).click();
+  await review.getByRole('textbox', { name: k.context }).fill('Need full adjustment set. e2e:adjustments=all');
+  await review.getByRole('button', { name: k.ask }).click();
+
+  const choices = review.getByRole('checkbox');
+  await expect(choices).toHaveCount(4);
+
+  // `reopen` has no edit pencil; `add`, `purpose`, and `message` each have one.
+  await expect(review.getByRole('button', { name: k.edit('Collect the notes') })).toHaveCount(0);
+  const addPencil = review.getByRole('button', { name: k.edit('Verify decision owners') });
+  await expect(addPencil).toBeVisible();
+
+  // Check items first: editing must preserve the checked selection across save and reload.
+  await choices.nth(0).check();
+  await choices.nth(1).check();
+  await choices.nth(2).check();
+
+  // Open editor on `add`, verify Apply is disabled with finishEditing note, Escape cancels and restores focus to pencil.
+  await addPencil.click();
+  const addForm = review.getByRole('form', { name: k.edit('Verify decision owners') });
+  await expect(addForm).toBeVisible();
+  await expect(review).toContainText(k.finishEditing);
+  await expect(review.getByRole('button', { name: k.apply(3) })).toBeDisabled();
+  await addForm.getByRole('textbox', { name: k.titleLabel }).press('Escape');
+  await expect(addForm).toHaveCount(0);
+  await expect(addPencil).toBeFocused();
+
+  // Re-open `add` editor, test duplicate existing title validation, then save edited title, purpose, first message, and dependency.
+  await addPencil.click();
+  const titleInput = addForm.getByRole('textbox', { name: k.titleLabel });
+  await titleInput.fill('Collect slides');
+  await expect(addForm).toContainText(k.titleInProject('Collect slides'));
+  await expect(addForm.getByRole('button', { name: en.common.save })).toBeDisabled();
+  await titleInput.fill('Publish release checklist');
+  await addForm.getByRole('textbox', { name: en.taskGroup.plan.purposeLabel }).fill('Own final sign-off checklist.');
+  await addForm
+    .getByRole('textbox', { name: en.taskGroup.plan.firstMessage })
+    .fill('Prepare the final release checklist and confirm owners.');
+  // Switch dependency from Write the summary to Collect slides.
+  await addForm.getByRole('checkbox', { name: 'Write the summary' }).uncheck();
+  await addForm.getByRole('checkbox', { name: 'Collect slides' }).check();
+  await addForm.getByRole('button', { name: en.common.save }).click();
+  await expect(addForm).toHaveCount(0);
+  await expect(review).toContainText('Publish release checklist');
+  await expect(review).toContainText('Own final sign-off checklist.');
+  await expect(review).toContainText(en.taskGroup.depends.line(['Collect slides']));
+  // Checked state stays preserved after version rotation.
+  await expect(choices.nth(0)).toBeChecked();
+  await expect(choices.nth(1)).toBeChecked();
+  await expect(choices.nth(2)).toBeChecked();
+
+  // Edit the `purpose` and `message` suggestions too (both share title 'Write the summary', distinguished by order).
+  const summaryPencils = review.getByRole('button', { name: k.edit('Write the summary') });
+  await expect(summaryPencils).toHaveCount(2);
+  await summaryPencils.nth(0).click();
+  const purposeForm = review.getByRole('form', { name: k.edit('Write the summary') });
+  await purposeForm.getByRole('textbox', { name: k.purposeLabel }).fill('Write executive summary with confirmed owners.');
+  await purposeForm.getByRole('button', { name: en.common.save }).click();
+  await expect(purposeForm).toHaveCount(0);
+  await expect(review).toContainText('Write executive summary with confirmed owners.');
+
+  await summaryPencils.nth(1).click();
+  const msgForm = review.getByRole('form', { name: k.edit('Write the summary') });
+  await msgForm.getByRole('textbox', { name: k.messageLabel }).fill('Please include Publish release checklist highlights in the summary.');
+  await msgForm.getByRole('button', { name: en.common.save }).click();
+  await expect(msgForm).toHaveCount(0);
+  await expect(review).toContainText('Please include Publish release checklist highlights in the summary.');
+
+  // Rename `add` item again and verify the renameMentions checkbox updates the mentioning `message` suggestion.
+  await review.getByRole('button', { name: k.edit('Publish release checklist') }).click();
+  const renameForm = review.getByRole('form', { name: k.edit('Publish release checklist') });
+  await renameForm.getByRole('textbox', { name: k.titleLabel }).fill('Final launch checklist');
+  const renameBox = renameForm.getByRole('checkbox', { name: k.renameMentions(1, 'Publish release checklist') });
+  await expect(renameBox).toBeChecked();
+  await renameForm.getByRole('button', { name: en.common.save }).click();
+  await expect(renameForm).toHaveCount(0);
+  await expect(review).toContainText('Final launch checklist');
+  await expect(review).toContainText('Please include Final launch checklist highlights in the summary.');
+
+  // Verify layout on 320px, 390px, 768px, and 1280px (no horizontal overflow, plus >= 44px touch targets on narrow widths).
+  await review.getByRole('button', { name: k.edit('Final launch checklist') }).click();
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await review.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    if (width <= 390) {
+      const saveBox = await review.getByRole('button', { name: en.common.save }).boundingBox();
+      const pencilBox = await review
+        .getByRole('button', { name: k.edit('Write the summary') })
+        .first()
+        .boundingBox();
+      expect(saveBox!.height).toBeGreaterThanOrEqual(44);
+      expect(pencilBox!.height).toBeGreaterThanOrEqual(44);
+      expect(pencilBox!.width).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await review.getByRole('button', { name: en.common.cancel }).click();
+
+  // Reloading preserves both edited content and checked selections.
+  await page.reload();
+  await page.getByRole('button', { name: k.count(4) }).click();
+  await expect(review).toContainText('Final launch checklist');
+  await expect(review).toContainText('Write executive summary with confirmed owners.');
+  await expect(review).toContainText('Please include Final launch checklist highlights in the summary.');
+  await expect(choices.nth(0)).toBeChecked();
+  await expect(choices.nth(1)).toBeChecked();
+  await expect(choices.nth(2)).toBeChecked();
+
+  // Apply all three edited suggestions and verify the server received our manual edits.
+  await review.getByRole('button', { name: k.apply(3) }).click();
+  await expect(review.getByRole('status')).toHaveText(k.applied(3));
+  const after = await relay.api<TaskBoard>(base);
+  const added = after.threads.find((th) => th.title === 'Final launch checklist');
+  expect(added).toMatchObject({ purpose: 'Own final sign-off checklist.', dependsOn: [peer] });
+  expect(after.threads.find((th) => th.id === summary)?.purpose).toBe('Write executive summary with confirmed owners.');
+  expect(after.messages.some((m) => m.text === 'Please include Final launch checklist highlights in the summary.')).toBe(true);
+});

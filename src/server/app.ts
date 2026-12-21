@@ -115,7 +115,7 @@ import {
   type PlannedThread,
   REVISE_REQUEST_MAX,
 } from '../shared/types';
-import { ADJUSTMENT_LIMIT } from './projectAdjustments';
+import { ADJUSTMENT_LIMIT, CHAT_TITLE_CHARS } from './projectAdjustments';
 import { applyDiscoveryLeadEdit } from './projectDiscovery';
 import { plannedThreads } from './projectPlan';
 import { projectRoot } from './projectFolders';
@@ -2445,6 +2445,56 @@ export function createApp({
     if (b.initial !== undefined && typeof b.initial !== 'boolean') throw new HttpError(400, t().invalidField('initial'));
     const request = b.request === undefined ? '' : taskText(b.request, 'request', REVISE_REQUEST_MAX);
     orchestrator.adjustments.request(group.id, request, b.version, b.initial === true);
+    return c.json(orchestrator.taskBoard(group.id));
+  });
+
+  app.put('/api/groups/:id/task/adjustments/:itemId', async (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const itemId = c.req.param('itemId');
+    if (!itemId) throw new HttpError(400, t().invalidField('itemId'));
+    const b = await body<{
+      version?: unknown;
+      title?: unknown;
+      purpose?: unknown;
+      message?: unknown;
+      dependsOn?: unknown;
+      renameMentions?: unknown;
+    }>(c);
+    if (typeof b.version !== 'string' || !b.version) throw new HttpError(400, t().invalidField('version'));
+    if (b.renameMentions !== undefined && typeof b.renameMentions !== 'boolean') {
+      throw new HttpError(400, t().invalidField('renameMentions'));
+    }
+    let dependsOn: string[] | undefined;
+    if (b.dependsOn !== undefined) {
+      if (
+        !Array.isArray(b.dependsOn) ||
+        b.dependsOn.length > TASK_LIMITS.dependsOn ||
+        !b.dependsOn.every((title) => typeof title === 'string' && [...title].length <= CHAT_TITLE_CHARS)
+      ) {
+        throw new HttpError(400, t().invalidField('dependsOn'));
+      }
+      dependsOn = b.dependsOn as string[];
+    }
+    const title = b.title === undefined ? undefined : taskText(b.title, 'title', Infinity);
+    const purpose = b.purpose === undefined ? undefined : taskText(b.purpose, 'purpose', Infinity);
+    const message = b.message === undefined ? undefined : taskText(b.message, 'message', Infinity);
+    if (title !== undefined && [...title].length > PROJECT_PLAN_LIMITS.title) {
+      throw new HttpError(400, t().taskTooLong(PROJECT_PLAN_LIMITS.title));
+    }
+    if (purpose !== undefined && [...purpose].length > TASK_LIMITS.purposeChars) {
+      throw new HttpError(400, t().taskTooLong(TASK_LIMITS.purposeChars));
+    }
+    const maxMessage = Math.max(PROJECT_PLAN_LIMITS.message, TASK_LIMITS.messageChars);
+    if (message !== undefined && [...message].length > maxMessage) {
+      throw new HttpError(400, t().taskTooLong(maxMessage));
+    }
+    orchestrator.adjustments.edit(group.id, b.version, itemId, {
+      ...(title !== undefined ? { title } : {}),
+      ...(purpose !== undefined ? { purpose } : {}),
+      ...(message !== undefined ? { message } : {}),
+      ...(dependsOn !== undefined ? { dependsOn } : {}),
+      ...(b.renameMentions !== undefined ? { renameMentions: b.renameMentions } : {}),
+    });
     return c.json(orchestrator.taskBoard(group.id));
   });
 

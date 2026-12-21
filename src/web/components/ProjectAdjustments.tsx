@@ -1,8 +1,10 @@
-import { useId, useRef, useState } from 'react';
-import { REVISE_REQUEST_MAX, type ProjectAdjustment, type ProjectAdjustmentPlan } from '../../shared/types';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { REVISE_REQUEST_MAX, type ProjectAdjustment, type ProjectAdjustmentPlan, type TaskThread } from '../../shared/types';
+import { adjustmentEditableKind, adjustmentProposalId } from '../adjustmentEdit';
 import { api, ApiError } from '../api';
 import { useT } from '../i18n';
-import { ChevronIcon } from './icons';
+import { AdjustmentItemEditor, type AdjustmentSavePayload } from './AdjustmentItemEditor';
+import { ChevronIcon, PencilIcon } from './icons';
 import { LogoSpinner } from './Logo';
 
 export function ProjectAdjustmentToggle({
@@ -40,11 +42,13 @@ export function ProjectAdjustments({
   id,
   visible,
   plan,
+  threads,
   reload,
 }: {
   id: string;
   visible: boolean;
   plan?: ProjectAdjustmentPlan;
+  threads: readonly Pick<TaskThread, 'id' | 'title' | 'role'>[];
   reload: () => Promise<void>;
 }) {
   const t = useT();
@@ -54,13 +58,32 @@ export function ProjectAdjustments({
   const [context, setContext] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error>();
+  const [staleTarget, setStaleTarget] = useState(false);
   const [notice, setNotice] = useState('');
   const working = plan?.state === 'planning' || plan?.state === 'applying';
+
+  // Track whether any suggestion editor is open so that if the proposal is replaced, applied, or dismissed
+  // from elsewhere, we inform the user that unsaved edits were not kept.
+  const editingRef = useRef(false);
+  const onEditing = useCallback((on: boolean) => {
+    editingRef.current = on;
+  }, []);
+  const proposalKey = plan?.state === 'proposed' && !plan.retryIds ? adjustmentProposalId(plan) : undefined;
+  const shownProposal = useRef(proposalKey);
+  useEffect(() => {
+    if (proposalKey === shownProposal.current) return;
+    shownProposal.current = proposalKey;
+    setStaleTarget(false);
+    if (!editingRef.current) return;
+    editingRef.current = false;
+    setError(new Error(k.editLost));
+  }, [proposalKey, k.editLost]);
 
   async function change(action: () => Promise<unknown>, success = '') {
     if (busy) return;
     setBusy(true);
     setError(undefined);
+    setStaleTarget(false);
     setNotice('');
     try {
       await action();
@@ -78,6 +101,20 @@ export function ProjectAdjustments({
         if (title.current && !title.current.closest('[hidden]')) title.current.focus({ preventScroll: true });
         else document.querySelector<HTMLElement>('.task-plan-sticky .task-plan.working button')?.focus({ preventScroll: true });
       });
+    }
+  }
+
+  async function saveEdit(itemId: string, edit: AdjustmentSavePayload, version: string): Promise<string | undefined> {
+    setError(undefined);
+    setStaleTarget(false);
+    try {
+      await api.editProjectAdjustment(id, itemId, version, edit);
+      return undefined;
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'adjustment-target-changed') setStaleTarget(true);
+      return e instanceof Error ? e.message : String(e);
+    } finally {
+      await reload();
     }
   }
 
@@ -116,11 +153,12 @@ export function ProjectAdjustments({
       )}
       {(!plan ||
         plan.state === 'failed' ||
-        (plan.state === 'proposed' && error instanceof ApiError && error.code === 'adjustment-target-changed')) && (
+        (plan.state === 'proposed' && (staleTarget || (error instanceof ApiError && error.code === 'adjustment-target-changed')))) && (
         <form
           className="project-adjustment-request"
           onSubmit={(e) => {
             e.preventDefault();
+            onEditing(false);
             void change(() =>
               api.reviewProject(id, plan?.version ?? null, context.trim(), Boolean(plan?.state === 'failed' && plan.initial)),
             );
@@ -141,40 +179,54 @@ export function ProjectAdjustments({
       )}
       {plan && plan.state !== 'applying' && (
         <AdjustmentChoices
-          key={plan.version}
+          key={`${adjustmentProposalId(plan)}:${plan.retryIds ? 'retry' : 'open'}`}
           projectId={id}
           plan={plan}
+          threads={threads}
           busy={busy}
+          onEditing={onEditing}
+          onEdit={saveEdit}
           apply={(ids) => change(() => api.applyProjectAdjustments(id, plan.version, ids), k.applied(ids.length))}
-          discard={() => change(() => api.discardProjectAdjustments(id, plan.version), k.dismissed)}
+          discard={() => {
+            onEditing(false);
+            return change(() => api.discardProjectAdjustments(id, plan.version), k.dismissed);
+          }}
         />
       )}
     </section>
   );
 }
 
-/** Keep the user's choices across board refreshes, and start a fresh selection for each new proposal. */
+/** Keep the user's choices across board refreshes and edits, and start a fresh selection for each new proposal. */
 function AdjustmentChoices({
   projectId,
   plan,
+  threads,
   busy,
+  onEditing,
+  onEdit,
   apply,
   discard,
 }: {
   projectId: string;
   plan: ProjectAdjustmentPlan;
+  threads: readonly Pick<TaskThread, 'id' | 'title' | 'role'>[];
   busy: boolean;
+  onEditing: (editing: boolean) => void;
+  onEdit: (itemId: string, edit: AdjustmentSavePayload, version: string) => Promise<string | undefined>;
   apply: (ids: string[]) => Promise<void>;
   discard: () => Promise<void>;
 }) {
   const t = useT();
   const k = t.taskGroup.adjustments;
+  const pencil = useId();
+  const proposalId = adjustmentProposalId(plan);
   // One draft per project in this tab. Only IDs belonging to the current proposal can be restored.
   const key = `relay:project-adjustments:${projectId}`;
   const [selected, setSelected] = useState<string[]>(() => {
     try {
       const draft = JSON.parse(sessionStorage.getItem(key) ?? 'null');
-      if (draft?.version === plan.version && Array.isArray(draft.ids)) {
+      if ((draft?.proposalId === proposalId || draft?.version === plan.version) && Array.isArray(draft.ids)) {
         return (plan.items ?? []).filter((item) => draft.ids.includes(item.id)).map((item) => item.id);
       }
     } catch {
@@ -182,11 +234,33 @@ function AdjustmentChoices({
     }
     return [];
   });
+  const [editing, setEditing] = useState<ReadonlySet<string>>(new Set());
+
+  useEffect(() => {
+    if (plan.state !== 'proposed' || plan.retryIds) setEditing(new Set());
+  }, [plan.state, plan.retryIds]);
+  useEffect(() => onEditing(editing.size > 0), [editing.size, onEditing]);
+
+  const setEdit = (itemId: string, on: boolean) =>
+    setEditing((was) => {
+      const next = new Set(was);
+      if (on) next.add(itemId);
+      else next.delete(itemId);
+      return next;
+    });
+
+  const closeEditor = (itemId: string) => {
+    setEdit(itemId, false);
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.getElementById(`${pencil}-${itemId}`)?.focus();
+    });
+  };
+
   function toggle(id: string, checked: boolean) {
     const next = checked ? [...selected, id] : selected.filter((i) => i !== id);
     setSelected(next);
     try {
-      if (next.length) sessionStorage.setItem(key, JSON.stringify({ version: plan.version, ids: next }));
+      if (next.length) sessionStorage.setItem(key, JSON.stringify({ proposalId, ids: next }));
       else sessionStorage.removeItem(key);
     } catch {
       /* the choices still stay while this board is open */
@@ -200,27 +274,57 @@ function AdjustmentChoices({
     <>
       {items.length > 0 && (
         <ul className="project-adjustment-list">
-          {items.map((item) => (
-            <li key={item.id}>
-              <AdjustmentChoice
-                item={item}
-                dependsOn={item.kind === 'add' ? (item.dependsOn ?? []).filter((title) => !leftOut.has(title)) : []}
-                checked={ids.includes(item.id)}
-                disabled={busy || !!plan.retryIds}
-                toggle={(checked) => toggle(item.id, checked)}
-              />
-            </li>
-          ))}
+          {items.map((item) =>
+            editing.has(item.id) && !plan.retryIds && adjustmentEditableKind(item) ? (
+              <li key={item.id} className="editing">
+                <AdjustmentItemEditor
+                  items={items}
+                  item={item}
+                  version={plan.version}
+                  threads={threads}
+                  onSave={(edit, version) => onEdit(item.id, edit, version)}
+                  onClose={() => closeEditor(item.id)}
+                />
+              </li>
+            ) : (
+              <li key={item.id}>
+                <AdjustmentChoice
+                  item={item}
+                  dependsOn={item.kind === 'add' ? (item.dependsOn ?? []).filter((title) => !leftOut.has(title)) : []}
+                  checked={ids.includes(item.id)}
+                  disabled={busy || !!plan.retryIds}
+                  canEdit={!plan.retryIds && adjustmentEditableKind(item)}
+                  editButtonId={`${pencil}-${item.id}`}
+                  onEdit={() => setEdit(item.id, true)}
+                  toggle={(checked) => toggle(item.id, checked)}
+                />
+              </li>
+            ),
+          )}
         </ul>
       )}
+      {editing.size > 0 && <p className="muted small project-adjustment-note">{k.finishEditing}</p>}
       <div className="project-adjustment-actions">
         {!plan.retryIds && (
-          <button type="button" className="ghost small-button" disabled={busy} onClick={() => void discard()}>
+          <button
+            type="button"
+            className="ghost small-button"
+            disabled={busy}
+            onClick={() => {
+              setEditing(new Set());
+              void discard();
+            }}
+          >
             {plan.state === 'planning' ? t.taskGroup.plan.stop : k.discard}
           </button>
         )}
         {items.length > 0 && (
-          <button type="button" className="primary small-button" disabled={busy || !ids.length} onClick={() => void apply(ids)}>
+          <button
+            type="button"
+            className="primary small-button"
+            disabled={busy || !ids.length || editing.size > 0}
+            onClick={() => void apply(ids)}
+          >
             {plan.retryIds ? k.retryOpenings : k.apply(ids.length)}
           </button>
         )}
@@ -234,6 +338,9 @@ function AdjustmentChoice({
   dependsOn,
   checked,
   disabled,
+  canEdit,
+  editButtonId,
+  onEdit,
   toggle,
 }: {
   item: ProjectAdjustment;
@@ -241,6 +348,9 @@ function AdjustmentChoice({
   dependsOn: string[];
   checked: boolean;
   disabled: boolean;
+  canEdit: boolean;
+  editButtonId: string;
+  onEdit: () => void;
   toggle: (checked: boolean) => void;
 }) {
   const t = useT();
@@ -248,19 +358,42 @@ function AdjustmentChoice({
   const reason = useId();
   return (
     <>
-      <label className="project-adjustment-pick">
-        <input type="checkbox" checked={checked} disabled={disabled} aria-describedby={reason} onChange={(e) => toggle(e.target.checked)} />
-        <span>
-          <span className="project-adjustment-kind">{k.action[item.kind]}</span> <strong>{item.title}</strong>
-        </span>
-      </label>
+      <div className="project-adjustment-head">
+        <label className="project-adjustment-pick">
+          <input
+            type="checkbox"
+            checked={checked}
+            disabled={disabled}
+            aria-describedby={reason}
+            onChange={(e) => toggle(e.target.checked)}
+          />
+          <span>
+            <span className="project-adjustment-kind">{k.action[item.kind]}</span> <strong>{item.title}</strong>
+          </span>
+        </label>
+        {canEdit && (
+          <div className="project-adjustment-tools">
+            <button
+              id={editButtonId}
+              type="button"
+              className="icon-button"
+              aria-label={k.edit(item.title)}
+              title={k.edit(item.title)}
+              disabled={disabled}
+              onClick={onEdit}
+            >
+              <PencilIcon size={14} />
+            </button>
+          </div>
+        )}
+      </div>
       <div className="project-adjustment-detail">
         {item.kind === 'purpose' && (
           <p>
             <span className="muted">{k.previous}</span> {item.previous || t.taskGroup.noPurpose}
           </p>
         )}
-        {(item.kind === 'add' || item.kind === 'purpose') && (
+        {((item.kind === 'add' && item.purpose) || item.kind === 'purpose') && (
           <p>
             <span className="muted">{k.purpose}</span> {item.purpose}
           </p>

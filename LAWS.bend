@@ -327,6 +327,44 @@ law plan_with_reserved_chats_is_never_edited:
 law current_proposed_plan_is_edited:
   {Proj.edits_plan(True{}, True{}, False{}) == True{} : Bool}
 
+law stale_adjustment_version_is_never_edited:
+  for proposed: Bool
+  for reserved: Bool
+  for editable_kind: Bool
+  for target_current: Bool
+  {Proj.edits_adjustment(False{}, proposed, reserved, editable_kind, target_current) == False{} : Bool}
+
+law adjustment_not_proposed_is_never_edited:
+  for version: Bool
+  for reserved: Bool
+  for editable_kind: Bool
+  for target_current: Bool
+  {Proj.edits_adjustment(version, False{}, reserved, editable_kind, target_current) == False{} : Bool}
+
+law reserved_adjustment_is_never_edited:
+  for version: Bool
+  for proposed: Bool
+  for editable_kind: Bool
+  for target_current: Bool
+  {Proj.edits_adjustment(version, proposed, True{}, editable_kind, target_current) == False{} : Bool}
+
+law non_editable_adjustment_kind_is_never_edited:
+  for version: Bool
+  for proposed: Bool
+  for reserved: Bool
+  for target_current: Bool
+  {Proj.edits_adjustment(version, proposed, reserved, False{}, target_current) == False{} : Bool}
+
+law stale_adjustment_target_is_never_edited:
+  for version: Bool
+  for proposed: Bool
+  for reserved: Bool
+  for editable_kind: Bool
+  {Proj.edits_adjustment(version, proposed, reserved, editable_kind, False{}) == False{} : Bool}
+
+law current_editable_adjustment_is_edited:
+  {Proj.edits_adjustment(True{}, True{}, False{}, True{}, True{}) == True{} : Bool}
+
 law manual_processing_never_answers_a_pending_decision:
   for member: Bool
   for unread: Bool

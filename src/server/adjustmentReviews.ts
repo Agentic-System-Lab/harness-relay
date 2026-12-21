@@ -4,7 +4,14 @@ import type { Conversation, PlannedThread, ProjectAdjustment, ProjectAdjustmentP
 import { HttpError } from './errors';
 import { t } from './i18n';
 import type { LeadDrafts } from './leadDrafts';
-import { ADJUSTMENT_COOLDOWN, adjustmentTarget, shouldTriggerQuiescenceReview } from './projectAdjustments';
+import {
+  ADJUSTMENT_COOLDOWN,
+  adjustmentEditable,
+  adjustmentTarget,
+  editAdjustmentItem,
+  shouldTriggerQuiescenceReview,
+  type AdjustmentItemEdit,
+} from './projectAdjustments';
 import type { Store } from './store';
 
 /** A newly proposed batch of project task adjustments, for push notifications. */
@@ -176,6 +183,39 @@ export class AdjustmentReviews {
     this.cancel(id);
     this.store.setAdjustments(id, null);
     this.store.readNotifications({ groupId: id });
+  }
+
+  /**
+   * Edits one proposed adjustment (`add`, `purpose`, or `message`) by hand on the exact `version` the user saw,
+   * before any selection is reserved (`adjustmentEditable()`) and only while that item's target still matches the
+   * reviewed snapshot (`adjustmentTarget()`). Rotates `version` (keeping `at` and item IDs) so stale tabs cannot
+   * apply or overwrite it.
+   */
+  edit(id: string, version: string, itemId: string, edit: AdjustmentItemEdit): void {
+    this.ensureAvailable(id);
+    if (this.active(id)) throw new HttpError(409, t().projectPlanStarting);
+    const board = this.store.adjustmentBoard(id);
+    if (!board) throw new HttpError(404, t().groupNotFound);
+    const current = this.store.storedAdjustments(id);
+    if (!current || !adjustmentEditable(current, version)) {
+      throw new HttpError(409, t().projectAdjustmentPlanChanged, 'adjustment-plan-changed');
+    }
+    const old = current.items?.find((item) => item.id === itemId);
+    if (!old || old.kind === 'reopen') throw new HttpError(400, t().invalidField('itemId'));
+    if (adjustmentTarget(board, old) !== current.targets?.[old.id]) {
+      throw new HttpError(409, t().projectAdjustmentTargetChanged(old.title), 'adjustment-target-changed');
+    }
+    const result = editAdjustmentItem(current.items ?? [], itemId, edit, board);
+    if (typeof result === 'string') {
+      const title = (edit.title ?? '').replace(/\s+/g, ' ').trim();
+      if (result === 'titleInPlan') throw new HttpError(409, t().projectAdjustmentTitleInPlan(title));
+      if (result === 'titleInProject') throw new HttpError(409, t().projectAdjustmentTitleTaken(title));
+      throw new HttpError(400, t().invalidField(result === 'kind' ? 'itemId' : result));
+    }
+    if (!Array.isArray(result)) throw new HttpError(400, t().projectAdjustmentMentionTooLong(result.tooLong));
+    const updated = result.find((item) => item.id === old.id)!;
+    const targets = old.kind === 'add' ? { ...current.targets!, [old.id]: adjustmentTarget(board, updated) } : current.targets;
+    this.store.setAdjustments(id, { ...current, items: result, targets, version: randomUUID(), error: undefined });
   }
 
   async apply(id: string, version: string, ids: string[]): Promise<string[]> {

@@ -1,0 +1,199 @@
+import { describe, expect, it } from 'vitest';
+import {
+  addDepId,
+  adjustmentDependsGraph,
+  adjustmentDependsTasks,
+  adjustmentDependsTitles,
+  adjustmentDraft,
+  adjustmentEditableKind,
+  adjustmentMentionTooLong,
+  adjustmentMentioning,
+  adjustmentProposalId,
+  adjustmentTitleProblem,
+  rebaseAdjustmentDraft,
+  sameAdjustmentDraft,
+  sameAdjustmentItem,
+  threadDepId,
+} from '../src/web/adjustmentEdit';
+import { PROJECT_PLAN_LIMITS, TASK_LIMITS, type ProjectAdjustment } from '../src/shared/types';
+
+const threads = [
+  { id: 't1', title: 'Write summary' },
+  { id: 't2', title: 'Clarify scope', role: 'discovery' as const },
+];
+
+const items: ProjectAdjustment[] = [
+  {
+    id: 'a1',
+    kind: 'add',
+    title: 'API',
+    purpose: 'Build the API',
+    message: 'Implement the API endpoints.',
+    dependsOn: ['Write summary'],
+    reason: 'Backend needed',
+  },
+  {
+    id: 'a2',
+    kind: 'add',
+    title: 'API docs',
+    purpose: 'Document API',
+    message: 'Wait for API, then write API docs.',
+    dependsOn: ['API'],
+    reason: 'Docs needed',
+  },
+  {
+    id: 'p1',
+    kind: 'purpose',
+    threadId: 't1',
+    title: 'Write summary',
+    previous: 'Old remit',
+    purpose: 'Summarize API output',
+    reason: 'Scope changed',
+  },
+  {
+    id: 'm1',
+    kind: 'message',
+    threadId: 't1',
+    title: 'Write summary',
+    message: 'Check API before finalizing.',
+    reason: 'Task stalled',
+  },
+  {
+    id: 'r1',
+    kind: 'reopen',
+    cardId: 'c1',
+    title: 'Verify launch',
+    reason: 'Regression found',
+  },
+];
+
+describe('project adjustment editing helpers', () => {
+  it('identifies editable adjustment kinds and stable proposal IDs across version rotations', () => {
+    expect(items.map((item) => adjustmentEditableKind(item))).toEqual([true, true, true, true, false]);
+    const idA = adjustmentProposalId({ at: 1000, items });
+    const idB = adjustmentProposalId({ at: 1000, items: items.map((i) => ({ ...i })) });
+    const idNew = adjustmentProposalId({
+      at: 1000,
+      items: items.map((i) => ({ ...i, id: `${i.id}-new` })),
+    });
+    expect(idA).toBe(idB);
+    expect(idA).not.toBe(idNew);
+  });
+
+  it('builds dependency tasks and graph combining existing execution threads and proposed adds (excluding discovery)', () => {
+    expect(adjustmentDependsTasks(items, threads)).toEqual([
+      { id: threadDepId('t1'), title: 'Write summary' },
+      { id: addDepId('a1'), title: 'API' },
+      { id: addDepId('a2'), title: 'API docs' },
+    ]);
+    const graph = adjustmentDependsGraph(items, threads);
+    expect(graph.get(threadDepId('t1'))).toEqual([]);
+    expect(graph.get(addDepId('a1'))).toEqual([threadDepId('t1')]);
+    expect(graph.get(addDepId('a2'))).toEqual([addDepId('a1')]);
+    expect(graph.has(threadDepId('t2'))).toBe(false);
+    expect(adjustmentDependsTitles(items, threads, [addDepId('a1'), threadDepId('t1')])).toEqual(['Write summary', 'API']);
+  });
+
+  it('detects title collisions with other adds and existing project tasks, ignoring unchanged titles', () => {
+    expect(adjustmentTitleProblem(items, 'a1', 'api   docs', threads)).toBe('inPlan');
+    expect(adjustmentTitleProblem(items, 'a1', 'WRITE SUMMARY', threads)).toBe('inProject');
+    expect(adjustmentTitleProblem(items, 'a1', 'clarify scope', threads)).toBe('inProject');
+    expect(adjustmentTitleProblem(items, 'a1', 'API', threads)).toBeUndefined();
+    expect(adjustmentTitleProblem(items, 'a1', 'Backend API', threads)).toBeUndefined();
+    expect(adjustmentTitleProblem(items, 'a1', '   ', threads)).toBeUndefined();
+  });
+
+  it('counts title mentions across other add, purpose, and message suggestions and catches length overflow', () => {
+    expect(adjustmentMentioning(items, 'a1', threads)).toBe(3);
+    expect(adjustmentMentioning(items, 'p1', threads)).toBe(0);
+    const nearLimit: ProjectAdjustment[] = [
+      items[0]!,
+      {
+        id: 'm-long',
+        kind: 'message',
+        threadId: 't1',
+        title: 'Write summary',
+        message: `${'x'.repeat(TASK_LIMITS.messageChars - 6)} API!`,
+        reason: 'Near limit',
+      },
+    ];
+    expect(adjustmentMentionTooLong(nearLimit, 'a1', 'Backend service', threads)).toBe('Write summary');
+    expect(adjustmentMentionTooLong(nearLimit, 'a1', 'App', threads)).toBeUndefined();
+
+    const nearAddPurposeLimit: ProjectAdjustment[] = [
+      items[0]!,
+      {
+        id: 'a-long',
+        kind: 'add',
+        title: 'Docs',
+        purpose: `${'p'.repeat(TASK_LIMITS.purposeChars - 4)} API`,
+        message: 'Short',
+        reason: 'Near purpose limit',
+      },
+    ];
+    expect(adjustmentMentionTooLong(nearAddPurposeLimit, 'a1', 'Backend API', threads)).toBe('Docs');
+
+    const nearAddMsgLimit: ProjectAdjustment[] = [
+      items[0]!,
+      {
+        id: 'a-long-msg',
+        kind: 'add',
+        title: 'QA',
+        purpose: 'Test',
+        message: `${'m'.repeat(PROJECT_PLAN_LIMITS.message - 4)} API`,
+        reason: 'Near message limit',
+      },
+    ];
+    expect(adjustmentMentionTooLong(nearAddMsgLimit, 'a1', 'Backend API', threads)).toBe('QA');
+  });
+
+  it('extracts drafts, detects no-op edits, and rebases untouched fields cleanly', () => {
+    const base = adjustmentDraft(items, 'a1', threads);
+    expect(base).toEqual({
+      title: 'API',
+      purpose: 'Build the API',
+      message: 'Implement the API endpoints.',
+      depends: [threadDepId('t1')],
+    });
+    expect(sameAdjustmentDraft(base, { ...base })).toBe(true);
+    expect(
+      sameAdjustmentItem(items[0]!, {
+        title: 'API',
+        purpose: 'Build the API',
+        message: 'Implement the API endpoints.',
+        dependsOn: ['write  summary'],
+      }),
+    ).toBe(true);
+    expect(sameAdjustmentItem(items[2]!, { purpose: 'Summarize API output' })).toBe(true);
+    expect(sameAdjustmentItem(items[2]!, { purpose: 'Different' })).toBe(false);
+    expect(sameAdjustmentItem(items[3]!, { message: 'Check API before finalizing.' })).toBe(true);
+    expect(sameAdjustmentItem(items[3]!, { message: 'Updated nudge' })).toBe(false);
+
+    const next = { ...base, purpose: 'Server updated purpose', message: 'Server updated message', depends: [] };
+    const userDraft = { ...base, message: 'User typed message' };
+    const rebased = rebaseAdjustmentDraft(base, next, userDraft);
+    expect(rebased.changed).toBe(true);
+    expect(rebased.draft).toEqual({
+      title: 'API',
+      purpose: 'Server updated purpose',
+      message: 'User typed message',
+      depends: [],
+    });
+
+    // User-modified depends stays preserved while untouched fields merge; unchanged server item reports changed: false.
+    const userChangedDeps = { ...base, depends: [addDepId('a2')] };
+    expect(rebaseAdjustmentDraft(base, next, userChangedDeps).draft.depends).toEqual([addDepId('a2')]);
+    expect(rebaseAdjustmentDraft(base, { ...base }, userDraft)).toEqual({ draft: userDraft, changed: false });
+  });
+
+  it('respects word boundaries and longer sibling titles for English and CJK mentions', () => {
+    const guarded: ProjectAdjustment[] = [
+      { id: 'a1', kind: 'add', title: 'API', purpose: '', message: 'Build API', reason: 'r' },
+      { id: 'a2', kind: 'add', title: 'API docs', purpose: 'Write API docs', message: 'Check APIs and API docs.', reason: 'r' },
+      { id: 'z1', kind: 'add', title: '前端', purpose: '', message: '做前端', reason: 'r' },
+      { id: 'z2', kind: 'add', title: '前端測試', purpose: '跑前端測試', message: '完成前端後再跑前端測試', reason: 'r' },
+    ];
+    expect(adjustmentMentioning(guarded, 'a1', [])).toBe(0);
+    expect(adjustmentMentioning(guarded, 'z1', [])).toBe(1);
+  });
+});

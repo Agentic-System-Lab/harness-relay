@@ -193,6 +193,7 @@ import { normalizeProjectStart, projectStartOptions } from '../src/web/taskGroup
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
 import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
 import {
+  adjustmentEditable,
   adjustmentTarget,
   canTargetAdjustmentMessage,
   quiescenceHasSignal,
@@ -631,6 +632,113 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             expect(kept.threads![0]!.title).toBe(edits ? 'Draft' : 'Write');
             // Changed, it is another version: a page that saw the old one starts nothing.
             expect(kept.version !== 'v1').toBe(edits);
+          }
+        }
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cross-checks project adjustment editing against version, state, reservation, kind, and target freshness', async () => {
+    const projects = await load('projects');
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const orchestrator = new Orchestrator(store, new Hub(), new SettingsStore(db));
+      for (const currentVersion of [true, false]) {
+        for (const state of ['proposed', 'planning', 'applying', 'failed'] as const) {
+          for (const reserved of [false, true]) {
+            for (const kind of ['add', 'purpose', 'message', 'reopen'] as const) {
+              for (const targetCurrent of [true, false]) {
+                const group = ['adj', currentVersion, state, reserved, kind, targetCurrent].join('-');
+                store.createGroup({ id: group, name: group });
+                store.setTaskGroup(group, true, 'Deliver report', 1);
+                const conv = {
+                  id: `${group}-chat`,
+                  title: 'Summary',
+                  createdAt: 1,
+                  updatedAt: 1,
+                  agents: [],
+                  settings: { mode: 'relay' as const, rounds: 1, maxHops: 5, permission: 'read-only' as const, cwd: tmpdir() },
+                  messages: [],
+                  agentState: {},
+                  worktrees: {},
+                };
+                store.create(conv);
+                store.moveToGroup(conv.id, group);
+                store.setTaskPurpose(conv.id, 'Original remit', 'user');
+                const card = store.addTaskCard(group, {
+                  title: 'Done card',
+                  status: 'done',
+                  threadId: conv.id,
+                  author: { kind: 'user' },
+                })!;
+                const item =
+                  kind === 'add'
+                    ? { id: 'i1', kind: 'add' as const, title: 'New task', purpose: 'Own it', message: 'Start', reason: 'Need it' }
+                    : kind === 'purpose'
+                      ? {
+                          id: 'i1',
+                          kind: 'purpose' as const,
+                          threadId: conv.id,
+                          title: conv.title,
+                          previous: 'Original remit',
+                          purpose: 'Proposed remit',
+                          reason: 'Clarify',
+                        }
+                      : kind === 'message'
+                        ? {
+                            id: 'i1',
+                            kind: 'message' as const,
+                            threadId: conv.id,
+                            title: conv.title,
+                            message: 'Please continue',
+                            reason: 'Stalled',
+                          }
+                        : { id: 'i1', kind: 'reopen' as const, cardId: card.id, title: card.title, reason: 'Reopen' };
+                const board = store.adjustmentBoard(group)!;
+                const targets = targetCurrent
+                  ? { [item.id]: adjustmentTarget(board, item) }
+                  : kind === 'add' && currentVersion && state === 'proposed' && !reserved
+                    ? undefined
+                    : { [item.id]: 'stale-digest' };
+                const plan = {
+                  version: 'v1',
+                  state,
+                  at: 1,
+                  items: [item],
+                  targets,
+                  ...(reserved ? { launch: { selected: [item.id], ids: [] } } : {}),
+                };
+                store.setAdjustments(group, plan);
+                const version = currentVersion ? 'v1' : 'old';
+                const editableKind = kind !== 'reopen';
+                const expected = projects.edits_adjustment!(currentVersion, state === 'proposed', reserved, editableKind, targetCurrent);
+                expect(adjustmentEditable(plan, version)).toBe(currentVersion && state === 'proposed' && !reserved);
+                const payload =
+                  kind === 'add'
+                    ? { title: 'Edited task', purpose: 'Edited', message: 'Edited start', dependsOn: [] }
+                    : kind === 'purpose'
+                      ? { purpose: 'Edited remit' }
+                      : kind === 'message'
+                        ? { message: 'Edited nudge' }
+                        : { title: 'Nope' };
+                const runEdit = () => orchestrator.adjustments.edit(group, version, item.id, payload);
+                if (expected) runEdit();
+                else expect(runEdit).toThrow();
+                const kept = store.storedAdjustments(group)!;
+                expect(kept.version !== 'v1').toBe(expected);
+                expect(kept.at).toBe(1);
+                if (expected) {
+                  if (kind === 'add') expect(kept.items![0]).toMatchObject({ title: 'Edited task', message: 'Edited start' });
+                  if (kind === 'purpose') expect(kept.items![0]).toMatchObject({ purpose: 'Edited remit' });
+                  if (kind === 'message') expect(kept.items![0]).toMatchObject({ message: 'Edited nudge' });
+                } else {
+                  expect(kept.items![0]).toEqual(item);
+                }
+              }
+            }
           }
         }
       }

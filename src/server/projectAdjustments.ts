@@ -4,10 +4,11 @@ import {
   PROJECT_PLAN_LIMITS,
   TASK_LIMITS,
   type ProjectAdjustment,
+  type ProjectAdjustmentPlan,
   type TaskBoard,
   type TaskLink,
 } from '../shared/types';
-import { keptDepends } from '../shared/taskDepends';
+import { dependsProblem, keptDepends, renameTitleMentions } from '../shared/taskDepends';
 import { dependsTitles, projectTitleKey, type ThreadExcerptMessage } from './projectPlan';
 import { strictObject } from './planner';
 
@@ -60,7 +61,7 @@ export const ADJUSTMENT_BIDIRECTIONAL_LIMIT = 10;
 /** Maximum open `expect-reply` waits included in the lead's adjustment context. */
 export const ADJUSTMENT_REPLY_WAITS_LIMIT = 20;
 /** A chat's title is at most this long (`PATCH /api/conversations/:id` cuts it), whole in the lead's context. */
-const CHAT_TITLE_CHARS = 200;
+export const CHAT_TITLE_CHARS = 200;
 
 /** Summary of two project threads exchanging named messages in both directions. */
 export interface BidirectionalTaskLink {
@@ -367,4 +368,159 @@ export function adjustmentTarget(board: AdjustmentBoard, item: ProjectAdjustment
               .filter((th) => th.id === item.threadId)
               .map(({ id, title, purpose, purposeBy }) => ({ id, title, purpose, purposeBy }));
   return digest([board.name, board.goal, board.since, target]);
+}
+
+/**
+ * Whether a proposed project adjustment plan may be edited by hand (`edits_adjustment` in `bend/projects.bend`):
+ * only while it is proposed, none of its items has been reserved/applied (`!plan.launch && !plan.retryIds`), and
+ * it is still the version the user saw.
+ */
+export function adjustmentEditable(plan: (ProjectAdjustmentPlan & { launch?: unknown }) | undefined, version: string): boolean {
+  return plan !== undefined && plan.state === 'proposed' && !plan.launch && !plan.retryIds && plan.version === version;
+}
+
+/** A user's edit to one proposed adjustment (`add`, `purpose`, or `message`). */
+export interface AdjustmentItemEdit {
+  title?: string;
+  purpose?: string;
+  message?: string;
+  dependsOn?: readonly string[];
+  renameMentions?: boolean;
+}
+
+/**
+ * Why an adjustment item's edit is refused: `itemId`, not found; `kind`, not editable (`reopen`); `title`, `purpose`,
+ * or `message`, missing/empty/too long; `titleInPlan`, another `add` suggestion has that title; `titleInProject`, an
+ * existing task in the project has that title; `dependsOn`, unknown/discovery task, too many, or a loop.
+ */
+export type AdjustmentEditProblem = 'itemId' | 'kind' | 'title' | 'purpose' | 'message' | 'titleInPlan' | 'titleInProject' | 'dependsOn';
+
+/** Refused because carrying a renamed `add` title into another suggestion would exceed its length limit. */
+export interface AdjustmentEditTooLong {
+  tooLong: string;
+}
+
+const collapseSpaces = (value: string) => value.replace(/\s+/g, ' ').trim();
+
+/**
+ * Applies a manual edit to one item of a proposed adjustment batch (`add`, `purpose`, or `message`).
+ * Validates titles, lengths, uniqueness, and dependencies against both the other proposed `add` items and the
+ * project's current execution tasks (`role !== 'discovery'`). When an `add` item is renamed, other `add` items that
+ * depend on it update their `dependsOn` to the new title, and with `renameMentions`, references in other suggestions'
+ * editable text follow (refused rather than truncated if any would exceed its length limit).
+ */
+export function editAdjustmentItem(
+  items: readonly ProjectAdjustment[],
+  itemId: string,
+  edit: AdjustmentItemEdit,
+  board: Pick<AdjustmentBoard, 'threads'>,
+): ProjectAdjustment[] | AdjustmentEditProblem | AdjustmentEditTooLong {
+  const index = items.findIndex((item) => item.id === itemId);
+  if (index < 0) return 'itemId';
+  const old = items[index]!;
+  if (old.kind === 'reopen') return 'kind';
+
+  if (old.kind === 'purpose') {
+    if (typeof edit.purpose !== 'string') return 'purpose';
+    const purpose = collapseSpaces(edit.purpose);
+    if (!purpose || [...purpose].length > TASK_LIMITS.purposeChars) return 'purpose';
+    return items.map((item, i) => (i === index ? { ...old, purpose } : item));
+  }
+
+  if (old.kind === 'message') {
+    if (typeof edit.message !== 'string') return 'message';
+    const message = edit.message.trim();
+    if (!message || [...message].length > TASK_LIMITS.messageChars) return 'message';
+    return items.map((item, i) => (i === index ? { ...old, message } : item));
+  }
+
+  // `old.kind === 'add'`
+  if (typeof edit.title !== 'string') return 'title';
+  if (edit.purpose !== undefined && typeof edit.purpose !== 'string') return 'purpose';
+  if (typeof edit.message !== 'string') return 'message';
+  const title = collapseSpaces(edit.title);
+  const purpose = collapseSpaces(edit.purpose ?? '');
+  const message = edit.message.trim();
+  if (!title || [...title].length > PROJECT_PLAN_LIMITS.title) return 'title';
+  if ([...purpose].length > TASK_LIMITS.purposeChars) return 'purpose';
+  if (!message || [...message].length > PROJECT_PLAN_LIMITS.message) return 'message';
+
+  const key = projectTitleKey(title);
+  const oldKey = projectTitleKey(old.title);
+  if (items.some((item, i) => i !== index && item.kind === 'add' && projectTitleKey(item.title) === key)) return 'titleInPlan';
+  if (key !== oldKey && board.threads.some((th) => projectTitleKey(th.title) === key)) return 'titleInProject';
+
+  const execThreads = board.threads.filter((th) => th.role !== 'discovery');
+  const keys = new Set<string>(execThreads.map((th) => projectTitleKey(th.title)));
+  const byKey = new Map<string, string>(execThreads.map((th) => [projectTitleKey(th.title), th.title]));
+  for (const [i, item] of items.entries()) {
+    if (item.kind !== 'add') continue;
+    const itemKey = i === index ? key : projectTitleKey(item.title);
+    keys.add(itemKey);
+    byKey.set(itemKey, i === index ? title : item.title);
+  }
+  const renamedKey = (name: string) => (projectTitleKey(name) === oldKey ? key : projectTitleKey(name));
+  const graph = new Map<string, string[]>(execThreads.map((th) => [projectTitleKey(th.title), []]));
+  for (const [i, item] of items.entries()) {
+    if (item.kind !== 'add') continue;
+    const itemKey = i === index ? key : projectTitleKey(item.title);
+    graph.set(itemKey, (item.dependsOn ?? []).map(renamedKey));
+  }
+  const on = [...new Set((edit.dependsOn ?? []).map((name) => projectTitleKey(collapseSpaces(name))))];
+  if (dependsProblem(keys, graph, key, on)) return 'dependsOn';
+
+  const follow = edit.renameMentions === true && title !== old.title;
+  const others = [
+    ...items.filter((item, i) => i !== index && item.kind === 'add').map((item) => item.title),
+    ...board.threads.map((th) => th.title),
+  ];
+  const mention = (text: string) => (follow ? renameTitleMentions(text, old.title, title, others) : text);
+
+  const next = items.map((item, i): ProjectAdjustment => {
+    if (i === index) {
+      const { dependsOn: _, ...rest } = old;
+      return {
+        ...rest,
+        title,
+        purpose,
+        message,
+        ...(on.length ? { dependsOn: on.map((k) => byKey.get(k)!) } : {}),
+      };
+    }
+    if (item.kind === 'add') {
+      const dependsOn = (item.dependsOn ?? []).map((name) => (projectTitleKey(name) === oldKey ? title : name));
+      const { dependsOn: _, ...rest } = item;
+      return {
+        ...rest,
+        purpose: mention(item.purpose),
+        message: mention(item.message),
+        ...(dependsOn.length ? { dependsOn } : {}),
+      };
+    }
+    if (item.kind === 'purpose') {
+      return { ...item, purpose: mention(item.purpose) };
+    }
+    if (item.kind === 'message') {
+      return { ...item, message: mention(item.message) };
+    }
+    return item;
+  });
+
+  const grew = (now: string, was: string, max: number) => now !== was && [...now].length > max;
+  const long = next.find((item, i) => {
+    if (i === index) return false;
+    const prev = items[i]!;
+    if (item.kind === 'add' && prev.kind === 'add') {
+      return grew(item.message, prev.message, PROJECT_PLAN_LIMITS.message) || grew(item.purpose, prev.purpose, TASK_LIMITS.purposeChars);
+    }
+    if (item.kind === 'purpose' && prev.kind === 'purpose') {
+      return grew(item.purpose, prev.purpose, TASK_LIMITS.purposeChars);
+    }
+    if (item.kind === 'message' && prev.kind === 'message') {
+      return grew(item.message, prev.message, TASK_LIMITS.messageChars);
+    }
+    return false;
+  });
+  if (long) return { tooLong: long.title };
+  return next;
 }

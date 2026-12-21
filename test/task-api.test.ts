@@ -1409,4 +1409,127 @@ describe('task groups API', () => {
     await orchestrator.adjustments.settled();
     expect(draft).toHaveBeenCalledWith(expect.objectContaining({ groupId: group.id }), '', expect.any(AbortSignal), true);
   });
+
+  it('edits proposed project adjustments via PUT /api/groups/:id/task/adjustments/:itemId and enforces validation', async () => {
+    const group = await taskGroup();
+    const chat = await json<Conversation>(
+      await send('POST', '/api/conversations', {
+        title: 'Summary',
+        groupId: group.id,
+        agents: [{ name: 'Alice', provider: 'claude' }],
+        settings: { cwd: root },
+      }),
+    );
+    const card = await json<{ id: string }>(
+      await send('POST', `/api/groups/${group.id}/task/cards`, { title: 'Collect notes', status: 'done' }),
+    );
+    const addItem = {
+      id: 'adj-add',
+      kind: 'add' as const,
+      title: 'Draft notes',
+      purpose: 'Draft',
+      message: 'Draft the release notes.',
+      reason: 'Missing task',
+    };
+    const purposeItem = {
+      id: 'adj-purpose',
+      kind: 'purpose' as const,
+      threadId: chat.id,
+      title: chat.title,
+      previous: '',
+      purpose: 'Summarize everything',
+      reason: 'Clarify remit',
+    };
+    const messageItem = {
+      id: 'adj-msg',
+      kind: 'message' as const,
+      threadId: chat.id,
+      title: chat.title,
+      message: 'Continue the summary.',
+      reason: 'Idle task',
+    };
+    const reopenItem = {
+      id: 'adj-reopen',
+      kind: 'reopen' as const,
+      cardId: card.id,
+      title: 'Collect notes',
+      reason: 'Needs rework',
+    };
+    const items = [addItem, purposeItem, messageItem, reopenItem];
+    const board = store.adjustmentBoard(group.id)!;
+    const { adjustmentTarget } = await import('../src/server/projectAdjustments');
+    const targets = Object.fromEntries(items.map((item) => [item.id, adjustmentTarget(board, item)]));
+    store.setAdjustments(group.id, { version: 'v1', state: 'proposed', at: 100, items, targets });
+
+    const put = (itemId: string, body: unknown) =>
+      send('PUT', `/api/groups/${group.id}/task/adjustments/${encodeURIComponent(itemId)}`, body);
+
+    // Invalid body shapes / limits.
+    await json(await put('adj-add', { version: '', title: 'X', message: 'Y' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 123, message: 'Y' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', purpose: 123, message: 'Y' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', message: 123 }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'a'.repeat(81), message: 'Y' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', message: 'Y', renameMentions: 'yes' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', message: 'Y', dependsOn: 'Summary' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', message: 'Y', dependsOn: Array(11).fill('Summary') }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', message: 'Y', dependsOn: ['bad'.repeat(100)] }), 400);
+    await json(await put('adj-purpose', { version: 'v1', purpose: '   ' }), 400);
+    await json(await put('adj-msg', { version: 'v1', message: '   ' }), 400);
+    await json(await put('adj-reopen', { version: 'v1', title: 'X' }), 400);
+    await json(await send('PUT', '/api/groups/missing-group/task/adjustments/adj-add', { version: 'v1', title: 'X', message: 'Y' }), 404);
+
+    // Valid emoji title at exact 80 code points is accepted.
+    const emojiTitle = `${'🚀'.repeat(40)}${'a'.repeat(40)}`;
+    const afterAdd = await json<TaskBoard>(
+      await put('adj-add', { version: 'v1', title: emojiTitle, purpose: 'Own notes', message: 'Write them.', dependsOn: ['Summary'] }),
+    );
+    expect(afterAdd.adjustmentPlan!.version).not.toBe('v1');
+    expect(afterAdd.adjustmentPlan!.items![0]).toMatchObject({
+      title: emojiTitle,
+      purpose: 'Own notes',
+      message: 'Write them.',
+      dependsOn: ['Summary'],
+    });
+    const v2 = afterAdd.adjustmentPlan!.version;
+
+    // Stale version rejected with 409.
+    await json(await put('adj-purpose', { version: 'v1', purpose: 'Stale' }), 409);
+
+    // Edit purpose and message.
+    const afterPurpose = await json<TaskBoard>(await put('adj-purpose', { version: v2, purpose: 'Own final summary' }));
+    expect(afterPurpose.adjustmentPlan!.items![1]).toMatchObject({ purpose: 'Own final summary' });
+    const v3 = afterPurpose.adjustmentPlan!.version;
+    const afterMsg = await json<TaskBoard>(await put('adj-msg', { version: v3, message: 'Please finish the summary.' }));
+    expect(afterMsg.adjustmentPlan!.items![2]).toMatchObject({ message: 'Please finish the summary.' });
+    const v4 = afterMsg.adjustmentPlan!.version;
+
+    // Mention expansion exceeding limit returns 400.
+    const cur = store.storedAdjustments(group.id)!;
+    store.setAdjustments(group.id, {
+      ...cur,
+      items: [{ ...addItem, title: 'API' }, cur.items![1]!, { ...messageItem, message: `${'x'.repeat(3993)} API` }, reopenItem],
+      targets: { ...cur.targets!, [addItem.id]: adjustmentTarget(store.adjustmentBoard(group.id)!, { ...addItem, title: 'API' }) },
+    });
+    await json(
+      await put('adj-add', {
+        version: v4,
+        title: 'Backend platform service',
+        purpose: 'Draft',
+        message: 'Write them.',
+        dependsOn: [],
+        renameMentions: true,
+      }),
+      400,
+    );
+
+    // Stale target returns 409 adjustment-target-changed.
+    store.setTaskPurpose(chat.id, 'Changed elsewhere', 'user');
+    const stale = await json<{ code?: string }>(await put('adj-purpose', { version: v4, purpose: 'Will fail' }), 409);
+    expect(stale.code).toBe('adjustment-target-changed');
+
+    // Plain group rejected.
+    const plain = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Plain' }));
+    await json(await send('PUT', `/api/groups/${plain.id}/task/adjustments/adj-add`, { version: 'v1', title: 'X', message: 'Y' }), 409);
+  });
 });

@@ -211,6 +211,23 @@ def edits_plan(current_version: Bool, proposed: Bool, reserved: Bool) -> Bool:
     case True{} True{}:
       Bool.not(reserved)
 
+# The user edits a proposed project adjustment by hand only on the version the page shows,
+# while the adjustment plan is proposed, none of its items is reserved (applying/retrying),
+# the item's kind is editable (`add`/`purpose`/`message`, never `reopen`), and its target
+# still matches the reviewed board snapshot (so editing can never launder a stale proposal).
+def edits_adjustment(
+  current_version: Bool,
+  proposed: Bool,
+  reserved: Bool,
+  editable_kind: Bool,
+  target_current: Bool
+) -> Bool:
+  match current_version proposed reserved editable_kind:
+    case True{} True{} False{} True{}:
+      target_current
+    case _ _ _ _:
+      False{}
+
 # The manual board action can start an idle task for unread project messages.
 # A stale row cannot submit a generic reply to an outstanding user decision.
 def can_process_pending(needs_user: Bool, in_project: Bool, unread: Bool, idle: Bool) -> Bool:
