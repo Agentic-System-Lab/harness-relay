@@ -1407,47 +1407,115 @@ test.describe('projects', () => {
     await expect(loose.getByRole('heading', { name: 'Not connected yet' })).toBeVisible();
     await expect(loose.locator('.task-map-node-name')).toHaveText(['Notes']);
 
-    // Selected, a task's own lines stand out, and below the map what went each way.
+    // Selected, a task's own lines stand out, and a right-side drawer opens with its row and connections.
     await mapNode(page, 'Plan').click();
     await expect(mapNode(page, 'Plan')).toHaveAttribute('aria-pressed', 'true');
     await expect(map.locator('.task-map-line.on')).toHaveCount(2);
     await expect(map.locator('.task-map-line.off')).toHaveCount(1);
     await expect(mapNode(page, 'Notes')).toHaveClass(/\bdim\b/);
+    // Right-side drawer geometry on desktop: anchored to right edge, full height, room for scrim on the left,
+    // and its header title & Close button vertically centered within 1px.
+    const details = page.getByRole('dialog', { name: 'Task details', exact: true });
+    await expect(details).toBeVisible();
+    await expect
+      .poll(() => details.evaluate((el) => Math.abs(el.getBoundingClientRect().right - window.innerWidth)))
+      .toBeLessThanOrEqual(1);
+    const drawerGeo = await details.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const h = el.querySelector('.task-map-drawer-head h2')!.getBoundingClientRect();
+      const c = el.querySelector('.task-map-drawer-head .relay-dialog-close')!.getBoundingClientRect();
+      return {
+        right: Math.abs(r.right - window.innerWidth),
+        top: Math.abs(r.top),
+        height: Math.abs(r.height - window.innerHeight),
+        width: r.width,
+        left: r.left,
+        headAlign: Math.abs(h.top + h.height / 2 - (c.top + c.height / 2)),
+        overflowX: el.scrollWidth - el.clientWidth,
+      };
+    });
+    expect(drawerGeo.right).toBeLessThanOrEqual(1);
+    expect(drawerGeo.top).toBeLessThanOrEqual(1);
+    expect(drawerGeo.height).toBeLessThanOrEqual(1);
+    expect(drawerGeo.width).toBeLessThanOrEqual(520.5);
+    expect(drawerGeo.left).toBeGreaterThanOrEqual(47);
+    expect(drawerGeo.headAlign).toBeLessThanOrEqual(1);
+    expect(drawerGeo.overflowX).toBeLessThanOrEqual(0);
     // Its row, as the list has it: the task opens from its title, and its ⋯ has the list's actions.
-    const details = page.getByRole('region', { name: 'Plan', exact: true });
     await expect(details.getByRole('link', { name: 'Plan', exact: true })).toHaveAttribute('href', `#/c/${chats.Plan}`);
     await details.getByRole('button', { name: 'More for "Plan"' }).click();
     await expect(page.getByRole('menuitem', { name: 'Edit task purpose' })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Edit what it depends on' })).toBeVisible();
+    // Escape closes only the ⋯ menu, leaving the task details drawer open.
     await page.keyboard.press('Escape');
+    await expect(page.getByRole('menuitem', { name: 'Edit task purpose' })).toHaveCount(0);
+    await expect(details).toBeVisible();
+    // Escape inside the inline purpose editor closes only the editor, leaving the drawer open.
+    await details.getByRole('button', { name: 'More for "Plan"' }).click();
+    await page.getByRole('menuitem', { name: 'Edit task purpose' }).click();
+    await expect(details.getByRole('textbox', { name: 'Edit what "Plan" handles' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(details.getByRole('textbox', { name: 'Edit what "Plan" handles' })).toHaveCount(0);
+    await expect(details).toBeVisible();
     const sent = details.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Sent to' }) });
     const received = details.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Received from' }) });
     await expect(sent.locator('li')).toHaveText([/^Build\s*1 message, 1 card · /]);
     await expect(received.locator('li')).toHaveText([/^Research\s*1 message · /]);
-    // On to another task from there, by keyboard: the focus goes to its title there.
+    // On to another task from there, by keyboard: the drawer switches in place and focus goes to its title link.
     await sent.getByRole('button', { name: 'Build' }).focus();
     await page.keyboard.press('Enter');
     await expect(mapNode(page, 'Build')).toHaveAttribute('aria-pressed', 'true');
-    const build = page.getByRole('region', { name: 'Build', exact: true });
-    await expect(build.getByRole('link', { name: 'Build', exact: true })).toBeFocused();
+    await expect(details.getByRole('link', { name: 'Build', exact: true })).toBeFocused();
     await expect(
-      build
+      details
         .locator('.task-map-relations')
         .filter({ has: page.getByRole('heading', { name: 'Received from' }) })
         .locator('li'),
     ).toHaveCount(2);
-    // Selected again, none; so does a click between the tasks.
-    await mapNode(page, 'Build').click();
-    await expect(page.locator('.task-map-details')).toHaveText('Select a task to see its details here, and what you can do with it.');
+    // Escape closes the drawer, clears selection, and returns focus to the last selected task node (Build).
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
+    await expect(mapNode(page, 'Build')).toHaveAttribute('aria-pressed', 'false');
+    await expect(mapNode(page, 'Build')).toBeFocused();
+    // Clicking Close or clicking the dimmed scrim also closes the drawer and clears selection.
     await mapNode(page, 'Plan').click();
-    const [plan, research] = [(await box('Plan'))!, (await box('Research'))!];
-    await page.mouse.click((research.x + research.width + plan.x) / 2, plan.y + plan.height + 4);
+    await expect(details).toBeVisible();
+    await details.getByRole('button', { name: 'Close' }).click();
+    await expect(details).toHaveCount(0);
     await expect(mapNode(page, 'Plan')).toHaveAttribute('aria-pressed', 'false');
-    // The mouse on a task shows its lines too, until it leaves.
+    await mapNode(page, 'Plan').click();
+    await expect(details).toBeVisible();
+    await page.mouse.click(24, 200);
+    await expect(details).toHaveCount(0);
+    await expect(mapNode(page, 'Plan')).toHaveAttribute('aria-pressed', 'false');
+    // The mouse on a task while the drawer is closed shows its lines too, until it leaves.
     await mapNode(page, 'Plan').hover();
     await expect(map.locator('.task-map-line.on')).toHaveCount(2);
     await page.mouse.move(1, 1);
     await expect(map.locator('.task-map-line.on, .task-map-line.off')).toHaveCount(0);
+
+    // Tablet portrait (768x1024): still opens as a right-side drawer with room for the scrim on the left.
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await mapNode(page, 'Plan').click();
+    await expect(details).toBeVisible();
+    await expect
+      .poll(() => details.evaluate((el) => Math.abs(el.getBoundingClientRect().right - window.innerWidth)))
+      .toBeLessThanOrEqual(1);
+    const tabletGeo = await details.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        right: Math.abs(r.right - window.innerWidth),
+        height: Math.abs(r.height - window.innerHeight),
+        left: r.left,
+        overflowX: el.scrollWidth - el.clientWidth,
+      };
+    });
+    expect(tabletGeo.right).toBeLessThanOrEqual(1);
+    expect(tabletGeo.height).toBeLessThanOrEqual(1);
+    expect(tabletGeo.left).toBeGreaterThanOrEqual(47);
+    expect(tabletGeo.overflowX).toBeLessThanOrEqual(0);
+    await details.getByRole('button', { name: 'Close' }).click();
+    await expect(details).toHaveCount(0);
 
     // Still the map after a reload.
     await page.reload();
@@ -1490,11 +1558,37 @@ test.describe('projects', () => {
         return el.scrollLeft;
       }),
     ).toBe(end);
-    // Out of the box's sight, a task selected from another's details scrolls into it: the map's box alone.
+    // On a phone width (360px): opens as a bottom-up sheet growing from the bottom, with rounded top corners.
     await view.evaluate((el) => el.scrollTo({ left: 0, behavior: 'instant' }));
     await mapNode(page, 'Research').click();
-    await page
-      .getByRole('region', { name: 'Research', exact: true })
+    await expect(details).toBeVisible();
+    await expect
+      .poll(() => details.evaluate((el) => Math.abs(el.getBoundingClientRect().bottom - window.innerHeight)))
+      .toBeLessThanOrEqual(1);
+    const sheetGeo = await details.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const s = getComputedStyle(el);
+      return {
+        left: Math.abs(r.left),
+        width: Math.abs(r.width - window.innerWidth),
+        bottom: Math.abs(r.bottom - window.innerHeight),
+        top: r.top,
+        radiusTopLeft: s.borderTopLeftRadius,
+        radiusTopRight: s.borderTopRightRadius,
+        radiusBottomLeft: s.borderBottomLeftRadius,
+        overflowX: el.scrollWidth - el.clientWidth,
+      };
+    });
+    expect(sheetGeo.left).toBeLessThanOrEqual(1);
+    expect(sheetGeo.width).toBeLessThanOrEqual(1);
+    expect(sheetGeo.bottom).toBeLessThanOrEqual(1);
+    expect(sheetGeo.top).toBeGreaterThanOrEqual(48);
+    expect(sheetGeo.radiusTopLeft).toBe('14px');
+    expect(sheetGeo.radiusTopRight).toBe('14px');
+    expect(sheetGeo.radiusBottomLeft).toBe('0px');
+    expect(sheetGeo.overflowX).toBeLessThanOrEqual(0);
+    // Out of the box's sight, a task selected from another's details scrolls into it: the map's box alone.
+    await details
       .locator('.task-map-relations')
       .filter({ has: page.getByRole('heading', { name: 'Sent to' }) })
       .getByRole('button', { name: 'Build' })
@@ -1503,8 +1597,10 @@ test.describe('projects', () => {
     await expect.poll(() => shownWhole(page, 'Build')).toBe(true);
     await expect(page.locator('.task-map-more.left')).toHaveCount(1);
     await expect(page.locator('.task-map-more.right')).toHaveCount(0);
+    await details.getByRole('button', { name: 'Close' }).click();
+    await expect(details).toHaveCount(0);
     // Clicked with the mouse where it shows, a task partly past the box's side scrolls into it whole as well, the page
-    // staying where it is (under the pointer, it keeps its own lines).
+    // staying where it is and its lines highlighted behind the sheet.
     await view.evaluate((el) => el.scrollTo({ left: 0, behavior: 'instant' }));
     await view.scrollIntoViewIfNeeded();
     expect(await shownWhole(page, 'Plan')).toBe(false);
@@ -1512,10 +1608,13 @@ test.describe('projects', () => {
     const [part, shown] = [await box('Plan'), (await view.boundingBox())!];
     await page.mouse.click((part.x + shown.x + shown.width) / 2, part.y + part.height / 2);
     await expect(mapNode(page, 'Plan')).toHaveAttribute('aria-pressed', 'true');
+    await expect(details).toBeVisible();
     await expect.poll(() => shownWhole(page, 'Plan')).toBe(true);
     await expect(map.locator('.task-map-line.on')).toHaveCount(2);
     expect(await page.locator('.task-page').evaluate((el) => el.scrollTop)).toBe(pageAt);
     expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await details.getByRole('button', { name: 'Close' }).click();
+    await expect(details).toHaveCount(0);
     await views.getByRole('radio', { name: 'List' }).click();
     await expect(page.locator('.task-thread')).toHaveCount(4);
     await expect(map).toHaveCount(0);
@@ -1555,15 +1654,18 @@ test.describe('projects', () => {
     expect(await scroller.evaluate((el) => el.scrollTop)).toBe(pageAt);
     await view.evaluate((el) => el.scrollTo({ top: 0 }));
     await expect(page.locator('.task-map-more.top')).toHaveCount(0);
-    // Clicked with the mouse, a task is selected where it is: the page does not move to its details below, which
-    // would leave the pointer on another task and show that one's lines instead.
+    // Clicked with the mouse, a task opens its details drawer and highlights its line without scrolling the page.
+    const details = page.getByRole('dialog', { name: 'Task details', exact: true });
     await mapNode(page, 'Part 1').click();
+    await expect(details).toBeVisible();
     await expect(mapNode(page, 'Part 1')).toHaveAttribute('aria-pressed', 'true');
     await expect(map.locator('.task-map-line.on')).toHaveCount(1);
     await expect(mapNode(page, 'Part 1')).not.toHaveClass(/\bdim\b/);
     expect(await scroller.evaluate((el) => el.scrollTop)).toBe(pageAt);
-    // A task cut by the box's bottom, clicked just above that edge: the box scrolls it into sight, by more than the gap
-    // to the next task, which comes under the pointer; the clicked task keeps its lines until the mouse itself moves.
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
+    // A task cut by the box's bottom, clicked just above that edge: the box scrolls it into sight whole and opens its
+    // drawer, keeping it highlighted even though the next task scrolled under the pointer's old coordinates.
     const cutAtBottom = () =>
       view.evaluate((el) => {
         const nodes = [...el.querySelectorAll<HTMLElement>('.task-map-node')];
@@ -1576,41 +1678,24 @@ test.describe('projects', () => {
     const [cut, next] = await cutAtBottom();
     const [part, shown] = [(await mapNode(page, cut).boundingBox())!, (await view.boundingBox())!];
     const [x, y] = [part.x + part.width / 2, shown.y + shown.height - 3];
-    const held = async () => {
-      await page.mouse.click(x, y);
-      await expect(mapNode(page, cut)).toHaveAttribute('aria-pressed', 'true');
-      await expect.poll(() => shownWhole(page, cut)).toBe(true);
-      await expect.poll(() => mapNode(page, next).evaluate((el) => el.matches(':hover'))).toBe(true);
-      await expect(mapNode(page, next)).toHaveClass(/\bdim\b/);
-      await expect(mapNode(page, cut)).not.toHaveClass(/\bdim\b/);
-    };
-    await held();
-    // Clicked again without moving, the mouse selects the task now under it, whose lines show.
     await page.mouse.click(x, y);
-    await expect(mapNode(page, next)).toHaveAttribute('aria-pressed', 'true');
-    await expect(mapNode(page, next)).not.toHaveClass(/\bdim\b/);
-    await expect(mapNode(page, cut)).toHaveClass(/\bdim\b/);
-    // Scrolled into sight in turn, it left a gap under the pointer: clicked there, nothing is selected or pointed at.
-    await expect.poll(() => shownWhole(page, next)).toBe(true);
-    await expect
-      .poll(() => page.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest('.task-map-node') ?? null, [x, y]))
-      .toBeNull();
-    await page.mouse.click(x, y);
+    await expect(details).toBeVisible();
+    await expect(details.getByRole('link', { name: cut, exact: true })).toBeVisible();
+    await expect(mapNode(page, cut)).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => shownWhole(page, cut)).toBe(true);
+    await expect(mapNode(page, next)).toHaveClass(/\bdim\b/);
+    await expect(mapNode(page, cut)).not.toHaveClass(/\bdim\b/);
+    // Closing the drawer clears selection; moving the pointer away leaves nothing dimmed.
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
     await expect(map.locator('.task-map-node[aria-pressed="true"]')).toHaveCount(0);
-    await expect(map.locator('.task-map-node.dim')).toHaveCount(0);
-    // Once more at the edge; then moved, the mouse points at the task under it again.
-    await cutAtBottom();
-    await held();
-    await page.mouse.move(x, y - 1);
-    await expect(mapNode(page, cut)).toHaveClass(/\bdim\b/);
-    await expect(mapNode(page, next)).not.toHaveClass(/\bdim\b/);
     await page.mouse.move(1, 1);
+    await expect(map.locator('.task-map-node.dim')).toHaveCount(0);
     await view.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
-    // Selected from Plan's details, the last part, below the box's sight, scrolls into it.
+    // Selected from Plan's details drawer, the last part, below the box's sight, scrolls into it.
     expect(await shownWhole(page, 'Part 9')).toBe(false);
     await mapNode(page, 'Plan').click();
-    await page
-      .getByRole('region', { name: 'Plan', exact: true })
+    await details
       .locator('.task-map-relations')
       .filter({ has: page.getByRole('heading', { name: 'Needed by' }) })
       .getByRole('button', { name: 'Part 9' })
@@ -1619,6 +1704,8 @@ test.describe('projects', () => {
     await expect.poll(() => shownWhole(page, 'Part 9')).toBe(true);
     await expect(page.locator('.task-map-more.bottom')).toHaveCount(0);
     await expect(page.locator('.task-map-more.top')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
     // On a shorter screen (a phone on its side, a small window), the box is 60% of its height.
     await page.setViewportSize({ width: 1280, height: 600 });
     await expect.poll(() => view.evaluate((el) => el.clientHeight)).toBe(360);
@@ -1652,9 +1739,9 @@ test.describe('projects', () => {
     const box = async (t: string) => (await mapNode(page, t).boundingBox())!;
     expect((await box('Research')).x + (await box('Research')).width).toBeLessThan((await box(title)).x);
 
-    // Its details list what it depends on; its ⋯ there adds Plan.
+    // Its details drawer lists what it depends on; its ⋯ there adds Plan (Escape cancels editor without closing drawer).
     await mapNode(page, title).click();
-    const details = page.getByRole('region', { name: title, exact: true });
+    const details = page.getByRole('dialog', { name: 'Task details', exact: true });
     const dependsOn = details.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Depends on' }) });
     await expect(dependsOn.locator('li')).toHaveText(['Research']);
     await details.getByRole('button', { name: `More for "${title}"` }).click();
@@ -1667,18 +1754,22 @@ test.describe('projects', () => {
     await expect(page.locator('.task-map-unlinked')).toHaveCount(0);
     await expect(dependsOn.locator('li')).toHaveText(['Research', 'Plan']);
 
-    // Research: needed by it, which it cannot depend on in turn.
-    await mapNode(page, 'Research').click();
-    const research = page.getByRole('region', { name: 'Research', exact: true });
-    await expect(research.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Needed by' }) })).toContainText(
+    // Switch to Research from inside the drawer: needed by it, which it cannot depend on in turn.
+    await dependsOn.getByRole('button', { name: 'Research' }).click();
+    await expect(details.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Needed by' }) })).toContainText(
       title,
     );
-    await research.getByRole('button', { name: 'More for "Research"' }).click();
+    await details.getByRole('button', { name: 'More for "Research"' }).click();
     await page.getByRole('menuitem', { name: 'Edit what it depends on' }).click();
-    const loop = research.locator('.task-depends-option').filter({ hasText: title });
+    const loop = details.locator('.task-depends-option').filter({ hasText: title });
     await expect(loop.getByRole('checkbox')).toBeDisabled();
     await expect(loop).toContainText('depends on this task');
-    await research.getByRole('button', { name: 'Cancel' }).click();
+    // Escape cancels the dependency editor while keeping the task details drawer open.
+    await page.keyboard.press('Escape');
+    await expect(details.getByRole('group', { name: 'What "Research" depends on' })).toHaveCount(0);
+    await expect(details).toBeVisible();
+    await details.getByRole('button', { name: 'Close' }).click();
+    await expect(details).toHaveCount(0);
     await expect(
       relay.api(`/api/conversations/${chats.Research}/task-depends`, { method: 'PUT', body: { dependsOn: [built] } }),
     ).rejects.toThrow(/: 400 /);
@@ -1736,16 +1827,48 @@ test.describe('projects', () => {
       await expect(page.locator('.task-map-more.right')).toHaveCount(1);
       await expect(page.locator('.task-map-more.left')).toHaveCount(0);
       // Tapped, though partly past the box's right side: the box alone scrolls to show it whole, that side no longer
-      // fading; its details, below the map, come into view.
+      // fading; its details rise from the bottom as a sheet (matching the onboarding tour).
       expect(await shownWhole(page, '定位')).toBe(false);
       await mapNode(page, '定位').tap();
       await expect(mapNode(page, '定位')).toHaveAttribute('aria-pressed', 'true');
       await expect.poll(() => shownWhole(page, '定位')).toBe(true);
       await expect(page.locator('.task-map-more.right')).toHaveCount(0);
       await expect(page.locator('.task-map-more.left')).toHaveCount(1);
-      const details = page.getByRole('region', { name: '定位', exact: true });
+      const details = page.getByRole('dialog', { name: '任務詳情', exact: true });
+      await expect(details).toBeVisible();
       await expect(details.getByRole('link', { name: '定位', exact: true })).toBeInViewport();
       await expect(details.locator('.task-map-relations li')).toHaveText([/^市場研究\s*1 則訊息 · /]);
+      // Bottom sheet geometry on phone: anchored to bottom, full width, grows up from bottom (top >= 48), rounded top
+      // corners, header aligned within 1px, and Close's ::after touch reach >= 44px.
+      await expect
+        .poll(() => details.evaluate((el) => Math.abs(el.getBoundingClientRect().bottom - window.innerHeight)))
+        .toBeLessThanOrEqual(1);
+      const mobileSheet = await details.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const s = getComputedStyle(el);
+        const h = el.querySelector('.task-map-drawer-head h2')!.getBoundingClientRect();
+        const closeBtn = el.querySelector('.task-map-drawer-head .relay-dialog-close')!;
+        const c = closeBtn.getBoundingClientRect();
+        const reach = parseFloat(getComputedStyle(closeBtn, '::after').height);
+        return {
+          left: Math.abs(r.left),
+          width: Math.abs(r.width - window.innerWidth),
+          bottom: Math.abs(r.bottom - window.innerHeight),
+          top: r.top,
+          radiusTop: s.borderTopLeftRadius,
+          headAlign: Math.abs(h.top + h.height / 2 - (c.top + c.height / 2)),
+          closeReach: reach,
+          overflowX: el.scrollWidth - el.clientWidth,
+        };
+      });
+      expect(mobileSheet.left).toBeLessThanOrEqual(1);
+      expect(mobileSheet.width).toBeLessThanOrEqual(1);
+      expect(mobileSheet.bottom).toBeLessThanOrEqual(1);
+      expect(mobileSheet.top).toBeGreaterThanOrEqual(48);
+      expect(mobileSheet.radiusTop).toBe('14px');
+      expect(mobileSheet.headAlign).toBeLessThanOrEqual(1);
+      expect(mobileSheet.closeReach).toBeGreaterThanOrEqual(44);
+      expect(mobileSheet.overflowX).toBeLessThanOrEqual(0);
       for (const control of [
         views.getByRole('radio', { name: '關聯圖' }),
         views.getByRole('radio', { name: '列表' }),
@@ -1767,15 +1890,42 @@ test.describe('projects', () => {
       });
       expect(Math.abs(ends.left - ends.from), JSON.stringify(ends)).toBeLessThanOrEqual(0.5);
       expect(Math.abs(ends.right + 7 - ends.to), JSON.stringify(ends)).toBeLessThanOrEqual(0.5);
-      // From its details, 市場研究, now partly past the box's left side: the box scrolls back to show it whole.
+      // From its details sheet, 市場研究, now partly past the box's left side: switches in place and scrolls into the box whole.
       expect(await shownWhole(page, '市場研究')).toBe(false);
       await details.getByRole('button', { name: '市場研究' }).tap();
       await expect(mapNode(page, '市場研究')).toHaveAttribute('aria-pressed', 'true');
-      await expect(
-        page.getByRole('region', { name: '市場研究', exact: true }).getByRole('link', { name: '市場研究', exact: true }),
-      ).toBeFocused();
+      await expect(details.getByRole('link', { name: '市場研究', exact: true })).toBeFocused();
       await expect.poll(() => shownWhole(page, '市場研究')).toBe(true);
       await expect(page.locator('.task-map-more.left')).toHaveCount(0);
+      // On the narrowest phone (320px), the open sheet fits with zero horizontal overflow; on a tablet (1024px),
+      // it adapts to the right-side drawer with zero overflow.
+      await page.setViewportSize({ width: 320, height: 640 });
+      await expect
+        .poll(() =>
+          details.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            return { bottom: Math.abs(r.bottom - window.innerHeight), overflowX: el.scrollWidth - el.clientWidth };
+          }),
+        )
+        .toEqual({ bottom: expect.any(Number), overflowX: 0 });
+      expect(await details.evaluate((el) => Math.abs(el.getBoundingClientRect().bottom - window.innerHeight))).toBeLessThanOrEqual(1);
+      await page.setViewportSize({ width: 1024, height: 768 });
+      await expect
+        .poll(() => details.evaluate((el) => Math.abs(el.getBoundingClientRect().right - window.innerWidth)))
+        .toBeLessThanOrEqual(1);
+      const tabletSheet = await details.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          right: Math.abs(r.right - window.innerWidth),
+          height: Math.abs(r.height - window.innerHeight),
+          overflowX: el.scrollWidth - el.clientWidth,
+        };
+      });
+      expect(tabletSheet.right).toBeLessThanOrEqual(1);
+      expect(tabletSheet.height).toBeLessThanOrEqual(1);
+      expect(tabletSheet.overflowX).toBeLessThanOrEqual(0);
+      await details.getByRole('button', { name: '關閉' }).tap();
+      await expect(details).toHaveCount(0);
       // On the narrowest phone, the same columns in the same box; on a tablet, where they fit, nothing to scroll.
       const board = page.locator('.task-page');
       for (const [width, height, scrolls] of [
@@ -2127,9 +2277,9 @@ test.describe('projects', () => {
     // Docs has 0 cards: no card summary block.
     await expect(mapNode(page, 'Docs').locator('.task-map-node-cards')).toHaveCount(0);
 
-    // Select Backend on the map: details show all 4 prioritized cards + expand toggle for the remaining 2.
+    // Select Backend on the map: details drawer shows all 4 prioritized cards + expand toggle for the remaining 2.
     await backendNode.click();
-    const details = page.getByRole('region', { name: 'Backend', exact: true });
+    const details = page.getByRole('dialog', { name: 'Task details', exact: true });
     await expect(details.locator('.task-thread-cards-count')).toHaveText('6');
     await expect(details.locator('.task-thread-card-title')).toHaveText([
       'Unblock OAuth scope',
@@ -2140,13 +2290,18 @@ test.describe('projects', () => {
     await details.getByRole('button', { name: 'Show 2 more cards' }).click();
     await expect(details.locator('.task-thread-card-item')).toHaveCount(6);
 
-    // Filter the board so "Unblock OAuth scope" is hidden, then click it from the task row:
-    // the filter clears, and the target card is highlighted and focused on the board.
+    // Filter the board so "Unblock OAuth scope" is hidden, then reopen the drawer and click that card:
+    // the drawer closes, the filter clears, and the target card is highlighted and focused on the board.
+    await details.getByRole('button', { name: 'Close' }).click();
+    await expect(details).toHaveCount(0);
     const search = page.getByRole('searchbox', { name: 'Search cards' });
     await search.fill('Polish empty state');
     const oauthCardId = created.find((c) => c.title === 'Unblock OAuth scope')!.id;
     await expect(page.locator(`#task-card-${oauthCardId}`)).toHaveCount(0);
+    await backendNode.click();
+    await expect(details).toBeVisible();
     await details.getByRole('button', { name: 'Jump to card "Unblock OAuth scope" (Blocked) on the board' }).click();
+    await expect(details).toHaveCount(0);
     await expect(search).toHaveValue('');
     const targetCard = page.locator(`#task-card-${oauthCardId}`);
     await expect(targetCard).toBeVisible();
@@ -2178,8 +2333,6 @@ test.describe('projects', () => {
 
     await page.setViewportSize({ width: 1280, height: 640 });
     await page.goto(`${relay.base}/#/task/${id}`);
-    await mapNode(page, 'Backend').click();
-    const details = page.getByRole('region', { name: 'Backend', exact: true });
 
     // Ensure the project page starts at the top and both `.task-page` and `.task-column-cards` overflow.
     const todoList = page.getByRole('region', { name: 'To do', exact: true }).locator('.task-column-cards');
@@ -2188,7 +2341,10 @@ test.describe('projects', () => {
     await page.locator('.task-page').evaluate((el) => el.scrollTo(0, 0));
     await todoList.evaluate((el) => el.scrollTo(0, 0));
 
+    await mapNode(page, 'Backend').click();
+    const details = page.getByRole('dialog', { name: 'Task details', exact: true });
     await details.getByRole('button', { name: 'Jump to card "Todo card 5" (To do) on the board' }).click();
+    await expect(details).toHaveCount(0);
     const targetCard = page.locator(`#task-card-${lastCardId}`);
     await expect(targetCard).toBeInViewport();
     await expect(targetCard).toBeFocused();
@@ -2240,11 +2396,13 @@ test.describe('projects', () => {
     await expect(going).toHaveAttribute('title', '1 message waits for it');
     expect(await going.evaluate((el) => getComputedStyle(el).color)).not.toBe(doneColour);
 
-    // The row in the map's details, and in the list, says the same.
+    // The row in the map's details drawer, and in the list, says the same.
     await mapNode(page, 'Research').click();
-    const details = page.getByRole('region', { name: 'Research', exact: true });
+    const details = page.getByRole('dialog', { name: 'Task details', exact: true });
     await expect(details.locator('.task-waiting-later')).toHaveText('Done · 1 new message kept for its next turn');
     await expect(details.locator('.task-waiting-count')).toHaveCount(0);
+    await details.getByRole('button', { name: 'Close' }).click();
+    await expect(details).toHaveCount(0);
     await showTaskList(page);
     const taskRow = (title: string) => page.locator('.task-thread').filter({ has: page.getByRole('link', { name: title, exact: true }) });
     await expect(taskRow('Research').locator('.task-waiting-later')).toHaveText('Done · 1 new message kept for its next turn');

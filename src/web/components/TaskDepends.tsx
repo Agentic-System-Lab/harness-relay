@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { closesLoop, type DependsGraph } from '../../shared/taskDepends';
 import { TASK_LIMITS, type TaskThreadRole } from '../../shared/types';
 import { useI18n } from '../i18n';
@@ -106,6 +106,12 @@ export function DependsEditor({
 }) {
   const { t } = useI18n();
   const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    const el = form.current;
+    if (!el) return;
+    const target = el.querySelector<HTMLElement>('input:not(:disabled), button:not(:disabled)') ?? el;
+    target.focus({ preventScroll: true });
+  }, []);
   const close = (saved: boolean) => {
     const at = document.activeElement;
     onClose(saved, !at || at === document.body || !!form.current?.contains(at));
@@ -133,6 +139,7 @@ export function DependsEditor({
         if (e.key === 'Escape' && !busy) {
           e.preventDefault();
           e.stopPropagation();
+          e.nativeEvent.stopPropagation();
           close(false);
         }
       }}

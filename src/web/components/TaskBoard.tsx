@@ -366,8 +366,8 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   const purposes = new Map(board.threads.map((th) => [th.id, th]));
   const graph = dependsGraph(board.threads);
   const assignedCards = cardsByThread(board.cards);
-  // A task's row: in the list, and in the map's details for the task selected there (`inMap`).
-  const row = (c: ConversationSummary, inMap = false) => (
+  // A task's row: in the list, and in the map's details drawer for the task selected there (`inMap`).
+  const row = (c: ConversationSummary, inMap = false, onJumpCard?: () => void) => (
     <ThreadRow
       key={c.id}
       conv={c}
@@ -378,7 +378,10 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
       tasks={board.threads}
       graph={graph}
       inMap={inMap}
-      onSelectCard={jumpToCard}
+      onSelectCard={(cardId) => {
+        onJumpCard?.();
+        jumpToCard(cardId);
+      }}
       onPurpose={(purpose) => act(() => api.setTaskPurpose(c.id, purpose))}
       onDepends={(dependsOn) => act(() => api.setTaskDepends(c.id, dependsOn))}
       onReadNow={() => act(() => api.readTaskMessages(id, c.id))}
@@ -693,7 +696,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 threads={threads}
                 board={board}
                 seen={seen}
-                renderTask={(c: ConversationSummary) => row(c, true)}
+                renderTask={(c: ConversationSummary, onJumpCard: () => void) => row(c, true, onJumpCard)}
               />
             ) : threads.length ? (
               <ul className="task-threads">{threads.map((c) => row(c))}</ul>
@@ -1241,6 +1244,8 @@ function ThreadRow({
             onKeyDown={(e) => {
               if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                 e.preventDefault();
+                e.stopPropagation();
+                e.nativeEvent.stopPropagation();
                 setEditing(false);
                 more.current?.focus();
               }

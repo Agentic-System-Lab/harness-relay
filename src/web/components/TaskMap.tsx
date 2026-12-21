@@ -1,8 +1,19 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { dependsGraph } from '../../shared/taskDepends';
 import { TASK_CARD_STATUSES, type ConversationSummary, type TaskBoard, type TaskCardStatus } from '../../shared/types';
 import { useI18n } from '../i18n';
-import { scrollInContainer } from '../scroll';
 import { boardProgress, cardsByThread, previewCardCount, taskDecision, taskFinished } from '../taskGroups';
 import {
   hasUnshared,
@@ -21,9 +32,11 @@ import {
   type TaskRelation,
 } from '../taskMap';
 import { convStatus, relativeTime, statusLabel } from '../util';
+import { DialogClose } from './DialogShell';
 import { ClockIcon, MailIcon, ShareIcon } from './icons';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
+import { useDialog } from './useDialog';
 
 /** Segment order in a task node's micro progress bar: completed first, then active, blocked, and remaining. */
 const BAR_STATUSES: readonly TaskCardStatus[] = ['done', 'doing', 'blocked', 'todo'];
@@ -42,7 +55,7 @@ interface Props {
   board: Pick<TaskBoard, 'links' | 'cards' | 'threads' | 'waiting'>;
   seen: Record<string, number>;
   /** The selected task's row, as the list shows it (its actions, what it handles, what waits for it). */
-  renderTask: (conv: ConversationSummary) => ReactNode;
+  renderTask: (conv: ConversationSummary, onJumpCard: () => void) => ReactNode;
 }
 
 /**
@@ -51,9 +64,10 @@ interface Props {
  * its arrows into the task that received (or waits), thicker the more went between them, dotted while one only
  * depends on the other. In columns on every screen: what does not fit its box (as wide as the page, at most
  * `--task-map-height` high) scrolls inside it, the page never sideways, and a side past which there is more fades
- * out. Selecting a task (or pointing at it with a mouse) shows its own lines, and below the map its row as the list
- * has it (its actions there too), what it depends on and what depends on it, and what went each way, each other
- * task selectable from there; the tasks with no line are listed apart.
+ * out. Selecting a task highlights its lines and opens its details in a right-side drawer on desktop/tablet or a
+ * bottom-up sheet on phones (matching the onboarding tour): its row as the list has it (its actions there too),
+ * what it depends on and what depends on it, and what went each way, each other task selectable from there; the
+ * tasks with no line are listed apart.
  */
 export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   const { t } = useI18n();
@@ -87,12 +101,15 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   const [hovered, setHovered] = useState<string | null>(null);
   // A task that left the project (or was deleted) is no longer selected.
   const chosen = selected && byId.has(selected) ? selected : null;
-  const focus = hovered && byId.has(hovered) ? hovered : chosen;
+  // While the details drawer is open, the selected task always drives the map highlight behind the scrim.
+  const focus = chosen ?? (hovered && byId.has(hovered) ? hovered : null);
   const near = focus ? new Set([focus, ...relations.flatMap((r) => (r.from === focus ? [r.to] : r.to === focus ? [r.from] : []))]) : null;
 
+  const wrap = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
-  const details = useRef<HTMLElement>(null);
+  const drawer = useRef<HTMLElement>(null);
+  const drawerBody = useRef<HTMLDivElement>(null);
   const rows = useMemo(() => layout.layers.flat().filter((id) => !isWaypoint(id)), [layout]);
 
   // The sides of the map's box past which there is more, and the room its scroll bars take (where they take any),
@@ -151,32 +168,44 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
     if (Math.abs(to.left - box.scrollLeft) > 1 || Math.abs(to.top - box.scrollTop) > 1) box.scrollTo({ ...to, behavior: motion() });
   };
 
-  // Once a task is selected, the map's box shows it whole; then the details below the map go to its row's title,
-  // when chosen from the details themselves (the list there changes under the focus), or bring that row into view,
-  // when it was tapped on the map ('show'). A mouse's or a key's click leaves the page where it is ('stay'): the
-  // task stays under the pointer, which would otherwise point at another as the page moved and show that one's lines.
-  const after = useRef<'focus' | 'show' | 'stay' | null>(null);
-  const select = (id: string | null, then: 'focus' | 'show' | 'stay' | null = null) => {
+  // Once a task is selected, the map's box shows it whole and the drawer's body starts at the top;
+  // when another task is chosen from inside the drawer ('focus'), focus moves to its row's title link.
+  const after = useRef<'focus' | 'open' | null>(null);
+  const restoringFocus = useRef(false);
+  const select = useCallback((id: string | null, then: 'focus' | 'open' | null = null) => {
     after.current = id ? then : null;
+    setHovered(null);
     setSelected(id);
-  };
+  }, []);
+  const closeDrawer = useCallback(
+    (restoreFocus = true) => {
+      const returnTo = chosen;
+      after.current = null;
+      setHovered(null);
+      setSelected(null);
+      if (restoreFocus && returnTo) {
+        const node = [...(wrap.current?.querySelectorAll<HTMLElement>('[data-task]') ?? [])].find((el) => el.dataset.task === returnTo);
+        if (node) {
+          restoringFocus.current = true;
+          try {
+            node.focus({ preventScroll: true });
+          } finally {
+            restoringFocus.current = false;
+          }
+        }
+      }
+    },
+    [chosen],
+  );
   useEffect(() => {
     const then = after.current;
     after.current = null;
-    if (!then || !chosen) return;
+    if (!chosen) return;
     const task = [...(view.current?.querySelectorAll<HTMLElement>('[data-task]') ?? [])].find((node) => node.dataset.task === chosen);
     if (task) reveal(task);
-    const el = details.current;
-    if (!el) return;
-    if (then === 'focus') el.querySelector<HTMLElement>('.task-thread-title')?.focus();
-    else if (then === 'show') scrollInContainer(el.querySelector('.task-thread') ?? el, { block: 'nearest', behavior: motion() });
+    if (drawerBody.current) drawerBody.current.scrollTop = 0;
+    if (then === 'focus') drawer.current?.querySelector<HTMLElement>('.task-thread-title')?.focus({ preventScroll: true });
   }, [chosen]);
-  // Whether the press that ends in a click was a finger's (or a pen's), not a mouse's; a key's click has none.
-  const tapped = useRef(false);
-  // Where a mouse's click on a task was: until the mouse itself moves from there, the pointer still points at that
-  // task, though the box may scroll another under it (a task near its top or bottom moves past the gap to the next).
-  const still = useRef<{ x: number; y: number } | null>(null);
-  const hover = (id: string | null) => !still.current && setHovered(id);
 
   const node = (id: string) => {
     const conv = byId.get(id)!;
@@ -203,28 +232,19 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
         data-task={id}
         className={`task-map-node${on ? ' selected' : ''}${near && !near.has(id) ? ' dim' : ''}`}
         aria-pressed={on}
-        aria-controls={detailsId}
-        onPointerDown={(e) => (tapped.current = e.pointerType !== 'mouse')}
-        onClick={(e) => {
-          const tap = e.detail > 0 && tapped.current;
-          tapped.current = false;
-          // A mouse's click: the task under the pointer is the clicked one, until the mouse moves.
-          if (e.detail > 0 && !tap) {
-            still.current = { x: e.clientX, y: e.clientY };
-            setHovered(id);
-          }
-          select(on ? null : id, tap ? 'show' : 'stay');
-        }}
+        aria-haspopup="dialog"
+        aria-controls={on ? detailsId : undefined}
+        onClick={() => (on ? closeDrawer(true) : select(id, 'open'))}
         // Reached by the keyboard: into the box's sight, where a browser leaves a task partly past its side; a frame
         // later, once the browser's own scrolling for the focus (WebKit's stops a smooth scroll begun before it) is
-        // done. Not on a press's focus, which would move the task from under the pointer before its click
-        // (selecting it shows it).
+        // done. Not on a press's focus or when returning focus from the closing drawer.
         onFocus={(e) => {
+          if (restoringFocus.current) return;
           const task = e.currentTarget;
           if (task.matches(':focus-visible')) requestAnimationFrame(() => reveal(task));
         }}
-        onPointerEnter={(e) => e.pointerType === 'mouse' && hover(id)}
-        onPointerLeave={(e) => e.pointerType === 'mouse' && hover(null)}
+        onPointerEnter={(e) => e.pointerType === 'mouse' && !chosen && setHovered(id)}
+        onPointerLeave={(e) => e.pointerType === 'mouse' && setHovered(null)}
       >
         <span className="task-map-node-title">
           {status && (
@@ -318,16 +338,10 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
 
   return (
     <div
+      ref={wrap}
       className="task-map-wrap"
-      onPointerMove={(e) => {
-        const at = still.current;
-        if (!at || e.pointerType !== 'mouse' || (e.clientX === at.x && e.clientY === at.y)) return;
-        still.current = null;
-        setHovered((e.target as Element).closest<HTMLElement>('.task-map-node')?.dataset.task ?? null);
-      }}
       onPointerLeave={(e) => {
         if (e.pointerType !== 'mouse') return;
-        still.current = null;
         setHovered(null);
       }}
     >
@@ -350,12 +364,10 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
               className="task-map"
               style={{ gridTemplateColumns: `repeat(${layout.layers.length}, minmax(${MAP_SIZES.column}px, ${MAP_SIZES.maxColumn}px))` }}
               onClick={(e) => {
-                // Anywhere but on a task: the gaps between tasks and around them, where the pointer points at no task
-                // either (one held since a click may have scrolled away from under it).
+                // Anywhere but on a task: clear hover and any selection.
                 if ((e.target as Element).closest('.task-map-node')) return;
-                still.current = null;
                 setHovered(null);
-                select(null);
+                if (chosen) closeDrawer(false);
               }}
             >
               {/* As large as the map, by its style: never measured from the map, which it would keep as wide as it was. */}
@@ -422,10 +434,10 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
           <div className="task-map-loose">{layout.unlinked.map(node)}</div>
         </div>
       )}
-      <section ref={details} id={detailsId} className="task-map-details" aria-label={chosen ? byId.get(chosen)?.title : undefined}>
-        {chosen ? (
+      {chosen && (
+        <TaskMapDetailsDrawer id={detailsId} drawerRef={drawer} bodyRef={drawerBody} onClose={() => closeDrawer(true)}>
           <Details
-            row={renderTask(byId.get(chosen)!)}
+            row={renderTask(byId.get(chosen)!, () => closeDrawer(false))}
             // Only the tasks the page has (one the board names may be gone from the list a moment).
             dependsOn={(board.threads.find((th) => th.id === chosen)?.dependsOn ?? []).filter((id) => byId.has(id))}
             neededBy={board.threads.filter((th) => th.dependsOn?.includes(chosen) && byId.has(th.id)).map((th) => th.id)}
@@ -433,11 +445,59 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
             titleOf={(id) => byId.get(id)?.title ?? ''}
             onSelect={(id) => select(id, 'focus')}
           />
-        ) : (
-          <p className="muted small">{k.pick}</p>
-        )}
-      </section>
+        </TaskMapDetailsDrawer>
+      )}
     </div>
+  );
+}
+
+/**
+ * The selected task's details panel: slides in as a right-side drawer on desktop/tablet, and rises from the
+ * bottom as a sheet on phones (<= 600px, matching the onboarding tour). Portaled to body so scrim, z-index
+ * and scroll isolation stay clean across every viewport size.
+ */
+function TaskMapDetailsDrawer({
+  id,
+  drawerRef,
+  bodyRef,
+  onClose,
+  children,
+}: {
+  id: string;
+  drawerRef: RefObject<HTMLElement | null>;
+  bodyRef: RefObject<HTMLDivElement | null>;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  const headingId = useId();
+  // TaskMap restores focus to whichever task was last selected (which may have changed inside the drawer),
+  // or skips restoration when closing to jump to a card on the board.
+  const noAutoRestore = useRef(false);
+  useDialog(drawerRef, onClose, true, noAutoRestore);
+
+  return createPortal(
+    <div className="drawer-scrim task-map-drawer-scrim" onClick={onClose}>
+      <aside
+        ref={drawerRef}
+        id={id}
+        className="drawer task-map-drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={headingId}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="drawer-head task-map-drawer-head">
+          <h2 id={headingId}>{t.taskGroup.map.detailsTitle}</h2>
+          <DialogClose onClick={onClose} />
+        </header>
+        <div ref={bodyRef} className="task-map-drawer-body">
+          {children}
+        </div>
+      </aside>
+    </div>,
+    document.body,
   );
 }
 

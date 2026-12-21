@@ -1313,7 +1313,8 @@ a.task-badge span {
     min-height: 44px;
   }
 
-  .task-board .task-thread-more {
+  .task-board .task-thread-more,
+  .task-map-drawer .task-thread-more {
     width: 44px;
     height: 44px;
   }
@@ -1985,7 +1986,8 @@ a.task-badge span {
     grid-template-columns: repeat(4, minmax(220px, calc(100% - 32px)));
   }
 
-  .task-board :is(input:not([type='checkbox']), textarea, select) {
+  .task-board :is(input:not([type='checkbox']), textarea, select),
+  .task-map-drawer :is(input:not([type='checkbox']), textarea, select) {
     font-size: 16px;
   }
 
@@ -2520,16 +2522,111 @@ a.task-badge span {
   gap: 8px;
 }
 
-/* The selected task: its row as the list has it, then what it depends on and what went to and from the others. */
-.task-map-details {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  scroll-margin: 16px;
+/* The selected task's details: right-side drawer on desktop/tablet, bottom-up sheet on phones (matching Onboarding). */
+.drawer-scrim.task-map-drawer-scrim {
+  align-items: stretch;
+  justify-content: flex-end;
+  /* Clip, not hidden: focusing inside a sliding sheet/drawer must not scroll the scrim. */
+  overflow: clip;
+  animation: task-map-scrim-in 0.2s ease-out both;
 }
 
-.task-map-details p {
+.drawer.task-map-drawer {
+  width: min(520px, calc(100vw - 48px));
+  height: 100%;
+  padding: 0;
+  gap: 0;
+  border-left: 1px solid var(--border);
+  overflow: clip;
+  animation: task-map-drawer-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.drawer-head.task-map-drawer-head {
+  flex: none;
+  gap: 12px;
+  padding: 14px 16px 14px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.drawer-head.task-map-drawer-head h2 {
   margin: 0;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.task-map-drawer-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.task-map-drawer-body > p {
+  margin: 0;
+}
+
+@keyframes task-map-scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes task-map-drawer-in {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes task-map-sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+@media (max-width: 600px) {
+  /* Phones: rises from the bottom to fit the task's content, like Onboarding's sheet. */
+  .drawer-scrim.task-map-drawer-scrim {
+    align-items: flex-end;
+    justify-content: stretch;
+    background: rgb(0 0 0 / 0.45);
+    animation: task-map-scrim-in 0.24s ease-out both;
+  }
+
+  .drawer.task-map-drawer {
+    width: 100%;
+    height: auto;
+    max-height: calc(100dvh - 48px);
+    border: 1px solid var(--border);
+    border-bottom: 0;
+    border-radius: var(--radius) var(--radius) 0 0;
+    animation: task-map-sheet-in 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .drawer-head.task-map-drawer-head {
+    padding: 12px 12px 12px 18px;
+  }
+
+  .task-map-drawer-body {
+    padding: 14px 16px max(18px, env(safe-area-inset-bottom));
+  }
+}
+
+@media (max-width: 360px) {
+  .drawer-head.task-map-drawer-head {
+    padding: 12px 12px 12px 14px;
+  }
+
+  .task-map-drawer-body {
+    padding: 12px 12px max(18px, env(safe-area-inset-bottom));
+  }
 }
 
 .task-map-relations h4 {
@@ -2590,8 +2687,11 @@ a.task-badge span {
   .task-map-node,
   .task-map-line,
   .task-map-path,
-  .task-map-arrow {
+  .task-map-arrow,
+  .drawer-scrim.task-map-drawer-scrim,
+  .drawer.task-map-drawer {
     transition: none;
+    animation: none;
   }
 }
 

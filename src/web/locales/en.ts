@@ -1157,7 +1157,7 @@ export const en: Messages = {
       noLinks:
         'No task has reached or depends on another yet. Once a task sends another a message by name, adds a card for it, branches from it, or is set to depend on it, the map shows how they connect.',
       unlinked: 'Not connected yet',
-      pick: 'Select a task to see its details here, and what you can do with it.',
+      detailsTitle: 'Task details',
       dependsOn: 'Depends on',
       neededBy: 'Needed by',
       sends: 'Sent to',
