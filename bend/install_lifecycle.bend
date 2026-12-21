@@ -36,8 +36,9 @@ type CuaUsability is Data:
   CuaUserTooOld{}
   CuaMissing{}
 
-# Harness Relay's own copy takes precedence over the user's copy: if own copy is present and below
-# `CUA_MIN_VERSION`, it returns `CuaOwnTooOld` rather than silently using it or switching to user's copy.
+# Harness Relay's own copy (when present with a readable version) takes precedence over the user's copy:
+# if own copy reports a version below `CUA_MIN_VERSION`, it returns `CuaOwnTooOld` rather than silently
+# using it or switching to user's copy.
 def cua_usability_gate(
   has_own: Bool,
   own_meets_min: Bool,

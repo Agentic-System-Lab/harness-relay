@@ -33,6 +33,7 @@ import {
   findToolIssue,
   hasReadableNotes,
   macosMatrix,
+  parseReportMarker,
   postReports,
   postToolReports,
   previousSeenRun,
@@ -2417,22 +2418,22 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
 
   it('tracks pinned non-agent binaries in layer 1 and manages their issues idempotently (scripts/cli-check/tools.ts)', async () => {
     expect(PINNED_TOOLS).toEqual(['whisper', 'sherpa', 'ollaya', 'gh', 'pwsh']);
-    // whisper.cpp uses build tags (`bNNNN`), filtering out v1.x.y / prereleases / drafts.
+    // whisper.cpp publishes its binary `bNNNN` builds as `prerelease: true` while `v1.x.y` releases have no binary assets.
     expect(pinnedToolApiUrl('whisper')).toContain('/ggml-org/whisper.cpp/releases?per_page=30');
     expect(
       readPinnedRelease(
         'whisper',
         JSON.stringify([
-          { tag_name: 'v1.9.6', prerelease: false, draft: false },
-          { tag_name: 'b5600', prerelease: true, draft: false },
-          { tag_name: 'b5500', prerelease: false, draft: true },
-          { tag_name: 'b5480', prerelease: false, draft: false },
-          { tag_name: 'b5490', prerelease: false, draft: false },
+          { tag_name: 'v1.9.6', prerelease: false, draft: false, assets: [] },
+          { tag_name: 'b5600', prerelease: true, draft: false, assets: [{ name: 'whisper-bin-ubuntu-x64.tar.gz' }] },
+          { tag_name: 'b5700', prerelease: true, draft: false, assets: [] },
+          { tag_name: 'b5800', prerelease: true, draft: true, assets: [{ name: 'whisper-bin-ubuntu-x64.tar.gz' }] },
+          { tag_name: 'b5480', prerelease: false, draft: false, assets: [{ name: 'whisper-bin-ubuntu-x64.tar.gz' }] },
         ]),
       ),
-    ).toBe('b5490');
-    expect(compareToolVersions('build', 'b5490', 'b5454')).toBeGreaterThan(0);
-    expect(pinnedToolStatus('whisper', 'b5454', 'b5490')).toBe('behind');
+    ).toBe('b5600');
+    expect(compareToolVersions('build', 'b5600', 'b5454')).toBeGreaterThan(0);
+    expect(pinnedToolStatus('whisper', 'b5454', 'b5600')).toBe('behind');
     expect(pinnedToolStatus('whisper', 'b5454', 'b5454')).toBe('current');
 
     // Semver tools preserve `v` prefix when checked starts with `v` (`sherpa`, `ollaya`) and strip it for `gh` / `pwsh`.
@@ -2512,6 +2513,14 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     const ollamaOk = evaluateToolContract('ollama', 'ollama version is 0.40.24\n', 'Usage: ollama --version\nCommands:\n  serve\n  pull');
     expect(ollamaOk.version).toBe('0.40.24');
     expect(ollamaOk.checks.every((c) => c.ok)).toBe(true);
+
+    // PowerShell uses single-dash flags (`-NoProfile`, `-NonInteractive`, `-Command`)
+    const pwshHelp = 'Usage: pwsh [-NoProfile] [-NonInteractive] [-Command <cmd>] [-Version]';
+    expect(toolFlagsOf(pwshHelp, 'pwsh')).toEqual(['-Command', '-NoProfile', '-NonInteractive', '-Version']);
+    const pwshOk = evaluateToolContract('pwsh', 'PowerShell 7.6.10\n', pwshHelp);
+    expect(pwshOk.version).toBe('7.6.10');
+    expect(pwshOk.checks.every((c) => c.ok)).toBe(true);
+    expect(evaluateToolContract('pwsh', 'PowerShell 7.6.10\n', 'Usage: pwsh [-Version]').checks.some((c) => !c.ok)).toBe(true);
 
     // 2. Real loopback HTTP probe of Ollama endpoints (zero models)
     const { createServer } = await import('node:http');
@@ -2601,8 +2610,61 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(MACOS_CHECK_CLIS).toContain('claude');
     expect(reportMarker('claude', '2.1.400', 'macos')).toContain('os=macos');
     expect(reportMarker('claude', '2.1.400')).not.toContain('os=');
+    expect(parseReportMarker(reportMarker('claude', '2.1.400', 'macos'))).toEqual({
+      provider: 'claude',
+      version: '2.1.400',
+      os: 'macos',
+    });
+    expect(parseReportMarker(reportMarker('grok', '1.0.99'))).toEqual({ provider: 'grok', version: '1.0.99' });
+    // commentIsWorthy recognizes `os=macos` markers for both readable-notes and no-notes CLIs
+    expect(commentIsWorthy(`Checked. Layers 2 and 3 found nothing new.\n${reportMarker('claude', '2.1.400', 'macos')}`)).toBe(true);
+    expect(commentIsWorthy(`Checked. Layers 2 and 3 found nothing new.\n${reportMarker('grok', '1.0.99', 'macos')}`)).toBe(false);
 
-    // ciToolMatrix & postToolReports
+    // Cross-OS safety in postReports: a clean macOS report must NEVER close an issue whose Linux report failed,
+    // and a macOS-only report must not write to `seen` (so a crashed Linux job still retries).
+    const crossCalls: string[][] = [];
+    const crossOpen = [
+      {
+        number: 77,
+        title: 'Check Muse Code 1.5.0',
+        body: '<!-- cli-check provider=muse latest=1.5.0 -->',
+        comments: [],
+      },
+    ];
+    const linuxFail: Report = {
+      cli: 'muse',
+      version: '1.5.0',
+      checked: '1.4.28',
+      against: true,
+      exit: 1,
+      text: '== 3. Muse Code\n  FAIL read-only-write\n',
+      system: 'Linux (x64)',
+    };
+    const macClean: Report = {
+      cli: 'muse',
+      version: '1.5.0',
+      checked: '1.4.28',
+      against: true,
+      exit: 0,
+      text: '== 2. Muse Code\n  same shape\n',
+      system: 'macOS (arm64)',
+      os: 'macos',
+    };
+    const crossRes = await postReports([macClean, linuxFail], async (args) => {
+      crossCalls.push(args);
+      return args[1] === 'list' ? JSON.stringify(crossOpen) : '';
+    });
+    expect(crossCalls.filter((c) => c[1] === 'close')).toEqual([]);
+    expect(crossRes.lines).toEqual([
+      'Muse Code 1.5.0 (macOS): kept #77 open (another OS report is worthy)',
+      'Muse Code 1.5.0: reported in #77',
+    ]);
+    // macOS-only report without Linux does NOT settle `seen`
+    const macOnly = await postReports([macClean], async (args) => (args[1] === 'list' ? '[]' : ''));
+    expect(macOnly.seen).toEqual([]);
+
+    // ciToolMatrix & postToolReports: behind tools with NO open issue (manually closed) are excluded on scheduled runs,
+    // and open issues naming a newer version are also skipped.
     const openIssues = [
       {
         number: 50,
@@ -2616,6 +2678,12 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
         body: '<!-- cli-check app=cua latest=0.32.0 -->',
         comments: [{ body: toolReportMarker('cua', '0.32.0') }],
       },
+      {
+        number: 52,
+        title: 'Move sherpa-onnx to v2.2.0',
+        body: '<!-- cli-check app=sherpa latest=v2.2.0 -->',
+        comments: [],
+      },
     ];
     expect(findToolIssue(openIssues, 'ollama')?.number).toBe(50);
     expect(
@@ -2623,11 +2691,17 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
         [
           { tool: 'ollama', latest: '0.41.0', status: 'behind' },
           { tool: 'cua', latest: '0.32.0', status: 'behind' },
+          { tool: 'whisper', latest: 'b5907', status: 'behind' }, // no open issue (manually closed) -> skipped
+          { tool: 'sherpa', latest: 'v2.1.0', status: 'behind' }, // open issue already tells of v2.2.0 -> skipped
           { tool: 'gh', latest: '2.105.0', status: 'current' },
         ],
         openIssues,
       ),
     ).toEqual([{ tool: 'ollama', version: '0.41.0' }]);
+    // PR runs still probe every tool whose newest release was resolved
+    expect(ciToolMatrix([{ tool: 'whisper', latest: 'b5907', status: 'behind' }], 'pull_request')).toEqual([
+      { tool: 'whisper', version: 'b5907' },
+    ]);
 
     const ghCalls: string[][] = [];
     const rep: ToolReport = {

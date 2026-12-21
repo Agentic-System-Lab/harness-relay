@@ -29,6 +29,7 @@ import {
   SHERPA_RELEASE_TAG,
   WHISPER_ENGINE_TAG,
 } from '../../src/shared/toolVersions';
+import { escapeRegExp } from '../../src/shared/search';
 import type { Arch, Os } from './obtain';
 import { thisSystem } from './obtain';
 import { describeDiff, diffShapes, flagsOf, pathsOf, sameShape, type Shape } from './shape';
@@ -128,7 +129,7 @@ export const TOOL_CONTRACTS: Record<ExternalTool, ToolContract> = {
     versionArgs: ['--version'],
     parseVersion: (out) => /PowerShell (\d+\.\d+\.\d+)/i.exec(out)?.[1] ?? /(\d+\.\d+\.\d+)/.exec(out)?.[1],
     helpArgs: [['--help']],
-    requiredFlags: [],
+    requiredFlags: ['-NoProfile', '-NonInteractive', '-Command'],
     requiredSubcommands: [],
   },
 };
@@ -153,14 +154,21 @@ export function checkedToolVersion(tool: ExternalTool): string {
   }
 }
 
-/** Extracts flags (`--foo`, `--foo.bar`) from help output, extending `flagsOf` with dotted flags (sherpa-onnx). */
-export function toolFlagsOf(helpText: string): string[] {
+/**
+ * Extracts flags (`--foo`, `--foo.bar`) from help output, extending `flagsOf` with dotted flags (sherpa-onnx)
+ * and, for PowerShell (`pwsh`), single-dash named flags (`-NoProfile`, `-NonInteractive`, `-Command`, …).
+ */
+export function toolFlagsOf(helpText: string, tool?: ExternalTool): string[] {
   const base = new Set(flagsOf(helpText));
   const re = /(?:^|[\s,([])(--[a-z][a-z0-9._-]*)/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(helpText))) {
     const f = m[1]!.replace(/[.,]+$/, '');
     if (f.length > 2) base.add(f);
+  }
+  if (tool === 'pwsh') {
+    const psRe = /(?:^|[\s|([])(-[A-Z][A-Za-z0-9]+)/g;
+    while ((m = psRe.exec(helpText))) base.add(m[1]!);
   }
   return [...base].sort();
 }
@@ -188,7 +196,7 @@ export function evaluateToolContract(
     facts.push(`version: ${version ?? '?'}`);
   }
 
-  const flags = toolFlagsOf(helpText);
+  const flags = toolFlagsOf(helpText, tool);
   const flagSet = new Set(flags);
   const helpLower = helpText.toLowerCase();
 
@@ -198,8 +206,11 @@ export function evaluateToolContract(
   });
   facts.push(`flags: ${flags.length}`);
 
+  const hasFlag = (flag: string) =>
+    flagSet.has(flag) || helpText.includes(flag) || (tool === 'pwsh' && helpLower.includes(flag.toLowerCase()));
+
   for (const flag of contract.requiredFlags) {
-    const found = flagSet.has(flag) || helpText.includes(flag);
+    const found = hasFlag(flag);
     checks.push({
       ok: found,
       what: found ? `required flag ${flag} present` : `required flag ${flag} missing from --help`,
@@ -207,7 +218,7 @@ export function evaluateToolContract(
   }
 
   for (const sub of contract.requiredSubcommands) {
-    const re = new RegExp(`(?:^|\\s)${sub}(?:\\s|:|$)`, 'm');
+    const re = new RegExp(`(?:^|\\s)${escapeRegExp(sub)}(?:\\s|:|$)`, 'm');
     const found = re.test(helpLower);
     checks.push({
       ok: found,
@@ -220,9 +231,9 @@ export function evaluateToolContract(
   const results: Record<string, string[]> = {
     contract: [
       `fact:version=${version ? 'read' : contract.versionArgs ? 'missing' : 'n/a'}`,
-      ...contract.requiredFlags.map((f) => `flag:${f}=${flagSet.has(f) || helpText.includes(f) ? 'ok' : 'missing'}`),
+      ...contract.requiredFlags.map((f) => `flag:${f}=${hasFlag(f) ? 'ok' : 'missing'}`),
       ...contract.requiredSubcommands.map(
-        (s) => `sub:${s}=${new RegExp(`(?:^|\\s)${s}(?:\\s|:|$)`, 'm').test(helpLower) ? 'ok' : 'missing'}`,
+        (s) => `sub:${s}=${new RegExp(`(?:^|\\s)${escapeRegExp(s)}(?:\\s|:|$)`, 'm').test(helpLower) ? 'ok' : 'missing'}`,
       ),
     ].sort(),
     ...(extra?.results ?? {}),

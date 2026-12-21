@@ -12,6 +12,7 @@ import {
   SHERPA_RELEASE_TAG,
   WHISPER_ENGINE_TAG,
 } from '../../src/shared/toolVersions';
+import { escapeRegExp } from '../../src/shared/search';
 import type { LabelledIssue } from './cua';
 import type { Gh } from './issues';
 import { compareVersions, ISSUE_LABEL, type Fetch, type OpenIssue, type VersionStatus } from './versions';
@@ -152,8 +153,11 @@ export function readPinnedRelease(tool: PinnedTool, body: string): string | unde
     const matches: string[] = [];
     for (const item of parsed) {
       if (!item || typeof item !== 'object') continue;
-      const r = item as { tag_name?: unknown; prerelease?: unknown; draft?: unknown };
-      if (r.prerelease === true || r.draft === true) continue;
+      const r = item as { tag_name?: unknown; prerelease?: unknown; draft?: unknown; assets?: unknown };
+      if (r.draft === true) continue;
+      // whisper.cpp publishes its binary `bNNNN` builds as `prerelease: true` (while `v1.x.y` releases have no binary assets).
+      if (spec.tagKind !== 'build' && r.prerelease === true) continue;
+      if (spec.tagKind === 'build' && Array.isArray(r.assets) && r.assets.length === 0) continue;
       const tag = acceptTag(r.tag_name);
       if (tag) matches.push(tag);
     }
@@ -161,8 +165,10 @@ export function readPinnedRelease(tool: PinnedTool, body: string): string | unde
     return matches[0];
   }
   if (!parsed || typeof parsed !== 'object') return undefined;
-  const r = parsed as { tag_name?: unknown; prerelease?: unknown; draft?: unknown };
-  if (r.prerelease === true || r.draft === true) return undefined;
+  const r = parsed as { tag_name?: unknown; prerelease?: unknown; draft?: unknown; assets?: unknown };
+  if (r.draft === true) return undefined;
+  if (spec.tagKind !== 'build' && r.prerelease === true) return undefined;
+  if (spec.tagKind === 'build' && Array.isArray(r.assets) && r.assets.length === 0) return undefined;
   return acceptTag(r.tag_name);
 }
 
@@ -221,7 +227,7 @@ export function toolMarker(tool: PinnedTool, latest: string): string {
 }
 
 export function parseToolMarker(body: string, tool: PinnedTool): string | undefined {
-  const m = new RegExp(`<!-- cli-check app=${tool} latest=([A-Za-z0-9._-]+) -->`).exec(body);
+  const m = new RegExp(`<!-- cli-check app=${escapeRegExp(tool)} latest=([A-Za-z0-9._-]+) -->`).exec(body);
   return m?.[1];
 }
 

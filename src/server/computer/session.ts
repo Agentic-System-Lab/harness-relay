@@ -35,7 +35,7 @@ import { Handovers, type HandoverTicket, type HandoverWake } from '../browser/ha
 import { dataLine, type GatewayContext, type GatewayResult } from '../gateway';
 import { InstallError, InstallJob } from '../cliInstall';
 import { fileKey, withheldFileKeys } from '../db';
-import { cuaGuardGate } from '../../shared/installLifecycle';
+import { cuaGuardGate, cuaRollbackOffered } from '../../shared/installLifecycle';
 import { HttpError } from '../errors';
 import { hiddenNatively, isGit, within } from '../files';
 import { currentLang, t, withLang } from '../i18n';
@@ -1042,7 +1042,10 @@ export class ComputerService {
    * the install then, which a rollback must not run beside: `installCua()` publishes only a copy that ran).
    */
   private rollbackTo(found: ReturnType<typeof findCua> | undefined): { version: string } | undefined {
-    return found && !found.tooOld && found.own ? this.deps.previous?.() : undefined;
+    const usable = Boolean(found && !found.tooOld);
+    const isOwn = Boolean(found?.own);
+    const prev = usable && isOwn ? this.deps.previous?.() : undefined;
+    return cuaRollbackOffered(usable, isOwn, false, Boolean(prev), Boolean(prev)) ? prev : undefined;
   }
 
   /** Why no computer starts now: Cua is being updated, or rolled back. */

@@ -23,7 +23,17 @@ import {
   copilotProtectedPaths,
   copilotTurnStarts,
 } from '../src/server/agents/copilot';
-import { CLI_RECIPES, installerEnv, npmInstallArgs } from '../src/server/cliInstall';
+import {
+  CLI_RECIPES,
+  CliInstaller,
+  INSTALL_NOTE,
+  MOVING,
+  PREVIOUS,
+  ROLLED_BACK,
+  installerEnv,
+  npmInstallArgs,
+} from '../src/server/cliInstall';
+import { assertNotTooOld, CliTooOldError, forgetVersions, tooOld } from '../src/server/cliVersion';
 import {
   guideMark,
   guidesForLead,
@@ -56,7 +66,9 @@ import {
   portableSwapOutcome,
 } from '../src/shared/installLifecycle';
 import { CUA_MIN_VERSION, CUA_VERSION } from '../src/server/computer/release';
-import { cuaOutdated, findCua } from '../src/server/computer/install';
+import { cuaOutdated, cuaPreviousFolder, findCua, previousCua } from '../src/server/computer/install';
+import { ComputerService } from '../src/server/computer/session';
+import { Handovers } from '../src/server/browser/handover';
 import { installPortableArchive, publishPortableDirectory } from '../src/server/portableInstall';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
@@ -6250,15 +6262,41 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             expect(actual).toBe(cuaUseMap[tagOf(bendVal)!]);
             expect(isCuaUsable(actual)).toBe(inst.is_cua_usable!(bendVal));
           }
-    // Cross-check against real `findCua`: own copy below CUA_MIN_VERSION returns tooOld (never falls back to user's copy).
-    const foundOwnTooOld = findCua({
-      platform: 'linux',
-      folder: '/relay/clis/cua',
-      env: { PATH: '/usr/local/bin' },
-      hasProgram: (p) => p === '/relay/clis/cua/cua' || p === '/usr/local/bin/cua',
-      probe: (p) => (p.startsWith('/relay/') ? '0.20.0' : CUA_VERSION),
-    });
-    expect(foundOwnTooOld).toEqual({ tooOld: true, bin: '/relay/clis/cua/cua', version: '0.20.0', own: true });
+    // Cross-check against real `findCua` across all 16 combinations of (hasOwn, ownOk, hasUser, userOk).
+    let cuaCaseId = 0;
+    for (const hasOwn of bools)
+      for (const ownOk of bools)
+        for (const hasUser of bools)
+          for (const userOk of bools) {
+            const id = ++cuaCaseId;
+            const ownFolder = `/relay/clis/cua-${id}`;
+            const userDir = `/usr/local/bin-${id}`;
+            const ownBin = `${ownFolder}/cua`;
+            const userBin = `${userDir}/cua`;
+            const bendVal = inst.cua_usability_gate!(hasOwn, ownOk, hasUser, userOk);
+            const expected = cuaUseMap[tagOf(bendVal)!];
+            const found = findCua({
+              platform: 'linux',
+              folder: ownFolder,
+              env: { PATH: userDir },
+              hasProgram: (p) => (hasOwn && p === ownBin) || (hasUser && p === userBin),
+              probe: (p) => {
+                if (p === ownBin) return ownOk ? CUA_VERSION : '0.20.0';
+                if (p === userBin) return userOk ? CUA_VERSION : '0.20.0';
+                return undefined;
+              },
+            });
+            const actual = !found
+              ? 'missing'
+              : found.tooOld
+                ? found.own
+                  ? 'own_too_old'
+                  : 'user_too_old'
+                : found.own
+                  ? 'own_usable'
+                  : 'user_usable';
+            expect(actual, JSON.stringify({ hasOwn, ownOk, hasUser, userOk })).toBe(expected);
+          }
 
     for (const isOwn of bools)
       for (const hasVer of bools)
@@ -6392,9 +6430,138 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(portableSwapOutcome(hadPrev, moveOk, cancelAfter)).toBe(swapMap[bendTag]);
         }
 
-    // 5. Runtime cross-check of real `publishPortableDirectory()` and `installPortableArchive()`
+    // 5. Runtime cross-checks driving real production classes/functions against the Bend model
     const tmp = mkdtempSync(join(tmpdir(), 'relay-bend-inst-'));
     try {
+      // 5a. Real `tooOld()` & `assertNotTooOld()` refuse a CLI below MIN_VERSIONS (POSIX executable script)
+      if (process.platform !== 'win32') {
+        forgetVersions();
+        const oldBin = join(tmp, 'old-claude');
+        writeFileSync(oldBin, '#!/bin/sh\necho "2.1.82 (Claude Code)"\n');
+        chmodSync(oldBin, 0o755);
+        await expect(tooOld('claude', oldBin, process.env)).resolves.toMatchObject({ version: '2.1.82' });
+        await expect(assertNotTooOld('claude', oldBin, process.env)).rejects.toBeInstanceOf(CliTooOldError);
+        const okBin = join(tmp, 'ok-claude');
+        writeFileSync(okBin, '#!/bin/sh\necho "2.1.83 (Claude Code)"\n');
+        chmodSync(okBin, 0o755);
+        await expect(tooOld('claude', okBin, process.env)).resolves.toBeUndefined();
+        await expect(assertNotTooOld('claude', okBin, process.env)).resolves.toBeUndefined();
+      }
+
+      // 5b. Real `CliInstaller`: update(), rollBack(), recover()/settle() (MOVING before ROLLED_BACK, and previousCopy version check)
+      const db = openDatabase(':memory:');
+      const settings = new SettingsStore(db);
+      const clisDir = join(tmp, 'clis');
+      let agentsBusy = false;
+      const installer = new CliInstaller(
+        settings,
+        { busy: () => agentsBusy },
+        {
+          dir: clisDir,
+          platform: 'linux',
+          env: { PATH: '/usr/bin:/bin' },
+          isFile: (p) => existsSync(p),
+          version: async () => '2.1.346',
+        },
+      );
+      // Not installed -> update() & rollBack() both throw 404 (CliUpdateRefusedNotInstalled / CliRollbackRefusedNotInstalled)
+      expect(() => installer.update('claude')).toThrow();
+      await expect(installer.rollBack('claude')).rejects.toThrow();
+
+      // Seed simultaneous MOVING (interrupted update) and ROLLED_BACK (stale rollback leftover) with no current dir:
+      // recover()/settle() MUST restore MOVING (not ROLLED_BACK!) into dir (matches cli_settle_moving_takes_priority_over_rolled_back_when_current_missing)
+      const dir = installer.folder('claude');
+      const moving = dir + MOVING;
+      const rolled = dir + ROLLED_BACK;
+      const prev = dir + PREVIOUS;
+      const relBin = join('node_modules', '@anthropic-ai', 'claude-code-linux-x64', 'claude');
+      const seedCopy = (root: string, version: string) => {
+        const binPath = join(root, relBin);
+        mkdirSync(dirname(binPath), { recursive: true });
+        writeFileSync(binPath, version);
+        writeFileSync(
+          join(root, INSTALL_NOTE),
+          JSON.stringify({
+            provider: 'claude',
+            method: 'npm',
+            source: '@anthropic-ai/claude-code',
+            bin: join(dir, relBin),
+            version,
+            at: 1,
+          }),
+        );
+      };
+      seedCopy(moving, '2.1.340');
+      seedCopy(rolled, '2.1.345');
+      await installer.recover();
+      expect(existsSync(moving)).toBe(false);
+      expect(existsSync(rolled)).toBe(false);
+      expect(readFileSync(join(dir, relBin), 'utf8')).toBe('2.1.340');
+
+      // previousCopy with same/newer version than current MUST be rejected (matches cli_previous_copy_never_rolls_back_to_same_or_newer)
+      seedCopy(prev, '2.1.345');
+      await expect(installer.rollBack('claude')).rejects.toThrow();
+
+      // Valid older previous copy, but agentsBusy=true -> rollBack() and update() MUST refuse 409
+      seedCopy(prev, '2.1.300');
+      agentsBusy = true;
+      expect(() => installer.update('claude')).toThrow();
+      await expect(installer.rollBack('claude')).rejects.toThrow();
+      db.close();
+
+      // 5c. Real `previousCua()` (valid, stale mark, below min, same version) & `ComputerService.installGuard().refuse()`
+      const exeName = process.platform === 'win32' ? 'cua.exe' : 'cua';
+      const makeCuaPair = (name: string) => {
+        const d = join(tmp, name);
+        const p = cuaPreviousFolder(d);
+        mkdirSync(d, { recursive: true });
+        mkdirSync(p, { recursive: true });
+        writeFileSync(join(d, exeName), 'cur');
+        writeFileSync(join(p, exeName), 'prev');
+        if (process.platform !== 'win32') {
+          chmodSync(join(d, exeName), 0o755);
+          chmodSync(join(p, exeName), 0o755);
+        }
+        return { d, p };
+      };
+      const pairValid = makeCuaPair('cua-valid');
+      expect(previousCua(pairValid.d, (p) => (p.includes('.previous') ? CUA_MIN_VERSION : CUA_VERSION))).toEqual({
+        version: CUA_MIN_VERSION,
+      });
+      const pairSame = makeCuaPair('cua-same');
+      expect(previousCua(pairSame.d, () => CUA_VERSION)).toBeUndefined(); // same version refused
+      const pairOld = makeCuaPair('cua-old');
+      expect(previousCua(pairOld.d, (p) => (p.includes('.previous') ? '0.20.0' : CUA_VERSION))).toBeUndefined(); // below min refused
+      const pairStale = makeCuaPair('cua-stale');
+      writeFileSync(pairStale.p + '.stale', '');
+      expect(previousCua(pairStale.d, (p) => (p.includes('.previous') ? CUA_MIN_VERSION : CUA_VERSION))).toBeUndefined(); // stale refused
+
+      const svc = new ComputerService({
+        run: async () => ({
+          code: 0,
+          signal: null,
+          stdout: '[]',
+          stderr: '',
+          timedOut: false,
+          aborted: false,
+          stdoutBytes: Buffer.from('[]'),
+          stdoutTruncated: false,
+          stdoutSize: 2,
+        }),
+        available: () => false,
+        found: () => undefined,
+        startMcp: async () => {
+          throw new Error('unused');
+        },
+        dataDir: tmp,
+        handovers: new Handovers(),
+      });
+      const guard = svc.installGuard();
+      expect(guard.refuse()).toBeUndefined();
+      await svc.shutdown();
+      expect(guard.refuse()).toBeDefined(); // stopping refuses update (matches cua_guard_refuses_when_stopping)
+
+      // 5d. Real `publishPortableDirectory()` and `installPortableArchive()`
       // Failed swap restores previous copy (matches SwapRestoredPrevious)
       const target = join(tmp, 'tool');
       const stageParent = join(tmp, 'stage');
@@ -6411,6 +6578,17 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           await rename(from, to);
         }),
       ).rejects.toThrow('disk full');
+      expect(readFileSync(join(target, 'ver.txt'), 'utf8')).toBe('old');
+
+      // Cancel right after move restores previous copy (matches portable_swap_restores_previous_on_cancel_after_move)
+      const cancelAfter = new AbortController();
+      await expect(
+        publishPortableDirectory(staged, target, cancelAfter.signal, async (from, to) => {
+          const { rename } = await import('node:fs/promises');
+          await rename(from, to);
+          if (from === staged && to === target) cancelAfter.abort();
+        }),
+      ).rejects.toThrow();
       expect(readFileSync(join(target, 'ver.txt'), 'utf8')).toBe('old');
 
       // Bad SHA-256 refuses publishing without touching target (matches portable_publish_requires_sha256)
@@ -6432,6 +6610,32 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           },
         ),
       ).rejects.toThrow('failed:download');
+      expect(readFileSync(join(target, 'ver.txt'), 'utf8')).toBe('old');
+
+      // Matching SHA-256 + failed probe refuses publishing without touching target (matches portable_publish_requires_probe)
+      const { createHash } = await import('node:crypto');
+      const payload = 'good-archive-bytes';
+      const goodSha = createHash('sha256').update(payload).digest('hex');
+      await expect(
+        installPortableArchive(
+          { url: 'https://example.invalid/tool.tar.gz', sha256: goodSha, exe: 'tool' },
+          target,
+          new AbortController().signal,
+          {},
+          async () => false,
+          (step) => new Error(`failed:${step}`),
+          {
+            tool: () => '/usr/bin/fake',
+            run: async (_bin, args) => {
+              const outIdx = args.indexOf('--output');
+              if (outIdx >= 0) writeFileSync(args[outIdx + 1]!, payload);
+              const cIdx = args.indexOf('-C');
+              if (cIdx >= 0) writeFileSync(join(args[cIdx + 1]!, 'tool'), 'bin');
+              return true;
+            },
+          },
+        ),
+      ).rejects.toThrow('failed:run');
       expect(readFileSync(join(target, 'ver.txt'), 'utf8')).toBe('old');
     } finally {
       rmSync(tmp, { recursive: true, force: true });

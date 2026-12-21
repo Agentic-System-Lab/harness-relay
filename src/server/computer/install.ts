@@ -2,7 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, posix, win32 } from 'node:path';
-import { cuaKeepPrevious, cuaOutdatedGate } from '../../shared/installLifecycle';
+import { cuaKeepPrevious, cuaOutdatedGate, cuaRollbackOffered, cuaUsabilityGate, isCuaUsable } from '../../shared/installLifecycle';
 import { InstallError, type InstallJob } from '../cliInstall';
 import { findOnPath, isProgram } from '../executable';
 import { t } from '../i18n';
@@ -126,19 +126,23 @@ export function findCua(
   const path = platform === 'win32' ? win32 : posix;
   const exe = platform === 'win32' ? 'cua.exe' : 'cua';
   const own = path.join(o.folder ?? cuaFolder(), exe);
-  if (hasProgram(own)) {
-    const version = versionOf(own, probe);
-    if (version)
-      return atLeast(version, CUA_MIN_VERSION) ? { bin: own, version, own: true } : { tooOld: true, bin: own, version, own: true };
-  }
-  // Cua's installer: ~/.local/bin on macOS and Linux, %LOCALAPPDATA%\Programs\cua\bin on Windows.
+  const ownVersion = hasProgram(own) ? versionOf(own, probe) : undefined;
   const local = env.LOCALAPPDATA ?? env.LocalAppData;
   const extra = platform === 'win32' ? (local ? [win32.join(local, 'Programs', 'cua', 'bin')] : []) : [posix.join(home, '.local', 'bin')];
-  const theirs = findOnPath('cua', { ...env, PATHEXT: '.EXE' }, platform, extra, hasProgram);
-  if (!theirs || theirs === own) return undefined;
-  const version = versionOf(theirs, probe);
-  if (version && atLeast(version, CUA_MIN_VERSION)) return { bin: theirs, version, own: false };
-  return { tooOld: true, bin: theirs, ...(version ? { version } : {}) };
+  const theirs = ownVersion ? undefined : findOnPath('cua', { ...env, PATHEXT: '.EXE' }, platform, extra, hasProgram);
+  const userPath = theirs && theirs !== own ? theirs : undefined;
+  const userVersion = userPath ? versionOf(userPath, probe) : undefined;
+  const usability = cuaUsabilityGate(
+    Boolean(ownVersion),
+    Boolean(ownVersion && atLeast(ownVersion, CUA_MIN_VERSION)),
+    Boolean(userPath),
+    Boolean(userVersion && atLeast(userVersion, CUA_MIN_VERSION)),
+  );
+  if (usability === 'own_usable') return { bin: own, version: ownVersion!, own: true };
+  if (usability === 'own_too_old') return { tooOld: true, bin: own, version: ownVersion!, own: true };
+  if (usability === 'user_usable') return { bin: userPath!, version: userVersion!, own: false };
+  if (usability === 'user_too_old') return { tooOld: true, bin: userPath!, ...(userVersion ? { version: userVersion } : {}) };
+  return undefined;
 }
 
 /** The version of the `cua` in `folder` (undefined: none there, or it does not say). */
@@ -152,16 +156,25 @@ function versionIn(folder: string, probe = probeVersion): string | undefined {
  * enough for the computer tools and is another version than Harness Relay's own copy; undefined when there is none.
  */
 export function previousCua(folder = cuaFolder(), probe = probeVersion): { version: string } | undefined {
-  if (existsSync(staleMark(folder))) return undefined;
-  const version = versionIn(cuaPreviousFolder(folder), probe);
-  if (!version || !atLeast(version, CUA_MIN_VERSION) || version === versionIn(folder, probe)) return undefined;
-  return { version };
+  const stale = existsSync(staleMark(folder));
+  const version = stale ? undefined : versionIn(cuaPreviousFolder(folder), probe);
+  const current = stale ? undefined : versionIn(folder, probe);
+  const eligible = cuaRollbackOffered(
+    true,
+    true,
+    stale,
+    Boolean(version && atLeast(version, CUA_MIN_VERSION)),
+    Boolean(version && version !== current),
+  );
+  return eligible && version ? { version } : undefined;
 }
 
 /** The `cua` to start, when there is one new enough. */
 export function usableCua(): FoundCua | undefined {
   const found = findCua();
-  return found && !found.tooOld ? found : undefined;
+  if (!found) return undefined;
+  const usability = found.tooOld ? (found.own ? 'own_too_old' : 'user_too_old') : found.own ? 'own_usable' : 'user_usable';
+  return isCuaUsable(usability) ? (found as FoundCua) : undefined;
 }
 
 export function cuaAvailable(): boolean {

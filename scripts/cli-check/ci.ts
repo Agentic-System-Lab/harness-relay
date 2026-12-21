@@ -37,7 +37,7 @@ import { runGh, type Gh } from './issues';
 import { obtain } from './obtain';
 import { ollamaRow, parseOllamaMarker } from './ollama';
 import { checkedToolVersion, isExternalTool, obtainTool, TOOL_CONTRACTS } from './toolProbe';
-import { allPinnedToolRows, parseToolMarker, type ExternalTool } from './tools';
+import { allPinnedToolRows, compareToolVersions, parseToolMarker, PINNED_TOOL_SPECS, type ExternalTool } from './tools';
 import {
   ISSUE_LABEL,
   compareVersions,
@@ -94,6 +94,15 @@ export const reportMarker = (p: Provider, version: string, os?: 'linux' | 'macos
     ? `<!-- cli-check-report provider=${p} version=${version} os=macos -->`
     : `<!-- cli-check-report provider=${p} version=${version} -->`;
 
+/** Parses a CLI report comment marker (both Linux default and `os=macos` markers). */
+export function parseReportMarker(body: string): { provider: Provider; version: string; os?: 'macos' } | undefined {
+  const m = /<!-- cli-check-report provider=([a-z]+) version=(\S+?)(?: os=(macos))? -->/.exec(body);
+  if (!m) return undefined;
+  const p = m[1]!;
+  if (!(PROVIDERS as readonly string[]).includes(p)) return undefined;
+  return { provider: p as Provider, version: m[2]!, ...(m[3] === 'macos' ? { os: 'macos' } : {}) };
+}
+
 /** What marks a comment as the Layer 2 probe report of an external non-agent tool. */
 export const toolReportMarker = (tool: ExternalTool, version: string) => `<!-- cli-check-tool-report tool=${tool} version=${version} -->`;
 
@@ -107,18 +116,27 @@ export function toolReported(issue: IssueWithComments, tool: ExternalTool, versi
   return issue.comments.some((c) => c.body.includes(toolReportMarker(tool, version)));
 }
 
-/** Finds an open `cli-check` issue belonging to an external non-agent tool (`cua`, `ollama`, `whisper`, …). */
+/** Finds an open `cli-check` issue belonging to an external non-agent tool (`cua`, `ollama`, `whisper`, …), plus the version it tells of. */
 export function findToolIssue(issues: readonly IssueWithComments[], tool: ExternalTool): IssueWithComments | undefined {
-  return issues.find((i) => {
-    if (tool === 'cua') return parseCuaMarker(i.body) !== undefined;
-    if (tool === 'ollama') return parseOllamaMarker(i.body) !== undefined;
-    return parseToolMarker(i.body, tool) !== undefined;
-  });
+  return issues.find((i) => toolIssueVersion(i.body, tool) !== undefined);
+}
+
+function toolIssueVersion(body: string, tool: ExternalTool): string | undefined {
+  if (tool === 'cua') return parseCuaMarker(body);
+  if (tool === 'ollama') return parseOllamaMarker(body);
+  return parseToolMarker(body, tool);
+}
+
+function toolVersionNewer(tool: ExternalTool, a: string, b: string): boolean {
+  if (tool === 'cua' || tool === 'ollama') return compareVersions(a, b) > 0;
+  return compareToolVersions(PINNED_TOOL_SPECS[tool].tagKind, a, b) > 0;
 }
 
 /**
- * Which external tools to run Layer 2 binary probes for: behind tools whose open issue does not
- * yet carry that version's probe report (on a PR, every tool whose newest release was resolved).
+ * Which external tools to run Layer 2 binary probes for: on a PR, every tool whose newest release was
+ * resolved; on scheduled/manual runs, only behind tools that currently have an open `cli-check` issue
+ * (respecting manually closed issues so they are not re-probed every day) whose version has not been
+ * probed yet and is not older than what the open issue already tells of.
  */
 export function ciToolMatrix(
   rows: readonly { tool: ExternalTool; latest?: string; status: string }[],
@@ -129,7 +147,10 @@ export function ciToolMatrix(
     .filter((r) => r.status === 'behind' && r.latest)
     .filter((r) => {
       const issue = findToolIssue(issues, r.tool);
-      return !issue || !toolReported(issue, r.tool, r.latest!);
+      if (!issue) return false;
+      const told = toolIssueVersion(issue.body, r.tool);
+      if (told && toolVersionNewer(r.tool, told, r.latest!)) return false;
+      return !toolReported(issue, r.tool, r.latest!);
     })
     .map((r) => ({ tool: r.tool, version: r.latest! }));
 }
@@ -409,8 +430,7 @@ export function fencedText(body: string): string | undefined {
  * there is nothing to classify it by.
  */
 export function commentIsWorthy(body: string, cli?: Provider): boolean {
-  const markerProvider = /<!-- cli-check-report provider=([a-z]+) version=\S+ -->/.exec(body)?.[1];
-  const provider = cli ?? ((PROVIDERS as readonly string[]).includes(markerProvider ?? '') ? (markerProvider as Provider) : undefined);
+  const provider = cli ?? parseReportMarker(body)?.provider;
   if (provider && hasReadableNotes(provider)) return true;
   const head = body.split(/\n`+text\n/)[0] ?? body;
   if (/found nothing new|found only new fields|no saved shape/.test(head)) return false;
@@ -523,27 +543,33 @@ export async function postReports(
     settleVersion(cli, version);
     fresh.add(cli);
   };
+  // Pre-compute (CLI, version) pairs that have at least one worthy report in this batch (across Linux & macOS),
+  // so a clean report on one OS never closes an issue when another OS found a problem for the same version.
+  const worthyKeys = new Set<string>(reports.filter((r) => reportIsWorthy(r)).map((r) => `${r.cli}\0${r.version}`));
   for (const r of reports) {
     const label = `${PROVIDER_LABEL[r.cli]} ${r.version}${r.os === 'macos' ? ' (macOS)' : ''}`;
     const issue = issues.find((i) => !closed.has(i.number) && parseMarker(i.body)?.provider === r.cli);
     if (issue && reported(issue, r.cli, r.version, r.os)) {
       lines.push(`${label}: already reported in #${issue.number}`);
-      settleVersion(r.cli, r.version);
+      if (!r.os) settleVersion(r.cli, r.version);
       continue;
     }
     if (!reportIsWorthy(r)) {
       const told = issue && parseMarker(issue.body)?.latest;
-      // The issue tells of a newer version than this report (a source that lagged). Closing it would
-      // drop a problem the versions step left open, and an older comment must not do that either:
-      // `fresh` keeps the settle below from reading that comment.
+      // The issue tells of a newer version than this report (a source that lagged), or another OS in
+      // this batch found a problem for this CLI. Never close the issue in either case.
       const tellsOfNewer = Boolean(told && newerCore(told, r.version));
-      if (issue && !closed.has(issue.number) && !tellsOfNewer) {
+      const worthyOnOtherOs = worthyKeys.has(`${r.cli}\0${r.version}`);
+      if (issue && !closed.has(issue.number) && !tellsOfNewer && !worthyOnOtherOs) {
         await gh(['issue', 'close', String(issue.number), '--comment', CLEAN_CLOSE]);
         closed.add(issue.number);
         lines.push(`${label}: closed #${issue.number}`);
-      } else if (issue && tellsOfNewer) lines.push(`${label}: left #${issue.number}, which tells of ${told}`);
+      } else if (issue && worthyOnOtherOs) lines.push(`${label}: kept #${issue.number} open (another OS report is worthy)`);
+      else if (issue && tellsOfNewer) lines.push(`${label}: left #${issue.number}, which tells of ${told}`);
       else if (!issue) lines.push(`${label}: no issue opened`);
-      remember(r.cli, r.version);
+      // Only settle `seen` from the primary Linux check so a macOS report alone cannot mask a crashed Linux job.
+      if (!r.os) remember(r.cli, r.version);
+      else fresh.add(r.cli);
       continue;
     }
     const comment = reportComment(r);
@@ -563,7 +589,8 @@ export async function postReports(
       issue.comments.push({ body: comment });
       lines.push(`${label}: reported in #${issue.number}`);
     }
-    remember(r.cli, r.version);
+    if (!r.os) remember(r.cli, r.version);
+    else fresh.add(r.cli);
   }
   // Issues opened before a check could say, whose posted report is not worthy, are closed. A comment
   // this call just posted is not in `issues` yet: `fresh` keeps that decision.
@@ -571,16 +598,22 @@ export async function postReports(
     if (closed.has(issue.number)) continue;
     const parsed = parseMarker(issue.body);
     if (!parsed || fresh.has(parsed.provider)) continue;
-    const last = issue.comments.filter((c) => c.body.includes('cli-check-report')).at(-1);
+    const reportComments = issue.comments.filter((c) => c.body.includes('cli-check-report'));
+    const last = reportComments.at(-1);
     if (!last) continue;
-    const version = /<!-- cli-check-report provider=[a-z]+ version=(\S+) -->/.exec(last.body)?.[1];
+    const lastParsed = parseReportMarker(last.body);
+    const version = lastParsed?.version;
     // A comment about an older version than the issue tells of is not a verdict on that version.
     const commentOlder = Boolean(version && newerCore(parsed.latest, version));
-    if (!commentIsWorthy(last.body, parsed.provider) && !commentOlder) {
+    // Keep the issue open if ANY report comment for this version (across Linux/macOS) is worthy.
+    const anyWorthyForVersion = version
+      ? reportComments.some((c) => parseReportMarker(c.body)?.version === version && commentIsWorthy(c.body, parsed.provider))
+      : commentIsWorthy(last.body, parsed.provider);
+    if (!anyWorthyForVersion && !commentOlder) {
       await gh(['issue', 'close', String(issue.number), '--comment', CLEAN_CLOSE]);
       lines.push(`${PROVIDER_LABEL[parsed.provider]}${version ? ` ${version}` : ''}: closed #${issue.number}`);
     }
-    if (version) settleVersion(parsed.provider, version);
+    if (version && !lastParsed?.os) settleVersion(parsed.provider, version);
   }
   return { lines, seen: PROVIDERS.filter((p) => seen.has(p)).map((cli) => ({ cli, version: seen.get(cli)! })) };
 }
