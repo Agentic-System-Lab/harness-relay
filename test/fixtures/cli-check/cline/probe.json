@@ -1,6 +1,6 @@
 {
   "provider": "cline",
-  "version": "3.0.76",
+  "version": "3.0.77",
   "shapes": {
     "probe": {
       "kinds": {

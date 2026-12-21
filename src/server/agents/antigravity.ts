@@ -680,6 +680,7 @@ const AGENT_CONFIG = new Set([
   '_agents',
   '_agent',
   '.gemini',
+  '.copilot',
   '.muse',
   '.claude',
   '.codex',

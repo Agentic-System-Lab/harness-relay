@@ -130,6 +130,7 @@ describe.skipIf(process.platform === 'win32')('relaySandboxPaths', () => {
       '.grok',
       '.cursor',
       '.mcp.json',
+      '.copilot',
       '.github/hooks',
       '.github/copilot',
       '.github/mcp.json',

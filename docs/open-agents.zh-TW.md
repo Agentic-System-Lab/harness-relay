@@ -308,7 +308,7 @@ Goose 每次存取都會重讀 `config.yaml`，而且任何設定鍵都先看同
 
 **錯誤。** key 被拒絕、模型來源沒有那個模型、連不上端點，都有說明該怎麼做的訊息，並附上 provider 自己的說法。
 
-**它自己載入的內容**，以 `cline config <種類> --json` 詢問規則、skill、hook、agent 與 plugin（它們只讀取檔案；不使用不加種類的 `cline config --json`：它會以「auto」模式建立 Cline 的執行環境，因而加入正在執行的 hub 或啟動一個）。完全存取以外，hook 與 plugin 在 Harness Relay 的沙箱裡執行；完全存取時以使用者的身分執行。
+**它自己載入的內容**，以 `cline config <種類> --json` 詢問規則、skill、hook、agent 與 plugin（它們只讀取檔案；不使用不加種類的 `cline config --json`：它會以「auto」模式建立 Cline 的執行環境，因而加入正在執行的 hub 或啟動一個；自 Cline 3.0.77 起，`clineNative()` 僅對這些唯讀設定查詢傳入 `CLINE_TRUST_WORKSPACE=1`，實際 agent 回合則透過 `CLINE_EMPTY_ENV` 清空 `CLINE_TRUST_WORKSPACE`）。完全存取以外，hook 與 plugin 在 Harness Relay 的沙箱裡執行；完全存取時以使用者的身分執行。
 
 - 指示：專案的 `AGENTS.md`、`.clinerules`（檔案或資料夾）與 `.cline/rules`；`~/.agents/AGENTS.md`、`~/Documents/Cline/Rules`、`~/Cline/Rules`（不讀 `CLAUDE.md`）。沒有開關。
 - skill：專案的 `.clinerules/skills`、`.cline/skills`、`.claude/skills` 與 `.agents/skills`，以及 `~/.agents/skills`。關掉它的 `skills` 工具（`disabledTools`）就**全部不載入**。不論如何 `cline config skills` 都會列出它們，所以探測結果由轉接器依這次執行的設定標出不載入的項目（skill、個別工具與 plugin：`leftOut`，並設 `asRun`）。

@@ -785,7 +785,9 @@ export const PROJECT_AGENT_CONFIG = [
   '_agents',
   '_agent',
   // Copilot runs a project's `.github/hooks` without asking, and reads its settings, MCP and language
-  // servers, extensions and custom agents (which may name MCP servers) from `.github` too.
+  // servers, extensions and custom agents (which may name MCP servers) from `.github` too; since
+  // 1.0.129 it also loads project skills and MCP servers from `.copilot/`.
+  '.copilot',
   '.github/hooks',
   '.github/copilot',
   '.github/mcp.json',

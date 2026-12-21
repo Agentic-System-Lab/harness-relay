@@ -9,7 +9,7 @@
  * `OLLAMA_VERSION` catches up. One closed by hand is not opened again for the version it told of, only for
  * a newer one.
  */
-import { OLLAMA_ASSETS, OLLAMA_ASSET_TARGETS, OLLAMA_VERSION, type OllamaAssetTarget } from '../../src/server/ollama';
+import { OLLAMA_ASSETS, OLLAMA_ASSET_TARGETS, OLLAMA_VERSION, type OllamaAssetTarget } from '../../src/server/ollamaRelease';
 import type { LabelledIssue } from './cua';
 import type { Gh } from './issues';
 import { compareVersions, ISSUE_LABEL, type Fetch, type OpenIssue, type VersionStatus } from './versions';

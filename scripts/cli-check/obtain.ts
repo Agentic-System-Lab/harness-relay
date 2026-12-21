@@ -29,7 +29,11 @@ export type Artifact =
   | { kind: 'manifest'; provider: 'antigravity' | 'muse'; version: string };
 
 /** Muse Code's full build of each version checked, which its release manifest's address needs (`muse --version` prints it). */
-export const MUSE_BUILDS: Record<string, string> = { '1.4.18': '1.4.18-R8587.1', '1.4.28': '1.4.28-R10562.1' };
+export const MUSE_BUILDS: Record<string, string> = {
+  '1.4.18': '1.4.18-R8587.1',
+  '1.4.28': '1.4.28-R10562.1',
+  '1.5.1': '1.5.1-R11278.1',
+};
 
 /** Where version `v` of a CLI is, for this system; throws for a system its maker does not publish it for. */
 export function artifactFor(p: Provider, v: string, os: Os, arch: Arch): Artifact {

@@ -11,7 +11,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   NOTES_SOURCES,
@@ -226,7 +227,7 @@ describe('the versions checked (src/shared/cliVersions.ts)', () => {
   });
 
   it('is the version each saved shape was recorded with, and every CLI has them but those that say why not', () => {
-    expect(Object.keys(NO_SHAPES)).toEqual(['antigravity']);
+    expect(Object.keys(NO_SHAPES)).toEqual([]);
     for (const p of PROVIDERS) {
       const layers = NO_SHAPES[p] ? [] : NO_RUN[p] ? ['probe'] : ['probe', 'run'];
       for (const layer of layers) {
@@ -416,12 +417,13 @@ describe("layer 1: the CLI versions workflow's issues", () => {
   });
 
   it('closes a second one for the same CLI, and touches only the issues of the CLIs it read', () => {
-    const actions = planIssues([behind('codex', '0.170.0')], [issue(9, 'codex', '0.170.0'), issue(12, 'codex', '0.170.0')]);
+    const codexNew = past('codex');
+    const actions = planIssues([behind('codex', codexNew)], [issue(9, 'codex', codexNew), issue(12, 'codex', codexNew)]);
     expect(actions).toEqual([expect.objectContaining({ kind: 'close', number: 12, comment: 'Kept in #9.' })]);
     // Several CLIs at once: each one's own issues only.
     const many = planIssues(
-      [row('claude', '2.1.337', '2.1.337'), behind('codex', '0.170.0')],
-      [issue(7, 'claude', '2.1.337'), issue(9, 'codex', '0.170.0'), issue(11, 'copilot', '1.0.113')],
+      [row('claude', '2.1.337', '2.1.337'), behind('codex', codexNew)],
+      [issue(7, 'claude', '2.1.337'), issue(9, 'codex', codexNew), issue(11, 'copilot', '1.0.113')],
     );
     expect(many).toEqual([expect.objectContaining({ kind: 'close', provider: 'claude', number: 7 })]);
   });
@@ -433,13 +435,15 @@ describe("layer 1: the CLI versions workflow's issues", () => {
 
   it('keeps them through gh: the label, then the open issues, then each action, bodies on stdin', async () => {
     const calls: { args: string[]; stdin?: string }[] = [];
-    const open = [issue(7, 'claude', NEW), issue(9, 'codex', '0.169.0'), issue(11, 'cline', '3.0.75')];
+    const codexNew = past('codex', 1);
+    const codexNewer = past('codex', 2);
+    const open = [issue(7, 'claude', NEW), issue(9, 'codex', codexNew), issue(11, 'cline', '3.0.75')];
     // Cline's version checked caught up with the one its issue told of.
     const gh = async (args: string[], stdin?: string) => {
       calls.push({ args, ...(stdin !== undefined ? { stdin } : {}) });
       return args[0] === 'issue' && args[1] === 'list' ? JSON.stringify(open) : '';
     };
-    const rows = [behind('claude', NEWER), behind('codex', '0.170.0'), row('cline', '3.0.75', '3.0.75'), behind('pi', PI_NEW)];
+    const rows = [behind('claude', NEWER), behind('codex', codexNewer), row('cline', '3.0.75', '3.0.75'), behind('pi', PI_NEW)];
     const lines = await keepIssues(rows, false, gh);
     expect(calls.map((c) => c.args.slice(0, 2).join(' '))).toEqual([
       'label create',
@@ -772,9 +776,9 @@ describe('Ollama in layer 1 and its issue (scripts/cli-check/ollama.ts)', () => 
     expect(ollamaLine(row('0.41.0'))).toBe('Ollama (local models): installs 0.40.24, newest 0.41.0, behind');
   });
 
-  it('formats OLLAMA_ASSETS matching src/server/ollama.ts and opens/updates/closes issues idempotently', async () => {
+  it('formats OLLAMA_ASSETS matching src/server/ollamaRelease.ts and opens/updates/closes issues idempotently', async () => {
     const current = OLLAMA_ASSET_TARGETS.map((target) => ({ target, ...OLLAMA_ASSETS[target] }));
-    expect(read('src/server/ollama.ts')).toContain(ollamaTables(current));
+    expect(read('src/server/ollamaRelease.ts')).toContain(ollamaTables(current));
     expect(OLLAMA_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
 
     // Open when behind and no existing issue
@@ -1984,16 +1988,22 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
   });
 
   it('checks each CLI that is behind once, until that version was checked or its issue holds the report', () => {
-    const rows = [row('claude', past('claude')), row('cline', CHECKED_VERSIONS.cline), row('pi', past('pi')), row('codex', '0.170.0')];
+    const codexOld = past('codex', 1);
+    const codexNew = past('codex', 2);
+    const claudeOld = past('claude', 1);
+    const claudeNew = past('claude', 2);
+    const copilotOld = past('copilot', 1);
+    const copilotNew = past('copilot', 2);
+    const rows = [row('claude', past('claude')), row('cline', CHECKED_VERSIONS.cline), row('pi', past('pi')), row('codex', codexNew)];
     const issues = [
       withComments(1, 'claude', past('claude')),
       withComments(2, 'pi', past('pi'), [`old\n${reportMarker('pi', past('pi'))}`]),
       // Codex's issue tells of an older version: its newest has no report yet.
-      withComments(3, 'codex', '0.169.0', [reportMarker('codex', '0.169.0')]),
+      withComments(3, 'codex', codexOld, [reportMarker('codex', codexOld)]),
     ];
     expect(ciMatrix(rows, issues)).toEqual([
       { cli: 'claude', version: past('claude') },
-      { cli: 'codex', version: '0.170.0' },
+      { cli: 'codex', version: codexNew },
     ]);
     // No issue yet: still checked. The report step opens one for CLIs with readable release notes,
     // and only on a problem for the others.
@@ -2001,14 +2011,14 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     // A version already settled (including a readable-notes CLI whose issue was closed by hand) is
     // not checked again until a newer version comes out.
     expect(ciMatrix([row('grok', '1.0.89')], [], [{ cli: 'grok', version: '1.0.89' }])).toEqual([]);
-    expect(ciMatrix([row('claude', '2.1.348')], [], [{ cli: 'claude', version: '2.1.348' }])).toEqual([]);
-    expect(ciMatrix([row('claude', '2.1.349')], [], [{ cli: 'claude', version: '2.1.348' }])).toEqual([
-      { cli: 'claude', version: '2.1.349' },
+    expect(ciMatrix([row('claude', claudeOld)], [], [{ cli: 'claude', version: claudeOld }])).toEqual([]);
+    expect(ciMatrix([row('claude', claudeNew)], [], [{ cli: 'claude', version: claudeOld }])).toEqual([
+      { cli: 'claude', version: claudeNew },
     ]);
     // A source that names an older version than the one remembered, or than the open issue tells of,
     // is not checked. Another build of the same numbers still is.
-    expect(ciMatrix([row('copilot', '1.0.110')], [], [{ cli: 'copilot', version: '1.0.114' }])).toEqual([]);
-    expect(ciMatrix([row('copilot', '1.0.110')], [withComments(137, 'copilot', '1.0.114')])).toEqual([]);
+    expect(ciMatrix([row('copilot', copilotOld)], [], [{ cli: 'copilot', version: copilotNew }])).toEqual([]);
+    expect(ciMatrix([row('copilot', copilotOld)], [withComments(137, 'copilot', copilotNew)])).toEqual([]);
     expect(ciMatrix([row('cursor', '2026.11.19-bbbb')], [], [{ cli: 'cursor', version: '2026.11.19-aaaa' }])).toEqual([
       { cli: 'cursor', version: '2026.11.19-bbbb' },
     ]);
@@ -2743,5 +2753,28 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
       if (prevRepo !== undefined) process.env.GITHUB_REPOSITORY = prevRepo;
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('never statically imports src/server/settings.ts or src/server/config.ts from scripts/cli-check.ts before isolate()', () => {
+    const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+    const entry = join(repoRoot, 'scripts', 'cli-check.ts');
+    const seen = new Set<string>();
+    const queue = [entry];
+    const staticImportRe = /^\s*import\s+(?!type\b)(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]/gm;
+    while (queue.length) {
+      const file = queue.pop()!;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const src = readFileSync(file, 'utf8');
+      for (const m of src.matchAll(staticImportRe)) {
+        const spec = m[1]!;
+        const base = join(dirname(file), spec);
+        const candidates = [base, `${base}.ts`, join(base, 'index.ts')];
+        const target = candidates.find((c) => existsSync(c));
+        if (target && !seen.has(target)) queue.push(target);
+      }
+    }
+    const forbidden = [join(repoRoot, 'src', 'server', 'settings.ts'), join(repoRoot, 'src', 'server', 'config.ts')];
+    for (const f of forbidden) expect(seen.has(f), `${f} must not be statically imported before isolate()`).toBe(false);
   });
 });

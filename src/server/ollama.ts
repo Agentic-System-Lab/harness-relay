@@ -30,7 +30,6 @@ import {
   type OllamaStatusView,
   type TokenLimits,
 } from '../shared/types';
-import { OLLAMA_PINNED_VERSION } from '../shared/toolVersions';
 import { validContext } from '../shared/modelLimits';
 import {
   computeEffectiveMemoryBudget,
@@ -56,7 +55,17 @@ import { t } from './i18n';
 import { portableInstallEnv, publishPortableDirectory, systemArchiveTool } from './portableInstall';
 import { capture, runProcess } from './process';
 import { isLoopbackHost, relayPorts } from './relaySandbox';
+import {
+  OLLAMA_ASSETS,
+  OLLAMA_ASSET_TARGETS,
+  OLLAMA_RELEASE_TAG,
+  OLLAMA_VERSION,
+  type OllamaAssetTarget,
+  type OllamaReleaseAsset,
+} from './ollamaRelease';
 import { DATA_DIR, type SettingsStore } from './settings';
+
+export { OLLAMA_ASSETS, OLLAMA_ASSET_TARGETS, OLLAMA_RELEASE_TAG, OLLAMA_VERSION, type OllamaAssetTarget, type OllamaReleaseAsset };
 
 /*
  * One-click managed Ollama installer/uninstaller and quick-connect model manager.
@@ -82,63 +91,9 @@ import { DATA_DIR, type SettingsStore } from './settings';
  *   managed endpoint (`ollama`, or `ollama-local` if `ollama` points to a remote host).
  */
 
-export const OLLAMA_VERSION = OLLAMA_PINNED_VERSION;
-export const OLLAMA_RELEASE_TAG = `v${OLLAMA_VERSION}`;
 const OLLAMA_RELEASE_BASE = `https://github.com/ollama/ollama/releases/download/${OLLAMA_RELEASE_TAG}`;
 const DEFAULT_SYSTEM_OLLAMA_URL = 'http://127.0.0.1:11434';
 const ALT_OLLAMA_ENDPOINT_ID = 'ollama-local';
-
-export const OLLAMA_ASSET_TARGETS = ['darwin', 'linux-x64', 'linux-x64-rocm', 'linux-arm64', 'win32-x64', 'win32-arm64'] as const;
-export type OllamaAssetTarget = (typeof OLLAMA_ASSET_TARGETS)[number];
-
-export interface OllamaReleaseAsset {
-  filename: string;
-  archive: 'tgz' | 'tar.zst' | 'zip';
-  sha256: string;
-  size: number;
-  url: string;
-}
-
-// Verified official checksums from:
-// https://github.com/ollama/ollama/releases/download/v0.40.24/sha256sum.txt
-export const OLLAMA_ASSETS: Record<OllamaAssetTarget, Omit<OllamaReleaseAsset, 'url'>> = {
-  darwin: {
-    filename: 'ollama-darwin.tgz',
-    archive: 'tgz',
-    sha256: 'c80e7b0e96d5ba001f5c3a46c4d9eab36274c8a108c1523d093f68d0550a8eb1',
-    size: 195_073_699,
-  },
-  'linux-x64': {
-    filename: 'ollama-linux-amd64.tar.zst',
-    archive: 'tar.zst',
-    sha256: '0c19ca9dd31b1c942442ddbe2eb901a9961ee55d127e3d0828f34cb4beef2245',
-    size: 1_727_167_319,
-  },
-  'linux-x64-rocm': {
-    filename: 'ollama-linux-amd64-rocm.tar.zst',
-    archive: 'tar.zst',
-    sha256: 'bf9e8b80f536ad40a653a9bb02179c094f804831aa5f364e1dd6817028d17a46',
-    size: 1_086_132_695,
-  },
-  'linux-arm64': {
-    filename: 'ollama-linux-arm64.tar.zst',
-    archive: 'tar.zst',
-    sha256: 'd80d0c87e7b4a279982629c5df4e77f7b2c472ce95a587711e62218c915e375b',
-    size: 1_795_222_095,
-  },
-  'win32-x64': {
-    filename: 'ollama-windows-amd64.zip',
-    archive: 'zip',
-    sha256: 'facd06d85ff7375a14e8f32a0b32295357a8325500090b7768ab3d3b05dbda7d',
-    size: 1_784_363_396,
-  },
-  'win32-arm64': {
-    filename: 'ollama-windows-arm64.zip',
-    archive: 'zip',
-    sha256: 'e10e01b07c6d50cd744e3e4c8d0cd9e03ffc0b5e4c3c0ef810d82c6f072b7e6e',
-    size: 461_115_271,
-  },
-};
 
 /** Selects the pinned official Ollama release archive(s) for the host platform, architecture, and GPU.
  * On Linux x64 ROCm hosts, the ROCm archive is a library overlay unpacked on top of the base Linux x64 archive. */

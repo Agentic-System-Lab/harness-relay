@@ -8,8 +8,8 @@
  * and `scripts/cli-check/tools.ts`.
  */
 
-/** Pinned official `ollama/ollama` version (`src/server/ollama.ts`). */
-export const OLLAMA_PINNED_VERSION = '0.40.24';
+/** Pinned official `ollama/ollama` version (`src/server/ollamaRelease.ts` / `src/server/ollama.ts`). */
+export const OLLAMA_PINNED_VERSION = '0.40.25';
 
 /** Pinned `ggml-org/whisper.cpp` release tag for `whisper-server` (`src/server/voice.ts`). */
 export const WHISPER_ENGINE_TAG = 'b5454';

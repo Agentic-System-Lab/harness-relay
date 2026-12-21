@@ -39,7 +39,7 @@ async function startFakeOllama(): Promise<FakeOllama> {
     const url = req.url ?? '/';
     res.setHeader('Content-Type', 'application/json');
     if (url === '/api/version') {
-      res.end(JSON.stringify({ version: '0.40.24' }));
+      res.end(JSON.stringify({ version: '0.40.25' }));
       return;
     }
     if (url === '/api/ps') {
@@ -160,7 +160,7 @@ test.describe('Local Ollama one-click install and quick-connect', () => {
 
       const ollama = page.locator('#settings-backends-ollama');
       await ollama.locator('summary').click();
-      await expect(ollama).toContainText('System Ollama v0.40.24 · Running');
+      await expect(ollama).toContainText('System Ollama v0.40.25 · Running');
 
       // 1. Memory check: 900 GB local model is marked insufficient and Connect is disabled
       const hugeRow = ollama.locator('.ollama-model-row', { hasText: 'mega-giant:999b' });

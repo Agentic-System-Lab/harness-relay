@@ -1,6 +1,6 @@
 {
   "provider": "copilot",
-  "version": "1.0.125",
+  "version": "1.0.129",
   "shapes": {
     "probe": {
       "kinds": {
@@ -25,13 +25,15 @@
           "jsonrpc:string",
           "result.ok:boolean",
           "result.protocolVersion:number",
+          "result.sessionModelSelectionCatalog:boolean",
           "result.taskKinds[]:string",
           "result.version:string"
         ],
         "from-cli initialize result": [
           "id:number",
           "jsonrpc:string",
-          "result._meta.steering.supported:boolean",
+          "result._meta.*.approveReadOnlyShellCommands:boolean",
+          "result._meta.*.supported:boolean",
           "result.agentCapabilities.auth.logout:{}",
           "result.agentCapabilities.loadSession:boolean",
           "result.agentCapabilities.mcpCapabilities.http:boolean",
