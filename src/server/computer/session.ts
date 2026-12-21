@@ -35,6 +35,7 @@ import { Handovers, type HandoverTicket, type HandoverWake } from '../browser/ha
 import { dataLine, type GatewayContext, type GatewayResult } from '../gateway';
 import { InstallError, InstallJob } from '../cliInstall';
 import { fileKey, withheldFileKeys } from '../db';
+import { cuaGuardGate } from '../../shared/installLifecycle';
 import { HttpError } from '../errors';
 import { hiddenNatively, isGit, within } from '../files';
 import { currentLang, t, withLang } from '../i18n';
@@ -1068,14 +1069,13 @@ export class ComputerService {
    */
   installGuard(): InstallGuard {
     return {
-      refuse: () =>
-        this.stopping
-          ? t().shuttingDown
-          : this.removal?.state === 'running'
-            ? t().computer.update.removing
-            : this.rollingBack()
-              ? t().computer.rollback.update
-              : undefined,
+      refuse: () => {
+        const outcome = cuaGuardGate(this.stopping, this.removal?.state === 'running', this.rollingBack());
+        if (outcome === 'refuse_stopping') return t().shuttingDown;
+        if (outcome === 'refuse_removing') return t().computer.update.removing;
+        if (outcome === 'refuse_rolling_back') return t().computer.rollback.update;
+        return undefined;
+      },
       begin: (job) => this.beforeUpdate(job),
       end: (succeeded) => {
         this.updating = false;

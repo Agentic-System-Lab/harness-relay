@@ -12,6 +12,7 @@ import ./bend/durable.bend as Dur
 import ./bend/budget_auth.bend as BudAuth
 import ./bend/ollama.bend as Oll
 import ./bend/role_guides.bend as RG
+import ./bend/install_lifecycle.bend as Inst
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -6178,3 +6179,187 @@ def Laws.quiet_hours_never_defers_urgent(q):
 
 def Laws.quiet_hours_defers_non_urgent():
   {==}
+
+# --- External-tool install, update, rollback, recovery & version gating -----
+
+def Laws.cli_version_probe_always_allowed(m, k, b):
+  match m k b:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.cli_too_old_never_starts_non_probe():
+  {==}
+
+def Laws.cli_meeting_min_version_allowed(m, k):
+  match m k:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.cua_own_too_old_never_usable_nor_falls_back(hu, um):
+  {==}
+
+def Laws.cua_own_too_old_not_usable(hu, um):
+  {==}
+
+def Laws.cua_user_copy_never_marked_outdated(hv, mt):
+  {==}
+
+def Laws.cua_own_at_target_not_outdated(hv):
+  match hv:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.cli_update_refused_while_op_busy(s, i, a, b):
+  {==}
+
+def Laws.cli_update_refused_while_agents_busy(b):
+  {==}
+
+def Laws.cli_update_refused_when_blocked():
+  {==}
+
+def Laws.cli_rollback_refused_while_op_busy(s, i, p, a):
+  {==}
+
+def Laws.cli_rollback_refused_without_previous(a):
+  {==}
+
+def Laws.cli_rollback_refused_while_agents_busy():
+  {==}
+
+def Laws.cli_settle_noop_while_busy(m, r, c):
+  {==}
+
+def Laws.cli_settle_moving_takes_priority_over_rolled_back_when_current_missing(r):
+  {==}
+
+def Laws.cli_settle_moving_promotes_to_previous_when_current_valid(r):
+  {==}
+
+def Laws.cli_settle_rolled_back_restored_when_current_missing():
+  {==}
+
+def Laws.cli_settle_rolled_back_deleted_when_current_valid():
+  {==}
+
+def Laws.cli_never_keeps_too_old_replaced_copy(e):
+  match e:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.cli_previous_copy_never_rolls_back_to_same_or_newer(n, p):
+  match n p:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.cua_guard_refuses_when_stopping(r, rb):
+  {==}
+
+def Laws.cua_guard_refuses_when_removing(rb):
+  {==}
+
+def Laws.cua_guard_refuses_when_rolling_back():
+  {==}
+
+def Laws.cua_never_keeps_below_min_previous(hr, d):
+  match hr:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.cua_rollback_never_offered_over_user_copy(u, s, m, d):
+  match u:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.cua_rollback_never_offered_when_stale(u, o, m, d):
+  match u o:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.portable_publish_requires_sha256(t, d, e, p, nc):
+  match t d:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.portable_publish_requires_probe(t, d, s, e, nc):
+  match t d s e:
+    case True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.portable_publish_requires_not_cancelled(t, d, s, e, p):
+  match t d s e p:
+    case True{} True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} False{} _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case False{} _ _ _ _:
+      {==}
+
+def Laws.portable_swap_restores_previous_on_move_failure(c):
+  {==}
+
+def Laws.portable_swap_restores_previous_on_cancel_after_move(m):
+  match m:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.portable_swap_publishes_only_when_ok_and_not_cancelled(h):
+  match h:
+    case True{}:
+      {==}
+    case False{}:
+      {==}

@@ -47,6 +47,7 @@ import { PROVIDERS, type Provider } from '../src/shared/types';
 import { USAGE, parseArgs } from './cli-check/args';
 import { cuaLine, cuaRow, keepCuaIssue } from './cli-check/cua';
 import { keepOllamaIssue, ollamaLine, ollamaRow } from './cli-check/ollama';
+import { allPinnedToolRows, keepToolIssue, pinnedToolLine } from './cli-check/tools';
 import { keepIssues, runGh } from './cli-check/issues';
 import { cliEnv, isolate, makeScratch, type Scratch } from './cli-check/scratch';
 import { versionRows, versionStatus, versionTable, type VersionRow } from './cli-check/versions';
@@ -127,6 +128,14 @@ async function main(): Promise<number> {
       } catch (err) {
         console.error(`Ollama's issue could not be kept: ${(err as Error).message}`);
       }
+      for (const toolRow of await allPinnedToolRows()) {
+        console.log(pinnedToolLine(toolRow));
+        try {
+          for (const line of await keepToolIssue(toolRow, args.dryRun, runGh)) console.log(line);
+        } catch (err) {
+          console.error(`${toolRow.tool}'s issue could not be kept: ${(err as Error).message}`);
+        }
+      }
     }
     return 0;
   }
@@ -156,8 +165,22 @@ async function main(): Promise<number> {
         if (!provider && !args.json) {
           console.log(cuaLine(await cuaRow()));
           console.log(ollamaLine(await ollamaRow()));
+          for (const toolRow of await allPinnedToolRows()) console.log(pinnedToolLine(toolRow));
         }
         return 0;
+      }
+      if (args.command === 'tool' && args.tool) {
+        const tp = await import('./cli-check/toolProbe');
+        const bin = givenBin ?? tp.TOOL_CONTRACTS[args.tool].defaultBin;
+        const result = await tp.probeExternalTool(args.tool, bin, scratch.place);
+        const against = againstFile ? tp.readRecordedTool(againstFile, args.tool) : undefined;
+        const formatted = tp.formatToolProbeReport(result, {
+          accept: args.accept,
+          ...(against ? { against } : {}),
+          ...(recordFile ? { record: recordFile } : {}),
+        });
+        for (const line of formatted.lines) console.log(line);
+        return formatted.exit;
       }
       const layers = await import('./cli-check/layers');
       if (args.command === 'changelog') {

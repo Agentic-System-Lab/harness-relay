@@ -1,0 +1,274 @@
+import Base
+
+# Formal model of Harness Relay's external-tool install, update, rollback, recovery,
+# minimum-version gating, and atomic portable-archive publishing.
+# Mirrors:
+#   - `src/shared/installLifecycle.ts`
+#   - `src/shared/cliVersions.ts` (`tooOldFor`)
+#   - `src/server/cliInstall.ts` (`update`, `rollBack`, `settle`, `keepReplaced`, `previousCopy`)
+#   - `src/server/computer/install.ts` (`findCua`, `cuaOutdated`, `previousCua`, `installCua`, `rollbackCua`)
+#   - `src/server/computer/session.ts` (`installGuard`, `rollbackTo`)
+#   - `src/server/portableInstall.ts` (`installPortableArchive`, `publishPortableDirectory`)
+
+# --- 1. Minimum-version gating ----------------------------------------------
+
+type CliStartOutcome is Data:
+  StartAllowed{}
+  StartRefusedTooOld{}
+
+# A CLI older than `MIN_VERSIONS` is never started with subcommands or prompts; only `--version` probes run.
+def cli_start_gate(
+  has_min_version: Bool,
+  version_known: Bool,
+  version_below_min: Bool,
+  is_version_probe: Bool
+) -> CliStartOutcome:
+  match has_min_version version_known version_below_min is_version_probe:
+    case True{} True{} True{} False{}:
+      StartRefusedTooOld{}
+    case _ _ _ _:
+      StartAllowed{}
+
+type CuaUsability is Data:
+  CuaOwnUsable{}
+  CuaOwnTooOld{}
+  CuaUserUsable{}
+  CuaUserTooOld{}
+  CuaMissing{}
+
+# Harness Relay's own copy takes precedence over the user's copy: if own copy is present and below
+# `CUA_MIN_VERSION`, it returns `CuaOwnTooOld` rather than silently using it or switching to user's copy.
+def cua_usability_gate(
+  has_own: Bool,
+  own_meets_min: Bool,
+  has_user: Bool,
+  user_meets_min: Bool
+) -> CuaUsability:
+  match has_own own_meets_min has_user user_meets_min:
+    case True{} True{} _ _:
+      CuaOwnUsable{}
+    case True{} False{} _ _:
+      CuaOwnTooOld{}
+    case False{} _ True{} True{}:
+      CuaUserUsable{}
+    case False{} _ True{} False{}:
+      CuaUserTooOld{}
+    case False{} _ False{} _:
+      CuaMissing{}
+
+def is_cua_usable(u: CuaUsability) -> Bool:
+  match u:
+    case CuaOwnUsable{}:
+      True{}
+    case CuaUserUsable{}:
+      True{}
+    case _:
+      False{}
+
+# Only Harness Relay's own copy with a known version strictly below `CUA_VERSION` is offered an update.
+# A user-installed Cua is never marked outdated by Harness Relay.
+def cua_outdated_gate(is_own: Bool, has_version: Bool, meets_target: Bool) -> Bool:
+  match is_own has_version meets_target:
+    case True{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# --- 2. CLI Installer update, rollback & startup recovery -------------------
+
+type CliUpdateOutcome is Data:
+  CliUpdateStart{}
+  CliUpdateRefusedBusy{}
+  CliUpdateSettled{}
+  CliUpdateRefusedNotInstalled{}
+  CliUpdateRefusedAgentsBusy{}
+  CliUpdateRefusedBlocked{}
+
+def cli_update_gate(
+  op_busy: Bool,
+  settled_put_back: Bool,
+  is_installed: Bool,
+  agents_busy: Bool,
+  blocked: Bool
+) -> CliUpdateOutcome:
+  match op_busy settled_put_back is_installed agents_busy blocked:
+    case True{} _ _ _ _:
+      CliUpdateRefusedBusy{}
+    case False{} True{} _ _ _:
+      CliUpdateSettled{}
+    case False{} False{} False{} _ _:
+      CliUpdateRefusedNotInstalled{}
+    case False{} False{} True{} True{} _:
+      CliUpdateRefusedAgentsBusy{}
+    case False{} False{} True{} False{} True{}:
+      CliUpdateRefusedBlocked{}
+    case False{} False{} True{} False{} False{}:
+      CliUpdateStart{}
+
+type CliRollbackOutcome is Data:
+  CliRollbackStart{}
+  CliRollbackRefusedBusy{}
+  CliRollbackSettled{}
+  CliRollbackRefusedNotInstalled{}
+  CliRollbackRefusedNoPrevious{}
+  CliRollbackRefusedAgentsBusy{}
+
+def cli_rollback_gate(
+  op_busy: Bool,
+  settled_put_back: Bool,
+  is_installed: Bool,
+  has_previous: Bool,
+  agents_busy: Bool
+) -> CliRollbackOutcome:
+  match op_busy settled_put_back is_installed has_previous agents_busy:
+    case True{} _ _ _ _:
+      CliRollbackRefusedBusy{}
+    case False{} True{} _ _ _:
+      CliRollbackSettled{}
+    case False{} False{} False{} _ _:
+      CliRollbackRefusedNotInstalled{}
+    case False{} False{} True{} False{} _:
+      CliRollbackRefusedNoPrevious{}
+    case False{} False{} True{} True{} True{}:
+      CliRollbackRefusedAgentsBusy{}
+    case False{} False{} True{} True{} False{}:
+      CliRollbackStart{}
+
+type SettleAction is Data:
+  SettleNoop{}
+  SettlePromoteMoving{}
+  SettleRestoreMoving{}
+  SettleDeleteRolledBack{}
+  SettleRestoreRolledBack{}
+
+# Startup / pre-operation recovery (`settle()` in `src/server/cliInstall.ts`):
+# Never mutates while an install/removal/rollback is running (`op_busy`).
+# Priority: `MOVING` (interrupted update) ALWAYS settles before `ROLLED_BACK` (interrupted rollback),
+# so a leftover newer copy in `ROLLED_BACK` never replaces a copy moved aside during an update.
+def cli_settle_step(
+  op_busy: Bool,
+  has_moving: Bool,
+  has_rolled_back: Bool,
+  has_valid_current: Bool
+) -> SettleAction:
+  match op_busy has_moving has_rolled_back has_valid_current:
+    case True{} _ _ _:
+      SettleNoop{}
+    case False{} True{} _ True{}:
+      SettlePromoteMoving{}
+    case False{} True{} _ False{}:
+      SettleRestoreMoving{}
+    case False{} False{} True{} True{}:
+      SettleDeleteRolledBack{}
+    case False{} False{} True{} False{}:
+      SettleRestoreRolledBack{}
+    case False{} False{} False{} _:
+      SettleNoop{}
+
+# Once an update succeeds, keep the replaced copy in `PREVIOUS` only when an earlier note exists
+# and it is not too old to run (`keepReplaced()`).
+def cli_keep_replaced(has_earlier: Bool, earlier_too_old: Bool) -> Bool:
+  match has_earlier earlier_too_old:
+    case True{} False{}:
+      True{}
+    case _ _:
+      False{}
+
+# A kept previous CLI copy is eligible for rollback only when it has a valid note, its program exists,
+# and whenever both versions are known, the kept copy is strictly older than current (`previousCopy()`).
+def cli_previous_copy_valid(
+  has_note: Bool,
+  program_exists: Bool,
+  both_versions_known: Bool,
+  prev_before_current: Bool
+) -> Bool:
+  match has_note program_exists both_versions_known prev_before_current:
+    case True{} True{} False{} _:
+      True{}
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# --- 3. Cua InstallGuard, backup & rollback ---------------------------------
+
+type CuaGuardOutcome is Data:
+  CuaGuardAllow{}
+  CuaGuardRefuseStopping{}
+  CuaGuardRefuseRemoving{}
+  CuaGuardRefuseRollingBack{}
+
+def cua_guard_gate(stopping: Bool, removing: Bool, rolling_back: Bool) -> CuaGuardOutcome:
+  match stopping removing rolling_back:
+    case True{} _ _:
+      CuaGuardRefuseStopping{}
+    case False{} True{} _:
+      CuaGuardRefuseRemoving{}
+    case False{} False{} True{}:
+      CuaGuardRefuseRollingBack{}
+    case False{} False{} False{}:
+      CuaGuardAllow{}
+
+def cua_keep_previous(
+  has_replaced: Bool,
+  replaced_meets_min: Bool,
+  replaced_differs_target: Bool
+) -> Bool:
+  match has_replaced replaced_meets_min replaced_differs_target:
+    case True{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Settings offers Cua rollback only over Harness Relay's own usable copy, with a valid, non-stale
+# previous copy meeting `CUA_MIN_VERSION` and differing from the installed version.
+def cua_rollback_offered(
+  usable: Bool,
+  is_own: Bool,
+  stale_marked: Bool,
+  prev_meets_min: Bool,
+  prev_differs_current: Bool
+) -> Bool:
+  match usable is_own stale_marked prev_meets_min prev_differs_current:
+    case True{} True{} False{} True{} True{}:
+      True{}
+    case _ _ _ _ _:
+      False{}
+
+# --- 4. Atomic portable archive publish & swap ------------------------------
+
+# `installPortableArchive()` publishes only when archive tools exist, download succeeded, pinned SHA-256
+# matched, extraction succeeded, binary probe passed, and the install was not cancelled.
+def portable_may_publish(
+  has_tools: Bool,
+  download_ok: Bool,
+  sha256_ok: Bool,
+  extract_ok: Bool,
+  probe_ok: Bool,
+  not_cancelled: Bool
+) -> Bool:
+  match has_tools download_ok sha256_ok extract_ok probe_ok not_cancelled:
+    case True{} True{} True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _ _ _:
+      False{}
+
+type PortableSwapOutcome is Data:
+  SwapPublished{}
+  SwapRestoredPrevious{}
+  SwapCleanAbort{}
+
+# `publishPortableDirectory()` guarantees that a failed or cancelled swap never leaves an existing
+# installation missing: the previous copy is restored before throwing.
+def portable_swap_outcome(
+  had_previous: Bool,
+  move_new_ok: Bool,
+  cancelled_after_move: Bool
+) -> PortableSwapOutcome:
+  match had_previous move_new_ok cancelled_after_move:
+    case _ True{} False{}:
+      SwapPublished{}
+    case True{} _ _:
+      SwapRestoredPrevious{}
+    case False{} _ _:
+      SwapCleanAbort{}

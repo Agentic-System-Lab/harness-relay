@@ -27,6 +27,7 @@ import {
   type Provider,
 } from '../shared/types';
 import { CHECKED_VERSIONS, tooOldFor, versionBefore } from '../shared/cliVersions';
+import { cliKeepReplaced, cliPreviousCopyValid } from '../shared/installLifecycle';
 import { openAgents } from './agents/index';
 import { openHomeEnv } from './agents/open';
 import { HttpError } from './errors';
@@ -1159,13 +1160,16 @@ export class CliInstaller {
     // Only an earlier version than the copy in use, where both are known (a newer one is never rolled back to:
     // left by an older Harness Relay's switch, it is deleted when settled).
     const current = this.note(p)?.version;
-    if (note.version && current && versionBefore(note.version, current) !== true) return undefined;
+    let programExists = false;
     try {
       lstatSync(join(kept, relative(this.folder(p), note.bin)));
-      return note;
+      programExists = true;
     } catch {
-      return undefined;
+      programExists = false;
     }
+    const bothKnown = Boolean(note.version && current);
+    const prevBefore = Boolean(note.version && current && versionBefore(note.version, current) === true);
+    return cliPreviousCopyValid(true, programExists, bothKnown, prevBefore) ? note : undefined;
   }
 
   /** Refuses what changes the CLI's folders while one of them is being installed, removed or rolled back. */
@@ -1515,7 +1519,7 @@ export class CliInstaller {
     const previous = this.previous(p);
     const rmrf = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
     try {
-      if (!earlier || (earlier.version && tooOldFor(p, earlier.version))) {
+      if (!earlier || !cliKeepReplaced(true, Boolean(earlier.version && tooOldFor(p, earlier.version)))) {
         await rmrf(moving);
         job.append(`Deleted ${moving}: ${earlier?.version ?? 'it'} is too old to roll back to\n`);
         return;

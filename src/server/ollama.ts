@@ -30,6 +30,7 @@ import {
   type OllamaStatusView,
   type TokenLimits,
 } from '../shared/types';
+import { OLLAMA_PINNED_VERSION } from '../shared/toolVersions';
 import { validContext } from '../shared/modelLimits';
 import {
   computeEffectiveMemoryBudget,
@@ -81,7 +82,7 @@ import { DATA_DIR, type SettingsStore } from './settings';
  *   managed endpoint (`ollama`, or `ollama-local` if `ollama` points to a remote host).
  */
 
-export const OLLAMA_VERSION = '0.40.24';
+export const OLLAMA_VERSION = OLLAMA_PINNED_VERSION;
 export const OLLAMA_RELEASE_TAG = `v${OLLAMA_VERSION}`;
 const OLLAMA_RELEASE_BASE = `https://github.com/ollama/ollama/releases/download/${OLLAMA_RELEASE_TAG}`;
 const DEFAULT_SYSTEM_OLLAMA_URL = 'http://127.0.0.1:11434';

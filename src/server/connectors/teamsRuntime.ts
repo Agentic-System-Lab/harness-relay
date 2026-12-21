@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { POWERSHELL_VERSION } from '../../shared/toolVersions';
 import { t } from '../i18n';
 import { installPortableArchive, type ArchiveHost } from '../portableInstall';
 import { cliFolder } from '../protect';
@@ -8,7 +9,8 @@ export { publishPortableDirectory as publishTeamsDirectory } from '../portableIn
 
 // SHA-256 digests from Microsoft's LTS release:
 // https://github.com/PowerShell/PowerShell/releases/tag/v7.6.10
-const VERSION = '7.6.10';
+const VERSION = POWERSHELL_VERSION;
+export { POWERSHELL_VERSION };
 const SUMS: Record<string, string> = {
   'osx-arm64': 'fb6f1978c7d3266d4ced9391de6519d971ef92bd036e5b8be62f1ccdfbda9477',
   'osx-x64': 'aa55bef6375e7b1a61e860866a38af5f2366ceb4189293e6b73b7777cb1d7793',

@@ -38,7 +38,26 @@ import { showsEndpointContextWarning } from '../src/web/backends';
 import { briefSaveAction } from '../src/web/briefFormat';
 import { tracksDiscoveryLead } from '../src/server/projectDiscovery';
 import { runProtectedPaths, runners } from '../src/server/agents/index';
-import { versionBefore } from '../src/shared/cliVersions';
+import { versionBefore, tooOldFor } from '../src/shared/cliVersions';
+import {
+  cliKeepReplaced,
+  cliPreviousCopyValid,
+  cliRollbackGate,
+  cliSettleStep,
+  cliStartGate,
+  cliUpdateGate,
+  cuaGuardGate,
+  cuaKeepPrevious,
+  cuaOutdatedGate,
+  cuaRollbackOffered,
+  cuaUsabilityGate,
+  isCuaUsable,
+  portableMayPublish,
+  portableSwapOutcome,
+} from '../src/shared/installLifecycle';
+import { CUA_MIN_VERSION, CUA_VERSION } from '../src/server/computer/release';
+import { cuaOutdated, findCua } from '../src/server/computer/install';
+import { installPortableArchive, publishPortableDirectory } from '../src/server/portableInstall';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import { mayReviewAgain } from '../src/shared/review';
@@ -6193,5 +6212,229 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           auto.quiet_hours_defers!(inQuiet, isUrgent),
         );
       }
+  });
+
+  it('cross-checks external-tool install, update, rollback, recovery, version gating, and atomic portable publish against Bend install_lifecycle.bend', async () => {
+    const inst = await load('install_lifecycle');
+    const bools = [false, true] as const;
+
+    const tagOf = (v: unknown) => (v as { $?: string })?.$;
+
+    // 1. Minimum-version gating: cliStartGate (16), cuaUsabilityGate + isCuaUsable (16), cuaOutdatedGate (8)
+    for (const hasMin of bools)
+      for (const known of bools)
+        for (const below of bools)
+          for (const isProbe of bools) {
+            const actual = cliStartGate(hasMin, known, below, isProbe);
+            const bendTag = tagOf(inst.cli_start_gate!(hasMin, known, below, isProbe));
+            expect(actual === 'refused_too_old').toBe(bendTag === 'StartRefusedTooOld');
+          }
+    // Cross-check against real `tooOldFor`
+    expect(tooOldFor('claude', '2.1.82')).toBeDefined();
+    expect(tooOldFor('claude', '2.1.83')).toBeUndefined();
+    expect(tooOldFor('claude', undefined)).toBeUndefined();
+
+    const cuaUseMap: Record<string, string> = {
+      CuaOwnUsable: 'own_usable',
+      CuaOwnTooOld: 'own_too_old',
+      CuaUserUsable: 'user_usable',
+      CuaUserTooOld: 'user_too_old',
+      CuaMissing: 'missing',
+    };
+    for (const hasOwn of bools)
+      for (const ownOk of bools)
+        for (const hasUser of bools)
+          for (const userOk of bools) {
+            const bendVal = inst.cua_usability_gate!(hasOwn, ownOk, hasUser, userOk);
+            const actual = cuaUsabilityGate(hasOwn, ownOk, hasUser, userOk);
+            expect(actual).toBe(cuaUseMap[tagOf(bendVal)!]);
+            expect(isCuaUsable(actual)).toBe(inst.is_cua_usable!(bendVal));
+          }
+    // Cross-check against real `findCua`: own copy below CUA_MIN_VERSION returns tooOld (never falls back to user's copy).
+    const foundOwnTooOld = findCua({
+      platform: 'linux',
+      folder: '/relay/clis/cua',
+      env: { PATH: '/usr/local/bin' },
+      hasProgram: (p) => p === '/relay/clis/cua/cua' || p === '/usr/local/bin/cua',
+      probe: (p) => (p.startsWith('/relay/') ? '0.20.0' : CUA_VERSION),
+    });
+    expect(foundOwnTooOld).toEqual({ tooOld: true, bin: '/relay/clis/cua/cua', version: '0.20.0', own: true });
+
+    for (const isOwn of bools)
+      for (const hasVer of bools)
+        for (const meetsTarget of bools) {
+          const actual = cuaOutdatedGate(isOwn, hasVer, meetsTarget);
+          expect(actual).toBe(inst.cua_outdated_gate!(isOwn, hasVer, meetsTarget));
+          // Cross-check against real `cuaOutdated()`
+          const found = hasVer
+            ? { bin: '/x/cua', version: meetsTarget ? CUA_VERSION : CUA_MIN_VERSION, own: isOwn }
+            : { tooOld: true as const, bin: '/x/cua', ...(isOwn ? { own: true as const } : {}) };
+          if (!hasVer || (CUA_MIN_VERSION as string) !== (CUA_VERSION as string)) {
+            expect(cuaOutdated(found)).toBe(actual);
+          }
+        }
+
+    // 2. CLI Installer update, rollback, settle, keepReplaced, previousCopy
+    const updateMap: Record<string, string> = {
+      CliUpdateStart: 'start',
+      CliUpdateRefusedBusy: 'refused_busy',
+      CliUpdateSettled: 'settled',
+      CliUpdateRefusedNotInstalled: 'refused_not_installed',
+      CliUpdateRefusedAgentsBusy: 'refused_agents_busy',
+      CliUpdateRefusedBlocked: 'refused_blocked',
+    };
+    for (const busy of bools)
+      for (const settled of bools)
+        for (const installed of bools)
+          for (const agentsBusy of bools)
+            for (const blocked of bools) {
+              const bendTag = tagOf(inst.cli_update_gate!(busy, settled, installed, agentsBusy, blocked))!;
+              expect(cliUpdateGate(busy, settled, installed, agentsBusy, blocked)).toBe(updateMap[bendTag]);
+            }
+
+    const rollbackMap: Record<string, string> = {
+      CliRollbackStart: 'start',
+      CliRollbackRefusedBusy: 'refused_busy',
+      CliRollbackSettled: 'settled',
+      CliRollbackRefusedNotInstalled: 'refused_not_installed',
+      CliRollbackRefusedNoPrevious: 'refused_no_previous',
+      CliRollbackRefusedAgentsBusy: 'refused_agents_busy',
+    };
+    for (const busy of bools)
+      for (const settled of bools)
+        for (const installed of bools)
+          for (const hasPrev of bools)
+            for (const agentsBusy of bools) {
+              const bendTag = tagOf(inst.cli_rollback_gate!(busy, settled, installed, hasPrev, agentsBusy))!;
+              expect(cliRollbackGate(busy, settled, installed, hasPrev, agentsBusy)).toBe(rollbackMap[bendTag]);
+            }
+
+    const settleMap: Record<string, string> = {
+      SettleNoop: 'noop',
+      SettlePromoteMoving: 'promote_moving',
+      SettleRestoreMoving: 'restore_moving',
+      SettleDeleteRolledBack: 'delete_rolled_back',
+      SettleRestoreRolledBack: 'restore_rolled_back',
+    };
+    for (const busy of bools)
+      for (const hasMoving of bools)
+        for (const hasRolledBack of bools)
+          for (const hasCurrent of bools) {
+            const bendTag = tagOf(inst.cli_settle_step!(busy, hasMoving, hasRolledBack, hasCurrent))!;
+            expect(cliSettleStep(busy, hasMoving, hasRolledBack, hasCurrent)).toBe(settleMap[bendTag]);
+          }
+
+    for (const hasEarlier of bools)
+      for (const tooOld of bools) {
+        expect(cliKeepReplaced(hasEarlier, tooOld)).toBe(inst.cli_keep_replaced!(hasEarlier, tooOld));
+      }
+
+    for (const hasNote of bools)
+      for (const progExists of bools)
+        for (const bothKnown of bools)
+          for (const prevBefore of bools) {
+            expect(cliPreviousCopyValid(hasNote, progExists, bothKnown, prevBefore)).toBe(
+              inst.cli_previous_copy_valid!(hasNote, progExists, bothKnown, prevBefore),
+            );
+          }
+
+    // 3. Cua InstallGuard, backup & rollback
+    const guardMap: Record<string, string> = {
+      CuaGuardAllow: 'allow',
+      CuaGuardRefuseStopping: 'refuse_stopping',
+      CuaGuardRefuseRemoving: 'refuse_removing',
+      CuaGuardRefuseRollingBack: 'refuse_rolling_back',
+    };
+    for (const stopping of bools)
+      for (const removing of bools)
+        for (const rollingBack of bools) {
+          const bendTag = tagOf(inst.cua_guard_gate!(stopping, removing, rollingBack))!;
+          expect(cuaGuardGate(stopping, removing, rollingBack)).toBe(guardMap[bendTag]);
+        }
+
+    for (const hasReplaced of bools)
+      for (const meetsMin of bools)
+        for (const differs of bools) {
+          expect(cuaKeepPrevious(hasReplaced, meetsMin, differs)).toBe(inst.cua_keep_previous!(hasReplaced, meetsMin, differs));
+        }
+
+    for (const usable of bools)
+      for (const isOwn of bools)
+        for (const stale of bools)
+          for (const prevMin of bools)
+            for (const prevDiff of bools) {
+              expect(cuaRollbackOffered(usable, isOwn, stale, prevMin, prevDiff)).toBe(
+                inst.cua_rollback_offered!(usable, isOwn, stale, prevMin, prevDiff),
+              );
+            }
+
+    // 4. Atomic portable archive publish & swap
+    for (const hasTools of bools)
+      for (const dlOk of bools)
+        for (const shaOk of bools)
+          for (const extOk of bools)
+            for (const probeOk of bools)
+              for (const notCancelled of bools) {
+                expect(portableMayPublish(hasTools, dlOk, shaOk, extOk, probeOk, notCancelled)).toBe(
+                  inst.portable_may_publish!(hasTools, dlOk, shaOk, extOk, probeOk, notCancelled),
+                );
+              }
+
+    const swapMap: Record<string, string> = {
+      SwapPublished: 'published',
+      SwapRestoredPrevious: 'restored_previous',
+      SwapCleanAbort: 'clean_abort',
+    };
+    for (const hadPrev of bools)
+      for (const moveOk of bools)
+        for (const cancelAfter of bools) {
+          const bendTag = tagOf(inst.portable_swap_outcome!(hadPrev, moveOk, cancelAfter))!;
+          expect(portableSwapOutcome(hadPrev, moveOk, cancelAfter)).toBe(swapMap[bendTag]);
+        }
+
+    // 5. Runtime cross-check of real `publishPortableDirectory()` and `installPortableArchive()`
+    const tmp = mkdtempSync(join(tmpdir(), 'relay-bend-inst-'));
+    try {
+      // Failed swap restores previous copy (matches SwapRestoredPrevious)
+      const target = join(tmp, 'tool');
+      const stageParent = join(tmp, 'stage');
+      const staged = join(stageParent, 'runtime');
+      mkdirSync(target, { recursive: true });
+      mkdirSync(staged, { recursive: true });
+      writeFileSync(join(target, 'ver.txt'), 'old');
+      writeFileSync(join(staged, 'ver.txt'), 'new');
+      const ac = new AbortController();
+      await expect(
+        publishPortableDirectory(staged, target, ac.signal, async (from, to) => {
+          if (from === staged && to === target) throw new Error('disk full');
+          const { rename } = await import('node:fs/promises');
+          await rename(from, to);
+        }),
+      ).rejects.toThrow('disk full');
+      expect(readFileSync(join(target, 'ver.txt'), 'utf8')).toBe('old');
+
+      // Bad SHA-256 refuses publishing without touching target (matches portable_publish_requires_sha256)
+      await expect(
+        installPortableArchive(
+          { url: 'https://example.invalid/tool.tar.gz', sha256: '0'.repeat(64), exe: 'tool' },
+          target,
+          new AbortController().signal,
+          {},
+          async () => true,
+          (step) => new Error(`failed:${step}`),
+          {
+            tool: () => '/usr/bin/fake',
+            run: async (_bin, args) => {
+              const outIdx = args.indexOf('--output');
+              if (outIdx >= 0) writeFileSync(args[outIdx + 1]!, 'tampered-bytes');
+              return true;
+            },
+          },
+        ),
+      ).rejects.toThrow('failed:download');
+      expect(readFileSync(join(target, 'ver.txt'), 'utf8')).toBe('old');
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

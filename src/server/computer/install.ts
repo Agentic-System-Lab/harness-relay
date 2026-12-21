@@ -2,6 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, posix, win32 } from 'node:path';
+import { cuaKeepPrevious, cuaOutdatedGate } from '../../shared/installLifecycle';
 import { InstallError, type InstallJob } from '../cliInstall';
 import { findOnPath, isProgram } from '../executable';
 import { t } from '../i18n';
@@ -173,7 +174,7 @@ export function cuaAvailable(): boolean {
  * is theirs to update: never. `found` is what `findCua()` found (undefined: none), never looked for again here.
  */
 export function cuaOutdated(found: ReturnType<typeof findCua>): boolean {
-  return Boolean(found?.own && found.version && !atLeast(found.version, CUA_VERSION));
+  return cuaOutdatedGate(Boolean(found?.own), Boolean(found?.version), Boolean(found?.version && atLeast(found.version, CUA_VERSION)));
 }
 
 export function canInstallCua(platform = process.platform, arch: string = process.arch, tool = systemArchiveTool): boolean {
@@ -237,7 +238,9 @@ export async function installCua(
   };
   const replaced = versionIn(folder);
   const previous = cuaPreviousFolder(folder);
-  const keep = replaced && atLeast(replaced, CUA_MIN_VERSION) && replaced !== CUA_VERSION ? previous : undefined;
+  const keep = cuaKeepPrevious(Boolean(replaced), Boolean(replaced && atLeast(replaced, CUA_MIN_VERSION)), replaced !== CUA_VERSION)
+    ? previous
+    : undefined;
   job.append('Cua ' + CUA_VERSION + '\n');
   await installPortableArchive(
     build,
