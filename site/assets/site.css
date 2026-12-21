@@ -597,26 +597,6 @@ p {
   height: 26px;
 }
 
-.site-nav {
-  display: flex;
-  gap: 22px;
-  font-size: 14px;
-  font-weight: 500;
-}
-
-.site-nav a {
-  color: var(--muted);
-  text-decoration: none;
-  transition: color 0.15s;
-  /* "Use cases" and "Quick start" stay whole: the links draw closer instead (the 1080px rules). */
-  white-space: nowrap;
-}
-
-.site-nav a:hover,
-.site-nav a[aria-current] {
-  color: var(--text);
-}
-
 .header-tools {
   display: flex;
   align-items: center;
@@ -657,7 +637,7 @@ p {
 }
 
 .explore {
-  display: none;
+  display: block;
   position: relative;
   flex: none;
 }
@@ -718,7 +698,7 @@ p {
   transform: rotate(225deg);
 }
 
-/* The header's links, the same eight. On a short screen (a phone turned sideways) the list scrolls inside
+/* The header's links, all nine. On a short screen (a phone turned sideways) the list scrolls inside
    itself rather than running past the screen's bottom. */
 .explore nav {
   position: absolute;
@@ -3496,52 +3476,11 @@ html:not(.js) .kit-apply {
   .screening-grid {
     grid-template-columns: minmax(0, 1fr) 300px;
   }
-
-  /* The section links draw closer, so that they fit beside the switch and the buttons down to 981px, where
-     they go (the 980px block). */
-  .header-row {
-    gap: 16px;
-  }
-
-  .site-nav {
-    gap: 12px;
-    font-size: 13.5px;
-  }
 }
 
-/* English's eight section links are wider than Chinese's: they draw closer from 1160px already, and from
-   1040px the header's star count goes (the hero's GitHub button keeps it), so that they stay on one line down
-   to 981px, a long star count (12.3K) included (measured in Chromium and WebKit at every width). */
-@media (max-width: 1160px) {
-  :lang(en) .site-header .header-row {
-    gap: 16px;
-  }
-
-  :lang(en) .site-nav {
-    gap: 12px;
-    font-size: 13.5px;
-  }
-}
-
-@media (max-width: 1040px) {
-  :lang(en) .site-header .header-tools .stars {
-    display: none;
-  }
-}
-
-/* Below 981px the English header's seven section links no longer fit beside the switch and the buttons
-   (measured in Chromium at every width, a long star count included): they go, and the header keeps the mark,
-   the switch and the buttons. */
+/* Below 981px the header's GitHub button drops its star count so the header stays compact on tablets
+   and phones (the hero's GitHub button keeps it). */
 @media (max-width: 980px) {
-  .site-nav {
-    display: none;
-  }
-
-  /* Keep the section links within reach while the header fits on one line. */
-  .explore {
-    display: block;
-  }
-
   .site-header .header-tools .stars {
     display: none;
   }

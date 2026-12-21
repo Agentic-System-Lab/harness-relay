@@ -23,7 +23,7 @@ for (const link of document.querySelectorAll('[data-lang]')) {
   link.addEventListener('click', () => store('harness-relay.lang', link.dataset.lang));
 }
 
-// The header's narrow-screen disclosure also works without JavaScript.
+// The header's navigation disclosure also works without JavaScript.
 const explore = document.querySelector('.explore');
 if (explore) {
   document.addEventListener('click', (event) => {
