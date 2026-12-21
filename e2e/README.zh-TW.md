@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 71 個 spec 檔、873 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 71 個 spec 檔、875 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -60,7 +60,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [使用者自己執行的指令](#使用者自己執行的指令) | [`interactive.spec.ts`](specs/interactive.spec.ts) | 3 | [使用者說明 → 你自己執行的指令](../docs/user-guide.zh-TW.md#你自己執行的指令)、[架構 → 互動指令](../docs/architecture.zh-TW.md#互動指令) |
 | [背景工作](#背景工作) | [`jobs.spec.ts`](specs/jobs.spec.ts) | 3 | [使用說明 → 背景工作](../docs/user-guide.zh-TW.md#背景工作)、[架構 → 背景工作](../docs/architecture.zh-TW.md#背景工作) |
 | [檔案與修改](#檔案與修改) | [`files.spec.ts`](specs/files.spec.ts) | 33 | [使用者說明 → 檢視與套用修改](../docs/user-guide.zh-TW.md#檢視與套用修改)、[瀏覽檔案](../docs/user-guide.zh-TW.md#瀏覽檔案)、[架構 → 修改檔案](../docs/architecture.zh-TW.md#修改檔案)、[架構 → 工作區與檔案修改](../docs/architecture.zh-TW.md#工作區與檔案修改) |
-| [應用程式預覽](#應用程式預覽) | [`app-preview.spec.ts`](specs/app-preview.spec.ts)、[`app-preview-docker.spec.ts`](specs/app-preview-docker.spec.ts) | 28 | [使用者說明 → 預覽應用程式](../docs/user-guide.zh-TW.md#預覽應用程式) |
+| [應用程式預覽](#應用程式預覽) | [`app-preview.spec.ts`](specs/app-preview.spec.ts)、[`app-preview-docker.spec.ts`](specs/app-preview-docker.spec.ts) | 29 | [使用者說明 → 預覽應用程式](../docs/user-guide.zh-TW.md#預覽應用程式) |
 | [發布應用程式](#發布應用程式) | [`app-publish.spec.ts`](specs/app-publish.spec.ts) | 2 | [使用者說明 → 發布應用程式](../docs/user-guide.zh-TW.md#發布應用程式)、[架構 → 發布應用程式](../docs/architecture.zh-TW.md#發布應用程式) |
 | [工作目錄與其他資料夾](#工作目錄與其他資料夾) | [`folders.spec.ts`](specs/folders.spec.ts) | 34 | [架構 → 多個工作目錄](../docs/architecture.zh-TW.md#多個工作目錄)、[各平台的作業系統沙箱](../docs/sandboxing.zh-TW.md) |
 | [Harness Relay 自己的沙箱](#harness-relay-自己的沙箱) | [`sandbox.spec.ts`](specs/sandbox.spec.ts) | 18 | [各平台的作業系統沙箱 → Harness Relay 自己的沙箱](../docs/sandboxing.zh-TW.md#harness-relay-自己的沙箱)、[開源 agent → Harness Relay 的沙箱](../docs/open-agents.zh-TW.md#harness-relay-的沙箱) |
@@ -103,7 +103,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 7 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
-| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 47 | [用手機連線](../docs/remote-access.zh-TW.md) |
+| [在手機上](#在手機上) | [`mobile.spec.ts`](specs/mobile.spec.ts) | 48 | [用手機連線](../docs/remote-access.zh-TW.md) |
 
 測試以英文介面執行，所以下面括號裡附上測試實際操作的英文標籤。
 
@@ -467,6 +467,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 使用者可直接手動編輯互動畫面並框選內部區域標記團隊成員處理 | Claude Code、Codex | 切到側邊面板 **Edit** 直接編輯 HTML，顯示 **Edited** 並即時套用到 **Preview**，可將修改（`<artifact_edit>`）填入輸入框交給標記成員並用 **Reset** 還原原版；按 **Point & ask** 點選沙盒畫布內的元件（不顯示填入輸入框按鈕），按 **Reselect** 會清除畫面內所有選取框，重新選取並標記 `@Codex` 送出 `<artifact_annotation>` 後由 `@Codex` 回覆 v2 且側邊面板同步切至 `v2 / 2`。 |
 | 使用者可在應用程式預覽直接編輯檔案並用圈選提問標記團隊成員處理 | Claude Code、Codex | 在應用程式預覽切到 **Edit** 直接編輯 `index.html`，透過版本檢核寫檔 API 儲存並自動重新建立快照更新預覽；按 **Point & ask** 點選 `p-*.localhost` 預覽 iframe 內元件（不顯示填入輸入框按鈕），按 **Reselect** 清除畫面內所有選取框，標記 `@Codex` 送出 `<preview_annotation>` 後由 `@Codex` 寫入更新後的網頁，已開啟的應用程式預覽會自動重新整理顯示最新結果。 |
 | 繁體中文應用程式預覽顯示「圈選提問」並支援在桌機與 320px 手機單純提問 | Claude Code、Codex | 在繁體中文介面開啟應用程式預覽，確認顯示 **圈選提問** 按鈕與提問／調整提示、320px 窄螢幕無橫向溢位，並透過 `<preview_annotation>` 標記 `@Claude` 單純提問而不要求改檔。 |
+| 應用程式預覽工具列在桌機、平板與手機寬度的中英文介面皆維持四顆按鈕同一列對齊 | Claude Code | 在繁體中文與英文介面開啟靜態預覽，逐一量測 1280px、1024px、768px、412px、390px、360px 與 320px 寬度，確認 **圈選提問**、**重新整理**、**在新視窗開啟** 與 **發布** 嚴格排在標題下方的同一列、等高且垂直置中、彼此不重疊，頁面與面板零橫向溢位；繁體中文自 360px 起（英文自 768px 起）四顆完整顯示不需捲動，更窄時工具列在原處橫向捲動並可將 **發布** 捲入畫面。 |
 | 從回覆開啟 npm 專案 | Claude Code | 自動啟動後端。Relay 在檢查 Docker 前就會指出缺少的 lockfile：準備沒有完成，在步驟上標出，附上**重試**，原因收在**詳細資訊**；可將錯誤放入草稿並標註該成員。關閉正在啟動的預覽會清除遲到的結果。 |
 | 建置時缺少 Docker | Claude Code | 取消設定後預覽仍為停止狀態，原處說這個預覽需要 Docker，旁邊有**設定 Docker**。選擇安裝 Docker 才會啟動安裝。模擬的引擎就緒後，預覽只會啟動一次建置。 |
 | 團隊做出的 npm 專案，缺少 Docker | Claude Code | 假 CLI 在有建置指令的專案底下寫出 `web/public/index.html`：面板開啟這個專案（`web`），提供 **設定 Docker**，在使用者要求前不打開它的對話框，也不開始任何東西。 |
@@ -1163,6 +1164,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 觸控裝置上（320px 起）新群組覆蓋新對話，搜尋對話框快速切換對話 | Claude Code | 在手機抽屜裡選**新群組**會覆蓋整個**新對話**列，下方的**搜尋**留在原位（觸控目標皆 ≥ 44px）；點**搜尋**從底部滑出模態對話框，依序先列出**正在進行中**再列出**需要你回覆**區塊，在 320px、390px、768px 與 1024px 皆無橫向捲動且觸控高度 ≥ 44px；點任一對話同時關閉對話框與側邊欄並開啟該對話。 |
 | 有對話在等你決定時，選單按鈕帶琥珀色小點；抽屜寬為螢幕的 85% | Claude Code | 有核准請求在等（`e2e:approve`）時，選單按鈕的名稱是**開啟選單，還有 1 件事等你決定**（Open menu, 1 thing needs your decision），上面有琥珀色小點；抽屜寬度是螢幕的 85%（最多 320px），那個對話的列寫著**需要你決定**；點遮罩會收起抽屜，按**允許**後按鈕回到**開啟選單**，沒有小點。 |
 | 新專案頁的首席成員審閱勾選框位於檔案權限下方，在手機與平板寬度具 44px 觸控高度且無橫向捲動 | — | 在英文與繁體中文的 `#/new-project` 頁面，等情境套件提示出現後點開**更多設定**，確認首席成員審閱勾選框緊鄰**檔案權限**下方與**軟預算上限**上方，在 320px、390px、768px 與 1024px 寬度下觸控列高度 ≥ 44px、標籤與說明文字無重疊且完全無橫向捲動；點擊可正常切換勾選狀態。 |
+| 觸控裝置的應用程式預覽工具列在手機與平板寬度維持四顆按鈕同一列、44px 觸控目標與零橫向溢位 | Claude Code | 在觸控裝置的繁體中文與英文介面下，於 320px、360px、390px、412px、768px 與 1024px 寬度確認應用程式預覽工具列四顆按鈕（**圈選提問**、**重新整理**、**在新視窗開啟**、**發布**）維持同一列垂直置中、觸控目標寬高皆 ≥ 44px、不與「關閉」觸控範圍重疊、繁體中文自 360px 起（英文自 768px 起）免捲動完整顯示、頁面與面板零橫向溢位，且點擊可切換**圈選提問**。 |
 
 ## 各 CLI 一覽
 

@@ -708,25 +708,110 @@
 
 /* The app preview (design §10.3) ------------------------------------------------------------- */
 
-/* Refresh, Open in new window, Publish: a row under the title once the page shows. */
+/* Point & ask, Refresh, Open in new window, Publish: always one row under the title once the page shows.
+   Where the four do not all fit (narrow phones, English on a phone, or a narrow split panel), the row
+   scrolls sideways in place with a faded right edge rather than wrapping onto two lines. */
 .app-preview .drawer-head:has(.app-preview-toolbar) {
   flex-wrap: wrap;
+  container-type: inline-size;
+  container-name: app-preview-head;
 }
 
 .app-preview .drawer-head:has(.app-preview-toolbar) h2 {
   flex: 1;
+  min-width: 0;
 }
 
 .app-preview-toolbar {
-  flex-basis: 100%;
+  /* Full row plus 4px on each side for a button's focus ring, pulled back by -4px so the buttons align
+     with the title and Close without clipping outlines or adding width. */
+  flex: 0 0 calc(100% + 8px);
+  max-width: calc(100% + 8px);
+  min-width: 0;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
+  margin: -4px;
+  padding: 4px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.app-preview-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+@property --preview-toolbar-fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@supports (animation-timeline: scroll()) {
+  .app-preview-toolbar {
+    mask-image: linear-gradient(to right, #000 calc(100% - var(--preview-toolbar-fade)), transparent);
+    animation: preview-toolbar-fade linear both;
+    animation-timeline: scroll(self inline);
+  }
+
+  .app-preview-toolbar:focus-within {
+    mask-image: none;
+  }
+
+  @keyframes preview-toolbar-fade {
+    from {
+      --preview-toolbar-fade: 28px;
+    }
+    to {
+      --preview-toolbar-fade: 0px;
+    }
+  }
+}
+
+.app-preview-toolbar button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
 }
 
 .app-preview-toolbar .app-preview-tab {
   margin-inline-end: 0;
+}
+
+/* Narrow panels (phones and a 1280px split panel ~435px): slimmer padding and gaps so all four actions
+   fit on one row without scrolling in English on desktop and in Chinese on 360–412px phones. */
+@container app-preview-head (width <= 460px) {
+  .app-preview-toolbar {
+    gap: 4px;
+  }
+
+  .app-preview-toolbar button {
+    padding: 4px 8px;
+  }
+
+  .app-preview-toolbar .app-preview-tab {
+    gap: 4px;
+  }
+}
+
+/* 320px narrow phones: tighter typography and padding so all four Chinese actions still fit on one row. */
+@container app-preview-head (width <= 350px) {
+  .app-preview-toolbar {
+    gap: 3px;
+  }
+
+  .app-preview-toolbar button {
+    padding: 4px 6px;
+    font-size: 12px;
+  }
+
+  .app-preview-toolbar .app-preview-tab {
+    gap: 3px;
+  }
 }
 
 /* Prepare → Build → Start: only the step under way in the info colour; the one that failed in danger. */
@@ -852,7 +937,11 @@
 }
 
 @media (pointer: coarse) {
-  .app-preview-toolbar button,
+  .app-preview-toolbar button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
   .app-preview-docker button,
   .app-preview-edit-bar button,
   .app-preview-file-select {

@@ -1184,3 +1184,121 @@ test.describe('zh-TW Point & ask', () => {
     await finishedReply(page, 'Claude');
   });
 });
+
+test('App Preview toolbar keeps all four buttons on one aligned row across desktop, tablet, and phone widths in English and zh-TW', async ({
+  page,
+  relay,
+}) => {
+  const site = join(relay.workDir, 'toolbar-row');
+  mkdirSync(site);
+  writeFileSync(
+    join(site, 'index.html'),
+    '<!doctype html><meta charset="utf-8"><title>Toolbar Row</title><main style="font-family:system-ui;padding:24px"><h1>Toolbar Row</h1><p>Preview body.</p></main>',
+  );
+  await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+
+  for (const lang of ['zh-TW', 'en'] as const) {
+    const t = lang === 'en' ? en : zhTW;
+    await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+    await page.reload();
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    await chooseChatAction(page, t.chat.files);
+    const files = page.getByRole('dialog', { name: t.chat.files });
+    await files.getByRole('button', { name: 'toolbar-row', exact: true }).click();
+    await files.getByRole('button', { name: t.appPreview.openFolder }).click();
+
+    const panel = page.getByLabel(t.appPreview.title, { exact: true });
+    await previewControls(panel);
+    await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Toolbar Row');
+
+    const expectedLabels = [t.generativeUi.selectRegion, t.appPreview.reload, t.appPreview.openTab, t.appPreview.publish];
+    const buttons = panel.locator('.app-preview-toolbar').getByRole('button');
+    await expect(buttons).toHaveText(expectedLabels);
+
+    const mustFitWithoutScroll = lang === 'zh-TW' ? [360, 390, 412, 768, 1024, 1280] : [768, 1024, 1280];
+    for (const width of [1280, 1024, 768, 412, 390, 360, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      const metrics = await panel.evaluate((aside) => {
+        const head = aside.querySelector<HTMLElement>('.drawer-head')!;
+        const title = head.querySelector<HTMLElement>('h2')!;
+        const close = head.querySelector<HTMLElement>('.relay-dialog-close')!;
+        const toolbar = head.querySelector<HTMLElement>('.app-preview-toolbar')!;
+        const btns = [...toolbar.querySelectorAll<HTMLButtonElement>('button')];
+        const titleRect = title.getBoundingClientRect();
+        const closeRect = close.getBoundingClientRect();
+        const toolbarRect = toolbar.getBoundingClientRect();
+        const rects = btns.map((b) => {
+          const r = b.getBoundingClientRect();
+          return {
+            text: b.textContent?.trim() ?? '',
+            top: r.top,
+            bottom: r.bottom,
+            left: r.left,
+            right: r.right,
+            height: r.height,
+            width: r.width,
+          };
+        });
+        return {
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          panelOverflow: aside.scrollWidth - aside.clientWidth,
+          toolbarScrollOverflow: toolbar.scrollWidth - toolbar.clientWidth,
+          toolbarLeft: toolbarRect.left,
+          toolbarRight: toolbarRect.right,
+          headRowBottom: Math.max(titleRect.bottom, closeRect.bottom),
+          titleMidY: (titleRect.top + titleRect.bottom) / 2,
+          closeMidY: (closeRect.top + closeRect.bottom) / 2,
+          titleRight: titleRect.right,
+          closeLeft: closeRect.left,
+          rects,
+        };
+      });
+
+      expect(metrics.pageOverflow, `${lang} ${width}px page horizontal overflow`).toBeLessThanOrEqual(1);
+      expect(metrics.panelOverflow, `${lang} ${width}px panel horizontal overflow`).toBeLessThanOrEqual(1);
+      expect(metrics.titleRight, `${lang} ${width}px title stays left of Close`).toBeLessThanOrEqual(metrics.closeLeft + 0.5);
+      expect(metrics.rects).toHaveLength(4);
+
+      const first = metrics.rects[0]!;
+      const firstMidY = (first.top + first.bottom) / 2;
+      for (let i = 0; i < metrics.rects.length; i++) {
+        const cur = metrics.rects[i]!;
+        const curMidY = (cur.top + cur.bottom) / 2;
+        expect(Math.abs(cur.top - first.top), `${lang} ${width}px button ${cur.text} same top`).toBeLessThanOrEqual(1);
+        expect(Math.abs(cur.height - first.height), `${lang} ${width}px button ${cur.text} equal height`).toBeLessThanOrEqual(1);
+        expect(Math.abs(curMidY - firstMidY), `${lang} ${width}px button ${cur.text} centered`).toBeLessThanOrEqual(1);
+        expect(cur.top, `${lang} ${width}px button ${cur.text} sits below title row`).toBeGreaterThanOrEqual(metrics.headRowBottom - 0.5);
+        if (i > 0) {
+          const prev = metrics.rects[i - 1]!;
+          expect(prev.right, `${lang} ${width}px ${prev.text} left of ${cur.text}`).toBeLessThan(cur.left);
+        }
+      }
+
+      if (mustFitWithoutScroll.includes(width)) {
+        expect(metrics.toolbarScrollOverflow, `${lang} ${width}px fits without scrolling`).toBeLessThanOrEqual(1);
+        const last = metrics.rects[3]!;
+        expect(last.right, `${lang} ${width}px Publish fits inside toolbar`).toBeLessThanOrEqual(metrics.toolbarRight + 1);
+      }
+    }
+
+    // At 320px in English, scrolling the toolbar in place brings Publish into view while keeping one row.
+    if (lang === 'en') {
+      await page.setViewportSize({ width: 320, height: 800 });
+      const publishBtn = panel.locator('.app-preview-toolbar .app-preview-publish');
+      await publishBtn.scrollIntoViewIfNeeded();
+      const scrolled = await panel.locator('.app-preview-toolbar').evaluate((tb) => {
+        const tbRect = tb.getBoundingClientRect();
+        const btns = [...tb.querySelectorAll<HTMLButtonElement>('button')].map((b) => b.getBoundingClientRect());
+        return {
+          sameRow: btns.every((r) => Math.abs(r.top - btns[0]!.top) <= 1),
+          publishVisible: btns[3]!.right <= tbRect.right + 1 && btns[3]!.left >= tbRect.left - 1,
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+      expect(scrolled).toEqual({ sameRow: true, publishVisible: true, pageOverflow: 0 });
+    }
+
+    await panel.getByRole('button', { name: t.common.close }).click();
+  }
+});
