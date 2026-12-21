@@ -3,11 +3,13 @@
 # Homebrew or Xcode Command Line Tools.
 #
 # Run by hand (Actions -> Build macOS whisper-server -> Run workflow):
-#   - publish=false (default): builds, verifies zero non-system dylibs, runs --help, uploads an
-#     artifact, and prints the ready-to-paste ENGINE_BUILDS['darwin-arm64'] entry in the summary.
+#   - publish=false (default): builds, verifies zero non-system dylibs, Metal linkage and embedded
+#     shader section, runs --help, uploads an artifact, and prints the ready-to-paste
+#     ENGINE_BUILDS['darwin-arm64'] entry in the summary.
 #   - publish=true (main only): also publishes whisper-bin-macos-arm64.tar.gz to the non-latest
 #     GitHub release tag `whisper-<whisper_tag>` (`--latest=false`, ignored by the desktop updater,
-#     website download buttons, and scripts/release.ts).
+#     website download buttons, and scripts/release.ts). Refuses to overwrite an existing release
+#     unless `clobber=true` is set explicitly, so pinned SHA-256 checksums are never silently broken.
 
 name: Build macOS whisper-server
 
@@ -26,6 +28,11 @@ on:
         type: string
       publish:
         description: 'Publish to non-latest GitHub release tag whisper-<whisper_tag> (main branch only)'
+        required: false
+        default: false
+        type: boolean
+      clobber:
+        description: 'Allow overwriting an already-published whisper-<whisper_tag> release asset (changes SHA-256!)'
         required: false
         default: false
         type: boolean
@@ -49,7 +56,7 @@ jobs:
           DEPLOYMENT_TARGET: ${{ inputs.deployment_target }}
         run: |
           set -euo pipefail
-          if [[ ! "$WHISPER_TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          if [[ ! "$WHISPER_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
             echo "::error::Invalid whisper_tag: $WHISPER_TAG"
             exit 1
           fi
@@ -64,6 +71,7 @@ jobs:
           repository: ggml-org/whisper.cpp
           ref: ${{ inputs.whisper_tag }}
           path: whisper.cpp
+          persist-credentials: false
 
       - name: Build static Metal whisper-server
         env:
@@ -79,6 +87,8 @@ jobs:
             -DGGML_METAL=ON \
             -DGGML_METAL_EMBED_LIBRARY=ON \
             -DGGML_ACCELERATE=ON \
+            -DGGML_OPENMP=OFF \
+            -DGGML_CCACHE=OFF \
             -DGGML_NATIVE=OFF \
             -DWHISPER_BUILD_EXAMPLES=ON \
             -DWHISPER_BUILD_SERVER=ON \
@@ -89,7 +99,7 @@ jobs:
           codesign --force --sign - build/bin/whisper-server
           codesign --verify --strict build/bin/whisper-server
 
-      - name: Verify standalone binary and flags
+      - name: Verify standalone binary, Metal support, and flags
         run: |
           set -euo pipefail
           BIN="whisper.cpp/build/bin/whisper-server"
@@ -103,6 +113,9 @@ jobs:
             echo "$BAD_LIBS"
             exit 1
           fi
+          # Confirm Metal is linked and the Metal shader library is embedded in the binary.
+          otool -L "$BIN" | grep -q '/System/Library/Frameworks/Metal.framework/'
+          otool -l "$BIN" | grep -q '__ggml_metallib'
           echo "=== whisper-server --help ==="
           HELP="$("$BIN" --help 2>&1)"
           echo "$HELP" | head -n 40
@@ -112,7 +125,6 @@ jobs:
       - name: Package archive and compute checksum
         env:
           WHISPER_TAG: ${{ inputs.whisper_tag }}
-          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           mkdir -p dist/whisper-bin-macos-arm64
@@ -171,6 +183,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WHISPER_TAG: ${{ inputs.whisper_tag }}
           DEPLOYMENT_TARGET: ${{ inputs.deployment_target }}
+          ALLOW_CLOBBER: ${{ inputs.clobber }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -178,6 +191,10 @@ jobs:
           sha256sum -c whisper-bin-macos-arm64.tar.gz.sha256
           RELEASE_TAG="whisper-${WHISPER_TAG}"
           if gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
+            if [[ "$ALLOW_CLOBBER" != "true" ]]; then
+              echo "::error::Release $RELEASE_TAG already exists. Overwriting it would invalidate pinned SHA-256 checksums in shipped versions; re-run with clobber=true only if intentional, or use a new whisper_tag."
+              exit 1
+            fi
             gh release upload "$RELEASE_TAG" \
               whisper-bin-macos-arm64.tar.gz \
               whisper-bin-macos-arm64.tar.gz.sha256 \

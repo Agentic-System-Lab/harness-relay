@@ -169,8 +169,9 @@ export const ENGINE_BASE_URL = `https://github.com/ggml-org/whisper.cpp/releases
 
 /** An engine's address: in `base` (custom mirror) when given, else its pinned download URL (or `ENGINE_BASE_URL`). */
 export function engineUrl(b: EngineBuild, base?: string): string {
-  if (base !== undefined && base !== ENGINE_BASE_URL) return `${base}/${b.asset}`;
-  return b.downloadUrl ?? `${base ?? ENGINE_BASE_URL}/${b.asset}`;
+  const normalized = base?.replace(/\/+$/, '');
+  if (normalized !== undefined && normalized !== ENGINE_BASE_URL) return `${normalized}/${b.asset}`;
+  return b.downloadUrl ?? `${normalized ?? ENGINE_BASE_URL}/${b.asset}`;
 }
 
 /**
@@ -581,7 +582,7 @@ export class VoiceService {
   private installer(): Installer {
     const { platform, arch, env } = this.host;
     const build = ENGINE_BUILDS[`${platform}-${arch}`];
-    const brew = platform === 'darwin' ? findOnPath('brew', env, platform, this.host.brewDirs) : undefined;
+    const brew = !build && platform === 'darwin' ? findOnPath('brew', env, platform, this.host.brewDirs) : undefined;
     const kind = selectEngineInstaller(platform, Boolean(build), Boolean(brew));
     if (kind === 'download') return { kind: 'download', build: build! };
     if (kind === 'homebrew') return { kind: 'homebrew', brew: brew! };

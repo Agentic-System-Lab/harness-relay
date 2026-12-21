@@ -152,6 +152,35 @@ test.describe("voice input's install", () => {
     await expect(dialog).not.toContainText('runs on the CPU');
     await expect(dialog).not.toContainText('Homebrew');
   });
+
+  test('does not show a 0 B prebuilt bullet in the setup dialog when no installer is available on macOS', async ({ page, relay }) => {
+    await page.route('**/api/voice', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const res = await fetchAgain(() => route.fetch());
+      const status = (await res.json()) as VoiceStatus;
+      await route.fulfill({
+        response: res,
+        json: {
+          ...status,
+          ready: false,
+          mode: 'local',
+          engine: {
+            installed: false,
+            installer: 'none',
+            installerNote: 'On macOS whisper.cpp is installed with Homebrew, but brew was not found.',
+            accel: 'metal',
+          },
+        },
+      });
+    });
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
+    await page.locator('.first-input .mic-button').click();
+    const dialog = page.locator('.voice-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('brew was not found');
+    await expect(dialog).not.toContainText('prebuilt for macOS');
+    await expect(dialog).not.toContainText('0 B');
+  });
 });
 
 test('leaving New chat releases a microphone granted after navigation', async ({ page }) => {
