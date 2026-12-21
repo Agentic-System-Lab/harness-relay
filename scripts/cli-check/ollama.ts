@@ -216,7 +216,7 @@ export function ollamaIssueBody(r: OllamaRow): string {
   return [
     `Ollama ${r.latest} is out; Settings installs ${r.checked} (\`OLLAMA_VERSION\` in \`src/server/ollama.ts\`), and the copy it installed stays at that version until Harness Relay moves forward.`,
     '',
-    'No layer of `scripts/cli-check.ts` checks Ollama (its models need multi-GB downloads and local GPU/RAM), so this issue is opened as soon as a newer official release is out. To move to it:',
+    'The CLI versions workflow probes the new `ollama` binary in Layer 2 (`scripts/cli-check.ts tool ollama`, verifying `--version`, `--help`, and loopback `ollama serve` `/api/version`, `/api/tags`, `/api/ps`, `/v1/models` without downloading models) and posts the probe report here, while multi-GB model pull/GPU tests stay manual. To move to it:',
     '',
     `1. Read Ollama's release notes since v${r.checked} (https://github.com/ollama/ollama/releases/tag/v${r.latest}) for any changes to \`ollama serve\`, \`/api/version\`, \`/api/tags\`, \`/api/ps\`, \`/api/pull\`, \`/api/show\`, \`/api/generate\`, or its OpenAI-compatible \`/v1\` endpoints.`,
     `2. In \`src/server/ollama.ts\`, set \`OLLAMA_VERSION\` to \`${r.latest}\`, and update \`OLLAMA_ASSETS\` sizes and checksums against \`sha256sum.txt\` (https://github.com/ollama/ollama/releases/download/v${r.latest}/sha256sum.txt).${r.archives ? ' The release lists them as:' : ' The release did not list all six archives with checksums: take them from the release.'}`,

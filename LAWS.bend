@@ -12,6 +12,7 @@ import ./bend/durable.bend as Dur
 import ./bend/budget_auth.bend as BudAuth
 import ./bend/ollama.bend as Oll
 import ./bend/role_guides.bend as RG
+import ./bend/install_lifecycle.bend as Inst
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -4719,3 +4720,166 @@ law quiet_hours_never_defers_urgent:
 
 law quiet_hours_defers_non_urgent:
   {Auto.quiet_hours_defers(True{}, False{}) == True{} : Bool}
+
+# --- External-tool install, update, rollback, recovery & version gating -----
+
+# 1. Minimum-version gating
+law cli_version_probe_always_allowed:
+  for m: Bool
+  for k: Bool
+  for b: Bool
+  {Inst.cli_start_gate(m, k, b, True{}) == Inst.StartAllowed{} : Inst.CliStartOutcome}
+
+law cli_too_old_never_starts_non_probe:
+  {Inst.cli_start_gate(True{}, True{}, True{}, False{}) == Inst.StartRefusedTooOld{} : Inst.CliStartOutcome}
+
+law cli_meeting_min_version_allowed:
+  for m: Bool
+  for k: Bool
+  {Inst.cli_start_gate(m, k, False{}, False{}) == Inst.StartAllowed{} : Inst.CliStartOutcome}
+
+law cua_own_too_old_never_usable_nor_falls_back:
+  for hu: Bool
+  for um: Bool
+  {Inst.cua_usability_gate(True{}, False{}, hu, um) == Inst.CuaOwnTooOld{} : Inst.CuaUsability}
+
+law cua_own_too_old_not_usable:
+  for hu: Bool
+  for um: Bool
+  {Inst.is_cua_usable(Inst.cua_usability_gate(True{}, False{}, hu, um)) == False{} : Bool}
+
+law cua_user_copy_never_marked_outdated:
+  for hv: Bool
+  for mt: Bool
+  {Inst.cua_outdated_gate(False{}, hv, mt) == False{} : Bool}
+
+law cua_own_at_target_not_outdated:
+  for hv: Bool
+  {Inst.cua_outdated_gate(True{}, hv, True{}) == False{} : Bool}
+
+# 2. CLI Installer update, rollback & startup settle recovery
+law cli_update_refused_while_op_busy:
+  for s: Bool
+  for i: Bool
+  for a: Bool
+  for b: Bool
+  {Inst.cli_update_gate(True{}, s, i, a, b) == Inst.CliUpdateRefusedBusy{} : Inst.CliUpdateOutcome}
+
+law cli_update_refused_while_agents_busy:
+  for b: Bool
+  {Inst.cli_update_gate(False{}, False{}, True{}, True{}, b) == Inst.CliUpdateRefusedAgentsBusy{} : Inst.CliUpdateOutcome}
+
+law cli_update_refused_when_blocked:
+  {Inst.cli_update_gate(False{}, False{}, True{}, False{}, True{}) == Inst.CliUpdateRefusedBlocked{} : Inst.CliUpdateOutcome}
+
+law cli_rollback_refused_while_op_busy:
+  for s: Bool
+  for i: Bool
+  for p: Bool
+  for a: Bool
+  {Inst.cli_rollback_gate(True{}, s, i, p, a) == Inst.CliRollbackRefusedBusy{} : Inst.CliRollbackOutcome}
+
+law cli_rollback_refused_without_previous:
+  for a: Bool
+  {Inst.cli_rollback_gate(False{}, False{}, True{}, False{}, a) == Inst.CliRollbackRefusedNoPrevious{} : Inst.CliRollbackOutcome}
+
+law cli_rollback_refused_while_agents_busy:
+  {Inst.cli_rollback_gate(False{}, False{}, True{}, True{}, True{}) == Inst.CliRollbackRefusedAgentsBusy{} : Inst.CliRollbackOutcome}
+
+law cli_settle_noop_while_busy:
+  for m: Bool
+  for r: Bool
+  for c: Bool
+  {Inst.cli_settle_step(True{}, m, r, c) == Inst.SettleNoop{} : Inst.SettleAction}
+
+law cli_settle_moving_takes_priority_over_rolled_back_when_current_missing:
+  for r: Bool
+  {Inst.cli_settle_step(False{}, True{}, r, False{}) == Inst.SettleRestoreMoving{} : Inst.SettleAction}
+
+law cli_settle_moving_promotes_to_previous_when_current_valid:
+  for r: Bool
+  {Inst.cli_settle_step(False{}, True{}, r, True{}) == Inst.SettlePromoteMoving{} : Inst.SettleAction}
+
+law cli_settle_rolled_back_restored_when_current_missing:
+  {Inst.cli_settle_step(False{}, False{}, True{}, False{}) == Inst.SettleRestoreRolledBack{} : Inst.SettleAction}
+
+law cli_settle_rolled_back_deleted_when_current_valid:
+  {Inst.cli_settle_step(False{}, False{}, True{}, True{}) == Inst.SettleDeleteRolledBack{} : Inst.SettleAction}
+
+law cli_never_keeps_too_old_replaced_copy:
+  for e: Bool
+  {Inst.cli_keep_replaced(e, True{}) == False{} : Bool}
+
+law cli_previous_copy_never_rolls_back_to_same_or_newer:
+  for n: Bool
+  for p: Bool
+  {Inst.cli_previous_copy_valid(n, p, True{}, False{}) == False{} : Bool}
+
+# 3. Cua InstallGuard, backup & rollback
+law cua_guard_refuses_when_stopping:
+  for r: Bool
+  for rb: Bool
+  {Inst.cua_guard_gate(True{}, r, rb) == Inst.CuaGuardRefuseStopping{} : Inst.CuaGuardOutcome}
+
+law cua_guard_refuses_when_removing:
+  for rb: Bool
+  {Inst.cua_guard_gate(False{}, True{}, rb) == Inst.CuaGuardRefuseRemoving{} : Inst.CuaGuardOutcome}
+
+law cua_guard_refuses_when_rolling_back:
+  {Inst.cua_guard_gate(False{}, False{}, True{}) == Inst.CuaGuardRefuseRollingBack{} : Inst.CuaGuardOutcome}
+
+law cua_never_keeps_below_min_previous:
+  for hr: Bool
+  for d: Bool
+  {Inst.cua_keep_previous(hr, False{}, d) == False{} : Bool}
+
+law cua_rollback_never_offered_over_user_copy:
+  for u: Bool
+  for s: Bool
+  for m: Bool
+  for d: Bool
+  {Inst.cua_rollback_offered(u, False{}, s, m, d) == False{} : Bool}
+
+law cua_rollback_never_offered_when_stale:
+  for u: Bool
+  for o: Bool
+  for m: Bool
+  for d: Bool
+  {Inst.cua_rollback_offered(u, o, True{}, m, d) == False{} : Bool}
+
+# 4. Atomic portable archive publish & swap
+law portable_publish_requires_sha256:
+  for t: Bool
+  for d: Bool
+  for e: Bool
+  for p: Bool
+  for nc: Bool
+  {Inst.portable_may_publish(t, d, False{}, e, p, nc) == False{} : Bool}
+
+law portable_publish_requires_probe:
+  for t: Bool
+  for d: Bool
+  for s: Bool
+  for e: Bool
+  for nc: Bool
+  {Inst.portable_may_publish(t, d, s, e, False{}, nc) == False{} : Bool}
+
+law portable_publish_requires_not_cancelled:
+  for t: Bool
+  for d: Bool
+  for s: Bool
+  for e: Bool
+  for p: Bool
+  {Inst.portable_may_publish(t, d, s, e, p, False{}) == False{} : Bool}
+
+law portable_swap_restores_previous_on_move_failure:
+  for c: Bool
+  {Inst.portable_swap_outcome(True{}, False{}, c) == Inst.SwapRestoredPrevious{} : Inst.PortableSwapOutcome}
+
+law portable_swap_restores_previous_on_cancel_after_move:
+  for m: Bool
+  {Inst.portable_swap_outcome(True{}, m, True{}) == Inst.SwapRestoredPrevious{} : Inst.PortableSwapOutcome}
+
+law portable_swap_publishes_only_when_ok_and_not_cancelled:
+  for h: Bool
+  {Inst.portable_swap_outcome(h, True{}, False{}) == Inst.SwapPublished{} : Inst.PortableSwapOutcome}

@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join, win32 } from 'node:path';
+import { portableMayPublish, portableSwapOutcome } from '../shared/installLifecycle';
 import { isProgram, sha256Of } from './executable';
 import { runProcess } from './process';
 
@@ -28,8 +29,9 @@ export async function publishPortableDirectory(
     published = true;
     signal.throwIfAborted();
   } catch (err) {
+    const outcome = portableSwapOutcome(hadPrevious, published, signal.aborted);
     if (published) await move(target, staged);
-    if (hadPrevious) await move(previous, target);
+    if (outcome === 'restored_previous') await move(previous, target);
     throw err;
   }
   if (!hadPrevious) return;
@@ -153,16 +155,19 @@ export async function installPortableArchive(
       clearInterval(watch);
       downloaded();
     });
-    if (!download || (await sha256Of(archive)) !== build.sha256) throw failure('download');
+    const sha256Ok = download && (await sha256Of(archive)) === build.sha256;
+    if (!sha256Ok) throw failure('download');
     signal.throwIfAborted();
     await mkdir(staged, { mode: 0o700 });
     const extract = ['-xf', archive, '-C', staged];
     if (build.stripDirectory) extract.push('--strip-components', '1');
-    if (!(await run(tar, extract, signal))) throw failure('run');
+    const extractOk = await run(tar, extract, signal);
+    if (!extractOk) throw failure('run');
     const exe = join(staged, build.exe);
     if (!build.exe.endsWith('.exe')) await chmod(exe, 0o755);
     signal.throwIfAborted();
-    if (!(await probe(exe))) throw failure('run');
+    const probeOk = await probe(exe);
+    if (!portableMayPublish(true, download, sha256Ok, extractOk, probeOk, !signal.aborted)) throw failure('run');
     await publishPortableDirectory(staged, folder, signal, rename, keep);
   } finally {
     await rm(temp, { recursive: true, force: true, maxRetries: 3 });

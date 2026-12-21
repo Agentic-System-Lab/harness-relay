@@ -1,4 +1,5 @@
 import { join, win32, posix } from 'node:path';
+import { GITHUB_CLI_VERSION } from '../shared/toolVersions';
 import type { InstallJob } from './cliInstall';
 import { BREW_DIRS, findOnPath, isProgram } from './executable';
 import { t } from './i18n';
@@ -6,7 +7,8 @@ import { installPortableArchive, portableInstallEnv, systemArchiveTool, type Arc
 import { runProcess } from './process';
 import { cliFolder } from './protect';
 
-const VERSION = '2.105.0';
+const VERSION = GITHUB_CLI_VERSION;
+export { GITHUB_CLI_VERSION };
 // https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_checksums.txt
 const SUMS: Record<string, string> = {
   macOS_amd64: '23602cbccbbdc6285a8520745b714cb927ce2ca621779373c2a20cd8e33fda66',

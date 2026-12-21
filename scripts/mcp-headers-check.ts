@@ -39,10 +39,13 @@ const BINS: Record<string, string> = { cursor: 'cursor-agent', antigravity: 'agy
 const argv = process.argv.slice(2);
 const provider = argv[0];
 if (!provider || (!ACP_ARGS[provider] && provider !== 'codex')) {
-  console.error(`Usage: npx tsx scripts/mcp-headers-check.ts <${[...Object.keys(ACP_ARGS), 'codex'].join('|')}> [--bin <path>]`);
+  console.error(
+    `Usage: npx tsx scripts/mcp-headers-check.ts <${[...Object.keys(ACP_ARGS), 'codex'].join('|')}> [--bin <path>] [--allow-unconnected]`,
+  );
   process.exit(2);
 }
 const bin = argv.includes('--bin') ? argv[argv.indexOf('--bin') + 1]! : (BINS[provider] ?? provider);
+const allowUnconnected = argv.includes('--allow-unconnected');
 
 const MARK = `RELAY-HEADER-CHECK-${randomBytes(8).toString('hex')}`;
 const project = realpathSync(mkdtempSync(join(tmpdir(), 'relay-mcp-check-')));
@@ -197,8 +200,16 @@ rmSync(project, { recursive: true, force: true });
 
 console.log(`MCP requests: ${requests}, with the header: ${withMark}; files written while it ran: ${read}`);
 console.log(holding.length ? `Files holding the header:\n${holding.map((p) => `  ${p}`).join('\n')}` : 'No file holds the header.');
-const ok = withMark > 0 && holding.length === 0;
+const leaked = holding.length > 0;
+const connected = withMark > 0;
+const ok = !leaked && (connected || allowUnconnected);
 console.log(
-  ok ? 'PASS' : withMark === 0 ? 'FAIL: the CLI never sent the header (did it connect?)' : 'FAIL: the header was written to a file',
+  leaked
+    ? 'FAIL SECURITY: the header was written to a file'
+    : connected
+      ? 'PASS'
+      : allowUnconnected
+        ? 'SKIP: the CLI did not connect to the MCP server without sign-in (0 files held the header)'
+        : 'FAIL: the CLI never sent the header (did it connect?)',
 );
 process.exit(ok ? 0 : 1);

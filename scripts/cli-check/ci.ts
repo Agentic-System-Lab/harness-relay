@@ -25,15 +25,19 @@
  * "Checking a CLI's new version"). Only `report` writes anything on GitHub; `check`, which runs what it
  * downloads, gets no token, and each CLI runs in scratch folders with none of the job's variables.
  */
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHECKED_VERSIONS } from '../../src/shared/cliVersions';
 import { PROVIDERS, PROVIDER_LABEL, type Provider } from '../../src/shared/types';
 import { NOTES_SOURCES } from './changelog';
+import { cuaRow, parseCuaMarker } from './cua';
 import { runGh, type Gh } from './issues';
 import { obtain } from './obtain';
+import { ollamaRow, parseOllamaMarker } from './ollama';
+import { checkedToolVersion, isExternalTool, obtainTool, TOOL_CONTRACTS } from './toolProbe';
+import { allPinnedToolRows, compareToolVersions, parseToolMarker, PINNED_TOOL_SPECS, type ExternalTool } from './tools';
 import {
   ISSUE_LABEL,
   compareVersions,
@@ -51,17 +55,104 @@ export interface MatrixEntry {
   version: string;
 }
 
+/**
+ * High-risk coding-agent CLIs also checked on macOS in `.github/workflows/cli-versions.yml`:
+ * their macOS sandbox (Seatbelt), launcher, or Relay-sandbox behavior differs meaningfully from Linux.
+ */
+export const MACOS_CHECK_CLIS: readonly Provider[] = ['claude', 'codex', 'copilot', 'opencode', 'goose', 'pi'];
+
+/** Filters a CLI check matrix down to the high-risk CLIs that also run on `macos-latest`. */
+export function macosMatrix(entries: readonly MatrixEntry[]): MatrixEntry[] {
+  return entries.filter((e) => MACOS_CHECK_CLIS.includes(e.cli));
+}
+
+export interface ToolMatrixEntry {
+  tool: ExternalTool;
+  version: string;
+}
+
+export interface ToolReport {
+  tool: ExternalTool;
+  version: string;
+  checked: string;
+  against: boolean;
+  exit?: number;
+  text: string;
+  error?: string;
+  againstError?: string;
+  system: string;
+}
+
 /** An open issue of the workflow's, with its comments (`gh issue list --json number,title,body,comments`). */
 export interface IssueWithComments extends OpenIssue {
   comments: { body: string }[];
 }
 
-/** What marks a comment as the report of one version's check. */
-export const reportMarker = (p: Provider, version: string) => `<!-- cli-check-report provider=${p} version=${version} -->`;
+/** What marks a comment as the report of one version's check (Linux default omits `os=` for compatibility). */
+export const reportMarker = (p: Provider, version: string, os?: 'linux' | 'macos') =>
+  os === 'macos'
+    ? `<!-- cli-check-report provider=${p} version=${version} os=macos -->`
+    : `<!-- cli-check-report provider=${p} version=${version} -->`;
 
-/** Whether an issue holds the report of this version's check. */
-export function reported(issue: IssueWithComments, p: Provider, version: string): boolean {
-  return issue.comments.some((c) => c.body.includes(reportMarker(p, version)));
+/** Parses a CLI report comment marker (both Linux default and `os=macos` markers). */
+export function parseReportMarker(body: string): { provider: Provider; version: string; os?: 'macos' } | undefined {
+  const m = /<!-- cli-check-report provider=([a-z]+) version=(\S+?)(?: os=(macos))? -->/.exec(body);
+  if (!m) return undefined;
+  const p = m[1]!;
+  if (!(PROVIDERS as readonly string[]).includes(p)) return undefined;
+  return { provider: p as Provider, version: m[2]!, ...(m[3] === 'macos' ? { os: 'macos' } : {}) };
+}
+
+/** What marks a comment as the Layer 2 probe report of an external non-agent tool. */
+export const toolReportMarker = (tool: ExternalTool, version: string) => `<!-- cli-check-tool-report tool=${tool} version=${version} -->`;
+
+/** Whether an issue holds the report of this version's check (on the given OS). */
+export function reported(issue: IssueWithComments, p: Provider, version: string, os?: 'linux' | 'macos'): boolean {
+  return issue.comments.some((c) => c.body.includes(reportMarker(p, version, os)));
+}
+
+/** Whether an external tool's open issue already holds this version's Layer 2 probe report. */
+export function toolReported(issue: IssueWithComments, tool: ExternalTool, version: string): boolean {
+  return issue.comments.some((c) => c.body.includes(toolReportMarker(tool, version)));
+}
+
+/** Finds an open `cli-check` issue belonging to an external non-agent tool (`cua`, `ollama`, `whisper`, …), plus the version it tells of. */
+export function findToolIssue(issues: readonly IssueWithComments[], tool: ExternalTool): IssueWithComments | undefined {
+  return issues.find((i) => toolIssueVersion(i.body, tool) !== undefined);
+}
+
+function toolIssueVersion(body: string, tool: ExternalTool): string | undefined {
+  if (tool === 'cua') return parseCuaMarker(body);
+  if (tool === 'ollama') return parseOllamaMarker(body);
+  return parseToolMarker(body, tool);
+}
+
+function toolVersionNewer(tool: ExternalTool, a: string, b: string): boolean {
+  if (tool === 'cua' || tool === 'ollama') return compareVersions(a, b) > 0;
+  return compareToolVersions(PINNED_TOOL_SPECS[tool].tagKind, a, b) > 0;
+}
+
+/**
+ * Which external tools to run Layer 2 binary probes for: on a PR, every tool whose newest release was
+ * resolved; on scheduled/manual runs, only behind tools that currently have an open `cli-check` issue
+ * (respecting manually closed issues so they are not re-probed every day) whose version has not been
+ * probed yet and is not older than what the open issue already tells of.
+ */
+export function ciToolMatrix(
+  rows: readonly { tool: ExternalTool; latest?: string; status: string }[],
+  issues: readonly IssueWithComments[] | 'pull_request',
+): ToolMatrixEntry[] {
+  if (issues === 'pull_request') return rows.filter((r) => r.latest).map((r) => ({ tool: r.tool, version: r.latest! }));
+  return rows
+    .filter((r) => r.status === 'behind' && r.latest)
+    .filter((r) => {
+      const issue = findToolIssue(issues, r.tool);
+      if (!issue) return false;
+      const told = toolIssueVersion(issue.body, r.tool);
+      if (told && toolVersionNewer(r.tool, told, r.latest!)) return false;
+      return !toolReported(issue, r.tool, r.latest!);
+    })
+    .map((r) => ({ tool: r.tool, version: r.latest! }));
 }
 
 /** A version whose check already settled: clean or a problem, so it is not checked again. */
@@ -188,6 +279,8 @@ export interface Report {
   /** Why the version checked could not be compared with. */
   againstError?: string;
   system: string;
+  /** Runner OS (`macos` gets its own marker so macOS and Linux reports do not suppress each other). */
+  os?: 'linux' | 'macos';
 }
 
 const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g;
@@ -337,8 +430,7 @@ export function fencedText(body: string): string | undefined {
  * there is nothing to classify it by.
  */
 export function commentIsWorthy(body: string, cli?: Provider): boolean {
-  const markerProvider = /<!-- cli-check-report provider=([a-z]+) version=\S+ -->/.exec(body)?.[1];
-  const provider = cli ?? ((PROVIDERS as readonly string[]).includes(markerProvider ?? '') ? (markerProvider as Provider) : undefined);
+  const provider = cli ?? parseReportMarker(body)?.provider;
   if (provider && hasReadableNotes(provider)) return true;
   const head = body.split(/\n`+text\n/)[0] ?? body;
   if (/found nothing new|found only new fields|no saved shape/.test(head)) return false;
@@ -364,8 +456,57 @@ export function reportComment(r: Report): string {
     ...verdict.extra,
     '',
     ...(text ? ['<details><summary>The report</summary>', '', fenced(text), '', '</details>', ''] : []),
-    reportMarker(r.cli, r.version),
+    reportMarker(r.cli, r.version, r.os),
   ].join('\n');
+}
+
+/** Comment posted on an external tool's open `cli-check` issue with its Layer 2 binary probe results. */
+export function toolReportComment(r: ToolReport): string {
+  const label = `${TOOL_CONTRACTS[r.tool].label} ${r.version}`;
+  const how = r.against
+    ? `against ${r.checked}, probed on the same runner`
+    : `without a live baseline of ${r.checked}${r.againstError ? ` (${r.againstError})` : ''}`;
+  let text = r.text.replace(ANSI, '').trimEnd();
+  if (text.length > MAX_TEXT) text = `${text.slice(0, MAX_TEXT)}\n… (cut: the whole report is in the workflow run's artifacts)`;
+  const lead = r.error
+    ? `Layer 2 probe could not run: ${r.error}`
+    : r.exit === 0
+      ? 'Layer 2 real-binary probe passed with no contract or shape regressions.'
+      : 'Layer 2 real-binary probe reported failures or shape differences (review below before bumping the pinned version).';
+  return [
+    `### ${label}, probed on ${r.system}`,
+    '',
+    `Probed by the CLI versions workflow ${how}. ${lead}`,
+    '',
+    ...(text ? ['<details><summary>The probe report</summary>', '', fenced(text), '', '</details>', ''] : []),
+    toolReportMarker(r.tool, r.version),
+  ].join('\n');
+}
+
+/** Posts Layer 2 probe comments onto each external tool's open `cli-check` issue once per version. */
+export async function postToolReports(reports: readonly ToolReport[], gh: Gh): Promise<string[]> {
+  if (!reports.length) return [];
+  const issues = JSON.parse(
+    await gh(['issue', 'list', '--label', ISSUE_LABEL, '--state', 'open', '--json', 'number,title,body,comments', '--limit', '200']),
+  ) as IssueWithComments[];
+  const lines: string[] = [];
+  for (const r of reports) {
+    const label = `${TOOL_CONTRACTS[r.tool].label} ${r.version}`;
+    const issue = findToolIssue(issues, r.tool);
+    if (!issue) {
+      lines.push(`${label}: no open issue to post probe report to`);
+      continue;
+    }
+    if (toolReported(issue, r.tool, r.version)) {
+      lines.push(`${label}: already reported in #${issue.number}`);
+      continue;
+    }
+    const comment = toolReportComment(r);
+    await gh(['issue', 'comment', String(issue.number), '--body-file', '-'], comment);
+    issue.comments.push({ body: comment });
+    lines.push(`${label}: reported in #${issue.number}`);
+  }
+  return lines;
 }
 
 /** Fixed: a clean check closes an issue that was opened before the check could say. */
@@ -402,27 +543,33 @@ export async function postReports(
     settleVersion(cli, version);
     fresh.add(cli);
   };
+  // Pre-compute (CLI, version) pairs that have at least one worthy report in this batch (across Linux & macOS),
+  // so a clean report on one OS never closes an issue when another OS found a problem for the same version.
+  const worthyKeys = new Set<string>(reports.filter((r) => reportIsWorthy(r)).map((r) => `${r.cli}\0${r.version}`));
   for (const r of reports) {
-    const label = `${PROVIDER_LABEL[r.cli]} ${r.version}`;
+    const label = `${PROVIDER_LABEL[r.cli]} ${r.version}${r.os === 'macos' ? ' (macOS)' : ''}`;
     const issue = issues.find((i) => !closed.has(i.number) && parseMarker(i.body)?.provider === r.cli);
-    if (issue && reported(issue, r.cli, r.version)) {
+    if (issue && reported(issue, r.cli, r.version, r.os)) {
       lines.push(`${label}: already reported in #${issue.number}`);
-      settleVersion(r.cli, r.version);
+      if (!r.os) settleVersion(r.cli, r.version);
       continue;
     }
     if (!reportIsWorthy(r)) {
       const told = issue && parseMarker(issue.body)?.latest;
-      // The issue tells of a newer version than this report (a source that lagged). Closing it would
-      // drop a problem the versions step left open, and an older comment must not do that either:
-      // `fresh` keeps the settle below from reading that comment.
+      // The issue tells of a newer version than this report (a source that lagged), or another OS in
+      // this batch found a problem for this CLI. Never close the issue in either case.
       const tellsOfNewer = Boolean(told && newerCore(told, r.version));
-      if (issue && !closed.has(issue.number) && !tellsOfNewer) {
+      const worthyOnOtherOs = worthyKeys.has(`${r.cli}\0${r.version}`);
+      if (issue && !closed.has(issue.number) && !tellsOfNewer && !worthyOnOtherOs) {
         await gh(['issue', 'close', String(issue.number), '--comment', CLEAN_CLOSE]);
         closed.add(issue.number);
         lines.push(`${label}: closed #${issue.number}`);
-      } else if (issue && tellsOfNewer) lines.push(`${label}: left #${issue.number}, which tells of ${told}`);
+      } else if (issue && worthyOnOtherOs) lines.push(`${label}: kept #${issue.number} open (another OS report is worthy)`);
+      else if (issue && tellsOfNewer) lines.push(`${label}: left #${issue.number}, which tells of ${told}`);
       else if (!issue) lines.push(`${label}: no issue opened`);
-      remember(r.cli, r.version);
+      // Only settle `seen` from the primary Linux check so a macOS report alone cannot mask a crashed Linux job.
+      if (!r.os) remember(r.cli, r.version);
+      else fresh.add(r.cli);
       continue;
     }
     const comment = reportComment(r);
@@ -442,7 +589,8 @@ export async function postReports(
       issue.comments.push({ body: comment });
       lines.push(`${label}: reported in #${issue.number}`);
     }
-    remember(r.cli, r.version);
+    if (!r.os) remember(r.cli, r.version);
+    else fresh.add(r.cli);
   }
   // Issues opened before a check could say, whose posted report is not worthy, are closed. A comment
   // this call just posted is not in `issues` yet: `fresh` keeps that decision.
@@ -450,16 +598,22 @@ export async function postReports(
     if (closed.has(issue.number)) continue;
     const parsed = parseMarker(issue.body);
     if (!parsed || fresh.has(parsed.provider)) continue;
-    const last = issue.comments.filter((c) => c.body.includes('cli-check-report')).at(-1);
+    const reportComments = issue.comments.filter((c) => c.body.includes('cli-check-report'));
+    const last = reportComments.at(-1);
     if (!last) continue;
-    const version = /<!-- cli-check-report provider=[a-z]+ version=(\S+) -->/.exec(last.body)?.[1];
+    const lastParsed = parseReportMarker(last.body);
+    const version = lastParsed?.version;
     // A comment about an older version than the issue tells of is not a verdict on that version.
     const commentOlder = Boolean(version && newerCore(parsed.latest, version));
-    if (!commentIsWorthy(last.body, parsed.provider) && !commentOlder) {
+    // Keep the issue open if ANY report comment for this version (across Linux/macOS) is worthy.
+    const anyWorthyForVersion = version
+      ? reportComments.some((c) => parseReportMarker(c.body)?.version === version && commentIsWorthy(c.body, parsed.provider))
+      : commentIsWorthy(last.body, parsed.provider);
+    if (!anyWorthyForVersion && !commentOlder) {
       await gh(['issue', 'close', String(issue.number), '--comment', CLEAN_CLOSE]);
       lines.push(`${PROVIDER_LABEL[parsed.provider]}${version ? ` ${version}` : ''}: closed #${issue.number}`);
     }
-    if (version) settleVersion(parsed.provider, version);
+    if (version && !lastParsed?.os) settleVersion(parsed.provider, version);
   }
   return { lines, seen: PROVIDERS.filter((p) => seen.has(p)).map((cli) => ({ cli, version: seen.get(cli)! })) };
 }
@@ -493,12 +647,55 @@ async function cliCheck(args: string[]): Promise<{ code: number | null; text: st
   return { code: r.code, text };
 }
 
+/** Runs `scripts/mcp-headers-check.ts` in an isolated scratch home for `GATEWAY_OVER_HTTP` CLIs. */
+async function runMcpHeadersCheck(p: Provider, bin: string): Promise<{ code: number | null; text: string }> {
+  const { runProcess } = await import('../../src/server/process');
+  const scratchHome = mkdtempSync(join(tmpdir(), `relay-mcp-hdr-${p}-`));
+  const xdg = join(scratchHome, 'xdg');
+  mkdirSync(xdg, { recursive: true });
+  let text = '';
+  try {
+    const r = await runProcess({
+      bin: 'npx',
+      args: ['tsx', join(root, 'scripts', 'mcp-headers-check.ts'), p, '--bin', bin, '--allow-unconnected'],
+      cwd: root,
+      env: {
+        PATH: process.env.PATH ?? '/usr/bin:/bin',
+        HOME: scratchHome,
+        XDG_CONFIG_HOME: join(xdg, 'config'),
+        XDG_DATA_HOME: join(xdg, 'data'),
+        XDG_CACHE_HOME: join(xdg, 'cache'),
+        TMPDIR: scratchHome,
+        LANG: 'en_US.UTF-8',
+      },
+      timeoutMs: 5 * 60_000,
+      onLine: (line) => {
+        console.log(line);
+        text += `${line}\n`;
+      },
+    });
+    if (r.stderr.trim()) text += r.stderr;
+    return { code: r.code, text };
+  } finally {
+    rmSync(scratchHome, { recursive: true, force: true });
+  }
+}
+
 async function check(p: Provider, version: string): Promise<void> {
+  const runnerOs: 'linux' | 'macos' = process.platform === 'darwin' ? 'macos' : 'linux';
   const dir = join(process.env.RUNNER_TEMP || tmpdir(), `cli-check-${p}`);
   mkdirSync(dir, { recursive: true });
   const os = process.platform === 'linux' ? 'Linux' : process.platform === 'darwin' ? 'macOS' : process.platform;
   const system = `${os} (${process.arch})${process.env.ImageOS ? `, GitHub's ${process.env.ImageOS} runner` : ''}`;
-  const report: Report = { cli: p, version, checked: CHECKED_VERSIONS[p], against: false, text: '', system };
+  const report: Report = {
+    cli: p,
+    version,
+    checked: CHECKED_VERSIONS[p],
+    against: false,
+    text: '',
+    system,
+    ...(runnerOs === 'macos' ? { os: 'macos' } : {}),
+  };
   try {
     const bin = await obtain(p, version, join(dir, 'new'));
     let checkedBin: string | undefined;
@@ -518,6 +715,18 @@ async function check(p: Provider, version: string): Promise<void> {
     const r = await cliCheck([p, '--bin', bin, ...(report.against ? ['--against', recorded] : [])]);
     report.text = r.text;
     if (r.code !== null) report.exit = r.code;
+
+    // For GATEWAY_OVER_HTTP CLIs, also run the MCP header leak check in an isolated scratch home.
+    const { GATEWAY_OVER_HTTP } = await import('../../src/server/gateway');
+    if (GATEWAY_OVER_HTTP.includes(p)) {
+      console.log(`\n== 3b. ${PROVIDER_LABEL[p]}: MCP headers memory-only check (GATEWAY_OVER_HTTP)`);
+      const hdr = await runMcpHeadersCheck(p, bin);
+      const section = `\n== 3b. ${PROVIDER_LABEL[p]}: MCP headers memory-only check\n${hdr.text}`;
+      // Place before `== 4.` so triageReport() inspects any FAIL SECURITY line.
+      const idx = report.text.indexOf('\n== 4.');
+      report.text = idx >= 0 ? `${report.text.slice(0, idx)}${section}${report.text.slice(idx)}` : `${report.text}${section}`;
+      if (hdr.code !== 0) report.exit = 1;
+    }
   } catch (err) {
     report.error = (err as Error).message;
   }
@@ -526,15 +735,62 @@ async function check(p: Provider, version: string): Promise<void> {
   output('report', join(dir, 'report.json'));
 }
 
-/** Every report.json in a folder and the folders in it (the downloaded artifacts). */
-function findReports(dir: string): Report[] {
-  const out: Report[] = [];
+async function toolCheck(tool: ExternalTool, version: string): Promise<void> {
+  const dir = join(process.env.RUNNER_TEMP || tmpdir(), `tool-check-${tool}`);
+  mkdirSync(dir, { recursive: true });
+  const os = process.platform === 'linux' ? 'Linux' : process.platform === 'darwin' ? 'macOS' : process.platform;
+  const system = `${os} (${process.arch})${process.env.ImageOS ? `, GitHub's ${process.env.ImageOS} runner` : ''}`;
+  const checked = checkedToolVersion(tool);
+  const report: ToolReport = { tool, version, checked, against: false, text: '', system };
+  try {
+    const bin = await obtainTool(tool, version, join(dir, 'new'));
+    let checkedBin: string | undefined;
+    try {
+      checkedBin = await obtainTool(tool, checked, join(dir, 'checked'));
+    } catch (err) {
+      report.againstError = (err as Error).message;
+    }
+    const recorded = join(dir, 'checked.json');
+    if (checkedBin) {
+      console.log(`\n######## ${TOOL_CONTRACTS[tool].label} ${checked}, recorded here to compare with`);
+      await cliCheck(['tool', tool, '--bin', checkedBin, '--record', recorded]);
+      report.against = existsSync(recorded);
+      if (!report.against) report.againstError = 'it could not be recorded here';
+    }
+    console.log(`\n######## ${TOOL_CONTRACTS[tool].label} ${version}`);
+    const r = await cliCheck(['tool', tool, '--bin', bin, ...(report.against ? ['--against', recorded] : [])]);
+    report.text = r.text;
+    if (r.code !== null) report.exit = r.code;
+  } catch (err) {
+    report.error = (err as Error).message;
+  }
+  writeFileSync(join(dir, 'tool-report.json'), JSON.stringify(report, null, 2));
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${toolReportComment(report)}\n`);
+  output('report', join(dir, 'tool-report.json'));
+}
+
+/** Every JSON report file with `filename` in a folder and the folders in it (downloaded artifacts). */
+function findJsonFiles<T>(dir: string, filename: string): T[] {
+  const out: T[] = [];
+  if (!existsSync(dir)) return out;
   for (const e of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, e.name);
-    if (e.isDirectory()) out.push(...findReports(path));
-    else if (e.name === 'report.json') out.push(JSON.parse(readFileSync(path, 'utf8')) as Report);
+    if (e.isDirectory()) out.push(...findJsonFiles<T>(path, filename));
+    else if (e.name === filename) out.push(JSON.parse(readFileSync(path, 'utf8')) as T);
   }
   return out;
+}
+
+const findReports = (dir: string) => findJsonFiles<Report>(dir, 'report.json');
+const findToolReports = (dir: string) => findJsonFiles<ToolReport>(dir, 'tool-report.json');
+
+async function allExternalToolRows(): Promise<{ tool: ExternalTool; latest?: string; status: string }[]> {
+  const [cua, ollama, pinned] = await Promise.all([cuaRow(), ollamaRow(), allPinnedToolRows()]);
+  return [
+    { tool: 'cua', ...(cua.latest ? { latest: cua.latest } : {}), status: cua.status },
+    { tool: 'ollama', ...(ollama.latest ? { latest: ollama.latest } : {}), status: ollama.status },
+    ...pinned.map((r) => ({ tool: r.tool as ExternalTool, ...(r.latest ? { latest: r.latest } : {}), status: r.status })),
+  ];
 }
 
 async function main(argv: string[]): Promise<void> {
@@ -559,9 +815,17 @@ async function main(argv: string[]): Promise<void> {
           ]),
         ) as IssueWithComments[]);
     const matrix = ciMatrix(rows, issues, pr ? [] : readSeen(process.env.CLI_CHECK_SEEN));
+    const macMatrix = macosMatrix(matrix);
+    const extRows = await allExternalToolRows();
+    const tMatrix = ciToolMatrix(extRows, issues);
     console.log(matrix.length ? matrix.map((m) => `${m.cli} ${m.version}`).join('\n') : 'Nothing new to check.');
+    if (tMatrix.length) console.log(`External tools to probe: ${tMatrix.map((m) => `${m.tool} ${m.version}`).join(', ')}`);
     output('matrix', JSON.stringify(matrix));
     output('count', String(matrix.length));
+    output('macos_matrix', JSON.stringify(macMatrix));
+    output('macos_count', String(macMatrix.length));
+    output('tool_matrix', JSON.stringify(tMatrix));
+    output('tool_count', String(tMatrix.length));
   } else if (command === 'seen-run') {
     const raw = readFileSync(0, 'utf8').trim();
     if (!raw) return;
@@ -573,16 +837,22 @@ async function main(argv: string[]): Promise<void> {
     }
   } else if (command === 'check' && a && b && (PROVIDERS as readonly string[]).includes(a)) {
     await check(a as Provider, b);
+  } else if (command === 'tool-check' && a && b && isExternalTool(a)) {
+    await toolCheck(a, b);
   } else if (command === 'report' && a) {
     const { lines, seen } = await postReports(findReports(a), runGh, readSeen(process.env.CLI_CHECK_SEEN));
     for (const line of lines) console.log(line);
+    const toolLines = await postToolReports(findToolReports(a), runGh);
+    for (const line of toolLines) console.log(line);
     const out = process.env.CLI_CHECK_SEEN_OUT;
     if (out) {
       mkdirSync(dirname(out), { recursive: true });
       writeFileSync(out, seenText(seen));
     }
   } else {
-    console.error('Usage: npx tsx scripts/cli-check/ci.ts matrix | seen-run | check <cli> <version> | report <folder>');
+    console.error(
+      'Usage: npx tsx scripts/cli-check/ci.ts matrix | seen-run | check <cli> <version> | tool-check <tool> <version> | report <folder>',
+    );
     process.exit(2);
   }
 }
