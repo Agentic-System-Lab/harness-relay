@@ -491,3 +491,31 @@ export function attemptSession(i: {
 export function shouldContinueAsNew(fresh: boolean, rawChars: number, maxChars: number): boolean {
   return fresh && maxChars > 0 && rawChars > maxChars;
 }
+
+/**
+ * How a turn prompt handles a provider's hard byte limit (`bend/durable.bend`'s `prompt_byte_action`):
+ * - `pass`: the provider has no hard byte cap, or the prompt already fits within it;
+ * - `compact_and_fit`: multiple messages exceed the provider's byte cap, so the orchestrator compacts older messages
+ *   into `<carry_over_snapshot>` first (fresh or resumed, even with `freshHistoryMaxChars === 0`) and the adapter's
+ *   tail-preserving fitter guards the final payload;
+ * - `fit_tail`: a single oversized message (or non-chat prompt) exceeds the provider's byte cap, so the adapter's
+ *   tail-preserving fitter omits earliest bytes while keeping the newest tail and turn cue intact.
+ */
+export type PromptByteAction = 'pass' | 'compact_and_fit' | 'fit_tail';
+
+/** Whether the orchestrator compacts older `delta` messages by bytes for a provider's hard prompt byte limit. */
+export function shouldCompactForProviderByteLimit(hasLimit: boolean, exceedsLimit: boolean, multipleMessages: boolean): boolean {
+  return hasLimit && exceedsLimit && multipleMessages;
+}
+
+/** What Harness Relay does when a prompt meets a provider's hard byte cap (`bend/durable.bend`'s `prompt_byte_action`). */
+export function promptByteAction(hasLimit: boolean, exceedsLimit: boolean, multipleMessages: boolean): PromptByteAction {
+  if (!hasLimit || !exceedsLimit) return 'pass';
+  return multipleMessages ? 'compact_and_fit' : 'fit_tail';
+}
+
+/** Whether a prompt sent to a provider with a hard byte cap is guaranteed not to be silently tail-truncated or rejected. */
+export function promptFitsProviderCap(hasLimit: boolean, exceedsLimit: boolean, multipleMessages: boolean): boolean {
+  const action = promptByteAction(hasLimit, exceedsLimit, multipleMessages);
+  return !(hasLimit && exceedsLimit && action === 'pass');
+}

@@ -190,7 +190,8 @@ import {
   sideFollowUpSettings,
   sideFollowUpTarget,
 } from '../shared/sideFollowUp';
-import { AgentRunError, runners, type AgentEvent, type RunResult } from './agents';
+import { AgentRunError, providerPromptLimit, runners, type AgentEvent, type RunResult } from './agents';
+import { promptByteLength, promptContentByteLength } from './promptFit';
 import { appProblems } from './previewTarget';
 import { withSubModelTokens, type SubModelTokens } from './runCode';
 import { emptyStateFolder, removeConversationState } from './agents/open';
@@ -357,6 +358,7 @@ import {
   type UserHolds,
   attemptSession,
   signalAtRestart,
+  shouldCompactForProviderByteLimit,
   takesWaitingMessages,
   waitsAtRestart,
   signalFailsWithRun,
@@ -364,7 +366,7 @@ import {
   type MakeUpStep,
   type PendingStep,
 } from '../shared/durable';
-import { compactFreshHistory } from './continueAsNew';
+import { compactFreshHistory, compactHistoryToBytes } from './continueAsNew';
 import { withOutputActivity } from './process';
 import { limitRetryTime, StartClaims, type TimerOptions } from './durableRuns';
 import { TurnHeartbeat } from './heartbeat';
@@ -13955,6 +13957,10 @@ export class Orchestrator {
       let files: AttachmentPart[] = [];
       // A fresh session's summary names attachments (with their paths): the attachments folder is readable then too.
       let namesAttachments = false;
+      /** Compacts older `delta` messages into `<carry_over_snapshot>` when a CLI has a hard per-prompt UTF-8 byte cap. */
+      let fitPromptForProvider: ((suffix: string) => string) | undefined;
+      /** Deferred `history_compacted` detail so one attempt logs at most one event reflecting what is actually sent. */
+      let compactedEvent: { agent: string; omitted: number; kept: number; reason?: string } | undefined;
       if (repair !== undefined) prompt = repair;
       else {
         const seen = new Set(state.seen);
@@ -14002,34 +14008,34 @@ export class Orchestrator {
               : undefined;
         // A fresh session's history past `freshHistoryMaxChars`: its newest messages as they are, a summary of the
         // others (Continue-As-New). They all count as seen, as when sent whole: the session carries the summary on.
+        const isFresh = !state.sessionId;
         const fresh = compactFreshHistory(conv, delta, {
-          fresh: !state.sessionId,
+          fresh: isFresh,
           maxChars: this.settings.limits().freshHistoryMaxChars,
           renderLength: (m) => renderMessage(conv, m).length,
           ...(run.usageQuestionId ? { answering: run.usageQuestionId } : {}),
         });
         if (fresh.omitted) {
-          this.store.durable.appendEvent(conv.id, run.durableRunId, 'history_compacted', {
-            agent: agent.name,
-            omitted: fresh.omitted,
-            kept: fresh.kept.length,
-          });
+          compactedEvent = { agent: agent.name, omitted: fresh.omitted, kept: fresh.kept.length };
         }
+        const turnBase: TurnInfo = {
+          ...info,
+          ...recovery,
+          notes: [...noted.notes, ...outcomes.notes, ...tried.notes, ...(brought ? [brought] : [])],
+          ...(handoffs ? { handoffs: handoffs.text } : {}),
+          ...(scheduled ? { schedule: scheduled.text } : {}),
+          ...(tasked?.task !== undefined ? { task: tasked.task } : {}),
+          ...(tasked?.taskMessages ? { taskMessages: tasked.taskMessages } : {}),
+          ...(jobsRunning.length ? { jobs: jobsRunning.map((j) => jobLine(j.part, Date.now())).join('\n') } : {}),
+          ...(skillNote ? { skill: skillNote } : {}),
+        };
         prompt = buildTurnPrompt(
           conv,
           agent,
           fresh.kept,
-          !state.sessionId,
+          isFresh,
           {
-            ...info,
-            ...recovery,
-            notes: [...noted.notes, ...outcomes.notes, ...tried.notes, ...(brought ? [brought] : [])],
-            ...(handoffs ? { handoffs: handoffs.text } : {}),
-            ...(scheduled ? { schedule: scheduled.text } : {}),
-            ...(tasked?.task !== undefined ? { task: tasked.task } : {}),
-            ...(tasked?.taskMessages ? { taskMessages: tasked.taskMessages } : {}),
-            ...(jobsRunning.length ? { jobs: jobsRunning.map((j) => jobLine(j.part, Date.now())).join('\n') } : {}),
-            ...(skillNote ? { skill: skillNote } : {}),
+            ...turnBase,
             ...(fresh.snapshot ? { carryOver: fresh.snapshot } : {}),
           },
           recalled,
@@ -14037,6 +14043,50 @@ export class Orchestrator {
         // Its attachments, decided apart from how its history was cut down (`compactFreshHistory()`).
         files = fresh.files;
         namesAttachments = fresh.namesAttachments;
+        const promptLimit = providerPromptLimit(agent.provider);
+        if (promptLimit && delta.length > 1) {
+          fitPromptForProvider = (suffix: string) => {
+            const full = prompt + suffix;
+            const fullBytes = promptByteLength(full, promptLimit.encoding);
+            const exceeds = fullBytes > promptLimit.maxBytes;
+            if (!shouldCompactForProviderByteLimit(true, exceeds, delta.length > 1)) return full;
+            const shell = buildTurnPrompt(conv, agent, [], isFresh, turnBase, recalled);
+            const sepBytes = promptLimit.encoding === 'json-utf8' ? 2 : 1;
+            // Headroom for outer JSON quotes, `<copied_history>`/`<chat>` wrappers, header length, and answered-cue qualifiers.
+            const fixedBytes =
+              promptByteLength(shell, promptLimit.encoding) +
+              promptContentByteLength(suffix, promptLimit.encoding) +
+              (promptLimit.encoding === 'json-utf8' ? 512 : 384);
+            const compacted = compactHistoryToBytes(conv, delta, {
+              maxBytes: Math.max(0, promptLimit.maxBytes - fixedBytes),
+              renderBytes: (m) => promptContentByteLength(renderMessage(conv, m), promptLimit.encoding) + sepBytes,
+              snapshotBytes: (s) => promptContentByteLength(s, promptLimit.encoding) + sepBytes,
+              fresh: isFresh,
+              ...(run.usageQuestionId ? { answering: run.usageQuestionId } : {}),
+            });
+            if (compacted.omitted <= fresh.omitted) return full;
+            const rebuilt =
+              buildTurnPrompt(
+                conv,
+                agent,
+                compacted.kept,
+                isFresh,
+                { ...turnBase, ...(compacted.snapshot ? { carryOver: compacted.snapshot } : {}) },
+                recalled,
+              ) + suffix;
+            // Never accept a compacted prompt that ended up no smaller than the uncompacted one.
+            if (promptByteLength(rebuilt, promptLimit.encoding) >= fullBytes) return full;
+            files = compacted.files;
+            namesAttachments = compacted.namesAttachments;
+            compactedEvent = {
+              agent: agent.name,
+              omitted: compacted.omitted,
+              kept: compacted.kept.length,
+              reason: 'prompt_byte_limit',
+            };
+            return rebuilt;
+          };
+        }
         given = [
           ...state.seen.filter(
             (k) =>
@@ -14259,6 +14309,9 @@ export class Orchestrator {
         // then, its CLI started or not, gives the session nothing.
         state.seen = given;
         if (repair === undefined) inputs = projectInputs(this.store, this.store.groupOf(conv.id), `${conv.id}\0${agent.id}`);
+        const promptSuffix = (inputs?.prompt ?? '') + (meetingDelta?.block ?? '');
+        const turnPrompt = fitPromptForProvider ? fitPromptForProvider(promptSuffix) : prompt + promptSuffix;
+        if (compactedEvent) this.store.durable.appendEvent(conv.id, run.durableRunId, 'history_compacted', compactedEvent);
         const heartbeat = activeHeartbeat;
         const effort = await this.effortFor(agent.provider, model, effortChoice, account);
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
@@ -14273,7 +14326,7 @@ export class Orchestrator {
               nativeItems,
               nativeOn,
               sandboxTerminal: this.settings.sandboxTerminal(agent.provider),
-              prompt: prompt + (inputs?.prompt ?? '') + (meetingDelta?.block ?? ''),
+              prompt: turnPrompt,
               systemPrompt: buildBriefing(
                 conv,
                 agent,

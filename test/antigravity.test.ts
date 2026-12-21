@@ -24,6 +24,8 @@ import {
   parseProcs,
   strayProcs,
   ANTIGRAVITY_RUN_PREFIX,
+  ANTIGRAVITY_MAX_PROMPT_BYTES,
+  AntigravityPrompts,
   antigravityAiCredits,
   antigravityAppDir,
   antigravityApprovalRequest,
@@ -44,6 +46,7 @@ import {
   antigravityRunSettings,
   antigravityRunner,
   antigravitySessionMeta,
+  fitAntigravityPrompt,
   createAntigravityUpdateHandler,
   prepareAntigravityRun,
   type AntigravityToolCall,
@@ -1354,6 +1357,20 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
     expect(sent(r, 'session/prompt')!.params.prompt[0].text).toBe(antigravityPromptText('Write hello.txt', 'Be @Ada.'));
   });
 
+  it('fits oversized CJK prompts within ANTIGRAVITY_MAX_PROMPT_BYTES while preserving the newest tail and cue', async () => {
+    const oldLines = Array.from({ length: 800 }, (_, i) => `2026-12-20 舊訊息 ${i}：${'統計資料'.repeat(25)}`).join('\n');
+    const newest = "2026-12-22 最新固定指令輸出：營收 987654\n\nIt's your turn, @Ada.";
+    const hugePrompt = `Here is the group chat so far:\n<chat>\n${oldLines}\n${newest}\n</chat>`;
+    expect(Buffer.byteLength(hugePrompt, 'utf8')).toBeGreaterThan(ANTIGRAVITY_MAX_PROMPT_BYTES);
+    const r = run(undefined, { prompt: hugePrompt });
+    await antigravityRunner.run(r.o);
+    const delivered: string = sent(r, 'session/prompt')!.params.prompt[0].text;
+    expect(Buffer.byteLength(delivered, 'utf8')).toBeLessThanOrEqual(ANTIGRAVITY_MAX_PROMPT_BYTES);
+    expect(delivered).toContain('2026-12-22 最新固定指令輸出：營收 987654');
+    expect(delivered).toContain("It's your turn, @Ada.");
+    expect(delivered).toContain('[Harness Relay: omitted ');
+  });
+
   it("says what went wrong when agy's logout fails", async () => {
     const r = run(undefined);
     r.o.env.FAKE_AGY_LOGOUT_FAIL = '1';
@@ -1401,5 +1418,64 @@ describe.skipIf(process.platform === 'win32')("Antigravity and the team checks' 
         run: 'allow',
       });
     });
+  });
+});
+
+describe('fitAntigravityPrompt', () => {
+  it('returns prompts already within the byte cap unchanged', () => {
+    const prompt = '簡短中文訊息 Hello';
+    expect(fitAntigravityPrompt(prompt, 100)).toBe(prompt);
+  });
+
+  it('keeps the newest tail (including CJK and 4-byte emoji) and never exceeds maxBytes or splits surrogate pairs', () => {
+    const old = `${'舊紀錄😀'.repeat(400)}\n`;
+    const latest = "2026-12-22 最新需求：產生統計圖表 📊\nIt's your turn, @Ada.";
+    const fitted = fitAntigravityPrompt(old + latest, 1000);
+    expect(Buffer.byteLength(fitted, 'utf8')).toBeLessThanOrEqual(1000);
+    expect(fitted.endsWith(latest)).toBe(true);
+    expect(fitted).toContain('[Harness Relay: omitted ');
+    // No broken UTF-16 surrogates (round-tripping UTF-8 would turn any lone surrogate into U+FFFD).
+    expect(Buffer.from(fitted, 'utf8').toString('utf8')).toBe(fitted);
+  });
+
+  it('preserves a compact leading briefing and <carry_over_snapshot> while dropping earlier chat lines', () => {
+    const briefing = antigravityBriefing('Be @Ada.');
+    const snapshot = '<carry_over_snapshot messages="10">\n- Opening request: track metrics\n</carry_over_snapshot>\n';
+    const middle = Array.from({ length: 200 }, (_, i) => `old line ${i}: ${'中'.repeat(20)}`).join('\n');
+    const tail = "\nLATEST_COMMAND_OUTPUT: ok\nIt's your turn, @Ada.";
+    const input = `${briefing}\n\nHere is the group chat so far:\n${snapshot}<chat>\n${middle}${tail}\n</chat>`;
+    const fitted = fitAntigravityPrompt(input, 4000);
+    expect(Buffer.byteLength(fitted, 'utf8')).toBeLessThanOrEqual(4000);
+    expect(fitted.startsWith(briefing)).toBe(true);
+    expect(fitted).toContain(snapshot);
+    expect(fitted).toContain('LATEST_COMMAND_OUTPUT: ok');
+    expect(fitted).toContain("It's your turn, @Ada.");
+  });
+
+  it('falls back cleanly on tiny limits without throwing or exceeding maxBytes', () => {
+    const fitted = fitAntigravityPrompt('一二三四五六七八九十', 12);
+    expect(Buffer.byteLength(fitted, 'utf8')).toBeLessThanOrEqual(12);
+    expect(fitted).toBe('七八九十');
+    expect(fitAntigravityPrompt('abc', 0)).toBe('');
+  });
+
+  it('fits oversized steering prompts in AntigravityPrompts.steer within ANTIGRAVITY_MAX_PROMPT_BYTES while keeping the tail', async () => {
+    const sentPrompts: string[] = [];
+    const prompts = new AntigravityPrompts(
+      async (blocks) => {
+        const first = blocks[0] as { text?: string } | undefined;
+        if (first?.text) sentPrompts.push(first.text);
+        return { stopReason: 'end_turn' };
+      },
+      [{ type: 'text', text: 'initial' }],
+      10,
+    );
+    const hugeSteer = `${'舊插話內容'.repeat(20_000)}\n最新插話指示：請改用柱狀圖`;
+    expect(Buffer.byteLength(hugeSteer, 'utf8')).toBeGreaterThan(ANTIGRAVITY_MAX_PROMPT_BYTES);
+    await prompts.steer(hugeSteer);
+    await prompts.done();
+    expect(sentPrompts).toHaveLength(2);
+    expect(Buffer.byteLength(sentPrompts[1]!, 'utf8')).toBeLessThanOrEqual(ANTIGRAVITY_MAX_PROMPT_BYTES);
+    expect(sentPrompts[1]).toContain('最新插話指示：請改用柱狀圖');
   });
 });

@@ -12,7 +12,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
 import { AuthStore, SESSION_COOKIE } from '../src/server/auth';
 import { attachmentsDir } from '../src/server/attachments';
-import { compactFreshHistory } from '../src/server/continueAsNew';
+import { compactFreshHistory, compactHistoryToBytes } from '../src/server/continueAsNew';
+import { ANTIGRAVITY_MAX_PROMPT_BYTES } from '../src/server/agents/antigravity';
+import { OPENHANDS_MAX_PROMPT_BYTES } from '../src/server/agents/openhands';
 import { CUT_OFF_NOTE } from '../src/server/prompt';
 import { DurableRunStore } from '../src/server/durableRuns';
 import { HttpError } from '../src/server/errors';
@@ -48,6 +50,7 @@ import {
   fake,
   finish,
   project,
+  runners,
   setOrchestrator,
   settings,
   store,
@@ -3090,6 +3093,228 @@ describe("a fresh session's long history (Continue-As-New)", () => {
     expect(calls[0]!.prompt).not.toContain('question 0');
     expect(calls[0]!.prompt).not.toContain('<carry_over_snapshot messages=');
     expect(calls[0]!.prompt).toContain('thanks');
+  });
+
+  it('compacts older messages by UTF-8 bytes when a CJK conversation stays under freshHistoryMaxChars but exceeds Antigravity’s byte limit', async () => {
+    const prev = runners.antigravity;
+    runners.antigravity = { ...runners.claude, provider: 'antigravity' };
+    try {
+      // Default freshHistoryMaxChars (200,000 chars): ~75,000 CJK chars is well under 200,000 chars
+      // but ~225,000 UTF-8 bytes, which would otherwise be tail-truncated by agy at 192,000 bytes.
+      settings.setLimits({ freshHistoryMaxChars: DEFAULT_LIMITS.freshHistoryMaxChars });
+      const o = orchestratorWith({
+        context: async () => ({ available: ['antigravity'], catalog: [], presets: store.listPresets() }),
+      });
+      const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+      conv.agents = [{ ...agents[0]!, provider: 'antigravity' }];
+      store.saveMeta(conv);
+      // Seed earlier CJK history (~216 KB UTF-8, ~72,000 chars) directly into the chat so a fresh Antigravity
+      // session (and a resumed session with a huge unseen delta) receives it all at once.
+      const chunk = '統計報表數據分析紀錄'.repeat(300); // 3,000 CJK chars = 9,000 UTF-8 bytes
+      for (let i = 0; i < 24; i++) {
+        const m: ChatMessage = {
+          id: `seed-${i}`,
+          author: { kind: 'user' },
+          createdAt: 1000 + i,
+          status: 'done',
+          parts: [{ type: 'text', text: `第 ${i} 筆歷史：${chunk}` }],
+        };
+        conv.messages.push(m);
+        store.saveMessage(conv.id, m);
+      }
+      // Fresh session: compactHistoryToBytes summarizes oldest messages so newest + fixed command output stay intact.
+      calls.length = 0;
+      await withLang('zh-TW', () => o.send(conv.id, '最新固定指令輸出：2026-12-22 指標正常，請產生統計圖表'));
+      await finish(conv.id);
+      expect(calls).toHaveLength(1);
+      expect(Buffer.byteLength(calls[0]!.prompt, 'utf8')).toBeLessThanOrEqual(ANTIGRAVITY_MAX_PROMPT_BYTES);
+      expect(calls[0]!.prompt).toContain('<carry_over_snapshot messages=');
+      expect(calls[0]!.prompt).toContain('最新固定指令輸出：2026-12-22 指標正常，請產生統計圖表');
+      const chat = calls[0]!.prompt.slice(calls[0]!.prompt.indexOf('<chat>'));
+      expect(chat).not.toContain('第 0 筆歷史：');
+      const logged = store.durable.conversationEvents(conv.id).filter((e) => e.kind === 'history_compacted');
+      expect(logged.at(-1)!.detail).toMatchObject({ agent: 'Alice', reason: 'prompt_byte_limit' });
+
+      // Resumed session with a huge unseen delta (> 188 KB UTF-8): also compacted instead of tail-truncated.
+      for (let i = 0; i < 24; i++) {
+        const m: ChatMessage = {
+          id: `delta-${i}`,
+          author: { kind: 'user' },
+          createdAt: 2000 + i,
+          status: 'done',
+          parts: [{ type: 'text', text: `未讀歷史 ${i}：${chunk}` }],
+        };
+        conv.messages.push(m);
+        store.saveMessage(conv.id, m);
+      }
+      calls.length = 0;
+      await withLang('zh-TW', () => o.send(conv.id, '續用 session 的最新需求：請回覆這則'));
+      await finish(conv.id);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.sessionId).toBe('session-Alice');
+      expect(Buffer.byteLength(calls[0]!.prompt, 'utf8')).toBeLessThanOrEqual(ANTIGRAVITY_MAX_PROMPT_BYTES);
+      expect(calls[0]!.prompt).toContain('oldest unseen messages since your last turn');
+      expect(calls[0]!.prompt).toContain('續用 session 的最新需求：請回覆這則');
+
+      // Even when freshHistoryMaxChars is turned off (0), Antigravity still compacts to stay below 192 KB.
+      settings.setLimits({ freshHistoryMaxChars: 0 });
+      conv.agentState.a = { seen: [] };
+      store.saveAgentState(conv.id, 'a', conv.agentState.a);
+      calls.length = 0;
+      await withLang('zh-TW', () => o.send(conv.id, '關閉上限後的最新需求'));
+      await finish(conv.id);
+      expect(calls).toHaveLength(1);
+      expect(Buffer.byteLength(calls[0]!.prompt, 'utf8')).toBeLessThanOrEqual(ANTIGRAVITY_MAX_PROMPT_BYTES);
+      expect(calls[0]!.prompt).toContain('<carry_over_snapshot messages=');
+      expect(calls[0]!.prompt).toContain('關閉上限後的最新需求');
+    } finally {
+      runners.antigravity = prev;
+    }
+  });
+
+  it('compacts older messages by JSON-UTF-8 bytes for OpenHands so stdin lines stay under 64 KiB even when freshHistoryMaxChars is 0', async () => {
+    const prev = runners.openhands;
+    runners.openhands = { ...runners.claude, provider: 'openhands' };
+    try {
+      settings.setLimits({ freshHistoryMaxChars: 0 });
+      const o = orchestratorWith({
+        context: async () => ({ available: ['openhands'], catalog: [], presets: store.listPresets() }),
+      });
+      const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+      conv.agents = [{ ...agents[0]!, provider: 'openhands' }];
+      store.saveMeta(conv);
+      // Heavy newlines and quotes expand in JSON encoding; total JSON-UTF-8 > 80 KB (over 64 KiB stdin limit).
+      const block = Array.from({ length: 80 }, (_, j) => `"row_${j}": "統計報表資料"`).join('\n');
+      for (let i = 0; i < 30; i++) {
+        const m: ChatMessage = {
+          id: `oh-${i}`,
+          author: { kind: 'user' },
+          createdAt: 1000 + i,
+          status: 'done',
+          parts: [{ type: 'text', text: `第 ${i} 筆：\n${block}` }],
+        };
+        conv.messages.push(m);
+        store.saveMessage(conv.id, m);
+      }
+      calls.length = 0;
+      await withLang('zh-TW', () => o.send(conv.id, 'OpenHands 最新需求：統計圖表'));
+      await finish(conv.id);
+      expect(calls).toHaveLength(1);
+      expect(Buffer.byteLength(JSON.stringify(calls[0]!.prompt), 'utf8')).toBeLessThanOrEqual(OPENHANDS_MAX_PROMPT_BYTES);
+      expect(calls[0]!.prompt).toContain('<carry_over_snapshot messages=');
+      expect(calls[0]!.prompt).toContain('OpenHands 最新需求：統計圖表');
+      const logged = store.durable.conversationEvents(conv.id).filter((e) => e.kind === 'history_compacted');
+      expect(logged.at(-1)!.detail).toMatchObject({ agent: 'Alice', reason: 'prompt_byte_limit' });
+    } finally {
+      runners.openhands = prev;
+    }
+  });
+
+  it('compactHistoryToBytes accounts for snapshot UTF-8 bytes and preserves the answering message', () => {
+    const conv = solo();
+    const delta = [
+      msg(1, '開頭需求：統計分析'),
+      msg(2, `要回答的訊息：${'甲'.repeat(120)}END_ANSWER`),
+      ...Array.from({ length: 12 }, (_, i) => msg(3 + i, `紀錄 ${i}：${'乙'.repeat(120)}`)),
+    ];
+    const renderBytes = (m: ChatMessage) => Buffer.byteLength(textOf(m), 'utf8') + 1;
+    const cut = compactHistoryToBytes(conv, delta, { maxBytes: 2_000, renderBytes, fresh: true, answering: 'm2' });
+    expect(cut.omitted).toBeGreaterThan(0);
+    expect(cut.kept[0]!.id).toBe('m2');
+    expect(cut.kept.at(-1)!.id).toBe('m14');
+    const keptBytes = cut.kept.reduce((n, m) => n + renderBytes(m), 0);
+    const snapBytes = Buffer.byteLength(cut.snapshot!, 'utf8') + 1;
+    expect(keptBytes + snapBytes).toBeLessThanOrEqual(2_000);
+
+    // Never inflates a small delta (even when maxBytes is 0 or an omitted message is smaller than the snapshot).
+    const tiny = [msg(1, 'hi'), msg(2, 'there')];
+    expect(compactHistoryToBytes(conv, tiny, { maxBytes: 0, renderBytes })).toMatchObject({ omitted: 0, kept: tiny });
+    const smallOldHugeNew = [msg(1, 'tiny'), msg(2, 'x'.repeat(10_000))];
+    expect(compactHistoryToBytes(conv, smallOldHugeNew, { maxBytes: 5_000, renderBytes })).toMatchObject({
+      omitted: 0,
+      kept: smallOldHugeNew,
+    });
+
+    // Shrink loop does not step past `answering` when it is at delta.length - 2 (would drop 0 bytes and bloat snapshot).
+    const nearEnd = [msg(1, 'a'.repeat(1_000)), msg(2, 'answering me'), msg(3, 'b'.repeat(1_000))];
+    const nearCut = compactHistoryToBytes(conv, nearEnd, { maxBytes: 1_150, renderBytes, fresh: false, answering: 'm2' });
+    expect(nearCut.omitted).toBe(1);
+    expect(nearCut.kept.map((m) => m.id)).toEqual(['m2', 'm3']);
+    expect(nearCut.snapshot).toContain('oldest unseen messages since your last turn');
+    expect(nearCut.snapshot).not.toContain('comes after them');
+
+    // Attachments on summarized older messages set `namesAttachments: true`; kept messages' attachments go into `files`.
+    const withFiles: ChatMessage[] = [
+      {
+        ...msg(1, `old ${'甲'.repeat(800)}`),
+        parts: [
+          { type: 'text', text: `old ${'甲'.repeat(800)}` },
+          { type: 'attachment', id: 'f1', name: 'old.csv', mimeType: 'text/csv', size: 10 },
+        ],
+      },
+      {
+        ...msg(2, `new ${'乙'.repeat(800)}`),
+        parts: [
+          { type: 'text', text: `new ${'乙'.repeat(800)}` },
+          { type: 'attachment', id: 'f2', name: 'new.png', mimeType: 'image/png', size: 20 },
+        ],
+      },
+    ];
+    const attCut = compactHistoryToBytes(conv, withFiles, { maxBytes: 4_000, renderBytes });
+    expect(attCut.omitted).toBe(1);
+    expect(attCut.namesAttachments).toBe(true);
+    expect(attCut.files.map((f) => f.name)).toEqual(['new.png']);
+  });
+
+  it('logs a single history_compacted event when both freshHistoryMaxChars and Antigravity byte limit apply, and skips compaction for a single oversized message', async () => {
+    const prev = runners.antigravity;
+    runners.antigravity = { ...runners.claude, provider: 'antigravity' };
+    try {
+      // Char cap (100,000 chars) fires first, keeping ~70,000 CJK chars (~210 KB UTF-8), which still exceeds
+      // Antigravity's 188 KB byte cap — verifying both trigger and emit only ONE history_compacted event.
+      settings.setLimits({ freshHistoryMaxChars: 100_000 });
+      const o = orchestratorWith({
+        context: async () => ({ available: ['antigravity'], catalog: [], presets: store.listPresets() }),
+      });
+      const conv = conversation({ mode: 'roundtable', permission: 'read-only' });
+      conv.agents = [{ ...agents[0]!, provider: 'antigravity' }];
+      store.saveMeta(conv);
+      const chunk = '統計報表數據分析紀錄'.repeat(500); // 5,000 CJK chars = 15,000 UTF-8 bytes
+      for (let i = 0; i < 24; i++) {
+        const m: ChatMessage = {
+          id: `both-${i}`,
+          author: { kind: 'user' },
+          createdAt: 1000 + i,
+          status: 'done',
+          parts: [{ type: 'text', text: `第 ${i} 筆：${chunk}` }],
+        };
+        conv.messages.push(m);
+        store.saveMessage(conv.id, m);
+      }
+      calls.length = 0;
+      await withLang('zh-TW', () => o.send(conv.id, '同時觸發字元與位元組上限的最新需求'));
+      await finish(conv.id);
+      expect(calls).toHaveLength(1);
+      expect(Buffer.byteLength(calls[0]!.prompt, 'utf8')).toBeLessThanOrEqual(ANTIGRAVITY_MAX_PROMPT_BYTES);
+      expect(calls[0]!.prompt).toContain('同時觸發字元與位元組上限的最新需求');
+      const compactedEvents = store.durable.conversationEvents(conv.id).filter((e) => e.kind === 'history_compacted');
+      expect(compactedEvents).toHaveLength(1);
+      expect(compactedEvents[0]!.detail).toMatchObject({ agent: 'Alice', reason: 'prompt_byte_limit' });
+
+      // Single oversized message (`delta.length === 1`): orchestrator skips history compaction (no older messages to summarize).
+      const conv2 = conversation({ mode: 'roundtable', permission: 'read-only' });
+      conv2.agents = [{ ...agents[0]!, provider: 'antigravity' }];
+      store.saveMeta(conv2);
+      calls.length = 0;
+      await withLang('zh-TW', () => o.send(conv2.id, `${'單則超大訊息'.repeat(12_000)}\nSINGLE_END_MARKER`));
+      await finish(conv2.id);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.prompt).not.toContain('<carry_over_snapshot');
+      expect(calls[0]!.prompt).toContain('SINGLE_END_MARKER');
+      expect(store.durable.conversationEvents(conv2.id).filter((e) => e.kind === 'history_compacted')).toHaveLength(0);
+    } finally {
+      runners.antigravity = prev;
+    }
   });
 
   it('lists in the summary only the questions nobody answered since, quoting their end, and the newest files changed', () => {

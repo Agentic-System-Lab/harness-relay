@@ -29,6 +29,8 @@ import type { OpenRunContext } from '../src/server/agents/open';
 import {
   LITELLM_LOCAL,
   OPENHANDS_EFFORTS,
+  OPENHANDS_MAX_JSON_PROMPT_BYTES,
+  fitOpenHandsPrompt,
   openhandsPromptText,
   openhandsSessionHas,
   OPENHANDS_EMPTY_ENV,
@@ -2430,5 +2432,32 @@ describe('what it loads by itself', () => {
     expect(openhandsSkillsIn(join(root, 'nowhere'), 'x')).toEqual([]);
     const bare = await openhandsNative('openhands', {}, join(root, 'run-1'));
     expect(bare.hooks).toEqual([]);
+  });
+
+  it('keeps openhandsPromptText and JSON-RPC session/prompt lines under Python StreamReader 64 KiB cap while preserving briefing and newest tail', () => {
+    const heavy =
+      Array.from({ length: 2_500 }, (_, i) => `old ${i}: "報表"\nline\\${i}`).join('\n') +
+      "\n2026-12-22 最新固定指令輸出：METRICS_OK\nIt's your turn, @Ada.";
+    expect(Buffer.byteLength(JSON.stringify(heavy), 'utf8')).toBeGreaterThan(65_536);
+    const fitted = openhandsPromptText(heavy, { state: { briefingInPrompt: 'You are @Ada.' } });
+    const jsonLine = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'session/prompt',
+      params: { sessionId: 'ses-123', prompt: [{ type: 'text', text: fitted }] },
+    });
+    expect(Buffer.byteLength(JSON.stringify(fitted), 'utf8')).toBeLessThanOrEqual(OPENHANDS_MAX_JSON_PROMPT_BYTES);
+    expect(Buffer.byteLength(jsonLine, 'utf8')).toBeLessThan(65_536);
+    expect(fitted).toContain('<harness-relay-briefing>\nYou are @Ada.\n</harness-relay-briefing>');
+    expect(fitted).toContain('2026-12-22 最新固定指令輸出：METRICS_OK');
+    expect(fitted).toContain("It's your turn, @Ada.");
+    // Also handles an oversized briefing (> 35% of budget) and a leading `/` prompt within 64 KiB.
+    const hugeBriefing = 'B'.repeat(40_000);
+    const slashPrompt = `/${'x'.repeat(50_000)}\nLATEST_SLASH_END`;
+    const fittedSlash = openhandsPromptText(slashPrompt, { state: { briefingInPrompt: hugeBriefing } });
+    expect(Buffer.byteLength(JSON.stringify(fittedSlash), 'utf8')).toBeLessThanOrEqual(OPENHANDS_MAX_JSON_PROMPT_BYTES);
+    expect(fittedSlash).toContain('LATEST_SLASH_END');
+    // Also keeps short prompts untouched.
+    expect(fitOpenHandsPrompt('hello')).toBe('hello');
   });
 });

@@ -82,7 +82,8 @@ src/
     turnRecovery.ts        失敗的回合：錯誤的種類（classifyRunError）、回合接下來怎麼做（recoveryStep：重試、換模型或帳號）、重試之間的等待
     durableRuns.ts         持久執行（schema 71、73 與 74，DurableRunStore）：每次執行的紀錄（durable_runs）、之後要喚醒某件事的計時器與被略過的模型（durable_timers）、從外部開始執行的東西（durable_signals，隨送給的那次執行算作已處理）、執行日誌（run_events）；啟動時與每小時縮減一次；自動任務刪除時，它的訊號算作已處理（settleAutomationSignals）。執行準備期間對對話的 claim（StartClaims），各帶著使用者的停止與它佔住對話所為的執行紀錄
     heartbeat.ts           回合的看門狗（TurnHeartbeat）：在沒有工具呼叫正在進行、也沒有在等任何人時，turnHeartbeatMinutes 內什麼都沒說、也什麼都沒輸出的 CLI（它的事件，以及經由 process.ts 的 withOutputActivity() 的程序輸出）會被停下；工具呼叫結束後又告知一次的開始只算還活著的跡象
-    continueAsNew.ts       超過 freshHistoryMaxChars 的全新 session 歷史：這一輪要回答的訊息與最新的訊息照原樣，較舊的變成一段 <carry_over_snapshot> 摘要，由 session 帶著往下走
+    continueAsNew.ts       超過 freshHistoryMaxChars 的全新 session 歷史（compactFreshHistory），以及依 CLI 硬性位元組上限縮短的歷史（compactHistoryToBytes）：這一輪要回答的訊息與最新的訊息照原樣，較舊的變成一段 <carry_over_snapshot> 摘要，由 session 帶著往下走
+    promptFit.ts           針對有單次 prompt 硬性位元組上限的 CLI（Antigravity 的 192 KB 使用者 prompt 上限、OpenHands 的 64 KiB JSON-RPC stdin 單行上限）提供保留尾端的 UTF-8 / JSON-UTF-8 裁切（fitPromptToBytes），保留簡報／摘要開頭與最新尾端內容
     skillMenu.ts doctor.ts 輸入框的 / 技能選單（各組：cliSkillOptions、skillGroup、leadSkillGroup；由 Orchestrator 的 skillMenu、newChatSkillMenu 組起來）、帶技能送出的訊息，以及內建 harness-relay-doctor 的報告（doctorReport、doctorSection）
     planner.ts             自動組隊：首席 agent 的 prompt（問題、歷史、目前的團隊、各 CLI 的模型與工具、工具庫）、解析回覆、可執行的團隊、備援方案；
     modelCheck.ts          規劃時確認成員的模型會回答：在空資料夾開一個新的 CLI session，請它回 RELAY_MODEL_OK
@@ -552,7 +553,7 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `RELAY_MODEL_SWITCHES` | `2` | 重試用完後，或遇到用量上限、不能用的模型、登入問題時立刻，成員的回合最多可以換到它的 CLI 的另一個模型或另一個帳號幾次（0–5；0：不換）。不會換到另一個 CLI，也不會在使用者自己的端點與 CLI 自己的服務之間換。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |
 | `RELAY_RESTART_RESUMES` | `2` | Harness Relay 停止時中斷的執行，在下次啟動時最多連續自動接續幾次（0–5；0：不接續，系統訊息會請你按「繼續」）。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |
 | `RELAY_TURN_HEARTBEAT_MIN` | `15` | 在沒有它的工具呼叫正在進行、也沒有核准或接手瀏覽器在等使用者時，成員的 CLI 可以多久什麼都不說（分鐘），超過就停下這次嘗試、重試這一回合（0–1440；0：從不）。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |
-| `RELAY_FRESH_HISTORY_MAX_CHARS` | `200000` | 全新 session 最多照原樣收到多少對話（字元）：超過時，最新的訊息照原樣送出，較舊的變成一段 `<carry_over_snapshot>` 摘要（0–2000000；0：整段對話）。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |
+| `RELAY_FRESH_HISTORY_MAX_CHARS` | `200000` | 全新 session 最多照原樣收到多少對話（字元）：超過時，最新的訊息照原樣送出，較舊的變成一段 `<carry_over_snapshot>` 摘要（0–2000000；0：整段對話，但有單次 prompt 硬性位元組上限的 CLI 如 Antigravity 與 OpenHands 仍會依位元組壓縮較舊訊息）。也可在「設定 → 進階 → 執行上限與環境參數」即時覆寫 |
 | `RELAY_EVENT_RETRIES` | `2` | 自動任務的事件或 webhook 呼叫的執行自己失敗時，再送幾次（0–5；0：不重送），訊號記下時就跟著它。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
 | `RELAY_EVENT_RETRY_MIN` | `2` | 這樣的事件第一次重送前等幾分鐘；之後每次等它的五倍（1–1440）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
 | `RELAY_PAUSE_REMINDER_HOURS` | `4` | 自動任務在它自己的對話裡等使用者回答幾小時後，提醒一次：在那個對話裡、用通知，也放進收件匣（0–168；0：不提醒，已設好的也不送）。每次開新對話的自動任務不提醒：它的下一次照樣在新對話裡執行。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |

@@ -285,7 +285,11 @@ import {
   makeUpStep,
   pauseReminderSends,
   recoveryStep as durableRecoveryStep,
+  promptByteAction,
+  promptFitsProviderCap,
+  shouldCompactForProviderByteLimit,
   shouldContinueAsNew,
+  type PromptByteAction,
   signalDisposition,
   heldForUser,
   stopActorOf,
@@ -4157,6 +4161,23 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const max of [0, 100])
         for (const raw of [50, 100, 101])
           expect(shouldContinueAsNew(fresh, raw, max)).toBe(dur.should_continue_as_new!(fresh, max > 0, raw > max));
+
+    const actionNames: Record<PromptByteAction, string> = {
+      pass: 'PromptPass',
+      compact_and_fit: 'PromptCompactAndFit',
+      fit_tail: 'PromptFitTail',
+    };
+    for (const hasLimit of [false, true])
+      for (const exceeds of [false, true])
+        for (const multiple of [false, true]) {
+          expect(shouldCompactForProviderByteLimit(hasLimit, exceeds, multiple)).toBe(
+            dur.should_compact_for_byte_limit!(hasLimit, exceeds, multiple),
+          );
+          const gotAction = dur.prompt_byte_action!(hasLimit, exceeds, multiple) as { $: string };
+          expect(actionNames[promptByteAction(hasLimit, exceeds, multiple)]).toBe(gotAction.$);
+          expect(promptFitsProviderCap(hasLimit, exceeds, multiple)).toBe(dur.prompt_fits_provider_cap!(hasLimit, exceeds, multiple));
+          expect(dur.prompt_preserves_tail!(gotAction)).toBe(true);
+        }
   });
 
   it('lead member agent config matches Bend: which config each lead run uses, and the subagents, workflows and ultracode it may have', async () => {

@@ -39,6 +39,7 @@ import {
   type SteerTurn,
 } from './types';
 import { isGuarded, type WriteGuard } from '../writeGuard';
+import { fitPromptToBytes } from '../promptFit';
 
 /*
  * Antigravity runs as an ACP agent (`agy acp`: JSON-RPC over stdin/stdout), like Grok and Cursor. What
@@ -61,6 +62,13 @@ import { isGuarded, type WriteGuard } from '../writeGuard';
  * - The briefing goes into its system prompt (`_meta.antigravity.systemPrompt.append` on `session/new`
  *   and `session/resume`, which it advertises). Each one sent is added to the session's system prompt,
  *   so a resumed session is given it again only when it changed.
+ * - Its `session/prompt` user message has a hard 192,000-byte (UTF-8) cap after agy wraps it in
+ *   `<USER_REQUEST>…</USER_REQUEST>` plus `<ADDITIONAL_METADATA>` / `<USER_SETTINGS_CHANGE>`
+ *   (~400–800 bytes), silently slicing from the tail and appending `<truncated N bytes>` (seen on
+ *   agy 1.6.1). Because Harness Relay puts the newest messages and turn cue at the end, prompts are
+ *   kept within `ANTIGRAVITY_MAX_PROMPT_BYTES`: main turns first compact older history into
+ *   `<carry_over_snapshot>`, and `fitAntigravityPrompt()` guards every prompt and steer as a tail-
+ *   preserving last resort.
  * - Its home has no variable: `--gemini-dir` moves the whole `.gemini` folder for `agy acp`.
  * - Model and thinking level are the session's config options `model` and `thought_level`; a resumed
  *   session starts again on the account's default model, so both are set on every turn they are given.
@@ -596,6 +604,21 @@ export function antigravityPromptText(prompt: string, briefing: string, lastBrie
   return `${antigravityBriefing(briefing)}\n\n${prompt}`;
 }
 
+/**
+ * Safe UTF-8 byte budget for one `agy` `session/prompt` text payload: `agy` truncates the rendered
+ * `<USER_REQUEST>` + metadata wrapper (~400–800 bytes) at 192,000 UTF-8 bytes from the tail.
+ */
+export const ANTIGRAVITY_MAX_PROMPT_BYTES = 188_000;
+
+/**
+ * Fits a prompt within `maxBytes` UTF-8 bytes while preserving the newest tail (latest messages,
+ * fixed-command output, user request, and turn cue) instead of letting `agy` slice the tail off at
+ * 192,000 bytes. Keeps any compact leading briefing or `<carry_over_snapshot>` prefix intact.
+ */
+export function fitAntigravityPrompt(text: string, maxBytes = ANTIGRAVITY_MAX_PROMPT_BYTES): string {
+  return fitPromptToBytes(text, maxBytes, { encoding: 'utf8', label: 'Antigravity' });
+}
+
 function rememberBriefing(sessionId: string, briefing: string): void {
   briefed.delete(sessionId);
   briefed.set(sessionId, hashOf(briefing));
@@ -1062,7 +1085,7 @@ export class AntigravityPrompts {
   readonly steer: SteerTurn = (text) => {
     if (this.closed) return Promise.resolve(false);
     const before = this.prompts.filter((p) => !p.settled).map((p) => p.done);
-    const entry = this.add([{ type: 'text', text }]);
+    const entry = this.add([{ type: 'text', text: fitAntigravityPrompt(text) }]);
     return new Promise<boolean>((resolve) => {
       let answered = false;
       const answer = (taken: boolean) => {
@@ -1274,7 +1297,7 @@ async function antigravityTurn(o: RunOptions, runDir: string): Promise<RunResult
 
     await setAntigravityOptions(conn, sessionId, opened, o);
 
-    const text = systemPrompt ? o.prompt : antigravityPromptText(o.prompt, o.systemPrompt, last);
+    const text = fitAntigravityPrompt(systemPrompt ? o.prompt : antigravityPromptText(o.prompt, o.systemPrompt, last));
     const promptSession = sessionId;
     prompts = new AntigravityPrompts(
       (prompt) => conn.request('session/prompt', { sessionId: promptSession, prompt }),

@@ -3,7 +3,7 @@ import { PROVIDER_LABEL, isOpenProvider, type OpenProvider, type Provider } from
 import { beingReplaced } from '../cliReplacing';
 import { CliKilledError, CliTooOldError, tooOld } from '../cliVersion';
 import { t } from '../i18n';
-import { antigravityRunner } from './antigravity';
+import { ANTIGRAVITY_MAX_PROMPT_BYTES, antigravityRunner } from './antigravity';
 import { claudeRunner } from './claude';
 import { clineAgent } from './cline';
 import { codexRunner } from './codex';
@@ -14,7 +14,8 @@ import { grokRunner } from './grok';
 import { museRunner } from './muse';
 import { openHomeEnv, type OpenAgentDefinition } from './open';
 import { opencodeAgent } from './opencode';
-import { openhandsAgent } from './openhands';
+import { openhandsAgent, OPENHANDS_MAX_PROMPT_BYTES } from './openhands';
+import type { PromptByteEncoding } from '../promptFit';
 import { piAgent } from './pi';
 import { agentProtectedReads, realPath, signInFolders } from '../protect';
 import { AgentRunError, type AgentRunner, type RunOptions } from './types';
@@ -27,6 +28,18 @@ export const openAgents: Record<OpenProvider, OpenAgentDefinition> = {
   openhands: openhandsAgent,
   pi: piAgent,
 };
+
+/**
+ * Hard byte cap on one turn prompt for CLIs that silently truncate longer prompts from the tail
+ * (Antigravity's `agy`: 192,000 UTF-8 bytes) or reject stdin JSON-RPC lines past a fixed buffer
+ * (OpenHands' `openhands acp`: 65,536 JSON-UTF-8 bytes via Python's `asyncio.StreamReader`).
+ * Undefined when the CLI has no such cap.
+ */
+export function providerPromptLimit(provider: Provider): { maxBytes: number; encoding: PromptByteEncoding } | undefined {
+  if (provider === 'antigravity') return { maxBytes: ANTIGRAVITY_MAX_PROMPT_BYTES, encoding: 'utf8' };
+  if (provider === 'openhands') return { maxBytes: OPENHANDS_MAX_PROMPT_BYTES, encoding: 'json-utf8' };
+  return undefined;
+}
 
 /** The environment a CLI's version is asked in (`--version`): an open agent's own home, not the user's. */
 export function versionEnv(p: Provider, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

@@ -338,6 +338,8 @@ Goose 每次存取都會重讀 `config.yaml`，而且任何設定鍵都先看同
 
 **角色說明。** 寫成這次執行家目錄裡沒有觸發條件的 skill（`skills/harness-relay-briefing.md`），OpenHands 會把它放進系統提示（它的 repository context 區塊）。系統提示在 session 開始時就存進 session，所以角色說明之後改變時（換了權限或團隊，或拿掉了工具庫的記憶或 skill：它們在最後，拿掉之後新的說明只是舊說明的開頭），接續的 session 也會在這次的提示前面收到新的說明：只有完整包含這份說明時，才算 session 已經有它。
 
+**Prompt 長度上限。** `openhands acp` 以 Python 預設 65,536 bytes（64 KiB）緩衝區的 `asyncio.StreamReader.readuntil()` 讀取 stdin 的 JSON-RPC 行；只要單行 `session/prompt` 超過 64 KiB 就會拋出 `ValueError: Separator is found, but chunk is longer than limit` 導致回合卡住。主對話回合會先以 `compactHistoryToBytes()` 在 `OPENHANDS_MAX_PROMPT_BYTES`（60,000 JSON 編碼後 UTF-8 bytes）內將較舊訊息壓縮成 `<carry_over_snapshot>`，而 `openhandsPromptText()` 會再用保留尾端的 `fitOpenHandsPrompt()`（64,500 JSON-UTF-8 bytes，替 JSON-RPC 外框留超過 1 KB 空間），確保接續時補上的角色說明以及最新訊息與本輪指示完整送達。
+
 **工具庫。** 它的 MCP 伺服器寫進這次執行的 `mcp.json`（stdio 與 HTTP），新的與接續的 session 都一樣：`session/load` 會忽略 ACP 的 `mcpServers`。
 
 **Session。** 用 `session/load` 接續（它沒有提供 `session/resume`）；它重播的歷史會被略過。不認得的 session id 會被它「載入」成一個新的空 session，所以找不到 `conversations/<id>/base_state.json` 時，這一輪在 OpenHands 啟動前就失敗，orchestrator 再開新的 session。**上一輪留下的動作**（一輪被停止時正在執行的指令，或伺服器中斷時還在等待回答的動作）在接續時會最先執行，不經詢問、也沒有那一列（OpenHands 對沒有結果的動作的「implicit confirmation」）：轉接器在接續前，依 OpenHands 記錄拒絕的方式逐一拒絕它們（在 session 最後一個事件之後加上 `UserRejectObservation` 事件），所以它們絕不會執行，模型也會看到它們沒有執行；無法寫入時就不接續，orchestrator 改開新的 session。紀錄的讀法與 OpenHands 完全相同（從索引 0 開始、到第一個缺號為止、名為 `event-<五位數字>-<id>.json` 的檔案；從最新的往回看，之後沒有 observation、拒絕或錯誤回應的動作），而 OpenHands 自己不會寫出的紀錄也不接續：任何其他檔案、缺號、同一個索引有兩個檔案、JSON.parse 讀不了（OpenHands 自己的解析器接受 `Infinity` 與 `NaN`）或缺少欄位的事件，或是記錄為等待確認、卻沒有任何等待中動作的 session。
