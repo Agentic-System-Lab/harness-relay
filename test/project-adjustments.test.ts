@@ -1335,5 +1335,64 @@ describe('adjusting an ongoing project', () => {
         dependsOn: [],
       }),
     ).toThrow(expect.objectContaining({ status: 409, code: 'adjustment-target-changed' }));
+
+    // Missing `targets` or missing `targets[itemId]` fails closed (409 adjustment-target-changed).
+    const stored = store.storedAdjustments('g')!;
+    store.setAdjustments('g', { ...stored, targets: undefined });
+    expect(() =>
+      orchestrator.adjustments.edit('g', stored.version, add!.id, {
+        title: 'Fail closed',
+        purpose: 'Own it',
+        message: 'Fix importer.',
+        dependsOn: [],
+      }),
+    ).toThrow(expect.objectContaining({ status: 409, code: 'adjustment-target-changed' }));
+    store.setAdjustments('g', { ...stored, targets: {} });
+    expect(() =>
+      orchestrator.adjustments.edit('g', stored.version, add!.id, {
+        title: 'Fail closed 2',
+        purpose: 'Own it',
+        message: 'Fix importer.',
+        dependsOn: [],
+      }),
+    ).toThrow(expect.objectContaining({ status: 409, code: 'adjustment-target-changed' }));
+  });
+
+  it('rejects editing when renameMentions exceeds length limits or while openings are actively applying', async () => {
+    const { chat } = setup();
+    const plan = await review([
+      { kind: 'add', title: 'API', purpose: 'Own API', message: 'Build API.', reason: 'New task' },
+      {
+        kind: 'message',
+        threadId: chat.id,
+        message: `${'x'.repeat(3993)} API`,
+        reason: 'Nudge near limit',
+      },
+    ]);
+    const [addItem] = plan.items!;
+    expect(() =>
+      orchestrator.adjustments.edit('g', plan.version, addItem!.id, {
+        title: 'Backend platform service',
+        purpose: 'Own API',
+        message: 'Build API.',
+        dependsOn: [],
+        renameMentions: true,
+      }),
+    ).toThrow(expect.objectContaining({ status: 400 }));
+
+    // While `active(id)` is true (opening in flight), `edit()` is refused with 409.
+    const spy = vi.spyOn(orchestrator.adjustments, 'active').mockReturnValueOnce(true);
+    try {
+      expect(() =>
+        orchestrator.adjustments.edit('g', plan.version, addItem!.id, {
+          title: 'API v2',
+          purpose: 'Own API',
+          message: 'Build API.',
+          dependsOn: [],
+        }),
+      ).toThrow(expect.objectContaining({ status: 409 }));
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

@@ -58,6 +58,7 @@ export function ProjectAdjustments({
   const [context, setContext] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error>();
+  const [staleTarget, setStaleTarget] = useState(false);
   const [notice, setNotice] = useState('');
   const working = plan?.state === 'planning' || plan?.state === 'applying';
 
@@ -72,6 +73,7 @@ export function ProjectAdjustments({
   useEffect(() => {
     if (proposalKey === shownProposal.current) return;
     shownProposal.current = proposalKey;
+    setStaleTarget(false);
     if (!editingRef.current) return;
     editingRef.current = false;
     setError(new Error(k.editLost));
@@ -81,6 +83,7 @@ export function ProjectAdjustments({
     if (busy) return;
     setBusy(true);
     setError(undefined);
+    setStaleTarget(false);
     setNotice('');
     try {
       await action();
@@ -102,11 +105,13 @@ export function ProjectAdjustments({
   }
 
   async function saveEdit(itemId: string, edit: AdjustmentSavePayload, version: string): Promise<string | undefined> {
+    setError(undefined);
+    setStaleTarget(false);
     try {
       await api.editProjectAdjustment(id, itemId, version, edit);
       return undefined;
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'adjustment-target-changed') setError(e);
+      if (e instanceof ApiError && e.code === 'adjustment-target-changed') setStaleTarget(true);
       return e instanceof Error ? e.message : String(e);
     } finally {
       await reload();
@@ -148,7 +153,7 @@ export function ProjectAdjustments({
       )}
       {(!plan ||
         plan.state === 'failed' ||
-        (plan.state === 'proposed' && error instanceof ApiError && error.code === 'adjustment-target-changed')) && (
+        (plan.state === 'proposed' && (staleTarget || (error instanceof ApiError && error.code === 'adjustment-target-changed')))) && (
         <form
           className="project-adjustment-request"
           onSubmit={(e) => {

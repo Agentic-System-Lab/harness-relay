@@ -698,7 +698,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                           }
                         : { id: 'i1', kind: 'reopen' as const, cardId: card.id, title: card.title, reason: 'Reopen' };
                 const board = store.adjustmentBoard(group)!;
-                const targets = { [item.id]: targetCurrent ? adjustmentTarget(board, item) : 'stale-digest' };
+                const targets = targetCurrent
+                  ? { [item.id]: adjustmentTarget(board, item) }
+                  : kind === 'add' && currentVersion && state === 'proposed' && !reserved
+                    ? undefined
+                    : { [item.id]: 'stale-digest' };
                 const plan = {
                   version: 'v1',
                   state,

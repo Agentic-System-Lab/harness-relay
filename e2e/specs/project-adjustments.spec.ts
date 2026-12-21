@@ -484,26 +484,47 @@ test('edits proposed add, purpose, and message adjustments by hand before applyi
 
   await summaryPencils.nth(1).click();
   const msgForm = review.getByRole('form', { name: k.edit('Write the summary') });
-  await msgForm.getByRole('textbox', { name: k.messageLabel }).fill('Please include the slide highlights in the summary.');
+  await msgForm.getByRole('textbox', { name: k.messageLabel }).fill('Please include Publish release checklist highlights in the summary.');
   await msgForm.getByRole('button', { name: en.common.save }).click();
   await expect(msgForm).toHaveCount(0);
-  await expect(review).toContainText('Please include the slide highlights in the summary.');
+  await expect(review).toContainText('Please include Publish release checklist highlights in the summary.');
 
-  // Verify layout on 320px, 390px, 768px, and 1280px (no horizontal overflow, including while an editor is open).
+  // Rename `add` item again and verify the renameMentions checkbox updates the mentioning `message` suggestion.
   await review.getByRole('button', { name: k.edit('Publish release checklist') }).click();
+  const renameForm = review.getByRole('form', { name: k.edit('Publish release checklist') });
+  await renameForm.getByRole('textbox', { name: k.titleLabel }).fill('Final launch checklist');
+  const renameBox = renameForm.getByRole('checkbox', { name: k.renameMentions(1, 'Publish release checklist') });
+  await expect(renameBox).toBeChecked();
+  await renameForm.getByRole('button', { name: en.common.save }).click();
+  await expect(renameForm).toHaveCount(0);
+  await expect(review).toContainText('Final launch checklist');
+  await expect(review).toContainText('Please include Final launch checklist highlights in the summary.');
+
+  // Verify layout on 320px, 390px, 768px, and 1280px (no horizontal overflow, plus >= 44px touch targets on narrow widths).
+  await review.getByRole('button', { name: k.edit('Final launch checklist') }).click();
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await review.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    if (width <= 390) {
+      const saveBox = await review.getByRole('button', { name: en.common.save }).boundingBox();
+      const pencilBox = await review
+        .getByRole('button', { name: k.edit('Write the summary') })
+        .first()
+        .boundingBox();
+      expect(saveBox!.height).toBeGreaterThanOrEqual(44);
+      expect(pencilBox!.height).toBeGreaterThanOrEqual(44);
+      expect(pencilBox!.width).toBeGreaterThanOrEqual(44);
+    }
   }
   await review.getByRole('button', { name: en.common.cancel }).click();
 
   // Reloading preserves both edited content and checked selections.
   await page.reload();
   await page.getByRole('button', { name: k.count(4) }).click();
-  await expect(review).toContainText('Publish release checklist');
+  await expect(review).toContainText('Final launch checklist');
   await expect(review).toContainText('Write executive summary with confirmed owners.');
-  await expect(review).toContainText('Please include the slide highlights in the summary.');
+  await expect(review).toContainText('Please include Final launch checklist highlights in the summary.');
   await expect(choices.nth(0)).toBeChecked();
   await expect(choices.nth(1)).toBeChecked();
   await expect(choices.nth(2)).toBeChecked();
@@ -512,8 +533,8 @@ test('edits proposed add, purpose, and message adjustments by hand before applyi
   await review.getByRole('button', { name: k.apply(3) }).click();
   await expect(review.getByRole('status')).toHaveText(k.applied(3));
   const after = await relay.api<TaskBoard>(base);
-  const added = after.threads.find((th) => th.title === 'Publish release checklist');
+  const added = after.threads.find((th) => th.title === 'Final launch checklist');
   expect(added).toMatchObject({ purpose: 'Own final sign-off checklist.', dependsOn: [peer] });
   expect(after.threads.find((th) => th.id === summary)?.purpose).toBe('Write executive summary with confirmed owners.');
-  expect(after.messages.some((m) => m.text === 'Please include the slide highlights in the summary.')).toBe(true);
+  expect(after.messages.some((m) => m.text === 'Please include Final launch checklist highlights in the summary.')).toBe(true);
 });

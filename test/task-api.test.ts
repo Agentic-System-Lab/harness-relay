@@ -1466,10 +1466,18 @@ describe('task groups API', () => {
 
     // Invalid body shapes / limits.
     await json(await put('adj-add', { version: '', title: 'X', message: 'Y' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 123, message: 'Y' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', purpose: 123, message: 'Y' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', message: 123 }), 400);
     await json(await put('adj-add', { version: 'v1', title: 'a'.repeat(81), message: 'Y' }), 400);
     await json(await put('adj-add', { version: 'v1', title: 'X', message: 'Y', renameMentions: 'yes' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', message: 'Y', dependsOn: 'Summary' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', message: 'Y', dependsOn: Array(11).fill('Summary') }), 400);
     await json(await put('adj-add', { version: 'v1', title: 'X', message: 'Y', dependsOn: ['bad'.repeat(100)] }), 400);
+    await json(await put('adj-purpose', { version: 'v1', purpose: '   ' }), 400);
+    await json(await put('adj-msg', { version: 'v1', message: '   ' }), 400);
     await json(await put('adj-reopen', { version: 'v1', title: 'X' }), 400);
+    await json(await send('PUT', '/api/groups/missing-group/task/adjustments/adj-add', { version: 'v1', title: 'X', message: 'Y' }), 404);
 
     // Valid emoji title at exact 80 code points is accepted.
     const emojiTitle = `${'🚀'.repeat(40)}${'a'.repeat(40)}`;
@@ -1494,6 +1502,31 @@ describe('task groups API', () => {
     const v3 = afterPurpose.adjustmentPlan!.version;
     const afterMsg = await json<TaskBoard>(await put('adj-msg', { version: v3, message: 'Please finish the summary.' }));
     expect(afterMsg.adjustmentPlan!.items![2]).toMatchObject({ message: 'Please finish the summary.' });
+    const v4 = afterMsg.adjustmentPlan!.version;
+
+    // Mention expansion exceeding limit returns 400.
+    const cur = store.storedAdjustments(group.id)!;
+    store.setAdjustments(group.id, {
+      ...cur,
+      items: [{ ...addItem, title: 'API' }, cur.items![1]!, { ...messageItem, message: `${'x'.repeat(3993)} API` }, reopenItem],
+      targets: { ...cur.targets!, [addItem.id]: adjustmentTarget(store.adjustmentBoard(group.id)!, { ...addItem, title: 'API' }) },
+    });
+    await json(
+      await put('adj-add', {
+        version: v4,
+        title: 'Backend platform service',
+        purpose: 'Draft',
+        message: 'Write them.',
+        dependsOn: [],
+        renameMentions: true,
+      }),
+      400,
+    );
+
+    // Stale target returns 409 adjustment-target-changed.
+    store.setTaskPurpose(chat.id, 'Changed elsewhere', 'user');
+    const stale = await json<{ code?: string }>(await put('adj-purpose', { version: v4, purpose: 'Will fail' }), 409);
+    expect(stale.code).toBe('adjustment-target-changed');
 
     // Plain group rejected.
     const plain = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Plain' }));

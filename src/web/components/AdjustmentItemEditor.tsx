@@ -88,6 +88,10 @@ export function AdjustmentItemEditor({
         ? Boolean(cleanPurpose)
         : Boolean(cleanMessage);
   const error = refusal && refusal.version === base.version ? refusal.message : '';
+  const visibleDepends = useMemo(() => {
+    const valid = new Set(depTasks.map((task) => task.id));
+    return depends.filter((depId) => valid.has(depId));
+  }, [depends, depTasks]);
   const hasOtherTasks = item.kind === 'add' && depTasks.some((task) => task.id !== addDepId(item.id));
 
   return (
@@ -208,7 +212,7 @@ export function AdjustmentItemEditor({
           {hasOtherTasks && (
             <DependsPicker
               tasks={depTasks}
-              value={[...depends]}
+              value={visibleDepends}
               onChange={setDepends}
               graph={depGraph}
               self={addDepId(item.id)}

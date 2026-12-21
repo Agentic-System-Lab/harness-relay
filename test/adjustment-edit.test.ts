@@ -169,7 +169,7 @@ describe('project adjustment editing helpers', () => {
     expect(sameAdjustmentItem(items[3]!, { message: 'Check API before finalizing.' })).toBe(true);
     expect(sameAdjustmentItem(items[3]!, { message: 'Updated nudge' })).toBe(false);
 
-    const next = { ...base, purpose: 'Server updated purpose', message: 'Server updated message' };
+    const next = { ...base, purpose: 'Server updated purpose', message: 'Server updated message', depends: [] };
     const userDraft = { ...base, message: 'User typed message' };
     const rebased = rebaseAdjustmentDraft(base, next, userDraft);
     expect(rebased.changed).toBe(true);
@@ -177,7 +177,23 @@ describe('project adjustment editing helpers', () => {
       title: 'API',
       purpose: 'Server updated purpose',
       message: 'User typed message',
-      depends: [threadDepId('t1')],
+      depends: [],
     });
+
+    // User-modified depends stays preserved while untouched fields merge; unchanged server item reports changed: false.
+    const userChangedDeps = { ...base, depends: [addDepId('a2')] };
+    expect(rebaseAdjustmentDraft(base, next, userChangedDeps).draft.depends).toEqual([addDepId('a2')]);
+    expect(rebaseAdjustmentDraft(base, { ...base }, userDraft)).toEqual({ draft: userDraft, changed: false });
+  });
+
+  it('respects word boundaries and longer sibling titles for English and CJK mentions', () => {
+    const guarded: ProjectAdjustment[] = [
+      { id: 'a1', kind: 'add', title: 'API', purpose: '', message: 'Build API', reason: 'r' },
+      { id: 'a2', kind: 'add', title: 'API docs', purpose: 'Write API docs', message: 'Check APIs and API docs.', reason: 'r' },
+      { id: 'z1', kind: 'add', title: '前端', purpose: '', message: '做前端', reason: 'r' },
+      { id: 'z2', kind: 'add', title: '前端測試', purpose: '跑前端測試', message: '完成前端後再跑前端測試', reason: 'r' },
+    ];
+    expect(adjustmentMentioning(guarded, 'a1', [])).toBe(0);
+    expect(adjustmentMentioning(guarded, 'z1', [])).toBe(1);
   });
 });

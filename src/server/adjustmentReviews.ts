@@ -201,9 +201,8 @@ export class AdjustmentReviews {
       throw new HttpError(409, t().projectAdjustmentPlanChanged, 'adjustment-plan-changed');
     }
     const old = current.items?.find((item) => item.id === itemId);
-    if (!old) throw new HttpError(400, t().invalidField('itemId'));
-    if (old.kind === 'reopen') throw new HttpError(400, t().invalidField('itemId'));
-    if (current.targets && adjustmentTarget(board, old) !== current.targets[old.id]) {
+    if (!old || old.kind === 'reopen') throw new HttpError(400, t().invalidField('itemId'));
+    if (adjustmentTarget(board, old) !== current.targets?.[old.id]) {
       throw new HttpError(409, t().projectAdjustmentTargetChanged(old.title), 'adjustment-target-changed');
     }
     const result = editAdjustmentItem(current.items ?? [], itemId, edit, board);
@@ -215,11 +214,7 @@ export class AdjustmentReviews {
     }
     if (!Array.isArray(result)) throw new HttpError(400, t().projectAdjustmentMentionTooLong(result.tooLong));
     const updated = result.find((item) => item.id === old.id)!;
-    const targets = current.targets
-      ? old.kind === 'add'
-        ? { ...current.targets, [old.id]: adjustmentTarget(board, updated) }
-        : current.targets
-      : undefined;
+    const targets = old.kind === 'add' ? { ...current.targets!, [old.id]: adjustmentTarget(board, updated) } : current.targets;
     this.store.setAdjustments(id, { ...current, items: result, targets, version: randomUUID(), error: undefined });
   }
 
