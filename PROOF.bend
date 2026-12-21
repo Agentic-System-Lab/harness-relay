@@ -2642,6 +2642,22 @@ def Laws.voice_cloud_explicit_chat_audio_overrides(mh, mm):
 def Laws.voice_cloud_multimodal_host_auto_uses_chat_audio(mm):
   {==}
 
+def Laws.voice_prebuilt_always_downloads(plat, hb):
+  match plat:
+    case Feat.VoiceMac{}:
+      {==}
+    case Feat.VoiceOtherOs{}:
+      {==}
+
+def Laws.voice_macos_falls_back_to_homebrew():
+  {==}
+
+def Laws.voice_macos_without_prebuilt_or_brew_is_none():
+  {==}
+
+def Laws.voice_non_macos_never_uses_homebrew(hb):
+  {==}
+
 # --- 10. Labs: CodeAct / RLM & Decision Model -------------------------------
 
 def Laws.lab_tools_off_never_runs(nw, sb, ht):

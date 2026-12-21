@@ -3042,6 +3042,7 @@ export const en: Messages = {
     intro: 'Speech is turned into text on this computer by whisper.cpp; recordings never leave it. The first time, this is downloaded:',
     engineHomebrew: 'The whisper.cpp speech engine, installed with Homebrew (brew install whisper-cpp), with Metal GPU acceleration',
     engineDownload: (size) => `The whisper.cpp speech engine: the official build from GitHub (${size}, runs on the CPU)`,
+    engineDownloadMetal: (size) => `The whisper.cpp speech engine: prebuilt for macOS from GitHub (${size}, with Metal GPU acceleration)`,
     engineReady: (path) => `Speech engine: installed (${path})`,
     modelLabel: 'Speech model (you can change it later in Settings)',
     storage: (dir) => `Stored in: ${dir}`,
@@ -3092,6 +3093,8 @@ export const en: Messages = {
     accel: { metal: 'Metal GPU', cpu: 'CPU', unknown: '' },
     engineMissingHomebrew: 'Not installed; installing runs brew install whisper-cpp.',
     engineMissingDownload: (size) => `Not installed; installing downloads the official whisper.cpp build from GitHub (${size}).`,
+    engineMissingDownloadMetal: (size) =>
+      `Not installed; installing downloads the prebuilt macOS whisper.cpp build from GitHub (${size}, Metal GPU).`,
     server: {
       stopped: 'Not running (starts on first use, stops after 10 idle minutes)',
       starting: 'Starting, loading the model…',

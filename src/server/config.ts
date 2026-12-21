@@ -24,7 +24,7 @@ export interface ServerConfig extends ServerLimits {
   previewDomain?: string;
   /** The folder the voice models are in (`<base>/<file>`); undefined = Hugging Face, pinned to one commit. */
   voiceModelBaseUrl?: string;
-  /** The folder the voice engine's archives are in (`<base>/<asset>`); undefined = whisper.cpp's release on GitHub. */
+  /** The folder the voice engine's archives are in (`<base>/<asset>`); undefined = whisper.cpp's release on GitHub (or `whisper-<tag>` for macOS prebuilt builds). */
   voiceEngineBaseUrl?: string;
   /** Where voice input keeps its models and engine; undefined = `voice` in the data folder. */
   voiceDir?: string;

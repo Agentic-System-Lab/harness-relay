@@ -1,6 +1,6 @@
 import { findOnPath } from '../src/server/executable';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -19,6 +19,7 @@ import {
   ENGINE_BASE_URL,
   ENGINE_BUILDS,
   ENGINE_TAG,
+  MACOS_ENGINE_BASE_URL,
   MODEL_BASE_URL,
   MODEL_FILES,
   VoiceService,
@@ -27,6 +28,7 @@ import {
   modelUrl,
   recommendedModel,
   resolveCloudApi,
+  selectEngineInstaller,
   wavSeconds,
   whisperLanguage,
   type VoiceHost,
@@ -189,10 +191,52 @@ describe('voice helpers', () => {
     expect(modelUrl('base', 'http://mirror.lan/whisper')).toBe('http://mirror.lan/whisper/ggml-base.bin');
     expect(modelUrl('distil-large-v3.5', 'http://mirror.lan/whisper')).toBe('http://mirror.lan/whisper/ggml-distil-large-v3.5.bin');
     expect(engineUrl(REAL_BUILD, 'http://mirror.lan/whisper')).toBe(`http://mirror.lan/whisper/${REAL_BUILD.asset}`);
+    const macSample = {
+      asset: 'whisper-bin-macos-arm64.tar.gz',
+      size: 2_000_000,
+      sha256: 'a'.repeat(64),
+      server: 'whisper-bin-macos-arm64/whisper-server',
+      downloadUrl: `${MACOS_ENGINE_BASE_URL}/whisper-bin-macos-arm64.tar.gz`,
+      accel: 'metal' as const,
+    };
+    expect(engineUrl(macSample)).toBe(`${MACOS_ENGINE_BASE_URL}/whisper-bin-macos-arm64.tar.gz`);
+    expect(engineUrl(macSample, ENGINE_BASE_URL)).toBe(`${MACOS_ENGINE_BASE_URL}/whisper-bin-macos-arm64.tar.gz`);
+    expect(engineUrl(macSample, 'http://mirror.lan/whisper/')).toBe('http://mirror.lan/whisper/whisper-bin-macos-arm64.tar.gz');
     for (const b of [REAL_BUILD, ENGINE_BUILDS['linux-arm64']!, ENGINE_BUILDS['win32-x64']!, ENGINE_BUILDS['win32-arm64']!]) {
       expect(b.sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(engineUrl(b)).toBe(`https://github.com/ggml-org/whisper.cpp/releases/download/${ENGINE_TAG}/${b.asset}`);
     }
+  });
+
+  it('selects prebuilt download over Homebrew and falls back to Homebrew only on macOS', () => {
+    expect(selectEngineInstaller('darwin', true, false)).toBe('download');
+    expect(selectEngineInstaller('darwin', true, true)).toBe('download');
+    expect(selectEngineInstaller('darwin', false, true)).toBe('homebrew');
+    expect(selectEngineInstaller('darwin', false, false)).toBe('none');
+    expect(selectEngineInstaller('linux', true, false)).toBe('download');
+    expect(selectEngineInstaller('linux', false, true)).toBe('none');
+    expect(selectEngineInstaller('win32', false, true)).toBe('none');
+  });
+
+  it('keeps .github/workflows/whisper-macos.yml aligned with ENGINE_TAG, Metal static build and non-latest publishing', () => {
+    const wf = readFileSync('.github/workflows/whisper-macos.yml', 'utf8');
+    expect(wf).toContain(`default: '${ENGINE_TAG}'`);
+    expect(MACOS_ENGINE_BASE_URL).toBe(`https://github.com/Agentic-System-Lab/harness-relay/releases/download/whisper-${ENGINE_TAG}`);
+    expect(wf).toContain('persist-credentials: false');
+    expect(wf).toContain('-DBUILD_SHARED_LIBS=OFF');
+    expect(wf).toContain('-DGGML_METAL=ON');
+    expect(wf).toContain('-DGGML_METAL_EMBED_LIBRARY=ON');
+    expect(wf).toContain('-DGGML_OPENMP=OFF');
+    expect(wf).toContain('-DGGML_NATIVE=OFF');
+    expect(wf).toContain('otool -L');
+    expect(wf).toContain('/System/Library/Frameworks/Metal.framework/');
+    expect(wf).toContain('__ggml_metallib');
+    expect(wf).toContain('codesign --verify --strict');
+    expect(wf).toContain('--request-path');
+    expect(wf).toContain('--public');
+    expect(wf).toContain('--latest=false');
+    expect(wf).toContain('ALLOW_CLOBBER');
+    expect(wf).toContain("github.ref == 'refs/heads/main'");
   });
 
   it('recommends the large model only where it runs on the GPU', () => {
@@ -314,13 +358,135 @@ describe('VoiceService', () => {
     expect(svc.status().job).toBeUndefined();
   });
 
-  it('needs Homebrew on macOS', () => {
+  it('needs Homebrew on macOS when no prebuilt build is configured', () => {
     const svc = service(fakeHost(dir, { platform: 'darwin', arch: 'arm64' }).host);
     const s = withLang('en', () => svc.status());
     expect(s.engine).toMatchObject({ installed: false, installer: 'none', accel: 'metal' });
     expect(s.engine.installerNote).toContain('Homebrew');
     expect(s.model).toBe('large-v3-turbo-q5_0');
     expect(() => svc.install('small')).toThrow(HttpError);
+  });
+
+  it('downloads the prebuilt Metal engine on macOS without Homebrew, preferring it over Homebrew', async () => {
+    const macBuild = {
+      asset: 'whisper-bin-macos-arm64.tar.gz',
+      size: ENGINE_BYTES.length,
+      sha256: sha(ENGINE_BYTES),
+      server: 'whisper-bin-macos-arm64/whisper-server',
+      downloadUrl: `${MACOS_ENGINE_BASE_URL}/whisper-bin-macos-arm64.tar.gz`,
+      accel: 'metal' as const,
+    };
+    const prevMac = ENGINE_BUILDS['darwin-arm64'];
+    ENGINE_BUILDS['darwin-arm64'] = macBuild;
+    try {
+      // Plant a fake `brew` executable on PATH to actually prove prebuilt download wins over Homebrew.
+      const brewBinDir = join(dir, 'bin');
+      writeFileSync(join(brewBinDir, 'brew'), '');
+      const f = fakeHost(dir, { platform: 'darwin', arch: 'arm64', brewDirs: [brewBinDir] });
+      const origRun = f.host.run!;
+      f.host.run = async (o) => {
+        if (o.bin === 'tar') {
+          f.calls.push(o);
+          const server = join(o.args[o.args.indexOf('-C') + 1]!, macBuild.server);
+          mkdirSync(dirname(server), { recursive: true });
+          writeFileSync(server, '');
+          return result(0);
+        }
+        return origRun(o);
+      };
+      const origFetch = f.host.fetch!;
+      f.host.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === macBuild.downloadUrl) {
+          f.urls.push(url);
+          return new Response(ENGINE_BYTES);
+        }
+        return origFetch(input, init);
+      }) as typeof fetch;
+
+      const svc = service(f.host);
+      expect(svc.status().engine).toMatchObject({
+        installed: false,
+        installer: 'download',
+        downloadSize: ENGINE_BYTES.length,
+        accel: 'metal',
+      });
+      svc.install('small');
+      expect((await settle(svc)).state).toBe('success');
+      expect(f.urls).toContain(macBuild.downloadUrl);
+      expect(f.calls.some((c) => c.args[0] === 'install')).toBe(false);
+      expect(svc.status().engine).toMatchObject({
+        installed: true,
+        source: 'relay',
+        version: ENGINE_TAG,
+        accel: 'metal',
+      });
+
+      // Custom RELAY_VOICE_ENGINE_BASE_URL mirror overrides macOS downloadUrl, and ownDir=false uninstall
+      // removes Harness Relay's macOS engine & model while preserving unrelated files in RELAY_VOICE_DIR.
+      const mirrorDir = join(root, `voice-${++n}`);
+      mkdirSync(join(mirrorDir, 'bin'), { recursive: true });
+      writeFileSync(join(mirrorDir, 'keep.txt'), 'user file');
+      const mirrorBase = 'http://mirror.lan/whisper';
+      const mf = fakeHost(mirrorDir, { platform: 'darwin', arch: 'arm64', engineBaseUrl: mirrorBase, ownDir: false });
+      const mOrigRun = mf.host.run!;
+      mf.host.run = async (o) => {
+        if (o.bin === 'tar') {
+          mf.calls.push(o);
+          const server = join(o.args[o.args.indexOf('-C') + 1]!, macBuild.server);
+          mkdirSync(dirname(server), { recursive: true });
+          writeFileSync(server, '');
+          return result(0);
+        }
+        return mOrigRun(o);
+      };
+      const mOrigFetch = mf.host.fetch!;
+      mf.host.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === `${mirrorBase}/${macBuild.asset}`) {
+          mf.urls.push(url);
+          return new Response(ENGINE_BYTES);
+        }
+        return mOrigFetch(input, init);
+      }) as typeof fetch;
+      const mSvc = service(mf.host);
+      mSvc.install('small');
+      expect((await settle(mSvc)).state).toBe('success');
+      expect(mf.urls).toContain(`${mirrorBase}/${macBuild.asset}`);
+      await mSvc.uninstall();
+      expect(existsSync(join(mirrorDir, 'engine', ENGINE_TAG))).toBe(false);
+      expect(existsSync(join(mirrorDir, 'keep.txt'))).toBe(true);
+      expect(mSvc.status().engine.installed).toBe(false);
+
+      // Existing Homebrew whisper-server on PATH is reused as-is even when darwin-arm64 prebuilt is configured.
+      if (process.platform !== 'win32') {
+        const reuseDir = join(root, `voice-${++n}`);
+        mkdirSync(join(reuseDir, 'bin'), { recursive: true });
+        const cellar = join(reuseDir, 'Cellar', 'whisper-cpp', '1.9.5', 'bin', 'whisper-server');
+        mkdirSync(dirname(cellar), { recursive: true });
+        writeFileSync(cellar, '');
+        symlinkSync(cellar, join(reuseDir, 'bin', 'whisper-server'));
+        const reuseSvc = service(fakeHost(reuseDir, { platform: 'darwin', arch: 'arm64' }).host);
+        expect(reuseSvc.status().engine).toMatchObject({
+          installed: true,
+          source: 'homebrew',
+          version: '1.9.5',
+          accel: 'metal',
+        });
+      }
+    } finally {
+      if (prevMac) ENGINE_BUILDS['darwin-arm64'] = prevMac;
+      else delete ENGINE_BUILDS['darwin-arm64'];
+    }
+  });
+
+  it('reports system accel accurately for custom paths on Linux and Intel macOS', () => {
+    const custom = join(dir, 'custom-whisper-server');
+    writeFileSync(custom, '');
+    const linuxSvc = service(fakeHost(dir, { platform: 'linux', arch: 'x64' }).host);
+    expect(linuxSvc.update({ bin: custom }).engine).toMatchObject({ installed: true, source: 'custom', accel: 'unknown' });
+    const intelMacSvc = service(fakeHost(dir, { platform: 'darwin', arch: 'x64' }).host);
+    expect(intelMacSvc.status().engine).toMatchObject({ installed: true, source: 'custom', accel: 'unknown' });
   });
 
   // A macOS PATH (`:` between folders) cannot hold this system's folders on Windows (`C:\…`).

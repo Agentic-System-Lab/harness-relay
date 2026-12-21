@@ -3089,6 +3089,7 @@ export const zhTW = {
     intro: '說話會在這台電腦上由 whisper.cpp 轉成文字，錄音不會上傳到網路。第一次使用要先下載：',
     engineHomebrew: '語音辨識引擎 whisper.cpp：用 Homebrew 安裝（brew install whisper-cpp），支援 Metal GPU 加速',
     engineDownload: (size: string) => `語音辨識引擎 whisper.cpp：從 GitHub 下載官方版本（${size}，用 CPU 執行）`,
+    engineDownloadMetal: (size: string) => `語音辨識引擎 whisper.cpp：從 GitHub 下載 macOS 預編譯版本（${size}，支援 Metal GPU 加速）`,
     engineReady: (path: string) => `語音辨識引擎：已安裝（${path}）`,
     modelLabel: '辨識模型（之後可以在設定更換）',
     storage: (dir: string) => `存放位置：${dir}`,
@@ -3141,6 +3142,8 @@ export const zhTW = {
     accel: { metal: 'Metal GPU 加速', cpu: 'CPU', unknown: '' } as Record<VoiceEngineInfo['accel'], string>,
     engineMissingHomebrew: '尚未安裝；安裝時會執行 brew install whisper-cpp。',
     engineMissingDownload: (size: string) => `尚未安裝；安裝時會從 GitHub 下載 whisper.cpp 官方版本（${size}）。`,
+    engineMissingDownloadMetal: (size: string) =>
+      `尚未安裝；安裝時會從 GitHub 下載 macOS 預編譯版 whisper.cpp（${size}，支援 Metal GPU 加速）。`,
     server: { stopped: '未執行（第一次使用時啟動，閒置 10 分鐘後停止）', starting: '啟動中、載入模型…', running: '執行中' },
     models: '模型',
     modelsHint: '模型越大越準，但越慢、越佔空間。沒有 GPU 的電腦建議用 Small。',
