@@ -26,7 +26,7 @@ import { openAgentHome, type OpenAgentDefinition, type OpenCatalog, type OpenRun
 import { AgentRunError, webSearchDetail, type McpServerSpec, type RunOptions, type RunResult } from './types';
 
 /*
- * Cline: `cline` (npm `cline`) over ACP, `cline --acp`, checked with 3.0.76 (its source at the tag
+ * Cline: `cline` (npm `cline`) over ACP, `cline --acp`, checked with 3.0.77 (its source at the tag
  * `cli-v3.0.76`, and the real CLI with isolated homes). The `cline` on PATH is a small Node launcher
  * that starts the Bun-compiled CLI next to it. See docs/open-agents.md, "Cline".
  *
@@ -133,6 +133,7 @@ export const CLINE_EMPTY_ENV = [
   'CLINE_MARKETPLACE_CATALOG_URL',
   'CLINE_USER_ID',
   'CLINE_LOG_PATH',
+  'CLINE_TRUST_WORKSPACE',
 ];
 
 /**
@@ -892,6 +893,10 @@ export async function clineNative(
           cwd: dir,
           env: {
             ...probeEnv,
+            // Since Cline 3.0.77, non-interactive `cline config <kind> --json` exits 1 in untrusted
+            // folders unless `CLINE_TRUST_WORKSPACE=1`; this probe only lists config files (no hooks
+            // or plugins execute). Agent runs clear `CLINE_TRUST_WORKSPACE` via `CLINE_EMPTY_ENV`.
+            CLINE_TRUST_WORKSPACE: '1',
             HARNESS_RELAY_CLINE: bin,
             HARNESS_RELAY_CLINE_KIND: kind,
             HARNESS_RELAY_CLINE_OUT: out,

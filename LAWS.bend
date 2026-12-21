@@ -3948,6 +3948,15 @@ law copilot_endpoint_clears_inherited_byok_vars:
 law copilot_endpoint_clears_other_byok_vars:
   {Sec.copilot_endpoint_keeps_inherited(Sec.CopilotByokOther{}) == False{} : Bool}
 
+law cline_agent_run_never_trusts_workspace:
+  {Sec.cline_trust_workspace_allowed(Sec.ClineAgentRun{}) == False{} : Bool}
+
+law cline_catalog_probe_never_trusts_workspace:
+  {Sec.cline_trust_workspace_allowed(Sec.ClineCatalogProbe{}) == False{} : Bool}
+
+law cline_native_config_probe_allows_trust_workspace:
+  {Sec.cline_trust_workspace_allowed(Sec.ClineNativeConfigProbe{}) == True{} : Bool}
+
 law endpoint_context_warning_shown_when_ignored_on_endpoint:
   {Sec.endpoint_context_warning_shown(True{}, True{}) == True{} : Bool}
 

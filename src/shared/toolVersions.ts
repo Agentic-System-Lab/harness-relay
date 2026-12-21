@@ -3,13 +3,13 @@
  * Kept with zero imports so `scripts/cli-check.ts` and `.github/workflows/cli-versions.yml` can
  * read them without loading server modules that inspect `DATA_DIR` / `process.env` at import time.
  *
- * Cua (`src/server/computer/release.ts`) and Ollama (`src/server/ollama.ts`) keep their own
+ * Cua (`src/server/computer/release.ts`) and Ollama (`src/server/ollamaRelease.ts`) keep their own
  * checksum tables beside their versions; these five are referenced by both their server installers
  * and `scripts/cli-check/tools.ts`.
  */
 
-/** Pinned official `ollama/ollama` version (`src/server/ollama.ts`). */
-export const OLLAMA_PINNED_VERSION = '0.40.24';
+/** Pinned official `ollama/ollama` version (`src/server/ollamaRelease.ts` / `src/server/ollama.ts`). */
+export const OLLAMA_PINNED_VERSION = '0.40.25';
 
 /** Pinned `ggml-org/whisper.cpp` release tag for `whisper-server` (`src/server/voice.ts`). */
 export const WHISPER_ENGINE_TAG = 'b5454';

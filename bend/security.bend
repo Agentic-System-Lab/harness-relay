@@ -252,3 +252,18 @@ def endpoint_context_warning_shown(cli_ignores_context: Bool, model_is_endpoint:
 # `POST /api/hooks/:id` rejects any request from a non-loopback peer OR carrying proxy forwarding headers.
 def hook_peer_allowed(is_loopback: Bool, has_forwarded: Bool) -> Bool:
   Bool.and(is_loopback, Bool.not(has_forwarded))
+
+# Cline 3.0.77 workspace-trust boundary (`CLINE_TRUST_WORKSPACE` in `src/server/agents/cline.ts`):
+# cleared (`''` via `CLINE_EMPTY_ENV`) on agent runs (`prepareCline`) and catalog probes (`clineProbeEnv`),
+# and set (`'1'`) only for the read-only native config listing probe (`clineNative`).
+type ClineExecKind is Data:
+  ClineAgentRun{}
+  ClineCatalogProbe{}
+  ClineNativeConfigProbe{}
+
+def cline_trust_workspace_allowed(k: ClineExecKind) -> Bool:
+  match k:
+    case ClineNativeConfigProbe{}:
+      True{}
+    case _:
+      False{}

@@ -66,6 +66,7 @@ import {
   portableSwapOutcome,
 } from '../src/shared/installLifecycle';
 import { CUA_MIN_VERSION, CUA_VERSION } from '../src/server/computer/release';
+import { CLINE_EMPTY_ENV, clineHome, clineProbeEnv, prepareCline } from '../src/server/agents/cline';
 import { cuaOutdated, cuaPreviousFolder, findCua, previousCua } from '../src/server/computer/install';
 import { ComputerService } from '../src/server/computer/session';
 import { Handovers } from '../src/server/browser/handover';
@@ -5426,6 +5427,48 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(keptInherited, k).toBe(secMod.copilot_endpoint_keeps_inherited!({ $: cls }));
     }
     expect(epEnv.PATH === '/usr/bin').toBe(secMod.copilot_endpoint_keeps_inherited!({ $: 'CopilotNonByok' }));
+
+    // 3b. Cline 3.0.77 `CLINE_TRUST_WORKSPACE` boundary: cleared on agent runs and catalog probes, allowed only in read-only native config listing.
+    const clineProbe = clineProbeEnv({ CLINE_TRUST_WORKSPACE: '1', CLINE_DIR: '/h/config', PATH: '/usr/bin' });
+    expect(CLINE_EMPTY_ENV).toContain('CLINE_TRUST_WORKSPACE');
+    expect(clineProbe.CLINE_TRUST_WORKSPACE === '1').toBe(secMod.cline_trust_workspace_allowed!({ $: 'ClineCatalogProbe' }));
+    const clineTmp = mkdtempSync(join(tmpdir(), 'bend-cline-trust-'));
+    try {
+      const home = clineHome(join(clineTmp, 'home'), join(clineTmp, 'state'));
+      const runEnv: NodeJS.ProcessEnv = { ...home.env, CLINE_TRUST_WORKSPACE: '1', PATH: '/usr/bin' };
+      prepareCline({
+        o: {
+          cwd: clineTmp,
+          prompt: 'hi',
+          systemPrompt: '',
+          permission: 'read-only',
+          model: 'openai/gpt-5',
+          backends: { apis: { openai: 'sk-test' }, endpoints: [] },
+          env: runEnv,
+          bin: 'cline',
+          signal: new AbortController().signal,
+          onEvent: () => undefined,
+        },
+        run: {
+          id: 'openai/gpt-5',
+          kind: 'openai',
+          backend: 'openai',
+          model: 'gpt-5',
+          env: { OPENAI_API_KEY: 'sk-test' },
+          hosts: ['api.openai.com'],
+          backends: { apis: { openai: 'sk-test' }, endpoints: [] },
+        },
+        env: runEnv,
+        home: { ...home, state: join(clineTmp, 'state'), root: join(clineTmp, 'home') },
+        tmpDir: join(clineTmp, 'tmp'),
+        sandboxed: true,
+        state: {},
+      });
+      expect(runEnv.CLINE_TRUST_WORKSPACE === '1').toBe(secMod.cline_trust_workspace_allowed!({ $: 'ClineAgentRun' }));
+      expect(secMod.cline_trust_workspace_allowed!({ $: 'ClineNativeConfigProbe' })).toBe(true);
+    } finally {
+      rmSync(clineTmp, { recursive: true, force: true });
+    }
 
     // 4. `showsEndpointContextWarning()` matches Bend's `endpoint_context_warning_shown` across every provider.
     for (const p of PROVIDERS) {

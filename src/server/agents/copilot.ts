@@ -1138,8 +1138,8 @@ function within(cwd: string, path: string, dir: string): boolean {
 
 /**
  * Whether a path inside `dir` is one where a write could change how agents run later
- * (`agentConfigPath`: the other CLIs' folders, Copilot's own in a `.github` folder, git's hooks and
- * config, the editors'), compared without letter case.
+ * (`agentConfigPath`: the other CLIs' folders, Copilot's own `.copilot` and `.github` config folders,
+ * git's hooks and config, the editors'), compared without letter case.
  */
 export function copilotConfigPath(cwd: string, path: string, dir: string): boolean {
   return agentConfigPath(cwd, path, dir);

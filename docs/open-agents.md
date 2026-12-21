@@ -275,7 +275,7 @@ The mode is set explicitly every turn (`session/set_mode`), since a loaded sessi
 
 ## Cline
 
-Checked with `cline` 3.0.76 (npm `cline`; its source at the tag `cli-v3.0.76`), on macOS with each backend. Adapter: `src/server/agents/cline.ts`; `test/cline.test.ts` replays messages recorded from the real CLI (`test/fixtures/cline/`).
+Checked with `cline` 3.0.77 (npm `cline`; its source at the tag `cli-v3.0.76`, and `cli-check` on 3.0.77), on macOS with each backend. Adapter: `src/server/agents/cline.ts`; `test/cline.test.ts` replays messages recorded from the real CLI (`test/fixtures/cline/`).
 
 **Command.** `cline --acp`, ACP on stdio; `--auto-approve true` with full access; `--thinking none|low|medium|high|xhigh` for the effort (its only effort setting: without it a turn runs with thinking off, which Cline sends as effort `none` for a reasoning model it does not list: from 3.0.76, OpenAI's gpt-5, gpt-5-mini, -nano, -pro, o3 and o3-pro, which OpenAI shut down on 11 December 2026 ([its deprecations](https://developers.openai.com/api/docs/deprecations)), and to which 3.0.74 sent nothing (the other ten models it dropped get what 3.0.74 sent them). A model that refuses its reasoning setting, in OpenAI's, Anthropic's or Gemini's words, ends the turn saying to pick another effort or model: `clineError()`). The `cline` on `PATH` is a small Node launcher that starts the Bun-compiled CLI next to it. `-P`, `-m`, `-s`, `--config` and `--data-dir` do nothing with `--acp`.
 
@@ -308,7 +308,7 @@ Checked with `cline` 3.0.76 (npm `cline`; its source at the tag `cli-v3.0.76`), 
 
 **Errors.** A refused key, a model the backend does not have and an endpoint it cannot reach each get a message that says what to do, with the provider's own words.
 
-**What it loads by itself**, asked with `cline config <kind> --json` for rules, skills, hooks, agents and plugins (they only read files; `cline config --json` alone is not used: it builds Cline's runtime in "auto" mode, which joins a running hub or starts one). Below full access hooks and plugins run inside the relay sandbox; with full access they run as the user.
+**What it loads by itself**, asked with `cline config <kind> --json` for rules, skills, hooks, agents and plugins (they only read files; `cline config --json` alone is not used: it builds Cline's runtime in "auto" mode, which joins a running hub or starts one; since Cline 3.0.77, `clineNative()` passes `CLINE_TRUST_WORKSPACE=1` solely for these read-only config listings while agent runs clear `CLINE_TRUST_WORKSPACE` via `CLINE_EMPTY_ENV`). Below full access hooks and plugins run inside the relay sandbox; with full access they run as the user.
 
 - Instructions: the project's `AGENTS.md`, `.clinerules` (a file or a folder) and `.cline/rules`; `~/.agents/AGENTS.md`, `~/Documents/Cline/Rules`, `~/Cline/Rules` (no `CLAUDE.md`). No switch.
 - Skills: the project's `.clinerules/skills`, `.cline/skills`, `.claude/skills` and `.agents/skills`, and `~/.agents/skills`. **Left out all at once** by turning off its `skills` tool (`disabledTools`). `cline config skills` lists them anyway, so the probe marks what the run's switches leave out itself (skills, single tools and plugins: `leftOut`, with `asRun`).

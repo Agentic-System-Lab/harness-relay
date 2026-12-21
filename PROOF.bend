@@ -5198,6 +5198,15 @@ def Laws.copilot_endpoint_clears_inherited_byok_vars():
 def Laws.copilot_endpoint_clears_other_byok_vars():
   {==}
 
+def Laws.cline_agent_run_never_trusts_workspace():
+  {==}
+
+def Laws.cline_catalog_probe_never_trusts_workspace():
+  {==}
+
+def Laws.cline_native_config_probe_allows_trust_workspace():
+  {==}
+
 def Laws.endpoint_context_warning_shown_when_ignored_on_endpoint():
   {==}
 

@@ -275,7 +275,7 @@ Goose 每次存取都會重讀 `config.yaml`，而且任何設定鍵都先看同
 
 ## Cline
 
-以 `cline` 3.0.76（npm `cline`；原始碼為標籤 `cli-v3.0.76`）在 macOS 上搭配每一種模型來源檢查過。轉接器：`src/server/agents/cline.ts`；`test/cline.test.ts` 重播從真實 CLI 錄下的訊息（`test/fixtures/cline/`）。
+以 `cline` 3.0.77（npm `cline`；原始碼為標籤 `cli-v3.0.76`，並以 3.0.77 通過 `cli-check`）在 macOS 上搭配每一種模型來源檢查過。轉接器：`src/server/agents/cline.ts`；`test/cline.test.ts` 重播從真實 CLI 錄下的訊息（`test/fixtures/cline/`）。
 
 **指令。** `cline --acp`，在 stdio 上說 ACP；完全存取時加 `--auto-approve true`；推理強度用 `--thinking none|low|medium|high|xhigh`（它唯一的推理強度設定：沒有這個參數時，一輪不會思考；對它沒列出的推理模型，Cline 會把這送成推理強度 `none`：3.0.76 起是 OpenAI 的 gpt-5、gpt-5-mini、-nano、-pro、o3 與 o3-pro，OpenAI 已在 2026 年 12 月 11 日停用它們（[它的停用公告](https://developers.openai.com/api/docs/deprecations)），3.0.74 對它們什麼都不送（它拿掉的其他十個模型，收到的和 3.0.74 送的一樣）。模型拒絕推理設定時（不論是 OpenAI、Anthropic 或 Gemini 的說法），這一輪會結束，並說明要換推理強度或換模型：`clineError()`）。`PATH` 上的 `cline` 是一個小小的 Node 啟動程式，由它啟動旁邊以 Bun 編譯的 CLI。加上 `--acp` 時，`-P`、`-m`、`-s`、`--config` 與 `--data-dir` 都沒有作用。
 
@@ -308,7 +308,7 @@ Goose 每次存取都會重讀 `config.yaml`，而且任何設定鍵都先看同
 
 **錯誤。** key 被拒絕、模型來源沒有那個模型、連不上端點，都有說明該怎麼做的訊息，並附上 provider 自己的說法。
 
-**它自己載入的內容**，以 `cline config <種類> --json` 詢問規則、skill、hook、agent 與 plugin（它們只讀取檔案；不使用不加種類的 `cline config --json`：它會以「auto」模式建立 Cline 的執行環境，因而加入正在執行的 hub 或啟動一個）。完全存取以外，hook 與 plugin 在 Harness Relay 的沙箱裡執行；完全存取時以使用者的身分執行。
+**它自己載入的內容**，以 `cline config <種類> --json` 詢問規則、skill、hook、agent 與 plugin（它們只讀取檔案；不使用不加種類的 `cline config --json`：它會以「auto」模式建立 Cline 的執行環境，因而加入正在執行的 hub 或啟動一個；自 Cline 3.0.77 起，`clineNative()` 僅對這些唯讀設定查詢傳入 `CLINE_TRUST_WORKSPACE=1`，實際 agent 回合則透過 `CLINE_EMPTY_ENV` 清空 `CLINE_TRUST_WORKSPACE`）。完全存取以外，hook 與 plugin 在 Harness Relay 的沙箱裡執行；完全存取時以使用者的身分執行。
 
 - 指示：專案的 `AGENTS.md`、`.clinerules`（檔案或資料夾）與 `.cline/rules`；`~/.agents/AGENTS.md`、`~/Documents/Cline/Rules`、`~/Cline/Rules`（不讀 `CLAUDE.md`）。沒有開關。
 - skill：專案的 `.clinerules/skills`、`.cline/skills`、`.claude/skills` 與 `.agents/skills`，以及 `~/.agents/skills`。關掉它的 `skills` 工具（`disabledTools`）就**全部不載入**。不論如何 `cline config skills` 都會列出它們，所以探測結果由轉接器依這次執行的設定標出不載入的項目（skill、個別工具與 plugin：`leftOut`，並設 `asRun`）。

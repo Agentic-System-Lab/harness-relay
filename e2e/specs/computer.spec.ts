@@ -68,7 +68,7 @@ test.describe('the chat’s computer', () => {
     // Settings: Cua as Harness Relay installed it, and who may use the computer.
     await page.goto(`${relay.base}/#/settings/apps`);
     const row = page.locator('.app-row').filter({ hasText: 'Computer (Cua)' });
-    await expect(row).toContainText('Cua 0.31.22 (installed by Harness Relay)');
+    await expect(row).toContainText('Cua 0.33.0 (installed by Harness Relay)');
     await relay.api('/api/tools', { method: 'PUT', body: { relayTools: { computer: ['claude'] } } });
 
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'full' }, 'Computer');
@@ -248,7 +248,7 @@ test.describe('the chat’s computer', () => {
     await page.goto(`${relay.base}/#/settings/apps`);
     const row = page.locator('.app-row').filter({ hasText: 'Computer (Cua)' });
     await row.locator('summary').first().click();
-    await expect(row).toContainText('Cua 0.31.22 (installed by Harness Relay)');
+    await expect(row).toContainText('Cua 0.33.0 (installed by Harness Relay)');
     const rollback = row.locator('.computer-rollback');
     await expect(rollback).toContainText(
       'Cua 0.31.2, the version before the update, is kept beside it: if this version gives trouble, you can go back to it.',
@@ -261,11 +261,11 @@ test.describe('the chat’s computer', () => {
     await rollback.getByRole('button', { name: 'Roll back to Cua 0.31.2' }).click();
     await expect(rollback.getByRole('status')).toHaveText('Rolled back to Cua 0.31.2.');
     expect(asked).toContain('The computer that is on is turned off first');
-    expect(asked).toContain('Cua 0.31.22 is deleted; Update installs it again when you want it.');
+    expect(asked).toContain('Cua 0.33.0 is deleted; Update installs it again when you want it.');
     expect(cuaLog(relay).some((e) => e.args?.[0] === 'sb' && e.args[1] === 'suspend')).toBe(true);
     // The copy kept is Harness Relay's own now, the newer one deleted: the update is offered again, no rollback.
     await expect(row).toContainText('Cua 0.31.2 (installed by Harness Relay)');
-    await expect(row.getByRole('button', { name: 'Update Cua to 0.31.22' })).toBeVisible();
+    await expect(row.getByRole('button', { name: 'Update Cua to 0.33.0' })).toBeVisible();
     await expect(row.getByRole('button', { name: /Roll back/ })).toHaveCount(0);
     expect(existsSync(join(relay.dataDir, 'clis', 'cua.previous'))).toBe(false);
   });
@@ -357,7 +357,7 @@ test.describe('the chat’s computer', () => {
     await page.goto(`${relay.base}/#/settings/apps`);
     const row = page.locator('.app-row').filter({ hasText: 'Computer (Cua)' });
     await row.locator('summary').first().click();
-    await expect(row).toContainText('Installs Cua 0.31.22 (the official release, its checksum checked)');
+    await expect(row).toContainText('Installs Cua 0.33.0 (the official release, its checksum checked)');
     await expect(row.getByRole('button', { name: 'Install Cua' })).toBeVisible();
     await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'No Cua');
     const panel = await openComputer(page);

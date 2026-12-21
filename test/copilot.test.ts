@@ -279,6 +279,8 @@ describe('Copilot permission policy (its commands run in its own sandbox below f
     expect(decide('edit', call('edit', { fileName: '/elsewhere/b.txt' }))).toEqual({ run: 'ask' });
     for (const c of asked('config-write')) expect(decide('edit', c)).toEqual({ run: 'ask' }); // .github/hooks/x.json
     for (const p of [
+      '.copilot/mcp-config.json',
+      '.copilot/skills/s/SKILL.md',
       '.github/hooks/a.json',
       '.GitHub/Copilot/settings.json',
       '.github/mcp.json',
@@ -307,6 +309,8 @@ describe('Copilot permission policy (its commands run in its own sandbox below f
   });
 
   it("knows Copilot's own config folders in .github, in any letter case", () => {
+    expect(copilotConfigPath(CWD, '.copilot/mcp-config.json', CWD)).toBe(true);
+    expect(copilotConfigPath(CWD, '.COPILOT/skills/s/SKILL.md', CWD)).toBe(true);
     expect(copilotConfigPath(CWD, '.github/hooks/a.json', CWD)).toBe(true);
     expect(copilotConfigPath(CWD, '.GITHUB/HOOKS/a.json', CWD)).toBe(true);
     expect(copilotConfigPath(CWD, 'sub/.github/copilot/settings.local.json', CWD)).toBe(true);

@@ -756,7 +756,7 @@ export function isWithin(path: string, dir: string): boolean {
  * access), Cursor's (its rules, subagents, skills and MCP servers; Cursor has no sandbox at all),
  * Antigravity's (`.agents` and its other spellings: its hooks and MCP servers, run outside any sandbox),
  * Copilot's (its project hooks, which it runs without asking, settings, MCP and language servers and
- * extensions in `.github`),
+ * extensions in `.github`, plus `.copilot/` skills and MCP config since 1.0.129),
  * Muse Code's (`.muse`: its hooks, run outside its sandbox in a trusted workspace), and
  * the open agents' own project config and plugins. In edit mode the working directory is
  * writable, so these are kept read-only in it: a run cannot plant what a later run, or another agent,
@@ -785,7 +785,9 @@ export const PROJECT_AGENT_CONFIG = [
   '_agents',
   '_agent',
   // Copilot runs a project's `.github/hooks` without asking, and reads its settings, MCP and language
-  // servers, extensions and custom agents (which may name MCP servers) from `.github` too.
+  // servers, extensions and custom agents (which may name MCP servers) from `.github` too; since
+  // 1.0.129 it also loads project skills and MCP servers from `.copilot/`.
+  '.copilot',
   '.github/hooks',
   '.github/copilot',
   '.github/mcp.json',
