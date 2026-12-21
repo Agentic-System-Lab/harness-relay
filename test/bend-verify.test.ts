@@ -6688,6 +6688,10 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                 if (refusedBelowFull && (unattended || forcedReadOnly || convPerm !== 'full' || (memberPerm && memberPerm !== 'full'))) {
                   expect(tsAllowed).toBe(false);
                 }
+                // Attended full chat with full/inherited member cap allows a below-full-refused provider.
+                if (refusedBelowFull && !unattended && !forcedReadOnly && convPerm === 'full' && (!memberPerm || memberPerm === 'full')) {
+                  expect(tsAllowed).toBe(true);
+                }
               }
             }
           }
@@ -6811,6 +6815,28 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     for (const p of Object.keys(ENDPOINT_CLI) as (keyof typeof ENDPOINT_CLI)[]) {
       expect(ENDPOINT_CLI[p].efforts).not.toContain('xhigh');
       expect(ENDPOINT_CLI[p].efforts).not.toContain('max');
+      const pm: ProviderModels = {
+        provider: p,
+        models: [{ id: 'homelab/m', endpoint: 'homelab', efforts: [...ENDPOINT_CLI[p].efforts] }],
+        efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        source: 'cli',
+      };
+      const expectedFallback = ENDPOINT_CLI[p].fallbackEffort;
+      expect(resolveRunEffort(pm, 'homelab/m', 'xhigh', undefined, p)).toBe(expectedFallback);
+      expect(resolveRunEffort(pm, 'homelab/m', undefined, 'xhigh', p)).toBe(expectedFallback);
     }
+    // Models with explicit empty `efforts: []` always drop any requested or default effort.
+    const emptyPm: ProviderModels = {
+      provider: 'openhands',
+      models: [{ id: 'openai/gpt-6-luna', efforts: [] }],
+      efforts: ['none', 'low', 'medium', 'high', 'xhigh'],
+      defaultEffort: 'high',
+      source: 'cli',
+    };
+    expect(isEffortAllowed(emptyPm, 'openai/gpt-6-luna', 'high')).toBe(false);
+    expect(resolveRunEffort(emptyPm, 'openai/gpt-6-luna', 'high', undefined)).toBeUndefined();
+    expect(resolveRunEffort(emptyPm, 'openai/gpt-6-luna', undefined, 'high')).toBeUndefined();
+    // When catalog is unknown (`undefined`), requested effort passes through (`effort_keeps_when_unknown`).
+    expect(resolveRunEffort(undefined, 'homelab/m', 'high', undefined)).toBe('high');
   });
 });

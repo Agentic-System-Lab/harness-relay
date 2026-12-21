@@ -859,23 +859,27 @@ function modelsForLead(p: Provider, c: ProviderModels, guided: boolean, paid?: (
  * `leadRoleGuidesForPrompt()` share this single source of truth so quota-exhausted or failed models
  * never leak their guides when hidden from the CLI list).
  */
-function visibleProvidersForLead(ctx: PlannerContext): {
+function visibleProvidersForLead(
+  ctx: PlannerContext,
+  convPermission?: Permission,
+): {
   provider: Provider;
   account: string | undefined;
   catalog: ProviderModels | undefined;
   defaultAllowed: boolean;
 }[] {
-  const available = ctx.staffing || ctx.available.length ? ctx.available : PROVIDERS;
+  const base = ctx.staffing || ctx.available.length ? ctx.available : PROVIDERS;
+  const available = base.filter((p) => !providerRefusedAtPermission(ctx, p, convPermission));
   return available.map((provider) => {
     // As its new members run it: in the home of the account they get, with that account's defaults.
     const account = ctx.accounts?.[provider]?.[0];
     const raw = catalogFor(ctx.catalog, provider, account);
-    const defaultAllowed = memberAvailable(ctx, { provider, account });
+    const defaultAllowed = memberAvailable(ctx, { provider, account }, false, convPermission);
     const catalog =
       raw && ctx.staffing
         ? {
             ...raw,
-            models: raw.models.filter((m) => memberAvailable(ctx, { provider, account, model: m.id })),
+            models: raw.models.filter((m) => memberAvailable(ctx, { provider, account, model: m.id }, false, convPermission)),
             defaultModel: defaultAllowed ? raw.defaultModel : undefined,
           }
         : raw;
@@ -884,7 +888,7 @@ function visibleProvidersForLead(ctx: PlannerContext): {
 }
 
 function leadRoleGuidesForPrompt(ctx: PlannerContext, permission: Permission): string {
-  const visible = visibleProvidersForLead(ctx);
+  const visible = visibleProvidersForLead(ctx, permission);
   const catalog = visible.flatMap((v) => (v.catalog ? [v.catalog] : []));
   const skipUnlisted = visible.filter((v) => !v.defaultAllowed).map((v) => v.provider);
   return roleGuidesForLead(
@@ -907,7 +911,7 @@ function leadRoleGuidesForPrompt(ctx: PlannerContext, permission: Permission): s
  * from the tool library by default.
  */
 function agentsForLead(ctx: PlannerContext, guided: boolean, convPermission?: Permission): string {
-  return visibleProvidersForLead(ctx)
+  return visibleProvidersForLead(ctx, convPermission)
     .map(({ provider: p, account, catalog: c, defaultAllowed }) => {
       const lines = [`- ${p} (${PROVIDER_LABEL[p]})`];
       if (convPermission === 'full' && ctx.refusedBelowFullAccess?.includes(p)) {
@@ -1563,15 +1567,17 @@ export function fitAgents(
     const fallbackProvider = allowedProviders.includes(lead.provider)
       ? lead.provider
       : (allowedProviders[0] ?? (ctx.available.includes(lead.provider) ? lead.provider : (ctx.available[0] ?? lead.provider)));
-    if (
-      !ctx.staffing &&
-      ((ctx.available.length && !ctx.available.includes(out.provider)) ||
-        (allowedProviders.length > 0 && providerRefusedAtPermission(ctx, out.provider, convPermission, out.permission)))
-    ) {
-      out.provider = fallbackProvider;
-      out.model = undefined;
-      out.effort = undefined;
-      delete out.account; // the other CLI's
+    if (!ctx.staffing) {
+      const refused = providerRefusedAtPermission(ctx, out.provider, convPermission, out.permission);
+      if (refused && !allowedProviders.length) {
+        throw new PlanUnavailableError(t().planNoAvailableModel(false));
+      }
+      if ((ctx.available.length && !ctx.available.includes(out.provider)) || refused) {
+        out.provider = fallbackProvider;
+        out.model = undefined;
+        out.effort = undefined;
+        delete out.account; // the other CLI's
+      }
     }
     const same = staying?.find((c) => !taken.has(c.id) && c.provider === out.provider && c.name.toLowerCase() === out.name.toLowerCase());
     if (same) {
@@ -2278,7 +2284,17 @@ export function decideRevision(
     if ((a.model || undefined) === (same.model || undefined) && (a.effort || undefined) === (same.effort || undefined)) return a;
     // Its CLI and account stay (no remapping, even when signed out: the user chose them); only a model
     // or effort that CLI does not offer is dropped.
-    return { ...fitAgents([a], { ...ctx, available: [], accounts: undefined }, lead, undefined, true, convPermission)[0]!, id: a.id };
+    return {
+      ...fitAgents(
+        [a],
+        { ...ctx, available: [], accounts: undefined, refusedBelowFullAccess: undefined },
+        lead,
+        undefined,
+        true,
+        convPermission,
+      )[0]!,
+      id: a.id,
+    };
   });
   return { agents, settings, reason };
 }

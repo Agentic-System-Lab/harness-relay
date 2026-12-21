@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   PROVIDERS,
   currentPlan,
+  effortsFor,
+  isEffortAllowed,
   planSavable,
+  resolveRunEffort,
   type AccountUsage,
   type AgentConfig,
   type ChatMessage,
@@ -26,6 +29,7 @@ import {
   parsePlanReply,
   planFollowsTeam,
   plannerContext,
+  PlanUnavailableError,
   fromTemplate,
   leadReply,
   withoutNulls,
@@ -2498,8 +2502,54 @@ describe('a template the lead agent writes', () => {
     expect(fittedOc[0]!.provider).toBe('opencode');
     expect(fittedOc[0]!.effort).toBeUndefined();
 
-    // Full-access prompt notes that refused providers cannot be given a narrower member permission.
+    // Full-access prompt notes that refused providers cannot be given a narrower member permission,
+    // and keeps their models visible (never falsely claiming the default model is unavailable).
     const fullPrompt = buildPlannerPrompt('Audit', { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'full', cwd: '/w' }, fullCtx);
     expect(fullPrompt).toContain('Requires full access on this computer');
+    expect(fullPrompt).toContain('homelab/qwen');
+    expect(fullPrompt).not.toContain('The default model is unavailable.');
+
+    // With staffing in full access, refused-below-full providers still expose their models and default model to the lead.
+    const staffedFullCtx = {
+      ...fullCtx,
+      catalog: fullCtx.catalog.map((pm) => ({ ...pm, defaultModel: 'homelab/qwen' })),
+      staffing: {
+        usage: [],
+        now: Date.now(),
+        backends: { configured: ['homelab'], deletedEndpoints: [] },
+      },
+    };
+    const staffedFullPrompt = buildPlannerPrompt(
+      'Audit',
+      { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'full', cwd: '/w' },
+      staffedFullCtx,
+    );
+    expect(staffedFullPrompt).toContain('homelab/qwen');
+    expect(staffedFullPrompt).not.toContain('The default model is unavailable.');
+
+    // When !ctx.staffing and NO non-refused provider exists, fitAgents rejects instead of leaking a refused provider.
+    const onlyRefusedCtx = {
+      ...readOnlyCtx,
+      available: [],
+      refusedBelowFullAccess: ['opencode' as const],
+    };
+    expect(() =>
+      fitAgents(
+        [{ id: '1', name: 'Analyst', provider: 'opencode', role: 'r' }],
+        onlyRefusedCtx,
+        { provider: 'opencode' },
+        undefined,
+        false,
+        'read-only',
+      ),
+    ).toThrow(PlanUnavailableError);
+
+    // Unlisted API model on Pi (when Pi's catalog is loaded) caps efforts to off..high (piModelsJson has no thinkingLevelMap).
+    const piCatalog = readOnlyCtx.catalog.find((c) => c.provider === 'pi')!;
+    expect(effortsFor(piCatalog, 'xai/grok-future')).toEqual(['off', 'minimal', 'low', 'medium', 'high']);
+    expect(isEffortAllowed(piCatalog, 'xai/grok-future', 'xhigh', 'pi')).toBe(false);
+    expect(isEffortAllowed(piCatalog, 'xai/grok-future', 'high', 'pi')).toBe(true);
+    expect(resolveRunEffort(piCatalog, 'xai/grok-future', 'xhigh', undefined, 'pi')).toBeUndefined();
+    expect(resolveRunEffort(piCatalog, 'xai/grok-future', 'high', undefined, 'pi')).toBe('high');
   });
 });

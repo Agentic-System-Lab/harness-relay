@@ -6533,6 +6533,9 @@ def Laws.planner_refused_provider_never_allowed_when_forced_readonly(cp, mp, un,
 def Laws.planner_refused_provider_allowed_in_attended_full(ea):
   {==}
 
+def Laws.planner_refused_provider_allowed_in_attended_full_cap_full(ea):
+  {==}
+
 def Laws.effort_never_sends_known_unsupported(hc, fb):
   match hc fb:
     case False{} _:
@@ -6549,6 +6552,9 @@ def Laws.effort_uses_allowed_fallback_when_unsupported():
   {==}
 
 def Laws.effort_keeps_known_allowed(fb):
+  {==}
+
+def Laws.effort_keeps_when_unknown(a, fb):
   {==}
 
 def Laws.effort_none_when_unset(k, a, fb):

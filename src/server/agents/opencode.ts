@@ -1633,11 +1633,11 @@ export async function opencodeAfterSession(
   if (!effort) return;
   const effortOption = options.find((c) => c?.category === 'thought_level' || c?.id === 'effort');
   if (!effortOption) return; // this model has no effort levels in OpenCode (an endpoint's)
-  const offered = Array.isArray(effortOption.options)
-    ? effortOption.options.map((o: any) => (typeof o?.value === 'string' ? o.value : '')).filter(Boolean)
-    : [];
-  // Only an effort this model's session advertises: an account's default effort may not fit every model.
-  if (offered.length && !offered.includes(effort)) return;
+  if (Array.isArray(effortOption.options)) {
+    const offered = effortOption.options.map((o: any) => (typeof o?.value === 'string' ? o.value : '')).filter(Boolean);
+    // Only an effort this model's session advertises: an account's default effort may not fit every model.
+    if (!offered.includes(effort)) return;
+  }
   if (effortOption.currentValue === effort) return;
   await setOption(conn, sessionId, effortOption.id, effort, (e) => t().openRejectedEffort(CLI, effort, e));
 }

@@ -1276,6 +1276,7 @@ describe('after the session starts', () => {
           },
         ],
       ],
+      ['high', [{ id: 'effort', category: 'thought_level', currentValue: 'low', options: [] }]],
     ] as const) {
       const ctx = unwatched(context(effort ? { effort } : {}));
       const conn = fakeConn(() => ({}));

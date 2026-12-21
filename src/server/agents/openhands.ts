@@ -17,6 +17,7 @@ import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, join, relative } from 'node:path';
 import {
   API_BACKEND_LABEL,
+  OPEN_ENDPOINT_EFFORTS,
   PROVIDER_LABEL,
   isApiBackend,
   parseBackendModel,
@@ -228,12 +229,12 @@ export function openhandsModelInfo(
 /**
  * The effort written to its settings: none when none was chosen, at `none`, for a model LiteLLM says
  * does not reason (OpenHands would otherwise send its own default, `high`, which a model may refuse),
- * or `xhigh` for a model LiteLLM says does not support `xhigh`. A model LiteLLM has no information on
- * (an endpoint's) gets the effort chosen: one that refuses it fails the turn with what to set instead
- * (`openhandsError`).
+ * `xhigh` for a model LiteLLM says does not support `xhigh`, or an effort not offered on a custom
+ * endpoint (`OPEN_ENDPOINT_EFFORTS.openhands`).
  */
-export function openhandsSentEffort(effort: string | undefined, info: LitellmModelInfo | undefined): string | null {
+export function openhandsSentEffort(effort: string | undefined, info: LitellmModelInfo | undefined, endpoint = false): string | null {
   if (!effort || effort === 'none') return null;
+  if (endpoint && !OPEN_ENDPOINT_EFFORTS.openhands.includes(effort)) return null;
   if (info && info.supports_reasoning !== true) return null;
   if (effort === 'xhigh' && info && info.supports_xhigh_reasoning_effort !== true) return null;
   return effort;
@@ -622,7 +623,11 @@ function writePrivate(path: string, content: string): void {
  */
 export function prepareOpenhands(ctx: OpenRunContext, uid = process.getuid?.() ?? 0, platform: NodeJS.Platform = process.platform): void {
   const { o, run, env, tmpDir } = ctx;
-  const effort = openhandsSentEffort(openhandsEffort(o.effort), openhandsModelInfo(litellmModelList(o.bin, env)?.data, run));
+  const effort = openhandsSentEffort(
+    openhandsEffort(o.effort),
+    openhandsModelInfo(litellmModelList(o.bin, env)?.data, run),
+    run.kind === 'endpoint',
+  );
   const conversations = join(ctx.home.state, 'conversations');
   mkdirSync(conversations, { recursive: true, mode: 0o700 });
   let before: OpenhandsMetrics | undefined = { input: 0, output: 0, cost: 0 };

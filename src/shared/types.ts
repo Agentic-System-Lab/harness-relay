@@ -6641,6 +6641,8 @@ export function effortsFor(
   if (model && pm.provider && isOpenProvider(pm.provider)) {
     const parsed = parseBackendModel(model);
     if (parsed && !isApiBackend(parsed.backend)) return [...OPEN_ENDPOINT_EFFORTS[pm.provider]];
+    // Pi defines unlisted API models in models.json without a thinkingLevelMap, so Pi only accepts off..high.
+    if (pm.provider === 'pi' && parsed && pm.models.length > 0) return [...OPEN_ENDPOINT_EFFORTS.pi];
   }
   return pm.efforts;
 }
@@ -6649,7 +6651,8 @@ export function effortsFor(
  * Whether `pm` knows the set of efforts `model` takes, and what that set is.
  * A model listed in `pm.models` has a known set (its own `efforts` if present, even when `[]`, else
  * `pm.efforts`). An unlisted custom-endpoint model on an open agent uses `OPEN_ENDPOINT_EFFORTS[provider]`;
- * any other unlisted model uses `pm.efforts` when non-empty.
+ * an unlisted API model on Pi (when Pi's catalog is loaded) uses `OPEN_ENDPOINT_EFFORTS.pi`; any other
+ * unlisted model uses `pm.efforts` when non-empty.
  */
 export function knownModelEfforts(
   pm: Pick<ProviderModels, 'provider' | 'models' | 'efforts' | 'defaultModel'> | undefined,
@@ -6665,6 +6668,8 @@ export function knownModelEfforts(
   if (effective && p && isOpenProvider(p)) {
     const parsed = parseBackendModel(effective);
     if (parsed && !isApiBackend(parsed.backend)) return { known: true, efforts: OPEN_ENDPOINT_EFFORTS[p] };
+    // Pi defines unlisted API models in models.json without a thinkingLevelMap, so Pi only accepts off..high.
+    if (p === 'pi' && parsed && pm && pm.models.length > 0) return { known: true, efforts: OPEN_ENDPOINT_EFFORTS.pi };
   }
   if (pm && pm.efforts.length > 0) return { known: true, efforts: pm.efforts };
   return { known: false, efforts: [] };

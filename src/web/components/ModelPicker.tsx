@@ -25,7 +25,7 @@ interface Props {
 export function ModelPicker({ catalog, model, effort, onChange, inheritModelLabel, inheritEffortLabel, inheritedModel }: Props) {
   const t = useT();
   const models = catalog?.models ?? [];
-  // The CLI's own models, then those of the user's own endpoints (Claude Code, Codex, Grok and Copilot), apart.
+  // The CLI's own models, then those of the user's own endpoints (open agents and endpoint CLIs), apart.
   const own = models.filter((m) => !m.endpoint);
   const onEndpoints = models.filter((m) => m.endpoint);
   const endpointContextWarning = showsEndpointContextWarning(catalog, model, inheritedModel);
@@ -49,7 +49,8 @@ export function ModelPicker({ catalog, model, effort, onChange, inheritModelLabe
     }
     setCustomMode(false);
     // Drop an effort the newly selected model does not support (including models with efforts: []).
-    onChange({ model: value, effort: effort && catalog && !isEffortAllowed(catalog, value, effort) ? '' : effort });
+    const targetModel = value || inheritedModel || catalog?.defaultModel;
+    onChange({ model: value, effort: effort && catalog && !isEffortAllowed(catalog, targetModel, effort) ? '' : effort });
   };
 
   return (

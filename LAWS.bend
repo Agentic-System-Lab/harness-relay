@@ -4936,10 +4936,14 @@ law planner_refused_provider_never_allowed_when_forced_readonly:
   for ea: Bool
   {Perm.planner_provider_allowed(cp, mp, un, ea, True{}, True{}) == False{} : Bool}
 
-# An attended Full-access chat inheriting Full DOES allow a refused-below-full provider.
+# An attended Full-access chat inheriting Full (or capped to Full) DOES allow a refused-below-full provider.
 law planner_refused_provider_allowed_in_attended_full:
   for ea: Bool
   {Perm.planner_provider_allowed(Perm.Full{}, Perm.InheritConv{}, False{}, ea, False{}, True{}) == True{} : Bool}
+
+law planner_refused_provider_allowed_in_attended_full_cap_full:
+  for ea: Bool
+  {Perm.planner_provider_allowed(Perm.Full{}, Perm.CapPerm{Perm.Full{}}, False{}, ea, False{}, True{}) == True{} : Bool}
 
 # 2. Reasoning effort resolution across all 12 CLIs NEVER sends a known-unsupported effort.
 law effort_never_sends_known_unsupported:
@@ -4956,6 +4960,11 @@ law effort_uses_allowed_fallback_when_unsupported:
 law effort_keeps_known_allowed:
   for fb: Bool
   {Perm.resolve_run_effort(True{}, True{}, True{}, fb) == Perm.EffRequested{} : Perm.EffortOutcome}
+
+law effort_keeps_when_unknown:
+  for a: Bool
+  for fb: Bool
+  {Perm.resolve_run_effort(True{}, False{}, a, fb) == Perm.EffRequested{} : Perm.EffortOutcome}
 
 law effort_none_when_unset:
   for k: Bool

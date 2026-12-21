@@ -1315,6 +1315,64 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
           'harness-relay/homelab/qwen3:32b',
         ]);
 
+        // A model whose updated configOptions do not advertise the requested effort skips reasoning_effort.
+        const unadvertisedLog = join(dir, 'unadvertised.jsonl');
+        const bin2 = join(dir, 'fake-grok-efforts');
+        writeFileSync(
+          bin2,
+          `#!/usr/bin/env node
+const fs = require('node:fs');
+const log = (o) => fs.appendFileSync(process.env.FAKE_GROK_LOG, JSON.stringify(o) + '\\n');
+const out = (o) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\\n');
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.method === 'session/set_config_option') log(m.params);
+  const reply = (result) => out({ id: m.id, result });
+  if (m.method === 'initialize') return reply({ protocolVersion: 1, agentCapabilities: {} });
+  if (m.method === 'session/new') {
+    return reply({
+      sessionId: 's-2',
+      configOptions: [
+        { id: 'model', currentValue: 'grok-4.7' },
+        { id: 'reasoning_effort', currentValue: 'medium', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }, { value: 'xhigh' }] },
+      ],
+    });
+  }
+  if (m.method === 'session/set_config_option') {
+    // Switching to grok-4-fast narrows the advertised reasoning_effort options to low..high (no xhigh).
+    return reply({
+      configOptions: [
+        { id: 'model', currentValue: 'grok-4-fast' },
+        { id: 'reasoning_effort', currentValue: 'medium', options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }] },
+      ],
+    });
+  }
+  if (m.method === 'session/prompt') {
+    out({ method: 'session/update', params: { sessionId: 's-2', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ok' } } } });
+    return reply({ stopReason: 'end_turn' });
+  }
+});
+`,
+          { mode: 0o755 },
+        );
+        await grokRunner.run({
+          bin: bin2,
+          env: { ...process.env, GROK_HOME: home, FAKE_GROK_LOG: unadvertisedLog },
+          prompt: 'hello',
+          systemPrompt: 'briefing',
+          cwd: dir,
+          permission: 'full',
+          model: 'grok-4-fast',
+          effort: 'xhigh',
+          signal: new AbortController().signal,
+          onEvent: () => undefined,
+        });
+        const setCalls = readFileSync(unadvertisedLog, 'utf8')
+          .trim()
+          .split('\n')
+          .map((l) => JSON.parse(l) as Record<string, any>);
+        expect(setCalls).toEqual([{ sessionId: 's-2', configId: 'model', value: 'grok-4-fast' }]);
+
         // A model of an endpoint deleted in Settings fails before Grok starts: its id would go to xAI.
         const goneLog = join(dir, 'gone.jsonl');
         await expect(

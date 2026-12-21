@@ -344,6 +344,9 @@ describe('its home and the config written for each run', () => {
     expect(clineArgs({ permission: 'edit' })).toEqual(['--acp']);
     expect(clineArgs({ permission: 'read-only', effort: 'turbo' })).toEqual(['--acp']);
     expect(clineArgs({ permission: 'read-only', effort: 'none' })).toEqual(['--acp', '--thinking', 'none']);
+    expect(clineArgs({ permission: 'read-only', effort: 'xhigh' }, false)).toEqual(['--acp', '--thinking', 'xhigh']);
+    expect(clineArgs({ permission: 'read-only', effort: 'xhigh' }, true)).toEqual(['--acp']);
+    expect(clineArgs({ permission: 'read-only', effort: 'high' }, true)).toEqual(['--acp', '--thinking', 'high']);
     expect(clineAgent.efforts).toEqual(CLINE_EFFORTS);
   });
 

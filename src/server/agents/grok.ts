@@ -1654,11 +1654,16 @@ async function grokTurn(o: RunOptions, args: string[], sandbox: string | undefin
       ['model', o.model, t().grokRejectedModel],
       ['reasoning_effort', o.effort, t().grokRejectedEffort],
     ] as const) {
-      const current = configOptions?.find((c: any) => c?.id === configId)?.currentValue;
-      if (!value || value === current) continue;
-      await conn.request('session/set_config_option', { sessionId, configId, value }).catch((err: Error) => {
+      const opt = configOptions?.find((c: any) => c?.id === configId);
+      if (!value || value === opt?.currentValue) continue;
+      if (configId === 'reasoning_effort' && Array.isArray(opt?.options)) {
+        const offered = opt.options.map((x: any) => (typeof x?.value === 'string' ? x.value : '')).filter(Boolean);
+        if (!offered.includes(value)) continue;
+      }
+      const next = await conn.request('session/set_config_option', { sessionId, configId, value }).catch((err: Error) => {
         throw new AgentRunError(rejected(value, err.message));
       });
+      if (Array.isArray(next?.configOptions)) configOptions = next.configOptions;
     }
 
     const prompting = conn.request('session/prompt', { sessionId, prompt: acpPrompt(o.prompt, o.images) });

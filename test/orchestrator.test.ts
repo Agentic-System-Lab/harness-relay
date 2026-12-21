@@ -9,7 +9,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { Conversation, ConversationSettings } from '../src/shared/types';
+import { DOCTOR_SKILL, type Conversation, type ConversationSettings } from '../src/shared/types';
 import {
   AgentRunError,
   agentMessages,
@@ -1805,6 +1805,99 @@ describe('sandbox-refused providers and reasoning effort compatibility', () => {
     await finish(convSched.id);
     expect(seenPerms.some((p) => p !== 'full')).toBe(true);
     expect(store.get(convSched.id)!.agents[0]!.provider).not.toBe('opencode');
+
+    // 3. /doctor skill menu and resolution stay consistent in full access when lead is a below-full-refused provider.
+    const origOpencodeRunner = runners.opencode;
+    runners.opencode = {
+      provider: 'opencode',
+      run: async (o) => {
+        o.onEvent({ type: 'text', text: 'doctor ok' });
+        o.onEvent({ type: 'text_end' });
+        return { sessionId: 'oc-doctor' };
+      },
+    };
+    try {
+      settings.setLead({ provider: 'opencode' });
+      const convDoctor = conversation({ mode: 'roundtable', permission: 'full', autoTeam: true, rounds: 1 });
+      convDoctor.agents = [];
+      store.saveMeta(convDoctor);
+      const fullMenu = await orchestrator.skillMenu(convDoctor.id);
+      expect(fullMenu.groups[0]!.provider).toBe('opencode');
+      expect(fullMenu.groups[0]!.skills.some((s) => s.source === 'builtin')).toBe(true);
+      await orchestrator.send(convDoctor.id, `/${DOCTOR_SKILL}`, undefined, false, undefined, {
+        skill: { name: DOCTOR_SKILL, source: 'builtin', provider: 'opencode' },
+      });
+      await finish(convDoctor.id);
+      expect(agentMessages(convDoctor)).toHaveLength(1);
+
+      const convDoctorRo = conversation({ mode: 'roundtable', permission: 'read-only', autoTeam: true, rounds: 1 });
+      convDoctorRo.agents = [];
+      store.saveMeta(convDoctorRo);
+      const roMenu = await orchestrator.skillMenu(convDoctorRo.id);
+      expect(roMenu.groups.some((g) => g.provider === 'opencode')).toBe(false);
+      await expect(
+        orchestrator.send(convDoctorRo.id, `/${DOCTOR_SKILL}`, undefined, false, undefined, {
+          skill: { name: DOCTOR_SKILL, source: 'builtin', provider: 'opencode' },
+        }),
+      ).rejects.toMatchObject({ status: 409 });
+    } finally {
+      runners.opencode = origOpencodeRunner;
+      settings.setLead({ provider: 'claude' });
+    }
+
+    // 4. Decision Model fast-paths (`decideKeepTeam` and `firstQuestion` / `fastLeadMember`) must not
+    //    bypass `designTeam()` when an existing member or the lead provider is refused below full access.
+    const { createServer } = await import('node:http');
+    const decServer = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            answers: {
+              team_action: { value: 'keep', confidence: 0.99, abstain: false },
+              first_team: { value: 'lead_alone', confidence: 0.99, abstain: false },
+            },
+          }),
+        );
+      });
+    });
+    await new Promise<void>((r) => decServer.listen(0, '127.0.0.1', r));
+    const decPort = (decServer.address() as { port: number }).port;
+    const origDec = settings.decisionModel();
+    try {
+      settings.setDecision({ backend: 'systemone', url: `http://127.0.0.1:${decPort}`, minConfidence: 0.85 });
+
+      // 4a. `decideKeepTeam` returns 'keep', but existing team has OpenCode in a read-only chat -> must redesign.
+      const convKeep = conversation({ mode: 'roundtable', permission: 'read-only', autoTeam: true, autoConfirm: true, rounds: 1 });
+      convKeep.agents = [{ id: 'oc-1', name: 'OpenCode', provider: 'opencode', role: 'coder' }];
+      store.saveMeta(convKeep);
+      fake.leadReply = JSON.stringify({
+        choice: 'custom',
+        name: 'SafeTeam',
+        mode: 'roundtable',
+        rounds: 1,
+        agents: [{ name: 'Analyst', provider: 'claude', role: 'Check releases' }],
+        reason: 'replaces sandbox-refused member',
+      });
+      await orchestrator.send(convKeep.id, 'Continue checking the repo');
+      await finish(convKeep.id);
+      expect(store.get(convKeep.id)!.agents.some((a) => a.provider === 'opencode')).toBe(false);
+
+      // 4b. `decideFirstQuestionSolo` returns 'lead_alone', but lead is OpenCode in a read-only chat -> must NOT run fastLeadMember as OpenCode.
+      settings.setLead({ provider: 'opencode' });
+      const convFastSolo = conversation({ mode: 'roundtable', permission: 'read-only', autoTeam: true, autoConfirm: true, rounds: 1 });
+      convFastSolo.agents = [];
+      store.saveMeta(convFastSolo);
+      await orchestrator.send(convFastSolo.id, 'What is 2+2?');
+      await finish(convFastSolo.id);
+      expect(store.get(convFastSolo.id)!.agents.some((a) => a.provider === 'opencode')).toBe(false);
+    } finally {
+      settings.setLead({ provider: 'claude' });
+      settings.setDecision(origDec ?? { backend: 'off' });
+      await new Promise<void>((r) => decServer.close(() => r()));
+    }
   });
 
   it('drops or maps unsupported reasoning efforts across Pi, OpenHands, Muse and Codex before calling the CLI runner', async () => {

@@ -7359,11 +7359,11 @@ export class Orchestrator {
     });
   }
 
-  /** Whether the configured lead member's CLI is currently available to run built-in skills. */
-  private async leadSkillAvailable(): Promise<boolean> {
+  /** Whether the configured lead member's CLI is currently available to run built-in skills at `permission`. */
+  private async leadSkillAvailable(permission: Permission = 'read-only'): Promise<boolean> {
     if (!this.hasPlanner) return true;
     try {
-      const ctx = await this.planner.context(undefined, undefined, false, 'read-only');
+      const ctx = await this.planner.context(undefined, undefined, false, permission);
       return ctx.available.includes(this.settings.lead.provider);
     } catch {
       return false;
@@ -7382,7 +7382,7 @@ export class Orchestrator {
     if (conv.agents.length) {
       const lead = this.leadSkillMember();
       const [leadOk, members] = await Promise.all([
-        this.leadSkillAvailable(),
+        this.leadSkillAvailable(conv.settings.permission),
         Promise.all(conv.agents.map((a) => this.memberSkills(conv.settings, a, false))),
       ]);
       return { groups: [...(leadOk ? [leadSkillGroup(lead.provider, lead.name, t().doctorDescription)] : []), ...members] };
@@ -7440,7 +7440,7 @@ export class Orchestrator {
       } else {
         return undefined;
       }
-      if (!(await this.leadSkillAvailable())) return undefined;
+      if (!(await this.leadSkillAvailable(conv.settings.permission))) return undefined;
       const agent = this.leadSkillMember();
       return { agent, sole: false, skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: agent.id, agentName: agent.name } };
     }
@@ -7469,7 +7469,8 @@ export class Orchestrator {
 
   /** Whether a member has the skill in its `/` menu now (`memberSkills()`), in these settings. */
   private async offers(settings: SkillSettings, agent: AgentConfig, req: Pick<SkillRequest, 'name' | 'source'>): Promise<boolean> {
-    if (req.source === 'builtin') return isDoctor(req.name) && agent.id === LEAD_SKILL_AGENT_ID && (await this.leadSkillAvailable());
+    if (req.source === 'builtin')
+      return isDoctor(req.name) && agent.id === LEAD_SKILL_AGENT_ID && (await this.leadSkillAvailable(settings.permission));
     if (agent.id === LEAD_SKILL_AGENT_ID) return false;
     if (req.source === 'library') return this.librarySkills(settings, agent).some((k) => k.name === req.name);
     return (await this.memberSkills(settings, agent, false)).skills.some((k) => k.source === 'cli' && k.name === req.name);
@@ -7496,7 +7497,7 @@ export class Orchestrator {
           } else {
             return undefined;
           }
-          if (!(await this.leadSkillAvailable())) return undefined;
+          if (!(await this.leadSkillAvailable(conv.settings.permission))) return undefined;
           const lead = this.leadSkillMember();
           return { name: DOCTOR_SKILL, source: 'builtin', provider: lead.provider, agentId: lead.id, agentName: lead.name };
         }
@@ -7876,6 +7877,26 @@ export class Orchestrator {
     // From here on, whatever throws lets go of the claim and the reservation (`finally`), a database write included.
     try {
       if (sole) this.setSoleMember(conv, sole);
+      const forcedReadOnly = Boolean(opts.forcedReadOnly || opts.restart?.record.forcedReadOnly);
+      const fastUnattended = Boolean(opts.unattended || opts.refuseApprovals || opts.autoFix || opts.jobWake);
+      const fastEditAllowed =
+        conv.settings.permission !== 'full' ||
+        !fastUnattended ||
+        relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
+      const fastCeiling = effectiveTurnPermission(conv.settings.permission, fastUnattended, fastEditAllowed, forcedReadOnly);
+      const membersRunnableAtFastCeiling = async (members: readonly AgentConfig[]): Promise<boolean> => {
+        const needsCheck = members.some(
+          (a) => isOpenProvider(a.provider) && effectiveMemberPermission(fastCeiling, a.permission) !== 'full',
+        );
+        if (!needsCheck) return true;
+        if (!this.hasPlanner) return true;
+        try {
+          const checkCtx = await this.planner.context(undefined, undefined, false, fastCeiling);
+          return members.every((a) => memberAvailable(checkCtx, a, false, fastCeiling));
+        } catch {
+          return false;
+        }
+      };
       const decCfg = this.settings.decisionModel();
       let preDecision: DecisionUsage | undefined;
       if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && !opts.skillsDesign && conv.agents.length > 0 && text.trim()) {
@@ -7897,7 +7918,7 @@ export class Orchestrator {
           throw new HttpError(404, t().conversationNotFound);
         }
         if (this.closing) throw new HttpError(503, t().shuttingDown);
-        if (keepDecision === 'keep') planning = false;
+        if (keepDecision === 'keep' && (await membersRunnableAtFastCeiling(conv.agents))) planning = false;
       } else if (
         decCfg &&
         planning &&
@@ -7918,7 +7939,7 @@ export class Orchestrator {
         if (this.closing) throw new HttpError(503, t().shuttingDown);
         if (firstDecision === 'lead_alone') {
           const fastSole = this.fastLeadMember(conv);
-          if (fastSole) {
+          if (fastSole && (await membersRunnableAtFastCeiling([fastSole]))) {
             sole = fastSole;
             only = [fastSole];
             this.setSoleMember(conv, fastSole);
@@ -7928,7 +7949,6 @@ export class Orchestrator {
       }
       if (planning) this.designing.add(convId);
       // The review alone or a forced read-only run writes nothing: it reads the folders as they are, making no repository.
-      const forcedReadOnly = Boolean(opts.forcedReadOnly || opts.restart?.record.forcedReadOnly);
       const ws = opts.reviewOnly || forcedReadOnly ? await this.readWorkspace(conv) : await this.prepareWorkspace(conv);
       // The repositories the team would write in, taking turns there (not in parallel mode's worktrees).
       const writes = ws.folders && !ws.isolated && !planning && !forcedReadOnly ? rootsOf(ws) : undefined;
@@ -11819,12 +11839,18 @@ export class Orchestrator {
     const started = Date.now();
     const stopped = () => new HttpError(409, t().reviseStopped);
     const waiting = pendingPlan(conv.messages)?.plan;
+    const scheduleRevision = Boolean(waiting?.forSchedule);
+    const reviseEditAllowed =
+      place.permission !== 'full' ||
+      !scheduleRevision ||
+      relayFolderRefusal({ ...conv.settings, ...place, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
+    const revisePerm = effectiveTurnPermission(place.permission, scheduleRevision, reviseEditAllowed, false);
     let reply = '';
     let result: RunResult;
     let ctx: PlannerContext;
     try {
       // The folder the team will work in: the drawer's, saved or not.
-      const rawCtx = await this.planner.context(place.cwd, place.extraCwds, false, place.permission);
+      const rawCtx = await this.planner.context(place.cwd, place.extraCwds, false, revisePerm);
       const liveLimits = this.settings.limits();
       ctx = {
         ...rawCtx,
@@ -11841,7 +11867,7 @@ export class Orchestrator {
         backends: this.settings.backendsFor(lead.provider),
         ...this.settings.leadRunNative(lead, 'design'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-        prompt: buildRevisePrompt(request, draft, place, ctx, {
+        prompt: buildRevisePrompt(request, draft, { ...place, permission: revisePerm }, ctx, {
           history: historyForLead(conv.messages),
           pending: waiting ? (waiting.forSchedule ? 'schedule' : 'question') : undefined,
           // Shown while it is on, or when the waiting design is for it.
@@ -11876,7 +11902,7 @@ export class Orchestrator {
     if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
     if (signal.aborted) throw stopped();
     try {
-      const revised = decideRevision(leadReply(reply, result.structured), draft, ctx, lead, place.permission);
+      const revised = decideRevision(leadReply(reply, result.structured), draft, ctx, lead, revisePerm);
       return {
         ...revised,
         meta: {
