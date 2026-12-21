@@ -187,13 +187,13 @@ describe('the docs', () => {
     }
   });
 
-  it("have the site's header and footer, which lead to the docs and articles from every page of the site", () => {
+  it("have the site's header and footer, which lead to the docs and blog from every page of the site", () => {
     const words = {
-      en: ['Use cases', 'Members', 'Teams', 'Features', 'Safety', 'FAQ', 'Quick start', 'Docs', 'Articles'],
-      'zh-TW': ['使用情境', '成員', '團隊', '功能', '安全', '常見問題', '快速開始', '文件', '文章'],
+      en: ['Use cases', 'Members', 'Teams', 'Features', 'Safety', 'FAQ', 'Quick start', 'Docs', 'Blog'],
+      'zh-TW': ['使用情境', '成員', '團隊', '功能', '安全', '常見問題', '快速開始', '教學文件', '部落格'],
     };
     const docsWord = { en: 'Docs', 'zh-TW': '文件' };
-    const ARTICLES_URL = 'https://harnessrelay.substack.com/';
+    const BLOG_URL = 'https://harnessrelay.substack.com/';
     for (const page of SITE_PAGES) {
       const html = read(page.file);
       const home = inLang(SITE_PAGES[0], page.lang).url;
@@ -202,6 +202,7 @@ describe('the docs', () => {
       const menu = slice(html, '<details class="explore">', '</details>');
       const menuName = page.lang === 'en' ? 'Explore' : '探索';
       expect(menu, page.file).toContain(`<summary>${menuName}</summary>`);
+      expect(menu, page.file).toContain(`<nav aria-label="${menuName}">`);
       const destinations = links(menu, page.url);
       expect(
         destinations.map((l) => l.words),
@@ -217,15 +218,24 @@ describe('the docs', () => {
         '#faq',
         '#start',
         'docs/',
-        ARTICLES_URL,
+        BLOG_URL,
       ]);
-      // The use-cases link is the current one on the use-cases page.
-      const useCasesLink = destinations[0]!.tag;
-      expect(useCasesLink.match(/aria-current="([^"]+)"/)?.[1], page.file).toBe(page.path === 'use-cases/' ? 'page' : undefined);
-      // The docs' link is the current one on the docs' pages: the page itself on the overview.
-      const docsLink = destinations[7]!.tag;
-      const current = page.path === 'docs/' ? 'page' : page.path.startsWith('docs/') ? 'true' : undefined;
-      expect(docsLink.match(/aria-current="([^"]+)"/)?.[1], page.file).toBe(current);
+      // Only Use cases (on /use-cases/) and Docs (page on /docs/, true on subpages) carry aria-current.
+      const docsCurrent = page.path === 'docs/' ? 'page' : page.path.startsWith('docs/') ? 'true' : undefined;
+      expect(
+        destinations.map((l) => l.tag.match(/aria-current="([^"]+)"/)?.[1]),
+        page.file,
+      ).toEqual([
+        page.path === 'use-cases/' ? 'page' : undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        docsCurrent,
+        undefined,
+      ]);
       // The language switch: each language's page at the same place, this one current.
       const lang = links(slice(html, '<nav class="lang"', '</nav>'), page.url);
       expect(
