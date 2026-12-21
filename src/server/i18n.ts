@@ -1811,6 +1811,10 @@ const zhTW = {
   notTaskGroup: '這個群組不是專案',
   taskGoalRequired: '專案需要目標：請說明這件事想達成的成果與需求',
   projectAdjustmentPlanChanged: '這次檢視已有變更。請先確認目前的檢視狀態，再決定下一步。',
+  projectAdjustmentTitleTaken: (title: string) => `專案中已經有「${title}」。請換一個標題，或取消勾選這項建議。`,
+  projectAdjustmentTitleInPlan: (title: string) => `這次調整建議裡已經有另一個新任務叫「${title}」。請換一個標題。`,
+  projectAdjustmentMentionTooLong: (title: string) =>
+    `把新標題寫進「${title}」會讓它的內容超過長度上限。請取消一併修改，或先縮短「${title}」的內容。`,
   projectPlanTitleTaken: (title: string) => `專案中已經有「${title}」。請更改規劃中的名稱，或取消選取這項工作。`,
   projectPlanTitleInPlan: (title: string) => `規劃裡已經有另一個任務叫「${title}」。請換一個標題。`,
   projectPlanMentionTooLong: (title: string) =>
@@ -3841,6 +3845,11 @@ const en: ServerMessages = {
   notTaskGroup: 'This group is not a project',
   taskGoalRequired: 'A project needs a goal: describe the outcome and requirements for the team',
   projectAdjustmentPlanChanged: 'The project review changed. Check its current status before trying again.',
+  projectAdjustmentTitleTaken: (title: string) =>
+    `A task called “${title}” already exists in the project. Choose another title, or uncheck this suggestion.`,
+  projectAdjustmentTitleInPlan: (title: string) => `Another suggested task is already called “${title}”. Choose another title.`,
+  projectAdjustmentMentionTooLong: (title: string) =>
+    `Replacing the old title in “${title}” would exceed its length limit. Turn off updating mentions or shorten “${title}” first.`,
   projectPlanTitleTaken: (title: string) => `A task called “${title}” already exists in the project. Rename or deselect this planned task.`,
   projectPlanTitleInPlan: (title: string) => `Another task in the plan is already called “${title}”. Choose another title.`,
   projectPlanMentionTooLong: (title: string) =>

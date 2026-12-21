@@ -90,7 +90,8 @@ const DIRECTIVES = {
   taskcard:
     'in a task group\'s thread, end the reply with a <task-card> block adding a card "In progress" on this thread (on the thread named `=<title>`, with _ for a space), titled with what the user said',
   taskread: 'say the task group its turn was told of (its name) and the task messages its turn was given, oldest first',
-  adjustments: 'in a project review request or goal: propose weekly-summary changes for available targets; =fail returns an invalid reply',
+  adjustments:
+    'in a project review request or goal: propose weekly-summary changes for available targets; =all also adds a message nudge; =fail returns an invalid reply',
   plan3: "in a project's goal: the lead agent's plan for its chats has a third chat, Test the game",
   share:
     "in a project's chat working in the project's folder, end the reply with a <task-share> block sharing its team's worktree with it, saying what the user said",
@@ -439,6 +440,14 @@ function adjustmentReply(prompt) {
       threadId: thread.id,
       purpose,
       reason: zh ? '產品團隊希望直接從摘要找到後續行動。' : 'The product team asked for follow-up actions in the summary.',
+    });
+  }
+  if (directive === 'all' && thread && thread.role !== 'discovery' && !thread.held && !thread.handedBack && !thread.hasUnreadAgentWake) {
+    items.push({
+      kind: 'message',
+      threadId: thread.id,
+      message: zh ? '請依最新的週五補充筆記更新摘要內容。' : 'Please update the summary with Friday’s addendum notes.',
+      reason: zh ? '這個任務目前閒置，傳訊可立即推進。' : 'The summary task is idle and can proceed right away.',
     });
   }
   const card = project.cards.find((c) => c.status === 'done');

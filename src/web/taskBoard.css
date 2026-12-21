@@ -2100,6 +2100,23 @@ a.task-badge span {
   border-top: 1px solid var(--border);
 }
 
+.project-adjustment-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.project-adjustment-head .project-adjustment-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.project-adjustment-tools {
+  display: flex;
+  flex: none;
+  margin-block: -2.375px;
+}
+
 .project-adjustment-pick {
   display: flex;
   align-items: baseline;
@@ -2142,11 +2159,50 @@ a.task-badge span {
   margin-inline-end: 4px;
 }
 
+.project-adjustment-editor-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.project-adjustment-editor-meta {
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.project-adjustment-editor-meta span {
+  margin-inline-end: 4px;
+}
+
+.project-adjustment-note {
+  margin: 0;
+  text-align: end;
+}
+
+.project-adjustment-form .primary.small-button {
+  border: 1px solid transparent;
+}
+
 @media (pointer: coarse), (max-width: 600px) {
+  .project-adjustment-head {
+    align-items: center;
+  }
+
   .project-adjustment-toggle,
   .project-adjustments :is(button, input:not([type='checkbox']), summary),
-  .project-adjustment-pick {
+  .project-adjustment-pick,
+  .project-adjustment-form .task-depends-option {
     min-height: 44px;
+  }
+
+  .project-adjustment-tools {
+    margin-block: 0;
+  }
+
+  .project-adjustment-tools .icon-button {
+    width: 44px;
+    height: 44px;
   }
 
   .project-adjustment-pick {

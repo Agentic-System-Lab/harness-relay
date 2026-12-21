@@ -668,6 +668,17 @@ export const api = {
     }),
   applyProjectAdjustments: (id: string, version: string, ids: string[]) =>
     request<{ ids: string[] }>('POST', `/api/groups/${encodeURIComponent(id)}/task/adjustments/apply`, { version, ids }),
+  /** Edits one proposed project adjustment (`add`, `purpose`, or `message`) on the `version` the page shows. */
+  editProjectAdjustment: (
+    id: string,
+    itemId: string,
+    version: string,
+    edit: { title?: string; purpose?: string; message?: string; dependsOn?: string[]; renameMentions?: boolean },
+  ) =>
+    request<TaskBoard>('PUT', `/api/groups/${encodeURIComponent(id)}/task/adjustments/${encodeURIComponent(itemId)}`, {
+      version,
+      ...edit,
+    }),
   discardProjectAdjustments: (id: string, version: string) =>
     request<{ ok: true }>('DELETE', `/api/groups/${encodeURIComponent(id)}/task/adjustments?version=${encodeURIComponent(version)}`),
   addTaskCard: (id: string, card: { title: string; notes?: string; status?: TaskCardStatus; threadId?: string | null }) =>

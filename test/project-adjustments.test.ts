@@ -23,10 +23,12 @@ import {
   ADJUSTMENT_COOLDOWN,
   ADJUSTMENT_FILES_BRIEFING,
   adjustmentContext,
+  adjustmentEditable,
   adjustmentPrompt,
   adjustmentTarget,
   bidirectionalTaskLinks,
   decideAdjustments,
+  editAdjustmentItem,
 } from '../src/server/projectAdjustments';
 import { projectRoot } from '../src/server/projectFolders';
 import { PROJECT_FILES_PLAN_BRIEFING, THREAD_EXCERPT_LIMITS } from '../src/server/projectPlan';
@@ -1148,5 +1150,190 @@ describe('adjusting an ongoing project', () => {
     await finish(b.id);
     await orchestrator.adjustments.settled();
     expect(calls.some((c) => c.name === 'drafter')).toBe(false);
+  });
+
+  it('edits proposed add, purpose, and message adjustments by hand, updates mentions and dependencies, and refuses stale or invalid edits', async () => {
+    const { chat, card } = setup();
+    const second = conversation({ mode: 'relay', permission: 'read-only' });
+    second.title = 'Review API';
+    store.saveMeta(second);
+    store.moveToGroup(second.id, 'g');
+    const discovery = conversation({ mode: 'relay', permission: 'read-only' });
+    discovery.title = 'Clarify scope';
+    store.saveMeta(discovery);
+    store.moveToGroup(discovery.id, 'g');
+    store.setTaskRole(discovery.id, 'discovery');
+
+    const plan = await review([
+      {
+        kind: 'add',
+        title: 'API',
+        purpose: 'Build API',
+        message: 'Implement API.',
+        dependsOn: [chat.title],
+        reason: 'New backend task',
+      },
+      {
+        kind: 'add',
+        title: 'API docs',
+        purpose: 'Document API',
+        message: 'Wait for API, then write API docs.',
+        dependsOn: ['API'],
+        reason: 'Docs follow backend',
+      },
+      { kind: 'purpose', threadId: chat.id, purpose: 'Coordinate API rollout', reason: 'Updated remit' },
+      { kind: 'message', threadId: chat.id, message: 'Check API status', reason: 'Nudge stalled task' },
+      { kind: 'reopen', cardId: card.id, reason: 'Needs verification' },
+    ]);
+    const [addA, addB, purp, msg, reopen] = plan.items!;
+    expect(adjustmentEditable(plan, plan.version)).toBe(true);
+    expect(adjustmentEditable(plan, 'wrong')).toBe(false);
+    expect(adjustmentEditable({ ...plan, state: 'applying' }, plan.version)).toBe(false);
+    expect(adjustmentEditable({ ...plan, retryIds: [addA!.id] }, plan.version)).toBe(false);
+
+    // Edit `add` item: rename title, change purpose (including optional empty), update message, switch dependency to `second`, and propagate mentions.
+    orchestrator.adjustments.edit('g', plan.version, addA!.id, {
+      title: 'Backend',
+      purpose: '',
+      message: 'Build the backend service.',
+      dependsOn: [second.title],
+      renameMentions: true,
+    });
+    const afterAdd = store.taskBoard('g')!.adjustmentPlan!;
+    expect(afterAdd.version).not.toBe(plan.version);
+    expect(afterAdd.at).toBe(plan.at);
+    expect(afterAdd.items!.map((i) => i.id)).toEqual(plan.items!.map((i) => i.id));
+    expect(afterAdd.items![0]).toMatchObject({
+      title: 'Backend',
+      purpose: '',
+      message: 'Build the backend service.',
+      dependsOn: [second.title],
+    });
+    // Dependent `add` updated both dependsOn and mentions (without touching "API docs"), and `purpose`/`message` mentions followed too.
+    expect(afterAdd.items![1]).toMatchObject({
+      title: 'API docs',
+      purpose: 'Document Backend',
+      message: 'Wait for Backend, then write API docs.',
+      dependsOn: ['Backend'],
+    });
+    expect(afterAdd.items![2]).toMatchObject({ purpose: 'Coordinate Backend rollout' });
+    expect(afterAdd.items![3]).toMatchObject({ message: 'Check Backend status' });
+
+    // Stale version is refused after rotation.
+    expect(() => orchestrator.adjustments.edit('g', plan.version, purp!.id, { purpose: 'Stale edit' })).toThrow(
+      expect.objectContaining({ status: 409, code: 'adjustment-plan-changed' }),
+    );
+
+    // Edit `purpose` and `message` items manually.
+    orchestrator.adjustments.edit('g', afterAdd.version, purp!.id, { purpose: 'Own final release sign-off' });
+    const afterPurpose = store.taskBoard('g')!.adjustmentPlan!;
+    orchestrator.adjustments.edit('g', afterPurpose.version, msg!.id, { message: 'Please publish the release notes now.' });
+    const afterMsg = store.taskBoard('g')!.adjustmentPlan!;
+
+    // Invalid edits: reopen item, unknown item, duplicate title in plan, duplicate title in project, discovery dep, cycle.
+    expect(() => orchestrator.adjustments.edit('g', afterMsg.version, reopen!.id, { title: 'Nope' })).toThrow(
+      expect.objectContaining({ status: 400 }),
+    );
+    expect(() => orchestrator.adjustments.edit('g', afterMsg.version, 'missing', { purpose: 'Nope' })).toThrow(
+      expect.objectContaining({ status: 400 }),
+    );
+    expect(() =>
+      orchestrator.adjustments.edit('g', afterMsg.version, addA!.id, {
+        title: 'API docs',
+        purpose: '',
+        message: 'Conflict',
+        dependsOn: [],
+      }),
+    ).toThrow(expect.objectContaining({ status: 409 }));
+    expect(() =>
+      orchestrator.adjustments.edit('g', afterMsg.version, addA!.id, {
+        title: second.title,
+        purpose: '',
+        message: 'Conflict with project',
+        dependsOn: [],
+      }),
+    ).toThrow(expect.objectContaining({ status: 409 }));
+    expect(() =>
+      orchestrator.adjustments.edit('g', afterMsg.version, addA!.id, {
+        title: 'Backend',
+        purpose: '',
+        message: 'Bad dep',
+        dependsOn: [discovery.title],
+      }),
+    ).toThrow(expect.objectContaining({ status: 400 }));
+    expect(() =>
+      orchestrator.adjustments.edit('g', afterMsg.version, addA!.id, {
+        title: 'Backend',
+        purpose: '',
+        message: 'Cycle',
+        dependsOn: ['API docs'],
+      }),
+    ).toThrow(expect.objectContaining({ status: 400 }));
+
+    // Pure helper rejects mention expansion that would exceed limits rather than truncating.
+    const longRes = editAdjustmentItem(
+      [
+        afterMsg.items![0]!,
+        {
+          id: 'm-long',
+          kind: 'message',
+          threadId: chat.id,
+          title: chat.title,
+          message: `${'a'.repeat(3992)} Backend`,
+          reason: 'Long',
+        },
+      ],
+      addA!.id,
+      { title: 'Very long backend replacement title', purpose: '', message: 'Build it.', dependsOn: [], renameMentions: true },
+      store.adjustmentBoard('g')!,
+    );
+    expect(longRes).toEqual({ tooLong: chat.title });
+
+    // Apply the edited items: new task uses edited title, message, and updated dependency (`second`); purpose & message use edited values.
+    const created = await orchestrator.adjustments.apply('g', afterMsg.version, [addA!.id, purp!.id, msg!.id]);
+    expect(created).toHaveLength(1);
+    const createdThread = store.taskThreads('g').find((th) => th.id === created[0]);
+    expect(createdThread).toMatchObject({ title: 'Backend', dependsOn: [second.id] });
+    expect(createdThread?.purpose).toBeUndefined();
+    expect(store.taskThreads('g').find((th) => th.id === chat.id)?.purpose).toBe('Own final release sign-off');
+    expect(store.taskMessages('g').some((m) => m.text === 'Please publish the release notes now.')).toBe(true);
+    await finish(chat.id);
+    // Because Backend now depends on `second` (which hasn't finished), its edited opening message is held until `second` finishes.
+    expect(store.taskOpening(created[0]!)?.message).toBe('Build the backend service.');
+  });
+
+  it('refuses editing an adjustment whose target changed since the review (never launders stale proposals)', async () => {
+    const { chat, items } = setup();
+    const plan = await review([items[0]!, items[2]!]);
+    const [purp, add] = plan.items!;
+    // Modify the thread's purpose on the board: `purp` is now stale, `add` is unaffected.
+    store.setTaskPurpose(chat.id, 'Someone else updated this', 'user');
+    expect(() => orchestrator.adjustments.edit('g', plan.version, purp!.id, { purpose: 'Try to edit stale' })).toThrow(
+      expect.objectContaining({ status: 409, code: 'adjustment-target-changed' }),
+    );
+    // Unaffected `add` item can still be edited cleanly.
+    orchestrator.adjustments.edit('g', plan.version, add!.id, {
+      title: 'Repair importer v2',
+      purpose: 'Own it',
+      message: 'Fix importer.',
+      dependsOn: [],
+    });
+    const next = store.taskBoard('g')!.adjustmentPlan!;
+    expect(next.items![1]).toMatchObject({ title: 'Repair importer v2' });
+    // Even after editing `add`, the stale `purp` item is still rejected when applying!
+    await expect(orchestrator.adjustments.apply('g', next.version, [purp!.id])).rejects.toMatchObject({
+      status: 409,
+      code: 'adjustment-target-changed',
+    });
+    // Changing the project goal invalidates editing `add` too.
+    store.setTaskGoal('g', 'Completely different goal');
+    expect(() =>
+      orchestrator.adjustments.edit('g', next.version, add!.id, {
+        title: 'Repair importer v3',
+        purpose: 'Own it',
+        message: 'Fix importer.',
+        dependsOn: [],
+      }),
+    ).toThrow(expect.objectContaining({ status: 409, code: 'adjustment-target-changed' }));
   });
 });

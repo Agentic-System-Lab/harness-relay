@@ -670,7 +670,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 </a>
               </div>
             </div>
-            <ProjectAdjustments id={id} visible={reviewOpen} plan={board.adjustmentPlan} reload={load} />
+            <ProjectAdjustments id={id} visible={reviewOpen} plan={board.adjustmentPlan} threads={board.threads} reload={load} />
             {threads.length > 0 && (
               <div className="segmented task-views" role="radiogroup" aria-label={k.views}>
                 {(['map', 'list'] as const).map((v) => (

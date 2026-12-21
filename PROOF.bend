@@ -451,6 +451,52 @@ def Laws.plan_with_reserved_chats_is_never_edited(version, proposed):
 def Laws.current_proposed_plan_is_edited():
   {==}
 
+def Laws.stale_adjustment_version_is_never_edited(proposed, reserved, editable_kind, target_current):
+  {==}
+
+def Laws.adjustment_not_proposed_is_never_edited(version, reserved, editable_kind, target_current):
+  match version:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.reserved_adjustment_is_never_edited(version, proposed, editable_kind, target_current):
+  match version proposed:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.non_editable_adjustment_kind_is_never_edited(version, proposed, reserved, target_current):
+  match version proposed reserved:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+
+def Laws.stale_adjustment_target_is_never_edited(version, proposed, reserved, editable_kind):
+  match version proposed reserved editable_kind:
+    case False{} _ _ _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case True{} True{} True{} _:
+      {==}
+    case True{} True{} False{} False{}:
+      {==}
+    case True{} True{} False{} True{}:
+      {==}
+
+def Laws.current_editable_adjustment_is_edited():
+  {==}
+
 def Laws.manual_processing_never_answers_a_pending_decision(member, unread, idle):
   {==}
 

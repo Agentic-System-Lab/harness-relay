@@ -1088,6 +1088,23 @@ export const en: Messages = {
           ? 'The lead member suggested 1 task adjustment for your review.'
           : `The lead member suggested ${count} task adjustments for your review.`,
       pendingItem: (action, title) => `${action} “${title}”`,
+      edit: (title) => `Edit “${title}”`,
+      titleLabel: 'Title',
+      purposeLabel: 'Proposed purpose',
+      messageLabel: 'Message to send',
+      titleInPlan: (title) => `Another suggested task is already called “${title}”. Choose another title.`,
+      titleInProject: (title) => `A task called “${title}” already exists in the project. Choose another title.`,
+      renameMentions: (count, oldTitle) =>
+        count === 1
+          ? `1 other suggestion mentions “${oldTitle}” — update it too`
+          : `${count} other suggestions mention “${oldTitle}” — update them too`,
+      mentionTooLong: (title) =>
+        `Replacing the old title in “${title}” would exceed its length limit. Uncheck updating mentions above, or shorten “${title}” first.`,
+      finishEditing: 'Save or cancel the suggestion you are editing before applying.',
+      updatedWhileEditing:
+        'This suggestion changed while you were editing it: fields you hadn’t changed now show the new content, and yours are kept.',
+      saveAgain: 'The suggestions were just updated; this one didn’t change. Save again.',
+      editLost: 'While you were editing, the suggestions were replaced, applied or dismissed, so your unsaved changes weren’t kept.',
     },
     goalPlaceholder:
       'e.g. Review the meeting notes in the folder and send a one-page summary of decisions to the team every Friday at 17:00',
