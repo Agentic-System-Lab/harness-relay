@@ -101,6 +101,9 @@ export function TaskMap({ name, threads, board, seen, renderTask }: Props) {
   const [hovered, setHovered] = useState<string | null>(null);
   // A task that left the project (or was deleted) is no longer selected.
   const chosen = selected && byId.has(selected) ? selected : null;
+  useEffect(() => {
+    if (selected && !chosen) setSelected(null);
+  }, [selected, chosen]);
   // While the details drawer is open, the selected task always drives the map highlight behind the scrim.
   const focus = chosen ?? (hovered && byId.has(hovered) ? hovered : null);
   const near = focus ? new Set([focus, ...relations.flatMap((r) => (r.from === focus ? [r.to] : r.to === focus ? [r.from] : []))]) : null;

@@ -1231,6 +1231,17 @@ function ThreadRow({
             e.preventDefault();
             void save();
           }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              e.preventDefault();
+              e.stopPropagation();
+              e.nativeEvent.stopPropagation();
+              if (!busy) {
+                setEditing(false);
+                more.current?.focus();
+              }
+            }
+          }}
         >
           <input
             autoFocus
@@ -1241,15 +1252,6 @@ function ThreadRow({
             enterKeyHint="done"
             disabled={busy}
             onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-                e.preventDefault();
-                e.stopPropagation();
-                e.nativeEvent.stopPropagation();
-                setEditing(false);
-                more.current?.focus();
-              }
-            }}
           />
           <button type="submit" className="primary small-button" disabled={busy}>
             {t.common.save}

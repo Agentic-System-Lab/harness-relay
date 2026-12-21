@@ -1450,10 +1450,11 @@ test.describe('projects', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menuitem', { name: 'Edit task purpose' })).toHaveCount(0);
     await expect(details).toBeVisible();
-    // Escape inside the inline purpose editor closes only the editor, leaving the drawer open.
+    // Escape inside the inline purpose editor (even from its Save button) closes only the editor, leaving the drawer open.
     await details.getByRole('button', { name: 'More for "Plan"' }).click();
     await page.getByRole('menuitem', { name: 'Edit task purpose' }).click();
     await expect(details.getByRole('textbox', { name: 'Edit what "Plan" handles' })).toBeFocused();
+    await details.getByRole('button', { name: 'Save' }).focus();
     await page.keyboard.press('Escape');
     await expect(details.getByRole('textbox', { name: 'Edit what "Plan" handles' })).toHaveCount(0);
     await expect(details).toBeVisible();
@@ -1488,6 +1489,14 @@ test.describe('projects', () => {
     await page.mouse.click(24, 200);
     await expect(details).toHaveCount(0);
     await expect(mapNode(page, 'Plan')).toHaveAttribute('aria-pressed', 'false');
+    // Unlinked tasks under "Not connected yet" also open the details drawer and restore focus on Escape.
+    await mapNode(page, 'Notes').click();
+    await expect(details).toBeVisible();
+    await expect(details.getByRole('link', { name: 'Notes', exact: true })).toBeVisible();
+    await expect(details).toContainText('Not connected to another task yet.');
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
+    await expect(mapNode(page, 'Notes')).toBeFocused();
     // The mouse on a task while the drawer is closed shows its lines too, until it leaves.
     await mapNode(page, 'Plan').hover();
     await expect(map.locator('.task-map-line.on')).toHaveCount(2);
@@ -1709,6 +1718,31 @@ test.describe('projects', () => {
     // On a shorter screen (a phone on its side, a small window), the box is 60% of its height.
     await page.setViewportSize({ width: 1280, height: 600 });
     await expect.poll(() => view.evaluate((el) => el.clientHeight)).toBe(360);
+    // When task details overflow vertically, the drawer body scrolls cleanly with its header pinned (desktop & phone).
+    for (const [width, height] of [
+      [1280, 420],
+      [390, 420],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await mapNode(page, 'Plan').click();
+      await expect(details).toBeVisible();
+      const scrollState = await details.evaluate((el) => {
+        const head = el.querySelector<HTMLElement>('.task-map-drawer-head')!;
+        const body = el.querySelector<HTMLElement>('.task-map-drawer-body')!;
+        const headTopBefore = head.getBoundingClientRect().top;
+        body.scrollTop = body.scrollHeight;
+        return {
+          overflowY: body.scrollHeight - body.clientHeight,
+          scrolledTo: body.scrollTop,
+          headShift: Math.abs(head.getBoundingClientRect().top - headTopBefore),
+        };
+      });
+      expect(scrollState.overflowY, `${width}x${height}`).toBeGreaterThan(0);
+      expect(scrollState.scrolledTo, `${width}x${height}`).toBeGreaterThan(0);
+      expect(scrollState.headShift, `${width}x${height}`).toBeLessThanOrEqual(1);
+      await page.keyboard.press('Escape');
+      await expect(details).toHaveCount(0);
+    }
   });
 
   test('a new task can depend on tasks of the project: the map draws it at once, dotted, and its row changes it, never into a loop', async ({

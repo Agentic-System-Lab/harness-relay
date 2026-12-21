@@ -136,11 +136,11 @@ export function DependsEditor({
         });
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !busy) {
+        if (e.key === 'Escape' && !e.nativeEvent.isComposing && e.keyCode !== 229) {
           e.preventDefault();
           e.stopPropagation();
           e.nativeEvent.stopPropagation();
-          close(false);
+          if (!busy) close(false);
         }
       }}
     >
