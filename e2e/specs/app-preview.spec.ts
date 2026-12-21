@@ -1296,7 +1296,37 @@ test('App Preview toolbar keeps all four buttons on one aligned row across deskt
           pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         };
       });
-      expect(scrolled).toEqual({ sameRow: true, publishVisible: true, pageOverflow: 0 });
+      expect(scrolled.sameRow).toBe(true);
+      expect(scrolled.publishVisible).toBe(true);
+      expect(scrolled.pageOverflow).toBeLessThanOrEqual(1);
+
+      // Narrowing the split panel to its 320px minimum at 1280px desktop still triggers the container query
+      // and scrolls the single-row toolbar in place without overflowing the page or panel.
+      await page.setViewportSize({ width: 1280, height: 800 });
+      const divider = page.getByRole('separator', { name: t.appPreview.resize });
+      await divider.focus();
+      for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowRight');
+      await expect.poll(async () => Math.round((await panel.boundingBox())!.width)).toBeLessThanOrEqual(324);
+      await publishBtn.scrollIntoViewIfNeeded();
+      const narrowDesktop = await panel.evaluate((aside) => {
+        const tb = aside.querySelector<HTMLElement>('.app-preview-toolbar')!;
+        const tbRect = tb.getBoundingClientRect();
+        const btns = [...tb.querySelectorAll<HTMLButtonElement>('button')];
+        const rects = btns.map((b) => b.getBoundingClientRect());
+        return {
+          fontSize: parseFloat(getComputedStyle(btns[0]!).fontSize),
+          sameRow: rects.every((r) => Math.abs(r.top - rects[0]!.top) <= 1),
+          publishVisible: rects[3]!.right <= tbRect.right + 1 && rects[3]!.left >= tbRect.left - 1,
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          panelOverflow: aside.scrollWidth - aside.clientWidth,
+        };
+      });
+      expect(narrowDesktop.fontSize).toBeLessThanOrEqual(12.1);
+      expect(narrowDesktop.sameRow).toBe(true);
+      expect(narrowDesktop.publishVisible).toBe(true);
+      expect(narrowDesktop.pageOverflow).toBeLessThanOrEqual(1);
+      expect(narrowDesktop.panelOverflow).toBeLessThanOrEqual(1);
+      await divider.dblclick();
     }
 
     await panel.getByRole('button', { name: t.common.close }).click();

@@ -798,7 +798,17 @@
   }
 }
 
-/* 320px narrow phones: tighter typography and padding so all four Chinese actions still fit on one row. */
+/* Default 1280px split panel (~398px inner width) and 390–412px phones: extra headroom so English fits
+   without scrolling even with wider system fonts (e.g. Linux DejaVu Sans). */
+@container app-preview-head (width <= 420px) {
+  .app-preview-toolbar button {
+    padding: 4px 7px;
+    font-size: 12.5px;
+  }
+}
+
+/* 320px–360px narrow phones and minimum-width split panels: tighter typography and padding so all four
+   Chinese actions still fit on one row. */
 @container app-preview-head (width <= 350px) {
   .app-preview-toolbar {
     gap: 3px;
