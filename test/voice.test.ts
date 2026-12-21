@@ -356,7 +356,7 @@ describe('VoiceService', () => {
     expect(svc.status().job).toBeUndefined();
   });
 
-  it('needs Homebrew on macOS when no prebuilt build is configured', () => {
+  it('needs Homebrew on Intel macOS (no prebuilt build)', () => {
     const svc = service(fakeHost(dir, { platform: 'darwin', arch: 'x64' }).host);
     const s = withLang('en', () => svc.status());
     expect(s.engine).toMatchObject({ installed: false, installer: 'none', accel: 'unknown' });
