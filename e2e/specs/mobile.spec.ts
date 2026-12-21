@@ -2592,4 +2592,107 @@ test.describe('on a phone', () => {
       await expect(input).toBeChecked();
     }
   });
+
+  test('App Preview toolbar keeps all four buttons on one row with 44px touch targets and zero overflow across phone and tablet widths', async ({
+    page,
+    relay,
+  }) => {
+    const site = join(relay.workDir, 'touch-preview');
+    mkdirSync(site);
+    writeFileSync(
+      join(site, 'index.html'),
+      '<!doctype html><meta charset="utf-8"><title>Touch Preview</title><main style="font-family:system-ui;padding:24px"><h1>Touch Preview</h1></main>',
+    );
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+
+    for (const lang of ['zh-TW', 'en'] as const) {
+      const t = lang === 'en' ? en : zhTW;
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.reload();
+      await page.setViewportSize(viewport);
+
+      await page.locator('.chat-head .more-button').tap();
+      await page.locator('.chat-head-actions').getByRole('button', { name: t.chat.files, exact: true }).tap();
+      const files = page.getByRole('dialog', { name: t.chat.files });
+      await files.getByRole('button', { name: 'touch-preview', exact: true }).tap();
+      await files.getByRole('button', { name: t.appPreview.openFolder }).tap();
+
+      const panel = page.getByRole('dialog', { name: t.appPreview.title });
+      const toolbar = panel.locator('.app-preview-toolbar');
+      await expect(toolbar.getByRole('button')).toHaveText([
+        t.generativeUi.selectRegion,
+        t.appPreview.reload,
+        t.appPreview.openTab,
+        t.appPreview.publish,
+      ]);
+      await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Touch Preview');
+
+      const mustFitWithoutScroll = lang === 'zh-TW' ? [360, 390, 412, 768, 1024] : [768, 1024];
+      for (const width of [320, 360, 390, 412, 768, 1024]) {
+        await page.setViewportSize({ width, height: 800 });
+        const check = await panel.evaluate((aside) => {
+          const head = aside.querySelector<HTMLElement>('.drawer-head')!;
+          const close = head.querySelector<HTMLElement>('.relay-dialog-close')!;
+          const tb = head.querySelector<HTMLElement>('.app-preview-toolbar')!;
+          const closeRect = close.getBoundingClientRect();
+          const tbRect = tb.getBoundingClientRect();
+          const btns = [...tb.querySelectorAll<HTMLButtonElement>('button')].map((b) => {
+            const r = b.getBoundingClientRect();
+            return {
+              text: b.textContent?.trim() ?? '',
+              top: r.top,
+              bottom: r.bottom,
+              left: r.left,
+              right: r.right,
+              width: r.width,
+              height: r.height,
+            };
+          });
+          return {
+            pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            panelOverflow: aside.scrollWidth - aside.clientWidth,
+            toolbarScrollOverflow: tb.scrollWidth - tb.clientWidth,
+            toolbarRight: tbRect.right,
+            closeBottom: closeRect.bottom,
+            btns,
+          };
+        });
+
+        expect(check.pageOverflow, `${lang} ${width}px page overflow`).toBeLessThanOrEqual(1);
+        expect(check.panelOverflow, `${lang} ${width}px panel overflow`).toBeLessThanOrEqual(1);
+        expect(check.btns).toHaveLength(4);
+
+        const first = check.btns[0]!;
+        const firstMidY = (first.top + first.bottom) / 2;
+        for (let i = 0; i < check.btns.length; i++) {
+          const cur = check.btns[i]!;
+          const curMidY = (cur.top + cur.bottom) / 2;
+          expect(cur.height, `${lang} ${width}px ${cur.text} touch height`).toBeGreaterThanOrEqual(44);
+          expect(cur.width, `${lang} ${width}px ${cur.text} touch width`).toBeGreaterThanOrEqual(44);
+          expect(Math.abs(cur.top - first.top), `${lang} ${width}px ${cur.text} single row`).toBeLessThanOrEqual(1);
+          expect(Math.abs(curMidY - firstMidY), `${lang} ${width}px ${cur.text} centered`).toBeLessThanOrEqual(1);
+          // DialogClose's touch ::after extends 4px below Close; it must not overlap the toolbar buttons.
+          expect(cur.top, `${lang} ${width}px ${cur.text} clears Close touch reach`).toBeGreaterThanOrEqual(check.closeBottom + 4 - 0.5);
+          if (i > 0) {
+            expect(check.btns[i - 1]!.right, `${lang} ${width}px no overlap`).toBeLessThan(cur.left);
+          }
+        }
+
+        if (mustFitWithoutScroll.includes(width)) {
+          expect(check.toolbarScrollOverflow, `${lang} ${width}px fits without scroll`).toBeLessThanOrEqual(1);
+          expect(check.btns[3]!.right, `${lang} ${width}px Publish visible`).toBeLessThanOrEqual(check.toolbarRight + 1);
+        }
+      }
+
+      // Tapping Point & ask on phone toggles annotation mode cleanly.
+      await page.setViewportSize({ width: 390, height: 844 });
+      const selectBtn = toolbar.getByRole('button', { name: t.generativeUi.selectRegion });
+      await selectBtn.tap();
+      await expect(selectBtn).toHaveAttribute('aria-pressed', 'true');
+      await selectBtn.tap();
+      await expect(selectBtn).toHaveAttribute('aria-pressed', 'false');
+
+      await panel.getByRole('button', { name: t.common.close }).tap();
+    }
+  });
 });
