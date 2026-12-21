@@ -122,6 +122,36 @@ test.describe("voice input's install", () => {
     await expect(page.locator('.voice-job [aria-current]')).toHaveCount(0);
     await expect(page.locator('.voice-progress')).toHaveCount(0);
   });
+
+  test('describes a prebuilt macOS Metal engine as Metal GPU in Settings and the setup dialog', async ({ page, relay }) => {
+    await page.route('**/api/voice', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const res = await fetchAgain(() => route.fetch());
+      const status = (await res.json()) as VoiceStatus;
+      await route.fulfill({
+        response: res,
+        json: {
+          ...status,
+          ready: false,
+          mode: 'local',
+          engine: { installed: false, installer: 'download', downloadSize: 2 * MB, accel: 'metal' },
+        },
+      });
+    });
+    await page.goto(`${relay.base}/#/settings/voice`);
+    const engineRow = page.locator('#settings-voice .voice-row').filter({ hasText: en.voice.engine });
+    await expect(engineRow).toContainText('prebuilt macOS whisper.cpp build from GitHub');
+    await expect(engineRow).toContainText('Metal GPU');
+    await expect(engineRow).not.toContainText('brew install');
+
+    await page.getByRole('button', { name: 'New chat', exact: true }).click();
+    await page.locator('.first-input .mic-button').click();
+    const dialog = page.locator('.voice-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Metal GPU acceleration');
+    await expect(dialog).not.toContainText('runs on the CPU');
+    await expect(dialog).not.toContainText('Homebrew');
+  });
 });
 
 test('leaving New chat releases a microphone granted after navigation', async ({ page }) => {

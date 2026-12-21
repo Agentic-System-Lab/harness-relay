@@ -7417,9 +7417,9 @@ export interface VoiceEngineInfo {
   installerNote?: string;
   /** Why the engine set in Settings cannot be used (its path does not exist). */
   problem?: string;
-  /** Bytes downloaded to install the engine (the prebuilt Linux and Windows builds). */
+  /** Bytes downloaded to install the engine (when `installer` is `'download'`). */
   downloadSize?: number;
-  /** Metal (GPU) on macOS; the prebuilt Linux and Windows engines run on the CPU. */
+  /** Metal (GPU) on Apple silicon; CPU for CPU-only prebuilt engines. */
   accel: 'metal' | 'cpu' | 'unknown';
 }
 

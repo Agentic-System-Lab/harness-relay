@@ -229,7 +229,9 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
                 <span className="muted small">
                   {engine.installer === 'homebrew'
                     ? t.voice.engineMissingHomebrew
-                    : t.voice.engineMissingDownload(formatBytes(engine.downloadSize ?? 0))}
+                    : engine.accel === 'metal'
+                      ? t.voice.engineMissingDownloadMetal(formatBytes(engine.downloadSize ?? 0))
+                      : t.voice.engineMissingDownload(formatBytes(engine.downloadSize ?? 0))}
                 </span>
               )}
             </div>

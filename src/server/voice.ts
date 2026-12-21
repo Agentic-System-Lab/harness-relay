@@ -41,8 +41,9 @@ import { expandPath } from './validate';
  * Voice input: speech is turned into text on this computer by whisper.cpp (`whisper-server`).
  *
  * Nothing is installed until the user asks for it. An install is a background job: the engine
- * (Homebrew on macOS, the official prebuilt build on Linux and Windows), then the model, then a
- * check that the engine starts with it. Every download is pinned and checked by SHA-256.
+ * (a pinned prebuilt archive on Linux, Windows and macOS when configured, with Homebrew fallback
+ * on macOS), then the model, then a check that the engine starts with it. Every download is pinned
+ * and checked by SHA-256.
  *
  * The engine runs as a child process started on first use and stopped after a while without use.
  * It listens on 127.0.0.1 on a random port under a random path prefix, so other pages in the
@@ -119,16 +120,24 @@ export function modelUrl(id: VoiceModelId, base?: string): string {
   return m.downloadUrl ?? `${base ?? MODEL_BASE_URL}/${m.file}`;
 }
 
-/** The official prebuilt engines of one whisper.cpp release (v1.9.5), per `<platform>-<arch>`. */
+/** The prebuilt engines of one whisper.cpp release (v1.9.5), per `<platform>-<arch>`. */
 export const ENGINE_TAG = 'b5454';
+/** Where macOS prebuilt engines built by `.github/workflows/whisper-macos.yml` are hosted unless `RELAY_VOICE_ENGINE_BASE_URL` overrides it. */
+export const MACOS_ENGINE_BASE_URL = `https://github.com/Agentic-System-Lab/harness-relay/releases/download/whisper-${ENGINE_TAG}`;
 export interface EngineBuild {
   asset: string;
   size: number;
   sha256: string;
   /** `whisper-server` inside the archive. */
   server: string;
+  /** Explicit pinned download URL when hosted outside `ggml-org/whisper.cpp` (overridden by `RELAY_VOICE_ENGINE_BASE_URL`). */
+  downloadUrl?: string;
+  /** Accelerator used by this prebuilt engine (defaults to `'cpu'`). */
+  accel?: 'metal' | 'cpu';
 }
 export const ENGINE_BUILDS: Record<string, EngineBuild> = {
+  // Add 'darwin-arm64' here once `.github/workflows/whisper-macos.yml` (publish=true) has published
+  // `whisper-${ENGINE_TAG}` with its real byte size and SHA-256 (`downloadUrl: \`${MACOS_ENGINE_BASE_URL}/whisper-bin-macos-arm64.tar.gz\``, `accel: 'metal'`).
   'linux-x64': {
     asset: 'whisper-bin-ubuntu-x64.tar.gz',
     size: 10_364_195,
@@ -158,9 +167,21 @@ export const ENGINE_BUILDS: Record<string, EngineBuild> = {
 /** Where the engines come from unless `RELAY_VOICE_ENGINE_BASE_URL` names another folder holding them. */
 export const ENGINE_BASE_URL = `https://github.com/ggml-org/whisper.cpp/releases/download/${ENGINE_TAG}`;
 
-/** An engine's address: in `base`, a folder holding the release's archives (each checked by its size and SHA-256 all the same). */
-export function engineUrl(b: EngineBuild, base = ENGINE_BASE_URL): string {
-  return `${base}/${b.asset}`;
+/** An engine's address: in `base` (custom mirror) when given, else its pinned download URL (or `ENGINE_BASE_URL`). */
+export function engineUrl(b: EngineBuild, base?: string): string {
+  if (base !== undefined && base !== ENGINE_BASE_URL) return `${base}/${b.asset}`;
+  return b.downloadUrl ?? `${base ?? ENGINE_BASE_URL}/${b.asset}`;
+}
+
+/**
+ * Decides how Harness Relay installs whisper.cpp on a platform/arch.
+ * Prebuilt archives always take precedence (zero-prerequisite on every OS, including macOS once
+ * published); macOS falls back to Homebrew when no prebuilt build is configured yet.
+ */
+export function selectEngineInstaller(platform: string, hasPrebuilt: boolean, hasHomebrew: boolean): VoiceEngineInfo['installer'] {
+  if (hasPrebuilt) return 'download';
+  if (platform === 'darwin' && hasHomebrew) return 'homebrew';
+  return 'none';
 }
 
 /** Where the engine Harness Relay downloads ends up (`dir` is the voice data folder). */
@@ -559,26 +580,29 @@ export class VoiceService {
 
   private installer(): Installer {
     const { platform, arch, env } = this.host;
-    if (platform === 'darwin') {
-      const brew = findOnPath('brew', env, platform, this.host.brewDirs);
-      return brew ? { kind: 'homebrew', brew } : { kind: 'none', note: () => t().voiceNeedsHomebrew };
-    }
     const build = ENGINE_BUILDS[`${platform}-${arch}`];
-    return build ? { kind: 'download', build } : { kind: 'none', note: () => t().voiceNoBuild(`${platform}-${arch}`) };
+    const brew = platform === 'darwin' ? findOnPath('brew', env, platform, this.host.brewDirs) : undefined;
+    const kind = selectEngineInstaller(platform, Boolean(build), Boolean(brew));
+    if (kind === 'download') return { kind: 'download', build: build! };
+    if (kind === 'homebrew') return { kind: 'homebrew', brew: brew! };
+    if (platform === 'darwin') return { kind: 'none', note: () => t().voiceNeedsHomebrew };
+    return { kind: 'none', note: () => t().voiceNoBuild(`${platform}-${arch}`) };
   }
 
   /** The engine this computer would use: the path set in Settings, the one downloaded here, or one on PATH. */
   engine(): VoiceEngineInfo {
     const { platform, arch, env } = this.host;
     const installer = this.installer();
-    // Homebrew's build uses Metal; it is the GPU only on Apple silicon.
-    const accel: VoiceEngineInfo['accel'] = platform === 'darwin' && arch === 'arm64' ? 'metal' : 'unknown';
+    // Prebuilt engines declare their own accelerator ('metal' on Apple silicon, 'cpu' elsewhere);
+    // Homebrew and system builds on Apple silicon use Metal.
+    const systemAccel: VoiceEngineInfo['accel'] = platform === 'darwin' && arch === 'arm64' ? 'metal' : 'unknown';
+    const defaultAccel: VoiceEngineInfo['accel'] = installer.kind === 'download' ? (installer.build.accel ?? 'cpu') : systemAccel;
     const base: VoiceEngineInfo = {
       installed: false,
       installer: installer.kind,
       installerNote: installer.kind === 'none' ? installer.note() : undefined,
       downloadSize: installer.kind === 'download' ? installer.build.size : undefined,
-      accel,
+      accel: defaultAccel,
     };
     const custom = this.settings.voice.bin;
     if (custom) {
@@ -587,10 +611,15 @@ export class VoiceService {
           ? expandPath(custom)
           : undefined
         : findOnPath(custom, env, platform);
-      return path ? { ...base, installed: true, path, source: 'custom' } : { ...base, problem: t().voiceBinNotFound(custom) };
+      return path
+        ? { ...base, installed: true, path, source: 'custom', accel: systemAccel }
+        : { ...base, problem: t().voiceBinNotFound(custom) };
     }
+    const relayBuild = ENGINE_BUILDS[`${platform}-${arch}`];
     const relay = relayEnginePath(this.host.dir, platform, arch);
-    if (relay && fileExists(relay)) return { ...base, installed: true, path: relay, source: 'relay', version: ENGINE_TAG, accel: 'cpu' };
+    if (relay && relayBuild && fileExists(relay)) {
+      return { ...base, installed: true, path: relay, source: 'relay', version: ENGINE_TAG, accel: relayBuild.accel ?? 'cpu' };
+    }
     const found = findOnPath('whisper-server', env, platform, platform === 'win32' ? [] : this.host.brewDirs);
     if (!found) return base;
     let real = found;
@@ -600,7 +629,7 @@ export class VoiceService {
       /* keep the link */
     }
     const cellar = /\/Cellar\/[^/]+\/([^/]+)\//.exec(real);
-    return { ...base, installed: true, path: found, source: cellar ? 'homebrew' : 'path', version: cellar?.[1] };
+    return { ...base, installed: true, path: found, source: cellar ? 'homebrew' : 'path', version: cellar?.[1], accel: systemAccel };
   }
 
   /** Available cloud speech connections (OpenAI + custom OpenAI-compatible endpoints) and readiness. */

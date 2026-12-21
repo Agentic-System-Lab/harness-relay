@@ -1349,7 +1349,7 @@ sequenceDiagram
 
   | Step | macOS | Linux (x64, arm64) | Windows (x64, arm64) |
   | --- | --- | --- | --- |
-  | Engine | `brew install whisper-cpp` (Metal GPU; needs Homebrew) | official prebuilt build of the pinned release (CPU), unpacked with `tar` into `data/voice/engine/<tag>/` | the same (`tar` reads the `.zip` on Windows 10 and later) |
+  | Engine | Pinned static Metal GPU build (`darwin-arm64`, built by `.github/workflows/whisper-macos.yml` and published to non-latest release tag `whisper-<tag>`, unpacked into `data/voice/engine/<tag>/`) when configured in `ENGINE_BUILDS`; otherwise falls back to `brew install whisper-cpp` (Metal GPU; needs Homebrew). Installer selection is modeled and proved in `bend/features.bend` (`voice_engine_installer`) | official prebuilt build of the pinned release (CPU), unpacked with `tar` into `data/voice/engine/<tag>/` | the same (`tar` reads the `.zip` on Windows 10 and later) |
   | Model | `ggml-<model>.bin` from Hugging Face, pinned to one commit, into `data/voice/models/` | same | same |
   | Check | `whisper-server --help`, then start it with the model | same | same |
 

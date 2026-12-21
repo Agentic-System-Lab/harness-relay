@@ -205,7 +205,7 @@ import {
   MEETING_SUMMARY_TEMPLATES,
 } from '../src/shared/meeting';
 import { MeetingService } from '../src/server/meetings';
-import { resolveCloudApi, VoiceService } from '../src/server/voice';
+import { ENGINE_BUILDS, MACOS_ENGINE_BASE_URL, resolveCloudApi, selectEngineInstaller, VoiceService } from '../src/server/voice';
 import { uiSpecAsks, validateUiAnswer } from '../src/shared/ui';
 import { parseWidgetBridgeMessage } from '../src/web/widget';
 import {
@@ -2809,6 +2809,66 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const [tsApi, bendApi, model, baseUrl, mmHost, mmModel] of apiCases) {
         const expected = resolveCloudApi(tsApi, model, baseUrl) === 'chat-audio' ? 'ResolvedChatAudio' : 'ResolvedTranscriptions';
         expect((featMod.resolve_cloud_api!({ $: bendApi }, mmHost, mmModel) as { $: string }).$).toBe(expected);
+      }
+
+      // Voice local engine installer decision: Bend model vs. selectEngineInstaller and real VoiceService
+      const installerTag: Record<string, string> = {
+        download: 'VoiceInstDownload',
+        homebrew: 'VoiceInstHomebrew',
+        none: 'VoiceInstNone',
+      };
+      for (const [plat, bendPlat] of [
+        ['darwin', 'VoiceMac'],
+        ['linux', 'VoiceOtherOs'],
+        ['win32', 'VoiceOtherOs'],
+      ] as const) {
+        for (const hasPrebuilt of [false, true]) {
+          for (const hasHomebrew of [false, true]) {
+            const tsInstaller = selectEngineInstaller(plat, hasPrebuilt, hasHomebrew);
+            const bendInstaller = (featMod.voice_engine_installer!({ $: bendPlat }, hasPrebuilt, hasHomebrew) as { $: string }).$;
+            expect(bendInstaller).toBe(installerTag[tsInstaller]);
+          }
+        }
+      }
+      const prevMacBuild = ENGINE_BUILDS['darwin-arm64'];
+      const vDir = mkdtempSync(join(tmpdir(), 'relay-bend-voice-'));
+      try {
+        mkdirSync(join(vDir, 'bin'), { recursive: true });
+        for (const hasPrebuilt of [false, true]) {
+          if (hasPrebuilt) {
+            ENGINE_BUILDS['darwin-arm64'] = {
+              asset: 'whisper-bin-macos-arm64.tar.gz',
+              size: 100,
+              sha256: 'a'.repeat(64),
+              server: 'whisper-bin-macos-arm64/whisper-server',
+              downloadUrl: `${MACOS_ENGINE_BASE_URL}/whisper-bin-macos-arm64.tar.gz`,
+              accel: 'metal',
+            };
+          } else {
+            delete ENGINE_BUILDS['darwin-arm64'];
+          }
+          for (const hasHomebrew of [false, true]) {
+            const brewDir = join(vDir, hasHomebrew ? 'with-brew' : 'no-brew');
+            mkdirSync(brewDir, { recursive: true });
+            if (hasHomebrew) writeFileSync(join(brewDir, 'brew'), '');
+            const macVoice = new VoiceService(settings, {
+              platform: 'darwin',
+              arch: 'arm64',
+              env: { PATH: '' },
+              dir: join(vDir, 'data'),
+              publicDir: join(vDir, 'public'),
+              brewDirs: hasHomebrew ? [brewDir] : [],
+            });
+            const actual = macVoice.status().engine.installer;
+            const bendVal = (featMod.voice_engine_installer!({ $: 'VoiceMac' }, hasPrebuilt, hasHomebrew) as { $: string }).$;
+            expect(bendVal).toBe(installerTag[actual]);
+            macVoice.shutdown();
+          }
+        }
+      } finally {
+        if (prevMacBuild) ENGINE_BUILDS['darwin-arm64'] = prevMacBuild;
+        else delete ENGINE_BUILDS['darwin-arm64'];
+        rmSync(vDir, { recursive: true, force: true });
       }
     } finally {
       db.close();

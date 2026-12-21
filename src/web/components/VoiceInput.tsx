@@ -327,7 +327,9 @@ function VoiceSetupDialog({
                   ? t.voice.engineReady(engine.path ?? '')
                   : engine.installer === 'homebrew'
                     ? t.voice.engineHomebrew
-                    : t.voice.engineDownload(formatBytes(engine.downloadSize ?? 0))}
+                    : engine.accel === 'metal'
+                      ? t.voice.engineDownloadMetal(formatBytes(engine.downloadSize ?? 0))
+                      : t.voice.engineDownload(formatBytes(engine.downloadSize ?? 0))}
               </li>
               <li>{t.voice.modelLabel}</li>
             </ul>

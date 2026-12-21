@@ -1351,7 +1351,7 @@ sequenceDiagram
 
   | 步驟 | macOS | Linux（x64、arm64） | Windows（x64、arm64） |
   | --- | --- | --- | --- |
-  | 引擎 | `brew install whisper-cpp`（Metal GPU；需要 Homebrew） | 固定版本的官方預先編譯版（CPU），用 `tar` 解壓到 `data/voice/engine/<tag>/` | 同左（Windows 10 以後的 `tar` 能讀 `.zip`） |
+  | 引擎 | 在 `ENGINE_BUILDS` 設定後優先下載固定版本的靜態 Metal GPU 預編譯版（`darwin-arm64`，由 `.github/workflows/whisper-macos.yml` 編譯並發佈到非最新版 tag `whisper-<tag>`，解壓到 `data/voice/engine/<tag>/`，不需 Homebrew）；未設定或無對應架構時退回 `brew install whisper-cpp`（Metal GPU；需要 Homebrew）。安裝方式選擇不變式已於 `bend/features.bend`（`voice_engine_installer`）形式化驗證 | 固定版本的官方預先編譯版（CPU），用 `tar` 解壓到 `data/voice/engine/<tag>/` | 同左（Windows 10 以後的 `tar` 能讀 `.zip`） |
   | 模型 | 從 Hugging Face 下載 `ggml-<model>.bin`（固定在某個 commit），放到 `data/voice/models/` | 同左 | 同左 |
   | 檢查 | `whisper-server --help`，再用該模型啟動 | 同左 | 同左 |
 

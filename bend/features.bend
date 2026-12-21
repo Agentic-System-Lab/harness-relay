@@ -328,6 +328,32 @@ def resolve_cloud_api(
     case ApiAuto{} False{} False{}:
       ResolvedTranscriptions{}
 
+type VoicePlatform is Data:
+  VoiceMac{}
+  VoiceOtherOs{}
+
+type VoiceEngineInstaller is Data:
+  VoiceInstDownload{}
+  VoiceInstHomebrew{}
+  VoiceInstNone{}
+
+def voice_engine_installer(
+  plat: VoicePlatform,
+  has_prebuilt: Bool,
+  has_homebrew: Bool
+) -> VoiceEngineInstaller:
+  match plat has_prebuilt has_homebrew:
+    case VoiceMac{} True{} _:
+      VoiceInstDownload{}
+    case VoiceMac{} False{} True{}:
+      VoiceInstHomebrew{}
+    case VoiceMac{} False{} False{}:
+      VoiceInstNone{}
+    case VoiceOtherOs{} True{} _:
+      VoiceInstDownload{}
+    case VoiceOtherOs{} False{} _:
+      VoiceInstNone{}
+
 # Labs — CodeAct / RLM tool mode (`src/server/runCode.ts`, `src/server/llmQuery.ts`, `src/server/validate.ts`).
 type LabToolMode is Data:
   LabOff{}

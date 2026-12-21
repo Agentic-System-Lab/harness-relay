@@ -555,7 +555,7 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `RELAY_AUTONOMOUS_BUDGET_USD` | `20` | 當對話、專案與排程都未設定明確軟預算時，自動套用於排程與其他自主執行的所有成員累計美金軟上限（1–100000；不可設為 0 關閉）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
 | `RELAY_AUTONOMOUS_BUDGET_TOKENS` | `20000000` | 當對話、專案與排程都未設定明確軟預算時，自動套用於排程與其他自主執行的所有成員累計 Token（輸入＋輸出）軟上限（1000–10000000000；不可設為 0 關閉）。也可以在 設定 → 進階 → 執行上限與環境參數 即時覆寫 |
 | `RELAY_VOICE_MODEL_BASE_URL` | Hugging Face，固定在一個 commit | 語音輸入下載模型的 http(s) 資料夾（`<url>/ggml-<model>.bin`），例如鏡像站。每個檔案仍會比對固定的大小與 SHA-256 |
-| `RELAY_VOICE_ENGINE_BASE_URL` | GitHub 上 whisper.cpp 的 release | 語音輸入在 Linux 與 Windows 上下載引擎的 http(s) 資料夾（`<url>/<壓縮檔>`，檔名見 `ENGINE_BUILDS`），同樣會檢查 |
+| `RELAY_VOICE_ENGINE_BASE_URL` | GitHub 上 whisper.cpp 的 release（macOS 預編譯版為 `whisper-<tag>`） | 語音輸入下載預編譯引擎的 http(s) 資料夾（`<url>/<壓縮檔>`，檔名見 `ENGINE_BUILDS`），同樣會檢查大小與 SHA-256 |
 | `RELAY_VOICE_DIR` | `<資料資料夾>/voice` | 語音輸入存放模型與引擎的地方：絕對路徑，或以 `~/` 開頭的路徑。不能在暫存資料夾裡（伺服器會拒絕啟動）；工作目錄包含它或在它裡面時，可編輯模式會被拒絕，因為那裡的引擎在沙箱外執行（預設的資料夾也一樣）。引擎提供靜態檔案的空資料夾仍放在資料資料夾裡（`voice-public`）。在這裡移除語音輸入時，會依檔名刪掉 Harness Relay 下載的檔案（模型、這個版本的引擎），以及它建立、已經變空的資料夾；其他的都不會動 |
 | `RELAY_VOICE_PROVIDED` | `off` | `on`（並設了 `RELAY_VOICE_DIR`）：那個資料夾裡的引擎、模型和語者分離的檔案是隨安裝附帶的（Docker 離線映像檔）：Harness Relay 照原樣使用它們，絕不在那裡下載、移除或解除安裝任何東西（這些請求回 409 並說明原因），設定頁把它們顯示為已附帶、缺少的顯示為未附帶，沒有下載、移除或解除安裝的按鈕。開啟它卻沒設 `RELAY_VOICE_DIR`，或值不是 `on` 或 `off` 時，伺服器拒絕啟動 |
 | `RELAY_BROWSER` | 找到的第一個 | 瀏覽器工具啟動的 Chromium、Chrome 或 Edge（絕對路徑，或以 `~/` 開頭的路徑），但在設定 → 工具 → 瀏覽器中設定的那一個優先；兩者都沒有時，依序用系統的 Chrome、Chromium 或 Edge、Playwright 最新的 Chromium（`src/server/browser/find.ts`） |
@@ -1945,7 +1945,7 @@ impact-zh-TW: 回來後你會收到完整的回答，不必做任何事。
 - **自動組隊**：首席 agent 的執行就是對話工作目錄中一個普通的 CLI session；它的回覆與費用記在 plan 訊息上（`messages.plan`、`cost_usd`）。
 - **重現 CLI 呼叫**：`src/server/agents/*.ts` 中的參數可以手動執行；加上 `--debug`（Claude、Grok）可看到更多資訊。
 - **worktree**：實際檔案在 `data/worktrees/<對話>/`，每個都是它自己的 repository；它們的分支（`relay/*`）以及保留的快照的 ref 與 objects，在每個工作 repository 的 Harness Relay 自己的 repository `data/repos/<key>.git` 裡（key 是 root 真實路徑 SHA-256 的前 24 個十六進位字元）：`git --git-dir data/repos/<key>.git branch --list 'relay/*'`。
-- **語音輸入**：`GET /api/voice` 會列出安裝了什麼，以及最近一次安裝的紀錄；引擎以 `whisper-server` 程序執行（可用 `ps` 查看），閒置 10 分鐘後停止。下載的檔案放在 `data/voice/`（`models/`，以及 Linux 與 Windows 上的 `engine/`），或 `RELAY_VOICE_DIR` 指定的資料夾；紀錄中會列出每個下載的網址。
+- **語音輸入**：`GET /api/voice` 會列出安裝了什麼，以及最近一次安裝的紀錄；引擎以 `whisper-server` 程序執行（可用 `ps` 查看），閒置 10 分鐘後停止。下載的檔案放在 `data/voice/`（`models/`，以及由 Harness Relay 下載預編譯引擎時的 `engine/`），或 `RELAY_VOICE_DIR` 指定的資料夾；紀錄中會列出每個下載的網址。要建置與發佈獨立的 macOS Apple Silicon（Metal GPU）執行檔，請在 `main` 手動執行 **Actions → Build macOS whisper-server**（`.github/workflows/whisper-macos.yml`，勾選 `publish`），再將摘要印出的 `darwin-arm64` 項目填入 `src/server/voice.ts` 的 `ENGINE_BUILDS`。
 - **session 卡住**：先停止伺服器，再刪除 `agent_sessions` 中該 agent 的那一列，就會強制開新 session（使用中的對話快取在記憶體裡，所以只在伺服器停止時修改資料庫）。
 
 ## 慣例
