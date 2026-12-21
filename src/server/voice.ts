@@ -136,8 +136,14 @@ export interface EngineBuild {
   accel?: 'metal' | 'cpu';
 }
 export const ENGINE_BUILDS: Record<string, EngineBuild> = {
-  // Add 'darwin-arm64' here once `.github/workflows/whisper-macos.yml` (publish=true) has published
-  // `whisper-${ENGINE_TAG}` with its real byte size and SHA-256 (`downloadUrl: \`${MACOS_ENGINE_BASE_URL}/whisper-bin-macos-arm64.tar.gz\``, `accel: 'metal'`).
+  'darwin-arm64': {
+    asset: 'whisper-bin-macos-arm64.tar.gz',
+    size: 2_092_061,
+    sha256: 'cbff2a8c6ff59ede1559fed52df3d1bb9d612e672a692ea6adfabfd3cd61d106',
+    server: 'whisper-bin-macos-arm64/whisper-server',
+    downloadUrl: `${MACOS_ENGINE_BASE_URL}/whisper-bin-macos-arm64.tar.gz`,
+    accel: 'metal',
+  },
   'linux-x64': {
     asset: 'whisper-bin-ubuntu-x64.tar.gz',
     size: 10_364_195,

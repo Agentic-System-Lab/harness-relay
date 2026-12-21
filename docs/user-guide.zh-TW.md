@@ -88,7 +88,7 @@ Harness Relay 啟動 CLI 時不給它終端機，而太舊的 CLI 會把它不�
 
 安裝這些元件時，不會替所有程式解除 user namespace 的限制（`kernel.apparmor_restrict_unprivileged_userns=0`），那會削弱整個系統的保護：有了 AppArmor 設定檔，Copilot 的沙箱就不需要這樣做（以 Copilot 1.0.125 試過；[各平台的作業系統沙箱 → 在 Linux 上](sandboxing.zh-TW.md#在-linux-上)）。
 
-有兩個功能用到時才需要多裝一點。[語音輸入](#語音輸入)開啟時會自動安裝：macOS 在提供預編譯 Metal 版時會直接下載（否則退回 [Homebrew](https://brew.sh)）；Linux 的預先編譯引擎需要 glibc 2.34 以上（Ubuntu 22.04、Debian 12 或更新）。把[對話分享](#分享對話)成連結需要 [GitHub CLI](https://cli.github.com)（`gh`）2.66.0 以上並登入（在分享對話框裡，或用 `gh auth login`），附上檔案時還需要 `git`。
+有兩個功能用到時才需要多裝一點。[語音輸入](#語音輸入)開啟時會自動安裝：Apple Silicon Mac 會自動下載預編譯的 Metal 版引擎（Intel Mac 需要 [Homebrew](https://brew.sh)）；Linux 的預先編譯引擎需要 glibc 2.34 以上（Ubuntu 22.04、Debian 12 或更新）。把[對話分享](#分享對話)成連結需要 [GitHub CLI](https://cli.github.com)（`gh`）2.66.0 以上並登入（在分享對話框裡，或用 `gh auth login`），附上檔案時還需要 `git`。
 
 ### 桌面 app
 
@@ -1216,7 +1216,7 @@ compose 檔要能用 Render 免費方案的一個服務執行才能發布：一�
 語音輸入是選用的，可以選擇在**本機執行**（透過 whisper.cpp），或改用**雲端模型**（重複使用 **設定 → 成員 → 模型連線** 裡已設定好的供應商）：
 
 - **本機（whisper.cpp）**：錄音絕不上傳。第一次按 🎙 時，會先跳出說明，告訴你要下載什麼、放在哪裡：
-  - **引擎**（whisper.cpp）：Apple Silicon Mac 在提供預編譯版時會直接下載支援 Metal GPU 的版本（不需 Homebrew），否則退回 Homebrew 安裝（`brew install whisper-cpp`）；Linux 與 Windows 由 Harness Relay 下載官方版本（約 5–10 MB），用 CPU 執行。電腦上已經有 whisper.cpp 的話會直接使用。
+  - **引擎**（whisper.cpp）：Apple Silicon Mac 會由 Harness Relay 直接下載獨立預編譯的 Metal GPU 版本（約 2 MB，不需 Homebrew），Intel Mac 則退回 Homebrew 安裝（`brew install whisper-cpp`）；Linux 與 Windows 由 Harness Relay 下載官方版本（約 5–10 MB），用 CPU 執行。電腦上已經有 whisper.cpp 的話會直接使用。
   - **模型**：選一個（每個模型都附上 Hugging Face 頁面連結供參考）；說明視窗會推薦最適合這台電腦的（Apple Silicon 是 Large v3 Turbo，其他電腦是 Small），並提供純英語的 **Distil-Whisper Large v3.5**（[distil-whisper/distil-large-v3.5-ggml](https://huggingface.co/distil-whisper/distil-large-v3.5-ggml)）。
 - **雲端模型**：在 **設定 → 進階 → 語音輸入** 把**辨識引擎**切到 **雲端模型**（不用在本機下載引擎或模型）。挑選 **模型連線** 裡的供應商（還沒設定時，旁邊有按鈕可直接跳轉設定），填入模型 ID，**API 格式**保留**自動偵測**或手動指定：
   - **Whisper API（`/audio/transcriptions`）**：OpenAI（`whisper-1`、`gpt-4o-mini-transcribe`）、Groq（`whisper-large-v3-turbo`），或自架 Faster-Whisper / Speaches / vLLM 伺服器（例如掛載支援國語／台語／客語／英語的 CTranslate2 模型 [`adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0`](https://huggingface.co/adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0)）。
