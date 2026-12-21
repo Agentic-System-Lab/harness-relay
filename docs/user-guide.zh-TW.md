@@ -88,7 +88,7 @@ Harness Relay 啟動 CLI 時不給它終端機，而太舊的 CLI 會把它不�
 
 安裝這些元件時，不會替所有程式解除 user namespace 的限制（`kernel.apparmor_restrict_unprivileged_userns=0`），那會削弱整個系統的保護：有了 AppArmor 設定檔，Copilot 的沙箱就不需要這樣做（以 Copilot 1.0.125 試過；[各平台的作業系統沙箱 → 在 Linux 上](sandboxing.zh-TW.md#在-linux-上)）。
 
-有兩個功能用到時才需要多裝一點。[語音輸入](#語音輸入)開啟時會自動安裝：macOS 在提供預編譯 Metal 版時會直接下載（否則退回 [Homebrew](https://brew.sh)）；Linux 的預先編譯引擎需要 glibc 2.34 以上（Ubuntu 22.04、Debian 12 或更新）。把[對話分享](#分享對話)成連結需要 [GitHub CLI](https://cli.github.com)（`gh`）2.66.0 以上並登入（在分享對話框裡，或用 `gh auth login`），附上檔案時還需要 `git`。
+有兩個功能用到時才需要多裝一點。[語音輸入](#語音輸入)開啟時會自動安裝：Apple Silicon Mac 會自動下載預編譯的 Metal 版引擎（Intel Mac 需要 [Homebrew](https://brew.sh)）；Linux 的預先編譯引擎需要 glibc 2.34 以上（Ubuntu 22.04、Debian 12 或更新）。把[對話分享](#分享對話)成連結需要 [GitHub CLI](https://cli.github.com)（`gh`）2.66.0 以上並登入（在分享對話框裡，或用 `gh auth login`），附上檔案時還需要 `git`。
 
 ### 桌面 app
 
@@ -1216,7 +1216,7 @@ compose 檔要能用 Render 免費方案的一個服務執行才能發布：一�
 語音輸入是選用的，可以選擇在**本機執行**（透過 whisper.cpp），或改用**雲端模型**（重複使用 **設定 → 成員 → 模型連線** 裡已設定好的供應商）：
 
 - **本機（whisper.cpp）**：錄音絕不上傳。第一次按 🎙 時，會先跳出說明，告訴你要下載什麼、放在哪裡：
-  - **引擎**（whisper.cpp）：Apple Silicon Mac 在提供預編譯版時會直接下載支援 Metal GPU 的版本（不需 Homebrew），否則退回 Homebrew 安裝（`brew install whisper-cpp`）；Linux 與 Windows 由 Harness Relay 下載官方版本（約 5–10 MB），用 CPU 執行。電腦上已經有 whisper.cpp 的話會直接使用。
+  - **引擎**（whisper.cpp）：Apple Silicon Mac 會由 Harness Relay 直接下載獨立預編譯的 Metal GPU 版本（約 2 MB，不需 Homebrew），Intel Mac 則退回 Homebrew 安裝（`brew install whisper-cpp`）；Linux 與 Windows 由 Harness Relay 下載官方版本（約 5–10 MB），用 CPU 執行。電腦上已經有 whisper.cpp 的話會直接使用。
   - **模型**：選一個（每個模型都附上 Hugging Face 頁面連結供參考）；說明視窗會推薦最適合這台電腦的（Apple Silicon 是 Large v3 Turbo，其他電腦是 Small），並提供純英語的 **Distil-Whisper Large v3.5**（[distil-whisper/distil-large-v3.5-ggml](https://huggingface.co/distil-whisper/distil-large-v3.5-ggml)）。
 - **雲端模型**：在 **設定 → 進階 → 語音輸入** 把**辨識引擎**切到 **雲端模型**（不用在本機下載引擎或模型）。挑選 **模型連線** 裡的供應商（還沒設定時，旁邊有按鈕可直接跳轉設定），填入模型 ID，**API 格式**保留**自動偵測**或手動指定：
   - **Whisper API（`/audio/transcriptions`）**：OpenAI（`whisper-1`、`gpt-4o-mini-transcribe`）、Groq（`whisper-large-v3-turbo`），或自架 Faster-Whisper / Speaches / vLLM 伺服器（例如掛載支援國語／台語／客語／英語的 CTranslate2 模型 [`adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0`](https://huggingface.co/adi-gov-tw/Taiwan-Tongues-ASR-CE-v1.0)）。
@@ -1449,7 +1449,7 @@ compose 檔要能用 Render 免費方案的一個服務執行才能發布：一�
 | 選工作目錄時出現「範圍太大」 | 這個資料夾位在以家目錄為根目錄的 git repository 裡（例如 dotfiles repository）。請改選專案資料夾，或在專案資料夾中執行 `git init`。 |
 | 有些訊息是另一種語言 | 系統訊息與錯誤會以產生當下的介面語言寫成；切換語言不會翻譯它們。 |
 | 🎙 顯示無法使用麥克風 | 允許這個網頁使用麥克風（網址列旁的網站權限），並確認系統的隱私權設定允許瀏覽器使用麥克風。 |
-| 語音輸入安裝失敗 | 到 **設定 → 進階 → 語音輸入** 查看錯誤與安裝紀錄。macOS 若無對應的預編譯版本，請安裝 [Homebrew](https://brew.sh) 或到 **進階** 設定 **whisper-server 路徑**；較舊的 Linux（glibc 早於 2.34）請自行安裝 whisper.cpp 並設定 **whisper-server 路徑**，或把 **辨識引擎** 改為 **雲端模型**。 |
+| 語音輸入安裝失敗 | 到 **設定 → 進階 → 語音輸入** 查看錯誤與安裝紀錄。Intel Mac 請安裝 [Homebrew](https://brew.sh) 或到 **進階** 設定 **whisper-server 路徑**；較舊的 Linux（glibc 早於 2.34）請自行安裝 whisper.cpp 並設定 **whisper-server 路徑**，或把 **辨識引擎** 改為 **雲端模型**。 |
 | 語音轉文字很慢 | 在 **設定 → 進階 → 語音輸入** 改用較小的模型（Small 或 Base），或改用 **雲端模型**；沒有 GPU 時本機大模型要好幾秒。隔一段時間後的第一次本機辨識也要先載入模型。 |
 | 辨識出簡體字或錯誤的語言 | 把 **辨識語言** 從自動偵測改成「中文（繁體）」或 English；較大的模型也會比較準。 |
 | 設定各 CLI 自己的資料夾後，每個 agent 都顯示「未登入」 | 正常現象：新的家目錄一開始是空的（Cursor 仍是登入狀態：它的登入屬於你的電腦使用者）。到設定頁重新登入各 CLI，或設定 API key。 |

@@ -41,9 +41,9 @@ import { expandPath } from './validate';
  * Voice input: speech is turned into text on this computer by whisper.cpp (`whisper-server`).
  *
  * Nothing is installed until the user asks for it. An install is a background job: the engine
- * (a pinned prebuilt archive on Linux, Windows and macOS when configured, with Homebrew fallback
- * on macOS), then the model, then a check that the engine starts with it. Every download is pinned
- * and checked by SHA-256.
+ * (a pinned prebuilt archive on Apple Silicon macOS, Linux and Windows, with Homebrew fallback
+ * on Intel macOS), then the model, then a check that the engine starts with it. Every download is
+ * pinned and checked by SHA-256.
  *
  * The engine runs as a child process started on first use and stopped after a while without use.
  * It listens on 127.0.0.1 on a random port under a random path prefix, so other pages in the
@@ -136,8 +136,14 @@ export interface EngineBuild {
   accel?: 'metal' | 'cpu';
 }
 export const ENGINE_BUILDS: Record<string, EngineBuild> = {
-  // Add 'darwin-arm64' here once `.github/workflows/whisper-macos.yml` (publish=true) has published
-  // `whisper-${ENGINE_TAG}` with its real byte size and SHA-256 (`downloadUrl: \`${MACOS_ENGINE_BASE_URL}/whisper-bin-macos-arm64.tar.gz\``, `accel: 'metal'`).
+  'darwin-arm64': {
+    asset: 'whisper-bin-macos-arm64.tar.gz',
+    size: 2_092_061,
+    sha256: 'cbff2a8c6ff59ede1559fed52df3d1bb9d612e672a692ea6adfabfd3cd61d106',
+    server: 'whisper-bin-macos-arm64/whisper-server',
+    downloadUrl: `${MACOS_ENGINE_BASE_URL}/whisper-bin-macos-arm64.tar.gz`,
+    accel: 'metal',
+  },
   'linux-x64': {
     asset: 'whisper-bin-ubuntu-x64.tar.gz',
     size: 10_364_195,
@@ -176,8 +182,8 @@ export function engineUrl(b: EngineBuild, base?: string): string {
 
 /**
  * Decides how Harness Relay installs whisper.cpp on a platform/arch.
- * Prebuilt archives always take precedence (zero-prerequisite on every OS, including macOS once
- * published); macOS falls back to Homebrew when no prebuilt build is configured yet.
+ * Prebuilt archives always take precedence (zero-prerequisite on Apple Silicon macOS, Linux and
+ * Windows); macOS architectures without a prebuilt archive (Intel Macs) fall back to Homebrew.
  */
 export function selectEngineInstaller(platform: string, hasPrebuilt: boolean, hasHomebrew: boolean): VoiceEngineInfo['installer'] {
   if (hasPrebuilt) return 'download';

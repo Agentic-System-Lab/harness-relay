@@ -3087,7 +3087,7 @@ export const zhTW = {
 
     dialogTitle: '使用語音輸入',
     intro: '說話會在這台電腦上由 whisper.cpp 轉成文字，錄音不會上傳到網路。第一次使用要先下載：',
-    engineHomebrew: '語音辨識引擎 whisper.cpp：用 Homebrew 安裝（brew install whisper-cpp），支援 Metal GPU 加速',
+    engineHomebrew: '語音辨識引擎 whisper.cpp：用 Homebrew 安裝（brew install whisper-cpp）',
     engineDownload: (size: string) => `語音辨識引擎 whisper.cpp：從 GitHub 下載官方版本（${size}，用 CPU 執行）`,
     engineDownloadMetal: (size: string) => `語音辨識引擎 whisper.cpp：從 GitHub 下載 macOS 預編譯版本（${size}，支援 Metal GPU 加速）`,
     engineReady: (path: string) => `語音辨識引擎：已安裝（${path}）`,
