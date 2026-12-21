@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   PROVIDERS,
   currentPlan,
+  effortsFor,
+  isEffortAllowed,
   planSavable,
+  resolveRunEffort,
   type AccountUsage,
   type AgentConfig,
   type ChatMessage,
@@ -26,6 +29,7 @@ import {
   parsePlanReply,
   planFollowsTeam,
   plannerContext,
+  PlanUnavailableError,
   fromTemplate,
   leadReply,
   withoutNulls,
@@ -1410,11 +1414,21 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       rich,
       { current },
     );
-    // The account's default effort comes before a model's own (inheritedEffort()): only it is said.
+    // When the account's default effort is unsupported by a model (fable takes low/high/max, not medium),
+    // the model runs at its own default effort (high); when supported, only the account's default is said.
     expect(prompt).toContain(
-      "  Models: fable (Fable; always its family's newest; efforts low/high/max; guide: Claude > Fable), haiku (efforts low/medium; guide: Claude > Haiku)",
+      "  Models: fable (Fable; always its family's newest; efforts low/high/max; default effort high; guide: Claude > Fable), haiku (efforts low/medium; guide: Claude > Haiku)",
     );
     expect(prompt).toContain('  Default model fable, effort medium');
+    const supported = buildPlannerPrompt(
+      'Fix the login bug',
+      { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'edit', cwd: '/w' },
+      { ...rich, catalog: [{ ...rich.catalog![0]!, defaultEffort: 'low' }] },
+      { current },
+    );
+    expect(supported).toContain(
+      "  Models: fable (Fable; always its family's newest; efforts low/high/max; guide: Claude > Fable), haiku (efforts low/medium; guide: Claude > Haiku)",
+    );
     // With none, each model's own (Muse Code with its catalog: each model's top effort).
     const own = buildPlannerPrompt(
       'Fix the login bug',
@@ -2382,5 +2396,160 @@ describe('a template the lead agent writes', () => {
       description: 'd'.repeat(2000),
       agents: fresh.agents,
     });
+  });
+
+  it('filters sandbox-refused providers below full access and drops unsupported efforts including empty-effort models', async () => {
+    const sources: PlannerSources = {
+      statuses: async () => [
+        {
+          provider: 'opencode',
+          installed: true,
+          bin: 'opencode',
+          auth: { loggedIn: true },
+          usingStoredApiKey: false,
+          accounts: [{ id: '', label: '', auth: { loggedIn: true }, usingStoredApiKey: false }],
+        },
+        {
+          provider: 'openhands',
+          installed: true,
+          bin: 'openhands',
+          auth: { loggedIn: true },
+          usingStoredApiKey: false,
+          accounts: [{ id: '', label: '', auth: { loggedIn: true }, usingStoredApiKey: false }],
+        },
+        {
+          provider: 'pi',
+          installed: true,
+          bin: 'pi',
+          auth: { loggedIn: true },
+          usingStoredApiKey: false,
+          accounts: [{ id: '', label: '', auth: { loggedIn: true }, usingStoredApiKey: false }],
+        },
+      ],
+      refusedBelowFullAccess: async () => ['opencode', 'openhands'],
+      catalog: async () => [
+        { provider: 'opencode', models: [{ id: 'homelab/qwen', endpoint: 'homelab', efforts: [] }], efforts: [], source: 'cli' },
+        {
+          provider: 'openhands',
+          models: [{ id: 'homelab/qwen', endpoint: 'homelab', efforts: ['none', 'low', 'medium', 'high'] }],
+          efforts: ['none', 'low', 'medium', 'high', 'xhigh'],
+          source: 'cli',
+        },
+        {
+          provider: 'pi',
+          models: [
+            { id: 'homelab/qwen', endpoint: 'homelab', efforts: ['off', 'minimal', 'low', 'medium', 'high'] },
+            { id: 'openai/o3-mini', efforts: ['low', 'medium', 'high'] },
+          ],
+          efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+          source: 'cli',
+        },
+      ],
+      presets: () => [],
+      library: () => {
+        throw new Error('no library');
+      },
+      native: async () => ({ skills: [], mcpServers: [] }),
+    };
+
+    const readOnlyCtx = await plannerContext(sources, undefined, 100, [], 'read-only');
+    expect(readOnlyCtx.available).toEqual(['pi']);
+    expect(readOnlyCtx.refusedBelowFullAccess).toEqual(['opencode', 'openhands']);
+
+    const editCtx = await plannerContext(sources, undefined, 100, [], 'edit');
+    expect(editCtx.available).toEqual(['pi']);
+
+    const fullCtx = await plannerContext(sources, undefined, 100, [], 'full');
+    expect(fullCtx.available).toEqual(['opencode', 'openhands', 'pi']);
+    expect(fullCtx.refusedBelowFullAccess).toEqual(['opencode', 'openhands']);
+
+    // Keeping a current team with OpenCode in read-only is refused; fallback moves it to Pi and drops xhigh.
+    const current = {
+      agents: [{ id: 'a1', name: 'Analyst', provider: 'opencode' as const, role: 'Check repo', model: 'homelab/qwen', effort: 'xhigh' }],
+      settings: { mode: 'roundtable' as const, rounds: 1, maxHops: 8 },
+    };
+    expect(() => decidePlan({ choice: 'keep', reason: 'fits' }, readOnlyCtx, { provider: 'pi' }, current, 'read-only')).toThrow();
+    const fb = fallbackPlan(readOnlyCtx, { provider: 'pi' }, 'failed', current, 'read-only');
+    expect(fb.agents[0]!.provider).toBe('pi');
+    expect(fb.agents[0]!.effort).toBeUndefined();
+
+    // Even if the lead outputs xhigh on Pi's endpoint model or high on an empty-effort model, fitAgents drops it.
+    const fittedPi = fitAgents(
+      [
+        { id: '1', name: 'Analyst', provider: 'pi', role: 'r', model: 'homelab/qwen', effort: 'xhigh' },
+        { id: '2', name: 'Helper', provider: 'pi', role: 'r', model: 'homelab/qwen', effort: 'high' },
+        { id: '3', name: 'Mini', provider: 'pi', role: 'r', model: 'openai/o3-mini', effort: 'xhigh' },
+      ],
+      readOnlyCtx,
+      { provider: 'pi' },
+      undefined,
+      false,
+      'read-only',
+    );
+    expect(fittedPi[0]!.effort).toBeUndefined();
+    expect(fittedPi[1]!.effort).toBe('high');
+    expect(fittedPi[2]!.effort).toBeUndefined();
+
+    // Empty-effort model (`efforts: []`) drops any effort in full access too.
+    const fittedOc = fitAgents(
+      [{ id: '1', name: 'Coder', provider: 'opencode', role: 'r', model: 'homelab/qwen', effort: 'high' }],
+      fullCtx,
+      { provider: 'pi' },
+      undefined,
+      false,
+      'full',
+    );
+    expect(fittedOc[0]!.provider).toBe('opencode');
+    expect(fittedOc[0]!.effort).toBeUndefined();
+
+    // Full-access prompt notes that refused providers cannot be given a narrower member permission,
+    // and keeps their models visible (never falsely claiming the default model is unavailable).
+    const fullPrompt = buildPlannerPrompt('Audit', { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'full', cwd: '/w' }, fullCtx);
+    expect(fullPrompt).toContain('Requires full access on this computer');
+    expect(fullPrompt).toContain('homelab/qwen');
+    expect(fullPrompt).not.toContain('The default model is unavailable.');
+
+    // With staffing in full access, refused-below-full providers still expose their models and default model to the lead.
+    const staffedFullCtx = {
+      ...fullCtx,
+      catalog: fullCtx.catalog.map((pm) => ({ ...pm, defaultModel: 'homelab/qwen' })),
+      staffing: {
+        usage: [],
+        now: Date.now(),
+        backends: { configured: ['homelab'], deletedEndpoints: [] },
+      },
+    };
+    const staffedFullPrompt = buildPlannerPrompt(
+      'Audit',
+      { mode: 'roundtable', rounds: 1, maxHops: 8, permission: 'full', cwd: '/w' },
+      staffedFullCtx,
+    );
+    expect(staffedFullPrompt).toContain('homelab/qwen');
+    expect(staffedFullPrompt).not.toContain('The default model is unavailable.');
+
+    // When !ctx.staffing and NO non-refused provider exists, fitAgents rejects instead of leaking a refused provider.
+    const onlyRefusedCtx = {
+      ...readOnlyCtx,
+      available: [],
+      refusedBelowFullAccess: ['opencode' as const],
+    };
+    expect(() =>
+      fitAgents(
+        [{ id: '1', name: 'Analyst', provider: 'opencode', role: 'r' }],
+        onlyRefusedCtx,
+        { provider: 'opencode' },
+        undefined,
+        false,
+        'read-only',
+      ),
+    ).toThrow(PlanUnavailableError);
+
+    // Unlisted API model on Pi (when Pi's catalog is loaded) caps efforts to off..high (piModelsJson has no thinkingLevelMap).
+    const piCatalog = readOnlyCtx.catalog.find((c) => c.provider === 'pi')!;
+    expect(effortsFor(piCatalog, 'xai/grok-future')).toEqual(['off', 'minimal', 'low', 'medium', 'high']);
+    expect(isEffortAllowed(piCatalog, 'xai/grok-future', 'xhigh', 'pi')).toBe(false);
+    expect(isEffortAllowed(piCatalog, 'xai/grok-future', 'high', 'pi')).toBe(true);
+    expect(resolveRunEffort(piCatalog, 'xai/grok-future', 'xhigh', undefined, 'pi')).toBeUndefined();
+    expect(resolveRunEffort(piCatalog, 'xai/grok-future', 'high', undefined, 'pi')).toBe('high');
   });
 });

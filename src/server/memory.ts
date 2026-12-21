@@ -5,6 +5,7 @@ import {
   MEMORY_LIMITS,
   PROVIDER_LABEL,
   cwdsOf,
+  resolveRunEffort,
   type AgentConfig,
   type ChatMessage,
   type Conversation,
@@ -88,6 +89,8 @@ export interface MemoryHooks {
   cardChanged?: (note: MemoryCardRef, status: MemoryPartNote['status']) => void;
   /** The model the lead agent runs on (`Orchestrator.modelFor`). */
   modelFor?: (p: Provider, chosen?: string, account?: string) => Promise<string | undefined>;
+  /** The reasoning effort the lead agent runs at (`Orchestrator.effortFor`). */
+  effortFor?: (p: Provider, model: string | undefined, chosen?: string, account?: string) => Promise<string | undefined>;
 }
 
 interface Meta {
@@ -477,6 +480,12 @@ export class LongTermMemory {
       });
     const lead = this.settings.lead;
     let reply = '';
+    const model = this.hooks.modelFor
+      ? await this.hooks.modelFor(lead.provider, lead.model, lead.account)
+      : lead.model || this.settings.defaultModel(lead.provider, lead.account) || undefined;
+    const effort = this.hooks.effortFor
+      ? await this.hooks.effortFor(lead.provider, model, lead.effort, lead.account)
+      : resolveRunEffort(undefined, model, lead.effort, this.settings.defaultEffort(lead.provider, lead.account), lead.provider);
     await runners[lead.provider].run({
       bin: this.settings.bin(lead.provider),
       env: this.settings.env(lead.provider, lead.account),
@@ -493,10 +502,8 @@ export class LongTermMemory {
       stateKey: stateKeys.memory(),
       // Nothing of an earlier tidying is read again: each one starts from the notes as they are.
       freshState: true,
-      model: this.hooks.modelFor
-        ? await this.hooks.modelFor(lead.provider, lead.model, lead.account)
-        : lead.model || this.settings.defaultModel(lead.provider, lead.account) || undefined,
-      effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+      model,
+      effort,
       signal,
       onEvent: (e) => {
         if (e.type === 'text') reply += e.text;

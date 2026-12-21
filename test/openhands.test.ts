@@ -405,6 +405,10 @@ describe('the run home and settings', () => {
     expect(openhandsSentEffort(undefined, reasons)).toBeNull();
     expect(openhandsSentEffort('none', reasons)).toBeNull();
     expect(openhandsSentEffort('low', reasons)).toBe('low');
+    expect(openhandsSentEffort('xhigh', reasons)).toBeNull(); // LiteLLM does not mark supports_xhigh_reasoning_effort
+    expect(openhandsSentEffort('xhigh', { supports_reasoning: true, supports_xhigh_reasoning_effort: true })).toBe('xhigh');
+    expect(openhandsSentEffort('xhigh', undefined, true)).toBeNull(); // custom endpoint never takes xhigh
+    expect(openhandsSentEffort('high', undefined, true)).toBe('high');
     expect(openhandsSentEffort('high', {})).toBeNull(); // LiteLLM says it does not reason (gpt-4o, grok-4.20 non-reasoning)
     expect(openhandsSentEffort('medium', undefined)).toBe('medium'); // an endpoint's model: as chosen
     const models = {

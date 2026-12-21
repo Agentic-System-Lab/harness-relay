@@ -6372,3 +6372,199 @@ def Laws.portable_swap_publishes_only_when_ok_and_not_cancelled(h):
       {==}
     case False{}:
       {==}
+
+# ==============================================================================
+# Planner Sandbox-Refused Providers & Reasoning Effort Compatibility
+# ==============================================================================
+
+def Laws.planner_refused_provider_never_allowed_in_readonly(mp, un, ea, fr):
+  match mp un ea fr:
+    case Perm.InheritConv{} _ _ True{}:
+      {==}
+    case Perm.InheritConv{} _ _ False{}:
+      {==}
+    case Perm.CapPerm{Perm.ReadOnly{}} _ _ True{}:
+      {==}
+    case Perm.CapPerm{Perm.ReadOnly{}} _ _ False{}:
+      {==}
+    case Perm.CapPerm{Perm.Edit{}} _ _ True{}:
+      {==}
+    case Perm.CapPerm{Perm.Edit{}} _ _ False{}:
+      {==}
+    case Perm.CapPerm{Perm.Full{}} _ _ True{}:
+      {==}
+    case Perm.CapPerm{Perm.Full{}} _ _ False{}:
+      {==}
+
+def Laws.planner_refused_provider_never_allowed_in_edit(mp, un, ea, fr):
+  match mp un ea fr:
+    case Perm.InheritConv{} _ _ True{}:
+      {==}
+    case Perm.InheritConv{} _ _ False{}:
+      {==}
+    case Perm.CapPerm{Perm.ReadOnly{}} _ _ True{}:
+      {==}
+    case Perm.CapPerm{Perm.ReadOnly{}} _ _ False{}:
+      {==}
+    case Perm.CapPerm{Perm.Edit{}} _ _ True{}:
+      {==}
+    case Perm.CapPerm{Perm.Edit{}} _ _ False{}:
+      {==}
+    case Perm.CapPerm{Perm.Full{}} _ _ True{}:
+      {==}
+    case Perm.CapPerm{Perm.Full{}} _ _ False{}:
+      {==}
+
+def Laws.planner_refused_provider_never_allowed_unattended(cp, mp, ea, fr):
+  match cp mp ea fr:
+    case Perm.ReadOnly{} Perm.InheritConv{} _ True{}:
+      {==}
+    case Perm.ReadOnly{} Perm.InheritConv{} _ False{}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.ReadOnly{}} _ True{}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.ReadOnly{}} _ False{}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Edit{}} _ True{}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Edit{}} _ False{}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Full{}} _ True{}:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Full{}} _ False{}:
+      {==}
+    case Perm.Edit{} Perm.InheritConv{} _ True{}:
+      {==}
+    case Perm.Edit{} Perm.InheritConv{} _ False{}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.ReadOnly{}} _ True{}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.ReadOnly{}} _ False{}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Edit{}} _ True{}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Edit{}} _ False{}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Full{}} _ True{}:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Full{}} _ False{}:
+      {==}
+    case Perm.Full{} Perm.InheritConv{} True{} True{}:
+      {==}
+    case Perm.Full{} Perm.InheritConv{} True{} False{}:
+      {==}
+    case Perm.Full{} Perm.InheritConv{} False{} True{}:
+      {==}
+    case Perm.Full{} Perm.InheritConv{} False{} False{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.ReadOnly{}} _ True{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.ReadOnly{}} _ False{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Edit{}} _ True{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Edit{}} _ False{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Full{}} True{} True{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Full{}} True{} False{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Full{}} False{} True{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Full{}} False{} False{}:
+      {==}
+
+def Laws.planner_refused_provider_never_allowed_when_capped_readonly(cp, un, ea, fr):
+  match cp un ea fr:
+    case Perm.ReadOnly{} _ _ True{}:
+      {==}
+    case Perm.ReadOnly{} _ _ False{}:
+      {==}
+    case Perm.Edit{} _ _ True{}:
+      {==}
+    case Perm.Edit{} _ _ False{}:
+      {==}
+    case Perm.Full{} _ _ True{}:
+      {==}
+    case Perm.Full{} _ _ False{}:
+      {==}
+
+def Laws.planner_refused_provider_never_allowed_when_capped_edit(cp, un, ea, fr):
+  match cp un ea fr:
+    case Perm.ReadOnly{} _ _ True{}:
+      {==}
+    case Perm.ReadOnly{} _ _ False{}:
+      {==}
+    case Perm.Edit{} _ _ True{}:
+      {==}
+    case Perm.Edit{} _ _ False{}:
+      {==}
+    case Perm.Full{} _ _ True{}:
+      {==}
+    case Perm.Full{} _ _ False{}:
+      {==}
+
+def Laws.planner_refused_provider_never_allowed_when_forced_readonly(cp, mp, un, ea):
+  match cp mp un ea:
+    case Perm.ReadOnly{} Perm.InheritConv{} _ _:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.ReadOnly{}} _ _:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Edit{}} _ _:
+      {==}
+    case Perm.ReadOnly{} Perm.CapPerm{Perm.Full{}} _ _:
+      {==}
+    case Perm.Edit{} Perm.InheritConv{} _ _:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.ReadOnly{}} _ _:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Edit{}} _ _:
+      {==}
+    case Perm.Edit{} Perm.CapPerm{Perm.Full{}} _ _:
+      {==}
+    case Perm.Full{} Perm.InheritConv{} True{} True{}:
+      {==}
+    case Perm.Full{} Perm.InheritConv{} True{} False{}:
+      {==}
+    case Perm.Full{} Perm.InheritConv{} False{} _:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.ReadOnly{}} _ _:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Edit{}} _ _:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Full{}} True{} True{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Full{}} True{} False{}:
+      {==}
+    case Perm.Full{} Perm.CapPerm{Perm.Full{}} False{} _:
+      {==}
+
+def Laws.planner_refused_provider_allowed_in_attended_full(ea):
+  {==}
+
+def Laws.planner_refused_provider_allowed_in_attended_full_cap_full(ea):
+  {==}
+
+def Laws.effort_never_sends_known_unsupported(hc, fb):
+  match hc fb:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.effort_drops_unsupported_without_fallback():
+  {==}
+
+def Laws.effort_uses_allowed_fallback_when_unsupported():
+  {==}
+
+def Laws.effort_keeps_known_allowed(fb):
+  {==}
+
+def Laws.effort_keeps_when_unknown(a, fb):
+  {==}
+
+def Laws.effort_none_when_unset(k, a, fb):
+  {==}

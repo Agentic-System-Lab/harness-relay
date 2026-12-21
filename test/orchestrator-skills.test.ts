@@ -288,7 +288,7 @@ describe('skills picked with /', () => {
     expect(menu.groups[0]!.agentId).toBeUndefined();
     // Which CLIs the lead agent could choose: the planner asked without a folder, so no CLI is asked what it loads.
     expect(contextAsked.length).toBeGreaterThan(0);
-    expect(contextAsked.every((args) => args.length === 0)).toBe(true);
+    expect(contextAsked.every((args) => args[0] === undefined)).toBe(true);
     // Built-in skill for a non-lead CLI is refused.
     await expect(
       orchestrator.send(conv.id, `/${DOCTOR_SKILL}`, undefined, false, undefined, {
@@ -305,7 +305,7 @@ describe('skills picked with /', () => {
     expect(agentMessages(conv)).toHaveLength(1);
     expect(agentMessages(conv)[0]!.author).toEqual({ kind: 'agent', agentId: LEAD_SKILL_AGENT_ID });
     expect(calls.at(-1)!.prompt).toContain('<doctor_report>');
-    expect(contextAsked.every((args) => args.length === 0)).toBe(true);
+    expect(contextAsked.every((args) => args[0] === undefined)).toBe(true);
   });
 
   it('in a chat with no team yet, takes a skill of the CLI the menu listed', async () => {

@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   ENDPOINT_CLI,
+  OPEN_ENDPOINT_EFFORTS,
   backendModelId,
   isEndpointCli,
   isOpenProvider,
@@ -399,9 +400,15 @@ export async function discoverOpenModels(
   const configured = new Set(backends.configured);
   const fromCli = catalog.models.filter((m) => configured.has(parseBackendModel(m.id)?.backend ?? ''));
   const ids = new Set(fromCli.map((m) => m.id));
+  const endpointEfforts = OPEN_ENDPOINT_EFFORTS[p];
   const fromEndpoints = backends.endpoints.flatMap((e) =>
     e.models
-      .map((model): ModelOption => ({ id: backendModelId(e.id, model), label: `${model} · ${e.name || e.id}` }))
+      .map((model): ModelOption => ({
+        id: backendModelId(e.id, model),
+        label: `${model} · ${e.name || e.id}`,
+        endpoint: e.id,
+        efforts: [...endpointEfforts],
+      }))
       .filter((m) => !ids.has(m.id)),
   );
   return {

@@ -134,7 +134,15 @@ import {
   STOP_HELD,
   ENDPOINT_CONTEXT_IGNORED,
   endpointContextIgnored,
+  OPEN_ENDPOINT_EFFORTS,
+  OPEN_PROVIDERS,
+  ENDPOINT_CLI,
+  resolveRunEffort,
+  inheritedEffort,
+  isEffortAllowed,
+  type ProviderModels,
 } from '../src/shared/types';
+import { providerRefusedAtPermission, plannerContext, memberAvailable, fitAgents } from '../src/server/planner';
 import { createApp, isLoopbackWebhookRequest } from '../src/server/app';
 import { ProviderService } from '../src/server/providers';
 import { AppPreviews, previewObserveAllowed } from '../src/server/appPreviews';
@@ -6683,5 +6691,195 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it('cross-checks planner_provider_allowed and resolve_run_effort against TypeScript implementation across all providers', async () => {
+    const perms = await load('permissions');
+    const permTag = (p: Permission) => ({ $: p === 'read-only' ? 'ReadOnly' : p === 'edit' ? 'Edit' : 'Full' });
+    const memberTag = (m: Permission | undefined) => (m === undefined ? { $: 'InheritConv' } : { $: 'CapPerm', perm: permTag(m) });
+    const allPerms: Permission[] = ['read-only', 'edit', 'full'];
+    const allMemberPerms: (Permission | undefined)[] = [undefined, 'read-only', 'edit', 'full'];
+
+    // 1. Exhaustive cross-check of `planner_provider_allowed` against `effectiveTurnPermission` + `providerRefusedAtPermission`.
+    for (const convPerm of allPerms) {
+      for (const memberPerm of allMemberPerms) {
+        for (const unattended of [false, true]) {
+          for (const editAllowed of [false, true]) {
+            for (const forcedReadOnly of [false, true]) {
+              for (const refusedBelowFull of [false, true]) {
+                const bendAllowed = Boolean(
+                  perms.planner_provider_allowed!(
+                    permTag(convPerm),
+                    memberTag(memberPerm),
+                    unattended,
+                    editAllowed,
+                    forcedReadOnly,
+                    refusedBelowFull,
+                  ),
+                );
+                const designPerm = effectiveTurnPermission(convPerm, unattended, editAllowed, forcedReadOnly);
+                const tsAllowed = !providerRefusedAtPermission(
+                  { refusedBelowFullAccess: refusedBelowFull ? ['opencode'] : [] },
+                  'opencode',
+                  designPerm,
+                  memberPerm,
+                );
+                expect(tsAllowed, JSON.stringify({ convPerm, memberPerm, unattended, editAllowed, forcedReadOnly, refusedBelowFull })).toBe(
+                  bendAllowed,
+                );
+                // Any non-full effective turn permission NEVER allows a refused provider.
+                if (refusedBelowFull && (unattended || forcedReadOnly || convPerm !== 'full' || (memberPerm && memberPerm !== 'full'))) {
+                  expect(tsAllowed).toBe(false);
+                }
+                // Attended full chat with full/inherited member cap allows a below-full-refused provider.
+                if (refusedBelowFull && !unattended && !forcedReadOnly && convPerm === 'full' && (!memberPerm || memberPerm === 'full')) {
+                  expect(tsAllowed).toBe(true);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Also verify `plannerContext()` + `memberAvailable()` + `fitAgents()` honor the same invariant.
+    for (const convPerm of allPerms) {
+      const ctx = await plannerContext(
+        {
+          statuses: async () => [
+            {
+              provider: 'opencode',
+              installed: true,
+              bin: 'opencode',
+              auth: { loggedIn: true },
+              usingStoredApiKey: false,
+              accounts: [{ id: '', label: '', auth: { loggedIn: true }, usingStoredApiKey: false }],
+            },
+            {
+              provider: 'pi',
+              installed: true,
+              bin: 'pi',
+              auth: { loggedIn: true },
+              usingStoredApiKey: false,
+              accounts: [{ id: '', label: '', auth: { loggedIn: true }, usingStoredApiKey: false }],
+            },
+          ],
+          refusedBelowFullAccess: async () => ['opencode'],
+          catalog: async () => [
+            { provider: 'opencode', models: [{ id: 'homelab/m', endpoint: 'homelab', efforts: [] }], efforts: [], source: 'cli' },
+            {
+              provider: 'pi',
+              models: [{ id: 'homelab/m', endpoint: 'homelab', efforts: [...OPEN_ENDPOINT_EFFORTS.pi] }],
+              efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+              source: 'cli',
+            },
+          ],
+          presets: () => [],
+          library: () => {
+            throw new Error('no library');
+          },
+          native: async () => ({ skills: [], mcpServers: [] }),
+        },
+        undefined,
+        100,
+        [],
+        convPerm,
+      );
+      if (convPerm === 'full') {
+        expect(ctx.available).toContain('opencode');
+        expect(memberAvailable(ctx, { provider: 'opencode' }, false, 'full')).toBe(true);
+        expect(memberAvailable(ctx, { provider: 'opencode', permission: 'read-only' }, false, 'full')).toBe(false);
+        const fitted = fitAgents(
+          [{ id: '1', name: 'Analyst', provider: 'opencode', role: 'r', permission: 'read-only' }],
+          ctx,
+          { provider: 'pi' },
+          undefined,
+          false,
+          'full',
+        );
+        expect(fitted[0]!.provider).toBe('pi');
+        expect(fitted[0]!.permission).toBe('read-only'); // never escalated to full
+      } else {
+        expect(ctx.available).not.toContain('opencode');
+        expect(memberAvailable(ctx, { provider: 'opencode' }, false, convPerm)).toBe(false);
+      }
+    }
+
+    // 2. Exhaustive cross-check of `resolve_run_effort` against `resolveRunEffort()` across all combinations.
+    const toTag = (v: unknown) => (v as { $?: string })?.$;
+    for (const hasChosen of [false, true]) {
+      for (const effortsKnown of [false, true]) {
+        for (const chosenAllowed of [false, true]) {
+          for (const hasAllowedFallback of [false, true]) {
+            const bendOutcome = perms.resolve_run_effort!(hasChosen, effortsKnown, chosenAllowed, hasAllowedFallback);
+            const bendTag = toTag(bendOutcome);
+            const pm: ProviderModels | undefined = effortsKnown
+              ? {
+                  provider: 'codex',
+                  models: [
+                    {
+                      id: 'lab/m',
+                      ...(hasAllowedFallback ? { endpoint: 'lab', defaultEffort: 'medium' } : {}),
+                      efforts: chosenAllowed ? ['low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high'],
+                    },
+                  ],
+                  efforts: ['low', 'medium', 'high', 'xhigh'],
+                  source: 'cli',
+                }
+              : undefined;
+            const resolved = resolveRunEffort(pm, 'lab/m', hasChosen ? 'xhigh' : undefined, undefined, 'codex');
+            const tsTag = resolved === undefined ? 'EffNone' : resolved === 'xhigh' ? 'EffRequested' : 'EffFallback';
+            expect(tsTag, JSON.stringify({ hasChosen, effortsKnown, chosenAllowed, hasAllowedFallback })).toBe(bendTag);
+            if (effortsKnown && !chosenAllowed) {
+              expect(Boolean(perms.is_effort_requested!(bendOutcome))).toBe(false);
+              expect(resolved).not.toBe('xhigh');
+            }
+          }
+        }
+      }
+    }
+
+    // Every open agent's custom endpoint efforts exclude `xhigh` and `max`, and every endpoint CLI matches ENDPOINT_CLI.
+    for (const p of OPEN_PROVIDERS) {
+      expect(OPEN_ENDPOINT_EFFORTS[p]).not.toContain('xhigh');
+      expect(OPEN_ENDPOINT_EFFORTS[p]).not.toContain('max');
+      const pm: ProviderModels = {
+        provider: p,
+        models: [{ id: 'homelab/m', endpoint: 'homelab', efforts: [...OPEN_ENDPOINT_EFFORTS[p]] }],
+        efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+        defaultEffort: 'xhigh',
+        source: 'cli',
+      };
+      expect(isEffortAllowed(pm, 'homelab/m', 'xhigh')).toBe(false);
+      expect(resolveRunEffort(pm, 'homelab/m', 'xhigh', undefined)).toBeUndefined();
+      expect(resolveRunEffort(pm, 'homelab/m', undefined, 'xhigh')).toBeUndefined();
+      expect(inheritedEffort(pm, 'homelab/m')).toBeUndefined();
+    }
+    for (const p of Object.keys(ENDPOINT_CLI) as (keyof typeof ENDPOINT_CLI)[]) {
+      expect(ENDPOINT_CLI[p].efforts).not.toContain('xhigh');
+      expect(ENDPOINT_CLI[p].efforts).not.toContain('max');
+      const pm: ProviderModels = {
+        provider: p,
+        models: [{ id: 'homelab/m', endpoint: 'homelab', efforts: [...ENDPOINT_CLI[p].efforts] }],
+        efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+        source: 'cli',
+      };
+      const expectedFallback = ENDPOINT_CLI[p].fallbackEffort;
+      expect(resolveRunEffort(pm, 'homelab/m', 'xhigh', undefined, p)).toBe(expectedFallback);
+      expect(resolveRunEffort(pm, 'homelab/m', undefined, 'xhigh', p)).toBe(expectedFallback);
+    }
+    // Models with explicit empty `efforts: []` always drop any requested or default effort.
+    const emptyPm: ProviderModels = {
+      provider: 'openhands',
+      models: [{ id: 'openai/gpt-6-luna', efforts: [] }],
+      efforts: ['none', 'low', 'medium', 'high', 'xhigh'],
+      defaultEffort: 'high',
+      source: 'cli',
+    };
+    expect(isEffortAllowed(emptyPm, 'openai/gpt-6-luna', 'high')).toBe(false);
+    expect(resolveRunEffort(emptyPm, 'openai/gpt-6-luna', 'high', undefined)).toBeUndefined();
+    expect(resolveRunEffort(emptyPm, 'openai/gpt-6-luna', undefined, 'high')).toBeUndefined();
+    // When catalog is unknown (`undefined`), requested effort passes through (`effort_keeps_when_unknown`).
+    expect(resolveRunEffort(undefined, 'homelab/m', 'high', undefined)).toBe('high');
   });
 });

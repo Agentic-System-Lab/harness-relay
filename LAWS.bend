@@ -4892,3 +4892,91 @@ law portable_swap_restores_previous_on_cancel_after_move:
 law portable_swap_publishes_only_when_ok_and_not_cancelled:
   for h: Bool
   {Inst.portable_swap_outcome(h, True{}, False{}) == Inst.SwapPublished{} : Inst.PortableSwapOutcome}
+
+# ==============================================================================
+# Planner Sandbox-Refused Providers & Reasoning Effort Compatibility
+# ==============================================================================
+
+# 1. Providers refused below full access (OpenCode on Linux, OpenHands on macOS without terminal switch,
+#    all open agents on native Windows / without relay sandbox) are NEVER assigned below full access.
+law planner_refused_provider_never_allowed_in_readonly:
+  for mp: Perm.MemberPerm
+  for un: Bool
+  for ea: Bool
+  for fr: Bool
+  {Perm.planner_provider_allowed(Perm.ReadOnly{}, mp, un, ea, fr, True{}) == False{} : Bool}
+
+law planner_refused_provider_never_allowed_in_edit:
+  for mp: Perm.MemberPerm
+  for un: Bool
+  for ea: Bool
+  for fr: Bool
+  {Perm.planner_provider_allowed(Perm.Edit{}, mp, un, ea, fr, True{}) == False{} : Bool}
+
+# Unattended runs (schedules, auto-fixes, background wakes) degrade Full below full access,
+# so a refused-below-full provider is NEVER allowed in an unattended run even if conv_perm == Full.
+law planner_refused_provider_never_allowed_unattended:
+  for cp: Perm.Permission
+  for mp: Perm.MemberPerm
+  for ea: Bool
+  for fr: Bool
+  {Perm.planner_provider_allowed(cp, mp, True{}, ea, fr, True{}) == False{} : Bool}
+
+# A member capped to ReadOnly or Edit NEVER uses a refused-below-full provider, even in a Full chat.
+law planner_refused_provider_never_allowed_when_capped_readonly:
+  for cp: Perm.Permission
+  for un: Bool
+  for ea: Bool
+  for fr: Bool
+  {Perm.planner_provider_allowed(cp, Perm.CapPerm{Perm.ReadOnly{}}, un, ea, fr, True{}) == False{} : Bool}
+
+law planner_refused_provider_never_allowed_when_capped_edit:
+  for cp: Perm.Permission
+  for un: Bool
+  for ea: Bool
+  for fr: Bool
+  {Perm.planner_provider_allowed(cp, Perm.CapPerm{Perm.Edit{}}, un, ea, fr, True{}) == False{} : Bool}
+
+# Forced read-only runs NEVER allow a refused-below-full provider.
+law planner_refused_provider_never_allowed_when_forced_readonly:
+  for cp: Perm.Permission
+  for mp: Perm.MemberPerm
+  for un: Bool
+  for ea: Bool
+  {Perm.planner_provider_allowed(cp, mp, un, ea, True{}, True{}) == False{} : Bool}
+
+# An attended Full-access chat inheriting Full (or capped to Full) DOES allow a refused-below-full provider.
+law planner_refused_provider_allowed_in_attended_full:
+  for ea: Bool
+  {Perm.planner_provider_allowed(Perm.Full{}, Perm.InheritConv{}, False{}, ea, False{}, True{}) == True{} : Bool}
+
+law planner_refused_provider_allowed_in_attended_full_cap_full:
+  for ea: Bool
+  {Perm.planner_provider_allowed(Perm.Full{}, Perm.CapPerm{Perm.Full{}}, False{}, ea, False{}, True{}) == True{} : Bool}
+
+# 2. Reasoning effort resolution across all 12 CLIs NEVER sends a known-unsupported effort.
+law effort_never_sends_known_unsupported:
+  for hc: Bool
+  for fb: Bool
+  {Perm.is_effort_requested(Perm.resolve_run_effort(hc, True{}, False{}, fb)) == False{} : Bool}
+
+law effort_drops_unsupported_without_fallback:
+  {Perm.resolve_run_effort(True{}, True{}, False{}, False{}) == Perm.EffNone{} : Perm.EffortOutcome}
+
+law effort_uses_allowed_fallback_when_unsupported:
+  {Perm.resolve_run_effort(True{}, True{}, False{}, True{}) == Perm.EffFallback{} : Perm.EffortOutcome}
+
+law effort_keeps_known_allowed:
+  for fb: Bool
+  {Perm.resolve_run_effort(True{}, True{}, True{}, fb) == Perm.EffRequested{} : Perm.EffortOutcome}
+
+law effort_keeps_when_unknown:
+  for a: Bool
+  for fb: Bool
+  {Perm.resolve_run_effort(True{}, False{}, a, fb) == Perm.EffRequested{} : Perm.EffortOutcome}
+
+law effort_none_when_unset:
+  for k: Bool
+  for a: Bool
+  for fb: Bool
+  {Perm.resolve_run_effort(False{}, k, a, fb) == Perm.EffNone{} : Perm.EffortOutcome}

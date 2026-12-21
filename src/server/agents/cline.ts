@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path';
 import {
   API_BACKENDS,
+  OPEN_ENDPOINT_EFFORTS,
   backendModelId,
   type ApiBackend,
   type ModelOption,
@@ -218,12 +219,14 @@ export function clineApiKey(run: BackendRun): string {
 }
 
 /** The reasoning effort a run gives Cline as `--thinking`; undefined: none, so thinking is off. */
-export const clineEffort = (o: Pick<RunOptions, 'effort'>): string | undefined =>
-  o.effort && CLINE_EFFORTS.includes(o.effort) ? o.effort : undefined;
+export const clineEffort = (o: Pick<RunOptions, 'effort'>, endpoint = false): string | undefined => {
+  const allowed: readonly string[] = endpoint ? OPEN_ENDPOINT_EFFORTS.cline : CLINE_EFFORTS;
+  return o.effort && allowed.includes(o.effort) ? o.effort : undefined;
+};
 
 /** Its arguments: ACP, always-approve with full access, the reasoning effort as `--thinking`. */
-export function clineArgs(o: Pick<RunOptions, 'permission' | 'effort'>): string[] {
-  const effort = clineEffort(o);
+export function clineArgs(o: Pick<RunOptions, 'permission' | 'effort'>, endpoint = false): string[] {
+  const effort = clineEffort(o, endpoint);
   return ['--acp', ...(o.permission === 'full' ? ['--auto-approve', 'true'] : []), ...(effort ? ['--thinking', effort] : [])];
 }
 
@@ -629,7 +632,7 @@ export function wrapClineConnection(conn: JsonRpcConnection, sessionId: string, 
       result = await request(method, params);
     } catch (err) {
       if (signal.aborted || err instanceof AgentRunError) throw err;
-      throw clineError(err, ctx.run, clineEffort(ctx.o));
+      throw clineError(err, ctx.run, clineEffort(ctx.o, ctx.run.kind === 'endpoint'));
     }
     let after = readClineUsage(file);
     for (let waited = 0; sameUsage(after, before) && waited < waitMs && !signal.aborted; waited += 100) {
@@ -646,7 +649,7 @@ export function wrapClineConnection(conn: JsonRpcConnection, sessionId: string, 
 export const clineAcp: AcpAgentSpec = {
   provider: 'cline',
   implemented: true,
-  args: (ctx) => clineArgs(ctx.o),
+  args: (ctx) => clineArgs(ctx.o, ctx.run.kind === 'endpoint'),
   // Bun reads the `.env`, `.env.local`, `.env.<NODE_ENV>…` and `bunfig.toml` (its `preload` runs code)
   // of the folder it starts in: Cline starts in the run's own temp folder; the session is the project.
   processCwd: (ctx) => ctx.tmpDir,

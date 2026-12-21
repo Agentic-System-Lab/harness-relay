@@ -100,12 +100,14 @@ import {
   effectiveMemberPermission,
   effectiveTurnPermission,
   isAutonomousBudgetRun,
+  isEffortAllowed,
   isUnattendedRun,
   levelSettings,
   memberInheritsConvAllowRules,
   normalizeAutoTeamMemberPermission,
   normalizePlannedMemberPermission,
   projectOpeningUnattended,
+  resolveRunEffort,
   SCHEDULE_LIMITS,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
@@ -1266,9 +1268,10 @@ const SKILL_NATIVE_WAIT_MS = 15_000;
 export interface PlannerSource {
   /**
    * What the lead may choose from; with `cwd`, also what each CLI loads by itself there (with the
-   * other working directories, `addDirs`, as runs have them).
+   * other working directories, `addDirs`, as runs have them). Below full access (`permission !== 'full'`),
+   * providers refused by Harness Relay's sandbox on this computer are omitted.
    */
-  context(cwd?: string, addDirs?: readonly string[], checkUsage?: boolean): Promise<PlannerContext>;
+  context(cwd?: string, addDirs?: readonly string[], checkUsage?: boolean, permission?: Permission): Promise<PlannerContext>;
   /**
    * The model an open agent with none of its own runs on: the one its model picker shows as the
    * default (Settings' default, else its CLI catalog's default on a configured backend). The other
@@ -1998,8 +2001,16 @@ export class Orchestrator {
         // AgentsView shows the title as the thread's name.
         this.trace(conv);
       },
+      (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
     );
-    this.drafts = new LeadDrafts(store, settings, this.planner, (p, chosen, account) => this.modelFor(p, chosen, account));
+    this.drafts = new LeadDrafts(
+      store,
+      settings,
+      this.planner,
+      (p, chosen, account) => this.modelFor(p, chosen, account),
+      undefined,
+      (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
+    );
     this.adjustments = new AdjustmentReviews(store, this.drafts, {
       unavailable: (id) => {
         if (this.closing) return new HttpError(503, t().shuttingDown);
@@ -2016,11 +2027,13 @@ export class Orchestrator {
     this.memory = new LongTermMemory(store, settings, {
       cardChanged: (note, status) => this.updateMemoryCard(note, status),
       modelFor: (p, chosen, account) => this.modelFor(p, chosen, account),
+      effortFor: (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
     });
     this.suggestions = new Suggestions(store, settings, {
       explore: (s, auto) => this.startExploration(s, auto),
       announce: (made) => this.onSuggestions?.(made),
       modelFor: (p, chosen, account) => this.modelFor(p, chosen, account),
+      effortFor: (p, model, chosen, account) => this.effortFor(p, model, chosen, account),
     });
     this.useJobs(new JobManager({ ...defaultJobDeps(), limits: () => this.settings.limits() }));
     store.recoverTaskPlans();
@@ -2065,6 +2078,18 @@ export class Orchestrator {
       console.warn(`[orchestrator] could not ask for ${p}'s default model:`, (err as Error).message);
       return undefined;
     }
+  }
+
+  /**
+   * The reasoning effort a run of `p` on `model` (as `account`) sends: `chosen`, else that account's
+   * default in Settings, checked against the model's supported efforts (`resolveRunEffort()`). An effort
+   * the model does not take is mapped to its fallback or dropped so the CLI runs at its own default.
+   */
+  async effortFor(p: Provider, model: string | undefined, chosen?: string, account?: string): Promise<string | undefined> {
+    const defaultEffort = this.settings.defaultEffort(p, account) || undefined;
+    if (!chosen?.trim() && !defaultEffort) return undefined;
+    const catalog = await this.catalogOf(p, this.settings.resolveAccount(p, account));
+    return resolveRunEffort(catalog, model, chosen, defaultEffort, p);
   }
 
   /**
@@ -4216,6 +4241,8 @@ export class Orchestrator {
     const lead = this.settings.lead;
     try {
       let reply = '';
+      const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
+      const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
       const result = await runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
@@ -4228,8 +4255,8 @@ export class Orchestrator {
         cwd: dirs[0] ?? conv.settings.cwd,
         permission: 'read-only',
         timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
-        model: await this.modelFor(lead.provider, lead.model, lead.account),
-        effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+        model: leadModel,
+        effort: leadEffort,
         signal: both,
         onEvent: (e) => {
           if (e.type === 'text') reply += e.text;
@@ -7258,8 +7285,8 @@ export class Orchestrator {
     if (conv.agents.length || pendingPlan(conv.messages) || (!ignoreBusy && this.isBusy(conv.id))) return undefined;
     const lead = this.settings.lead;
     try {
-      const ctx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds, true);
-      if (!memberAvailable(ctx, lead)) return undefined;
+      const ctx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds, true, conv.settings.permission);
+      if (!memberAvailable(ctx, lead, false, conv.settings.permission)) return undefined;
     } catch {
       return undefined;
     }
@@ -7332,11 +7359,11 @@ export class Orchestrator {
     });
   }
 
-  /** Whether the configured lead member's CLI is currently available to run built-in skills. */
-  private async leadSkillAvailable(): Promise<boolean> {
+  /** Whether the configured lead member's CLI is currently available to run built-in skills at `permission`. */
+  private async leadSkillAvailable(permission: Permission = 'read-only'): Promise<boolean> {
     if (!this.hasPlanner) return true;
     try {
-      const ctx = await this.planner.context();
+      const ctx = await this.planner.context(undefined, undefined, false, permission);
       return ctx.available.includes(this.settings.lead.provider);
     } catch {
       return false;
@@ -7355,7 +7382,7 @@ export class Orchestrator {
     if (conv.agents.length) {
       const lead = this.leadSkillMember();
       const [leadOk, members] = await Promise.all([
-        this.leadSkillAvailable(),
+        this.leadSkillAvailable(conv.settings.permission),
         Promise.all(conv.agents.map((a) => this.memberSkills(conv.settings, a, false))),
       ]);
       return { groups: [...(leadOk ? [leadSkillGroup(lead.provider, lead.name, t().doctorDescription)] : []), ...members] };
@@ -7380,7 +7407,7 @@ export class Orchestrator {
    */
   private async teamlessMenu(settings: SkillSettings): Promise<SkillMenu> {
     // Which CLIs and accounts the lead agent could choose: no CLI asked what it loads here (that is `known()`'s).
-    const ctx = await this.planner.context();
+    const ctx = await this.planner.context(undefined, undefined, false, settings.permission);
     const lead = this.settings.lead.provider;
     const order = [...ctx.available].sort((a, b) => Number(b === lead) - Number(a === lead));
     const groups = await Promise.all(
@@ -7413,7 +7440,7 @@ export class Orchestrator {
       } else {
         return undefined;
       }
-      if (!(await this.leadSkillAvailable())) return undefined;
+      if (!(await this.leadSkillAvailable(conv.settings.permission))) return undefined;
       const agent = this.leadSkillMember();
       return { agent, sole: false, skill: { name: DOCTOR_SKILL, source: 'builtin', agentId: agent.id, agentName: agent.name } };
     }
@@ -7421,7 +7448,7 @@ export class Orchestrator {
     let sole = false;
     if (req.agentId) agent = conv.agents.find((a) => a.id === req.agentId);
     else if (req.provider && !conv.agents.length && conv.settings.autoTeam) {
-      agent = await this.skillMember(req.provider);
+      agent = await this.skillMember(req.provider, conv.settings.permission);
       sole = true;
     }
     if (!agent || !(await this.offers(conv.settings, agent, req))) return undefined;
@@ -7442,7 +7469,8 @@ export class Orchestrator {
 
   /** Whether a member has the skill in its `/` menu now (`memberSkills()`), in these settings. */
   private async offers(settings: SkillSettings, agent: AgentConfig, req: Pick<SkillRequest, 'name' | 'source'>): Promise<boolean> {
-    if (req.source === 'builtin') return isDoctor(req.name) && agent.id === LEAD_SKILL_AGENT_ID && (await this.leadSkillAvailable());
+    if (req.source === 'builtin')
+      return isDoctor(req.name) && agent.id === LEAD_SKILL_AGENT_ID && (await this.leadSkillAvailable(settings.permission));
     if (agent.id === LEAD_SKILL_AGENT_ID) return false;
     if (req.source === 'library') return this.librarySkills(settings, agent).some((k) => k.name === req.name);
     return (await this.memberSkills(settings, agent, false)).skills.some((k) => k.source === 'cli' && k.name === req.name);
@@ -7469,12 +7497,16 @@ export class Orchestrator {
           } else {
             return undefined;
           }
-          if (!(await this.leadSkillAvailable())) return undefined;
+          if (!(await this.leadSkillAvailable(conv.settings.permission))) return undefined;
           const lead = this.leadSkillMember();
           return { name: DOCTOR_SKILL, source: 'builtin', provider: lead.provider, agentId: lead.id, agentName: lead.name };
         }
         const member = req.agentId ? conv.agents.find((a) => a.id === req.agentId) : undefined;
-        const agent = member ?? (req.provider && !req.agentId && conv.settings.autoTeam ? await this.skillMember(req.provider) : undefined);
+        const agent =
+          member ??
+          (req.provider && !req.agentId && conv.settings.autoTeam
+            ? await this.skillMember(req.provider, conv.settings.permission)
+            : undefined);
         if (!agent || !(await this.offers(conv.settings, agent, req))) return undefined;
         return {
           name: req.name,
@@ -7562,10 +7594,10 @@ export class Orchestrator {
    * when it is the lead agent's CLI, else the account new members of it get and its own defaults. None when the
    * lead agent could not choose that CLI now. Asks no CLI what it loads (the planner's context without a folder).
    */
-  private async skillMember(p: Provider): Promise<AgentConfig | undefined> {
+  private async skillMember(p: Provider, permission?: Permission): Promise<AgentConfig | undefined> {
     let ctx: PlannerContext;
     try {
-      ctx = await this.planner.context();
+      ctx = await this.planner.context(undefined, undefined, false, permission);
     } catch {
       return undefined;
     }
@@ -7606,7 +7638,7 @@ export class Orchestrator {
     const { cwd, extraCwds = [] } = conv.settings;
     let ctx: PlannerContext | undefined;
     try {
-      ctx = await this.planner.context();
+      ctx = await this.planner.context(undefined, undefined, false, conv.settings.permission);
     } catch {
       ctx = undefined;
     }
@@ -7845,6 +7877,26 @@ export class Orchestrator {
     // From here on, whatever throws lets go of the claim and the reservation (`finally`), a database write included.
     try {
       if (sole) this.setSoleMember(conv, sole);
+      const forcedReadOnly = Boolean(opts.forcedReadOnly || opts.restart?.record.forcedReadOnly);
+      const fastUnattended = Boolean(opts.unattended || opts.refuseApprovals || opts.autoFix || opts.jobWake);
+      const fastEditAllowed =
+        conv.settings.permission !== 'full' ||
+        !fastUnattended ||
+        relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
+      const fastCeiling = effectiveTurnPermission(conv.settings.permission, fastUnattended, fastEditAllowed, forcedReadOnly);
+      const membersRunnableAtFastCeiling = async (members: readonly AgentConfig[]): Promise<boolean> => {
+        const needsCheck = members.some(
+          (a) => isOpenProvider(a.provider) && effectiveMemberPermission(fastCeiling, a.permission) !== 'full',
+        );
+        if (!needsCheck) return true;
+        if (!this.hasPlanner) return true;
+        try {
+          const checkCtx = await this.planner.context(undefined, undefined, false, fastCeiling);
+          return members.every((a) => memberAvailable(checkCtx, a, false, fastCeiling));
+        } catch {
+          return false;
+        }
+      };
       const decCfg = this.settings.decisionModel();
       let preDecision: DecisionUsage | undefined;
       if (decCfg && planning && !opts.checkPlan && !opts.designSchedule && !opts.skillsDesign && conv.agents.length > 0 && text.trim()) {
@@ -7866,7 +7918,7 @@ export class Orchestrator {
           throw new HttpError(404, t().conversationNotFound);
         }
         if (this.closing) throw new HttpError(503, t().shuttingDown);
-        if (keepDecision === 'keep') planning = false;
+        if (keepDecision === 'keep' && (await membersRunnableAtFastCeiling(conv.agents))) planning = false;
       } else if (
         decCfg &&
         planning &&
@@ -7887,7 +7939,7 @@ export class Orchestrator {
         if (this.closing) throw new HttpError(503, t().shuttingDown);
         if (firstDecision === 'lead_alone') {
           const fastSole = this.fastLeadMember(conv);
-          if (fastSole) {
+          if (fastSole && (await membersRunnableAtFastCeiling([fastSole]))) {
             sole = fastSole;
             only = [fastSole];
             this.setSoleMember(conv, fastSole);
@@ -7897,7 +7949,6 @@ export class Orchestrator {
       }
       if (planning) this.designing.add(convId);
       // The review alone or a forced read-only run writes nothing: it reads the folders as they are, making no repository.
-      const forcedReadOnly = Boolean(opts.forcedReadOnly || opts.restart?.record.forcedReadOnly);
       const ws = opts.reviewOnly || forcedReadOnly ? await this.readWorkspace(conv) : await this.prepareWorkspace(conv);
       // The repositories the team would write in, taking turns there (not in parallel mode's worktrees).
       const writes = ws.folders && !ws.isolated && !planning && !forcedReadOnly ? rootsOf(ws) : undefined;
@@ -9432,6 +9483,7 @@ export class Orchestrator {
     decision: PlanDecision,
     usage: PlanUsage[],
     replace = true,
+    ceilingPermission: Permission = conv.settings.permission,
   ): Promise<PlanDecision> {
     const signal = AbortSignal.any([run.abort.signal, AbortSignal.timeout(60_000)]);
     const failedModels = new Set<string>();
@@ -9452,7 +9504,7 @@ export class Orchestrator {
           bin: this.settings.bin(a.provider),
           env: this.settings.env(a.provider, account),
           backends: this.settings.backendsFor(a.provider),
-          permission: effectiveMemberPermission(conv.settings.permission, a.permission) === 'full' ? 'full' : 'read-only',
+          permission: effectiveMemberPermission(ceilingPermission, a.permission) === 'full' ? 'full' : 'read-only',
           sandboxTerminal: this.settings.sandboxTerminal(a.provider),
           model: await this.modelFor(a.provider, a.model, account),
           signal,
@@ -9469,7 +9521,7 @@ export class Orchestrator {
     for (let attempt = 0; attempt < 3 && !signal.aborted; attempt++) {
       const results = await Promise.all(
         agents.map((a) => {
-          const probePerm = effectiveMemberPermission(conv.settings.permission, a.permission) === 'full' ? 'full' : 'read-only';
+          const probePerm = effectiveMemberPermission(ceilingPermission, a.permission) === 'full' ? 'full' : 'read-only';
           const key = `${assignmentKey(ctx, a)}\0${probePerm}`;
           let check = checks.get(key);
           if (!check) {
@@ -9492,7 +9544,7 @@ export class Orchestrator {
       try {
         agents = this.pinPlanModels(
           ctx,
-          fitAgents(agents, { ...ctx, staffing: { ...ctx.staffing!, failedModels } }, lead, undefined, false),
+          fitAgents(agents, { ...ctx, staffing: { ...ctx.staffing!, failedModels } }, lead, undefined, false, ceilingPermission),
         );
         replaced = true;
       } catch (err) {
@@ -9556,10 +9608,16 @@ export class Orchestrator {
     let result: RunResult | undefined;
     /** Which member uses each skill, as the lead answered (`skillsForPlan()`). */
     let rawSkills: unknown;
+    const unattendedDesign = run.designFor !== undefined || this.isUnattendedRun(run);
+    const editAllowed =
+      conv.settings.permission !== 'full' ||
+      !unattendedDesign ||
+      relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
+    const designPerm = effectiveTurnPermission(conv.settings.permission, unattendedDesign, editAllowed, Boolean(run.forcedReadOnly));
     const discovery = randomUUID();
     this.activity(conv.id, msg, { type: 'tool_start', id: discovery, name: t().planCheckAccounts });
     try {
-      const rawCtx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds, true);
+      const rawCtx = await this.planner.context(conv.settings.cwd, conv.settings.extraCwds, true, designPerm);
       const liveLimits = this.settings.limits();
       ctx = {
         ...rawCtx,
@@ -9568,19 +9626,21 @@ export class Orchestrator {
       };
       this.activity(conv.id, msg, { type: 'tool_end', id: discovery, ok: true });
       run.abort.signal.throwIfAborted();
-      if (!memberAvailable(ctx, lead)) msg.plan!.leadUnavailable = true;
+      if (!memberAvailable(ctx, lead, false, 'read-only')) msg.plan!.leadUnavailable = true;
       if (ctx.staffing && !ctx.available.length) throw new PlanUnavailableError(t().planNoAvailableModel(run.designFor !== undefined));
       if (msg.plan!.leadUnavailable) throw new Error(t().planLeadUnavailable);
       const planning: PlanUsage = { kind: 'planning' };
       stages.push(planning);
       const budgets = this.budgetStatusesFor(conv);
+      const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
+      const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
       const leadRun = runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
         ...this.settings.leadRunNative(lead, 'design'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-        prompt: buildPlannerPrompt(question, conv.settings, ctx, {
+        prompt: buildPlannerPrompt(question, { ...conv.settings, permission: designPerm }, ctx, {
           history,
           current,
           ...(run.designFor !== undefined ? { schedule: { newChat: Boolean(conv.schedule?.newChat) } } : {}),
@@ -9594,8 +9654,8 @@ export class Orchestrator {
         permission: 'read-only',
         timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
         stateKey: stateKeys.lead(conv.id),
-        model: await this.modelFor(lead.provider, lead.model, lead.account),
-        effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+        model: leadModel,
+        effort: leadEffort,
         signal: run.abort.signal,
         onEvent: (e) => {
           if (e.type === 'text') reply += e.text;
@@ -9612,7 +9672,7 @@ export class Orchestrator {
       if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
       Object.assign(planning, reportedUsage(result));
       const answer = leadReply(reply, result.structured);
-      decision = decidePlan(answer, ctx, lead, current, conv.settings.permission);
+      decision = decidePlan(answer, ctx, lead, current, designPerm);
       rawSkills = answer.skills;
     } catch (err) {
       if (!run.abort.signal.aborted) {
@@ -9623,7 +9683,7 @@ export class Orchestrator {
             // What the lead answered: its text, or the structured answer its CLI gave.
             const raw = reply.trim() || (result?.structured !== undefined ? JSON.stringify(result.structured) : '');
             const diagnostic = raw && raw !== failure ? `${failure}\n\n${raw}` : failure;
-            decision = fallbackPlan(ctx, lead, diagnostic, current, conv.settings.permission);
+            decision = fallbackPlan(ctx, lead, diagnostic, current, designPerm);
           } catch (fallbackError) {
             failure = (fallbackError as Error).message;
           }
@@ -9631,10 +9691,10 @@ export class Orchestrator {
       }
     }
 
-    const checkOnConfirm = Boolean(ctx?.staffing && conv.settings.permission === 'full' && !conv.settings.autoConfirm);
+    const checkOnConfirm = Boolean(ctx?.staffing && designPerm === 'full' && !conv.settings.autoConfirm);
     if (decision && ctx?.staffing && !checkOnConfirm && !run.abort.signal.aborted) {
       try {
-        decision = await this.checkTeam(conv, run, msg, ctx, lead, decision, stages);
+        decision = await this.checkTeam(conv, run, msg, ctx, lead, decision, stages, true, designPerm);
       } catch (err) {
         decision = undefined;
         failure = (err as Error).message;
@@ -9776,6 +9836,8 @@ export class Orchestrator {
       for (;;) {
         try {
           let reply = '';
+          const reviewModel = await this.modelFor(lead.provider, lead.model, lead.account);
+          const reviewEffort = await this.effortFor(lead.provider, reviewModel, lead.effort, lead.account);
           const result = await runners[lead.provider].run({
             bin: this.settings.bin(lead.provider),
             env: this.settings.env(lead.provider, lead.account),
@@ -9790,8 +9852,8 @@ export class Orchestrator {
             permission: 'read-only',
             timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
             stateKey: stateKeys.review(conv.id),
-            model: await this.modelFor(lead.provider, lead.model, lead.account),
-            effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+            model: reviewModel,
+            effort: reviewEffort,
             signal,
             onEvent: (e) => {
               if (e.type === 'text') reply += e.text;
@@ -11448,10 +11510,16 @@ export class Orchestrator {
     this.hub.emit(conv.id, { type: 'message', message: msg });
     this.store.saveMessage(conv.id, msg, true);
     try {
+      const unattendedCheck = this.isUnattendedRun(run);
+      const editAllowed =
+        conv.settings.permission !== 'full' ||
+        !unattendedCheck ||
+        relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
+      const checkPerm = effectiveTurnPermission(conv.settings.permission, unattendedCheck, editAllowed, Boolean(run.forcedReadOnly));
       // Check the approved assignments exactly. A newly unavailable one needs a new design.
-      const ctx = await this.planner.context(undefined, undefined, true);
+      const ctx = await this.planner.context(undefined, undefined, true, checkPerm);
       run.abort.signal.throwIfAborted();
-      if (!plan.agents!.every((a) => memberAvailable(ctx, a))) throw new PlanUnavailableError(t().planCurrentUnavailable);
+      if (!plan.agents!.every((a) => memberAvailable(ctx, a, false, checkPerm))) throw new PlanUnavailableError(t().planCurrentUnavailable);
       const checked = await this.checkTeam(
         conv,
         run,
@@ -11467,6 +11535,7 @@ export class Orchestrator {
         },
         usage,
         false,
+        checkPerm,
       );
       run.abort.signal.throwIfAborted();
       plan.agents = checked.agents;
@@ -11770,12 +11839,18 @@ export class Orchestrator {
     const started = Date.now();
     const stopped = () => new HttpError(409, t().reviseStopped);
     const waiting = pendingPlan(conv.messages)?.plan;
+    const scheduleRevision = Boolean(waiting?.forSchedule);
+    const reviseEditAllowed =
+      place.permission !== 'full' ||
+      !scheduleRevision ||
+      relayFolderRefusal({ ...conv.settings, ...place, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
+    const revisePerm = effectiveTurnPermission(place.permission, scheduleRevision, reviseEditAllowed, false);
     let reply = '';
     let result: RunResult;
     let ctx: PlannerContext;
     try {
       // The folder the team will work in: the drawer's, saved or not.
-      const rawCtx = await this.planner.context(place.cwd, place.extraCwds);
+      const rawCtx = await this.planner.context(place.cwd, place.extraCwds, false, revisePerm);
       const liveLimits = this.settings.limits();
       ctx = {
         ...rawCtx,
@@ -11784,13 +11859,15 @@ export class Orchestrator {
       };
       if (signal.aborted) throw stopped();
       const budgets = this.budgetStatusesFor(conv);
+      const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
+      const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
       result = await runners[lead.provider].run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
         ...this.settings.leadRunNative(lead, 'design'),
         sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-        prompt: buildRevisePrompt(request, draft, place, ctx, {
+        prompt: buildRevisePrompt(request, draft, { ...place, permission: revisePerm }, ctx, {
           history: historyForLead(conv.messages),
           pending: waiting ? (waiting.forSchedule ? 'schedule' : 'question') : undefined,
           // Shown while it is on, or when the waiting design is for it.
@@ -11808,8 +11885,8 @@ export class Orchestrator {
         stateKey: stateKeys.revise(conv.id),
         permission: 'read-only',
         timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
-        model: await this.modelFor(lead.provider, lead.model, lead.account),
-        effort: lead.effort || this.settings.defaultEffort(lead.provider, lead.account) || undefined,
+        model: leadModel,
+        effort: leadEffort,
         signal,
         onEvent: (e) => {
           if (e.type === 'text') reply += e.text;
@@ -11825,7 +11902,7 @@ export class Orchestrator {
     if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
     if (signal.aborted) throw stopped();
     try {
-      const revised = decideRevision(leadReply(reply, result.structured), draft, ctx, lead, place.permission);
+      const revised = decideRevision(leadReply(reply, result.structured), draft, ctx, lead, revisePerm);
       return {
         ...revised,
         meta: {
@@ -14183,6 +14260,7 @@ export class Orchestrator {
         state.seen = given;
         if (repair === undefined) inputs = projectInputs(this.store, this.store.groupOf(conv.id), `${conv.id}\0${agent.id}`);
         const heartbeat = activeHeartbeat;
+        const effort = await this.effortFor(agent.provider, model, effortChoice, account);
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
         const result = await withOutputActivity(
           () => heartbeat.alive(),
@@ -14226,7 +14304,7 @@ export class Orchestrator {
               stateKey: stateKeys.member(conv.id, agent.id),
               freshState,
               model,
-              effort: effortChoice?.trim() || this.settings.defaultEffort(agent.provider, account) || undefined,
+              effort,
               ...(limits ? { limits } : {}),
               signal: attemptSignal,
               onEvent,
@@ -14346,8 +14424,7 @@ export class Orchestrator {
       }
       modelChoice = next.model;
       const nextCatalog = next.account === from.account ? catalog : await this.catalogOf(agent.provider, next.account);
-      const efforts = nextCatalog?.models.find((m) => m.id === next.model)?.efforts ?? nextCatalog?.efforts ?? [];
-      if (effortChoice && efforts.length && !efforts.includes(effortChoice)) effortChoice = undefined;
+      if (effortChoice && !isEffortAllowed(nextCatalog, next.model, effortChoice, agent.provider)) effortChoice = undefined;
       if (from.account === ownAccount) ownModel ??= from;
       const key = JSON.stringify([conv.id, agent.id]);
       if (next.account === ownAccount || !ownModel) this.movedAway.delete(key);
@@ -15474,8 +15551,8 @@ export class Orchestrator {
     const threadAlive = () => !this.deleting.has(conv.id) && Boolean(conv.sideFollowUps?.some((th) => th.id === thread.id));
     const { permission } = sideFollowUpSettings(conv.settings.permission, agent.permission);
     const account = agent.account ?? '';
-    const model = agent.model?.trim() || this.settings.defaultModel(agent.provider, account) || undefined;
-    const effort = agent.effort?.trim() || this.settings.defaultEffort(agent.provider, account) || undefined;
+    const model = await this.modelFor(agent.provider, agent.model, account);
+    const effort = await this.effortFor(agent.provider, model, agent.effort, account);
     const baseLimits = agentLimitsFor(agent.provider, agent.limits) ?? this.settings.defaultLimits(agent.provider, account);
     let limits = baseLimits;
     if (agent.provider === 'claude') {

@@ -480,3 +480,73 @@ def gateway_decision(tier: GatewayTierPerm, perm: Permission, can_ask: Bool, una
 def check_runs_unsandboxed(perm: Permission, unattended: Bool, edit_allowed: Bool) -> Bool:
   perm_eq(unattended_turn_permission(perm, unattended, edit_allowed), Full{})
 
+# Whether a coding-agent provider may be assigned/kept by Auto Team or the planner (`plannerContext()`,
+# `providerRefusedAtPermission()`, `memberAvailable()`, `fitAgents()` in src/server/planner.ts and
+# `Orchestrator.designTeam()` in src/server/orchestrator.ts):
+# - A provider refused below full access on this computer (`refused_below_full == True{}`, e.g. OpenCode
+#   on Linux, OpenHands on macOS without its terminal switch, or any open agent on native Windows / when
+#   Harness Relay's own sandbox cannot start) is allowed ONLY when the effective turn permission is `Full{}`.
+# - Unattended runs (scheduled automations, auto-fixes, background wakes) degrade `Full{}` below full
+#   access, so a refused-below-full provider is NEVER allowed in an unattended run.
+# - Narrowing a member to `ReadOnly{}` or `Edit{}` (or forced read-only) NEVER allows a refused provider.
+def planner_provider_allowed(
+  conv_perm: Permission,
+  member_perm: MemberPerm,
+  unattended: Bool,
+  edit_allowed: Bool,
+  forced_read_only: Bool,
+  refused_below_full: Bool
+) -> Bool:
+  match refused_below_full:
+    case False{}:
+      True{}
+    case True{}:
+      perm_eq(
+        effective_turn_permission(effective_member_permission(conv_perm, member_perm), unattended, edit_allowed, forced_read_only),
+        Full{}
+      )
+
+# Outcome of resolving a turn's reasoning effort (`resolveRunEffort()` in src/shared/types.ts):
+# - `EffNone{}`: no effort sent (the CLI/model runs at its own default)
+# - `EffRequested{}`: the chosen effort (member's explicit effort, else account default) is sent
+# - `EffFallback{}`: a known-allowed fallback (`endpointEffort` or the model's allowed `defaultEffort`) is sent
+type EffortOutcome is Data:
+  EffNone{}
+  EffRequested{}
+  EffFallback{}
+
+def is_effort_requested(o: EffortOutcome) -> Bool:
+  match o:
+    case EffRequested{}:
+      True{}
+    case _:
+      False{}
+
+# Resolves the reasoning effort sent for a turn across all 12 CLIs (`resolveRunEffort()` in src/shared/types.ts):
+# - `has_chosen`: whether either `memberEffort` or `defaultEffort` is non-empty
+# - `efforts_known`: whether `knownModelEfforts()` knows the model's effort set
+#   (catalog model, open-agent custom endpoint via `OPEN_ENDPOINT_EFFORTS`, or non-empty provider list)
+# - `chosen_allowed`: whether `chosen` is in that known effort set
+# - `has_allowed_fallback`: whether an endpoint fallback (`endpointEffort`) or allowed model `defaultEffort` exists
+def resolve_run_effort(
+  has_chosen: Bool,
+  efforts_known: Bool,
+  chosen_allowed: Bool,
+  has_allowed_fallback: Bool
+) -> EffortOutcome:
+  match has_chosen:
+    case False{}:
+      EffNone{}
+    case True{}:
+      match efforts_known chosen_allowed:
+        case False{} _:
+          EffRequested{}
+        case True{} True{}:
+          EffRequested{}
+        case True{} False{}:
+          match has_allowed_fallback:
+            case True{}:
+              EffFallback{}
+            case False{}:
+              EffNone{}
+
