@@ -161,10 +161,10 @@ describe("the landing pages' links", () => {
 });
 
 describe("the landing pages' header", () => {
-  it('keeps English’s eight section links on one line down to 981px: closer from 1160px, no star count from 1040px', () => {
+  it('uses the Explore disclosure at every width and scrolls its list inside itself on short screens', () => {
     const block = (start: string) => css.slice(css.indexOf(start), css.indexOf('\n}\n', css.indexOf(start)));
-    expect(block('@media (max-width: 1160px) {')).toMatch(/:lang\(en\) \.site-nav \{\n {4}gap: 12px;\n {4}font-size: 13\.5px;/);
-    expect(block('@media (max-width: 1040px) {')).toMatch(/:lang\(en\) \.site-header \.header-tools \.stars \{\n {4}display: none;/);
+    expect(rule('.explore')).toContain('display: block;');
+    expect(block('@media (max-width: 980px) {')).toContain('.site-header .header-tools .stars {\n    display: none;');
     // On a short screen (a phone turned sideways) Explore's list scrolls inside itself.
     expect(rule('.explore nav')).toContain('max-height: calc(100dvh - 72px);');
     expect(rule('.explore nav')).toContain('overflow-y: auto;');
