@@ -38,6 +38,7 @@ import { t } from '../i18n';
 import type { NativeProbe } from '../native';
 import { runProcess, stripAnsi } from '../process';
 import { leftoverSweepPids } from '../relaySandbox';
+import { fitPromptToBytes } from '../promptFit';
 import {
   acpBriefing,
   acpPermissionDecision,
@@ -90,6 +91,12 @@ import { AgentRunError, type AgentRunner, type McpServerSpec, type RunOptions, t
  * - It never exits when its stdin closes (`exitGraceMs: 0`), sends its whole system prompt as a thought,
  *   reports a failed tool as `completed` (its observation says), never streams, and counts tokens for the
  *   whole conversation, across resumes (`filterUpdate`, `usage`).
+ * - `openhands acp` reads JSON-RPC stdin lines with Python's `asyncio.StreamReader.readuntil()` at its
+ *   default 65,536-byte (64 KiB) buffer limit; a single `session/prompt` line past 64 KiB fails with
+ *   `ValueError: Separator is found, but chunk is longer than limit` and hangs the turn. Main turns
+ *   compact older history into `<carry_over_snapshot>` within `OPENHANDS_MAX_PROMPT_BYTES` (JSON-encoded
+ *   UTF-8 bytes), and `fitOpenHandsPrompt()` guarantees the final prompt stays within
+ *   `OPENHANDS_MAX_JSON_PROMPT_BYTES` while preserving any prepended briefing and the newest tail.
  */
 
 const CLI = PROVIDER_LABEL.openhands;
@@ -605,10 +612,29 @@ export function openhandsSessionHas(sessionDir: string, text: string): boolean {
   }
 }
 
-/** The prompt as sent: with the briefing in front when the resumed session lacks it, and no leading `/`. */
+/**
+ * Safe JSON-encoded UTF-8 byte budget for one `openhands acp` `session/prompt` text string: Python's
+ * `asyncio.StreamReader` caps each stdin JSON-RPC line at 65,536 bytes (64 KiB), leaving > 1,000 bytes
+ * for the JSON-RPC envelope (`{"jsonrpc":"2.0",...}`).
+ */
+export const OPENHANDS_MAX_JSON_PROMPT_BYTES = 64_500;
+
+/**
+ * Orchestrator-level JSON-UTF-8 byte budget for OpenHands main turns so older messages compact cleanly
+ * into `<carry_over_snapshot>` before approaching `openhands acp`'s 64 KiB stdin line limit.
+ */
+export const OPENHANDS_MAX_PROMPT_BYTES = 60_000;
+
+/** Fits a prompt so `JSON.stringify(result)` stays within `maxBytes` UTF-8 bytes while preserving the newest tail. */
+export function fitOpenHandsPrompt(text: string, maxBytes = OPENHANDS_MAX_JSON_PROMPT_BYTES): string {
+  return fitPromptToBytes(text, maxBytes, { encoding: 'json-utf8', label: 'OpenHands' });
+}
+
+/** The prompt as sent: with the briefing in front when the resumed session lacks it, no leading `/`, and within OpenHands' 64 KiB JSON-RPC line cap. */
 export function openhandsPromptText(text: string, ctx: Pick<OpenRunContext, 'state'>): string {
   const briefing = ctx.state.briefingInPrompt as string | undefined;
-  return acpPromptText(briefing ? `<harness-relay-briefing>\n${briefing.trim()}\n</harness-relay-briefing>\n\n${text}` : text);
+  const full = acpPromptText(briefing ? `<harness-relay-briefing>\n${briefing.trim()}\n</harness-relay-briefing>\n\n${text}` : text);
+  return fitOpenHandsPrompt(full);
 }
 
 /** Writes a file only its owner reads. */

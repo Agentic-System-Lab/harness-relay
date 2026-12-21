@@ -1045,7 +1045,7 @@
                   <th scope="row">新 session 讀到的對話長度</th>
                   <td><code>RELAY_FRESH_HISTORY_MAX_CHARS</code></td>
                   <td>200,000 字（0–2,000,000）</td>
-                  <td>成員開新的 session 時，按原文讀到的對話最多幾個字；更早的訊息會整理成一段簡短摘要給它。設為 0 就送整段對話。</td>
+                  <td>成員開新的 session 時，按原文讀到的對話最多幾個字；更早的訊息會整理成一段簡短摘要給它。設為 0 就送整段對話（有單次 prompt 硬性位元組上限的 CLI，如 Antigravity 與 OpenHands，仍會摘要較舊訊息以完整保留最新訊息與本輪需求）。</td>
                 </tr>
                 <tr>
                   <th scope="row">自動化事件的自動重試次數</th>

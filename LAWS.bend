@@ -3305,6 +3305,52 @@ law durable_continue_as_new_never_when_off:
 law durable_continue_as_new_for_a_fresh_session_over_the_limit:
   {Dur.should_continue_as_new(True{}, True{}, True{}) == True{} : Bool}
 
+law durable_provider_byte_limit_never_compacts_without_cap:
+  for ex: Bool
+  for mult: Bool
+  {Dur.should_compact_for_byte_limit(False{}, ex, mult) == False{} : Bool}
+
+law durable_provider_byte_limit_never_compacts_within_cap:
+  for lim: Bool
+  for mult: Bool
+  {Dur.should_compact_for_byte_limit(lim, False{}, mult) == False{} : Bool}
+
+law durable_provider_byte_limit_never_compacts_single_message:
+  for lim: Bool
+  for ex: Bool
+  {Dur.should_compact_for_byte_limit(lim, ex, False{}) == False{} : Bool}
+
+law durable_provider_byte_limit_compacts_multi_message_over_cap:
+  {Dur.should_compact_for_byte_limit(True{}, True{}, True{}) == True{} : Bool}
+
+law durable_provider_byte_action_always_fits_provider_cap:
+  for lim: Bool
+  for ex: Bool
+  for mult: Bool
+  {Dur.prompt_fits_provider_cap(lim, ex, mult) == True{} : Bool}
+
+law durable_provider_byte_action_always_preserves_tail:
+  for lim: Bool
+  for ex: Bool
+  for mult: Bool
+  {Dur.prompt_preserves_tail(Dur.prompt_byte_action(lim, ex, mult)) == True{} : Bool}
+
+law durable_provider_byte_action_passes_without_cap:
+  for ex: Bool
+  for mult: Bool
+  {Dur.prompt_byte_action(False{}, ex, mult) == Dur.PromptPass{} : Dur.PromptByteAction}
+
+law durable_provider_byte_action_passes_within_cap:
+  for lim: Bool
+  for mult: Bool
+  {Dur.prompt_byte_action(lim, False{}, mult) == Dur.PromptPass{} : Dur.PromptByteAction}
+
+law durable_provider_byte_action_fits_tail_for_single_oversized_message:
+  {Dur.prompt_byte_action(True{}, True{}, False{}) == Dur.PromptFitTail{} : Dur.PromptByteAction}
+
+law durable_provider_byte_action_compacts_and_fits_for_multi_message_over_cap:
+  {Dur.prompt_byte_action(True{}, True{}, True{}) == Dur.PromptCompactAndFit{} : Dur.PromptByteAction}
+
 # --- 14. Agent CLI Accounts, Sign-in Folders & Member Limits ----------------
 
 law other_account_never_gets_server_sign_in:

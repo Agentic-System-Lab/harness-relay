@@ -4076,6 +4076,76 @@ def Laws.durable_continue_as_new_never_when_off(fr, ex):
 def Laws.durable_continue_as_new_for_a_fresh_session_over_the_limit():
   {==}
 
+def Laws.durable_provider_byte_limit_never_compacts_without_cap(ex, mult):
+  {==}
+
+def Laws.durable_provider_byte_limit_never_compacts_within_cap(lim, mult):
+  match lim:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.durable_provider_byte_limit_never_compacts_single_message(lim, ex):
+  match lim:
+    case False{}:
+      {==}
+    case True{}:
+      match ex:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.durable_provider_byte_limit_compacts_multi_message_over_cap():
+  {==}
+
+def Laws.durable_provider_byte_action_always_fits_provider_cap(lim, ex, mult):
+  match lim:
+    case False{}:
+      {==}
+    case True{}:
+      match ex:
+        case False{}:
+          {==}
+        case True{}:
+          match mult:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+
+def Laws.durable_provider_byte_action_always_preserves_tail(lim, ex, mult):
+  match lim:
+    case False{}:
+      {==}
+    case True{}:
+      match ex:
+        case False{}:
+          {==}
+        case True{}:
+          match mult:
+            case True{}:
+              {==}
+            case False{}:
+              {==}
+
+def Laws.durable_provider_byte_action_passes_without_cap(ex, mult):
+  {==}
+
+def Laws.durable_provider_byte_action_passes_within_cap(lim, mult):
+  match lim:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.durable_provider_byte_action_fits_tail_for_single_oversized_message():
+  {==}
+
+def Laws.durable_provider_byte_action_compacts_and_fits_for_multi_message_over_cap():
+  {==}
+
 # --- 14. Agent CLI Accounts, Sign-in Folders & Member Limits ----------------
 
 def Laws.other_account_never_gets_server_sign_in():
