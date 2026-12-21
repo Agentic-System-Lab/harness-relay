@@ -788,7 +788,8 @@ describe('Ollama in layer 1 and its issue (scripts/cli-check/ollama.ts)', () => 
     expect(parseOllamaMarker(body)).toBe('0.41.0');
     expect(parseCuaMarker(body)).toBeUndefined();
     expect(parseMarker(body)).toBeUndefined();
-    expect(body).toContain('src/server/ollama.ts');
+    expect(body).toContain('src/shared/toolVersions.ts');
+    expect(body).toContain('src/server/ollamaRelease.ts');
     expect(body).toContain('v0.41.0/sha256sum.txt');
 
     // Without all 6 archives, explains where to get them
@@ -2760,7 +2761,7 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     const entry = join(repoRoot, 'scripts', 'cli-check.ts');
     const seen = new Set<string>();
     const queue = [entry];
-    const staticImportRe = /^\s*import\s+(?!type\b)(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]/gm;
+    const staticImportRe = /^\s*(?:import|export)\s+(?!type\b)(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]/gm;
     while (queue.length) {
       const file = queue.pop()!;
       if (seen.has(file)) continue;

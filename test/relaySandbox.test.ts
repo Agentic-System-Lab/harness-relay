@@ -218,6 +218,7 @@ describe.skipIf(process.platform === 'win32')('relaySandboxPaths', () => {
     const root = mkdtempSync(join(tmpdir(), 'relay-agent-config-'));
     try {
       expect(projectAgentConfig(root)).toContain(join(root, '.claude'));
+      expect(projectAgentConfig(root)).toContain(join(root, '.copilot'));
       expect(projectAgentConfig(root).some((p) => p.includes('.github'))).toBe(false);
       mkdirSync(join(root, '.github'));
       expect(projectAgentConfig(root)).toEqual(

@@ -275,7 +275,7 @@ Goose 每次存取都會重讀 `config.yaml`，而且任何設定鍵都先看同
 
 ## Cline
 
-以 `cline` 3.0.76（npm `cline`；原始碼為標籤 `cli-v3.0.76`）在 macOS 上搭配每一種模型來源檢查過。轉接器：`src/server/agents/cline.ts`；`test/cline.test.ts` 重播從真實 CLI 錄下的訊息（`test/fixtures/cline/`）。
+以 `cline` 3.0.77（npm `cline`；原始碼為標籤 `cli-v3.0.76`，並以 3.0.77 通過 `cli-check`）在 macOS 上搭配每一種模型來源檢查過。轉接器：`src/server/agents/cline.ts`；`test/cline.test.ts` 重播從真實 CLI 錄下的訊息（`test/fixtures/cline/`）。
 
 **指令。** `cline --acp`，在 stdio 上說 ACP；完全存取時加 `--auto-approve true`；推理強度用 `--thinking none|low|medium|high|xhigh`（它唯一的推理強度設定：沒有這個參數時，一輪不會思考；對它沒列出的推理模型，Cline 會把這送成推理強度 `none`：3.0.76 起是 OpenAI 的 gpt-5、gpt-5-mini、-nano、-pro、o3 與 o3-pro，OpenAI 已在 2026 年 12 月 11 日停用它們（[它的停用公告](https://developers.openai.com/api/docs/deprecations)），3.0.74 對它們什麼都不送（它拿掉的其他十個模型，收到的和 3.0.74 送的一樣）。模型拒絕推理設定時（不論是 OpenAI、Anthropic 或 Gemini 的說法），這一輪會結束，並說明要換推理強度或換模型：`clineError()`）。`PATH` 上的 `cline` 是一個小小的 Node 啟動程式，由它啟動旁邊以 Bun 編譯的 CLI。加上 `--acp` 時，`-P`、`-m`、`-s`、`--config` 與 `--data-dir` 都沒有作用。
 
