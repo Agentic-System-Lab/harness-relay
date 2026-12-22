@@ -12,6 +12,7 @@ import { siteDocUrl } from '../siteDocs';
 import { skillRequests, typedPicks, withoutPicks, type SkillPick } from '../skills';
 import { forgetsMadeGroup, normalizeProjectStart, projectGroupStep, projectStartOptions } from '../taskGroups';
 import { useDraftApps } from '../useDraftApps';
+import { ExternalIcon } from './icons';
 import { CreationPage } from './CreationPage';
 import { readUploads, type PendingFile } from './MessageFiles';
 import { newChatSkills } from './SkillMenu';
@@ -234,7 +235,10 @@ export function NewProject({
               {k.goalLabel}
             </label>
             <a className="small task-goal-guide-link" href={siteDocUrl(lang, 'projectGoal')} target="_blank" rel="noreferrer">
-              {k.goalExamplesLink}
+              <span className="task-link-text">{k.goalExamplesLink}</span>
+              <span className="task-link-icon" aria-hidden="true">
+                <ExternalIcon size={13} />
+              </span>
             </a>
           </div>
           <span className="muted small" id={goalId + '-help'}>

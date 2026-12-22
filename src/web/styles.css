@@ -3698,6 +3698,16 @@ details.sub .model-picker {
   flex-shrink: 0;
 }
 
+.inline-link-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  color: var(--muted);
+  transition:
+    color 140ms ease,
+    transform 140ms ease;
+}
+
 .branch-source {
   min-width: 0;
   overflow: hidden;
@@ -3705,12 +3715,67 @@ details.sub .model-picker {
 }
 
 a.branch-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
   color: var(--info);
   text-decoration: none;
 }
 
-a.branch-source:hover {
+.branch-source-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+  padding-block: 2px;
+  margin-block: -2px;
+  transition: text-decoration-color 140ms ease;
+}
+
+a.branch-source .inline-link-icon {
+  color: color-mix(in srgb, currentColor 75%, transparent);
+}
+
+@media (hover: hover) {
+  a.branch-source:hover .branch-source-text {
+    text-decoration-color: currentColor;
+  }
+
+  a.branch-source:hover .inline-link-icon {
+    color: currentColor;
+    transform: translate(1.5px, -1.5px);
+  }
+}
+
+a.branch-source:focus-visible .branch-source-text {
+  text-decoration-color: currentColor;
+}
+
+a.branch-source:focus-visible .inline-link-icon {
+  color: currentColor;
+}
+
+@media (pointer: coarse) {
+  a.branch-source {
+    position: relative;
+  }
+
+  a.branch-source::after {
+    content: '';
+    position: absolute;
+    left: -4px;
+    right: -4px;
+    top: 50%;
+    height: 44px;
+    transform: translateY(-50%);
+  }
 }
 
 .copy-done {
@@ -12089,6 +12154,30 @@ a.share-action {
   white-space: nowrap;
 }
 
+a.share-row-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  max-width: 100%;
+  overflow: visible;
+  white-space: normal;
+}
+
+.share-row-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  padding-block: 2px;
+  margin-block: -2px;
+  transition: text-decoration-color 140ms ease;
+}
+
 /* A signed-in browser's name and "· this browser" go on more lines where they do not fit on one: neither is
    cut (a share's title is, by its ellipsis), and "· this browser" stays in one piece. */
 .share-row-title.browser-row-title {
@@ -12101,8 +12190,40 @@ a.share-action {
   white-space: nowrap;
 }
 
-.share-row-title:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  a.share-row-title:hover .share-row-title-text {
+    text-decoration-color: currentColor;
+  }
+
+  a.share-row-title:hover .inline-link-icon {
+    color: currentColor;
+  }
+}
+
+a.share-row-title:focus-visible .share-row-title-text {
+  text-decoration-color: currentColor;
+}
+
+a.share-row-title:focus-visible .inline-link-icon {
+  color: currentColor;
+}
+
+@media (pointer: coarse) {
+  a.share-row-title {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inline-link-icon,
+  .branch-source-text,
+  .share-row-title-text {
+    transition: none;
+  }
+
+  a.branch-source:hover .inline-link-icon {
+    transform: none;
+  }
 }
 
 .share-row .small a {

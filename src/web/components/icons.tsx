@@ -252,6 +252,16 @@ export function ChevronIcon({ size }: { size?: number }) {
   );
 }
 
+/** A diagonal arrow pointing up-right: navigate to a linked task, card, or chat. */
+export function ArrowUpRightIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <path d="M7 17 17 7" />
+      <path d="M7 7h10v10" />
+    </Svg>
+  );
+}
+
 /** A window with a play mark: the app preview. */
 export function PreviewIcon({ size }: { size?: number }) {
   return (
