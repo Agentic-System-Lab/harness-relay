@@ -1331,9 +1331,19 @@ a.task-new-chat:hover {
   font-weight: 600;
 }
 
+.task-part-head > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .task-part-board {
   margin-left: auto;
+  flex-shrink: 0;
   font-weight: 400;
+}
+
+.task-part-board .task-link-text {
+  white-space: nowrap;
 }
 
 .task-part ul {

@@ -135,6 +135,8 @@ test.describe("changing a chat's history", () => {
     acceptNextDialog(page);
     await menu.getByRole('menuitem', { name: 'Delete conversation' }).click();
     await expect(page.locator('.head-branch')).toContainText('Customer interviews (deleted)');
+    await expect(page.locator('.head-branch a.branch-source')).toHaveCount(0);
+    await expect(page.locator('.head-branch .inline-link-icon')).toHaveCount(0);
     await send(page, 'Prepare a sales brief');
     await expect(await finishedReply(page, 'Codex')).toContainText('Prepare a sales brief');
     const saved = await settled(relay, topicId);

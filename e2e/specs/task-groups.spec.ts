@@ -585,6 +585,7 @@ test.describe('projects', () => {
     await (await rowMenu(page, launch)).getByRole('menuitem', { name: 'Make it a project' }).click();
     const make = page.getByRole('dialog', { name: 'Make "Launch" a project' });
     await expect(make).toContainText('A project splits a complex task into several subtasks (chats)');
+    await expectLinkAffordance(make.getByRole('link', { name: 'See goal examples' }), '.task-link-text');
     // It needs a goal: the field first, and nothing to confirm until one is written.
     await expect(make.getByRole('textbox')).toBeFocused();
     await expect(make.getByRole('button', { name: 'Make it a project' })).toBeDisabled();
@@ -1945,8 +1946,8 @@ test.describe('projects', () => {
       await expect(details.getByRole('link', { name: '市場研究', exact: true })).toBeFocused();
       await expect.poll(() => shownWhole(page, '市場研究')).toBe(true);
       await expect(page.locator('.task-map-more.left')).toHaveCount(0);
-      // On the narrowest phone (320px), the open sheet fits with zero horizontal overflow; on a tablet (1024px),
-      // it adapts to the right-side drawer with zero overflow.
+      // On the narrowest phone (320px), the open sheet fits with zero horizontal overflow and keeps link cues intact;
+      // on a tablet (1024px), it adapts to the right-side drawer with zero overflow.
       await page.setViewportSize({ width: 320, height: 640 });
       await expect
         .poll(() =>
@@ -1957,6 +1958,8 @@ test.describe('projects', () => {
         )
         .toEqual({ bottom: expect.any(Number), overflowX: 0 });
       expect(await details.evaluate((el) => Math.abs(el.getBoundingClientRect().bottom - window.innerHeight))).toBeLessThanOrEqual(1);
+      await expectLinkAffordance(details.getByRole('link', { name: '市場研究', exact: true }), '.conv-title-text');
+      await expectLinkAffordance(details.getByRole('button', { name: '定位' }), '.task-map-goto-text');
       await page.setViewportSize({ width: 1024, height: 768 });
       await expect
         .poll(() => details.evaluate((el) => Math.abs(el.getBoundingClientRect().right - window.innerWidth)))
@@ -2360,6 +2363,14 @@ test.describe('projects', () => {
     await expect(targetCard).toHaveClass(/\btask-card-highlight\b/);
     await expect(targetCard).toBeFocused();
     await expectLinkAffordance(targetCard.locator('.task-card-link'), '.task-card-link-text');
+    // Unlinked manual cards stay plain text (no link wrapper, underline, or icon).
+    const unlinked = await relay.api<{ id: string }>(`/api/groups/${id}/task/cards`, {
+      body: { title: 'Manual follow-up', status: 'todo' },
+    });
+    const unlinkedCard = page.locator(`#task-card-${unlinked.id}`);
+    await expect(unlinkedCard).toBeVisible({ timeout: 10_000 });
+    await expect(unlinkedCard.locator('.task-card-link')).toHaveCount(0);
+    await expect(unlinkedCard.locator('.task-link-icon')).toHaveCount(0);
 
     // Switch to List view: both Backend and Frontend rows show their assigned cards, status pills, and link cues.
     await showTaskList(page);

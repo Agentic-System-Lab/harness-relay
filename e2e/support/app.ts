@@ -703,5 +703,5 @@ export async function expectLinkAffordance(
   expect(res.svgHeight).toBeGreaterThan(0);
   expect(res.rightOfText, 'icon should sit to the right of text').toBe(true);
   expect(res.insideLink, 'icon should stay within link bounds').toBe(true);
-  expect(res.alignDelta, 'icon and text should share the vertical midline').toBeLessThanOrEqual(2);
+  expect(res.alignDelta, 'icon and text should share the vertical midline').toBeLessThanOrEqual(1);
 }

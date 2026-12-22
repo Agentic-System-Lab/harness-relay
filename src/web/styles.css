@@ -3762,6 +3762,22 @@ a.branch-source:focus-visible .inline-link-icon {
   color: currentColor;
 }
 
+@media (pointer: coarse) {
+  a.branch-source {
+    position: relative;
+  }
+
+  a.branch-source::after {
+    content: '';
+    position: absolute;
+    left: -4px;
+    right: -4px;
+    top: 50%;
+    height: 44px;
+    transform: translateY(-50%);
+  }
+}
+
 .copy-done {
   color: var(--ok);
 }
@@ -12190,6 +12206,12 @@ a.share-row-title:focus-visible .share-row-title-text {
 
 a.share-row-title:focus-visible .inline-link-icon {
   color: currentColor;
+}
+
+@media (pointer: coarse) {
+  a.share-row-title {
+    min-height: 44px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
