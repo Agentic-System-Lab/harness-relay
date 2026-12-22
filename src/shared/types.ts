@@ -1,6 +1,6 @@
 // Types shared by the server and the web client.
 
-export type Provider = 'claude' | 'codex' | 'grok' | 'cursor' | 'antigravity' | 'copilot' | 'muse' | OpenProvider;
+export type Provider = 'claude' | 'codex' | 'grok' | 'antigravity' | 'copilot' | 'muse' | OpenProvider;
 
 /**
  * The open-source coding agents ("open agents"): they use the model backends set up in Settings
@@ -10,7 +10,7 @@ export type Provider = 'claude' | 'codex' | 'grok' | 'cursor' | 'antigravity' | 
 export type OpenProvider = 'opencode' | 'goose' | 'cline' | 'openhands' | 'pi';
 export const OPEN_PROVIDERS: OpenProvider[] = ['opencode', 'goose', 'cline', 'openhands', 'pi'];
 
-export const PROVIDERS: Provider[] = ['claude', 'codex', 'grok', 'cursor', 'antigravity', 'copilot', 'muse', ...OPEN_PROVIDERS];
+export const PROVIDERS: Provider[] = ['claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse', ...OPEN_PROVIDERS];
 
 export function isOpenProvider(p: Provider): p is OpenProvider {
   return (OPEN_PROVIDERS as Provider[]).includes(p);
@@ -136,7 +136,6 @@ export const PROVIDER_LABEL: Record<Provider, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
   grok: 'Grok',
-  cursor: 'Cursor',
   antigravity: 'Antigravity',
   copilot: 'Copilot',
   muse: 'Muse Code',
@@ -1400,7 +1399,6 @@ export const NATIVE_OFF_SUPPORT: Record<Provider, readonly NativePart[]> = {
   codex: ['skills', 'mcp', 'instructions', 'memory', 'hooks', 'plugins', 'subagents'],
   // Grok: `subagents` is `GROK_SUBAGENTS=0`.
   grok: ['skills', 'mcp', 'memory', 'hooks', 'subagents'],
-  cursor: [],
   antigravity: [],
   copilot: ['skills', 'mcp', 'memory', 'hooks', 'plugins'],
   // Muse Code: its MCP servers and hooks are its settings', and each run has settings of its own.
@@ -1460,7 +1458,6 @@ export const NATIVE_ON_SUPPORT: Record<Provider, readonly NativeOnPart[]> = {
   codex: [],
   // Grok: its background workflows and deep research (`GROK_WORKFLOWS`, Grok 1.0.92's docs).
   grok: ['workflows'],
-  cursor: [],
   antigravity: [],
   copilot: [],
   muse: [],
@@ -1514,7 +1511,6 @@ export const NATIVE_ITEM_SUPPORT: Record<Provider, readonly NativeItemKind[]> = 
   claude: ['skills', 'mcp', 'mcpTools', 'tools', 'instructions', 'agents', 'plugins'],
   codex: ['skills', 'mcp', 'mcpTools', 'hooks', 'plugins'],
   grok: [],
-  cursor: [],
   antigravity: [],
   copilot: ['skills', 'mcp'],
   // Muse Code: an MCP server of its settings by name.
@@ -6152,7 +6148,7 @@ export interface AccountUsage {
  * another account's sign-in could replace the default one's.
  */
 export function keyOnlyAccount(p: Provider, account: string | undefined): boolean {
-  return (p === 'cursor' || p === 'antigravity' || p === 'muse') && Boolean(account);
+  return (p === 'antigravity' || p === 'muse') && Boolean(account);
 }
 
 /**

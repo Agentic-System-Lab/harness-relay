@@ -365,8 +365,8 @@
                 <td>成員無法接著原本的進度時，Harness Relay 會讓它重新開始，像新加入的成員一樣讀取對話：長對話裡較舊的部分是一段摘要，重要的細節請再說一次。更換資料夾或成員用的程式，或提高權限之後，這是正常的。<a href="../conversations/#interrupted">工作被打斷時</a></td>
               </tr>
               <tr>
-                <th scope="row">Cursor 或 Antigravity 每個指令都要問，連測試也是</th>
-                <td>正常現象：兩者在 Harness Relay 裡都沒有沙箱，所以在完全存取以外的權限，它們的指令都會問你。選<b>本對話都允許</b>可以涵蓋之後類似的指令。</td>
+                <th scope="row">Antigravity 每個指令都要問，連測試也是</th>
+                <td>當環境無法啟用 Antigravity 的終端機沙箱時（原生 Windows、<code>agy</code> 版本低於 1.6.2，或 Linux 限制了非特權 user namespace），這是正常現象：完全存取以外的指令都會先問你。在 macOS/Linux 更新至 <code>agy</code> 1.6.2 以上，或選<b>本對話都允許</b>涵蓋之後類似的指令。</td>
               </tr>
               <tr>
                 <th scope="row">一拒絕某件事，Antigravity 或 Copilot 就停了</th>

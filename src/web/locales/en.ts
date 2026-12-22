@@ -562,8 +562,6 @@ export const en: Messages = {
       cliTooOld: (cli) => `${cli} is too old, so its usage was not asked: update it first.`,
     },
     notReported: {
-      cursor:
-        "Cursor's CLI shows usage only in its own terminal UI (/usage), with no way for another program to ask: see the dashboard on Cursor's website.",
       other: 'This CLI does not report plan usage.',
     },
   },
@@ -2674,7 +2672,7 @@ export const en: Messages = {
     protectedPathsHint:
       'One per line, written as in .gitignore: .env, *.pem, secrets/, config/prod.yml. Files git ignores are checked too.',
     protectedPathsBefore:
-      'Claude Code, Codex, Cursor, Copilot, Antigravity and the open-source members also refuse writing them before it happens, each as far as it can (see the user guide); with Grok and Muse Code they are found once the team has answered.',
+      'Claude Code, Codex, Copilot, Antigravity and the open-source members also refuse writing them before it happens, each as far as it can (see the user guide); with Grok and Muse Code they are found once the team has answered.',
     commitPattern: 'Commit format (regular expression)',
     commitPatternHint: "Every commit's subject the team makes must match it. Checked in roundtable and relay mode only.",
     conventional: 'Use Conventional Commits',
@@ -3522,7 +3520,7 @@ export const en: Messages = {
     },
     page: {
       tagline:
-        'A local task assistant in which the real Claude Code, Codex, Grok, Cursor, Antigravity, Copilot and Muse Code CLIs and open-source coding agents work together',
+        'A local task assistant in which the real Claude Code, Codex, Grok, Antigravity, Copilot and Muse Code CLIs and open-source coding agents work together',
       note: (date) => `Shared ${date}`,
       sharedOn: (date) => `Shared on ${date}`,
       copy: 'This is a shared copy',
@@ -5134,20 +5132,6 @@ export const en: Messages = {
         subagents:
           'GROK_SUBAGENTS=0; always off below full access: they run in the background and wake Grok once done, and whether that turn reaches Harness Relay still needs a live check',
       },
-      cursor: {
-        skills:
-          'Cursor has no setting to skip skills for one run (it loads the skills folders of .cursor, .claude, .codex, .grok and .agents in the folder and in your home folder)',
-        mcp: "Cursor has no setting to skip MCP servers for one run: those in ~/.cursor/mcp.json load; a project's .cursor/mcp.json servers must be approved in Cursor first, which Harness Relay's runs never ask, so they do not load",
-        tools: 'Cursor does not report its built-in tools',
-        instructions:
-          'Cursor has no setting to skip instruction files for one run (AGENTS.md, CLAUDE.md, CLAUDE.local.md and .cursor/rules in the folder and every folder above it)',
-        memory: 'Cursor keeps no memory files of its own',
-        hooks:
-          "Cursor has no setting to skip hooks for one run: ~/.cursor/hooks.json, your organisation's hooks and Claude Code's in ~/.claude/settings.json (which Cursor loads too, whatever you leave out of Claude Code's runs) also run in Harness Relay's runs",
-        agents: 'Cursor has no setting to skip subagents for one run',
-        plugins: 'Cursor loads no plugins in ACP mode',
-        subagents: 'Cursor has no switch for its subagents over ACP: they stay on',
-      },
       antigravity: {
         skills:
           'Antigravity has no setting to skip skills for one run (it loads its built-in ones, those in ~/.gemini/config/skills, and those in .agents/skills from the folder up to the repository root)',
@@ -5798,16 +5782,16 @@ export const en: Messages = {
     cwdCreated: (dirs: string) => `Created ${dirs}; the default folders are saved`,
     sessions: "Members' work history",
     sessionsHint:
-      'Where claude, codex, grok, cursor-agent, agy, copilot and muse keep their sign-in, settings and session records when Harness Relay runs them, and whether to view each conversation in AgentsView.',
+      'Where claude, codex, grok, agy, copilot and muse keep their sign-in, settings and session records when Harness Relay runs them, and whether to view each conversation in AgentsView.',
     agentHome: "The CLIs' own folder",
     agentHomeHint:
-      "When set, Harness Relay has claude, codex, grok, cursor-agent, agy, copilot and muse use its claude, codex, grok, cursor, antigravity, copilot and muse subfolders as their homes: their sign-in, settings and session records go there, apart from your own use of the CLIs. Sign in to each CLI again above (or set an API key). What they keep in their usual homes no longer loads, but some still read parts of your home folder by themselves: other CLIs' skills (Codex, Grok, Muse Code and Cursor; those in ~/.agents/skills, for one), MCP servers and hooks (Grok loads Claude Code's plugins and the servers in ~/.claude.json and ~/.cursor/mcp.json; Cursor its own in ~/.cursor, and Claude Code's hooks; Claude Code those in ~/.mcp.json for a project inside your home folder), and instructions (Grok reads ~/.claude/CLAUDE.md, and Muse Code too without rules of its own; Claude Code and Cursor those in your home folder for a project inside it). Cursor's sign-in stays where Cursor keeps it for your user: only its settings and session records move there. The user guide lists what each CLI reads; each CLI's card above lists the skills, MCP servers and hooks it loads. Those in Harness Relay's tool library are still given. Antigravity's .gemini folder (its settings, skills, MCP servers, hooks and conversations) moves there, while its Google sign-in stays in the system keyring. Muse Code's config and data folders (its settings, sign-in and sessions) move there too. Leave it empty to use each CLI's usual home.",
+      "When set, Harness Relay has claude, codex, grok, agy, copilot and muse use its claude, codex, grok, antigravity, copilot and muse subfolders as their homes: their sign-in, settings and session records go there, apart from your own use of the CLIs. Sign in to each CLI again above (or set an API key). What they keep in their usual homes no longer loads, but some still read parts of your home folder by themselves: other CLIs' skills (Codex, Grok and Muse Code; those in ~/.agents/skills, for one), MCP servers and hooks (Grok loads Claude Code's plugins and the servers in ~/.claude.json and ~/.cursor/mcp.json; Claude Code those in ~/.mcp.json for a project inside your home folder), and instructions (Grok reads ~/.claude/CLAUDE.md, and Muse Code too without rules of its own; Claude Code those in your home folder for a project inside it). The user guide lists what each CLI reads; each CLI's card above lists the skills, MCP servers and hooks it loads. Those in Harness Relay's tool library are still given. Antigravity's .gemini folder (its settings, skills, MCP servers, hooks and conversations) moves there, while its Google sign-in stays in the system keyring. Muse Code's config and data folders (its settings, sign-in and sessions) move there too. Leave it empty to use each CLI's usual home.",
     agentHomeUse: (dir: string) => `Use ${dir}`,
     agentHomeSaved: (dir: string) => `The CLIs now use the folders in ${dir}. Sign in to them again above.`,
     agentHomeOff: 'The CLIs use their usual homes again',
     agentsView: 'AgentsView',
     agentsViewHint:
-      "AgentsView is a tool for viewing member sessions on this computer. With its address set, Harness Relay sends the conversation after every turn: each conversation is one thread in AgentsView, with each member's own session under it, including tool calls, tokens and cost. For Cursor and the open-source members, whose own sessions AgentsView cannot read, Harness Relay sends the session it recorded. Only addresses on this computer are accepted.",
+      "AgentsView is a tool for viewing member sessions on this computer. With its address set, Harness Relay sends the conversation after every turn: each conversation is one thread in AgentsView, with each member's own session under it, including tool calls, tokens and cost. For the open-source members, whose own sessions AgentsView cannot read, Harness Relay sends the session it recorded. Only addresses on this computer are accepted.",
     agentsViewOpen: 'Open AgentsView ↗',
     agentsViewLink: 'Address to open it (optional)',
     agentsViewLinkHint:
@@ -5988,8 +5972,6 @@ export const en: Messages = {
         'Once saved, Harness Relay passes ANTHROPIC_API_KEY when it starts Claude Code (API billing, which takes precedence over a subscription sign-in).',
       codex: 'Runs codex login --with-api-key; Codex keeps the key itself (replacing the current ChatGPT sign-in).',
       grok: 'Once saved, Harness Relay passes XAI_API_KEY when it starts Grok.',
-      cursor:
-        "Once saved, Harness Relay passes CURSOR_API_KEY when it starts Cursor, and has Cursor use it for that run only: it is not saved into Cursor's sign-in (so it does not replace your own Cursor sign-in).",
       antigravity:
         'Once saved, Harness Relay passes GEMINI_API_KEY when it starts Antigravity, and adds modelProvider: "gemini" to that run\'s own settings, so it runs on the Gemini API (billed by usage) instead of your Google sign-in; your own settings file is not changed.',
       copilot:
@@ -6054,8 +6036,6 @@ export const en: Messages = {
     confirmCodexRelogin: 'Starting a new Codex sign-in signs out the current account first. Continue?',
     confirmLogout: (p) => `Sign out of ${p}? This affects everything on this computer that uses this CLI.`,
     loggedOut: 'Signed out',
-    keyOnlyAccount:
-      "Cursor keeps one sign-in per computer user (on macOS in the keychain, wherever its folder is), so this extra account can only use an API key: set one below. Cursor's own sign-in belongs to the default account.",
     keyOnlyAntigravity:
       "Antigravity keeps its Google sign-in in the system keyring, and Harness Relay cannot be sure that another account's sign-in would not replace the default one's, so this extra account can only use a Gemini API key: set one below. The Google sign-in belongs to the default account.",
     keyOnlyMuse:

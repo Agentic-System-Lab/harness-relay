@@ -71,14 +71,6 @@ export function artifactFor(p: Provider, v: string, os: Os, arch: Arch): Artifac
         format: 'gz',
         bin: 'grok',
       };
-    case 'cursor':
-      return {
-        kind: 'download',
-        url: `https://downloads.cursor.com/lab/${v}/${os}/${arch}/agent-cli-package.tar.gz`,
-        format: 'tar.gz',
-        bin: 'cursor-agent',
-        strip: 1,
-      };
     case 'antigravity':
     case 'muse':
       return { kind: 'manifest', provider: p, version: v };

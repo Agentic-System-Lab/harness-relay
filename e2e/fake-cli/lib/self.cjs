@@ -15,17 +15,14 @@ const isSea = (() => {
 })();
 
 /**
- * The name it runs under: its file's (`claude`, `cursor-agent.exe`, …), without `.exe`, `.cjs` or
- * `.js`, in lower case. Cursor's Windows launcher runs it as `node index.js` and tells the name it
- * was started by in CURSOR_INVOKED_AS (`cursor-agent.cmd`, `agent.cmd`): that name then, and only then.
+ * The name it runs under: its file's (`claude`, `agy.exe`, …), without `.exe`, `.cjs` or `.js`,
+ * in lower case.
  */
 function runName() {
-  const own = path
+  return path
     .basename(isSea ? process.execPath : process.argv[1] || '')
     .replace(/\.(exe|cjs|js)$/i, '')
     .toLowerCase();
-  const invoked = process.env.CURSOR_INVOKED_AS;
-  return own === 'index' && invoked ? invoked.replace(/\.(cmd|bat)$/i, '').toLowerCase() : own;
 }
 
 const args = process.argv.slice(2);

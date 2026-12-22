@@ -746,7 +746,7 @@ describe("a shared page's description", () => {
       reply('claude'),
       reply('codex'),
       reply('grok', { passed: true }),
-      reply('cursor', { status: 'error' }),
+      reply('antigravity', { status: 'error' }),
       { ...reply('muse'), author: { kind: 'system' } } as ChatMessage,
     ];
     expect(shareAgents(messages)).toEqual(['codex', 'claude']);

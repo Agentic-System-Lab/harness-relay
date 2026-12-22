@@ -82,7 +82,7 @@ describe('the family of a model', () => {
     expect(familyOf('pi', 'anthropic/some-model')).toBe('claude');
     expect(familyOf('opencode', 'openai/gpt-5.4')).toBe('gpt');
     // Other CLIs' ids are names.
-    expect(familyOf('cursor', 'default')).toBeUndefined();
+    expect(familyOf('copilot', 'default')).toBeUndefined();
     expect(familyOf('copilot', 'claude-sonnet-5.5')).toBe('claude');
   });
 });
@@ -186,7 +186,7 @@ describe('model-level role guide resolution and priority', () => {
     expect(resolveRoleGuide('goose', 'homelab/muse-spark-30b')).toEqual({ family: 'open' });
     expect(resolveRoleGuide('goose', 'xai/unnamed-1')).toEqual({ family: 'grok' });
     expect(resolveRoleGuide('opencode', 'openai/gpt-5.4')).toEqual({ family: 'gpt', model: 'gpt-5-core' });
-    expect(resolveRoleGuide('cursor', 'default')).toBeUndefined();
+    expect(resolveRoleGuide('copilot', 'default')).toBeUndefined();
   });
 
   it('formats guide marks distinctly for family, extended model, and standalone replace guides', () => {
@@ -203,15 +203,15 @@ describe('the families and guides the lead reads', () => {
   const claude: ProviderModels = { provider: 'claude', models: [{ id: 'opus' }, { id: 'sonnet' }], efforts: [], source: 'builtin' };
 
   it('collects families in a fixed order (familiesForLead remains backward-compatible)', () => {
-    const cursor: ProviderModels = {
-      provider: 'cursor',
+    const copilot: ProviderModels = {
+      provider: 'copilot',
       models: [{ id: 'default' }, { id: 'gpt-6-sol' }, { id: 'composer-1' }, { id: 'claude-sonnet-5-5' }],
       efforts: [],
       source: 'cli',
     };
-    expect(familiesForLead({ available: ['claude'], catalog: [claude, cursor] })).toEqual(['claude']);
-    expect(familiesForLead({ available: ['cursor', 'claude'], catalog: [claude, cursor] })).toEqual(['claude', 'gpt', 'composer']);
-    expect(familiesForLead({ available: [], catalog: [cursor] })).toEqual(['claude', 'gpt', 'gemini', 'grok', 'muse', 'composer']);
+    expect(familiesForLead({ available: ['claude'], catalog: [claude, copilot] })).toEqual(['claude']);
+    expect(familiesForLead({ available: ['copilot', 'claude'], catalog: [claude, copilot] })).toEqual(['claude', 'gpt', 'composer']);
+    expect(familiesForLead({ available: [], catalog: [copilot] })).toEqual(['claude', 'gpt', 'gemini', 'grok', 'muse', 'composer']);
   });
 
   it('collects extend deltas with their parent family, and standalone replace guides without pulling in generic open fallback', () => {
@@ -264,7 +264,7 @@ describe('the families and guides the lead reads', () => {
     });
     expect(unlistedFamily('codex', failed)).toBe('gpt');
     expect(unlistedFamily('codex', { models: [{ id: 'gpt-5.4' }] })).toBeUndefined();
-    expect(unlistedFamily('cursor', { models: [] })).toBeUndefined();
+    expect(unlistedFamily('copilot', { models: [] })).toBeUndefined();
   });
 
   it("follows a CLI's endpoint models and an open agent's backends", () => {

@@ -657,7 +657,7 @@ const PROJECT_NAME: Record<DemoLang, string> = {
 const shipAProject: UseCase = {
   slug: 'ship-a-project',
   kit: 'engineering',
-  providers: ['cursor', 'codex', 'grok'],
+  providers: ['claude', 'codex', 'grok'],
   approvals: 'allow',
   length: 85,
   poster: { at: 'map', offset: 1.5, fallback: 'started' },
@@ -670,11 +670,11 @@ const shipAProject: UseCase = {
   text: {
     en: {
       message:
-        'Prepare the Pulse v2 launch in this folder based on SPEC.md. Split this into three tasks with dependencies: (1) "Build changelog and notes" writes RELEASE-NOTES.md from SPEC.md and sends the key highlights to the launch page task; (2) "Draft customer FAQ" writes FAQ.md covering pricing, migration and limits and sends the top 3 questions to the launch page task; (3) "Assemble launch page" (depends on both) builds launch.html combining the highlights and FAQ into a clean one-page announcement. Use Cursor, Codex and Grok across the tasks.',
+        'Prepare the Pulse v2 launch in this folder based on SPEC.md. Split this into three tasks with dependencies: (1) "Build changelog and notes" writes RELEASE-NOTES.md from SPEC.md and sends the key highlights to the launch page task; (2) "Draft customer FAQ" writes FAQ.md covering pricing, migration and limits and sends the top 3 questions to the launch page task; (3) "Assemble launch page" (depends on both) builds launch.html combining the highlights and FAQ into a clean one-page announcement. Use Claude Code, Codex and Grok across the tasks.',
     },
     'zh-TW': {
       message:
-        '依這個資料夾的 SPEC.md 準備 Pulse v2 上線。請拆成三個有相依關係的任務：（1）「撰寫更新說明」依 SPEC.md 寫出 RELEASE-NOTES.md，並把重點傳給上線頁任務；（2）「撰寫客戶 FAQ」寫出涵蓋方案、升級與上限的 FAQ.md，並把前三個常見問題傳給上線頁任務；（3）「組裝上線頁」（相依前兩項）整合重點與 FAQ 寫出單頁公告 launch.html。任務成員請用 Cursor、Codex 與 Grok。',
+        '依這個資料夾的 SPEC.md 準備 Pulse v2 上線。請拆成三個有相依關係的任務：（1）「撰寫更新說明」依 SPEC.md 寫出 RELEASE-NOTES.md，並把重點傳給上線頁任務；（2）「撰寫客戶 FAQ」寫出涵蓋方案、升級與上限的 FAQ.md，並把前三個常見問題傳給上線頁任務；（3）「組裝上線頁」（相依前兩項）整合重點與 FAQ 寫出單頁公告 launch.html。任務成員請用 Claude Code、Codex 與 Grok。',
     },
   },
   async drive(s, p) {
@@ -917,7 +917,7 @@ const shipAProject: UseCase = {
 const prototypeAScreen: UseCase = {
   slug: 'prototype-a-screen',
   kit: 'product-design',
-  providers: ['codex', 'cursor', 'antigravity'],
+  providers: ['codex', 'claude', 'antigravity'],
   approvals: 'allow',
   length: 85,
   poster: { at: 'refreshed', offset: 0.5, fallback: 'preview' },
@@ -941,12 +941,12 @@ const prototypeAScreen: UseCase = {
   text: {
     en: {
       question:
-        'Attached are our three current sign-up screens before Thursday’s usability test; BRIEF.md has our brand goals. As a relay: Codex runs a UX and accessibility critique of the screens and hands off to Cursor; Cursor builds a single self-contained interactive HTML prototype in prototype/index.html fixing every issue and hands off to Antigravity; Antigravity verifies the layout, WCAG contrast and inline form validation.',
+        'Attached are our three current sign-up screens before Thursday’s usability test; BRIEF.md has our brand goals. As a relay: Codex runs a UX and accessibility critique of the screens and hands off to Claude Code; Claude Code builds a single self-contained interactive HTML prototype in prototype/index.html fixing every issue and hands off to Antigravity; Antigravity verifies the layout, WCAG contrast and inline form validation.',
       tweak: 'Add a short "No credit card required" reassuring note right below this primary button and strengthen its hover contrast.',
     },
     'zh-TW': {
       question:
-        '附件是星期四易用性測試前目前的註冊畫面，BRIEF.md 有品牌與設計目標。請用接力的方式：Codex 先做畫面與無障礙檢視後交棒給 Cursor；Cursor 在 prototype/index.html 做出單檔可互動的改良原型後交棒給 Antigravity；Antigravity 檢查版面、WCAG 對比與即時表單驗證。',
+        '附件是星期四易用性測試前目前的註冊畫面，BRIEF.md 有品牌與設計目標。請用接力的方式：Codex 先做畫面與無障礙檢視後交棒給 Claude Code；Claude Code 在 prototype/index.html 做出單檔可互動的改良原型後交棒給 Antigravity；Antigravity 檢查版面、WCAG 對比與即時表單驗證。',
       tweak: '在這顆主要按鈕正下方補上一行「不需要綁定信用卡」的安心提示，並加強滑鼠移上去時的按鈕對比度。',
     },
   },
@@ -1001,7 +1001,7 @@ const prototypeAScreen: UseCase = {
         await sleep(900);
         const anyOn = annotBar.locator('.ui-member-chip[aria-pressed="true"]');
         if (!(await anyOn.count())) {
-          const memberBtn = annotBar.locator('.ui-member-chip', { hasText: /Cursor|Codex/i }).first();
+          const memberBtn = annotBar.locator('.ui-member-chip', { hasText: /Claude|Codex/i }).first();
           const fallbackBtn = annotBar.locator('.ui-member-chip').first();
           const pick = (await memberBtn.count()) ? memberBtn : fallbackBtn;
           if (await pick.count()) await moveClick(pick, { after: 500 });
@@ -1034,7 +1034,7 @@ const prototypeAScreen: UseCase = {
         at: 'q1-confirmed',
         kind: 'team',
         team: 'q1',
-        say: 'Codex audits the screens, Cursor builds prototype/index.html, and Antigravity verifies contrast and validation.',
+        say: 'Codex audits the screens, Claude Code builds prototype/index.html, and Antigravity verifies contrast and validation.',
       },
       { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
       { at: 'q1-answered', kind: 'team', team: 'q1', say: 'The accessibility audit and the new self-contained prototype are ready.' },
@@ -1064,7 +1064,7 @@ const prototypeAScreen: UseCase = {
         at: 'q1-confirmed',
         kind: 'team',
         team: 'q1',
-        say: 'Codex 先找出問題，Cursor 做出 prototype/index.html，Antigravity 檢查對比與驗證邏輯。',
+        say: 'Codex 先找出問題，Claude Code 做出 prototype/index.html，Antigravity 檢查對比與驗證邏輯。',
       },
       { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
       { at: 'q1-answered', kind: 'team', team: 'q1', say: '無障礙檢視與改良後的單檔互動原型都已完成。' },
@@ -1080,7 +1080,7 @@ const prototypeAScreen: UseCase = {
 const diagnoseMetrics: UseCase = {
   slug: 'diagnose-metrics',
   kit: 'data-analytics',
-  providers: ['cursor', 'codex', 'grok'],
+  providers: ['claude', 'codex', 'grok'],
   approvals: 'allow',
   length: 85,
   poster: { at: 'kit-applied', offset: 1.0, fallback: 'interactive' },
@@ -1093,11 +1093,11 @@ const diagnoseMetrics: UseCase = {
   text: {
     en: {
       question:
-        'Read METRICS.md. Our W46 checkout conversion dipped on the BI dashboard while web numbers look inflated. As a relay: Cursor profiles events.csv and orders.csv for duplicates, nulls and platform/version slices; Codex audits and fixes the join fan-out and status bugs right in queries/weekly_funnel.sql; Grok diagnoses the root cause and builds a native interactive summary card (relay-ui) with key funnel KPIs, a weekly platform chart and a sortable breakdown table.',
+        'Read METRICS.md. Our W46 checkout conversion dipped on the BI dashboard while web numbers look inflated. As a relay: Claude Code profiles events.csv and orders.csv for duplicates, nulls and platform/version slices; Codex audits and fixes the join fan-out and status bugs right in queries/weekly_funnel.sql; Grok diagnoses the root cause and builds a native interactive summary card (relay-ui) with key funnel KPIs, a weekly platform chart and a sortable breakdown table.',
     },
     'zh-TW': {
       question:
-        '先讀 METRICS.md。W46 結帳轉換率在 BI 儀表板下滑，而且網頁數字看起來偏高。請用接力的方式：Cursor 先檢查 events.csv 與 orders.csv 的重複列、缺值與各平台/版本切分；Codex 直接在 queries/weekly_funnel.sql 找出並修正 join 重複計算與訂單狀態錯誤；Grok 診斷真正根因並附上一張互動式摘要卡片（relay-ui），呈現關鍵指標、各平台每週走勢圖與可排序明細表。',
+        '先讀 METRICS.md。W46 結帳轉換率在 BI 儀表板下滑，而且網頁數字看起來偏高。請用接力的方式：Claude Code 先檢查 events.csv 與 orders.csv 的重複列、缺值與各平台/版本切分；Codex 直接在 queries/weekly_funnel.sql 找出並修正 join 重複計算與訂單狀態錯誤；Grok 診斷真正根因並附上一張互動式摘要卡片（relay-ui），呈現關鍵指標、各平台每週走勢圖與可排序明細表。',
     },
   },
   async drive(s) {
@@ -1151,7 +1151,7 @@ const diagnoseMetrics: UseCase = {
         at: 'q1-confirmed',
         kind: 'team',
         team: 'q1',
-        say: 'Cursor profiles the CSVs, Codex fixes queries/weekly_funnel.sql, and Grok isolates the iOS 4.2 regression.',
+        say: 'Claude Code profiles the CSVs, Codex fixes queries/weekly_funnel.sql, and Grok isolates the iOS 4.2 regression.',
       },
       { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
       {
@@ -1173,7 +1173,7 @@ const diagnoseMetrics: UseCase = {
         at: 'q1-confirmed',
         kind: 'team',
         team: 'q1',
-        say: 'Cursor 先做 CSV 品質健檢，Codex 修正 queries/weekly_funnel.sql，Grok 定位 iOS 4.2 退步。',
+        say: 'Claude Code 先做 CSV 品質健檢，Codex 修正 queries/weekly_funnel.sql，Grok 定位 iOS 4.2 退步。',
       },
       { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
       { at: 'q1-answered', kind: 'team', team: 'q1', say: '清楚拆開 SQL 扇出膨脹與真正的 W46 iOS 4.2 結帳衰退，並量化影響。' },
@@ -1189,7 +1189,7 @@ const diagnoseMetrics: UseCase = {
 const investmentMemo: UseCase = {
   slug: 'investment-memo',
   kit: 'investing-research',
-  providers: ['cursor', 'codex', 'grok'],
+  providers: ['claude', 'codex', 'grok'],
   approvals: 'allow',
   autoConfirm: false,
   length: 85,
@@ -1203,12 +1203,12 @@ const investmentMemo: UseCase = {
   text: {
     en: {
       question:
-        'Attached are Northwind Cloud Corp.’s Q3 2026 earnings release, 6-quarter financials CSV and call notes; THESIS-BRIEF.md has our committee mandate. Run a structured earnings filing breakdown and write an investment committee memo in MEMO.md as a relay: Cursor reconciles subscription vs. services revenue, gross margin, SBC, FCF and DSO; Codex builds the bull case and valuation scenarios; Grok writes the bear case, flags earnings-quality red flags and compiles the final MEMO.md with falsification triggers.',
+        'Attached are Northwind Cloud Corp.’s Q3 2026 earnings release, 6-quarter financials CSV and call notes; THESIS-BRIEF.md has our committee mandate. Run a structured earnings filing breakdown and write an investment committee memo in MEMO.md as a relay: Claude Code reconciles subscription vs. services revenue, gross margin, SBC, FCF and DSO; Codex builds the bull case and valuation scenarios; Grok writes the bear case, flags earnings-quality red flags and compiles the final MEMO.md with falsification triggers.',
       sideQuestion: 'Privately, which single accounting or cash-flow signal here is most likely to force a Q4 or FY27 guidance cut?',
     },
     'zh-TW': {
       question:
-        '附件是北風雲端（NWCL）2026 Q3 財報新聞稿、六季財務數據 CSV 與法說會摘錄，THESIS-BRIEF.md 有投資委員會要求。請做結構化財報拆解並用接力寫成 MEMO.md：Cursor 核對訂閱與一次性服務營收、毛利、SBC、自由現金流與 DSO；Codex 建立多頭論述與估值情境；Grok 寫出空頭反駁、揪出盈餘品質警訊並整合成含推翻條件的 MEMO.md。',
+        '附件是北風雲端（NWCL）2026 Q3 財報新聞稿、六季財務數據 CSV 與法說會摘錄，THESIS-BRIEF.md 有投資委員會要求。請做結構化財報拆解並用接力寫成 MEMO.md：Claude Code 核對訂閱與一次性服務營收、毛利、SBC、自由現金流與 DSO；Codex 建立多頭論述與估值情境；Grok 寫出空頭反駁、揪出盈餘品質警訊並整合成含推翻條件的 MEMO.md。',
       sideQuestion: '私下請教一下：你剛剛點出的這些財務與現金流訊號裡，哪一個最有可能導致公司下修 Q4 或 2027 財測？',
     },
   },
@@ -1249,7 +1249,7 @@ const investmentMemo: UseCase = {
         at: 'q1-confirmed',
         kind: 'team',
         team: 'q1',
-        say: 'Cursor reconciles the filings, Codex builds the bull case, and Grok challenges earnings quality and writes MEMO.md.',
+        say: 'Claude Code reconciles the filings, Codex builds the bull case, and Grok challenges earnings quality and writes MEMO.md.',
       },
       { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
       {
@@ -1283,7 +1283,7 @@ const investmentMemo: UseCase = {
         at: 'q1-confirmed',
         kind: 'team',
         team: 'q1',
-        say: 'Cursor 核對財報數字，Codex 建立多頭估值情境，Grok 揪出盈餘品質警訊並完成 MEMO.md。',
+        say: 'Claude Code 核對財報數字，Codex 建立多頭估值情境，Grok 揪出盈餘品質警訊並完成 MEMO.md。',
       },
       { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
       {
@@ -1400,7 +1400,7 @@ const mailServers = new Map<string, { imap: number; smtp: number }>();
 const collectPayments: UseCase = {
   slug: 'collect-payments',
   kit: 'client-ops',
-  providers: ['codex', 'cursor'],
+  providers: ['codex', 'claude'],
   approvals: 'allow',
   length: 90,
   poster: { at: 'progress', offset: 1.5, fallback: 'q1-answered' },
@@ -1452,12 +1452,12 @@ const collectPayments: UseCase = {
   text: {
     en: {
       message:
-        'Every weekday at 09:00, with Harness Relay’s mail tools: Codex checks the mail since the last run for payments and replies about the overdue invoices in INVOICES.md, updates the tally, writes each unpaid client with no agreed date a short friendly reminder with mail_send, and replies agreeing to any reasonable payment plan (each mail waits in my outbox until I press Send). Then Cursor audits INVOICES.md and Codex’s summary against our payment-followup checklist so no paid invoice is ever chased.',
+        'Every weekday at 09:00, with Harness Relay’s mail tools: Codex checks the mail since the last run for payments and replies about the overdue invoices in INVOICES.md, updates the tally, writes each unpaid client with no agreed date a short friendly reminder with mail_send, and replies agreeing to any reasonable payment plan (each mail waits in my outbox until I press Send). Then Claude Code audits INVOICES.md and Codex’s summary against our payment-followup checklist so no paid invoice is ever chased.',
       goal: 'Each overdue invoice in INVOICES.md is paid in full, or its client agreed in writing to a date to pay it.',
     },
     'zh-TW': {
       message:
-        '每個工作日 09:00，用 Harness Relay 的郵件工具：先由 Codex 查上次執行以來的入帳通知與客戶回覆、對照 INVOICES.md 更新帳本，對還沒付款且未約好日期的客戶用 mail_send 寫一封簡短友善的提醒、並回信同意合理的付款方案（每封信都在我的待送出匣等我按「送出」）；接著由 Cursor 對照 INVOICES.md 與付款追蹤清單覆核餘額與催款對象，確保絕不誤催已付款發票。',
+        '每個工作日 09:00，用 Harness Relay 的郵件工具：先由 Codex 查上次執行以來的入帳通知與客戶回覆、對照 INVOICES.md 更新帳本，對還沒付款且未約好日期的客戶用 mail_send 寫一封簡短友善的提醒、並回信同意合理的付款方案（每封信都在我的待送出匣等我按「送出」）；接著由 Claude Code 對照 INVOICES.md 與付款追蹤清單覆核餘額與催款對象，確保絕不誤催已付款發票。',
       goal: 'INVOICES.md 裡的每張逾期發票都已經付清，或是客戶已經用書面同意了付款的日期。',
     },
   },
@@ -1547,7 +1547,7 @@ const collectPayments: UseCase = {
 const launchCopy: UseCase = {
   slug: 'launch-copy',
   kit: 'marketing-research',
-  providers: ['cursor', 'codex'],
+  providers: ['claude', 'codex'],
   approvals: 'allow',
   length: 85,
   poster: { at: 'sidebar', offset: 0.5, fallback: 'q1-answered' },
@@ -1573,18 +1573,18 @@ const launchCopy: UseCase = {
     };
   },
   async setup(base) {
-    await api(base, '/api/tools', { relayTools: { browser: ['cursor', 'codex'] } }, 'PUT');
+    await api(base, '/api/tools', { relayTools: { browser: ['claude', 'codex'] } }, 'PUT');
   },
   start: NEW_CHAT,
   text: {
     en: {
       question:
-        'Our Studio plan launches on 1 December; LAUNCH.md says what it does and costs. With Harness Relay’s browser, Cursor and Codex read the three competitors’ pricing pages listed there, then take turns on three taglines and a 100-word launch post that say what we do that they don’t.',
+        'Our Studio plan launches on 1 December; LAUNCH.md says what it does and costs. With Harness Relay’s browser, Claude Code and Codex read the three competitors’ pricing pages listed there, then take turns on three taglines and a 100-word launch post that say what we do that they don’t.',
       followUp: 'Now the Instagram version of the launch post: playful, under 60 words, three hashtags, for podcasters just starting out.',
     },
     'zh-TW': {
       question:
-        '我們的 Studio 方案 12 月 1 日上市，LAUNCH.md 寫了它的功能和價格。請 Cursor 和 Codex 用 Harness Relay 的瀏覽器讀完裡面列的三個競品價格頁，再輪流寫出三句標語和一篇 150 字的上市貼文，說出我們有、他們沒有的地方。',
+        '我們的 Studio 方案 12 月 1 日上市，LAUNCH.md 寫了它的功能和價格。請 Claude Code 和 Codex 用 Harness Relay 的瀏覽器讀完裡面列的三個競品價格頁，再輪流寫出三句標語和一篇 150 字的上市貼文，說出我們有、他們沒有的地方。',
       followUp: '再寫一版 Instagram 用的上市貼文：輕鬆有趣、80 字以內、三個 hashtag，給剛開始做 podcast 的人看。',
     },
   },
@@ -1678,7 +1678,7 @@ const launchCopy: UseCase = {
 const literatureReview: UseCase = {
   slug: 'literature-review',
   kit: 'deep-research',
-  providers: ['cursor', 'codex', 'grok'],
+  providers: ['claude', 'codex', 'grok'],
   approvals: 'allow',
   length: 80,
   poster: { at: 'review', offset: 2, fallback: 'q1-answered' },
@@ -1691,12 +1691,12 @@ const literatureReview: UseCase = {
   text: {
     en: {
       question:
-        'Read BRIEF.md. What does the research say about four-day weeks: output, burnout and teams that serve customers every day? Have Cursor, Codex and Grok each find the trials and studies themselves, debate how strong the evidence is, and give leadership a one-page summary with a link to every source.',
+        'Read BRIEF.md. What does the research say about four-day weeks: output, burnout and teams that serve customers every day? Have Claude Code, Codex and Grok each find the trials and studies themselves, debate how strong the evidence is, and give leadership a one-page summary with a link to every source.',
       sideQuestion: 'Privately: what is the biggest methodological weakness or sample-size caveat behind this specific point?',
     },
     'zh-TW': {
       question:
-        '先讀 BRIEF.md。關於四天工作週的產出、過勞，以及每天服務客戶的團隊，研究怎麼說？請 Cursor、Codex 和 Grok 各自找試行計畫和研究，辯論證據有多可靠，再給主管一頁摘要，每個來源都附上連結。',
+        '先讀 BRIEF.md。關於四天工作週的產出、過勞，以及每天服務客戶的團隊，研究怎麼說？請 Claude Code、Codex 和 Grok 各自找試行計畫和研究，辯論證據有多可靠，再給主管一頁摘要，每個來源都附上連結。',
       sideQuestion: '私下請教：關於這一段論點，背後最主要的研究方法限制或樣本數盲點是什麼？請簡短整理給我。',
     },
   },
@@ -1779,7 +1779,7 @@ const literatureReview: UseCase = {
 const hiringRubric: UseCase = {
   slug: 'hiring-rubric',
   kit: 'hr-recruiting',
-  providers: ['cursor', 'codex', 'antigravity'],
+  providers: ['claude', 'codex', 'antigravity'],
   approvals: 'allow',
   length: 85,
   poster: { at: 'asked-user', offset: 1.5, fallback: 'files' },
@@ -1792,13 +1792,13 @@ const hiringRubric: UseCase = {
   text: {
     en: {
       question:
-        'Attached are anonymized panel notes for three Staff Product Engineer finalists; ROLE-SPEC.md lists the role bar and our two competing Q1–Q2 priorities. Build a structured 1–4 hiring rubric and write a calibrated DECISION-PACKET.md as a relay: Cursor extracts observable evidence per candidate without pedigree bias; Codex scores and calibrates trade-offs against ROLE-SPEC.md; Antigravity checks for bias or missing signals and writes DECISION-PACKET.md with targeted reference questions. Before anyone scores the candidates, ask me which Q1–Q2 priority matters most.',
+        'Attached are anonymized panel notes for three Staff Product Engineer finalists; ROLE-SPEC.md lists the role bar and our two competing Q1–Q2 priorities. Build a structured 1–4 hiring rubric and write a calibrated DECISION-PACKET.md as a relay: Claude Code extracts observable evidence per candidate without pedigree bias; Codex scores and calibrates trade-offs against ROLE-SPEC.md; Antigravity checks for bias or missing signals and writes DECISION-PACKET.md with targeted reference questions. Before anyone scores the candidates, ask me which Q1–Q2 priority matters most.',
       answer:
         'Enterprise readiness first: four signed pilots worth $420K ARR are blocked on multi-tenant RBAC and SOC 2 audit logs by June.',
     },
     'zh-TW': {
       question:
-        '附件是三位資深主任產品工程師決選候選人的匿名面試紀錄，ROLE-SPEC.md 列了職缺標準與兩個互相競爭的 Q1–Q2 優先目標。請用接力建立 1–4 分結構化面試評分表並寫成 DECISION-PACKET.md：Cursor 整理每位候選人的可觀察證據、排除印象偏誤；Codex 依 ROLE-SPEC.md 評分並校準取捨；Antigravity 檢查偏誤或遺漏訊號，並寫出含背景查核追問題的 DECISION-PACKET.md。開始評分前，先問我哪一個 Q1–Q2 目標最優先。',
+        '附件是三位資深主任產品工程師決選候選人的匿名面試紀錄，ROLE-SPEC.md 列了職缺標準與兩個互相競爭的 Q1–Q2 優先目標。請用接力建立 1–4 分結構化面試評分表並寫成 DECISION-PACKET.md：Claude Code 整理每位候選人的可觀察證據、排除印象偏誤；Codex 依 ROLE-SPEC.md 評分並校準取捨；Antigravity 檢查偏誤或遺漏訊號，並寫出含背景查核追問題的 DECISION-PACKET.md。開始評分前，先問我哪一個 Q1–Q2 目標最優先。',
       answer: '企業客戶就緒優先：我們有 4 家總計 42 萬美元 ARR 的試用客戶，都在等 6 月前完成多租戶 RBAC 與 SOC 2 稽核日誌才能正式簽約。',
     },
   },
@@ -1833,7 +1833,7 @@ const hiringRubric: UseCase = {
         at: 'q1-confirmed',
         kind: 'team',
         team: 'q1',
-        say: 'Cursor extracts observable evidence from each panel packet before scoring begins.',
+        say: 'Claude Code extracts observable evidence from each panel packet before scoring begins.',
       },
       { at: 'asked-user', kind: 'agent', say: 'Stops to ask which Q1–Q2 priority comes first, as you requested.' },
       { at: 'answered-user', kind: 'you', say: 'Answer in the message box: enterprise readiness first, with the $420K ARR deadline.' },
@@ -1850,7 +1850,7 @@ const hiringRubric: UseCase = {
       { at: 'attached', kind: 'you', say: '附上三份匿名候選人面試紀錄，請團隊建立結構化評分表與 DECISION-PACKET.md。' },
       { at: 'q1-plan', kind: 'lead', team: 'q1', say: '{plan}：{names}，以接力進行，並說明原因。' },
       { at: 'rec-tools', kind: 'you', say: '在團隊計畫的推薦工具區塊預覽「面試評分表」技能的 SKILL.md，確認時按需套用。' },
-      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: 'Cursor 讀取職缺規格與技能後，評分前先釐清兩個互相競爭的季度目標。' },
+      { at: 'q1-confirmed', kind: 'team', team: 'q1', say: 'Claude Code 讀取職缺規格與技能後，評分前先釐清兩個互相競爭的季度目標。' },
       { at: 'asked-user', kind: 'agent', say: '依你的要求在評分前停下來問你：哪一個季度目標最優先。' },
       { at: 'answered-user', kind: 'you', say: '在訊息框回答：企業客戶就緒優先，4 筆共 42 萬美元 ARR 訂單等著簽約。' },
       { at: 'q1-answered', kind: 'team', team: 'q1', say: '依你的優先順序校準三位候選人分數、點出風險，並列出背景查核追問題。' },
@@ -1864,7 +1864,7 @@ const hiringRubric: UseCase = {
 const tuneAGame: UseCase = {
   slug: 'tune-a-game',
   kit: 'game-dev',
-  providers: ['antigravity', 'codex', 'cursor'],
+  providers: ['antigravity', 'codex', 'claude'],
   approvals: 'allow',
   length: 85,
   poster: { at: 'preview', offset: 1.5, fallback: 'diff' },
@@ -1877,11 +1877,11 @@ const tuneAGame: UseCase = {
   text: {
     en: {
       question:
-        'Read DESIGN.md. index.html is our single-file HTML5 Canvas arcade game with three bugs: frame-rate dependent physics, particle GC/shadowBlur frame drops, and an oversized asteroid hitbox. Have Antigravity, Codex and Cursor each fix and optimize index.html in parallel, each in the git worktree Harness Relay gives it, adding a live FPS and frame-time HUD while keeping it zero-dependency.',
+        'Read DESIGN.md. index.html is our single-file HTML5 Canvas arcade game with three bugs: frame-rate dependent physics, particle GC/shadowBlur frame drops, and an oversized asteroid hitbox. Have Antigravity, Codex and Claude Code each fix and optimize index.html in parallel, each in the git worktree Harness Relay gives it, adding a live FPS and frame-time HUD while keeping it zero-dependency.',
     },
     'zh-TW': {
       question:
-        '先讀 DESIGN.md。index.html 是我們的單檔 HTML5 Canvas 太空閃避小遊戲，目前有三個問題：幀率綁定物理、粒子 GC 與 shadowBlur 掉幀，以及過大的隕石判定框。請 Antigravity、Codex 和 Cursor 平行修正並優化 index.html，每位在 Harness Relay 給它的 git worktree 裡實作，加上即時 FPS 與單幀耗時 HUD 並維持零外部依賴。',
+        '先讀 DESIGN.md。index.html 是我們的單檔 HTML5 Canvas 太空閃避小遊戲，目前有三個問題：幀率綁定物理、粒子 GC 與 shadowBlur 掉幀，以及過大的隕石判定框。請 Antigravity、Codex 和 Claude Code 平行修正並優化 index.html，每位在 Harness Relay 給它的 git worktree 裡實作，加上即時 FPS 與單幀耗時 HUD 並維持零外部依賴。',
     },
   },
   async drive(s) {
@@ -1989,7 +1989,7 @@ const tuneAGame: UseCase = {
 const reviewPcbBom: UseCase = {
   slug: 'review-pcb-bom',
   kit: 'hardware-design',
-  providers: ['cursor', 'codex', 'grok'],
+  providers: ['claude', 'codex', 'grok'],
   approvals: 'allow',
   length: 85,
   poster: { at: 'fixed-command', offset: 1.0, fallback: 'files' },
@@ -2002,11 +2002,11 @@ const reviewPcbBom: UseCase = {
   text: {
     en: {
       question:
-        'Read README.md before we send 20 FieldSense Rev 2 boards to fab. As a relay: Cursor audits schematic-netlist.md for USB-C, power-tree, ESP32-S3 reset/strapping and I2C electrical blockers; Codex inspects bom.csv and fab/ (you can inspect .relay-scripts/check-bom-gerber.mjs or verify directly) to catch duplicate designators, missing MPNs, quantity mismatches and missing Gerber/Excellon drill layers; Grok reviews firmware-bringup.md and compiles a severity-ranked REV2-REVIEW.md pre-fab sign-off checklist.',
+        'Read README.md before we send 20 FieldSense Rev 2 boards to fab. As a relay: Claude Code audits schematic-netlist.md for USB-C, power-tree, ESP32-S3 reset/strapping and I2C electrical blockers; Codex inspects bom.csv and fab/ (you can inspect .relay-scripts/check-bom-gerber.mjs or verify directly) to catch duplicate designators, missing MPNs, quantity mismatches and missing Gerber/Excellon drill layers; Grok reviews firmware-bringup.md and compiles a severity-ranked REV2-REVIEW.md pre-fab sign-off checklist.',
     },
     'zh-TW': {
       question:
-        '送 20 片 FieldSense Rev 2 原型板打樣貼片前，請先讀 README.md 並用接力做量產前審查：Cursor 審查 schematic-netlist.md 的 USB-C、電源樹、ESP32-S3 重置/啟動腳位與 I2C 電氣阻斷問題；Codex 檢查 bom.csv 與 fab/（可對照 .relay-scripts/check-bom-gerber.mjs 或直接驗證）揪出重複位號、缺漏 MPN、數量不符與缺少的鑽孔層；Grok 檢視 firmware-bringup.md 並整理成依嚴重度排序的 REV2-REVIEW.md 打樣簽核清單。',
+        '送 20 片 FieldSense Rev 2 原型板打樣貼片前，請先讀 README.md 並用接力做量產前審查：Claude Code 審查 schematic-netlist.md 的 USB-C、電源樹、ESP32-S3 重置/啟動腳位與 I2C 電氣阻斷問題；Codex 檢查 bom.csv 與 fab/（可對照 .relay-scripts/check-bom-gerber.mjs 或直接驗證）揪出重複位號、缺漏 MPN、數量不符與缺少的鑽孔層；Grok 檢視 firmware-bringup.md 並整理成依嚴重度排序的 REV2-REVIEW.md 打樣簽核清單。',
     },
   },
   async drive(s, p) {
@@ -2046,7 +2046,7 @@ const reviewPcbBom: UseCase = {
         at: 'q1-confirmed',
         kind: 'team',
         team: 'q1',
-        say: 'Cursor audits the schematic, Codex checks bom.csv and fab/, and Grok compiles REV2-REVIEW.md.',
+        say: 'Claude Code audits the schematic, Codex checks bom.csv and fab/, and Grok compiles REV2-REVIEW.md.',
       },
       { at: 'approval', kind: 'agent', say: 'Asks before running a command its permission does not cover: you allow it.' },
       {
@@ -2070,7 +2070,7 @@ const reviewPcbBom: UseCase = {
         at: 'q1-confirmed',
         kind: 'team',
         team: 'q1',
-        say: 'Cursor 審查線路與電源樹，Codex 稽核 bom.csv 與 fab/，Grok 整合 REV2-REVIEW.md。',
+        say: 'Claude Code 審查線路與電源樹，Codex 稽核 bom.csv 與 fab/，Grok 整合 REV2-REVIEW.md。',
       },
       { at: 'approval', kind: 'agent', say: '要執行權限之外的指令前先問你：你選擇允許。' },
       {

@@ -33,7 +33,7 @@ import { discoverModels, type DiscoveredModels } from './models';
 import { CliLogin } from './login';
 import { CliKilledError, cliVersion, parseVersion, tooOld, tooOldText } from './cliVersion';
 import { CommandNotFoundError, capture, stripAnsi, tail } from './process';
-import { CREDENTIAL_ENV, CURSOR_SHARED_SIGN_IN, type SettingsStore } from './settings';
+import { CREDENTIAL_ENV, type SettingsStore } from './settings';
 import { t } from './i18n';
 import { askUsage, type UsageAnswer } from './usage';
 import { WindowsScriptError } from './winLaunch';
@@ -102,18 +102,6 @@ async function checkAuth(p: Provider, bin: string, env: NodeJS.ProcessEnv): Prom
       return r.code === 0
         ? { loggedIn: true, detail: model ? t().defaultModelDetail(model) : undefined }
         : { loggedIn: null, detail: tail(out, 200) };
-    }
-    case 'cursor': {
-      // With a key it runs on that key, in the one run's memory (`CURSOR_SHARED_SIGN_IN`), which
-      // `status` does not sign in with: it would say signed out.
-      if (CREDENTIAL_ENV.cursor.some((k) => env[k])) return { loggedIn: true, method: 'API key' };
-      // `status` signs nothing in and needs no terminal; anything else it took for a prompt.
-      const r = await capture(bin, ['status', '--format', 'json'], { ...env, NO_OPEN_BROWSER: '1' });
-      const j = firstJsonObject(r.stdout);
-      if (!j) return { loggedIn: null, detail: tail(stripAnsi(r.stderr || r.stdout), 200) };
-      if (j.isAuthenticated === true) return { loggedIn: true, account: j.userInfo?.email ?? undefined };
-      if (j.status === 'unauthenticated') return { loggedIn: false };
-      return { loggedIn: null, detail: typeof j.message === 'string' ? j.message : undefined };
     }
     case 'antigravity': {
       // With a Gemini API key it runs on that key (its runs' own settings make agy use it).
@@ -548,14 +536,6 @@ export class ProviderService {
   async logout(p: Provider, account = '', timeoutMs = 30_000): Promise<string> {
     if (!LOGIN_METHODS[p].length) throw new HttpError(400, t().openNoLogin(PROVIDER_LABEL[p]));
     const env = this.settings.env(p, account);
-    // Cursor's default account signs out of the sign-in Cursor keeps, which its API key (if any) keeps
-    // aside: in the store the server was started with, if it names one.
-    if (p === 'cursor' && !this.settings.resolveAccount(p, account)) {
-      const own = process.env[CURSOR_SHARED_SIGN_IN];
-      if (own) env[CURSOR_SHARED_SIGN_IN] = own;
-      else delete env[CURSOR_SHARED_SIGN_IN];
-      for (const k of CREDENTIAL_ENV.cursor) delete env[k];
-    }
     return this.logoutIn(p, env, timeoutMs, keyOnlyAccount(p, this.settings.resolveAccount(p, account)));
   }
 
@@ -564,9 +544,8 @@ export class ProviderService {
    * account's id names the default account).
    */
   async logoutIn(p: Provider, env: NodeJS.ProcessEnv, timeoutMs = 30_000, keyOnly = false): Promise<string> {
-    // Signed in for the one run only (an API key, an account besides the default): nothing is kept to sign out of.
-    // An Antigravity account that signs in with its key only has no Google sign-in of its own to drop: the one agy keeps is the default account's.
-    if ((p === 'cursor' && env[CURSOR_SHARED_SIGN_IN] === 'memory') || ((p === 'antigravity' || p === 'muse') && keyOnly)) {
+    // An Antigravity or Muse account that signs in with its key only has no sign-in of its own to drop.
+    if ((p === 'antigravity' || p === 'muse') && keyOnly) {
       this.invalidate(p);
       return '';
     }
@@ -650,15 +629,6 @@ const LOGIN_METHODS: Record<Provider, { id: string; key: string; args: string[];
       args: ['login', '--oauth'],
     },
   ],
-  // It prints the sign-in link instead of opening a browser here, so it can be opened on any device.
-  cursor: [
-    {
-      id: 'browser',
-      key: 'cursorBrowser',
-      args: ['login'],
-      env: { NO_OPEN_BROWSER: '1' },
-    },
-  ],
   // `agy acp --login` prints its link (it opens no browser when it finds itself over SSH:
   // `ANTIGRAVITY_NO_BROWSER`), then reads the code the page shows, or the page's whole address.
   antigravity: [
@@ -699,7 +669,7 @@ const LOGIN_METHODS: Record<Provider, { id: string; key: string; args: string[];
 /** A browser sign-in asked for an account that signs in with its API key only (`keyOnlyAccount`). */
 export class KeyOnlyAccountError extends Error {
   constructor(p: Provider) {
-    super(p === 'antigravity' ? t().antigravityAccountLogin : p === 'muse' ? t().museAccountLogin : t().cursorAccountLogin);
+    super(p === 'muse' ? t().museAccountLogin : t().antigravityAccountLogin);
   }
 }
 

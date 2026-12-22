@@ -6,13 +6,13 @@
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Agentic-System-Lab/harness-relay/tree/latest-release?quickstart=1)
 
-**不安裝任何東西就能免費體驗：** 在你自己的 GitHub codespace 打開最新的正式版，七個非開源的 agent CLI 都已裝好、app 也已啟動，網址只有你的 GitHub 帳號打得開。詳見[在 GitHub Codespaces 試用](docs/codespaces.zh-TW.md#步驟)。
+**不安裝任何東西就能免費體驗：** 在你自己的 GitHub codespace 打開最新的正式版，六個非開源的 agent CLI 都已裝好、app 也已啟動，網址只有你的 GitHub 帳號打得開。詳見[在 GitHub Codespaces 試用](docs/codespaces.zh-TW.md#步驟)。
 
 ---
 
 [![Harness Relay 83 秒介紹：專為 AI-native user 打造的本機 AI 團隊工作區，成員是你手上的 AI CLI。首席 agent 為問題設計 Claude Code、Codex 與 Grok 的團隊並回答，從回覆開分支，首席 agent 把對話分進群組，群組轉成專案、任務之間互傳訊息，你傳訊息給任務調整方向，最後是免費的 macOS、Windows、Linux 桌面版，手機也能打開](docs/media/intro-zh-TW.webp)](docs/media/intro-zh-TW.mp4)
 
-**專為 AI-native user 打造。** 在自己電腦上執行的 AI 團隊工作區，讓真正的 **Claude Code、Codex、Grok、Cursor、Antigravity、Copilot 和 Muse Code** CLI，以及五個用你選的模型來源執行的開源 coding agent（**OpenCode、Goose、Cline、OpenHands 與 Pi**）在同一個地方合作。不管你做的是寫程式、寫規格、行銷文案、研究、教材還是日常營運，幫每位成員定好角色和分工，讓團隊在你的電腦上把事做完；超出你允許的範圍，都會先問你。
+**專為 AI-native user 打造。** 在自己電腦上執行的 AI 團隊工作區，讓真正的 **Claude Code、Codex、Grok、Antigravity、Copilot 和 Muse Code** CLI，以及五個用你選的模型來源執行的開源 coding agent（**OpenCode、Goose、Cline、OpenHands 與 Pi**）在同一個地方合作。不管你做的是寫程式、寫規格、行銷文案、研究、教材還是日常營運，幫每位成員定好角色和分工，讓團隊在你的電腦上把事做完；超出你允許的範圍，都會先問你。
 
 每個任務或問題都由首席 agent 從你的範本挑選團隊（或依範本調整、重新設計），團隊可以直接開始，也可以等你確認。Harness Relay 會用你自己的登入與工具執行這些 CLI，把每個 agent 還沒看過的訊息交給它，並把所有內容即時串流到同一個聊天畫面。
 
@@ -142,7 +142,7 @@ docker compose logs relay
 agent 會修改你的檔案、執行指令，所以 Harness Relay 讓它們只在你設定的範圍內做事：
 
 - **每個對話有自己的權限**：唯讀、可編輯、替我核准或完全存取。完全存取讓 agent 不必詢問就能執行任何指令，只在你信任的目錄中使用；其他權限下，超出範圍的動作會在對話中詢問你（替我核准時，先由首席 agent 審查：它認為安全的直接執行，推送與發佈一律不會）。
-- **完全存取以外的作業系統沙箱**：Claude Code、Codex、Grok、Copilot 與 Muse Code 用它們自己的，五個開源 agent 則在 [Harness Relay 自己的沙箱](docs/sandboxing.zh-TW.md#harness-relay-自己的沙箱)中執行。Cursor 與 Antigravity 沒有 Harness Relay 能用的沙箱，所以它們想執行的每個指令都會先問你（Cursor 在你的 Cursor 團隊自動執行允許清單上的除外）。各沙箱擋的東西不同，網路尤其如此（可編輯模式下，Grok 或 Copilot 執行的專案程式碼仍連得上網路），原生 Windows 上能用的沙箱也比較少，所以不信任的程式碼或指示請用唯讀。逐個平台的說明：[各平台的作業系統沙箱](docs/sandboxing.zh-TW.md#各平台)；逐個 CLI 的說明：[架構 → 權限對應](docs/architecture.zh-TW.md#權限對應)。
+- **完全存取以外的作業系統沙箱**：Claude Code、Codex、Grok、Antigravity（macOS 及支援 unprivileged user namespaces 的 Linux 上為 `agy` ≥ 1.6.2）、Copilot 與 Muse Code 用它們自己的，五個開源 agent 則在 [Harness Relay 自己的沙箱](docs/sandboxing.zh-TW.md#harness-relay-自己的沙箱)中執行。在 Antigravity 無法啟用終端機沙箱的環境（原生 Windows、較舊版本 `agy` 或受限的 Linux user namespaces），它想執行的每個指令都會先問你。各沙箱擋的東西不同，網路尤其如此（可編輯模式下，Grok 或 Copilot 執行的專案程式碼仍連得上網路），原生 Windows 上能用的沙箱也比較少，所以不信任的程式碼或指示請用唯讀。逐個平台的說明：[各平台的作業系統沙箱](docs/sandboxing.zh-TW.md#各平台)；逐個 CLI 的說明：[架構 → 權限對應](docs/architecture.zh-TW.md#權限對應)。
 - **agent 碰不到的地方**：完全存取以外，碰不到你瀏覽器的資料夾與 Harness Relay 的資料庫；在含有 Harness Relay 本身、你的家目錄或某個 CLI 自己資料夾的目錄中，不能使用可編輯模式。（[agent 不能讀寫的地方](docs/sandboxing.zh-TW.md#agent-不能讀寫的地方)）
 - **只接受你的瀏覽器**：伺服器只綁定 `127.0.0.1`、拒絕跨站請求，並且只接受你登入過的瀏覽器。只透過 `tailscale serve` 分享到你的 tailnet。（[架構 → 安全性](docs/architecture.zh-TW.md#安全性)、[用手機連線 → 安全性](docs/remote-access.zh-TW.md#安全性)）
 - **金鑰存在系統的金鑰儲存區**：API key 與 MCP 伺服器的機密值存在 macOS 鑰匙圈、Windows 認證管理員或 Linux 的 Secret Service；沒有這類儲存區的系統，才加密後存在資料庫。（[API key](docs/user-guide.zh-TW.md#api-key選用)）

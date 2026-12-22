@@ -8,7 +8,6 @@ import { claudeRunner } from './claude';
 import { clineAgent } from './cline';
 import { codexRunner } from './codex';
 import { copilotRunner } from './copilot';
-import { cursorRunner } from './cursor';
 import { gooseAgent } from './goose';
 import { grokRunner } from './grok';
 import { museRunner } from './muse';
@@ -50,7 +49,7 @@ export function versionEnv(p: Provider, env: NodeJS.ProcessEnv): NodeJS.ProcessE
  * The CLIs whose own sandbox reads a protected path as a pattern, and which refuse to run for one that looks like it
  * (`patternPath()`). Antigravity matches its protected paths by name, as Harness Relay's own sandbox does.
  */
-export const PATTERN_SANDBOXES: ReadonlySet<Provider> = new Set<Provider>(['claude', 'codex', 'copilot', 'cursor', 'grok', 'muse']);
+export const PATTERN_SANDBOXES: ReadonlySet<Provider> = new Set<Provider>(['claude', 'codex', 'copilot', 'grok', 'muse']);
 
 /**
  * What a CLI's run may not read, as its own sandbox takes it: every account folder Harness Relay keeps is kept from
@@ -137,7 +136,6 @@ export const runners: Record<Provider, AgentRunner> = {
   claude: newEnoughOnly('claude', () => claudeRunner),
   codex: newEnoughOnly('codex', () => codexRunner),
   grok: newEnoughOnly('grok', () => grokRunner),
-  cursor: newEnoughOnly('cursor', () => cursorRunner),
   antigravity: newEnoughOnly('antigravity', () => antigravityRunner),
   copilot: newEnoughOnly('copilot', () => copilotRunner),
   muse: newEnoughOnly('muse', () => museRunner),

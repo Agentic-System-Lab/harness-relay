@@ -132,7 +132,6 @@ function applyRun(p: Provider, run: AccountRunSettings, u: ProviderAccountUpdate
 export const API_KEY_ENV: Partial<Record<Provider, string>> = {
   claude: 'ANTHROPIC_API_KEY',
   grok: 'XAI_API_KEY',
-  cursor: 'CURSOR_API_KEY',
   antigravity: 'GEMINI_API_KEY',
   copilot: 'COPILOT_GITHUB_TOKEN',
   muse: 'META_API_KEY',
@@ -154,7 +153,6 @@ export const CREDENTIAL_ENV: Record<Provider, readonly string[]> = {
   claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_PROFILE', 'ANTHROPIC_FEDERATION_RULE_ID'],
   codex: ['CODEX_API_KEY', 'OPENAI_API_KEY'],
   grok: ['XAI_API_KEY'],
-  cursor: ['CURSOR_API_KEY', 'CURSOR_AUTH_TOKEN'],
   antigravity: ['GEMINI_API_KEY'],
   copilot: ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'],
   muse: ['META_API_KEY'],
@@ -217,7 +215,6 @@ export const DEFAULT_BIN: Record<Provider, string> = {
   claude: 'claude',
   codex: 'codex',
   grok: 'grok',
-  cursor: 'cursor-agent',
   antigravity: 'agy',
   copilot: 'copilot',
   muse: 'muse',
@@ -302,7 +299,6 @@ export const AGENT_HOME_ENV: Record<Provider, string> = {
   claude: 'CLAUDE_CONFIG_DIR',
   codex: 'CODEX_HOME',
   grok: 'GROK_HOME',
-  cursor: 'CURSOR_CONFIG_DIR',
   antigravity: ANTIGRAVITY_HOME_ENV,
   copilot: 'COPILOT_HOME',
   muse: MUSE_HOME_ENV,
@@ -315,16 +311,6 @@ export const AGENT_HOME_ENV: Record<Provider, string> = {
 
 /** Where the open agents' homes are when no agent-home folder is set: in Harness Relay's data folder. */
 export const OPEN_HOMES_DIR = join(DATA_DIR, 'agent-homes');
-
-/**
- * Cursor keeps its sign-in once per computer user, under fixed names (macOS: the login keychain;
- * Linux and Windows: an `auth.json` its config folder does not move), and saves an API key it is given
- * there too, over that sign-in. So Cursor gets `AGENT_CLI_CREDENTIAL_STORE=memory`, which keeps what it
- * signs in with to the one run, whenever it runs with a key, and always as an account besides the
- * default one: such an account signs in with its API key only, and never reads or replaces the
- * shared sign-in (`ProviderService.startLogin` refuses it a browser sign-in).
- */
-export const CURSOR_SHARED_SIGN_IN = 'AGENT_CLI_CREDENTIAL_STORE';
 
 /**
  * Variables Claude Code sets for its own child processes. If Harness Relay is started from inside
@@ -1818,8 +1804,6 @@ export class SettingsStore {
       dropVars(env, (k) => dropped.has(k) || (p === 'claude' && claudeProviderSwitch(k)));
     }
     if (keyVar && key) env[keyVar] = key;
-    // Even a key of spaces: whatever Cursor makes of it, it never goes over the computer user's one sign-in.
-    if (p === 'cursor' && (id || CREDENTIAL_ENV.cursor.some((k) => hasVar(env, k, true)))) env[CURSOR_SHARED_SIGN_IN] = 'memory';
     if (p === 'antigravity') for (const k of Object.keys(env)) if (antigravityOtherSignIn(k)) delete env[k];
     if (p === 'antigravity' && id) env[ANTIGRAVITY_KEY_ONLY_ENV] = '1';
     if (p === 'muse' && id) env[MUSE_KEY_ONLY_ENV] = '1';

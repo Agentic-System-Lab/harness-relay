@@ -236,7 +236,7 @@ describe('single items left out, as stored', () => {
 describe('the subagents and workflows box', () => {
   it('has a subagent switch where the CLI can turn them off for a run, and a workflow switch for Claude Code', () => {
     expect(['claude', 'codex', 'grok', 'opencode', 'goose', 'cline', 'openhands'].every((p) => hasSubagentSwitch(p as never))).toBe(true);
-    expect(['cursor', 'antigravity', 'copilot', 'muse', 'pi'].some((p) => hasSubagentSwitch(p as never))).toBe(false);
+    expect(['antigravity', 'copilot', 'muse', 'pi'].some((p) => hasSubagentSwitch(p as never))).toBe(false);
     expect(hasWorkflowSwitch('claude')).toBe(true);
     // Grok's background workflows (GROK_WORKFLOWS), without ultracode, which is Claude Code's.
     expect(hasWorkflowSwitch('grok')).toBe(true);
@@ -245,7 +245,7 @@ describe('the subagents and workflows box', () => {
     expect(hasWorkflowSwitch('codex')).toBe(false);
     // Pi has no subagents: no box.
     expect(hasSubagents('pi')).toBe(false);
-    expect(hasSubagents('cursor')).toBe(true);
+    expect(hasSubagents('antigravity')).toBe(true);
     expect(subagentsFullAccessOnly('codex')).toBe(true);
     // Cline's spawn_agent gives its subagent no approval: off below full access too.
     expect(subagentsFullAccessOnly('cline')).toBe(true);
@@ -272,6 +272,6 @@ describe('the subagents and workflows box', () => {
     });
     expect(cliFeaturesState('codex', ['subagents'], [])).toEqual({ subagents: false });
     expect(cliFeaturesState('grok', [], ['workflows'])).toEqual({ subagents: true, workflows: true });
-    expect(cliFeaturesState('cursor', [], [])).toEqual({});
+    expect(cliFeaturesState('antigravity', [], [])).toEqual({});
   });
 });

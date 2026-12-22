@@ -71,7 +71,7 @@ describe("the lead agent's briefings", () => {
   it('name the kinds of agents the chat holds, the open-source ones too', () => {
     for (const briefing of [PLANNER_BRIEFING, REVISER_BRIEFING, REVIEWER_BRIEFING, TEMPLATE_BRIEFING]) {
       expect(briefing).toContain(
-        '(Claude Code, Codex, Grok, Cursor, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi)',
+        '(Claude Code, Codex, Grok, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi)',
       );
     }
   });
@@ -1319,7 +1319,6 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       claude: '',
       codex: 'Codex: run tests',
       grok: '',
-      cursor: '',
       antigravity: '',
       copilot: '',
       muse: '',
@@ -1929,7 +1928,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       checkedAt: now,
       limits,
     });
-    const statuses = (['claude', 'codex', 'grok', 'cursor'] as const).map((provider) => ({
+    const statuses = (['claude', 'codex', 'grok', 'antigravity'] as const).map((provider) => ({
       provider,
       installed: true,
       bin: provider,
@@ -1946,7 +1945,7 @@ describe("what the lead knows of each coding agent's tools and models", () => {
       usage('claude', '', [{ usedPercent: 100, span: 'week', resetsAt: now + 60_000 }]),
       usage('claude', 'work', [{ usedPercent: 100, scope: 'Opus' }]),
       usage('codex', '', [{ usedPercent: 100, resetsAt: now - 1000 }]),
-      { ...usage('cursor', '', []), problem: 'cliMissing' as const },
+      { ...usage('antigravity', '', []), problem: 'cliMissing' as const },
     ];
     const native = vi.fn(async () => ({ skills: [], mcpServers: [] }));
     const checked = await plannerContext(
@@ -2029,7 +2028,6 @@ describe("what the lead knows of each coding agent's tools and models", () => {
           claude: '',
           codex: '',
           grok: '',
-          cursor: '',
           antigravity: '',
           copilot: '',
           muse: '',
@@ -2088,7 +2086,6 @@ describe("what the lead knows of each coding agent's tools and models", () => {
           claude: '',
           codex: '',
           grok: '',
-          cursor: '',
           antigravity: '',
           copilot: '',
           muse: '',

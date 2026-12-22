@@ -53,7 +53,6 @@ describe('the oldest versions Harness Relay supports', () => {
       claude: 'claude',
       codex: 'codex',
       grok: 'grok',
-      cursor: 'cursor-agent',
       antigravity: 'agy',
       copilot: 'copilot',
       muse: 'muse',

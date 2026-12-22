@@ -217,17 +217,6 @@ export const CLI_RECIPES: Record<Provider, CliRecipe> = {
       env: (dir) => ({ GROK_BIN_DIR: join(dir, 'bin') }),
     },
   },
-  // No setting of its own: its versions in ~/.local/share/cursor-agent linked from ~/.local/bin; on
-  // Windows in %LOCALAPPDATA%\cursor-agent, with its launcher (`winLaunch.ts` starts it).
-  cursor: {
-    method: 'script',
-    posix: { url: 'https://cursor.com/install', shell: 'bash', bin: ['home', '.local', 'bin', 'cursor-agent'] },
-    windows: {
-      url: 'https://cursor.com/install?win32=true',
-      shell: 'powershell',
-      bin: ['home', 'AppData', 'Local', 'cursor-agent', 'cursor-agent.cmd'],
-    },
-  },
   antigravity: {
     method: 'script',
     posix: {

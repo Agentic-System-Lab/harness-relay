@@ -102,7 +102,6 @@ const PROVIDER_WORDS: Record<Provider, string> = {
   claude: 'claude, Anthropic, workflows, ultracode',
   codex: 'codex, OpenAI, ChatGPT',
   grok: 'grok, xAI',
-  cursor: 'cursor-agent',
   antigravity: 'agy, Gemini, Google',
   copilot: 'copilot, GitHub',
   muse: 'muse, Meta',

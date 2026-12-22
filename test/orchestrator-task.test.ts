@@ -1477,8 +1477,8 @@ describe('a project’s folder in team runs', () => {
   it.skipIf(process.platform === 'win32')(
     'tells the guard’s folders kept whole only to a member whose CLI takes its names, and leaves it told for the others',
     async () => {
-      const saved = runners.cursor;
-      runners.cursor = { ...runners.claude, provider: 'cursor' };
+      const saved = runners.antigravity;
+      runners.antigravity = { ...runners.claude, provider: 'antigravity' };
       setTreeScanLimits({ entries: 2 });
       try {
         const cwd = join(project, 'guarded');
@@ -1486,7 +1486,7 @@ describe('a project’s folder in team runs', () => {
         const chat = conversation({ mode: 'relay', permission: 'edit', cwd, checks: { protectedPaths: ['*.pem'] } });
         chat.agents = [
           { id: 'a', name: 'Alice', provider: 'claude', role: '' },
-          { id: 'b', name: 'Bob', provider: 'cursor', role: '' },
+          { id: 'b', name: 'Bob', provider: 'antigravity', role: '' },
         ];
         store.saveMeta(chat);
         const noticesOf = (name: string) =>
@@ -1494,7 +1494,7 @@ describe('a project’s folder in team runs', () => {
             .filter((m) => m.agentName === name)
             .flatMap((m) => m.parts)
             .flatMap((p) => (p.type === 'notice' && p.text.startsWith('This turn cannot write') ? [p.text] : []));
-        // Cursor keeps to the guard's patterns its own way: the folders the walk did not read are nothing to it.
+        // Antigravity keeps to the guard's patterns its own way: the folders the walk did not read are nothing to it.
         await withLang('en', () => orchestrator.send(chat.id, '@Bob look'));
         await finish(chat.id);
         expect(noticesOf('Bob')).toEqual([]);
@@ -1511,7 +1511,7 @@ describe('a project’s folder in team runs', () => {
         expect(noticesOf('Bob')).toEqual([]);
       } finally {
         setTreeScanLimits();
-        runners.cursor = saved;
+        runners.antigravity = saved;
       }
     },
   );

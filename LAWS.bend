@@ -5026,3 +5026,52 @@ law effort_none_when_unset:
   for a: Bool
   for fb: Bool
   {Perm.resolve_run_effort(False{}, k, a, fb) == Perm.EffNone{} : Perm.EffortOutcome}
+
+# --- Antigravity Terminal Sandbox -------------------------------------------
+
+# Full access NEVER enables Antigravity's terminal sandbox.
+law antigravity_full_never_sandboxes:
+  for v: Bool
+  for h: Bool
+  {Perm.antigravity_sandbox_active(Perm.Full{}, v, h) == False{} : Bool}
+
+# Antigravity's terminal sandbox is NEVER active when the CLI version is too old or the host lacks OS sandbox support.
+law antigravity_sandbox_requires_version:
+  for p: Perm.Permission
+  for h: Bool
+  {Perm.antigravity_sandbox_active(p, False{}, h) == False{} : Bool}
+
+law antigravity_sandbox_requires_host:
+  for p: Perm.Permission
+  for v: Bool
+  {Perm.antigravity_sandbox_active(p, v, False{}) == False{} : Bool}
+
+# Below full access, a command requesting `BypassSandbox: true` is NEVER auto-allowed.
+law antigravity_bypass_never_auto_allowed_in_readonly:
+  for sbx: Bool
+  for pub: Bool
+  for ro: Bool
+  {Perm.antigravity_cmd_auto_allow(Perm.ReadOnly{}, sbx, True{}, pub, ro) == False{} : Bool}
+
+law antigravity_bypass_never_auto_allowed_in_edit:
+  for sbx: Bool
+  for pub: Bool
+  for ro: Bool
+  {Perm.antigravity_cmd_auto_allow(Perm.Edit{}, sbx, True{}, pub, ro) == False{} : Bool}
+
+# Publish/push commands are NEVER auto-allowed in sandboxed Edit mode.
+law antigravity_publish_never_auto_allowed_in_edit:
+  for ro: Bool
+  {Perm.antigravity_cmd_auto_allow(Perm.Edit{}, True{}, False{}, True{}, ro) == False{} : Bool}
+
+# An approval card ALWAYS marks `outsideSandbox: true` when the sandbox is inactive or bypassed.
+law antigravity_bypass_marks_outside_sandbox:
+  for sbx: Bool
+  {Perm.antigravity_cmd_outside_sandbox(sbx, True{}) == True{} : Bool}
+
+law antigravity_unsandboxed_marks_outside_sandbox:
+  for byp: Bool
+  {Perm.antigravity_cmd_outside_sandbox(False{}, byp) == True{} : Bool}
+
+law antigravity_sandboxed_non_bypass_not_outside:
+  {Perm.antigravity_cmd_outside_sandbox(True{}, False{}) == False{} : Bool}

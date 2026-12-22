@@ -289,7 +289,6 @@ describe("a CLI's environment (SettingsStore.env)", () => {
     expect(keysOf(s.env('claude'))).toEqual(['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN']);
     expect(keysOf(s.env('codex'))).toEqual(['OPENAI_API_KEY', 'CODEX_API_KEY']);
     expect(keysOf(s.env('grok'))).toEqual(['XAI_API_KEY']);
-    expect(keysOf(s.env('cursor'))).toEqual(['CURSOR_API_KEY']);
     expect(keysOf(s.env('antigravity'))).toEqual(['GEMINI_API_KEY']);
     expect(keysOf(s.env('copilot'))).toEqual(['COPILOT_GITHUB_TOKEN']);
     expect(keysOf(s.env('muse'))).toEqual(['META_API_KEY']);

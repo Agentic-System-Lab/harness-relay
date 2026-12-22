@@ -149,11 +149,11 @@ describe('SettingsStore.adoptFirstLead()', () => {
     const third = tempSettings();
     try {
       // Non-default account ready via stored API key is adopted along with its account id.
-      const acc = third.settings.addAccount('cursor', 'Work');
+      const acc = third.settings.addAccount('antigravity', 'Work');
       expect(
-        third.settings.adoptFirstLead([status('claude', { installed: false }), status('cursor', { apiKey: true, accountId: acc })]),
+        third.settings.adoptFirstLead([status('claude', { installed: false }), status('antigravity', { apiKey: true, accountId: acc })]),
       ).toBe(true);
-      expect(third.settings.lead).toEqual({ provider: 'cursor', model: undefined, effort: undefined, account: acc });
+      expect(third.settings.lead).toEqual({ provider: 'antigravity', model: undefined, effort: undefined, account: acc });
     } finally {
       third.db.close();
     }
@@ -504,8 +504,7 @@ describe('lead-only agent config (native overrides)', () => {
     expect(leadConfigurable('claude')).toBe(true);
     expect(leadConfigurable('codex')).toBe(true);
     expect(leadConfigurable('pi')).toBe(true);
-    // Cursor and Antigravity have no switch for anything they load by themselves.
-    expect(leadConfigurable('cursor')).toBe(false);
+    // Antigravity has no switch for anything it loads by itself.
     expect(leadConfigurable('antigravity')).toBe(false);
   });
 });

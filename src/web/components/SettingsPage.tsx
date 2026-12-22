@@ -153,7 +153,6 @@ const KEY_ENV: Record<SignInCli, string> = {
   claude: 'ANTHROPIC_API_KEY',
   codex: 'CODEX_API_KEY',
   grok: 'XAI_API_KEY',
-  cursor: 'CURSOR_API_KEY',
   antigravity: 'GEMINI_API_KEY',
   copilot: 'COPILOT_GITHUB_TOKEN',
   muse: 'META_API_KEY',
@@ -164,7 +163,6 @@ const KEY_PLACEHOLDER: Record<SignInCli, string> = {
   claude: 'sk-ant-…',
   codex: 'sk-…',
   grok: 'xai-…',
-  cursor: 'key_…',
   antigravity: 'AIza…',
   copilot: 'github_pat_…',
   muse: 'meta-…',
@@ -1640,13 +1638,7 @@ function AccountBlock({
       />
 
       {keyOnly ? (
-        <p className="muted small">
-          {provider === 'antigravity'
-            ? t.settings.keyOnlyAntigravity
-            : provider === 'muse'
-              ? t.settings.keyOnlyMuse
-              : t.settings.keyOnlyAccount}
-        </p>
+        <p className="muted small">{provider === 'antigravity' ? t.settings.keyOnlyAntigravity : t.settings.keyOnlyMuse}</p>
       ) : (
         <>
           <div className="method-list" role="radiogroup">

@@ -455,7 +455,7 @@
               </tr>
               <tr>
                 <th scope="row">Run in WSL2 (recommended)</th>
-                <td>Windows only: runs Harness Relay in WSL2, where, below full access, the members run their commands in Linux's sandboxes, as on Linux (Cursor and Antigravity have none anywhere, OpenCode needs full access there, and Grok's was not tried there yet). On for a new install; see <a href="#sandbox-requirements">What the sandboxes need</a>.</td>
+                <td>Windows only: runs Harness Relay in WSL2, where, below full access, the members run their commands in Linux's sandboxes, as on Linux (Antigravity uses its sandbox from 1.6.2 on Linux with unprivileged user namespaces, OpenCode needs full access there, and Grok's was not tried there yet). On for a new install; see <a href="#sandbox-requirements">What the sandboxes need</a>.</td>
               </tr>
               <tr>
                 <th scope="row">Update to …</th>
@@ -479,8 +479,8 @@
           <h2 id="what-else-title">What else you need</h2>
           <h3 id="install-an-agent">At least one member</h3>
           <p>
-            Your members are programs you already have: any of the seven you sign in to (Claude Code, Codex, Grok,
-            Cursor, Antigravity, Copilot and Muse Code) or the five open-source ones (OpenCode, Goose, Cline, OpenHands and
+            Your members are programs you already have: any of the six you sign in to (Claude Code, Codex, Grok,
+            Antigravity, Copilot and Muse Code) or the five open-source ones (OpenCode, Goose, Cline, OpenHands and
             Pi), in any mix. One is enough to start. <a href="../agents/">Add members</a> shows how to sign each one
             in.
           </p>
@@ -489,7 +489,7 @@
             <b>Settings → Members</b>, shows a button to install it. One click installs it in a folder of its own, for
             Harness Relay alone, shows the installer's output as it goes, and checks that it runs; <b>Remove</b> takes it away
             again. Claude Code, Codex and Copilot install this way even without Node.js on your computer. Each installs the
-            version Harness Relay was checked with (Grok, Cursor, Antigravity and Muse Code: their newest, as their installers take no version); after a newer Harness Relay was checked with a newer one, the card offers <b>Update to …</b>, which
+            version Harness Relay was checked with (Grok, Antigravity and Muse Code: their newest, as their installers take no version); after a newer Harness Relay was checked with a newer one, the card offers <b>Update to …</b>, which
             keeps the copy you had if the new one does not install, and keeps it beside the new one afterwards: if the new version
             has a problem, <b>Roll back to …</b> asks first, then puts it back at once and deletes the new one, which <b>Update</b> installs again. If you install a
             member's program yourself in a terminal while the app is open, choose <b>Restart server…</b> in its menu so that it finds

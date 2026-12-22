@@ -116,7 +116,7 @@ The image has no agent CLI: you choose which to install. (For a machine without 
 - **From Settings** (recommended): **Settings → Members**, the CLI's card, **Install <CLI>**. Harness Relay puts it in the data volume (`/data/clis/<cli>`), so it stays across restarts and rebuilds, and can update or roll it back there ([Installing a CLI from Settings](user-guide.md#installing-a-cli-from-settings)).
 - **In the container's shell**: `docker compose exec relay bash`, then `npm install -g <package>` or a maker's installer. These go into the home volume (`/home/node/.npm-global`, `/home/node/.local/bin`), which is on the `PATH`, and stay too.
 
-**Signing in** happens in the container, where no browser opens. Pick the methods that show a link or a code, as from a phone ([Use it from your phone → step 3](remote-access.md#3-open-it-on-your-phone)): Codex's *ChatGPT device code*, not its browser sign-in; Copilot's *GitHub account (device code)*; Cursor's and Antigravity's links. The CLIs keep their sign-ins in the home volume.
+**Signing in** happens in the container, where no browser opens. Pick the methods that show a link or a code, as from a phone ([Use it from your phone → step 3](remote-access.md#3-open-it-on-your-phone)): Codex's *ChatGPT device code*, not its browser sign-in; Copilot's *GitHub account (device code)*; and Antigravity's link. The CLIs keep their sign-ins in the home volume.
 
 There is no system keyring in a container:
 
@@ -247,7 +247,7 @@ For a machine that cannot reach the internet, but reaches a model server of your
 | Codex | Yes, with no sign-in | Responses (`/v1/responses`) |
 | Copilot | Yes: on your models it runs offline and never reaches GitHub | Chat Completions |
 | Grok | No: it needs its own sign-in to start | |
-| Cursor, Antigravity, Muse Code | No: their models run on their own services only | |
+| Antigravity, Muse Code | No: their models run on their own services only | |
 
 vLLM, Ollama, LM Studio and llama.cpp serve all three. A server that serves Chat Completions only runs Copilot and the open agents.
 
@@ -269,7 +269,7 @@ docker compose push
 ```
 
 - `RELAY_BASE`: [Docker Hub's offline image](#the-image-on-docker-hub) of that release, with voice input's engine, models and speaker separation, and Cua. The build adds the CLIs and your ids to it and builds nothing else. `agenticsystemlab/harness-relay:<version>` is the same without them, about 2.9 GB smaller; `offline` builds the offline image from the repository instead.
-- `RELAY_CLIS`: `all`, or some of `claude codex copilot opencode goose cline openhands pi`, separated by spaces or commas; `all` adds about 2.7 GB to the image (OpenHands, with its own Python, 0.8 GB of it). Each is installed as Settings installs it, by the base image's own Harness Relay, at the version that release was checked with, into `/opt/relay-clis`, on the `PATH`. They are read-only for the container's user and never update themselves: a newer one comes with the next image. Grok, Cursor, Antigravity and Muse Code cannot come with it (the build stops and says so).
+- `RELAY_CLIS`: `all`, or some of `claude codex copilot opencode goose cline openhands pi`, separated by spaces or commas; `all` adds about 2.7 GB to the image (OpenHands, with its own Python, 0.8 GB of it). Each is installed as Settings installs it, by the base image's own Harness Relay, at the version that release was checked with, into `/opt/relay-clis`, on the `PATH`. They are read-only for the container's user and never update themselves: a newer one comes with the next image. Grok, Antigravity and Muse Code cannot come with it (the build stops and says so).
 - `RELAY_UID`, `RELAY_GID`: the ids of the user who owns the workspace on the machine *without* internet (`id -u`, `id -g` there), as the image is built with them ([Start it](#start-it)).
 - `RELAY_IMAGE`: the image's name in your registry, with a tag of its own for each build, so that the machine without internet can go back to the one before.
 - Without a registry: `docker save registry.example.internal/harness-relay:<version> | gzip > relay.tar.gz`, carry the file over, and `docker load -i relay.tar.gz` there.

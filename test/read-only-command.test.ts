@@ -8,7 +8,6 @@ import { acpPermissionDecision } from '../src/server/agents/acpTurn';
 import { antigravityPermissionDecision } from '../src/server/agents/antigravity';
 import { claudeAutoAllowsReadOnly } from '../src/server/agents/claude';
 import { copilotPermissionDecision } from '../src/server/agents/copilot';
-import { cursorPermissionDecision } from '../src/server/agents/cursor';
 import { gooseCallInfo } from '../src/server/agents/goose';
 import { grokPermissionDecision } from '../src/server/agents/grok';
 import { musePermissionDecision } from '../src/server/agents/muse';
@@ -428,17 +427,6 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
             platform: 'linux',
           },
         );
-      case 'cursor':
-        return cursorPermissionDecision(
-          permission,
-          { kind: 'execute', title: `\`${command}\``, rawInput: { command } },
-          work,
-          [],
-          [outside],
-          [],
-          undefined,
-          'linux',
-        ).allow;
       case 'antigravity':
         return (
           antigravityPermissionDecision(
@@ -505,7 +493,7 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
     }
   };
 
-  const ALL_CLIS = ['claude', 'cursor', 'antigravity', 'grok', 'copilot', 'muse', 'opencode', 'goose', 'cline', 'openhands', 'pi'] as const;
+  const ALL_CLIS = ['claude', 'antigravity', 'grok', 'copilot', 'muse', 'opencode', 'goose', 'cline', 'openhands', 'pi'] as const;
 
   it.each(ALL_CLIS)(
     '%s: auto-allows pure file-reading commands in read-only and edit (Approve for me), gates non-read commands in read-only',
@@ -518,7 +506,7 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
       for (const cmd of ['touch b.txt', 'npm test', 'git status', 'cat a.txt > b.txt', 'rm a.txt']) {
         expect(await decideFor(cli, 'read-only', cmd), `${cli} read-only ${cmd}`).toBe(false);
       }
-      if (cli === 'cursor' || cli === 'antigravity') {
+      if (cli === 'antigravity') {
         const outsideCmd = `cat '${join(outside, 'secret.txt').replace(/'/g, "'\\''")}'`;
         expect(await decideFor(cli, 'read-only', outsideCmd), `${cli} read-only outside`).toBe(false);
         expect(await decideFor(cli, 'edit', outsideCmd), `${cli} edit outside`).toBe(false);
@@ -534,7 +522,7 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
     },
   );
 
-  it('enforces adapter-specific hardening (toolless, non-execute tools, title-only Cursor, conflicting Antigravity keys, Muse monitor, OpenHands is_input, Goose win32)', () => {
+  it('enforces adapter-specific hardening (toolless, non-execute tools, conflicting Antigravity keys, Muse monitor, OpenHands is_input, Goose win32)', () => {
     // Claude toolless never auto-allows.
     expect(
       claudeAutoAllowsReadOnly(
@@ -542,10 +530,6 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
         { command: 'cat a.txt' },
         { outsideSandbox: false, sandboxed: true, cwd: work, platform: 'linux', toolless: true },
       ),
-    ).toBe(false);
-    // Cursor never auto-allows from title fallback without rawInput.command.
-    expect(
-      cursorPermissionDecision('read-only', { kind: 'execute', title: '`ls`' }, work, [], [outside], [], undefined, 'linux').allow,
     ).toBe(false);
     // Antigravity fails closed on conflicting CommandLine vs command keys.
     expect(

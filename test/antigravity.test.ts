@@ -17,10 +17,15 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   ANTIGRAVITY_NOTES,
+  ANTIGRAVITY_SANDBOX_MIN_VERSION,
   antigravityProjectFiles,
   antigravityProjectFingerprint,
+  antigravitySandboxAvailable,
+  antigravitySandboxEnabled,
+  antigravitySandboxPermissions,
   commandGroups,
   elapsedSeconds,
+  isAntigravitySandboxBypass,
   parseProcs,
   strayProcs,
   ANTIGRAVITY_RUN_PREFIX,
@@ -1477,5 +1482,186 @@ describe('fitAntigravityPrompt', () => {
     expect(sentPrompts).toHaveLength(2);
     expect(Buffer.byteLength(sentPrompts[1]!, 'utf8')).toBeLessThanOrEqual(ANTIGRAVITY_MAX_PROMPT_BYTES);
     expect(sentPrompts[1]).toContain('最新插話指示：請改用柱狀圖');
+  });
+});
+
+describe('Antigravity terminal sandbox (--sandbox on agy >= 1.6.2)', () => {
+  const cmd = (CommandLine: string, extra: Record<string, unknown> = {}): AntigravityToolCall => ({
+    name: 'run_command',
+    kind: 'execute',
+    title: CommandLine,
+    rawInput: { CommandLine, toolSummary: 'Run', ...extra },
+  });
+
+  it('activates only below full access when both version >= min and host OS sandbox are available', () => {
+    expect(antigravitySandboxEnabled('full', ANTIGRAVITY_SANDBOX_MIN_VERSION, true)).toBe(false);
+    expect(antigravitySandboxEnabled('edit', '1.5.6', true)).toBe(false);
+    expect(antigravitySandboxEnabled('edit', '1.6.1', true)).toBe(false);
+    expect(antigravitySandboxEnabled('edit', undefined, true)).toBe(false);
+    expect(antigravitySandboxEnabled('edit', ANTIGRAVITY_SANDBOX_MIN_VERSION, false)).toBe(false);
+    expect(antigravitySandboxEnabled('read-only', ANTIGRAVITY_SANDBOX_MIN_VERSION, true)).toBe(true);
+    expect(antigravitySandboxEnabled('edit', '1.7.0', true)).toBe(true);
+  });
+
+  it('passes --sandbox in antigravityArgs only below full access when sandboxed is true', () => {
+    expect(antigravityArgs({}, 'read-only', 'r1', false)).toEqual(['acp', '--cli_dir_name', 'r1']);
+    expect(antigravityArgs({}, 'read-only', 'r1', true)).toEqual(['acp', '--cli_dir_name', 'r1', '--sandbox']);
+    expect(antigravityArgs({}, 'edit', 'r1', true)).toEqual(['acp', '--cli_dir_name', 'r1', '--sandbox']);
+    expect(antigravityArgs({}, 'full', 'r1', true)).toEqual(['acp', '--cli_dir_name', 'r1', '--dangerously-skip-permissions']);
+  });
+
+  it('builds read-only and edit sandbox permissions (mounts, protected paths, caches, agent configs, WriteGuard)', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'relay-agy-sb-'));
+    const work = join(tmp, 'work');
+    const extra = join(tmp, 'extra');
+    const skills = join(tmp, 'skills');
+    const fakeHome = join(tmp, 'home');
+    const secret = join(fakeHome, '.ssh');
+    mkdirSync(join(work, '.git', 'modules', 'submod'), { recursive: true });
+    writeFileSync(join(work, '.git', 'modules', 'submod', 'HEAD'), 'ref: refs/heads/main\n');
+    mkdirSync(extra, { recursive: true });
+    mkdirSync(skills, { recursive: true });
+    mkdirSync(secret, { recursive: true });
+    writeFileSync(join(work, '.env.local'), 'X=1');
+    try {
+      const ro = antigravitySandboxPermissions(
+        { permission: 'read-only', cwd: work, addDirs: [extra], readDirs: [skills], protectedPaths: [secret] },
+        {},
+        fakeHome,
+        'linux',
+      );
+      expect(ro.allow).toContain(`read_file(${work})`);
+      expect(ro.allow).toContain(`read_file(${extra})`);
+      expect(ro.allow).toContain(`read_file(${skills})`);
+      expect(ro.allow.some((r) => r.startsWith('write_file('))).toBe(false);
+      expect(ro.deny).toContain(`read_file(${secret})`);
+      expect(ro.deny).toContain(`write_file(${secret})`);
+      expect(ro.deny).toContain(`write_file(${join(fakeHome, '.cache')})`);
+
+      const ed = antigravitySandboxPermissions(
+        {
+          permission: 'edit',
+          cwd: work,
+          addDirs: [extra],
+          protectedPaths: [secret],
+          guard: { dirs: [work], patterns: ['.env', '.env.local', '*.secret'] },
+        },
+        {},
+        fakeHome,
+        'darwin',
+      );
+      expect(ed.allow).toContain(`write_file(${work})`);
+      expect(ed.allow).toContain(`write_file(${extra})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.agents')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.claude')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.git', 'hooks')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.git', 'config')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.git', 'modules', 'submod', 'hooks')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.github', 'hooks')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.env')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '.env.local')})`);
+      expect(ed.deny).toContain(`write_file(${join(work, '*.secret')})`);
+      expect(ed.deny).toContain(`write_file(${join(fakeHome, 'Library', 'Caches')})`);
+
+      const settings = antigravityRunSettings({}, 'edit', true, false, false, { permission: 'edit', cwd: work }, {}, fakeHome, 'linux');
+      expect(settings.enableTerminalSandbox).toBe(true);
+      expect(settings.toolPermission).toBe('request-review');
+      expect((settings.permissions as { allow: string[] }).allow).toContain(`write_file(${work})`);
+
+      const fullSettings = antigravityRunSettings({}, 'full', true, false, false, { permission: 'edit', cwd: work }, {}, fakeHome, 'linux');
+      expect(fullSettings.enableTerminalSandbox).toBeUndefined();
+      expect(fullSettings.permissions).toBeUndefined();
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('auto-allows sandboxed edit commands except publish and BypassSandbox, and marks outsideSandbox accurately', () => {
+    expect(isAntigravitySandboxBypass(cmd('npm test'))).toBe(false);
+    expect(isAntigravitySandboxBypass(cmd('npm test', { BypassSandbox: true }))).toBe(true);
+    expect(isAntigravitySandboxBypass(cmd('npm test', { bypass_sandbox: true }))).toBe(true);
+
+    // Sandboxed edit: normal commands auto-allow, publish & BypassSandbox ask.
+    expect(antigravityPermissionDecision('edit', cmd('npm test'), CWD, [], [], undefined, [], undefined, 'linux', true)).toEqual({
+      run: 'allow',
+    });
+    expect(
+      antigravityPermissionDecision('edit', cmd('git push origin main'), CWD, [], [], undefined, [], undefined, 'linux', true),
+    ).toEqual({ run: 'ask' });
+    expect(
+      antigravityPermissionDecision('edit', cmd('npm test', { BypassSandbox: true }), CWD, [], [], undefined, [], undefined, 'linux', true),
+    ).toEqual({ run: 'ask' });
+
+    // Sandboxed read-only: pure read-only commands allow even outside cwd; mutating & BypassSandbox ask.
+    expect(antigravityPermissionDecision('read-only', cmd('cat /etc/hosts'), CWD, [], [], undefined, [], undefined, 'linux', true)).toEqual(
+      {
+        run: 'allow',
+      },
+    );
+    expect(antigravityPermissionDecision('read-only', cmd('npm test'), CWD, [], [], undefined, [], undefined, 'linux', true)).toEqual({
+      run: 'ask',
+    });
+    expect(
+      antigravityPermissionDecision('read-only', cmd('ls', { BypassSandbox: true }), CWD, [], [], undefined, [], undefined, 'linux', true),
+    ).toEqual({ run: 'ask' });
+
+    // Approval cards: outsideSandbox only when unsandboxed OR BypassSandbox: true.
+    expect(antigravityApprovalRequest('read-only', cmd('npm test'), CWD, [], true).outsideSandbox).toBeUndefined();
+    expect(antigravityApprovalRequest('edit', cmd('git push'), CWD, [], true).outsideSandbox).toBeUndefined();
+    expect(antigravityApprovalRequest('edit', cmd('npm test', { BypassSandbox: true }), CWD, [], true).outsideSandbox).toBe(true);
+    expect(antigravityApprovalRequest('edit', cmd('npm test'), CWD, [], false).outsideSandbox).toBe(true);
+  });
+
+  it('runs a sandboxed turn with agy >= 1.6.2 when host OS sandbox is available', async () => {
+    if (!antigravitySandboxAvailable()) return;
+    const tmp = mkdtempSync(join(tmpdir(), 'relay-agy-sb-turn-'));
+    const sbBin = writeFakeAntigravity(join(tmp, 'fake-agy-162.cjs'));
+    const cwd = join(tmp, 'work');
+    const home = join(tmp, 'home');
+    const logFile = join(tmp, 'log.jsonl');
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(home, { recursive: true });
+    const approvals: ApprovalRequest[] = [];
+    const abort = new AbortController();
+    try {
+      await withLang('en', () =>
+        antigravityRunner.run({
+          bin: sbBin,
+          env: {
+            PATH: process.env.PATH,
+            FAKE_AGY_VERSION: '1.6.2',
+            FAKE_AGY_LOG: logFile,
+            FAKE_AGY_CWD: cwd,
+            FAKE_AGY_FIXTURE: join(FIX, 'edit.jsonl'),
+            [ANTIGRAVITY_HOME_ENV]: home,
+            GEMINI_API_KEY: 'AIza-test-0000',
+          },
+          prompt: 'Write hello.txt',
+          systemPrompt: 'You are @Ada on a team.',
+          cwd,
+          permission: 'edit',
+          signal: abort.signal,
+          onEvent: () => undefined,
+          protectedPaths: ['/home/user/Library/Cookies'],
+          requestApproval: async (req) => {
+            approvals.push(req);
+            return { allow: true };
+          },
+        }),
+      );
+      const entries = readFileSync(logFile, 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l) as Record<string, any>);
+      const start = entries[0]!;
+      expect(start.argv).toContain('--sandbox');
+      expect(start.settings.enableTerminalSandbox).toBe(true);
+      expect(start.settings.permissions.allow).toContain(`write_file(${cwd})`);
+      expect(start.settings.permissions.deny).toContain('read_file(/home/user/Library/Cookies)');
+      // In sandboxed edit mode, `false` is auto-allowed without prompting!
+      expect(approvals).toEqual([]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

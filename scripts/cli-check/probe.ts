@@ -18,7 +18,6 @@ export const HELP_ARGS: Record<Provider, string[][]> = {
   claude: [['--help']],
   codex: [['--help'], ['app-server', '--help']],
   grok: [['--help'], ['agent', '--help']],
-  cursor: [['--help'], ['acp', '--help']],
   antigravity: [['--help'], ['acp', '--help']],
   copilot: [['--help']],
   muse: [['--help'], ['acp', '--help']],
