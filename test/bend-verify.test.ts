@@ -1771,8 +1771,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     };
     const columns: string[] = [];
     const briefWrites: string[] = [];
+    const storeGoalCallers: string[] = [];
+    const storeBriefCallers: string[] = [];
     const reserveCallers: string[] = [];
     const applyCallers: string[] = [];
+    const internalApplyCallers: string[] = [];
     // Who calls them in the server (the page's own `api.setTaskGroup` and `api.applyProjectAdjustments`).
     const callers: string[] = [];
     for (const file of sources(join(process.cwd(), 'src'))) {
@@ -1800,19 +1803,31 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         ) {
           callers.push(`${name(file)} ${name(file) === 'src/server/app.ts' ? routeOf(lines, i) : `line ${i + 1}`}`);
         }
+        if (name(file) === 'src/server/store.ts' && /\bthis\.setTaskGoal\(/.test(line)) {
+          storeGoalCallers.push(methodOf(lines, i) ?? `line ${i + 1}`);
+        }
+        if (name(file) === 'src/server/store.ts' && /\bthis\.writeProjectBrief\(/.test(line)) {
+          storeBriefCallers.push(methodOf(lines, i) ?? `line ${i + 1}`);
+        }
         if (/\.reserveAdjustments\(/.test(line) && name(file).startsWith('src/server/') && name(file) !== 'src/server/store.ts') {
           reserveCallers.push(`${name(file)} ${methodOf(lines, i) ?? `line ${i + 1}`}`);
         }
         if (/\.adjustments\.apply\(/.test(line) && name(file).startsWith('src/server/')) {
           applyCallers.push(`${name(file)} ${name(file) === 'src/server/app.ts' ? routeOf(lines, i) : `line ${i + 1}`}`);
         }
+        if (name(file) === 'src/server/adjustmentReviews.ts' && /\bthis\.apply\(/.test(line)) {
+          internalApplyCallers.push(methodOf(lines, i) ?? `line ${i + 1}`);
+        }
       });
     }
     expect(columns.sort()).toEqual(['src/server/store.ts setTaskGoal', 'src/server/store.ts setTaskGroup']);
     expect([...new Set(briefWrites)].sort()).toEqual(['src/server/store.ts setTaskGroup', 'src/server/store.ts writeProjectBrief']);
+    expect(storeGoalCallers.sort()).toEqual(['reserveAdjustments']);
+    expect(storeBriefCallers.sort()).toEqual(['reserveAdjustments', 'setTaskGroup']);
     expect(callers).toEqual(["src/server/app.ts app.put('/api/groups/:id/task')"]);
     expect(reserveCallers).toEqual(['src/server/adjustmentReviews.ts apply']);
     expect(applyCallers).toEqual(["src/server/app.ts app.post('/api/groups/:id/task/adjustments/apply')"]);
+    expect(internalApplyCallers).toEqual([]);
     expect(model.may_write_project_goal!({ $: 'GoalByUser' })).toBe(true);
     expect(model.may_write_project_goal!({ $: 'GoalByLead' })).toBe(false);
     expect(model.may_write_project_goal!({ $: 'GoalByAgentReply' })).toBe(false);

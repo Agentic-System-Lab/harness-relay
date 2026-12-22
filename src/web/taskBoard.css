@@ -1814,7 +1814,7 @@ a.task-badge span {
   color: var(--muted);
 }
 
-.task-plan-message p {
+.task-plan-message > p {
   margin-top: 6px;
   white-space: pre-wrap;
 }
@@ -2311,7 +2311,7 @@ a.task-badge span {
   white-space: pre-wrap;
 }
 
-.project-adjustment-detail p span {
+.project-adjustment-detail > p > span {
   margin-inline-end: 4px;
 }
 
@@ -2324,6 +2324,27 @@ a.task-badge span {
 .project-adjustment-detail .project-brief-preview ul,
 .project-adjustment-form .project-brief-preview ul {
   list-style: disc;
+}
+
+.project-adjustment-detail .project-brief-preview ol,
+.project-adjustment-form .project-brief-preview ol {
+  list-style: decimal;
+}
+
+.project-adjustment-detail .project-brief-preview p,
+.project-adjustment-form .project-brief-preview p {
+  white-space: normal;
+  margin: 0.6em 0;
+}
+
+.project-adjustment-detail .project-brief-preview > :first-child,
+.project-adjustment-form .project-brief-preview > :first-child {
+  margin-top: 0;
+}
+
+.project-adjustment-detail .project-brief-preview > :last-child,
+.project-adjustment-form .project-brief-preview > :last-child {
+  margin-bottom: 0;
 }
 
 .project-adjustment-detail .project-brief-preview {

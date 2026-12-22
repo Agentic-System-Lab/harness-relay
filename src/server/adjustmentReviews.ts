@@ -186,10 +186,10 @@ export class AdjustmentReviews {
   }
 
   /**
-   * Edits one proposed adjustment (`add`, `purpose`, or `message`) by hand on the exact `version` the user saw,
-   * before any selection is reserved (`adjustmentEditable()`) and only while that item's target still matches the
-   * reviewed snapshot (`adjustmentTarget()`). Rotates `version` (keeping `at` and item IDs) so stale tabs cannot
-   * apply or overwrite it.
+   * Edits one proposed adjustment (`add`, `purpose`, `message`, `goal`, or `brief`) by hand on the exact `version`
+   * the user saw, before any selection is reserved (`adjustmentEditable()`) and only while that item's target still
+   * matches the reviewed snapshot (`adjustmentTarget()`). Rotates `version` (keeping `at` and item IDs) so stale
+   * tabs cannot apply or overwrite it.
    */
   edit(id: string, version: string, itemId: string, edit: AdjustmentItemEdit): void {
     this.ensureAvailable(id);

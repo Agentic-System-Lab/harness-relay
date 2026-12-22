@@ -1557,4 +1557,79 @@ describe('adjusting an ongoing project', () => {
     });
     expect(store.projectBriefText('g')).toBe('## Scope\n- User wrote this first');
   });
+
+  it('flags briefTruncated when the saved brief exceeds promptBriefChars, rolls back atomically on 413 attachment overflow, and keeps retry idempotent', async () => {
+    const { chat } = setup();
+    // 1. briefTruncated flag + prompt warning when brief exceeds promptBriefChars.
+    const longBrief = 'a'.repeat(16_500);
+    store.setTaskGroup('g', true, 'Ship weekly report', 1, { brief: longBrief, skipAdjustmentReview: true });
+    const truncCtx = adjustmentContext(store.adjustmentBoard('g')!);
+    expect(truncCtx.briefTruncated).toBe(true);
+    expect([...(truncCtx.brief ?? '')].length).toBe(16_000);
+    expect(adjustmentPrompt(truncCtx, '')).toContain('briefTruncated');
+
+    // 2. Atomic rollback on 413 when applying goal + purpose + brief exceeds ATTACHMENT_LIMITS.maxTotalBytes.
+    store.setTaskGroup('g', true, 'Ship weekly report', 2, { attachments: [], brief: '', skipAdjustmentReview: true });
+    const overPlan = await review([
+      { kind: 'goal', goal: 'Should roll back', reason: 'Update goal' },
+      { kind: 'purpose', threadId: chat.id, purpose: 'Should also roll back', reason: 'Update purpose' },
+      { kind: 'brief', brief: '## Big brief\n- Pushes over total attachment limit', reason: 'Update brief' },
+    ]);
+    const listSpy = vi
+      .spyOn(
+        store as unknown as { storedFileList: (...args: unknown[]) => { name: string; mimeType: string; size: number }[] },
+        'storedFileList',
+      )
+      .mockReturnValueOnce([{ name: 'existing.bin', mimeType: 'application/octet-stream', size: 200 * 1024 * 1024 + 1 }]);
+    try {
+      await expect(
+        orchestrator.adjustments.apply(
+          'g',
+          overPlan.version,
+          overPlan.items!.map((i) => i.id),
+        ),
+      ).rejects.toMatchObject({ status: 413 });
+    } finally {
+      listSpy.mockRestore();
+    }
+    expect(store.getGroup('g')!.task!.goal).toBe('Ship weekly report');
+    expect(store.taskThreads('g').find((th) => th.id === chat.id)?.purpose).toBe('Review compatibility');
+    expect(store.projectBriefText('g')).toBeUndefined();
+    expect(store.taskBoard('g')!.adjustmentPlan?.state).toBe('proposed');
+
+    // 3. Retry after opening failure does not re-apply goal/brief and preserves later user goal edits (`review_goal = 1`).
+    store.setTaskGroup('g', true, 'Ship weekly report', 3, { attachments: [], brief: '## Initial', skipAdjustmentReview: true });
+    const mixedPlan = await review([
+      { kind: 'goal', goal: 'Approved goal v2', reason: 'Align goal' },
+      { kind: 'brief', brief: '## Approved brief v2', reason: 'Align brief' },
+      { kind: 'add', title: 'Retryable task', purpose: 'Handle retry', message: 'Run retryable task.', dependsOn: [], reason: 'Add task' },
+    ]);
+    const selectedIds = mixedPlan.items!.map((i) => i.id);
+    const sendSpy = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new Error('temporary opening failure'));
+    try {
+      await expect(orchestrator.adjustments.apply('g', mixedPlan.version, selectedIds)).rejects.toThrow('temporary opening failure');
+    } finally {
+      sendSpy.mockRestore();
+    }
+    // Goal and brief were committed once on reserve, and review_goal stayed 0.
+    expect(store.getGroup('g')!.task!.goal).toBe('Approved goal v2');
+    expect(store.projectBriefText('g')).toBe('## Approved brief v2');
+    expect(store.goalReviewPending('g')).toBe(false);
+
+    // User manually edits goal & brief before retrying the failed opening.
+    store.setTaskGroup('g', true, 'User edited goal v3', 4, { brief: '## User edited brief v3' });
+    expect(store.goalReviewPending('g')).toBe(true);
+
+    // Retry only delivers the outstanding opening; it must NOT overwrite v3 with v2, and triggers changedGoal after finishing.
+    const drafterBefore = calls.filter((c) => c.name === 'drafter').length;
+    fake.draftReply = '{"items":[]}';
+    const retriedIds = await orchestrator.adjustments.apply('g', mixedPlan.version, selectedIds);
+    expect(retriedIds).toHaveLength(1);
+    expect(store.getGroup('g')!.task!.goal).toBe('User edited goal v3');
+    expect(store.projectBriefText('g')).toBe('## User edited brief v3');
+    await orchestrator.adjustments.settled();
+    expect(calls.filter((c) => c.name === 'drafter').length).toBe(drafterBefore + 1);
+    expect(store.goalReviewPending('g')).toBe(false);
+    await finish(retriedIds[0]!);
+  });
 });
