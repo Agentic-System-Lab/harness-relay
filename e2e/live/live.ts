@@ -6,9 +6,9 @@
  *   http://127.0.0.1:11434/v1; E2E_LIVE_OLLAMA_MODEL its model (default gemma4:e4b), and
  *   E2E_LIVE_OLLAMA_TYPED another model it serves, for a model typed for the endpoint.
  * - E2E_LIVE_VLLM, E2E_LIVE_VLLM_MODEL, E2E_LIVE_VLLM_KEY: a vLLM server, its model and its key.
- * - E2E_LIVE_CLIS: the CLIs to try, comma-separated (default: all twelve).
- * - E2E_LIVE_CLOUD=1: also the CLIs' own cloud models (Claude Code's, Codex's, Grok's, Cursor's,
- *   Antigravity's and Copilot's and Muse Code's), which the user's sign-ins pay for.
+ * - E2E_LIVE_CLIS: the CLIs to try, comma-separated (default: all eleven).
+ * - E2E_LIVE_CLOUD=1: also the CLIs' own cloud models (Claude Code's, Codex's, Grok's,
+ *   Antigravity's, Copilot's and Muse Code's), which the user's sign-ins pay for.
  * - E2E_LIVE_MODEL_<CLI> (E2E_LIVE_MODEL_ANTIGRAVITY=gemini-3.8-flash, say): a model of that CLI's own,
  *   picked in Team settings for its cloud tests; unset, its default model.
  */

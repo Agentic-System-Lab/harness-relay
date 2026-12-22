@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { devices, type Locator, type Page } from '@playwright/test';
-import { SCHEDULE_KINDS } from '../../src/shared/types';
+import { PROVIDERS, SCHEDULE_KINDS } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
 import { zhTW } from '../../src/web/locales/zh-TW';
 import { expect, test } from '../fixtures';
@@ -2223,7 +2223,7 @@ test.describe('on a phone', () => {
     await openFlowMore(editor);
     await expect(editor.getByText('hand-offs / message')).toBeAttached();
     await editor.getByRole('button', { name: '＋ Add a member' }).tap();
-    await expect(editor.getByRole('group', { name: 'Add member' }).getByRole('button')).toHaveCount(12);
+    await expect(editor.getByRole('group', { name: 'Add member' }).getByRole('button')).toHaveCount(PROVIDERS.length);
     for (const width of widths) {
       await page.setViewportSize({ width, height: 640 });
       expect(await sideways('.template-editor-body')).toBeLessThanOrEqual(1);
