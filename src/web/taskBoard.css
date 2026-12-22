@@ -61,12 +61,41 @@ a.group-board {
 }
 
 .task-goal-guide-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--info);
   text-decoration: none;
 }
 
-.task-goal-guide-link:hover {
+.task-goal-guide-link .task-link-text {
   text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+  transition: text-decoration-color 140ms ease;
+}
+
+.task-goal-guide-link .task-link-icon {
+  color: color-mix(in srgb, currentColor 75%, transparent);
+}
+
+@media (hover: hover) {
+  .task-goal-guide-link:hover .task-link-text {
+    text-decoration-color: currentColor;
+  }
+
+  .task-goal-guide-link:hover .task-link-icon {
+    color: currentColor;
+  }
+}
+
+.task-goal-guide-link:focus-visible .task-link-text {
+  text-decoration-color: currentColor;
+}
+
+.task-goal-guide-link:focus-visible .task-link-icon {
+  color: currentColor;
 }
 
 .task-form-guide {
@@ -575,14 +604,83 @@ a.task-new-chat:hover {
   text-decoration: none;
 }
 
-.task-thread-title:hover .conv-title-text {
-  text-decoration: underline;
-}
-
 .task-thread-title .conv-title-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  /* Symmetric 2px paint room so overflow: hidden for ellipsis never clips the 3px-offset underline or shifts vertical center. */
+  padding-block: 2px;
+  margin-block: -2px;
+  transition: text-decoration-color 140ms ease;
+}
+
+.task-link-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  color: var(--muted);
+  transition:
+    color 140ms ease,
+    transform 140ms ease;
+}
+
+.task-thread-title .task-link-icon {
+  margin-inline-start: -2px;
+}
+
+.task-inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  color: inherit;
+  text-decoration: none;
+}
+
+.task-inline-link .task-link-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  transition: text-decoration-color 140ms ease;
+}
+
+@media (hover: hover) {
+  .task-thread-title:hover .conv-title-text,
+  .task-thread-card-item:hover .task-thread-card-title,
+  .task-map-goto:hover .task-map-goto-text,
+  .task-inline-link:hover .task-link-text {
+    text-decoration-color: currentColor;
+  }
+
+  .task-thread-title:hover .task-link-icon,
+  .task-thread-card-item:hover .task-link-icon,
+  .task-map-goto:hover .task-link-icon,
+  .task-inline-link:hover .task-link-icon {
+    color: currentColor;
+    transform: translateX(2px);
+  }
+}
+
+.task-thread-title:focus-visible .conv-title-text,
+.task-thread-card-item:focus-visible .task-thread-card-title,
+.task-map-goto:focus-visible .task-map-goto-text,
+.task-inline-link:focus-visible .task-link-text {
+  text-decoration-color: currentColor;
+}
+
+.task-thread-title:focus-visible .task-link-icon,
+.task-thread-card-item:focus-visible .task-link-icon,
+.task-map-goto:focus-visible .task-link-icon,
+.task-inline-link:focus-visible .task-link-icon {
+  color: currentColor;
 }
 
 .task-purpose {
@@ -812,8 +910,45 @@ a.task-new-chat:hover {
 }
 
 .task-card-link {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 3px;
+  max-width: 100%;
   color: inherit;
   text-decoration: none;
+}
+
+.task-card-link-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  transition: text-decoration-color 140ms ease;
+}
+
+.task-card-link-icon {
+  height: 1.5em;
+}
+
+@media (hover: hover) {
+  .task-card-linked:hover .task-card-link-text {
+    text-decoration-color: currentColor;
+  }
+
+  .task-card-linked:hover .task-card-link-icon {
+    color: currentColor;
+    transform: translateX(2px);
+  }
+}
+
+.task-card-link:focus-visible .task-card-link-text {
+  text-decoration-color: currentColor;
+}
+
+.task-card-link:focus-visible .task-card-link-icon {
+  color: currentColor;
 }
 
 .task-card-link:focus-visible {
@@ -1333,6 +1468,7 @@ a.task-badge span {
   }
 
   .task-waiting a,
+  .task-held-row a,
   .task-purpose-form .small-button,
   .task-thread-title {
     min-height: 44px;
@@ -2639,7 +2775,7 @@ a.task-badge span {
 .task-map-relations ul {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -2649,11 +2785,15 @@ a.task-badge span {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 8px;
+  gap: 2px 8px;
   font-size: 14px;
 }
 
 .task-map-goto {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
   padding: 0;
   border: 0;
   background: none;
@@ -2661,14 +2801,17 @@ a.task-badge span {
   font: inherit;
   font-weight: 600;
   text-align: start;
-  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
-@media (hover: hover) {
-  .task-map-goto:hover {
-    text-decoration: underline;
-  }
+.task-map-goto-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  transition: text-decoration-color 140ms ease;
 }
 
 /* Touch: 44 to tap. */
@@ -2676,6 +2819,10 @@ a.task-badge span {
   .segmented.task-views button,
   .task-map-goto {
     min-height: 44px;
+  }
+
+  .task-map-relations ul {
+    gap: 2px;
   }
 
   .task-map-relations li {
@@ -2689,9 +2836,24 @@ a.task-badge span {
   .task-map-path,
   .task-map-arrow,
   .drawer-scrim.task-map-drawer-scrim,
-  .drawer.task-map-drawer {
+  .drawer.task-map-drawer,
+  .task-link-icon,
+  .task-thread-title .conv-title-text,
+  .task-thread-card-title,
+  .task-card-link-text,
+  .task-map-goto-text,
+  .task-inline-link .task-link-text,
+  .task-goal-guide-link .task-link-text {
     transition: none;
     animation: none;
+  }
+
+  .task-thread-title:hover .task-link-icon,
+  .task-thread-card-item:hover .task-link-icon,
+  .task-card-linked:hover .task-card-link-icon,
+  .task-map-goto:hover .task-link-icon,
+  .task-inline-link:hover .task-link-icon {
+    transform: none;
   }
 }
 
@@ -3069,6 +3231,16 @@ a.task-badge span {
   line-height: 1.55;
   padding-top: 1px;
   overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  transition: text-decoration-color 140ms ease;
+}
+
+.task-thread-card-chevron {
+  height: 20px;
+  margin-top: 1px;
 }
 
 .task-thread-card-item.task-status-done .task-thread-card-title {
@@ -3095,6 +3267,10 @@ a.task-badge span {
 
   .task-thread-card-item {
     display: flex;
+  }
+
+  .task-thread-card-chevron {
+    margin-top: 0;
   }
 }
 

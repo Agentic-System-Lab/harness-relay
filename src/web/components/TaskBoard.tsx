@@ -48,7 +48,19 @@ import { describeRepeat, scheduleTrouble } from '../schedule';
 import { hasUnshared, type TaskView } from '../taskMap';
 import { convStatus, formatBytes, relativeTime, statusLabel } from '../util';
 import '../taskBoard.css';
-import { BoardIcon, ClockIcon, FolderIcon, MailIcon, MoreIcon, PaperclipIcon, PencilIcon, PlusIcon, SlidersIcon, TrashIcon } from './icons';
+import {
+  BoardIcon,
+  ChevronIcon,
+  ClockIcon,
+  FolderIcon,
+  MailIcon,
+  MoreIcon,
+  PaperclipIcon,
+  PencilIcon,
+  PlusIcon,
+  SlidersIcon,
+  TrashIcon,
+} from './icons';
 import { Deferred, lazyPart } from './Deferred';
 import { ProjectMessages } from './ProjectMessages';
 import { ProjectSectionNav } from './ProjectSectionNav';
@@ -1216,6 +1228,9 @@ function ThreadRow({
             </span>
           )}
           <span className="conv-title-text">{conv.title}</span>
+          <span className="task-link-icon" aria-hidden="true">
+            <ChevronIcon size={14} />
+          </span>
         </a>
         {thread?.role === 'discovery' && <span className="task-tag">{k.discovery.tag}</span>}
         {status && <span className={`conv-status ${status}`}>{statusLabel(status, conv, t.sidebar)}</span>}
@@ -1315,6 +1330,9 @@ function ThreadRow({
                         {k.columns[card.status]}
                       </span>
                       <span className="task-thread-card-title">{card.title}</span>
+                      <span className="task-link-icon task-thread-card-chevron" aria-hidden="true">
+                        <ChevronIcon size={14} />
+                      </span>
                     </button>
                   </li>
                 ))}
@@ -1350,7 +1368,12 @@ function ThreadRow({
       {thread?.stalled && (
         <div className="task-held-row">
           <span className="task-review-undone">{k.stalledReason[thread.stalled](thread.blockingCount ?? 1)}</span>
-          <a href={href}>{k.resolveBlocker}</a>
+          <a className="task-inline-link" href={href}>
+            <span className="task-link-text">{k.resolveBlocker}</span>
+            <span className="task-link-icon" aria-hidden="true">
+              <ChevronIcon size={13} />
+            </span>
+          </a>
         </div>
       )}
       {held && (
@@ -1397,7 +1420,14 @@ function ThreadRow({
               {k.reviewUnshared}
             </span>
           )}
-          {decision && <a href={href}>{decision}</a>}
+          {decision && (
+            <a className="task-inline-link" href={href}>
+              <span className="task-link-text">{decision}</span>
+              <span className="task-link-icon" aria-hidden="true">
+                <ChevronIcon size={13} />
+              </span>
+            </a>
+          )}
           {reviewing && (
             <button
               type="button"
@@ -1782,7 +1812,10 @@ function CardItem({
         <p className="task-card-title">
           {href ? (
             <a className="task-card-link" href={href} aria-label={k.openCard(card.title)}>
-              {card.title}
+              <span className="task-card-link-text">{card.title}</span>
+              <span className="task-link-icon task-card-link-icon" aria-hidden="true">
+                <ChevronIcon size={13} />
+              </span>
             </a>
           ) : (
             card.title

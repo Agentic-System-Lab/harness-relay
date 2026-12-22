@@ -25,6 +25,7 @@ import { navigate } from '../App';
 import { useI18n, useT } from '../i18n';
 import { siteDocUrl } from '../siteDocs';
 import { normalizeProjectStart, projectStartOptions, type TaskMove } from '../taskGroups';
+import { ExternalIcon } from './icons';
 import { DialogClose, DialogShell } from './DialogShell';
 import { LeadReviewOption } from './TeamEditor';
 import { BudgetFields } from './BudgetFields';
@@ -210,7 +211,10 @@ export function TaskGroupDialog({
             {k.goalLabel}
           </label>
           <a className="small task-goal-guide-link" href={siteDocUrl(lang, 'projectGoal')} target="_blank" rel="noreferrer">
-            {k.goalExamplesLink}
+            <span className="task-link-text">{k.goalExamplesLink}</span>
+            <span className="task-link-icon" aria-hidden="true">
+              <ExternalIcon size={13} />
+            </span>
           </a>
         </div>
         <span className="muted small" id={goalId + '-help'}>
@@ -536,7 +540,10 @@ export function ProjectSettingsDrawer({ board, onClose, onDone }: { board: TaskB
                 {k.goalLabel}
               </label>
               <a className="small task-goal-guide-link" href={siteDocUrl(lang, 'projectGoal')} target="_blank" rel="noreferrer">
-                {k.goalExamplesLink}
+                <span className="task-link-text">{k.goalExamplesLink}</span>
+                <span className="task-link-icon" aria-hidden="true">
+                  <ExternalIcon size={13} />
+                </span>
               </a>
             </div>
             <span className="muted small" id={goalId + '-help'}>

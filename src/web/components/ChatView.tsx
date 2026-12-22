@@ -122,6 +122,7 @@ import {
   BoardIcon,
   BranchIcon,
   CheckIcon,
+  ChevronIcon,
   ClockIcon,
   ComputerIcon,
   FolderIcon,
@@ -2824,7 +2825,10 @@ function BranchFrom({
         </span>
       ) : (
         <a className="branch-source" href={hashFor({ page: 'chat', id: branch.fromId })} title={source.title}>
-          {source.title}
+          <span className="branch-source-text">{source.title}</span>
+          <span className="inline-link-icon" aria-hidden="true">
+            <ChevronIcon size={13} />
+          </span>
         </a>
       )}
     </span>

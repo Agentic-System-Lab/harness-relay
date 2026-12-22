@@ -1,5 +1,16 @@
 import { expect, test } from '../fixtures';
-import { acceptNextDialog, chatId, finishedReply, moveWithMenu, openTeamChat, replies, rowMenu, send, settled } from '../support/app';
+import {
+  acceptNextDialog,
+  chatId,
+  expectLinkAffordance,
+  finishedReply,
+  moveWithMenu,
+  openTeamChat,
+  replies,
+  rowMenu,
+  send,
+  settled,
+} from '../support/app';
 import { withClis } from '../support/clis';
 
 // Codex and Grok besides Claude Code, the one CLI a test server has by default: tests here use them.
@@ -59,6 +70,7 @@ test.describe("changing a chat's history", () => {
     await expect.poll(() => chatId(page)).not.toBe(original);
     const branch = chatId(page);
     await expect(page.locator('.chat-head')).toContainText('Continued from');
+    await expectLinkAffordance(page.locator('.chat-head a.branch-source'), '.branch-source-text');
     await expect(page.locator('.msg-user', { hasText: 'Start here' })).toBeVisible();
 
     await send(page, 'Only in the branch');

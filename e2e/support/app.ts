@@ -650,3 +650,58 @@ export async function middle(on: Locator, fx = 0.5, fy = 0.5): Promise<[number, 
   const box = (await on.boundingBox())!;
   return [box.x + box.width * fx, box.y + box.height * fy];
 }
+
+/**
+ * Verifies that a clickable text link renders an always-visible underline (`text-underline-offset: 3px`)
+ * on its text span and a right-side decorative icon (`aria-hidden="true"`, non-zero SVG) inside the link
+ * bounds without underlining the icon itself.
+ */
+export async function expectLinkAffordance(
+  link: Locator,
+  textSelector: string,
+  iconSelector = '.task-link-icon, .inline-link-icon',
+): Promise<void> {
+  const res = await link.evaluate(
+    (el, { textSel, iconSel }) => {
+      const text = el.querySelector<HTMLElement>(textSel);
+      const icon = el.querySelector<HTMLElement>(iconSel);
+      const svg = icon?.querySelector('svg');
+      if (!text || !icon || !svg) return { ok: false as const, missing: { text: !text, icon: !icon, svg: !svg } };
+      const linkRect = el.getBoundingClientRect();
+      const textRect = text.getBoundingClientRect();
+      const iconRect = icon.getBoundingClientRect();
+      const svgRect = svg.getBoundingClientRect();
+      const textStyle = getComputedStyle(text);
+      const iconStyle = getComputedStyle(icon);
+      const lineHeight = parseFloat(textStyle.lineHeight);
+      const firstLineMid = Number.isFinite(lineHeight) ? textRect.top + lineHeight / 2 : textRect.top + textRect.height / 2;
+      const iconMid = iconRect.top + iconRect.height / 2;
+      const alignToBox = Math.abs(iconMid - (textRect.top + textRect.height / 2));
+      const alignToFirstLine = Math.abs(iconMid - firstLineMid);
+      return {
+        ok: true as const,
+        underline: textStyle.textDecorationLine.includes('underline'),
+        underlineOffset: textStyle.textUnderlineOffset,
+        iconUnderlined: iconStyle.textDecorationLine.includes('underline'),
+        iconHidden: icon.getAttribute('aria-hidden') === 'true',
+        svgWidth: svgRect.width,
+        svgHeight: svgRect.height,
+        rightOfText: iconRect.left >= textRect.right - 1,
+        insideLink: iconRect.right <= linkRect.right + 1 && iconRect.left >= linkRect.left - 1,
+        alignDelta: Math.min(alignToBox, alignToFirstLine),
+      };
+    },
+    { textSel: textSelector, iconSel: iconSelector },
+  );
+  expect(res.ok, JSON.stringify(res)).toBe(true);
+  if (!res.ok) return;
+  expect(res.underline, 'text should be underlined without hovering').toBe(true);
+  expect(res.underlineOffset).toBe('3px');
+  expect(res.iconUnderlined, 'icon itself should not be underlined').toBe(false);
+  expect(res.iconHidden, 'decorative icon should be aria-hidden').toBe(true);
+  expect(res.svgWidth).toBeGreaterThan(0);
+  expect(res.svgHeight).toBeGreaterThan(0);
+  expect(res.rightOfText, 'icon should sit to the right of text').toBe(true);
+  expect(res.insideLink, 'icon should stay within link bounds').toBe(true);
+  expect(res.alignDelta, 'icon and text should share the vertical midline').toBeLessThanOrEqual(2);
+}

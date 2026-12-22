@@ -6,7 +6,7 @@ import { useI18n } from '../i18n';
 import { hashFor } from '../route';
 import { browserTimeZone, describeRepeat } from '../schedule';
 import { awaitsReview, awaitsShare, offersReadNow, type TaskDecision } from '../taskGroups';
-import { ClockIcon } from './icons';
+import { ChevronIcon, ClockIcon } from './icons';
 
 const PREVIEW = 3;
 
@@ -153,8 +153,11 @@ export function PendingProjectMessages({
                       {k.readNow}
                     </button>
                   )}
-                  <a href={hashFor({ page: 'chat', id: conv.id })} aria-label={k.decideIn(link, conv.title)}>
-                    {link}
+                  <a className="task-inline-link" href={hashFor({ page: 'chat', id: conv.id })} aria-label={k.decideIn(link, conv.title)}>
+                    <span className="task-link-text">{link}</span>
+                    <span className="task-link-icon" aria-hidden="true">
+                      <ChevronIcon size={13} />
+                    </span>
                   </a>
                   {reviewing && onApprove && (
                     <button
@@ -214,8 +217,15 @@ export function PendingProjectMessages({
               </div>
               <p className="task-message-text">{k.heldFailed(th.openingError ?? '')}</p>
               <div className="project-pending-actions">
-                <a href={hashFor({ page: 'chat', id: th.id })} aria-label={k.decideIn(k.resolveBlocker, th.title)}>
-                  {k.resolveBlocker}
+                <a
+                  className="task-inline-link"
+                  href={hashFor({ page: 'chat', id: th.id })}
+                  aria-label={k.decideIn(k.resolveBlocker, th.title)}
+                >
+                  <span className="task-link-text">{k.resolveBlocker}</span>
+                  <span className="task-link-icon" aria-hidden="true">
+                    <ChevronIcon size={13} />
+                  </span>
                 </a>
                 {onStartNow && (
                   <button
@@ -245,8 +255,15 @@ export function PendingProjectMessages({
               </div>
               <p className="task-message-text">{k.stalledReason[th.stalled!](th.blockingCount ?? 1)}</p>
               <div className="project-pending-actions">
-                <a href={hashFor({ page: 'chat', id: th.id })} aria-label={k.decideIn(k.resolveBlocker, th.title)}>
-                  {k.resolveBlocker}
+                <a
+                  className="task-inline-link"
+                  href={hashFor({ page: 'chat', id: th.id })}
+                  aria-label={k.decideIn(k.resolveBlocker, th.title)}
+                >
+                  <span className="task-link-text">{k.resolveBlocker}</span>
+                  <span className="task-link-icon" aria-hidden="true">
+                    <ChevronIcon size={13} />
+                  </span>
                 </a>
               </div>
             </li>
@@ -269,10 +286,14 @@ export function PendingProjectMessages({
                 <p className="task-message-text">{item.proposal.text}</p>
                 <div className="project-pending-actions">
                   <a
+                    className="task-inline-link"
                     href={hashFor({ page: 'chat', id: item.threadId, messageId: item.messageId })}
                     aria-label={k.decideIn(k.reviewProposal, item.threadTitle)}
                   >
-                    {k.reviewProposal}
+                    <span className="task-link-text">{k.reviewProposal}</span>
+                    <span className="task-link-icon" aria-hidden="true">
+                      <ChevronIcon size={13} />
+                    </span>
                   </a>
                 </div>
               </li>
@@ -289,7 +310,14 @@ export function PendingProjectMessages({
                 </div>
                 <p className="task-message-text">{message.text}</p>
                 <div className="project-pending-actions">
-                  {chat && <a href={hashFor({ page: 'chat', id: chat.id })}>{k.sourceTask}</a>}
+                  {chat && (
+                    <a className="task-inline-link" href={hashFor({ page: 'chat', id: chat.id })}>
+                      <span className="task-link-text">{k.sourceTask}</span>
+                      <span className="task-link-icon" aria-hidden="true">
+                        <ChevronIcon size={13} />
+                      </span>
+                    </a>
+                  )}
                   <button
                     type="button"
                     className="ghost small-button"
