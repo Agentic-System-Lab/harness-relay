@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useI18n } from '../i18n';
 import { hashFor, sectionId } from '../route';
 import { siteDocUrl } from '../siteDocs';
+import { ExternalIcon } from './icons';
 import { SectionTitle } from './SectionTitle';
 import { Loading } from './Loading';
 
@@ -84,7 +85,10 @@ function AppRow({ app, onGone, onNote }: { app: PublishedApp; onGone: (id: strin
       <div className="share-row-text">
         {app.url ? (
           <a className="share-row-title" href={app.url} target="_blank" rel="noreferrer" title={app.url}>
-            {app.name}
+            <span className="share-row-title-text">{app.name}</span>
+            <span className="inline-link-icon" aria-hidden="true">
+              <ExternalIcon size={13} />
+            </span>
           </a>
         ) : (
           <span className="share-row-title">{app.name}</span>

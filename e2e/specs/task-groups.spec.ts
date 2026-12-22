@@ -8,6 +8,7 @@ import {
   chatId,
   chooseChatAction,
   chooseToCreate,
+  expectLinkAffordance,
   finishedReply,
   middle,
   moveWithMenu,
@@ -156,7 +157,9 @@ test.describe('projects', () => {
     await send(page, 'Please choose a release date e2e:taskmsg=user');
     const reply = await finishedReply(page, 'Claude');
     await expect(reply.locator('.task-part')).toContainText('Sent to you');
-    await reply.getByRole('link', { name: 'Board' }).click();
+    const boardLink = reply.getByRole('link', { name: 'Board' });
+    await expectLinkAffordance(boardLink, '.task-link-text');
+    await boardLink.click();
     // The reply's Board opens the project at its Board section (below For me to handle and Tasks), focused.
     await expect(page).toHaveURL(new RegExp(`#/task/${project.id}/board$`));
     const boardHeading = page.getByRole('heading', { name: 'Board', exact: true });
@@ -174,7 +177,9 @@ test.describe('projects', () => {
     await expect.poll(() => page.locator('.task-page').evaluate((el) => el.scrollTop)).toBe(0);
     const pending = page.getByRole('region', { name: 'For me to handle' });
     await expect(pending).toContainText('Please choose a release date');
-    await expect(pending.getByRole('link', { name: 'Open source task' })).toHaveAttribute('href', `#/c/${thread}`);
+    const sourceLink = pending.getByRole('link', { name: 'Open source task' });
+    await expect(sourceLink).toHaveAttribute('href', `#/c/${thread}`);
+    await expectLinkAffordance(sourceLink, '.task-link-text');
     await expect(page.locator('.project-dates time').first()).toHaveAttribute('datetime', new Date(created).toISOString());
     const saved = await relay.api<TaskBoard>(base);
     await expect(page.locator('.project-dates time').last()).toHaveAttribute('datetime', new Date(saved.updatedAt).toISOString());
@@ -316,13 +321,16 @@ test.describe('projects', () => {
     await expect(task).toContainText('1 message waits for it');
     const answer = task.getByRole('link', { name: 'Go to answer' });
     await expect(answer).toHaveAttribute('href', `#/c/${id}`);
+    await expectLinkAffordance(answer, '.task-link-text');
     // The question waits in For me to handle too, until it is answered in the chat.
     const pending = page.getByRole('region', { name: 'For me to handle' });
     await expect(pending.locator('.project-pending-head .group-count')).toHaveText('1');
     const decision = pending.locator('.project-pending-decision');
     await expect(decision).toContainText('Release review');
     await expect(decision).toContainText('Answer needed');
-    await expect(pending.getByRole('link', { name: 'Go to answer: Release review' })).toHaveAttribute('href', `#/c/${id}`);
+    const pendingAnswer = pending.getByRole('link', { name: 'Go to answer: Release review' });
+    await expect(pendingAnswer).toHaveAttribute('href', `#/c/${id}`);
+    await expectLinkAffordance(pendingAnswer, '.task-link-text');
     await more.click();
     await expect(page.getByRole('menuitem', { name: 'Edit task purpose' })).toBeVisible();
     await expect(process).toHaveCount(0);
@@ -577,6 +585,7 @@ test.describe('projects', () => {
     await (await rowMenu(page, launch)).getByRole('menuitem', { name: 'Make it a project' }).click();
     const make = page.getByRole('dialog', { name: 'Make "Launch" a project' });
     await expect(make).toContainText('A project splits a complex task into several subtasks (chats)');
+    await expectLinkAffordance(make.getByRole('link', { name: 'See goal examples' }), '.task-link-text');
     // It needs a goal: the field first, and nothing to confirm until one is written.
     await expect(make.getByRole('textbox')).toBeFocused();
     await expect(make.getByRole('button', { name: 'Make it a project' })).toBeDisabled();
@@ -1442,7 +1451,9 @@ test.describe('projects', () => {
     expect(drawerGeo.headAlign).toBeLessThanOrEqual(1);
     expect(drawerGeo.overflowX).toBeLessThanOrEqual(0);
     // Its row, as the list has it: the task opens from its title, and its ⋯ has the list's actions.
-    await expect(details.getByRole('link', { name: 'Plan', exact: true })).toHaveAttribute('href', `#/c/${chats.Plan}`);
+    const planLink = details.getByRole('link', { name: 'Plan', exact: true });
+    await expect(planLink).toHaveAttribute('href', `#/c/${chats.Plan}`);
+    await expectLinkAffordance(planLink, '.conv-title-text');
     await details.getByRole('button', { name: 'More for "Plan"' }).click();
     await expect(page.getByRole('menuitem', { name: 'Edit task purpose' })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Edit what it depends on' })).toBeVisible();
@@ -1462,6 +1473,8 @@ test.describe('projects', () => {
     const received = details.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Received from' }) });
     await expect(sent.locator('li')).toHaveText([/^Build\s*1 message, 1 card · /]);
     await expect(received.locator('li')).toHaveText([/^Research\s*1 message · /]);
+    await expectLinkAffordance(sent.getByRole('button', { name: 'Build' }), '.task-map-goto-text');
+    await expectLinkAffordance(received.getByRole('button', { name: 'Research' }), '.task-map-goto-text');
     // On to another task from there, by keyboard: the drawer switches in place and focus goes to its title link.
     await sent.getByRole('button', { name: 'Build' }).focus();
     await page.keyboard.press('Enter');
@@ -1872,6 +1885,8 @@ test.describe('projects', () => {
       await expect(details).toBeVisible();
       await expect(details.getByRole('link', { name: '定位', exact: true })).toBeInViewport();
       await expect(details.locator('.task-map-relations li')).toHaveText([/^市場研究\s*1 則訊息 · /]);
+      await expectLinkAffordance(details.getByRole('link', { name: '定位', exact: true }), '.conv-title-text');
+      await expectLinkAffordance(details.getByRole('button', { name: '市場研究' }), '.task-map-goto-text');
       // Bottom sheet geometry on phone: anchored to bottom, full width, grows up from bottom (top >= 48), rounded top
       // corners, header aligned within 1px, and Close's ::after touch reach >= 44px.
       await expect
@@ -1931,8 +1946,8 @@ test.describe('projects', () => {
       await expect(details.getByRole('link', { name: '市場研究', exact: true })).toBeFocused();
       await expect.poll(() => shownWhole(page, '市場研究')).toBe(true);
       await expect(page.locator('.task-map-more.left')).toHaveCount(0);
-      // On the narrowest phone (320px), the open sheet fits with zero horizontal overflow; on a tablet (1024px),
-      // it adapts to the right-side drawer with zero overflow.
+      // On the narrowest phone (320px), the open sheet fits with zero horizontal overflow and keeps link cues intact;
+      // on a tablet (1024px), it adapts to the right-side drawer with zero overflow.
       await page.setViewportSize({ width: 320, height: 640 });
       await expect
         .poll(() =>
@@ -1943,6 +1958,8 @@ test.describe('projects', () => {
         )
         .toEqual({ bottom: expect.any(Number), overflowX: 0 });
       expect(await details.evaluate((el) => Math.abs(el.getBoundingClientRect().bottom - window.innerHeight))).toBeLessThanOrEqual(1);
+      await expectLinkAffordance(details.getByRole('link', { name: '市場研究', exact: true }), '.conv-title-text');
+      await expectLinkAffordance(details.getByRole('button', { name: '定位' }), '.task-map-goto-text');
       await page.setViewportSize({ width: 1024, height: 768 });
       await expect
         .poll(() => details.evaluate((el) => Math.abs(el.getBoundingClientRect().right - window.innerWidth)))
@@ -2323,6 +2340,10 @@ test.describe('projects', () => {
     ]);
     await details.getByRole('button', { name: 'Show 2 more cards' }).click();
     await expect(details.locator('.task-thread-card-item')).toHaveCount(6);
+    await expectLinkAffordance(details.getByRole('link', { name: 'Backend', exact: true }), '.conv-title-text');
+    await expectLinkAffordance(details.locator('.task-thread-card-item').first(), '.task-thread-card-title');
+    await expectLinkAffordance(details.locator('.task-thread-card-item.task-status-done').first(), '.task-thread-card-title');
+    await expectLinkAffordance(details.locator('.task-map-goto').first(), '.task-map-goto-text');
 
     // Filter the board so "Unblock OAuth scope" is hidden, then reopen the drawer and click that card:
     // the drawer closes, the filter clears, and the target card is highlighted and focused on the board.
@@ -2341,12 +2362,23 @@ test.describe('projects', () => {
     await expect(targetCard).toBeVisible();
     await expect(targetCard).toHaveClass(/\btask-card-highlight\b/);
     await expect(targetCard).toBeFocused();
+    await expectLinkAffordance(targetCard.locator('.task-card-link'), '.task-card-link-text');
+    // Unlinked manual cards stay plain text (no link wrapper, underline, or icon).
+    const unlinked = await relay.api<{ id: string }>(`/api/groups/${id}/task/cards`, {
+      body: { title: 'Manual follow-up', status: 'todo' },
+    });
+    const unlinkedCard = page.locator(`#task-card-${unlinked.id}`);
+    await expect(unlinkedCard).toBeVisible({ timeout: 10_000 });
+    await expect(unlinkedCard.locator('.task-card-link')).toHaveCount(0);
+    await expect(unlinkedCard.locator('.task-link-icon')).toHaveCount(0);
 
-    // Switch to List view: both Backend and Frontend rows show their assigned cards and status pills.
+    // Switch to List view: both Backend and Frontend rows show their assigned cards, status pills, and link cues.
     await showTaskList(page);
     const backendRow = page.locator('.task-thread').filter({ has: page.getByRole('link', { name: 'Backend', exact: true }) });
     await expect(backendRow.locator('.task-thread-cards-count')).toHaveText('6');
     await expect(backendRow.locator('.task-card-status-pill').first()).toHaveText('Blocked');
+    await expectLinkAffordance(backendRow.getByRole('link', { name: 'Backend', exact: true }), '.conv-title-text');
+    await expectLinkAffordance(backendRow.locator('.task-thread-card-item').first(), '.task-thread-card-title');
     const docsRow = page.locator('.task-thread').filter({ has: page.getByRole('link', { name: 'Docs', exact: true }) });
     await expect(docsRow.locator('.task-thread-cards')).toHaveCount(0);
   });

@@ -11,6 +11,7 @@ import {
   changeStep,
   composer,
   composerRowOffset,
+  eventBlockLine,
   inLineTolerance,
   linesOverBoxRoom,
   finishedReply,
@@ -2693,6 +2694,50 @@ test.describe('on a phone', () => {
       await expect(selectBtn).toHaveAttribute('aria-pressed', 'false');
 
       await panel.getByRole('button', { name: t.common.close }).tap();
+    }
+  });
+
+  test('what an automation gave a message opens and closes at its right edge, arrow and words, across phone and tablet widths', async ({
+    page,
+    relay,
+  }) => {
+    const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await relay.api(`/api/conversations/${id}/schedule`, {
+      method: 'PUT',
+      body: { text: 'CI reported', repeat: { kind: 'manual' }, timeZone: 'UTC' },
+    });
+    const { token, url } = await relay.api<{ token: string; url: string }>(`/api/conversations/${id}/schedule/hook`, { body: {} });
+    // Longer than any of the widths: the block opens as wide as the message.
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ event: 'ci-failed', log: 'the build failed again '.repeat(20) }),
+    });
+    expect(res.status).toBe(202);
+    await finishedReply(page, 'Claude');
+
+    for (const lang of ['zh-TW', 'en'] as const) {
+      const t = lang === 'en' ? en : zhTW;
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.reload();
+      const sent = page.locator('.msg-user', { hasText: 'CI reported' });
+      const summary = sent.getByText(t.schedule.hook.eventTag, { exact: true });
+      const data = sent.locator('.event-block pre');
+      for (const width of [320, 390, 412, 768, 1024]) {
+        await page.setViewportSize({ width, height: 800 });
+        for (const open of [false, true]) {
+          if (open) await summary.tap();
+          await expect(data).toBeVisible({ visible: open });
+          const line = await eventBlockLine(sent);
+          const at = `${lang} ${width}px ${open ? 'open' : 'closed'}`;
+          expect(Math.abs(line.fromRight), `${at}, from the right edge`).toBeLessThanOrEqual(1);
+          expect(line.beforeWords, `${at}, the arrow's room`).toBeGreaterThan(5);
+          expect(line.beforeWords, `${at}, the arrow's room`).toBeLessThanOrEqual(24);
+          expect(line.overflow, `${at}, sideways`).toBe(0);
+        }
+        await summary.tap();
+        await expect(data).toBeHidden();
+      }
     }
   });
 });

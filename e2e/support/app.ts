@@ -457,6 +457,25 @@ export async function openTeamChat(
 }
 
 /**
+ * Where the fold under a user's message (`.event-block`: what a webhook, a fixed command… gave it) has
+ * its words, from the message's right edge, and how much room is left of them in the line that opens it
+ * (its arrow's, when the arrow is beside them), with how far the page scrolls sideways.
+ */
+export function eventBlockLine(message: Locator): Promise<{ fromRight: number; beforeWords: number; overflow: number }> {
+  return message.evaluate((el) => {
+    const summary = el.querySelector('.event-block > summary')!;
+    const range = document.createRange();
+    range.selectNodeContents(summary);
+    const words = range.getBoundingClientRect();
+    return {
+      fromRight: el.getBoundingClientRect().right - words.right,
+      beforeWords: words.left - summary.getBoundingClientRect().left,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  });
+}
+
+/**
  * A team editor card's height, and its height with the add card hidden. They are the same when the
  * add card takes its row's height rather than setting it: comparing the add card with the member
  * beside it proves nothing, as the cards of a grid row are always as tall as each other.
@@ -630,4 +649,59 @@ export async function browserSwipe(page: Page, x: number, y: number, dx: number,
 export async function middle(on: Locator, fx = 0.5, fy = 0.5): Promise<[number, number]> {
   const box = (await on.boundingBox())!;
   return [box.x + box.width * fx, box.y + box.height * fy];
+}
+
+/**
+ * Verifies that a clickable text link renders an always-visible underline (`text-underline-offset: 3px`)
+ * on its text span and a right-side decorative icon (`aria-hidden="true"`, non-zero SVG) inside the link
+ * bounds without underlining the icon itself.
+ */
+export async function expectLinkAffordance(
+  link: Locator,
+  textSelector: string,
+  iconSelector = '.task-link-icon, .inline-link-icon',
+): Promise<void> {
+  const res = await link.evaluate(
+    (el, { textSel, iconSel }) => {
+      const text = el.querySelector<HTMLElement>(textSel);
+      const icon = el.querySelector<HTMLElement>(iconSel);
+      const svg = icon?.querySelector('svg');
+      if (!text || !icon || !svg) return { ok: false as const, missing: { text: !text, icon: !icon, svg: !svg } };
+      const linkRect = el.getBoundingClientRect();
+      const textRect = text.getBoundingClientRect();
+      const iconRect = icon.getBoundingClientRect();
+      const svgRect = svg.getBoundingClientRect();
+      const textStyle = getComputedStyle(text);
+      const iconStyle = getComputedStyle(icon);
+      const lineHeight = parseFloat(textStyle.lineHeight);
+      const firstLineMid = Number.isFinite(lineHeight) ? textRect.top + lineHeight / 2 : textRect.top + textRect.height / 2;
+      const iconMid = iconRect.top + iconRect.height / 2;
+      const alignToBox = Math.abs(iconMid - (textRect.top + textRect.height / 2));
+      const alignToFirstLine = Math.abs(iconMid - firstLineMid);
+      return {
+        ok: true as const,
+        underline: textStyle.textDecorationLine.includes('underline'),
+        underlineOffset: textStyle.textUnderlineOffset,
+        iconUnderlined: iconStyle.textDecorationLine.includes('underline'),
+        iconHidden: icon.getAttribute('aria-hidden') === 'true',
+        svgWidth: svgRect.width,
+        svgHeight: svgRect.height,
+        rightOfText: iconRect.left >= textRect.right - 1,
+        insideLink: iconRect.right <= linkRect.right + 1 && iconRect.left >= linkRect.left - 1,
+        alignDelta: Math.min(alignToBox, alignToFirstLine),
+      };
+    },
+    { textSel: textSelector, iconSel: iconSelector },
+  );
+  expect(res.ok, JSON.stringify(res)).toBe(true);
+  if (!res.ok) return;
+  expect(res.underline, 'text should be underlined without hovering').toBe(true);
+  expect(res.underlineOffset).toBe('3px');
+  expect(res.iconUnderlined, 'icon itself should not be underlined').toBe(false);
+  expect(res.iconHidden, 'decorative icon should be aria-hidden').toBe(true);
+  expect(res.svgWidth).toBeGreaterThan(0);
+  expect(res.svgHeight).toBeGreaterThan(0);
+  expect(res.rightOfText, 'icon should sit to the right of text').toBe(true);
+  expect(res.insideLink, 'icon should stay within link bounds').toBe(true);
+  expect(res.alignDelta, 'icon and text should share the vertical midline').toBeLessThanOrEqual(1);
 }
