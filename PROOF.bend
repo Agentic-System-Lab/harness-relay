@@ -875,6 +875,26 @@ def Laws.agent_reply_never_writes_project_goal():
 def Laws.discovery_synthesis_never_writes_project_goal():
   {==}
 
+def Laws.stale_version_adjustment_never_writes_project_goal(selected, targets_current):
+  {==}
+
+def Laws.unselected_adjustment_never_writes_project_goal(current_version, targets_current):
+  match current_version:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.stale_target_adjustment_never_writes_project_goal(selected):
+  match selected:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.approved_current_adjustment_writes_project_goal():
+  {==}
+
 def Laws.project_folder_unreadable_unprotected(r, s, w):
   match r s w:
     case True{} True{} True{}:

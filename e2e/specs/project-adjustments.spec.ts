@@ -538,3 +538,102 @@ test('edits proposed add, purpose, and message adjustments by hand before applyi
   expect(after.threads.find((th) => th.id === summary)?.purpose).toBe('Write executive summary with confirmed owners.');
   expect(after.messages.some((m) => m.text === 'Please include Final launch checklist highlights in the summary.')).toBe(true);
 });
+
+test('adjusts project goal and requirements brief alongside tasks, supports inline editing and one-click select all', async ({
+  page,
+  relay,
+}) => {
+  const summary = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Write the summary');
+  const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Scope alignment' } });
+  const base = `/api/groups/${group.id}/task`;
+  await relay.api(base, {
+    method: 'PUT',
+    body: {
+      task: true,
+      goal: 'Publish the weekly meeting summary.',
+      brief: '## Scope\n- Weekly meeting summary only',
+      skipAdjustmentReview: true,
+    },
+  });
+  await relay.api(`/api/conversations/${summary}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+  await relay.api(`/api/conversations/${summary}/task-purpose`, { method: 'PUT', body: { purpose: 'Draft weekly summary.' } });
+  await relay.api(`${base}/cards`, { body: { title: 'Collect the notes', status: 'done' } });
+
+  await page.goto(`${relay.base}/#/task/${group.id}`);
+  const review = page.getByRole('region', { name: k.title });
+  await page.getByRole('button', { name: k.toggle, exact: true }).click();
+  await review.getByRole('textbox', { name: k.context }).fill('Include decision owners and follow-up metrics. e2e:adjustments=scope');
+  await review.getByRole('button', { name: k.ask }).click();
+
+  // 6 suggestions: add, purpose, message, goal, brief, reopen.
+  const choices = review.getByRole('checkbox');
+  await expect(choices).toHaveCount(6);
+  await expect(review).toContainText(k.action.goal);
+  await expect(review).toContainText(k.action.brief);
+  // Brief preview renders formatted headings/lists rather than raw Markdown syntax.
+  const briefPreview = review.getByRole('region', { name: k.brief });
+  await expect(briefPreview).toBeVisible();
+  await expect(briefPreview.getByRole('heading', { name: 'Scope' })).toBeVisible();
+  await expect(briefPreview).not.toContainText('## Scope');
+
+  // Inline edit goal and brief (switching brief editor to Preview and back to Edit).
+  await review.getByRole('button', { name: k.editGoal }).click();
+  const goalForm = review.getByRole('form', { name: k.editGoal });
+  await goalForm
+    .getByRole('textbox', { name: k.goalLabel })
+    .fill('Publish the weekly summary with confirmed decision owners and KPI metrics.');
+  await goalForm.getByRole('button', { name: en.common.save }).click();
+  await expect(goalForm).toHaveCount(0);
+  await expect(review).toContainText('Publish the weekly summary with confirmed decision owners and KPI metrics.');
+
+  await review.getByRole('button', { name: k.editBrief }).click();
+  const briefForm = review.getByRole('form', { name: k.editBrief });
+  await briefForm.getByRole('textbox', { name: k.briefLabel }).fill('## Scope\n- Weekly summary\n- Confirmed owners\n- KPI metrics');
+  await briefForm.getByRole('button', { name: en.taskGroup.discovery.briefPreview }).click();
+  await expect(briefForm.getByRole('region', { name: k.briefLabel }).getByRole('heading', { name: 'Scope' })).toBeVisible();
+  await briefForm.getByRole('button', { name: en.common.save }).click();
+  await expect(briefForm).toHaveCount(0);
+  await expect(briefPreview).toContainText('KPI metrics');
+
+  // One-click Select all checks every item, switches to Deselect all, survives reload, and toggles off cleanly.
+  const selectAllBtn = review.getByRole('button', { name: k.selectAll });
+  await expect(selectAllBtn).toBeVisible();
+  await selectAllBtn.click();
+  for (let i = 0; i < 6; i++) await expect(choices.nth(i)).toBeChecked();
+  const deselectAllBtn = review.getByRole('button', { name: k.deselectAll });
+  await expect(deselectAllBtn).toBeVisible();
+  await expect(review.getByRole('button', { name: k.apply(6) })).toBeEnabled();
+
+  // Check responsive layout across 320px, 390px, 768px, and 1280px with zero overflow and >= 44px touch targets on narrow widths.
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await review.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    if (width <= 390) {
+      const btnBox = await deselectAllBtn.boundingBox();
+      expect(btnBox!.height).toBeGreaterThanOrEqual(44);
+    }
+  }
+
+  // Reloading keeps all 6 items checked and Deselect all active.
+  await page.reload();
+  await page.getByRole('button', { name: k.count(6) }).click();
+  for (let i = 0; i < 6; i++) await expect(choices.nth(i)).toBeChecked();
+  await review.getByRole('button', { name: k.deselectAll }).click();
+  for (let i = 0; i < 6; i++) await expect(choices.nth(i)).not.toBeChecked();
+  await expect(review.getByRole('button', { name: k.apply(0) })).toBeDisabled();
+
+  // Re-select all in one click and apply all 6 changes.
+  await review.getByRole('button', { name: k.selectAll }).click();
+  await review.getByRole('button', { name: k.apply(6) }).click();
+  await expect(review.getByRole('status')).toHaveText(k.applied(6));
+
+  // Verify the board's visible goal, saved requirements brief, and task updates all applied without re-triggering review.
+  await expect(page.locator('.task-goal')).toContainText('Publish the weekly summary with confirmed decision owners and KPI metrics.');
+  const after = await relay.api<TaskBoard>(base);
+  expect(after.goal).toBe('Publish the weekly summary with confirmed decision owners and KPI metrics.');
+  expect(after.adjustmentPlan).toBeUndefined();
+  expect((await relay.api<{ brief: string }>(`${base}/brief`)).brief).toBe('## Scope\n- Weekly summary\n- Confirmed owners\n- KPI metrics');
+  expect(after.threads.some((th) => th.title === 'Verify decision owners')).toBe(true);
+  expect(after.cards[0]?.status).toBe('doing');
+});

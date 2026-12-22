@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { REVISE_REQUEST_MAX, type ProjectAdjustment, type ProjectAdjustmentPlan, type TaskThread } from '../../shared/types';
-import { adjustmentEditableKind, adjustmentProposalId } from '../adjustmentEdit';
+import { adjustmentEditableKind, adjustmentProposalId, allAdjustmentsSelected, toggleAllAdjustments } from '../adjustmentEdit';
 import { api, ApiError } from '../api';
 import { useT } from '../i18n';
 import { AdjustmentItemEditor, type AdjustmentSavePayload } from './AdjustmentItemEditor';
 import { ChevronIcon, PencilIcon } from './icons';
+import { Loading } from './Loading';
 import { LogoSpinner } from './Logo';
+
+const Markdown = lazy(() => import('./Markdown').then((m) => ({ default: m.Markdown })));
 
 export function ProjectAdjustmentToggle({
   id,
@@ -256,8 +259,7 @@ function AdjustmentChoices({
     });
   };
 
-  function toggle(id: string, checked: boolean) {
-    const next = checked ? [...selected, id] : selected.filter((i) => i !== id);
+  function persistSelection(next: string[]) {
     setSelected(next);
     try {
       if (next.length) sessionStorage.setItem(key, JSON.stringify({ proposalId, ids: next }));
@@ -266,12 +268,30 @@ function AdjustmentChoices({
       /* the choices still stay while this board is open */
     }
   }
+
+  function toggle(id: string, checked: boolean) {
+    persistSelection(checked ? [...selected, id] : selected.filter((i) => i !== id));
+  }
+
   const ids = plan.retryIds ?? selected;
   const items = plan.state === 'proposed' ? (plan.items ?? []) : [];
+  const allSelected = allAdjustmentsSelected(items, ids);
   // A new task the user leaves out is no longer depended on (as on the plan's card).
   const leftOut = new Set(items.filter((item) => item.kind === 'add' && !ids.includes(item.id)).map((item) => item.title));
   return (
     <>
+      {items.length > 0 && !plan.retryIds && (
+        <div className="project-adjustment-select-bar">
+          <button
+            type="button"
+            className="ghost small-button"
+            disabled={busy}
+            onClick={() => persistSelection(toggleAllAdjustments(items, selected))}
+          >
+            {allSelected ? k.deselectAll : k.selectAll}
+          </button>
+        </div>
+      )}
       {items.length > 0 && (
         <ul className="project-adjustment-list">
           {items.map((item) =>
@@ -356,6 +376,7 @@ function AdjustmentChoice({
   const t = useT();
   const k = t.taskGroup.adjustments;
   const reason = useId();
+  const editLabel = item.kind === 'goal' ? k.editGoal : item.kind === 'brief' ? k.editBrief : k.edit(item.title);
   return (
     <>
       <div className="project-adjustment-head">
@@ -377,8 +398,8 @@ function AdjustmentChoice({
               id={editButtonId}
               type="button"
               className="icon-button"
-              aria-label={k.edit(item.title)}
-              title={k.edit(item.title)}
+              aria-label={editLabel}
+              title={editLabel}
               disabled={disabled}
               onClick={onEdit}
             >
@@ -398,6 +419,16 @@ function AdjustmentChoice({
             <span className="muted">{k.purpose}</span> {item.purpose}
           </p>
         )}
+        {item.kind === 'goal' && (
+          <>
+            <p>
+              <span className="muted">{k.previousGoal}</span> {item.previous}
+            </p>
+            <p>
+              <span className="muted">{k.goal}</span> {item.goal}
+            </p>
+          </>
+        )}
         {dependsOn.length > 0 && <p className="task-depends-line muted small">{t.taskGroup.depends.line(dependsOn)}</p>}
         <p id={reason}>
           <span className="muted">{k.reason}</span> {item.reason}
@@ -413,6 +444,28 @@ function AdjustmentChoice({
             <summary>{k.message}</summary>
             <p>{item.message}</p>
           </details>
+        )}
+        {item.kind === 'brief' && (
+          <>
+            {item.previous && (
+              <details className="task-plan-message">
+                <summary>{k.previousBrief}</summary>
+                <div className="project-brief-preview" role="region" aria-label={k.previousBrief}>
+                  <Suspense fallback={<Loading />}>
+                    <Markdown text={item.previous} />
+                  </Suspense>
+                </div>
+              </details>
+            )}
+            <details className="task-plan-message" open>
+              <summary>{k.brief}</summary>
+              <div className="project-brief-preview" role="region" aria-label={k.brief}>
+                <Suspense fallback={<Loading />}>
+                  <Markdown text={item.brief} />
+                </Suspense>
+              </div>
+            </details>
+          </>
         )}
       </div>
     </>

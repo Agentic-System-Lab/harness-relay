@@ -10,12 +10,14 @@ import {
   adjustmentMentioning,
   adjustmentProposalId,
   adjustmentTitleProblem,
+  allAdjustmentsSelected,
   rebaseAdjustmentDraft,
   sameAdjustmentDraft,
   sameAdjustmentItem,
   threadDepId,
+  toggleAllAdjustments,
 } from '../src/web/adjustmentEdit';
-import { PROJECT_PLAN_LIMITS, TASK_LIMITS, type ProjectAdjustment } from '../src/shared/types';
+import { PROJECT_BRIEF_LIMITS, PROJECT_PLAN_LIMITS, TASK_LIMITS, type ProjectAdjustment } from '../src/shared/types';
 
 const threads = [
   { id: 't1', title: 'Write summary' },
@@ -59,6 +61,22 @@ const items: ProjectAdjustment[] = [
     reason: 'Task stalled',
   },
   {
+    id: 'g1',
+    kind: 'goal',
+    title: 'Weekly report',
+    previous: 'Write summary',
+    goal: 'Write summary and ship API',
+    reason: 'Scope expanded',
+  },
+  {
+    id: 'b1',
+    kind: 'brief',
+    title: 'Weekly report',
+    previous: '## Scope\n- Summary only',
+    brief: '## Scope\n- Summary and API',
+    reason: 'Align requirements spec',
+  },
+  {
     id: 'r1',
     kind: 'reopen',
     cardId: 'c1',
@@ -69,7 +87,7 @@ const items: ProjectAdjustment[] = [
 
 describe('project adjustment editing helpers', () => {
   it('identifies editable adjustment kinds and stable proposal IDs across version rotations', () => {
-    expect(items.map((item) => adjustmentEditableKind(item))).toEqual([true, true, true, true, false]);
+    expect(items.map((item) => adjustmentEditableKind(item))).toEqual([true, true, true, true, true, true, false]);
     const idA = adjustmentProposalId({ at: 1000, items });
     const idB = adjustmentProposalId({ at: 1000, items: items.map((i) => ({ ...i })) });
     const idNew = adjustmentProposalId({
@@ -78,6 +96,18 @@ describe('project adjustment editing helpers', () => {
     });
     expect(idA).toBe(idB);
     expect(idA).not.toBe(idNew);
+  });
+
+  it('supports one-click select all and deselect all helpers', () => {
+    expect(allAdjustmentsSelected([], [])).toBe(false);
+    expect(toggleAllAdjustments([], [])).toEqual([]);
+    const allIds = items.map((item) => item.id);
+    expect(allAdjustmentsSelected(items, [])).toBe(false);
+    expect(allAdjustmentsSelected(items, ['a1', 'g1'])).toBe(false);
+    expect(toggleAllAdjustments(items, [])).toEqual(allIds);
+    expect(toggleAllAdjustments(items, ['a1', 'g1'])).toEqual(allIds);
+    expect(allAdjustmentsSelected(items, allIds)).toBe(true);
+    expect(toggleAllAdjustments(items, allIds)).toEqual([]);
   });
 
   it('builds dependency tasks and graph combining existing execution threads and proposed adds (excluding discovery)', () => {
@@ -103,8 +133,8 @@ describe('project adjustment editing helpers', () => {
     expect(adjustmentTitleProblem(items, 'a1', '   ', threads)).toBeUndefined();
   });
 
-  it('counts title mentions across other add, purpose, and message suggestions and catches length overflow', () => {
-    expect(adjustmentMentioning(items, 'a1', threads)).toBe(3);
+  it('counts title mentions across other add, purpose, message, goal, and brief suggestions and catches length overflow', () => {
+    expect(adjustmentMentioning(items, 'a1', threads)).toBe(5);
     expect(adjustmentMentioning(items, 'p1', threads)).toBe(0);
     const nearLimit: ProjectAdjustment[] = [
       items[0]!,
@@ -145,6 +175,32 @@ describe('project adjustment editing helpers', () => {
       },
     ];
     expect(adjustmentMentionTooLong(nearAddMsgLimit, 'a1', 'Backend API', threads)).toBe('QA');
+
+    const nearGoalLimit: ProjectAdjustment[] = [
+      items[0]!,
+      {
+        id: 'g-long',
+        kind: 'goal',
+        title: 'Weekly report',
+        previous: 'Old',
+        goal: `${'g'.repeat(TASK_LIMITS.goalChars - 4)} API`,
+        reason: 'Near goal limit',
+      },
+    ];
+    expect(adjustmentMentionTooLong(nearGoalLimit, 'a1', 'Backend API', threads)).toBe('Weekly report');
+
+    const nearBriefLimit: ProjectAdjustment[] = [
+      items[0]!,
+      {
+        id: 'b-long',
+        kind: 'brief',
+        title: 'Weekly report',
+        previous: '',
+        brief: `${'b'.repeat(PROJECT_BRIEF_LIMITS.briefChars - 4)} API`,
+        reason: 'Near brief limit',
+      },
+    ];
+    expect(adjustmentMentionTooLong(nearBriefLimit, 'a1', 'Backend API', threads)).toBe('Weekly report');
   });
 
   it('extracts drafts, detects no-op edits, and rebases untouched fields cleanly', () => {
@@ -153,7 +209,25 @@ describe('project adjustment editing helpers', () => {
       title: 'API',
       purpose: 'Build the API',
       message: 'Implement the API endpoints.',
+      goal: '',
+      brief: '',
       depends: [threadDepId('t1')],
+    });
+    expect(adjustmentDraft(items, 'g1', threads)).toEqual({
+      title: 'Weekly report',
+      purpose: '',
+      message: '',
+      goal: 'Write summary and ship API',
+      brief: '',
+      depends: [],
+    });
+    expect(adjustmentDraft(items, 'b1', threads)).toEqual({
+      title: 'Weekly report',
+      purpose: '',
+      message: '',
+      goal: '',
+      brief: '## Scope\n- Summary and API',
+      depends: [],
     });
     expect(sameAdjustmentDraft(base, { ...base })).toBe(true);
     expect(
@@ -168,6 +242,10 @@ describe('project adjustment editing helpers', () => {
     expect(sameAdjustmentItem(items[2]!, { purpose: 'Different' })).toBe(false);
     expect(sameAdjustmentItem(items[3]!, { message: 'Check API before finalizing.' })).toBe(true);
     expect(sameAdjustmentItem(items[3]!, { message: 'Updated nudge' })).toBe(false);
+    expect(sameAdjustmentItem(items[4]!, { goal: 'Write summary and ship API' })).toBe(true);
+    expect(sameAdjustmentItem(items[4]!, { goal: 'Different goal' })).toBe(false);
+    expect(sameAdjustmentItem(items[5]!, { brief: '## Scope\n- Summary and API' })).toBe(true);
+    expect(sameAdjustmentItem(items[5]!, { brief: '## Different' })).toBe(false);
 
     const next = { ...base, purpose: 'Server updated purpose', message: 'Server updated message', depends: [] };
     const userDraft = { ...base, message: 'User typed message' };
@@ -177,6 +255,8 @@ describe('project adjustment editing helpers', () => {
       title: 'API',
       purpose: 'Server updated purpose',
       message: 'User typed message',
+      goal: '',
+      brief: '',
       depends: [],
     });
 

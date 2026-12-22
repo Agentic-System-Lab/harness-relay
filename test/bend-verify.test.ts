@@ -692,11 +692,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const currentVersion of [true, false]) {
         for (const state of ['proposed', 'planning', 'applying', 'failed'] as const) {
           for (const reserved of [false, true]) {
-            for (const kind of ['add', 'purpose', 'message', 'reopen'] as const) {
+            for (const kind of ['add', 'purpose', 'message', 'goal', 'brief', 'reopen'] as const) {
               for (const targetCurrent of [true, false]) {
                 const group = ['adj', currentVersion, state, reserved, kind, targetCurrent].join('-');
                 store.createGroup({ id: group, name: group });
-                store.setTaskGroup(group, true, 'Deliver report', 1);
+                store.setTaskGroup(group, true, 'Deliver report', 1, { brief: '## Scope\n- Report only' });
                 const conv = {
                   id: `${group}-chat`,
                   title: 'Summary',
@@ -739,7 +739,25 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                             message: 'Please continue',
                             reason: 'Stalled',
                           }
-                        : { id: 'i1', kind: 'reopen' as const, cardId: card.id, title: card.title, reason: 'Reopen' };
+                        : kind === 'goal'
+                          ? {
+                              id: 'i1',
+                              kind: 'goal' as const,
+                              title: group,
+                              previous: 'Deliver report',
+                              goal: 'Deliver report and executive slides',
+                              reason: 'Scope expanded',
+                            }
+                          : kind === 'brief'
+                            ? {
+                                id: 'i1',
+                                kind: 'brief' as const,
+                                title: group,
+                                previous: '## Scope\n- Report only',
+                                brief: '## Scope\n- Report and slides',
+                                reason: 'Align spec with scope',
+                              }
+                            : { id: 'i1', kind: 'reopen' as const, cardId: card.id, title: card.title, reason: 'Reopen' };
                 const board = store.adjustmentBoard(group)!;
                 const targets = targetCurrent
                   ? { [item.id]: adjustmentTarget(board, item) }
@@ -766,7 +784,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                       ? { purpose: 'Edited remit' }
                       : kind === 'message'
                         ? { message: 'Edited nudge' }
-                        : { title: 'Nope' };
+                        : kind === 'goal'
+                          ? { goal: 'Edited goal' }
+                          : kind === 'brief'
+                            ? { brief: '## Scope\n- Edited spec' }
+                            : { title: 'Nope' };
                 const runEdit = () => orchestrator.adjustments.edit(group, version, item.id, payload);
                 if (expected) runEdit();
                 else expect(runEdit).toThrow();
@@ -777,6 +799,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   if (kind === 'add') expect(kept.items![0]).toMatchObject({ title: 'Edited task', message: 'Edited start' });
                   if (kind === 'purpose') expect(kept.items![0]).toMatchObject({ purpose: 'Edited remit' });
                   if (kind === 'message') expect(kept.items![0]).toMatchObject({ message: 'Edited nudge' });
+                  if (kind === 'goal') expect(kept.items![0]).toMatchObject({ goal: 'Edited goal' });
+                  if (kind === 'brief') expect(kept.items![0]).toMatchObject({ brief: '## Scope\n- Edited spec' });
                 } else {
                   expect(kept.items![0]).toEqual(item);
                 }
@@ -1747,7 +1771,9 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     };
     const columns: string[] = [];
     const briefWrites: string[] = [];
-    // Who calls them in the server (the page's own `api.setTaskGroup` reaches that route alone).
+    const reserveCallers: string[] = [];
+    const applyCallers: string[] = [];
+    // Who calls them in the server (the page's own `api.setTaskGroup` and `api.applyProjectAdjustments`).
     const callers: string[] = [];
     for (const file of sources(join(process.cwd(), 'src'))) {
       const lines = readFileSync(file, 'utf8').split('\n');
@@ -1774,18 +1800,28 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         ) {
           callers.push(`${name(file)} ${name(file) === 'src/server/app.ts' ? routeOf(lines, i) : `line ${i + 1}`}`);
         }
+        if (/\.reserveAdjustments\(/.test(line) && name(file).startsWith('src/server/') && name(file) !== 'src/server/store.ts') {
+          reserveCallers.push(`${name(file)} ${methodOf(lines, i) ?? `line ${i + 1}`}`);
+        }
+        if (/\.adjustments\.apply\(/.test(line) && name(file).startsWith('src/server/')) {
+          applyCallers.push(`${name(file)} ${name(file) === 'src/server/app.ts' ? routeOf(lines, i) : `line ${i + 1}`}`);
+        }
       });
     }
     expect(columns.sort()).toEqual(['src/server/store.ts setTaskGoal', 'src/server/store.ts setTaskGroup']);
-    expect([...new Set(briefWrites)].sort()).toEqual(['src/server/store.ts setTaskGroup']);
+    expect([...new Set(briefWrites)].sort()).toEqual(['src/server/store.ts setTaskGroup', 'src/server/store.ts writeProjectBrief']);
     expect(callers).toEqual(["src/server/app.ts app.put('/api/groups/:id/task')"]);
+    expect(reserveCallers).toEqual(['src/server/adjustmentReviews.ts apply']);
+    expect(applyCallers).toEqual(["src/server/app.ts app.post('/api/groups/:id/task/adjustments/apply')"]);
     expect(model.may_write_project_goal!({ $: 'GoalByUser' })).toBe(true);
     expect(model.may_write_project_goal!({ $: 'GoalByLead' })).toBe(false);
     expect(model.may_write_project_goal!({ $: 'GoalByAgentReply' })).toBe(false);
     expect(model.may_write_project_goal!({ $: 'GoalByDiscoverySynthesis' })).toBe(false);
 
     // Runtime HTTP cross-check: POST /api/groups/:id/task/clarify/synthesize is strictly read-only
-    // (GoalByDiscoverySynthesis -> False); only user PUT /api/groups/:id/task (GoalByUser -> True) writes goal & brief.
+    // (GoalByDiscoverySynthesis -> False); only user PUT /api/groups/:id/task (GoalByUser -> True) or
+    // explicit user-approved POST /api/groups/:id/task/adjustments/apply (GoalByAdjustmentApply -> applies_adjustment)
+    // writes goal & brief.
     const synthDb = openDatabase(':memory:');
     const synthDir = mkdtempSync(join(tmpdir(), 'relay-bend-synth-'));
     try {
@@ -1841,6 +1877,68 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(putRes.status).toBe(200);
       expect(store.getGroup('g-synth')!.task!.goal).toBe('Synthesized goal');
       expect(store.projectBriefText('g-synth')).toBe('## Scope\n- CLI only');
+
+      // Exhaustively cross-check GoalByAdjustmentApply across all 2^3 = 8 combinations of
+      // (currentVersion, selected, targetsCurrent) for both goal and brief adjustments.
+      for (const currentVersion of [true, false]) {
+        for (const selected of [true, false]) {
+          for (const targetsCurrent of [true, false]) {
+            const gid = `g-adj-goal-${currentVersion}-${selected}-${targetsCurrent}`;
+            store.createGroup({ id: gid, name: 'Adj Goal Check' });
+            store.setTaskGroup(gid, true, 'Original goal', 1, { brief: '## Original' });
+            const card = store.addTaskCard(gid, { title: 'Other card', status: 'done', author: { kind: 'user' } })!;
+            const goalItem = {
+              id: 'ig',
+              kind: 'goal' as const,
+              title: 'Adj Goal Check',
+              previous: 'Original goal',
+              goal: 'Updated goal',
+              reason: 'Align goal',
+            };
+            const briefItem = {
+              id: 'ib',
+              kind: 'brief' as const,
+              title: 'Adj Goal Check',
+              previous: '## Original',
+              brief: '## Updated',
+              reason: 'Align brief',
+            };
+            const otherItem = { id: 'ir', kind: 'reopen' as const, cardId: card.id, title: card.title, reason: 'Reopen' };
+            const board = store.adjustmentBoard(gid)!;
+            store.setAdjustments(gid, {
+              version: 'v1',
+              state: 'proposed',
+              at: 1,
+              items: [goalItem, briefItem, otherItem],
+              targets: {
+                ig: adjustmentTarget(board, goalItem),
+                ib: adjustmentTarget(board, briefItem),
+                ir: adjustmentTarget(board, otherItem),
+              },
+            });
+            if (!targetsCurrent) {
+              store.setTaskGroup(gid, true, 'Original goal', 2, { brief: '## Edited externally', skipAdjustmentReview: true });
+            }
+            const applyRes = await app.request(`/api/groups/${gid}/task/adjustments/apply`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ version: currentVersion ? 'v1' : 'stale', ids: selected ? ['ig', 'ib'] : ['ir'] }),
+            });
+            const expected = model.may_write_project_goal!({
+              $: 'GoalByAdjustmentApply',
+              current_version: currentVersion,
+              selected,
+              targets_current: targetsCurrent,
+            });
+            expect(store.getGroup(gid)!.task!.goal === 'Updated goal').toBe(expected);
+            expect(store.projectBriefText(gid) === '## Updated').toBe(expected);
+            if (expected) {
+              expect(applyRes.status).toBe(200);
+              expect(store.goalReviewPending(gid)).toBe(false);
+            }
+          }
+        }
+      }
     } finally {
       synthDb.close();
       rmSync(synthDir, { recursive: true, force: true });

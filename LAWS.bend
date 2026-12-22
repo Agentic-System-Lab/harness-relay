@@ -686,6 +686,23 @@ law agent_reply_never_writes_project_goal:
 law discovery_synthesis_never_writes_project_goal:
   {Proj.may_write_project_goal(Proj.GoalByDiscoverySynthesis{}) == False{} : Bool}
 
+law stale_version_adjustment_never_writes_project_goal:
+  for selected: Bool
+  for targets_current: Bool
+  {Proj.may_write_project_goal(Proj.GoalByAdjustmentApply{False{}, selected, targets_current}) == False{} : Bool}
+
+law unselected_adjustment_never_writes_project_goal:
+  for current_version: Bool
+  for targets_current: Bool
+  {Proj.may_write_project_goal(Proj.GoalByAdjustmentApply{current_version, False{}, targets_current}) == False{} : Bool}
+
+law stale_target_adjustment_never_writes_project_goal:
+  for selected: Bool
+  {Proj.may_write_project_goal(Proj.GoalByAdjustmentApply{True{}, selected, False{}}) == False{} : Bool}
+
+law approved_current_adjustment_writes_project_goal:
+  {Proj.may_write_project_goal(Proj.GoalByAdjustmentApply{True{}, True{}, True{}}) == True{} : Bool}
+
 law project_folder_unreadable_unprotected:
   for r: Bool
   for s: Bool
