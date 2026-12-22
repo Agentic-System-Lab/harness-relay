@@ -5577,6 +5577,8 @@ export type ProjectAdjustment = { id: string; reason: string } & (
   | { kind: 'purpose'; threadId: string; title: string; previous: string; purpose: string }
   | { kind: 'reopen'; cardId: string; title: string }
   | { kind: 'message'; threadId: string; title: string; message: string }
+  | { kind: 'goal'; title: string; previous: string; goal: string }
+  | { kind: 'brief'; title: string; previous: string; brief: string }
 );
 
 export interface ProjectAdjustmentPlan {

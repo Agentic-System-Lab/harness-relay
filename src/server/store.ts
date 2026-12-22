@@ -111,6 +111,7 @@ import {
   PERMISSION_ORDER,
   permissionAbove,
   PROJECT_BRIEF_FILENAME,
+  PROJECT_BRIEF_LIMITS,
   PROJECT_STARTS,
   type ProjectStart,
   type TaskReview,
@@ -3369,25 +3370,7 @@ export class Store {
         }
       }
       if (options.brief !== undefined) {
-        const trimmedBrief = options.brief.trim();
-        this.db
-          .prepare('DELETE FROM project_attachments WHERE group_id = ? AND folder IS NULL AND name = ? AND mime_type != ?')
-          .run(id, PROJECT_BRIEF_FILENAME, FOLDER_MIME_TYPE);
-        if (trimmedBrief) {
-          const briefFile: AttachmentData = {
-            name: PROJECT_BRIEF_FILENAME,
-            mimeType: 'text/markdown',
-            bytes: Buffer.from(trimmedBrief + '\n', 'utf8'),
-          };
-          this.addStoredFiles('project', id, identifiedFiles(id, [briefFile]));
-          const files = this.storedFileList('project', id);
-          const userFiles = files.filter((f) => !(f.name === PROJECT_BRIEF_FILENAME && f.mimeType !== FOLDER_MIME_TYPE));
-          if (userFiles.length > ATTACHMENT_LIMITS.maxFiles) throw new HttpError(400, t().tooManyAttachments(ATTACHMENT_LIMITS.maxFiles));
-          if (files.reduce((n, f) => n + f.size, 0) > ATTACHMENT_LIMITS.maxTotalBytes) {
-            throw new HttpError(413, t().attachmentsTooLarge(ATTACHMENT_LIMITS.maxTotalBytes));
-          }
-        }
-        this.db.prepare('UPDATE conversation_groups SET task_updated_at = MAX(task_updated_at, ?) WHERE id = ?').run(now, id);
+        this.writeProjectBrief(id, options.brief, now);
       }
       if (options.root) this.setTaskRoot(id, options.root);
       if (options.permission !== undefined) {
@@ -3413,6 +3396,29 @@ export class Store {
       }
       return true;
     });
+  }
+
+  /** Upserts or removes the saved requirements brief (`project-brief.md`), preserving other goal attachments. */
+  private writeProjectBrief(id: string, brief: string, now: number): void {
+    const trimmedBrief = brief.trim();
+    this.db
+      .prepare('DELETE FROM project_attachments WHERE group_id = ? AND folder IS NULL AND name = ? AND mime_type != ?')
+      .run(id, PROJECT_BRIEF_FILENAME, FOLDER_MIME_TYPE);
+    if (trimmedBrief) {
+      const briefFile: AttachmentData = {
+        name: PROJECT_BRIEF_FILENAME,
+        mimeType: 'text/markdown',
+        bytes: Buffer.from(trimmedBrief + '\n', 'utf8'),
+      };
+      this.addStoredFiles('project', id, identifiedFiles(id, [briefFile]));
+      const files = this.storedFileList('project', id);
+      const userFiles = files.filter((f) => !(f.name === PROJECT_BRIEF_FILENAME && f.mimeType !== FOLDER_MIME_TYPE));
+      if (userFiles.length > ATTACHMENT_LIMITS.maxFiles) throw new HttpError(400, t().tooManyAttachments(ATTACHMENT_LIMITS.maxFiles));
+      if (files.reduce((n, f) => n + f.size, 0) > ATTACHMENT_LIMITS.maxTotalBytes) {
+        throw new HttpError(413, t().attachmentsTooLarge(ATTACHMENT_LIMITS.maxTotalBytes));
+      }
+    }
+    this.db.prepare('UPDATE conversation_groups SET task_updated_at = MAX(task_updated_at, ?) WHERE id = ?').run(now, id);
   }
 
   /** A project's folder, set once (docs/architecture.md, "Project folders"). */
@@ -3537,10 +3543,12 @@ export class Store {
       if (conv && handBackReason(conv.messages)) handedBackThreads.push(th.id);
     }
     const unreadAgentWakeSeq = this.unreadAgentWakeSeqByThread(id);
+    const brief = this.projectBriefText(id);
     return {
       groupId: id,
       name: group.name,
       goal: group.task.goal,
+      ...(brief ? { brief } : {}),
       since: group.task.since,
       cards: this.taskCards(id),
       threads,
@@ -3617,7 +3625,20 @@ export class Store {
       if (stale) throw new HttpError(409, t().projectAdjustmentTargetChanged(stale.title), 'adjustment-target-changed');
       const additions = items.filter((item) => item.kind === 'add');
       if (additions.length !== chats.length) throw changed();
+      const now = Date.now();
+      let appliedGoal = false;
       for (const item of items) {
+        if (item.kind === 'goal') {
+          const nextGoal = item.goal.trim();
+          if (!nextGoal || nextGoal.length > TASK_LIMITS.goalChars) throw changed();
+          this.setTaskGoal(id, nextGoal);
+          appliedGoal = true;
+        }
+        if (item.kind === 'brief') {
+          const nextBrief = item.brief.trim();
+          if (!nextBrief || nextBrief.length > PROJECT_BRIEF_LIMITS.briefChars) throw changed();
+          this.writeProjectBrief(id, nextBrief, now);
+        }
         if (item.kind === 'purpose') this.setTaskPurpose(item.threadId, item.purpose, 'user');
         if (item.kind === 'reopen') {
           const result = this.db
@@ -3626,7 +3647,7 @@ export class Store {
             position = (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?)
             WHERE group_id = ? AND id = ? AND status = 'done'`,
             )
-            .run(Date.now(), id, id, item.cardId);
+            .run(now, id, id, item.cardId);
           if (!result.changes) throw changed();
         }
         if (item.kind === 'message') {
@@ -3640,7 +3661,7 @@ export class Store {
             throw changed();
           }
           // User explicitly selected and applied this nudge: recorded as a user-originated named board message.
-          this.insertTaskMessageRow(id, { to: { threadId: target.id, title: target.title }, text: item.message }, Date.now());
+          this.insertTaskMessageRow(id, { to: { threadId: target.id, title: target.title }, text: item.message }, now);
         }
       }
       this.insertPlannedChats(id, chats, additions);
@@ -3650,7 +3671,8 @@ export class Store {
         error: undefined,
         launch: { selected: items.map((i) => i.id), ids: chats.map((c) => c.id) },
       };
-      this.setAdjustments(id, next);
+      // Consume any `review_goal` flag fired by our own approved `goal` update in this transaction.
+      this.setAdjustments(id, next, appliedGoal);
       return next;
     });
     for (const chat of chats) this.cache.set(chat.id, chat);

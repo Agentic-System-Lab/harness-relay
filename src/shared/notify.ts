@@ -334,7 +334,7 @@ export function suggestedAdjustments(plan: Pick<ProjectAdjustmentPlan, 'state' |
 
 /** Compact summary of proposed project adjustments for a notification body (titles joined, language-neutral). */
 export function adjustmentSnippet(items: readonly Pick<ProjectAdjustment, 'title'>[]): string | undefined {
-  const text = snippet(items.map((item) => item.title).join(' · '));
+  const text = snippet([...new Set(items.map((item) => item.title))].join(' · '));
   return text || undefined;
 }
 

@@ -335,18 +335,19 @@ export class LeadDrafts {
 
   async adjustments(board: AdjustmentBoard, request: string, signal: AbortSignal, initial = false) {
     const excerpts = board.threads.length ? this.store.threadExcerpts(board.threads.map((th) => th.id)) : {};
-    const brief = this.store.projectBriefText(board.groupId);
+    const brief = board.brief ?? this.store.projectBriefText(board.groupId);
+    const snapshot = brief && board.brief === undefined ? { ...board, brief } : board;
     const answer = await this.run({
       key: `adjustments.${board.groupId}`,
       projectGroup: board.groupId,
       filesSystemPrompt: ADJUSTMENT_FILES_BRIEFING,
       dataOnly: true,
-      prompt: adjustmentPrompt(adjustmentContext(board, excerpts, brief), request, initial),
+      prompt: adjustmentPrompt(adjustmentContext(snapshot, excerpts, brief), request, initial),
       systemPrompt: ADJUSTMENT_BRIEFING,
       outputSchema: ADJUSTMENT_SCHEMA,
       signal,
     });
-    return this.decide(() => decideAdjustments(answer.raw, board));
+    return this.decide(() => decideAdjustments(answer.raw, snapshot));
   }
 
   /** The editor's answer from the lead's, or the reason it could not be made, for the user. */

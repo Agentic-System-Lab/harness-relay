@@ -1532,4 +1532,70 @@ describe('task groups API', () => {
     const plain = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Plain' }));
     await json(await send('PUT', `/api/groups/${plain.id}/task/adjustments/adj-add`, { version: 'v1', title: 'X', message: 'Y' }), 409);
   });
+
+  it('edits and applies goal and brief adjustments through the HTTP API', async () => {
+    const group = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Scope sync' }));
+    await json(
+      await send('PUT', `/api/groups/${group.id}/task`, {
+        task: true,
+        goal: 'Initial goal',
+        brief: '## Scope\n- Initial spec',
+        skipAdjustmentReview: true,
+      }),
+    );
+    const goalItem = {
+      id: 'adj-goal',
+      kind: 'goal' as const,
+      title: group.name,
+      previous: 'Initial goal',
+      goal: 'Revised goal',
+      reason: 'Align goal',
+    };
+    const briefItem = {
+      id: 'adj-brief',
+      kind: 'brief' as const,
+      title: group.name,
+      previous: '## Scope\n- Initial spec',
+      brief: '## Scope\n- Revised spec',
+      reason: 'Align spec',
+    };
+    const items = [goalItem, briefItem];
+    const board = store.adjustmentBoard(group.id)!;
+    const { adjustmentTarget } = await import('../src/server/projectAdjustments');
+    const targets = Object.fromEntries(items.map((item) => [item.id, adjustmentTarget(board, item)]));
+    store.setAdjustments(group.id, { version: 'v1', state: 'proposed', at: 100, items, targets });
+
+    // Validation errors on edit.
+    await json(await send('PUT', `/api/groups/${group.id}/task/adjustments/adj-goal`, { version: 'v1', goal: '   ' }), 400);
+    await json(await send('PUT', `/api/groups/${group.id}/task/adjustments/adj-goal`, { version: 'v1', goal: 'g'.repeat(2001) }), 400);
+    await json(await send('PUT', `/api/groups/${group.id}/task/adjustments/adj-brief`, { version: 'v1', brief: '   ' }), 400);
+    await json(await send('PUT', `/api/groups/${group.id}/task/adjustments/adj-brief`, { version: 'v1', brief: 'b'.repeat(24_001) }), 400);
+
+    // Edit both inline.
+    const afterGoal = await json<TaskBoard>(
+      await send('PUT', `/api/groups/${group.id}/task/adjustments/adj-goal`, { version: 'v1', goal: 'Hand-edited goal' }),
+    );
+    expect(afterGoal.adjustmentPlan!.items![0]).toMatchObject({ goal: 'Hand-edited goal' });
+    const afterBrief = await json<TaskBoard>(
+      await send('PUT', `/api/groups/${group.id}/task/adjustments/adj-brief`, {
+        version: afterGoal.adjustmentPlan!.version,
+        brief: '## Scope\n- Hand-edited spec',
+      }),
+    );
+    expect(afterBrief.adjustmentPlan!.items![1]).toMatchObject({ brief: '## Scope\n- Hand-edited spec' });
+
+    // Apply both.
+    const applied = await json<{ ids: string[] }>(
+      await send('POST', `/api/groups/${group.id}/task/adjustments/apply`, {
+        version: afterBrief.adjustmentPlan!.version,
+        ids: ['adj-goal', 'adj-brief'],
+      }),
+    );
+    expect(applied.ids).toEqual([]);
+    expect((await json<TaskBoard>(await app.request(`/api/groups/${group.id}/task`, { headers: HOST }))).goal).toBe('Hand-edited goal');
+    expect((await json<{ brief: string }>(await app.request(`/api/groups/${group.id}/task/brief`, { headers: HOST }))).brief).toBe(
+      '## Scope\n- Hand-edited spec',
+    );
+    expect(store.goalReviewPending(group.id)).toBe(false);
+  });
 });

@@ -442,13 +442,44 @@ function adjustmentReply(prompt) {
       reason: zh ? '產品團隊希望直接從摘要找到後續行動。' : 'The product team asked for follow-up actions in the summary.',
     });
   }
-  if (directive === 'all' && thread && thread.role !== 'discovery' && !thread.held && !thread.handedBack && !thread.hasUnreadAgentWake) {
+  if (
+    (directive === 'all' || directive === 'scope') &&
+    thread &&
+    thread.role !== 'discovery' &&
+    !thread.held &&
+    !thread.handedBack &&
+    !thread.hasUnreadAgentWake
+  ) {
     items.push({
       kind: 'message',
       threadId: thread.id,
       message: zh ? '請依最新的週五補充筆記更新摘要內容。' : 'Please update the summary with Friday’s addendum notes.',
       reason: zh ? '這個任務目前閒置，傳訊可立即推進。' : 'The summary task is idle and can proceed right away.',
     });
+  }
+  if (directive === 'scope') {
+    const nextGoal = zh
+      ? '每週五產出會議摘要，並附上各項決議負責人、到期日與追蹤指標。'
+      : 'Publish the weekly meeting summary with decision owners, due dates, and follow-up metrics.';
+    if (project.goal !== nextGoal) {
+      items.push({
+        kind: 'goal',
+        goal: nextGoal,
+        reason: zh
+          ? '新增了追蹤負責人與指標的任務，專案目標須同步更新以免矛盾。'
+          : 'Tasks now cover decision owners and follow-up metrics, so update the goal to stay consistent.',
+      });
+    }
+    const nextBrief = zh
+      ? '## 範圍\n- 整理週會決議摘要\n- 補齊各項決議的負責人與到期日\n- 追蹤每週後續指標\n\n## 驗收標準\n- 摘要內每項決議皆標註負責人'
+      : '## Scope\n- Publish weekly meeting summary\n- Confirm owner and due date for every decision\n- Track weekly follow-up metrics\n\n## Acceptance Criteria\n- Every decision lists a confirmed owner';
+    if (project.brief !== nextBrief) {
+      items.push({
+        kind: 'brief',
+        brief: nextBrief,
+        reason: zh ? '讓需求規格與調整後的任務範圍保持一致。' : 'Keep the requirements brief aligned with the updated task scope.',
+      });
+    }
   }
   const card = project.cards.find((c) => c.status === 'done');
   if (card) {

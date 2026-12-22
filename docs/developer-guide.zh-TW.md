@@ -686,8 +686,8 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/groups/:id/task/clarify` | `{ fromPlan? }` → `201 { conversationId }`：在專案內開啟一個與首席成員的唯讀一對一需求釐清對話（`taskRole: 'discovery'`）；帶 `fromPlan: true` 時會帶入目前規劃草案的方向、假設與待釐清問題 |
 | `POST /api/groups/:id/task/clarify/synthesize` | `{ conversationId }` → `ProjectBriefDraft`：唯讀整理需求釐清對話的完整遮罩紀錄，回傳精煉後的專案目標、完整 Markdown 規格（`brief`）與摘要；不寫入任何專案狀態，須由使用者透過 `PUT /api/groups/:id/task`（帶 `goal`、選填 `brief` 與 `skipAdjustmentReview`）明確儲存 |
 | `POST /api/groups/:id/task/adjustments` | 傳入畫面上的提案 `version`（沒有提案時為 `null`）、選填的 `request` 與選填的布林值 `initial`（把已有對話的群組轉成專案後設為 `true`，讓首席成員參考目標、目前檔案內容與既有對話進行初始任務規劃與調整）。版本已過期時回傳 409，`initial` 非布林值時回傳 400；開始檢視時回傳看板，`adjustmentPlan` 保存版本、狀態與可個別勾選的建議。 |
-| `PUT /api/groups/:id/task/adjustments/:itemId` | 手動修改一項提出中的專案調整建議（`add`、`purpose` 或 `message`；`reopen` 回傳 400）。需提供畫面顯示的提案 `version`；檢查字數上限、重複標題、依賴規則（含既有執行任務與同批其他 `add`，排除需求釐清與循環）、選填 `renameMentions`，以及目標是否仍符合檢視快照（過期版本、目標已變動或重複標題回傳 409）。儲存後輪換 `version`（保留 `at` 與各項 ID）並回傳更新後的看板。 |
-| `POST /api/groups/:id/task/adjustments/apply` | 傳入 `version` 與勾選的建議 `ids`。伺服器對照保存的提案與專案現況，確認後套用並回傳新建任務的 ID。 |
+| `PUT /api/groups/:id/task/adjustments/:itemId` | 手動修改一項提出中的專案調整建議（`add`、`purpose`、`message`、`goal` 或 `brief`；`reopen` 回傳 400）。需提供畫面顯示的提案 `version`；檢查字數上限、重複標題、依賴規則（含既有執行任務與同批其他 `add`，排除需求釐清與循環）、選填 `renameMentions`（一併更新 `goal` 與 `brief` 提及），以及目標是否仍符合檢視快照（過期版本、目標已變動或重複標題回傳 409）。儲存後輪換 `version`（保留 `at` 與各項 ID）並回傳更新後的看板。 |
+| `POST /api/groups/:id/task/adjustments/apply` | 傳入 `version` 與勾選的建議 `ids`（最多 `ADJUSTMENT_LIMIT = 8`）。伺服器對照保存的提案與專案現況，確認後於同一交易套用（含核准的 `goal`／`brief` 更新且不遞迴觸發 `review_goal`、`purpose`／`reopen`／`message` 與 `add`）並回傳新建任務的 ID。 |
 | `DELETE /api/groups/:id/task/adjustments?version=…` | 略過指定版本的調整建議。 |
 | `POST /api/groups/:id/task/cards` | `{ title, notes?, status?, threadId? }` → `TaskCard`（排在該欄最後，預設 `todo`；`threadId` 必須是任務的線；看板已有 200 張卡片時回 409） |
 | `PATCH /api/groups/:id/task/cards/:cardId` | `{ title?, notes?, status?, threadId?, approve? }`（`threadId: null`：尚未納入任務；`approve: true`：將已完成卡片的證據標為使用者確認）→ `TaskCard`（換欄時排到新欄最後）；看板上沒有這張卡片時回 404 |

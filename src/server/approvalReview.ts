@@ -49,9 +49,10 @@ export interface ApprovalReviewInput {
 }
 
 /**
- * A project as the reviewer is told it. `goal`: the user's own words, written in New project or on the board
- * (`PUT /api/groups/:id/task`), never by the lead member or an agent. `root`: the project's folder, which its
- * chats' members may read (`projectReadDirs()`) and never write.
+ * A project as the reviewer is told it. `goal`: the user's own words, written directly in New project or on the
+ * board (`PUT /api/groups/:id/task`) or via an explicitly user-selected and applied project adjustment
+ * (`POST /api/groups/:id/task/adjustments/apply`), never autonomously by the lead member or an agent. `root`: the
+ * project's folder, which its chats' members may read (`projectReadDirs()`) and never write.
  */
 export interface ApprovalProject {
   name: string;

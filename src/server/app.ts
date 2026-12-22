@@ -2457,6 +2457,8 @@ export function createApp({
       title?: unknown;
       purpose?: unknown;
       message?: unknown;
+      goal?: unknown;
+      brief?: unknown;
       dependsOn?: unknown;
       renameMentions?: unknown;
     }>(c);
@@ -2478,6 +2480,8 @@ export function createApp({
     const title = b.title === undefined ? undefined : taskText(b.title, 'title', Infinity);
     const purpose = b.purpose === undefined ? undefined : taskText(b.purpose, 'purpose', Infinity);
     const message = b.message === undefined ? undefined : taskText(b.message, 'message', Infinity);
+    const goal = b.goal === undefined ? undefined : taskText(b.goal, 'goal', TASK_LIMITS.goalChars);
+    const brief = b.brief === undefined ? undefined : taskText(b.brief, 'brief', PROJECT_BRIEF_LIMITS.briefChars);
     if (title !== undefined && [...title].length > PROJECT_PLAN_LIMITS.title) {
       throw new HttpError(400, t().taskTooLong(PROJECT_PLAN_LIMITS.title));
     }
@@ -2492,6 +2496,8 @@ export function createApp({
       ...(title !== undefined ? { title } : {}),
       ...(purpose !== undefined ? { purpose } : {}),
       ...(message !== undefined ? { message } : {}),
+      ...(goal !== undefined ? { goal } : {}),
+      ...(brief !== undefined ? { brief } : {}),
       ...(dependsOn !== undefined ? { dependsOn } : {}),
       ...(b.renameMentions !== undefined ? { renameMentions: b.renameMentions } : {}),
     });
