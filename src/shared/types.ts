@@ -7449,6 +7449,8 @@ export interface ProactiveToastPayload {
   title: string;
   evidence: string;
   preview?: string;
+  /** Full copyable text when it fits within `PROACTIVE_LIMITS.toastMaxBytes`; omitted if too large. */
+  copyText?: string;
   routeSummary?: string;
   delivery: ProactiveDelivery;
 }
@@ -7899,7 +7901,9 @@ export type ServerToDesktop =
   /** Show a compact floating toast or OS notification on the desktop host (strictly < 3 KB). */
   | { type: 'proactive-toast'; item: ProactiveToastPayload }
   /** Sync runtime status to the desktop tray menu. */
-  | { type: 'proactive-status'; state: ProactiveRuntimeStatus['state']; pauseReason?: ProactivePauseReason };
+  | { type: 'proactive-status'; state: ProactiveRuntimeStatus['state']; pauseReason?: ProactivePauseReason }
+  /** Request an immediate one-shot desktop capture (`POST /api/proactive/capture`). */
+  | { type: 'proactive-capture-now' };
 
 /** A hand-off block of a reply (`<secret>`, `<command>`, `<command-run>`, `<interactive>`), as `splitHandoffs()` reads it. */
 export type HandoffBlock =

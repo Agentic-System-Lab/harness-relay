@@ -303,7 +303,11 @@ export function evaluateHorvitzDelivery(input: {
   delivery: ProactiveDelivery;
 }): { score: number; level: 0 | 1 | 2 | 3; deferForBreakpoint: boolean } {
   if (input.trigger === 'hotkey') {
-    return { score: 1, level: input.pushAllowed && input.delivery === 'toast' ? 3 : 1, deferForBreakpoint: false };
+    return {
+      score: 1,
+      level: input.pushAllowed && (input.delivery === 'toast' || input.delivery === 'nudge') ? 3 : 1,
+      deferForBreakpoint: false,
+    };
   }
   const baseValue = input.trigger === 'struggle' ? 0.95 : input.trigger === 'mistake' ? 0.9 : 0.8;
   const conf = Math.max(0, Math.min(1, input.judgeConfidence));
@@ -354,7 +358,7 @@ export function buildToastPayload(item: ProactiveItem, delivery: ProactiveDelive
       ? `${item.route.provider} · ${item.route.permission === 'worktree-ask' ? 'worktree' : 'read-only'}`
       : `auto-team · ${item.route.permission === 'worktree-ask' ? 'worktree' : 'read-only'}`
     : undefined;
-  return {
+  const payload: ProactiveToastPayload = {
     id: item.id,
     kind: item.kind,
     title: clip(item.title, 100) ?? '',
@@ -363,4 +367,12 @@ export function buildToastPayload(item: ProactiveItem, delivery: ProactiveDelive
     routeSummary: clip(routeSummary, 80),
     delivery,
   };
+  const fullText = item.kind === 'content' ? item.body : item.prompt;
+  if (fullText) {
+    const withFull: ProactiveToastPayload = { ...payload, copyText: fullText };
+    if (new TextEncoder().encode(JSON.stringify({ type: 'proactive-toast', item: withFull })).length <= PROACTIVE_LIMITS.toastMaxBytes) {
+      return withFull;
+    }
+  }
+  return payload;
 }

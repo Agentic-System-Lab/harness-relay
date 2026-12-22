@@ -50,10 +50,11 @@ import { decideProactiveIntervene, decideProactiveTriage, type DecisionDeps } fr
 import { HttpError } from './errors';
 import { dataBody } from './gateway';
 import { currentLang, t } from './i18n';
-import { isLocalLlmTarget, llmComplete, llmTarget, type LlmDeps, type LlmImage } from './llmQuery';
+import { llmComplete, llmTarget, resolveLoopbackLlmAddresses, type LlmDeps, type LlmImage } from './llmQuery';
 import type { LongTermMemory } from './memory';
 import { DIGEST_MIN_EVENTS, DIGEST_MIN_GAP_MS, digestProactiveFeedback, type FeedbackDigestRow } from './proactiveMemory';
 import type { DelegationIntent, ProactiveRouter } from './proactiveRouter';
+import { isLoopbackHost } from './relaySandbox';
 import type { SettingsStore } from './settings';
 
 export type ProactiveFrameInput = Extract<DesktopToServer, { type: 'proactive-frame' }>;
@@ -422,6 +423,8 @@ export class ProactiveService {
   private deferred?: DeferredSuggestion;
   private lang: Lang = 'en';
   private abort?: AbortController;
+  private digestAbort?: AbortController;
+  private readonly delegating = new Map<string, Promise<{ conversationId: string; item: ProactiveItem }>>();
 
   constructor(private readonly deps: ProactiveServiceDeps) {
     this.now = deps.now ?? Date.now;
@@ -432,6 +435,10 @@ export class ProactiveService {
   /** Sync current settings to the Electron desktop host whenever settings or pause state changes. */
   syncDesktopConfig(): void {
     const cfg = this.deps.settings.proactive();
+    if (cfg.mode !== 'ambient') {
+      this.ring = [];
+      this.deferred = undefined;
+    }
     this.updateLocalModelFlag(cfg);
     this.deps.sendToDesktop?.({
       type: 'proactive-config',
@@ -452,9 +459,17 @@ export class ProactiveService {
     });
   }
 
+  /** Asks the Electron desktop host to perform a single immediate on-demand capture (`POST /api/proactive/capture`). */
+  requestCaptureNow(): void {
+    this.syncDesktopConfig();
+    this.deps.sendToDesktop?.({ type: 'proactive-capture-now' });
+  }
+
   stop(): void {
     this.abort?.abort();
     this.abort = undefined;
+    this.digestAbort?.abort();
+    this.digestAbort = undefined;
     this.ring = [];
     this.deferred = undefined;
   }
@@ -594,23 +609,37 @@ export class ProactiveService {
     return { ...base, state: 'active' };
   }
 
-  /** Checks whether the configured observer (and optional judge) models respect `allowCloudVision`. */
-  async assertPrivacyAllowed(cfg: ProactiveSettings): Promise<{ observerTarget: ReturnType<typeof llmTarget>; isLocal: boolean }> {
+  /**
+   * Checks whether the configured observer (and optional judge) models respect `allowCloudVision`,
+   * returning pinned loopback IP addresses for local endpoints so `llmComplete()` cannot suffer
+   * DNS-rebinding TOCTOU between verification and send.
+   */
+  async assertPrivacyAllowed(cfg: ProactiveSettings): Promise<{
+    observerTarget: ReturnType<typeof llmTarget>;
+    observerPinned?: string[];
+    judgeTarget?: ReturnType<typeof llmTarget>;
+    judgePinned?: string[];
+    isLocal: boolean;
+  }> {
     if (!cfg.observerModel) throw new HttpError(400, t().labsProactiveNoObserverModel);
     const backends = this.deps.settings.backends.forRun();
     const observerTarget = llmTarget(backends, cfg.observerModel);
-    const observerLocal = await isLocalLlmTarget(observerTarget, this.deps.llmDeps);
+    const observerPinned = await resolveLoopbackLlmAddresses(observerTarget, this.deps.llmDeps);
+    const observerLocal = observerPinned !== undefined;
+    let judgeTarget: ReturnType<typeof llmTarget> | undefined;
+    let judgePinned: string[] | undefined;
     let judgeLocal = true;
     if (cfg.judgeModel) {
-      const judgeTarget = llmTarget(backends, cfg.judgeModel);
-      judgeLocal = await isLocalLlmTarget(judgeTarget, this.deps.llmDeps);
+      judgeTarget = llmTarget(backends, cfg.judgeModel);
+      judgePinned = await resolveLoopbackLlmAddresses(judgeTarget, this.deps.llmDeps);
+      judgeLocal = judgePinned !== undefined;
     }
     const isLocal = observerLocal && judgeLocal;
     this.isLocalModel = isLocal;
     if (!proactiveVisionTargetAllowed(isLocal, cfg.allowCloudVision)) {
       throw new HttpError(403, t().labsProactiveCloudDisallowed);
     }
-    return { observerTarget, isLocal };
+    return { observerTarget, observerPinned, judgeTarget, judgePinned, isLocal };
   }
 
   /**
@@ -646,9 +675,13 @@ export class ProactiveService {
     }
 
     // Skip ambient frames while the server is busy or another observation is running.
+    // A user-initiated hotkey preempts any in-flight observation so state mutations never overlap.
     if (frame.trigger === 'ambient' && (this.inflight || this.deps.isServerBusy?.())) {
       sendAck();
       return undefined;
+    }
+    if (frame.trigger === 'hotkey' && this.inflight) {
+      this.abort?.abort();
     }
 
     // Track window switches for Attention Breakpoint interruption cost.
@@ -666,7 +699,7 @@ export class ProactiveService {
     const ctrl = new AbortController();
     this.abort = ctrl;
     try {
-      const { observerTarget } = await this.assertPrivacyAllowed(cfg);
+      const { observerTarget, observerPinned, judgeTarget: configuredJudge, judgePinned } = await this.assertPrivacyAllowed(cfg);
 
       // Tier 1: ~30ms SystemOne pre-filter before paying for VLM (ambient only).
       if (frame.trigger === 'ambient' && cfg.useDecisionModel) {
@@ -691,7 +724,7 @@ export class ProactiveService {
         }
       }
 
-      // Maintain bounded in-memory ring buffer (previous + current frame, never persisted to disk).
+      // Maintain bounded in-memory ring buffer for ambient frames only (never persisted to disk).
       const currentRing: RingFrame = {
         frameId: frame.frameId,
         at: ts,
@@ -700,9 +733,11 @@ export class ProactiveService {
         appCategory,
         windowTitle: frame.windowTitle?.slice(0, PROACTIVE_LIMITS.windowTitleChars),
       };
-      const prevRing = this.ring[this.ring.length - 1];
-      this.ring.push(currentRing);
-      while (this.ring.length > PROACTIVE_LIMITS.maxRingFrames) this.ring.shift();
+      const prevRing = frame.trigger === 'ambient' ? this.ring[this.ring.length - 1] : undefined;
+      if (frame.trigger === 'ambient') {
+        this.ring.push(currentRing);
+        while (this.ring.length > PROACTIVE_LIMITS.maxRingFrames) this.ring.shift();
+      }
 
       const images: LlmImage[] =
         frame.trigger === 'hotkey'
@@ -720,6 +755,7 @@ export class ProactiveService {
         { system: OBSERVER_SYSTEM_PROMPT, prompt: observerPrompt, maxTokens: 900, images },
         ctrl.signal,
         this.deps.llmDeps,
+        observerPinned ? { pinnedAddresses: observerPinned } : undefined,
       );
       this.framesObserved++;
       this.lastObservedAt = this.now();
@@ -731,6 +767,11 @@ export class ProactiveService {
       });
       if (!report) return undefined;
 
+      // Cancel stale deferred suggestion if the user's active task shifted before release.
+      if (this.deferred && report.currentTask && this.deferred.task && report.currentTask !== this.deferred.task) {
+        this.deferred = undefined;
+      }
+
       this.history.push(report);
       if (this.history.length > 10) this.history.shift();
       this.feedback.observe(report);
@@ -740,6 +781,7 @@ export class ProactiveService {
         return await this.generateAndStoreSuggestion({
           cfg,
           observerTarget,
+          observerPinned,
           report,
           trigger: 'hotkey',
           evidence: report.observation || report.userIntent || report.currentTask,
@@ -786,13 +828,15 @@ export class ProactiveService {
       }
 
       // Text-only Judge LLM call (reuses judgeModel if configured, else observerTarget text-only).
-      const judgeTarget = this.resolveJudgeTarget(cfg, observerTarget);
+      const judgeTarget = configuredJudge ?? observerTarget;
+      const effectiveJudgePinned = configuredJudge ? judgePinned : observerPinned;
       const judgePrompt = this.buildJudgePrompt();
       const judgeAns = await llmComplete(
         judgeTarget,
         { system: JUDGE_SYSTEM_PROMPT, prompt: judgePrompt, maxTokens: 512 },
         ctrl.signal,
         this.deps.llmDeps,
+        effectiveJudgePinned ? { pinnedAddresses: effectiveJudgePinned } : undefined,
       );
       const verdict = parseJudgeVerdict(judgeAns.text);
       if (!verdict || !verdict.shouldIntervene) return undefined;
@@ -800,7 +844,9 @@ export class ProactiveService {
       return await this.generateAndStoreSuggestion({
         cfg,
         observerTarget,
+        observerPinned,
         judgeTarget,
+        judgePinned: effectiveJudgePinned,
         report,
         trigger: verdict.triggerType,
         evidence: verdict.evidence || report.observation,
@@ -815,8 +861,10 @@ export class ProactiveService {
     } finally {
       // Zero out base64 image buffer reference promptly after processing.
       frame.dataBase64 = '';
-      this.inflight = false;
-      if (this.abort === ctrl) this.abort = undefined;
+      if (this.abort === ctrl) {
+        this.inflight = false;
+        this.abort = undefined;
+      }
       sendAck();
     }
   }
@@ -859,45 +907,60 @@ export class ProactiveService {
 
   /** Starts a safe, isolated Harness Relay conversation for a `delegate` proactive item. */
   async delegateItem(id: string): Promise<{ conversationId: string; item: ProactiveItem }> {
-    const item = this.getItem(id);
-    if (!item) throw new HttpError(404, t().labsProactiveItemMissing);
-    if (item.conversationId) return { conversationId: item.conversationId, item };
-    const conversationId = await this.deps.startDelegation(item);
-    const ts = this.now();
-    this.deps.db
-      .prepare(
-        `UPDATE proactive_items SET state = 'delegated', conversation_id = ?, answered_at = ?, read_at = COALESCE(read_at, ?) WHERE id = ?`,
-      )
-      .run(conversationId, ts, ts, id);
-    this.cooldownStep = resetCooldownStep();
-    this.recordFeedbackRow({
-      itemId: item.id,
-      appCategory: item.appCategory,
-      kind: item.kind,
-      primaryDimension: item.dimensions[0] ?? 'execution',
-      eventType: 'delegate',
-    });
-    return { conversationId, item: this.getItem(id)! };
+    const existing = this.delegating.get(id);
+    if (existing) return existing;
+    const run = (async () => {
+      const item = this.getItem(id);
+      if (!item) throw new HttpError(404, t().labsProactiveItemMissing);
+      if (item.conversationId) return { conversationId: item.conversationId, item };
+      const conversationId = await this.deps.startDelegation(item);
+      const ts = this.now();
+      this.cooldownStep = resetCooldownStep();
+      transaction(this.deps.db, () => {
+        this.deps.db
+          .prepare(
+            `UPDATE proactive_items SET state = 'delegated', conversation_id = ?, answered_at = ?, read_at = COALESCE(read_at, ?) WHERE id = ?`,
+          )
+          .run(conversationId, ts, ts, id);
+        this.insertFeedbackInTx({
+          itemId: item.id,
+          appCategory: item.appCategory,
+          kind: item.kind,
+          primaryDimension: item.dimensions[0] ?? 'execution',
+          eventType: 'delegate',
+        });
+      });
+      return { conversationId, item: this.getItem(id)! };
+    })();
+    this.delegating.set(id, run);
+    try {
+      return await run;
+    } finally {
+      if (this.delegating.get(id) === run) this.delegating.delete(id);
+    }
   }
 
   /** Records explicit or implicit feedback for a proactive item and updates EMA calibration. */
   recordItemFeedback(id: string, eventType: ProactiveFeedbackType, extra: { dwellMs?: number; reason?: string } = {}): ProactiveItem {
     const item = this.getItem(id);
     if (!item) throw new HttpError(404, t().labsProactiveItemMissing);
+    const isDismissal = eventType === 'dismiss' || eventType === 'quick_dismiss' || eventType === 'thumbs_down';
+    // Prevent duplicate terminal dismissals from double-penalizing calibration or cooldown backoff.
+    if (isDismissal && item.state === 'dismissed') return item;
+
     const ts = this.now();
     const nextState =
       eventType === 'copy'
-        ? 'copied'
+        ? item.state === 'delegated'
+          ? 'delegated'
+          : 'copied'
         : eventType === 'delegate'
           ? 'delegated'
-          : eventType === 'dismiss' || eventType === 'quick_dismiss' || eventType === 'thumbs_down'
+          : isDismissal
             ? 'dismissed'
             : item.state;
-    this.deps.db
-      .prepare(`UPDATE proactive_items SET state = ?, answered_at = COALESCE(answered_at, ?), read_at = COALESCE(read_at, ?) WHERE id = ?`)
-      .run(nextState, ts, ts, id);
 
-    if (eventType === 'dismiss' || eventType === 'quick_dismiss' || eventType === 'thumbs_down') {
+    if (isDismissal) {
       const cfg = this.deps.settings.proactive();
       this.cooldownStep = nextCooldownStep(this.cooldownStep);
       const cdMs = cooldownSecondsForStep(cfg.cooldownSec, this.cooldownStep) * 1000;
@@ -906,14 +969,21 @@ export class ProactiveService {
       this.cooldownStep = resetCooldownStep();
     }
 
-    this.recordFeedbackRow({
-      itemId: item.id,
-      appCategory: item.appCategory,
-      kind: item.kind,
-      primaryDimension: item.dimensions[0] ?? 'execution',
-      eventType,
-      dwellMs: extra.dwellMs,
-      reason: extra.reason?.slice(0, PROACTIVE_LIMITS.reasonChars),
+    transaction(this.deps.db, () => {
+      this.deps.db
+        .prepare(
+          `UPDATE proactive_items SET state = ?, answered_at = COALESCE(answered_at, ?), read_at = COALESCE(read_at, ?) WHERE id = ?`,
+        )
+        .run(nextState, ts, ts, id);
+      this.insertFeedbackInTx({
+        itemId: item.id,
+        appCategory: item.appCategory,
+        kind: item.kind,
+        primaryDimension: item.dimensions[0] ?? 'execution',
+        eventType,
+        dwellMs: extra.dwellMs,
+        reason: extra.reason?.slice(0, PROACTIVE_LIMITS.reasonChars),
+      });
     });
 
     void this.maybeDigestMemory();
@@ -953,7 +1023,9 @@ export class ProactiveService {
   private async generateAndStoreSuggestion(input: {
     cfg: ProactiveSettings;
     observerTarget: ReturnType<typeof llmTarget>;
+    observerPinned?: string[];
     judgeTarget?: ReturnType<typeof llmTarget>;
+    judgePinned?: string[];
     report: ObserverReport;
     trigger: 'hotkey' | 'delegation' | 'struggle' | 'mistake';
     evidence: string;
@@ -965,13 +1037,16 @@ export class ProactiveService {
     images?: LlmImage[];
     signal: AbortSignal;
   }): Promise<ProactiveItem | undefined> {
-    const target = input.images ? input.observerTarget : (input.judgeTarget ?? input.observerTarget);
+    const useObserver = Boolean(input.images) || !input.judgeTarget;
+    const target = useObserver ? input.observerTarget : input.judgeTarget!;
+    const pinned = useObserver ? input.observerPinned : input.judgePinned;
     const sugPrompt = this.buildSuggestionPrompt(input.report, input.evidence, Boolean(input.images?.length));
     const sugAns = await llmComplete(
       target,
       { system: SUGGESTION_SYSTEM_PROMPT, prompt: sugPrompt, maxTokens: 1200, ...(input.images ? { images: input.images } : {}) },
       input.signal,
       this.deps.llmDeps,
+      pinned ? { pinnedAddresses: pinned } : undefined,
     );
     const draft = parseInstantSuggestion(sugAns.text);
     if (!draft) return undefined;
@@ -1052,12 +1127,14 @@ export class ProactiveService {
     this.lastSuggestedAt = ts;
     this.consecutiveSignals = 0;
 
-    if (evalRes.level >= 2 && evalRes.deferForBreakpoint) {
+    const shouldPush = (input.cfg.delivery === 'toast' && evalRes.level === 3) || (input.cfg.delivery === 'nudge' && evalRes.level >= 2);
+
+    if (shouldPush && evalRes.deferForBreakpoint) {
       this.deferred = { createdAt: ts, task: input.report.currentTask, item, delivery: input.cfg.delivery };
       return item;
     }
 
-    if (evalRes.level === 3) {
+    if (shouldPush) {
       this.deliverPush(item, input.cfg.delivery);
     }
     return item;
@@ -1065,7 +1142,7 @@ export class ProactiveService {
 
   private deliverPush(item: ProactiveItem, delivery: ProactiveSettings['delivery']): void {
     this.lastPushAt = this.now();
-    if (delivery === 'toast') {
+    if (delivery === 'toast' || delivery === 'nudge') {
       const payload: ProactiveToastPayload = buildToastPayload(item, delivery);
       if (Buffer.byteLength(JSON.stringify({ type: 'proactive-toast', item: payload }), 'utf8') <= PROACTIVE_LIMITS.toastMaxBytes) {
         this.deps.sendToDesktop?.({ type: 'proactive-toast', item: payload });
@@ -1078,15 +1155,33 @@ export class ProactiveService {
     const pending = this.deferred;
     if (!pending) return;
     const ts = this.now();
-    if (ts - pending.createdAt > PROACTIVE_LIMITS.breakpointMaxWaitMs) {
+    if (ts - pending.createdAt > PROACTIVE_LIMITS.breakpointMaxWaitMs || justSwitched) {
       this.deferred = undefined;
       return;
     }
-    if (fullscreen || meetingRecording) return;
-    // Release once user hits a calm moment (low screen churn, not mid-switch).
-    if (!justSwitched && mseDiff <= 0.04) {
+    // Check item is still waiting (not already dismissed/delegated in Inbox).
+    const current = this.getItem(pending.item.id);
+    if (!current || current.state !== 'waiting') {
       this.deferred = undefined;
-      this.deliverPush(pending.item, pending.delivery);
+      return;
+    }
+    // Re-evaluate live push gate before delivering after a breakpoint pause.
+    const cfg = this.deps.settings.proactive();
+    const cooldownMs = cooldownSecondsForStep(cfg.cooldownSec, this.cooldownStep) * 1000;
+    const pushAllowed = proactivePushGate({
+      delivery: cfg.delivery,
+      cooldownActive: ts - this.lastPushAt < cooldownMs,
+      supportFeedbackBlocked: this.feedback.blocked(),
+      inGracePeriod: ts - this.startedAt < PROACTIVE_LIMITS.gracePeriodMs,
+      fullscreen,
+      meetingRecording,
+      relayFocused: false,
+    });
+    if (!pushAllowed) return;
+    // Release once user hits a calm moment (low screen churn, not mid-switch).
+    if (mseDiff <= 0.04) {
+      this.deferred = undefined;
+      this.deliverPush(current, cfg.delivery);
     }
   }
 
@@ -1186,55 +1281,65 @@ export class ProactiveService {
     dwellMs?: number;
     reason?: string;
   }): void {
+    transaction(this.deps.db, () => this.insertFeedbackInTx(entry));
+  }
+
+  private insertFeedbackInTx(entry: {
+    itemId?: string;
+    appCategory: string;
+    kind: ProactiveItemKind;
+    primaryDimension: ProactiveDimension;
+    eventType: ProactiveFeedbackType;
+    dwellMs?: number;
+    reason?: string;
+  }): void {
     const ts = this.now();
     const bucketKey = calibrationBucketKey(entry.appCategory, entry.kind, entry.primaryDimension);
-    transaction(this.deps.db, () => {
-      this.deps.db
-        .prepare(
-          `INSERT INTO proactive_feedback
-           (id, item_id, created_at, app_category, kind, primary_dimension, event_type, dwell_ms, reason, digested_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
-        )
-        .run(
-          newId('pfb'),
-          nul(entry.itemId),
-          ts,
-          entry.appCategory,
-          entry.kind,
-          entry.primaryDimension,
-          entry.eventType,
-          nul(entry.dwellMs),
-          nul(entry.reason),
-        );
-      const prev = this.getCalibrationBucket(bucketKey);
-      const next = updateCalibrationBucket(prev, bucketKey, entry.eventType, ts);
-      this.deps.db
-        .prepare(
-          `INSERT INTO proactive_calibration (bucket_key, sample_count, ema_score, context_weight, updated_at)
-           VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT(bucket_key) DO UPDATE SET
-             sample_count = excluded.sample_count,
-             ema_score = excluded.ema_score,
-             context_weight = excluded.context_weight,
-             updated_at = excluded.updated_at`,
-        )
-        .run(next.bucketKey, next.sampleCount, next.emaScore, next.contextWeight, next.updatedAt);
-      // Prune oldest feedback and LRU calibration buckets.
-      this.deps.db
-        .prepare(
-          `DELETE FROM proactive_feedback WHERE id IN (
-             SELECT id FROM proactive_feedback ORDER BY created_at DESC LIMIT -1 OFFSET ?
-           )`,
-        )
-        .run(PROACTIVE_LIMITS.maxStoredFeedback);
-      this.deps.db
-        .prepare(
-          `DELETE FROM proactive_calibration WHERE bucket_key IN (
-             SELECT bucket_key FROM proactive_calibration ORDER BY updated_at DESC LIMIT -1 OFFSET ?
-           )`,
-        )
-        .run(PROACTIVE_LIMITS.maxCalibrationBuckets);
-    });
+    this.deps.db
+      .prepare(
+        `INSERT INTO proactive_feedback
+         (id, item_id, created_at, app_category, kind, primary_dimension, event_type, dwell_ms, reason, digested_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+      )
+      .run(
+        newId('pfb'),
+        nul(entry.itemId),
+        ts,
+        entry.appCategory,
+        entry.kind,
+        entry.primaryDimension,
+        entry.eventType,
+        nul(entry.dwellMs),
+        nul(entry.reason),
+      );
+    const prev = this.getCalibrationBucket(bucketKey);
+    const next = updateCalibrationBucket(prev, bucketKey, entry.eventType, ts);
+    this.deps.db
+      .prepare(
+        `INSERT INTO proactive_calibration (bucket_key, sample_count, ema_score, context_weight, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(bucket_key) DO UPDATE SET
+           sample_count = excluded.sample_count,
+           ema_score = excluded.ema_score,
+           context_weight = excluded.context_weight,
+           updated_at = excluded.updated_at`,
+      )
+      .run(next.bucketKey, next.sampleCount, next.emaScore, next.contextWeight, next.updatedAt);
+    // Prune oldest feedback and LRU calibration buckets.
+    this.deps.db
+      .prepare(
+        `DELETE FROM proactive_feedback WHERE id IN (
+           SELECT id FROM proactive_feedback ORDER BY created_at DESC LIMIT -1 OFFSET ?
+         )`,
+      )
+      .run(PROACTIVE_LIMITS.maxStoredFeedback);
+    this.deps.db
+      .prepare(
+        `DELETE FROM proactive_calibration WHERE bucket_key IN (
+           SELECT bucket_key FROM proactive_calibration ORDER BY updated_at DESC LIMIT -1 OFFSET ?
+         )`,
+      )
+      .run(PROACTIVE_LIMITS.maxCalibrationBuckets);
   }
 
   private async maybeDigestMemory(): Promise<void> {
@@ -1259,10 +1364,13 @@ export class ProactiveService {
       reason: string | null;
     }>;
     if (rows.length < DIGEST_MIN_EVENTS) return;
-    this.lastDigestAt = ts;
+    if (this.digestAbort) return;
+    const ctrl = new AbortController();
+    this.digestAbort = ctrl;
     try {
-      const { observerTarget } = await this.assertPrivacyAllowed(cfg);
-      const target = this.resolveJudgeTarget(cfg, observerTarget);
+      const { observerTarget, observerPinned, judgeTarget, judgePinned } = await this.assertPrivacyAllowed(cfg);
+      const target = judgeTarget ?? observerTarget;
+      const pinnedAddresses = judgeTarget ? judgePinned : observerPinned;
       const digestRows: FeedbackDigestRow[] = rows.map((r) => ({
         id: r.id,
         createdAt: r.created_at,
@@ -1273,16 +1381,17 @@ export class ProactiveService {
         ...(r.dwell_ms !== null ? { dwellMs: r.dwell_ms } : {}),
         ...(r.reason !== null ? { reason: r.reason } : {}),
       }));
-      const ctrl = new AbortController();
       const res = await digestProactiveFeedback({
         rows: digestRows,
         buckets: this.calibrationBuckets(),
         target,
+        pinnedAddresses,
         memory: this.deps.memory,
         signal: ctrl.signal,
         lang: this.lang || currentLang(),
         llmDeps: this.deps.llmDeps,
       });
+      this.lastDigestAt = ts;
       if (res.digestedIds.length > 0) {
         transaction(this.deps.db, () => {
           const stmt = this.deps.db.prepare(`UPDATE proactive_feedback SET digested_at = ? WHERE id = ?`);
@@ -1291,6 +1400,8 @@ export class ProactiveService {
       }
     } catch {
       // Background digest is best-effort; retry after next feedback batch.
+    } finally {
+      if (this.digestAbort === ctrl) this.digestAbort = undefined;
     }
   }
 
@@ -1401,13 +1512,15 @@ export class ProactiveService {
       return;
     }
     try {
-      const target = llmTarget(this.deps.settings.backends.forRun(), cfg.observerModel);
-      this.isLocalModel =
-        target.kind === 'endpoint' &&
-        (target.url.hostname === 'localhost' ||
-          target.url.hostname === '127.0.0.1' ||
-          target.url.hostname === '::1' ||
-          target.url.hostname === '[::1]');
+      const backends = this.deps.settings.backends.forRun();
+      const obs = llmTarget(backends, cfg.observerModel);
+      const obsLocal = obs.kind === 'endpoint' && isLoopbackHost(obs.url.hostname);
+      let judgeLocal = true;
+      if (cfg.judgeModel) {
+        const judge = llmTarget(backends, cfg.judgeModel);
+        judgeLocal = judge.kind === 'endpoint' && isLoopbackHost(judge.url.hostname);
+      }
+      this.isLocalModel = obsLocal && judgeLocal;
     } catch {
       this.isLocalModel = false;
     }

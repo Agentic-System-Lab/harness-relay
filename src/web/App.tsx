@@ -488,13 +488,14 @@ function RelayApp() {
   // lists as the sidebar; and this browser's push subscription, kept in step with its choices.
   // A new suggestion to explore is told as a reply is (before the list, which may end a return's pause).
   const newestSuggestion = inbox.suggestions?.newest;
+  const newestProactive = inbox.proactive?.newest;
   const adjustmentNoticeKey = inbox.projectAdjustments?.map((a) => a.id).join(',') ?? '';
   useEffect(() => {
-    if (loaded) {
-      alerts.heardSuggestions(inboxNow.current.suggestions);
-      alerts.heardProactive(inboxNow.current.proactive);
-    }
+    if (loaded) alerts.heardSuggestions(inboxNow.current.suggestions);
   }, [loaded, newestSuggestion, alerts]);
+  useEffect(() => {
+    if (loaded) alerts.heardProactive(inboxNow.current.proactive);
+  }, [loaded, newestProactive, alerts]);
   useEffect(() => {
     if (loaded) alerts.heardProjectAdjustments(inboxNow.current.projectAdjustments);
   }, [loaded, adjustmentNoticeKey, alerts]);

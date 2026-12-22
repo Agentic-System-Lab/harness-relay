@@ -25,6 +25,11 @@ export interface ProactiveToastDecision {
   dwellMs: number;
 }
 
+export interface ProactiveToastTitleEvent {
+  close: true;
+  decision?: ProactiveToastDecision;
+}
+
 export const TOAST_WIDTH = 360;
 export const TOAST_HEIGHT = 212;
 export const TOAST_AUTO_HIDE_MS = 12_000;
@@ -40,7 +45,7 @@ function safeJson(value: unknown): string {
     .replace(/\u2029/g, '\\u2029');
 }
 
-export function parseToastTitleEvent(title: string, expectedItemId: string): ProactiveToastDecision | undefined {
+export function parseToastTitleEvent(title: string, expectedItemId: string): ProactiveToastTitleEvent | undefined {
   if (!title.startsWith(TITLE_PREFIX)) return undefined;
   try {
     const data = JSON.parse(title.slice(TITLE_PREFIX.length)) as {
@@ -49,18 +54,24 @@ export function parseToastTitleEvent(title: string, expectedItemId: string): Pro
       hovered?: unknown;
     };
     const dwellMs = typeof data.dwellMs === 'number' && Number.isFinite(data.dwellMs) && data.dwellMs >= 0 ? Math.round(data.dwellMs) : 0;
-    if (data.action === 'copy') return { itemId: expectedItemId, feedback: 'copy', dwellMs };
-    if (data.action === 'delegate') return { itemId: expectedItemId, feedback: 'delegate', dwellMs };
-    if (data.action === 'thumbs_down') return { itemId: expectedItemId, feedback: 'thumbs_down', dwellMs };
+    if (data.action === 'copy') return { close: true, decision: { itemId: expectedItemId, feedback: 'copy', dwellMs } };
+    if (data.action === 'delegate') return { close: true, decision: { itemId: expectedItemId, feedback: 'delegate', dwellMs } };
+    if (data.action === 'thumbs_down') return { close: true, decision: { itemId: expectedItemId, feedback: 'thumbs_down', dwellMs } };
     if (data.action === 'dismiss') {
       return {
-        itemId: expectedItemId,
-        feedback: dwellMs < TOAST_QUICK_DISMISS_MS ? 'quick_dismiss' : 'dismiss',
-        dwellMs,
+        close: true,
+        decision: {
+          itemId: expectedItemId,
+          feedback: dwellMs < TOAST_QUICK_DISMISS_MS ? 'quick_dismiss' : 'dismiss',
+          dwellMs,
+        },
       };
     }
-    if (data.action === 'timeout' && data.hovered === true && dwellMs >= 4000) {
-      return { itemId: expectedItemId, feedback: 'hovered_only', dwellMs };
+    if (data.action === 'timeout') {
+      if (data.hovered === true && dwellMs >= 4000) {
+        return { close: true, decision: { itemId: expectedItemId, feedback: 'hovered_only', dwellMs } };
+      }
+      return { close: true };
     }
   } catch {
     return undefined;

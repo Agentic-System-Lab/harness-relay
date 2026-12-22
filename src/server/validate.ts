@@ -449,15 +449,11 @@ export function validProactive(
 
   if (judgeModel) {
     if (judgeModel.length > 300) bad(t().labsBadModel(judgeModel.slice(0, 40)));
-    const cli = parseCliSubModel(judgeModel);
-    if (cli) {
-      if (!hasAccount(cli.provider, cli.account)) bad(t().labsNoCliAccount(PROVIDER_LABEL[cli.provider], cli.account));
-      if (cli.model && parseBackendModel(cli.model)) bad(t().labsCliConnectionModel(PROVIDER_LABEL[cli.provider], cli.model));
-    } else {
-      const parsed = parseBackendModel(judgeModel);
-      if (!parsed) bad(t().labsBadModel(judgeModel));
-      if (!configured.includes(parsed.backend)) bad(t().labsNoConnection(parsed.backend));
-    }
+    // Judge runs through `llmComplete` (`<backend>/<model>`) with loopback DNS pinning; `cli:*` is not supported here.
+    if (parseCliSubModel(judgeModel)) bad(t().labsProactiveObserverNoCli);
+    const parsed = parseBackendModel(judgeModel);
+    if (!parsed) bad(t().labsBadModel(judgeModel));
+    if (!configured.includes(parsed.backend)) bad(t().labsNoConnection(parsed.backend));
   }
 
   return {

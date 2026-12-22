@@ -3072,7 +3072,7 @@ export const en: Messages = {
         'This model sends screen captures to a remote server. Use a local Ollama vision model to keep screenshots on your computer.',
       cloudConsent: 'I understand screenshots will be sent to this remote model endpoint',
       judgeModel: 'Optional text Judge model (leave empty to reuse observer)',
-      judgeModelPlaceholder: 'Optional: backend/model or cli:claude/haiku',
+      judgeModelPlaceholder: 'Optional: backend/model (e.g. ollama/gemma4:e4b)',
       deliveryTitle: 'How suggestions appear',
       deliveries: {
         inbox: 'Silent Inbox only (zero interruption)',
@@ -3086,7 +3086,18 @@ export const en: Messages = {
       excludedPlaceholder: 'Extra keywords, e.g. Bank, Private, SecretDoc (password managers & incognito are built in)',
       useDecisionModel: 'Use Labs SystemOne decision model as 30ms Tier 1 pre-filter (when enabled)',
       batterySaver: 'Double background interval while on battery power',
-      statusLabel: (state: string) => `Status: ${state}`,
+      statusLabel: (state: string) => {
+        const names: Record<string, string> = {
+          off: 'Off',
+          active: 'Active',
+          paused: 'Paused',
+          idle: 'Idle (paused)',
+          sleeping: 'Sleeping',
+          meeting_paused: 'Paused during meeting',
+          unavailable: 'Desktop app required',
+        };
+        return `Status: ${names[state] ?? state}`;
+      },
       statusMetrics: (observed: number, skipped: number, calls: number, buckets: number) =>
         `${observed} observed · ${skipped} skipped by diff/triage · ${calls} VLM calls today · ${buckets} learned buckets`,
       pause: 'Pause observer',
@@ -3095,6 +3106,7 @@ export const en: Messages = {
       resetDone: 'Cleared local calibration and feedback history.',
       problems: {
         observerModel: 'Pick a vision model as backend/model (such as ollama/qwen2.5vl:3b); cli:* cannot receive images.',
+        judgeModel: 'Pick an optional Judge model as backend/model (such as ollama/gemma4:e4b); cli:* is not supported here.',
         cloudConsent: 'Confirm the cloud screenshot consent checkbox above, or switch to a local Ollama vision model.',
         interval: 'Observation interval must be between 15 and 300 seconds.',
         cooldown: 'Minimum cooldown must be between 60 and 1800 seconds.',

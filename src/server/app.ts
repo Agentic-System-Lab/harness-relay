@@ -867,21 +867,22 @@ export function createApp({
     // one of the CLIs it can be asked through.
     const configured = settings.backends.configured();
     const raw = await body<Record<string, unknown>>(c);
-    if (raw && typeof raw === 'object' && raw.mode === undefined && raw.decision !== undefined && raw.proactive === undefined) {
-      const decision = validDecisionModel(raw.decision);
-      if (decision) {
-        settings.setDecision(decision);
-        if (!managedDecisionPreset(decision)) decisionManager.stop();
+    if (raw && typeof raw === 'object' && raw.mode === undefined && (raw.decision !== undefined || raw.proactive !== undefined)) {
+      if (raw.decision !== undefined) {
+        const decision = validDecisionModel(raw.decision);
+        if (decision) {
+          settings.setDecision(decision);
+          if (!managedDecisionPreset(decision)) decisionManager.stop();
+        }
       }
-      return c.json(await labsView());
-    }
-    if (raw && typeof raw === 'object' && raw.mode === undefined && raw.proactive !== undefined && raw.decision === undefined) {
-      const nextProactive = validProactive(raw.proactive, configured, (p, account) => settings.hasAccount(p, account));
-      if (nextProactive) {
-        if (nextProactive.mode !== 'off' && proactive) await proactive.assertPrivacyAllowed(nextProactive);
-        settings.setProactive(nextProactive);
-        proactive?.noteLang(currentLang());
-        proactive?.syncDesktopConfig();
+      if (raw.proactive !== undefined) {
+        const nextProactive = validProactive(raw.proactive, configured, (p, account) => settings.hasAccount(p, account));
+        if (nextProactive) {
+          if (nextProactive.mode !== 'off' && proactive) await proactive.assertPrivacyAllowed(nextProactive);
+          settings.setProactive(nextProactive);
+          proactive?.noteLang(currentLang());
+          proactive?.syncDesktopConfig();
+        }
       }
       return c.json(await labsView());
     }
@@ -928,7 +929,7 @@ export function createApp({
     const st = proactive.status();
     if (st.state === 'off' || st.state === 'unavailable') throw new HttpError(409, st.unavailable ?? t().labsProactiveCannotCapture);
     proactive.noteLang(currentLang());
-    proactive.syncDesktopConfig();
+    proactive.requestCaptureNow();
     return c.json({ ok: true, status: st });
   });
   app.get('/api/proactive/items', (c) => c.json(proactive ? proactive.listItems() : []));

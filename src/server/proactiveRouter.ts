@@ -97,7 +97,7 @@ export function resolveSafeCwd(
     // 2. Folder basename match (e.g. IDE window title "harness-relay — file.ts").
     for (const dir of knownCwds.keys()) {
       const base = basename(dir).toLowerCase();
-      if (base.length >= 2 && (hint.includes(base) || base.includes(hint)) && isDir(dir)) {
+      if (base.length >= 2 && (hint.includes(base) || (hint.length >= 3 && base.includes(hint))) && isDir(dir)) {
         return { cwd: dir, matchedKnown: true };
       }
     }

@@ -259,7 +259,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
           {items === undefined ? (
             !error && <Loading label={m.loading} />
           ) : items.length === 0 ? (
-            !suggestions?.list.length && <p className="inbox-empty muted">{m.empty}</p>
+            !suggestions?.list.length && proactiveItems.length === 0 && <p className="inbox-empty muted">{m.empty}</p>
           ) : (
             <ul className="inbox-list">
               {items.map((i) => (

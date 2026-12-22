@@ -3112,7 +3112,7 @@ export const zhTW = {
       cloudWarning: '此模型會將螢幕截圖傳送至遠端伺服器。建議改用本機 Ollama 視覺模型以確保隱私。',
       cloudConsent: '我了解螢幕截圖將會傳送至此遠端模型端點',
       judgeModel: '可選文字判斷模型（留空則沿用觀察模型）',
-      judgeModelPlaceholder: '選填：來源/模型 或 cli:claude/haiku',
+      judgeModelPlaceholder: '選填：來源/模型（例如 ollama/gemma4:e4b）',
       deliveryTitle: '建議呈現方式',
       deliveries: {
         inbox: '僅靜默放進收件匣（完全不打擾）',
@@ -3126,7 +3126,18 @@ export const zhTW = {
       excludedPlaceholder: '額外關鍵字，例如 網銀, 機密（已內建密碼管理器與無痕視窗）',
       useDecisionModel: '使用實驗室 SystemOne 決策模型做 30ms 第一層初篩（已啟用時）',
       batterySaver: '使用電池供電時自動將背景間隔加倍省電',
-      statusLabel: (state: string) => `目前狀態：${state}`,
+      statusLabel: (state: string) => {
+        const names: Record<string, string> = {
+          off: '已關閉',
+          active: '運作中',
+          paused: '已暫停',
+          idle: '閒置暫停',
+          sleeping: '休眠中',
+          meeting_paused: '會議錄音暫停',
+          unavailable: '僅桌面版可用',
+        };
+        return `目前狀態：${names[state] ?? state}`;
+      },
       statusMetrics: (observed: number, skipped: number, calls: number, buckets: number) =>
         `已觀察 ${observed} 次・差異/初篩略過 ${skipped} 次・今日 VLM ${calls} 次・已校準類別 ${buckets} 個`,
       pause: '暫停觀察',
@@ -3135,6 +3146,7 @@ export const zhTW = {
       resetDone: '已清除本機校準統計與回饋紀錄。',
       problems: {
         observerModel: '請選擇「來源/模型」格式的視覺模型（例如 ollama/qwen2.5vl:3b）；cli:* 無法接收圖片。',
+        judgeModel: '可選判斷模型需為「來源/模型」格式（例如 ollama/gemma4:e4b）；此處不支援 cli:*。',
         cloudConsent: '請先勾選上方雲端截圖外送確認，或改選本機 Ollama 視覺模型。',
         interval: '背景觀察間隔必須介於 15 到 300 秒之間。',
         cooldown: '最短冷卻時間必須介於 60 到 1800 秒之間。',

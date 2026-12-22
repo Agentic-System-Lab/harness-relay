@@ -66,7 +66,8 @@ export type ServerRequest = Extract<
       | 'proactive-config'
       | 'proactive-frame-ack'
       | 'proactive-toast'
-      | 'proactive-status';
+      | 'proactive-status'
+      | 'proactive-capture-now';
   }
 >;
 const REQUESTS: ServerRequest['type'][] = [
@@ -78,6 +79,7 @@ const REQUESTS: ServerRequest['type'][] = [
   'proactive-frame-ack',
   'proactive-toast',
   'proactive-status',
+  'proactive-capture-now',
 ];
 
 export class Supervisor extends EventEmitter<{ state: [ServerState]; output: [string]; request: [ServerRequest] }> {

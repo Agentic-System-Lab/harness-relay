@@ -59,6 +59,7 @@ export async function digestProactiveFeedback(input: {
   rows: readonly FeedbackDigestRow[];
   buckets: readonly ProactiveCalibrationBucket[];
   target: LlmTarget;
+  pinnedAddresses?: readonly string[];
   memory: Pick<LongTermMemory, 'proposePendingPreference'>;
   signal: AbortSignal;
   lang: 'en' | 'zh-TW';
@@ -85,7 +86,13 @@ export async function digestProactiveFeedback(input: {
     .filter(Boolean)
     .join('\n\n');
 
-  const answer = await llmComplete(input.target, { system: DIGEST_SYSTEM_PROMPT, prompt, maxTokens: 512 }, input.signal, input.llmDeps);
+  const answer = await llmComplete(
+    input.target,
+    { system: DIGEST_SYSTEM_PROMPT, prompt, maxTokens: 512 },
+    input.signal,
+    input.llmDeps,
+    input.pinnedAddresses ? { pinnedAddresses: input.pinnedAddresses } : undefined,
+  );
   const prefs = parsePreferenceDigest(answer.text);
   let proposed = 0;
   for (const pref of prefs) {

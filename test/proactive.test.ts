@@ -36,6 +36,7 @@ import { ProactiveRouter } from '../src/server/proactiveRouter';
 import { ProviderService } from '../src/server/providers';
 import { SettingsStore } from '../src/server/settings';
 import { Store } from '../src/server/store';
+import { validateSettings } from '../src/server/validate';
 import { inboxCount } from '../src/web/suggestions';
 
 const tmpDirs: string[] = [];
@@ -524,6 +525,224 @@ describe('ProactiveService lifecycle, parsers, feedback & HTTP API', () => {
     expect(res).toBeUndefined();
     expect(vlmSpy).not.toHaveBeenCalled();
     expect(proactive.status().framesSkippedDiff).toBe(1);
+
+    proactive.stop();
+    db.close();
+  });
+
+  it('runs full ambient Observer→K>=2→Judge→Horvitz→nudge push, pins loopback IPs, deduplicates delegateItem, and rejects cli:* judge', async () => {
+    const dir = makeTmp();
+    const db = openDatabase(join(dir, 'relay.db'));
+    const settings = new SettingsStore(db);
+    settings.backends.putEndpoint('ollama', {
+      name: 'Ollama',
+      baseUrl: 'http://localhost:11434/v1',
+      models: ['qwen2.5vl:3b'],
+    });
+    settings.setProactive({
+      ...defaultProactiveSettings(),
+      mode: 'ambient',
+      observerModel: 'ollama/qwen2.5vl:3b',
+      delivery: 'nudge',
+      useDecisionModel: false,
+      cooldownSec: 60,
+    });
+
+    const sentAddresses: Array<readonly string[] | undefined> = [];
+    const sentToDesktop: unknown[] = [];
+    let callNum = 0;
+    const responses = [
+      // Ambient frame 1: inefficient (K=1 -> no judge yet)
+      JSON.stringify({
+        current_task: 'Debug failing unit test',
+        task_continuity: 'new',
+        repeats_dismissed_support: 'no',
+        observation: 'Repeated vitest failure in terminal',
+        user_intent: 'Fix vitest failure',
+        inefficiency_patterns: 'Manual re-running of failing test',
+        mistake_made_by_human: 'no human mistake detected',
+        task_complete: 'no',
+        applying_ai_output: 'no',
+        status: 'inefficient',
+      }),
+      // Ambient frame 2: inefficient (K=2 -> triggers Judge)
+      JSON.stringify({
+        current_task: 'Debug failing unit test',
+        task_continuity: 'same',
+        repeats_dismissed_support: 'no',
+        observation: 'Still seeing same vitest error',
+        user_intent: 'Fix vitest failure',
+        inefficiency_patterns: 'Manual re-running of failing test',
+        mistake_made_by_human: 'no human mistake detected',
+        task_complete: 'no',
+        applying_ai_output: 'no',
+        status: 'inefficient',
+      }),
+      // Judge verdict
+      JSON.stringify({
+        making_progress: false,
+        confidence: 0.95,
+        struggle_category: 'delegation_opportunity',
+        evidence: 'Two consecutive failed test runs on the same assertion',
+        should_intervene: true,
+        should_intervene_reason: 'Clear delegation opportunity',
+        trigger_type: 'delegation',
+      }),
+      // Suggestion draft
+      JSON.stringify({
+        kind: 'delegate',
+        title: 'Investigate failing vitest assertion',
+        dimensions: ['execution'],
+        prompt: 'Run vitest and fix the failing assertion safely.',
+        intent: 'code_debug',
+        complexity: 'quick',
+        needs_write: true,
+      }),
+    ];
+
+    let now = 2_000_000;
+    let delegationCalls = 0;
+    let releaseDelegation!: () => void;
+    const delegationGate = new Promise<void>((resolve) => {
+      releaseDelegation = resolve;
+    });
+
+    const store = new Store(db);
+    const hub = new Hub();
+    const orchestrator = new Orchestrator(store, hub, settings);
+    const providers = new ProviderService(settings);
+    const router = new ProactiveRouter({
+      settings,
+      providers,
+      native: { peekKnown: () => undefined },
+      recentConversations: () => [],
+      isEditAllowed: () => false,
+    });
+
+    const proactive = new ProactiveService({
+      db,
+      settings,
+      router,
+      startDelegation: async (item) => {
+        delegationCalls++;
+        await delegationGate;
+        store.create({
+          id: 'conv-proactive-1',
+          title: item.title,
+          createdAt: now,
+          updatedAt: now,
+          agents: [],
+          settings: validateSettings(
+            { permission: 'read-only', approvals: 'deny', autoTeam: true, autoConfirm: true, cwd: dir },
+            { cwd: dir, extraCwds: [] },
+          ),
+          messages: [],
+          agentState: {},
+          worktrees: {},
+        });
+        return 'conv-proactive-1';
+      },
+      sendToDesktop: (m) => sentToDesktop.push(m),
+      hasDesktop: () => true,
+      now: () => now,
+      llmDeps: {
+        send: async (_url, _req, addresses) => {
+          sentAddresses.push(addresses);
+          const text = responses[callNum++] ?? '{}';
+          return new Response(JSON.stringify({ choices: [{ message: { content: text } }] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        },
+        net: { lookup: async () => ['127.0.0.1'] },
+        relayPorts: () => [8787],
+        own: () => ['127.0.0.1'],
+      },
+    });
+
+    // Advance past startup grace period so push gate allows level-3 nudge.
+    now += PROACTIVE_LIMITS.gracePeriodMs + 5000;
+
+    // K=1: observes, does not intervene yet.
+    const r1 = await proactive.handleFrame({
+      type: 'proactive-frame',
+      frameId: 'fr_amb1',
+      trigger: 'ambient',
+      capturedAt: now,
+      mime: 'image/jpeg',
+      dataBase64: Buffer.from('jpg1').toString('base64'),
+      width: 960,
+      height: 540,
+      mseDiff: 0.03,
+      appName: 'VS Code',
+      windowTitle: 'harness-relay — test.ts',
+    });
+    expect(r1).toBeUndefined();
+
+    // K=2: Judge intervenes -> level-3 nudge sends `proactive-toast` with `delivery: 'nudge'`.
+    now += 45_000;
+    const r2 = await proactive.handleFrame({
+      type: 'proactive-frame',
+      frameId: 'fr_amb2',
+      trigger: 'ambient',
+      capturedAt: now,
+      mime: 'image/jpeg',
+      dataBase64: Buffer.from('jpg2').toString('base64'),
+      width: 960,
+      height: 540,
+      mseDiff: 0.03,
+      appName: 'VS Code',
+      windowTitle: 'harness-relay — test.ts',
+    });
+    expect(r2?.kind).toBe('delegate');
+    expect(
+      sentToDesktop.some(
+        (m) =>
+          (m as { type?: string; item?: { delivery?: string } }).type === 'proactive-toast' &&
+          (m as { item?: { delivery?: string } }).item?.delivery === 'nudge',
+      ),
+    ).toBe(true);
+    // Every LLM call pinned the verified loopback IP address (zero DNS-rebinding TOCTOU).
+    expect(sentAddresses.length).toBe(4);
+    expect(sentAddresses.every((a) => a?.[0] === '127.0.0.1')).toBe(true);
+
+    // Concurrent delegateItem(id) calls deduplicate to a single startDelegation invocation.
+    const p1 = proactive.delegateItem(r2!.id);
+    const p2 = proactive.delegateItem(r2!.id);
+    releaseDelegation();
+    const [d1, d2] = await Promise.all([p1, p2]);
+    expect(delegationCalls).toBe(1);
+    expect(d1.conversationId).toBe('conv-proactive-1');
+    expect(d2.conversationId).toBe('conv-proactive-1');
+
+    // `requestCaptureNow` emits `proactive-capture-now` to Electron.
+    proactive.requestCaptureNow();
+    expect(sentToDesktop.some((m) => (m as { type?: string }).type === 'proactive-capture-now')).toBe(true);
+
+    // `PUT /api/labs` rejects `cli:*` for judgeModel cleanly with HTTP 400 (never 500).
+    const app = createApp({
+      auth: null,
+      store,
+      settings,
+      hub,
+      orchestrator,
+      providers,
+      proactive,
+      desktopApp: true,
+    });
+    const badJudge = await app.request('/api/labs', {
+      method: 'PUT',
+      headers: { Origin: 'http://127.0.0.1:8787', Host: '127.0.0.1:8787', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        proactive: {
+          ...defaultProactiveSettings(),
+          mode: 'hotkey',
+          observerModel: 'ollama/qwen2.5vl:3b',
+          judgeModel: 'cli:claude/haiku',
+        },
+      }),
+    });
+    expect(badJudge.status).toBe(400);
 
     proactive.stop();
     db.close();

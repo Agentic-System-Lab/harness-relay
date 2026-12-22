@@ -153,19 +153,32 @@ export function llmRequest(target: LlmTarget, req: LlmRequest): ProviderRequest 
 }
 
 /**
+ * Resolves `target` and verifies all resolved IP addresses are loopback on this machine.
+ * Returns the pinned loopback address list (to pass into `llmComplete(..., { pinnedAddresses })`
+ * so a `*.localhost` DNS rebinding resolver cannot swap IPs between check and send), or
+ * `undefined` if the target is hosted/remote or resolves to any non-loopback address.
+ */
+export async function resolveLoopbackLlmAddresses(
+  target: LlmTarget,
+  deps: Pick<LlmDeps, 'net'> = defaultDeps,
+): Promise<string[] | undefined> {
+  if (target.kind !== 'endpoint') return undefined;
+  if (!isLoopbackHost(target.url.hostname)) return undefined;
+  try {
+    const addrs = await resolveAddresses(target.url, deps.net);
+    return addrs.length > 0 && addrs.every((a) => isLoopbackHost(a)) ? addrs : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Checks whether `target` resolves strictly to loopback addresses on this machine.
  * Hosted API backends (`openai`, `anthropic`, `xai`) are always non-local; custom endpoints
  * must have a loopback hostname AND resolve only to loopback addresses (preventing DNS rebinding).
  */
 export async function isLocalLlmTarget(target: LlmTarget, deps: Pick<LlmDeps, 'net'> = defaultDeps): Promise<boolean> {
-  if (target.kind !== 'endpoint') return false;
-  if (!isLoopbackHost(target.url.hostname)) return false;
-  try {
-    const addrs = await resolveAddresses(target.url, deps.net);
-    return addrs.length > 0 && addrs.every((a) => isLoopbackHost(a));
-  } catch {
-    return false;
-  }
+  return (await resolveLoopbackLlmAddresses(target, deps)) !== undefined;
 }
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
@@ -260,6 +273,7 @@ export async function llmComplete(
   req: LlmRequest,
   signal: AbortSignal,
   deps: LlmDeps = defaultDeps,
+  opts?: { pinnedAddresses?: readonly string[] },
 ): Promise<LlmAnswer> {
   // The run's end ends the request itself (its connection closed, so the backend stops), not only the wait.
   let stop!: (err: Error) => void;
@@ -270,10 +284,10 @@ export async function llmComplete(
   signal.addEventListener('abort', onAbort, { once: true });
   try {
     const port = Number(target.url.port || (target.url.protocol === 'https:' ? 443 : 80));
-    let addresses: string[] | undefined;
+    let addresses: string[] | undefined = opts?.pinnedAddresses ? [...opts.pinnedAddresses] : undefined;
     if (target.kind === 'endpoint' && deps.relayPorts().includes(port)) {
       // A name that leads to this computer on one of Harness Relay's own ports, as Settings refuses it.
-      addresses = await Promise.race([resolveAddresses(target.url, deps.net), stopped]);
+      addresses ??= await Promise.race([resolveAddresses(target.url, deps.net), stopped]);
       const own = deps.own();
       if (addresses.some((a) => isLocalHost(a, own))) throw new Error(`${target.id}'s endpoint is one of Harness Relay's own ports`);
     }

@@ -169,7 +169,8 @@ export class ProactiveCaptureController {
         windowTitles = await this.host.visibleWindowTitles();
         windowExcluded = windowMatchesExcluded(windowTitles, this.config.excludedApps);
       } catch {
-        windowExcluded = false;
+        // Fail closed when window enumeration fails so sensitive apps are never captured unguarded.
+        windowExcluded = true;
       }
     }
 
@@ -203,6 +204,11 @@ export class ProactiveCaptureController {
       return false;
     }
 
+    const fallbackTitle = windowTitles.find((title) => {
+      const low = title.trim().toLowerCase();
+      return low.length > 0 && !low.includes('harness relay');
+    });
+    const effectiveTitle = shot.windowTitle || fallbackTitle;
     const frameId = `fr_${randomBytes(5).toString('hex')}`;
     const ok = this.host.send({
       type: 'proactive-frame',
@@ -215,7 +221,7 @@ export class ProactiveCaptureController {
       height: shot.height,
       mseDiff,
       ...(shot.appName ? { appName: shot.appName } : {}),
-      ...(shot.windowTitle ? { windowTitle: shot.windowTitle.slice(0, PROACTIVE_LIMITS.windowTitleChars) } : {}),
+      ...(effectiveTitle ? { windowTitle: effectiveTitle.slice(0, PROACTIVE_LIMITS.windowTitleChars) } : {}),
       onBattery: this.host.onBattery(),
       ...(shot.fullscreen ? { fullscreen: true } : {}),
     });

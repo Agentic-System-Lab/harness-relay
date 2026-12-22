@@ -5307,18 +5307,36 @@ export class Orchestrator {
     const own = route?.cwd && isDirectory(route.cwd) ? { cwd: route.cwd, extraCwds: [] } : undefined;
     const where = { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
     const wantsWrite = route?.permission === 'worktree-ask';
-    const base = { autoTeam: true, autoConfirm: true, ...own };
-    const candidateSettings = validateSettings({ ...base, permission: 'edit', approvals: 'ask' }, where);
+    const candidateSettings = validateSettings({ autoTeam: true, autoConfirm: true, ...own, permission: 'edit', approvals: 'ask' }, where);
     const editAllowed = Boolean(own && relayFolderRefusal(candidateSettings, agentFolderOptions(this.settings)) === undefined);
     const perm = proactiveDelegatePermission(wantsWrite, own !== undefined, editAllowed);
-    const settings = validateSettings({ ...base, permission: perm.permission, approvals: perm.approvals }, where);
+
+    // Honor live-capability `single` routing when the selected provider is available in this permission mode;
+    // otherwise fall back cleanly to Auto-team.
+    let singleAgent: AgentConfig | undefined;
+    if (route?.strategy === 'single' && route.provider) {
+      const member = await this.skillMember(route.provider, perm.permission);
+      if (member) {
+        singleAgent =
+          route.account && this.settings.hasAccount(route.provider, route.account) ? { ...member, account: route.account } : member;
+      }
+    }
+    const settings = validateSettings(
+      {
+        ...(singleAgent ? { autoTeam: false } : { autoTeam: true, autoConfirm: true }),
+        ...own,
+        permission: perm.permission,
+        approvals: perm.approvals,
+      },
+      where,
+    );
     const now = Date.now();
     const chat: Conversation = {
       id: randomUUID(),
       title: item.title.slice(0, 200),
       createdAt: now,
       updatedAt: now,
-      agents: [],
+      agents: singleAgent ? [singleAgent] : [],
       settings,
       messages: [],
       agentState: {},

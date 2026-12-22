@@ -552,6 +552,7 @@ function run(): void {
   supervisor.on('output', (chunk) => log.write(chunk));
   let proactiveEnabled = false;
   let proactivePaused = false;
+  let proactiveBlocked = false;
   let proactiveToastWindow: BrowserWindow | undefined;
   let registeredHotkey: string | undefined;
 
@@ -580,11 +581,19 @@ function run(): void {
       const size = img.getSize();
       const luma64x36 = bitmapToLuma(img.resize({ width: 64, height: 36 }).toBitmap());
       const dataBase64 = img.toJPEG(jpegQuality).toString('base64');
+      // Zero-Accessibility fullscreen detection on macOS: fullscreen apps hide the menu bar/dock so workArea === size.
+      const fullscreen =
+        process.platform === 'darwin' &&
+        display.size.width > 0 &&
+        display.size.height > 0 &&
+        display.workArea.width === display.size.width &&
+        display.workArea.height === display.size.height;
       return {
         dataBase64,
         width: size.width,
         height: size.height,
         luma64x36,
+        ...(fullscreen ? { fullscreen: true } : {}),
       };
     },
     idleSeconds: () => powerMonitor.getSystemIdleTime(),
@@ -623,7 +632,7 @@ function run(): void {
       }
       return;
     }
-    const { workArea } = screen.getPrimaryDisplay();
+    const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     const win = new BrowserWindow({
       x: workArea.x + workArea.width - TOAST_WIDTH - 16,
       y: workArea.y + 16,
@@ -647,17 +656,23 @@ function run(): void {
     win.webContents.on('will-redirect', (event) => event.preventDefault());
     win.on('page-title-updated', (event, title) => {
       event.preventDefault();
-      const decision = parseToastTitleEvent(title, item.id);
-      if (!decision) return;
-      if (decision.feedback === 'copy' && item.preview) clipboard.writeText(item.preview);
-      supervisor.tell({
-        type: 'proactive-user-action',
-        action: 'toast-action',
-        itemId: decision.itemId,
-        feedback: decision.feedback,
-        dwellMs: decision.dwellMs,
-      });
-      if (decision.feedback === 'delegate') void openWindow();
+      const parsed = parseToastTitleEvent(title, item.id);
+      if (!parsed) return;
+      const decision = parsed.decision;
+      if (decision) {
+        if (decision.feedback === 'copy') {
+          if (item.copyText) clipboard.writeText(item.copyText);
+          else void openWindow();
+        }
+        supervisor.tell({
+          type: 'proactive-user-action',
+          action: 'toast-action',
+          itemId: decision.itemId,
+          feedback: decision.feedback,
+          dwellMs: decision.dwellMs,
+        });
+        if (decision.feedback === 'delegate') void openWindow();
+      }
       if (!win.isDestroyed()) win.destroy();
     });
     win.on('closed', () => {
@@ -711,8 +726,12 @@ function run(): void {
         showProactiveToast(request.item);
         return;
       case 'proactive-status':
-        proactivePaused = request.state === 'paused';
+        proactivePaused = request.state === 'paused' && request.pauseReason === 'user';
+        proactiveBlocked = request.state === 'paused' && request.pauseReason !== 'user';
         updateTray();
+        return;
+      case 'proactive-capture-now':
+        void proactiveCapture.capture('hotkey');
         return;
       default:
         // A request added to the supervisor's REQUESTS needs its own case here.
@@ -1646,7 +1665,7 @@ function run(): void {
       {
         id: 'proactive-toggle',
         label: proactivePaused ? t.proactiveResume : t.proactivePause,
-        visible: running && proactiveEnabled,
+        visible: running && proactiveEnabled && !proactiveBlocked,
         click: () => {
           supervisor.tell({ type: 'proactive-user-action', action: proactivePaused ? 'resume' : 'pause' });
         },

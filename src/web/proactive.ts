@@ -20,7 +20,7 @@ export interface ProactiveFormState {
   batterySaver: boolean;
 }
 
-export type ProactiveProblem = 'observerModel' | 'cloudConsent' | 'interval' | 'cooldown';
+export type ProactiveProblem = 'observerModel' | 'judgeModel' | 'cloudConsent' | 'interval' | 'cooldown';
 
 export interface VisionModelChoice {
   id: string;
@@ -69,8 +69,9 @@ export function visionModelChoices(backends: ModelBackendsView | undefined): Vis
 export function isCloudModelId(modelId: string, backends: ModelBackendsView | undefined): boolean {
   const trimmed = modelId.trim();
   if (!trimmed) return false;
+  if (trimmed.startsWith('cli:')) return true;
   const slash = trimmed.indexOf('/');
-  if (slash <= 0) return false;
+  if (slash <= 0) return true;
   const backend = trimmed.slice(0, slash);
   if (backend === 'openai' || backend === 'anthropic' || backend === 'xai') return true;
   const ep = backends?.endpoints.find((e) => e.id === backend);
@@ -118,6 +119,9 @@ export function proactiveDraft(
   if (form.mode !== 'off') {
     if (!observerModel || !observerModel.includes('/') || observerModel.startsWith('cli:')) {
       return { problem: 'observerModel' };
+    }
+    if (judgeModel && (!judgeModel.includes('/') || judgeModel.startsWith('cli:'))) {
+      return { problem: 'judgeModel' };
     }
     const cloudObserver = isCloudModelId(observerModel, backends);
     const cloudJudge = judgeModel ? isCloudModelId(judgeModel, backends) : false;

@@ -68,4 +68,59 @@ test.describe('Labs → Proactive assistant', () => {
       }
     }
   });
+
+  test('renders ProactiveCard items inside Inbox without showing the empty-state message', async ({ page, relay }) => {
+    const now = Date.now();
+    await page.route('**/api/notifications/summary', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          unread: 0,
+          unreadIn: [],
+          proactive: { unread: 1, newest: 'pr_e2e_1', title: 'Draft reply to invoice email' },
+        }),
+      });
+    });
+    await page.route('**/api/proactive/items', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify([
+          {
+            id: 'pr_e2e_1',
+            createdAt: now - 60_000,
+            expiresAt: now + 3_600_000,
+            trigger: 'hotkey',
+            kind: 'content',
+            title: 'Draft reply to invoice email',
+            dimensions: ['execution'],
+            evidence: 'Captured email compose window via hotkey.',
+            appCategory: 'mail',
+            body: 'Thanks for sending the invoice — Finance will settle it by Friday.',
+            deliveryLevel: 3,
+            state: 'waiting',
+          },
+        ]),
+      });
+    });
+    const feedbackSent: string[] = [];
+    await page.route('**/api/proactive/items/pr_e2e_1/feedback', async (route) => {
+      feedbackSent.push(route.request().postData() ?? '');
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+    });
+
+    await page.goto(relay.base + '/#/inbox');
+    const card = page.locator('.proactive-card');
+    await expect(card).toBeVisible();
+    await expect(card.locator('.proactive-title')).toHaveText('Draft reply to invoice email');
+    // Inbox empty-state placeholder must NOT appear when Proactive cards are present.
+    await expect(page.locator('.inbox-empty')).toHaveCount(0);
+    // Title must stay compact (not stretched by row flex-basis).
+    const titleHeight = await card.locator('.proactive-title').evaluate((el) => el.getBoundingClientRect().height);
+    expect(titleHeight).toBeLessThan(60);
+
+    await card.locator('button.primary').click();
+    expect(feedbackSent.some((b) => b.includes('"copy"'))).toBe(true);
+  });
 });

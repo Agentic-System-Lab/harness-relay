@@ -885,11 +885,13 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
               )}
 
               <div className="button-row end proactive-actions">
-                {proactiveStatus && (proactiveStatus.state === 'active' || proactiveStatus.state === 'paused') && (
-                  <button type="button" className="ghost" disabled={proactiveBusy} onClick={() => void togglePause()}>
-                    {proactiveStatus.state === 'paused' ? lp.resume : lp.pause}
-                  </button>
-                )}
+                {proactiveStatus &&
+                  (proactiveStatus.state === 'active' ||
+                    (proactiveStatus.state === 'paused' && proactiveStatus.pauseReason === 'user')) && (
+                    <button type="button" className="ghost" disabled={proactiveBusy} onClick={() => void togglePause()}>
+                      {proactiveStatus.state === 'paused' ? lp.resume : lp.pause}
+                    </button>
+                  )}
                 {proactiveStatus && proactiveStatus.calibrationBuckets > 0 && (
                   <button type="button" className="ghost" disabled={proactiveBusy} onClick={() => void resetCal()}>
                     {lp.resetCalibration}

@@ -5071,6 +5071,14 @@ law proactive_ambient_paused_or_meeting_or_wayland_never_captures:
   for ex: Bool
   {Proact.proactive_capture_gate(Proact.ModeAmbient{}, Proact.TrigAmbient{}, True{}, i, m, w, ok, ex) == False{} : Bool}
 
+law proactive_ambient_idle_or_asleep_never_captures:
+  for p: Bool
+  for m: Bool
+  for w: Bool
+  for ok: Bool
+  for ex: Bool
+  {Proact.proactive_capture_gate(Proact.ModeAmbient{}, Proact.TrigAmbient{}, p, True{}, m, w, ok, ex) == False{} : Bool}
+
 law proactive_ambient_meeting_never_captures:
   for p: Bool
   for i: Bool
@@ -5134,6 +5142,33 @@ law proactive_push_blocked_in_meeting_or_fullscreen:
   for fs: Bool
   for rf: Bool
   {Proact.proactive_push_gate(del, cd, fb, gr, fs, True{}, rf) == False{} : Bool}
+
+law proactive_push_blocked_in_grace_period:
+  for del: Proact.ProactiveDelivery
+  for cd: Bool
+  for fb: Bool
+  for fs: Bool
+  for mt: Bool
+  for rf: Bool
+  {Proact.proactive_push_gate(del, cd, fb, True{}, fs, mt, rf) == False{} : Bool}
+
+law proactive_push_blocked_in_fullscreen:
+  for del: Proact.ProactiveDelivery
+  for cd: Bool
+  for fb: Bool
+  for gr: Bool
+  for mt: Bool
+  for rf: Bool
+  {Proact.proactive_push_gate(del, cd, fb, gr, True{}, mt, rf) == False{} : Bool}
+
+law proactive_push_blocked_when_relay_focused:
+  for del: Proact.ProactiveDelivery
+  for cd: Bool
+  for fb: Bool
+  for gr: Bool
+  for fs: Bool
+  for mt: Bool
+  {Proact.proactive_push_gate(del, cd, fb, gr, fs, mt, True{}) == False{} : Bool}
 
 law proactive_cooldown_monotonic_and_capped:
   for s: Proact.CooldownStep

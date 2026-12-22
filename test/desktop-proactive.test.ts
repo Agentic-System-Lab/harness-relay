@@ -54,10 +54,11 @@ describe('desktop/src/proactiveCapture', () => {
     });
     expect(setHotkey).toHaveBeenCalledWith('CommandOrControl+Shift+Space', expect.any(Function));
 
-    // 1. First ambient capture succeeds and enters single-in-flight.
+    // 1. First ambient capture succeeds, populates fallback windowTitle, and enters single-in-flight.
     expect(await ctrl.capture('ambient')).toBe(true);
     const frame1 = sent.find((m) => m.type === 'proactive-frame') as Extract<DesktopToServer, { type: 'proactive-frame' }>;
     expect(frame1).toBeDefined();
+    expect(frame1.windowTitle).toBe('VS Code — index.ts');
 
     // 2. Second ambient capture before ack is dropped (backpressure).
     expect(await ctrl.capture('ambient')).toBe(false);
@@ -85,6 +86,45 @@ describe('desktop/src/proactiveCapture', () => {
 
     ctrl.stop();
   });
+
+  it('fails closed when visibleWindowTitles() throws so sensitive windows are never captured unguarded', async () => {
+    const sent: DesktopToServer[] = [];
+    const ctrl = new ProactiveCaptureController({
+      platform: 'darwin',
+      env: {},
+      hasScreenPermission: () => true,
+      isRelayFocused: () => false,
+      visibleWindowTitles: async () => {
+        throw new Error('window enumeration failed');
+      },
+      grabDisplay: async () => ({
+        dataBase64: Buffer.from('jpeg-bytes').toString('base64'),
+        width: 960,
+        height: 540,
+        luma64x36: bitmapToLuma(new Uint8Array(64 * 36 * 4).fill(180)),
+      }),
+      idleSeconds: () => 1,
+      onBattery: () => false,
+      setHotkey: () => {},
+      send: (m) => {
+        sent.push(m);
+        return true;
+      },
+    });
+    ctrl.applyConfig({
+      enabled: true,
+      mode: 'ambient',
+      paused: false,
+      intervalSec: 45,
+      idleTimeoutSec: 300,
+      hotkey: 'CommandOrControl+Shift+Space',
+      excludedApps: [],
+      batterySaver: true,
+    });
+    expect(await ctrl.capture('ambient')).toBe(false);
+    expect(sent.filter((m) => m.type === 'proactive-frame')).toHaveLength(0);
+    ctrl.stop();
+  });
 });
 
 describe('desktop/src/proactiveToast & web/proactive', () => {
@@ -107,20 +147,34 @@ describe('desktop/src/proactiveToast & web/proactive', () => {
     expect(html).toContain('\\u003c/script\\u003e');
 
     expect(parseToastTitleEvent('__RELAY_PROACTIVE_TOAST__:{"action":"dismiss","dwellMs":900,"hovered":false}', 'pr_x')).toEqual({
-      itemId: 'pr_x',
-      feedback: 'quick_dismiss',
-      dwellMs: 900,
+      close: true,
+      decision: {
+        itemId: 'pr_x',
+        feedback: 'quick_dismiss',
+        dwellMs: 900,
+      },
     });
     expect(parseToastTitleEvent('__RELAY_PROACTIVE_TOAST__:{"action":"timeout","dwellMs":5000,"hovered":true}', 'pr_x')).toEqual({
-      itemId: 'pr_x',
-      feedback: 'hovered_only',
-      dwellMs: 5000,
+      close: true,
+      decision: {
+        itemId: 'pr_x',
+        feedback: 'hovered_only',
+        dwellMs: 5000,
+      },
+    });
+    // Unhovered auto-hide timeout still closes the toast window cleanly with no feedback decision.
+    expect(parseToastTitleEvent('__RELAY_PROACTIVE_TOAST__:{"action":"timeout","dwellMs":12000,"hovered":false}', 'pr_x')).toEqual({
+      close: true,
     });
     expect(parseToastTitleEvent('__RELAY_PROACTIVE_TOAST__:{"action":"delegate","dwellMs":3200,"hovered":true}', 'pr_x')).toEqual({
-      itemId: 'pr_x',
-      feedback: 'delegate',
-      dwellMs: 3200,
+      close: true,
+      decision: {
+        itemId: 'pr_x',
+        feedback: 'delegate',
+        dwellMs: 3200,
+      },
     });
+    expect(parseToastTitleEvent('Unrelated page title', 'pr_x')).toBeUndefined();
   });
 
   it('validates proactive form drafts, rejects cli:* observer, and enforces cloud consent', () => {
@@ -144,9 +198,13 @@ describe('desktop/src/proactiveToast & web/proactive', () => {
 
     expect(isCloudModelId('ollama/qwen2.5vl:3b', backends)).toBe(false);
     expect(isCloudModelId('openai/gpt-4.1-mini', backends)).toBe(true);
+    expect(isCloudModelId('cli:claude', backends)).toBe(true);
 
     const form = proactiveFormFrom(undefined);
     expect(proactiveDraft({ ...form, mode: 'hotkey', observerModel: 'cli:claude/haiku' }, backends).problem).toBe('observerModel');
+    expect(
+      proactiveDraft({ ...form, mode: 'hotkey', observerModel: 'ollama/qwen2.5vl:3b', judgeModel: 'cli:claude/haiku' }, backends).problem,
+    ).toBe('judgeModel');
     expect(
       proactiveDraft({ ...form, mode: 'hotkey', observerModel: 'openai/gpt-4.1-mini', allowCloudVision: false }, backends).problem,
     ).toBe('cloudConsent');

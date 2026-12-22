@@ -6689,6 +6689,17 @@ def Laws.proactive_ambient_paused_or_meeting_or_wayland_never_captures(i, m, w, 
     case True{} False{}:
       {==}
 
+def Laws.proactive_ambient_idle_or_asleep_never_captures(p, m, w, ok, ex):
+  match p ok ex:
+    case _ False{} _:
+      {==}
+    case _ True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case False{} True{} False{}:
+      {==}
+
 def Laws.proactive_ambient_meeting_never_captures(p, i, w, ok, ex):
   match p i ok ex:
     case _ _ False{} _:
@@ -6786,6 +6797,73 @@ def Laws.proactive_push_blocked_in_meeting_or_fullscreen(del, cd, fb, gr, fs, rf
     case Proact.DelToast{} False{} False{} False{} True{}:
       {==}
     case Proact.DelToast{} False{} False{} False{} False{}:
+      {==}
+
+def Laws.proactive_push_blocked_in_grace_period(del, cd, fb, fs, mt, rf):
+  match del cd fb:
+    case Proact.DelInbox{} _ _:
+      {==}
+    case Proact.DelNudge{} True{} _:
+      {==}
+    case Proact.DelNudge{} False{} True{}:
+      {==}
+    case Proact.DelNudge{} False{} False{}:
+      {==}
+    case Proact.DelToast{} True{} _:
+      {==}
+    case Proact.DelToast{} False{} True{}:
+      {==}
+    case Proact.DelToast{} False{} False{}:
+      {==}
+
+def Laws.proactive_push_blocked_in_fullscreen(del, cd, fb, gr, mt, rf):
+  match del cd fb gr:
+    case Proact.DelInbox{} _ _ _:
+      {==}
+    case Proact.DelNudge{} True{} _ _:
+      {==}
+    case Proact.DelNudge{} False{} True{} _:
+      {==}
+    case Proact.DelNudge{} False{} False{} True{}:
+      {==}
+    case Proact.DelNudge{} False{} False{} False{}:
+      {==}
+    case Proact.DelToast{} True{} _ _:
+      {==}
+    case Proact.DelToast{} False{} True{} _:
+      {==}
+    case Proact.DelToast{} False{} False{} True{}:
+      {==}
+    case Proact.DelToast{} False{} False{} False{}:
+      {==}
+
+def Laws.proactive_push_blocked_when_relay_focused(del, cd, fb, gr, fs, mt):
+  match del cd fb gr fs mt:
+    case Proact.DelInbox{} _ _ _ _ _:
+      {==}
+    case Proact.DelNudge{} True{} _ _ _ _:
+      {==}
+    case Proact.DelNudge{} False{} True{} _ _ _:
+      {==}
+    case Proact.DelNudge{} False{} False{} True{} _ _:
+      {==}
+    case Proact.DelNudge{} False{} False{} False{} True{} _:
+      {==}
+    case Proact.DelNudge{} False{} False{} False{} False{} True{}:
+      {==}
+    case Proact.DelNudge{} False{} False{} False{} False{} False{}:
+      {==}
+    case Proact.DelToast{} True{} _ _ _ _:
+      {==}
+    case Proact.DelToast{} False{} True{} _ _ _:
+      {==}
+    case Proact.DelToast{} False{} False{} True{} _ _:
+      {==}
+    case Proact.DelToast{} False{} False{} False{} True{} _:
+      {==}
+    case Proact.DelToast{} False{} False{} False{} False{} True{}:
+      {==}
+    case Proact.DelToast{} False{} False{} False{} False{} False{}:
       {==}
 
 def Laws.proactive_cooldown_monotonic_and_capped(s):
