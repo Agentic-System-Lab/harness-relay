@@ -1214,6 +1214,18 @@ const zhTW = {
   labsBadDecisionBackend: '決策模型來源只能是關閉或 SystemOne 決策伺服器（Laya / THX-01 / Jev）。',
   labsDecisionNoUrl: '決策模型需要填寫伺服器網址。',
   labsDecisionBadConfidence: '信心門檻必須介於 0.5 到 0.99 之間。',
+  labsBadProactiveMode: '主動助理的模式只能是關閉、快捷鍵即時觀察，或背景主動觀察。',
+  labsProactiveNoObserverModel: '啟用主動助理需要選一個支援視覺的模型（「來源/模型」），建議使用本機 Ollama 視覺模型。',
+  labsProactiveObserverNoCli: '螢幕觀察模型需要傳送圖片，不能透過 CLI 呼叫：請改選「模型連線」裡的本機或雲端視覺模型。',
+  labsProactiveCloudDisallowed: '已選取雲端模型但尚未勾選允許外送螢幕截圖：請改用本機模型（如 Ollama），或先在實驗室確認允許雲端截圖。',
+  labsProactiveNoDesktop: '螢幕觀察僅在 Harness Relay 桌面版可用；網頁或無桌面環境仍可使用既有的「探索建議」。',
+  labsProactiveWayland: 'Linux Wayland 桌面不支援靜默背景擷取（每次擷取會彈出系統選取視窗）；請改用快捷鍵模式或 X11。',
+  labsProactivePermissionDenied: '系統尚未允許擷取螢幕：請到「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」允許 Harness Relay。',
+  labsProactiveItemMissing: '找不到這則主動建議，可能已過期或被移除。',
+  labsProactiveCannotCapture: '目前無法主動擷取螢幕：請先在「設定 → 進階 → 實驗室 → 主動助理」開啟並確認桌面版正在執行。',
+  labsProactiveOpeningNote: (title: string, evidence: string) => `主動助理從螢幕觀察到的任務：「${title}」\n觀察依據：${evidence}`,
+  labsProactiveWorktreeNote: '這段對話在獨立工作樹（worktree）進行修改，敏感操作需先由你確認；滿意後再點「套用到資料夾」。',
+  labsProactiveReadOnlyNote: '這段對話以唯讀模式執行，不會更改本機檔案。',
   limitUnknown: (key: string) => `不支援的執行上限設定：${key}。`,
   limitInvalid: (env: string, min: number, max: number) => `${env} 必須是 ${min} 到 ${max} 之間的整數。`,
   limitJobsPerChatExceedsRunning: (perChat: number, running: number) =>
@@ -3225,6 +3237,27 @@ const en: ServerMessages = {
   labsBadDecisionBackend: 'Decision model backend must be off or a SystemOne decision server (Laya / THX-01 / Jev).',
   labsDecisionNoUrl: 'A SystemOne decision model needs a server URL.',
   labsDecisionBadConfidence: 'Confidence threshold must be between 0.5 and 0.99.',
+  labsBadProactiveMode: 'Proactive assistant mode must be off, hotkey-only, or ambient.',
+  labsProactiveNoObserverModel:
+    'Proactive assistant needs a vision-capable model ("backend/model"); a local Ollama vision model is recommended.',
+  labsProactiveObserverNoCli:
+    'Screen observation sends images and cannot run through a CLI: pick a local or cloud vision model under Model connections instead.',
+  labsProactiveCloudDisallowed:
+    'Cloud vision endpoint selected without consent: choose a local model (such as Ollama) or confirm cloud screenshot sharing in Labs.',
+  labsProactiveNoDesktop:
+    'Screen observation requires the Harness Relay desktop app; non-visual Suggestions to explore remain available everywhere.',
+  labsProactiveWayland:
+    'Linux Wayland does not allow silent background screen capture (each grab opens the system portal picker); use hotkey mode or X11.',
+  labsProactivePermissionDenied:
+    'Screen recording permission is not granted: allow Harness Relay in System Settings → Privacy & Security → Screen & System Audio Recording.',
+  labsProactiveItemMissing: 'That proactive suggestion is no longer available.',
+  labsProactiveCannotCapture:
+    'Cannot capture the screen right now: enable Proactive assistant in Settings → Advanced → Labs while running the desktop app.',
+  labsProactiveOpeningNote: (title: string, evidence: string) =>
+    `Proactive assistant spotted this task on screen: "${title}"\nEvidence: ${evidence}`,
+  labsProactiveWorktreeNote:
+    'This chat runs in an isolated git worktree with approval prompts for sensitive actions; use Apply to folder when satisfied.',
+  labsProactiveReadOnlyNote: 'This chat runs in read-only mode and will not modify files.',
   limitUnknown: (key) => `Unknown runtime limit: ${key}.`,
   limitInvalid: (env, min, max) => `${env} must be a whole number from ${min} to ${max}.`,
   limitJobsPerChatExceedsRunning: (perChat, running) =>

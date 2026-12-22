@@ -19,6 +19,8 @@ import {
   DECISION_GATES,
   DECISION_MODEL_PRESETS,
   DEFAULT_DECISION_CONFIDENCE,
+  PROACTIVE_DELIVERIES,
+  PROACTIVE_MODES,
   ENDPOINT_ID_RE,
   GROUP_LIMITS,
   LAB_MODES,
@@ -80,6 +82,9 @@ import {
   type ModelEndpointUpdate,
   type Mode,
   type Permission,
+  type ProactiveDelivery,
+  type ProactiveMode,
+  type ProactiveSettings,
   type Provider,
   type RecommendationApplyRequest,
   type RecommendationDisableRequest,
@@ -111,6 +116,7 @@ import {
 import { filePattern, mailFolder, parseTime, repoName, sameTriggers, validBranch, validRepo, validTimeZone } from '../shared/schedule';
 import { CONFIG } from './config';
 import { MAX_PASS_ENV, passEnvList } from './agentEnv';
+import { DEFAULT_PROACTIVE_SETTINGS, PROACTIVE_LIMITS } from '../shared/proactive';
 import { HttpError } from './errors';
 import { isOtherGroupName, t } from './i18n';
 import { apiPort } from './ports';
@@ -385,6 +391,91 @@ export function validDecisionModel(input: unknown): DecisionModelSettings | unde
   };
 }
 
+export function validProactive(
+  input: unknown,
+  configured: readonly string[],
+  hasAccount: (p: Provider, account: string) => boolean = () => false,
+): ProactiveSettings | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (typeof input !== 'object') bad(t().labsBadProactiveMode);
+  const p = input as Partial<ProactiveSettings>;
+  const mode = p.mode ?? 'off';
+  if (!(PROACTIVE_MODES as readonly unknown[]).includes(mode)) bad(t().labsBadProactiveMode);
+  const delivery: ProactiveDelivery =
+    p.delivery !== undefined && (PROACTIVE_DELIVERIES as readonly unknown[]).includes(p.delivery)
+      ? p.delivery
+      : DEFAULT_PROACTIVE_SETTINGS.delivery;
+
+  const clampInt = (v: unknown, def: number, min: number, max: number) => {
+    if (v === undefined || v === null) return def;
+    if (typeof v !== 'number' || !Number.isFinite(v)) return def;
+    return Math.max(min, Math.min(max, Math.round(v)));
+  };
+
+  const intervalSec = clampInt(p.intervalSec, DEFAULT_PROACTIVE_SETTINGS.intervalSec, 15, 300);
+  const idleTimeoutSec = clampInt(p.idleTimeoutSec, DEFAULT_PROACTIVE_SETTINGS.idleTimeoutSec, 60, 1800);
+  const cooldownSec = clampInt(p.cooldownSec, DEFAULT_PROACTIVE_SETTINGS.cooldownSec, 60, PROACTIVE_LIMITS.maxCooldownSec);
+  const rawHotkey = typeof p.hotkey === 'string' ? p.hotkey.trim() : '';
+  const hotkey = rawHotkey && rawHotkey.length <= 64 ? rawHotkey : DEFAULT_PROACTIVE_SETTINGS.hotkey;
+
+  const excludedApps = Array.isArray(p.excludedApps)
+    ? [
+        ...new Set(
+          p.excludedApps
+            .filter((x): x is string => typeof x === 'string')
+            .map((x) => x.trim().slice(0, PROACTIVE_LIMITS.excludedAppChars))
+            .filter(Boolean),
+        ),
+      ].slice(0, PROACTIVE_LIMITS.excludedAppsMax)
+    : [];
+
+  const allowCloudVision = Boolean(p.allowCloudVision);
+  const useDecisionModel = p.useDecisionModel !== false;
+  const batterySaver = p.batterySaver !== false;
+
+  const observerModel = typeof p.observerModel === 'string' ? p.observerModel.trim() : '';
+  const judgeModel = typeof p.judgeModel === 'string' ? p.judgeModel.trim() : '';
+
+  if (observerModel) {
+    if (observerModel.length > 300) bad(t().labsBadModel(observerModel.slice(0, 40)));
+    // Observer sends multimodal screenshots; `cli:*` has no image pathway and is forbidden.
+    if (parseCliSubModel(observerModel)) bad(t().labsProactiveObserverNoCli);
+    const parsed = parseBackendModel(observerModel);
+    if (!parsed) bad(t().labsBadModel(observerModel));
+    if (!configured.includes(parsed.backend)) bad(t().labsNoConnection(parsed.backend));
+  } else if (mode !== 'off') {
+    bad(t().labsProactiveNoObserverModel);
+  }
+
+  if (judgeModel) {
+    if (judgeModel.length > 300) bad(t().labsBadModel(judgeModel.slice(0, 40)));
+    const cli = parseCliSubModel(judgeModel);
+    if (cli) {
+      if (!hasAccount(cli.provider, cli.account)) bad(t().labsNoCliAccount(PROVIDER_LABEL[cli.provider], cli.account));
+      if (cli.model && parseBackendModel(cli.model)) bad(t().labsCliConnectionModel(PROVIDER_LABEL[cli.provider], cli.model));
+    } else {
+      const parsed = parseBackendModel(judgeModel);
+      if (!parsed) bad(t().labsBadModel(judgeModel));
+      if (!configured.includes(parsed.backend)) bad(t().labsNoConnection(parsed.backend));
+    }
+  }
+
+  return {
+    mode: mode as ProactiveMode,
+    ...(observerModel ? { observerModel } : {}),
+    ...(judgeModel ? { judgeModel } : {}),
+    delivery,
+    intervalSec,
+    idleTimeoutSec,
+    cooldownSec,
+    hotkey,
+    excludedApps,
+    allowCloudVision,
+    useDecisionModel,
+    batterySaver,
+  };
+}
+
 export function validLabs(
   input: unknown,
   configured: readonly string[],
@@ -393,8 +484,13 @@ export function validLabs(
   const l = (input ?? {}) as Partial<LabSettings>;
   if (!(LAB_MODES as readonly unknown[]).includes(l.mode)) bad(t().labsBadMode);
   const decision = validDecisionModel(l.decision);
-  const withDecision = (base: LabSettings): LabSettings => (decision ? { ...base, decision } : base);
-  if (l.mode !== 'rlm') return withDecision({ mode: l.mode as LabSettings['mode'] });
+  const proactive = validProactive(l.proactive, configured, hasAccount);
+  const withExtras = (base: LabSettings): LabSettings => ({
+    ...base,
+    ...(decision ? { decision } : {}),
+    ...(proactive ? { proactive } : {}),
+  });
+  if (l.mode !== 'rlm') return withExtras({ mode: l.mode as LabSettings['mode'] });
   const id = typeof l.rlmModel === 'string' ? l.rlmModel.trim() : '';
   if (!id) bad(t().labsNoModel);
   if (id.length > 300) bad(t().labsBadModel(id.slice(0, 40)));
@@ -403,12 +499,12 @@ export function validLabs(
     if (!hasAccount(cli.provider, cli.account)) bad(t().labsNoCliAccount(PROVIDER_LABEL[cli.provider], cli.account));
     // A model of the user's own endpoints or API keys would go to the CLI's maker: asked on its connection instead.
     if (cli.model && parseBackendModel(cli.model)) bad(t().labsCliConnectionModel(PROVIDER_LABEL[cli.provider], cli.model));
-    return withDecision({ mode: 'rlm', rlmModel: cliSubModelId(cli) });
+    return withExtras({ mode: 'rlm', rlmModel: cliSubModelId(cli) });
   }
   const parsed = parseBackendModel(id);
   if (!parsed) bad(t().labsBadModel(id));
   if (!configured.includes(parsed.backend)) bad(t().labsNoConnection(parsed.backend));
-  return withDecision({ mode: 'rlm', rlmModel: id });
+  return withExtras({ mode: 'rlm', rlmModel: id });
 }
 
 /** An account's name: a string of up to `MAX_ACCOUNT_LABEL` characters, with no line breaks. */

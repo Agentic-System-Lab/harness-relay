@@ -167,6 +167,10 @@ const slot = (p: Provider, account = '') => `${p}\0${account}`;
 export class ProviderService {
   /** A CLI's in-flight probe is shared; completed answers expire twenty seconds after finishing. */
   private cache = new Map<Provider, { expires: number; status: Promise<ProviderStatus> }>();
+  /** Latest settled status per provider, read synchronously with zero CLI spawning (`peekStatuses()`). */
+  private lastStatus = new Map<Provider, ProviderStatus>();
+  /** Latest settled usage per account (`slot`), read synchronously with zero CLI spawning (`peekUsage()`). */
+  private lastUsage = new Map<string, AccountUsage>();
   /** The last `checkedAt` given: each check's is later, even if the clock is set back. */
   private lastCheckedAt = 0;
   /** Sign-ins running or finished, by account (`slot`). */
@@ -231,13 +235,28 @@ export class ProviderService {
   invalidate(p?: Provider): void {
     if (p) {
       this.cache.delete(p);
+      this.lastStatus.delete(p);
       for (const key of this.modelCache.keys()) if (key.startsWith(slot(p))) this.modelCache.delete(key);
       for (const key of [...this.usageCache.keys()]) if (key.startsWith(slot(p))) this.dropUsage(key);
+      for (const key of [...this.lastUsage.keys()]) if (key.startsWith(slot(p))) this.lastUsage.delete(key);
     } else {
       this.cache.clear();
+      this.lastStatus.clear();
       this.modelCache.clear();
       for (const key of [...this.usageCache.keys()]) this.dropUsage(key);
+      this.lastUsage.clear();
     }
+  }
+
+  /** Zero-spawn read of cached provider statuses settled so far (never starts a CLI). */
+  peekStatuses(): ProviderStatus[] {
+    return [...this.lastStatus.values()];
+  }
+
+  /** Zero-spawn read of cached plan usage for `(p, account)`, or `undefined` on miss. */
+  peekUsage(p: Provider, account = ''): AccountUsage | undefined {
+    const id = this.settings.resolveAccount(p, account);
+    return this.lastUsage.get(slot(p, id));
   }
 
   /** Forgets an account's usage (`slot`), stopping its ask if it is under way. */
@@ -260,6 +279,12 @@ export class ProviderService {
     if (entry && (!entry.done || (!refresh && Date.now() - entry.at < USAGE_TTL_MS))) return entry.usage;
     const stop = new AbortController();
     const fresh = { at: Date.now(), done: false, stop, usage: this.askAccountUsage(p, id, stop.signal) };
+    void fresh.usage.then(
+      (u) => {
+        if (this.usageCache.get(key) === fresh) this.lastUsage.set(key, u);
+      },
+      () => undefined,
+    );
     void fresh.usage.finally(() => (fresh.done = true));
     this.usageCache.set(key, fresh);
     return fresh.usage;
@@ -327,6 +352,7 @@ export class ProviderService {
       (status) => {
         // A refresh or account change replaced this entry. Its original callers still get their answer.
         if (this.cache.get(p) !== entry) return;
+        this.lastStatus.set(p, status);
         entry.expires = Date.now() + 20_000;
         if (!status.installed) return;
         // Signed in as someone else (in a terminal, say), or on another key: its plan's usage is asked again.

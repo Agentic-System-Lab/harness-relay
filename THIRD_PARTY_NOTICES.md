@@ -127,3 +127,13 @@ Harness Relay bundles offline declarative Markdown skills (`src/server/recommend
 - **Skill adapted**:
   - `skills/fw-core/SKILL.md` → `embedded-firmware-bringup`
 - **Modifications**: Flattened into single-file MCU- and CLI-agnostic Markdown, stripped external links and client-specific hooks, added explicit hardware flashing/eFuse confirmation guardrails, and appended Harness Relay safety rules.
+
+---
+
+## 9. collaborative-agents/coco (Apache License 2.0)
+
+- **Repository**: https://github.com/collaborative-agents/coco
+- **License**: Apache License, Version 2.0 (root `LICENSE`)
+- **Concepts adapted**:
+  - Observer → Judge → Instant Suggestion proactive workflow and short-lived `SupportFeedback` anti-nagging suppression (`src/shared/proactive.ts`, `src/server/proactive.ts`)
+- **Modifications**: Re-implemented natively in TypeScript and Electron with zero Python dependencies and zero keystroke logging; extended with a three-tier sensing cascade (MSE diff & idle/meeting/window exclusion, optional SystemOne Tier 1 pre-filter, local Ollama vision presets), Horvitz utility calibration, live-capability delegation into isolated git worktrees, and Bend 2 formal verification (`bend/proactive.bend`).

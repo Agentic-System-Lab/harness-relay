@@ -70,6 +70,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Secrets and fixed commands](#secrets-and-fixed-commands) | [`handoffs.spec.ts`](specs/handoffs.spec.ts) | 16 | [User guide → Secrets and fixed commands](../docs/user-guide.md#secrets-and-fixed-commands), [Architecture → Secrets and fixed commands](../docs/architecture.md#secrets-and-fixed-commands) |
 | [Long-term memory](#long-term-memory) | [`memory.spec.ts`](specs/memory.spec.ts) | 5 | [User guide → Long-term memory](../docs/user-guide.md#long-term-memory), [Architecture → Long-term memory](../docs/architecture.md#long-term-memory) |
 | [Suggestions to explore](#suggestions-to-explore) | [`suggestions.spec.ts`](specs/suggestions.spec.ts) | 4 | [User guide → Suggestions to explore](../docs/user-guide.md#suggestions-to-explore), [Architecture → Suggestions to explore](../docs/architecture.md#suggestions-to-explore) |
+| [Labs Proactive assistant](#labs-proactive-assistant) | [`labs-proactive.spec.ts`](specs/labs-proactive.spec.ts) | 2 | [User guide → Labs](../docs/user-guide.md), [Architecture → Labs](../docs/architecture.md) |
 | [Available apps in drafts](#available-apps-in-drafts) | [`draft-apps.spec.ts`](specs/draft-apps.spec.ts) | 8 | [User guide → Common apps](../docs/user-guide.md#common-apps) |
 | [App setup and confirmations](#app-setup-and-confirmations) | [`app-confirmation.spec.ts`](specs/app-confirmation.spec.ts) | 12 | [User guide → Common apps](../docs/user-guide.md#common-apps) |
 | [App access through a chat](#app-access-through-a-chat) | [`app-lifecycle.spec.ts`](specs/app-lifecycle.spec.ts) | 7 | [User guide → Common apps](../docs/user-guide.md#common-apps) |
@@ -592,6 +593,10 @@ Against stand-ins for Render's and Neon's APIs on this computer (`support/cloud.
 ## Suggestions to explore
 
 [`suggestions.spec.ts`](specs/suggestions.spec.ts): topics the lead agent finds in the user's chats (and, when opted in via `outside`, their own sessions with the CLIs outside Harness Relay, under the test server's own home: none but those a test writes) for them to explore, the lead member's (**Settings → Members → Lead member → Suggestions to explore**), on by default. The test servers start with it off (`RELAY_SUGGESTIONS=off`, `support/relay.ts`), so that no pass looks through a test's chats by itself; the first test starts its server with it on, as a new install has it. The fake lead agent suggests one topic for each chat or outside session it is given, from the first message of the user's in it (*More on “…”*, *Outside: “…”*), and none it was told the user answered or that still waits (`suggestReply` in `fake-cli/lib/plan.cjs`).
+
+### Labs Proactive assistant
+
+[`labs-proactive.spec.ts`](specs/labs-proactive.spec.ts): Settings → Advanced → Labs → Proactive assistant: off by default, expanding the collapsible row, enforcing explicit cloud screenshot consent before saving a cloud vision model while saving a local Ollama vision model cleanly across reloads, and checking zero horizontal overflow plus ≥ 44px touch targets across 1280px, 768px, 390px, and 320px viewports in both English and 繁體中文.
 
 | Scenario | CLI | What it checks |
 | --- | --- | --- |

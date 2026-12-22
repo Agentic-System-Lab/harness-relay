@@ -490,7 +490,10 @@ function RelayApp() {
   const newestSuggestion = inbox.suggestions?.newest;
   const adjustmentNoticeKey = inbox.projectAdjustments?.map((a) => a.id).join(',') ?? '';
   useEffect(() => {
-    if (loaded) alerts.heardSuggestions(inboxNow.current.suggestions);
+    if (loaded) {
+      alerts.heardSuggestions(inboxNow.current.suggestions);
+      alerts.heardProactive(inboxNow.current.proactive);
+    }
   }, [loaded, newestSuggestion, alerts]);
   useEffect(() => {
     if (loaded) alerts.heardProjectAdjustments(inboxNow.current.projectAdjustments);

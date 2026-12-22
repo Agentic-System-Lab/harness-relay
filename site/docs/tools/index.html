@@ -374,6 +374,7 @@
                       <li><a href="#labs" aria-label="Labs: experimental features overview">Overview</a></li>
                       <li><a href="#labs-tools">How members use Harness Relay's tools</a></li>
                       <li><a href="#labs-decision">Decision model (fast routing &amp; triage)</a></li>
+                      <li><a href="#labs-proactive">Proactive assistant (local-first screen help)</a></li>
                     </ol>
                   </details>
                 </li>
@@ -936,8 +937,9 @@
             <h2 id="labs-title">Labs: experimental features</h2>
             <p>
               <b>Settings → Advanced → Labs</b> holds features that are still experimental, each off until you
-              turn it on: <a href="#labs-tools">how members use Harness Relay's tools</a> (CodeAct or RLM, one at a time) and
-              an optional <a href="#labs-decision">decision model</a> for fast routing and triage.
+              turn it on: <a href="#labs-tools">how members use Harness Relay's tools</a> (CodeAct or RLM, one at a time),
+              an optional <a href="#labs-decision">decision model</a> for fast routing and triage, and a local-first
+              <a href="#labs-proactive">proactive assistant</a> for visual hotkey help and ambient screen observation.
             </p>
             <p>
               Long-term memory and suggestions to explore were here before. They are the lead member's now, on by default: see
@@ -1042,11 +1044,29 @@
               <li><b>Sidebar auto-grouping</b>: sorts new conversations into your sidebar groups (chat titles still use the lead agent).</li>
               <li><b>Lead review pre-filter</b>: skips heavy lead reviews on simple, no-edit, no-risk replies (never skips when files changed or team checks failed).</li>
               <li><b>Multi-agent round convergence</b>: stops round 2+ early once the team has converged (round 1 always runs in full).</li>
+              <li><b>Proactive screen triage &amp; judge pre-filter</b>: when <a href="#labs-proactive">Proactive assistant</a> is on, skips vision or text Judge calls on trivial screen changes or smooth progress.</li>
             </ul>
             <p>
               Every decision gate that runs during a question (except background sidebar grouping) is also listed in
               <a href="../first-chat/#question-usage"><b>Question usage</b></a> below the question, showing its
               probability, whether it passed or missed, its decision when passed, and the configured threshold.
+            </p>
+          </section>
+
+          <section id="labs-proactive" aria-labelledby="labs-proactive-title">
+            <h2 id="labs-proactive-title">Proactive assistant (local-first screen help)</h2>
+            <p>
+              In <b>Settings → Advanced → Labs → Proactive assistant</b>, you can enable on-demand hotkey screen analysis
+              (<code>Cmd/Ctrl+Shift+Space</code>) or low-noise ambient observation inside the Harness Relay desktop app.
+              Off by default, zero Python required, zero keystroke logging, and screenshots stay strictly in memory (never written to disk).
+            </p>
+            <ul>
+              <li><b>Three-tier sensing cascade</b>: Tier 0 skips unchanged frames (pixel MSE diff), idle/sleep states, active meeting recordings, Harness Relay's own windows, and sensitive apps (password managers, incognito windows, plus your custom exclude list); Tier 1 optionally runs the 30ms local SystemOne decision model to skip trivial changes; Tier 2 calls a vision model (local Ollama presets such as <code>qwen2.5vl:3b</code> or <code>gemma4:e4b</code> recommended; cloud endpoints require explicit consent).</li>
+              <li><b>Horvitz anti-nagging &amp; zero-annotation calibration</b>: suppresses repeats for 30 minutes after dismissals with exponential cooldown backoff, defers pushes during active typing to natural pauses, and learns per-app acceptance weights from implicit reactions (copy, delegate, quick dismiss, or ignoring), with optional background digest into <b>pending</b> long-term memory notes for your review.</li>
+              <li><b>Live-capability delegation</b>: instead of guessing external tools, delegate suggestions inspect your cached installed CLIs, MCP servers, skills, subscription quotas, and known folders, launching either <b>Read-only</b> or an <b>isolated git worktree with approval prompts</b> (never auto-approving untrusted screen prompts or writing to your live folder).</li>
+            </ul>
+            <p>
+              <b>Platform notes:</b> requires the desktop app. On macOS, grant <b>Screen &amp; System Audio Recording</b> in System Settings (ad-hoc signed builds require re-granting after updates). On Linux Wayland, silent background ambient capture is disabled because the portal picker opens on each grab; use Hotkey mode or X11.
             </p>
           </section>
 

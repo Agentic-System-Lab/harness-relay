@@ -1,3 +1,4 @@
+import { defaultProactiveSettings } from '../shared/proactive';
 import { addWindowsGitToPath } from './gitProcess';
 import { addRecommendedClisToPath } from './recommendedCliInstall';
 import { randomBytes } from 'node:crypto';
@@ -15,6 +16,8 @@ import {
   type DecisionModelView,
   LAB_MODES,
   type LabSettings,
+  PROACTIVE_MODES,
+  type ProactiveSettings,
   type LimitSource,
   type LimitsSettingsView,
   SERVER_LIMIT_KEYS,
@@ -1350,16 +1353,46 @@ export class SettingsStore {
           return decisionKey ? { ...rest, apiKey: decisionKey } : rest;
         })()
       : undefined;
+    const proactive =
+      saved?.proactive && (PROACTIVE_MODES as readonly unknown[]).includes(saved.proactive.mode)
+        ? { ...defaultProactiveSettings(), ...saved.proactive }
+        : undefined;
     if (saved && (LAB_MODES as readonly unknown[]).includes(saved.mode) && (saved.mode !== 'rlm' || typeof saved.rlmModel === 'string'))
       return {
         mode: saved.mode!,
         ...(saved.mode === 'rlm' ? { rlmModel: saved.rlmModel } : {}),
         ...(decision ? { decision } : {}),
+        ...(proactive ? { proactive } : {}),
         source: 'saved',
       };
-    if (env.rlmModel) return { mode: 'rlm', rlmModel: env.rlmModel, ...(decision ? { decision } : {}), source: 'env' };
-    if (env.runCode) return { mode: 'code', ...(decision ? { decision } : {}), source: 'env' };
-    return { mode: 'off', ...(decision ? { decision } : {}), source: 'default' };
+    if (env.rlmModel)
+      return { mode: 'rlm', rlmModel: env.rlmModel, ...(decision ? { decision } : {}), ...(proactive ? { proactive } : {}), source: 'env' };
+    if (env.runCode) return { mode: 'code', ...(decision ? { decision } : {}), ...(proactive ? { proactive } : {}), source: 'env' };
+    return { mode: 'off', ...(decision ? { decision } : {}), ...(proactive ? { proactive } : {}), source: 'default' };
+  }
+
+  /** Proactive assistant settings as saved in Labs, or default (`mode: 'off'`) when unset. */
+  proactive(): ProactiveSettings {
+    return this.labs().proactive ?? defaultProactiveSettings();
+  }
+
+  /** Updates only the Labs proactive settings without clobbering `mode` or `decision`. */
+  setProactive(next: ProactiveSettings): void {
+    const raw = parseJson(this.appSetting('labs') ?? 'null') as Partial<LabSettings> | null;
+    const prevDecision = this.labs().decision;
+    const storedDecision = prevDecision ? this.resolveDecisionForSave(prevDecision, prevDecision) : undefined;
+    const base =
+      raw && (LAB_MODES as readonly unknown[]).includes(raw.mode)
+        ? { mode: raw.mode, ...(raw.mode === 'rlm' && raw.rlmModel ? { rlmModel: raw.rlmModel } : {}) }
+        : {};
+    this.saveAppSetting(
+      'labs',
+      JSON.stringify({
+        ...base,
+        ...(storedDecision ? { decision: storedDecision } : {}),
+        proactive: next,
+      }),
+    );
   }
 
   /** Decision model settings as saved in Labs, or undefined when off / unset. */
@@ -1376,33 +1409,44 @@ export class SettingsStore {
     return apiKey ? { ...rest, apiKeyMasked: maskSecret(apiKey) } : rest;
   }
 
-  /** Updates only the Labs decision model settings without clobbering a `mode` inherited from env. */
+  /** Updates only the Labs decision model settings without clobbering a `mode` inherited from env or `proactive`. */
   setDecision(next: DecisionModelSettings): void {
     const raw = parseJson(this.appSetting('labs') ?? 'null') as Partial<LabSettings> | null;
     const prev = this.labs().decision;
+    const prevProactive = this.labs().proactive;
     const storedDecision = this.resolveDecisionForSave(next, prev);
     const base =
       raw && (LAB_MODES as readonly unknown[]).includes(raw.mode)
         ? { mode: raw.mode, ...(raw.mode === 'rlm' && raw.rlmModel ? { rlmModel: raw.rlmModel } : {}) }
         : {};
-    this.saveAppSetting('labs', JSON.stringify({ ...base, decision: storedDecision }));
+    this.saveAppSetting(
+      'labs',
+      JSON.stringify({
+        ...base,
+        decision: storedDecision,
+        ...(prevProactive ? { proactive: prevProactive } : {}),
+      }),
+    );
   }
 
   /** Keeps Settings → Advanced → Labs' mode (validated by the caller: `validLabs()`), over the environment's from now on. */
   setLabs(labs: LabSettings): void {
     const prev = this.labs().decision;
+    const prevProactive = this.labs().proactive;
     const storedDecision =
       labs.decision !== undefined
         ? this.resolveDecisionForSave(labs.decision, prev)
         : prev
           ? this.resolveDecisionForSave(prev, prev)
           : undefined;
+    const storedProactive = labs.proactive !== undefined ? labs.proactive : prevProactive;
     this.saveAppSetting(
       'labs',
       JSON.stringify({
         mode: labs.mode,
         ...(labs.mode === 'rlm' ? { rlmModel: labs.rlmModel } : {}),
         ...(storedDecision ? { decision: storedDecision } : {}),
+        ...(storedProactive ? { proactive: storedProactive } : {}),
       }),
     );
   }

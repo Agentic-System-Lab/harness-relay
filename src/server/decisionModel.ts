@@ -666,3 +666,105 @@ export async function decideRoundContinue(
   if (!isConfident(ans, threshold)) return undefined;
   return ans.value === 'converged' ? 'stop' : 'continue';
 }
+
+// --- Gate 6: Labs Proactive Tier-1 VLM Pre-Filter (`proactiveTriage`) -----------------------
+
+export interface ProactiveTriageInput {
+  appCategory: string;
+  windowTitle?: string;
+  mseDiff: number;
+  lastTask?: string;
+  lastStatus?: string;
+  recentDismissals: readonly string[];
+}
+
+/**
+ * Fast ~30ms SystemOne pre-filter before calling the heavier Observer VLM.
+ * Returns `'skip'` only on high-confidence `no`; `'observe'` or `undefined` (abstain/uncertain)
+ * lets the frame proceed to Tier 2 VLM so important moments are not dropped.
+ */
+export async function decideProactiveTriage(
+  cfg: DecisionModelSettings | undefined,
+  input: ProactiveTriageInput,
+  signal?: AbortSignal,
+  deps: DecisionDeps = defaultDeps,
+): Promise<'skip' | 'observe' | undefined> {
+  if (!decisionGateEnabled(cfg, 'proactiveTriage')) return undefined;
+  const dismissals = input.recentDismissals.length ? input.recentDismissals.map((d) => `- ${shorten(d, 160)}`).join('\n') : '(none)';
+  const state = [
+    `Active app category: ${input.appCategory}`,
+    `Window title: ${shorten(input.windowTitle || '(unknown)', 120)}`,
+    `Screen pixel change (MSE 0..1): ${input.mseDiff.toFixed(4)}`,
+    `Previous observed task: ${shorten(input.lastTask || '(none)', 200)} (status: ${input.lastStatus || 'unknown'})`,
+    `Recent dismissed suggestions:\n${dismissals}`,
+  ].join('\n');
+  const res = await askDecision(
+    cfg,
+    state,
+    {
+      worthObserving: {
+        type: 'yes_no',
+        instructions:
+          'Is this screen change likely to represent a new task, meaningful progress change, or a struggle/delegation opportunity worth inspecting with a vision model?',
+        criteria: {
+          yes: 'Meaningful task shift, error/docs lookup, new document/form/code context, or substantial screen change.',
+          no: 'Trivial UI noise, unchanged reading/scrolling on an already-observed task, or repeating an activity the user just dismissed.',
+        },
+      },
+    },
+    signal,
+    deps,
+  );
+  const ans = res?.answers.worthObserving;
+  if (!isConfident(ans, minConfidenceOf(cfg))) return undefined;
+  return ans.value === false ? 'skip' : 'observe';
+}
+
+// --- Gate 7: Labs Proactive Tier-1 Judge Pre-Filter (`proactiveIntervene`) ------------------
+
+export interface ProactiveInterveneInput {
+  recentObservations: readonly { status: string; task: string; intent: string; pattern: string }[];
+  recentDismissals: readonly string[];
+}
+
+/**
+ * Fast ~30ms SystemOne pre-filter before calling the text Judge LLM.
+ * Returns `'quiet'` on high-confidence `no` (saving a full Judge LLM call), `'intervene'` on
+ * high-confidence `yes`, or `undefined` to escalate to the full text Judge LLM.
+ */
+export async function decideProactiveIntervene(
+  cfg: DecisionModelSettings | undefined,
+  input: ProactiveInterveneInput,
+  signal?: AbortSignal,
+  deps: DecisionDeps = defaultDeps,
+): Promise<'quiet' | 'intervene' | undefined> {
+  if (!decisionGateEnabled(cfg, 'proactiveIntervene') || !input.recentObservations.length) return undefined;
+  const obs = input.recentObservations
+    .slice(-4)
+    .map(
+      (o, i) =>
+        `${i + 1}. [${o.status}] task=${shorten(o.task, 120)} | intent=${shorten(o.intent, 120)} | signal=${shorten(o.pattern, 160)}`,
+    )
+    .join('\n');
+  const dismissals = input.recentDismissals.length ? input.recentDismissals.map((d) => `- ${shorten(d, 160)}`).join('\n') : '(none)';
+  const state = `Recent screen observations (oldest to newest):\n${obs}\n\nRecent user dismissals:\n${dismissals}`;
+  const res = await askDecision(
+    cfg,
+    state,
+    {
+      shouldIntervene: {
+        type: 'yes_no',
+        instructions: 'Should a proactive assistant step in right now with a ready-to-use suggestion or delegation offer, without nagging?',
+        criteria: {
+          yes: 'Clear repeated struggle, concrete human mistake, or sustained manual/repetitive task an AI could take over, not recently dismissed.',
+          no: 'User is making smooth progress, status is ambiguous, or the opportunity resembles a recently dismissed suggestion.',
+        },
+      },
+    },
+    signal,
+    deps,
+  );
+  const ans = res?.answers.shouldIntervene;
+  if (!isConfident(ans, minConfidenceOf(cfg))) return undefined;
+  return ans.value === false ? 'quiet' : 'intervene';
+}

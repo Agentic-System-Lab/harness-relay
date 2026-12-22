@@ -1,3 +1,4 @@
+import { PROACTIVE_LIMITS } from '../shared/proactive';
 import type { DesktopToServer, DesktopUpdate, ServerToDesktop } from '../shared/types';
 
 /**
@@ -31,19 +32,32 @@ export function stdioParentPort(input: NodeJS.ReadableStream, write: (line: stri
     for (const listener of listeners) listener({ data });
   };
   let rest = '';
+  let droppingLongLine = false;
   input.setEncoding?.('utf8');
   input.on('data', (chunk: string | Buffer) => {
-    rest += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    const piece = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    if (droppingLongLine) {
+      const nl = piece.indexOf('\n');
+      if (nl < 0) return;
+      droppingLongLine = false;
+      rest = piece.slice(nl + 1);
+    } else {
+      rest += piece;
+    }
     let at: number;
     while ((at = rest.indexOf('\n')) >= 0) {
       const line = rest.slice(0, at).trim();
       rest = rest.slice(at + 1);
-      if (!line) continue;
+      if (!line || Buffer.byteLength(line, 'utf8') > PROACTIVE_LIMITS.stdioMaxLineBytes) continue;
       try {
         deliver(JSON.parse(line));
       } catch {
         // Not a message: nothing the app sends.
       }
+    }
+    if (Buffer.byteLength(rest, 'utf8') > PROACTIVE_LIMITS.stdioMaxLineBytes) {
+      rest = '';
+      droppingLongLine = true;
     }
   });
   let ended = false;
@@ -78,6 +92,12 @@ export interface DesktopParent {
   onBusy(fn: () => number): void;
   /** Told what the app says of its updates, each time that changes. */
   onUpdate(fn: (update: DesktopUpdate) => void): void;
+  /** Receives ephemeral screen frames from the desktop host (Labs Proactive). */
+  onProactiveFrame(fn: (frame: Extract<DesktopToServer, { type: 'proactive-frame' }>) => void): void;
+  /** Receives desktop host sensing state updates (idle, sleep, permission, wayland). */
+  onProactiveHostState(fn: (state: Extract<DesktopToServer, { type: 'proactive-host-state' }>) => void): void;
+  /** Receives tray or floating-toast user actions from the desktop host. */
+  onProactiveUserAction(fn: (action: Extract<DesktopToServer, { type: 'proactive-user-action' }>) => void): void;
   /**
    * In WSL (`RELAY_PARENT=stdio`), which has no folder dialog: the app opens Windows' own and answers
    * with the folders chosen, as paths the server reads (none when cancelled, or when `signal` ends the
@@ -143,6 +163,26 @@ export function desktopParent(
       port.on('message', (event) => {
         const message = event?.data as DesktopToServer | undefined;
         if (message?.type === 'update' && message.update && typeof message.update === 'object') fn(message.update);
+      });
+    },
+    onProactiveFrame(fn) {
+      port.on('message', (event) => {
+        const message = event?.data as DesktopToServer | undefined;
+        if (message?.type === 'proactive-frame' && typeof message.frameId === 'string' && typeof message.dataBase64 === 'string') {
+          fn(message);
+        }
+      });
+    },
+    onProactiveHostState(fn) {
+      port.on('message', (event) => {
+        const message = event?.data as DesktopToServer | undefined;
+        if (message?.type === 'proactive-host-state' && typeof message.state === 'string') fn(message);
+      });
+    },
+    onProactiveUserAction(fn) {
+      port.on('message', (event) => {
+        const message = event?.data as DesktopToServer | undefined;
+        if (message?.type === 'proactive-user-action' && typeof message.action === 'string') fn(message);
       });
     },
     ...(stdio

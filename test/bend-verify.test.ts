@@ -166,6 +166,14 @@ import { Hub } from '../src/server/hub';
 import { ACCOUNT_DROPPED_ENV, AGENT_HOME_ENV, CREDENTIAL_ENV, SettingsStore, antigravityOtherSignIn } from '../src/server/settings';
 import { autoFixStep, blocking, compilePattern, isProtected, needsFix, sharePreCheckDecision } from '../src/shared/checks';
 import { memoryNeedsReview } from '../src/shared/memory';
+import {
+  COOLDOWN_STEPS,
+  nextCooldownStep,
+  proactiveCaptureGate,
+  proactiveDelegatePermission,
+  proactivePushGate,
+  proactiveVisionTargetAllowed,
+} from '../src/shared/proactive';
 import { LongTermMemory, applyTidy } from '../src/server/memory';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
@@ -6902,5 +6910,144 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(resolveRunEffort(emptyPm, 'openai/gpt-6-luna', undefined, 'high')).toBeUndefined();
     // When catalog is unknown (`undefined`), requested effort passes through (`effort_keeps_when_unknown`).
     expect(resolveRunEffort(undefined, 'homelab/m', 'high', undefined)).toBe('high');
+  });
+
+  it('cross-checks Labs Proactive capture, privacy, push, cooldown, delegation, and memory gates (bend/proactive.bend)', async () => {
+    const proact = await load('proactive');
+    const projects = await load('projects');
+
+    // Proactive opening forces isolated worktree, matching `exploresSuggestion()`.
+    const proactiveMsg = {
+      id: 'm_proact',
+      author: { kind: 'user' as const },
+      parts: [{ type: 'text' as const, text: 'delegated prompt' }],
+      status: 'done' as const,
+      createdAt: 1,
+      suggested: true,
+      openingSource: 'proactive' as const,
+    };
+    expect(exploresSuggestion({ messages: [proactiveMsg] })).toBe(projects.forces_exploration_worktree!({ $: 'ProactiveOpening' }));
+    expect(userMessages([proactiveMsg]).length).toBe(0);
+
+    // Exhaustive cross-check of `proactive_capture_gate`.
+    const modes: Array<[string, 'off' | 'hotkey' | 'ambient']> = [
+      ['ModeOff', 'off'],
+      ['ModeHotkey', 'hotkey'],
+      ['ModeAmbient', 'ambient'],
+    ];
+    const triggers: Array<[string, 'ambient' | 'hotkey']> = [
+      ['TrigAmbient', 'ambient'],
+      ['TrigHotkey', 'hotkey'],
+    ];
+    for (const [bMode, tsMode] of modes) {
+      for (const [bTrig, tsTrig] of triggers) {
+        for (const paused of [false, true]) {
+          for (const idle of [false, true]) {
+            for (const meeting of [false, true]) {
+              for (const wayland of [false, true]) {
+                for (const permOk of [false, true]) {
+                  for (const excluded of [false, true]) {
+                    const expected = proact.proactive_capture_gate!(
+                      { $: bMode },
+                      { $: bTrig },
+                      paused,
+                      idle,
+                      meeting,
+                      wayland,
+                      permOk,
+                      excluded,
+                    );
+                    const actual = proactiveCaptureGate({
+                      mode: tsMode,
+                      trigger: tsTrig,
+                      paused,
+                      hostIdleOrAsleep: idle,
+                      meetingRecording: meeting,
+                      waylandAmbient: wayland,
+                      permissionOk: permOk,
+                      windowExcluded: excluded,
+                    });
+                    expect(actual).toBe(expected);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Exhaustive cross-check of `proactive_vision_target_allowed`.
+    for (const isLocal of [false, true]) {
+      for (const allowCloud of [false, true]) {
+        expect(proactiveVisionTargetAllowed(isLocal, allowCloud)).toBe(proact.proactive_vision_target_allowed!(isLocal, allowCloud));
+      }
+    }
+
+    // Exhaustive cross-check of `proactive_push_gate`.
+    const deliveries: Array<[string, 'inbox' | 'nudge' | 'toast']> = [
+      ['DelInbox', 'inbox'],
+      ['DelNudge', 'nudge'],
+      ['DelToast', 'toast'],
+    ];
+    for (const [bDel, tsDel] of deliveries) {
+      for (const cd of [false, true]) {
+        for (const fb of [false, true]) {
+          for (const gr of [false, true]) {
+            for (const fs of [false, true]) {
+              for (const mt of [false, true]) {
+                for (const rf of [false, true]) {
+                  expect(
+                    proactivePushGate({
+                      delivery: tsDel,
+                      cooldownActive: cd,
+                      supportFeedbackBlocked: fb,
+                      inGracePeriod: gr,
+                      fullscreen: fs,
+                      meetingRecording: mt,
+                      relayFocused: rf,
+                    }),
+                  ).toBe(proact.proactive_push_gate!({ $: bDel }, cd, fb, gr, fs, mt, rf));
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Exhaustive cross-check of `CooldownStep` backoff monotonicity & cap.
+    const stepTags = ['Cd0', 'Cd1', 'Cd2', 'Cd3', 'CdMax'] as const;
+    for (const step of COOLDOWN_STEPS) {
+      const bNext = proact.next_cooldown_step!({ $: stepTags[step] }) as { $: string };
+      expect(bNext.$).toBe(stepTags[nextCooldownStep(step)]);
+    }
+
+    // Exhaustive cross-check of `proactive_delegate_permission` (never `auto`, never live-folder write).
+    for (const needsWrite of [false, true]) {
+      for (const hasSafeFolder of [false, true]) {
+        for (const editAllowed of [false, true]) {
+          const tsPlan = proactiveDelegatePermission(needsWrite, hasSafeFolder, editAllowed);
+          const bPlan = proact.proactive_delegate_permission!(needsWrite, hasSafeFolder, editAllowed) as {
+            perm: { $: string };
+            approvals: { $: string };
+            isolated_worktree: boolean;
+          };
+          expect(tsPlan.permission).toBe(bPlan.perm.$ === 'Edit' ? 'edit' : 'read-only');
+          expect(tsPlan.approvals).toBe(bPlan.approvals.$ === 'Ask' ? 'ask' : 'deny');
+          expect(tsPlan.isolatedWorktree).toBe(bPlan.isolated_worktree);
+          expect(proact.delegate_uses_auto_approvals!(bPlan)).toBe(false);
+          expect(proact.delegate_writes_live_folder!(bPlan)).toBe(false);
+        }
+      }
+    }
+
+    // Exhaustive cross-check of `proactive_memory_needs_review`.
+    for (const reviewOn of [false, true]) {
+      expect(memoryNeedsReview({ actor: 'lead', cwd: undefined, review: reviewOn, replacesUserNote: false })).toBe(
+        proact.proactive_memory_needs_review!(reviewOn),
+      );
+      expect(proact.proactive_memory_needs_review!(reviewOn)).toBe(true);
+    }
   });
 });

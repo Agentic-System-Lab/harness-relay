@@ -11,6 +11,8 @@ import {
   shouldAutoApplyPlanRecommendations,
   shouldAwaitPlanConfirmation,
 } from '../shared/recommendedTools';
+import { proactiveDelegatePermission } from '../shared/proactive';
+import type { ProactiveItem } from '../shared/types';
 import type { AppPreviews } from './appPreviews';
 import { conversationHasPreviewCandidate } from './previewObserve';
 import type {
@@ -1426,9 +1428,9 @@ function realOf(path: string): string {
   }
 }
 
-/** A chat that explores a suggestion (`startExploration`): its first message is the lead agent's prompt. */
+/** A chat that explores a suggestion (`startExploration`) or proactive delegation (`startProactiveDelegation`): always runs in an isolated worktree. */
 export function exploresSuggestion(conv: Pick<Conversation, 'messages'>): boolean {
-  return conv.messages.some((m) => m.author.kind === 'user' && m.openingSource === 'exploration');
+  return conv.messages.some((m) => m.author.kind === 'user' && (m.openingSource === 'exploration' || m.openingSource === 'proactive'));
 }
 
 /**
@@ -5292,6 +5294,51 @@ export class Orchestrator {
     return chat.id;
   }
 
+  /**
+   * Starts a safe, isolated conversation from a Labs Proactive `delegate` suggestion.
+   * Always marks the opening message `openingSource: 'proactive'` + `suggested: true` so
+   * `exploresSuggestion()` isolates writes into a dedicated git worktree and `approvals: 'auto'`
+   * is NEVER granted to untrusted screenshot-derived prompts (`proactiveDelegatePermission`).
+   */
+  async startProactiveDelegation(item: ProactiveItem): Promise<string> {
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    const prompt = item.prompt?.trim() || item.body?.trim() || item.title;
+    const route = item.route;
+    const own = route?.cwd && isDirectory(route.cwd) ? { cwd: route.cwd, extraCwds: [] } : undefined;
+    const where = { cwd: this.settings.defaultCwd, extraCwds: this.settings.defaultExtraCwds };
+    const wantsWrite = route?.permission === 'worktree-ask';
+    const base = { autoTeam: true, autoConfirm: true, ...own };
+    const candidateSettings = validateSettings({ ...base, permission: 'edit', approvals: 'ask' }, where);
+    const editAllowed = Boolean(own && relayFolderRefusal(candidateSettings, agentFolderOptions(this.settings)) === undefined);
+    const perm = proactiveDelegatePermission(wantsWrite, own !== undefined, editAllowed);
+    const settings = validateSettings({ ...base, permission: perm.permission, approvals: perm.approvals }, where);
+    const now = Date.now();
+    const chat: Conversation = {
+      id: randomUUID(),
+      title: item.title.slice(0, 200),
+      createdAt: now,
+      updatedAt: now,
+      agents: [],
+      settings,
+      messages: [],
+      agentState: {},
+      worktrees: {},
+    };
+    this.store.create(chat);
+    try {
+      this.systemNote(chat, t().labsProactiveOpeningNote(item.title, item.evidence));
+      this.systemNote(chat, perm.isolatedWorktree ? t().labsProactiveWorktreeNote : t().labsProactiveReadOnlyNote);
+      await this.send(chat.id, prompt, undefined, false, undefined, {
+        openingSource: 'proactive',
+        ...(perm.approvals === 'deny' ? { refuseApprovals: true } : {}),
+      });
+    } catch (err) {
+      if (!this.runs.has(chat.id)) this.store.delete(chat.id);
+      throw err;
+    }
+    return chat.id;
+  }
+
   /** Reserves a chat's own directory under `data/worktrees/` so sibling runs can deny it before its first write turn. */
   private ensureWorktreeSlot(convId: string): void {
     mkdirSync(join(DATA_DIR, 'worktrees', convId), { recursive: true, mode: 0o700 });
@@ -7812,7 +7859,7 @@ export class Orchestrator {
         Boolean(opts.projectWake) ||
         Boolean(opts.autoFix) ||
         Boolean(opts.jobWake) ||
-        Boolean(opts.openingSource === 'exploration') ||
+        Boolean(opts.openingSource === 'exploration' || opts.openingSource === 'proactive') ||
         Boolean(opts.taskWake && !('byUser' in opts.taskWake)) ||
         Boolean(
           opts.restart?.record.autonomous ||
@@ -7829,6 +7876,7 @@ export class Orchestrator {
       !opts.autoFix &&
       !opts.jobWake &&
       opts.openingSource !== 'exploration' &&
+      opts.openingSource !== 'proactive' &&
       (Boolean(opts.taskWake && !('byUser' in opts.taskWake)) || Boolean(opts.projectWake) || Boolean(opts.restart?.record.projectWake)) &&
       !opts.restart?.record.unattended &&
       !opts.restart?.record.refuseApprovals &&

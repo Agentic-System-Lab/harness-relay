@@ -13,6 +13,7 @@ import ./bend/budget_auth.bend as BudAuth
 import ./bend/ollama.bend as Oll
 import ./bend/role_guides.bend as RG
 import ./bend/install_lifecycle.bend as Inst
+import ./bend/proactive.bend as Proact
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -193,6 +194,9 @@ def Laws.project_opening_does_not_force_exploration_worktree():
   {==}
 
 def Laws.exploration_opening_keeps_its_worktree():
+  {==}
+
+def Laws.proactive_opening_keeps_its_worktree():
   {==}
 
 def Laws.stale_adjustment_version_changes_nothing(chosen, current):
@@ -6637,4 +6641,190 @@ def Laws.effort_keeps_when_unknown(a, fb):
   {==}
 
 def Laws.effort_none_when_unset(k, a, fb):
+  {==}
+
+# --- Labs Proactive assistant proofs ----------------------------------------
+
+def Laws.proactive_off_never_captures(tr, p, i, m, w, ok, ex):
+  {==}
+
+def Laws.proactive_excluded_window_never_captures(md, tr, p, i, m, w, ok):
+  match md tr ok:
+    case Proact.ModeOff{} _ _:
+      {==}
+    case Proact.ModeHotkey{} Proact.TrigAmbient{} _:
+      {==}
+    case Proact.ModeHotkey{} Proact.TrigHotkey{} False{}:
+      {==}
+    case Proact.ModeHotkey{} Proact.TrigHotkey{} True{}:
+      {==}
+    case Proact.ModeAmbient{} Proact.TrigAmbient{} False{}:
+      {==}
+    case Proact.ModeAmbient{} Proact.TrigAmbient{} True{}:
+      {==}
+    case Proact.ModeAmbient{} Proact.TrigHotkey{} False{}:
+      {==}
+    case Proact.ModeAmbient{} Proact.TrigHotkey{} True{}:
+      {==}
+
+def Laws.proactive_no_permission_never_captures(md, tr, p, i, m, w, ex):
+  match md tr:
+    case Proact.ModeOff{} _:
+      {==}
+    case Proact.ModeHotkey{} Proact.TrigAmbient{}:
+      {==}
+    case Proact.ModeHotkey{} Proact.TrigHotkey{}:
+      {==}
+    case Proact.ModeAmbient{} Proact.TrigAmbient{}:
+      {==}
+    case Proact.ModeAmbient{} Proact.TrigHotkey{}:
+      {==}
+
+def Laws.proactive_ambient_paused_or_meeting_or_wayland_never_captures(i, m, w, ok, ex):
+  match ok ex:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.proactive_ambient_meeting_never_captures(p, i, w, ok, ex):
+  match p i ok ex:
+    case _ _ False{} _:
+      {==}
+    case _ _ True{} True{}:
+      {==}
+    case True{} _ True{} False{}:
+      {==}
+    case False{} True{} True{} False{}:
+      {==}
+    case False{} False{} True{} False{}:
+      {==}
+
+def Laws.proactive_ambient_wayland_never_captures(p, i, m, ok, ex):
+  match p i m ok ex:
+    case _ _ _ False{} _:
+      {==}
+    case _ _ _ True{} True{}:
+      {==}
+    case True{} _ _ True{} False{}:
+      {==}
+    case False{} True{} _ True{} False{}:
+      {==}
+    case False{} False{} True{} True{} False{}:
+      {==}
+    case False{} False{} False{} True{} False{}:
+      {==}
+
+def Laws.proactive_cloud_refused_without_consent():
+  {==}
+
+def Laws.proactive_local_vision_always_allowed(c):
+  {==}
+
+def Laws.proactive_observer_is_always_toolless(md, tr):
+  match md tr:
+    case Proact.ModeOff{} Proact.TrigAmbient{}:
+      {==}
+    case Proact.ModeOff{} Proact.TrigHotkey{}:
+      {==}
+    case Proact.ModeHotkey{} Proact.TrigAmbient{}:
+      {==}
+    case Proact.ModeHotkey{} Proact.TrigHotkey{}:
+      {==}
+    case Proact.ModeAmbient{} Proact.TrigAmbient{}:
+      {==}
+    case Proact.ModeAmbient{} Proact.TrigHotkey{}:
+      {==}
+
+def Laws.proactive_inbox_delivery_never_pushes(cd, fb, gr, fs, mt, rf):
+  {==}
+
+def Laws.proactive_push_respects_cooldown_and_feedback(del, fb, gr, fs, mt, rf):
+  match del:
+    case Proact.DelInbox{}:
+      {==}
+    case Proact.DelNudge{}:
+      {==}
+    case Proact.DelToast{}:
+      {==}
+
+def Laws.proactive_push_respects_support_feedback(del, cd, gr, fs, mt, rf):
+  match del cd:
+    case Proact.DelInbox{} _:
+      {==}
+    case Proact.DelNudge{} True{}:
+      {==}
+    case Proact.DelNudge{} False{}:
+      {==}
+    case Proact.DelToast{} True{}:
+      {==}
+    case Proact.DelToast{} False{}:
+      {==}
+
+def Laws.proactive_push_blocked_in_meeting_or_fullscreen(del, cd, fb, gr, fs, rf):
+  match del cd fb gr fs:
+    case Proact.DelInbox{} _ _ _ _:
+      {==}
+    case Proact.DelNudge{} True{} _ _ _:
+      {==}
+    case Proact.DelNudge{} False{} True{} _ _:
+      {==}
+    case Proact.DelNudge{} False{} False{} True{} _:
+      {==}
+    case Proact.DelNudge{} False{} False{} False{} True{}:
+      {==}
+    case Proact.DelNudge{} False{} False{} False{} False{}:
+      {==}
+    case Proact.DelToast{} True{} _ _ _:
+      {==}
+    case Proact.DelToast{} False{} True{} _ _:
+      {==}
+    case Proact.DelToast{} False{} False{} True{} _:
+      {==}
+    case Proact.DelToast{} False{} False{} False{} True{}:
+      {==}
+    case Proact.DelToast{} False{} False{} False{} False{}:
+      {==}
+
+def Laws.proactive_cooldown_monotonic_and_capped(s):
+  match s:
+    case Proact.Cd0{}:
+      {==}
+    case Proact.Cd1{}:
+      {==}
+    case Proact.Cd2{}:
+      {==}
+    case Proact.Cd3{}:
+      {==}
+    case Proact.CdMax{}:
+      {==}
+
+def Laws.proactive_cooldown_caps_at_max():
+  {==}
+
+def Laws.proactive_delegate_never_uses_auto_approvals(w, f, e):
+  match w f e:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.proactive_delegate_never_writes_live_folder(w, f, e):
+  match w f e:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.proactive_memory_digest_always_pending(r):
   {==}

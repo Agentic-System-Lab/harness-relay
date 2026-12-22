@@ -16045,7 +16045,126 @@ mark.side-follow-up-mark:focus-visible {
   .project-brief-controls button,
   .project-brief-empty-actions button,
   .project-brief-toolbar button,
-  .project-brief-plan-check {
+  .project-brief-plan-check,
+  .proactive-actions button,
+  .proactive-card .suggestion-actions button,
+  .proactive-card .suggestion-actions a {
     min-height: 44px;
+  }
+}
+
+/* Labs → Proactive assistant & Inbox ProactiveCard */
+.proactive-fields {
+  margin-top: 10px;
+}
+.proactive-notice {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.proactive-privacy-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.proactive-privacy-badge.local {
+  background: color-mix(in srgb, var(--ok, #16a34a) 15%, transparent);
+  color: var(--ok, #15803d);
+}
+.proactive-privacy-badge.cloud {
+  background: color-mix(in srgb, var(--warn, #d97706) 16%, transparent);
+  color: var(--warn, #b45309);
+}
+.proactive-cloud-box {
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn, #d97706) 45%, var(--border));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--warn, #d97706) 8%, transparent);
+  display: grid;
+  gap: 6px;
+}
+.proactive-num-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-width: 420px;
+}
+.proactive-num-grid label {
+  display: grid;
+  gap: 4px;
+}
+.proactive-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  margin-top: 10px;
+}
+.proactive-actions {
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+.proactive-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 4px;
+}
+.proactive-kind-tag,
+.proactive-route-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.proactive-kind-tag {
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+  color: var(--primary);
+}
+.proactive-time {
+  margin-left: auto;
+}
+.proactive-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.proactive-evidence {
+  margin: 2px 0 6px;
+}
+.proactive-body-preview {
+  margin: 6px 0 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 160px;
+  overflow: auto;
+}
+.proactive-cwd {
+  margin: 0 0 8px;
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .proactive-num-grid {
+    grid-template-columns: 1fr;
   }
 }

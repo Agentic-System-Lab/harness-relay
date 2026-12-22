@@ -86,6 +86,9 @@ import { Store } from './store';
 import { MeetingService, meetingTranscriptTool } from './meetings';
 import { VoiceService } from './voice';
 import { DecisionModelManager } from './decisionSetup';
+import { ProactiveService } from './proactive';
+import { ProactiveRouter } from './proactiveRouter';
+import { relayFolderRefusal } from './protect';
 import { OllamaManager } from './ollama';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
@@ -480,6 +483,47 @@ gateway.register([
     secretValues: (conv) => orchestrator.secretValuesFor(conv),
   }),
 ]);
+const proactiveRouter = new ProactiveRouter({
+  settings,
+  providers,
+  native,
+  recentConversations: () =>
+    store
+      .list(
+        (id) => orchestrator.isRunning(id),
+        (id) => orchestrator.isWaiting(id),
+        (id) => orchestrator.isSorting(id),
+      )
+      .map((c) => ({ cwd: store.cwdOf(c.id), updatedAt: c.updatedAt, agents: c.agents })),
+  isEditAllowed: (cwd) => relayFolderRefusal({ cwd, extraCwds: [], permission: 'edit' }, agentFolderOptions(settings)) === undefined,
+});
+const proactive = new ProactiveService({
+  db,
+  settings,
+  router: proactiveRouter,
+  memory: orchestrator.memory,
+  startDelegation: (item) => orchestrator.startProactiveDelegation(item),
+  sendToDesktop: parent ? (msg) => parent.send(msg) : undefined,
+  hasDesktop: () => Boolean(parent),
+  isServerBusy: () => orchestrator.busy() > 0 || ollama.running() > 0,
+  isMeetingRecording: () => meetings.active()?.status === 'recording',
+  pinnedMemory: () => {
+    const notes = store.memoryNotes().filter((n) => n.state === 'active' && n.pinned && !n.cwd);
+    return notes
+      .slice(0, 8)
+      .map((n) => `- ${n.text}`)
+      .join('\n');
+  },
+});
+if (parent) {
+  parent.onProactiveFrame((frame) => {
+    void proactive.handleFrame(frame).catch((err) => console.warn('[proactive] frame error:', (err as Error).message));
+  });
+  parent.onProactiveHostState((state) => proactive.handleHostState(state));
+  parent.onProactiveUserAction((action) => {
+    void proactive.handleUserAction(action).catch((err) => console.warn('[proactive] action error:', (err as Error).message));
+  });
+}
 const publisher = new AppPublisher(settings.publish, { owner: previewOwner });
 const app = createApp({
   previews,
@@ -495,6 +539,7 @@ const app = createApp({
   decisionManager,
   ollama,
   meetings,
+  proactive,
   clis,
   sandboxSetup,
   gitInstall,
@@ -598,6 +643,7 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
     // log, which agents could read), so no code is printed.
     parent.onSignInLink(() => signInLink(auth.createCode(CODE_TTL_MS.desktop).code, { host, port: info.port }));
     parent.send({ type: 'listening', host, port: info.port });
+    proactive.syncDesktopConfig();
   } else {
     // Only this terminal gets the code (nothing keeps it but its hash): a browser opens the link once.
     // With `npm run dev`, the link is Vite's, also when an older build is there.
@@ -658,6 +704,7 @@ async function shutdown(code = 0): Promise<void> {
   const computersStopped = computer.shutdown();
   providers.shutdown();
   meetings.shutdown();
+  proactive.stop();
   voice.shutdown();
   decisionManager.stop();
   ollama.stop();

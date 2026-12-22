@@ -14,6 +14,7 @@ import {
   clipboard,
   desktopCapturer,
   dialog,
+  globalShortcut,
   Menu,
   nativeImage,
   nativeTheme,
@@ -52,6 +53,8 @@ import {
 } from './lifecycle';
 import { ServerLog } from './log';
 import { loadPrefs, savePrefs, withLang, type DesktopPrefs } from './prefs';
+import { bitmapToLuma, ProactiveCaptureController } from './proactiveCapture';
+import { buildProactiveToastHtml, parseToastTitleEvent, TOAST_HEIGHT, TOAST_WIDTH } from './proactiveToast';
 import { prepareBrowserDir } from './profile';
 import { checkServer, checkTurn, printsNoCode, withFakeClis, withoutOwnSettings } from './selftest';
 import { portFree, Supervisor, type ServerChild, type ServerRequest, type ServerState, type StartError } from './supervisor';
@@ -547,6 +550,137 @@ function run(): void {
   let previous: ServerState = supervisor.state;
   const log = new ServerLog(logFile);
   supervisor.on('output', (chunk) => log.write(chunk));
+  let proactiveEnabled = false;
+  let proactivePaused = false;
+  let proactiveToastWindow: BrowserWindow | undefined;
+  let registeredHotkey: string | undefined;
+
+  const proactiveCapture = new ProactiveCaptureController({
+    platform: process.platform,
+    env: process.env,
+    hasScreenPermission: () => {
+      if (process.platform !== 'darwin') return true;
+      return systemPreferences.getMediaAccessStatus('screen') === 'granted';
+    },
+    isRelayFocused: () => BrowserWindow.getFocusedWindow() !== null,
+    visibleWindowTitles: async () => {
+      const wins = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } });
+      return wins.map((w) => w.name).filter(Boolean);
+    },
+    grabDisplay: async (maxWidth, jpegQuality) => {
+      const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      const aspect = display.size.width > 0 ? display.size.height / display.size.width : 9 / 16;
+      const width = Math.min(maxWidth, Math.max(320, display.size.width));
+      const height = Math.max(180, Math.round(width * aspect));
+      const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width, height } });
+      if (!sources.length) return undefined;
+      const chosen = sources.find((s) => s.display_id && String(s.display_id) === String(display.id)) ?? sources[0]!;
+      const img = chosen.thumbnail;
+      if (img.isEmpty()) return undefined;
+      const size = img.getSize();
+      const luma64x36 = bitmapToLuma(img.resize({ width: 64, height: 36 }).toBitmap());
+      const dataBase64 = img.toJPEG(jpegQuality).toString('base64');
+      return {
+        dataBase64,
+        width: size.width,
+        height: size.height,
+        luma64x36,
+      };
+    },
+    idleSeconds: () => powerMonitor.getSystemIdleTime(),
+    onBattery: () => powerMonitor.isOnBatteryPower(),
+    setHotkey: (accelerator, onTrigger) => {
+      if (registeredHotkey) {
+        try {
+          globalShortcut.unregister(registeredHotkey);
+        } catch {
+          /* ignore */
+        }
+        registeredHotkey = undefined;
+      }
+      if (!accelerator) return;
+      try {
+        if (globalShortcut.register(accelerator, onTrigger)) registeredHotkey = accelerator;
+      } catch {
+        /* shortcut already taken by OS or invalid */
+      }
+    },
+    send: (msg) => {
+      if (msg.type === 'proactive-frame' || msg.type === 'proactive-host-state' || msg.type === 'proactive-user-action') {
+        return supervisor.tell(msg);
+      }
+      return false;
+    },
+  });
+
+  function showProactiveToast(item: Extract<ServerRequest, { type: 'proactive-toast' }>['item']): void {
+    if (proactiveToastWindow && !proactiveToastWindow.isDestroyed()) proactiveToastWindow.destroy();
+    if (item.delivery === 'nudge') {
+      if (Notification.isSupported()) {
+        const n = new Notification({ title: item.title, body: item.evidence });
+        n.on('click', () => void openWindow());
+        n.show();
+      }
+      return;
+    }
+    const { workArea } = screen.getPrimaryDisplay();
+    const win = new BrowserWindow({
+      x: workArea.x + workArea.width - TOAST_WIDTH - 16,
+      y: workArea.y + 16,
+      width: TOAST_WIDTH,
+      height: TOAST_HEIGHT,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      focusable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      show: false,
+      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+    });
+    proactiveToastWindow = win;
+    win.setAlwaysOnTop(true, 'floating');
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    win.webContents.on('will-navigate', (event) => event.preventDefault());
+    win.webContents.on('will-redirect', (event) => event.preventDefault());
+    win.on('page-title-updated', (event, title) => {
+      event.preventDefault();
+      const decision = parseToastTitleEvent(title, item.id);
+      if (!decision) return;
+      if (decision.feedback === 'copy' && item.preview) clipboard.writeText(item.preview);
+      supervisor.tell({
+        type: 'proactive-user-action',
+        action: 'toast-action',
+        itemId: decision.itemId,
+        feedback: decision.feedback,
+        dwellMs: decision.dwellMs,
+      });
+      if (decision.feedback === 'delegate') void openWindow();
+      if (!win.isDestroyed()) win.destroy();
+    });
+    win.on('closed', () => {
+      if (proactiveToastWindow === win) proactiveToastWindow = undefined;
+    });
+    win.once('ready-to-show', () => {
+      if (!win.isDestroyed()) win.showInactive();
+    });
+    const html = buildProactiveToastHtml({
+      item,
+      labels: {
+        badge: t.proactiveToastBadge,
+        copy: t.proactiveToastCopy,
+        delegate: t.proactiveToastDelegate,
+        dismiss: t.proactiveToastDismiss,
+        notHelpful: t.proactiveToastNotHelpful,
+      },
+      dark: nativeTheme.shouldUseDarkColors,
+      lang: prefs.lang ?? 'en',
+    });
+    void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  }
+
   // Asked from the chat (Settings' Version card, the dialog offering a new version), or told the
   // language the chat in the window shows.
   supervisor.on('request', (request) => {
@@ -563,6 +697,22 @@ function run(): void {
         return;
       case 'pick-folder':
         void pickFolderForServer(request);
+        return;
+      case 'proactive-config':
+        proactiveEnabled = request.enabled;
+        proactivePaused = request.paused;
+        proactiveCapture.applyConfig(request);
+        updateTray();
+        return;
+      case 'proactive-frame-ack':
+        proactiveCapture.ackFrame(request.frameId);
+        return;
+      case 'proactive-toast':
+        showProactiveToast(request.item);
+        return;
+      case 'proactive-status':
+        proactivePaused = request.state === 'paused';
+        updateTray();
         return;
       default:
         // A request added to the supervisor's REQUESTS needs its own case here.
@@ -782,7 +932,10 @@ function run(): void {
   /** The server in WSL2 asks for a folder (WSL has no dialog): Windows' own, its folders as WSL reads them. */
   async function pickFolderForServer(request: Extract<ServerRequest, { type: 'pick-folder' }>): Promise<void> {
     // One dialog at a time: a second ask while one is open (its request gone meanwhile) gets no folder.
-    if (picking) return supervisor.tell({ type: 'picked-folder', id: request.id, folders: [] });
+    if (picking) {
+      supervisor.tell({ type: 'picked-folder', id: request.id, folders: [] });
+      return;
+    }
     picking = true;
     const options: Electron.OpenDialogOptions = {
       title: request.title,
@@ -1484,6 +1637,20 @@ function run(): void {
       { id: 'status', label: statusLabel(state), enabled: false },
       { id: 'open', label: t.open, enabled: running, click: () => void openWindow() },
       { id: 'browser', label: t.openInBrowser, enabled: running, click: () => void openBrowser() },
+      {
+        id: 'proactive-capture',
+        label: t.proactiveCaptureNow,
+        visible: running && proactiveEnabled,
+        click: () => void proactiveCapture.capture('hotkey'),
+      },
+      {
+        id: 'proactive-toggle',
+        label: proactivePaused ? t.proactiveResume : t.proactivePause,
+        visible: running && proactiveEnabled,
+        click: () => {
+          supervisor.tell({ type: 'proactive-user-action', action: proactivePaused ? 'resume' : 'pause' });
+        },
+      },
       { type: 'separator' },
       { id: 'share', label: t.shareWithPhone, enabled: running, click: () => void shareWithPhone() },
       { id: 'phone', label: t.copyPhoneAddress(phone ?? ''), visible: !!phone, click: () => phoneUrl && clipboard.writeText(phoneUrl) },
@@ -1756,6 +1923,8 @@ function run(): void {
     event.preventDefault();
     if (quitting) return;
     quitting = true;
+    proactiveCapture.stop();
+    if (proactiveToastWindow && !proactiveToastWindow.isDestroyed()) proactiveToastWindow.destroy();
     void stopServer().finally(() => {
       setKeepAwake(false);
       log.close();
@@ -1770,6 +1939,10 @@ function run(): void {
     permissions();
     // macOS and Linux: the system shuts down or restarts. Delay it, and quit (stopping the agents).
     // (Windows ends every process of the session itself, agents included.)
+    powerMonitor.on('suspend', () => proactiveCapture.setSleeping(true));
+    powerMonitor.on('lock-screen', () => proactiveCapture.setSleeping(true));
+    powerMonitor.on('resume', () => proactiveCapture.setSleeping(false));
+    powerMonitor.on('unlock-screen', () => proactiveCapture.setSleeping(false));
     powerMonitor.on('shutdown', (...args: unknown[]) => {
       (args[0] as { preventDefault?: () => void } | undefined)?.preventDefault?.();
       app.quit();

@@ -25,6 +25,7 @@ type OpeningSource is Data:
   OrdinaryOpening{}
   ProjectOpening{}
   ExplorationOpening{}
+  ProactiveOpening{}
 
 def forces_exploration_worktree(source: OpeningSource) -> Bool:
   match source:
@@ -33,6 +34,8 @@ def forces_exploration_worktree(source: OpeningSource) -> Bool:
     case ProjectOpening{}:
       False{}
     case ExplorationOpening{}:
+      True{}
+    case ProactiveOpening{}:
       True{}
 
 # Whether moving a conversation family from `from_g` to `to_g` crosses a project boundary.

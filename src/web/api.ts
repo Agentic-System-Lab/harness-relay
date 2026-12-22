@@ -35,6 +35,10 @@ import type {
   JobsSettingsView,
   UiAnswerValue,
   LabsView,
+  ProactiveFeedbackType,
+  ProactiveItem,
+  ProactiveRuntimeStatus,
+  ProactiveSettings,
   ModelEndpointUpdate,
   AgentConfig,
   ApprovalAnswer,
@@ -1243,7 +1247,23 @@ export const api = {
   backends: () => request<ModelBackendsView>('GET', '/api/backends'),
   // Settings → Advanced → Labs
   labs: () => request<LabsView>('GET', '/api/labs'),
-  updateLabs: (b: LabSettings | { decision: NonNullable<LabSettings['decision']> }) => request<LabsView>('PUT', '/api/labs', b),
+  updateLabs: (b: LabSettings | { decision: NonNullable<LabSettings['decision']> } | { proactive: ProactiveSettings }) =>
+    request<LabsView>('PUT', '/api/labs', b),
+  proactiveStatus: () => request<ProactiveRuntimeStatus>('GET', '/api/proactive/status'),
+  proactivePause: () => request<ProactiveRuntimeStatus>('POST', '/api/proactive/pause'),
+  proactiveResume: () => request<ProactiveRuntimeStatus>('POST', '/api/proactive/resume'),
+  proactiveCapture: () => request<{ ok: true; status: ProactiveRuntimeStatus }>('POST', '/api/proactive/capture'),
+  proactiveItems: () => request<ProactiveItem[]>('GET', '/api/proactive/items'),
+  delegateProactiveItem: (id: string) =>
+    request<{ conversationId: string; item: ProactiveItem }>('POST', `/api/proactive/items/${encodeURIComponent(id)}/delegate`),
+  feedbackProactiveItem: (id: string, event: ProactiveFeedbackType, dwellMs?: number, reason?: string) =>
+    request<{ item: ProactiveItem }>('POST', `/api/proactive/items/${encodeURIComponent(id)}/feedback`, {
+      event,
+      ...(dwellMs !== undefined ? { dwellMs } : {}),
+      ...(reason ? { reason } : {}),
+    }),
+  readProactiveItems: () => request<{ ok: true }>('POST', '/api/proactive/read'),
+  resetProactiveCalibration: () => request<{ ok: true; status?: ProactiveRuntimeStatus }>('DELETE', '/api/proactive/calibration'),
   decisionSetupStatus: () => request<DecisionSetupStatus>('GET', '/api/labs/decision/setup'),
   setupDecisionModel: (presetId: DecisionPresetId) => request<DecisionSetupStatus>('POST', '/api/labs/decision/setup', { presetId }),
   stopDecisionSetup: () => request<DecisionSetupStatus>('DELETE', '/api/labs/decision/setup'),
