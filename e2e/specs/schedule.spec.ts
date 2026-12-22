@@ -10,6 +10,7 @@ import {
   chooseChatAction,
   chooseWhen,
   confirmTeam,
+  eventBlockLine,
   finishedReply,
   flowNext,
   openFlowMore,
@@ -277,6 +278,16 @@ test.describe('schedules', () => {
     await expect(sent).toContainText('Automation');
     await sent.getByText('What the webhook sent').click();
     await expect(sent.locator('.event-block pre')).toContainText('"event": "ci-failed"');
+    // Opened, its line stays at the message's right edge, its arrow beside the words.
+    const size = page.viewportSize()!;
+    for (const width of [1280, 1680]) {
+      await page.setViewportSize({ width, height: 800 });
+      const line = await eventBlockLine(sent);
+      expect(Math.abs(line.fromRight), `${width}px, from the right edge`).toBeLessThanOrEqual(1);
+      expect(line.beforeWords, `${width}px, the arrow's room`).toBeLessThanOrEqual(24);
+      expect(line.overflow, `${width}px, sideways`).toBe(0);
+    }
+    await page.setViewportSize(size);
     await expect(await finishedReply(page, 'Codex')).toContainText('You said: “CI reported');
 
     // Shown once: opened again, the drawer has no token, only the way to make a new one.

@@ -6028,6 +6028,9 @@ video.chat-media {
 }
 
 .event-block summary {
+  /* At the message's right edge, its arrow with it, once opened too: the block then is as wide as what it shows. */
+  width: fit-content;
+  margin-inline-start: auto;
   cursor: pointer;
   color: var(--muted);
 }
