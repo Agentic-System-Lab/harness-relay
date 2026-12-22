@@ -119,10 +119,10 @@ import { Deferred, lazyPart } from './Deferred';
 import { pinnedAt, type PendingPins } from '../sidebar';
 import {
   ArrowDownIcon,
+  ArrowUpRightIcon,
   BoardIcon,
   BranchIcon,
   CheckIcon,
-  ChevronIcon,
   ClockIcon,
   ComputerIcon,
   FolderIcon,
@@ -2827,7 +2827,7 @@ function BranchFrom({
         <a className="branch-source" href={hashFor({ page: 'chat', id: branch.fromId })} title={source.title}>
           <span className="branch-source-text">{source.title}</span>
           <span className="inline-link-icon" aria-hidden="true">
-            <ChevronIcon size={13} />
+            <ArrowUpRightIcon size={13} />
           </span>
         </a>
       )}

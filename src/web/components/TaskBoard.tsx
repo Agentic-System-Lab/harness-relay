@@ -49,8 +49,8 @@ import { hasUnshared, type TaskView } from '../taskMap';
 import { convStatus, formatBytes, relativeTime, statusLabel } from '../util';
 import '../taskBoard.css';
 import {
+  ArrowUpRightIcon,
   BoardIcon,
-  ChevronIcon,
   ClockIcon,
   FolderIcon,
   MailIcon,
@@ -1229,7 +1229,7 @@ function ThreadRow({
           )}
           <span className="conv-title-text">{conv.title}</span>
           <span className="task-link-icon" aria-hidden="true">
-            <ChevronIcon size={14} />
+            <ArrowUpRightIcon size={14} />
           </span>
         </a>
         {thread?.role === 'discovery' && <span className="task-tag">{k.discovery.tag}</span>}
@@ -1330,8 +1330,8 @@ function ThreadRow({
                         {k.columns[card.status]}
                       </span>
                       <span className="task-thread-card-title">{card.title}</span>
-                      <span className="task-link-icon task-thread-card-chevron" aria-hidden="true">
-                        <ChevronIcon size={14} />
+                      <span className="task-link-icon task-thread-card-icon" aria-hidden="true">
+                        <ArrowUpRightIcon size={14} />
                       </span>
                     </button>
                   </li>
@@ -1371,7 +1371,7 @@ function ThreadRow({
           <a className="task-inline-link" href={href}>
             <span className="task-link-text">{k.resolveBlocker}</span>
             <span className="task-link-icon" aria-hidden="true">
-              <ChevronIcon size={13} />
+              <ArrowUpRightIcon size={13} />
             </span>
           </a>
         </div>
@@ -1424,7 +1424,7 @@ function ThreadRow({
             <a className="task-inline-link" href={href}>
               <span className="task-link-text">{decision}</span>
               <span className="task-link-icon" aria-hidden="true">
-                <ChevronIcon size={13} />
+                <ArrowUpRightIcon size={13} />
               </span>
             </a>
           )}
@@ -1814,7 +1814,7 @@ function CardItem({
             <a className="task-card-link" href={href} aria-label={k.openCard(card.title)}>
               <span className="task-card-link-text">{card.title}</span>
               <span className="task-link-icon task-card-link-icon" aria-hidden="true">
-                <ChevronIcon size={13} />
+                <ArrowUpRightIcon size={13} />
               </span>
             </a>
           ) : (

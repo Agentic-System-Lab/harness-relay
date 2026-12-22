@@ -3750,7 +3750,7 @@ a.branch-source .inline-link-icon {
 
   a.branch-source:hover .inline-link-icon {
     color: currentColor;
-    transform: translateX(2px);
+    transform: translate(1.5px, -1.5px);
   }
 }
 

@@ -6,7 +6,7 @@ import { useI18n } from '../i18n';
 import { hashFor } from '../route';
 import { browserTimeZone, describeRepeat } from '../schedule';
 import { awaitsReview, awaitsShare, offersReadNow, type TaskDecision } from '../taskGroups';
-import { ChevronIcon, ClockIcon } from './icons';
+import { ArrowUpRightIcon, ClockIcon } from './icons';
 
 const PREVIEW = 3;
 
@@ -156,7 +156,7 @@ export function PendingProjectMessages({
                   <a className="task-inline-link" href={hashFor({ page: 'chat', id: conv.id })} aria-label={k.decideIn(link, conv.title)}>
                     <span className="task-link-text">{link}</span>
                     <span className="task-link-icon" aria-hidden="true">
-                      <ChevronIcon size={13} />
+                      <ArrowUpRightIcon size={13} />
                     </span>
                   </a>
                   {reviewing && onApprove && (
@@ -224,7 +224,7 @@ export function PendingProjectMessages({
                 >
                   <span className="task-link-text">{k.resolveBlocker}</span>
                   <span className="task-link-icon" aria-hidden="true">
-                    <ChevronIcon size={13} />
+                    <ArrowUpRightIcon size={13} />
                   </span>
                 </a>
                 {onStartNow && (
@@ -262,7 +262,7 @@ export function PendingProjectMessages({
                 >
                   <span className="task-link-text">{k.resolveBlocker}</span>
                   <span className="task-link-icon" aria-hidden="true">
-                    <ChevronIcon size={13} />
+                    <ArrowUpRightIcon size={13} />
                   </span>
                 </a>
               </div>
@@ -292,7 +292,7 @@ export function PendingProjectMessages({
                   >
                     <span className="task-link-text">{k.reviewProposal}</span>
                     <span className="task-link-icon" aria-hidden="true">
-                      <ChevronIcon size={13} />
+                      <ArrowUpRightIcon size={13} />
                     </span>
                   </a>
                 </div>
@@ -314,7 +314,7 @@ export function PendingProjectMessages({
                     <a className="task-inline-link" href={hashFor({ page: 'chat', id: chat.id })}>
                       <span className="task-link-text">{k.sourceTask}</span>
                       <span className="task-link-icon" aria-hidden="true">
-                        <ChevronIcon size={13} />
+                        <ArrowUpRightIcon size={13} />
                       </span>
                     </a>
                   )}

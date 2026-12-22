@@ -100,8 +100,8 @@ import { ChecksCard } from './ChecksCard';
 import { CopyButton } from './CopyButton';
 import { GrokTrustNote, asksGrokTrust } from './GrokTrust';
 import {
+  ArrowUpRightIcon,
   BranchIcon,
-  ChevronIcon,
   ClockIcon,
   CommandIcon,
   CopyIcon,
@@ -608,7 +608,7 @@ function TaskPartCard({ part }: { part: TaskPart }) {
           <a className="task-part-board task-inline-link" href={hashFor({ page: 'task', id: part.groupId, section: 'board' })}>
             <span className="task-link-text">{p.openBoard}</span>
             <span className="task-link-icon" aria-hidden="true">
-              <ChevronIcon size={13} />
+              <ArrowUpRightIcon size={13} />
             </span>
           </a>
         )}

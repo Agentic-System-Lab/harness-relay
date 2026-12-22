@@ -33,7 +33,7 @@ import {
 } from '../taskMap';
 import { convStatus, relativeTime, statusLabel } from '../util';
 import { DialogClose } from './DialogShell';
-import { ChevronIcon, ClockIcon, MailIcon, ShareIcon } from './icons';
+import { ArrowUpRightIcon, ClockIcon, MailIcon, ShareIcon } from './icons';
 import { LogoSpinner } from './Logo';
 import { MemberDots } from './MemberDots';
 import { useDialog } from './useDialog';
@@ -529,7 +529,7 @@ function Details({
     <button type="button" className="task-map-goto" onClick={() => onSelect(id)}>
       <span className="task-map-goto-text">{titleOf(id)}</span>
       <span className="task-link-icon" aria-hidden="true">
-        <ChevronIcon size={14} />
+        <ArrowUpRightIcon size={14} />
       </span>
     </button>
   );

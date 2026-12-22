@@ -665,7 +665,7 @@ a.task-new-chat:hover {
   .task-map-goto:hover .task-link-icon,
   .task-inline-link:hover .task-link-icon {
     color: currentColor;
-    transform: translateX(2px);
+    transform: translate(1.5px, -1.5px);
   }
 }
 
@@ -939,7 +939,7 @@ a.task-new-chat:hover {
 
   .task-card-linked:hover .task-card-link-icon {
     color: currentColor;
-    transform: translateX(2px);
+    transform: translate(1.5px, -1.5px);
   }
 }
 
@@ -3248,7 +3248,7 @@ a.task-badge span {
   transition: text-decoration-color 140ms ease;
 }
 
-.task-thread-card-chevron {
+.task-thread-card-icon {
   height: 20px;
   margin-top: 1px;
 }
@@ -3279,7 +3279,7 @@ a.task-badge span {
     display: flex;
   }
 
-  .task-thread-card-chevron {
+  .task-thread-card-icon {
     margin-top: 0;
   }
 }
