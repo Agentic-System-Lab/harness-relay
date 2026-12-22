@@ -3045,7 +3045,7 @@ export const en: Messages = {
       title: 'Proactive assistant',
       summary: 'Local-first screen observation, hotkey visual help, and safe team delegation',
       intro:
-        'Observes screen context using a three-tier cascade (pixel diff & idle guard → optional 30ms SystemOne filter → vision model) and offers ready-to-paste help or safe isolated delegation. No keylogging, screenshots stay in memory only, and off by default.',
+        'Observes screen context using a three-tier cascade (pixel/signature diff & idle guard → optional 30ms SystemOne filter → vision model) and offers ready-to-paste help or safe isolated delegation. No keylogging, screenshots are never persisted to disk, and off by default.',
       modes: {
         off: {
           title: 'Off',
@@ -3055,7 +3055,7 @@ export const en: Messages = {
           title: 'Ambient observation',
           body: 'Periodically samples changed screens when active, suppresses repeats, and surfaces help at natural pauses (with on-demand capture via global shortcut in the desktop app or Observe now).',
           tradeoffs:
-            'Works in the desktop app or a local GUI session (macOS, Linux X11 with import/ffmpeg/scrot, or Windows). Uses a local vision model (recommended) or cloud VLM; auto-pauses when idle, on sleep, or during meeting recording. Background capture is unavailable on Linux Wayland.',
+            'Works in the desktop app or a local GUI session (macOS, Linux X11 with xdotool + import/ffmpeg/scrot, or Windows). Uses a local vision model (recommended) or cloud VLM; auto-pauses when idle, on sleep, or during meeting recording. Background capture is unavailable on Linux Wayland.',
         },
       },
       observerModel: 'Observer vision model (Model connection)',
@@ -3110,7 +3110,7 @@ export const en: Messages = {
         interval: 'Observation interval must be between 15 and 300 seconds.',
         cooldown: 'Minimum cooldown must be between 60 and 1800 seconds.',
       },
-      saved: 'Saved. Desktop observer updated immediately.',
+      saved: 'Saved. Screen observer updated immediately.',
       inboxTitle: 'From your screen (Labs Proactive)',
       kindContent: 'Ready to paste',
       kindDelegate: 'Delegate',

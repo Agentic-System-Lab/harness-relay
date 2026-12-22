@@ -122,7 +122,7 @@ test.describe('Labs → Proactive assistant', () => {
     expect(titleHeight).toBeLessThan(60);
 
     await card.locator('button.primary').click();
-    expect(feedbackSent.some((b) => b.includes('"copy"'))).toBe(true);
+    await expect.poll(() => feedbackSent.some((b) => b.includes('"copy"'))).toBe(true);
   });
 
   test('shows standalone native OS capture banner, hides desktop hotkey field, and triggers Observe now', async ({ page, relay }) => {

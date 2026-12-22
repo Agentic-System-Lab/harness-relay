@@ -608,7 +608,11 @@ export class ProactiveService {
       return { ...base, state: 'unavailable', pauseReason: 'no_desktop', unavailable: t().labsProactiveNoDesktop };
     }
     if (cfg.mode === 'off') {
-      return { ...base, state: 'off' };
+      return {
+        ...base,
+        state: 'off',
+        ...(this.hostState === 'wayland' ? { unavailable: t().labsProactiveWayland } : {}),
+      };
     }
     if (this.hostState === 'permission_denied') {
       return { ...base, state: 'paused', pauseReason: 'permission_denied', unavailable: t().labsProactivePermissionDenied };

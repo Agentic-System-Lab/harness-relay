@@ -81,7 +81,26 @@ describe('detectNativeCaptureSupport & platform parsers', () => {
       }),
     ).toMatchObject({ available: false, backend: 'none' });
 
-    // Linux X11 with ImageMagick `import`.
+    // Linux X11 without `xdotool` fails closed (`available: false`) so window exclusion cannot be bypassed.
+    expect(
+      detectNativeCaptureSupport({
+        platform: 'linux',
+        env: { DISPLAY: ':0' },
+        findBin: (n) => (n === 'import' ? `/usr/bin/${n}` : undefined),
+      }),
+    ).toMatchObject({ available: false, backend: 'none' });
+
+    // macOS without `lsappinfo` also fails closed.
+    expect(
+      detectNativeCaptureSupport({
+        platform: 'darwin',
+        env: {},
+        macGui: () => true,
+        findBin: (n) => (n === 'screencapture' ? `/usr/bin/${n}` : undefined),
+      }),
+    ).toMatchObject({ available: false, backend: 'none' });
+
+    // Linux X11 with ImageMagick `import` + `xdotool`.
     expect(
       detectNativeCaptureSupport({
         platform: 'linux',
@@ -220,14 +239,111 @@ describe('NativeProactiveCapture lifecycle & security invariants', () => {
     expect(await cap.capture('ambient')).toBe(false);
     expect(run.mock.calls.filter((c) => c[0].bin.endsWith('screencapture')).length).toBe(callsBefore);
 
-    // 5. Screen Recording denial emits `permission_denied` and still cleans up temp dir.
+    // 5. Screen Recording denial emits `permission_denied` and stays pinned across excluded/idle ticks, then recovers on success.
     frontApp = 'Terminal';
     captureDenied = true;
     expect(await cap.capture('ambient')).toBe(false);
-    expect(states.some((s) => s.state === 'permission_denied')).toBe(true);
+    expect(states[states.length - 1]?.state).toBe('permission_denied');
     expect(readdirSync(tmpRoot)).toEqual([]);
 
+    // Reading Harness Relay Settings while still denied must NOT clear `permission_denied`.
+    frontApp = 'Harness Relay';
+    expect(await cap.capture('ambient')).toBe(false);
+    expect(states[states.length - 1]?.state).toBe('permission_denied');
+
+    // Granting permission later recovers cleanly back to `active` before emitting the captured frame.
+    frontApp = 'Terminal';
+    captureDenied = false;
+    jpegFill = 175;
+    now += 20_000;
+    expect(await cap.capture('hotkey')).toBe(true);
+    expect(states[states.length - 1]?.state).toBe('active');
+    expect(frames).toHaveLength(2);
+
+    // 6. Unparseable `lsappinfo` output fails closed without calling `screencapture`.
+    const beforeBadProbe = run.mock.calls.filter((c) => c[0].bin.endsWith('screencapture')).length;
+    frontApp = '';
+    expect(await cap.capture('ambient')).toBe(false);
+    expect(run.mock.calls.filter((c) => c[0].bin.endsWith('screencapture')).length).toBe(beforeBadProbe);
+
     cap.stop();
+  });
+
+  it('drops Windows frame on TOCTOU window switch to excluded app and does not mark abort/timeout as permission_denied', async () => {
+    const winFrames: Array<Extract<DesktopToServer, { type: 'proactive-frame' }>> = [];
+    const winCap = new NativeProactiveCapture({
+      platform: 'win32',
+      env: { SESSIONNAME: 'Console' },
+      findBin: (n) => (n === 'powershell.exe' ? 'C:\\Windows\\powershell.exe' : undefined),
+      run: async (opts) => {
+        if (opts.env.RELAY_CAP_PROBE_ONLY === '1') {
+          return okRes(JSON.stringify({ idleSec: 2, windowTitle: 'Visual Studio Code' }));
+        }
+        // User switched to 1Password between probe and bitmap capture!
+        return okRes(
+          JSON.stringify({
+            idleSec: 2,
+            windowTitle: '1Password — Vault',
+            width: 960,
+            height: 540,
+            dataBase64: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xda]), Buffer.alloc(400, 140)]).toString('base64'),
+          }),
+        );
+      },
+      onFrame: (f) => {
+        winFrames.push(f);
+      },
+      onHostState: () => {},
+    });
+    winCap.applyConfig({
+      enabled: true,
+      mode: 'ambient',
+      paused: false,
+      intervalSec: 45,
+      idleTimeoutSec: 300,
+      hotkey: 'CommandOrControl+Shift+Space',
+      excludedApps: [],
+      batterySaver: true,
+    });
+    expect(await winCap.capture('ambient')).toBe(false);
+    expect(winFrames).toHaveLength(0);
+    winCap.stop();
+
+    // macOS timed-out capture must NOT lock the host into `permission_denied`.
+    const tmpRoot = makeTmp();
+    const states: Array<Extract<DesktopToServer, { type: 'proactive-host-state' }>> = [];
+    const macCap = new NativeProactiveCapture({
+      platform: 'darwin',
+      env: {},
+      macGui: () => true,
+      findBin: (n) => `/usr/bin/${n}`,
+      tmpRoot: () => tmpRoot,
+      run: async (opts) => {
+        if (opts.bin.endsWith('ioreg')) return okRes('"HIDIdleTime" = 1000000000\n');
+        if (opts.bin.endsWith('pmset')) return okRes("Now drawing from 'AC Power'\n");
+        if (opts.bin.endsWith('lsappinfo') && opts.args[0] === 'front') return okRes('ASN:0x0-0x1:\n');
+        if (opts.bin.endsWith('lsappinfo')) return okRes('"LSDisplayName"="Zed"\n');
+        return { ...failRes(null as unknown as number, ''), timedOut: true };
+      },
+      onFrame: () => {},
+      onHostState: (s) => states.push(s),
+    });
+    macCap.applyConfig({
+      enabled: true,
+      mode: 'ambient',
+      paused: false,
+      intervalSec: 45,
+      idleTimeoutSec: 300,
+      hotkey: 'CommandOrControl+Shift+Space',
+      excludedApps: [],
+      batterySaver: true,
+    });
+    expect(await macCap.capture('ambient')).toBe(false);
+    expect(states.some((s) => s.state === 'permission_denied')).toBe(false);
+    expect(readdirSync(tmpRoot)).toEqual([]);
+    macCap.stop();
+    // After stop(), capture immediately returns false and never runs child processes.
+    expect(await macCap.capture('hotkey')).toBe(false);
   });
 
   it('captures zero-disk stdout JPEG on Linux X11 import and fixed env-only PowerShell on Windows', async () => {

@@ -60,6 +60,7 @@ export interface NativeCaptureDeps {
 
 const INFLIGHT_TIMEOUT_MS = 60_000;
 const PROBE_TIMEOUT_MS = 4000;
+const WINDOWS_PROBE_TIMEOUT_MS = 8000;
 const CAPTURE_TIMEOUT_MS = 10_000;
 
 /**
@@ -79,6 +80,7 @@ public static class RelayNativeCap {
   [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   public static uint IdleMs() {
     var info = new LASTINPUTINFO();
     info.cbSize = (uint)Marshal.SizeOf(typeof(LASTINPUTINFO));
@@ -105,6 +107,7 @@ if ($mode -eq "1") {
   @{ idleSec = $idleSec; windowTitle = $title } | ConvertTo-Json -Compress
   exit 0
 }
+[void][RelayNativeCap]::SetProcessDPIAware()
 $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
@@ -147,7 +150,9 @@ export function detectNativeCaptureSupport(opts?: {
   if (platform === 'darwin') {
     const hasGui = (opts?.macGui ?? macGuiSession)();
     const capture = find('screencapture');
-    if (!hasGui || !capture) {
+    const lsappinfo = find('lsappinfo');
+    // Require `lsappinfo` so frontmost app exclusion can never fail open.
+    if (!hasGui || !capture || !lsappinfo) {
       return { available: false, backend: 'none', wayland: false, bins: {} };
     }
     return {
@@ -158,7 +163,7 @@ export function detectNativeCaptureSupport(opts?: {
         capture,
         sips: find('sips'),
         ioreg: find('ioreg'),
-        lsappinfo: find('lsappinfo'),
+        lsappinfo,
         pmset: find('pmset'),
       },
     };
@@ -176,13 +181,19 @@ export function detectNativeCaptureSupport(opts?: {
     if (!env.DISPLAY) {
       return { available: false, backend: 'none', wayland: false, bins: {} };
     }
+    // Require `xdotool` on Linux X11 so active window exclusion never fails open.
+    const xdotool = find('xdotool');
+    if (!xdotool) {
+      return { available: false, backend: 'none', wayland: false, bins: {} };
+    }
+    const xprintidle = find('xprintidle');
     const imp = find('import');
     if (imp) {
       return {
         available: true,
         backend: 'linux-import',
         wayland: false,
-        bins: { capture: imp, xdotool: find('xdotool'), xprintidle: find('xprintidle') },
+        bins: { capture: imp, xdotool, xprintidle },
       };
     }
     const ff = find('ffmpeg');
@@ -191,7 +202,7 @@ export function detectNativeCaptureSupport(opts?: {
         available: true,
         backend: 'linux-ffmpeg',
         wayland: false,
-        bins: { capture: ff, xdotool: find('xdotool'), xprintidle: find('xprintidle') },
+        bins: { capture: ff, xdotool, xprintidle },
       };
     }
     const sc = find('scrot');
@@ -200,7 +211,7 @@ export function detectNativeCaptureSupport(opts?: {
         available: true,
         backend: 'linux-scrot',
         wayland: false,
-        bins: { capture: sc, xdotool: find('xdotool'), xprintidle: find('xprintidle') },
+        bins: { capture: sc, xdotool, xprintidle },
       };
     }
     return { available: false, backend: 'none', wayland: false, bins: {} };
@@ -297,6 +308,9 @@ export class NativeProactiveCapture {
   };
   private timer?: ReturnType<typeof setTimeout>;
   private abort?: AbortController;
+  private capturing = false;
+  private stopped = false;
+  private lastOnBattery = false;
   private inflightFrameId?: string;
   private inflightSince = 0;
   private lastHash = '';
@@ -322,6 +336,7 @@ export class NativeProactiveCapture {
   }
 
   applyConfig(msg: Omit<ProactiveConfigMsg, 'type'>): void {
+    this.stopped = false;
     this.config = { ...msg, excludedApps: [...msg.excludedApps] };
     this.clearTimer();
     if (!this.support.available) return;
@@ -329,14 +344,17 @@ export class NativeProactiveCapture {
       this.reportState('wayland', 0, false);
       return;
     }
-    if (!msg.enabled || msg.mode === 'off') {
-      this.lastHash = '';
-      this.lastSig = undefined;
-      this.inflightFrameId = undefined;
+    if (!msg.enabled || msg.mode === 'off' || msg.paused) {
+      this.abort?.abort();
+      if (!msg.enabled || msg.mode === 'off') {
+        this.lastHash = '';
+        this.lastSig = undefined;
+        this.inflightFrameId = undefined;
+      }
       return;
     }
     if (msg.mode === 'ambient' && !msg.paused) {
-      this.scheduleNext(false);
+      this.scheduleNext(this.lastOnBattery);
     }
   }
 
@@ -345,9 +363,11 @@ export class NativeProactiveCapture {
   }
 
   stop(): void {
+    this.stopped = true;
     this.clearTimer();
     this.abort?.abort();
     this.abort = undefined;
+    this.capturing = false;
     this.lastHash = '';
     this.lastSig = undefined;
     this.inflightFrameId = undefined;
@@ -355,12 +375,17 @@ export class NativeProactiveCapture {
 
   /** Performs one guarded capture (`ambient` timer tick or explicit `hotkey` on-demand API capture). */
   async capture(trigger: 'ambient' | 'hotkey'): Promise<boolean> {
-    if (!this.support.available) return false;
+    if (this.stopped || !this.support.available) return false;
     const ts = this.now();
 
     if (this.support.wayland) {
       this.reportState('wayland', 0, false);
       return false;
+    }
+
+    if (this.capturing) {
+      if (trigger === 'ambient') return false;
+      this.abort?.abort();
     }
 
     if (this.inflightFrameId && ts - this.inflightSince < INFLIGHT_TIMEOUT_MS) {
@@ -369,15 +394,19 @@ export class NativeProactiveCapture {
 
     const ctrl = new AbortController();
     this.abort = ctrl;
+    this.capturing = true;
     try {
       const probe = await this.probeHost(ctrl.signal);
-      if (probe.idleSec >= this.config.idleTimeoutSec && this.config.idleTimeoutSec > 0) {
-        this.reportState('idle', probe.idleSec, probe.onBattery);
-      } else {
-        this.reportState('active', probe.idleSec, probe.onBattery);
-      }
+      if (ctrl.signal.aborted || this.stopped) return false;
+      this.lastOnBattery = probe.onBattery;
 
       const idleOrAsleep = this.config.idleTimeoutSec > 0 && probe.idleSec >= this.config.idleTimeoutSec;
+      // Do not clobber `permission_denied` before a real capture succeeds; otherwise reading Settings
+      // or being idle would hide the macOS Screen Recording guidance while permission is still denied.
+      if (this.lastHostState !== 'permission_denied') {
+        this.reportState(idleOrAsleep ? 'idle' : 'active', probe.idleSec, probe.onBattery);
+      }
+
       const titles = [probe.appName, probe.windowTitle].filter((s): s is string => Boolean(s));
       const relayFocused = trigger === 'ambient' && titles.some((t) => t.toLowerCase().includes('harness relay'));
       const windowExcluded = probe.probeFailed || relayFocused || windowMatchesExcluded(titles, this.config.excludedApps);
@@ -399,11 +428,26 @@ export class NativeProactiveCapture {
       const cap = trigger === 'hotkey' ? PROACTIVE_LIMITS.hotkeyFrameBase64Max : PROACTIVE_LIMITS.ambientFrameBase64Max;
 
       const shot = await this.captureScreen(maxWidth, quality, cap, ctrl.signal);
+      if (ctrl.signal.aborted || this.stopped) return false;
       if (shot.permissionDenied) {
         this.reportState('permission_denied', probe.idleSec, probe.onBattery);
         return false;
       }
       if (!shot.jpeg || shot.jpeg.length === 0) return false;
+
+      // Re-check any foreground metadata captured alongside the bitmap (prevents Windows TOCTOU between probe and capture).
+      const shotTitles = [shot.appName, shot.windowTitle].filter((s): s is string => Boolean(s));
+      if (shotTitles.length > 0) {
+        const shotRelayFocused = trigger === 'ambient' && shotTitles.some((t) => t.toLowerCase().includes('harness relay'));
+        if (shotRelayFocused || windowMatchesExcluded(shotTitles, this.config.excludedApps)) {
+          return false;
+        }
+      }
+
+      // Recover cleanly from an earlier `permission_denied` once a real capture succeeded, before handing frame to server.
+      if (this.lastHostState === 'permission_denied') {
+        this.reportState('active', probe.idleSec, probe.onBattery);
+      }
 
       const dataBase64 = shot.jpeg.toString('base64');
       if (dataBase64.length > cap) return false;
@@ -446,13 +490,16 @@ export class NativeProactiveCapture {
       });
       return true;
     } finally {
-      if (this.abort === ctrl) this.abort = undefined;
+      if (this.abort === ctrl) {
+        this.abort = undefined;
+        this.capturing = false;
+      }
     }
   }
 
   private scheduleNext(onBattery: boolean): void {
     this.clearTimer();
-    if (!this.config.enabled || this.config.mode !== 'ambient' || this.config.paused) return;
+    if (this.stopped || !this.config.enabled || this.config.mode !== 'ambient' || this.config.paused) return;
     const baseMs = Math.max(15, this.config.intervalSec) * 1000;
     const delayMs = this.config.batterySaver && onBattery ? baseMs * 2 : baseMs;
     this.timer = setTimeout(() => {
@@ -462,17 +509,12 @@ export class NativeProactiveCapture {
   }
 
   private async tick(): Promise<void> {
-    let onBattery = false;
     try {
-      if (this.support.backend === 'macos' && this.support.bins.pmset) {
-        const res = await this.run({ bin: this.support.bins.pmset, args: ['-g', 'batt'], env: this.env, timeoutMs: PROBE_TIMEOUT_MS });
-        if (res.code === 0) onBattery = parseMacOnBattery(res.stdout);
-      }
       await this.capture('ambient');
     } catch {
       // Never crash the server on a transient OS probe/capture failure.
     } finally {
-      this.scheduleNext(onBattery);
+      if (!this.stopped) this.scheduleNext(this.lastOnBattery);
     }
   }
 
@@ -523,7 +565,9 @@ export class NativeProactiveCapture {
         });
         if (r.code === 0) onBattery = parseMacOnBattery(r.stdout);
       }
-      if (this.support.bins.lsappinfo) {
+      if (!this.support.bins.lsappinfo) {
+        probeFailed = true;
+      } else {
         const front = await this.run({
           bin: this.support.bins.lsappinfo,
           args: ['front'],
@@ -540,8 +584,12 @@ export class NativeProactiveCapture {
             signal,
             timeoutMs: PROBE_TIMEOUT_MS,
           });
-          if (info.code === 0) appName = parseMacFrontAppName(info.stdout);
-          else probeFailed = true;
+          if (info.code === 0) {
+            appName = parseMacFrontAppName(info.stdout);
+            if (!appName) probeFailed = true;
+          } else {
+            probeFailed = true;
+          }
         } else {
           probeFailed = true;
         }
@@ -565,7 +613,9 @@ export class NativeProactiveCapture {
         const ms = r.code === 0 ? Number(r.stdout.trim()) : NaN;
         if (Number.isFinite(ms) && ms >= 0) idleSec = Math.floor(ms / 1000);
       }
-      if (this.support.bins.xdotool) {
+      if (!this.support.bins.xdotool) {
+        probeFailed = true;
+      } else {
         const r = await this.run({
           bin: this.support.bins.xdotool,
           args: ['getactivewindow', 'getwindowname'],
@@ -585,7 +635,7 @@ export class NativeProactiveCapture {
         args: ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_CAPTURE_SCRIPT],
         env: { ...this.env, RELAY_CAP_PROBE_ONLY: '1', RELAY_CAP_MAX_WIDTH: '960', RELAY_CAP_QUALITY: '65' },
         signal,
-        timeoutMs: PROBE_TIMEOUT_MS,
+        timeoutMs: WINDOWS_PROBE_TIMEOUT_MS,
       });
       if (r.code !== 0) return { idleSec: 0, onBattery: false, probeFailed: true };
       try {
@@ -616,9 +666,9 @@ export class NativeProactiveCapture {
       const root = this.tmpRoot();
       mkdirSync(root, { recursive: true, mode: 0o700 });
       const dir = mkdtempSync(join(root, RUN_TMP_PREFIXES.proactive));
-      chmodSync(dir, 0o700);
       const file = join(dir, 'frame.jpg');
       try {
+        chmodSync(dir, 0o700);
         const capRes = await this.run({
           bin: this.support.bins.capture,
           args: ['-x', '-m', '-t', 'jpg', file],
@@ -626,6 +676,7 @@ export class NativeProactiveCapture {
           signal,
           timeoutMs: CAPTURE_TIMEOUT_MS,
         });
+        if (capRes.aborted || capRes.timedOut || signal.aborted) return {};
         if (capRes.code !== 0) {
           return { permissionDenied: true };
         }
@@ -637,6 +688,7 @@ export class NativeProactiveCapture {
             signal,
             timeoutMs: CAPTURE_TIMEOUT_MS,
           });
+          if (signal.aborted) return {};
         }
         let buf = readFileSync(file);
         if (buf.length === 0) return { permissionDenied: true };
@@ -649,11 +701,12 @@ export class NativeProactiveCapture {
             signal,
             timeoutMs: CAPTURE_TIMEOUT_MS,
           });
+          if (signal.aborted) return {};
           buf = readFileSync(file);
         }
         return { jpeg: buf, width: maxWidth };
       } catch {
-        return { permissionDenied: true };
+        return signal.aborted ? {} : { permissionDenied: true };
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -710,9 +763,9 @@ export class NativeProactiveCapture {
       const root = this.tmpRoot();
       mkdirSync(root, { recursive: true, mode: 0o700 });
       const dir = mkdtempSync(join(root, RUN_TMP_PREFIXES.proactive));
-      chmodSync(dir, 0o700);
       const file = join(dir, 'frame.jpg');
       try {
+        chmodSync(dir, 0o700);
         const r = await this.run({
           bin: this.support.bins.capture,
           args: ['-z', '-q', String(quality), file],

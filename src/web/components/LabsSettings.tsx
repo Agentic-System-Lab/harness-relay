@@ -902,11 +902,13 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
               )}
 
               <div className="button-row end proactive-actions">
-                {proactiveStatus && proactiveStatus.state === 'active' && (
-                  <button type="button" className="ghost" disabled={proactiveBusy} onClick={() => void captureNow()}>
-                    {lp.captureNow}
-                  </button>
-                )}
+                {proactiveStatus &&
+                  (proactiveStatus.state === 'active' ||
+                    (proactiveStatus.state === 'paused' && proactiveStatus.pauseReason === 'permission_denied')) && (
+                    <button type="button" className="ghost" disabled={proactiveBusy} onClick={() => void captureNow()}>
+                      {lp.captureNow}
+                    </button>
+                  )}
                 {proactiveStatus &&
                   (proactiveStatus.state === 'active' ||
                     (proactiveStatus.state === 'paused' && proactiveStatus.pauseReason === 'user')) && (

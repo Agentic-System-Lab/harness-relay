@@ -3087,7 +3087,7 @@ export const zhTW = {
       title: '主動助理',
       summary: '本機優先的螢幕觀察、快捷鍵視覺協助與安全隔離團隊委派',
       intro:
-        '以三級級聯感知（像素差異與閒置閘道 → 可選 30ms SystemOne 初篩 → 視覺模型）理解螢幕脈絡，在自然停頓時提供可直接貼上的成品或安全隔離的一鍵委派。絕不側錄鍵盤、截圖只存記憶體不落地，預設關閉。',
+        '以三級級聯感知（像素／簽章差異與閒置閘道 → 可選 30ms SystemOne 初篩 → 視覺模型）理解螢幕脈絡，在自然停頓時提供可直接貼上的成品或安全隔離的一鍵委派。絕不側錄鍵盤、截圖絕不保留於磁碟，預設關閉。',
       modes: {
         off: {
           title: '關閉',
@@ -3097,7 +3097,7 @@ export const zhTW = {
           title: '背景主動觀察',
           body: '僅在畫面實質變動且你正在操作時低頻觀察，自動抑制重複打擾並在自然停頓時提示（桌面版可按全域快捷鍵、獨立伺服器可點「立即觀察」即時觸發）。',
           tradeoffs:
-            '支援 Harness Relay 桌面版與本機圖形介面獨立伺服器（macOS 需允許螢幕錄製權限；Linux X11 需 import/ffmpeg/scrot；Windows 需互動式桌面）。建議搭配本機 Ollama 視覺模型；閒置、休眠或會議錄音時自動暫停。Linux Wayland 不支援背景靜默擷取。',
+            '支援 Harness Relay 桌面版與本機圖形介面獨立伺服器（macOS 需允許螢幕錄製權限；Linux X11 需 xdotool 與 import/ffmpeg/scrot；Windows 需互動式桌面）。建議搭配本機 Ollama 視覺模型；閒置、休眠或會議錄音時自動暫停。Linux Wayland 不支援背景靜默擷取。',
         },
       },
       observerModel: '觀察用視覺模型（模型連線）',
@@ -3151,7 +3151,7 @@ export const zhTW = {
         interval: '背景觀察間隔必須介於 15 到 300 秒之間。',
         cooldown: '最短冷卻時間必須介於 60 到 1800 秒之間。',
       },
-      saved: '已儲存，桌面版觀察設定會立即套用。',
+      saved: '已儲存，螢幕觀察設定會立即套用。',
       inboxTitle: '螢幕主動建議（實驗室）',
       kindContent: '可直接貼上',
       kindDelegate: '委派處理',
