@@ -439,7 +439,7 @@ export function memberTranscript(conv: Conversation, agentId: string): string {
   const title = conv.title.trim();
   records.push({
     type: 'custom-title',
-    customTitle: `${last.name} · ${PROVIDER_LABEL[last.provider]}${title ? ` — ${title}` : ''}`,
+    customTitle: `${last.name} · ${PROVIDER_LABEL[last.provider] ?? last.provider}${title ? ` — ${title}` : ''}`,
     sessionId,
   });
   return toJsonl(records);

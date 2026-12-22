@@ -5033,18 +5033,27 @@ law effort_none_when_unset:
 law antigravity_full_never_sandboxes:
   for v: Bool
   for h: Bool
-  {Perm.antigravity_sandbox_active(Perm.Full{}, v, h) == False{} : Bool}
+  for ps: Bool
+  {Perm.antigravity_sandbox_active(Perm.Full{}, v, h, ps) == False{} : Bool}
 
-# Antigravity's terminal sandbox is NEVER active when the CLI version is too old or the host lacks OS sandbox support.
+# Antigravity's terminal sandbox is NEVER active when the CLI version is too old, the host lacks OS sandbox support, or any protected/workspace path cannot be safely encoded in agy's rule syntax.
 law antigravity_sandbox_requires_version:
   for p: Perm.Permission
   for h: Bool
-  {Perm.antigravity_sandbox_active(p, False{}, h) == False{} : Bool}
+  for ps: Bool
+  {Perm.antigravity_sandbox_active(p, False{}, h, ps) == False{} : Bool}
 
 law antigravity_sandbox_requires_host:
   for p: Perm.Permission
   for v: Bool
-  {Perm.antigravity_sandbox_active(p, v, False{}) == False{} : Bool}
+  for ps: Bool
+  {Perm.antigravity_sandbox_active(p, v, False{}, ps) == False{} : Bool}
+
+law antigravity_sandbox_requires_safe_paths:
+  for p: Perm.Permission
+  for v: Bool
+  for h: Bool
+  {Perm.antigravity_sandbox_active(p, v, h, False{}) == False{} : Bool}
 
 # Below full access, a command requesting `BypassSandbox: true` is NEVER auto-allowed.
 law antigravity_bypass_never_auto_allowed_in_readonly:

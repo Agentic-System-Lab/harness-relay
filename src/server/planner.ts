@@ -786,7 +786,7 @@ export function historyForLead(messages: ChatMessage[]): string {
             : m.taskWake && !('byUser' in m.taskWake)
               ? 'Harness Relay (project message)'
               : 'User'
-        : `@${m.agentName ?? 'agent'}${m.provider ? ` (${PROVIDER_LABEL[m.provider]})` : ''}`;
+        : `@${m.agentName ?? 'agent'}${m.provider ? ` (${PROVIDER_LABEL[m.provider] ?? m.provider})` : ''}`;
     lines.push(`[${who}]: ${shorten(text, HISTORY_MESSAGE_CHARS)}`);
   }
   const kept: string[] = [];

@@ -552,15 +552,16 @@ def resolve_run_effort(
 
 # Antigravity terminal sandbox activation (`antigravitySandboxEnabled()` in src/server/agents/antigravity.ts):
 # - Full access NEVER enables `--sandbox`.
-# - Below full access, `--sandbox` is active ONLY when the CLI version meets `ANTIGRAVITY_SANDBOX_MIN_VERSION`
-#   and the host OS sandbox primitive probe (`antigravitySandboxAvailable()`) succeeded (failing closed so
-#   an unavailable host falls back to unsandboxed approvals rather than assuming sandbox containment).
-def antigravity_sandbox_active(perm: Permission, version_ok: Bool, host_available: Bool) -> Bool:
+# - Below full access, `--sandbox` is active ONLY when the CLI version meets `ANTIGRAVITY_SANDBOX_MIN_VERSION`,
+#   the host OS sandbox primitive probe (`antigravitySandboxAvailable()`) succeeded, AND every protected path and
+#   working directory is safely representable in `agy`'s rule syntax (`paths_safe` / `antigravitySandboxPathsSafe()`),
+#   failing closed so an unavailable host or unrepresentable path falls back to unsandboxed approvals.
+def antigravity_sandbox_active(perm: Permission, version_ok: Bool, host_available: Bool, paths_safe: Bool) -> Bool:
   match perm:
     case Full{}:
       False{}
     case _:
-      Bool.and(version_ok, host_available)
+      Bool.and(version_ok, Bool.and(host_available, paths_safe))
 
 # Whether an Antigravity shell command is auto-allowed without asking the user (`antigravityPermissionDecision()`):
 # - Full access always allows.

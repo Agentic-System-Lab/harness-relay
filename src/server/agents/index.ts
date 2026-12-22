@@ -47,9 +47,9 @@ export function versionEnv(p: Provider, env: NodeJS.ProcessEnv): NodeJS.ProcessE
 
 /**
  * The CLIs whose own sandbox reads a protected path as a pattern, and which refuse to run for one that looks like it
- * (`patternPath()`). Antigravity matches its protected paths by name, as Harness Relay's own sandbox does.
+ * (`patternPath()`). Harness Relay's own sandbox (used by the open agents) matches its protected paths by name.
  */
-export const PATTERN_SANDBOXES: ReadonlySet<Provider> = new Set<Provider>(['claude', 'codex', 'copilot', 'grok', 'muse']);
+export const PATTERN_SANDBOXES: ReadonlySet<Provider> = new Set<Provider>(['claude', 'codex', 'antigravity', 'copilot', 'grok', 'muse']);
 
 /**
  * What a CLI's run may not read, as its own sandbox takes it: every account folder Harness Relay keeps is kept from
@@ -57,7 +57,7 @@ export const PATTERN_SANDBOXES: ReadonlySet<Provider> = new Set<Provider>(['clau
  * set by `SettingsStore.env()`), in any spelling, where it is one of them (a link planted at its path, leading to
  * something else that is kept, gives nothing back); and, for a CLI whose sandbox reads them as patterns
  * (`PATTERN_SANDBOXES`), the spellings of the others with `*`, `?` or `[` (`patternPath()` would refuse every run for
- * one), which Harness Relay's own sandbox and Antigravity, taking every path as a name, keep from their runs all the
+ * one), which Harness Relay's own sandbox, taking every path as a name, keeps from its runs all the
  * same. The list as given (undefined for the adapter's own default) where nothing is left out, and always for an open
  * agent's run (an open agent is no account, and runs in that sandbox), one at full access (no sandbox), or with the
  * server not telling which folders (tests).

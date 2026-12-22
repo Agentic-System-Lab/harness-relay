@@ -21,7 +21,7 @@ import { isPublishCommand } from '../commands';
 import { findOnPath } from '../executable';
 import { t } from '../i18n';
 import { converse, runProcess, runSync, tail } from '../process';
-import { agentProtectedReads, realPath } from '../protect';
+import { agentProtectedReads, patternPath, realPath } from '../protect';
 import { allowReadOnlyCommand, extractCommandCwd } from '../readOnlyCommand';
 import { googleOwnModel } from '../roleGuides';
 import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_KEY_ONLY_ENV } from '../settings';
@@ -262,14 +262,33 @@ export const ANTIGRAVITY_SANDBOX_MIN_VERSION = '1.6.2';
 
 /**
  * Whether a run turns on Antigravity's own terminal sandbox: only below full access, on an `agy`
- * version that honours `permissions` mounts over ACP, and when this computer's OS sandbox primitive
- * works (`antigravitySandboxAvailable`). Mirrored in `bend/permissions.bend`
+ * version that honours `permissions` mounts over ACP, when this computer's OS sandbox primitive
+ * works (`antigravitySandboxAvailable`), and when every protected path and working directory can be
+ * encoded in `agy`'s rule syntax (`antigravitySandboxPathsSafe`). Mirrored in `bend/permissions.bend`
  * (`antigravity_sandbox_active`).
  */
-export function antigravitySandboxEnabled(permission: Permission, version: string | undefined, hostAvailable: boolean): boolean {
+export function antigravitySandboxEnabled(
+  permission: Permission,
+  version: string | undefined,
+  hostAvailable: boolean,
+  pathsSafe = true,
+): boolean {
   if (permission === 'full') return false;
-  if (!hostAvailable || !version) return false;
+  if (!hostAvailable || !version || !pathsSafe) return false;
   return versionBefore(version, ANTIGRAVITY_SANDBOX_MIN_VERSION) === false;
+}
+
+/**
+ * Whether every protected path and working directory (both as given and resolved via `realPath`)
+ * can be safely encoded in `agy`'s `read_file(...)` / `write_file(...)` rule syntax without being
+ * silently dropped. If any path fails this check, callers fail closed by falling back to unsandboxed
+ * approvals where Harness Relay checks exact paths itself.
+ */
+export function antigravitySandboxPathsSafe(protectedPaths: readonly string[], workDirs: readonly string[]): boolean {
+  for (const p of [...protectedPaths, ...workDirs]) {
+    if (!safeRulePath(p) || !safeRulePath(realPath(p))) return false;
+  }
+  return true;
 }
 
 const SANDBOX_PROBE_OK_TTL_MS = 10 * 60_000;
@@ -1332,7 +1351,13 @@ export const antigravityRunner: AgentRunner = {
     let sandboxed = false;
     if (o.permission !== 'full') {
       const ver = await cliVersion(o.bin, antigravityProbeEnv(o.env)).catch(() => undefined);
-      sandboxed = antigravitySandboxEnabled(o.permission, ver, antigravitySandboxAvailable(process.platform, o.env));
+      const workDirs = [o.cwd, ...(o.addDirs ?? [])];
+      const pathsSafe = antigravitySandboxPathsSafe(protectedPaths, workDirs);
+      sandboxed = antigravitySandboxEnabled(o.permission, ver, antigravitySandboxAvailable(process.platform, o.env), pathsSafe);
+      if (sandboxed) {
+        const bad = patternPath(protectedPaths);
+        if (bad) throw new AgentRunError(t().protectedPattern(bad));
+      }
     }
     const sandboxPolicy: AntigravitySandboxPolicy | undefined =
       sandboxed && o.permission !== 'full'

@@ -1991,4 +1991,21 @@ describe('sandbox-refused providers and reasoning effort compatibility', () => {
       Object.assign(runners, origRunners);
     }
   });
+
+  it('fails a legacy removed provider (e.g. cursor from an older database) cleanly with unknownProvider instead of crashing', async () => {
+    const { t } = await import('../src/server/i18n');
+    const conv = conversation({ mode: 'roundtable', permission: 'read-only', rounds: 1 });
+    conv.agents = [
+      { id: 'legacy-1', name: 'CursorOld', provider: 'cursor' as unknown as import('../src/shared/types').Provider, role: 'r' },
+    ];
+    store.saveMeta(conv);
+    await withLang('en', async () => {
+      await orchestrator.send(conv.id, 'hello');
+      await finish(conv.id);
+    });
+    const msgs = agentMessages(conv);
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0]!.status).toBe('error');
+    expect(msgs[0]!.error).toBe(withLang('en', () => t().unknownProvider('cursor')));
+  });
 });

@@ -334,14 +334,14 @@ export function TeamEditor({
         {state !== 'ok' && status && (
           <p className="warn-line">
             {status.tooOld
-              ? t.team.cliTooOld(PROVIDER_LABEL[a.provider], status.tooOld)
+              ? t.team.cliTooOld(PROVIDER_LABEL[a.provider] ?? a.provider, status.tooOld)
               : !status.installed
-                ? t.team.cliMissing(PROVIDER_LABEL[a.provider])
+                ? t.team.cliMissing(PROVIDER_LABEL[a.provider] ?? a.provider)
                 : isOpenProvider(a.provider)
-                  ? t.team.noBackend(PROVIDER_LABEL[a.provider])
+                  ? t.team.noBackend(PROVIDER_LABEL[a.provider] ?? a.provider)
                   : multi && account
-                    ? t.accounts.notLoggedIn(PROVIDER_LABEL[a.provider], accountName(account, t))
-                    : t.team.notLoggedIn(PROVIDER_LABEL[a.provider])}
+                    ? t.accounts.notLoggedIn(PROVIDER_LABEL[a.provider] ?? a.provider, accountName(account, t))
+                    : t.team.notLoggedIn(PROVIDER_LABEL[a.provider] ?? a.provider)}
             <a href={settingsHref(a.provider)}>{t.team.goSettings}</a>
           </p>
         )}
@@ -437,7 +437,7 @@ export function TeamEditor({
                     <span className="member-row-text">
                       <span className="member-row-name">
                         <strong>@{a.name}</strong>
-                        <span className="muted small">{PROVIDER_LABEL[a.provider]}</span>
+                        <span className="muted small">{PROVIDER_LABEL[a.provider] ?? a.provider}</span>
                         {(template
                           ? a.permission
                           : effectiveMemberPermission(settings.permission, a.permission) !== settings.permission
@@ -778,7 +778,7 @@ function AgentTools({
         ? i.name
         : i.name === 'all'
           ? t.team.toolMemory
-          : t.team.toolProviderMemory(PROVIDER_LABEL[agent.provider]);
+          : t.team.toolProviderMemory(PROVIDER_LABEL[agent.provider] ?? agent.provider);
   const kind = (i: ToolItem) => (i.kind === 'mcp' ? 'MCP' : i.kind === 'skill' ? 'Skill' : i.kind === 'relay' ? 'Relay' : '');
   return (
     <div className="field agent-tools">

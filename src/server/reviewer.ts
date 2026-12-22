@@ -148,7 +148,7 @@ export function reviewMaterial(messages: ChatMessage[]): ReviewMaterial {
     const body = [shorten(textOf(m), REVIEW_MESSAGE_CHARS), files.length ? `(Files this turn changed: ${files.join(', ')})` : '']
       .filter(Boolean)
       .join('\n\n');
-    const who = `@${m.agentName ?? 'agent'}${m.provider ? ` (${PROVIDER_LABEL[m.provider]})` : ''}`;
+    const who = `@${m.agentName ?? 'agent'}${m.provider ? ` (${PROVIDER_LABEL[m.provider] ?? m.provider})` : ''}`;
     items.push({ text: `<reply n="{n}" from="${who}"${m.asked ? ' asked_the_user="yes"' : ''}${ending}>\n${body}\n</reply>`, reply: m });
   }
   // The latest are kept; replies are numbered among those kept, oldest first.

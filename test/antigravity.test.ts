@@ -22,6 +22,7 @@ import {
   antigravityProjectFingerprint,
   antigravitySandboxAvailable,
   antigravitySandboxEnabled,
+  antigravitySandboxPathsSafe,
   antigravitySandboxPermissions,
   commandGroups,
   elapsedSeconds,
@@ -1493,14 +1494,22 @@ describe('Antigravity terminal sandbox (--sandbox on agy >= 1.6.2)', () => {
     rawInput: { CommandLine, toolSummary: 'Run', ...extra },
   });
 
-  it('activates only below full access when both version >= min and host OS sandbox are available', () => {
+  it('activates only below full access when version >= min, host OS sandbox is available, and paths are rule-safe', () => {
     expect(antigravitySandboxEnabled('full', ANTIGRAVITY_SANDBOX_MIN_VERSION, true)).toBe(false);
     expect(antigravitySandboxEnabled('edit', '1.5.6', true)).toBe(false);
     expect(antigravitySandboxEnabled('edit', '1.6.1', true)).toBe(false);
     expect(antigravitySandboxEnabled('edit', undefined, true)).toBe(false);
     expect(antigravitySandboxEnabled('edit', ANTIGRAVITY_SANDBOX_MIN_VERSION, false)).toBe(false);
+    expect(antigravitySandboxEnabled('edit', ANTIGRAVITY_SANDBOX_MIN_VERSION, true, false)).toBe(false);
+    expect(antigravitySandboxEnabled('read-only', ANTIGRAVITY_SANDBOX_MIN_VERSION, true, false)).toBe(false);
     expect(antigravitySandboxEnabled('read-only', ANTIGRAVITY_SANDBOX_MIN_VERSION, true)).toBe(true);
     expect(antigravitySandboxEnabled('edit', '1.7.0', true)).toBe(true);
+
+    expect(antigravitySandboxPathsSafe(['/home/user/.ssh'], ['/work/app'])).toBe(true);
+    expect(antigravitySandboxPathsSafe(['/tmp/Project (Old)/.env'], ['/work/app'])).toBe(false);
+    expect(antigravitySandboxPathsSafe(['/home/user/.ssh'], ['/tmp/work (1)'])).toBe(false);
+    expect(antigravitySandboxPathsSafe(['/tmp/a\nb'], ['/work/app'])).toBe(false);
+    expect(antigravitySandboxPathsSafe(['/tmp/a\0b'], ['/work/app'])).toBe(false);
   });
 
   it('passes --sandbox in antigravityArgs only below full access when sandboxed is true', () => {
@@ -1660,6 +1669,123 @@ describe('Antigravity terminal sandbox (--sandbox on agy >= 1.6.2)', () => {
       expect(start.settings.permissions.deny).toContain('read_file(/home/user/Library/Cookies)');
       // In sandboxed edit mode, `false` is auto-allowed without prompting!
       expect(approvals).toEqual([]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('falls back to unsandboxed approvals when agy < 1.6.2 or a protected path contains ")"', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'relay-agy-sb-fallback-'));
+    const sbBin = writeFakeAntigravity(join(tmp, 'fake-agy-fb.cjs'));
+    const cwd = join(tmp, 'work');
+    const home = join(tmp, 'home');
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(home, { recursive: true });
+    try {
+      // 1. agy 1.5.6 (< 1.6.2): no --sandbox, command prompts with outsideSandbox: true.
+      const logOld = join(tmp, 'log-old.jsonl');
+      const approvalsOld: ApprovalRequest[] = [];
+      await withLang('en', () =>
+        antigravityRunner.run({
+          bin: sbBin,
+          env: {
+            PATH: process.env.PATH,
+            FAKE_AGY_VERSION: '1.5.6',
+            FAKE_AGY_LOG: logOld,
+            FAKE_AGY_CWD: cwd,
+            FAKE_AGY_FIXTURE: join(FIX, 'edit.jsonl'),
+            [ANTIGRAVITY_HOME_ENV]: home,
+            GEMINI_API_KEY: 'AIza-test-0000',
+          },
+          prompt: 'Write hello.txt',
+          systemPrompt: 'You are @Ada on a team.',
+          cwd,
+          permission: 'edit',
+          signal: new AbortController().signal,
+          onEvent: () => undefined,
+          protectedPaths: ['/home/user/Library/Cookies'],
+          requestApproval: async (req) => {
+            approvalsOld.push(req);
+            return { allow: true };
+          },
+        }),
+      );
+      const startOld = JSON.parse(readFileSync(logOld, 'utf8').trim().split('\n')[0]!) as Record<string, any>;
+      expect(startOld.argv).not.toContain('--sandbox');
+      expect(startOld.settings.enableTerminalSandbox).toBeUndefined();
+      expect(approvalsOld.some((a) => a.kind === 'command' && a.outsideSandbox === true)).toBe(true);
+
+      // 2. agy 1.6.2 with `)` in a protected path: fails closed to unsandboxed instead of dropping the deny rule.
+      const logParen = join(tmp, 'log-paren.jsonl');
+      const approvalsParen: ApprovalRequest[] = [];
+      await withLang('en', () =>
+        antigravityRunner.run({
+          bin: sbBin,
+          env: {
+            PATH: process.env.PATH,
+            FAKE_AGY_VERSION: '1.6.2',
+            FAKE_AGY_LOG: logParen,
+            FAKE_AGY_CWD: cwd,
+            FAKE_AGY_FIXTURE: join(FIX, 'edit.jsonl'),
+            [ANTIGRAVITY_HOME_ENV]: home,
+            GEMINI_API_KEY: 'AIza-test-0000',
+          },
+          prompt: 'Write hello.txt',
+          systemPrompt: 'You are @Ada on a team.',
+          cwd,
+          permission: 'edit',
+          signal: new AbortController().signal,
+          onEvent: () => undefined,
+          protectedPaths: ['/tmp/Project (Old)/.env'],
+          requestApproval: async (req) => {
+            approvalsParen.push(req);
+            return { allow: true };
+          },
+        }),
+      );
+      const startParen = JSON.parse(readFileSync(logParen, 'utf8').trim().split('\n')[0]!) as Record<string, any>;
+      expect(startParen.argv).not.toContain('--sandbox');
+      expect(startParen.settings.enableTerminalSandbox).toBeUndefined();
+      expect(approvalsParen.some((a) => a.kind === 'command' && a.outsideSandbox === true)).toBe(true);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a sandboxed turn before starting agy when a protected path contains glob characters (*, ?, [)', async () => {
+    if (!antigravitySandboxAvailable()) return;
+    const tmp = mkdtempSync(join(tmpdir(), 'relay-agy-sb-glob-'));
+    const sbBin = writeFakeAntigravity(join(tmp, 'fake-agy-glob.cjs'));
+    const cwd = join(tmp, 'work');
+    const home = join(tmp, 'home');
+    const logFile = join(tmp, 'log.jsonl');
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(home, { recursive: true });
+    try {
+      const badPath = '/tmp/app/[id]/.env';
+      await expect(
+        withLang('en', () =>
+          antigravityRunner.run({
+            bin: sbBin,
+            env: {
+              PATH: process.env.PATH,
+              FAKE_AGY_VERSION: '1.6.2',
+              FAKE_AGY_LOG: logFile,
+              FAKE_AGY_CWD: cwd,
+              [ANTIGRAVITY_HOME_ENV]: home,
+              GEMINI_API_KEY: 'AIza-test-0000',
+            },
+            prompt: 'hi',
+            systemPrompt: '',
+            cwd,
+            permission: 'edit',
+            signal: new AbortController().signal,
+            onEvent: () => undefined,
+            protectedPaths: [badPath],
+          }),
+        ),
+      ).rejects.toThrow(withLang('en', () => t().protectedPattern(badPath)));
+      expect(existsSync(logFile)).toBe(false);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

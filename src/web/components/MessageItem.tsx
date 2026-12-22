@@ -1576,7 +1576,7 @@ function PlanCard({
               <div className="plan-member-head">
                 <span className="avatar sm">{initials(a.name)}</span>
                 <strong>@{a.name}</strong>
-                <span className="provider-tag">{PROVIDER_LABEL[a.provider]}</span>
+                <span className="provider-tag">{PROVIDER_LABEL[a.provider] ?? a.provider}</span>
                 {cap && (
                   <span className="round-tag plan-perm" title={t.permissions[cap].hint}>
                     {t.permissions[cap].label}
@@ -2724,7 +2724,7 @@ function AgentMessage({
       <div className="msg-body" ref={body}>
         <div className="msg-head">
           <strong>{isLead ? name : `@${name}`}</strong>
-          <span className="provider-tag">{PROVIDER_LABEL[provider]}</span>
+          <span className="provider-tag">{PROVIDER_LABEL[provider] ?? provider}</span>
           {m?.round && showRound && <span className="round-tag">{t.message.round(m.round)}</span>}
           {live && <span className="live-tag">{t.message.live}</span>}
           {msg.asked && !waitingAnswer && <span className="round-tag">{t.message.askedTag}</span>}

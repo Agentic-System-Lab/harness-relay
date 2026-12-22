@@ -6639,10 +6639,10 @@ def Laws.effort_keeps_when_unknown(a, fb):
 def Laws.effort_none_when_unset(k, a, fb):
   {==}
 
-def Laws.antigravity_full_never_sandboxes(v, h):
+def Laws.antigravity_full_never_sandboxes(v, h, ps):
   {==}
 
-def Laws.antigravity_sandbox_requires_version(p, h):
+def Laws.antigravity_sandbox_requires_version(p, h, ps):
   match p:
     case Perm.ReadOnly{}:
       {==}
@@ -6651,7 +6651,7 @@ def Laws.antigravity_sandbox_requires_version(p, h):
     case Perm.Full{}:
       {==}
 
-def Laws.antigravity_sandbox_requires_host(p, v):
+def Laws.antigravity_sandbox_requires_host(p, v, ps):
   match p v:
     case Perm.ReadOnly{} False{}:
       {==}
@@ -6662,6 +6662,23 @@ def Laws.antigravity_sandbox_requires_host(p, v):
     case Perm.Edit{} True{}:
       {==}
     case Perm.Full{} _:
+      {==}
+
+def Laws.antigravity_sandbox_requires_safe_paths(p, v, h):
+  match p v h:
+    case Perm.ReadOnly{} False{} _:
+      {==}
+    case Perm.ReadOnly{} True{} False{}:
+      {==}
+    case Perm.ReadOnly{} True{} True{}:
+      {==}
+    case Perm.Edit{} False{} _:
+      {==}
+    case Perm.Edit{} True{} False{}:
+      {==}
+    case Perm.Edit{} True{} True{}:
+      {==}
+    case Perm.Full{} _ _:
       {==}
 
 def Laws.antigravity_bypass_never_auto_allowed_in_readonly(sbx, pub, ro):

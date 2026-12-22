@@ -517,7 +517,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 這次執行不能連的主機會先詢問，拒絕後就不連 | 開源 agent 各一 | `e2e:fetch=http://e2e.example.invalid/`：沙箱的 proxy 在連線前先詢問（所以不需要能解析任何名稱），「想讀取網頁」卡片寫出主機，按**拒絕**後就不連。OpenHands 與 Pi 在編輯模式下詢問，那是它們有工具能連到網址的最低權限。 |
 | 在這裡只能以完全存取執行的開源 agent，在完全存取以外不會執行，並說明原因 | 開源 agent 各一 | 在 Windows 上（五個都是）與 Linux 上（OpenCode）：回答的錯誤說它只能以完全存取執行，它的 CLI 也從沒收到 prompt。能在完全存取以外執行的地方跳過。 |
 | OpenHands 在完全存取以外需要它的終端機開關 | OpenHands | 開關關掉時（`sandboxTerminal: false`），回答的錯誤說 OpenHands 在完全存取以外只能在沙箱裡有終端機時執行。只在 macOS：Linux 會給沙箱自己的終端機，Windows 則只以完全存取執行它。 |
-| agy 啟動前會先詢問專案自己的設定，拒絕後就不會啟動 | Antigravity | 工作目錄裡有 `.agents/mcp_config.json` 時，「想使用工具」卡片寫出它；拒絕後回合不會開始（錯誤說明原因），agy 也從沒收到 prompt。在每個系統上都執行：Antigravity 沒有沙箱。 |
+| agy 啟動前會先詢問專案自己的設定，拒絕後就不會啟動 | Antigravity | 工作目錄裡有 `.agents/mcp_config.json` 時，「想使用工具」卡片寫出它；拒絕後回合不會開始（錯誤說明原因），agy 也從沒收到 prompt。在每個系統上都執行：agy 在沙箱外執行專案的 MCP 伺服器與 hook。 |
 | Copilot 啟動前會先詢問專案的 hook，拒絕後就不會啟動，允許後這一輪就會執行 | Copilot | 工作目錄裡有 `.github/hooks/audit.json` 時，「想使用工具」卡片寫出它；拒絕後回合不會開始（錯誤說明原因），Copilot 也從沒收到 prompt；下一則訊息按**允許**後這一輪就會執行，假 CLI 也找到了它開啟 session 時會執行的 hook。在每個系統上都執行：不管沙箱（以及它的 `disableAllHooks`）如何，Copilot 都會自己執行專案的 hook。 |
 | Claude Code 啟動前會先詢問專案自己的設定；拒絕後這一輪照樣進行並說明，允許後則載入它 | Claude Code | 工作目錄的 `.claude/settings.json` 裡有 hook 時，「想使用工具」卡片寫出這個檔案和它的 hook；拒絕後這一輪仍會進行，它的回覆說明沒有載入專案自己的設定，替身也是以 `--setting-sources user` 啟動的；下一則訊息按 **允許** 後，這一輪不帶這個旗標執行。在每個系統上都執行：Claude Code 在它的沙箱外執行專案的 hook。 |
 

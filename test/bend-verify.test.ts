@@ -6895,10 +6895,13 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     for (const perm of ['read-only', 'edit', 'full'] as const) {
       for (const versionOk of [false, true]) {
         for (const hostAvailable of [false, true]) {
-          const version = versionOk ? '1.6.2' : '1.5.6';
-          expect(antigravitySandboxEnabled(perm, version, hostAvailable), JSON.stringify({ perm, versionOk, hostAvailable })).toBe(
-            Boolean(perms.antigravity_sandbox_active!(permToBend(perm), versionOk, hostAvailable)),
-          );
+          for (const pathsSafe of [false, true]) {
+            const version = versionOk ? '1.6.2' : '1.5.6';
+            expect(
+              antigravitySandboxEnabled(perm, version, hostAvailable, pathsSafe),
+              JSON.stringify({ perm, versionOk, hostAvailable, pathsSafe }),
+            ).toBe(Boolean(perms.antigravity_sandbox_active!(permToBend(perm), versionOk, hostAvailable, pathsSafe)));
+          }
         }
       }
     }
