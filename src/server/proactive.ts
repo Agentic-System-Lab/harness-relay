@@ -20,9 +20,12 @@ import {
   nextCooldownStep,
   normalizeAppCategory,
   proactiveCaptureGate,
+  proactiveHostCanCapture,
+  proactiveHostSupportsToast,
   proactivePushGate,
   proactiveVisionTargetAllowed,
   resetCooldownStep,
+  resolveCaptureHost,
   updateCalibrationBucket,
   type CooldownStep,
 } from '../shared/proactive';
@@ -33,6 +36,7 @@ import {
   type InboxProactive,
   type Lang,
   type ProactiveCalibrationBucket,
+  type ProactiveCaptureHost,
   type ProactiveDimension,
   type ProactiveFeedbackType,
   type ProactiveIntent,
@@ -188,6 +192,8 @@ export interface ProactiveServiceDeps {
   sendToDesktop?: (msg: ServerToDesktop) => void;
   /** Whether the server is running inside the Desktop app. */
   hasDesktop?: () => boolean;
+  /** Whether a standalone local OS-native capture host is available when not inside the Desktop app. */
+  hasNativeCapture?: () => boolean;
   /** True when agents, Ollama operations, or active meeting recording should pause ambient VLM. */
   isServerBusy?: () => boolean;
   isMeetingRecording?: () => boolean;
@@ -573,15 +579,23 @@ export class ProactiveService {
     }
   }
 
+  /** Returns the active capture host (`desktop`, `native`, or `none`). */
+  captureHost(): ProactiveCaptureHost {
+    const hasDesktop = this.deps.hasDesktop ? this.deps.hasDesktop() : Boolean(this.deps.sendToDesktop);
+    const hasNative = Boolean(this.deps.hasNativeCapture?.());
+    return resolveCaptureHost(hasDesktop, hasNative);
+  }
+
   /**
    * Validates and computes live runtime status (safe to return on `GET /api/labs` and `/api/proactive/status`).
    */
   status(): ProactiveRuntimeStatus {
     const cfg = this.deps.settings.proactive();
     this.updateLocalModelFlag(cfg);
-    const hasDesktop = this.deps.hasDesktop ? this.deps.hasDesktop() : Boolean(this.deps.sendToDesktop);
+    const captureHost = this.captureHost();
     const buckets = this.calibrationCount();
     const base = {
+      captureHost,
       ...(this.lastObservedAt ? { lastObservedAt: this.lastObservedAt } : {}),
       ...(this.lastSuggestedAt ? { lastSuggestedAt: this.lastSuggestedAt } : {}),
       framesSkippedDiff: this.framesSkippedDiff,
@@ -590,7 +604,7 @@ export class ProactiveService {
       isLocalModel: this.isLocalModel,
       calibrationBuckets: buckets,
     };
-    if (!hasDesktop) {
+    if (captureHost === 'none') {
       return { ...base, state: 'unavailable', pauseReason: 'no_desktop', unavailable: t().labsProactiveNoDesktop };
     }
     if (cfg.mode === 'off') {
@@ -657,9 +671,9 @@ export class ProactiveService {
       return undefined;
     }
 
-    // Tier 0 server-side capture gate (mirrors `bend/proactive.bend`).
+    // Tier 0 host + server-side capture gate (mirrors `proactive_host_can_capture` in `bend/proactive.bend`).
     const meetingRecording = Boolean(this.deps.isMeetingRecording?.());
-    const allowed = proactiveCaptureGate({
+    const allowed = proactiveHostCanCapture(this.captureHost(), {
       mode: cfg.mode,
       trigger: frame.trigger,
       paused: this.paused,
@@ -667,7 +681,7 @@ export class ProactiveService {
       meetingRecording,
       waylandAmbient: this.hostState === 'wayland',
       permissionOk: this.hostState !== 'permission_denied',
-      windowExcluded: false, // Desktop already verified self-focus & excluded windows before sending
+      windowExcluded: false, // Capture host already verified self-focus & excluded windows before sending
     });
     if (!allowed) {
       sendAck();
@@ -1142,7 +1156,9 @@ export class ProactiveService {
 
   private deliverPush(item: ProactiveItem, delivery: ProactiveSettings['delivery']): void {
     this.lastPushAt = this.now();
-    if (delivery === 'toast' || delivery === 'nudge') {
+    // Floating companion toasts / Electron OS notifications run only on the Electron desktop host;
+    // standalone native capture surfaces suggestions via Inbox + browser alerts (`PageAlerts.heardProactive`).
+    if ((delivery === 'toast' || delivery === 'nudge') && proactiveHostSupportsToast(this.captureHost())) {
       const payload: ProactiveToastPayload = buildToastPayload(item, delivery);
       if (Buffer.byteLength(JSON.stringify({ type: 'proactive-toast', item: payload }), 'utf8') <= PROACTIVE_LIMITS.toastMaxBytes) {
         this.deps.sendToDesktop?.({ type: 'proactive-toast', item: payload });

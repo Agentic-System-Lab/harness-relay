@@ -3053,9 +3053,9 @@ export const en: Messages = {
         },
         ambient: {
           title: 'Ambient observation',
-          body: 'Periodically samples changed screens when active, suppresses repeats, and surfaces help at natural pauses (you can also trigger immediately with the global shortcut).',
+          body: 'Periodically samples changed screens when active, suppresses repeats, and surfaces help at natural pauses (with on-demand capture via global shortcut in the desktop app or Observe now).',
           tradeoffs:
-            'Requires the Harness Relay desktop app (and Screen Recording permission on macOS). Uses a local vision model (recommended) or cloud VLM; auto-pauses when idle, on sleep, or during meeting recording. Background capture is unavailable on Linux Wayland.',
+            'Works in the desktop app or a local GUI session (macOS, Linux X11 with import/ffmpeg/scrot, or Windows). Uses a local vision model (recommended) or cloud VLM; auto-pauses when idle, on sleep, or during meeting recording. Background capture is unavailable on Linux Wayland.',
         },
       },
       observerModel: 'Observer vision model (Model connection)',
@@ -3089,12 +3089,16 @@ export const en: Messages = {
           idle: 'Idle (paused)',
           sleeping: 'Sleeping',
           meeting_paused: 'Paused during meeting',
-          unavailable: 'Desktop app required',
+          unavailable: 'Local desktop required',
         };
         return `Status: ${names[state] ?? state}`;
       },
       statusMetrics: (observed: number, skipped: number, calls: number, buckets: number) =>
         `${observed} observed · ${skipped} skipped by diff/triage · ${calls} VLM calls today · ${buckets} learned buckets`,
+      nativeHostNotice:
+        'Using local OS screen capture (standalone server). Suggestions arrive in Inbox and browser notifications; global shortcut and floating corner card require the desktop app.',
+      captureNow: 'Observe now',
+      captureRequested: 'Screen observation requested.',
       pause: 'Pause observer',
       resume: 'Resume observer',
       resetCalibration: 'Reset learned calibration',

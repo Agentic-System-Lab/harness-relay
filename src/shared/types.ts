@@ -7398,9 +7398,13 @@ export interface ProactiveSettings {
   batterySaver: boolean;
 }
 
+export type ProactiveCaptureHost = 'desktop' | 'native' | 'none';
+
 export interface ProactiveRuntimeStatus {
   state: 'off' | 'active' | 'paused' | 'idle' | 'sleeping' | 'meeting_paused' | 'unavailable';
   pauseReason?: ProactivePauseReason;
+  /** Where screen capture runs: Electron desktop host, standalone OS-native capture, or unavailable. */
+  captureHost?: ProactiveCaptureHost;
   lastObservedAt?: number;
   lastSuggestedAt?: number;
   framesSkippedDiff: number;

@@ -171,8 +171,11 @@ import {
   nextCooldownStep,
   proactiveCaptureGate,
   proactiveDelegatePermission,
+  proactiveHostCanCapture,
+  proactiveHostSupportsToast,
   proactivePushGate,
   proactiveVisionTargetAllowed,
+  resolveCaptureHost,
 } from '../src/shared/proactive';
 import { LongTermMemory, applyTidy } from '../src/server/memory';
 import { endpointProblem } from '../src/server/push';
@@ -7047,6 +7050,64 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         proact.proactive_memory_needs_review!(reviewOn),
       );
       expect(proact.proactive_memory_needs_review!(reviewOn)).toBe(true);
+    }
+
+    // Exhaustive cross-check of `resolve_capture_host`, `proactive_host_supports_toast`, and `proactive_host_can_capture`.
+    const hostMap: Record<string, 'desktop' | 'native' | 'none'> = {
+      HostDesktop: 'desktop',
+      HostNative: 'native',
+      HostNone: 'none',
+    };
+    for (const hasDesktop of [false, true]) {
+      for (const nativeAvail of [false, true]) {
+        const bHost = proact.resolve_capture_host!(hasDesktop, nativeAvail) as { $: string };
+        expect(hostMap[bHost.$]).toBe(resolveCaptureHost(hasDesktop, nativeAvail));
+      }
+    }
+    for (const [bTag, tsHost] of [
+      ['HostDesktop', 'desktop'],
+      ['HostNative', 'native'],
+      ['HostNone', 'none'],
+    ] as const) {
+      expect(proactiveHostSupportsToast(tsHost)).toBe(proact.proactive_host_supports_toast!({ $: bTag }));
+      for (const [bMode, tsMode] of modes) {
+        for (const [bTrig, tsTrig] of triggers) {
+          for (const paused of [false, true]) {
+            for (const idle of [false, true]) {
+              for (const meeting of [false, true]) {
+                for (const wayland of [false, true]) {
+                  for (const permOk of [false, true]) {
+                    for (const excluded of [false, true]) {
+                      const expected = proact.proactive_host_can_capture!(
+                        { $: bTag },
+                        { $: bMode },
+                        { $: bTrig },
+                        paused,
+                        idle,
+                        meeting,
+                        wayland,
+                        permOk,
+                        excluded,
+                      );
+                      const actual = proactiveHostCanCapture(tsHost, {
+                        mode: tsMode,
+                        trigger: tsTrig,
+                        paused,
+                        hostIdleOrAsleep: idle,
+                        meetingRecording: meeting,
+                        waylandAmbient: wayland,
+                        permissionOk: permOk,
+                        windowExcluded: excluded,
+                      });
+                      expect(actual).toBe(expected);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   });
 });

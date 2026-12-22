@@ -12,6 +12,7 @@ import type {
   Approvals,
   Permission,
   ProactiveCalibrationBucket,
+  ProactiveCaptureHost,
   ProactiveDelivery,
   ProactiveDimension,
   ProactiveFeedbackType,
@@ -155,6 +156,30 @@ export function proactiveCaptureGate(input: {
   if (input.meetingRecording) return false;
   if (input.waylandAmbient) return false;
   return true;
+}
+
+/**
+ * Resolves which capture host owns screen observation — mirrors `resolve_capture_host` in `bend/proactive.bend`.
+ * Electron desktop host always takes precedence over standalone native capture so two hosts never double-capture.
+ */
+export function resolveCaptureHost(hasDesktop: boolean, nativeGuiAvailable: boolean): ProactiveCaptureHost {
+  if (hasDesktop) return 'desktop';
+  if (nativeGuiAvailable) return 'native';
+  return 'none';
+}
+
+/** Whether `host` can render an OS floating companion toast — mirrors `proactive_host_supports_toast` in `bend/proactive.bend`. */
+export function proactiveHostSupportsToast(host: ProactiveCaptureHost): boolean {
+  return host === 'desktop';
+}
+
+/**
+ * Full host + Tier-0 capture gate — mirrors `proactive_host_can_capture` in `bend/proactive.bend`.
+ * `none` never captures; both `desktop` and `native` obey the exact same `proactiveCaptureGate` invariants.
+ */
+export function proactiveHostCanCapture(host: ProactiveCaptureHost, input: Parameters<typeof proactiveCaptureGate>[0]): boolean {
+  if (host === 'none') return false;
+  return proactiveCaptureGate(input);
 }
 
 /**

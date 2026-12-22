@@ -188,3 +188,48 @@ def delegate_writes_live_folder(plan: DelegatePlan) -> Bool:
 # Every global preference proposed from proactive feedback ALWAYS enters `pending` for user review.
 def proactive_memory_needs_review(review_on: Bool) -> Bool:
   F.memory_needs_review(F.MemActorLead{}, F.ScopeEverywhere{}, review_on, False{})
+
+# 7. Capture host selection & parity (`resolveCaptureHost`, `proactiveHostSupportsToast`, `proactiveHostCanCapture`).
+# Electron desktop host always takes precedence over standalone OS-native capture; `HostNone` never captures;
+# standalone `HostNative` obeys the exact same `proactive_capture_gate` and never spawns Electron floating toasts.
+type CaptureHost is Data:
+  HostDesktop{}
+  HostNative{}
+  HostNone{}
+
+def resolve_capture_host(has_desktop: Bool, native_gui_available: Bool) -> CaptureHost:
+  match has_desktop native_gui_available:
+    case True{} _:
+      HostDesktop{}
+    case False{} True{}:
+      HostNative{}
+    case False{} False{}:
+      HostNone{}
+
+def proactive_host_supports_toast(host: CaptureHost) -> Bool:
+  match host:
+    case HostDesktop{}:
+      True{}
+    case HostNative{}:
+      False{}
+    case HostNone{}:
+      False{}
+
+def proactive_host_can_capture(
+  host: CaptureHost,
+  mode: ProactiveMode,
+  trigger: CaptureTrigger,
+  paused: Bool,
+  host_idle_or_asleep: Bool,
+  meeting_recording: Bool,
+  wayland_ambient: Bool,
+  permission_ok: Bool,
+  window_excluded: Bool
+) -> Bool:
+  match host:
+    case HostNone{}:
+      False{}
+    case HostDesktop{}:
+      proactive_capture_gate(mode, trigger, paused, host_idle_or_asleep, meeting_recording, wayland_ambient, permission_ok, window_excluded)
+    case HostNative{}:
+      proactive_capture_gate(mode, trigger, paused, host_idle_or_asleep, meeting_recording, wayland_ambient, permission_ok, window_excluded)

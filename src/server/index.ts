@@ -87,6 +87,7 @@ import { MeetingService, meetingTranscriptTool } from './meetings';
 import { VoiceService } from './voice';
 import { DecisionModelManager } from './decisionSetup';
 import { ProactiveService } from './proactive';
+import { NativeProactiveCapture } from './proactiveCapture';
 import { ProactiveRouter } from './proactiveRouter';
 import { relayFolderRefusal } from './protect';
 import { OllamaManager } from './ollama';
@@ -497,14 +498,25 @@ const proactiveRouter = new ProactiveRouter({
       .map((c) => ({ cwd: store.cwdOf(c.id), updatedAt: c.updatedAt, agents: c.agents })),
   isEditAllowed: (cwd) => relayFolderRefusal({ cwd, extraCwds: [], permission: 'edit' }, agentFolderOptions(settings)) === undefined,
 });
+let nativeProactiveCapture: NativeProactiveCapture | undefined;
 const proactive = new ProactiveService({
   db,
   settings,
   router: proactiveRouter,
   memory: orchestrator.memory,
   startDelegation: (item) => orchestrator.startProactiveDelegation(item),
-  sendToDesktop: parent ? (msg) => parent.send(msg) : undefined,
+  sendToDesktop: parent
+    ? (msg) => parent.send(msg)
+    : (msg) => {
+        if (!nativeProactiveCapture?.available) return;
+        if (msg.type === 'proactive-config') nativeProactiveCapture.applyConfig(msg);
+        else if (msg.type === 'proactive-frame-ack') nativeProactiveCapture.ackFrame(msg.frameId);
+        else if (msg.type === 'proactive-capture-now') {
+          void nativeProactiveCapture.capture('hotkey').catch((err) => console.warn('[proactive] capture error:', (err as Error).message));
+        }
+      },
   hasDesktop: () => Boolean(parent),
+  hasNativeCapture: () => Boolean(nativeProactiveCapture?.available),
   isServerBusy: () => orchestrator.busy() > 0 || ollama.running() > 0,
   isMeetingRecording: () => meetings.active()?.status === 'recording',
   pinnedMemory: () => {
@@ -522,6 +534,13 @@ if (parent) {
   parent.onProactiveHostState((state) => proactive.handleHostState(state));
   parent.onProactiveUserAction((action) => {
     void proactive.handleUserAction(action).catch((err) => console.warn('[proactive] action error:', (err as Error).message));
+  });
+} else {
+  nativeProactiveCapture = new NativeProactiveCapture({
+    onFrame: (frame) => {
+      void proactive.handleFrame(frame).catch((err) => console.warn('[proactive] frame error:', (err as Error).message));
+    },
+    onHostState: (state) => proactive.handleHostState(state),
   });
 }
 const publisher = new AppPublisher(settings.publish, { owner: previewOwner });
@@ -643,7 +662,6 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
     // log, which agents could read), so no code is printed.
     parent.onSignInLink(() => signInLink(auth.createCode(CODE_TTL_MS.desktop).code, { host, port: info.port }));
     parent.send({ type: 'listening', host, port: info.port });
-    proactive.syncDesktopConfig();
   } else {
     // Only this terminal gets the code (nothing keeps it but its hash): a browser opens the link once.
     // With `npm run dev`, the link is Vite's, also when an older build is there.
@@ -651,6 +669,7 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
     const dev = !built || isDevRun();
     console.log(`Sign this browser in (once, within an hour): ${signInLink(code, { host, port: info.port, dev })}`);
   }
+  proactive.syncDesktopConfig();
   // The runs a stop of the server cut off carry on, or go back to their schedules (decided before it returns its
   // promise, so before the scheduler's first look below); the ones that carry on start each on its own.
   void orchestrator.resumeInterrupted().catch((err) => console.error('[orchestrator] could not carry on cut-off runs:', err));
@@ -704,6 +723,7 @@ async function shutdown(code = 0): Promise<void> {
   const computersStopped = computer.shutdown();
   providers.shutdown();
   meetings.shutdown();
+  nativeProactiveCapture?.stop();
   proactive.stop();
   voice.shutdown();
   decisionManager.stop();

@@ -6892,3 +6892,15 @@ def Laws.proactive_delegate_never_writes_live_folder(w, f, e):
 
 def Laws.proactive_memory_digest_always_pending(r):
   {==}
+
+def Laws.proactive_desktop_host_always_wins(n):
+  {==}
+
+def Laws.proactive_none_host_never_captures(md, tr, p, i, m, w, ok, ex):
+  {==}
+
+def Laws.proactive_native_host_never_shows_toast():
+  {==}
+
+def Laws.proactive_native_host_respects_capture_gate(md, tr, p, i, m, w, ok, ex):
+  {==}

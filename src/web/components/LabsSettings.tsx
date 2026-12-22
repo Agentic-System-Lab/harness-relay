@@ -700,10 +700,27 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
             }
           };
 
+          const captureNow = async () => {
+            setProactiveBusy(true);
+            setProactiveNote(undefined);
+            try {
+              const res = await api.proactiveCapture();
+              if (res.status) setProactiveStatus(res.status);
+              setProactiveNote({ text: lp.captureRequested });
+            } catch (e) {
+              setProactiveNote({ text: (e as Error).message, error: true });
+            } finally {
+              setProactiveBusy(false);
+            }
+          };
+
+          const nativeHost = proactiveStatus?.captureHost === 'native';
+
           return (
             <LibraryCategory id="labs-proactive" title={lp.title} hint={lp.summary}>
               <p className="muted small">{lp.intro}</p>
               {proactiveStatus?.unavailable && <p className="muted small proactive-notice">{proactiveStatus.unavailable}</p>}
+              {nativeHost && !proactiveStatus?.unavailable && <p className="muted small proactive-notice">{lp.nativeHostNotice}</p>}
 
               <fieldset className="labs-options" disabled={!view || proactiveBusy}>
                 {PROACTIVE_MODES.map((m) => {
@@ -800,14 +817,18 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                     ))}
                   </select>
 
-                  <label htmlFor="labs-proactive-hotkey" className="small">
-                    {lp.hotkeyLabel}
-                  </label>
-                  <input
-                    id="labs-proactive-hotkey"
-                    value={proactive.hotkey}
-                    onChange={(e) => setProactive((prev) => ({ ...prev, hotkey: e.target.value }))}
-                  />
+                  {!nativeHost && (
+                    <>
+                      <label htmlFor="labs-proactive-hotkey" className="small">
+                        {lp.hotkeyLabel}
+                      </label>
+                      <input
+                        id="labs-proactive-hotkey"
+                        value={proactive.hotkey}
+                        onChange={(e) => setProactive((prev) => ({ ...prev, hotkey: e.target.value }))}
+                      />
+                    </>
+                  )}
 
                   <div className="proactive-num-grid">
                     <label className="small">
@@ -881,6 +902,11 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
               )}
 
               <div className="button-row end proactive-actions">
+                {proactiveStatus && proactiveStatus.state === 'active' && (
+                  <button type="button" className="ghost" disabled={proactiveBusy} onClick={() => void captureNow()}>
+                    {lp.captureNow}
+                  </button>
+                )}
                 {proactiveStatus &&
                   (proactiveStatus.state === 'active' ||
                     (proactiveStatus.state === 'paused' && proactiveStatus.pauseReason === 'user')) && (

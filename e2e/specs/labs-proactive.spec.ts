@@ -124,4 +124,70 @@ test.describe('Labs → Proactive assistant', () => {
     await card.locator('button.primary').click();
     expect(feedbackSent.some((b) => b.includes('"copy"'))).toBe(true);
   });
+
+  test('shows standalone native OS capture banner, hides desktop hotkey field, and triggers Observe now', async ({ page, relay }) => {
+    const backends = await relay.api<{ endpoints: Array<{ id: string; baseUrl: string; models: string[] }> }>('/api/backends');
+    const localModel = `${backends.endpoints[0]!.id}/${backends.endpoints[0]!.models[0]!}`;
+    let captureTriggered = false;
+
+    await page.route('**/api/labs', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      const orig = await route.fetch();
+      const data = await orig.json();
+      data.proactive = {
+        mode: 'ambient',
+        observerModel: localModel,
+        delivery: 'inbox',
+        intervalSec: 45,
+        idleTimeoutSec: 300,
+        cooldownSec: 180,
+        hotkey: 'CommandOrControl+Shift+Space',
+        excludedApps: [],
+        allowCloudVision: false,
+        useDecisionModel: true,
+        batterySaver: true,
+      };
+      data.proactiveStatus = {
+        state: 'active',
+        captureHost: 'native',
+        framesSkippedDiff: 3,
+        framesObserved: 2,
+        vlmCallsToday: 2,
+        isLocalModel: true,
+        calibrationBuckets: 1,
+      };
+      await route.fulfill({ response: orig, json: data });
+    });
+    await page.route('**/api/proactive/capture', async (route) => {
+      captureTriggered = true;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          status: {
+            state: 'active',
+            captureHost: 'native',
+            framesSkippedDiff: 3,
+            framesObserved: 2,
+            vlmCallsToday: 2,
+            isLocalModel: true,
+            calibrationBuckets: 1,
+          },
+        }),
+      });
+    });
+
+    await page.goto(relay.base + '/#/settings/labs');
+    const row = page.locator('#labs-proactive');
+    await row.locator('summary, button').first().click();
+
+    await expect(row.locator('.proactive-notice')).toContainText(/local OS screen capture|本機作業系統原生螢幕擷取/);
+    await expect(row.locator('#labs-proactive-hotkey')).toHaveCount(0);
+    const observeBtn = row.locator('.proactive-actions button', { hasText: /Observe now|立即觀察/ });
+    await expect(observeBtn).toBeVisible();
+    await observeBtn.click();
+    expect(captureTriggered).toBe(true);
+    await expect(row.getByText(/Screen observation requested|已觸發一次螢幕觀察/)).toBeVisible();
+  });
 });

@@ -798,6 +798,6 @@ App 預覽的工具列是「重新整理」「在新視窗開啟」「發布」�
 
 ### 10.9 實驗室 → 主動助理（`#labs-proactive`、`ProactiveCard` 與懸浮建議卡）
 
-- 設定頁收在「設定 → 進階 → 實驗室」第三個摺疊列（`LibraryCategory`，預設關閉），兩段單選（關閉／背景主動觀察，啟用後亦可用全域快捷鍵立即觀察）沿用 `.labs-option` 與 `.labs-tradeoffs` 樣式；視覺模型欄位旁即時標示本機／雲端隱私膠囊（`.proactive-privacy-badge.local` 綠色、`.cloud` 琥珀色），選到雲端模型時強制顯示警告框與外送同意核取方塊，未勾選不可儲存。
+- 設定頁收在「設定 → 進階 → 實驗室」第三個摺疊列（`LibraryCategory`，預設關閉），兩段單選（關閉／背景主動觀察）沿用 `.labs-option` 與 `.labs-tradeoffs` 樣式；視覺模型欄位旁即時標示本機／雲端隱私膠囊（`.proactive-privacy-badge.local` 綠色、`.cloud` 琥珀色），選到雲端模型時強制顯示警告框與外送同意核取方塊，未勾選不可儲存。獨立伺服器原生擷取模式（`captureHost: 'native'`）會顯示說明橫幅（`.proactive-notice`）、隱藏桌面專屬全域快捷鍵欄位，並在啟用狀態提供「立即觀察」操作鈕。
 - 收件匣（`InboxDialog`）中的 `ProactiveCard` 位於「值得探索」上方，標頭顯示類型膠囊（「可直接貼上」／「委派處理」）、即時路由預覽（「自動組隊・隔離工作樹」／「唯讀模式」）與相對時間；主要動作按鈕（複製內容／交給團隊處理）＋次要動作（關閉／沒幫助）在窄螢幕（≤ 600px）與粗指標裝置皆維持 ≥ 44px 觸控高度且全寬無橫向溢位。
 - 桌面版 Phase 2 懸浮建議卡（`desktop/src/proactiveToast.ts`）：右上角 360×212 透明無框卡片、`focusable: false` 不搶打字焦點、滑鼠移入（hover）暫停自動消失計時器、遵循系統深淺色主題且所有螢幕文字皆純文字渲染不解析 HTML。

@@ -88,7 +88,7 @@ src/
     planner.ts             自動組隊：首席 agent 的 prompt（問題、歷史、目前的團隊、各 CLI 的模型與工具、工具庫）、解析回覆、可執行的團隊、備援方案；
     modelCheck.ts          規劃時確認成員的模型會回答：在空資料夾開一個新的 CLI session，請它回 RELAY_MODEL_OK
     decisionModel.ts decisionSetup.ts  實驗室 → 決策模型：在較重的 lead 回合之前，由快速的 System 1 伺服器給出有型別的決定，失敗即關閉（棄權、信心不足或出錯都交回 lead），以及為它安裝並執行 ollaya
-    proactive.ts proactiveRouter.ts proactiveMemory.ts  實驗室 → 主動助理：三級級聯螢幕觀察、SupportFeedback 與 Horvitz EMA 校準、零啟動即時能力圖譜委派，以及隱式回饋待審核長期記憶整理（`src/shared/proactive.ts`、`bend/proactive.bend`）
+    proactive.ts proactiveCapture.ts proactiveRouter.ts proactiveMemory.ts  實驗室 → 主動助理：三級級聯螢幕觀察、獨立伺服器本機 OS 原生擷取備援（`screencapture`/`import`/`ffmpeg`/`scrot`/PowerShell）、SupportFeedback 與 Horvitz EMA 校準、零啟動即時能力圖譜委派，以及隱式回饋待審核長期記憶整理（`src/shared/proactive.ts`、`bend/proactive.bend`）
                            依使用者的要求修改團隊（修改用的 prompt、`decideRevision`）
     roleGuides.ts          各模型家族與有官網指南之支援模型層級／變體最適合的角色寫法（含優先序、extend／replace 組合與各家官方模型細化），供首席 agent 寫角色時參考
     taskGroups.ts          專案：路由接受什麼、回覆的任務區塊做了什麼（applyTaskOps）、成員的回合會被告知專案的哪些內容（taskNow）、一次移動是否會進出專案

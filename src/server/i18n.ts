@@ -1218,9 +1218,11 @@ const zhTW = {
   labsProactiveNoObserverModel: '啟用主動助理需要選一個支援視覺的模型（「來源/模型」），建議使用本機 Ollama 視覺模型。',
   labsProactiveObserverNoCli: '螢幕觀察模型需要傳送圖片，不能透過 CLI 呼叫：請改選「模型連線」裡的本機或雲端視覺模型。',
   labsProactiveCloudDisallowed: '已選取雲端模型但尚未勾選允許外送螢幕截圖：請改用本機模型（如 Ollama），或先在實驗室確認允許雲端截圖。',
-  labsProactiveNoDesktop: '螢幕觀察僅在 Harness Relay 桌面版可用；網頁或無桌面環境仍可使用既有的「探索建議」。',
-  labsProactiveWayland: 'Linux Wayland 桌面不支援靜默背景擷取（每次擷取會彈出系統選取視窗）；可使用全域快捷鍵按需觀察或改用 X11。',
-  labsProactivePermissionDenied: '系統尚未允許擷取螢幕：請到「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」允許 Harness Relay。',
+  labsProactiveNoDesktop:
+    '螢幕觀察需要 Harness Relay 桌面版或本機圖形介面（macOS、Linux X11 含 import/ffmpeg/scrot 或 Windows）；無圖形介面環境仍可使用既有的「探索建議」。',
+  labsProactiveWayland: 'Linux Wayland 桌面不支援靜默背景擷取（每次擷取會彈出系統選取視窗）；可改用 X11 或桌面版全域快捷鍵。',
+  labsProactivePermissionDenied:
+    '系統尚未允許擷取螢幕：請到「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」允許 Harness Relay（獨立伺服器模式則允許執行它的終端機 App）。',
   labsProactiveItemMissing: '找不到這則主動建議，可能已過期或被移除。',
   labsProactiveCannotCapture: '目前無法主動擷取螢幕：請先在「設定 → 進階 → 實驗室 → 主動助理」開啟並確認桌面版正在執行。',
   labsProactiveOpeningNote: (title: string, evidence: string) => `主動助理從螢幕觀察到的任務：「${title}」\n觀察依據：${evidence}`,
@@ -3245,11 +3247,11 @@ const en: ServerMessages = {
   labsProactiveCloudDisallowed:
     'Cloud vision endpoint selected without consent: choose a local model (such as Ollama) or confirm cloud screenshot sharing in Labs.',
   labsProactiveNoDesktop:
-    'Screen observation requires the Harness Relay desktop app; non-visual Suggestions to explore remain available everywhere.',
+    'Screen observation needs the Harness Relay desktop app or a local GUI session (macOS, Linux X11 with import/ffmpeg/scrot, or Windows); headless environments can still use Suggestions to explore.',
   labsProactiveWayland:
-    'Linux Wayland does not allow silent background screen capture (each grab opens the system portal picker); use the global shortcut or X11.',
+    'Linux Wayland does not allow silent background screen capture (each grab opens the system portal picker); use X11 or the desktop app global shortcut.',
   labsProactivePermissionDenied:
-    'Screen recording permission is not granted: allow Harness Relay in System Settings → Privacy & Security → Screen & System Audio Recording.',
+    'Screen recording permission is not granted: allow Harness Relay (or your terminal app when running standalone) in System Settings → Privacy & Security → Screen & System Audio Recording.',
   labsProactiveItemMissing: 'That proactive suggestion is no longer available.',
   labsProactiveCannotCapture:
     'Cannot capture the screen right now: enable Proactive assistant in Settings → Advanced → Labs while running the desktop app.',

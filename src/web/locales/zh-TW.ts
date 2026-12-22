@@ -3095,9 +3095,9 @@ export const zhTW = {
         },
         ambient: {
           title: '背景主動觀察',
-          body: '僅在畫面實質變動且你正在操作時低頻觀察，自動抑制重複打擾並在自然停頓時提示（亦可隨時按全域快捷鍵立即觀察）。',
+          body: '僅在畫面實質變動且你正在操作時低頻觀察，自動抑制重複打擾並在自然停頓時提示（桌面版可按全域快捷鍵、獨立伺服器可點「立即觀察」即時觸發）。',
           tradeoffs:
-            '需搭配 Harness Relay 桌面版（macOS 需允許「螢幕與系統錄音」權限）。建議搭配本機 Ollama 視覺模型；閒置、休眠或會議錄音時自動暫停。Linux Wayland 不支援背景靜默擷取。',
+            '支援 Harness Relay 桌面版與本機圖形介面獨立伺服器（macOS 需允許螢幕錄製權限；Linux X11 需 import/ffmpeg/scrot；Windows 需互動式桌面）。建議搭配本機 Ollama 視覺模型；閒置、休眠或會議錄音時自動暫停。Linux Wayland 不支援背景靜默擷取。',
         },
       },
       observerModel: '觀察用視覺模型（模型連線）',
@@ -3130,12 +3130,16 @@ export const zhTW = {
           idle: '閒置暫停',
           sleeping: '休眠中',
           meeting_paused: '會議錄音暫停',
-          unavailable: '僅桌面版可用',
+          unavailable: '需要本機圖形介面',
         };
         return `目前狀態：${names[state] ?? state}`;
       },
       statusMetrics: (observed: number, skipped: number, calls: number, buckets: number) =>
         `已觀察 ${observed} 次・差異/初篩略過 ${skipped} 次・今日 VLM ${calls} 次・已校準類別 ${buckets} 個`,
+      nativeHostNotice:
+        '目前使用本機作業系統原生螢幕擷取（獨立伺服器模式）。建議會送至收件匣與瀏覽器通知；全域快捷鍵與右上角懸浮建議卡需使用桌面版。',
+      captureNow: '立即觀察',
+      captureRequested: '已觸發一次螢幕觀察。',
       pause: '暫停觀察',
       resume: '恢復觀察',
       resetCalibration: '重置個人化校準',

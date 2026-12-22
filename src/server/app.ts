@@ -905,6 +905,7 @@ export function createApp({
       return c.json({
         state: 'unavailable',
         pauseReason: 'no_desktop',
+        captureHost: 'none',
         framesSkippedDiff: 0,
         framesObserved: 0,
         vlmCallsToday: 0,

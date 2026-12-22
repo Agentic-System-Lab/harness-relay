@@ -5192,3 +5192,32 @@ law proactive_delegate_never_writes_live_folder:
 law proactive_memory_digest_always_pending:
   for r: Bool
   {Proact.proactive_memory_needs_review(r) == True{} : Bool}
+
+law proactive_desktop_host_always_wins:
+  for n: Bool
+  {Proact.resolve_capture_host(True{}, n) == Proact.HostDesktop{} : Proact.CaptureHost}
+
+law proactive_none_host_never_captures:
+  for md: Proact.ProactiveMode
+  for tr: Proact.CaptureTrigger
+  for p: Bool
+  for i: Bool
+  for m: Bool
+  for w: Bool
+  for ok: Bool
+  for ex: Bool
+  {Proact.proactive_host_can_capture(Proact.HostNone{}, md, tr, p, i, m, w, ok, ex) == False{} : Bool}
+
+law proactive_native_host_never_shows_toast:
+  {Proact.proactive_host_supports_toast(Proact.HostNative{}) == False{} : Bool}
+
+law proactive_native_host_respects_capture_gate:
+  for md: Proact.ProactiveMode
+  for tr: Proact.CaptureTrigger
+  for p: Bool
+  for i: Bool
+  for m: Bool
+  for w: Bool
+  for ok: Bool
+  for ex: Bool
+  {Proact.proactive_host_can_capture(Proact.HostNative{}, md, tr, p, i, m, w, ok, ex) == Proact.proactive_capture_gate(md, tr, p, i, m, w, ok, ex) : Bool}
