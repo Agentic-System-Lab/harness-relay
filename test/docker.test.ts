@@ -983,7 +983,7 @@ describe('scripts/docker/clis.ts', () => {
   });
 
   it('refuses the CLIs that need their own service, pointing to Settings, and a name it does not know', () => {
-    for (const p of ['grok', 'cursor', 'antigravity', 'muse']) expect(refusal(p)).toMatch(/Install it from its card in Settings/);
+    for (const p of ['grok', 'antigravity', 'muse']) expect(refusal(p)).toMatch(/Install it from its card in Settings/);
     expect(refusal('nope')).toBe(`nope is not a CLI the image can come with: ${IMAGE_CLIS.join(', ')}, or all.`);
   });
 

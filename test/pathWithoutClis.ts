@@ -15,7 +15,6 @@ export const AGENT_PROGRAMS: readonly string[] = [
   'claude',
   'codex',
   'grok',
-  'cursor-agent',
   'agy',
   'copilot',
   'muse',

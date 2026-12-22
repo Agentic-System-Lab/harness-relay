@@ -218,7 +218,7 @@ export const LIVE_ENDPOINT_CLIS: readonly Provider[] = [
   'openhands',
   'pi',
 ];
-export const LIVE_CLOUD_CLIS: readonly Provider[] = ['claude', 'codex', 'grok', 'cursor', 'antigravity', 'copilot', 'muse'];
+export const LIVE_CLOUD_CLIS: readonly Provider[] = ['claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse'];
 
 /** The live tests' commands for one CLI, with what each needs: only those that have tests for it. */
 export function liveCommands(p: Provider): string[] {

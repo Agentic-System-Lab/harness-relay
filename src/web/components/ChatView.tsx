@@ -2058,7 +2058,7 @@ export function ChatView({
                   key={a.id}
                   className={`team-chip ${active.includes(a.id) ? 'speaking' : ''}`}
                   style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}
-                  title={`${PROVIDER_LABEL[a.provider]}${modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}${capped ? ` · ${t.permissions[mPerm].label}` : ''}\n${a.role}`}
+                  title={`${PROVIDER_LABEL[a.provider] ?? a.provider}${modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}${capped ? ` · ${t.permissions[mPerm].label}` : ''}\n${a.role}`}
                 >
                   <span className="avatar sm">{initials(a.name)}</span>@{a.name}
                   {capped && <span className="muted small"> · {t.permissions[mPerm].label}</span>}
@@ -2849,7 +2849,7 @@ function TeamIntro({ conv }: { conv: Conversation }) {
               <div>
                 <strong>@{a.name}</strong>
                 <div className="muted small">
-                  {PROVIDER_LABEL[a.provider]}
+                  {PROVIDER_LABEL[a.provider] ?? a.provider}
                   {modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}
                   {conv.settings.mode === 'relay' && i === 0 ? ` · ${t.chat.leader}` : ''}
                 </div>

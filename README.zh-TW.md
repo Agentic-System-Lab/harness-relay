@@ -6,13 +6,13 @@
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Agentic-System-Lab/harness-relay/tree/latest-release?quickstart=1)
 
-**不安裝任何東西就能免費體驗：** 在你自己的 GitHub codespace 打開最新的正式版，七個非開源的 agent CLI 都已裝好、app 也已啟動，網址只有你的 GitHub 帳號打得開。詳見[在 GitHub Codespaces 試用](docs/codespaces.zh-TW.md#步驟)。
+**不安裝任何東西就能免費體驗：** 在你自己的 GitHub codespace 打開最新的正式版，六個非開源的 agent CLI 都已裝好、app 也已啟動，網址只有你的 GitHub 帳號打得開。詳見[在 GitHub Codespaces 試用](docs/codespaces.zh-TW.md#步驟)。
 
 ---
 
 [![Harness Relay 83 秒介紹：專為 AI-native user 打造的本機 AI 團隊工作區，成員是你手上的 AI CLI。首席 agent 為問題設計 Claude Code、Codex 與 Grok 的團隊並回答，從回覆開分支，首席 agent 把對話分進群組，群組轉成專案、任務之間互傳訊息，你傳訊息給任務調整方向，最後是免費的 macOS、Windows、Linux 桌面版，手機也能打開](docs/media/intro-zh-TW.webp)](docs/media/intro-zh-TW.mp4)
 
-**專為 AI-native user 打造。** 在自己電腦上執行的 AI 團隊工作區，讓真正的 **Claude Code、Codex、Grok、Cursor、Antigravity、Copilot 和 Muse Code** CLI，以及五個用你選的模型來源執行的開源 coding agent（**OpenCode、Goose、Cline、OpenHands 與 Pi**）在同一個地方合作。不管你做的是寫程式、寫規格、行銷文案、研究、教材還是日常營運，幫每位成員定好角色和分工，讓團隊在你的電腦上把事做完；超出你允許的範圍，都會先問你。
+**專為 AI-native user 打造。** 在自己電腦上執行的 AI 團隊工作區，讓真正的 **Claude Code、Codex、Grok、Antigravity、Copilot 和 Muse Code** CLI，以及五個用你選的模型來源執行的開源 coding agent（**OpenCode、Goose、Cline、OpenHands 與 Pi**）在同一個地方合作。不管你做的是寫程式、寫規格、行銷文案、研究、教材還是日常營運，幫每位成員定好角色和分工，讓團隊在你的電腦上把事做完；超出你允許的範圍，都會先問你。
 
 每個任務或問題都由首席 agent 從你的範本挑選團隊（或依範本調整、重新設計），團隊可以直接開始，也可以等你確認。Harness Relay 會用你自己的登入與工具執行這些 CLI，把每個 agent 還沒看過的訊息交給它，並把所有內容即時串流到同一個聊天畫面。
 
@@ -52,7 +52,7 @@
 
 ## 功能
 
-- **十二個 coding agent，同一個本機工作區**：直接使用你已安裝的 CLI，保有它們各自的工具、session 與登入；開源 agent 則用你的 API key 或你自己的 OpenAI 相容伺服器執行；在同一個客製化團隊裡任意混搭。（[登入](docs/user-guide.zh-TW.md#2-分別登入各個-agent設定)、[模型來源](docs/user-guide.zh-TW.md#模型連線)）
+- **十一個 coding agent，同一個本機工作區**：直接使用你已安裝的 CLI，保有它們各自的工具、session 與登入；開源 agent 則用你的 API key 或你自己的 OpenAI 相容伺服器執行；在同一個客製化團隊裡任意混搭。（[登入](docs/user-guide.zh-TW.md#2-分別登入各個-agent設定)、[模型來源](docs/user-guide.zh-TW.md#模型連線)）
 - **每個問題都有自己的團隊**：首席 agent 從你的範本挑選或設計團隊（角色、模型、推理強度、發言順序），團隊會直接開始回答，你也可以要求先等你確認；開啟審閱時，團隊回答完它會審閱回覆，標出需要你注意的地方。（[自動組隊](docs/user-guide.zh-TW.md#自動組隊)、[範本](docs/user-guide.zh-TW.md#範本)、[首席 agent 審閱](docs/user-guide.zh-TW.md#首席成員審閱)）
 - **先看結果**：重點閱讀把每則完成的回覆收合到結論，並在一輪結束後整理出需要你處理的事、首席審閱的摘要（審閱卡片就在它下面）與每位成員的第一句話；回到對話時也會告訴你離開後新增了什麼。（[重點閱讀](docs/user-guide.zh-TW.md#重點閱讀)）
 - **agent 之間互相溝通**：圓桌、平行或接力三種模式，也能用 `@` 指定成員。（[對話規則](docs/user-guide.zh-TW.md#對話規則)）
@@ -78,7 +78,7 @@
 - **設定 → 工具（推薦情境工具包、常用 App 與工具庫）**：從十二種工作情境一鍵套用 57 個離線純 Markdown 技能（含可選的零相依已鎖定沙盒驗證腳本）、68 個官方第一方 HTTPS MCP（含 Expo、BrowserStack、Figma、PostHog、Dagster+、Neon、Supabase、Greenhouse、Ramp、Mercury、Klaviyo、Mux、Microchip、Espressif、Nordic、Socket、Cloudflare Radar 與稽核日誌、Chainguard、Linear、Sentry、Notion、Meshy 3D 等）、25 個官方 CLI（含 `dbt`、`mb`（Metabase）、`uv`、`kicad-cli`、`pio`、`verilator`、`semgrep`、`trivy`、`gitleaks`、`osv-scanner`、`syft`、`promptfoo`、`garak`，其中 `gh`、`duckdb`、`pandoc`、`uv`、`metabase`、`eas`、`firebase` 支援於專用 `clis/` 資料夾一鍵安裝與移除，不改動系統 PATH）與常用 App，預設按需自動掛載省 token、支援預覽與線上編輯格式檢查且不做自動升版，並可在同頁下方直接管理自訂工具庫；自動組隊也能依問題在確認卡上動態推薦工具。[推薦情境工具包與常用 App](docs/user-guide.zh-TW.md#常用-app)
 - **agent 自己的功能**：每個帳號開關各 CLI 自己的 subagent 與 Claude Code 的 workflow；subagent 的步驟收在啟動它的那一步底下；訊息直接送進正在發言的成員進行中的回合；你自己模型的上下文長度；成員自己的上限。（[Subagent 與 workflow](docs/user-guide.zh-TW.md#subagent-與-workflow)）
 - **背景工作**：成員把要跑很久的指令（訓練、很長的測試）交給 Harness Relay，在成員的回合結束後繼續執行，低於完全存取時在 Harness Relay 自己的沙箱裡，跑完叫醒成員；預設開啟，設定在工具庫。（[背景工作](docs/user-guide.zh-TW.md#背景工作)）
-- **互動式回覆**：十二個 CLI 的成員（含唯讀對話）都能回傳互動卡片（指標卡、原生圖表、可排序表格、方案比較、時間軸、即時試算器與決策卡）與無網路沙盒互動畫布，也能展開到對話旁的面板；預設開啟，設定在工具庫。（[互動式回覆](docs/user-guide.zh-TW.md#互動式回覆)）
+- **互動式回覆**：十一個 CLI 的成員（含唯讀對話）都能回傳互動卡片（指標卡、原生圖表、可排序表格、方案比較、時間軸、即時試算器與決策卡）與無網路沙盒互動畫布，也能展開到對話旁的面板；預設開啟，設定在工具庫。（[互動式回覆](docs/user-guide.zh-TW.md#互動式回覆)）
 - **實驗室**：還在試驗中的功能，每一項都要你開啟才會使用，也都寫了代價。Harness Relay 工具的用法，一次只能開一種：在 Harness Relay 自己的沙箱裡寫程式來用工具（CodeAct），或用你選的模型分段閱讀長文字（RLM）。還有決策模型：在首席成員之前加一個開源的 System 1 模型（Laya、Winnow 或 Von，一鍵安裝，或用你自己的端點），幾十毫秒內完成分流與預判，省下 token 與等待；沒把握時就交回首席成員決定。（[實驗室](docs/user-guide.zh-TW.md#實驗室)）
 - **設定一次，每個 CLI 都適用**：找不到的 CLI 在它的卡片上一鍵安裝（也能再移除），MCP 伺服器（用 OAuth 登入的也在這裡登入）、skill 與記憶的工具庫，每個 CLI 多個帳號、每個帳號的方案用量、各 CLI 自己載入的內容，以及在 [AgentsView](https://www.agentsview.io) 中檢視 agent 的 session。（[安裝 CLI](docs/user-guide.zh-TW.md#從設定頁安裝-cli)、[工具庫](docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[多個帳號](docs/user-guide.zh-TW.md#多個帳號)、[方案用量](docs/user-guide.zh-TW.md#方案用量)、[AgentsView](docs/user-guide.zh-TW.md#成員的工作紀錄各-cli-自己的資料夾與-agentsview)）
 - **完全在本機，你的裝置都能用**：所有資料存在單一 SQLite 檔案，伺服器只監聽 `127.0.0.1`；透過 Tailscale 用手機連線；選用的桌面 app；English 與繁體中文。（[用手機連線](docs/remote-access.zh-TW.md#1-把伺服器分享到-tailnet)、[桌面 app](#桌面-app)）
@@ -142,7 +142,7 @@ docker compose logs relay
 agent 會修改你的檔案、執行指令，所以 Harness Relay 讓它們只在你設定的範圍內做事：
 
 - **每個對話有自己的權限**：唯讀、可編輯、替我核准或完全存取。完全存取讓 agent 不必詢問就能執行任何指令，只在你信任的目錄中使用；其他權限下，超出範圍的動作會在對話中詢問你（替我核准時，先由首席 agent 審查：它認為安全的直接執行，推送與發佈一律不會）。
-- **完全存取以外的作業系統沙箱**：Claude Code、Codex、Grok、Copilot 與 Muse Code 用它們自己的，五個開源 agent 則在 [Harness Relay 自己的沙箱](docs/sandboxing.zh-TW.md#harness-relay-自己的沙箱)中執行。Cursor 與 Antigravity 沒有 Harness Relay 能用的沙箱，所以它們想執行的每個指令都會先問你（Cursor 在你的 Cursor 團隊自動執行允許清單上的除外）。各沙箱擋的東西不同，網路尤其如此（可編輯模式下，Grok 或 Copilot 執行的專案程式碼仍連得上網路），原生 Windows 上能用的沙箱也比較少，所以不信任的程式碼或指示請用唯讀。逐個平台的說明：[各平台的作業系統沙箱](docs/sandboxing.zh-TW.md#各平台)；逐個 CLI 的說明：[架構 → 權限對應](docs/architecture.zh-TW.md#權限對應)。
+- **完全存取以外的作業系統沙箱**：Claude Code、Codex、Grok、Antigravity（macOS 及支援 unprivileged user namespaces 的 Linux 上為 `agy` ≥ 1.6.2）、Copilot 與 Muse Code 用它們自己的，五個開源 agent 則在 [Harness Relay 自己的沙箱](docs/sandboxing.zh-TW.md#harness-relay-自己的沙箱)中執行。在 Antigravity 無法啟用終端機沙箱的環境（原生 Windows、較舊版本 `agy` 或受限的 Linux user namespaces），它想執行的每個指令都會先問你。各沙箱擋的東西不同，網路尤其如此（可編輯模式下，Grok 或 Copilot 執行的專案程式碼仍連得上網路），原生 Windows 上能用的沙箱也比較少，所以不信任的程式碼或指示請用唯讀。逐個平台的說明：[各平台的作業系統沙箱](docs/sandboxing.zh-TW.md#各平台)；逐個 CLI 的說明：[架構 → 權限對應](docs/architecture.zh-TW.md#權限對應)。
 - **agent 碰不到的地方**：完全存取以外，碰不到你瀏覽器的資料夾與 Harness Relay 的資料庫；在含有 Harness Relay 本身、你的家目錄或某個 CLI 自己資料夾的目錄中，不能使用可編輯模式。（[agent 不能讀寫的地方](docs/sandboxing.zh-TW.md#agent-不能讀寫的地方)）
 - **只接受你的瀏覽器**：伺服器只綁定 `127.0.0.1`、拒絕跨站請求，並且只接受你登入過的瀏覽器。只透過 `tailscale serve` 分享到你的 tailnet。（[架構 → 安全性](docs/architecture.zh-TW.md#安全性)、[用手機連線 → 安全性](docs/remote-access.zh-TW.md#安全性)）
 - **金鑰存在系統的金鑰儲存區**：API key 與 MCP 伺服器的機密值存在 macOS 鑰匙圈、Windows 認證管理員或 Linux 的 Secret Service；沒有這類儲存區的系統，才加密後存在資料庫。（[API key](docs/user-guide.zh-TW.md#api-key選用)）

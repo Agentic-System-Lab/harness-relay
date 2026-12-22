@@ -1042,7 +1042,7 @@ export function buildBriefing(
     ? `You are ${agent.name}, the lead member in "Harness Relay"`
     : `You are @${agent.name}, one of several AI agents in "Harness Relay"`;
 
-  return `${who}, a task assistant where a human user works together with multiple AI agents (Claude Code, Codex, Grok, Cursor, Antigravity, GitHub Copilot, Muse Code, and open-source coding agents such as OpenCode, Goose, Cline, OpenHands and Pi) in a group chat. Each agent is a separate program with its own tools and memory; you only learn what others did through the chat. Topics are not limited to programming — answer whatever the user brings, within your role.
+  return `${who}, a task assistant where a human user works together with multiple AI agents (Claude Code, Codex, Grok, Antigravity, GitHub Copilot, Muse Code, and open-source coding agents such as OpenCode, Goose, Cline, OpenHands and Pi) in a group chat. Each agent is a separate program with its own tools and memory; you only learn what others did through the chat. Topics are not limited to programming — answer whatever the user brings, within your role.
 
 # Your role
 ${agent.role.trim() || 'General-purpose assistant.'}

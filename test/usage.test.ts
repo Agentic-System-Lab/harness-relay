@@ -32,7 +32,6 @@ const {
   parseClaudeUsage,
   parseCopilotUsage,
   parseCodexUsage,
-  parseCursorAbout,
   parseGrokUsage,
   parseMuseUsage,
   spanOfMinutes,
@@ -528,13 +527,6 @@ describe("Antigravity's /usage and /credits", () => {
   });
 });
 
-describe("Cursor's about", () => {
-  it('gives the plan only: its usage shows in its own terminal UI alone', () => {
-    expect(parseCursorAbout(fixture('cursor-about.json'))).toEqual({ plan: 'Free', limits: [], none: 'notReported' });
-    expect(parseCursorAbout('Not signed in')).toBeUndefined();
-  });
-});
-
 it('names the usual window lengths', () => {
   expect([300, 1440, 10080, 43200, 120].map(spanOfMinutes)).toEqual(['fiveHour', 'day', 'week', 'month', undefined]);
 });
@@ -554,10 +546,6 @@ describe('an account on a key its provider bills by use', () => {
     await expect(
       askUsage('copilot', missing, { COPILOT_GITHUB_TOKEN: 'github_pat_test', COPILOT_HOME: join(root, 'copilot-home') }),
     ).rejects.toThrow();
-  });
-
-  it("and Cursor's key is not reported (its about would describe the computer's one sign-in, not the key's plan)", async () => {
-    expect(await askUsage('cursor', missing, { CURSOR_API_KEY: 'key_test' })).toEqual({ limits: [], none: 'notReported' });
   });
 
   it('and an open agent has no plan', async () => {
@@ -588,11 +576,6 @@ if (name === 'muse') {
   if (env.STAND_SIGNED_OUT) { process.stderr.write('not logged in: run \\x60muse login\\x60 first\\n'); process.exit(1); }
   if (env.STAND_FAIL) { process.stderr.write('muse: something broke\\n'); process.exit(2); }
   process.stdout.write(fs.readFileSync(path.join(env.STAND_FIXTURES, 'muse-usage-no-allowance.json'), 'utf8'));
-  process.exit(0);
-}
-if (name === 'cursor-agent') {
-  if (env.STAND_FAIL) { process.stderr.write('fake cursor: no\\n'); process.exit(1); }
-  process.stdout.write(fs.readFileSync(path.join(env.STAND_FIXTURES, 'cursor-about.json'), 'utf8'));
   process.exit(0);
 }
 if (name === 'agy') {
@@ -886,11 +869,4 @@ describe.skipIf(process.platform === 'win32')('asking each CLI (stand-ins)', () 
     },
     stuck(40_000),
   );
-
-  it("reads Cursor's plan from its about, and has no plan to show when about fails", async () => {
-    fresh();
-    expect(await askUsage('cursor', bin('cursor-agent'), env())).toEqual({ plan: 'Free', limits: [], none: 'notReported' });
-    expect(started()[0]!.args).toEqual(['about', '--format', 'json']);
-    expect(await askUsage('cursor', bin('cursor-agent'), env({ STAND_FAIL: '1' }))).toEqual({ limits: [], none: 'notReported' });
-  });
 });

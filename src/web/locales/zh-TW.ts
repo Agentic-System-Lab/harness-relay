@@ -632,7 +632,6 @@ export const zhTW = {
       cliTooOld: (cli: string) => `${cli} 版本太舊，所以沒有向它查詢用量：請先更新。`,
     },
     notReported: {
-      cursor: 'Cursor 的 CLI 只在它自己的終端畫面（/usage）顯示用量，沒有其他程式能查詢的方式：請到 Cursor 網站的 Dashboard 查看。',
       other: '這個 CLI 不回報方案用量。',
     },
   },
@@ -2708,7 +2707,7 @@ export const zhTW = {
     protectedPaths: '受保護路徑',
     protectedPathsHint: '一行一條，寫法同 .gitignore，例如 .env、*.pem、secrets/、config/prod.yml。被 git 忽略的檔案也會檢查。',
     protectedPathsBefore:
-      'Claude Code、Codex、Cursor、Copilot、Antigravity 和開源成員也會在寫入前就拒絕，各自擋得到的範圍不同（見使用說明）；Grok 和 Muse Code 則在團隊回答後才會找到。',
+      'Claude Code、Codex、Copilot、Antigravity 和開源成員也會在寫入前就拒絕，各自擋得到的範圍不同（見使用說明）；Grok 和 Muse Code 則在團隊回答後才會找到。',
     commitPattern: 'commit 格式（正規表示式）',
     commitPatternHint: '團隊每個 commit 的標題都要符合。只在圓桌和接力模式檢查。',
     conventional: '填入 Conventional Commits',
@@ -3557,7 +3556,7 @@ export const zhTW = {
     },
     /** Text on the shared page itself. */
     page: {
-      tagline: '讓真正的 Claude Code、Codex、Grok、Cursor、Antigravity、Copilot、Muse Code CLI 與開源 coding agent 一起工作的本機任務助理',
+      tagline: '讓真正的 Claude Code、Codex、Grok、Antigravity、Copilot、Muse Code CLI 與開源 coding agent 一起工作的本機任務助理',
       note: (date: string) => `分享於 ${date}`,
       /** The bar at the top of a shared page: the day it was shared, and that it is a copy. */
       sharedOn: (date: string) => `分享於 ${date}`,
@@ -5038,20 +5037,6 @@ export const zhTW = {
         subagents:
           'GROK_SUBAGENTS=0；完全存取以外一律關閉：它們在背景執行，完成後會喚醒 Grok，而那一輪是否會送到 Harness Relay 還需要實際確認',
       },
-      cursor: {
-        skills:
-          'Cursor 沒有能單次略過 skill 的設定（它從資料夾與家目錄的 .cursor、.claude、.codex、.grok、.agents 底下的 skills 資料夾載入）',
-        mcp: 'Cursor 沒有能單次略過 MCP 伺服器的設定：~/.cursor/mcp.json 的照常載入；專案 .cursor/mcp.json 的要先在 Cursor 裡核准，Harness Relay 的執行不會詢問，所以不會載入',
-        tools: 'Cursor 不回報它的內建工具',
-        instructions:
-          'Cursor 沒有能單次略過指示檔的設定（資料夾與它上層每個資料夾的 AGENTS.md、CLAUDE.md、CLAUDE.local.md 與 .cursor/rules）',
-        memory: 'Cursor 沒有自己的記憶檔',
-        hooks:
-          'Cursor 沒有能單次略過 hook 的設定：~/.cursor/hooks.json、組織的 hook，以及 ~/.claude/settings.json 裡 Claude Code 的 hook（Cursor 也會載入，不論你讓 Claude Code 的執行不載入哪些）也會在 Harness Relay 的執行中執行',
-        agents: 'Cursor 沒有能單次略過 subagent 的設定',
-        plugins: 'Cursor 在 ACP 模式下不載入 plugin',
-        subagents: 'Cursor 在 ACP 下沒有關閉 subagent 的開關：它們保持開啟',
-      },
       antigravity: {
         skills:
           'Antigravity 沒有能單次略過 skill 的設定（它載入內建的、~/.gemini/config/skills 的，以及資料夾到 repository 根目錄之間 .agents/skills 的）',
@@ -5677,16 +5662,16 @@ export const zhTW = {
     cwdCreated: (dirs: string) => `已建立 ${dirs} 並設為預設資料夾`,
     sessions: '成員的工作紀錄',
     sessionsHint:
-      'Harness Relay 啟動 claude、codex、grok、cursor-agent、agy、copilot、muse 時，它們把登入、設定與 session 紀錄放在哪裡，以及是否在 AgentsView 中檢視每個對話。',
+      'Harness Relay 啟動 claude、codex、grok、agy、copilot、muse 時，它們把登入、設定與 session 紀錄放在哪裡，以及是否在 AgentsView 中檢視每個對話。',
     agentHome: '各 CLI 自己的資料夾',
     agentHomeHint:
-      '設定後，Harness Relay 讓 claude、codex、grok、cursor-agent、agy、copilot、muse 分別用這個資料夾下的 claude、codex、grok、cursor、antigravity、copilot、muse 子資料夾當家目錄：登入、設定和 session 紀錄都放在那裡，和你平常直接使用 CLI 時分開。之後要在上方的各 CLI 重新登入一次（或設定 API key）；它們放在平常家目錄裡的內容不再載入，但有些仍會自己讀你家目錄的部分內容：其他 CLI 的 skill（Codex、Grok、Muse Code 與 Cursor；例如 ~/.agents/skills 的）、MCP 與 hook（Grok 讀 Claude Code 的 plugin，以及 ~/.claude.json 與 ~/.cursor/mcp.json 的伺服器；Cursor 讀 ~/.cursor 裡它自己的，以及 Claude Code 的 hook；專案在家目錄底下時，Claude Code 讀 ~/.mcp.json 的），以及指示檔（Grok 讀 ~/.claude/CLAUDE.md，Muse Code 沒有自己的規則時也讀；專案在家目錄底下時，Claude Code 與 Cursor 讀家目錄裡的）。Cursor 的登入仍留在 Cursor 為你的使用者保存的地方，只有它的設定與 session 紀錄會放到那裡。各 CLI 會讀什麼見使用者說明；上方各 CLI 的卡片列出它會載入的 skill、MCP 與 hook。Harness Relay 工具庫裡的照常提供。Antigravity 的 .gemini 資料夾（設定、skill、MCP、hook 與對話紀錄）會放到那裡，它的 Google 登入則留在系統的 keyring。Muse Code 的設定與資料資料夾（設定、登入與 session）也會放到那裡。留空則使用各 CLI 平常的家目錄。',
+      '設定後，Harness Relay 讓 claude、codex、grok、agy、copilot、muse 分別用這個資料夾下的 claude、codex、grok、antigravity、copilot、muse 子資料夾當家目錄：登入、設定和 session 紀錄都放在那裡，和你平常直接使用 CLI 時分開。之後要在上方的各 CLI 重新登入一次（或設定 API key）；它們放在平常家目錄裡的內容不再載入，但有些仍會自己讀你家目錄的部分內容：其他 CLI 的 skill（Codex、Grok 與 Muse Code；例如 ~/.agents/skills 的）、MCP 與 hook（Grok 讀 Claude Code 的 plugin，以及 ~/.claude.json 與 ~/.cursor/mcp.json 的伺服器；專案在家目錄底下時，Claude Code 讀 ~/.mcp.json 的），以及指示檔（Grok 讀 ~/.claude/CLAUDE.md，Muse Code 沒有自己的規則時也讀；專案在家目錄底下時，Claude Code 讀家目錄裡的）。各 CLI 會讀什麼見使用者說明；上方各 CLI 的卡片列出它會載入的 skill、MCP 與 hook。Harness Relay 工具庫裡的照常提供。Antigravity 的 .gemini 資料夾（設定、skill、MCP、hook 與對話紀錄）會放到那裡，它的 Google 登入則留在系統的 keyring。Muse Code 的設定與資料資料夾（設定、登入與 session）也會放到那裡。留空則使用各 CLI 平常的家目錄。',
     agentHomeUse: (dir: string) => `使用 ${dir}`,
     agentHomeSaved: (dir: string) => `各 CLI 現在使用 ${dir} 下的資料夾，請在上方重新登入`,
     agentHomeOff: '各 CLI 已改回使用平常的家目錄',
     agentsView: 'AgentsView',
     agentsViewHint:
-      'AgentsView 是在這台電腦上檢視成員 session 的工具。填入它的網址後，每個回合結束時，Harness Relay 會把對話送過去：一個對話在 AgentsView 中是一個 thread，底下是各成員自己的 session，包含工具呼叫、token 與成本。Cursor 與開源成員自己的 session AgentsView 讀不到，Harness Relay 改送它記下的 session。只接受這台電腦上的網址。',
+      'AgentsView 是在這台電腦上檢視成員 session 的工具。填入它的網址後，每個回合結束時，Harness Relay 會把對話送過去：一個對話在 AgentsView 中是一個 thread，底下是各成員自己的 session，包含工具呼叫、token 與成本。開源成員自己的 session AgentsView 讀不到，Harness Relay 改送它記下的 session。只接受這台電腦上的網址。',
     agentsViewOpen: '開啟 AgentsView ↗',
     agentsViewLink: '開啟用的網址（選用）',
     agentsViewLinkHint:
@@ -5866,8 +5851,6 @@ export const zhTW = {
       claude: '儲存後，Harness Relay 啟動 Claude Code 時會帶入 ANTHROPIC_API_KEY（改用 API 計費，優先於訂閱登入）。',
       codex: '會執行 codex login --with-api-key，金鑰由 Codex 自己保存（取代目前的 ChatGPT 登入）。',
       grok: '儲存後，Harness Relay 啟動 Grok 時會帶入 XAI_API_KEY。',
-      cursor:
-        '儲存後，Harness Relay 啟動 Cursor 時會帶入 CURSOR_API_KEY，並讓 Cursor 只在那次執行中使用它，不會存進 Cursor 的登入（也就不會取代你自己的 Cursor 登入）。',
       antigravity:
         '儲存後，Harness Relay 啟動 Antigravity 時會帶入 GEMINI_API_KEY，並在那次執行自己的設定中加上 modelProvider: "gemini"，讓它改用 Gemini API（依用量計費）而不是 Google 登入；你自己的設定檔不會被改動。',
       copilot:
@@ -5930,8 +5913,6 @@ export const zhTW = {
     confirmCodexRelogin: '開始新的 Codex 登入會先登出目前的帳號，確定要繼續？',
     confirmLogout: (p: string) => `登出 ${p}？這會影響這台電腦上所有使用此 CLI 的地方。`,
     loggedOut: '已登出',
-    keyOnlyAccount:
-      'Cursor 在每個電腦使用者只保留一個登入（macOS 上存在鑰匙圈裡，不論它的資料夾在哪），所以這個額外帳號只能用 API key：請在下方設定。Cursor 自己的登入只屬於預設帳號。',
     keyOnlyAntigravity:
       'Antigravity 把 Google 登入存在系統的 keyring 裡，Harness Relay 無法確定另一個帳號的登入不會取代預設帳號的，所以這個額外帳號只能用 Gemini API key：請在下方設定。Google 登入只屬於預設帳號。',
     keyOnlyMuse:

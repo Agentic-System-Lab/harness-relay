@@ -2301,7 +2301,6 @@ describe('accounts', () => {
     settings.update('codex', { bin: join(root, 'no-such-codex') });
     settings.update('grok', { bin: join(root, 'no-such-grok') });
     for (const p of OPEN_PROVIDERS) settings.update(p, { bin: join(root, `no-such-${p}`) });
-    settings.update('cursor', { bin: join(root, 'no-such-cursor') });
     const id = ((await (await call('POST', '/api/settings/providers/claude/accounts', { label: 'Work' })).json()) as { id: string }).id;
     await call('PUT', `/api/settings/providers/claude/accounts/${id}`, { defaultModel: 'sonnet' });
     await call('PUT', '/api/settings/providers/claude/accounts/default', { defaultModel: 'opus' });
@@ -2311,7 +2310,6 @@ describe('accounts', () => {
       ['claude', id, 'sonnet'],
       ['codex', '', undefined],
       ['grok', '', undefined],
-      ['cursor', '', undefined],
       ['antigravity', '', undefined],
       ['copilot', '', undefined],
       ['muse', '', undefined],
@@ -2385,13 +2383,14 @@ describe('accounts', () => {
     expect(readFileSync(`${bin}.starts`, 'utf8').trim().split('\n')).toEqual(['--version']);
   });
 
-  it('refuses a browser sign-in for a Cursor account besides the default one, which signs in with its key', async () => {
+  it('refuses a Google sign-in for an Antigravity account besides the default one, which signs in with its key', async () => {
     const { call, read } = accountsApp();
-    const id = ((await (await call('POST', '/api/settings/providers/cursor/accounts', { label: 'Team' })).json()) as { id: string }).id;
-    const res = await call('POST', `/api/providers/cursor/login?account=${id}`, { method: 'browser' });
+    const id = ((await (await call('POST', '/api/settings/providers/antigravity/accounts', { label: 'Team' })).json()) as { id: string })
+      .id;
+    const res = await call('POST', `/api/providers/antigravity/login?account=${id}`, { method: 'google' });
     expect(res.status).toBe(400);
-    expect((await res.json()).error).toMatch(/one sign-in per computer user/);
-    expect((await (await read('/api/providers/cursor/login-methods')).json()).map((m: { id: string }) => m.id)).toEqual(['browser']);
+    expect((await res.json()).error).toMatch(/Gemini API key/);
+    expect((await (await read('/api/providers/antigravity/login-methods')).json()).map((m: { id: string }) => m.id)).toEqual(['google']);
   });
 
   it('refuses a Meta sign-in for a Muse Code account besides the default one, which signs in with its key', async () => {
@@ -3887,7 +3886,6 @@ describe('tool library', () => {
       claude: 'Use pnpm.',
       codex: '',
       grok: '',
-      cursor: '',
       antigravity: '',
       copilot: '',
       muse: '',

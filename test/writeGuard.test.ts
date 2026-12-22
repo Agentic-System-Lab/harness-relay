@@ -199,7 +199,7 @@ describe('write guard', () => {
     expect(guardByName('claude', 'win32')).toBe(false);
     expect(guardByName('codex', 'linux')).toBe(true);
     for (const open of ['opencode', 'goose', 'cline', 'openhands', 'pi'] as const) expect(guardByName(open, 'linux')).toBe(true);
-    for (const other of ['grok', 'cursor', 'antigravity', 'copilot', 'muse'] as const) expect(guardByName(other, 'darwin')).toBe(false);
+    for (const other of ['grok', 'antigravity', 'copilot', 'muse'] as const) expect(guardByName(other, 'darwin')).toBe(false);
   });
 
   it.skipIf(process.platform === 'win32')('names no link that leads nowhere, and a link that leads somewhere', async () => {

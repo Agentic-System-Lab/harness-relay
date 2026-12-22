@@ -53,7 +53,6 @@ describe('the oldest versions Harness Relay supports', () => {
       claude: 'claude',
       codex: 'codex',
       grok: 'grok',
-      cursor: 'cursor-agent',
       antigravity: 'agy',
       copilot: 'copilot',
       muse: 'muse',
@@ -381,8 +380,12 @@ posix("a CLI's version, read from its program", () => {
             );
             // The default protected paths, when the run is given none: alike.
             expect(runProtectedPaths('codex', { permission: 'read-only', env })!.filter((p) => p.includes('['))).toEqual([]);
-            // Antigravity matches its protected paths by name: it keeps them all.
-            expect(runProtectedPaths('antigravity', { permission: 'edit', env, protectedPaths: given })).toEqual(given);
+            // Antigravity uses glob patterns in `permissions.deny` when sandboxed: it filters pattern-named account folders too.
+            expect(
+              runProtectedPaths('antigravity', { permission: 'edit', env, protectedPaths: given })!.filter(
+                (p) => p.includes('[') && p !== other,
+              ),
+            ).toEqual([]);
           }
           // Nothing left out (no folder of the run's own, no pattern-named account folder): the list as given, the adapter's
           // own default when none (Grok names its sandbox profile after a list it is given, and resumes a session only

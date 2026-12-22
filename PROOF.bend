@@ -6638,3 +6638,71 @@ def Laws.effort_keeps_when_unknown(a, fb):
 
 def Laws.effort_none_when_unset(k, a, fb):
   {==}
+
+def Laws.antigravity_full_never_sandboxes(v, h, ps):
+  {==}
+
+def Laws.antigravity_sandbox_requires_version(p, h, ps):
+  match p:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.antigravity_sandbox_requires_host(p, v, ps):
+  match p v:
+    case Perm.ReadOnly{} False{}:
+      {==}
+    case Perm.ReadOnly{} True{}:
+      {==}
+    case Perm.Edit{} False{}:
+      {==}
+    case Perm.Edit{} True{}:
+      {==}
+    case Perm.Full{} _:
+      {==}
+
+def Laws.antigravity_sandbox_requires_safe_paths(p, v, h):
+  match p v h:
+    case Perm.ReadOnly{} False{} _:
+      {==}
+    case Perm.ReadOnly{} True{} False{}:
+      {==}
+    case Perm.ReadOnly{} True{} True{}:
+      {==}
+    case Perm.Edit{} False{} _:
+      {==}
+    case Perm.Edit{} True{} False{}:
+      {==}
+    case Perm.Edit{} True{} True{}:
+      {==}
+    case Perm.Full{} _ _:
+      {==}
+
+def Laws.antigravity_bypass_never_auto_allowed_in_readonly(sbx, pub, ro):
+  {==}
+
+def Laws.antigravity_bypass_never_auto_allowed_in_edit(sbx, pub, ro):
+  match sbx:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.antigravity_publish_never_auto_allowed_in_edit(ro):
+  {==}
+
+def Laws.antigravity_bypass_marks_outside_sandbox(sbx):
+  match sbx:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.antigravity_unsandboxed_marks_outside_sandbox(byp):
+  {==}
+
+def Laws.antigravity_sandboxed_non_bypass_not_outside():
+  {==}

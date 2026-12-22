@@ -256,7 +256,7 @@ export function SideFollowUpPanel({
             <div className="side-follow-up-titles">
               <div className="side-follow-up-title-row">
                 <strong className="ellipsis">{isLead ? name : `@${name}`}</strong>
-                <span className="provider-tag">{PROVIDER_LABEL[provider]}</span>
+                <span className="provider-tag">{PROVIDER_LABEL[provider] ?? provider}</span>
               </div>
               <span className="side-follow-up-privacy">{s.privateNote}</span>
             </div>

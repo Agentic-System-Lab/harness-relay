@@ -156,7 +156,7 @@ describe('settings search: ranking', () => {
     expect(first('zh-TW', '手機')).toBe('home-screen');
     expect(ids(searchSettings(entries['zh-TW'], '手機'))).toContain('home-screen');
     expect(first('en', 'onboarding')).toBe('tour');
-    expect(first('en', 'cursor-agent')).toBe('cursor');
+    expect(first('en', 'agy')).toBe('antigravity');
     expect(first('zh-TW', 'gemini')).toBe('antigravity');
     expect(first('en', 'CodeAct')).toBe('labs');
     expect(first('en', 'runtime limits')).toBe('limits');

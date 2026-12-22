@@ -250,10 +250,10 @@ describe('chapter rail', () => {
 describe('demo scenario and site', () => {
   it('asks for all three CLIs in both languages, so the first team (and the posters) shows each', () => {
     for (const s of Object.values(SCENARIOS)) {
-      for (const cli of ['Cursor', 'Codex', 'Grok']) expect(s.question).toContain(cli);
+      for (const cli of ['Claude Code', 'Codex', 'Grok']) expect(s.question).toContain(cli);
     }
     // Only those must be installed and signed in to record it.
-    expect(DEMO_PROVIDERS.map((p) => PROVIDER_LABEL[p])).toEqual(['Cursor', 'Codex', 'Grok']);
+    expect(DEMO_PROVIDERS.map((p) => PROVIDER_LABEL[p])).toEqual(['Claude Code', 'Codex', 'Grok']);
   });
 
   it('re-times only the language’s poster frame in the design guidelines', () => {

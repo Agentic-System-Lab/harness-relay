@@ -45,7 +45,6 @@ export const AGENTSVIEW_SESSIONS: Record<Provider, { prefix: string } | 'recorde
   copilot: { prefix: 'copilot:' },
   // Muse's sessions (`${XDG_DATA_HOME:-~/.local/share}/muse/sessions/YYYY/MM/DD/<id>/session.jsonl`), AgentsView's "Muse Code" (0.46.1).
   muse: { prefix: 'muse:' },
-  cursor: 'recorded',
   opencode: 'recorded',
   goose: 'recorded',
   cline: 'recorded',
@@ -440,7 +439,7 @@ export function memberTranscript(conv: Conversation, agentId: string): string {
   const title = conv.title.trim();
   records.push({
     type: 'custom-title',
-    customTitle: `${last.name} · ${PROVIDER_LABEL[last.provider]}${title ? ` — ${title}` : ''}`,
+    customTitle: `${last.name} · ${PROVIDER_LABEL[last.provider] ?? last.provider}${title ? ` — ${title}` : ''}`,
     sessionId,
   });
   return toJsonl(records);

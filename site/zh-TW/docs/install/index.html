@@ -435,7 +435,7 @@
               </tr>
               <tr>
                 <th scope="row"><span class="keep">在 WSL2 中執行（建議）</span></th>
-                <td>只在 Windows 上：讓 Harness Relay 在 WSL2 中執行，在那裡，完全存取以外，成員的指令和在 Linux 上一樣在 Linux 的沙箱裡執行（Cursor 與 Antigravity 在哪裡都沒有沙箱，OpenCode 在那裡要用完全存取，Grok 的還沒在那裡試過）。新安裝預設開啟；見<a href="#sandbox-requirements">沙箱需要的東西</a>。</td>
+                <td>只在 Windows 上：讓 Harness Relay 在 WSL2 中執行，在那裡，完全存取以外，成員的指令和在 Linux 上一樣在 Linux 的沙箱裡執行（Antigravity 1.6.2 起在支援非特權 user namespace 的 Linux 上會啟用沙箱，OpenCode 在那裡要用完全存取，Grok 的還沒在那裡試過）。新安裝預設開啟；見<a href="#sandbox-requirements">沙箱需要的東西</a>。</td>
               </tr>
               <tr>
                 <th scope="row"><span class="keep">更新到 …</span></th>
@@ -458,12 +458,12 @@
           <h2 id="what-else-title">還需要什麼</h2>
           <h3 id="install-an-agent">至少一位成員</h3>
           <p>
-            你的成員就是你手上已有的程式：七個要登入的（Claude Code、Codex、Grok、Cursor、Antigravity、Copilot 與 Muse Code），或五個開源的（OpenCode、Goose、Cline、OpenHands
+            你的成員就是你手上已有的程式：六個要登入的（Claude Code、Codex、Grok、Antigravity、Copilot 與 Muse Code），或五個開源的（OpenCode、Goose、Cline、OpenHands
             與 Pi），任意組合都可以。有一個就能開始。怎麼登入每一位，見<a href="../agents/">加入成員</a>。
           </p>
           <p>
             不必自己安裝。Harness Relay 找不到某位成員的程式時，它在<b>設定 → 成員</b>的<b>＋ 加入成員</b>裡的卡片會出現安裝按鈕。按一下就會把它裝進專屬的資料夾、只給 Harness Relay 用，一邊安裝一邊顯示安裝程式的輸出，並確認它能執行；按<b>移除</b>就會再拿掉。Claude
-            Code、Codex 與 Copilot 即使電腦上沒有 Node.js 也能這樣安裝。每位都裝 Harness Relay 測試過的版本（Grok、Cursor、Antigravity 與 Muse
+            Code、Codex 與 Copilot 即使電腦上沒有 Node.js 也能這樣安裝。每位都裝 Harness Relay 測試過的版本（Grok、Antigravity 與 Muse
             Code 裝最新版，它們的安裝程式不能指定版本）；較新的 Harness Relay 測試過較新的版本後，卡片會提供<b>更新到 …</b>，新版裝不起來時照舊用原本那份，裝好後也把原本那份留在旁邊：新版有問題時，按<b>退回 …</b>並確認，就會立刻放回原本那份並刪掉新版，之後按<b>更新</b>就會再裝回來。如果你在 app 開著時自己在終端機裝了成員的程式，請在選單選<b>重新啟動伺服器…</b>，它才找得到。
           </p>
           <h3 id="install-git">Git，給修改檔案與平行模式用</h3>
@@ -528,7 +528,7 @@
           <section id="use-codespaces" aria-labelledby="use-codespaces-title">
             <h2 id="use-codespaces-title">手邊沒有能安裝它的電腦？</h2>
             <p>
-              可以在 GitHub Codespaces 試用：GitHub 雲端上一台屬於你的 Linux 機器，在瀏覽器裡就能用，已經裝好七位非開源的成員並啟動 Harness Relay。它用你的 GitHub
+              可以在 GitHub Codespaces 試用：GitHub 雲端上一台屬於你的 Linux 機器，在瀏覽器裡就能用，已經裝好六位非開源的成員並啟動 Harness Relay。它用你的 GitHub
               帳號執行：免費的個人帳號每月大約包含 60 小時。請從<a href="../../#start">首頁的快速開始</a>進入，那裡會先說明要注意什麼，或閱讀<a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/codespaces.zh-TW.md">在 GitHub Codespaces 試用</a>。
             </p>
             <p>

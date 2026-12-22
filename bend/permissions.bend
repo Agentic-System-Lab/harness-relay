@@ -550,3 +550,51 @@ def resolve_run_effort(
             case False{}:
               EffNone{}
 
+# Antigravity terminal sandbox activation (`antigravitySandboxEnabled()` in src/server/agents/antigravity.ts):
+# - Full access NEVER enables `--sandbox`.
+# - Below full access, `--sandbox` is active ONLY when the CLI version meets `ANTIGRAVITY_SANDBOX_MIN_VERSION`,
+#   the host OS sandbox primitive probe (`antigravitySandboxAvailable()`) succeeded, AND every protected path and
+#   working directory is safely representable in `agy`'s rule syntax (`paths_safe` / `antigravitySandboxPathsSafe()`),
+#   failing closed so an unavailable host or unrepresentable path falls back to unsandboxed approvals.
+def antigravity_sandbox_active(perm: Permission, version_ok: Bool, host_available: Bool, paths_safe: Bool) -> Bool:
+  match perm:
+    case Full{}:
+      False{}
+    case _:
+      Bool.and(version_ok, Bool.and(host_available, paths_safe))
+
+# Whether an Antigravity shell command is auto-allowed without asking the user (`antigravityPermissionDecision()`):
+# - Full access always allows.
+# - Below full access, a command requesting `BypassSandbox: true` is NEVER auto-allowed.
+# - In Edit mode with the sandbox active, sandboxed commands auto-run except publish/push (`is_publish`).
+# - In ReadOnly mode or when the sandbox is inactive, only verified read-only commands (`read_only_ok`) run.
+def antigravity_cmd_auto_allow(
+  perm: Permission,
+  sandbox_active: Bool,
+  bypass_sandbox: Bool,
+  is_publish: Bool,
+  read_only_ok: Bool
+) -> Bool:
+  match perm:
+    case Full{}:
+      True{}
+    case Edit{}:
+      match sandbox_active bypass_sandbox:
+        case _ True{}:
+          False{}
+        case True{} False{}:
+          Bool.not(is_publish)
+        case False{} False{}:
+          read_only_ok
+    case ReadOnly{}:
+      match bypass_sandbox:
+        case True{}:
+          False{}
+        case False{}:
+          read_only_ok
+
+# Whether an Antigravity command approval card must mark `outsideSandbox: true` (`antigravityApprovalRequest()`):
+# true whenever the terminal sandbox is not active OR the call explicitly requests `BypassSandbox: true`.
+def antigravity_cmd_outside_sandbox(sandbox_active: Bool, bypass_sandbox: Bool) -> Bool:
+  Bool.or(Bool.not(sandbox_active), bypass_sandbox)
+

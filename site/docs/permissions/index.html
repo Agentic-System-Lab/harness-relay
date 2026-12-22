@@ -555,8 +555,8 @@
             </ul>
             <p>
               What each sandbox covers differs by member and by system. On native Windows only Codex and Copilot have one that
-              works, and Claude Code runs its commands without one there; the desktop app on Windows runs Harness Relay in WSL2 by
-              default, where the members have their Linux sandboxes, as on Linux (Cursor and Antigravity have none anywhere, OpenCode needs full access there, and Grok's was not tried there yet). The technical docs list it member by member.
+              works, and Claude Code and Antigravity run their commands without one there; the desktop app on Windows runs Harness Relay in WSL2 by
+              default, where the members have their Linux sandboxes, as on Linux (Antigravity uses its sandbox from 1.6.2 on macOS and on Linux with unprivileged user namespaces, OpenCode needs full access there, and Grok's was not tried there yet). The technical docs list it member by member.
             </p>
             <p>
               From Claude Code 2.1.341, its sandbox also keeps commands from your saved SSH, cloud and similar logins, so
@@ -566,7 +566,7 @@
             </p>
             <p>
               The files you list as protected paths in <a href="../teams/#checks">team checks</a> are fenced off too: Claude
-              Code, Codex, Cursor, Copilot, Antigravity and the open-source members refuse to write them before it happens, each
+              Code, Codex, Copilot, Antigravity and the open-source members refuse to write them before it happens, each
               as far as it can (fewer of them with full access, and on Linux not always a file made during the turn). Reading
               them stays allowed. Grok and Muse Code do not refuse them yet; whatever gets through is found once the team has
               answered.

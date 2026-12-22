@@ -2,7 +2,7 @@
 
 # 開源 agent
 
-除了 `claude`、`codex`、`grok`、`cursor-agent`、`agy`（Antigravity）與 `copilot`（GitHub Copilot）與 `muse`（Muse Code），Harness Relay 也能執行五個開源的 coding agent CLI。程式裡稱它們為「open agents」（`src/shared/types.ts` 的 `OPEN_PROVIDERS`）：
+除了 `claude`、`codex`、`grok`、`agy`（Antigravity）、`copilot`（GitHub Copilot）與 `muse`（Muse Code），Harness Relay 也能執行五個開源的 coding agent CLI。程式裡稱它們為「open agents」（`src/shared/types.ts` 的 `OPEN_PROVIDERS`）：
 
 | Provider id | CLI | 協定 | 轉接器 |
 | --- | --- | --- | --- |
@@ -12,7 +12,7 @@
 | `openhands` | OpenHands（`openhands`，`uv tool install openhands`） | ACP：`openhands acp` | `src/server/agents/openhands.ts` |
 | `pi` | Pi（`pi`，npm `@earendil-works/pi-coding-agent`） | JSONL RPC：`pi --mode rpc` | `src/server/agents/pi.ts` |
 
-它們和另外七個 CLI 不同的地方在於模型從哪裡來：它們在 Harness Relay 裡沒有自己的登入，而是使用「設定」裡的**模型來源**（OpenAI、Anthropic 或 xAI 的 API key，或你自己的 OpenAI 相容端點）。這份文件說明它們共用的部分，最後每個 agent 各有一節。
+它們和另外六個 CLI 不同的地方在於模型從哪裡來：它們在 Harness Relay 裡沒有自己的登入，而是使用「設定」裡的**模型來源**（OpenAI、Anthropic 或 xAI 的 API key，或你自己的 OpenAI 相容端點）。這份文件說明它們共用的部分，最後每個 agent 各有一節。
 
 一個 agent 的轉接器完成之前（它的檔案裡 `implemented: true`），它的每次執行都會在任何東西啟動前就失敗，說明「not implemented yet」，「設定」中也顯示它尚未就緒。
 
@@ -42,7 +42,7 @@ orchestrator 把模型來源傳給每次 開源 agent 的執行（`RunOptions.ba
 
 ### Claude Code、Codex、Grok 與 Copilot 在端點上執行
 
-自訂端點不只給開源 agent 用：Claude Code、Codex、Grok 與 Copilot（`src/shared/types.ts` 的 `EndpointCli`、`ENDPOINT_CLI`）也能在上面執行，但絕不用 API 模型來源，那些金鑰只給開源 agent。`SettingsStore.backendsFor()` 只把端點交給它們的執行（`{ apis: {}, endpoints, deletedEndpoints }`），`backends.ts` 的 `endpointModel()` 判斷一次執行是不是在端點上：模型是 `<端點 id>/<模型>`，而且那個端點已設定。其他模型照原樣交給 CLI，包括它自己帶 `/` 的 id（例如使用者 Codex 設定裡某個 provider 的模型，像 OpenRouter 的），但在「設定」裡刪掉的端點的模型例外：刪掉的端點會被記住（`deleted_endpoints`，schema 版本 26，直到再新增同 id 的端點，或忘掉這個 id 為止，見下文），`endpointRunModel()` 會在 CLI 啟動前讓這樣的一輪失敗（`endpointDeleted`），而不是把那個 id 和 prompt 送到 CLI 自己的服務。session 屬於建立它的模型來源（`agent_sessions.backend`，schema 版本 26）：成員的模型在 CLI 自己的服務與端點之間移動，或換到另一個端點時，會開始新的 session（Claude Code 的 thinking 由寫下它的模型來源簽章；成員的模型改回 CLI 預設時，若接續 Grok 的 session，它會停留在端點的模型上）。對 Grok 來說，為端點輸入的模型（「自訂…」）若不在端點的清單裡，用到它的那次執行會為它另寫一個 table，因為 Grok 不接受設定裡沒有的模型；在同一個 Grok 家目錄裡每次重寫這個區塊（另一位成員的執行、首席 agent 的）都會保留這個 table，直到用到它的執行都結束（`holdGrokTypedModel()`）。已刪除端點的 id 會列在「設定」裡（`ModelBackendsView.deletedEndpoints`），可以忘掉（`DELETE /api/backends/deleted-endpoints/:id`），給剛好以同樣名稱開頭的 CLI 自己的模型用。它們的模型選單會在 CLI 自己的模型後面列出每個端點已儲存的模型（`models.ts` 的 `withEndpointModels()`，標上 `ModelOption.endpoint`），並隨端點變動（`ProviderService.backendsChanged()` 會丟掉它們快取的選單，但不動登入狀態，也不動 Cursor 與 Antigravity 的選單，它們沒有端點的模型）。它們的狀態仍然是自己的登入。
+自訂端點不只給開源 agent 用：Claude Code、Codex、Grok 與 Copilot（`src/shared/types.ts` 的 `EndpointCli`、`ENDPOINT_CLI`）也能在上面執行，但絕不用 API 模型來源，那些金鑰只給開源 agent。`SettingsStore.backendsFor()` 只把端點交給它們的執行（`{ apis: {}, endpoints, deletedEndpoints }`），`backends.ts` 的 `endpointModel()` 判斷一次執行是不是在端點上：模型是 `<端點 id>/<模型>`，而且那個端點已設定。其他模型照原樣交給 CLI，包括它自己帶 `/` 的 id（例如使用者 Codex 設定裡某個 provider 的模型，像 OpenRouter 的），但在「設定」裡刪掉的端點的模型例外：刪掉的端點會被記住（`deleted_endpoints`，schema 版本 26，直到再新增同 id 的端點，或忘掉這個 id 為止，見下文），`endpointRunModel()` 會在 CLI 啟動前讓這樣的一輪失敗（`endpointDeleted`），而不是把那個 id 和 prompt 送到 CLI 自己的服務。session 屬於建立它的模型來源（`agent_sessions.backend`，schema 版本 26）：成員的模型在 CLI 自己的服務與端點之間移動，或換到另一個端點時，會開始新的 session（Claude Code 的 thinking 由寫下它的模型來源簽章；成員的模型改回 CLI 預設時，若接續 Grok 的 session，它會停留在端點的模型上）。對 Grok 來說，為端點輸入的模型（「自訂…」）若不在端點的清單裡，用到它的那次執行會為它另寫一個 table，因為 Grok 不接受設定裡沒有的模型；在同一個 Grok 家目錄裡每次重寫這個區塊（另一位成員的執行、首席 agent 的）都會保留這個 table，直到用到它的執行都結束（`holdGrokTypedModel()`）。已刪除端點的 id 會列在「設定」裡（`ModelBackendsView.deletedEndpoints`），可以忘掉（`DELETE /api/backends/deleted-endpoints/:id`），給剛好以同樣名稱開頭的 CLI 自己的模型用。它們的模型選單會在 CLI 自己的模型後面列出每個端點已儲存的模型（`models.ts` 的 `withEndpointModels()`，標上 `ModelOption.endpoint`），並隨端點變動（`ProviderService.backendsChanged()` 會丟掉它們快取的選單，但不動登入狀態，也不動 Antigravity 的選單，它沒有端點的模型）。它們的狀態仍然是自己的登入。
 
 每個 CLI 用自己的 API，端點也要提供（vLLM、Ollama、LM Studio 與 llama.cpp 三種都提供，Grok 與 Copilot 都用 Chat Completions）；端點的金鑰放在環境變數裡，不寫進會留下來的檔案：
 
@@ -88,7 +88,7 @@ RLM 的子模型（設定 → 進階 → 實驗室）也會守住它的上下文
 
 ### 每位成員自己的狀態
 
-一次執行能寫入的一切都屬於它自己：對話中一位成員的 session、記錄與快取，放在它自己的資料夾 `<家目錄>/private/<key>`，其他對話或其他成員的開源 agent 在沙箱中（完全存取以外）的執行都不能讀寫，其他在沙箱中的 agent 也都不能寫入。完全存取以外的 Claude Code、Codex、Grok、Cursor、Antigravity 與 Muse Code 讀得到它，就像它們讀得到彼此的 session：它們的沙箱（Cursor 與 Antigravity 沒有沙箱，則是 Cursor 的拒絕規則，以及 Antigravity 詢問時的拒絕）只擋住受保護路徑的讀取（[沙箱](sandboxing.zh-TW.md#agent-不能讀寫的地方)）。Copilot 的沙箱讓它的指令讀不到家目錄，而這些資料夾通常就在那裡。完全存取時沒有沙箱，和其他 CLI 一樣（曾有一個對話的執行在另一個對話的 session 檔加上一則假的使用者訊息，那個對話的下一個回答就照著做了）。
+一次執行能寫入的一切都屬於它自己：對話中一位成員的 session、記錄與快取，放在它自己的資料夾 `<家目錄>/private/<key>`，其他對話或其他成員的開源 agent 在沙箱中（完全存取以外）的執行都不能讀寫，其他在沙箱中的 agent 也都不能寫入。完全存取以外的 Claude Code、Codex、Grok、Antigravity 與 Muse Code 讀得到它，就像它們讀得到彼此的 session：它們的沙箱（以及 Antigravity 沙箱不可用時，它詢問時的拒絕）只擋住受保護路徑的讀取（[沙箱](sandboxing.zh-TW.md#agent-不能讀寫的地方)）。Copilot 的沙箱讓它的指令讀不到家目錄，而這些資料夾通常就在那裡。完全存取時沒有沙箱，和其他 CLI 一樣（曾有一個對話的執行在另一個對話的 session 檔加上一則假的使用者訊息，那個對話的下一個回答就照著做了）。
 
 - **key** 由 orchestrator 給出（`RunOptions.stateKey`，`src/server/agents/types.ts` 的 `stateKeys`）：成員是 `conv.<對話>.<成員>`，每一輪都相同，所以它的 session 可以接續；首席 agent 設計團隊、依你的要求修改團隊、審閱團隊的回覆（首席 agent 審閱）、把對話分進群組，分別是 `lead.<對話>`、`revise.<對話>`、`review.<對話>` 與 `sort.<對話>`。分支出來的對話是另一個對話，所以它的成員從自己的狀態開始，session 也和以前一樣重新開始。沒有 key 的執行有一個自己的資料夾，執行後刪除。
 - **寫入。** 轉接器的 `home(root, state)` 把每個可寫入的路徑（`statePaths`）放在 `state` 裡；完全存取以外，有一個在它之外時就不會執行。伺服器為一個 key 留給之後執行的東西（Goose 的擴充清單，以及它對一次執行自己登入的 MCP 伺服器的記錄）放在它旁邊的封存資料夾（`<家目錄>/private/.sealed-<key>`，`sealedFolder`），任何執行都不能讀寫，並和狀態資料夾一起清空。家目錄中共用的部分（每次執行前寫入的設定、模型清單）留在 `root`，沙箱中的執行絕不能寫入。
@@ -317,7 +317,7 @@ Goose 每次存取都會重讀 `config.yaml`，而且任何設定鍵都先看同
 - 內建工具：可依名稱**個別不載入**（`disabledTools`）。
 - workflow（斜線指令）不列出：Harness Relay 的提示不會以 `/` 開頭。
 
-**沙箱的需要。** 可寫入：`data/` 與這次執行的暫存資料夾；唯讀：`config/`、`data/cache/feature-flags.json` 與這次執行專屬的 `CLINE_DIR`。唯一的額外選項是 `quietlyDeniedHosts`：otel.cline.bot、data.cline.bot 與 api.cline.bot，都是它自己的服務，每次執行都已關閉，所以即使它仍試著連線，也會直接拒絕、不跳出核准卡片。不需要 loopback 埠（沒有 hub）、虛擬終端、Unix socket 或 macOS 的 trustd：Cline 在 Bun 上執行，它的 TLS 經過沙箱的代理，使用自己的憑證清單（啟動程式查看系統信任存放區時在沙箱中會失敗，印出「failed to copy trust settings」，沒有影響）。已在 macOS 上搭配每一種模型來源、以唯讀與可編輯模式檢查過：agent 正常工作；寫到允許的資料夾以外會失敗；連到其他主機會詢問；Cline 自己的主機會直接拒絕；受保護的路徑與 Harness Relay 的埠都連不到；一輪結束後 Cline 本身與這次執行的暫存資料夾都已不在。只要設了代理，Cline 就會自己把 loopback 加進 `NO_PROXY`，所以這台電腦上的端點（Ollama、LM Studio）要繞過代理才連得到：在 macOS 上允許直接連，在 Linux 上則轉接到沙箱自己的 loopback（[沙箱](sandboxing.zh-TW.md#harness-relay-自己的沙箱)）。少了這個，它在兩個系統上、完全存取以外都連不到這樣的端點。和 Claude Code、Codex、Grok、Cursor、Antigravity 一樣，Harness Relay 在一輪結束時停止它的程序樹；指令或專案的 hook 讓程序脫離這棵樹（`nohup … &`、`setsid`）時，那個程序就不在其中，完全存取時沒有沙箱，它會繼續執行（對 Antigravity，Harness Relay 在 macOS 與 Linux 上也會結束 agy 的指令留在它們自己 process group 裡執行的程序：[架構 → CLI 轉接器](architecture.zh-TW.md#cli-轉接器)）。也在 Linux（DGX Spark，arm64）上搭配 loopback 上的端點檢查過。
+**沙箱的需要。** 可寫入：`data/` 與這次執行的暫存資料夾；唯讀：`config/`、`data/cache/feature-flags.json` 與這次執行專屬的 `CLINE_DIR`。唯一的額外選項是 `quietlyDeniedHosts`：otel.cline.bot、data.cline.bot 與 api.cline.bot，都是它自己的服務，每次執行都已關閉，所以即使它仍試著連線，也會直接拒絕、不跳出核准卡片。不需要 loopback 埠（沒有 hub）、虛擬終端、Unix socket 或 macOS 的 trustd：Cline 在 Bun 上執行，它的 TLS 經過沙箱的代理，使用自己的憑證清單（啟動程式查看系統信任存放區時在沙箱中會失敗，印出「failed to copy trust settings」，沒有影響）。已在 macOS 上搭配每一種模型來源、以唯讀與可編輯模式檢查過：agent 正常工作；寫到允許的資料夾以外會失敗；連到其他主機會詢問；Cline 自己的主機會直接拒絕；受保護的路徑與 Harness Relay 的埠都連不到；一輪結束後 Cline 本身與這次執行的暫存資料夾都已不在。只要設了代理，Cline 就會自己把 loopback 加進 `NO_PROXY`，所以這台電腦上的端點（Ollama、LM Studio）要繞過代理才連得到：在 macOS 上允許直接連，在 Linux 上則轉接到沙箱自己的 loopback（[沙箱](sandboxing.zh-TW.md#harness-relay-自己的沙箱)）。少了這個，它在兩個系統上、完全存取以外都連不到這樣的端點。和 Claude Code、Codex、Grok、Antigravity 一樣，Harness Relay 在一輪結束時停止它的程序樹；指令或專案的 hook 讓程序脫離這棵樹（`nohup … &`、`setsid`）時，那個程序就不在其中，完全存取時沒有沙箱，它會繼續執行（對 Antigravity，Harness Relay 在 macOS 與 Linux 上也會結束 agy 的指令留在它們自己 process group 裡執行的程序：[架構 → CLI 轉接器](architecture.zh-TW.md#cli-轉接器)）。也在 Linux（DGX Spark，arm64）上搭配 loopback 上的端點檢查過。
 
 **限制。** 拒絕時的說明傳不到它的模型；它在 ACP 下不壓縮對話，超出模型上下文長度的對話，那一輪會以伺服器的錯誤失敗；不使用 plan 模式；推理強度是每個程序設定（`--thinking`），不是每個 session；圖片以路徑提供；它的 session 紀錄保留 session 開始時的模型（`model`），但每一輪都使用設定的模型；專案的 hook、規則與 workflow 沒有開關，plugin 只能個別略過。
 

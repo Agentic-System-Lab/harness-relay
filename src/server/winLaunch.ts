@@ -176,42 +176,6 @@ export function npmShimTarget(text: string): { node?: string; program?: string }
   return node !== undefined ? { node } : program !== undefined ? { program } : undefined;
 }
 
-/**
- * Cursor's version folders: `YYYY.M.D-<commit>`, or `YYYY.M.D-HH-MM-SS-<commit>` with the build time
- * (the names `cursor-agent.ps1` takes).
- */
-const CURSOR_VERSION = /^(\d{4})\.(\d{1,2})\.(\d{1,2})(?:-(\d{2})-(\d{2})-(\d{2}))?-[a-f0-9]+$/;
-
-/** Cursor's launchers (`cursor-agent.cmd`, `agent.cmd`): they say how they were invoked, and run `cursor-agent.ps1`. */
-const isCursorLauncher = (text: string) => /CURSOR_INVOKED_AS=%~nx0/i.test(text) && /\\cursor-agent\.ps1"/i.test(text);
-
-function cursorLauncher(dir: string, fs: LaunchFs): { node: string; index: string } | undefined {
-  const at = (folder: string) => {
-    const node = win32.join(folder, 'node.exe');
-    const index = win32.join(folder, 'index.js');
-    return fs.isFile(node) && fs.isFile(index) ? { node, index } : undefined;
-  };
-  const here = at(dir);
-  if (here) return here;
-  const versions = win32.join(dir, 'versions');
-  const dated = fs
-    .list(versions)
-    .flatMap((name) => {
-      const m = CURSOR_VERSION.exec(name);
-      if (!m || !fs.isDir(win32.join(versions, name))) return [];
-      // The date as `cursor-agent.ps1` compares it, then the build time (none: before any).
-      const date = Number(m[1] + m[2]!.padStart(2, '0') + m[3]!.padStart(2, '0'));
-      return [{ name, date, time: m[4] ? Number(m[4] + m[5] + m[6]) + 1 : 0 }];
-    })
-    .sort((a, b) => b.date - a.date || b.time - a.time);
-  // The newest one that is whole (an update cut short leaves one without its files).
-  for (const v of dated) {
-    const found = at(win32.join(versions, v.name));
-    if (found) return found;
-  }
-  return undefined;
-}
-
 /** Muse Code's launcher (`muse.cmd`): it runs `.muse-launcher.ps1` beside it with PowerShell. */
 const isMuseLauncher = (text: string) => /%~dp0\.muse-launcher\.ps1"/i.test(text);
 
@@ -261,18 +225,6 @@ export function windowsLaunch(
     const program = win32.join(dir, shim.program);
     if (!fs.isFile(program)) throw new WindowsScriptError(t().windowsShimBroken(bin, found, program));
     return { file: program, args: [...args] };
-  }
-  const cursor = isCursorLauncher(text) ? cursorLauncher(dir, fs) : undefined;
-  if (cursor) {
-    const cache = envValue(env, 'NODE_COMPILE_CACHE') === undefined && envValue(env, 'LOCALAPPDATA');
-    return {
-      file: cursor.node,
-      args: [cursor.index, ...args],
-      env: {
-        CURSOR_INVOKED_AS: win32.basename(found),
-        ...(cache ? { NODE_COMPILE_CACHE: win32.join(cache, 'cursor-compile-cache') } : {}),
-      },
-    };
   }
   if (isMuseLauncher(text)) {
     const binary = museLauncher(dir, fs);

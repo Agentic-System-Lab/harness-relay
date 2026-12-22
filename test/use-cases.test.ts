@@ -161,7 +161,6 @@ describe('the use cases', () => {
       claude: 'Claude Code',
       codex: 'Codex',
       grok: 'Grok',
-      cursor: 'Cursor',
       antigravity: 'Antigravity',
       copilot: 'Copilot',
     } as const;
@@ -174,16 +173,16 @@ describe('the use cases', () => {
       }
     }
     // Their agents need Harness Relay's browser or mail tools, which Grok gets in full access only.
-    expect(useCase('launch-copy').providers).toEqual(['cursor', 'codex']);
-    expect(useCase('collect-payments').providers).toEqual(['codex', 'cursor']);
+    expect(useCase('launch-copy').providers).toEqual(['claude', 'codex']);
+    expect(useCase('collect-payments').providers).toEqual(['codex', 'claude']);
     // Flagship and newly added kit use cases use their named CLIs.
-    expect(useCase('ship-a-project').providers).toEqual(['cursor', 'codex', 'grok']);
-    expect(useCase('prototype-a-screen').providers).toEqual(['codex', 'cursor', 'antigravity']);
-    expect(useCase('diagnose-metrics').providers).toEqual(['cursor', 'codex', 'grok']);
-    expect(useCase('investment-memo').providers).toEqual(['cursor', 'codex', 'grok']);
-    expect(useCase('hiring-rubric').providers).toEqual(['cursor', 'codex', 'antigravity']);
-    expect(useCase('tune-a-game').providers).toEqual(['antigravity', 'codex', 'cursor']);
-    expect(useCase('review-pcb-bom').providers).toEqual(['cursor', 'codex', 'grok']);
+    expect(useCase('ship-a-project').providers).toEqual(['claude', 'codex', 'grok']);
+    expect(useCase('prototype-a-screen').providers).toEqual(['codex', 'claude', 'antigravity']);
+    expect(useCase('diagnose-metrics').providers).toEqual(['claude', 'codex', 'grok']);
+    expect(useCase('investment-memo').providers).toEqual(['claude', 'codex', 'grok']);
+    expect(useCase('hiring-rubric').providers).toEqual(['claude', 'codex', 'antigravity']);
+    expect(useCase('tune-a-game').providers).toEqual(['antigravity', 'codex', 'claude']);
+    expect(useCase('review-pcb-bom').providers).toEqual(['claude', 'codex', 'grok']);
     // What each one quotes on the page: the question, or an automation's message.
     for (const uc of USE_CASES) for (const lang of LANGS) expect(uc.text[lang].question ?? uc.text[lang].message, uc.slug).toBeTruthy();
   });

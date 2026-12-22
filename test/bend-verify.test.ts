@@ -7,8 +7,7 @@ import { StartClaims } from '../src/server/durableRuns';
 import { projectInputsRoot, protectedReads, agentProtectedReads, realPath, signInFolders } from '../src/server/protect';
 import { CLAUDE_PROVIDER_SWITCHES, MODEL_KEY_VARS, ownKeyVars, type SignInProvider } from '../src/server/agentEnv';
 import { claudeAutoAllowsReadOnly, claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } from '../src/server/agents/claude';
-import { antigravityPermissionDecision } from '../src/server/agents/antigravity';
-import { cursorPermissionDecision } from '../src/server/agents/cursor';
+import { antigravityApprovalRequest, antigravityPermissionDecision, antigravitySandboxEnabled } from '../src/server/agents/antigravity';
 import { grokPermissionDecision } from '../src/server/agents/grok';
 import { musePermissionDecision } from '../src/server/agents/muse';
 import { acpPermissionDecision } from '../src/server/agents/acpTurn';
@@ -5315,22 +5314,6 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         claudeAutoAllowsReadOnly('Bash', { command: roInWork }, { outsideSandbox: true, sandboxed: true, cwd: work, platform: 'linux' }),
       ).toBe(permMod.allow_read_only_command!(true, false, true, true, true, true));
       expect(
-        cursorPermissionDecision(
-          'read-only',
-          { kind: 'execute', rawInput: { command: roInWork } },
-          work,
-          [],
-          [secret],
-          [],
-          undefined,
-          'linux',
-        ).allow,
-      ).toBe(permMod.allow_read_only_command!(false, false, true, true, false, true));
-      expect(
-        cursorPermissionDecision('edit', { kind: 'execute', rawInput: { command: roOutside } }, work, [], [secret], [], undefined, 'linux')
-          .allow,
-      ).toBe(permMod.allow_read_only_command!(false, false, true, true, false, false));
-      expect(
         antigravityPermissionDecision(
           'read-only',
           { name: 'run_command', kind: 'execute', rawInput: { CommandLine: roInWork } },
@@ -6902,5 +6885,63 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(resolveRunEffort(emptyPm, 'openai/gpt-6-luna', undefined, 'high')).toBeUndefined();
     // When catalog is unknown (`undefined`), requested effort passes through (`effort_keeps_when_unknown`).
     expect(resolveRunEffort(undefined, 'homelab/m', 'high', undefined)).toBe('high');
+  });
+
+  it('cross-checks Bend Antigravity terminal sandbox activation, command auto-allow, and outsideSandbox rules against real TS code', async () => {
+    const perms = await load('permissions');
+    const permToBend = (p: Permission) => (p === 'read-only' ? { $: 'ReadOnly' } : p === 'edit' ? { $: 'Edit' } : { $: 'Full' });
+
+    // 1. Exhaustive check of `antigravity_sandbox_active` against `antigravitySandboxEnabled()`.
+    for (const perm of ['read-only', 'edit', 'full'] as const) {
+      for (const versionOk of [false, true]) {
+        for (const hostAvailable of [false, true]) {
+          for (const pathsSafe of [false, true]) {
+            const version = versionOk ? '1.6.2' : '1.5.6';
+            expect(
+              antigravitySandboxEnabled(perm, version, hostAvailable, pathsSafe),
+              JSON.stringify({ perm, versionOk, hostAvailable, pathsSafe }),
+            ).toBe(Boolean(perms.antigravity_sandbox_active!(permToBend(perm), versionOk, hostAvailable, pathsSafe)));
+          }
+        }
+      }
+    }
+
+    // 2. Exhaustive check of `antigravity_cmd_auto_allow` and `antigravity_cmd_outside_sandbox` against real TS functions.
+    const root = mkdtempSync(join(tmpdir(), 'relay-bend-agy-sb-'));
+    const work = join(root, 'work');
+    mkdirSync(work, { recursive: true });
+    try {
+      for (const perm of ['read-only', 'edit', 'full'] as const) {
+        for (const sandboxActive of [false, true]) {
+          for (const bypassSandbox of [false, true]) {
+            for (const isPublish of [false, true]) {
+              for (const readOnlyOk of [false, true]) {
+                // `git push` is a publish command (not read-only); `ls` is a workspace-contained read-only command; `npm test` is neither.
+                if (isPublish && readOnlyOk) continue;
+                const command = isPublish ? 'git push origin main' : readOnlyOk ? 'ls' : 'npm test';
+                const call = {
+                  name: 'run_command',
+                  kind: 'execute',
+                  title: command,
+                  rawInput: { CommandLine: command, ...(bypassSandbox ? { BypassSandbox: true } : {}) },
+                };
+                const tsAllow =
+                  antigravityPermissionDecision(perm, call, work, [], [], undefined, [], undefined, 'linux', sandboxActive).run === 'allow';
+                const bendAllow = Boolean(
+                  perms.antigravity_cmd_auto_allow!(permToBend(perm), sandboxActive, bypassSandbox, isPublish, readOnlyOk),
+                );
+                expect(tsAllow, JSON.stringify({ perm, sandboxActive, bypassSandbox, isPublish, readOnlyOk })).toBe(bendAllow);
+
+                const tsOutside = Boolean(antigravityApprovalRequest(perm, call, work, [], sandboxActive).outsideSandbox);
+                const bendOutside = Boolean(perms.antigravity_cmd_outside_sandbox!(sandboxActive, bypassSandbox));
+                expect(tsOutside, JSON.stringify({ perm, sandboxActive, bypassSandbox })).toBe(bendOutside);
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

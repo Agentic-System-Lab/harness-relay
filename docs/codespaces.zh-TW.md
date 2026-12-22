@@ -2,7 +2,7 @@
 
 # 在 GitHub Codespaces 試用
 
-codespace 是 GitHub 雲端上一台屬於你的 Linux 機器。這個 repo 的 dev container（`.devcontainer/`）會幫 Harness Relay 準備好一台：Node.js、Linux 上沙箱需要的套件、GitHub CLI、七個非開源的 agent CLI（Claude Code、Codex、Copilot、Grok、Cursor、Antigravity 和 Muse Code），並建置、啟動 app。你在瀏覽器裡就能試用 Harness Relay，電腦上不用安裝任何東西。
+codespace 是 GitHub 雲端上一台屬於你的 Linux 機器。這個 repo 的 dev container（`.devcontainer/`）會幫 Harness Relay 準備好一台：Node.js、Linux 上沙箱需要的套件、GitHub CLI、六個非開源的 agent CLI（Claude Code、Codex、Copilot、Grok、Antigravity 和 Muse Code），並建置、啟動 app。你在瀏覽器裡就能試用 Harness Relay，電腦上不用安裝任何東西。
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Agentic-System-Lab/harness-relay/tree/latest-release?quickstart=1)
 
@@ -16,14 +16,14 @@ codespace 算在你的 GitHub 帳號上。GitHub Free 個人帳號每月含 120 
 
 1. **建立。** 點上面的按鈕，再點「**Create codespace**」。GitHub 在你的地區已經預先做好最新正式版的 codespace 時（prebuild），它會比較快就緒；沒有的話大約需要四分鐘：安裝套件與 CLI、建置介面。
 2. **登入。** 編輯器開好後，它的終端機會啟動 Harness Relay（`bash .devcontainer/start.sh`），並印出 codespace 自己網址上的登入連結 `https://<codespace>-8787.app.github.dev/#code=…`，旁邊附上登入碼。打開這個連結。第一次 GitHub 可能會先確認是你本人，再放行頁面，接著頁面會要你輸入登入碼：輸入終端機印出的那組即可。
-3. **登入 agent。** 在「**設定**」登入你有帳號的那些：Claude Code 和 Cursor 用它們的連結，Codex 用它的裝置代碼（它用瀏覽器登入時，會把瀏覽器導回 `localhost`，那是你自己的電腦，不是 codespace），Grok 和 Muse Code 用它們的裝置代碼，Antigravity 則用 Google 的連結，再把它給你的代碼貼回來（只用你方案內的 Gemini 模型；codespace 是遠端的執行環境，請先看[Google 允許怎樣用 Google 登入](user-guide.zh-TW.md#登入)，或改給它 Gemini API key，見 [API key](#api-key)）。Copilot 用 codespace 的 GitHub token 登入（見 [codespace 的 GitHub token](#codespace-的-github-token)），等 Copilot 回報你帳號的方案後才顯示為已登入；Copilot Free 也算。
+3. **登入 agent。** 在「**設定**」登入你有帳號的那些：Claude Code 用它的連結，Codex 用它的裝置代碼（它用瀏覽器登入時，會把瀏覽器導回 `localhost`，那是你自己的電腦，不是 codespace），Grok 和 Muse Code 用它們的裝置代碼，Antigravity 則用 Google 的連結，再把它給你的代碼貼回來（只用你方案內的 Gemini 模型；codespace 是遠端的執行環境，請先看[Google 允許怎樣用 Google 登入](user-guide.zh-TW.md#登入)，或改給它 Gemini API key，見 [API key](#api-key)）。Copilot 用 codespace 的 GitHub token 登入（見 [codespace 的 GitHub token](#codespace-的-github-token)），等 Copilot 回報你帳號的方案後才顯示為已登入；Copilot Free 也算。
 4. **提問。** 點「**新對話**」，工作目錄用 `/workspaces/playground`：dev container 已經幫你建好。Harness Relay 自己的資料夾（`/workspaces/harness-relay`）和包含它的 `/workspaces`，在完全存取以下的編輯模式都會被拒絕。
 
 在那個終端機按 Ctrl+C 停止伺服器，用 `bash .devcontainer/start.sh` 再次啟動。伺服器執行中時再跑同一個指令，可以拿到另一個登入連結，給另一個瀏覽器或手機用。
 
 codespace 會停在建立時的那一版，之後再按按鈕，它會讓你回到同一個（「**Resume this codespace**」）。要用較新的版本，就在那裡選「**Create a new one**」（再到 [github.com/codespaces](https://github.com/codespaces) 刪掉舊的）：新的 codespace 也會裝上較新的 dev container 要裝的東西。或者在舊的那個的終端機裡停止伺服器，執行 `git pull && npm ci && npm run build`，再啟動它。
 
-已安裝：Claude Code、Codex 和 Copilot 由 npm 安裝，Grok、Cursor、Antigravity 和 Muse Code 則用各家自己的安裝程式，它們會自己保持在最新版。開源 agent（OpenCode、Goose、Cline、OpenHands、Pi）沒有預裝：想用哪個，就在「**設定**」裡它的卡片上按 **安裝**（[從設定頁安裝 CLI](user-guide.zh-TW.md#從設定頁安裝-cli)），再到「**設定 → 成員 → 模型連線**」給它[模型來源](open-agents.zh-TW.md)。OpenHands 用 [uv](https://docs.astral.sh/uv/) 安裝，而 codespace 沒有 uv：Harness Relay 會先把 uv 裝進 OpenHands 的資料夾。也可以照[安裝 agent 的 CLI](user-guide.zh-TW.md#安裝-agent-的-cli) 在終端機安裝（那裡用 Homebrew 安裝 Goose，而 codespace 沒有 Homebrew）；這樣裝到 `~/.local/bin` 的 CLI，要從新開的終端機（它的 shell 會把那個資料夾放上 `PATH`）重新啟動伺服器後才找得到。
+已安裝：Claude Code、Codex 和 Copilot 由 npm 安裝，Grok、Antigravity 和 Muse Code 則用各家自己的安裝程式，它們會自己保持在最新版。開源 agent（OpenCode、Goose、Cline、OpenHands、Pi）沒有預裝：想用哪個，就在「**設定**」裡它的卡片上按 **安裝**（[從設定頁安裝 CLI](user-guide.zh-TW.md#從設定頁安裝-cli)），再到「**設定 → 成員 → 模型連線**」給它[模型來源](open-agents.zh-TW.md)。OpenHands 用 [uv](https://docs.astral.sh/uv/) 安裝，而 codespace 沒有 uv：Harness Relay 會先把 uv 裝進 OpenHands 的資料夾。也可以照[安裝 agent 的 CLI](user-guide.zh-TW.md#安裝-agent-的-cli) 在終端機安裝（那裡用 Homebrew 安裝 Goose，而 codespace 沒有 Homebrew）；這樣裝到 `~/.local/bin` 的 CLI，要從新開的終端機（它的 shell 會把那個資料夾放上 `PATH`）重新啟動伺服器後才找得到。
 
 ## 在那裡有什麼不同
 
@@ -32,7 +32,7 @@ codespace 會停在建立時的那一版，之後再按按鈕，它會讓你回�
 - **要先登入 gh 才能分享成連結。** GitHub CLI 已經裝好，但 codespace 自己的 token 不能建立分享對話所用的 gist。第一次分享時，對話框會說 gh 還沒登入：按那裡的「**登入 GitHub**」，到 GitHub 的頁面輸入它顯示的代碼，對話框接著就會建立連結。（從 codespace 的終端機登入則是 `env -u GITHUB_TOKEN gh auth login`：只要那個 token 還在，`gh auth login` 就不肯保存登入。）Harness Relay 的 `gh` 分享時會用這個登入，並且不帶 codespace 的 token。codespace 裡沒有金鑰圈，所以 gh 把登入存成它資料夾（`~/.config/gh`）裡的一個檔案；在 codespace 裡，完全存取以下的 agent 讀不到這個資料夾（見[安全](#安全)）。
 - **沒有桌面 app。** 選單、用 Tailscale 分享和 app 的更新都是桌面 app 的功能；這裡只有伺服器本身（`npm start`）。
 - **Antigravity 的 Google 登入**在其他地方存放在系統金鑰圈，而 codespace 沒有金鑰圈：它在那裡能不能保持登入沒有試過。它也能用 Gemini API key（`GEMINI_API_KEY`）執行，不需要金鑰圈。
-- **沒在那裡試過：** 完成 Claude Code、Codex、Grok、Cursor、Antigravity 和 Muse Code 的登入（每一個的登入流程都能在那裡開始，並顯示它的連結或代碼）、從分享對話框完成 GitHub 登入、語音輸入與推播通知。
+- **沒在那裡試過：** 完成 Claude Code、Codex、Grok、Antigravity 和 Muse Code 的登入（每一個的登入流程都能在那裡開始，並顯示它的連結或代碼）、從分享對話框完成 GitHub 登入、語音輸入與推播通知。
 
 ## 計算了什麼
 
@@ -46,7 +46,7 @@ GitHub 不會告訴 repo 的維護者，有多少人用它建立了 codespace。
 ## 安全
 
 - **網址是私人的。** Codespaces 只讓你的 GitHub 帳號打開它。不要把 port 改成公開（「**Ports**」→「**Port Visibility**」）：否則任何知道網址的人，都能連到可以寫檔的 agent 的登入頁。
-- **完全存取以下沙箱可以運作。** 為了 bubblewrap，dev container 以 `seccomp`、`apparmor` 和 `systempaths` 不受限制的方式執行，並給 Copilot 的沙箱一個 TUN 裝置。這讓容器和外面那台機器之間的隔離少了一些；在 codespace 裡，那台機器只屬於你。Harness Relay 自己的沙箱（`npx tsx scripts/sandbox-check.ts`：51 項全數通過）、Codex 和 Copilot 的沙箱都在 codespace 裡試過；Grok 和 Muse Code 的沒有試過。Cursor 和 Antigravity 在 Harness Relay 的執行中沒有沙箱，所以完全存取以下每個指令都會先問你。見[各平台的作業系統沙箱](sandboxing.zh-TW.md#docker-與-dev-container)。
+- **完全存取以下沙箱可以運作。** 為了 bubblewrap，dev container 以 `seccomp`、`apparmor` 和 `systempaths` 不受限制的方式執行，並給 Copilot 的沙箱一個 TUN 裝置。這讓容器和外面那台機器之間的隔離少了一些；在 codespace 裡，那台機器只屬於你。Harness Relay 自己的沙箱（`npx tsx scripts/sandbox-check.ts`：51 項全數通過）、Codex 和 Copilot 的沙箱都在 codespace 裡試過；Grok、Antigravity 和 Muse Code 的沒有試過。Antigravity 自 `agy` 1.6.2 起在支援 unprivileged user namespaces 的 Linux 上使用其終端機沙箱（若不支援或使用較舊版本的 `agy`，則退回執行每個指令前先詢問）。見[各平台的作業系統沙箱](sandboxing.zh-TW.md#docker-與-dev-container)。
 - **完全存取以下，agent 讀不到 codespace 的 token 檔案**：`/workspaces/.codespaces`（Codespaces 在那裡以 codespace 裡每個程式都讀得到的檔案，存放它的 token、登入各 registry 的憑證和你的 Codespaces secret），以及 gh 的資料夾（見 [agent 不能讀寫的地方](sandboxing.zh-TW.md#agent-不能讀寫的地方)）。有完全存取的 agent 讀得到 codespace 裡的任何東西。
 - **你登入的東西都留在 codespace 裡**：各 CLI 的登入在它的 home 資料夾，資料庫在 `data/`。能使用你 GitHub 帳號的人都能打開它。用完請刪除 codespace；如果也想結束各 CLI 的登入，先登出它們。
 

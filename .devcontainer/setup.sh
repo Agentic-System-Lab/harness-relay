@@ -2,7 +2,7 @@
 # Run when the dev container is made, and again at each update of a Codespaces prebuild (in
 # updateContentCommand in devcontainer.json: a prebuild runs onCreateCommand only once, when it is first
 # made), so that a prebuild has the CLIs' newest versions and this script as it is: what the sandboxes
-# need on Linux, and the seven agent CLIs that are not open source. It can run over an earlier run of
+# need on Linux, and the six agent CLIs that are not open source. It can run over an earlier run of
 # itself. The open-source agents (OpenCode, Goose, Cline, OpenHands, Pi) install from their cards in
 # Settings (docs/user-guide.md, "Installing a CLI from Settings"), or in the codespace's terminal.
 set -euo pipefail
@@ -21,9 +21,9 @@ trap 'kill "$npm_pid" 2>/dev/null || true; rm -f "$npm_log"' EXIT
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends bubblewrap socat ripgrep slirp4netns iproute2 iptables
 
-# Grok, Cursor, Antigravity and Muse Code, with their makers' own installers, which put them in
-# ~/.grok/bin and ~/.local/bin and keep them up to date. One after another: three of them add to the
-# same shell profiles, and Grok's reads what Cursor's records when it takes over the name `agent`. Each
+# Grok, Antigravity and Muse Code, with their makers' own installers, which put them in
+# ~/.grok/bin and ~/.local/bin and keep them up to date. One after another: they add to the
+# same shell profiles. Each
 # is fetched whole first (again after a failure: their hosts sometimes reset a connection from a
 # codespace), and given no input to read. Linked from /usr/local/bin, so that the server finds them
 # however it is started (only an interactive shell's profile puts those folders on the PATH).
@@ -35,11 +35,10 @@ install_with() {
   return "$status"
 }
 install_with https://x.ai/cli/install.sh
-install_with https://cursor.com/install
 install_with https://antigravity.google/cli/install.sh
 install_with https://dev.meta.ai/install.sh
 sudo ln -sf "$HOME/.grok/bin/grok" /usr/local/bin/grok
-for cli in cursor-agent agy muse; do
+for cli in agy muse; do
   sudo ln -sf "$HOME/.local/bin/$cli" "/usr/local/bin/$cli"
 done
 

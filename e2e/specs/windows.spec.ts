@@ -14,7 +14,6 @@ import { installFakeLaunchers, type FakeLaunchers } from '../support/fake-cli';
  * and a turn runs (with full access, which every CLI has on Windows).
  */
 const LAUNCHED: { provider: keyof FakeLaunchers['bins']; how: string }[] = [
-  { provider: 'cursor', how: "Cursor's own launcher" },
   { provider: 'muse', how: "Muse Code's own launcher" },
   { provider: 'cline', how: "npm's shim for a Node script" },
   { provider: 'pi', how: "npm's shim for a Node script" },

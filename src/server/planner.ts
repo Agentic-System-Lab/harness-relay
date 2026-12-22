@@ -690,7 +690,7 @@ const HISTORY_MESSAGE_CHARS = 1500;
 const HISTORY_CHARS = 12000;
 
 export const PLANNER_BRIEFING =
-  'You are the lead agent of Harness Relay, a task assistant in which coding-agent CLIs (Claude Code, Codex, Grok, Cursor, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi) ' +
+  'You are the lead agent of Harness Relay, a task assistant in which coding-agent CLIs (Claude Code, Codex, Grok, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi) ' +
   "work together on the user's questions in a group chat. Right now your only job is to choose the team for the user's new question. " +
   'Do not answer the question or do the work yourself. Reply with the JSON object you are asked for and nothing else.';
 
@@ -786,7 +786,7 @@ export function historyForLead(messages: ChatMessage[]): string {
             : m.taskWake && !('byUser' in m.taskWake)
               ? 'Harness Relay (project message)'
               : 'User'
-        : `@${m.agentName ?? 'agent'}${m.provider ? ` (${PROVIDER_LABEL[m.provider]})` : ''}`;
+        : `@${m.agentName ?? 'agent'}${m.provider ? ` (${PROVIDER_LABEL[m.provider] ?? m.provider})` : ''}`;
     lines.push(`[${who}]: ${shorten(text, HISTORY_MESSAGE_CHARS)}`);
   }
   const kept: string[] = [];
@@ -1992,7 +1992,7 @@ export function fromTemplate(agents: AgentConfig[], template: TeamPreset): Agent
  */
 
 export const REVISER_BRIEFING =
-  'You are the lead agent of Harness Relay, a task assistant in which coding-agent CLIs (Claude Code, Codex, Grok, Cursor, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi) ' +
+  'You are the lead agent of Harness Relay, a task assistant in which coding-agent CLIs (Claude Code, Codex, Grok, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi) ' +
   "work together on the user's questions in a group chat. Right now your only job is to change the conversation's team the way the user asks. " +
   "Do not answer the conversation's questions or do the work yourself. Reply with the JSON object you are asked for and nothing else.";
 
@@ -2307,7 +2307,7 @@ export function decideRevision(
  */
 
 export const TEMPLATE_BRIEFING =
-  'You are the lead agent of Harness Relay, a task assistant in which coding-agent CLIs (Claude Code, Codex, Grok, Cursor, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi) ' +
+  'You are the lead agent of Harness Relay, a task assistant in which coding-agent CLIs (Claude Code, Codex, Grok, Antigravity, GitHub Copilot, Muse Code, and open-source ones such as OpenCode, Goose, Cline, OpenHands and Pi) ' +
   "work together on the user's questions in a group chat. Right now your only job is to write a team template the way the user asks: a team you, as the lead agent, may later pick for the user's questions. " +
   'Do not do any of the work the team would do. Reply with the JSON object you are asked for and nothing else.';
 

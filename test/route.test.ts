@@ -148,7 +148,6 @@ describe('client routes', () => {
         'claude',
         'codex',
         'grok',
-        'cursor',
         'antigravity',
         'copilot',
         'muse',

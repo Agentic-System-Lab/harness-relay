@@ -32,6 +32,7 @@ const path = require('node:path');
 const readline = require('node:readline');
 const env = process.env;
 const argv = process.argv.slice(2);
+if (argv[0] === '--version') { process.stdout.write((env.FAKE_AGY_VERSION || '1.5.6') + '\\n'); process.exit(0); }
 const record = (o) => env.FAKE_AGY_LOG && fs.appendFileSync(env.FAKE_AGY_LOG, JSON.stringify(o) + '\\n');
 const VARS = ['HOME', 'USERPROFILE', 'SSH_CONNECTION', 'GEMINI_API_KEY', 'HARNESS_RELAY_ANTIGRAVITY_HOME'];
 const flag = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
@@ -46,7 +47,6 @@ record({ start: true, argv, cwd: process.cwd(), env: Object.fromEntries(VARS.map
 const cli = (name) => fs.readFileSync(path.join(env.FAKE_AGY_CLI, name), 'utf8');
 // Settings for one command (agy --settings <json> models) come before the subcommand.
 if (argv[0] === '--settings') argv.splice(0, 2);
-if (argv[0] === '--version') { process.stdout.write('1.5.6\\n'); process.exit(0); }
 if (argv[0] === 'models') {
   const name = env.FAKE_AGY_MODELS || 'models.txt';
   process.stdout.write(cli(name));

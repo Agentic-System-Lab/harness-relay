@@ -258,7 +258,7 @@ test.describe('a CLI that is not signed in', () => {
 
 test.describe('a CLI that is not installed', () => {
   // Left out, as they are by default (the CLIs installed here are Claude Code, Codex and Grok).
-  test.use({ missingClis: [...new Set<Provider>([...notInstalledBut(['codex', 'grok']), 'cursor', 'antigravity'])] });
+  test.use({ missingClis: [...new Set<Provider>([...notInstalledBut(['codex', 'grok']), 'copilot', 'antigravity'])] });
 
   test('shows so in Settings and the sidebar', async ({ page }) => {
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
@@ -266,25 +266,25 @@ test.describe('a CLI that is not installed', () => {
     await expect(overview).toBeInViewport();
     await expect(overview.getByRole('link', { name: 'Claude Code Ready' })).toBeVisible();
     // Not ready: neither in the list nor with a card of its own, until ＋ Add a member lists it.
-    const cursor = overview.getByRole('link', { name: 'Connect Cursor' });
-    await expect(cursor).toBeHidden();
-    await expect(page.locator('#settings-cursor')).toBeHidden();
+    const copilot = overview.getByRole('link', { name: 'Connect Copilot' });
+    await expect(copilot).toBeHidden();
+    await expect(page.locator('#settings-copilot')).toBeHidden();
     const add = overview.getByRole('button', { name: '＋ Add a member' });
     await add.click();
-    await expect(page.locator('#settings-cursor')).toBeVisible();
+    await expect(page.locator('#settings-copilot')).toBeVisible();
     // Closed again: the list and the cards it showed go.
     await add.click();
     await expect(add).toHaveAttribute('aria-expanded', 'false');
-    await expect(cursor).toBeHidden();
-    await expect(page.locator('#settings-cursor')).toBeHidden();
+    await expect(copilot).toBeHidden();
+    await expect(page.locator('#settings-copilot')).toBeHidden();
     await add.click();
-    await expect(overview.getByRole('listitem').filter({ hasText: 'Cursor' })).toContainText(
+    await expect(overview.getByRole('listitem').filter({ hasText: 'Copilot' })).toContainText(
       /Needs installation|View install requirements/,
     );
-    await expect(overview.getByRole('listitem').filter({ hasText: 'Cursor' })).toContainText('Not ready yet');
-    await cursor.click();
-    await expect(page.locator('#settings-cursor')).toBeInViewport();
-    for (const c of SIGNED_IN.filter((x) => x.provider === 'cursor' || x.provider === 'antigravity')) {
+    await expect(overview.getByRole('listitem').filter({ hasText: 'Copilot' })).toContainText('Not ready yet');
+    await copilot.click();
+    await expect(page.locator('#settings-copilot')).toBeInViewport();
+    for (const c of SIGNED_IN.filter((x) => x.provider === 'copilot' || x.provider === 'antigravity')) {
       await expect(page.locator(`.provider-health .health.off[href="#/settings/${c.provider}"]`)).toHaveAttribute(
         'title',
         `${c.label} · Not installed`,

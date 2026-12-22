@@ -195,19 +195,19 @@ test.describe('subagents and workflows', () => {
     await ultracode.check();
     await expect(ultracode).toBeChecked();
 
-    // Codex: a switch that matters with full access only. Cursor: no switch, and the box says so.
+    // Codex: a switch that matters with full access only. Antigravity: no switch, and the box says so.
     await page.goto(page.url().replace(/#.*$/, '#/settings/codex'));
     const codex = page.locator('#settings-codex details.cli-features');
     await codex.locator('summary').click();
     await expect(codex.getByRole('checkbox', { name: /Let it use its own subagents/ })).toBeChecked();
     await expect(codex).toContainText('Below full access, Harness Relay always turns its subagents off');
     await expect(codex.getByRole('checkbox', { name: /Let it run workflows/ })).toHaveCount(0);
-    await page.goto(page.url().replace(/#.*$/, '#/settings/cursor'));
-    const cursor = page.locator('#settings-cursor details.cli-features');
-    await expect(cursor.locator('summary')).toContainText("subagents as the CLI's default");
-    await cursor.locator('summary').click();
-    await expect(cursor.getByRole('checkbox')).toHaveCount(0);
-    await expect(cursor).toContainText('Cursor has no switch for its subagents over ACP');
+    await page.goto(page.url().replace(/#.*$/, '#/settings/antigravity'));
+    const agy = page.locator('#settings-antigravity details.cli-features');
+    await expect(agy.locator('summary')).toContainText("subagents as the CLI's default");
+    await agy.locator('summary').click();
+    await expect(agy.getByRole('checkbox')).toHaveCount(0);
+    await expect(agy).toContainText('agy acp has no switch for its subagents');
 
     await page.goto(`${relay.base}/#/c/${chat}`);
     await send(page, 'After switching them');

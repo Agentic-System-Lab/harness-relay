@@ -240,7 +240,7 @@ describe('the rule about waiting for its own subagents', () => {
   it('asks the CLIs whose subagents can still be at work when the reply ends, unless they are off for the run', () => {
     for (const provider of ['antigravity', 'grok', 'muse'] as const) expect(subagentRules(provider)).toMatch(/wait for every one of them/);
     expect(subagentRules('grok', ['subagents'])).toBe('');
-    for (const provider of ['claude', 'codex', 'cursor', 'copilot', 'opencode', 'goose', 'cline', 'openhands', 'pi'] as const)
+    for (const provider of ['claude', 'codex', 'copilot', 'opencode', 'goose', 'cline', 'openhands', 'pi'] as const)
       expect(subagentRules(provider)).toBe('');
     const agy = { ...team[0]!, provider: 'antigravity' as const };
     expect(buildBriefing({ ...conv, agents: [agy, team[1]!] }, agy)).toContain('wait for every one of them to finish');
@@ -393,7 +393,7 @@ describe('buildBriefing', () => {
     expect(plain).not.toContain('# Skills');
     // Every member is told what kinds of agents the chat holds: the open-source ones too.
     expect(plain).toContain(
-      '(Claude Code, Codex, Grok, Cursor, Antigravity, GitHub Copilot, Muse Code, and open-source coding agents such as OpenCode, Goose, Cline, OpenHands and Pi)',
+      '(Claude Code, Codex, Grok, Antigravity, GitHub Copilot, Muse Code, and open-source coding agents such as OpenCode, Goose, Cline, OpenHands and Pi)',
     );
   });
 

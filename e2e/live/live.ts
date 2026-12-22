@@ -47,13 +47,13 @@ export const ENDPOINTS: LiveEndpoint[] = [
 ];
 export const TYPED_MODEL = env.E2E_LIVE_OLLAMA_TYPED;
 export const CLOUD = env.E2E_LIVE_CLOUD === '1';
-export const CLIS = (env.E2E_LIVE_CLIS || 'claude,codex,grok,cursor,antigravity,copilot,muse,opencode,goose,cline,openhands,pi')
+export const CLIS = (env.E2E_LIVE_CLIS || 'claude,codex,grok,antigravity,copilot,muse,opencode,goose,cline,openhands,pi')
   .split(',')
   .map((c) => c.trim()) as Provider[];
 export const OPEN = ['opencode', 'goose', 'cline', 'openhands', 'pi'] as const;
 export const ENDPOINT_CLIS = ['claude', 'codex', 'grok', 'copilot'] as const;
-/** The CLIs with models of their own service (Cursor, Antigravity and Muse Code have nothing else: no endpoints). */
-export const CLOUD_CLIS = ['claude', 'codex', 'grok', 'cursor', 'antigravity', 'copilot', 'muse'] as const;
+/** The CLIs with models of their own service (Antigravity and Muse Code have nothing else: no endpoints). */
+export const CLOUD_CLIS = ['claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse'] as const;
 /** A model of the CLI's own to pick for its cloud tests (`E2E_LIVE_MODEL_<CLI>`), or undefined: its default. */
 export const ownModel = (p: Provider): string | undefined => env[`E2E_LIVE_MODEL_${p.toUpperCase()}`] || undefined;
 /**

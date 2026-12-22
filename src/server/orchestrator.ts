@@ -108,6 +108,7 @@ import {
   normalizePlannedMemberPermission,
   projectOpeningUnattended,
   resolveRunEffort,
+  PROVIDERS,
   SCHEDULE_LIMITS,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
@@ -9495,14 +9496,16 @@ export class Orchestrator {
     let failed: AgentConfig[] = [];
     const verify = async (a: AgentConfig): Promise<boolean> => {
       const id = randomUUID();
-      const label = `${PROVIDER_LABEL[a.provider]} · ${assignmentModel(ctx, a) || t().planModelDefault}`;
+      const label = `${PROVIDER_LABEL[a.provider] ?? a.provider} · ${assignmentModel(ctx, a) || t().planModelDefault}`;
       this.activity(conv.id, msg, { type: 'tool_start', id, name: t().planCheckModel, detail: label });
       const entry: PlanUsage = { kind: 'modelCheck', provider: a.provider, model: assignmentModel(ctx, a) };
       usage.push(entry);
       let ok = false;
       try {
+        const runner = runners[a.provider];
+        if (!runner) throw new AgentRunError(t().unknownProvider(a.provider));
         const account = this.settings.resolveAccount(a.provider, a.account);
-        const result = await checkModel(runners[a.provider], {
+        const result = await checkModel(runner, {
           bin: this.settings.bin(a.provider),
           env: this.settings.env(a.provider, account),
           backends: this.settings.backendsFor(a.provider),
@@ -13337,6 +13340,23 @@ export class Orchestrator {
     if (run.cutOff?.delete(agent.id)) info.cutOff = true;
     // A turn of its put off until its plan's usage limit resets is moot now that it takes one (`makeUpTurn()`).
     this.dropLimitRetry(conv, agent.id);
+    if (!PROVIDERS.includes(agent.provider) || !runners[agent.provider]) {
+      const msg: ChatMessage = {
+        id: randomUUID(),
+        author: { kind: 'agent', agentId: agent.id },
+        agentName: agent.name,
+        provider: agent.provider,
+        parts: [],
+        createdAt: this.clock(),
+        status: 'error',
+        error: t().unknownProvider(agent.provider),
+      };
+      conv.messages.push(msg);
+      this.store.saveMessage(conv.id, msg, true);
+      this.hub.emit(conv.id, { type: 'message', message: msg });
+      this.emitStatus(conv.id);
+      return msg;
+    }
     const state: AgentSessionState = (conv.agentState[agent.id] ??= { seen: [] });
     const lastProvider = state.provider;
     // The account it runs as: one that was removed is the default account. A session is kept in its
@@ -15602,6 +15622,15 @@ export class Orchestrator {
   }): Promise<void> {
     const started = this.clock();
     const threadAlive = () => !this.deleting.has(conv.id) && Boolean(conv.sideFollowUps?.some((th) => th.id === thread.id));
+    if (!PROVIDERS.includes(agent.provider) || !runners[agent.provider]) {
+      agentMsg.status = 'error';
+      agentMsg.error = t().unknownProvider(agent.provider);
+      agentMsg.meta = { durationMs: this.clock() - started };
+      thread.updatedAt = this.clock();
+      this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
+      this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+      return;
+    }
     const { permission } = sideFollowUpSettings(conv.settings.permission, agent.permission);
     const account = agent.account ?? '';
     const model = await this.modelFor(agent.provider, agent.model, account);
