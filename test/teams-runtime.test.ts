@@ -30,7 +30,7 @@ describe('the portable PowerShell prerequisite for Teams', () => {
       const b = powerShellBuild(os, arch, musl)!;
       expect(new URL(b.url).origin).toBe('https://github.com');
       expect(new URL(b.url).pathname).toBe(
-        '/PowerShell/PowerShell/releases/download/v7.6.10/' + (os === 'win32' ? 'PowerShell-' : 'powershell-') + '7.6.10-' + archive,
+        '/PowerShell/PowerShell/releases/download/v7.7.1/' + (os === 'win32' ? 'PowerShell-' : 'powershell-') + '7.7.1-' + archive,
       );
       expect(b.exe).toBe(os === 'win32' ? 'pwsh.exe' : 'pwsh');
       expect(b.sha256).toMatch(/^[a-f0-9]{64}$/);
@@ -56,7 +56,7 @@ describe('the portable PowerShell prerequisite for Teams', () => {
     execFileSync('tar', ['-cf', archive, '-C', source, 'pwsh']);
     const bytes = await readFile(archive);
     const build = {
-      url: 'https://github.com/PowerShell/PowerShell/releases/download/v7.6.10/test',
+      url: 'https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/test',
       sha256: createHash('sha256').update(bytes).digest('hex'),
       exe: 'pwsh',
     };

@@ -21,7 +21,7 @@ export const SHERPA_RELEASE_TAG = 'v2.0.3';
 export const OLLAYA_PINNED_TAG = 'v0.18.0';
 
 /** Pinned `cli/cli` (GitHub CLI) version (`src/server/githubInstall.ts`). */
-export const GITHUB_CLI_VERSION = '2.105.0';
+export const GITHUB_CLI_VERSION = '2.108.0';
 
-/** Pinned `PowerShell/PowerShell` LTS version for Teams connector (`src/server/connectors/teamsRuntime.ts`). */
-export const POWERSHELL_VERSION = '7.6.10';
+/** Pinned `PowerShell/PowerShell` version for Teams connector (`src/server/connectors/teamsRuntime.ts`). */
+export const POWERSHELL_VERSION = '7.7.1';
