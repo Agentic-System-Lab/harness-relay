@@ -25,6 +25,7 @@ import { Orchestrator } from '../src/server/orchestrator';
 import { buildPlannerPrompt, decidePlan, libraryForLead, recommendationsForLead, type PlannerContext } from '../src/server/planner';
 import { ProviderService } from '../src/server/providers';
 import { RECOMMENDED_SCRIPT_CONTENTS, materializeRecommendedScript } from '../src/server/recommendedScripts';
+import { GITHUB_CLI_VERSION } from '../src/shared/toolVersions';
 import {
   RECOMMENDED_CLI_RECIPES,
   addRecommendedClisToPath,
@@ -977,6 +978,7 @@ describe('HTTP API routes for tool recommendations', () => {
       }
 
       expect(Object.keys(RECOMMENDED_CLI_RECIPES).sort()).toEqual(['duckdb', 'eas', 'firebase', 'gh', 'metabase', 'pandoc', 'uv']);
+      expect(RECOMMENDED_CLI_RECIPES.gh.version).toBe(GITHUB_CLI_VERSION);
       expect(RECOMMENDED_CLI_RECIPES.metabase).toMatchObject({ binary: 'mb', method: 'npm', npmPackage: '@metabase/cli' });
 
       // Hardware BOM/Gerber preflight script materializes safely and validates positive Populate columns + drill-named paths.

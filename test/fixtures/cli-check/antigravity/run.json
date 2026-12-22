@@ -1,6 +1,6 @@
 {
   "provider": "antigravity",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "shapes": {
     "reply": {
       "kinds": {
@@ -50,8 +50,10 @@
           "result.configOptions[].options[].description:string",
           "result.configOptions[].options[].name:string",
           "result.configOptions[].options[].name=Default",
+          "result.configOptions[].options[].name=Extra",
           "result.configOptions[].options[].name=High",
           "result.configOptions[].options[].name=Low",
+          "result.configOptions[].options[].name=Medium",
           "result.configOptions[].options[].name=Plan",
           "result.configOptions[].options[].value:string",
           "result.configOptions[].type=select",
@@ -203,8 +205,10 @@
           "result.configOptions[].options[].description:string",
           "result.configOptions[].options[].name:string",
           "result.configOptions[].options[].name=Default",
+          "result.configOptions[].options[].name=Extra",
           "result.configOptions[].options[].name=High",
           "result.configOptions[].options[].name=Low",
+          "result.configOptions[].options[].name=Medium",
           "result.configOptions[].options[].name=Plan",
           "result.configOptions[].options[].value:string",
           "result.configOptions[].type=select",
@@ -427,8 +431,10 @@
           "result.configOptions[].options[].description:string",
           "result.configOptions[].options[].name:string",
           "result.configOptions[].options[].name=Default",
+          "result.configOptions[].options[].name=Extra",
           "result.configOptions[].options[].name=High",
           "result.configOptions[].options[].name=Low",
+          "result.configOptions[].options[].name=Medium",
           "result.configOptions[].options[].name=Plan",
           "result.configOptions[].options[].value:string",
           "result.configOptions[].type=select",
@@ -642,8 +648,10 @@
           "result.configOptions[].options[].description:string",
           "result.configOptions[].options[].name:string",
           "result.configOptions[].options[].name=Default",
+          "result.configOptions[].options[].name=Extra",
           "result.configOptions[].options[].name=High",
           "result.configOptions[].options[].name=Low",
+          "result.configOptions[].options[].name=Medium",
           "result.configOptions[].options[].name=Plan",
           "result.configOptions[].options[].value:string",
           "result.configOptions[].type=select",
@@ -693,6 +701,15 @@
           "params.toolCall.title:string",
           "params.toolCall.toolCallId:string"
         ],
+        "from-cli session/update:agent_message_chunk": [
+          "jsonrpc:string",
+          "method=session/update",
+          "params.sessionId:string",
+          "params.update.content.text:string",
+          "params.update.content.type=text",
+          "params.update.messageId:string",
+          "params.update.sessionUpdate=agent_message_chunk"
+        ],
         "from-cli session/update:agent_thought_chunk": [
           "jsonrpc:string",
           "method=session/update",
@@ -720,6 +737,13 @@
           "params.update.availableCommands[].name=swarm",
           "params.update.availableCommands[].name=usage",
           "params.update.sessionUpdate=available_commands_update"
+        ],
+        "from-cli session/update:session_info_update": [
+          "jsonrpc:string",
+          "method=session/update",
+          "params.sessionId:string",
+          "params.update.sessionUpdate=session_info_update",
+          "params.update.title:string"
         ],
         "from-cli session/update:tool_call": [
           "jsonrpc:string",
@@ -753,9 +777,10 @@
           "params.update.rawInput.CommandLine:string",
           "params.update.rawInput.WaitMsBeforeAsync:number",
           "params.update.rawInput.toolSummary:string",
-          "params.update.rawOutput:string",
+          "params.update.rawOutput.exit_code:number",
+          "params.update.rawOutput.output:string",
           "params.update.sessionUpdate=tool_call_update",
-          "params.update.status=failed",
+          "params.update.status=completed",
           "params.update.status=in_progress",
           "params.update.status=pending",
           "params.update.title:string",
@@ -803,8 +828,7 @@
         "to-cli session/request_permission result": [
           "id:string",
           "jsonrpc:string",
-          "result._meta.followup_message:string",
-          "result.outcome.optionId=deny",
+          "result.outcome.optionId=allow",
           "result.outcome.outcome=selected"
         ]
       }
@@ -857,8 +881,10 @@
           "result.configOptions[].options[].description:string",
           "result.configOptions[].options[].name:string",
           "result.configOptions[].options[].name=Default",
+          "result.configOptions[].options[].name=Extra",
           "result.configOptions[].options[].name=High",
           "result.configOptions[].options[].name=Low",
+          "result.configOptions[].options[].name=Medium",
           "result.configOptions[].options[].name=Plan",
           "result.configOptions[].options[].value:string",
           "result.configOptions[].type=select",
@@ -908,6 +934,15 @@
           "params.toolCall.title:string",
           "params.toolCall.toolCallId:string"
         ],
+        "from-cli session/update:agent_message_chunk": [
+          "jsonrpc:string",
+          "method=session/update",
+          "params.sessionId:string",
+          "params.update.content.text:string",
+          "params.update.content.type=text",
+          "params.update.messageId:string",
+          "params.update.sessionUpdate=agent_message_chunk"
+        ],
         "from-cli session/update:agent_thought_chunk": [
           "jsonrpc:string",
           "method=session/update",
@@ -935,6 +970,13 @@
           "params.update.availableCommands[].name=swarm",
           "params.update.availableCommands[].name=usage",
           "params.update.sessionUpdate=available_commands_update"
+        ],
+        "from-cli session/update:session_info_update": [
+          "jsonrpc:string",
+          "method=session/update",
+          "params.sessionId:string",
+          "params.update.sessionUpdate=session_info_update",
+          "params.update.title:string"
         ],
         "from-cli session/update:tool_call": [
           "jsonrpc:string",
@@ -968,9 +1010,10 @@
           "params.update.rawInput.CommandLine:string",
           "params.update.rawInput.WaitMsBeforeAsync:number",
           "params.update.rawInput.toolSummary:string",
-          "params.update.rawOutput:string",
+          "params.update.rawOutput.exit_code:number",
+          "params.update.rawOutput.output:string",
           "params.update.sessionUpdate=tool_call_update",
-          "params.update.status=failed",
+          "params.update.status=completed",
           "params.update.status=in_progress",
           "params.update.status=pending",
           "params.update.title:string",
@@ -1018,8 +1061,7 @@
         "to-cli session/request_permission result": [
           "id:string",
           "jsonrpc:string",
-          "result._meta.followup_message:string",
-          "result.outcome.optionId=deny",
+          "result.outcome.optionId=allow",
           "result.outcome.outcome=selected"
         ]
       }
@@ -1072,8 +1114,10 @@
           "result.configOptions[].options[].description:string",
           "result.configOptions[].options[].name:string",
           "result.configOptions[].options[].name=Default",
+          "result.configOptions[].options[].name=Extra",
           "result.configOptions[].options[].name=High",
           "result.configOptions[].options[].name=Low",
+          "result.configOptions[].options[].name=Medium",
           "result.configOptions[].options[].name=Plan",
           "result.configOptions[].options[].value:string",
           "result.configOptions[].type=select",
@@ -1299,8 +1343,10 @@
           "result.configOptions[].options[].description:string",
           "result.configOptions[].options[].name:string",
           "result.configOptions[].options[].name=Default",
+          "result.configOptions[].options[].name=Extra",
           "result.configOptions[].options[].name=High",
           "result.configOptions[].options[].name=Low",
+          "result.configOptions[].options[].name=Medium",
           "result.configOptions[].options[].name=Plan",
           "result.configOptions[].options[].value:string",
           "result.configOptions[].type=select",
@@ -1350,6 +1396,15 @@
           "params.toolCall.title:string",
           "params.toolCall.toolCallId:string"
         ],
+        "from-cli session/update:agent_message_chunk": [
+          "jsonrpc:string",
+          "method=session/update",
+          "params.sessionId:string",
+          "params.update.content.text:string",
+          "params.update.content.type=text",
+          "params.update.messageId:string",
+          "params.update.sessionUpdate=agent_message_chunk"
+        ],
         "from-cli session/update:agent_thought_chunk": [
           "jsonrpc:string",
           "method=session/update",
@@ -1377,6 +1432,13 @@
           "params.update.availableCommands[].name=swarm",
           "params.update.availableCommands[].name=usage",
           "params.update.sessionUpdate=available_commands_update"
+        ],
+        "from-cli session/update:session_info_update": [
+          "jsonrpc:string",
+          "method=session/update",
+          "params.sessionId:string",
+          "params.update.sessionUpdate=session_info_update",
+          "params.update.title:string"
         ],
         "from-cli session/update:tool_call": [
           "jsonrpc:string",
@@ -1410,9 +1472,10 @@
           "params.update.rawInput.CommandLine:string",
           "params.update.rawInput.WaitMsBeforeAsync:number",
           "params.update.rawInput.toolSummary:string",
-          "params.update.rawOutput:string",
+          "params.update.rawOutput.exit_code:number",
+          "params.update.rawOutput.output:string",
           "params.update.sessionUpdate=tool_call_update",
-          "params.update.status=failed",
+          "params.update.status=completed",
           "params.update.status=in_progress",
           "params.update.status=pending",
           "params.update.title:string",
@@ -1460,8 +1523,7 @@
         "to-cli session/request_permission result": [
           "id:string",
           "jsonrpc:string",
-          "result._meta.followup_message:string",
-          "result.outcome.optionId=deny",
+          "result.outcome.optionId=allow",
           "result.outcome.outcome=selected"
         ]
       }
@@ -1514,8 +1576,10 @@
           "result.configOptions[].options[].description:string",
           "result.configOptions[].options[].name:string",
           "result.configOptions[].options[].name=Default",
+          "result.configOptions[].options[].name=Extra",
           "result.configOptions[].options[].name=High",
           "result.configOptions[].options[].name=Low",
+          "result.configOptions[].options[].name=Medium",
           "result.configOptions[].options[].name=Plan",
           "result.configOptions[].options[].value:string",
           "result.configOptions[].type=select",
@@ -1706,8 +1770,10 @@
           "result.configOptions[].options[].description:string",
           "result.configOptions[].options[].name:string",
           "result.configOptions[].options[].name=Default",
+          "result.configOptions[].options[].name=Extra",
           "result.configOptions[].options[].name=High",
           "result.configOptions[].options[].name=Low",
+          "result.configOptions[].options[].name=Medium",
           "result.configOptions[].options[].name=Plan",
           "result.configOptions[].options[].value:string",
           "result.configOptions[].type=select",
@@ -1733,31 +1799,14 @@
           "result.usage.thoughtTokens:number",
           "result.usage.totalTokens:number"
         ],
-        "from-cli session/request_permission": [
-          "id:string",
+        "from-cli session/update:agent_message_chunk": [
           "jsonrpc:string",
-          "method=session/request_permission",
-          "params.options[].kind=allow_once",
-          "params.options[].kind=reject_once",
-          "params.options[].name=Allow",
-          "params.options[].name=Deny",
-          "params.options[].optionId=allow",
-          "params.options[].optionId=deny",
+          "method=session/update",
           "params.sessionId:string",
-          "params.toolCall.args.Content:string",
-          "params.toolCall.args.Path:string",
-          "params.toolCall.content[].newText:string",
-          "params.toolCall.content[].path:string",
-          "params.toolCall.content[].type=diff",
-          "params.toolCall.kind=edit",
-          "params.toolCall.locations[].path:string",
-          "params.toolCall.name=write_file",
-          "params.toolCall.rawInput.Content:string",
-          "params.toolCall.rawInput.Path:string",
-          "params.toolCall.sessionUpdate=tool_call",
-          "params.toolCall.status=pending",
-          "params.toolCall.title:string",
-          "params.toolCall.toolCallId:string"
+          "params.update.content.text:string",
+          "params.update.content.type=text",
+          "params.update.messageId:string",
+          "params.update.sessionUpdate=agent_message_chunk"
         ],
         "from-cli session/update:agent_thought_chunk": [
           "jsonrpc:string",
@@ -1820,8 +1869,6 @@
           "params.update.rawOutput:string",
           "params.update.sessionUpdate=tool_call_update",
           "params.update.status=failed",
-          "params.update.status=in_progress",
-          "params.update.status=pending",
           "params.update.title:string",
           "params.update.toolCallId:string"
         ],
@@ -1863,13 +1910,6 @@
           "params.prompt[].text:string",
           "params.prompt[].type=text",
           "params.sessionId:string"
-        ],
-        "to-cli session/request_permission result": [
-          "id:string",
-          "jsonrpc:string",
-          "result._meta.followup_message:string",
-          "result.outcome.optionId=deny",
-          "result.outcome.outcome=selected"
         ]
       }
     },
@@ -1921,8 +1961,10 @@
           "result.configOptions[].options[].description:string",
           "result.configOptions[].options[].name:string",
           "result.configOptions[].options[].name=Default",
+          "result.configOptions[].options[].name=Extra",
           "result.configOptions[].options[].name=High",
           "result.configOptions[].options[].name=Low",
+          "result.configOptions[].options[].name=Medium",
           "result.configOptions[].options[].name=Plan",
           "result.configOptions[].options[].value:string",
           "result.configOptions[].type=select",
@@ -2145,8 +2187,10 @@
           "result.configOptions[].options[].description:string",
           "result.configOptions[].options[].name:string",
           "result.configOptions[].options[].name=Default",
+          "result.configOptions[].options[].name=Extra",
           "result.configOptions[].options[].name=High",
           "result.configOptions[].options[].name=Low",
+          "result.configOptions[].options[].name=Medium",
           "result.configOptions[].options[].name=Plan",
           "result.configOptions[].options[].value:string",
           "result.configOptions[].type=select",
@@ -2337,8 +2381,10 @@
           "result.configOptions[].options[].description:string",
           "result.configOptions[].options[].name:string",
           "result.configOptions[].options[].name=Default",
+          "result.configOptions[].options[].name=Extra",
           "result.configOptions[].options[].name=High",
           "result.configOptions[].options[].name=Low",
+          "result.configOptions[].options[].name=Medium",
           "result.configOptions[].options[].name=Plan",
           "result.configOptions[].options[].value:string",
           "result.configOptions[].type=select",
@@ -2561,8 +2607,10 @@
           "result.configOptions[].options[].description:string",
           "result.configOptions[].options[].name:string",
           "result.configOptions[].options[].name=Default",
+          "result.configOptions[].options[].name=Extra",
           "result.configOptions[].options[].name=High",
           "result.configOptions[].options[].name=Low",
+          "result.configOptions[].options[].name=Medium",
           "result.configOptions[].options[].name=Plan",
           "result.configOptions[].options[].value:string",
           "result.configOptions[].type=select",
@@ -2600,8 +2648,10 @@
           "result.configOptions[].options[].description:string",
           "result.configOptions[].options[].name:string",
           "result.configOptions[].options[].name=Default",
+          "result.configOptions[].options[].name=Extra",
           "result.configOptions[].options[].name=High",
           "result.configOptions[].options[].name=Low",
+          "result.configOptions[].options[].name=Medium",
           "result.configOptions[].options[].name=Plan",
           "result.configOptions[].options[].value:string",
           "result.configOptions[].type=select",

@@ -1771,8 +1771,8 @@ test.describe('on a phone', () => {
         await page.route('**/api/computer', (route) =>
           route.fulfill({
             json: {
-              cua: { version: '0.33.0', own: true, path: '/x/cua' },
-              installs: '0.33.0',
+              cua: { version: '0.33.7', own: true, path: '/x/cua' },
+              installs: '0.33.7',
               image: { downloadedAt: Date.now() },
               computers: [
                 { name: 'a', folder: '/home/someone/chats', chats: ['c1'], status: 'off' },

@@ -18,7 +18,7 @@ async function waitFor(name) {
 }
 async function run() {
   const script = process.argv.at(-1);
-  if (script === '--version' || script === '-Version' || script === '-v') return console.log('PowerShell 7.6.10');
+  if (script === '--version' || script === '-Version' || script === '-v') return console.log('PowerShell 7.7.1');
   if (!script?.includes('Microsoft.Graph.Authentication')) return 20;
   mkdirSync(folder, { recursive: true });
   // The download scenario starts without a usable system runtime. Only its staged and

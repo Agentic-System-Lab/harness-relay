@@ -14,17 +14,17 @@ import type { Provider } from './types';
  * same commit as the shapes it saved (`--accept`) and the user guide's lines.
  */
 export const CHECKED_VERSIONS: Record<Provider, string> = {
-  claude: '2.1.353',
+  claude: '2.1.356',
   codex: '0.179.0',
   grok: '1.0.77',
-  antigravity: '1.6.1',
+  antigravity: '1.6.2',
   copilot: '1.0.129',
   muse: '1.5.1',
   opencode: '1.19.6',
   goose: '1.64.0',
   cline: '3.0.77',
   openhands: '1.16.0',
-  pi: '1.10.0',
+  pi: '1.11.0',
 };
 
 /**
