@@ -457,6 +457,25 @@ export async function openTeamChat(
 }
 
 /**
+ * Where the fold under a user's message (`.event-block`: what a webhook, a fixed command… gave it) has
+ * its words, from the message's right edge, and how much room is left of them in the line that opens it
+ * (its arrow's, when the arrow is beside them), with how far the page scrolls sideways.
+ */
+export function eventBlockLine(message: Locator): Promise<{ fromRight: number; beforeWords: number; overflow: number }> {
+  return message.evaluate((el) => {
+    const summary = el.querySelector('.event-block > summary')!;
+    const range = document.createRange();
+    range.selectNodeContents(summary);
+    const words = range.getBoundingClientRect();
+    return {
+      fromRight: el.getBoundingClientRect().right - words.right,
+      beforeWords: words.left - summary.getBoundingClientRect().left,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  });
+}
+
+/**
  * A team editor card's height, and its height with the add card hidden. They are the same when the
  * add card takes its row's height rather than setting it: comparing the add card with the member
  * beside it proves nothing, as the cards of a grid row are always as tall as each other.
