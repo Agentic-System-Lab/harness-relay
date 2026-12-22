@@ -130,11 +130,11 @@ export function cooldownSecondsForStep(baseSec: number, step: CooldownStep): num
 /**
  * Tier 0 capture gate — mirrors `proactive_capture_gate` in `bend/proactive.bend`.
  *
- * Ambient capture is blocked whenever mode is off/hotkey-only, paused, host is idle/asleep,
+ * Ambient capture is blocked whenever mode is off, paused, host is idle/asleep,
  * a meeting is actively recording, running on Linux Wayland, Screen Recording permission is missing,
  * or an excluded/self window is active.
- * Explicit hotkey capture bypasses idle/meeting/wayland-ambient checks, while still requiring
- * mode !== 'off', permissionOk, and non-excluded window.
+ * Explicit on-demand shortcut (`trigger: 'hotkey'`) bypasses idle/meeting/wayland-ambient checks,
+ * while still requiring mode !== 'off', permissionOk, and non-excluded window.
  */
 export function proactiveCaptureGate(input: {
   mode: ProactiveMode;
@@ -150,7 +150,6 @@ export function proactiveCaptureGate(input: {
   if (!input.permissionOk) return false;
   if (input.windowExcluded) return false;
   if (input.trigger === 'hotkey') return true;
-  if (input.mode !== 'ambient') return false;
   if (input.paused) return false;
   if (input.hostIdleOrAsleep) return false;
   if (input.meetingRecording) return false;

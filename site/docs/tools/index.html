@@ -1056,8 +1056,9 @@
           <section id="labs-proactive" aria-labelledby="labs-proactive-title">
             <h2 id="labs-proactive-title">Proactive assistant (local-first screen help)</h2>
             <p>
-              In <b>Settings → Advanced → Labs → Proactive assistant</b>, you can enable on-demand hotkey screen analysis
-              (<code>Cmd/Ctrl+Shift+Space</code>) or low-noise ambient observation inside the Harness Relay desktop app.
+              In <b>Settings → Advanced → Labs → Proactive assistant</b>, you can enable low-noise ambient screen observation
+              inside the Harness Relay desktop app (and trigger an immediate observation anytime with the global shortcut
+              <code>Cmd/Ctrl+Shift+Space</code>).
               Off by default, zero Python required, zero keystroke logging, and screenshots stay strictly in memory (never written to disk).
             </p>
             <ul>
@@ -1066,7 +1067,7 @@
               <li><b>Live-capability delegation</b>: instead of guessing external tools, delegate suggestions inspect your cached installed CLIs, MCP servers, skills, subscription quotas, and known folders, launching either <b>Read-only</b> or an <b>isolated git worktree with approval prompts</b> (never auto-approving untrusted screen prompts or writing to your live folder).</li>
             </ul>
             <p>
-              <b>Platform notes:</b> requires the desktop app. On macOS, grant <b>Screen &amp; System Audio Recording</b> in System Settings (ad-hoc signed builds require re-granting after updates). On Linux Wayland, silent background ambient capture is disabled because the portal picker opens on each grab; use Hotkey mode or X11.
+              <b>Platform notes:</b> requires the desktop app. On macOS, grant <b>Screen &amp; System Audio Recording</b> in System Settings (ad-hoc signed builds require re-granting after updates). On Linux Wayland, silent background ambient capture is disabled because the portal picker opens on each grab; use the global shortcut or X11.
             </p>
           </section>
 

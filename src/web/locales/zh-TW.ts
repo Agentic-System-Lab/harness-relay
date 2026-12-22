@@ -3093,15 +3093,11 @@ export const zhTW = {
           title: '關閉',
           body: '不進行螢幕觀察，也不啟用主動助理快捷鍵。',
         },
-        hotkey: {
-          title: '僅快捷鍵（按需觀察）',
-          body: '零背景擷取與零背景模型成本；按下全域快捷鍵時才觀察目前畫面一次。',
-          tradeoffs: '需搭配 Harness Relay 桌面版（macOS 需允許「螢幕與系統錄音」權限）。',
-        },
         ambient: {
           title: '背景主動觀察',
-          body: '僅在畫面實質變動且你正在操作時低頻觀察，自動抑制重複打擾並在自然停頓時提示。',
-          tradeoffs: '建議搭配本機 Ollama 視覺模型；閒置、休眠或會議錄音時自動暫停。Linux Wayland 不支援背景靜默擷取。',
+          body: '僅在畫面實質變動且你正在操作時低頻觀察，自動抑制重複打擾並在自然停頓時提示（亦可隨時按全域快捷鍵立即觀察）。',
+          tradeoffs:
+            '需搭配 Harness Relay 桌面版（macOS 需允許「螢幕與系統錄音」權限）。建議搭配本機 Ollama 視覺模型；閒置、休眠或會議錄音時自動暫停。Linux Wayland 不支援背景靜默擷取。',
         },
       },
       observerModel: '觀察用視覺模型（模型連線）',

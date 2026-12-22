@@ -16,8 +16,9 @@ test.describe('Labs → Proactive assistant', () => {
     const offRadio = row.locator('input[name="labs-proactive-mode"]').nth(0);
     await expect(offRadio).toBeChecked();
 
-    // Switch to Ambient observation.
-    await row.locator('input[name="labs-proactive-mode"]').nth(2).click();
+    // Switch to Ambient observation (only 2 modes: Off and Ambient).
+    await expect(row.locator('input[name="labs-proactive-mode"]')).toHaveCount(2);
+    await row.locator('input[name="labs-proactive-mode"]').nth(1).click();
     const observerInput = row.locator('#labs-proactive-observer');
     await expect(observerInput).toBeVisible();
 
@@ -54,7 +55,7 @@ test.describe('Labs → Proactive assistant', () => {
       const row = page.locator('#labs-proactive');
       await expect(row).toContainText(lang === 'zh-TW' ? '主動助理' : 'Proactive assistant');
       await row.locator('summary, button').first().click();
-      await row.locator('input[name="labs-proactive-mode"]').nth(2).click();
+      await row.locator('input[name="labs-proactive-mode"]').nth(1).click();
       await row.locator('#labs-proactive-observer').fill('ollama/qwen2.5vl:3b');
 
       for (const vp of viewports) {

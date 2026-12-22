@@ -348,12 +348,21 @@ describe('ProactiveService lifecycle, parsers, feedback & HTTP API', () => {
     });
     const headers = { Origin: 'http://127.0.0.1:8787', Host: '127.0.0.1:8787', 'Content-Type': 'application/json' };
 
-    // 1. Cloud vision model without consent MUST be rejected (403).
+    // 1. Cloud vision model without consent MUST be rejected (403); removed `hotkey` mode returns 400.
+    const badMode = await app.request('/api/labs', {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({
+        proactive: { ...defaultProactiveSettings(), mode: 'hotkey', observerModel: 'ollama/qwen2.5vl:3b' },
+      }),
+    });
+    expect(badMode.status).toBe(400);
+
     const badCloud = await app.request('/api/labs', {
       method: 'PUT',
       headers,
       body: JSON.stringify({
-        proactive: { ...defaultProactiveSettings(), mode: 'hotkey', observerModel: 'openai/gpt-4.1-mini', allowCloudVision: false },
+        proactive: { ...defaultProactiveSettings(), mode: 'ambient', observerModel: 'openai/gpt-4.1-mini', allowCloudVision: false },
       }),
     });
     expect(badCloud.status).toBe(403);
@@ -366,7 +375,7 @@ describe('ProactiveService lifecycle, parsers, feedback & HTTP API', () => {
       body: JSON.stringify({
         proactive: {
           ...defaultProactiveSettings(),
-          mode: 'hotkey',
+          mode: 'ambient',
           observerModel: 'ollama/qwen2.5vl:3b',
           delivery: 'toast',
         },
@@ -374,12 +383,12 @@ describe('ProactiveService lifecycle, parsers, feedback & HTTP API', () => {
     });
     expect(okLocal.status).toBe(200);
     const labsBody = await okLocal.json();
-    expect(labsBody.proactive.mode).toBe('hotkey');
+    expect(labsBody.proactive.mode).toBe('ambient');
     expect(labsBody.decision.backend).toBe('systemone');
 
     // Updating decision later MUST NOT clobber proactive.
     settings.setDecision({ backend: 'systemone', url: 'http://127.0.0.1:8178', minConfidence: 0.9 });
-    expect(settings.proactive().mode).toBe('hotkey');
+    expect(settings.proactive().mode).toBe('ambient');
 
     // 3. Hotkey frame creates item, pushes compact toast, shows in InboxSummary, and marks read on read-all.
     const created = await proactive.handleFrame({
@@ -736,7 +745,7 @@ describe('ProactiveService lifecycle, parsers, feedback & HTTP API', () => {
       body: JSON.stringify({
         proactive: {
           ...defaultProactiveSettings(),
-          mode: 'hotkey',
+          mode: 'ambient',
           observerModel: 'ollama/qwen2.5vl:3b',
           judgeModel: 'cli:claude/haiku',
         },

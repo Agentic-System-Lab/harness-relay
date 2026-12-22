@@ -809,32 +809,30 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                     onChange={(e) => setProactive((prev) => ({ ...prev, hotkey: e.target.value }))}
                   />
 
-                  {proactive.mode === 'ambient' && (
-                    <div className="proactive-num-grid">
-                      <label className="small">
-                        <span>{lp.intervalLabel}</span>
-                        <input
-                          id="labs-proactive-interval"
-                          type="number"
-                          min={15}
-                          max={300}
-                          value={proactive.intervalSec}
-                          onChange={(e) => setProactive((prev) => ({ ...prev, intervalSec: Number(e.target.value) }))}
-                        />
-                      </label>
-                      <label className="small">
-                        <span>{lp.cooldownLabel}</span>
-                        <input
-                          id="labs-proactive-cooldown"
-                          type="number"
-                          min={60}
-                          max={1800}
-                          value={proactive.cooldownSec}
-                          onChange={(e) => setProactive((prev) => ({ ...prev, cooldownSec: Number(e.target.value) }))}
-                        />
-                      </label>
-                    </div>
-                  )}
+                  <div className="proactive-num-grid">
+                    <label className="small">
+                      <span>{lp.intervalLabel}</span>
+                      <input
+                        id="labs-proactive-interval"
+                        type="number"
+                        min={15}
+                        max={300}
+                        value={proactive.intervalSec}
+                        onChange={(e) => setProactive((prev) => ({ ...prev, intervalSec: Number(e.target.value) }))}
+                      />
+                    </label>
+                    <label className="small">
+                      <span>{lp.cooldownLabel}</span>
+                      <input
+                        id="labs-proactive-cooldown"
+                        type="number"
+                        min={60}
+                        max={1800}
+                        value={proactive.cooldownSec}
+                        onChange={(e) => setProactive((prev) => ({ ...prev, cooldownSec: Number(e.target.value) }))}
+                      />
+                    </label>
+                  </div>
 
                   <label htmlFor="labs-proactive-excluded" className="small">
                     {lp.excludedLabel}
@@ -855,16 +853,14 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
                     <span>{lp.useDecisionModel}</span>
                   </label>
 
-                  {proactive.mode === 'ambient' && (
-                    <label className="check-row small">
-                      <input
-                        type="checkbox"
-                        checked={proactive.batterySaver}
-                        onChange={(e) => setProactive((prev) => ({ ...prev, batterySaver: e.target.checked }))}
-                      />
-                      <span>{lp.batterySaver}</span>
-                    </label>
-                  )}
+                  <label className="check-row small">
+                    <input
+                      type="checkbox"
+                      checked={proactive.batterySaver}
+                      onChange={(e) => setProactive((prev) => ({ ...prev, batterySaver: e.target.checked }))}
+                    />
+                    <span>{lp.batterySaver}</span>
+                  </label>
 
                   {pDraft.problem && <p className="error-line">{lp.problems[pDraft.problem]}</p>}
                 </div>

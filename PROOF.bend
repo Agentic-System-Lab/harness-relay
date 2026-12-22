@@ -6652,12 +6652,6 @@ def Laws.proactive_excluded_window_never_captures(md, tr, p, i, m, w, ok):
   match md tr ok:
     case Proact.ModeOff{} _ _:
       {==}
-    case Proact.ModeHotkey{} Proact.TrigAmbient{} _:
-      {==}
-    case Proact.ModeHotkey{} Proact.TrigHotkey{} False{}:
-      {==}
-    case Proact.ModeHotkey{} Proact.TrigHotkey{} True{}:
-      {==}
     case Proact.ModeAmbient{} Proact.TrigAmbient{} False{}:
       {==}
     case Proact.ModeAmbient{} Proact.TrigAmbient{} True{}:
@@ -6670,10 +6664,6 @@ def Laws.proactive_excluded_window_never_captures(md, tr, p, i, m, w, ok):
 def Laws.proactive_no_permission_never_captures(md, tr, p, i, m, w, ex):
   match md tr:
     case Proact.ModeOff{} _:
-      {==}
-    case Proact.ModeHotkey{} Proact.TrigAmbient{}:
-      {==}
-    case Proact.ModeHotkey{} Proact.TrigHotkey{}:
       {==}
     case Proact.ModeAmbient{} Proact.TrigAmbient{}:
       {==}
@@ -6739,10 +6729,6 @@ def Laws.proactive_observer_is_always_toolless(md, tr):
     case Proact.ModeOff{} Proact.TrigAmbient{}:
       {==}
     case Proact.ModeOff{} Proact.TrigHotkey{}:
-      {==}
-    case Proact.ModeHotkey{} Proact.TrigAmbient{}:
-      {==}
-    case Proact.ModeHotkey{} Proact.TrigHotkey{}:
       {==}
     case Proact.ModeAmbient{} Proact.TrigAmbient{}:
       {==}

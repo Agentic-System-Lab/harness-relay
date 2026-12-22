@@ -6930,9 +6930,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(userMessages([proactiveMsg]).length).toBe(0);
 
     // Exhaustive cross-check of `proactive_capture_gate`.
-    const modes: Array<[string, 'off' | 'hotkey' | 'ambient']> = [
+    const modes: Array<[string, 'off' | 'ambient']> = [
       ['ModeOff', 'off'],
-      ['ModeHotkey', 'hotkey'],
       ['ModeAmbient', 'ambient'],
     ];
     const triggers: Array<[string, 'ambient' | 'hotkey']> = [

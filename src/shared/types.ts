@@ -7343,7 +7343,7 @@ export interface DecisionModelView extends Omit<DecisionModelSettings, 'apiKey'>
 
 // --- Labs → Proactive assistant (`src/server/proactive.ts`, `desktop/src/proactiveCapture.ts`) ---
 
-export const PROACTIVE_MODES = ['off', 'hotkey', 'ambient'] as const;
+export const PROACTIVE_MODES = ['off', 'ambient'] as const;
 export type ProactiveMode = (typeof PROACTIVE_MODES)[number];
 
 export const PROACTIVE_DELIVERIES = ['inbox', 'nudge', 'toast'] as const;

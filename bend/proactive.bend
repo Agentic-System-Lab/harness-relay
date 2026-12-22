@@ -8,7 +8,6 @@ import ./features.bend as F
 
 type ProactiveMode is Data:
   ModeOff{}
-  ModeHotkey{}
   ModeAmbient{}
 
 type CaptureTrigger is Data:
@@ -71,16 +70,6 @@ def proactive_capture_gate(
   match mode:
     case ModeOff{}:
       False{}
-    case ModeHotkey{}:
-      match trigger:
-        case TrigAmbient{}:
-          False{}
-        case TrigHotkey{}:
-          match permission_ok:
-            case False{}:
-              False{}
-            case True{}:
-              Bool.not(window_excluded)
     case ModeAmbient{}:
       match trigger:
         case TrigHotkey{}:

@@ -3049,18 +3049,13 @@ export const en: Messages = {
       modes: {
         off: {
           title: 'Off',
-          body: 'No screen observation or proactive hotkey runs.',
-        },
-        hotkey: {
-          title: 'Hotkey only (on demand)',
-          body: 'Zero background capture or VLM cost. Press the global shortcut to analyze the current screen once.',
-          tradeoffs: 'Requires the Harness Relay desktop app (and Screen Recording permission on macOS).',
+          body: 'No screen observation or proactive shortcut runs.',
         },
         ambient: {
-          title: 'Ambient observation (background)',
-          body: 'Periodically samples changed screens when active, suppresses repeats, and surfaces help at natural pauses.',
+          title: 'Ambient observation',
+          body: 'Periodically samples changed screens when active, suppresses repeats, and surfaces help at natural pauses (you can also trigger immediately with the global shortcut).',
           tradeoffs:
-            'Uses a local vision model (recommended) or cloud VLM; auto-pauses when idle, on sleep, or during meeting recording. Not available on Linux Wayland.',
+            'Requires the Harness Relay desktop app (and Screen Recording permission on macOS). Uses a local vision model (recommended) or cloud VLM; auto-pauses when idle, on sleep, or during meeting recording. Background capture is unavailable on Linux Wayland.',
         },
       },
       observerModel: 'Observer vision model (Model connection)',

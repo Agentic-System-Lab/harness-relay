@@ -201,16 +201,16 @@ describe('desktop/src/proactiveToast & web/proactive', () => {
     expect(isCloudModelId('cli:claude', backends)).toBe(true);
 
     const form = proactiveFormFrom(undefined);
-    expect(proactiveDraft({ ...form, mode: 'hotkey', observerModel: 'cli:claude/haiku' }, backends).problem).toBe('observerModel');
+    expect(proactiveDraft({ ...form, mode: 'ambient', observerModel: 'cli:claude/haiku' }, backends).problem).toBe('observerModel');
     expect(
-      proactiveDraft({ ...form, mode: 'hotkey', observerModel: 'ollama/qwen2.5vl:3b', judgeModel: 'cli:claude/haiku' }, backends).problem,
+      proactiveDraft({ ...form, mode: 'ambient', observerModel: 'ollama/qwen2.5vl:3b', judgeModel: 'cli:claude/haiku' }, backends).problem,
     ).toBe('judgeModel');
     expect(
-      proactiveDraft({ ...form, mode: 'hotkey', observerModel: 'openai/gpt-4.1-mini', allowCloudVision: false }, backends).problem,
+      proactiveDraft({ ...form, mode: 'ambient', observerModel: 'openai/gpt-4.1-mini', allowCloudVision: false }, backends).problem,
     ).toBe('cloudConsent');
 
-    const ok = proactiveDraft({ ...form, mode: 'hotkey', observerModel: 'ollama/qwen2.5vl:3b' }, backends);
-    expect(ok.settings?.mode).toBe('hotkey');
+    const ok = proactiveDraft({ ...form, mode: 'ambient', observerModel: 'ollama/qwen2.5vl:3b' }, backends);
+    expect(ok.settings?.mode).toBe('ambient');
     expect(proactiveChanged(undefined, ok.settings!)).toBe(true);
   });
 });
