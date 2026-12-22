@@ -284,6 +284,7 @@ test.describe('schedules', () => {
       await page.setViewportSize({ width, height: 800 });
       const line = await eventBlockLine(sent);
       expect(Math.abs(line.fromRight), `${width}px, from the right edge`).toBeLessThanOrEqual(1);
+      expect(line.beforeWords, `${width}px, the arrow's room`).toBeGreaterThan(5);
       expect(line.beforeWords, `${width}px, the arrow's room`).toBeLessThanOrEqual(24);
       expect(line.overflow, `${width}px, sideways`).toBe(0);
     }

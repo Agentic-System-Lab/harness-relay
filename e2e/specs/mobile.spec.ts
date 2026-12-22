@@ -2731,6 +2731,7 @@ test.describe('on a phone', () => {
           const line = await eventBlockLine(sent);
           const at = `${lang} ${width}px ${open ? 'open' : 'closed'}`;
           expect(Math.abs(line.fromRight), `${at}, from the right edge`).toBeLessThanOrEqual(1);
+          expect(line.beforeWords, `${at}, the arrow's room`).toBeGreaterThan(5);
           expect(line.beforeWords, `${at}, the arrow's room`).toBeLessThanOrEqual(24);
           expect(line.overflow, `${at}, sideways`).toBe(0);
         }

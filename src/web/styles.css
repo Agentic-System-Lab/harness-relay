@@ -6031,6 +6031,7 @@ video.chat-media {
   /* At the message's right edge, its arrow with it, once opened too: the block then is as wide as what it shows. */
   width: fit-content;
   margin-inline-start: auto;
+  text-align: end;
   cursor: pointer;
   color: var(--muted);
 }
