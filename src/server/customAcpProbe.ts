@@ -178,12 +178,15 @@ interface DirectProbeResult {
 function probeEnvFor(authMode: CustomAcpAuthMode, baseEnv: NodeJS.ProcessEnv, probeHome: string, probeTmp: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...baseEnv };
   if (authMode === 'backend') {
-    for (const name of [...Object.values(API_BACKEND_ENV), ...INHERITED_BACKEND_VARS]) delete env[name];
+    for (const name of [...Object.values(API_BACKEND_ENV), ...INHERITED_BACKEND_VARS, 'OPENAI_BASE_URL']) delete env[name];
     env.HOME = probeHome;
     env.XDG_CONFIG_HOME = join(probeHome, 'config');
     env.XDG_DATA_HOME = join(probeHome, 'data');
     env.XDG_STATE_HOME = join(probeHome, 'state');
     env.XDG_CACHE_HOME = join(probeTmp, 'cache');
+    for (const dir of [env.XDG_CONFIG_HOME, env.XDG_DATA_HOME, env.XDG_STATE_HOME, env.XDG_CACHE_HOME]) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+    }
   }
   env.TMPDIR = probeTmp;
   env.TMP = probeTmp;

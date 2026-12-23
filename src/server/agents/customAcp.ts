@@ -1,7 +1,7 @@
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { customAcpClientRequestAllowed, customAcpPermissionOptionSafe, customAcpSandboxRequired } from '../../shared/customAcp';
 import type { CustomAcpHarnessView, Permission } from '../../shared/types';
 import { API_BACKEND_ENV, INHERITED_BACKEND_VARS, backendRun, type BackendRun } from '../backends';
@@ -143,8 +143,12 @@ async function runCustomAcpTurn(o: RunOptions, harness: CustomAcpHarnessView, de
 
   const env: NodeJS.ProcessEnv = { ...o.env };
   if (harness.authMode === 'backend' && backend) {
-    for (const name of [...Object.values(API_BACKEND_ENV), ...INHERITED_BACKEND_VARS]) delete env[name];
+    for (const name of [...Object.values(API_BACKEND_ENV), ...INHERITED_BACKEND_VARS, 'OPENAI_BASE_URL']) delete env[name];
     Object.assign(env, backend.env);
+    if (backend.endpoint) {
+      env.OPENAI_BASE_URL = backend.endpoint.baseUrl;
+      env.OPENAI_API_KEY = backend.endpoint.apiKey || 'relay-endpoint';
+    }
     env.HOME = state;
     env.XDG_CONFIG_HOME = join(state, 'config');
     env.XDG_DATA_HOME = join(state, 'data');
@@ -171,7 +175,7 @@ async function runCustomAcpTurn(o: RunOptions, harness: CustomAcpHarnessView, de
       cwd: o.cwd,
       ...(o.addDirs?.length ? { extraCwds: [...o.addDirs] } : {}),
       writable: [state, tmpDir],
-      privateRoots: privateRoots(root, undefined, openAgentRootsBefore(o.env)),
+      privateRoots: privateRoots(root, undefined, openAgentRootsBefore(o.env), dirname(dirname(root))),
       readOnly: [],
       protectedPaths,
       ...(o.guard ? { guard: o.guard } : {}),

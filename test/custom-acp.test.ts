@@ -1,9 +1,13 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/server/app';
 import { customAcpRunner, answerCustomAcpPermission, pickCustomAcpMode } from '../src/server/agents/customAcp';
+import { privateRoots } from '../src/server/agents/open';
+import { planSchema, revisionSchema } from '../src/server/planner';
+import { OPEN_AGENT_HOME_ENV } from '../src/server/settings';
+import { OPEN_PROVIDERS } from '../src/shared/types';
 import { probeCustomAcpHarness } from '../src/server/customAcpProbe';
 import { CustomAcpStore } from '../src/server/customAcpStore';
 import { openDatabase } from '../src/server/db';
@@ -647,6 +651,106 @@ describe('Custom ACP harness automated probe, store, HTTP API, and runtime runne
         rmSync(dir, { recursive: true, force: true });
       }
     });
+
+    it('persists custom ACP Lead across SettingsStore reload, resets Lead on delete, rejects reserved/duplicate IDs, and checks path-like binaries', async () => {
+      const { dir, db, json, settings } = await setupApi();
+      try {
+        // Reserved slug IDs rejected with 400
+        for (const badId of ['claude', 'acp', 'default', 'probe']) {
+          const bad = await json('/api/custom-acp', 'POST', {
+            id: badId,
+            name: 'Reserved',
+            bin: process.execPath,
+            args: [fullPassScript],
+            authMode: 'backend',
+          });
+          expect(bad.status, `reserved id ${badId}`).toBe(400);
+        }
+
+        // Create harness with explicit id
+        const createdRes = await json('/api/custom-acp', 'POST', {
+          id: 'my-lead-acp',
+          name: 'My Lead ACP',
+          bin: process.execPath,
+          args: [fullPassScript],
+          authMode: 'backend',
+        });
+        expect(createdRes.status).toBe(201);
+
+        // Duplicate explicit id -> 409
+        const dupRes = await json('/api/custom-acp', 'POST', {
+          id: 'my-lead-acp',
+          name: 'Duplicate',
+          bin: process.execPath,
+          args: [fullPassScript],
+          authMode: 'backend',
+        });
+        expect(dupRes.status).toBe(409);
+
+        // Configure Lead to the custom ACP harness and verify it survives a SettingsStore restart
+        const leadRes = await json('/api/settings', 'PUT', { lead: { provider: 'acp:my-lead-acp' } });
+        expect(leadRes.status).toBe(200);
+        expect(settings.lead.provider).toBe('acp:my-lead-acp');
+
+        const reloaded = new SettingsStore(db);
+        expect(reloaded.lead.provider).toBe('acp:my-lead-acp');
+
+        // Auto Team structured schemas include custom ACP providers when provided
+        const pSchema = planSchema(['claude', 'acp:my-lead-acp']) as {
+          properties: { agents: { anyOf: Array<{ items?: { properties: { provider: { enum: string[] } } } }> } };
+        };
+        expect(pSchema.properties.agents.anyOf[0]?.items?.properties.provider.enum).toContain('acp:my-lead-acp');
+        const rSchema = revisionSchema(['claude', 'acp:my-lead-acp']) as {
+          properties: { agents: { items: { properties: { provider: { enum: string[] } } } } };
+        };
+        expect(rSchema.properties.agents.items.properties.provider.enum).toContain('acp:my-lead-acp');
+
+        // Delete harness -> Lead resets safely off the removed custom ACP provider
+        const del = await json('/api/custom-acp/my-lead-acp', 'DELETE');
+        expect(del.status).toBe(200);
+        expect(settings.lead.provider).toBe('claude');
+
+        // Path-like binary that no longer exists reports installed: false
+        const ghostBin = join(dir, 'deleted-acp-bin');
+        writeFileSync(ghostBin, '#!/bin/sh\n', { mode: 0o755 });
+        const now = Date.now();
+        settings.customAcp.save({
+          id: 'ghost-bin',
+          name: 'Ghost',
+          bin: ghostBin,
+          args: [],
+          authMode: 'own',
+          probe: {
+            checkedAt: now,
+            verdict: 'pass',
+            checks: [],
+            capabilities: {
+              modes: [],
+              models: [],
+              efforts: [],
+              sessionResume: false,
+              loadSession: false,
+              mcpHttp: false,
+              imagePrompt: false,
+              sandboxOk: true,
+              modelVia: 'none',
+            },
+          },
+          warningsAcknowledged: false,
+          createdAt: now,
+          updatedAt: now,
+        });
+        const provSvc = new ProviderService(settings);
+        const beforeDel = (await provSvc.statusAll(true)).find((p) => p.provider === 'acp:ghost-bin');
+        expect(beforeDel?.installed).toBe(true);
+        rmSync(ghostBin);
+        const afterDel = (await provSvc.statusAll(true)).find((p) => p.provider === 'acp:ghost-bin');
+        expect(afterDel?.installed).toBe(false);
+      } finally {
+        db.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 
   describe('runtime runner (customAcpRunner)', () => {
@@ -847,6 +951,145 @@ describe('Custom ACP harness automated probe, store, HTTP API, and runtime runne
       expect(evaluateCustomAcpVerdict(base)).toBe('pass');
       expect(evaluateCustomAcpVerdict({ ...base, sandboxOk: false })).toBe('warnings');
       expect(evaluateCustomAcpVerdict({ ...base, initializeOk: false })).toBe('blocked');
+    });
+
+    it('isolates privateRoots across built-in open agents and custom ACP harnesses without creating bogus nested dirs', async () => {
+      const homesRoot = mkdtempSync(join(root, 'homes-'));
+      const customRoot = join(homesRoot, 'acp', 'acme');
+      mkdirSync(customRoot, { recursive: true });
+      let capturedPrivateRoots: string[] = [];
+
+      const harness = makeHarness(fullPassScript);
+      const runner = customAcpRunner(harness, {
+        platform: 'darwin',
+        runTmpDir: join(root, 'run-tmp'),
+        sandboxAvailable: async () => ({ ok: true }),
+        makeRunDirs: makeMockRunDirs,
+        sandboxCommand: async (bin, args, _env, spec) => {
+          capturedPrivateRoots = [...(spec.privateRoots ?? [])];
+          return {
+            bin,
+            args,
+            env: {},
+            failure: () => undefined,
+            dispose: async () => undefined,
+          } as unknown as RelaySandboxCommand;
+        },
+      });
+      await runner.run({
+        bin: harness.bin,
+        prompt: 'Check isolation',
+        systemPrompt: '',
+        cwd: root,
+        permission: 'read-only',
+        env: { ...process.env, [OPEN_AGENT_HOME_ENV]: customRoot },
+        signal: new AbortController().signal,
+        onEvent: () => undefined,
+        requestApproval: async () => ({ allow: true }),
+      });
+
+      // Custom ACP run denies reading both all built-in OPEN_PROVIDERS/*/private AND <homesRoot>/acp
+      for (const p of OPEN_PROVIDERS) {
+        expect(capturedPrivateRoots).toContain(join(homesRoot, p, 'private'));
+        // Never creates bogus `<homesRoot>/acp/<p>/private`
+        expect(existsSync(join(homesRoot, 'acp', p))).toBe(false);
+      }
+      expect(capturedPrivateRoots).toContain(join(homesRoot, 'acp'));
+
+      // Built-in open agent's privateRoots ALSO denies reading `<homesRoot>/acp`
+      const builtinPrivate = privateRoots(join(homesRoot, 'opencode'), []);
+      expect(builtinPrivate).toContain(join(homesRoot, 'acp'));
+    });
+
+    it('isolates env and injects API keys or custom endpoint OPENAI_BASE_URL in backend authMode, and suppresses session/load replay', async () => {
+      const envEchoScript = writeFakeAcpScript(
+        root,
+        'env-echo-load',
+        `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+function send(msg) { process.stdout.write(JSON.stringify(msg) + '\\n'); }
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+  } else if (req.method === 'session/load') {
+    // Replayed update during session/load MUST be suppressed
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { sessionId: req.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'STALE_REPLAY' } } },
+    });
+    send({
+      jsonrpc: '2.0',
+      id: req.id,
+      result: {
+        sessionId: req.params.sessionId,
+        configOptions: [{ id: 'model', category: 'model', currentValue: 'old', options: [{ value: 'local/llama3' }] }],
+      },
+    });
+  } else if (req.method === 'session/set_config_option') {
+    send({ jsonrpc: '2.0', id: req.id, result: {} });
+  } else if (req.method === 'session/prompt') {
+    const summary = JSON.stringify({
+      base: process.env.OPENAI_BASE_URL ?? null,
+      key: process.env.OPENAI_API_KEY ?? null,
+      leakedAnthropic: process.env.ANTHROPIC_API_KEY ?? null,
+      xdgSet: Boolean(process.env.XDG_CONFIG_HOME && process.env.HOME),
+    });
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: { sessionId: req.params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: summary } } },
+    });
+    send({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn' } });
+  }
+});
+rl.on('close', () => process.exit(0));
+`,
+      );
+      const harness = makeHarness(envEchoScript, { authMode: 'backend', defaultModel: 'local/llama3' });
+      const runner = customAcpRunner(harness, { platform: 'darwin', runTmpDir: join(root, 'run-tmp') });
+      const events: AgentEvent[] = [];
+      await runner.run({
+        bin: harness.bin,
+        prompt: 'Check env',
+        systemPrompt: '',
+        cwd: root,
+        permission: 'full',
+        sessionId: 'prior-sess-1',
+        model: 'local/llama3',
+        stateKey: 'conv-1.agent-1',
+        backends: {
+          apis: {},
+          endpoints: [
+            {
+              id: 'local',
+              name: 'Local',
+              baseUrl: 'http://127.0.0.1:11434/v1',
+              apiKey: 'ep-secret-123',
+              models: ['llama3'],
+            },
+          ],
+        },
+        env: { ...process.env, ANTHROPIC_API_KEY: 'ambient-must-not-leak' },
+        signal: new AbortController().signal,
+        onEvent: (e) => events.push(e),
+      });
+
+      const texts = events.filter((e) => e.type === 'text').map((e) => e.text);
+      expect(texts.join('')).not.toContain('STALE_REPLAY');
+      const parsed = JSON.parse(texts[0]!) as {
+        base: string | null;
+        key: string | null;
+        leakedAnthropic: string | null;
+        xdgSet: boolean;
+      };
+      expect(parsed.base).toBe('http://127.0.0.1:11434/v1');
+      expect(parsed.key).toBe('ep-secret-123');
+      expect(parsed.leakedAnthropic).toBeNull();
+      expect(parsed.xdgSet).toBe(true);
     });
   });
 });

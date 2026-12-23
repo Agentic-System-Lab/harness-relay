@@ -584,12 +584,15 @@ export class SettingsStore {
     this.rememberOpenAgentRoot();
     this.agentsView = this.appSetting('agentsview_url') ?? '';
     this.agentsViewLinkValue = this.appSetting('agentsview_link') ?? '';
+    this.customAcp = new CustomAcpStore(db);
     const lead = db.prepare("SELECT value FROM app_settings WHERE key = 'lead_agent'").get() as { value: string } | undefined;
     if (lead) {
       try {
         const v = JSON.parse(lead.value) as LeadAgentSettings;
-        if (isBuiltinProvider(v.provider)) {
-          const native = leadNativeFor(v.provider, v.native);
+        const validLead =
+          isBuiltinProvider(v.provider) || (isCustomAcpProvider(v.provider) && this.customAcp.has(customAcpSlug(v.provider)));
+        if (validLead) {
+          const native = isBuiltinProvider(v.provider) ? leadNativeFor(v.provider, v.native) : undefined;
           this.leadAgent = {
             provider: v.provider,
             model: v.model || undefined,
@@ -627,7 +630,15 @@ export class SettingsStore {
     this.oauth = new OAuthService(new OAuthStore(db, keyring), this.connectors);
     this.mcpOAuth = new McpOAuth(this.tools, this.oauth.signIns);
     this.backends = new ModelBackendStore(db, keyring);
-    this.customAcp = new CustomAcpStore(db);
+  }
+
+  /** Resets the saved Lead member if it pointed to a custom ACP harness that is being removed. */
+  resetLeadIfProvider(provider: Provider): boolean {
+    if (this.leadAgent.provider !== provider) return false;
+    this.leadAgent = { provider: 'claude' };
+    this.leadSaved = false;
+    this.db.prepare("DELETE FROM app_settings WHERE key = 'lead_agent'").run();
+    return true;
   }
 
   /** Fast local readiness check for built-in Relay app groups (used by recommendations and Auto Team). */

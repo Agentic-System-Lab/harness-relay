@@ -66,6 +66,7 @@ Antigravity and Copilot have the four because a use case shows them (its pills a
 | Cline | `--cline` | `#2e7d32` |
 | OpenHands | `--openhands` | `#0891b2` |
 | Pi | `--pi` | `#64748b` |
+| Custom ACP harness | `--acp` | `#0284c7` |
 
 Rules:
 

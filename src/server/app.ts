@@ -1189,6 +1189,7 @@ export function createApp({
     if (!existing) throw new HttpError(404, t().customAcp.notFound(id));
     if (orchestrator.anyRunning()) throw new HttpError(409, t().customAcp.busy);
     settings.customAcp.remove(id);
+    settings.resetLeadIfProvider(existing.provider);
     for (const dir of settings.openAgentHomes(existing.provider)) {
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
     }

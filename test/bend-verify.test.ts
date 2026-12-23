@@ -7244,6 +7244,40 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
+    // 1b. Every individual design/safety flag flipping to false transitions pass -> warnings (matching Bend VerdictWarnings).
+    const allTrue: CustomAcpProbeFacts = {
+      binaryFound: true,
+      jsonrpcStdioOk: true,
+      initializeOk: true,
+      sessionNewOk: true,
+      noHostFsTerminalCrash: true,
+      sandboxOk: true,
+      hasPermissionModes: true,
+      usesIsolatedBackends: true,
+      noHostCallbackAttempted: true,
+      supportsSessionResume: true,
+      supportsModelSelection: true,
+      supportsMcpHttp: true,
+      supportsImageInput: true,
+      cleanExitOnEof: true,
+    };
+    const designKeys: (keyof CustomAcpProbeFacts)[] = [
+      'sandboxOk',
+      'hasPermissionModes',
+      'usesIsolatedBackends',
+      'noHostCallbackAttempted',
+      'supportsSessionResume',
+      'supportsModelSelection',
+      'supportsMcpHttp',
+      'supportsImageInput',
+      'cleanExitOnEof',
+    ];
+    for (const k of designKeys) {
+      const tsVerdict = evaluateCustomAcpVerdict({ ...allTrue, [k]: false });
+      const bendVerdict = customAcp.evaluate_custom_acp_verdict!(true, true, true, true, true, false) as { $: string };
+      expect(verdictTag[tsVerdict], `flipping ${k}`).toBe(bendVerdict.$);
+    }
+
     // 2. Exhaustive 12-case check of `canAdmitCustomAcp()` against `custom_acp_admission` & `is_admitted`.
     const verdicts: CustomAcpVerdict[] = ['pass', 'warnings', 'blocked'];
     for (const verdict of verdicts) {

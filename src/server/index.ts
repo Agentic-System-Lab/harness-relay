@@ -569,7 +569,10 @@ try {
 // What open agents' runs a stopped server was running left: their temp folders, and the state folders of
 // runs without a key.
 clearOpenRunLeftovers(
-  OPEN_PROVIDERS.flatMap((p) => settings.openAgentHomes(p)),
+  [
+    ...OPEN_PROVIDERS.flatMap((p) => settings.openAgentHomes(p)),
+    ...settings.customAcp.list().flatMap((h) => settings.openAgentHomes(h.provider)),
+  ],
   undefined,
   { restore: swept },
 );

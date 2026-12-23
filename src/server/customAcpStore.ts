@@ -133,6 +133,11 @@ export class CustomAcpStore {
     for (const [key, entry] of this.verifiedProbes) {
       if (entry.expiresAt <= now) this.verifiedProbes.delete(key);
     }
+    while (this.verifiedProbes.size >= 100) {
+      const oldest = this.verifiedProbes.keys().next().value;
+      if (!oldest) break;
+      this.verifiedProbes.delete(oldest);
+    }
     const probeId = randomUUID();
     this.verifiedProbes.set(probeId, {
       fingerprint: customAcpFingerprint(bin, args, authMode),

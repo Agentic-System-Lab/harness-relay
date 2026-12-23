@@ -12,7 +12,6 @@ export interface CustomAcpDraft {
   bin: string;
   argsText: string;
   authMode: CustomAcpAuthMode;
-  defaultModel: string;
 }
 
 export const EMPTY_CUSTOM_ACP_DRAFT: CustomAcpDraft = {
@@ -20,7 +19,6 @@ export const EMPTY_CUSTOM_ACP_DRAFT: CustomAcpDraft = {
   bin: '',
   argsText: 'acp',
   authMode: 'own',
-  defaultModel: '',
 };
 
 /**

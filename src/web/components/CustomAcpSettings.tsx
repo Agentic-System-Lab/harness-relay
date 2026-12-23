@@ -107,7 +107,6 @@ export function CustomAcpSettings({ harnesses, onChanged }: Props) {
       bin: h.bin,
       argsText: formatArgsInput(h.args),
       authMode: h.authMode,
-      defaultModel: h.defaultModel ?? '',
     });
     setProbeState(null);
     setAckWarnings(false);
@@ -192,7 +191,6 @@ export function CustomAcpSettings({ harnesses, onChanged }: Props) {
           bin: draft.bin.trim(),
           args,
           authMode: draft.authMode,
-          defaultModel: draft.defaultModel.trim(),
           ...(freshProbe ? { probeId: freshProbe.probeId } : {}),
           ...(ackWarnings ? { acknowledgeWarnings: true } : {}),
         });
@@ -204,7 +202,6 @@ export function CustomAcpSettings({ harnesses, onChanged }: Props) {
           bin: draft.bin.trim(),
           args,
           authMode: draft.authMode,
-          ...(draft.defaultModel.trim() ? { defaultModel: draft.defaultModel.trim() } : {}),
           probeId: freshProbe!.probeId,
           acknowledgeWarnings: ackWarnings,
         });
@@ -237,9 +234,24 @@ export function CustomAcpSettings({ harnesses, onChanged }: Props) {
         setError(m.recheckBlocked(h.name));
         return;
       }
+      if (probed.report.verdict === 'warnings') {
+        const oldWarnIds = new Set(h.probe.checks.filter((c) => c.status === 'warn').map((c) => c.id));
+        const newWarnIds = probed.report.checks.filter((c) => c.status === 'warn').map((c) => c.id);
+        const hasUnseenWarnings = !h.warningsAcknowledged || newWarnIds.some((id) => !oldWarnIds.has(id));
+        if (hasUnseenWarnings) {
+          openEdit(h);
+          setProbeState({
+            probeId: probed.probeId,
+            fingerprint: customAcpDraftFingerprint({ bin: h.bin, argsText: formatArgsInput(h.args), authMode: h.authMode }),
+            report: probed.report,
+          });
+          setError(m.ackRequired);
+          return;
+        }
+      }
       const res = await api.customAcpUpdate(h.id, {
         probeId: probed.probeId,
-        acknowledgeWarnings: true,
+        acknowledgeWarnings: probed.report.verdict === 'warnings' ? h.warningsAcknowledged : false,
       });
       setList(res.harnesses);
       setNotice(m.rechecked(h.name));

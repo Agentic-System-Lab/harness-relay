@@ -1,3 +1,4 @@
+import { accessSync, constants, statSync } from 'node:fs';
 import {
   PROVIDERS,
   PROVIDER_LABEL,
@@ -312,8 +313,12 @@ export class ProviderService {
 
   private customAcpModels(h: CustomAcpHarnessView): ProviderModels {
     const caps = h.probe.capabilities;
-    const models: ModelOption[] = [...caps.models];
+    const models: ModelOption[] = [];
     if (h.authMode === 'backend') {
+      // Only include ACP-advertised models that already carry a `<backend>/` prefix accepted by `backendRun()`.
+      for (const m of caps.models) {
+        if (m.id.includes('/')) models.push(m);
+      }
       const endpoints = this.settings.backends.view().endpoints;
       for (const ep of endpoints) {
         for (const m of ep.models) {
@@ -321,14 +326,20 @@ export class ProviderService {
           if (!models.some((x) => x.id === id)) models.push({ id, label: `${ep.name} / ${m}`, endpoint: ep.id });
         }
       }
+    } else {
+      models.push(...caps.models);
     }
+    const defaultModel =
+      h.authMode === 'backend'
+        ? h.defaultModel || (caps.defaultModel?.includes('/') ? caps.defaultModel : models[0]?.id)
+        : h.defaultModel || caps.defaultModel;
     return {
       provider: h.provider,
       models,
       efforts: [...caps.efforts],
-      ...(caps.defaultModel ? { cliDefaultModel: caps.defaultModel } : {}),
+      ...(caps.defaultModel && (h.authMode !== 'backend' || caps.defaultModel.includes('/')) ? { cliDefaultModel: caps.defaultModel } : {}),
       ...(caps.defaultEffort ? { cliDefaultEffort: caps.defaultEffort } : {}),
-      defaultModel: h.defaultModel || caps.defaultModel,
+      ...(defaultModel ? { defaultModel } : {}),
       defaultEffort: h.defaultEffort || caps.defaultEffort,
       source: 'cli',
     };
@@ -374,7 +385,17 @@ export class ProviderService {
     const checkedAt = (this.lastCheckedAt = Math.max(Date.now(), this.lastCheckedAt + 1));
     const bin = h.bin;
     const isPathLike = bin.includes('/') || bin.includes('\\');
-    const found = isPathLike ? true : Boolean(findOnPath(bin, this.settings.env(h.provider), this.here.platform));
+    let found = false;
+    if (isPathLike) {
+      try {
+        found = statSync(bin).isFile();
+        if (found && this.here.platform !== 'win32') accessSync(bin, constants.X_OK);
+      } catch {
+        found = false;
+      }
+    } else {
+      found = Boolean(findOnPath(bin, this.settings.env(h.provider), this.here.platform));
+    }
     let auth: ProviderAuth;
     if (h.authMode === 'backend') {
       const configured = this.settings.backends.configured();
@@ -499,6 +520,7 @@ export class ProviderService {
       if (isOpenProvider(p)) this.invalidate(p);
       else if (isEndpointCli(p)) for (const key of this.modelCache.keys()) if (key.startsWith(slot(p))) this.modelCache.delete(key);
     }
+    for (const h of this.settings.customAcp.list()) this.invalidate(h.provider);
   }
 
   async statusAll(refresh = false): Promise<ProviderStatus[]> {
