@@ -38,6 +38,7 @@ import {
   askUnlessEnded,
   endedAnswer,
 } from './acp';
+import { extractContentMedia, extractToolMedia } from './media';
 import {
   AgentRunError,
   turnTimeoutMs,
@@ -982,6 +983,8 @@ export function createGrokUpdateHandler(emit: (e: AgentEvent) => void) {
   /** To-do updates arrive as `plan` updates too, so their tool calls are not shown as rows. */
   const hidden = new Set<string>();
   const names = new Map<string, string>();
+  const kinds = new Map<string, string>();
+  const childCalls = new Set<string>();
   /** Searches xAI runs on its side (web, X): what they searched for only comes with the result. */
   const backend = new Set<string>();
   const refused = new Map<string, string>();
@@ -1043,6 +1046,16 @@ export function createGrokUpdateHandler(emit: (e: AgentEvent) => void) {
     const output = ok && text ? tailText(text) : undefined;
     const detail = backend.delete(id) ? grokBackendDetail(u.rawOutput) : undefined;
     emit({ type: 'tool_end', id, ok, ...(error ? { error } : {}), ...(output ? { output } : {}), ...(detail ? { detail } : {}) });
+    if (ok && !childCalls.has(id)) {
+      for (const media of extractToolMedia({
+        name: names.get(id),
+        kind: kinds.get(id),
+        content: u.content,
+        rawOutput: u.rawOutput,
+      })) {
+        emit({ type: 'media', ...media, toolId: id });
+      }
+    }
   };
 
   /** A subagent and the call that started it, from whichever names them first. */
@@ -1070,6 +1083,8 @@ export function createGrokUpdateHandler(emit: (e: AgentEvent) => void) {
       }
       const tool = String(u._meta?.['x.ai/tool']?.name || name);
       names.set(id, tool);
+      if (typeof u.kind === 'string') kinds.set(id, u.kind);
+      if (parentId) childCalls.add(id);
       const input = (u.rawInput && typeof u.rawInput === 'object' ? u.rawInput : {}) as Record<string, any>;
       let sub: { agent: string; model?: string } | undefined;
       if (GROK_SPAWN_TOOLS.has(tool)) {
@@ -1190,6 +1205,13 @@ export function createGrokUpdateHandler(emit: (e: AgentEvent) => void) {
           heard();
           inText = true;
           emit({ type: 'text', text });
+          break;
+        }
+        const items = extractContentMedia(u.content);
+        if (items.length) {
+          heard();
+          closeText();
+          for (const item of items) emit({ type: 'media', ...item });
         }
         break;
       }

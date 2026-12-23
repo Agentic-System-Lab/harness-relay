@@ -9,7 +9,7 @@ import {
   type SideFollowUpMessage,
   type SideFollowUpThread,
 } from '../../shared/types';
-import { sideFollowUpQuestionCount } from '../../shared/sideFollowUp';
+import { sideFollowUpQuestionCount, sideFollowUpReplyStepCounts } from '../../shared/sideFollowUp';
 import { api } from '../api';
 import { enterSends, isImeComposing, isTouchScreen } from '../chat';
 import { messageText, speaker } from '../copy';
@@ -94,6 +94,8 @@ export function SideFollowUpPanel({
   const quote = thread?.quote ?? (target.kind === 'selection' ? target.quote : undefined);
   const quoteOccurrence = thread?.quoteOccurrence ?? (target.kind === 'selection' ? target.quoteOccurrence : 0);
   const replyExcerpt = useMemo(() => clip(plainLine(messageText(reply)), 180), [reply]);
+  const replySteps = useMemo(() => sideFollowUpReplyStepCounts(reply), [reply]);
+  const hasReplySteps = replySteps.thoughts > 0 || replySteps.actions > 0;
 
   const messages = thread?.messages ?? [];
   const streaming = messages.some((m) => m.status === 'streaming');
@@ -119,13 +121,15 @@ export function SideFollowUpPanel({
     }
   }, [targetKey, narrow, canSend]);
 
-  // Auto-resize textarea height cleanly.
-  useEffect(() => {
+  // Auto-resize textarea height cleanly. Empty, it stays one line at --side-control height so
+  // text/placeholder stay vertically centered with adjacent buttons on both mouse and touch
+  // (and Safari never counts a wrapped placeholder in scrollHeight).
+  useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(144, el.scrollHeight)}px`;
-  }, [draft]);
+    if (draft) el.style.height = `${Math.min(144, el.scrollHeight)}px`;
+  }, [draft, canSend]);
 
   // Keep the latest side follow-up answer visible as messages arrive or stream.
   const lastMsg = messages.at(-1);
@@ -314,6 +318,7 @@ export function SideFollowUpPanel({
           ) : (
             <p className="side-follow-up-excerpt">{replyExcerpt}</p>
           )}
+          {hasReplySteps && <p className="side-follow-up-steps-note">{s.stepsIncluded(replySteps.thoughts, replySteps.actions)}</p>}
         </div>
 
         <div className="side-follow-up-messages" ref={listRef}>
@@ -326,7 +331,7 @@ export function SideFollowUpPanel({
               ) : (
                 <div key={m.id} className="side-follow-up-msg agent">
                   {m.text ? (
-                    <Markdown text={m.text} />
+                    <Markdown text={m.text} mediaBase={thread ? api.sideFollowUpMediaBase(convId, thread.id, m.id) : undefined} />
                   ) : m.status === 'streaming' ? (
                     <div className="typing" aria-label={s.thinking}>
                       <LogoSpinner size={16} />

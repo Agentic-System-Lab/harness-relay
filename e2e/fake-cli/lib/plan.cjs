@@ -54,6 +54,9 @@ const DIRECTIVES = {
   canvas:
     'end the reply with a ```relay-html canvas, *Fake canvas* (an interactive view, its card in the reply, which **Expand to panel** opens in the panel beside the chat); `=v2` emits a second version of *Fake canvas*, `=err` emits a canvas that throws a runtime error',
   svg: 'end the reply with a standalone ```svg illustration, *Fake badge* (rendered safely as an image and expandable to the side panel)',
+  imagegen: 'emit a native generated PNG image (Codex `imageGeneration` item or ACP `image` content block) in the turn',
+  audiogen: 'emit a native generated WAV audio clip (ACP `audio` content block) in the turn',
+  videogen: 'emit a native generated WebM video clip (ACP `resource` binary blob) in the turn',
   memory: "say the tool library's memory notes its briefing holds",
   env: 'say whether each variable named (`=NAME,OTHER`) is set in its environment, never its value',
   remember:
@@ -130,10 +133,13 @@ const withoutDirectives = (text) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-/** The last message the user wrote, in a turn prompt's chat (without the list of files it attached). */
+/** The last message the user wrote, in a turn prompt's chat or private side follow-up (without attached file lists). */
 function lastUserMessage(prompt) {
   let last;
-  for (const m of prompt.matchAll(/<message from="user"[^>]*>\n([\s\S]*?)\n<\/message>/g)) last = m[1];
+  for (const m of prompt.matchAll(/<user_question>\n([\s\S]*?)\n<\/user_question>/g)) last = m[1];
+  if (last === undefined) {
+    for (const m of prompt.matchAll(/<message from="user"[^>]*>\n([\s\S]*?)\n<\/message>/g)) last = m[1];
+  }
   return last === undefined ? undefined : last.replace(/\s*<attachments>[\s\S]*?<\/attachments>/g, '');
 }
 
@@ -687,6 +693,26 @@ function plan(prompt, turn) {
     });
   }
   if (d.tool) steps.push({ type: 'tool', kind: 'list', output: safeList(turn.cwd) });
+  if (d.imagegen) {
+    steps.push({
+      type: 'imagegen',
+      alt: 'Fake generated image',
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    });
+  }
+  if (d.audiogen) {
+    steps.push({
+      type: 'audiogen',
+      data: 'UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==',
+    });
+  }
+  if (d.videogen) {
+    steps.push({
+      type: 'videogen',
+      // 1-second 64x36 grey WebM clip (534 bytes, same playable fixture as e2e/specs/mobile.spec.ts).
+      data: 'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAHmEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHYTbuMU6uEElTDZ1OsggEeTbuMU6uEHFO7a1OsggHQ7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsirXsYMPQkBNgI1MYXZmNjAuMTYuMTAwV0GNTGF2ZjYwLjE2LjEwMESJiECPQAAAAAAAFlSua8GuAQAAAAAAADjXgQFzxYhcf7hST/khzpyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhDuaygDgibCBQLqBJJqBAhJUw2f8c3OgY8CAZ8iaRaOHRU5DT0RFUkSHjUxhdmY2MC4xNi4xMDBzc9ZjwItjxYhcf7hST/khzmfIoUWjh0VOQ09ERVJEh5RMYXZjNjAuMzEuMTAyIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDEuMDAwMDAwMDAwAB9DtnWs54EAo6eBAACAsAIAnQEqQAAkAABHCIWFiJmEiAICAAaOT8zHm/FYAP7D4AAcU7trkbuPs4EAt4r3gQHxggGf8IED',
+    });
+  }
   if (d.retry) steps.push({ type: 'retry', error: RETRY_ERROR });
   if (d.subagent) steps.push({ type: 'subagent', output: safeList(turn.cwd), wait: slowMs(d.subagent === true ? 1 : d.subagent) });
   if (d.approve)

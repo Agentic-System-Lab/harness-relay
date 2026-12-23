@@ -691,6 +691,63 @@ def side_follow_up_may_start(
 def side_follow_up_share_included(reply_in_range: Bool, has_messages: Bool) -> Bool:
   Bool.and(reply_in_range, has_messages)
 
+# A side follow-up's `/media` endpoint serves a file ONLY when conversation and thread match,
+# the message is an agent reply in that thread, the file does NOT come from main-chat attachments
+# or another side thread's folder, and the path passes media containment (`sideFollowUpMediaAllowed()`).
+def side_follow_up_media_allowed(
+  same_conv: Bool,
+  same_thread: Bool,
+  is_agent_msg: Bool,
+  is_main_attachments: Bool,
+  is_other_thread_dir: Bool,
+  path_allowed: Bool
+) -> Bool:
+  match same_conv:
+    case False{}:
+      False{}
+    case True{}:
+      match same_thread:
+        case False{}:
+          False{}
+        case True{}:
+          match is_agent_msg:
+            case False{}:
+              False{}
+            case True{}:
+              match is_main_attachments:
+                case True{}:
+                  False{}
+                case False{}:
+                  match is_other_thread_dir:
+                    case True{}:
+                      False{}
+                    case False{}:
+                      path_allowed
+
+# Carrying over a target reply's private thinking/tool steps (`<target_reply_steps>`) is allowed
+# ONLY for a fresh private side follow-up directed to the exact same author of the target reply
+# (`sideFollowUpStepsAllowed()`): never in main chat, never to teammates, never for earlier
+# `<chat_context>` messages, and never duplicated on resumed turns.
+def side_follow_up_steps_allowed(
+  is_side_follow_up: Bool,
+  same_author: Bool,
+  is_target_reply: Bool,
+  is_fresh_session: Bool
+) -> Bool:
+  match is_side_follow_up:
+    case False{}:
+      False{}
+    case True{}:
+      match same_author:
+        case False{}:
+          False{}
+        case True{}:
+          match is_target_reply:
+            case False{}:
+              False{}
+            case True{}:
+              is_fresh_session
+
 # --- Curated Tool Recommendations & On-Demand Auto-Attach (`src/shared/recommendedTools.ts`) ---
 
 # Lead agent may propose a catalog item only when it is in the static catalog, not yet applied,

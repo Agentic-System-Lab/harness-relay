@@ -301,3 +301,34 @@ def preview_shows_problems_bar(has_chat: Bool, has_problems: Bool, has_issues: B
 # never on a read-only project board (`has_chat == False`) and never without a resolved folder.
 def preview_shows_edit_tab(has_chat: Bool, has_folder: Bool) -> Bool:
   Bool.and(has_chat, has_folder)
+
+# Agent-generated media admission gate (`generatedMediaAllowed()` in `src/server/generatedMedia.ts`),
+# covering raster images, audio, and video.
+# Inline media requires count cap, per-kind size cap, valid magic bytes, allowed MIME (never SVG/HTML/
+# HEIC/remote URLs), and declared-vs-sniffed kind match. File-backed media (`savedPath`) additionally
+# requires `path_allowed_in_root` within an explicitly allowlisted root for that turn.
+type GeneratedMediaSource is Data:
+  MediaInline{}
+  MediaFile{}
+
+def generated_media_allowed(
+  within_count_cap: Bool,
+  within_size_cap: Bool,
+  valid_media_magic: Bool,
+  declared_mime_allowed: Bool,
+  kind_matches_declared: Bool,
+  src: GeneratedMediaSource,
+  path_allowed_in_root: Bool
+) -> Bool:
+  match within_count_cap within_size_cap valid_media_magic declared_mime_allowed kind_matches_declared src path_allowed_in_root:
+    case True{} True{} True{} True{} True{} MediaInline{} _:
+      True{}
+    case True{} True{} True{} True{} True{} MediaFile{} True{}:
+      True{}
+    case _ _ _ _ _ _ _:
+      False{}
+
+# Tool-returned media emission filter (`shouldEmitToolMedia()` in `src/server/agents/media.ts`):
+# Never auto-embed media returned by read-only inspection tools or Harness Relay's own gateway tools.
+def tool_media_emit_allowed(is_read_only_tool: Bool, is_gateway_tool: Bool) -> Bool:
+  Bool.and(Bool.not(is_read_only_tool), Bool.not(is_gateway_tool))

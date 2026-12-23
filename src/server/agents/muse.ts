@@ -49,6 +49,7 @@ import {
   endedAnswer,
 } from './acp';
 import { agentConfigPath } from './antigravity';
+import { extractContentMedia, extractToolMedia } from './media';
 import {
   AgentRunError,
   TURN_TIMEOUT_MS,
@@ -966,6 +967,16 @@ export function createMuseUpdateHandler(emit: (e: AgentEvent) => void) {
               ? tailText(printed, 500)
               : undefined));
     emit({ type: 'tool_end', id, ok, ...(error ? { error } : {}), ...(output ? { output } : {}) });
+    if (ok) {
+      for (const media of extractToolMedia({
+        name: c.name || c.title,
+        kind: c.kind,
+        content: u.content,
+        rawOutput: u.rawOutput,
+      })) {
+        emit({ type: 'media', ...media, toolId: id });
+      }
+    }
   };
 
   function handle(u: Record<string, any> | undefined): void {
@@ -973,9 +984,16 @@ export function createMuseUpdateHandler(emit: (e: AgentEvent) => void) {
     switch (u.sessionUpdate) {
       case 'agent_message_chunk': {
         const text = u.content?.text;
-        if (typeof text !== 'string' || !text) break;
-        inText = true;
-        emit({ type: 'text', text });
+        if (typeof text === 'string' && text) {
+          inText = true;
+          emit({ type: 'text', text });
+          break;
+        }
+        const items = extractContentMedia(u.content);
+        if (items.length) {
+          closeText();
+          for (const media of items) emit({ type: 'media', ...media });
+        }
         break;
       }
       case 'agent_thought_chunk': {
@@ -1005,7 +1023,7 @@ export function createMuseUpdateHandler(emit: (e: AgentEvent) => void) {
         const c = remember(id, u);
         if (!open.has(id)) start(id, c);
         const early = endedEarly.get(id);
-        const said = u.rawOutput !== undefined || acpContentText(u.content) !== undefined;
+        const said = u.rawOutput !== undefined || acpContentText(u.content) !== undefined || extractContentMedia(u.content).length > 0;
         if (early && said) {
           endedEarly.delete(id);
           finish(id, c, { ...early, ...u, status: DONE.has(u.status) ? u.status : early.status });

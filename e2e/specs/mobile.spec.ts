@@ -351,12 +351,39 @@ test.describe('on a phone', () => {
           await page.locator('.composer .send').tap();
         };
         await sendNow('Hi');
-        await finishedReply(page, 'Claude');
+        const reply = await finishedReply(page, 'Claude');
         await expect(page.locator('.composer .mic-button')).toHaveCSS('height', '44px');
         expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
         await composer(page).fill(lang === 'en' ? 'A follow-up question' : '想接著問的問題');
         expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
         await composer(page).fill('');
+
+        // The private side follow-up input row must also center its text against its 44px touch buttons
+        // on both phone and tablet viewports, empty (placeholder) and with one line typed.
+        const copy = lang === 'en' ? en : zhTW;
+        await reply.getByRole('button', { name: copy.message.followUp('Claude'), exact: true }).tap();
+        const sidePanel = page.locator('.side-follow-up-panel');
+        await expect(sidePanel).toBeVisible();
+        const sideInput = sidePanel.locator('.side-follow-up-input-row textarea');
+        const initialViewport = page.viewportSize()!;
+        for (const [width, height] of [
+          [320, 568],
+          [390, 844],
+          [768, 1024],
+          [1024, 768],
+        ] as const) {
+          await page.setViewportSize({ width, height });
+          await expect(sidePanel.locator('.side-follow-up-send')).toHaveCSS('height', '44px');
+          expect(await composerRowOffset(page, '.side-follow-up-input-row'), `${lang} empty @ ${width}x${height}`).toBeLessThanOrEqual(1);
+          const sample = width <= 320 ? (lang === 'en' ? 'Why?' : '為什麼？') : lang === 'en' ? 'Why this approach?' : '為什麼用這個做法？';
+          await sideInput.fill(sample);
+          expect(await composerRowOffset(page, '.side-follow-up-input-row'), `${lang} typed @ ${width}x${height}`).toBeLessThanOrEqual(1);
+          await sideInput.fill('');
+        }
+        await page.setViewportSize(initialViewport);
+        await sidePanel.locator('.side-follow-up-head > button').tap();
+        await expect(sidePanel).toBeHidden();
+
         await sendNow('Go slowly e2e:slow=8');
         await expect(page.locator('.composer .stop')).toBeVisible();
         expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);

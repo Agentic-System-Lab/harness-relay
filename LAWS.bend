@@ -3985,6 +3985,84 @@ law side_follow_up_share_excludes_empty:
   for ir: Bool
   {Feat.side_follow_up_share_included(ir, False{}) == False{} : Bool}
 
+law side_follow_up_media_refuses_other_conv:
+  for st: Bool
+  for am: Bool
+  for ma: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(False{}, st, am, ma, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_other_thread:
+  for sc: Bool
+  for am: Bool
+  for ma: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, False{}, am, ma, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_user_msg:
+  for sc: Bool
+  for st: Bool
+  for ma: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, False{}, ma, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_main_attachments:
+  for sc: Bool
+  for st: Bool
+  for am: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, am, True{}, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_other_thread_dir:
+  for sc: Bool
+  for st: Bool
+  for am: Bool
+  for ma: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, am, ma, True{}, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_disallowed_path:
+  for sc: Bool
+  for st: Bool
+  for am: Bool
+  for ma: Bool
+  for ot: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, am, ma, ot, False{}) == False{} : Bool}
+
+law side_follow_up_media_allows_valid:
+  {Feat.side_follow_up_media_allowed(True{}, True{}, True{}, False{}, False{}, True{}) == True{} : Bool}
+
+law side_follow_up_steps_never_in_main_chat:
+  for sa: Bool
+  for tr: Bool
+  for fr: Bool
+  {Feat.side_follow_up_steps_allowed(False{}, sa, tr, fr) == False{} : Bool}
+
+law side_follow_up_steps_refuses_other_author:
+  for sf: Bool
+  for tr: Bool
+  for fr: Bool
+  {Feat.side_follow_up_steps_allowed(sf, False{}, tr, fr) == False{} : Bool}
+
+law side_follow_up_steps_refuses_non_target_msg:
+  for sf: Bool
+  for sa: Bool
+  for fr: Bool
+  {Feat.side_follow_up_steps_allowed(sf, sa, False{}, fr) == False{} : Bool}
+
+law side_follow_up_steps_refuses_resumed_session:
+  for sf: Bool
+  for sa: Bool
+  for tr: Bool
+  {Feat.side_follow_up_steps_allowed(sf, sa, tr, False{}) == False{} : Bool}
+
+law side_follow_up_steps_allows_fresh_same_author_target:
+  {Feat.side_follow_up_steps_allowed(True{}, True{}, True{}, True{}) == True{} : Bool}
+
 # --- 21. CLI Installer npm Script Policy & Endpoint Context Window -----------
 
 law npm_cli_never_allows_unlisted_scripts:
@@ -5493,4 +5571,98 @@ law preview_edit_tab_hidden_without_chat:
 law preview_edit_tab_requires_folder:
   for c: Bool
   {Sec.preview_shows_edit_tab(c, False{}) == False{} : Bool}
+
+# --- 17. Native Agent-Generated Media (Image/Audio/Video): Gate & Tool Filter -
+
+law generated_media_over_count_cap_refused:
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(False{}, sz, mag, mime, km, src, p) == False{} : Bool}
+
+law generated_media_over_size_cap_refused:
+  for cnt: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(cnt, False{}, mag, mime, km, src, p) == False{} : Bool}
+
+law generated_media_invalid_magic_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mime: Bool
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(cnt, sz, False{}, mime, km, src, p) == False{} : Bool}
+
+law generated_media_disallowed_mime_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, False{}, km, src, p) == False{} : Bool}
+
+law generated_media_kind_mismatch_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, False{}, src, p) == False{} : Bool}
+
+law generated_media_file_outside_root_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, km, Sec.MediaFile{}, False{}) == False{} : Bool}
+
+law generated_media_file_in_dot_git_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
+  for nul: Bool
+  for inside: Bool
+  for withheld: Bool
+  for reg: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, km, Sec.MediaFile{}, Sec.path_allowed_in_root(nul, inside, True{}, withheld, reg)) == False{} : Bool}
+
+law generated_media_file_withheld_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
+  for nul: Bool
+  for inside: Bool
+  for git: Bool
+  for reg: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, km, Sec.MediaFile{}, Sec.path_allowed_in_root(nul, inside, git, True{}, reg)) == False{} : Bool}
+
+law generated_media_valid_inline_allowed:
+  for p: Bool
+  {Sec.generated_media_allowed(True{}, True{}, True{}, True{}, True{}, Sec.MediaInline{}, p) == True{} : Bool}
+
+law generated_media_valid_file_allowed:
+  {Sec.generated_media_allowed(True{}, True{}, True{}, True{}, True{}, Sec.MediaFile{}, True{}) == True{} : Bool}
+
+law tool_media_read_only_never_emitted:
+  for gw: Bool
+  {Sec.tool_media_emit_allowed(True{}, gw) == False{} : Bool}
+
+law tool_media_gateway_never_emitted:
+  for ro: Bool
+  {Sec.tool_media_emit_allowed(ro, True{}) == False{} : Bool}
 

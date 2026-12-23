@@ -312,6 +312,7 @@ import {
   imageInputs,
   removeAttachments,
   removeSideAttachments,
+  removeSideGeneratedMedia,
   saveAttachments,
   sideAttachmentsDir,
   sideAttachmentsRoot,
@@ -321,6 +322,15 @@ import {
   type AttachmentPart,
   type AttachmentUpload,
 } from './attachments';
+import {
+  GENERATED_MEDIA_FILE_RE,
+  allowedGeneratedMediaRoots,
+  finalizeGeneratedMedia,
+  finalizeGeneratedMediaText,
+  persistGeneratedMedia,
+  type SavedGeneratedMedia,
+} from './generatedMedia';
+import { mediaRoots, sideFollowUpMediaRoots } from './media';
 import {
   buildBriefing,
   buildSideFollowUpBriefing,
@@ -13719,6 +13729,13 @@ export class Orchestrator {
     };
     /** The attempt's inactivity watchdog (`TurnHeartbeat`): every event of the CLI's counts, a tool call holds it. */
     let activeHeartbeat: TurnHeartbeat | undefined;
+    /** Generated media (images, audio, video) persisted during this turn (reset on fresh retry), reconciled into `msg.parts` when the turn settles. */
+    const generatedMedia: SavedGeneratedMedia[] = [];
+    /** Active attempt's working directories and environment, for validating file-backed generated media (`savedPath`). */
+    let activeMediaContext: { cwd: string; addDirs?: readonly string[]; env?: NodeJS.ProcessEnv } = {
+      cwd: conv.settings.cwd,
+      addDirs: conv.settings.extraCwds,
+    };
     const takeEvent = (e: AgentEvent) => {
       activeHeartbeat?.beat(e.type === 'tool_start' ? { start: e.id } : e.type === 'tool_end' ? { end: e.id } : undefined);
       switch (e.type) {
@@ -13765,6 +13782,26 @@ export class Orchestrator {
         case 'tool_end':
           this.activity(conv.id, msg, e);
           return;
+        case 'media': {
+          const saved = persistGeneratedMedia(e, {
+            dir: attachmentsDir(conv.id),
+            allowedPathRoots: allowedGeneratedMediaRoots({
+              provider: agent.provider,
+              cwd: activeMediaContext.cwd,
+              addDirs: activeMediaContext.addDirs,
+              env: activeMediaContext.env,
+              sessionId: state.sessionId,
+            }),
+            alreadySavedCount: generatedMedia.length,
+          });
+          if (!saved) return;
+          // Always defer Markdown embedding to `finalizeGeneratedMedia()` (run after `[ASK_USER]`,
+          // `<steps>`, `<progress>`, and handoff markers are parsed in both normal and aborted paths)
+          // so trailing inline media (e.g. Pi `message_end`, streamed Claude `assistant`, or ACP chunks)
+          // never hides reply markers or duplicates an embed the agent writes itself.
+          generatedMedia.push(saved);
+          return;
+        }
       }
       saveReply();
     };
@@ -13985,6 +14022,14 @@ export class Orchestrator {
         state.sessionId = undefined;
         state.seen = [];
         msg.parts = [...recoveryNotes];
+        for (const item of generatedMedia) {
+          try {
+            rmSync(join(attachmentsDir(conv.id), item.filename), { force: true });
+          } catch {
+            /* best effort */
+          }
+        }
+        generatedMedia.length = 0;
         textOpen = false;
         this.hub.emit(conv.id, { type: 'message', message: msg });
       }
@@ -14355,13 +14400,15 @@ export class Orchestrator {
         if (compactedEvent) this.store.durable.appendEvent(conv.id, run.durableRunId, 'history_compacted', compactedEvent);
         const heartbeat = activeHeartbeat;
         const effort = await this.effortFor(agent.provider, model, effortChoice, account);
+        const attemptEnv = this.settings.env(agent.provider, account);
+        activeMediaContext = { cwd, addDirs, env: attemptEnv };
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
         const result = await withOutputActivity(
           () => heartbeat.alive(),
           () =>
             agentRunner.run({
               bin: this.settings.bin(agent.provider),
-              env: this.settings.env(agent.provider, account),
+              env: attemptEnv,
               backends: this.settings.backendsFor(agent.provider),
               nativeOff,
               nativeItems,
@@ -14896,6 +14943,12 @@ export class Orchestrator {
       owed = { wake: false, undone: [], from: msg.parts.length };
       if (this.fillGaps(conv, msg, agent, gaps)) asks = true;
       if (asks) msg.asked = true;
+      finalizeGeneratedMedia(msg, generatedMedia, [
+        ...new Set([
+          ...(activeMediaContext ? [activeMediaContext.cwd, ...(activeMediaContext.addDirs ?? [])] : []),
+          ...mediaRoots(conv, msg, (id) => this.store.get(id)),
+        ]),
+      ]);
       const text = textOf(msg);
       // A reply that only reported on the goal, only asked to send something, only gave steps or only wrote to its
       // task group said something.
@@ -14977,6 +15030,12 @@ export class Orchestrator {
         if (text.trim()) part.text = text;
         else msg.parts.splice(i, 1);
       }
+      finalizeGeneratedMedia(msg, generatedMedia, [
+        ...new Set([
+          ...(activeMediaContext ? [activeMediaContext.cwd, ...(activeMediaContext.addDirs ?? [])] : []),
+          ...mediaRoots(conv, msg, (id) => this.store.get(id)),
+        ]),
+      ]);
       for (const p of msg.parts) if (p.type === 'tool' && p.status === 'running') p.status = 'error';
     } finally {
       // Never left sending, however the turn ended: what it held goes out (`doneSending()`).
@@ -15581,6 +15640,19 @@ export class Orchestrator {
     const keptIds = new Set(keptFiles.map((f) => f.id));
     const dropFiles = dropped.flatMap((m) => (m.attachments ?? []).filter((f) => !keptIds.has(f.id)));
     if (dropFiles.length) removeSideAttachments(conv.id, thread.id, dropFiles);
+    const keptGenerated = new Set<string>();
+    for (const m of thread.messages) {
+      if (m.role !== 'agent' || !m.text) continue;
+      for (const hit of m.text.matchAll(new RegExp(GENERATED_MEDIA_FILE_RE.source, 'g'))) keptGenerated.add(hit[0]);
+    }
+    const dropGenerated = new Set<string>();
+    for (const m of dropped) {
+      if (m.role !== 'agent' || !m.text) continue;
+      for (const hit of m.text.matchAll(new RegExp(GENERATED_MEDIA_FILE_RE.source, 'g'))) {
+        if (!keptGenerated.has(hit[0])) dropGenerated.add(hit[0]);
+      }
+    }
+    if (dropGenerated.size) removeSideGeneratedMedia(conv.id, thread.id, dropGenerated);
 
     this.hub.emit(conv.id, { type: 'side_follow_up_thread', thread: { ...thread, messages: [...thread.messages] } });
     if (this.budgetStatusesFor(conv).length) this.emitConversation(conv);
@@ -15670,14 +15742,43 @@ export class Orchestrator {
     const prevSessionId = this.store.getSideFollowUpSession(conv.id, thread.id);
     const systemPrompt = buildSideFollowUpBriefing(agent);
     const denial = process.platform === 'win32' ? undefined : await this.projectDenials(conv, isOpenProvider(agent.provider));
-    const protectedPaths = [...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)(), ...(denial?.paths ?? [])];
+    const siblingSideDirs: string[] = [];
+    if (process.platform !== 'win32') {
+      const sideRoot = sideAttachmentsRoot(conv.id);
+      try {
+        for (const entry of readdirSync(sideRoot)) {
+          if (entry === thread.id) continue;
+          siblingSideDirs.push(join(sideRoot, entry));
+        }
+      } catch {
+        /* no side attachments root on disk yet */
+      }
+    }
+    const protectedPaths = [
+      ...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)(),
+      ...(denial?.paths ?? []),
+      ...siblingSideDirs,
+    ];
     const heartbeatMin = this.settings.limits().turnHeartbeatMinutes;
     const timeoutMs = this.settings.limits().turnTimeoutMinutes * 60_000;
     const stateKey = stateKeys.sideFollowUp(conv.id, thread.id);
+    const sideDir = sideAttachmentsDir(conv.id, thread.id);
+    const generatedMedia: SavedGeneratedMedia[] = [];
+    const cleanupGeneratedMedia = () => {
+      if (!generatedMedia.length) return;
+      removeSideGeneratedMedia(
+        conv.id,
+        thread.id,
+        generatedMedia.map((item) => item.filename),
+      );
+      generatedMedia.length = 0;
+    };
 
     const invoke = async (sessionId: string | undefined): Promise<RunResult> => {
       const heartbeat = new TurnHeartbeat({ heartbeatMs: heartbeatMin * 60_000, now: this.clock });
       const attemptSignal = AbortSignal.any([abort.signal, heartbeat.signal]);
+      const attemptEnv = this.settings.env(agent.provider, account);
+      let activeSessionId = sessionId;
       const prompt = buildSideFollowUpPrompt({
         conv,
         reply,
@@ -15693,10 +15794,24 @@ export class Orchestrator {
         heartbeat.alive();
         if (!threadAlive()) return;
         if (e.type === 'session' && e.sessionId) {
+          activeSessionId = e.sessionId;
           this.store.saveSideFollowUpSession(conv.id, thread.id, e.sessionId);
         } else if (e.type === 'text' && e.text) {
           agentMsg.text += e.text;
           this.hub.emit(conv.id, { type: 'side_follow_up_delta', threadId: thread.id, messageId: agentMsg.id, text: e.text });
+        } else if (e.type === 'media') {
+          const saved = persistGeneratedMedia(e, {
+            dir: sideDir,
+            allowedPathRoots: allowedGeneratedMediaRoots({
+              provider: agent.provider,
+              cwd: conv.settings.cwd,
+              addDirs: conv.settings.extraCwds,
+              env: attemptEnv,
+              sessionId: activeSessionId,
+            }),
+            alreadySavedCount: generatedMedia.length,
+          });
+          if (saved) generatedMedia.push(saved);
         }
       };
       try {
@@ -15705,7 +15820,7 @@ export class Orchestrator {
           () =>
             sideRunner.run({
               bin: this.settings.bin(agent.provider),
-              env: this.settings.env(agent.provider, account),
+              env: attemptEnv,
               backends: this.settings.backendsFor(agent.provider),
               nativeOff,
               nativeItems,
@@ -15724,7 +15839,7 @@ export class Orchestrator {
               signal: attemptSignal,
               onEvent,
               ...(userImages.length ? { images: userImages } : {}),
-              ...(hasSideAttachments ? { attachmentsDir: sideAttachmentsDir(conv.id, thread.id) } : {}),
+              ...(hasSideAttachments ? { attachmentsDir: sideDir } : {}),
               protectedPaths,
             }),
         );
@@ -15739,15 +15854,20 @@ export class Orchestrator {
         result = await invoke(prevSessionId);
       } catch (err) {
         // Stale side-thread session: retry once fresh with full side-thread history if nothing streamed yet.
-        if (prevSessionId && !abort.signal.aborted && !agentMsg.text && threadAlive()) {
+        if (prevSessionId && !abort.signal.aborted && !agentMsg.text && !generatedMedia.length && threadAlive()) {
+          cleanupGeneratedMedia();
           this.store.saveSideFollowUpSession(conv.id, thread.id, undefined);
           result = await invoke(undefined);
         } else {
           throw err;
         }
       }
-      if (!threadAlive()) return;
+      if (!threadAlive()) {
+        cleanupGeneratedMedia();
+        return;
+      }
       if (result.sessionId) this.store.saveSideFollowUpSession(conv.id, thread.id, result.sessionId);
+      agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
       agentMsg.status = 'done';
       agentMsg.meta = {
         durationMs: this.clock() - started,
@@ -15760,7 +15880,11 @@ export class Orchestrator {
       this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
       if (this.budgetStatusesFor(conv).length) this.emitConversation(conv);
     } catch (err) {
-      if (!threadAlive()) return;
+      if (!threadAlive()) {
+        cleanupGeneratedMedia();
+        return;
+      }
+      agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
       if (abort.signal.aborted) {
         agentMsg.status = 'aborted';
       } else {

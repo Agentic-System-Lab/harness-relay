@@ -49,7 +49,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [團隊檢查](#團隊檢查) | [`checks.spec.ts`](specs/checks.spec.ts) | 13 | [使用者說明 → 團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[架構 → 團隊檢查](../docs/architecture.zh-TW.md#團隊檢查) |
 | [成員的模型與推理強度](#成員的模型與推理強度) | [`models.spec.ts`](specs/models.spec.ts) | 13 | [使用者說明 → 預設模型與推理強度](../docs/user-guide.zh-TW.md#預設模型與推理強度)、[團隊成員](../docs/user-guide.zh-TW.md#團隊成員) |
 | [成員如何輪流發言](#成員如何輪流發言) | [`turns.spec.ts`](specs/turns.spec.ts) | 65 | [架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式)、[agent 之間如何共享上下文](../docs/architecture.zh-TW.md#agent-之間如何共享上下文) |
-| [側邊私下追問](#側邊私下追問) | [`side-follow-up.spec.ts`](specs/side-follow-up.spec.ts) | 4 | [使用者說明 → 追問一位成員](../docs/user-guide.zh-TW.md#追問一位成員)、[架構 → 側邊私下追問](../docs/architecture.zh-TW.md#側邊私下追問) |
+| [側邊私下追問](#側邊私下追問) | [`side-follow-up.spec.ts`](specs/side-follow-up.spec.ts) | 5 | [使用者說明 → 追問一位成員](../docs/user-guide.zh-TW.md#追問一位成員)、[架構 → 側邊私下追問](../docs/architecture.zh-TW.md#側邊私下追問) |
 | [直接送進進行中的回合](#直接送進進行中的回合) | [`steer.spec.ts`](specs/steer.spec.ts) | 4 | [使用說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [要使用者做的步驟](#要使用者做的步驟) | [`steps.spec.ts`](specs/steps.spec.ts) | 5 | [使用者說明 → 對話](../docs/user-guide.zh-TW.md#4-對話)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
 | [用 / 挑技能](#用--挑技能) | [`skills.spec.ts`](specs/skills.spec.ts) | 6 | [使用者說明 → 用 / 挑技能](../docs/user-guide.zh-TW.md#用--挑技能)、[架構 → 發言排程](../docs/architecture.zh-TW.md#發言排程模式) |
@@ -315,6 +315,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 針對整則回覆與選取文字的側邊追問與隊友隔離、顯示歷史提示，並在分享頁面上可用 | Claude Code、Codex | 點回覆下方的追問按鈕會打開右側面板（`.chat.previewing`），提供附件選擇與語音輸入按鈕，可附加檔案向該成員私下提問而不進主對話；關閉後按鈕變成 `.follow-up-has-history` 並顯示次數 `1`。在回覆裡選取文字會顯示浮動按鈕 `.selection-follow-up-trigger`，打開帶有引言的面板，回覆中的文字加上 `<mark class="side-follow-up-mark">` 色底，且同一則回覆支援多筆追問分頁切換與**在回覆中顯示**。後續主對話送給隊友的提示完全不包含私下追問。重新載入後按鈕與色底皆保留。在無 JS 的分享頁面中，變色按鈕與色底文字皆可透過 `:target` 打開唯讀追問面板（顯示附件與置中的 SVG 關閉圖示），且只分享到較早回覆時會排除後續回覆的側邊追問。 |
 | 輸入法組字按 Enter（`isComposing` 與 Safari `keyCode 229`）不送出、回覆顯示費用，並支援編輯問題重送 | Claude Code | 在側邊追問輸入框與行內編輯框內，組字中按 Enter（`isComposing: true` 與 Safari `keyCode: 229`）不會送出，一般按 Enter 才送出；Claude 回覆底部顯示回報費用（`$0.xxx`）；編輯先前問題並重送會刪除該段追問後續問答、不影響主對話且重載後保留；在窄版對話框（768px）內編輯時按 Escape 只取消編輯而不關閉側邊面板。 |
 | 在窄手機（320px）、手機（390px）、平板（768px）與桌面（1280px）皆正常顯示且無水平捲動 | Claude Code | 點色底文字在 320px、390px 與 768px 以滿版對話框（`role="dialog"`）開啟，在 1280px 以右側面板（`role="region"`）開啟，每個尺寸皆無水平捲動。 |
+| 內嵌顯示原生生成的圖片、音訊與影片，帶入目標回覆思考步驟，320px 無水平捲動，分享頁內嵌圖片 | Grok、Codex | 對含思考與工具步驟的回覆（`e2e:think e2e:tool`）開啟私下追問，面板顯示 `.side-follow-up-steps-note` 且側邊提示帶入 `<target_reply_steps>`；向 Grok（`e2e:imagegen e2e:audiogen e2e:videogen`）與 Codex（`e2e:imagegen`）追問會透過隔離的側邊 `/media` 路由內嵌顯示 `img.chat-media`（`naturalWidth > 0`）、`audio.chat-audio`（`200 audio/wav`）與可播放的 `video.chat-media`（`videoWidth > 0`、`200 video/webm`、`Accept-Ranges: bytes`），在 1280px 與 320px 皆無水平捲動；分享頁會在 `.share-side-follow-up:target` 內嵌側邊生成的圖片為 `data:` URL，音訊與影片則顯示 `.media-missing` 佔位提示。 |
 | 在觸控手機上（繁體中文）完整適配畫面，所有操作目標皆 ≥ 44px | Claude Code | 在 Pixel 7（繁體中文、觸控）點擊追問按鈕會開啟滿版對話框，關閉、送出、行內編輯取消／傳送、變色歷史按鈕與浮動選取觸發鈕的高度皆 ≥ 44px，顯示回覆費用並可編輯重送，且畫面無水平捲動。 |
 
 ## 直接送進進行中的回合
@@ -362,6 +363,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 進行中的步驟在它的列中顯示 app 的載入標示（旋轉的標誌），完成後換回步驟的圖示 | Codex | Codex 在詢問之前就先回報它的指令，所以批准卡片等待時，它的步驟（`Shell`）正在執行：列中顯示標誌的三個圓點（`.logo-spinner`），14px，只有一個動畫：團隊設計卡片的旋轉（`logo-turn`，1.9 秒，一次又一次），從一開始就在軌道上轉，圓點本身沒有動畫（沒有旋入，否則步驟開始、結束時會閃動）。允許後，步驟在回覆仍在串流時完成（`e2e:slow=4`）：載入標示消失，原處換成 ⚙（載入標示代表步驟正在做事，不代表回覆），列中的文字沒有移動；回覆完成後仍是 ⚙。 |
 | subagent 的呼叫摺進啟動它的那次呼叫，subagent 裡再有 subagent，執行中顯示它正在做的步驟 | Claude Code | `e2e:subagent=4`：假 CLI 把四處看看的工作交給在 haiku 上的 `Explore` subagent，它的呼叫帶著 `Agent` 呼叫的 id（`parent_tool_use_id`），和 Claude Code 2.1.330 送出的一樣。讀檔時（四秒），摺疊列顯示 **Explore › Read** 與 README 的路徑。完成後，區塊把 subagent 算成 **1 個動作**，只列出它一項，附上名稱、模型（**haiku**）與 **3 個動作**；展開後是它自己的步驟（**Bash**、**Read**，以及它自己的 `general-purpose` subagent，其中的 **Grep** 再往內一層），左側以一條線連到它，最後是它回報的結果，去掉 Claude Code 為呼叫它的 agent 加上的那一行；Claude Code 的壓縮（`compact_boundary`）在回覆中顯示為 Harness Relay 的附註。 |
 | Markdown 回答會轉成格式 | Claude Code | 標題、清單、表格與上色的程式碼。 |
+| Codex 與 ACP agent 原生生成的圖片、音訊與影片即使在唯讀模式也會內嵌顯示與播放 | Codex、Grok | 在唯讀對話送出 `e2e:imagegen`、`e2e:audiogen` 與 `e2e:videogen`：Codex 送出 `imageGeneration` 項目（工具列顯示為 `ImageGeneration`），Grok 送出 ACP `agent_message_chunk` 的 `image`、`audio` 與 `video/webm` `resource` 區塊；圖片透過 `/media` 載入為內嵌 `<img>`（`naturalWidth > 0`），音訊顯示成 `<audio class="chat-audio">`（`200` `audio/wav`），影片顯示成已載入的 `<video class="chat-media">`（`videoWidth > 0`、`200` `video/webm`、`Accept-Ranges: bytes`），皆自對話的 `attachmentsDir()` 提供而不寫入工作目錄。 |
 
 ## 太複雜而無法排版的回答
 

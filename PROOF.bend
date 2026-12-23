@@ -5256,6 +5256,126 @@ def Laws.side_follow_up_share_excludes_empty(ir):
     case True{}:
       {==}
 
+def Laws.side_follow_up_media_refuses_other_conv(st, am, ma, ot, pa):
+  {==}
+
+def Laws.side_follow_up_media_refuses_other_thread(sc, am, ma, ot, pa):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.side_follow_up_media_refuses_user_msg(sc, st, ma, ot, pa):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      match st:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.side_follow_up_media_refuses_main_attachments(sc, st, am, ot, pa):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      match st:
+        case False{}:
+          {==}
+        case True{}:
+          match am:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+
+def Laws.side_follow_up_media_refuses_other_thread_dir(sc, st, am, ma, pa):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      match st:
+        case False{}:
+          {==}
+        case True{}:
+          match am:
+            case False{}:
+              {==}
+            case True{}:
+              match ma:
+                case True{}:
+                  {==}
+                case False{}:
+                  {==}
+
+def Laws.side_follow_up_media_refuses_disallowed_path(sc, st, am, ma, ot):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      match st:
+        case False{}:
+          {==}
+        case True{}:
+          match am:
+            case False{}:
+              {==}
+            case True{}:
+              match ma:
+                case True{}:
+                  {==}
+                case False{}:
+                  match ot:
+                    case True{}:
+                      {==}
+                    case False{}:
+                      {==}
+
+def Laws.side_follow_up_media_allows_valid():
+  {==}
+
+def Laws.side_follow_up_steps_never_in_main_chat(sa, tr, fr):
+  {==}
+
+def Laws.side_follow_up_steps_refuses_other_author(sf, tr, fr):
+  match sf:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.side_follow_up_steps_refuses_non_target_msg(sf, sa, fr):
+  match sf:
+    case False{}:
+      {==}
+    case True{}:
+      match sa:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.side_follow_up_steps_refuses_resumed_session(sf, sa, tr):
+  match sf:
+    case False{}:
+      {==}
+    case True{}:
+      match sa:
+        case False{}:
+          {==}
+        case True{}:
+          match tr:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+
+def Laws.side_follow_up_steps_allows_fresh_same_author_target():
+  {==}
+
 # --- 21. CLI Installer npm Script Policy & Endpoint Context Window -----------
 
 def Laws.npm_cli_never_allows_unlisted_scripts(has_allow):
@@ -7146,6 +7266,122 @@ def Laws.preview_edit_tab_hidden_without_chat(f):
 
 def Laws.preview_edit_tab_requires_folder(c):
   match c:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+# --- 17. Native Agent-Generated Media (Image/Audio/Video): Gate & Tool Filter -
+
+def Laws.generated_media_over_count_cap_refused(sz, mag, mime, km, src, p):
+  {==}
+
+def Laws.generated_media_over_size_cap_refused(cnt, mag, mime, km, src, p):
+  match cnt:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.generated_media_invalid_magic_refused(cnt, sz, mime, km, src, p):
+  match cnt sz:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.generated_media_disallowed_mime_refused(cnt, sz, mag, km, src, p):
+  match cnt sz mag:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.generated_media_kind_mismatch_refused(cnt, sz, mag, mime, src, p):
+  match cnt sz mag mime:
+    case True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.generated_media_file_outside_root_refused(cnt, sz, mag, mime, km):
+  match cnt sz mag mime km:
+    case True{} True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} False{} _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case False{} _ _ _ _:
+      {==}
+
+def Laws.generated_media_file_in_dot_git_refused(cnt, sz, mag, mime, km, nul, inside, withheld, reg):
+  match cnt sz mag mime km nul inside:
+    case True{} True{} True{} True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} True{} True{} False{} False{}:
+      {==}
+    case True{} True{} True{} True{} True{} True{} _:
+      {==}
+    case True{} True{} True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _ _:
+      {==}
+    case False{} _ _ _ _ _ _:
+      {==}
+
+def Laws.generated_media_file_withheld_refused(cnt, sz, mag, mime, km, nul, inside, git, reg):
+  match cnt sz mag mime km nul inside git:
+    case True{} True{} True{} True{} True{} False{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{} True{} False{} True{} True{}:
+      {==}
+    case True{} True{} True{} True{} True{} False{} False{} _:
+      {==}
+    case True{} True{} True{} True{} True{} True{} _ _:
+      {==}
+    case True{} True{} True{} True{} False{} _ _ _:
+      {==}
+    case True{} True{} True{} False{} _ _ _ _:
+      {==}
+    case True{} True{} False{} _ _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _ _ _:
+      {==}
+    case False{} _ _ _ _ _ _ _:
+      {==}
+
+def Laws.generated_media_valid_inline_allowed(p):
+  {==}
+
+def Laws.generated_media_valid_file_allowed():
+  {==}
+
+def Laws.tool_media_read_only_never_emitted(gw):
+  {==}
+
+def Laws.tool_media_gateway_never_emitted(ro):
+  match ro:
     case True{}:
       {==}
     case False{}:

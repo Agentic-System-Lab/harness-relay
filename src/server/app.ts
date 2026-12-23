@@ -176,7 +176,7 @@ import { zipStream } from './zip';
 import { copyGrokTrust, restoreGrokTrustAll, trustGrokFolderAll } from './grokTrust';
 import { NativeSetupService, listedFile, nativeForClient } from './native';
 import type { Hub } from './hub';
-import { byteRange, contentDisposition, mediaRoots, mediaType, resolveDownload, resolveMedia } from './media';
+import { byteRange, contentDisposition, mediaRoots, mediaType, resolveDownload, resolveMedia, resolveSideFollowUpMedia } from './media';
 import { titleFrom } from '../shared/conversationTitle';
 import { HttpError, forClient, scheduleForClient, type Orchestrator, type ScheduledSend } from './orchestrator';
 import { KeyOnlyAccountError, type ProviderService } from './providers';
@@ -654,7 +654,7 @@ export function createApp({
   }
   // (A project's files, on its board, load the same way: `/api/groups/:id/files/…`.)
   const BROWSER_LOADS =
-    /^\/api\/(conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|files\/(raw|download|zip))|groups\/[^/]+\/files\/(raw|download|zip))$/;
+    /^\/api\/(conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|side-follow-ups\/[^/]+\/messages\/[^/]+\/media|files\/(raw|download|zip))|groups\/[^/]+\/files\/(raw|download|zip))$/;
 
   // --- Signing in ---------------------------------------------------------------------
 
@@ -4136,6 +4136,18 @@ export function createApp({
         c.req.query('path') ?? '',
         mediaRoots(conv, msg, (id) => store.get(id)),
       );
+    if (!file) throw new HttpError(404, t().mediaNotFound);
+    return sendFile(c, file);
+  });
+
+  // An image, video or audio file a private side follow-up agent reply embeds or plays: strictly
+  // scoped to the conversation's working directories and THIS side thread's isolated folder
+  // (never main-chat attachments and never another side thread's folder).
+  app.get('/api/conversations/:id/side-follow-ups/:threadId/messages/:sideMessageId/media', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    const thread = conv.sideFollowUps?.find((th) => th.id === c.req.param('threadId'));
+    const sideMsg = thread?.messages.find((m) => m.id === c.req.param('sideMessageId'));
+    const file = resolveSideFollowUpMedia(conv, thread, sideMsg, c.req.query('path') ?? '');
     if (!file) throw new HttpError(404, t().mediaNotFound);
     return sendFile(c, file);
   });

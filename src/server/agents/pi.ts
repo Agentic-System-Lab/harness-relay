@@ -22,6 +22,7 @@ import type { NativeProbe } from '../native';
 import { converse, runProcess, tail } from '../process';
 import { commandPaths, overlaps } from '../protect';
 import { acpApprovalRequest, acpDeclined, acpPermissionDecision, acpPromptText, type AcpCallInfo, type AcpDecision } from './acpTurn';
+import { extractContentMedia, extractToolMedia } from './media';
 import {
   defaultOpenDeps,
   openAgentHome,
@@ -913,6 +914,7 @@ export function piPlanEntries(args: unknown): PlanEntry[] | undefined {
 export function createPiEventHandler(emit: (e: AgentEvent) => void) {
   let inText = false;
   const open = new Set<string>();
+  const toolNames = new Map<string, string>();
   /** Calls of the plan tool, shown as the plan rather than as tool rows. */
   const plans = new Set<string>();
   const refused = new Map<string, string>();
@@ -946,6 +948,7 @@ export function createPiEventHandler(emit: (e: AgentEvent) => void) {
         const m = msg.message;
         if (m?.role !== 'assistant') break; // the system prompt, the user's message, tool results
         closeText();
+        for (const media of extractContentMedia(m.content)) emit({ type: 'media', ...media });
         last = m as PiAssistantMessage;
         const u = m.usage ?? {};
         usage.input += num(u.input);
@@ -971,6 +974,7 @@ export function createPiEventHandler(emit: (e: AgentEvent) => void) {
         closeText();
         open.add(id);
         const name = String(msg.toolName ?? 'tool');
+        toolNames.set(id, name);
         const detail = piToolDetail(name, msg.args);
         const kind = piToolKind(name);
         // A call a tool made itself (an extension's, through `ctx.executeTool()`) goes under that tool's.
@@ -994,6 +998,15 @@ export function createPiEventHandler(emit: (e: AgentEvent) => void) {
         if (ok) {
           const output = typeof diff === 'string' && diff.trim() ? diff : out;
           emit({ type: 'tool_end', id, ok, ...(output ? { output: tailText(output) } : {}) });
+          const toolName = toolNames.get(id);
+          for (const media of extractToolMedia({
+            name: toolName,
+            kind: toolName ? piToolKind(toolName) : undefined,
+            content: msg.result?.content,
+            rawOutput: msg.result?.details,
+          })) {
+            emit({ type: 'media', ...media, toolId: id });
+          }
         } else {
           emit({ type: 'tool_end', id, ok, error: refused.get(id) ?? (out ? tailText(out, 600) : t().openToolNotRun) });
         }
