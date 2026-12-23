@@ -201,9 +201,11 @@ test.describe('custom ACP harnesses', () => {
       method: 'POST',
       body: {
         title: 'Custom ACP chat',
-        cwd: relay.workDir,
-        mode: 'roundtable',
-        permission: 'full',
+        settings: {
+          cwd: relay.workDir,
+          mode: 'roundtable',
+          permission: 'full',
+        },
         agents: [{ name: 'Minimal', provider: 'acp:minimal-acp', role: 'ACP assistant' }],
       },
     });
