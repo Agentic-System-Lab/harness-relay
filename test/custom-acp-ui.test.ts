@@ -1,0 +1,180 @@
+import { describe, expect, it } from 'vitest';
+import {
+  EMPTY_CUSTOM_ACP_DRAFT,
+  buildCustomAcpEmailReport,
+  customAcpDraftFingerprint,
+  customAcpDraftProblem,
+  customAcpPreviewSlug,
+  formatArgsInput,
+  groupCustomAcpChecks,
+  parseArgsInput,
+} from '../src/web/customAcp';
+import { REPORT_EMAIL } from '../src/web/report';
+import { en } from '../src/web/locales/en';
+import { zhTW } from '../src/web/locales/zh-TW';
+import { categoryOf, routeFromHash, settingsHref } from '../src/web/route';
+import { settingsEntries } from '../src/web/settingsSearch';
+import type { CustomAcpProbeReport } from '../src/shared/types';
+
+function sampleReport(overrides: Partial<CustomAcpProbeReport> = {}): CustomAcpProbeReport {
+  return {
+    checkedAt: 1_700_000_000_000,
+    verdict: 'blocked',
+    checks: [
+      {
+        id: 'binary-found',
+        category: 'protocol',
+        severity: 'blocker',
+        status: 'pass',
+        title: 'Executable found',
+      },
+      {
+        id: 'jsonrpc-stdio',
+        category: 'protocol',
+        severity: 'blocker',
+        status: 'fail',
+        title: 'Clean JSON-RPC on stdio',
+        reason: 'Non-JSON stdout lines appeared before the handshake.',
+        suggestion: 'Move startup banners to stderr.',
+        detail: 'First non-JSON line: Banner from /Users/alice/my-agent/cli.js',
+      },
+      {
+        id: 'safety-own-credentials',
+        category: 'safety',
+        severity: 'warning',
+        status: 'warn',
+        title: 'Uses its own ambient credentials',
+        reason: 'Runs with host environment credentials.',
+        suggestion: 'Support Relay model backends.',
+      },
+    ],
+    capabilities: {
+      agentName: 'AcmeAgent',
+      agentVersion: '0.4.2',
+      modes: [],
+      models: [],
+      efforts: [],
+      sessionResume: false,
+      loadSession: false,
+      mcpHttp: false,
+      imagePrompt: false,
+      sandboxOk: false,
+      modelVia: 'none',
+    },
+    diagnostics: {
+      platform: 'darwin',
+      stderrTail: 'Traceback in /home/bob/agent.py and C:\\Users\\carol\\run.ps1',
+    },
+    ...overrides,
+  };
+}
+
+describe('customAcp web helpers', () => {
+  it('parses and formats CLI arguments with quotes and escapes without a shell', () => {
+    expect(parseArgsInput('')).toEqual([]);
+    expect(parseArgsInput('   ')).toEqual([]);
+    expect(parseArgsInput('acp --stdio')).toEqual(['acp', '--stdio']);
+    expect(parseArgsInput('acp --config "/path/with spaces/cfg.json" --flag \'a b\'')).toEqual([
+      'acp',
+      '--config',
+      '/path/with spaces/cfg.json',
+      '--flag',
+      'a b',
+    ]);
+    expect(parseArgsInput('--msg "say \\"hi\\"" --esc a\\ b')).toEqual(['--msg', 'say "hi"', '--esc', 'a b']);
+
+    const formatted = formatArgsInput(['acp', '--dir', '/my dir/a', '--empty', '', '--quote', 'a"b']);
+    expect(parseArgsInput(formatted)).toEqual(['acp', '--dir', '/my dir/a', '--empty', '', '--quote', 'a"b']);
+  });
+
+  it('computes stable draft fingerprints and validates draft inputs', () => {
+    const a = customAcpDraftFingerprint({ bin: ' my-agent ', argsText: 'acp --stdio', authMode: 'own' });
+    const b = customAcpDraftFingerprint({ bin: 'my-agent', argsText: '  acp   --stdio  ', authMode: 'own' });
+    const c = customAcpDraftFingerprint({ bin: 'my-agent', argsText: 'acp --stdio', authMode: 'backend' });
+    expect(a).toBe(b);
+    expect(a).not.toBe(c);
+
+    expect(customAcpDraftProblem(EMPTY_CUSTOM_ACP_DRAFT, false)).toBe('needBin');
+    expect(customAcpDraftProblem({ ...EMPTY_CUSTOM_ACP_DRAFT, bin: 'my-cli' }, true)).toBe('needName');
+    expect(customAcpDraftProblem({ ...EMPTY_CUSTOM_ACP_DRAFT, name: 'My CLI', bin: 'my-cli' }, true)).toBeUndefined();
+    expect(customAcpPreviewSlug('My Cool Agent!')).toBe('my-cool-agent');
+  });
+
+  it('groups probe checks into blockers, warnings, and passed checks', () => {
+    const grouped = groupCustomAcpChecks(sampleReport().checks);
+    expect(grouped.blockers.map((c) => c.id)).toEqual(['jsonrpc-stdio']);
+    expect(grouped.warnings.map((c) => c.id)).toEqual(['safety-own-credentials']);
+    expect(grouped.passed.map((c) => c.id)).toEqual(['binary-found']);
+  });
+
+  it('builds one-click email reports in both locales with home paths scrubbed and mailto/Gmail links fitted', () => {
+    const payloadEn = buildCustomAcpEmailReport(
+      {
+        name: 'Acme Agent',
+        bin: '/Users/alice/bin/acme-acp',
+        args: ['--stdio'],
+        authMode: 'own',
+        report: sampleReport(),
+        about: { version: '1.2.3', desktop: false, os: 'macOS 26', node: 'v24.11.0' },
+        lang: 'en',
+      },
+      en,
+    );
+    expect(payloadEn.to).toBe(REPORT_EMAIL);
+    expect(payloadEn.subject).toContain('Acme Agent');
+    expect(payloadEn.body).toContain('[jsonrpc-stdio]');
+    expect(payloadEn.body).toContain('Move startup banners to stderr.');
+    expect(payloadEn.body).toContain('[safety-own-credentials]');
+    expect(payloadEn.body).toContain('/Users/<user>/bin/acme-acp');
+    expect(payloadEn.body).toContain('/Users/<user>/my-agent/cli.js');
+    expect(payloadEn.body).toContain('/home/<user>/agent.py');
+    expect(payloadEn.body).toContain('C:\\Users\\<user>\\run.ps1');
+    expect(payloadEn.body).not.toContain('alice');
+    expect(payloadEn.body).not.toContain('bob');
+    expect(payloadEn.body).not.toContain('carol');
+    expect(payloadEn.mailto.url).toMatch(/^mailto:/);
+    expect(payloadEn.gmail.url).toMatch(/^https:\/\/mail\.google\.com\//);
+
+    // Very long stderr/detail triggers mailto length fitting (`cut: true`) while preserving fullText.
+    const longDetail = 'x'.repeat(3000);
+    const longPayload = buildCustomAcpEmailReport(
+      {
+        name: 'Huge',
+        bin: 'huge-acp',
+        args: [],
+        authMode: 'own',
+        report: sampleReport({
+          checks: [
+            {
+              id: 'acp-initialize',
+              category: 'protocol',
+              severity: 'blocker',
+              status: 'fail',
+              title: 'ACP initialize',
+              reason: 'Failed',
+              suggestion: longDetail,
+            },
+          ],
+        }),
+        lang: 'zh-TW',
+      },
+      zhTW,
+    );
+    expect(longPayload.mailto.cut).toBe(true);
+    expect(longPayload.mailto.url.length).toBeLessThanOrEqual(2000);
+    expect(longPayload.fullText).toContain(longDetail);
+  });
+
+  it('routes custom ACP providers and settings anchors and exposes them in Settings search', () => {
+    expect(settingsHref('acp:my-agent')).toBe('#/settings/custom-acp');
+    expect(routeFromHash('#/settings/custom-acp')).toEqual({ page: 'settings', section: 'custom-acp' });
+
+    const enMatch = settingsEntries(en).find((e) => e.id === 'custom-acp');
+    const zhMatch = settingsEntries(zhTW).find((e) => e.id === 'custom-acp');
+    expect(enMatch).toBeDefined();
+    expect(enMatch!.section).toBe('custom-acp');
+    expect(categoryOf(enMatch!.section)).toBe('members');
+    expect(zhMatch).toBeDefined();
+    expect(zhMatch!.section).toBe('custom-acp');
+  });
+});

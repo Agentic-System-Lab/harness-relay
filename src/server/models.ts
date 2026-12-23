@@ -5,6 +5,7 @@ import {
   ENDPOINT_CLI,
   OPEN_ENDPOINT_EFFORTS,
   backendModelId,
+  isBuiltinProvider,
   isEndpointCli,
   isOpenProvider,
   parseBackendModel,
@@ -376,6 +377,9 @@ export async function discoverModels(
   env: NodeJS.ProcessEnv,
   backends: ConfiguredBackends = { configured: [], endpoints: [] },
 ): Promise<DiscoveredModels> {
+  if (!isBuiltinProvider(p)) {
+    return { provider: p, models: [], efforts: [], source: 'builtin' };
+  }
   // Older than Harness Relay supports: not asked (it might take the question for a prompt), and the
   // models it would offer are its built-in ones, with why (also when it is killed as it starts).
   const refuseOld = async () => {

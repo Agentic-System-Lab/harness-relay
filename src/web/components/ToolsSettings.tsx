@@ -6,7 +6,7 @@ import {
   type ConnectorsView,
   MEMORY_SCOPES,
   PROVIDERS,
-  PROVIDER_LABEL,
+  providerLabel,
   TOOL_LIMITS,
   type McpServerView,
   type McpTransport,
@@ -21,7 +21,7 @@ import { api } from '../api';
 import { checkProblems, hooksFromRows, sameChecks } from '../checks';
 import { useT, type Messages } from '../i18n';
 import { sameServerUrl } from '../oauth';
-import { PROVIDER_COLOR } from '../util';
+import { providerColor } from '../util';
 import { RECOMMENDED_TOOLS_ANCHOR, itemId, revealAnchor, sectionId, settingsHref, type LibraryItem } from '../route';
 import { ChecksEditor, HooksEditor, useChecksEnvironment } from './ChecksEditor';
 import { AppDependencyInstall } from './AppDependencyInstall';
@@ -265,7 +265,7 @@ export function LibraryCategory({
 function givenTo(providers: Provider[], t: Messages, all: readonly Provider[] = PROVIDERS, onDemand?: boolean): string {
   if (providers.length === all.length) return t.tools.allMembers;
   if (!providers.length) return onDemand ? t.tools.onDemand : t.tools.offByDefault;
-  return t.tools.onlyFor(providers.map((p) => PROVIDER_LABEL[p]).join(t.common.listSeparator));
+  return t.tools.onlyFor(providers.map((p) => providerLabel(p)).join(t.common.listSeparator));
 }
 
 /** One toggle per CLI: the CLIs whose agents get an item by default (of `choices`, every CLI unless given). */
@@ -290,10 +290,10 @@ function ProviderPicks({
             type="button"
             aria-pressed={on}
             className={on ? 'on' : ''}
-            style={{ ['--accent' as string]: PROVIDER_COLOR[p] }}
+            style={{ ['--accent' as string]: providerColor(p) }}
             onClick={() => onChange(on ? value.filter((x) => x !== p) : choices.filter((x) => x === p || value.includes(x)))}
           >
-            {PROVIDER_LABEL[p]}
+            {providerLabel(p)}
           </button>
         );
       })}
@@ -902,7 +902,7 @@ function MemorySection({ lib, change }: { lib: ToolLibraryView; change: Change }
   const [scope, setScope] = useState<MemoryScope>('all');
   const [saved, setSaved] = useState(false);
   const max = TOOL_LIMITS.maxMemoryChars;
-  const scopeName = (s: MemoryScope) => (s === 'all' ? t.tools.allMembers : PROVIDER_LABEL[s]);
+  const scopeName = (s: MemoryScope) => (s === 'all' ? t.tools.allMembers : providerLabel(s));
   const changed = MEMORY_SCOPES.filter((s) => memory[s] !== lib.memory[s]);
 
   return (
@@ -915,7 +915,7 @@ function MemorySection({ lib, change }: { lib: ToolLibraryView; change: Change }
             role="tab"
             aria-selected={scope === s}
             className={scope === s ? 'on' : ''}
-            style={s === 'all' ? undefined : { ['--accent' as string]: PROVIDER_COLOR[s] }}
+            style={s === 'all' ? undefined : { ['--accent' as string]: providerColor(s) }}
             onClick={() => setScope(s)}
           >
             {scopeName(s)}

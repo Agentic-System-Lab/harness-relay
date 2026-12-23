@@ -8,7 +8,8 @@ import { createRoot } from 'react-dom/client';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
-  PROVIDER_LABEL,
+  isBuiltinProvider,
+  providerLabel,
   SHARE_MAX_BYTES,
   isFolderAttachment,
   isInlineImage,
@@ -717,7 +718,10 @@ export async function sharePage(o: {
     title: o.title,
     label: t.share.page.card,
     shared: sharedOn,
-    agents: shareAgents(range).map((p) => ({ name: PROVIDER_LABEL[p], color: colours.getPropertyValue(`--${p}`).trim() || '#71717a' })),
+    agents: shareAgents(range).map((p) => ({
+      name: providerLabel(p),
+      color: colours.getPropertyValue(isBuiltinProvider(p) ? `--${p}` : '--acp').trim() || '#71717a',
+    })),
     lang: o.lang,
     font: getComputedStyle(document.body).fontFamily || 'sans-serif',
   });

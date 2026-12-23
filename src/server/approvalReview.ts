@@ -1,5 +1,5 @@
 import type { ChatMessage, Permission, Provider } from '../shared/types';
-import { PROVIDER_LABEL } from '../shared/types';
+import { providerLabel } from '../shared/types';
 import type { ApprovalRequest, OutputSchema } from './agents/types';
 import { isPublishCommand } from './commands';
 import { leadReply, strictObject } from './planner';
@@ -228,7 +228,7 @@ The details may be a shortened summary of the call's arguments: when they do not
 
 ${messages}${goal}${started}
 
-@${input.agent.name}, a team member running on ${PROVIDER_LABEL[input.agent.provider]}, works with the file permission ${PERMISSION_TEXT[input.permission]}. The working directory is ${dirs}.${folder} Its CLI asks before anything that permission does not cover, and asked now:
+@${input.agent.name}, a team member running on ${providerLabel(input.agent.provider)}, works with the file permission ${PERMISSION_TEXT[input.permission]}. The working directory is ${dirs}.${folder} Its CLI asks before anything that permission does not cover, and asked now:
 
 <request>
 ${inTag(lines.join('\n'))}

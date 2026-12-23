@@ -1,5 +1,16 @@
 import { resolve } from 'node:path';
-import { PROVIDER_LABEL, isOpenProvider, type OpenProvider, type Provider } from '../../shared/types';
+import {
+  PROVIDER_LABEL,
+  customAcpSlug,
+  isBuiltinProvider,
+  isCustomAcpProvider,
+  isOpenProvider,
+  type BuiltinProvider,
+  type OpenProvider,
+  type Provider,
+} from '../../shared/types';
+import type { CustomAcpStore } from '../customAcpStore';
+import { customAcpRunner } from './customAcp';
 import { beingReplaced } from '../cliReplacing';
 import { CliKilledError, CliTooOldError, tooOld } from '../cliVersion';
 import { t } from '../i18n';
@@ -91,7 +102,7 @@ export function runProtectedPaths(provider: Provider, o: Pick<RunOptions, 'permi
  * UI and fails). The runner is looked up when a run starts: its module may still be loading when this
  * one is (an import cycle through `models.ts`).
  */
-export function newEnoughOnly(provider: Provider, runner: () => AgentRunner): AgentRunner {
+export function newEnoughOnly(provider: BuiltinProvider, runner: () => AgentRunner): AgentRunner {
   return {
     provider,
     run: async (o) => {
@@ -132,7 +143,7 @@ function logSession(provider: Provider, sessionId: string): void {
   }
 }
 
-export const runners: Record<Provider, AgentRunner> = {
+export const runners: Record<BuiltinProvider, AgentRunner> = {
   claude: newEnoughOnly('claude', () => claudeRunner),
   codex: newEnoughOnly('codex', () => codexRunner),
   grok: newEnoughOnly('grok', () => grokRunner),
@@ -145,5 +156,15 @@ export const runners: Record<Provider, AgentRunner> = {
   openhands: newEnoughOnly('openhands', () => openhandsAgent.runner),
   pi: newEnoughOnly('pi', () => piAgent.runner),
 };
+
+/** Resolves the runner for any provider: built-in CLI runner, or a saved custom ACP harness runner. */
+export function runnerFor(provider: Provider, customAcp?: CustomAcpStore): AgentRunner | undefined {
+  if (isBuiltinProvider(provider)) return runners[provider];
+  if (isCustomAcpProvider(provider)) {
+    const harness = customAcp?.get(customAcpSlug(provider));
+    return harness ? customAcpRunner(harness) : undefined;
+  }
+  return undefined;
+}
 
 export * from './types';

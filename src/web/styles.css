@@ -40,6 +40,7 @@
   --cline: #2e7d32;
   --openhands: #0891b2;
   --pi: #64748b;
+  --acp: #0284c7;
 
   --radius: 14px;
   --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
@@ -16240,6 +16241,292 @@ mark.side-follow-up-mark:focus-visible {
   .project-brief-empty-actions button,
   .project-brief-toolbar button,
   .project-brief-plan-check {
+    min-height: 44px;
+  }
+}
+
+/* Settings → Members → Custom ACP harnesses */
+.custom-acp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.custom-acp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.custom-acp-head h3 {
+  margin-bottom: 4px;
+}
+.custom-acp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.custom-acp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.custom-acp-item {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.custom-acp-item-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.custom-acp-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.custom-acp-item-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.custom-acp-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--acp);
+  flex: none;
+}
+.custom-acp-cmd {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--muted);
+  word-break: break-all;
+}
+.custom-acp-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.custom-acp-caps .tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.custom-acp-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.custom-acp-saved-warnings {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.custom-acp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.custom-acp-form h4 {
+  margin: 0;
+  font-size: 15px;
+}
+.custom-acp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.custom-acp-auth-field {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.custom-acp-auth-field legend {
+  font-size: 13px;
+  font-weight: 500;
+  margin-bottom: 6px;
+  padding: 0;
+}
+.custom-acp-probe-actions,
+.custom-acp-save-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.custom-acp-result {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.custom-acp-result.blocked {
+  border-color: var(--danger);
+  border-left-width: 4px;
+}
+.custom-acp-result.warnings {
+  border-color: var(--warn);
+  border-left-width: 4px;
+}
+.custom-acp-result.pass {
+  border-color: var(--ok);
+  border-left-width: 4px;
+}
+.custom-acp-result-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.custom-acp-result-head p {
+  margin: 0;
+}
+.custom-acp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.custom-acp-section h5 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.custom-acp-check-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.custom-acp-check {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.custom-acp-check.fail {
+  border-left: 3px solid var(--danger);
+}
+.custom-acp-check.warn {
+  border-left: 3px solid var(--warn);
+}
+.custom-acp-check p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.custom-acp-check-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.custom-acp-check-id {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.custom-acp-field-label {
+  font-weight: 600;
+}
+.custom-acp-suggestion {
+  color: var(--text);
+}
+.custom-acp-detail {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--bg);
+  padding: 6px 8px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.custom-acp-passed-list {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+}
+.custom-acp-email-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.custom-acp-email-box p {
+  margin: 0;
+}
+.custom-acp-email-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.custom-acp-email-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.custom-acp-ack {
+  padding-top: 6px;
+  min-height: 38px;
+}
+@media (max-width: 600px) {
+  .custom-acp-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .custom-acp-item-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .custom-acp-card button,
+  .custom-acp-ack {
+    min-height: 44px;
+  }
+  .custom-acp-card .icon-button {
+    min-width: 44px;
     min-height: 44px;
   }
 }

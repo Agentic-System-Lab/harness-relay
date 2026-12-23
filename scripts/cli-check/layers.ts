@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHECKED_VERSIONS } from '../../src/shared/cliVersions';
-import { PROVIDER_LABEL, type Provider } from '../../src/shared/types';
+import { PROVIDER_LABEL, type BuiltinProvider as Provider } from '../../src/shared/types';
 import type { Scratch } from './scratch';
 import { describeDiff, diffShapes, sameShape, type Shape } from './shape';
 import { versionStatus, type VersionRow } from './versions';

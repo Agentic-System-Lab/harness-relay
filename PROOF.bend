@@ -14,6 +14,7 @@ import ./bend/ollama.bend as Oll
 import ./bend/role_guides.bend as RG
 import ./bend/install_lifecycle.bend as Inst
 import ./bend/wsl_setup.bend as Wsl
+import ./bend/custom_acp.bend as CustomAcp
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -6890,4 +6891,115 @@ def Laws.wsl_fresh_windows_install_defaults_to_wsl(retries):
       {==}
     case False{}:
       {==}
+
+# --- 16. Custom ACP Harnesses: Automated Probe, Admission & Safety ----------
+
+def Laws.custom_acp_missing_binary_blocked(j, i, s, h, d):
+  {==}
+
+def Laws.custom_acp_bad_jsonrpc_blocked(b, i, s, h, d):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.custom_acp_failed_initialize_blocked(b, j, s, h, d):
+  match b j:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.custom_acp_failed_session_new_blocked(b, j, i, h, d):
+  match b j i:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.custom_acp_host_callback_crash_blocked(b, j, i, s, d):
+  match b j i s:
+    case True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.custom_acp_all_blockers_with_design_gaps_warns():
+  {==}
+
+def Laws.custom_acp_all_checks_pass():
+  {==}
+
+def Laws.custom_acp_unverified_never_admitted(v, ack):
+  match v ack:
+    case CustomAcp.VerdictPass{} True{}:
+      {==}
+    case CustomAcp.VerdictPass{} False{}:
+      {==}
+    case CustomAcp.VerdictWarnings{} True{}:
+      {==}
+    case CustomAcp.VerdictWarnings{} False{}:
+      {==}
+    case CustomAcp.VerdictBlocked{} True{}:
+      {==}
+    case CustomAcp.VerdictBlocked{} False{}:
+      {==}
+
+def Laws.custom_acp_blocked_never_admitted(ack, verified):
+  match ack verified:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.custom_acp_warnings_require_ack():
+  {==}
+
+def Laws.custom_acp_warnings_admitted_when_acked():
+  {==}
+
+def Laws.custom_acp_pass_admitted_when_verified(ack):
+  match ack:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.custom_acp_sandbox_required_readonly(ok):
+  {==}
+
+def Laws.custom_acp_sandbox_required_edit(ok):
+  {==}
+
+def Laws.custom_acp_refuses_host_fs_read():
+  {==}
+
+def Laws.custom_acp_refuses_host_fs_write():
+  {==}
+
+def Laws.custom_acp_refuses_host_terminal():
+  {==}
+
+def Laws.custom_acp_never_selects_allow_always():
+  {==}
+
+def Laws.custom_acp_never_selects_reject_always():
+  {==}
 

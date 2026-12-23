@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 877 tests in 71 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 881 tests in 72 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -85,6 +85,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [The lead agent's help outside a team](#the-lead-agents-help-outside-a-team) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [User guide → Templates](../docs/user-guide.md#templates), [Team checks](../docs/user-guide.md#team-checks), [Automations](../docs/user-guide.md#automations), [Groups](../docs/user-guide.md#groups), [Architecture → Auto team](../docs/architecture.md#auto-team) |
 | [Automations](#automations) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [User guide → Automations](../docs/user-guide.md#automations), [Architecture → Schedules](../docs/architecture.md#schedules) |
 | [Settings](#settings) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [User guide → Signing in](../docs/user-guide.md#signing-in), [Labs](../docs/user-guide.md#labs), [Lead agent](../docs/user-guide.md#lead-member), [Open agents → Model backends](../docs/open-agents.md#model-backends) |
+| [Custom ACP harnesses](#custom-acp-harnesses) | [`custom-acp.spec.ts`](specs/custom-acp.spec.ts) | 4 | [User guide → Custom ACP harnesses](../docs/user-guide.md#custom-acp-harnesses), [Open agents → Custom ACP harnesses](../docs/open-agents.md#custom-acp-harnesses) |
 | [Local Ollama](#local-ollama) | [`ollama.spec.ts`](specs/ollama.spec.ts) | 2 | [User guide → Model connections](../docs/user-guide.md#model-connections), [Open agents → Model backends](../docs/open-agents.md#model-backends) |
 | [Settings' search](#settings-search) | [`settings-search.spec.ts`](specs/settings-search.spec.ts) | 4 | [User guide → Searching Settings](../docs/user-guide.md#searching-settings) |
 | [Installing a CLI](#installing-a-cli) | [`install.spec.ts`](specs/install.spec.ts) | 5 | [User guide → Installing a CLI from Settings](../docs/user-guide.md#installing-a-cli-from-settings), [Architecture → Installing a CLI from Settings](../docs/architecture.md#installing-a-cli-from-settings) |
@@ -890,6 +891,17 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | The language can be switched, and the choice is kept | — | Visiting **Teams** first shows **Three-way debate**; under **Appearance**, 繁體中文 changes the page immediately (switching to **團隊** without reload refreshes built-in templates to **三方辯論**) and a reload keeps it: the categories read 成員, 團隊, 工具, 通知, 外觀, 進階, and **Model connections** (`#/settings/backends`) is titled 模型連線, with the provider keys and custom endpoints labeled in Chinese; English changes it all back (and **Teams** refreshes back to **Three-way debate** without reload). |
 | Another CLI can be the lead agent | Codex as lead agent | The New chat page names it, the team card says "Lead member: Codex", and the lead agent's prompt went to Codex. |
 | A CLI that is not signed in shows as signed out, and its reply says why | each with a sign-in | `E2E_FAKE_SIGNED_OUT=<cli>`: its health dot and card say **Not signed in** (without the CLI's own words), with a **Sign in** button, while another CLI stays signed in; its reply carries the CLI's error. |
+
+## Custom ACP harnesses
+
+[`custom-acp.spec.ts`](specs/custom-acp.spec.ts): **Settings → Members → Custom ACP harnesses** (`#/settings/custom-acp`), using offline Node ACP stand-in scripts launched directly via `process.execPath`.
+
+| Scenario | CLI | What is checked |
+| --- | --- | --- |
+| Blocks an incompatible CLI with reasons, fix suggestions, no Add button, and a one-click email report | custom ACP | A CLI that pollutes stdout with non-JSON banners fails `jsonrpc-stdio`, shows its reason and fix suggestion, omits the Add button, and one-click email / Gmail / Copy actions include the structured diagnostic report. |
+| Warns on design/safety deviations, requires acknowledgement, adds the harness, and chats with it | custom ACP | A minimal ACP CLI triggers design/safety warnings, keeps **Add anyway** disabled until acknowledged, saves into the connected list with expandable warnings, and streams a real chat reply as an `acp:<slug>` member. |
+| Edits and removes a connected custom ACP harness with confirmation dialog | custom ACP | Renaming a saved harness without changing its command saves cleanly; removing asks via the confirmation dialog and clears the list. |
+| Responsive layout has zero horizontal overflow across 320px, 390px, 768px, and 1280px viewports | custom ACP | Verifies zero horizontal overflow across 1280px, 768px, 390px and 320px, ≥ 44px touch targets on narrow viewports, plus dark theme and Traditional Chinese localization. |
 
 ## Local Ollama
 

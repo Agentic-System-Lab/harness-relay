@@ -3,7 +3,7 @@ import {
   MAX_CWDS,
   PERMISSION_ORDER,
   PROVIDERS,
-  PROVIDER_LABEL,
+  providerLabel,
   accountUsable,
   agentLimitsFor,
   catalogFor,
@@ -786,7 +786,7 @@ export function historyForLead(messages: ChatMessage[]): string {
             : m.taskWake && !('byUser' in m.taskWake)
               ? 'Harness Relay (project message)'
               : 'User'
-        : `@${m.agentName ?? 'agent'}${m.provider ? ` (${PROVIDER_LABEL[m.provider] ?? m.provider})` : ''}`;
+        : `@${m.agentName ?? 'agent'}${m.provider ? ` (${providerLabel(m.provider)})` : ''}`;
     lines.push(`[${who}]: ${shorten(text, HISTORY_MESSAGE_CHARS)}`);
   }
   const kept: string[] = [];
@@ -913,7 +913,7 @@ function leadRoleGuidesForPrompt(ctx: PlannerContext, permission: Permission): s
 function agentsForLead(ctx: PlannerContext, guided: boolean, convPermission?: Permission): string {
   return visibleProvidersForLead(ctx, convPermission)
     .map(({ provider: p, account, catalog: c, defaultAllowed }) => {
-      const lines = [`- ${p} (${PROVIDER_LABEL[p]})`];
+      const lines = [`- ${p} (${providerLabel(p)})`];
       if (convPermission === 'full' && ctx.refusedBelowFullAccess?.includes(p)) {
         lines.push('  Requires full access on this computer (cannot run with a narrower read-only or edit member permission).');
       }
@@ -1342,98 +1342,126 @@ export const strictObject = (properties: Record<string, unknown>, description?: 
 const PERMISSIONS: Permission[] = [...PERMISSION_ORDER];
 const MODE_SCHEMA = { type: 'string', enum: MODES };
 
+/** All providers a structured output schema allows: the built-in CLIs plus any extra (custom ACP) providers. */
+function providerEnum(extra?: readonly Provider[]): Provider[] {
+  const out: Provider[] = [...PROVIDERS];
+  if (extra) {
+    for (const p of extra) if (!out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
 /** A member of a new or adapted team, as TEAM_FIELDS has it. */
-const PLAN_MEMBER_SCHEMA = strictObject({
-  name: { type: 'string', description: 'Letters, digits, _ or - only, unique' },
-  provider: { type: 'string', enum: PROVIDERS },
-  role: { type: 'string' },
-  model: orNull('string', "null for its coding agent's default"),
-  effort: orNull('string', "null for its coding agent's default"),
-  permission: {
-    anyOf: [{ type: 'string', enum: PERMISSIONS }, { type: 'null' }],
-    description: 'null to inherit the conversation permission; or a stricter level (e.g. "read-only") to cap this member',
-  },
-  tools: {
-    anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'null' }],
-    description: 'null unless attaching on-demand tool library items by exact name (e.g. "skill:root-cause-debug", "mcp:context7")',
-  },
-});
+const planMemberSchema = (providers: readonly Provider[]) =>
+  strictObject({
+    name: { type: 'string', description: 'Letters, digits, _ or - only, unique' },
+    provider: { type: 'string', enum: [...providers] },
+    role: { type: 'string' },
+    model: orNull('string', "null for its coding agent's default"),
+    effort: orNull('string', "null for its coding agent's default"),
+    permission: {
+      anyOf: [{ type: 'string', enum: PERMISSIONS }, { type: 'null' }],
+      description: 'null to inherit the conversation permission; or a stricter level (e.g. "read-only") to cap this member',
+    },
+    tools: {
+      anyOf: [{ type: 'array', items: { type: 'string' } }, { type: 'null' }],
+      description: 'null unless attaching on-demand tool library items by exact name (e.g. "skill:root-cause-debug", "mcp:context7")',
+    },
+  });
 
 /** The team design (`buildPlannerPrompt()`, `decidePlan()`): one object for every choice, the others' fields null. */
-export const PLAN_SCHEMA: OutputSchema = strictObject({
-  choice: { type: 'string', enum: ['keep', 'template', 'adapted', 'custom'] },
-  templateId: orNull('string', 'For "template": the template\'s id'),
-  baseTemplateId: orNull('string', 'For "adapted": the id of the template it starts from'),
-  name: orNull('string', 'For "adapted" and "custom": a short team name'),
-  description: orNull('string', 'For "adapted" and "custom": one line'),
-  mode: { anyOf: [MODE_SCHEMA, { type: 'null' }] },
-  rounds: orNull('integer', '1-5'),
-  maxHops: orNull('integer', '1-30'),
-  agents: {
-    anyOf: [{ type: 'array', items: PLAN_MEMBER_SCHEMA }, { type: 'null' }],
-    description: 'For "adapted" and "custom": the whole team',
-  },
-  skills: {
-    anyOf: [
-      { type: 'array', items: strictObject({ skill: { type: 'string' }, member: { type: 'string', description: "The member's name" } }) },
-      { type: 'null' },
-    ],
-    description: 'Only when the user picked skills: which member uses each',
-  },
-  attachTools: {
-    anyOf: [
-      {
-        type: 'array',
-        items: strictObject({
-          tool: { type: 'string', description: 'Exact on-demand library item name (e.g. "skill:contract-redline", "mcp:context7")' },
-          members: { type: 'array', items: { type: 'string' }, description: 'Planned member names that need this tool' },
-        }),
-      },
-      { type: 'null' },
-    ],
-    description: 'Optional: attach already-installed on-demand tool library items to planned members',
-  },
-  recommendedTools: {
-    anyOf: [
-      {
-        type: 'array',
-        items: strictObject({
-          id: { type: 'string', description: 'Exact catalog recommendation id from the available recommendations list' },
-          members: { type: 'array', items: { type: 'string' }, description: 'Planned member names that would use this tool' },
-          reason: { type: 'string', description: 'One short sentence explaining why this tool helps this task' },
-        }),
-      },
-      { type: 'null' },
-    ],
-    description:
-      'Optional: suggest up to 3 unapplied curated tools for this task (applied on demand on confirm or automatically on autoConfirm)',
-  },
-  reason: { type: 'string' },
-});
+function buildPlanSchema(providers: readonly Provider[]): OutputSchema {
+  return strictObject({
+    choice: { type: 'string', enum: ['keep', 'template', 'adapted', 'custom'] },
+    templateId: orNull('string', 'For "template": the template\'s id'),
+    baseTemplateId: orNull('string', 'For "adapted": the id of the template it starts from'),
+    name: orNull('string', 'For "adapted" and "custom": a short team name'),
+    description: orNull('string', 'For "adapted" and "custom": one line'),
+    mode: { anyOf: [MODE_SCHEMA, { type: 'null' }] },
+    rounds: orNull('integer', '1-5'),
+    maxHops: orNull('integer', '1-30'),
+    agents: {
+      anyOf: [{ type: 'array', items: planMemberSchema(providers) }, { type: 'null' }],
+      description: 'For "adapted" and "custom": the whole team',
+    },
+    skills: {
+      anyOf: [
+        { type: 'array', items: strictObject({ skill: { type: 'string' }, member: { type: 'string', description: "The member's name" } }) },
+        { type: 'null' },
+      ],
+      description: 'Only when the user picked skills: which member uses each',
+    },
+    attachTools: {
+      anyOf: [
+        {
+          type: 'array',
+          items: strictObject({
+            tool: { type: 'string', description: 'Exact on-demand library item name (e.g. "skill:contract-redline", "mcp:context7")' },
+            members: { type: 'array', items: { type: 'string' }, description: 'Planned member names that need this tool' },
+          }),
+        },
+        { type: 'null' },
+      ],
+      description: 'Optional: attach already-installed on-demand tool library items to planned members',
+    },
+    recommendedTools: {
+      anyOf: [
+        {
+          type: 'array',
+          items: strictObject({
+            id: { type: 'string', description: 'Exact catalog recommendation id from the available recommendations list' },
+            members: { type: 'array', items: { type: 'string' }, description: 'Planned member names that would use this tool' },
+            reason: { type: 'string', description: 'One short sentence explaining why this tool helps this task' },
+          }),
+        },
+        { type: 'null' },
+      ],
+      description:
+        'Optional: suggest up to 3 unapplied curated tools for this task (applied on demand on confirm or automatically on autoConfirm)',
+    },
+    reason: { type: 'string' },
+  });
+}
+
+export const PLAN_SCHEMA: OutputSchema = buildPlanSchema(PROVIDERS);
+
+export function planSchema(providers?: readonly Provider[]): OutputSchema {
+  const all = providerEnum(providers);
+  return all.length === PROVIDERS.length ? PLAN_SCHEMA : buildPlanSchema(all);
+}
 
 /** The changed team (`buildRevisePrompt()`, `decideRevision()`): null for what a member keeps. */
-export const REVISION_SCHEMA: OutputSchema = strictObject({
-  mode: MODE_SCHEMA,
-  rounds: { type: 'integer', description: '1-5' },
-  maxHops: { type: 'integer', description: '1-30' },
-  agents: {
-    type: 'array',
-    description: 'Every member, in speaking order',
-    items: strictObject({
-      name: { type: 'string' },
-      provider: { type: 'string', enum: PROVIDERS },
-      role: orNull('string', 'Only for a new member or a role you rewrite; null keeps it'),
-      model: orNull('string', 'null keeps what it has; "" for its coding agent\'s default'),
-      effort: orNull('string', 'null keeps what it has; "" for its coding agent\'s default'),
-      permission: {
-        anyOf: [{ type: 'string', enum: [...PERMISSIONS, ''] }, { type: 'null' }],
-        description: 'null keeps what it has; "" or the conversation permission clears a cap; a stricter level caps this member',
-      },
-      was: orNull('string', 'Its current name: only for a member you renamed or moved to another coding agent'),
-    }),
-  },
-  reason: { type: 'string' },
-});
+function buildRevisionSchema(providers: readonly Provider[]): OutputSchema {
+  return strictObject({
+    mode: MODE_SCHEMA,
+    rounds: { type: 'integer', description: '1-5' },
+    maxHops: { type: 'integer', description: '1-30' },
+    agents: {
+      type: 'array',
+      description: 'Every member, in speaking order',
+      items: strictObject({
+        name: { type: 'string' },
+        provider: { type: 'string', enum: [...providers] },
+        role: orNull('string', 'Only for a new member or a role you rewrite; null keeps it'),
+        model: orNull('string', 'null keeps what it has; "" for its coding agent\'s default'),
+        effort: orNull('string', 'null keeps what it has; "" for its coding agent\'s default'),
+        permission: {
+          anyOf: [{ type: 'string', enum: [...PERMISSIONS, ''] }, { type: 'null' }],
+          description: 'null keeps what it has; "" or the conversation permission clears a cap; a stricter level caps this member',
+        },
+        was: orNull('string', 'Its current name: only for a member you renamed or moved to another coding agent'),
+      }),
+    },
+    reason: { type: 'string' },
+  });
+}
+
+export const REVISION_SCHEMA: OutputSchema = buildRevisionSchema(PROVIDERS);
+
+export function revisionSchema(providers?: readonly Provider[]): OutputSchema {
+  const all = providerEnum(providers);
+  return all.length === PROVIDERS.length ? REVISION_SCHEMA : buildRevisionSchema(all);
+}
 
 /** `v` with its null properties left out, all the way down (and null items of arrays). */
 export function withoutNulls(v: unknown): unknown {
@@ -1480,7 +1508,7 @@ function fitAssignment(
   const staffing = ctx.staffing!;
   const endpoint = privateEndpoint(provider, effective, staffing);
   if (endpoint && staffing.backends?.deletedEndpoints.includes(endpoint)) {
-    throw new PlanUnavailableError(t().endpointDeleted(PROVIDER_LABEL[provider], endpoint, effective!));
+    throw new PlanUnavailableError(t().endpointDeleted(providerLabel(provider), endpoint, effective!));
   }
 
   const providers = [...new Set([provider, lead.provider, ...ctx.available])];

@@ -3,7 +3,7 @@ import {
   LEAD_SKILL_AGENT_ID,
   MEMORY_BASES,
   MEMORY_LIMITS,
-  PROVIDER_LABEL,
+  providerLabel,
   cwdsOf,
   resolveRunEffort,
   type AgentConfig,
@@ -22,7 +22,7 @@ import {
   type Provider,
 } from '../shared/types';
 import { memoryNeedsReview, pinnedFor, recallFor, type MemoryOp } from '../shared/memory';
-import { runners } from './agents';
+import { AgentRunError, runnerFor } from './agents';
 import { stateKeys } from './agents/types';
 import { CONFIG } from './config';
 import { HttpError } from './errors';
@@ -486,7 +486,9 @@ export class LongTermMemory {
     const effort = this.hooks.effortFor
       ? await this.hooks.effortFor(lead.provider, model, lead.effort, lead.account)
       : resolveRunEffort(undefined, model, lead.effort, this.settings.defaultEffort(lead.provider, lead.account), lead.provider);
-    await runners[lead.provider].run({
+    const runner = runnerFor(lead.provider, this.settings.customAcp);
+    if (!runner) throw new AgentRunError(t().unknownProvider(lead.provider));
+    await runner.run({
       bin: this.settings.bin(lead.provider),
       env: this.settings.env(lead.provider, lead.account),
       backends: this.settings.backendsFor(lead.provider),
@@ -588,7 +590,7 @@ export function buildTidyPrompt(
   const lines = notes.map((n) => {
     const pin = n.pinned === 'user' ? ' · pinned by the user' : n.pinned === 'lead' ? ' · pinned' : '';
     const used = n.usedAt ? ` · last given to an agent ${new Date(n.usedAt).toISOString().slice(0, 10)}` : '';
-    const by = n.author.kind === 'agent' ? ` (${PROVIDER_LABEL[n.author.provider]})` : '';
+    const by = n.author.kind === 'agent' ? ` (${providerLabel(n.author.provider)})` : '';
     return dataBody(memoryLine(n) + `${by}${pin}${used}`, TIDY_TAGS);
   });
   const record = sources.length

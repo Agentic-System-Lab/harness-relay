@@ -14,7 +14,7 @@ import {
 import { createPortal, flushSync } from 'react-dom';
 import {
   LEAD_SKILL_AGENT_ID,
-  PROVIDER_LABEL,
+  providerLabel,
   TASK_LIMITS,
   isFolderAttachment,
   isInlineImage,
@@ -88,7 +88,7 @@ import {
 } from '../chat';
 import { fallbackExplanation, mentionWarning, messageText, planChecksMentions, planHeadline, planWording, speaker } from '../copy';
 import { useI18n, useT } from '../i18n';
-import { PROVIDER_COLOR, formatBytes, formatDuration, formatTokens, initials, leadLabel } from '../util';
+import { providerColor, formatBytes, formatDuration, formatTokens, initials, leadLabel } from '../util';
 import { ChangesCard, type ApplyState } from './ChangesCard';
 import { StepsCard } from './StepsCard';
 import { RelayUiCard, StreamingUiCard } from './RelayUi';
@@ -1572,11 +1572,11 @@ function PlanCard({
               : normalizeAutoTeamMemberPermission(permission, a.permission)
             : a.permission;
           return (
-            <li key={a.id} style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}>
+            <li key={a.id} style={{ ['--accent' as string]: providerColor(a.provider) }}>
               <div className="plan-member-head">
                 <span className="avatar sm">{initials(a.name)}</span>
                 <strong>@{a.name}</strong>
-                <span className="provider-tag">{PROVIDER_LABEL[a.provider] ?? a.provider}</span>
+                <span className="provider-tag">{providerLabel(a.provider)}</span>
                 {cap && (
                   <span className="round-tag plan-perm" title={t.permissions[cap].hint}>
                     {t.permissions[cap].label}
@@ -2718,13 +2718,13 @@ function AgentMessage({
       ref={root}
       className={`msg-agent ${msg.passed ? 'passed' : ''}${folds ? ' focus-folded' : ''}`}
       id={replyElementId(msg.id)}
-      style={{ ['--accent' as string]: PROVIDER_COLOR[provider] }}
+      style={{ ['--accent' as string]: providerColor(provider) }}
     >
       <span className="avatar">{initials(name)}</span>
       <div className="msg-body" ref={body}>
         <div className="msg-head">
           <strong>{isLead ? name : `@${name}`}</strong>
-          <span className="provider-tag">{PROVIDER_LABEL[provider] ?? provider}</span>
+          <span className="provider-tag">{providerLabel(provider)}</span>
           {m?.round && showRound && <span className="round-tag">{t.message.round(m.round)}</span>}
           {live && <span className="live-tag">{t.message.live}</span>}
           {msg.asked && !waitingAnswer && <span className="round-tag">{t.message.askedTag}</span>}

@@ -43,7 +43,7 @@
  */
 import { resolve } from 'node:path';
 import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
-import { PROVIDERS, type Provider } from '../src/shared/types';
+import { PROVIDERS, type BuiltinProvider as Provider } from '../src/shared/types';
 import { USAGE, parseArgs } from './cli-check/args';
 import { cuaLine, cuaRow, keepCuaIssue } from './cli-check/cua';
 import { keepOllamaIssue, ollamaLine, ollamaRow } from './cli-check/ollama';

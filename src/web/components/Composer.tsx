@@ -5,7 +5,7 @@ import { addressedFollowUp, asksTeam, inferFollowUp, type FollowUpSource } from 
 import { mentionsInMarkdown } from '../../shared/mentions';
 import {
   LEAD_SKILL_AGENT_ID,
-  PROVIDER_LABEL,
+  providerLabel,
   type AgentConfig,
   type SkillMenu,
   type SkillMenuGroup,
@@ -14,7 +14,7 @@ import {
 import type { AttachmentUpload } from '../api';
 import { enterSends, isTouchScreen, restoredText } from '../chat';
 import { useT } from '../i18n';
-import { PROVIDER_COLOR, initials } from '../util';
+import { providerColor, initials } from '../util';
 import { insertTranscript } from '../voice';
 import { skillRequests, skillsAllowed, targetGroups, type SkillPick } from '../skills';
 import { SkillLine, useSkillMenu } from './SkillMenu';
@@ -448,11 +448,11 @@ export function Composer({
                 e.preventDefault();
                 insertMention(a);
               }}
-              style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}
+              style={{ ['--accent' as string]: providerColor(a.provider) }}
             >
               <span className="avatar sm">{initials(a.name)}</span>
               <strong>@{a.name}</strong>
-              <span className="muted small">{PROVIDER_LABEL[a.provider]}</span>
+              <span className="muted small">{providerLabel(a.provider)}</span>
               <span className="muted small ellipsis">{a.role.split('\n')[0]}</span>
             </li>
           ))}

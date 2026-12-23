@@ -11,7 +11,7 @@
  */
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Provider } from '../../src/shared/types';
+import type { BuiltinProvider as Provider } from '../../src/shared/types';
 import { type DemoLang } from './common';
 import {
   DryStop,

@@ -3,7 +3,15 @@
 // #/task/<group id> (a project's page; #/task/<group id>/<section> opens it at a section), #/settings, #/settings/<section>, and #/settings/apps/<item> or
 // #/settings/tools/<item> for one row of Apps and tools.
 
-import { OPEN_PROVIDERS, PROVIDERS, isOpenProvider, type Provider } from '../shared/types';
+import {
+  OPEN_PROVIDERS,
+  PROVIDERS,
+  isBuiltinProvider,
+  isCustomAcpProvider,
+  isOpenProvider,
+  type BuiltinProvider,
+  type Provider,
+} from '../shared/types';
 import { prefersReducedMotion, scrollInContainer } from './scroll';
 
 /** `section`: the card of the settings page to scroll to; `item`: the row of Apps and tools in it, opened. */
@@ -47,7 +55,7 @@ export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
  * model connections come after the members: the open agents run on them, the others on their endpoints too.
  */
 export const CATEGORY_SECTIONS = {
-  members: ['members', 'overview', 'lead', ...PROVIDERS.filter((p) => !isOpenProvider(p)), ...OPEN_PROVIDERS, 'backends'],
+  members: ['members', 'overview', 'lead', ...PROVIDERS.filter((p) => !isOpenProvider(p)), ...OPEN_PROVIDERS, 'custom-acp', 'backends'],
   teams: ['teams', 'templates'],
   apps: ['apps', 'tools'],
   notifications: ['notifications', 'home-screen'],
@@ -110,8 +118,8 @@ export const OAUTH_SETTINGS = 'oauth-client-settings';
 /** The curated scenario tool kits section at the top of Apps: its element id. */
 export const RECOMMENDED_TOOLS_ANCHOR = 'recommended-tools';
 
-/** Whether a settings card is an agent's (one per CLI). */
-export const isAgentSection = (section: SettingsSection): section is Provider => (PROVIDERS as readonly string[]).includes(section);
+/** Whether a settings card is an agent's (one per built-in CLI). */
+export const isAgentSection = (section: SettingsSection): section is BuiltinProvider => (PROVIDERS as readonly string[]).includes(section);
 
 export function routeFromHash(hash: string): Route {
   const h = hash.replace(/^#\/?/, '');
@@ -179,8 +187,9 @@ export function hashFor(r: Route): string {
   return '#/';
 }
 
-/** The link to a card of the settings page. */
-export const settingsHref = (section: SettingsSection | Provider) => hashFor({ page: 'settings', section });
+/** The link to a card of the settings page (custom ACP providers route to the Custom ACP card). */
+export const settingsHref = (section: SettingsSection | Provider) =>
+  hashFor({ page: 'settings', section: isCustomAcpProvider(section) ? 'custom-acp' : (section as SettingsSection) });
 
 /** The link to a row of Apps and tools, which opens it. */
 export const itemHref = (item: SettingsItem) => hashFor({ page: 'settings', section: itemTab(item), item });

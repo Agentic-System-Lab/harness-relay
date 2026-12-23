@@ -52,7 +52,7 @@
 
 ## 功能
 
-- **十一個 coding agent，同一個本機工作區**：直接使用你已安裝的 CLI，保有它們各自的工具、session 與登入；開源 agent 則用你的 API key 或你自己的 OpenAI 相容伺服器執行；在同一個客製化團隊裡任意混搭。（[登入](docs/user-guide.zh-TW.md#2-分別登入各個-agent設定)、[模型來源](docs/user-guide.zh-TW.md#模型連線)）
+- **十一個 coding agent 與你自己的 ACP harness，同一個本機工作區**：直接使用你已安裝的 CLI，保有它們各自的工具、session 與登入；開源 agent 用你的 API key 或你自己的 OpenAI 相容伺服器執行；任何支援 ACP 的 stdio CLI 也能在設定頁通過自動化相容性與安全性檢查後接入（缺少必備能力時阻擋並列出原因、修改建議與一鍵寄信回報；符合 ACP 但偏離設計處則以警告說明且仍可新增），在同一個客製化團隊裡任意混搭。（[登入](docs/user-guide.zh-TW.md#2-分別登入各個-agent設定)、[模型來源](docs/user-guide.zh-TW.md#模型連線)、[自訂 ACP harness](docs/user-guide.zh-TW.md#自訂-acp-harness)）
 - **每個問題都有自己的團隊**：首席 agent 從你的範本挑選或設計團隊（角色、模型、推理強度、發言順序），團隊會直接開始回答，你也可以要求先等你確認；開啟審閱時，團隊回答完它會審閱回覆，標出需要你注意的地方。（[自動組隊](docs/user-guide.zh-TW.md#自動組隊)、[範本](docs/user-guide.zh-TW.md#範本)、[首席 agent 審閱](docs/user-guide.zh-TW.md#首席成員審閱)）
 - **先看結果**：重點閱讀把每則完成的回覆收合到結論，並在一輪結束後整理出需要你處理的事、首席審閱的摘要（審閱卡片就在它下面）與每位成員的第一句話；回到對話時也會告訴你離開後新增了什麼。（[重點閱讀](docs/user-guide.zh-TW.md#重點閱讀)）
 - **agent 之間互相溝通**：圓桌、平行或接力三種模式，也能用 `@` 指定成員。（[對話規則](docs/user-guide.zh-TW.md#對話規則)）

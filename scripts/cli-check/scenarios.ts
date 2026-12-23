@@ -26,7 +26,7 @@ import {
   type SubModelCli,
   type CheckHook,
   type Permission,
-  type Provider,
+  type BuiltinProvider as Provider,
 } from '../../src/shared/types';
 import { claudeProjectSetup } from '../../src/server/agents/claude';
 import type { AgentEvent, ApprovalRequest, RunOptions, RunResult } from '../../src/server/agents/types';

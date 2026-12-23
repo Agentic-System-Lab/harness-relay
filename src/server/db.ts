@@ -1111,6 +1111,21 @@ const MIGRATIONS: string[] = [
   ALTER TABLE task_messages ADD COLUMN reply_resolved_at INTEGER;
   CREATE INDEX IF NOT EXISTS task_messages_open_reply ON task_messages(group_id, from_conversation_id, to_conversation_id)
     WHERE expect_reply = 1 AND reply_resolved_at IS NULL;`,
+  // 88: user-connected custom ACP-compatible harnesses (`custom_acp_harnesses`), persisted only after
+  //     passing server-side automated ACP compatibility checks (`src/server/customAcpProbe.ts`).
+  `CREATE TABLE IF NOT EXISTS custom_acp_harnesses (
+    id                    TEXT PRIMARY KEY,
+    name                  TEXT NOT NULL,
+    bin                   TEXT NOT NULL,
+    args_json             TEXT NOT NULL DEFAULT '[]',
+    auth_mode             TEXT NOT NULL DEFAULT 'own',
+    default_model         TEXT NOT NULL DEFAULT '',
+    default_effort        TEXT NOT NULL DEFAULT '',
+    probe_json            TEXT NOT NULL,
+    warnings_acknowledged INTEGER NOT NULL DEFAULT 0,
+    created_at            INTEGER NOT NULL,
+    updated_at            INTEGER NOT NULL
+  );`,
 ];
 
 /**

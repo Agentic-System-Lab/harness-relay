@@ -5,7 +5,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { removeTree } from '../src/server/fsRemove';
 import { stuck } from './timeouts';
 import { CHECKED_VERSIONS, MIN_VERSIONS, tooOldFor, versionBefore } from '../src/shared/cliVersions';
-import { PROVIDER_LABEL, PROVIDERS, isOpenProvider, type Provider } from '../src/shared/types';
+import { PROVIDER_LABEL, PROVIDERS, isOpenProvider, type BuiltinProvider as Provider } from '../src/shared/types';
 
 const root = mkdtempSync(join(tmpdir(), 'relay-cli-version-'));
 process.env.RELAY_DATA_DIR = join(root, 'data');

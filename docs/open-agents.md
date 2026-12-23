@@ -385,3 +385,12 @@ Adapter: `src/server/agents/pi.ts`, with its gate extension `src/server/agents/p
 **Plan.** Pi has no to-do tool of its own, so the gate registers one, `update_plan` (`PI_PLAN_TOOL`; its parameters a plain JSON Schema, which Pi checks whatever built it): the whole list each time, each step `pending`, `in_progress` or `completed`. It only answers ("Plan updated."), so it is never asked about, and read-only's `--tools` names it. Its calls become the reply's plan (`piPlanEntries()`), never tool rows.
 
 **Limitations.** HTTP MCP servers not tried live; `find` needs fd and `grep` ripgrep; skills of Pi's own are never loaded (only the tool library's, through the briefing); instruction files can only be left out all together; the gate file must be shipped beside `pi.ts` (a bundled server needs it copied).
+
+## Custom ACP harnesses
+
+Besides the five built-in open agents above, users can connect any ACP-compatible stdio CLI from **Settings → Members → Custom ACP harnesses** (`acp:<slug>`, implemented in `src/server/customAcpProbe.ts`, `src/server/customAcpStore.ts`, `src/server/agents/customAcp.ts`, and `src/shared/customAcp.ts`).
+
+- **Automated compatibility & safety probe (`POST /api/custom-acp/probe`).** Before a harness can be saved, Harness Relay runs an offline probe (`initialize` with `fs: false, terminal: false`, `session/new`, stdin EOF shutdown, plus a read-only OS sandbox `initialize` probe on macOS/Linux):
+  - **Blockers (admission refused, HTTP 422):** `binary-found`, `jsonrpc-stdio`, `acp-initialize`, `acp-session-new`, `acp-no-host-fs-terminal`. Each lists the reason, concrete fix suggestions, and a one-click email report button.
+  - **Warnings (admitted with explicit acknowledgement):** `safety-sandbox`, `safety-permission-modes`, `safety-own-credentials`, `safety-host-callback-attempted`, `design-no-session-resume`, `design-no-model-selection`, `design-no-mcp-http`, `design-no-image-input`, `design-unclean-exit`.
+- **Server-enforced admission & Bend verification.** `POST /api/custom-acp` and `PUT /api/custom-acp/:id` never trust client-supplied verdicts: they consume a server-issued `probeId` bound to `(bin, args, authMode)` or re-run the probe on the server. Below full access, custom ACP harnesses always run inside Harness Relay's own OS sandbox (fail-closed), refuse host `fs/*` / `terminal/*` callbacks (`-32601`), and select only `allow_once` / `reject_once`. All admission and runtime safety invariants are formally verified in `bend/custom_acp.bend`.

@@ -26,6 +26,11 @@ import type {
   BudgetLimit,
   BudgetStatus,
   BudgetUsage,
+  CustomAcpCreateRequest,
+  CustomAcpHarnessView,
+  CustomAcpProbeRequest,
+  CustomAcpProbeResponse,
+  CustomAcpUpdateRequest,
   ModelBackendsView,
   OllamaStatusView,
   DecisionPresetId,
@@ -1291,6 +1296,14 @@ export const api = {
   disconnectOllamaModel: (model: string) =>
     request<{ ollama: OllamaStatusView; backends: ModelBackendsView }>('DELETE', '/api/backends/ollama/models', { model }),
   cancelOllama: () => request<OllamaStatusView>('POST', '/api/backends/ollama/cancel', {}),
+  // Settings → Members → Custom ACP harnesses
+  customAcpList: () => request<{ harnesses: CustomAcpHarnessView[] }>('GET', '/api/custom-acp'),
+  customAcpProbe: (b: CustomAcpProbeRequest) => request<CustomAcpProbeResponse>('POST', '/api/custom-acp/probe', b),
+  customAcpCreate: (b: CustomAcpCreateRequest) =>
+    request<{ harness: CustomAcpHarnessView; harnesses: CustomAcpHarnessView[] }>('POST', '/api/custom-acp', b),
+  customAcpUpdate: (id: string, b: CustomAcpUpdateRequest) =>
+    request<{ harness: CustomAcpHarnessView; harnesses: CustomAcpHarnessView[] }>('PUT', `/api/custom-acp/${encodeURIComponent(id)}`, b),
+  customAcpDelete: (id: string) => request<{ harnesses: CustomAcpHarnessView[] }>('DELETE', `/api/custom-acp/${encodeURIComponent(id)}`),
   // The options as booleans: the server merges the patch into the default, so `false` turns one off.
   updateCheckDefaults: (patch: Omit<CheckList, 'fromDefault' | 'previewApp' | 'autoFix'> & { previewApp?: boolean; autoFix?: boolean }) =>
     request<CheckList>('PATCH', '/api/settings/checks-default', patch),

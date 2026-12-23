@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PROVIDER_LABEL, type DesktopWslStatus, type SandboxNeedView, type SandboxSetupView } from '../../shared/types';
+import { providerLabel, type DesktopWslStatus, type SandboxNeedView, type SandboxSetupView } from '../../shared/types';
 import { api } from '../api';
 import { logTail } from '../clis';
 import { useT } from '../i18n';
@@ -25,7 +25,7 @@ function NeedItem({ need }: { need: SandboxNeedView }) {
   return (
     <li>
       <span>{what}</span>
-      <span className="muted">{s.for(usersText(need.for, (p) => PROVIDER_LABEL[p], s.open, s.sep))}</span>
+      <span className="muted">{s.for(usersText(need.for, (p) => providerLabel(p), s.open, s.sep))}</span>
       {need.blocked && <span className="muted small block">{s.blocked[need.blocked]}</span>}
     </li>
   );

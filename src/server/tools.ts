@@ -17,6 +17,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import {
+  isBuiltinProvider,
   MEMORY_SCOPES,
   PROVIDERS,
   RELAY_TOOL_GROUPS,
@@ -916,7 +917,8 @@ export class ToolLibrary {
     const skills = this.skills()
       .filter((s) => !s.problem && on(toolKey('skill', s.dir), s.providers))
       .map(({ name, description, dir, file }) => ({ name, description, dir, file }));
-    const memory = (['all', agent.provider] as const)
+    const scopes: MemoryScope[] = isBuiltinProvider(agent.provider) ? ['all', agent.provider] : ['all'];
+    const memory = scopes
       .filter((scope) => agentHasTool(agent, toolKey('memory', scope), true))
       .map((scope) => this.data.memory[scope].trim())
       .filter(Boolean)

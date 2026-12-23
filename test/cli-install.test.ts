@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
-import { PROVIDERS, type Provider } from '../src/shared/types';
+import { PROVIDERS, type BuiltinProvider as Provider } from '../src/shared/types';
 import { createApp } from '../src/server/app';
 import { beingReplaced } from '../src/server/cliReplacing';
 import {

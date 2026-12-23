@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PROVIDER_LABEL, type Conversation, type Provider } from '../../../src/shared/types';
+import { PROVIDER_LABEL, type Conversation, type BuiltinProvider as Provider } from '../../../src/shared/types';
 import { buildChapters, clock, replaceRail, type RailSpec } from '../chapters';
 import { ROOT, stamp, type DemoLang, type Timeline } from '../common';
 import { isoDuration, retimeVideoData } from '../publish';

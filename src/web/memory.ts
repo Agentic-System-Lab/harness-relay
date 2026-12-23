@@ -1,6 +1,6 @@
 // Long-term memory as Settings and a reply's card show it: pure, so it can be tested without a DOM.
 
-import { PROVIDER_LABEL, type MemoryNote, type MemoryPartNote, type MemoryState, type MemoryView } from '../shared/types';
+import { providerLabel, type MemoryNote, type MemoryPartNote, type MemoryState, type MemoryView } from '../shared/types';
 import type { Messages } from './locales/zh-TW';
 
 /** How many notes are in each state. */
@@ -50,7 +50,7 @@ export function authorText(t: Messages, n: Pick<MemoryNote, 'author'>): string {
   const a = n.author;
   if (a.kind === 'user') return t.longTerm.you;
   if (a.kind === 'lead') return t.longTerm.lead;
-  return t.longTerm.agent(a.name, PROVIDER_LABEL[a.provider]);
+  return t.longTerm.agent(a.name, providerLabel(a.provider));
 }
 
 /** The note that took this one's place (a correction the user kept, or a merge), if one did. */

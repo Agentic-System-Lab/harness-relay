@@ -3,7 +3,9 @@ import {
   NATIVE_OFF_SUPPORT,
   NATIVE_ON_SUPPORT,
   SUBAGENTS_FULL_ACCESS_ONLY,
+  isBuiltinProvider,
   nativeItemCount,
+  type BuiltinProvider,
   type NativeItemKind,
   type NativeItemsOff,
   type NativeOnPart,
@@ -19,7 +21,7 @@ export type NativeTab = 'skills' | 'mcp' | 'tools' | 'hooks' | 'agents' | 'plugi
 /**
  * The kinds each CLI lists or has a switch for. Mods appear only after Claude Code reports a list.
  */
-const TABS: Record<Provider, NativeTab[]> = {
+const TABS: Record<BuiltinProvider, NativeTab[]> = {
   claude: ['skills', 'mcp', 'tools', 'hooks', 'agents', 'plugins', 'mods', 'instructions', 'memory'],
   codex: ['skills', 'mcp', 'hooks', 'plugins', 'instructions', 'memory'],
   grok: ['skills', 'mcp', 'hooks', 'agents', 'plugins', 'instructions', 'memory'],
@@ -41,7 +43,7 @@ const TABS: Record<Provider, NativeTab[]> = {
 };
 
 /** Whether a CLI's card shows what it loads by itself (an open agent's only once its adapter asks it). */
-export const hasNativePanel = (provider: Provider): boolean => TABS[provider].length > 0;
+export const hasNativePanel = (provider: Provider): boolean => isBuiltinProvider(provider) && TABS[provider].length > 0;
 
 /** The kinds of single items each tab lists. */
 export const TAB_KINDS: Record<NativeTab, NativeItemKind[]> = {
@@ -81,16 +83,19 @@ export function tabCount(setup: NativeSetup, tab: NativeTab): number | undefined
 
 /** A CLI's tabs, with their counts once it has answered. */
 export function nativeTabs(provider: Provider, setup?: NativeSetup | null): { tab: NativeTab; count?: number }[] {
+  if (!isBuiltinProvider(provider)) return [];
   return TABS[provider]
     .filter((tab) => tab !== 'mods' || setup?.mods !== undefined)
     .map((tab) => ({ tab, ...(setup ? { count: tabCount(setup, tab) } : {}) }));
 }
 
 /** Whether a CLI can leave out all of a tab's kind at once. */
-export const canLeaveOutAll = (provider: Provider, tab: NativeTab) => tab !== 'mods' && NATIVE_OFF_SUPPORT[provider].includes(tab);
+export const canLeaveOutAll = (provider: Provider, tab: NativeTab) =>
+  isBuiltinProvider(provider) && tab !== 'mods' && NATIVE_OFF_SUPPORT[provider].includes(tab);
 
 /** Whether a CLI can leave out single items of a kind. */
-export const canPick = (provider: Provider, kind: NativeItemKind) => NATIVE_ITEM_SUPPORT[provider].includes(kind);
+export const canPick = (provider: Provider, kind: NativeItemKind) =>
+  isBuiltinProvider(provider) && NATIVE_ITEM_SUPPORT[provider].includes(kind);
 
 /** Whether a CLI can leave out single items in a tab. */
 export const canPickIn = (provider: Provider, tab: NativeTab) => TAB_KINDS[tab].some((k) => canPick(provider, k));
@@ -219,13 +224,16 @@ export function withoutPicks(items: NativeItemsOff, picks: { kind: NativeItemKin
 export const hasSubagents = (provider: Provider): boolean => provider !== 'pi';
 
 /** Whether an account of the CLI can turn its subagents off for Harness Relay's runs (`subagents` in `NATIVE_OFF_SUPPORT`). */
-export const hasSubagentSwitch = (provider: Provider): boolean => NATIVE_OFF_SUPPORT[provider].includes('subagents');
+export const hasSubagentSwitch = (provider: Provider): boolean =>
+  isBuiltinProvider(provider) && NATIVE_OFF_SUPPORT[provider].includes('subagents');
 
 /** Whether an account of the CLI can turn its workflows on for Harness Relay's runs (`NATIVE_ON_SUPPORT`). */
-export const hasWorkflowSwitch = (provider: Provider): boolean => NATIVE_ON_SUPPORT[provider].includes('workflows');
+export const hasWorkflowSwitch = (provider: Provider): boolean =>
+  isBuiltinProvider(provider) && NATIVE_ON_SUPPORT[provider].includes('workflows');
 
 /** Whether an account of the CLI can have it plan a workflow for every substantial task (Claude Code's ultracode). */
-export const hasUltracodeSwitch = (provider: Provider): boolean => NATIVE_ON_SUPPORT[provider].includes('ultracode');
+export const hasUltracodeSwitch = (provider: Provider): boolean =>
+  isBuiltinProvider(provider) && NATIVE_ON_SUPPORT[provider].includes('ultracode');
 
 /** Harness Relay turns the CLI's subagents off below full access whatever the switch says (`SUBAGENTS_FULL_ACCESS_ONLY`). */
 export const subagentsFullAccessOnly = (provider: Provider): boolean => SUBAGENTS_FULL_ACCESS_ONLY.includes(provider);

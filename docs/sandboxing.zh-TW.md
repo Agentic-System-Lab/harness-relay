@@ -2,7 +2,7 @@
 
 # 各平台的作業系統沙箱
 
-Harness Relay 啟動真正的 `claude`、`codex`、`grok`、`agy`（Antigravity）、`copilot`（GitHub Copilot）和 `muse`（Muse Code）CLI，沙箱由各 CLI 自己提供，或者沒有（Antigravity 從 `agy` 1.6.2 起在 macOS 以及支援非特權 user namespace 的 Linux 上會啟用它的終端機沙箱，其餘環境則退回無沙箱詢問模式）。五個開源 agent（OpenCode、Goose、Cline、OpenHands、Pi）自己也沒有沙箱，所以 Harness Relay 用[自己的沙箱](#harness-relay-自己的沙箱)把它們關起來（用的是同一套機制：macOS 的 Seatbelt、Linux 的 bubblewrap、網路用過濾代理）。這一頁說明 Harness Relay 目前哪些執行用了沙箱、各沙箱能在哪些平台上運作、在那裡需要什麼前提、無法啟動時會怎樣，以及它管不到哪些事。
+Harness Relay 啟動真正的 `claude`、`codex`、`grok`、`agy`（Antigravity）、`copilot`（GitHub Copilot）和 `muse`（Muse Code）CLI，沙箱由各 CLI 自己提供，或者沒有（Antigravity 從 `agy` 1.6.2 起在 macOS 以及支援非特權 user namespace 的 Linux 上會啟用它的終端機沙箱，其餘環境則退回無沙箱詢問模式）。五個開源 agent（OpenCode、Goose、Cline、OpenHands、Pi）與使用者自行連接的自訂 ACP harness（`acp:<slug>`）自己也沒有沙箱，所以 Harness Relay 用[自己的沙箱](#harness-relay-自己的沙箱)把它們關起來（用的是同一套機制：macOS 的 Seatbelt、Linux 的 bubblewrap、網路用過濾代理），在完全存取以下只要沙箱無法啟動即失敗關閉。這一頁說明 Harness Relay 目前哪些執行用了沙箱、各沙箱能在哪些平台上運作、在那裡需要什麼前提、無法啟動時會怎樣，以及它管不到哪些事。
 
 於 2026 年 11 月 10 日確認，Antigravity 於 2026 年 11 月 12 日以 `agy` 1.5.6 確認，Copilot 則於 2026 年 11 月 13 日以 `copilot` 1.0.109 確認（它的唯讀執行於 2026 年 11 月 14 日在 Linux 上以 1.0.112 再確認過），Muse Code 則於 2026 年 11 月 13 日以 `muse` 1.4.18 確認。實際試過什麼、在哪些系統上、用哪些版本，見[已測試的範圍](#已測試的範圍)：一台 Mac（macOS 26.6）與一台 NVIDIA DGX Spark（Ubuntu 24.04，aarch64）；Antigravity 與 Copilot 與 Muse Code 在這兩台與一台 Windows 11 虛擬機（arm64）上都試過，Muse Code 在那裡沒有完成它沙箱的設定。WSL2 於 2026 年 12 月 2 日在 GitHub 的 Windows runner（x64）上試過。其他內容，包括 Windows 其餘的部分與 WSL1，都來自各 CLI 自己的文件（見[資料來源](#資料來源)）。這些 CLI 變動很快，要依賴某個細節之前請再確認一次。
 

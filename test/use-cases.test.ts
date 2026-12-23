@@ -144,7 +144,7 @@ describe('the use cases', () => {
       expect(uc.slug, uc.slug).toMatch(/^[a-z]+(-[a-z]+)*$/);
       expect(uc.providers.length, uc.slug).toBeGreaterThan(0);
       expect(
-        uc.providers.every((p) => PROVIDERS.includes(p)),
+        uc.providers.every((p) => (PROVIDERS as readonly string[]).includes(p)),
         uc.slug,
       ).toBe(true);
       expect(Object.keys(uc.text['zh-TW']), uc.slug).toEqual(Object.keys(uc.text.en));

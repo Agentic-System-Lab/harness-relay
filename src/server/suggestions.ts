@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
-  PROVIDER_LABEL,
+  providerLabel,
   SUGGESTION_LIMITS,
   isSubModelCli,
   resolveRunEffort,
@@ -16,7 +16,7 @@ import {
   type SuggestionSource,
   type SuggestionsView,
 } from '../shared/types';
-import { runners } from './agents';
+import { AgentRunError, runnerFor } from './agents';
 import { stateKeys, type OutputSchema } from './agents/types';
 import { questionDir } from './cliSubModel';
 import { CONFIG } from './config';
@@ -480,7 +480,9 @@ export class Suggestions {
       const effort = this.hooks.effortFor
         ? await this.hooks.effortFor(lead.provider, model, lead.effort, lead.account)
         : resolveRunEffort(undefined, model, lead.effort, this.settings.defaultEffort(lead.provider, lead.account), lead.provider);
-      const result = await runners[lead.provider].run({
+      const runner = runnerFor(lead.provider, this.settings.customAcp);
+      if (!runner) throw new AgentRunError(t().unknownProvider(lead.provider));
+      const result = await runner.run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
@@ -671,7 +673,7 @@ export function buildSuggestPrompt(input: {
     ? `\n\nAnd in their own sessions with coding-agent CLIs outside Harness Relay (only what they typed):\n<outside>\n${outside
         .map(
           (o, i) =>
-            `<session id="o${i + 1}" cli="${PROVIDER_LABEL[o.cli]}"${o.project ? ` project="${dataAttr(o.project)}"` : ''} updated="${day(o.at)}">\n${o.prompts
+            `<session id="o${i + 1}" cli="${providerLabel(o.cli)}"${o.project ? ` project="${dataAttr(o.project)}"` : ''} updated="${day(o.at)}">\n${o.prompts
               .map((p) => `<prompt>${body(p)}</prompt>`)
               .join('\n')}\n</session>`,
         )

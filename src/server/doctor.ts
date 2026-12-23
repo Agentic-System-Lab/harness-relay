@@ -3,7 +3,8 @@ import {
   NATIVE_ITEM_SUPPORT,
   NATIVE_OFF_SUPPORT,
   NATIVE_ON_SUPPORT,
-  PROVIDER_LABEL,
+  isBuiltinProvider,
+  providerLabel,
   type NativeItemsOff,
   type NativeOnPart,
   type NativePart,
@@ -71,13 +72,13 @@ const loaded = <T extends { leftOut?: boolean; enabled?: boolean }>(items: reado
 export const settingsLink = (p: Provider): string => `#/settings/${p}`;
 
 function cliReport(c: DoctorCli): string {
-  const label = PROVIDER_LABEL[c.provider];
+  const label = providerLabel(c.provider);
   const lines: string[] = [];
   const who = c.members.length ? `; members on it here: ${c.members.map((m) => `@${m}`).join(', ')}` : '';
   lines.push(`## ${label}, account ${JSON.stringify(c.accountLabel)}${who}`);
   lines.push(`Settings: [${label}](${settingsLink(c.provider)}) → the account → "What it loads by itself".`);
-  const parts = NATIVE_OFF_SUPPORT[c.provider];
-  const items = NATIVE_ITEM_SUPPORT[c.provider];
+  const parts = isBuiltinProvider(c.provider) ? NATIVE_OFF_SUPPORT[c.provider] : [];
+  const items = isBuiltinProvider(c.provider) ? NATIVE_ITEM_SUPPORT[c.provider] : [];
   lines.push(
     parts.length
       ? `Harness Relay can leave out of its runs, as a whole: ${parts.join(', ')}${items.length ? `; one by one: ${items.join(', ')}` : ''}.`
@@ -87,7 +88,8 @@ function cliReport(c: DoctorCli): string {
   const singles = Object.entries(c.nativeItems).filter(([, ids]) => ids?.length);
   if (singles.length) lines.push(`Left out already, one by one: ${singles.map(([kind, ids]) => `${kind} (${ids!.length})`).join(', ')}.`);
   if (c.nativeOn.length) lines.push(`Turned on for its runs (each adds to a turn's work): ${c.nativeOn.join(', ')}.`);
-  if (NATIVE_ON_SUPPORT[c.provider].length && !c.nativeOn.length) lines.push(`Workflows: off (as by default).`);
+  if (isBuiltinProvider(c.provider) && NATIVE_ON_SUPPORT[c.provider].length && !c.nativeOn.length)
+    lines.push(`Workflows: off (as by default).`);
   if (c.leadOwn) {
     const own = c.leadOwn;
     const ownSingles = Object.entries(own.nativeItems).filter(([, ids]) => ids?.length);

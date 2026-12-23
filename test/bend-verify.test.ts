@@ -71,7 +71,16 @@ import { ComputerService } from '../src/server/computer/session';
 import { Handovers } from '../src/server/browser/handover';
 import { installPortableArchive, publishPortableDirectory } from '../src/server/portableInstall';
 import { afterWslSetupCommand, migrationGate, serverRuntime, wslActionFor, WSL_TRIES } from '../desktop/src/wsl';
-import type { WslProblem, WslSetupAction } from '../src/shared/types';
+import {
+  canAdmitCustomAcp,
+  customAcpClientRequestAllowed,
+  customAcpPermissionOptionSafe,
+  customAcpSandboxRequired,
+  evaluateCustomAcpVerdict,
+  type CustomAcpProbeFacts,
+} from '../src/shared/customAcp';
+import { answerCustomAcpPermission } from '../src/server/agents/customAcp';
+import type { CustomAcpAdmissionOutcome, CustomAcpVerdict, WslProblem, WslSetupAction } from '../src/shared/types';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import { mayReviewAgain } from '../src/shared/review';
@@ -98,6 +107,7 @@ import {
   NATIVE_ON_SUPPORT,
   PROVIDERS,
   SUBAGENTS_FULL_ACCESS_ONLY,
+  isBuiltinProvider,
   isOpenProvider,
   TASK_LIMITS,
   allowRuleApplies,
@@ -4492,7 +4502,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         const providers = ['claude', 'codex', 'copilot'] as const;
         const accounts = providers.map((p) => ({ p, ids: ['', settings.addAccount(p, 'Other')] }));
         signInFolders.homes = () => settings.signInHomes();
-        signInFolders.homeVar = (p) => AGENT_HOME_ENV[p];
+        signInFolders.homeVar = (p) => (isBuiltinProvider(p) ? AGENT_HOME_ENV[p] : undefined);
         const homes = accounts.flatMap(({ p, ids }) => ids.map((id) => ({ p, id, home: settings.accountHome(p, id)! })));
         const same = (a: string, b: string) => realPath(a) === realPath(b);
         const readable = (paths: string[], folder: string) => !paths.some((x) => same(x, folder));
@@ -7175,6 +7185,163 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
             }
           }
         }
+      }
+    }
+  });
+
+  it('cross-checks Bend custom_acp verdict, admission gate, fail-closed sandbox, host RPC refusal, and once-only permission rules against real TS code', async () => {
+    const customAcp = await load('custom_acp');
+
+    const verdictTag: Record<CustomAcpVerdict, string> = {
+      pass: 'VerdictPass',
+      warnings: 'VerdictWarnings',
+      blocked: 'VerdictBlocked',
+    };
+    const admissionTag: Record<CustomAcpAdmissionOutcome, string> = {
+      admitted: 'Admitted',
+      blocked_incompatible: 'BlockedIncompatible',
+      blocked_unverified: 'BlockedUnverified',
+      blocked_unacknowledged_warnings: 'BlockedUnacknowledgedWarnings',
+    };
+
+    // 1. Exhaustive 64-case check of `evaluateCustomAcpVerdict()` against `evaluate_custom_acp_verdict`.
+    for (const binaryFound of [false, true]) {
+      for (const jsonrpcStdioOk of [false, true]) {
+        for (const initializeOk of [false, true]) {
+          for (const sessionNewOk of [false, true]) {
+            for (const noHostFsTerminalCrash of [false, true]) {
+              for (const allDesignOk of [false, true]) {
+                const facts: CustomAcpProbeFacts = {
+                  binaryFound,
+                  jsonrpcStdioOk,
+                  initializeOk,
+                  sessionNewOk,
+                  noHostFsTerminalCrash,
+                  sandboxOk: allDesignOk,
+                  hasPermissionModes: allDesignOk,
+                  usesIsolatedBackends: allDesignOk,
+                  noHostCallbackAttempted: allDesignOk,
+                  supportsSessionResume: allDesignOk,
+                  supportsModelSelection: allDesignOk,
+                  supportsMcpHttp: allDesignOk,
+                  supportsImageInput: allDesignOk,
+                  cleanExitOnEof: allDesignOk,
+                };
+                const tsVerdict = evaluateCustomAcpVerdict(facts);
+                const bendVerdict = customAcp.evaluate_custom_acp_verdict!(
+                  binaryFound,
+                  jsonrpcStdioOk,
+                  initializeOk,
+                  sessionNewOk,
+                  noHostFsTerminalCrash,
+                  allDesignOk,
+                ) as { $: string };
+                expect(verdictTag[tsVerdict]).toBe(bendVerdict.$);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 1b. Every individual design/safety flag flipping to false transitions pass -> warnings (matching Bend VerdictWarnings).
+    const allTrue: CustomAcpProbeFacts = {
+      binaryFound: true,
+      jsonrpcStdioOk: true,
+      initializeOk: true,
+      sessionNewOk: true,
+      noHostFsTerminalCrash: true,
+      sandboxOk: true,
+      hasPermissionModes: true,
+      usesIsolatedBackends: true,
+      noHostCallbackAttempted: true,
+      supportsSessionResume: true,
+      supportsModelSelection: true,
+      supportsMcpHttp: true,
+      supportsImageInput: true,
+      cleanExitOnEof: true,
+    };
+    const designKeys: (keyof CustomAcpProbeFacts)[] = [
+      'sandboxOk',
+      'hasPermissionModes',
+      'usesIsolatedBackends',
+      'noHostCallbackAttempted',
+      'supportsSessionResume',
+      'supportsModelSelection',
+      'supportsMcpHttp',
+      'supportsImageInput',
+      'cleanExitOnEof',
+    ];
+    for (const k of designKeys) {
+      const tsVerdict = evaluateCustomAcpVerdict({ ...allTrue, [k]: false });
+      const bendVerdict = customAcp.evaluate_custom_acp_verdict!(true, true, true, true, true, false) as { $: string };
+      expect(verdictTag[tsVerdict], `flipping ${k}`).toBe(bendVerdict.$);
+    }
+
+    // 2. Exhaustive 12-case check of `canAdmitCustomAcp()` against `custom_acp_admission` & `is_admitted`.
+    const verdicts: CustomAcpVerdict[] = ['pass', 'warnings', 'blocked'];
+    for (const verdict of verdicts) {
+      for (const acknowledgedWarnings of [false, true]) {
+        for (const serverVerified of [false, true]) {
+          const tsOutcome = canAdmitCustomAcp(verdict, acknowledgedWarnings, serverVerified);
+          const bendOutcome = customAcp.custom_acp_admission!({ $: verdictTag[verdict] }, acknowledgedWarnings, serverVerified) as {
+            $: string;
+          };
+          expect(admissionTag[tsOutcome]).toBe(bendOutcome.$);
+          expect(tsOutcome === 'admitted').toBe(Boolean(customAcp.is_admitted!(bendOutcome)));
+        }
+      }
+    }
+
+    // 3. Exhaustive check of `customAcpSandboxRequired()` against `custom_acp_sandbox_required` (fail-closed below full).
+    const perms: Array<[Permission, string]> = [
+      ['read-only', 'PermReadOnly'],
+      ['edit', 'PermEdit'],
+      ['full', 'PermFull'],
+    ];
+    for (const [perm, tag] of perms) {
+      for (const probeSandboxOk of [false, true]) {
+        const tsReq = customAcpSandboxRequired(perm);
+        const bendReq = Boolean(customAcp.custom_acp_sandbox_required!({ $: tag }, probeSandboxOk));
+        expect(tsReq).toBe(bendReq);
+      }
+    }
+
+    // 4. Exhaustive check of `customAcpClientRequestAllowed()` against `custom_acp_host_request_allowed`.
+    const requests: Array<[string, string]> = [
+      ['session/request_permission', 'ReqPermission'],
+      ['fs/read_text_file', 'ReqFsRead'],
+      ['fs/write_text_file', 'ReqFsWrite'],
+      ['terminal/create', 'ReqTerminal'],
+      ['custom/anything', 'ReqOther'],
+    ];
+    for (const [method, tag] of requests) {
+      expect(customAcpClientRequestAllowed(method)).toBe(Boolean(customAcp.custom_acp_host_request_allowed!({ $: tag })));
+    }
+
+    // 5. Exhaustive check of `customAcpPermissionOptionSafe()` and `answerCustomAcpPermission()` against Bend.
+    const optionKinds: Array<[string, string]> = [
+      ['allow_once', 'OptAllowOnce'],
+      ['reject_once', 'OptRejectOnce'],
+      ['allow_always', 'OptAllowAlways'],
+      ['reject_always', 'OptRejectAlways'],
+      ['unknown_kind', 'OptUnknown'],
+    ];
+    for (const [kind, tag] of optionKinds) {
+      const tsSafe = customAcpPermissionOptionSafe(kind);
+      const bendSafe = Boolean(customAcp.custom_acp_permission_option_safe!({ $: tag }));
+      expect(tsSafe).toBe(bendSafe);
+
+      // Verify runtime `answerCustomAcpPermission()` never selects an unsafe option kind.
+      const allowAns = answerCustomAcpPermission(true, [{ optionId: 'opt-1', kind }]) as {
+        outcome: { outcome: string; optionId?: string };
+      };
+      const denyAns = answerCustomAcpPermission(false, [{ optionId: 'opt-1', kind }]) as {
+        outcome: { outcome: string; optionId?: string };
+      };
+      if (!tsSafe) {
+        expect(allowAns.outcome.outcome).toBe('cancelled');
+        expect(denyAns.outcome.outcome).toBe('cancelled');
       }
     }
   });

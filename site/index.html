@@ -2681,7 +2681,7 @@
             <div class="section-head">
               <h2 id="agents-title">Eleven members, your accounts or models</h2>
               <p class="lead">
-                Run the CLIs you already use in one place. Start with one, or mix signed-in accounts with open-source members on your own keys or local server.
+                Run the CLIs you already use in one place. Start with one, or mix signed-in accounts, open-source members on your own keys or local server, and your own custom agent CLI over ACP (Agent Client Protocol).
               </p>
             </div>
             <div class="agent-groups">
@@ -2707,6 +2707,15 @@
                 </ul>
                 <p class="agent-group-note">
                   Works with OpenAI, Anthropic or xAI keys, one-click local Ollama (with memory check and warm-up), or vLLM, LM Studio and llama.cpp, inside Harness Relay’s OS sandbox.
+                </p>
+              </div>
+              <div class="agent-group" id="custom-acp">
+                <h3 class="agent-group-label">Your own agent CLI, over ACP</h3>
+                <ul class="agent-chips">
+                  <li class="agent-chip t-acp">Custom ACP CLI</li>
+                </ul>
+                <p class="agent-group-note">
+                  Connect any custom coding-agent CLI that speaks ACP (Agent Client Protocol). Harness Relay automatically checks protocol compatibility and safety before adding it, and runs it inside its OS sandbox below full access.
                 </p>
               </div>
             </div>

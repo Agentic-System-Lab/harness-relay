@@ -11,7 +11,7 @@
  * Code's channel. All of them are public; GitHub's API takes the workflow's token when it is given one.
  */
 import { CHECKED_VERSIONS } from '../../src/shared/cliVersions';
-import { PROVIDERS, PROVIDER_LABEL, type Provider } from '../../src/shared/types';
+import { PROVIDERS, PROVIDER_LABEL, type BuiltinProvider as Provider } from '../../src/shared/types';
 
 export type VersionSource =
   /** npm's registry: the package's `latest` tag. */

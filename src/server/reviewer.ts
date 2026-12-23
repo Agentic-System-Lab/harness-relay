@@ -1,5 +1,5 @@
 import {
-  PROVIDER_LABEL,
+  providerLabel,
   REVIEW_KINDS,
   REVIEW_LIMITS,
   cwdsOf,
@@ -148,7 +148,7 @@ export function reviewMaterial(messages: ChatMessage[]): ReviewMaterial {
     const body = [shorten(textOf(m), REVIEW_MESSAGE_CHARS), files.length ? `(Files this turn changed: ${files.join(', ')})` : '']
       .filter(Boolean)
       .join('\n\n');
-    const who = `@${m.agentName ?? 'agent'}${m.provider ? ` (${PROVIDER_LABEL[m.provider] ?? m.provider})` : ''}`;
+    const who = `@${m.agentName ?? 'agent'}${m.provider ? ` (${providerLabel(m.provider)})` : ''}`;
     items.push({ text: `<reply n="{n}" from="${who}"${m.asked ? ' asked_the_user="yes"' : ''}${ending}>\n${body}\n</reply>`, reply: m });
   }
   // The latest are kept; replies are numbered among those kept, oldest first.
@@ -218,7 +218,7 @@ function teamForReview(agents: AgentConfig[]): string {
   return agents
     .map((a) => {
       const role = a.role.trim().replace(/\s+/g, ' ');
-      return `- @${a.name} (${PROVIDER_LABEL[a.provider]})${role ? `: ${shorten(role, ROLE_CHARS)}` : ''}`;
+      return `- @${a.name} (${providerLabel(a.provider)})${role ? `: ${shorten(role, ROLE_CHARS)}` : ''}`;
     })
     .join('\n');
 }

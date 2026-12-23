@@ -85,6 +85,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
 | [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席成員)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
+| [自訂 ACP harness](#自訂-acp-harness) | [`custom-acp.spec.ts`](specs/custom-acp.spec.ts) | 4 | [使用者說明 → 自訂 ACP harness](../docs/user-guide.zh-TW.md#自訂-acp-harness)、[開源 agent → 自訂 ACP harness](../docs/open-agents.zh-TW.md#自訂-acp-harness) |
 | [本機 Ollama](#本機-ollama) | [`ollama.spec.ts`](specs/ollama.spec.ts) | 2 | [使用者說明 → 模型連線](../docs/user-guide.zh-TW.md#模型連線)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
 | [搜尋設定](#搜尋設定) | [`settings-search.spec.ts`](specs/settings-search.spec.ts) | 4 | [使用者說明 → 搜尋設定](../docs/user-guide.zh-TW.md#搜尋設定) |
 | [安裝 CLI](#安裝-cli) | [`install.spec.ts`](specs/install.spec.ts) | 5 | [使用者說明 → 從設定頁安裝 CLI](../docs/user-guide.zh-TW.md#從設定頁安裝-cli)、[架構 → 從設定頁安裝 CLI](../docs/architecture.zh-TW.md#從設定頁安裝-cli) |
@@ -892,6 +893,17 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 切換語言，選擇會保留 | — | 先開**團隊**顯示 **Three-way debate**；在**外觀**選繁體中文後頁面立即改變（不重載直接切到**團隊**就會即時更新為**三方辯論**），重新載入後仍保留：分類寫著成員、團隊、工具、通知、外觀、進階，**模型連線**（`#/settings/backends`）的標題是模型連線，開源成員的 API Key 與自訂端點的標籤也是中文；選 English 全部改回來（不重載切到 **Teams** 也即時改回 **Three-way debate**）。 |
 | 選另一個 CLI 擔任首席 agent | Codex 當首席 agent | 新對話頁寫出它，團隊卡片寫著「Lead member: Codex」，首席 agent 的 prompt 交給了 Codex。 |
 | 未登入的 CLI 顯示未登入，它的回答說明原因 | 有登入的各一 | `E2E_FAKE_SIGNED_OUT=<cli>`：狀態點與卡片顯示**未登入**（不含 CLI 自己的說法），並有**登入**按鈕，另一個 CLI 則仍然登入；它的回答帶著 CLI 的錯誤。 |
+
+## 自訂 ACP harness
+
+[`custom-acp.spec.ts`](specs/custom-acp.spec.ts)：**設定 → 成員 → 自訂 ACP harness**（`#/settings/custom-acp`），使用離線 Node ACP 替身腳本透過 `process.execPath` 直接啟動。
+
+| 情境 | CLI | 檢查的內容 |
+| --- | --- | --- |
+| 阻擋不相容 CLI，顯示原因、修改建議、無新增按鈕並可一鍵寄信通知 | 自訂 ACP | 在 stdout 輸出非 JSON 雜訊的 CLI 會觸發 `jsonrpc-stdio` 阻擋，顯示原因與修改建議、不顯示新增按鈕，且一鍵寄信／Gmail／複製皆帶入結構化診斷報告。 |
+| 對設計／安全性偏離顯示警告，確認勾選後可新增並於對話中回覆 | 自訂 ACP | 最小化 ACP CLI 觸發設計／安全警告，未勾選確認前停用**仍要新增**；勾選後加入已連接清單並可展開警告，也能作為 `acp:<slug>` 成員在對話中即時串流回覆。 |
+| 編輯與透過確認對話框移除已連接的自訂 ACP harness | 自訂 ACP | 僅改顯示名稱不改指令可直接儲存；移除時開啟確認對話框並自清單移除。 |
+| 320px、390px、768px、1280px 各尺寸裝置零橫向捲動 | 自訂 ACP | 驗證 1280px、768px、390px、320px 皆無橫向捲動、窄螢幕觸控目標 ≥ 44px，並驗證深色主題與繁體中文介面。 |
 
 ## 本機 Ollama
 
