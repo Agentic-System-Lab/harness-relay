@@ -2680,7 +2680,7 @@
             <div class="section-head">
               <h2 id="agents-title">十一位成員，<span class="keep">用你的帳號或自有模型</span></h2>
               <p class="lead">
-                在同一個地方跑你平常就在用的 CLI。先裝一個就能開始，也可以把登入帳號的成員和接自有模型的開源成員混在一起用。
+                在同一個地方跑你平常就在用的 CLI。先裝一個就能開始，也可以把登入帳號的成員、接自有模型的開源成員，以及任何支援 ACP（Agent Client Protocol）的自訂 agent CLI 混在一起用。
               </p>
             </div>
             <div class="agent-groups">
@@ -2705,7 +2705,16 @@
                   <li class="agent-chip t-pi">Pi</li>
                 </ul>
                 <p class="agent-group-note">
-                  可接 OpenAI、Anthropic 或 xAI 金鑰、一鍵安裝本機 Ollama（自動檢查記憶體並完成預熱），或自己架的 vLLM、LM Studio 與 llama.cpp，跑在 Harness Relay 的沙箱裡。也能在「設定」接上任何支援 ACP 的自訂程式，由系統自動檢查相容性與安全性。
+                  可接 OpenAI、Anthropic 或 xAI 金鑰、一鍵安裝本機 Ollama（自動檢查記憶體並完成預熱），或自己架的 vLLM、LM Studio 與 llama.cpp，跑在 Harness Relay 的沙箱裡。
+                </p>
+              </div>
+              <div class="agent-group" id="custom-acp">
+                <h3 class="agent-group-label">自訂 agent CLI，支援 ACP</h3>
+                <ul class="agent-chips">
+                  <li class="agent-chip t-acp">自訂 ACP CLI</li>
+                </ul>
+                <p class="agent-group-note">
+                  只要支援 ACP（Agent Client Protocol），就能連上你自己的客製化 agent CLI。新增前自動檢查協定相容性與安全性，完全存取以下同樣跑在 Harness Relay 的沙箱裡。
                 </p>
               </div>
             </div>
