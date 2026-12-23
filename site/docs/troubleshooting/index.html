@@ -580,7 +580,9 @@
             <li>
               <b>API keys and passwords</b> are not in that folder: they are in your system's credential store (Keychain on
               macOS, Credential Manager on Windows, your keyring on Linux). With the server in WSL2, which has no credential
-              store, they are in its <code>data</code> folder's database, encrypted.
+              store, they are in its <code>data</code> folder's database, encrypted. When switching a Windows desktop install to
+              WSL2 for the first time, Harness Relay can copy your existing Windows conversations, settings and keys over without
+              removing the original Windows data.
             </li>
             <li>
               <b>Each member you sign in to</b> keeps its own work history where it always does, as when you run it

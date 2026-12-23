@@ -6046,6 +6046,60 @@ export interface SandboxNeedView {
   blocked?: SandboxSetupBlock;
 }
 
+/** What keeps the Windows desktop app's server from running in WSL2, for the app and UI to say. */
+export type WslProblem =
+  /** No WSL of the Store's kind (`wsl --version` does not answer). */
+  | 'not-installed'
+  /** Older than `WSL_MIN_VERSION`. */
+  | 'old'
+  /** WSL2's virtual machine cannot start: virtualization is off, or this is a virtual machine without nested virtualization. */
+  | 'virtualization'
+  /** The Virtual Machine Platform feature is not turned on. */
+  | 'not-enabled'
+  /** The app's distribution runs as WSL1 (the user's default version), which has no user namespaces for the sandboxes. */
+  | 'wsl1'
+  /** Anything else: the output says what. */
+  | 'failed';
+
+/** Guided action the Windows desktop app can run to enable or switch to WSL2. */
+export type WslSetupAction = 'install' | 'update' | 'upgrade-version' | 'switch';
+
+/** Live progress of a WSL2 setup, switch or data copy run by the Windows desktop app. */
+export type WslSetupPhase = 'idle' | 'elevating' | 'preparing' | 'migrating' | 'reboot-required' | 'failed';
+
+/**
+ * Windows desktop app's WSL2 status, as the chat shows it (Settings → Advanced → Sandboxes and New
+ * chat's dialog). Present only when the Windows desktop app runs the server.
+ */
+export interface DesktopWslStatus {
+  /** Where the desktop app currently runs the server. */
+  runtime: 'wsl' | 'native';
+  /** What kept WSL2 from starting or being ready, when `runtime === 'native'`. */
+  problem?: WslProblem;
+  /** Guided action the app can run right now (absent for `virtualization` or when already in WSL2). */
+  action?: WslSetupAction;
+  /** Whether running `action` asks Windows for administrator approval (UAC). */
+  needsAdmin?: boolean;
+  /** Whether running `action` requires restarting Windows before Harness Relay automatically finishes switching to WSL2. */
+  needsReboot?: boolean;
+  /** Terminal command to run by hand if the user prefers or if automatic setup failed. */
+  command?: string;
+  /** Live state of a WSL2 setup/switch started from the app or tray menu. */
+  phase: WslSetupPhase;
+  /** Last failure detail when `phase === 'failed'`. */
+  error?: string;
+  /** Whether native Windows has existing Harness Relay data (`relay.db`) eligible to copy on first switch. */
+  hasNativeData: boolean;
+  /** Whether the `HarnessRelay` WSL2 distribution already has a `relay.db` (if true, never overwritten). */
+  hasWslData: boolean;
+  /** Number of active native Windows git worktrees (warned before copying, since worktrees are not copied). */
+  nativeWorktrees: number;
+  /** Whether Harness Relay is already queued to switch into WSL2 automatically on next start (e.g., after reboot). */
+  autoApplyPending?: boolean;
+  /** Whether copying native Windows data is queued along with the pending switch. */
+  migratePending?: boolean;
+}
+
 export interface SandboxSetupView {
   /** The server's system (`process.platform`): on Windows nothing is ever missing, as nothing Harness Relay installs helps there. */
   platform: string;
@@ -6057,6 +6111,8 @@ export interface SandboxSetupView {
   job?: CliInstallJobView;
   /** While it runs: whether it can be stopped (not once the system's package manager runs as administrator). */
   cancellable?: boolean;
+  /** Windows desktop app's WSL2 status and guided setup (present only when run by the Windows desktop app). */
+  wsl?: DesktopWslStatus;
 }
 
 /** How long one of a plan's limits runs before it starts over, when it is one of the usual spans. */
@@ -7657,6 +7713,8 @@ export type DesktopToServer =
   | { type: 'busy' }
   /** Its updates, each time that changes, and once the server listens. */
   | { type: 'update'; update: DesktopUpdate }
+  /** Windows: its WSL2 runtime/setup status, each time that changes and once the server listens. */
+  | { type: 'wsl'; wsl: DesktopWslStatus }
   /** The folders the user chose in the dialog `pick-folder` asked for (by its id), as paths the server reads; none when cancelled. */
   | { type: 'picked-folder'; id: number; folders: string[] };
 
@@ -7671,6 +7729,11 @@ export type ServerToDesktop =
   | { type: 'update-check'; id: number }
   /** The user asks from the chat: update to the newer release (the app asks first, as from its menu). */
   | { type: 'update-install' }
+  /**
+   * Windows: the user asks from the chat (Settings → Advanced → Sandboxes or New chat's dialog) to
+   * install/update/enable WSL2 and switch to it, optionally copying native Windows data on first switch.
+   */
+  | { type: 'wsl-setup'; migrateData: boolean }
   /**
    * The language the chat in the app's own window shows, as it opens and when the user picks another
    * there: the app's menus and dialogs follow it.

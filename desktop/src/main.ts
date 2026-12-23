@@ -32,9 +32,21 @@ import {
 } from 'electron';
 import { autostartFile, desktopEntry, isAutostartOn, setAutostart } from './autostart';
 import { chosenWithoutPicker, displayStreams, macSystemPickerAvailable, macSystemPickerSource, pickDisplaySource } from './displayPicker';
-import { allowedHostsOf, loginShell, loginShellEnv, mergeShellEnv, mergeWindowsEnv, serverEnv, windowsEnv, withCommonPaths } from './env';
+import {
+  allowedHostsOf,
+  DESKTOP_KEYRING_SERVICE,
+  loginShell,
+  loginShellEnv,
+  mergeShellEnv,
+  mergeWindowsEnv,
+  serverEnv,
+  windowsEnv,
+  withCommonPaths,
+} from './env';
 import { capture, spawnDetached } from '../../src/server/process';
+import { KEYRING_SERVICE, type SecretStore } from '../../src/server/secrets';
 import { RELAY_FOLDER } from '../../src/shared/auth';
+import type { DesktopWslStatus, WslSetupPhase } from '../../src/shared/types';
 import { appLang, messages } from './i18n';
 import {
   chatAddress,
@@ -58,23 +70,31 @@ import { portFree, Supervisor, type ServerChild, type ServerRequest, type Server
 import { LiveMenu, menuText, patchMenu, REOPEN_DELAY_MS } from './traymenu';
 import {
   afterWslProblem,
+  afterWslSetupCommand,
+  elevatedWslLaunch,
+  isRebootRequiredResult,
+  isUacCancelled,
   pickedForServer,
   prepareWsl,
+  probeWslStatus,
   serverKey,
   serverRuntime,
   spawnWslServer,
   windowsPathOf,
   WSL_DATA_DIR,
   WSL_DISTRO,
+  wslActionFor,
   wslEnv,
   wslExe,
   wslServerLaunch,
+  wslText,
   upgradeWsl,
   windowsProtectedFolders,
   wslPathOf,
   type WslHost,
   type WslProblem,
 } from './wsl';
+import { inspectNativeData, migrateNativeDataToWsl } from './wslMigrate';
 import {
   appImageDownload,
   appImageTarget,
@@ -161,6 +181,25 @@ if (smokeArg !== undefined) {
 /** The server, the built web app and the keyring module, next to the app (see scripts/build.ts). */
 function serverDir(): string {
   return app.isPackaged ? join(process.resourcesPath, 'server') : join(app.getAppPath(), '..', 'server');
+}
+
+/** Opens Windows Credential Manager via the packaged `@napi-rs/keyring` beside `server.mjs` (for WSL2 migration). */
+function openWindowsKeyring(service: string): SecretStore | undefined {
+  if (process.platform !== 'win32') return undefined;
+  try {
+    const req = createRequire(join(serverDir(), 'server.mjs'));
+    const keyring = req('@napi-rs/keyring') as typeof import('@napi-rs/keyring');
+    const entry = (name: string) => new keyring.Entry(service, name);
+    entry('availability-check').getPassword();
+    return {
+      storage: 'credential-manager',
+      get: (name) => entry(name).getPassword(),
+      set: (name, value) => entry(name).setPassword(value),
+      delete: (name) => void entry(name).deleteCredential(),
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 /** wsl.exe, run through the server's process code (stopped after its time limit), for `prepareWsl`. */
@@ -526,8 +565,23 @@ function run(): void {
   let forkNow: (childEnv: NodeJS.ProcessEnv) => ServerChild = forkServer;
   /** WSL2 being set up (the first time: Ubuntu downloading), before the server starts in it. */
   let wslPreparing = false;
+  /** Live phase of a guided WSL2 install/update/switch/migration run from the chat or tray menu. */
+  let wslPhase: WslSetupPhase = prefs.wslRebootPending ? 'reboot-required' : 'idle';
+  /** Last known WSL problem on Windows when running natively (`prepareWsl` or `probeWslStatus`). */
+  let wslProblemNow: WslProblem | undefined;
+  /** Last failure detail of a guided WSL2 setup action. */
+  let wslError: string | undefined;
+  /** Whether the `HarnessRelay` WSL2 distribution already has a `relay.db` (never overwritten by migration). */
+  let wslHasData = false;
+  /** Re-entrancy guard for guided WSL2 setup/elevation. */
+  let wslSetupBusy = false;
   /** Why the server last ran on Windows when it was to run in WSL2, and what comes next (`problem:next`), told once per run of the app. */
   let wslToldProblem: string | undefined;
+  /** Native Windows data folder (own app data folder unless RELAY_DATA_DIR is set). */
+  const nativeDataDir = () => env.RELAY_DATA_DIR?.trim() || join(userData, 'data');
+  /** Matching Windows Credential Manager service name for `nativeDataDir()`. */
+  const nativeKeyringService = () =>
+    env.RELAY_KEYRING_SERVICE?.trim() || (env.RELAY_DATA_DIR?.trim() ? KEYRING_SERVICE : DESKTOP_KEYRING_SERVICE);
   /** Whether the server is to run in WSL2 (`serverRuntime`: the user's choice, else WSL2 for a new install). */
   const wantsWsl = () =>
     serverRuntime({
@@ -547,8 +601,8 @@ function run(): void {
   let previous: ServerState = supervisor.state;
   const log = new ServerLog(logFile);
   supervisor.on('output', (chunk) => log.write(chunk));
-  // Asked from the chat (Settings' Version card, the dialog offering a new version), or told the
-  // language the chat in the window shows.
+  // Asked from the chat (Settings' Version card, Sandboxes WSL2 setup, the dialog offering a new
+  // version), or told the language the chat in the window shows.
   supervisor.on('request', (request) => {
     switch (request.type) {
       case 'lang':
@@ -560,6 +614,9 @@ function run(): void {
         return;
       case 'update-install':
         void installFromChat();
+        return;
+      case 'wsl-setup':
+        void runWslGuidedSetup({ migrateData: request.migrateData, fromChat: true });
         return;
       case 'pick-folder':
         void pickFolderForServer(request);
@@ -680,6 +737,40 @@ function run(): void {
     if (state.kind === 'stopped' && state.error) await explainStartFailure(state.error, o);
   }
 
+  /** Current Windows WSL2 status pushed to the server for Settings → Advanced → Sandboxes and New chat. */
+  function desktopWslStatus(): DesktopWslStatus | undefined {
+    if (process.platform !== 'win32') return undefined;
+    const native = inspectNativeData(nativeDataDir());
+    const plan = runtime === 'wsl' ? undefined : wslActionFor(wslProblemNow);
+    return {
+      runtime,
+      ...(runtime === 'native' && wslProblemNow ? { problem: wslProblemNow } : {}),
+      ...(plan ? { action: plan.action, needsAdmin: plan.needsAdmin, needsReboot: plan.needsReboot } : {}),
+      ...(plan?.command ? { command: plan.command } : {}),
+      phase: wslPhase,
+      ...(wslPhase === 'failed' && wslError ? { error: wslError } : {}),
+      hasNativeData: native.hasNativeData,
+      hasWslData: runtime === 'wsl' || wslHasData,
+      nativeWorktrees: native.nativeWorktrees,
+      ...(prefs.wslRebootPending ? { autoApplyPending: true } : {}),
+      ...(prefs.wslMigratePending ? { migratePending: true } : {}),
+    };
+  }
+
+  /** Background read-only probe of WSL2 state while running on native Windows. */
+  async function refreshWslProbe(): Promise<void> {
+    if (process.platform !== 'win32' || runtime === 'wsl' || wslSetupBusy) return;
+    try {
+      const probed = await probeWslStatus(wslHost(env));
+      wslHasData = probed.hasWslData;
+      if (probed.problem) wslProblemNow = probed.problem;
+      else if (wslProblemNow !== 'virtualization' && wslProblemNow !== 'wsl1') wslProblemNow = undefined;
+      tellServer();
+    } catch {
+      /* keep last known probe state */
+    }
+  }
+
   /**
    * Gets the server's next start ready where it is to run: in WSL2 (setting the app's distribution up
    * first, with the server in it), or on Windows itself, also when WSL2 cannot run here, saying why.
@@ -687,9 +778,15 @@ function run(): void {
   async function useRuntime(childEnv: NodeJS.ProcessEnv): Promise<void> {
     runtime = 'native';
     forkNow = forkServer;
-    if (!wantsWsl()) return;
+    if (!wantsWsl()) {
+      if (process.platform === 'win32') void refreshWslProbe();
+      return;
+    }
     wslPreparing = true;
+    wslPhase = 'preparing';
+    wslError = undefined;
     updateTray();
+    tellServer();
     let prepared: Awaited<ReturnType<typeof prepareWsl>>;
     try {
       await terminating;
@@ -708,11 +805,49 @@ function run(): void {
       updateTray();
     }
     if (!prepared.ok) {
+      wslProblemNow = prepared.problem;
+      wslPhase =
+        prefs.wslRebootPending && (prepared.problem === 'not-installed' || prepared.problem === 'not-enabled') ? 'reboot-required' : 'idle';
       log.write(`[app] the server runs on Windows: WSL2 is not available (${prepared.problem})\n`);
+      updateTray();
+      tellServer();
       void tellWslProblem(prepared.problem, prepared.detail);
       return;
     }
+    wslProblemNow = undefined;
     wslToldProblem = undefined;
+
+    // First-time native Windows → WSL2 data migration (native server is stopped here).
+    if (prefs.wslMigratePending) {
+      wslPhase = 'migrating';
+      updateTray();
+      tellServer();
+      const probed = await probeWslStatus(wslHost(env));
+      wslHasData = probed.hasWslData;
+      const migrated = await migrateNativeDataToWsl({
+        host: wslHost(env),
+        nativeDataDir: nativeDataDir(),
+        requested: true,
+        targetHasDb: probed.hasWslData,
+        nativeServerRunning: supervisor.state.kind !== 'stopped',
+        sourceKeyring: openWindowsKeyring(nativeKeyringService()),
+        log: (line) => log.write(`${line}\n`),
+      });
+      const { wslMigratePending: _done, ...rest } = prefs;
+      prefs = rest;
+      try {
+        savePrefs(prefsFile, prefs);
+      } catch {
+        /* kept for this run */
+      }
+      if (!migrated.ok) {
+        log.write(`[app] WSL2 migration failed: ${migrated.error}\n`);
+        notify(t.wslUnavailable, t.wslMigrateFailed(migrated.error));
+      }
+    }
+
+    wslPhase = 'idle';
+    wslHasData = true;
     const launch = wslServerLaunch(childEnv, {
       windowsEnv: env,
       serverDir: prepared.serverDir,
@@ -724,12 +859,13 @@ function run(): void {
       spawnWslServer(launch, () => {
         terminating = stopDistro(env);
       });
+    updateTray();
   }
 
   /** The server runs in WSL2: remembered (a start on Windows later does not move it for good), and its packages kept up to date. */
   function ranInWsl(): void {
-    if (!prefs.wslRan || prefs.wslFailed) {
-      const { wslFailed: _tries, ...rest } = prefs;
+    if (!prefs.wslRan || prefs.wslFailed || prefs.wslRebootPending || prefs.wslMigratePending) {
+      const { wslFailed: _tries, wslRebootPending: _reboot, wslMigratePending: _mig, ...rest } = prefs;
       prefs = { ...rest, wslRan: true };
       try {
         savePrefs(prefsFile, prefs);
@@ -737,6 +873,10 @@ function run(): void {
         /* kept for this run */
       }
     }
+    wslPhase = 'idle';
+    wslProblemNow = undefined;
+    wslHasData = true;
+    tellServer();
     void upgradeWsl(wslHost(env)).then((said) => log.write(`[app] WSL2's packages: ${said}\n`));
   }
 
@@ -745,11 +885,181 @@ function run(): void {
   }
 
   /**
+   * Guided WSL2 setup triggered from the chat (Settings / New chat dialog), tray menu, or problem
+   * dialog: runs `wsl --install --no-distribution` / `wsl --update` elevated via Windows UAC (or
+   * `wsl --set-version` directly), persists auto-apply & optional first-time data migration, and
+   * switches immediately when no reboot is needed.
+   */
+  async function runWslGuidedSetup(o: { migrateData: boolean; fromChat: boolean }): Promise<void> {
+    if (process.platform !== 'win32' || runtime === 'wsl' || wslSetupBusy || starting) return;
+    wslSetupBusy = true;
+    wslError = undefined;
+    try {
+      const probed = await probeWslStatus(wslHost(env));
+      wslHasData = probed.hasWslData;
+      if (probed.problem) wslProblemNow = probed.problem;
+      else if (wslProblemNow !== 'virtualization' && wslProblemNow !== 'wsl1') wslProblemNow = undefined;
+
+      const plan = wslActionFor(wslProblemNow);
+      if (!plan) {
+        wslPhase = 'idle';
+        updateTray();
+        tellServer();
+        return;
+      }
+
+      const native = inspectNativeData(nativeDataDir());
+      if (plan.action === 'switch') {
+        const next = afterWslSetupCommand({
+          action: 'switch',
+          succeeded: true,
+          needsReboot: false,
+          migrateRequested: o.migrateData,
+          sourceHasDb: native.hasNativeData,
+          targetHasDb: wslHasData,
+        });
+        const { wslFailed: _f, wslRebootPending: _r, wslMigratePending: _m, ...rest } = prefs;
+        prefs = {
+          ...rest,
+          ...(next.setRuntimeWsl ? { runtime: 'wsl' as const } : {}),
+          ...(next.migratePending ? { wslMigratePending: true as const } : {}),
+        };
+        try {
+          savePrefs(prefsFile, prefs);
+        } catch {
+          /* kept for this run */
+        }
+        wslToldProblem = undefined;
+        wslSetupBusy = false;
+        await stopServer();
+        await startServer({ openWindow: true, freshEnv: true });
+        return;
+      }
+
+      wslPhase = 'elevating';
+      updateTray();
+      tellServer();
+
+      let res: { code: number | null; stdout: string; stderr: string };
+      if (plan.needsAdmin) {
+        const launch = elevatedWslLaunch(env, plan.wslArgs);
+        log.write(`[app] WSL2 guided setup (${plan.action}): elevating wsl.exe ${plan.wslArgs.join(' ')}\n`);
+        res = await capture(launch.file, launch.args, launch.env, { timeoutMs: 30 * 60_000, maxCapture: 1024 * 1024 });
+      } else {
+        log.write(`[app] WSL2 guided setup (${plan.action}): wsl.exe ${plan.wslArgs.join(' ')}\n`);
+        res = await wslHost(env).run([...plan.wslArgs], { timeoutMs: 15 * 60_000 });
+      }
+      const combined = wslText(`${res.stdout}\n${res.stderr}`).trim();
+
+      if (plan.needsAdmin && isUacCancelled(res.code, combined)) {
+        log.write(`[app] WSL2 guided setup (${plan.action}) cancelled at UAC prompt\n`);
+        wslPhase = prefs.wslRebootPending ? 'reboot-required' : 'idle';
+        updateTray();
+        tellServer();
+        return;
+      }
+
+      const succeeded = plan.action === 'install' ? res.code === 0 || res.code === 3010 : res.code === 0;
+      if (!succeeded) {
+        const detail = combined || `exit code ${res.code ?? -1}`;
+        log.write(`[app] WSL2 guided setup (${plan.action}) failed: ${detail}\n`);
+        wslPhase = 'failed';
+        wslError = detail.slice(-1200);
+        updateTray();
+        tellServer();
+        if (!o.fromChat) {
+          const { response } = await dialog.showMessageBox({
+            type: 'warning',
+            message: t.wslUnavailable,
+            detail: `${t.wslProblem.failed}\n\n${wslError}`,
+            buttons: [t.ok, t.showLog],
+            defaultId: 0,
+          });
+          if (response === 1) void shell.openPath(logFile);
+        }
+        return;
+      }
+
+      let needsReboot = plan.needsReboot;
+      if (plan.action === 'install') {
+        if (isRebootRequiredResult(res.code, combined)) {
+          needsReboot = true;
+        } else {
+          // If Windows features were already enabled, wsl --version may already succeed right away.
+          const afterProbe = await probeWslStatus(wslHost(env));
+          wslHasData = afterProbe.hasWslData;
+          needsReboot = Boolean(afterProbe.problem);
+        }
+      }
+
+      const next = afterWslSetupCommand({
+        action: plan.action,
+        succeeded: true,
+        needsReboot,
+        migrateRequested: o.migrateData,
+        sourceHasDb: native.hasNativeData,
+        targetHasDb: wslHasData,
+      });
+
+      const { wslFailed: _f, wslRebootPending: _r, wslMigratePending: _m, ...rest } = prefs;
+      prefs = {
+        ...rest,
+        ...(next.setRuntimeWsl ? { runtime: 'wsl' as const } : {}),
+        ...(next.rebootPending ? { wslRebootPending: true as const } : {}),
+        ...(next.migratePending ? { wslMigratePending: true as const } : {}),
+      };
+      try {
+        savePrefs(prefsFile, prefs);
+      } catch {
+        /* kept for this run */
+      }
+
+      if (next.rebootPending) {
+        wslPhase = 'reboot-required';
+        log.write('[app] WSL2 installed; waiting for Windows restart to auto-apply WSL2\n');
+        updateTray();
+        tellServer();
+        if (!o.fromChat) {
+          const detail = next.migratePending ? `${t.wslRebootDetail}\n\n${t.wslRebootMigrateNote}` : t.wslRebootDetail;
+          await dialog.showMessageBox({
+            type: 'info',
+            message: t.wslRebootTitle,
+            detail,
+            buttons: [t.ok],
+            defaultId: 0,
+          });
+        }
+        return;
+      }
+
+      wslProblemNow = undefined;
+      wslToldProblem = undefined;
+      wslSetupBusy = false;
+      await stopServer();
+      await startServer({ openWindow: true, freshEnv: true });
+    } catch (err) {
+      wslPhase = 'failed';
+      wslError = (err as Error).message;
+      log.write(`[app] WSL2 guided setup error: ${wslError}\n`);
+      updateTray();
+      tellServer();
+    } finally {
+      wslSetupBusy = false;
+      updateTray();
+    }
+  }
+
+  /**
    * Says why the server runs on Windows when it was to run in WSL2, and what comes next
    * (`afterWslProblem`: tried again, at the next start for a new install that failed for a reason that
    * may pass): in a dialog when the user chose WSL2 in the menu, else in a notification; once per run each.
    */
   async function tellWslProblem(problem: WslProblem, detail: string): Promise<void> {
+    if (prefs.wslRebootPending && (problem === 'not-installed' || problem === 'not-enabled')) {
+      const msg = prefs.wslMigratePending ? `${t.wslRebootDetail} ${t.wslRebootMigrateNote}` : t.wslRebootDetail;
+      notify(t.wslRebootTitle, msg);
+      return;
+    }
     const after = afterWslProblem({ problem, choice: prefs.runtime, wslRan: prefs.wslRan, wslFailed: prefs.wslFailed });
     if (after.wslFailed !== prefs.wslFailed) {
       const { wslFailed: _before, ...rest } = prefs;
@@ -769,13 +1079,22 @@ function run(): void {
       notify(t.wslUnavailable, text);
       return;
     }
+    const plan = wslActionFor(problem);
+    const hasGuided = Boolean(plan && plan.action !== 'switch');
+    const buttons = hasGuided ? [t.wslActionButton[plan!.action], t.showLog, t.cancel] : [t.ok, t.showLog];
     const { response } = await dialog.showMessageBox({
       type: 'warning',
       message: t.wslUnavailable,
       detail: `${text}${detail ? `\n\n${detail.slice(-1200)}` : ''}`,
-      buttons: [t.ok, t.showLog],
+      buttons,
       defaultId: 0,
+      ...(hasGuided ? { cancelId: 2 } : {}),
     });
+    if (hasGuided && response === 0) {
+      const native = inspectNativeData(nativeDataDir());
+      void runWslGuidedSetup({ migrateData: native.hasNativeData && !wslHasData, fromChat: false });
+      return;
+    }
     if (response === 1) void shell.openPath(logFile);
   }
 
@@ -810,21 +1129,69 @@ function run(): void {
     }
   }
 
-  /** The menu's "Run in WSL2": asks first (the conversations, the CLIs and their sign-ins stay where they are), then restarts the server there. */
+  /** The menu's "Run in WSL2": asks first (offering guided WSL install/update and first-time native data copy), then restarts the server there. */
   async function chooseRuntime(wsl: boolean): Promise<void> {
+    if (!wsl) {
+      const { response } = await dialog.showMessageBox({
+        type: 'question',
+        message: t.wslOff,
+        detail: t.wslOffDetail,
+        buttons: [t.wslOffButton, t.cancel],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (response !== 0) {
+        updateTray();
+        return;
+      }
+      const { wslMigratePending: _m, wslRebootPending: _r, ...rest } = prefs;
+      prefs = { ...rest, runtime: 'native' };
+      try {
+        savePrefs(prefsFile, prefs);
+      } catch {
+        /* kept for this run */
+      }
+      wslPhase = 'idle';
+      wslToldProblem = undefined;
+      await stopServer();
+      await startServer({ openWindow: true, freshEnv: true });
+      return;
+    }
+
+    await refreshWslProbe();
+    const native = inspectNativeData(nativeDataDir());
+    const canCopy = native.hasNativeData && !wslHasData;
+    const detailParts = [
+      t.wslOnDetail,
+      ...(canCopy ? [t.wslOnCopyDetail] : []),
+      ...(canCopy && native.nativeWorktrees > 0 ? [t.wslOnWorktreeWarning(native.nativeWorktrees)] : []),
+    ];
+    const buttons = canCopy ? [t.wslOnCopyButton, t.wslOnWithoutCopyButton, t.cancel] : [t.wslOnButton, t.cancel];
+    const cancelId = buttons.length - 1;
     const { response } = await dialog.showMessageBox({
       type: 'question',
-      message: wsl ? t.wslOn : t.wslOff,
-      detail: wsl ? t.wslOnDetail : t.wslOffDetail,
-      buttons: [wsl ? t.wslOnButton : t.wslOffButton, t.cancel],
+      message: t.wslOn,
+      detail: detailParts.join('\n\n'),
+      buttons,
       defaultId: 0,
-      cancelId: 1,
+      cancelId,
     });
-    if (response !== 0) {
+    if (response === cancelId) {
       updateTray();
       return;
     }
-    prefs = { ...prefs, runtime: wsl ? 'wsl' : 'native' };
+    const migrateData = canCopy && response === 0;
+    const plan = wslActionFor(wslProblemNow);
+    if (plan && plan.action !== 'switch') {
+      await runWslGuidedSetup({ migrateData, fromChat: false });
+      return;
+    }
+    const { wslFailed: _f, wslRebootPending: _r, wslMigratePending: _m, ...rest } = prefs;
+    prefs = {
+      ...rest,
+      runtime: 'wsl',
+      ...(migrateData ? { wslMigratePending: true as const } : {}),
+    };
     try {
       savePrefs(prefsFile, prefs);
     } catch {
@@ -1148,6 +1515,8 @@ function run(): void {
   function tellServer(): void {
     const answered = checkAnswers.take(checking);
     supervisor.tell({ type: 'update', update: answered ? { ...desktopUpdate(), answered } : desktopUpdate() });
+    const wsl = desktopWslStatus();
+    if (wsl) supervisor.tell({ type: 'wsl', wsl });
   }
 
   /** Update, chosen in the chat: asked first, as from the menu, with the chat's window in front for it. */
@@ -1464,9 +1833,15 @@ function run(): void {
   // --- The menu -----------------------------------------------------------------------------
 
   function statusLabel(state: ServerState): string {
+    if (wslPhase === 'elevating') return t.wslElevating;
+    if (wslPhase === 'migrating') return t.wslMigrating;
     if (wslPreparing) return t.wslPreparing;
     if (starting || state.kind === 'starting') return t.starting;
-    if (state.kind === 'running') return runtime === 'wsl' ? t.runningInWsl(state.url) : t.running(state.url);
+    if (state.kind === 'running') {
+      if (runtime === 'wsl') return t.runningInWsl(state.url);
+      if (wslPhase === 'reboot-required') return t.wslRebootRequired;
+      return t.running(state.url);
+    }
     if (state.kind === 'stopping') return t.stopping;
     return t.stopped;
   }
@@ -1507,7 +1882,7 @@ function run(): void {
         type: 'checkbox',
         visible: process.platform === 'win32',
         checked: process.platform === 'win32' && wantsWsl(),
-        enabled: !starting && !wslPreparing,
+        enabled: !starting && !wslPreparing && !wslSetupBusy,
         click: (item) => void chooseRuntime(item.checked),
       },
       { type: 'separator' },

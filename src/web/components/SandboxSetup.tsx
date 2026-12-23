@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { PROVIDER_LABEL, type SandboxNeedView, type SandboxSetupView } from '../../shared/types';
+import { PROVIDER_LABEL, type DesktopWslStatus, type SandboxNeedView, type SandboxSetupView } from '../../shared/types';
 import { api } from '../api';
 import { logTail } from '../clis';
 import { useT } from '../i18n';
 import { sectionId } from '../route';
-import { byHand, canInstall, setupRunning, usersText } from '../sandboxSetup';
+import { byHand, canInstall, setupRunning, usersText, wslActionable, wslCanMigrate, wslRunning } from '../sandboxSetup';
 import { useSandboxSetup } from '../useSandboxSetup';
 import { CopyButton } from './CopyButton';
 import { LogoSpinner } from './Logo';
@@ -31,12 +31,100 @@ function NeedItem({ need }: { need: SandboxNeedView }) {
   );
 }
 
+/** Windows desktop app's WSL2 status, guided install/update/switch info, and optional first-time data copy toggle. */
+export function WslSetupSection({
+  wsl,
+  migrateData,
+  onMigrateChange,
+}: {
+  wsl: DesktopWslStatus;
+  migrateData: boolean;
+  onMigrateChange: (next: boolean) => void;
+}) {
+  const t = useT();
+  const w = t.sandboxSetup.wsl;
+  if (wsl.runtime === 'wsl') {
+    return <p className="small muted">{w.runningInWsl}</p>;
+  }
+  const running = wsl.phase === 'elevating' || wsl.phase === 'preparing' || wsl.phase === 'migrating';
+  const showMigrate = wsl.hasNativeData && !wsl.hasWslData && Boolean(wsl.action) && wsl.phase !== 'reboot-required';
+  const phaseText = wsl.phase === 'elevating' ? w.phase.elevating : wsl.phase === 'migrating' ? w.phase.migrating : w.phase.preparing;
+
+  return (
+    <div className="sandbox-wsl">
+      <p className="small">{wsl.problem ? w.problem[wsl.problem] : w.nativeHint}</p>
+      {wsl.needsAdmin && !running && wsl.phase !== 'reboot-required' && <p className="muted small">{w.adminHint}</p>}
+      {wsl.needsReboot && !running && wsl.phase !== 'reboot-required' && <p className="muted small">{w.rebootHint}</p>}
+      {showMigrate && (
+        <div className="sandbox-wsl-migrate-box">
+          <label className="sandbox-wsl-migrate">
+            <input type="checkbox" checked={migrateData} disabled={running} onChange={(e) => onMigrateChange(e.target.checked)} />
+            <span className="small">{w.migrateLabel}</span>
+          </label>
+          <p className="muted small sandbox-wsl-migrate-hint">{w.migrateHint}</p>
+          {migrateData && wsl.nativeWorktrees > 0 && <p className="small warn-line">{w.worktreeWarn(wsl.nativeWorktrees)}</p>}
+        </div>
+      )}
+      {running && (
+        <div className="login-panel running" aria-live="polite">
+          <div className="login-state">
+            <LogoSpinner />
+            <strong>{phaseText}</strong>
+          </div>
+        </div>
+      )}
+      {wsl.phase === 'reboot-required' && (
+        <div className="sandbox-wsl-notice" role="status">
+          <p className="small">
+            <strong>{w.phase.rebootRequired}</strong>
+          </p>
+          {wsl.migratePending && <p className="muted small">{w.phase.rebootWithMigrate}</p>}
+        </div>
+      )}
+      {wsl.phase === 'failed' && (
+        <div className="login-panel failed">
+          <div className="login-state">
+            <strong>{w.failed}</strong>
+          </div>
+          {wsl.error && <p className="error-line">{wsl.error}</p>}
+        </div>
+      )}
+      {!running &&
+        wsl.phase !== 'reboot-required' &&
+        wsl.command &&
+        (wsl.phase === 'failed' ||
+          wsl.problem === 'not-installed' ||
+          wsl.problem === 'not-enabled' ||
+          wsl.problem === 'old' ||
+          wsl.problem === 'wsl1') && (
+          <details className="sandbox-wsl-manual">
+            <summary className="small muted">{w.manualCommand}</summary>
+            <div className="sandbox-by-hand">
+              <pre className="cli-install-log">{wsl.command}</pre>
+              <CopyButton text={() => wsl.command ?? ''} className="ghost small-button" />
+            </div>
+          </details>
+        )}
+    </div>
+  );
+}
+
 /**
  * What the sandboxes lack here, how it gets installed, the install under way (with its output and
  * Cancel) or how the last one ended, and what to run by hand for what Harness Relay cannot install
  * here. The Install button is the caller's (Settings' card, New chat's dialog).
  */
-export function SandboxSetupBody({ view, onView }: { view: SandboxSetupView | undefined; onView: (v: SandboxSetupView) => void }) {
+export function SandboxSetupBody({
+  view,
+  onView,
+  migrateData = true,
+  onMigrateChange,
+}: {
+  view: SandboxSetupView | undefined;
+  onView: (v: SandboxSetupView) => void;
+  migrateData?: boolean;
+  onMigrateChange?: (next: boolean) => void;
+}) {
   const t = useT();
   const s = t.sandboxSetup;
   const [error, setError] = useState('');
@@ -52,8 +140,10 @@ export function SandboxSetupBody({ view, onView }: { view: SandboxSetupView | un
       setError((err as Error).message);
     }
   };
+  const showWsl = Boolean(view.wsl);
   return (
     <div className="sandbox-setup">
+      {showWsl && view.wsl && <WslSetupSection wsl={view.wsl} migrateData={migrateData} onMigrateChange={onMigrateChange ?? (() => {})} />}
       {view.needs.length ? (
         <>
           <p className="small">{s.missing}</p>
@@ -66,10 +156,10 @@ export function SandboxSetupBody({ view, onView }: { view: SandboxSetupView | un
             <p className="muted small">{s.admin[view.admin]}</p>
           )}
         </>
-      ) : (
+      ) : !showWsl ? (
         <p className="muted small">{job?.state === 'success' ? s.done : view.platform === 'win32' ? s.windows : s.allSet}</p>
-      )}
-      {running && job && (
+      ) : null}
+      {job?.state === 'running' && (
         <div className="login-panel running" aria-live="polite">
           <div className="login-state">
             <LogoSpinner />
@@ -124,17 +214,50 @@ export async function startSandboxSetup(onView: (v: SandboxSetupView) => void): 
   }
 }
 
-/** Settings → Advanced → Sandboxes: what the sandboxes lack here, and Install. */
+/** Starts the Windows desktop app's guided WSL2 setup/switch; returns error text or empty string. */
+export async function startWslSetup(migrateData: boolean, onView: (v: SandboxSetupView) => void): Promise<string> {
+  try {
+    onView(await api.setupWsl(migrateData));
+    return '';
+  } catch (err) {
+    return (err as Error).message;
+  }
+}
+
+/** Settings → Advanced → Sandboxes: what the sandboxes lack here, Windows WSL2 guided setup, and Install. */
 export function SandboxSetupCard() {
   const t = useT();
   const s = t.sandboxSetup;
   const { view, setView } = useSandboxSetup();
+  const [migrateData, setMigrateData] = useState(true);
+  const [busyWsl, setBusyWsl] = useState(false);
   const [error, setError] = useState('');
+  const wslAction = view?.wsl?.action;
+  const canRunWsl = wslActionable(view);
+  const effectiveMigrate = wslCanMigrate(view) && migrateData;
+
+  const runWsl = async () => {
+    setError('');
+    setBusyWsl(true);
+    try {
+      setError(await startWslSetup(effectiveMigrate, setView));
+    } finally {
+      setBusyWsl(false);
+    }
+  };
+
   return (
     <section className="card" id={sectionId('sandboxes')}>
       <SectionTitle section="sandboxes">{s.title}</SectionTitle>
       <p className="muted small">{s.hint}</p>
-      <SandboxSetupBody view={view} onView={setView} />
+      <SandboxSetupBody view={view} onView={setView} migrateData={migrateData} onMigrateChange={setMigrateData} />
+      {canRunWsl && wslAction && (
+        <div className="button-row">
+          <button type="button" className="primary" disabled={busyWsl || wslRunning(view)} onClick={() => void runWsl()}>
+            {s.wsl.action[wslAction]}
+          </button>
+        </div>
+      )}
       {canInstall(view) && (
         <div className="button-row">
           <button className="primary" onClick={() => void startSandboxSetup(setView).then(setError)}>

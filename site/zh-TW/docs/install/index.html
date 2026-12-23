@@ -435,7 +435,7 @@
               </tr>
               <tr>
                 <th scope="row"><span class="keep">在 WSL2 中執行（建議）</span></th>
-                <td>只在 Windows 上：讓 Harness Relay 在 WSL2 中執行，在那裡，完全存取以外，成員的指令和在 Linux 上一樣在 Linux 的沙箱裡執行（Antigravity 1.6.2 起在支援非特權 user namespace 的 Linux 上會啟用沙箱，OpenCode 在那裡要用完全存取，Grok 的還沒在那裡試過）。新安裝預設開啟；見<a href="#sandbox-requirements">沙箱需要的東西</a>。</td>
+                <td>只在 Windows 上：讓 Harness Relay 在 WSL2 中執行，在那裡，完全存取以外，成員的指令和在 Linux 上一樣在 Linux 的沙箱裡執行（Antigravity 1.6.2 起在支援非特權 user namespace 的 Linux 上會啟用沙箱，OpenCode 在那裡要用完全存取，Grok 的還沒在那裡試過）。新安裝預設開啟；若已有原本 Windows 上的對話，第一次切換到 WSL2 時會詢問是否一併複製過去。見<a href="#sandbox-requirements">沙箱需要的東西</a>。</td>
               </tr>
               <tr>
                 <th scope="row"><span class="keep">更新到 …</span></th>
@@ -627,8 +627,8 @@ EOF
             <p>
               除非你給對話完全存取，大多數成員執行的指令都在系統的沙箱裡，只能寫入對話的資料夾。這台電腦缺少沙箱需要的東西時，按<b>新對話</b>會先跳出一個列出缺少項目的對話框。請選<b>安裝（強烈建議）</b>：在
               Linux 上它會詢問系統管理員密碼（或給你一行在終端機執行的指令），再安裝套件；按<b>先不要</b>則關掉它。同樣的清單與<b>安裝</b>按鈕，一直都在<b>設定 → 進階 → 沙箱</b>。在 Windows
-              上，新安裝的 app 會讓 Harness Relay 在 WSL2 中執行，第一次會自己在那裡把沙箱設定好（需要幾分鐘：它會下載 Ubuntu 與 Node.js）；請像在另一台電腦上一樣，從設定頁在那裡安裝成員並登入。WSL2
-              無法執行時（沒有虛擬化，或沒有安裝 WSL），它會改在 Windows 上執行並說明原因：那裡只有 Codex 與 Copilot 有沙箱，而且它們什麼都不需要。選單的<b>在 WSL2 中執行</b>可以切換兩者。
+              上，新安裝的 app 會讓 Harness Relay 在 WSL2 中執行，第一次會自己在那裡把沙箱設定好（需要幾分鐘：它會下載 Ubuntu 與 Node.js）；請像在另一台電腦上一樣，從設定頁在那裡安裝成員並登入。如果電腦尚未安裝
+              WSL、尚未開啟虛擬機器平台，或 WSL 版本太舊，app 會先在 Windows 上執行（那裡只有 Codex 與 Copilot 有沙箱，而且它們什麼都不需要），並在<b>設定 → 進階 → 沙箱</b>與<b>新對話</b>對話框提供引導按鈕，請求 Windows 系統管理員權限執行 <code>wsl --install --no-distribution</code> 或 <code>wsl --update</code>，完成後自動套用 WSL2（不需重開機時立即切換，需要重開機時會在重新啟動電腦後下次打開 app 自動套用）。如果你原本在原生 Windows 已有對話與設定，第一次切換到 WSL2 時可以選擇一併把對話、設定與金鑰複製過去，原本的 Windows 資料會保留不動。選單的<b>在 WSL2 中執行</b>也可以隨時切換兩者。
             </p>
             <div class="doc-note is-warn">
               <svg aria-hidden="true"><use href="#i-shield" /></svg>

@@ -6068,10 +6068,50 @@ export const zhTW = {
     dialog: {
       title: '強烈建議安裝沙箱需要的元件',
       body: '這台電腦上，成員的沙箱還缺少下面這些東西。少了它們，有些成員在完全存取以外無法執行任何指令（Harness Relay 不會讓指令在沙箱外執行），所以強烈建議現在就安裝。',
+      wslTitle: '建議在 WSL2 中執行以啟用完整沙箱',
+      wslBody:
+        '在原生 Windows 上只有 Codex 與 Copilot 有沙箱，其他成員在完全存取以外無法在沙箱內執行指令。讓 Harness Relay 在 WSL2 中執行，就能享有和 Linux 相同的沙箱保護。',
       later: '先不要',
       install: '安裝（強烈建議）',
       close: '關閉',
       laterHint: '之後隨時可以到「設定 → 進階 → 沙箱」安裝。',
+    },
+    wsl: {
+      runningInWsl: '目前已在 WSL2 中執行：完全存取以外的成員指令都會在 Linux 沙箱裡執行。',
+      nativeHint: '目前在原生 Windows 上執行，只有 Codex 與 Copilot 有沙箱。啟用 WSL2 後，Harness Relay 會自動建立專用的 Linux 沙箱環境。',
+      problem: {
+        'not-installed':
+          '這台電腦尚未安裝 WSL。按下按鈕後，Harness Relay 會自動請求系統管理員核准並安裝 WSL，重新開機後便會自動套用 WSL2。',
+        'not-enabled':
+          '尚未開啟 Windows 的「虛擬機器平台」功能。按下按鈕後，Harness Relay 會請求系統管理員核准並啟用 WSL，重新開機後便會自動套用 WSL2。',
+        old: '這台電腦的 WSL 版本過舊（需要 2.4.4 以上）。按下按鈕後，Harness Relay 會請求系統管理員核准更新 WSL，完成後立即自動套用 WSL2。',
+        wsl1: 'Harness Relay 的 WSL 發行版目前以 WSL1 執行。按下按鈕即可升級為 WSL2 並重新啟動伺服器。',
+        virtualization:
+          '這台電腦無法啟動 WSL2 的虛擬機：韌體裡的虛擬化沒有打開，或這是沒有巢狀虛擬化的虛擬機。成員照常可用，但原生 Windows 上只有 Codex 與 Copilot 有沙箱。',
+        failed: '上次準備 WSL2 沒有成功。你可以再試一次，或查看錯誤細節。',
+      },
+      adminHint: '按下後 Windows 會跳出系統管理員權限（UAC）確認視窗。',
+      rebootHint: '安裝完成後需要重新啟動電腦；重開機後再次打開 Harness Relay，就會自動準備並切換到 WSL2。',
+      migrateLabel: '一併複製目前在 Windows 上的對話、設定與金鑰到 WSL2',
+      migrateHint:
+        '你的資料夾路徑會自動轉成 /mnt/…，Windows 上原本的資料會原封不動保留；成員的程式與登入仍需在切換後到設定頁重新安裝與登入。',
+      worktreeWarn: (count: number) =>
+        `注意：目前在 Windows 上有 ${count} 個未合併的平行或專案工作樹不會被複製；如有未套用或未分享的變更，請先在 Windows 上處理。`,
+      action: {
+        install: '安裝 WSL 並套用 WSL2',
+        update: '更新 WSL 並套用 WSL2',
+        'upgrade-version': '升級為 WSL2',
+        switch: '在 WSL2 中執行',
+      },
+      phase: {
+        elevating: '正在等待 Windows 系統管理員核准並安裝／更新 WSL…',
+        preparing: '正在為 Harness Relay 準備 WSL2（第一次會下載 Ubuntu 與 Node.js，需要幾分鐘）…',
+        migrating: '正在複製 Windows 上的對話、設定與金鑰到 WSL2…',
+        rebootRequired: 'WSL 已安裝完成，請重新啟動電腦。重開機後打開 Harness Relay，就會自動套用 WSL2。',
+        rebootWithMigrate: '已排定在重開機後同時複製你原本在 Windows 上的對話、設定與金鑰。',
+      },
+      failed: 'WSL2 設定失敗',
+      manualCommand: '如果要自己動手，請用系統管理員身分在終端機執行：',
     },
   },
   agentEnv: {

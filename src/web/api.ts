@@ -1395,6 +1395,7 @@ export const api = {
   sandboxSetup: () => request<SandboxSetupView>('GET', '/api/sandbox-setup'),
   installSandboxSetup: () => request<SandboxSetupView>('POST', '/api/sandbox-setup/install'),
   cancelSandboxSetup: () => request<SandboxSetupView>('DELETE', '/api/sandbox-setup/install'),
+  setupWsl: (migrateData: boolean) => request<SandboxSetupView>('POST', '/api/sandbox-setup/wsl', { migrateData }),
   // voice input
   voice: () => request<VoiceStatus>('GET', '/api/voice'),
   updateVoice: (b: VoiceSettingsUpdate) => request<VoiceStatus>('PUT', '/api/voice/settings', b),

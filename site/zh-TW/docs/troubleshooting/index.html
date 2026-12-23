@@ -570,7 +570,8 @@
           <ul>
             <li>
               <b>API key 與密碼</b>不在那個資料夾裡：它們在系統的金鑰儲存區（macOS 的鑰匙圈、Windows 的認證管理員、Linux 的 keyring）。伺服器在 WSL2
-              中執行時，因為 WSL 沒有金鑰儲存區，它們加密後存在 <code>data</code> 資料夾的資料庫裡。
+              中執行時，因為 WSL 沒有金鑰儲存區，它們加密後存在 <code>data</code> 資料夾的資料庫裡。在 Windows 桌面 app 第一次切換到 WSL2
+              時，Harness Relay 可以把原本 Windows 的對話、設定與金鑰一併複製過去，原本的 Windows 資料會保留不動。
             </li>
             <li>
               <b>需要登入的成員</b>照樣把自己的工作紀錄放在它平常放的地方，就像你自己執行它時一樣；多出來的帳號與開源成員則放在 <code>data</code> 資料夾裡。伺服器在 WSL2 中執行時，在那裡登入的成員把紀錄放在 App 的 WSL 發行版裡（<code>/home/relay</code> 底下）。

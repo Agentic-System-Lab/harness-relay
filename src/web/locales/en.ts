@@ -6183,10 +6183,53 @@ export const en: Messages = {
     dialog: {
       title: 'Installing what the sandboxes need is strongly recommended',
       body: "On this computer, the members' sandboxes still lack what is listed below. Without it, some members cannot run any command below full access (Harness Relay does not let commands run outside the sandbox), so installing it now is strongly recommended.",
+      wslTitle: 'Run in WSL2 for full sandbox protection',
+      wslBody:
+        'On native Windows, only Codex and Copilot have a sandbox; other members cannot run commands in a sandbox below full access. Switching Harness Relay to WSL2 gives members the same Linux sandboxes.',
       later: 'Not now',
       install: 'Install (strongly recommended)',
       close: 'Close',
       laterHint: 'You can install it any time in Settings → Advanced → Sandboxes.',
+    },
+    wsl: {
+      runningInWsl: 'Running in WSL2: member commands below full access run inside Linux sandboxes.',
+      nativeHint:
+        'Currently running on native Windows, where only Codex and Copilot have a sandbox. Turning on WSL2 lets Harness Relay set up its own Linux sandbox environment automatically.',
+      problem: {
+        'not-installed':
+          'WSL is not installed on this computer. Click the button to let Harness Relay request administrator approval and install WSL — after restarting Windows, Harness Relay will switch to WSL2 automatically.',
+        'not-enabled':
+          'Windows Virtual Machine Platform is turned off. Click the button to let Harness Relay request administrator approval and enable WSL — after restarting Windows, Harness Relay will switch to WSL2 automatically.',
+        old: 'This computer’s WSL is older than 2.4.4. Click the button to let Harness Relay request administrator approval to update WSL and switch to WSL2 right away.',
+        wsl1: 'Harness Relay’s WSL distribution is running as WSL1. Click the button to upgrade it to WSL2 and restart the server.',
+        virtualization:
+          'WSL2’s virtual machine cannot start here because virtualization is turned off in firmware or this VM lacks nested virtualization. Members still work, but on native Windows only Codex and Copilot have a sandbox.',
+        failed: 'The last WSL2 setup did not succeed. You can try again or review the error details below.',
+      },
+      adminHint: 'Windows will show an administrator permission (UAC) prompt.',
+      rebootHint:
+        'Windows needs a restart after installing WSL; open Harness Relay after restarting and it will finish switching to WSL2 automatically.',
+      migrateLabel: 'Also copy my current Windows conversations, settings, and keys to WSL2',
+      migrateHint:
+        'Folder paths are converted to /mnt/… automatically and your original Windows data stays untouched. Member programs and account sign-ins still need to be installed and signed in again in Settings.',
+      worktreeWarn: (count) =>
+        `Note: ${count} active parallel or project worktree${count === 1 ? '' : 's'} on Windows will not be copied. Apply or share any uncommitted changes on Windows first if needed.`,
+      action: {
+        install: 'Install WSL and use WSL2',
+        update: 'Update WSL and use WSL2',
+        'upgrade-version': 'Upgrade to WSL2',
+        switch: 'Run in WSL2',
+      },
+      phase: {
+        elevating: 'Waiting for Windows administrator approval to install or update WSL…',
+        preparing: 'Getting WSL2 ready for Harness Relay (downloading Ubuntu and Node.js the first time — a few minutes)…',
+        migrating: 'Copying your Windows conversations, settings, and keys into WSL2…',
+        rebootRequired:
+          'WSL is installed — restart Windows to finish enabling it. Open Harness Relay after restarting and it will switch to WSL2 automatically.',
+        rebootWithMigrate: 'Copying your Windows conversations, settings, and keys is also queued for after the restart.',
+      },
+      failed: 'WSL2 setup failed',
+      manualCommand: 'To run it yourself, open a terminal as administrator and run:',
     },
   },
   agentEnv: {

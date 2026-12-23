@@ -75,6 +75,29 @@ describe('the desktop app, seen from the server', () => {
     expect(fake.sent).toEqual([]);
   });
 
+  it('hears what the app says of its WSL2 status, and nothing that is not that', () => {
+    const fake = fakePort();
+    const parent = desktopParent({ parentPort: fake.port })!;
+    const heard: unknown[] = [];
+    parent.onWsl((w) => heard.push(w));
+    fake.deliver({ type: 'wsl' });
+    fake.deliver({ type: 'busy' });
+    const wsl = {
+      runtime: 'native' as const,
+      problem: 'not-installed' as const,
+      action: 'install' as const,
+      needsAdmin: true,
+      needsReboot: true,
+      phase: 'idle' as const,
+      hasNativeData: true,
+      hasWslData: false,
+      nativeWorktrees: 0,
+    };
+    fake.deliver({ type: 'wsl', wsl });
+    expect(heard).toEqual([wsl]);
+    expect(fake.sent).toEqual([]);
+  });
+
   it('answers each question of how many conversations have agents at work, as it is then', () => {
     const fake = fakePort();
     const parent = desktopParent({ parentPort: fake.port })!;

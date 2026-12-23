@@ -13,6 +13,7 @@ import ./bend/budget_auth.bend as BudAuth
 import ./bend/ollama.bend as Oll
 import ./bend/role_guides.bend as RG
 import ./bend/install_lifecycle.bend as Inst
+import ./bend/wsl_setup.bend as Wsl
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -6726,3 +6727,162 @@ def Laws.antigravity_unsandboxed_marks_outside_sandbox(byp):
 
 def Laws.antigravity_sandboxed_non_bypass_not_outside():
   {==}
+
+# --- 17. Windows WSL2 guided setup, UAC boundary & native data migration ----
+
+def Laws.wsl_virtualization_never_actionable():
+  {==}
+
+def Laws.wsl_none_action_never_elevates():
+  {==}
+
+def Laws.wsl_not_installed_elevates_and_reboots():
+  {==}
+
+def Laws.wsl_not_enabled_elevates_and_reboots():
+  {==}
+
+def Laws.wsl_old_elevates_without_reboot():
+  {==}
+
+def Laws.wsl_wsl1_never_elevates():
+  {==}
+
+def Laws.wsl_ready_switch_never_elevates():
+  {==}
+
+def Laws.wsl_migration_never_overwrites_target(req, src, busy):
+  match req src:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.wsl_migration_requires_user_request(src, tgt, busy):
+  {==}
+
+def Laws.wsl_migration_refuses_running_native_server(req, src, tgt):
+  match req src tgt:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+
+def Laws.wsl_migration_requires_source_db(req, tgt, busy):
+  match req:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.wsl_migration_allows_clean_first_copy():
+  {==}
+
+def Laws.wsl_failed_setup_never_forces_runtime(act, reb, mig, src, tgt):
+  match act:
+    case Wsl.ActNone{}:
+      {==}
+    case Wsl.ActInstall{}:
+      {==}
+    case Wsl.ActUpdate{}:
+      {==}
+    case Wsl.ActUpgradeVersion{}:
+      {==}
+    case Wsl.ActSwitch{}:
+      {==}
+
+def Laws.wsl_failed_setup_never_sets_reboot_or_migrate(act, reb, mig, src, tgt):
+  match act:
+    case Wsl.ActNone{}:
+      {==}
+    case Wsl.ActInstall{}:
+      {==}
+    case Wsl.ActUpdate{}:
+      {==}
+    case Wsl.ActUpgradeVersion{}:
+      {==}
+    case Wsl.ActSwitch{}:
+      {==}
+
+def Laws.wsl_succeeded_setup_sets_runtime_wsl(act, reb, mig, src, tgt):
+  match act reb:
+    case Wsl.ActInstall{} True{}:
+      {==}
+    case Wsl.ActInstall{} False{}:
+      {==}
+    case Wsl.ActNone{} _:
+      {==}
+    case Wsl.ActUpdate{} _:
+      {==}
+    case Wsl.ActUpgradeVersion{} _:
+      {==}
+    case Wsl.ActSwitch{} _:
+      {==}
+
+def Laws.wsl_succeeded_setup_never_queues_migrate_when_target_exists(act, reb, mig, src):
+  match act reb mig src:
+    case Wsl.ActInstall{} True{} False{} _:
+      {==}
+    case Wsl.ActInstall{} True{} True{} False{}:
+      {==}
+    case Wsl.ActInstall{} True{} True{} True{}:
+      {==}
+    case Wsl.ActInstall{} False{} False{} _:
+      {==}
+    case Wsl.ActInstall{} False{} True{} False{}:
+      {==}
+    case Wsl.ActInstall{} False{} True{} True{}:
+      {==}
+    case Wsl.ActNone{} _ False{} _:
+      {==}
+    case Wsl.ActNone{} _ True{} False{}:
+      {==}
+    case Wsl.ActNone{} _ True{} True{}:
+      {==}
+    case Wsl.ActUpdate{} _ False{} _:
+      {==}
+    case Wsl.ActUpdate{} _ True{} False{}:
+      {==}
+    case Wsl.ActUpdate{} _ True{} True{}:
+      {==}
+    case Wsl.ActUpgradeVersion{} _ False{} _:
+      {==}
+    case Wsl.ActUpgradeVersion{} _ True{} False{}:
+      {==}
+    case Wsl.ActUpgradeVersion{} _ True{} True{}:
+      {==}
+    case Wsl.ActSwitch{} _ False{} _:
+      {==}
+    case Wsl.ActSwitch{} _ True{} False{}:
+      {==}
+    case Wsl.ActSwitch{} _ True{} True{}:
+      {==}
+
+def Laws.wsl_succeeded_install_with_reboot_defers_switch(mig, src, tgt):
+  {==}
+
+def Laws.wsl_succeeded_update_switches_immediately(reb, mig, src, tgt):
+  {==}
+
+def Laws.wsl_non_windows_always_native(choice, ran, retries, nd):
+  {==}
+
+def Laws.wsl_explicit_choice_overrides_native_data(ran, retries, nd):
+  {==}
+
+def Laws.wsl_existing_native_without_choice_stays_native():
+  {==}
+
+def Laws.wsl_fresh_windows_install_defaults_to_wsl(retries):
+  match retries:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+

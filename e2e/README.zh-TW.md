@@ -89,7 +89,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [搜尋設定](#搜尋設定) | [`settings-search.spec.ts`](specs/settings-search.spec.ts) | 4 | [使用者說明 → 搜尋設定](../docs/user-guide.zh-TW.md#搜尋設定) |
 | [安裝 CLI](#安裝-cli) | [`install.spec.ts`](specs/install.spec.ts) | 5 | [使用者說明 → 從設定頁安裝 CLI](../docs/user-guide.zh-TW.md#從設定頁安裝-cli)、[架構 → 從設定頁安裝 CLI](../docs/architecture.zh-TW.md#從設定頁安裝-cli) |
 | [安裝 Git](#安裝-git) | [`git-install.spec.ts`](specs/git-install.spec.ts) | 3 | [使用者說明 → 對話設定](../docs/user-guide.zh-TW.md#對話規則) |
-| [沙箱需要的元件](#沙箱需要的元件) | [`sandbox-setup.spec.ts`](specs/sandbox-setup.spec.ts) | 7 | [使用者說明 → 安裝沙箱需要的元件](../docs/user-guide.zh-TW.md#安裝沙箱需要的元件)、[各平台的 OS 沙箱 → 由 Harness Relay 安裝它們需要的東西](../docs/sandboxing.zh-TW.md#由-harness-relay-安裝它們需要的東西) |
+| [沙箱需要的元件](#沙箱需要的元件) | [`sandbox-setup.spec.ts`](specs/sandbox-setup.spec.ts) | 9 | [使用者說明 → 安裝沙箱需要的元件](../docs/user-guide.zh-TW.md#安裝沙箱需要的元件)、[各平台的 OS 沙箱 → 由 Harness Relay 安裝它們需要的東西](../docs/sandboxing.zh-TW.md#由-harness-relay-安裝它們需要的東西) |
 | [在 Windows 上是腳本的 CLI](#在-windows-上是腳本的-cli) | [`windows.spec.ts`](specs/windows.spec.ts) | 5 | [架構 → CLI 轉接器](../docs/architecture.zh-TW.md#cli-轉接器) |
 | [帳號](#帳號) | [`accounts.spec.ts`](specs/accounts.spec.ts) | 35 | [使用者說明 → 多個帳號](../docs/user-guide.zh-TW.md#多個帳號)、[API key](../docs/user-guide.zh-TW.md#api-key選用)、[架構 → 帳號](../docs/architecture.zh-TW.md#帳號) |
 | [伺服器環境變數裡的金鑰](#伺服器環境變數裡的金鑰) | [`agent-env.spec.ts`](specs/agent-env.spec.ts) | 3 | [使用者說明 → 環境變數](../docs/user-guide.zh-TW.md#環境變數)、[架構 → 安全性](../docs/architecture.zh-TW.md#安全性) |
@@ -942,6 +942,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 關掉 Ubuntu 自己給 bwrap 的設定檔會先說明，而且放得進窄手機 | — | 在 320px 寬下，一項 AppArmor 需求：Harness Relay 的設定檔，加上要關掉的 Ubuntu 26.04 自己那份（`bwrap-userns-restrict`），這裡無法安裝：對話框寫出兩個檔案、Ubuntu 的會被關掉、之後這裡每個執行 `/usr/bin/bwrap` 的程式都能建立 user namespace，並顯示指令；這一項不超出對話框，頁面也不會左右捲動。 |
 | 什麼都不缺時，新對話不詢問 | — | 沒有對話框；**Sandboxes** 卡片寫著「The sandboxes have everything they need on this computer.」 |
 | 在開發版 build 中也一樣 | — | 在介面的開發版 build（React 的 StrictMode 會把每個 effect 執行兩次）中，新對話仍會詢問，**設定 → 進階 → 沙箱**也仍列出這些套件並附 **Install**。 |
+| Windows 桌面 app 在設定頁引導安裝 WSL2、複製資料並提示重開機後自動套用 | — | 在**設定 → 進階 → 沙箱**，Windows 桌面回報 `missing` 且有原生資料與 worktree：顯示系統管理員權限提示、預設勾選的複製資料勾選框與 worktree 提醒；按 **Install WSL and use WSL2** 送出 `POST /api/sandbox-setup/wsl`（`{ migrateData: true }`），並切換為需要重新啟動電腦、重開後自動套用 WSL2 的提示。 |
+| Windows 桌面 app 在 320px 窄螢幕的新對話對話框引導更新 WSL2，且尊重取消勾選複製資料 | — | 在 320px 寬下，Windows 桌面回報 `old`：新對話打開 WSL2 設定對話框且頁面不橫向捲動；取消勾選複製資料並按 **Update WSL and use WSL2**，送出 `POST /api/sandbox-setup/wsl`（`{ migrateData: false }`）。 |
 
 ## 在 Windows 上是腳本的 CLI
 

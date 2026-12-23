@@ -13,6 +13,7 @@ import ./bend/budget_auth.bend as BudAuth
 import ./bend/ollama.bend as Oll
 import ./bend/role_guides.bend as RG
 import ./bend/install_lifecycle.bend as Inst
+import ./bend/wsl_setup.bend as Wsl
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -5101,3 +5102,132 @@ law antigravity_unsandboxed_marks_outside_sandbox:
 
 law antigravity_sandboxed_non_bypass_not_outside:
   {Perm.antigravity_cmd_outside_sandbox(True{}, False{}) == False{} : Bool}
+
+# --- 17. Windows WSL2 guided setup, UAC boundary & native data migration ----
+
+# Virtualization disabled in firmware/VM NEVER offers an executable setup action or UAC prompt.
+law wsl_virtualization_never_actionable:
+  {Wsl.wsl_action_for(Wsl.ProbVirtualization{}) == Wsl.ActNone{} : Wsl.WslActionKind}
+
+law wsl_none_action_never_elevates:
+  {Wsl.wsl_action_needs_admin(Wsl.ActNone{}) == False{} : Bool}
+
+# Missing WSL / Virtual Machine Platform requires admin elevation and reboot.
+law wsl_not_installed_elevates_and_reboots:
+  {Bool.and(Wsl.wsl_action_needs_admin(Wsl.wsl_action_for(Wsl.ProbNotInstalled{})), Wsl.wsl_action_needs_reboot(Wsl.wsl_action_for(Wsl.ProbNotInstalled{}))) == True{} : Bool}
+
+law wsl_not_enabled_elevates_and_reboots:
+  {Bool.and(Wsl.wsl_action_needs_admin(Wsl.wsl_action_for(Wsl.ProbNotEnabled{})), Wsl.wsl_action_needs_reboot(Wsl.wsl_action_for(Wsl.ProbNotEnabled{}))) == True{} : Bool}
+
+# Outdated WSL elevates for `wsl --update` without requiring a reboot.
+law wsl_old_elevates_without_reboot:
+  {Bool.and(Wsl.wsl_action_needs_admin(Wsl.wsl_action_for(Wsl.ProbOld{})), Bool.not(Wsl.wsl_action_needs_reboot(Wsl.wsl_action_for(Wsl.ProbOld{})))) == True{} : Bool}
+
+# WSL1 upgrade and ready switch NEVER request administrator privileges.
+law wsl_wsl1_never_elevates:
+  {Wsl.wsl_action_needs_admin(Wsl.wsl_action_for(Wsl.ProbWsl1{})) == False{} : Bool}
+
+law wsl_ready_switch_never_elevates:
+  {Wsl.wsl_action_needs_admin(Wsl.wsl_action_for(Wsl.ProbNone{})) == False{} : Bool}
+
+# Native Windows → WSL2 migration NEVER overwrites an existing WSL2 database.
+law wsl_migration_never_overwrites_target:
+  for req: Bool
+  for src: Bool
+  for busy: Bool
+  {Wsl.is_migration_allowed(Wsl.wsl_migration_gate(req, src, True{}, busy)) == False{} : Bool}
+
+# Migration NEVER runs without explicit user opt-in.
+law wsl_migration_requires_user_request:
+  for src: Bool
+  for tgt: Bool
+  for busy: Bool
+  {Wsl.is_migration_allowed(Wsl.wsl_migration_gate(False{}, src, tgt, busy)) == False{} : Bool}
+
+# Migration NEVER runs while the native Windows server is still running.
+law wsl_migration_refuses_running_native_server:
+  for req: Bool
+  for src: Bool
+  for tgt: Bool
+  {Wsl.is_migration_allowed(Wsl.wsl_migration_gate(req, src, tgt, True{})) == False{} : Bool}
+
+# Migration NEVER runs when there is no native database to copy.
+law wsl_migration_requires_source_db:
+  for req: Bool
+  for tgt: Bool
+  for busy: Bool
+  {Wsl.is_migration_allowed(Wsl.wsl_migration_gate(req, False{}, tgt, busy)) == False{} : Bool}
+
+# Migration succeeds when explicitly requested, source exists, target is empty, and native server is stopped.
+law wsl_migration_allows_clean_first_copy:
+  {Wsl.wsl_migration_gate(True{}, True{}, False{}, False{}) == Wsl.MigAllow{} : Wsl.MigrationGate}
+
+# Failed or UAC-cancelled setup NEVER mutates persisted runtime or pending flags.
+law wsl_failed_setup_never_forces_runtime:
+  for act: Wsl.WslActionKind
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Wsl.trans_set_runtime_wsl(Wsl.wsl_post_install_transition(act, False{}, reb, mig, src, tgt)) == False{} : Bool}
+
+law wsl_failed_setup_never_sets_reboot_or_migrate:
+  for act: Wsl.WslActionKind
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Bool.or(Wsl.trans_reboot_pending(Wsl.wsl_post_install_transition(act, False{}, reb, mig, src, tgt)), Wsl.trans_migrate_pending(Wsl.wsl_post_install_transition(act, False{}, reb, mig, src, tgt))) == False{} : Bool}
+
+# Successful setup ALWAYS marks runtime=WSL, never queues migration when WSL2 already has data,
+# and either waits for reboot or switches immediately (mutually exclusive).
+law wsl_succeeded_setup_sets_runtime_wsl:
+  for act: Wsl.WslActionKind
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Wsl.trans_set_runtime_wsl(Wsl.wsl_post_install_transition(act, True{}, reb, mig, src, tgt)) == True{} : Bool}
+
+law wsl_succeeded_setup_never_queues_migrate_when_target_exists:
+  for act: Wsl.WslActionKind
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  {Wsl.trans_migrate_pending(Wsl.wsl_post_install_transition(act, True{}, reb, mig, src, True{})) == False{} : Bool}
+
+law wsl_succeeded_install_with_reboot_defers_switch:
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Bool.and(Wsl.trans_reboot_pending(Wsl.wsl_post_install_transition(Wsl.ActInstall{}, True{}, True{}, mig, src, tgt)), Bool.not(Wsl.trans_switch_now(Wsl.wsl_post_install_transition(Wsl.ActInstall{}, True{}, True{}, mig, src, tgt)))) == True{} : Bool}
+
+law wsl_succeeded_update_switches_immediately:
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Bool.and(Wsl.trans_switch_now(Wsl.wsl_post_install_transition(Wsl.ActUpdate{}, True{}, reb, mig, src, tgt)), Bool.not(Wsl.trans_reboot_pending(Wsl.wsl_post_install_transition(Wsl.ActUpdate{}, True{}, reb, mig, src, tgt)))) == True{} : Bool}
+
+# Server runtime resolution invariants: non-Windows is always Native; explicit Wsl choice overrides native_data;
+# existing native_data without choice stays Native (never silently hiding user's Windows conversations).
+law wsl_non_windows_always_native:
+  for choice: Wsl.RuntimeChoice
+  for ran: Bool
+  for retries: Bool
+  for nd: Bool
+  {Wsl.wsl_server_runtime(False{}, choice, ran, retries, nd) == Wsl.RunNative{} : Wsl.ResolvedRuntime}
+
+law wsl_explicit_choice_overrides_native_data:
+  for ran: Bool
+  for retries: Bool
+  for nd: Bool
+  {Wsl.wsl_server_runtime(True{}, Wsl.ChoiceWsl{}, ran, retries, nd) == Wsl.RunWsl{} : Wsl.ResolvedRuntime}
+
+law wsl_existing_native_without_choice_stays_native:
+  {Wsl.wsl_server_runtime(True{}, Wsl.ChoiceNone{}, False{}, False{}, True{}) == Wsl.RunNative{} : Wsl.ResolvedRuntime}
+
+law wsl_fresh_windows_install_defaults_to_wsl:
+  for retries: Bool
+  {Wsl.wsl_server_runtime(True{}, Wsl.ChoiceNone{}, False{}, retries, False{}) == Wsl.RunWsl{} : Wsl.ResolvedRuntime}
+

@@ -39,7 +39,10 @@ src/supervisor.ts    starting, watching and stopping the server; sign-in links a
                      have agents at work
 src/env.ts           the login shell's environment (Windows': at a restart), and the server's
 src/wsl.ts           on Windows, the server in WSL2 by default: the app's own distribution (HarnessRelay) set up,
+                     guided elevated install/update (`wsl --install --no-distribution`, `wsl --update`) and auto-apply,
                      the server copied in and run there through wsl.exe, its messages over stdio, Windows' paths
+src/wslMigrate.ts    first-time native Windows → WSL2 data migration: copies relay.db, rewrites Windows paths to /mnt/…,
+                     encrypts Windows Credential Manager secrets under a fresh secrets.key, and copies portable folders
 src/selftest.ts      what the app needs of the server over HTTP (smoke.ts and --smoke-test)
 src/update.ts        updates to GitHub's newest release, switching once no conversation has agents at work
 src/updateSource.ts  where the app downloads its updates from (RELAY_UPDATES_REPO, RELAY_UPDATES_TOKEN at build time),
@@ -66,13 +69,13 @@ scripts/check-package.ts, scripts/packaged.ts   the packaged app's checks
 electron-builder.yml the installers; entitlements.mac.plist and macos/ (the microphone's reason in each language)
 ```
 
-The server's side of the app is `src/server/parent.ts` (the messages over Electron's `parentPort`, or in WSL2 over the server's stdin and stdout: listening, sign-in links, busy, shut down, updates, and in WSL2 Windows' folder dialog) and `src/server/updates.ts` (updates in the chat).
+The server's side of the app is `src/server/parent.ts` (the messages over Electron's `parentPort`, or in WSL2 over the server's stdin and stdout: listening, sign-in links, busy, shut down, updates, Windows WSL2 status/setup, and in WSL2 Windows' folder dialog), `src/server/updates.ts` (updates in the chat) and `src/server/desktopWsl.ts` (Windows WSL2 guided setup in Settings and New chat).
 
 The app preview lives in a separate frame inside the chat window. In `src/lifecycle.ts`, `guardContents()` permits a subframe redirect within its current origin. It blocks cross-origin subframe redirects and keeps them from opening the system browser. Main-frame navigation follows the window’s existing rules. The packaged smoke test starts a static preview through the server, checks the assigned origin and stops it. [Preview architecture](../docs/architecture.md#app-previews)
 
 ## Tests and checks
 
-- **Unit tests.** Everything here but `main.ts` runs without Electron and is tested from the root `test/` with the rest (`npm test`): `desktop-app.test.ts`, `desktop-env.test.ts`, `desktop-supervisor.test.ts`, `desktop-tailscale.test.ts`, `desktop-traymenu.test.ts`, `desktop-update.test.ts`, and `parent.test.ts` for the server's side. Keep `electron` imports in `main.ts` only, so they can be.
+- **Unit tests.** Everything here but `main.ts` runs without Electron and is tested from the root `test/` with the rest (`npm test`): `desktop-app.test.ts`, `desktop-env.test.ts`, `desktop-supervisor.test.ts`, `desktop-tailscale.test.ts`, `desktop-traymenu.test.ts`, `desktop-update.test.ts`, `desktop-wsl.test.ts`, `desktop-wsl-migrate.test.ts`, and `parent.test.ts` for the server's side. Keep `electron` imports in `main.ts` only, so they can be.
 - **The bundled server** (`scripts/smoke.ts`) and **the packaged app** (`scripts/check-package.ts`, which runs the app's own `--smoke-test`). In both, a team of the end-to-end tests' fake `claude`, `codex` and `grok` ([`e2e/fake-cli/`](../e2e/fake-cli/)) answers a question, so the server finds each CLI, speaks its protocol and streams the reply; the real CLIs are never started. CI ([`ci.yml`](../.github/workflows/ci.yml)) typechecks the app, builds it, runs `smoke.ts`, and packages it for Linux and Windows, with a made-up token for its updates, and runs `check-package.ts`; the [Release workflow](../.github/workflows/release.yml) runs both on each system before it publishes. The Release workflow also checks the app's updates: first, in a job of its own, that the write token is set and that the read token is not it, with a warning when both belong to one account or GitHub does not say whose they are; before anything is installed, the update source (the repository's name, a fine-grained read token, and that an app built with them could read the repository's releases); before the copies are published, that every installer was built with this run's repository and token (their fingerprints); and after them, before the release itself, that an app can download the copies. What the app's own checks do is in the [developer guide](../docs/developer-guide.md#the-desktop-app), and the Release workflow's in [Releasing](../docs/developer-guide.md#releasing).
 - Run `npm run desktop:typecheck` before you commit a change here (see [AGENTS.md](../AGENTS.md)).
 
