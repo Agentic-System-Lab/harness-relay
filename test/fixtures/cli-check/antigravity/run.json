@@ -1,6 +1,6 @@
 {
   "provider": "antigravity",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "shapes": {
     "reply": {
       "kinds": {
@@ -2064,7 +2064,7 @@
           "params.update.rawInput.WaitMsBeforeAsync:number",
           "params.update.rawInput.toolSummary:string",
           "params.update.sessionUpdate=tool_call",
-          "params.update.status=in_progress",
+          "params.update.status=pending",
           "params.update.title:string",
           "params.update.toolCallId:string"
         ],
@@ -2088,7 +2088,6 @@
           "params.update.sessionUpdate=tool_call_update",
           "params.update.status=completed",
           "params.update.status=in_progress",
-          "params.update.status=pending",
           "params.update.title:string",
           "params.update.toolCallId:string"
         ],
