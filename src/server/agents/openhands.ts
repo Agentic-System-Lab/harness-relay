@@ -50,6 +50,7 @@ import {
   type AcpToolCall,
   type AcpTurnDeps,
 } from './acpTurn';
+import { extractContentImages } from './images';
 import type { OpenAgentDefinition, OpenCatalog, OpenHomeLayout, OpenRunContext, OpenSandboxNeeds } from './open';
 import { AgentRunError, type AgentRunner, type McpServerSpec, type RunOptions, type RunResult } from './types';
 
@@ -1147,7 +1148,17 @@ export function openhandsToolResult(
     const code = typeof obs.exit_code === 'number' ? obs.exit_code : undefined;
     const failed = obs.is_error === true || (code !== undefined && code > 0) || obs.timeout === true;
     if (failed && code !== undefined && code > 0) text = `${text}${text ? '\n' : ''}(exit code ${code})`;
-    return { ...rest, status: failed ? 'failed' : 'completed', content: block(failed ? sandboxed(text, sandbox, isProtected) : text) };
+    const images = failed
+      ? []
+      : [...extractContentImages(obs.content), ...extractContentImages(u.content)].map((img) => ({
+          type: 'content',
+          content: { type: 'image', ...(img.data ? { data: img.data } : {}), ...(img.mimeType ? { mimeType: img.mimeType } : {}) },
+        }));
+    return {
+      ...rest,
+      status: failed ? 'failed' : 'completed',
+      content: [...block(failed ? sandboxed(text, sandbox, isProtected) : text), ...images],
+    };
   }
   if (u.status === 'failed') {
     const raw = Array.isArray(u.content) ? u.content.map((c: any) => c?.content?.text ?? '').join('\n') : '';

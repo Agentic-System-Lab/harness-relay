@@ -38,6 +38,7 @@ import {
   askUnlessEnded,
   endedAnswer,
 } from './acp';
+import { extractContentImages, extractToolImages } from './images';
 import {
   AgentRunError,
   TURN_TIMEOUT_MS,
@@ -1274,6 +1275,16 @@ export function createAntigravityUpdateHandler(emit: (e: AgentEvent) => void) {
       ? undefined
       : (why ?? (code !== undefined && code !== 0 ? t().antigravityExitCode(code) : printed.trim() ? tailText(printed, 500) : undefined));
     emit({ type: 'tool_end', id, ok, ...(error ? { error } : {}), ...(output ? { output } : {}) });
+    if (ok) {
+      for (const img of extractToolImages({
+        name: c.name || c.title,
+        kind: c.kind,
+        content: u.content,
+        rawOutput: u.rawOutput,
+      })) {
+        emit({ type: 'image', ...img, toolId: id });
+      }
+    }
   };
 
   function handle(u: Record<string, any> | undefined): void {
@@ -1281,9 +1292,16 @@ export function createAntigravityUpdateHandler(emit: (e: AgentEvent) => void) {
     switch (u.sessionUpdate) {
       case 'agent_message_chunk': {
         const text = u.content?.text;
-        if (typeof text !== 'string' || !text) break;
-        inText = true;
-        emit({ type: 'text', text });
+        if (typeof text === 'string' && text) {
+          inText = true;
+          emit({ type: 'text', text });
+          break;
+        }
+        const imgs = extractContentImages(u.content);
+        if (imgs.length) {
+          closeText();
+          for (const img of imgs) emit({ type: 'image', ...img });
+        }
         break;
       }
       case 'agent_thought_chunk': {

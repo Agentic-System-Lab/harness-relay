@@ -9,6 +9,7 @@ import { t } from '../i18n';
 import { runProcess, tail } from '../process';
 import { RELAY_ROOT } from '../protect';
 import { AcpEndedCalls, acpTokens, askUnlessEnded, endedAnswer, JsonRpcConnection, RpcError } from './acp';
+import { extractContentImages, extractToolImages } from './images';
 import { defaultOpenDeps, startOpenProcess, type OpenAgentProcess, type OpenProcessDeps, type OpenRunContext } from './open';
 import {
   AgentRunError,
@@ -552,6 +553,17 @@ export function createAcpUpdateHandler(
     const output = ok && text ? tailText(text) : undefined;
     const detail = vague.delete(id) ? summarizeInput(u.rawInput) : undefined;
     emit({ type: 'tool_end', id, ok, ...(error ? { error } : {}), ...(output ? { output } : {}), ...(detail ? { detail } : {}) });
+    if (ok) {
+      const call = calls.get(id);
+      for (const img of extractToolImages({
+        name: names.get(id) ?? call?.title,
+        kind: call?.kind,
+        content: u.content,
+        rawOutput: u.rawOutput,
+      })) {
+        emit({ type: 'image', ...img, toolId: id });
+      }
+    }
   };
 
   /** Keeps what a tool call update says of the call, also of a session the turn does not show (a subagent's). */
@@ -577,6 +589,12 @@ export function createAcpUpdateHandler(
         if (typeof text === 'string' && text) {
           inText = true;
           emit({ type: 'text', text });
+          break;
+        }
+        const imgs = extractContentImages(u.content);
+        if (imgs.length) {
+          closeText();
+          for (const img of imgs) emit({ type: 'image', ...img });
         }
         break;
       }

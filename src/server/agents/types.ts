@@ -57,7 +57,22 @@ export type AgentEvent =
    * What the CLI reports about its own run, not the agent's words: it compacted the context, retried a
    * request, switched models. Shown as Harness Relay's note in the reply, never forwarded as the agent's.
    */
-  | { type: 'notice'; text: string };
+  | { type: 'notice'; text: string }
+  /**
+   * An image produced by the CLI or one of its tools (for example Codex's `imageGeneration` item, an ACP
+   * `image` content block, or a tool result returning a generated image). `data` is base64 (or a `data:`
+   * URL); `path` is a local file path where the CLI saved the image (used when `data` is absent or for
+   * deduplication). The orchestrator validates and persists it into the conversation's attachments folder
+   * and embeds it in the reply if not already shown.
+   */
+  | {
+      type: 'image';
+      data?: string;
+      mimeType?: string;
+      path?: string;
+      alt?: string;
+      toolId?: string;
+    };
 
 /** Something an agent wants to do that its permission does not cover. */
 export interface ApprovalRequest {

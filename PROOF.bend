@@ -7041,3 +7041,101 @@ def Laws.custom_acp_never_selects_allow_always():
 def Laws.custom_acp_never_selects_reject_always():
   {==}
 
+# --- 17. Native Agent-Generated Images: Admission Gate & Tool Filter ---------
+
+def Laws.generated_image_over_count_cap_refused(sz, mag, mime, src, p):
+  {==}
+
+def Laws.generated_image_over_size_cap_refused(cnt, mag, mime, src, p):
+  match cnt:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.generated_image_invalid_magic_refused(cnt, sz, mime, src, p):
+  match cnt sz:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.generated_image_disallowed_mime_refused(cnt, sz, mag, src, p):
+  match cnt sz mag:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.generated_image_file_outside_root_refused(cnt, sz, mag, mime):
+  match cnt sz mag mime:
+    case True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.generated_image_file_in_dot_git_refused(cnt, sz, mag, mime, nul, inside, withheld, reg):
+  match cnt sz mag mime nul inside:
+    case True{} True{} True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} True{} False{} False{}:
+      {==}
+    case True{} True{} True{} True{} True{} _:
+      {==}
+    case True{} True{} True{} False{} _ _:
+      {==}
+    case True{} True{} False{} _ _ _:
+      {==}
+    case True{} False{} _ _ _ _:
+      {==}
+    case False{} _ _ _ _ _:
+      {==}
+
+def Laws.generated_image_file_withheld_refused(cnt, sz, mag, mime, nul, inside, git, reg):
+  match cnt sz mag mime nul inside git:
+    case True{} True{} True{} True{} False{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{} False{} True{} True{}:
+      {==}
+    case True{} True{} True{} True{} False{} False{} _:
+      {==}
+    case True{} True{} True{} True{} True{} _ _:
+      {==}
+    case True{} True{} True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _ _:
+      {==}
+    case False{} _ _ _ _ _ _:
+      {==}
+
+def Laws.generated_image_valid_inline_allowed(p):
+  {==}
+
+def Laws.generated_image_valid_file_allowed():
+  {==}
+
+def Laws.tool_image_read_only_never_emitted(gw):
+  {==}
+
+def Laws.tool_image_gateway_never_emitted(ro):
+  match ro:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+

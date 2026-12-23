@@ -306,11 +306,11 @@ export async function copyAttachments(fromConvId: string, toConvId: string, part
 }
 
 /**
- * The files of one conversation's folder its copied replies show by their path there (the browser's
- * screenshots, `browser-<time>.png`, which no attachment part names), copied to the branch's folder; the
- * copied replies' text then names the branch's folder, where its attached files are too
- * (`copyAttachments`), so the branch shows them as the conversation did, and keeps them if that one is
- * deleted.
+ * The files of one conversation's folder its copied replies show by their path or bare name there
+ * (the browser's screenshots, `browser-<time>.png`, and persisted agent-generated images,
+ * `generated-<16 hex>.<ext>`, which no attachment part names), copied to the branch's folder; any
+ * absolute path to the source folder is updated to the branch's folder so the branch shows them as
+ * the conversation did, and keeps them if the original conversation is deleted.
  */
 export async function copyShownFiles(fromConvId: string, toConvId: string, messages: ChatMessage[]): Promise<void> {
   const from = attachmentsDir(fromConvId) + sep;
@@ -321,6 +321,9 @@ export async function copyShownFiles(fromConvId: string, toConvId: string, messa
     for (let i = p.text.indexOf(from); i >= 0; i = p.text.indexOf(from, i + from.length)) {
       const name = /^browser-[A-Za-z0-9-]+\.png/.exec(p.text.slice(i + from.length))?.[0];
       if (name) names.add(name);
+    }
+    for (const m of p.text.matchAll(/\bgenerated-[a-f0-9]{16}\.(?:png|jpg|gif|webp|avif)\b/g)) {
+      names.add(m[0]);
     }
   }
   if (names.size) await mkdir(to, { recursive: true, mode: 0o700 });

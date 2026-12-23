@@ -267,3 +267,33 @@ def cline_trust_workspace_allowed(k: ClineExecKind) -> Bool:
       True{}
     case _:
       False{}
+
+# Agent-generated image admission gate (`generatedImageAllowed()` in `src/server/generatedImages.ts`).
+# Inline images require count cap, size cap, valid raster magic bytes, and allowed raster MIME
+# (never SVG/HTML/remote URLs). File-backed images (`savedPath`) additionally require `path_allowed_in_root`
+# within an explicitly allowlisted root for that turn.
+type GeneratedImageSource is Data:
+  ImgInline{}
+  ImgFile{}
+
+def generated_image_allowed(
+  within_count_cap: Bool,
+  within_size_cap: Bool,
+  valid_raster_magic: Bool,
+  declared_mime_allowed: Bool,
+  src: GeneratedImageSource,
+  path_allowed_in_root: Bool
+) -> Bool:
+  match within_count_cap within_size_cap valid_raster_magic declared_mime_allowed src path_allowed_in_root:
+    case True{} True{} True{} True{} ImgInline{} _:
+      True{}
+    case True{} True{} True{} True{} ImgFile{} True{}:
+      True{}
+    case _ _ _ _ _ _:
+      False{}
+
+# Tool-returned image emission filter (`shouldEmitToolImages()` in `src/server/agents/images.ts`):
+# Never auto-embed images returned by read-only inspection tools or Harness Relay's own gateway tools.
+def tool_image_emit_allowed(is_read_only_tool: Bool, is_gateway_tool: Bool) -> Bool:
+  Bool.and(Bool.not(is_read_only_tool), Bool.not(is_gateway_tool))
+

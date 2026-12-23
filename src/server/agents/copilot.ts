@@ -40,6 +40,7 @@ import {
 } from './acp';
 import { agentConfigPath, antigravityProjectFingerprint } from './antigravity';
 import { copilotHooksListed, copilotTeamHooks, type CopilotTeamHooks } from './copilotHooks';
+import { extractContentImages, extractToolImages } from './images';
 import {
   AgentRunError,
   turnTimeoutMs,
@@ -1414,6 +1415,16 @@ export function createCopilotUpdateHandler(emit: (e: AgentEvent) => void, opts: 
               ? tailText(printed, 500)
               : undefined));
     emit({ type: 'tool_end', id, ok, ...(error ? { error } : {}), ...(output ? { output } : {}) });
+    if (ok && !parents.has(id)) {
+      for (const img of extractToolImages({
+        name: c.title,
+        kind: c.kind,
+        content: u.content,
+        rawOutput: u.rawOutput,
+      })) {
+        emit({ type: 'image', ...img, toolId: id });
+      }
+    }
   };
 
   function handle(u: Record<string, any> | undefined): void {
@@ -1421,7 +1432,17 @@ export function createCopilotUpdateHandler(emit: (e: AgentEvent) => void, opts: 
     switch (u.sessionUpdate) {
       case 'agent_message_chunk': {
         const text = u.content?.text;
-        if (typeof text !== 'string' || !text) break;
+        if (typeof text !== 'string' || !text) {
+          if (reply === undefined) {
+            const imgs = extractContentImages(u.content);
+            if (imgs.length) {
+              settle(false);
+              closeText();
+              for (const img of imgs) emit({ type: 'image', ...img });
+            }
+          }
+          break;
+        }
         if (reply !== undefined) {
           reply += text;
           break;

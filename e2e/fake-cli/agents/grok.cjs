@@ -244,6 +244,12 @@ async function grokTurn(peer, sessionId, s, steps) {
       await sleep(20);
       u.toolDone(id, true, step.output);
     }
+    if (step.type === 'imagegen') {
+      peer.notify('session/update', {
+        sessionId,
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'image', data: step.data, mimeType: 'image/png' } },
+      });
+    }
     if (step.type === 'approve') {
       const id = `tc_${++n}`;
       const call = {

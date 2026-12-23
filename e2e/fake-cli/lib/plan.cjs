@@ -54,6 +54,7 @@ const DIRECTIVES = {
   canvas:
     'end the reply with a ```relay-html canvas, *Fake canvas* (an interactive view, its card in the reply, which **Expand to panel** opens in the panel beside the chat); `=v2` emits a second version of *Fake canvas*, `=err` emits a canvas that throws a runtime error',
   svg: 'end the reply with a standalone ```svg illustration, *Fake badge* (rendered safely as an image and expandable to the side panel)',
+  imagegen: 'emit a native generated PNG image (Codex `imageGeneration` item or ACP `image` content block) in the turn',
   memory: "say the tool library's memory notes its briefing holds",
   env: 'say whether each variable named (`=NAME,OTHER`) is set in its environment, never its value',
   remember:
@@ -687,6 +688,13 @@ function plan(prompt, turn) {
     });
   }
   if (d.tool) steps.push({ type: 'tool', kind: 'list', output: safeList(turn.cwd) });
+  if (d.imagegen) {
+    steps.push({
+      type: 'imagegen',
+      alt: 'Fake generated image',
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    });
+  }
   if (d.retry) steps.push({ type: 'retry', error: RETRY_ERROR });
   if (d.subagent) steps.push({ type: 'subagent', output: safeList(turn.cwd), wait: slowMs(d.subagent === true ? 1 : d.subagent) });
   if (d.approve)

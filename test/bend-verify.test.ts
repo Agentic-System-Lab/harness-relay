@@ -214,6 +214,8 @@ import {
 import { decidePlan, decideRevision, type PlannerContext } from '../src/server/planner';
 import { checkReorganize } from '../src/server/grouping';
 import { decodeAttachments } from '../src/server/attachments';
+import { generatedImageAllowed, persistGeneratedImage } from '../src/server/generatedImages';
+import { isGatewayToolName, isReadOnlyImageTool, shouldEmitToolImages } from '../src/server/agents/images';
 import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
 import { importChatFiles, projectReadDirs } from '../src/server/projectFolders';
@@ -7359,6 +7361,158 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(allowAns.outcome.outcome).toBe('cancelled');
         expect(denyAns.outcome.outcome).toBe('cancelled');
       }
+    }
+  });
+
+  it('checks generated_image_allowed and tool_image_emit_allowed against generatedImages.ts and agents/images.ts', async () => {
+    const sec = await load('security');
+
+    // 1. Exhaustive check of `generatedImageAllowed()` across all 64 combinations against `generated_image_allowed`.
+    for (const withinCountCap of [false, true]) {
+      for (const withinSizeCap of [false, true]) {
+        for (const validRasterMagic of [false, true]) {
+          for (const declaredMimeAllowed of [false, true]) {
+            for (const [sourceKind, srcTag] of [
+              ['inline', 'ImgInline'],
+              ['file', 'ImgFile'],
+            ] as const) {
+              for (const pathAllowedInRoot of [false, true]) {
+                const ts = generatedImageAllowed({
+                  withinCountCap,
+                  withinSizeCap,
+                  validRasterMagic,
+                  declaredMimeAllowed,
+                  sourceKind,
+                  pathAllowedInRoot,
+                });
+                const bend = Boolean(
+                  sec.generated_image_allowed!(
+                    withinCountCap,
+                    withinSizeCap,
+                    validRasterMagic,
+                    declaredMimeAllowed,
+                    { $: srcTag },
+                    pathAllowedInRoot,
+                  ),
+                );
+                expect(ts).toBe(bend);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Drive real `persistGeneratedImage()` against `generated_image_allowed` on a temp workspace.
+    const tmp = mkdtempSync(join(tmpdir(), 'relay-bend-genimg-'));
+    try {
+      const outDir = join(tmp, 'attachments');
+      const allowedRoot = join(tmp, 'codex-generated');
+      const outsideRoot = join(tmp, 'outside');
+      const dotGitDir = join(allowedRoot, '.git');
+      mkdirSync(allowedRoot, { recursive: true });
+      mkdirSync(outsideRoot, { recursive: true });
+      mkdirSync(dotGitDir, { recursive: true });
+
+      const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+      const pngB64 = pngBytes.toString('base64');
+      const validFile = join(allowedRoot, 'ok.png');
+      const outsideFile = join(outsideRoot, 'secret.png');
+      const gitFile = join(dotGitDir, 'leak.png');
+      const bogusFile = join(allowedRoot, 'fake.png');
+      writeFileSync(validFile, pngBytes);
+      writeFileSync(outsideFile, pngBytes);
+      writeFileSync(gitFile, pngBytes);
+      writeFileSync(bogusFile, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'));
+
+      const cases: Array<{
+        label: string;
+        event: { data?: string; mimeType?: string; path?: string };
+        alreadySavedCount?: number;
+        maxBytes?: number;
+        bendArgs: [boolean, boolean, boolean, boolean, { $: string }, boolean];
+      }> = [
+        {
+          label: 'valid inline PNG',
+          event: { data: pngB64, mimeType: 'image/png' },
+          bendArgs: [true, true, true, true, { $: 'ImgInline' }, false],
+        },
+        {
+          label: 'inline SVG rejected',
+          event: { data: Buffer.from('<svg></svg>').toString('base64'), mimeType: 'image/svg+xml' },
+          bendArgs: [true, true, false, false, { $: 'ImgInline' }, false],
+        },
+        {
+          label: 'inline spoofed PNG magic rejected',
+          event: { data: Buffer.from('not-a-png').toString('base64'), mimeType: 'image/png' },
+          bendArgs: [true, true, false, true, { $: 'ImgInline' }, false],
+        },
+        {
+          label: 'inline over size cap rejected',
+          event: { data: pngB64, mimeType: 'image/png' },
+          maxBytes: 4,
+          bendArgs: [true, false, true, true, { $: 'ImgInline' }, false],
+        },
+        {
+          label: 'inline over count cap rejected',
+          event: { data: pngB64, mimeType: 'image/png' },
+          alreadySavedCount: 16,
+          bendArgs: [false, true, true, true, { $: 'ImgInline' }, false],
+        },
+        {
+          label: 'file inside allowed root accepted',
+          event: { path: validFile },
+          bendArgs: [true, true, true, true, { $: 'ImgFile' }, true],
+        },
+        {
+          label: 'file outside allowed root refused',
+          event: { path: outsideFile },
+          bendArgs: [true, true, true, true, { $: 'ImgFile' }, false],
+        },
+        {
+          label: 'file inside .git refused',
+          event: { path: gitFile },
+          bendArgs: [true, true, true, true, { $: 'ImgFile' }, false],
+        },
+        {
+          label: 'file with invalid magic refused',
+          event: { path: bogusFile },
+          bendArgs: [true, true, false, true, { $: 'ImgFile' }, true],
+        },
+      ];
+
+      for (const tc of cases) {
+        const saved = persistGeneratedImage(tc.event, {
+          dir: outDir,
+          allowedPathRoots: [allowedRoot],
+          alreadySavedCount: tc.alreadySavedCount ?? 0,
+          ...(tc.maxBytes !== undefined ? { maxBytes: tc.maxBytes } : {}),
+        });
+        const expected = Boolean(sec.generated_image_allowed!(...tc.bendArgs));
+        expect(Boolean(saved), tc.label).toBe(expected);
+        if (saved) expect(existsSync(join(outDir, saved.filename))).toBe(true);
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+
+    // 3. Cross-check `shouldEmitToolImages()` against `tool_image_emit_allowed`.
+    const toolSamples: Array<{ name?: string; kind?: string }> = [
+      { name: 'Read', kind: 'read' },
+      { name: 'read_image' },
+      { name: 'view_image' },
+      { name: 'view_file', kind: 'read' },
+      { name: 'harness-relay:browser_screenshot' },
+      { name: 'mcp__harness-relay__computer_screenshot' },
+      { name: 'preview_observe' },
+      { name: 'generate_image', kind: 'other' },
+      { name: 'mcp__imagegen__create_image' },
+      { name: 'custom_painter' },
+    ];
+    for (const sample of toolSamples) {
+      const ts = shouldEmitToolImages(sample.name, sample.kind);
+      const bend = Boolean(sec.tool_image_emit_allowed!(isReadOnlyImageTool(sample.name, sample.kind), isGatewayToolName(sample.name)));
+      expect(ts).toBe(bend);
     }
   });
 });
