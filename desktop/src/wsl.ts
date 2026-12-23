@@ -26,6 +26,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { uptime } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
 import { posix, win32 } from 'node:path';
 import { PARENT_LINE } from '../../src/server/parent';
@@ -815,6 +816,56 @@ export function isUacCancelled(code: number | null, output: string): boolean {
 export function isRebootRequiredResult(code: number | null, output: string): boolean {
   if (code === 3010) return true;
   return /reboot|restart (?:your )?computer|重新開機|重新啟動/i.test(wslText(output));
+}
+
+/** Approximate wall-clock timestamp (ms) when the operating system last booted. */
+export function systemBootAt(nowMs = Date.now(), uptimeSec = uptime()): number {
+  return Math.floor(nowMs - Math.max(0, uptimeSec) * 1000);
+}
+
+/**
+ * Whether the operating system has rebooted since `wslRebootAt` (the epoch ms recorded when
+ * `wsl --install` deferred switching until restart). A legacy `wslRebootPending` without
+ * `wslRebootAt` is treated as already rebooted (`true`) so an upgraded install never loops forever
+ * on a real post-reboot failure.
+ */
+export function hasRebootedSince(wslRebootAt: number | undefined, bootAtMs: number): boolean {
+  if (wslRebootAt === undefined) return true;
+  return bootAtMs >= wslRebootAt;
+}
+
+/** Outcome when `prepareWsl()` fails while `prefs.wslRebootPending` may be set. */
+export type RebootFailureOutcome = 'keep-reboot-required' | 'clear-and-report';
+
+/**
+ * Decides whether a `prepareWsl()` failure means Windows is still waiting for its post-install
+ * reboot (`keep-reboot-required`) or whether `wslRebootPending` must be cleared so the user sees
+ * the real error (`clear-and-report`).
+ *
+ * - Without `rebootPending`, always reports the failure.
+ * - Before Windows has actually rebooted (`!hasRebooted`), `not-installed`, `not-enabled`,
+ *   `virtualization` (Hyper-V/VMP not active yet), or explicit reboot-required text stay in
+ *   `reboot-required`.
+ * - Once Windows HAS rebooted (`hasRebooted`), non-reboot failures (including `virtualization` when
+ *   firmware/nested virtualization is off, or `not-installed`/`not-enabled`) ALWAYS clear
+ *   `wslRebootPending` and report the real error, unless Windows itself explicitly reported a
+ *   reboot-required message (`explicitRebootRequired`).
+ *
+ * Mirrored formally in `bend/wsl_setup.bend` (`wsl_reboot_failure_outcome`).
+ */
+export function rebootFailureOutcome(o: {
+  rebootPending: boolean;
+  hasRebooted: boolean;
+  problem: WslProblem;
+  explicitRebootRequired: boolean;
+}): RebootFailureOutcome {
+  if (!o.rebootPending) return 'clear-and-report';
+  if (o.explicitRebootRequired) return 'keep-reboot-required';
+  if (o.hasRebooted) return 'clear-and-report';
+  if (o.problem === 'not-installed' || o.problem === 'not-enabled' || o.problem === 'virtualization') {
+    return 'keep-reboot-required';
+  }
+  return 'clear-and-report';
 }
 
 /** Outcome of `migrationGate()`: whether native Windows data may be copied into WSL2. */

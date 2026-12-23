@@ -956,6 +956,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 在開發版 build 中也一樣 | — | 在介面的開發版 build（React 的 StrictMode 會把每個 effect 執行兩次）中，新對話仍會詢問，**設定 → 進階 → 沙箱**也仍列出這些套件並附 **Install**。 |
 | Windows 桌面 app 在設定頁引導安裝 WSL2、複製資料並提示重開機後自動套用 | — | 在**設定 → 進階 → 沙箱**，Windows 桌面回報 `missing` 且有原生資料與 worktree：顯示系統管理員權限提示、預設勾選的複製資料勾選框與 worktree 提醒；按 **Install WSL and use WSL2** 送出 `POST /api/sandbox-setup/wsl`（`{ migrateData: true }`），並切換為需要重新啟動電腦、重開後自動套用 WSL2 的提示。 |
 | Windows 桌面 app 在 320px 窄螢幕的新對話對話框引導更新 WSL2，且尊重取消勾選複製資料 | — | 在 320px 寬下，Windows 桌面回報 `old`：新對話打開 WSL2 設定對話框且頁面不橫向捲動；取消勾選複製資料並按 **Update WSL and use WSL2**，送出 `POST /api/sandbox-setup/wsl`（`{ migrateData: false }`）。 |
+| Windows 桌面 app 在 320px 窄螢幕的設定頁可從等待重開機手動重試並顯示真實的虛擬化錯誤 | — | 在 320px 寬下的**設定 → 進階 → 沙箱**，`reboot-required` 狀態（含已排定的資料複製）顯示 **Already restarted? Check and apply WSL2 now** 且頁面不橫向捲動；點擊後送出 `POST /api/sandbox-setup/wsl`（`{ migrateData: true }`），清除重開機提示並顯示真實的 `virtualization` 錯誤。 |
 
 ## 在 Windows 上是腳本的 CLI
 

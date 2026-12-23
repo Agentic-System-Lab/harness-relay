@@ -6892,6 +6892,35 @@ def Laws.wsl_fresh_windows_install_defaults_to_wsl(retries):
     case False{}:
       {==}
 
+def Laws.wsl_no_pending_reboot_always_reports(has_reb, exp_reb, prob):
+  {==}
+
+def Laws.wsl_after_reboot_never_hides_non_reboot_failure(reb_pend, prob):
+  match reb_pend:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.wsl_after_reboot_virtualization_always_reports():
+  {==}
+
+def Laws.wsl_before_reboot_hypervisor_stays_pending():
+  {==}
+
+def Laws.wsl_before_reboot_not_enabled_stays_pending():
+  {==}
+
+def Laws.wsl_before_reboot_old_wsl_reports_immediately():
+  {==}
+
+def Laws.wsl_explicit_reboot_text_stays_pending(has_reb, prob):
+  match has_reb:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
 # --- 16. Custom ACP Harnesses: Automated Probe, Admission & Safety ----------
 
 def Laws.custom_acp_missing_binary_blocked(j, i, s, h, d):

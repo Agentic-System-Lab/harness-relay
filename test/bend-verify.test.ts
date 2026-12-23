@@ -70,7 +70,7 @@ import { cuaOutdated, cuaPreviousFolder, findCua, previousCua } from '../src/ser
 import { ComputerService } from '../src/server/computer/session';
 import { Handovers } from '../src/server/browser/handover';
 import { installPortableArchive, publishPortableDirectory } from '../src/server/portableInstall';
-import { afterWslSetupCommand, migrationGate, serverRuntime, wslActionFor, WSL_TRIES } from '../desktop/src/wsl';
+import { afterWslSetupCommand, migrationGate, rebootFailureOutcome, serverRuntime, wslActionFor, WSL_TRIES } from '../desktop/src/wsl';
 import {
   canAdmitCustomAcp,
   customAcpClientRequestAllowed,
@@ -7183,6 +7183,22 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
               const bend = wsl.wsl_server_runtime!(platform === 'win32', bendChoice, wslRan, retriesLeft, nativeData) as { $: string };
               expect(ts === 'wsl' ? 'RunWsl' : 'RunNative').toBe(bend.$);
             }
+          }
+        }
+      }
+    }
+
+    // 5. Exhaustive check of `rebootFailureOutcome()` against `wsl_reboot_failure_outcome`.
+    const concreteProblems: WslProblem[] = ['not-installed', 'not-enabled', 'old', 'wsl1', 'virtualization', 'failed'];
+    for (const rebootPending of [false, true]) {
+      for (const hasRebooted of [false, true]) {
+        for (const explicitRebootRequired of [false, true]) {
+          for (const problem of concreteProblems) {
+            const ts = rebootFailureOutcome({ rebootPending, hasRebooted, problem, explicitRebootRequired });
+            const bend = wsl.wsl_reboot_failure_outcome!(rebootPending, hasRebooted, explicitRebootRequired, probToBend(problem)) as {
+              $: string;
+            };
+            expect(ts === 'keep-reboot-required' ? 'KeepRebootRequired' : 'ClearAndReport').toBe(bend.$);
           }
         }
       }

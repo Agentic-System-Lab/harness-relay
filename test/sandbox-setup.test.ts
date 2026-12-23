@@ -936,9 +936,24 @@ describe('sandbox setup HTTP API', () => {
     // Immediate rapid double-click is rejected as busy before desktop pushes back
     expect((await postWsl('{"migrateData":true}')).status).toBe(409);
 
-    // Rejects while busy / waiting for reboot / already in WSL2 / virtualization disabled
-    push({ ...wslStatus, phase: 'reboot-required', autoApplyPending: true });
-    expect((await postWsl('{"migrateData":false}')).status).toBe(409);
+    // Allows manual retry from reboot-required (even if `action` is absent), transitions to preparing, and preserves queued migration
+    push({
+      ...wslStatus,
+      problem: 'virtualization',
+      action: undefined,
+      phase: 'reboot-required',
+      autoApplyPending: true,
+      migratePending: true,
+    });
+    const retry = await postWsl('{"migrateData":false}');
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject({
+      platform: 'win32',
+      wsl: { phase: 'preparing', migratePending: true },
+    });
+    expect(sent.at(-1)).toEqual({ type: 'wsl-setup', migrateData: true });
+
+    // Rejects while busy / already in WSL2 / virtualization disabled (outside reboot-required)
     push({ ...wslStatus, phase: 'elevating' });
     expect((await postWsl('{"migrateData":false}')).status).toBe(409);
     push({ ...wslStatus, runtime: 'wsl', action: undefined, phase: 'idle' });

@@ -15,6 +15,7 @@ import {
   ELEVATE_WSL_SCRIPT,
   elevatedWslLaunch,
   forwarded,
+  hasRebootedSince,
   isRebootRequiredResult,
   isUacCancelled,
   MIGRATE_DATA_SCRIPT,
@@ -28,9 +29,11 @@ import {
   probeWslStatus,
   PROVISION_SCRIPT,
   PROVISION_VERSION,
+  rebootFailureOutcome,
   serverKey,
   serverRuntime,
   spawnWslServer,
+  systemBootAt,
   UPGRADE_SCRIPT,
   upgradeWsl,
   windowsPathOf,
@@ -869,15 +872,79 @@ describe('guided WSL2 install, update, elevation, probing and atomic data placem
     expect(migrationGate({ requested: true, sourceHasDb: true, targetHasDb: false, nativeServerRunning: false })).toBe('allow');
   });
 
-  it('persists wslMigratePending and wslRebootPending in desktop.json prefs', () => {
-    expect(parsePrefs(JSON.stringify({ runtime: 'wsl', wslMigratePending: true, wslRebootPending: true }))).toMatchObject({
+  it('persists wslMigratePending, wslRebootPending, and wslRebootAt in desktop.json prefs', () => {
+    expect(
+      parsePrefs(JSON.stringify({ runtime: 'wsl', wslMigratePending: true, wslRebootPending: true, wslRebootAt: 1_700_000_000_123.9 })),
+    ).toMatchObject({
       runtime: 'wsl',
       wslMigratePending: true,
       wslRebootPending: true,
+      wslRebootAt: 1_700_000_000_123,
     });
-    const invalid = parsePrefs(JSON.stringify({ wslMigratePending: 'yes', wslRebootPending: 1 }));
+    // Legacy prefs without wslRebootAt still parse wslRebootPending cleanly.
+    const legacy = parsePrefs(JSON.stringify({ runtime: 'wsl', wslRebootPending: true }));
+    expect(legacy.wslRebootPending).toBe(true);
+    expect(legacy.wslRebootAt).toBeUndefined();
+    // wslRebootAt is ignored without wslRebootPending or when invalid.
+    const orphan = parsePrefs(JSON.stringify({ wslRebootAt: 1_700_000_000_000 }));
+    expect(orphan.wslRebootAt).toBeUndefined();
+    const invalid = parsePrefs(JSON.stringify({ wslMigratePending: 'yes', wslRebootPending: true, wslRebootAt: -5 }));
     expect(invalid.wslMigratePending).toBeUndefined();
-    expect(invalid.wslRebootPending).toBeUndefined();
+    expect(invalid.wslRebootAt).toBeUndefined();
+    const invalidFlag = parsePrefs(JSON.stringify({ wslRebootPending: 1, wslRebootAt: 100 }));
+    expect(invalidFlag.wslRebootPending).toBeUndefined();
+    expect(invalidFlag.wslRebootAt).toBeUndefined();
+  });
+
+  it('detects whether Windows rebooted since wslRebootAt and clears stale reboot prompts on real post-reboot failures', () => {
+    const boot1 = systemBootAt(10_000_000, 600); // booted at 9_400_000
+    expect(boot1).toBe(9_400_000);
+    const rebootRequestedAt = 10_000_000;
+    // Same boot: boot time is still before when reboot was requested.
+    expect(hasRebootedSince(rebootRequestedAt, systemBootAt(10_300_000, 900))).toBe(false);
+    // After a reboot at 10_020_000: boot time is now >= rebootRequestedAt.
+    expect(hasRebootedSince(rebootRequestedAt, systemBootAt(10_050_000, 30))).toBe(true);
+    // Exact boundary.
+    expect(hasRebootedSince(rebootRequestedAt, rebootRequestedAt)).toBe(true);
+    // Legacy pending flag with no timestamp is treated as already rebooted so it never loops forever.
+    expect(hasRebootedSince(undefined, boot1)).toBe(true);
+
+    // Without rebootPending, failures are never suppressed.
+    expect(
+      rebootFailureOutcome({ rebootPending: false, hasRebooted: false, problem: 'virtualization', explicitRebootRequired: true }),
+    ).toBe('clear-and-report');
+
+    // Before reboot: missing WSL / VMP / unstarted hypervisor stay in reboot-required; unrelated problems report.
+    expect(rebootFailureOutcome({ rebootPending: true, hasRebooted: false, problem: 'not-installed', explicitRebootRequired: false })).toBe(
+      'keep-reboot-required',
+    );
+    expect(rebootFailureOutcome({ rebootPending: true, hasRebooted: false, problem: 'not-enabled', explicitRebootRequired: false })).toBe(
+      'keep-reboot-required',
+    );
+    expect(
+      rebootFailureOutcome({ rebootPending: true, hasRebooted: false, problem: 'virtualization', explicitRebootRequired: false }),
+    ).toBe('keep-reboot-required');
+    expect(rebootFailureOutcome({ rebootPending: true, hasRebooted: false, problem: 'old', explicitRebootRequired: false })).toBe(
+      'clear-and-report',
+    );
+    expect(rebootFailureOutcome({ rebootPending: true, hasRebooted: false, problem: 'wsl1', explicitRebootRequired: false })).toBe(
+      'clear-and-report',
+    );
+    expect(rebootFailureOutcome({ rebootPending: true, hasRebooted: false, problem: 'failed', explicitRebootRequired: false })).toBe(
+      'clear-and-report',
+    );
+
+    // After a real reboot: HCS_E_HYPERV_NOT_INSTALLED (virtualization) and other non-reboot errors MUST clear and report!
+    for (const problem of ['virtualization', 'not-installed', 'not-enabled', 'old', 'wsl1', 'failed'] as const) {
+      expect(rebootFailureOutcome({ rebootPending: true, hasRebooted: true, problem, explicitRebootRequired: false })).toBe(
+        'clear-and-report',
+      );
+    }
+
+    // Only when Windows explicitly emits a reboot-required message does it stay in reboot-required after reboot.
+    expect(rebootFailureOutcome({ rebootPending: true, hasRebooted: true, problem: 'not-enabled', explicitRebootRequired: true })).toBe(
+      'keep-reboot-required',
+    );
   });
 
   it('probes WSL availability and whether HarnessRelay already has relay.db', async () => {
