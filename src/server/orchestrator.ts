@@ -322,12 +322,12 @@ import {
   type AttachmentUpload,
 } from './attachments';
 import {
-  allowedGeneratedImageRoots,
-  finalizeGeneratedImages,
-  formatGeneratedImageMarkdown,
-  persistGeneratedImage,
-  type SavedGeneratedImage,
-} from './generatedImages';
+  allowedGeneratedMediaRoots,
+  finalizeGeneratedMedia,
+  formatGeneratedMediaMarkdown,
+  persistGeneratedMedia,
+  type SavedGeneratedMedia,
+} from './generatedMedia';
 import { mediaRoots } from './media';
 import {
   buildBriefing,
@@ -13727,10 +13727,10 @@ export class Orchestrator {
     };
     /** The attempt's inactivity watchdog (`TurnHeartbeat`): every event of the CLI's counts, a tool call holds it. */
     let activeHeartbeat: TurnHeartbeat | undefined;
-    /** Generated images persisted during this turn (reset on a fresh retry), reconciled into `msg.parts` when the turn settles. */
-    const generatedImages: SavedGeneratedImage[] = [];
-    /** Active attempt's working directories and environment, for validating file-backed generated images (`savedPath`). */
-    let activeImageContext: { cwd: string; addDirs?: readonly string[]; env?: NodeJS.ProcessEnv } = {
+    /** Generated media (images, audio, video) persisted during this turn (reset on fresh retry), reconciled into `msg.parts` when the turn settles. */
+    const generatedMedia: SavedGeneratedMedia[] = [];
+    /** Active attempt's working directories and environment, for validating file-backed generated media (`savedPath`). */
+    let activeMediaContext: { cwd: string; addDirs?: readonly string[]; env?: NodeJS.ProcessEnv } = {
       cwd: conv.settings.cwd,
       addDirs: conv.settings.extraCwds,
     };
@@ -13780,27 +13780,27 @@ export class Orchestrator {
         case 'tool_end':
           this.activity(conv.id, msg, e);
           return;
-        case 'image': {
-          const saved = persistGeneratedImage(e, {
+        case 'media': {
+          const saved = persistGeneratedMedia(e, {
             dir: attachmentsDir(conv.id),
-            allowedPathRoots: allowedGeneratedImageRoots({
+            allowedPathRoots: allowedGeneratedMediaRoots({
               provider: agent.provider,
-              cwd: activeImageContext.cwd,
-              addDirs: activeImageContext.addDirs,
-              env: activeImageContext.env,
+              cwd: activeMediaContext.cwd,
+              addDirs: activeMediaContext.addDirs,
+              env: activeMediaContext.env,
               sessionId: state.sessionId,
             }),
-            alreadySavedCount: generatedImages.length,
+            alreadySavedCount: generatedMedia.length,
           });
           if (!saved) return;
           if (!e.toolId) {
             saved.embedded = true;
             textOpen = false;
-            msg.parts.push({ type: 'text', text: formatGeneratedImageMarkdown(saved.filename, saved.alt) });
+            msg.parts.push({ type: 'text', text: formatGeneratedMediaMarkdown(saved.filename, saved.kind, saved.alt) });
             this.hub.emit(conv.id, { type: 'message', message: msg });
             saveReply();
           }
-          generatedImages.push(saved);
+          generatedMedia.push(saved);
           return;
         }
       }
@@ -14023,14 +14023,14 @@ export class Orchestrator {
         state.sessionId = undefined;
         state.seen = [];
         msg.parts = [...recoveryNotes];
-        for (const img of generatedImages) {
+        for (const item of generatedMedia) {
           try {
-            rmSync(join(attachmentsDir(conv.id), img.filename), { force: true });
+            rmSync(join(attachmentsDir(conv.id), item.filename), { force: true });
           } catch {
             /* best effort */
           }
         }
-        generatedImages.length = 0;
+        generatedMedia.length = 0;
         textOpen = false;
         this.hub.emit(conv.id, { type: 'message', message: msg });
       }
@@ -14402,7 +14402,7 @@ export class Orchestrator {
         const heartbeat = activeHeartbeat;
         const effort = await this.effortFor(agent.provider, model, effortChoice, account);
         const attemptEnv = this.settings.env(agent.provider, account);
-        activeImageContext = { cwd, addDirs, env: attemptEnv };
+        activeMediaContext = { cwd, addDirs, env: attemptEnv };
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
         const result = await withOutputActivity(
           () => heartbeat.alive(),
@@ -14944,9 +14944,9 @@ export class Orchestrator {
       owed = { wake: false, undone: [], from: msg.parts.length };
       if (this.fillGaps(conv, msg, agent, gaps)) asks = true;
       if (asks) msg.asked = true;
-      finalizeGeneratedImages(msg, generatedImages, [
+      finalizeGeneratedMedia(msg, generatedMedia, [
         ...new Set([
-          ...(activeImageContext ? [activeImageContext.cwd, ...(activeImageContext.addDirs ?? [])] : []),
+          ...(activeMediaContext ? [activeMediaContext.cwd, ...(activeMediaContext.addDirs ?? [])] : []),
           ...mediaRoots(conv, msg, (id) => this.store.get(id)),
         ]),
       ]);
@@ -15031,9 +15031,9 @@ export class Orchestrator {
         if (text.trim()) part.text = text;
         else msg.parts.splice(i, 1);
       }
-      finalizeGeneratedImages(msg, generatedImages, [
+      finalizeGeneratedMedia(msg, generatedMedia, [
         ...new Set([
-          ...(activeImageContext ? [activeImageContext.cwd, ...(activeImageContext.addDirs ?? [])] : []),
+          ...(activeMediaContext ? [activeMediaContext.cwd, ...(activeMediaContext.addDirs ?? [])] : []),
           ...mediaRoots(conv, msg, (id) => this.store.get(id)),
         ]),
       ]);

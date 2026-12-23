@@ -268,32 +268,40 @@ def cline_trust_workspace_allowed(k: ClineExecKind) -> Bool:
     case _:
       False{}
 
-# Agent-generated image admission gate (`generatedImageAllowed()` in `src/server/generatedImages.ts`).
-# Inline images require count cap, size cap, valid raster magic bytes, and allowed raster MIME
-# (never SVG/HTML/remote URLs). File-backed images (`savedPath`) additionally require `path_allowed_in_root`
-# within an explicitly allowlisted root for that turn.
-type GeneratedImageSource is Data:
-  ImgInline{}
-  ImgFile{}
+# Agent-generated media admission gate (`generatedMediaAllowed()` in `src/server/generatedMedia.ts`),
+# covering raster images, audio, and video.
+# Inline media requires count cap, per-kind size cap, valid magic bytes, allowed MIME (never SVG/HTML/
+# HEIC/remote URLs), and declared-vs-sniffed kind match. File-backed media (`savedPath`) additionally
+# requires `path_allowed_in_root` within an explicitly allowlisted root for that turn.
+type GeneratedMediaKind is Data:
+  MediaImage{}
+  MediaAudio{}
+  MediaVideo{}
 
-def generated_image_allowed(
+type GeneratedMediaSource is Data:
+  MediaInline{}
+  MediaFile{}
+
+def generated_media_allowed(
   within_count_cap: Bool,
   within_size_cap: Bool,
-  valid_raster_magic: Bool,
+  valid_media_magic: Bool,
   declared_mime_allowed: Bool,
-  src: GeneratedImageSource,
+  kind_matches_declared: Bool,
+  src: GeneratedMediaSource,
   path_allowed_in_root: Bool
 ) -> Bool:
-  match within_count_cap within_size_cap valid_raster_magic declared_mime_allowed src path_allowed_in_root:
-    case True{} True{} True{} True{} ImgInline{} _:
+  match within_count_cap within_size_cap valid_media_magic declared_mime_allowed kind_matches_declared src path_allowed_in_root:
+    case True{} True{} True{} True{} True{} MediaInline{} _:
       True{}
-    case True{} True{} True{} True{} ImgFile{} True{}:
+    case True{} True{} True{} True{} True{} MediaFile{} True{}:
       True{}
-    case _ _ _ _ _ _:
+    case _ _ _ _ _ _ _:
       False{}
 
-# Tool-returned image emission filter (`shouldEmitToolImages()` in `src/server/agents/images.ts`):
-# Never auto-embed images returned by read-only inspection tools or Harness Relay's own gateway tools.
-def tool_image_emit_allowed(is_read_only_tool: Bool, is_gateway_tool: Bool) -> Bool:
+# Tool-returned media emission filter (`shouldEmitToolMedia()` in `src/server/agents/media.ts`):
+# Never auto-embed media returned by read-only inspection tools or Harness Relay's own gateway tools.
+def tool_media_emit_allowed(is_read_only_tool: Bool, is_gateway_tool: Bool) -> Bool:
   Bool.and(Bool.not(is_read_only_tool), Bool.not(is_gateway_tool))
+
 

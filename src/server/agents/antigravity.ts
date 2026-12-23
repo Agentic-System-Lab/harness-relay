@@ -38,7 +38,7 @@ import {
   askUnlessEnded,
   endedAnswer,
 } from './acp';
-import { extractContentImages, extractToolImages } from './images';
+import { extractContentMedia, extractToolMedia } from './media';
 import {
   AgentRunError,
   TURN_TIMEOUT_MS,
@@ -1276,13 +1276,13 @@ export function createAntigravityUpdateHandler(emit: (e: AgentEvent) => void) {
       : (why ?? (code !== undefined && code !== 0 ? t().antigravityExitCode(code) : printed.trim() ? tailText(printed, 500) : undefined));
     emit({ type: 'tool_end', id, ok, ...(error ? { error } : {}), ...(output ? { output } : {}) });
     if (ok) {
-      for (const img of extractToolImages({
+      for (const media of extractToolMedia({
         name: c.name || c.title,
         kind: c.kind,
         content: u.content,
         rawOutput: u.rawOutput,
       })) {
-        emit({ type: 'image', ...img, toolId: id });
+        emit({ type: 'media', ...media, toolId: id });
       }
     }
   };
@@ -1297,10 +1297,10 @@ export function createAntigravityUpdateHandler(emit: (e: AgentEvent) => void) {
           emit({ type: 'text', text });
           break;
         }
-        const imgs = extractContentImages(u.content);
-        if (imgs.length) {
+        const items = extractContentMedia(u.content);
+        if (items.length) {
           closeText();
-          for (const img of imgs) emit({ type: 'image', ...img });
+          for (const media of items) emit({ type: 'media', ...media });
         }
         break;
       }

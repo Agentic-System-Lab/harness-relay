@@ -19,6 +19,13 @@ import {
 
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52]);
 const PNG_B64 = PNG_BYTES.toString('base64');
+const WAV_BYTES = Buffer.from(
+  'RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00',
+  'binary',
+);
+const WAV_B64 = WAV_BYTES.toString('base64');
+const MP4_BYTES = Buffer.from('\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp41', 'binary');
+const MP4_B64 = MP4_BYTES.toString('base64');
 
 const origCodex = runners.codex;
 const origAgy = runners.antigravity;
@@ -39,20 +46,26 @@ afterEach(() => {
   runners.antigravity = origAgy;
 });
 
-describe('orchestrator native generated images', () => {
-  it('persists tool-generated inline images in read-only mode, serves them via mediaRoots, and copies them on branch', async () => {
+describe('orchestrator native generated media (images, audio, video)', () => {
+  it('persists tool-generated inline images, audio, and video in read-only mode, serves them via mediaRoots, and copies them on branch', async () => {
     runners.codex = { ...runners.claude, provider: 'codex' };
     const conv = withAgents({ mode: 'relay', permission: 'read-only' }, [
-      { id: 'codex-1', name: 'Codex', provider: 'codex', role: 'Illustrator' },
+      { id: 'codex-1', name: 'Codex', provider: 'codex', role: 'Studio' },
     ]);
     fake.inTurn = async (_name, o) => {
       o.onEvent({ type: 'tool_start', id: 'ig-1', name: 'ImageGeneration', detail: 'A watercolor fox' });
       o.onEvent({ type: 'tool_end', id: 'ig-1', ok: true, detail: 'A watercolor fox' });
-      o.onEvent({ type: 'image', data: PNG_B64, mimeType: 'image/png', alt: 'A watercolor fox', toolId: 'ig-1' });
+      o.onEvent({ type: 'media', kind: 'image', data: PNG_B64, mimeType: 'image/png', alt: 'A watercolor fox', toolId: 'ig-1' });
+      o.onEvent({ type: 'tool_start', id: 'ag-1', name: 'text_to_speech', detail: 'Fox story' });
+      o.onEvent({ type: 'tool_end', id: 'ag-1', ok: true, detail: 'Fox story' });
+      o.onEvent({ type: 'media', kind: 'audio', data: WAV_B64, mimeType: 'audio/wav', alt: 'Fox narration', toolId: 'ag-1' });
+      o.onEvent({ type: 'tool_start', id: 'vg-1', name: 'generate_video', detail: 'Fox loop' });
+      o.onEvent({ type: 'tool_end', id: 'vg-1', ok: true, detail: 'Fox loop' });
+      o.onEvent({ type: 'media', kind: 'video', data: MP4_B64, mimeType: 'video/mp4', alt: 'Fox loop', toolId: 'vg-1' });
     };
-    fake.reply = () => 'Here is the illustration I generated.';
+    fake.reply = () => 'Here are the illustration, narration, and clip.';
 
-    await orchestrator.send(conv.id, 'Draw a watercolor fox');
+    await orchestrator.send(conv.id, 'Make a watercolor fox pack');
     await finish(conv.id);
 
     const savedConv = store.get(conv.id)!;
@@ -60,25 +73,32 @@ describe('orchestrator native generated images', () => {
     expect(reply.status).toBe('done');
     expect(reply.passed).toBe(false);
     const textPart = reply.parts.find((p): p is Extract<(typeof reply.parts)[number], { type: 'text' }> => p.type === 'text');
-    expect(textPart?.text).toContain('Here is the illustration I generated.');
-    const match = /!\[A watercolor fox\]\((generated-[a-f0-9]{16}\.png)\)/.exec(textPart?.text ?? '');
-    expect(match).not.toBeNull();
-    const filename = match![1]!;
+    expect(textPart?.text).toContain('Here are the illustration, narration, and clip.');
 
-    // File exists in attachmentsDir and resolves through mediaRoots (used by /media and share.ts).
-    const onDisk = join(attachmentsDir(conv.id), filename);
-    expect(existsSync(onDisk)).toBe(true);
-    expect(readFileSync(onDisk).equals(PNG_BYTES)).toBe(true);
-    expect(
-      resolveMedia(
-        filename,
-        mediaRoots(savedConv, reply, (id) => store.get(id)),
-      ),
-    ).toBeTruthy();
+    const imgMatch = /!\[A watercolor fox\]\((generated-[a-f0-9]{16}\.png)\)/.exec(textPart?.text ?? '');
+    const audMatch = /!\[Fox narration\]\((generated-[a-f0-9]{16}\.wav)\)/.exec(textPart?.text ?? '');
+    const vidMatch = /!\[Fox loop\]\((generated-[a-f0-9]{16}\.mp4)\)/.exec(textPart?.text ?? '');
+    expect(imgMatch).not.toBeNull();
+    expect(audMatch).not.toBeNull();
+    expect(vidMatch).not.toBeNull();
 
-    // Branching the conversation copies the generated image so the branch keeps it independently.
+    const roots = mediaRoots(savedConv, reply, (id) => store.get(id));
+    for (const [filename, expectedBytes] of [
+      [imgMatch![1]!, PNG_BYTES],
+      [audMatch![1]!, WAV_BYTES],
+      [vidMatch![1]!, MP4_BYTES],
+    ] as const) {
+      const onDisk = join(attachmentsDir(conv.id), filename);
+      expect(existsSync(onDisk)).toBe(true);
+      expect(readFileSync(onDisk).equals(expectedBytes)).toBe(true);
+      expect(resolveMedia(filename, roots)).toBeTruthy();
+    }
+
+    // Branching the conversation copies all generated media so the branch keeps them independently.
     const child = await orchestrator.branch(conv.id, reply.id);
-    expect(existsSync(join(attachmentsDir(child.id), filename))).toBe(true);
+    expect(existsSync(join(attachmentsDir(child.id), imgMatch![1]!))).toBe(true);
+    expect(existsSync(join(attachmentsDir(child.id), audMatch![1]!))).toBe(true);
+    expect(existsSync(join(attachmentsDir(child.id), vidMatch![1]!))).toBe(true);
   });
 
   it('reads Codex fileId+savedPath from CODEX_HOME/generated_images and rewrites external Markdown links in-place without duplicating', async () => {
@@ -99,7 +119,7 @@ describe('orchestrator native generated images', () => {
         o.onEvent({ type: 'tool_start', id: 'ig-2', name: 'ImageGeneration' });
         o.onEvent({ type: 'tool_end', id: 'ig-2', ok: true, output: savedPng });
         // No inline base64 `data`, only `path` (Codex 0.166+ fileId + savedPath mode).
-        o.onEvent({ type: 'image', path: savedPng, alt: 'Cat', toolId: 'ig-2' });
+        o.onEvent({ type: 'media', kind: 'image', path: savedPng, alt: 'Cat', toolId: 'ig-2' });
       };
       // Codex embeds its external savedPath in prose; Harness Relay must rewrite it to the persisted file without duplicating.
       fake.reply = () => `Generated:\n\n![Cat](${savedPng})`;
@@ -128,18 +148,19 @@ describe('orchestrator native generated images', () => {
     }
   });
 
-  it('preserves [ASK_USER] parsing before appending generated images and handles inline ACP image chunks', async () => {
+  it('preserves [ASK_USER] parsing before appending generated media and handles inline ACP image & audio chunks', async () => {
     runners.antigravity = { ...runners.claude, provider: 'antigravity' };
     const conv = withAgents({ mode: 'relay', permission: 'read-only' }, [
       { id: 'agy-1', name: 'Agy', provider: 'antigravity', role: 'Designer' },
     ]);
     fake.inTurn = async (_name, o) => {
-      // Inline message chunk image (no toolId) streams immediately.
-      o.onEvent({ type: 'image', data: PNG_B64, mimeType: 'image/png', alt: 'Draft mockup' });
+      // Inline message chunk media (no toolId) streams immediately.
+      o.onEvent({ type: 'media', kind: 'image', data: PNG_B64, mimeType: 'image/png', alt: 'Draft mockup' });
+      o.onEvent({ type: 'media', kind: 'audio', data: WAV_B64, mimeType: 'audio/wav', alt: 'Voice note' });
     };
-    fake.reply = () => 'Does this layout look right? [ASK_USER]';
+    fake.reply = () => 'Does this layout and voiceover sound right? [ASK_USER]';
 
-    await orchestrator.send(conv.id, 'Mock up a hero section');
+    await orchestrator.send(conv.id, 'Mock up a hero section with audio');
     await finish(conv.id);
 
     const savedConv = store.get(conv.id)!;
@@ -150,11 +171,12 @@ describe('orchestrator native generated images', () => {
       .map((p) => p.text)
       .join('\n');
     expect(fullText).toMatch(/!\[Draft mockup\]\(generated-[a-f0-9]{16}\.png\)/);
-    expect(fullText).toContain('Does this layout look right?');
+    expect(fullText).toMatch(/!\[Voice note\]\(generated-[a-f0-9]{16}\.wav\)/);
+    expect(fullText).toContain('Does this layout and voiceover sound right?');
     expect(fullText).not.toContain('[ASK_USER]');
   });
 
-  it('rejects untrusted file paths outside allowed roots (including another provider dir) and SVG payloads', async () => {
+  it('rejects untrusted file paths outside allowed roots (including another provider dir), SVG payloads, and media kind mismatches', async () => {
     const codexHome = join(root, `codex-home-untrusted-${Date.now()}`);
     const genDir = join(codexHome, 'generated_images');
     mkdirSync(genDir, { recursive: true });
@@ -170,14 +192,24 @@ describe('orchestrator native generated images', () => {
         { id: 'claude-1', name: 'Claude', provider: 'claude', role: 'Helper' },
       ]);
       fake.inTurn = async (_name, o) => {
-        o.onEvent({ type: 'image', path: outsidePng, alt: 'Exfil attempt', toolId: 't1' });
-        o.onEvent({ type: 'image', path: codexPng, alt: 'Cross-provider attempt', toolId: 't2' });
+        o.onEvent({ type: 'media', kind: 'image', path: outsidePng, alt: 'Exfil attempt', toolId: 't1' });
+        o.onEvent({ type: 'media', kind: 'image', path: codexPng, alt: 'Cross-provider attempt', toolId: 't2' });
         o.onEvent({
-          type: 'image',
+          type: 'media',
+          kind: 'image',
           data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString('base64'),
           mimeType: 'image/svg+xml',
           alt: 'SVG attempt',
           toolId: 't3',
+        });
+        // Kind mismatch: declares image/png but carries WAV audio bytes.
+        o.onEvent({
+          type: 'media',
+          kind: 'image',
+          data: WAV_B64,
+          mimeType: 'image/png',
+          alt: 'Kind spoof',
+          toolId: 't4',
         });
       };
       fake.reply = () => 'Done.';
@@ -199,14 +231,15 @@ describe('orchestrator native generated images', () => {
     }
   });
 
-  it('preserves generated images on aborted turns even when the reply ends with an unclosed <steps> tag', async () => {
+  it('preserves generated media on aborted turns even when the reply ends with an unclosed <steps> tag', async () => {
     runners.codex = { ...runners.claude, provider: 'codex' };
     const conv = withAgents({ permission: 'read-only', mode: 'roundtable', rounds: 1 }, [
       { id: 'c1', name: 'Codex', provider: 'codex', role: '' },
     ]);
     fake.inTurn = async (_name, o) => {
       o.onEvent({ type: 'text', text: 'Here is the draft.\n\n<steps>\n- Step 1' });
-      o.onEvent({ type: 'image', data: PNG_B64, mimeType: 'image/png', alt: 'Draft art', toolId: 'ig-abort' });
+      o.onEvent({ type: 'media', kind: 'image', data: PNG_B64, mimeType: 'image/png', alt: 'Draft art', toolId: 'ig-abort' });
+      o.onEvent({ type: 'media', kind: 'audio', data: WAV_B64, mimeType: 'audio/wav', alt: 'Draft audio', toolId: 'ag-abort' });
       throw new AgentRunError('stopped', true);
     };
 
@@ -222,9 +255,10 @@ describe('orchestrator native generated images', () => {
       .join('\n');
     expect(text).not.toContain('<steps>');
     expect(text).toMatch(/!\[Draft art\]\(generated-[a-f0-9]{16}\.png\)/);
+    expect(text).toMatch(/!\[Draft audio\]\(generated-[a-f0-9]{16}\.wav\)/);
   });
 
-  it('enforces the 16-images-per-turn cap and keeps distinct images in order', async () => {
+  it('enforces the 16-items-per-turn cap and keeps distinct media in order', async () => {
     runners.codex = { ...runners.claude, provider: 'codex' };
     const conv = withAgents({ permission: 'read-only', mode: 'roundtable', rounds: 1 }, [
       { id: 'c1', name: 'Codex', provider: 'codex', role: '' },
@@ -232,7 +266,7 @@ describe('orchestrator native generated images', () => {
     fake.inTurn = async (_name, o) => {
       for (let i = 0; i < 20; i++) {
         const uniquePng = Buffer.concat([PNG_BYTES, Buffer.from([i])]).toString('base64');
-        o.onEvent({ type: 'image', data: uniquePng, mimeType: 'image/png', alt: `Img ${i}`, toolId: `t-${i}` });
+        o.onEvent({ type: 'media', kind: 'image', data: uniquePng, mimeType: 'image/png', alt: `Img ${i}`, toolId: `t-${i}` });
       }
     };
     fake.reply = () => 'All generated.';

@@ -18,7 +18,7 @@ import {
 import { endpointRunModel, type EndpointModel } from '../backends';
 import { outputReserve, runLimits } from '../contextWindow';
 import { converse, runProcess, tail } from '../process';
-import { extractContentImages, extractToolImages } from './images';
+import { extractContentMedia, extractToolMedia } from './media';
 import {
   AgentRunError,
   TURN_TIMEOUT_MS,
@@ -2045,8 +2045,8 @@ export function createClaudeParser(emit: (e: AgentEvent) => void, onControl?: (r
             }
           } else if (parentId) {
             continue;
-          } else if (block.type === 'image') {
-            for (const img of extractContentImages([block])) emit({ type: 'image', ...img });
+          } else if (block.type === 'image' || block.type === 'audio' || block.type === 'video' || block.type === 'resource') {
+            for (const media of extractContentMedia([block])) emit({ type: 'media', ...media });
           } else if (!streamed && block.type === 'thinking' && block.thinking) {
             emit({ type: 'thinking', text: block.thinking });
           } else if (!streamed && block.type === 'text' && block.text) {
@@ -2085,12 +2085,12 @@ export function createClaudeParser(emit: (e: AgentEvent) => void, onControl?: (r
                 : { output: tailText(text) };
           emit({ type: 'tool_end', id: block.tool_use_id, ok: !block.is_error, ...extra });
           if (!block.is_error && !parentId) {
-            for (const img of extractToolImages({
+            for (const media of extractToolMedia({
               name: toolNames.get(id),
               content: block.content,
               rawOutput: ev.tool_use_result,
             })) {
-              emit({ type: 'image', ...img, toolId: id });
+              emit({ type: 'media', ...media, toolId: id });
             }
           }
         }

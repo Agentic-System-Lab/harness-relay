@@ -225,8 +225,8 @@ import {
 import { decidePlan, decideRevision, type PlannerContext } from '../src/server/planner';
 import { checkReorganize } from '../src/server/grouping';
 import { decodeAttachments } from '../src/server/attachments';
-import { generatedImageAllowed, persistGeneratedImage } from '../src/server/generatedImages';
-import { isGatewayToolName, isReadOnlyImageTool, shouldEmitToolImages } from '../src/server/agents/images';
+import { generatedMediaAllowed, persistGeneratedMedia } from '../src/server/generatedMedia';
+import { isGatewayToolName, isReadOnlyMediaTool, shouldEmitToolMedia } from '../src/server/agents/media';
 import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
 import { importChatFiles, projectReadDirs } from '../src/server/projectFolders';
@@ -7375,38 +7375,42 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
   });
 
-  it('checks generated_image_allowed and tool_image_emit_allowed against generatedImages.ts and agents/images.ts', async () => {
+  it('checks generated_media_allowed and tool_media_emit_allowed against generatedMedia.ts and agents/media.ts', async () => {
     const sec = await load('security');
 
-    // 1. Exhaustive check of `generatedImageAllowed()` across all 64 combinations against `generated_image_allowed`.
+    // 1. Exhaustive check of `generatedMediaAllowed()` across all 128 combinations against `generated_media_allowed`.
     for (const withinCountCap of [false, true]) {
       for (const withinSizeCap of [false, true]) {
-        for (const validRasterMagic of [false, true]) {
+        for (const validMediaMagic of [false, true]) {
           for (const declaredMimeAllowed of [false, true]) {
-            for (const [sourceKind, srcTag] of [
-              ['inline', 'ImgInline'],
-              ['file', 'ImgFile'],
-            ] as const) {
-              for (const pathAllowedInRoot of [false, true]) {
-                const ts = generatedImageAllowed({
-                  withinCountCap,
-                  withinSizeCap,
-                  validRasterMagic,
-                  declaredMimeAllowed,
-                  sourceKind,
-                  pathAllowedInRoot,
-                });
-                const bend = Boolean(
-                  sec.generated_image_allowed!(
+            for (const kindMatchesDeclared of [false, true]) {
+              for (const [sourceKind, srcTag] of [
+                ['inline', 'MediaInline'],
+                ['file', 'MediaFile'],
+              ] as const) {
+                for (const pathAllowedInRoot of [false, true]) {
+                  const ts = generatedMediaAllowed({
                     withinCountCap,
                     withinSizeCap,
-                    validRasterMagic,
+                    validMediaMagic,
                     declaredMimeAllowed,
-                    { $: srcTag },
+                    kindMatchesDeclared,
+                    sourceKind,
                     pathAllowedInRoot,
-                  ),
-                );
-                expect(ts).toBe(bend);
+                  });
+                  const bend = Boolean(
+                    sec.generated_media_allowed!(
+                      withinCountCap,
+                      withinSizeCap,
+                      validMediaMagic,
+                      declaredMimeAllowed,
+                      kindMatchesDeclared,
+                      { $: srcTag },
+                      pathAllowedInRoot,
+                    ),
+                  );
+                  expect(ts).toBe(bend);
+                }
               }
             }
           }
@@ -7414,8 +7418,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     }
 
-    // 2. Drive real `persistGeneratedImage()` against `generated_image_allowed` on a temp workspace.
-    const tmp = mkdtempSync(join(tmpdir(), 'relay-bend-genimg-'));
+    // 2. Drive real `persistGeneratedMedia()` against `generated_media_allowed` on a temp workspace.
+    const tmp = mkdtempSync(join(tmpdir(), 'relay-bend-genmedia-'));
     try {
       const outDir = join(tmp, 'attachments');
       const allowedRoot = join(tmp, 'codex-generated');
@@ -7427,12 +7431,25 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
 
       const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
       const pngB64 = pngBytes.toString('base64');
+      const wavBytes = Buffer.from(
+        'RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00',
+        'binary',
+      );
+      const wavB64 = wavBytes.toString('base64');
+      const mp4Bytes = Buffer.from('\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp41', 'binary');
+      const mp4B64 = mp4Bytes.toString('base64');
       const validFile = join(allowedRoot, 'ok.png');
+      const validWavFile = join(allowedRoot, 'voice.wav');
+      const validMp4File = join(allowedRoot, 'clip.mp4');
+      const mismatchFile = join(allowedRoot, 'spoof_kind.png');
       const outsideFile = join(outsideRoot, 'secret.png');
       const gitFile = join(dotGitDir, 'leak.png');
       const bogusFile = join(allowedRoot, 'fake.png');
       const dirPng = join(allowedRoot, 'dir.png');
       writeFileSync(validFile, pngBytes);
+      writeFileSync(validWavFile, wavBytes);
+      writeFileSync(validMp4File, mp4Bytes);
+      writeFileSync(mismatchFile, wavBytes);
       writeFileSync(outsideFile, pngBytes);
       writeFileSync(gitFile, pngBytes);
       writeFileSync(bogusFile, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'));
@@ -7448,103 +7465,120 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
 
       try {
+        type MediaBendArgs = [boolean, boolean, boolean, boolean, boolean, { $: string }, boolean];
         const cases: Array<{
           label: string;
-          event: { data?: string; mimeType?: string; path?: string };
+          event: { kind?: 'image' | 'audio' | 'video'; data?: string; mimeType?: string; path?: string };
           alreadySavedCount?: number;
           maxBytes?: number;
-          bendArgs: [boolean, boolean, boolean, boolean, { $: string }, boolean];
+          bendArgs: MediaBendArgs;
         }> = [
           {
             label: 'valid inline PNG',
-            event: { data: pngB64, mimeType: 'image/png' },
-            bendArgs: [true, true, true, true, { $: 'ImgInline' }, false],
+            event: { kind: 'image', data: pngB64, mimeType: 'image/png' },
+            bendArgs: [true, true, true, true, true, { $: 'MediaInline' }, false],
+          },
+          {
+            label: 'valid inline WAV audio',
+            event: { kind: 'audio', data: wavB64, mimeType: 'audio/wav' },
+            bendArgs: [true, true, true, true, true, { $: 'MediaInline' }, false],
+          },
+          {
+            label: 'valid inline MP4 video',
+            event: { kind: 'video', data: mp4B64, mimeType: 'video/mp4' },
+            bendArgs: [true, true, true, true, true, { $: 'MediaInline' }, false],
+          },
+          {
+            label: 'inline kind mismatch (image MIME with WAV bytes) rejected',
+            event: { kind: 'image', data: wavB64, mimeType: 'image/png' },
+            bendArgs: [true, true, true, true, false, { $: 'MediaInline' }, false],
           },
           {
             label: 'inline SVG rejected',
-            event: { data: Buffer.from('<svg></svg>').toString('base64'), mimeType: 'image/svg+xml' },
-            bendArgs: [true, true, false, false, { $: 'ImgInline' }, false],
+            event: { kind: 'image', data: Buffer.from('<svg></svg>').toString('base64'), mimeType: 'image/svg+xml' },
+            bendArgs: [true, true, false, false, true, { $: 'MediaInline' }, false],
           },
           {
             label: 'inline spoofed PNG magic rejected',
-            event: { data: Buffer.from('not-a-png').toString('base64'), mimeType: 'image/png' },
-            bendArgs: [true, true, false, true, { $: 'ImgInline' }, false],
+            event: { kind: 'image', data: Buffer.from('not-a-png').toString('base64'), mimeType: 'image/png' },
+            bendArgs: [true, true, false, true, true, { $: 'MediaInline' }, false],
           },
           {
             label: 'inline over size cap rejected',
-            event: { data: pngB64, mimeType: 'image/png' },
+            event: { kind: 'image', data: pngB64, mimeType: 'image/png' },
             maxBytes: 4,
-            bendArgs: [true, false, true, true, { $: 'ImgInline' }, false],
+            bendArgs: [true, false, true, true, true, { $: 'MediaInline' }, false],
           },
           {
             label: 'inline over count cap rejected',
-            event: { data: pngB64, mimeType: 'image/png' },
+            event: { kind: 'image', data: pngB64, mimeType: 'image/png' },
             alreadySavedCount: 16,
-            bendArgs: [false, true, true, true, { $: 'ImgInline' }, false],
+            bendArgs: [false, true, true, true, true, { $: 'MediaInline' }, false],
           },
           {
-            label: 'file inside allowed root accepted',
-            event: { path: validFile },
-            bendArgs: [true, true, true, true, { $: 'ImgFile' }, true],
+            label: 'image file inside allowed root accepted',
+            event: { kind: 'image', path: validFile },
+            bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, true],
+          },
+          {
+            label: 'audio file inside allowed root accepted',
+            event: { kind: 'audio', path: validWavFile },
+            bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, true],
+          },
+          {
+            label: 'video file inside allowed root accepted',
+            event: { kind: 'video', path: validMp4File },
+            bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, true],
+          },
+          {
+            label: 'file extension vs magic kind mismatch refused',
+            event: { kind: 'image', path: mismatchFile },
+            bendArgs: [true, true, true, true, false, { $: 'MediaFile' }, true],
           },
           {
             label: 'file outside allowed root refused',
-            event: { path: outsideFile },
-            bendArgs: [true, true, true, true, { $: 'ImgFile' }, false],
+            event: { kind: 'image', path: outsideFile },
+            bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, false],
           },
           {
             label: 'file inside .git refused',
-            event: { path: gitFile },
-            bendArgs: [true, true, true, true, { $: 'ImgFile' }, false],
+            event: { kind: 'image', path: gitFile },
+            bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, false],
           },
           {
             label: 'file with invalid magic refused',
-            event: { path: bogusFile },
-            bendArgs: [true, true, false, true, { $: 'ImgFile' }, true],
+            event: { kind: 'image', path: bogusFile },
+            bendArgs: [true, true, false, true, true, { $: 'MediaFile' }, true],
           },
           {
             label: 'directory named .png refused',
-            event: { path: dirPng },
-            bendArgs: [true, true, true, true, { $: 'ImgFile' }, false],
+            event: { kind: 'image', path: dirPng },
+            bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, false],
           },
           ...(process.platform !== 'win32'
             ? [
                 {
                   label: 'symlink escaping allowed root refused',
-                  event: { path: escapeLink },
-                  bendArgs: [true, true, true, true, { $: 'ImgFile' }, false] as [
-                    boolean,
-                    boolean,
-                    boolean,
-                    boolean,
-                    { $: string },
-                    boolean,
-                  ],
+                  event: { kind: 'image' as const, path: escapeLink },
+                  bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, false] as MediaBendArgs,
                 },
                 {
                   label: 'withheld server DB file refused',
-                  event: { path: dbLink },
-                  bendArgs: [true, true, true, true, { $: 'ImgFile' }, false] as [
-                    boolean,
-                    boolean,
-                    boolean,
-                    boolean,
-                    { $: string },
-                    boolean,
-                  ],
+                  event: { kind: 'image' as const, path: dbLink },
+                  bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, false] as MediaBendArgs,
                 },
               ]
             : []),
         ];
 
         for (const tc of cases) {
-          const saved = persistGeneratedImage(tc.event, {
+          const saved = persistGeneratedMedia(tc.event, {
             dir: outDir,
             allowedPathRoots: [allowedRoot],
             alreadySavedCount: tc.alreadySavedCount ?? 0,
             ...(tc.maxBytes !== undefined ? { maxBytes: tc.maxBytes } : {}),
           });
-          const expected = Boolean(sec.generated_image_allowed!(...tc.bendArgs));
+          const expected = Boolean(sec.generated_media_allowed!(...tc.bendArgs));
           expect(Boolean(saved), tc.label).toBe(expected);
           if (saved) expect(existsSync(join(outDir, saved.filename))).toBe(true);
         }
@@ -7555,12 +7589,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       rmSync(tmp, { recursive: true, force: true });
     }
 
-    // 3. Cross-check `shouldEmitToolImages()` against `tool_image_emit_allowed`.
+    // 3. Cross-check `shouldEmitToolMedia()` against `tool_media_emit_allowed`.
     const toolSamples: Array<{ name?: string; kind?: string }> = [
       { name: 'Read', kind: 'read' },
       { name: 'Read src/logo.png' },
+      { name: 'Read src/clip.mp4' },
       { name: 'developer: read_image' },
       { name: 'read_image' },
+      { name: 'read_audio' },
+      { name: 'read_video' },
       { name: 'view_image' },
       { name: 'view_file', kind: 'read' },
       { name: 'harness-relay:browser_screenshot' },
@@ -7568,14 +7605,19 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       { name: 'browser_screenshot http://localhost:3000/index.html' },
       { name: 'mcp__harness-relay__computer_screenshot' },
       { name: 'preview_observe' },
+      { name: 'meeting_transcript' },
       { name: 'generate_image', kind: 'other' },
+      { name: 'generate_audio', kind: 'other' },
+      { name: 'generate_video', kind: 'other' },
       { name: 'imagen: generate_image' },
       { name: 'mcp__imagegen__create_image' },
+      { name: 'mcp__tts__text_to_speech' },
+      { name: 'mcp__veo__generate_video' },
       { name: 'custom_painter' },
     ];
     for (const sample of toolSamples) {
-      const ts = shouldEmitToolImages(sample.name, sample.kind);
-      const bend = Boolean(sec.tool_image_emit_allowed!(isReadOnlyImageTool(sample.name, sample.kind), isGatewayToolName(sample.name)));
+      const ts = shouldEmitToolMedia(sample.name, sample.kind);
+      const bend = Boolean(sec.tool_media_emit_allowed!(isReadOnlyMediaTool(sample.name, sample.kind), isGatewayToolName(sample.name)));
       expect(ts).toBe(bend);
     }
   });

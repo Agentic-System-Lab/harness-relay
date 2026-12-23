@@ -22,7 +22,7 @@ import type { NativeProbe } from '../native';
 import { converse, runProcess, tail } from '../process';
 import { commandPaths, overlaps } from '../protect';
 import { acpApprovalRequest, acpDeclined, acpPermissionDecision, acpPromptText, type AcpCallInfo, type AcpDecision } from './acpTurn';
-import { extractContentImages, extractToolImages } from './images';
+import { extractContentMedia, extractToolMedia } from './media';
 import {
   defaultOpenDeps,
   openAgentHome,
@@ -948,7 +948,7 @@ export function createPiEventHandler(emit: (e: AgentEvent) => void) {
         const m = msg.message;
         if (m?.role !== 'assistant') break; // the system prompt, the user's message, tool results
         closeText();
-        for (const img of extractContentImages(m.content)) emit({ type: 'image', ...img });
+        for (const media of extractContentMedia(m.content)) emit({ type: 'media', ...media });
         last = m as PiAssistantMessage;
         const u = m.usage ?? {};
         usage.input += num(u.input);
@@ -999,13 +999,13 @@ export function createPiEventHandler(emit: (e: AgentEvent) => void) {
           const output = typeof diff === 'string' && diff.trim() ? diff : out;
           emit({ type: 'tool_end', id, ok, ...(output ? { output: tailText(output) } : {}) });
           const toolName = toolNames.get(id);
-          for (const img of extractToolImages({
+          for (const media of extractToolMedia({
             name: toolName,
             kind: toolName ? piToolKind(toolName) : undefined,
             content: msg.result?.content,
             rawOutput: msg.result?.details,
           })) {
-            emit({ type: 'image', ...img, toolId: id });
+            emit({ type: 'media', ...media, toolId: id });
           }
         } else {
           emit({ type: 'tool_end', id, ok, error: refused.get(id) ?? (out ? tailText(out, 600) : t().openToolNotRun) });

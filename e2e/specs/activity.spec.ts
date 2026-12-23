@@ -130,7 +130,7 @@ test.describe('what an agent does on its way to a reply', () => {
     await expect(reply.locator('pre code')).toContainText('const answer = 42;');
   });
 
-  test('Codex and ACP agents render native generated images inline even in read-only mode', async ({ page, relay }) => {
+  test('Codex and ACP agents render native generated images and audio inline even in read-only mode', async ({ page, relay }) => {
     // Codex native `imageGeneration` item: shows the ImageGeneration tool row and loads the generated PNG via /media.
     await openTeamChat(page, relay, [{ name: 'Codex', provider: 'codex' }], { permission: 'read-only' });
     await send(page, 'Draw a red square e2e:imagegen');
@@ -142,12 +142,19 @@ test.describe('what an agent does on its way to a reply', () => {
     await expect(codexImg).toBeVisible();
     await expect.poll(() => codexImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
 
-    // ACP agent (Grok) inline `agent_message_chunk` image block: renders directly in read-only mode too.
+    // ACP agent (Grok) inline `agent_message_chunk` image & audio blocks: render and play directly in read-only mode.
     await openTeamChat(page, relay, [{ name: 'Grok', provider: 'grok' }], { permission: 'read-only' });
-    await send(page, 'Draw a red square e2e:imagegen');
+    await send(page, 'Make a square and chime e2e:imagegen e2e:audiogen');
     const grokReply = await finishedReply(page, 'Grok');
     const grokImg = grokReply.locator('img[alt="Generated image"]');
     await expect(grokImg).toBeVisible();
     await expect.poll(() => grokImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+    const grokAudio = grokReply.locator('audio.chat-audio');
+    await expect(grokAudio).toBeVisible();
+    const audioSrc = await grokAudio.getAttribute('src');
+    expect(audioSrc).toMatch(/\/media\?.*generated-[a-f0-9]{16}\.wav/);
+    const audioRes = await page.request.get(new URL(audioSrc!, page.url()).toString());
+    expect(audioRes.status()).toBe(200);
+    expect(audioRes.headers()['content-type']).toContain('audio/wav');
   });
 });

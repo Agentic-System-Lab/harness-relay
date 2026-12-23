@@ -49,7 +49,7 @@ import {
   endedAnswer,
 } from './acp';
 import { agentConfigPath } from './antigravity';
-import { extractContentImages, extractToolImages } from './images';
+import { extractContentMedia, extractToolMedia } from './media';
 import {
   AgentRunError,
   TURN_TIMEOUT_MS,
@@ -968,13 +968,13 @@ export function createMuseUpdateHandler(emit: (e: AgentEvent) => void) {
               : undefined));
     emit({ type: 'tool_end', id, ok, ...(error ? { error } : {}), ...(output ? { output } : {}) });
     if (ok) {
-      for (const img of extractToolImages({
+      for (const media of extractToolMedia({
         name: c.name || c.title,
         kind: c.kind,
         content: u.content,
         rawOutput: u.rawOutput,
       })) {
-        emit({ type: 'image', ...img, toolId: id });
+        emit({ type: 'media', ...media, toolId: id });
       }
     }
   };
@@ -989,10 +989,10 @@ export function createMuseUpdateHandler(emit: (e: AgentEvent) => void) {
           emit({ type: 'text', text });
           break;
         }
-        const imgs = extractContentImages(u.content);
-        if (imgs.length) {
+        const items = extractContentMedia(u.content);
+        if (items.length) {
           closeText();
-          for (const img of imgs) emit({ type: 'image', ...img });
+          for (const media of items) emit({ type: 'media', ...media });
         }
         break;
       }
@@ -1023,7 +1023,7 @@ export function createMuseUpdateHandler(emit: (e: AgentEvent) => void) {
         const c = remember(id, u);
         if (!open.has(id)) start(id, c);
         const early = endedEarly.get(id);
-        const said = u.rawOutput !== undefined || acpContentText(u.content) !== undefined || extractContentImages(u.content).length > 0;
+        const said = u.rawOutput !== undefined || acpContentText(u.content) !== undefined || extractContentMedia(u.content).length > 0;
         if (early && said) {
           endedEarly.delete(id);
           finish(id, c, { ...early, ...u, status: DONE.has(u.status) ? u.status : early.status });

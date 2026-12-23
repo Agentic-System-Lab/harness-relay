@@ -21,7 +21,7 @@ import { patternPath, agentProtectedReads } from '../protect';
 import { codexErrorKind } from '../turnRecovery';
 import { JsonRpcConnection, RpcError } from './acp';
 import { codexBindTeamHooks, codexListTeamHooks, codexTeamHooks, codexVerifyTeamHooks } from './codexHooks';
-import { extractToolImages } from './images';
+import { extractToolMedia } from './media';
 import {
   AgentRunError,
   TURN_TIMEOUT_MS,
@@ -918,7 +918,8 @@ export function createCodexUpdateHandler(emit: (e: AgentEvent) => void) {
                 : undefined;
           if (data || path) {
             emit({
-              type: 'image',
+              type: 'media',
+              kind: 'image',
               ...(data ? { data } : {}),
               ...(path ? { path } : {}),
               ...(mimeType ? { mimeType } : {}),
@@ -927,16 +928,16 @@ export function createCodexUpdateHandler(emit: (e: AgentEvent) => void) {
             });
           }
         } else if (ok && item.type === 'mcpToolCall') {
-          for (const img of extractToolImages({ name: d.name, content: item.result?.content, rawOutput: item.result })) {
-            emit({ type: 'image', ...img, ...(item.id ? { toolId: String(item.id) } : {}) });
+          for (const media of extractToolMedia({ name: d.name, content: item.result?.content, rawOutput: item.result })) {
+            emit({ type: 'media', ...media, ...(item.id ? { toolId: String(item.id) } : {}) });
           }
         } else if (ok && item.type === 'dynamicToolCall') {
-          for (const img of extractToolImages({
+          for (const media of extractToolMedia({
             name: d.name,
             content: item.contentItems ?? item.result?.content,
             rawOutput: item.result ?? item.output,
           })) {
-            emit({ type: 'image', ...img, ...(item.id ? { toolId: String(item.id) } : {}) });
+            emit({ type: 'media', ...media, ...(item.id ? { toolId: String(item.id) } : {}) });
           }
         }
         break;

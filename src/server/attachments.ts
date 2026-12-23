@@ -6,7 +6,7 @@ import { cutName, isWindowsDevice, pathClash } from '../shared/fileNames';
 import type { ChatMessage, MessagePart } from '../shared/types';
 import { ATTACHMENT_LIMITS, FOLDER_MIME_TYPE, isFolderAttachment, isInlineImage } from '../shared/types';
 import { HttpError } from './errors';
-import { GENERATED_IMAGE_FILE_RE } from './generatedImages';
+import { GENERATED_MEDIA_FILE_RE } from './generatedMedia';
 import { t } from './i18n';
 import { DATA_DIR } from './settings';
 
@@ -323,7 +323,7 @@ export async function copyShownFiles(fromConvId: string, toConvId: string, messa
       const name = /^browser-[A-Za-z0-9-]+\.png/.exec(p.text.slice(i + from.length))?.[0];
       if (name) names.add(name);
     }
-    for (const m of p.text.matchAll(new RegExp(GENERATED_IMAGE_FILE_RE.source, 'g'))) {
+    for (const m of p.text.matchAll(new RegExp(GENERATED_MEDIA_FILE_RE.source, 'g'))) {
       names.add(m[0]);
     }
   }

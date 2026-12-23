@@ -9,7 +9,7 @@ import { t } from '../i18n';
 import { runProcess, tail } from '../process';
 import { RELAY_ROOT } from '../protect';
 import { AcpEndedCalls, acpTokens, askUnlessEnded, endedAnswer, JsonRpcConnection, RpcError } from './acp';
-import { extractContentImages, extractToolImages } from './images';
+import { extractContentMedia, extractToolMedia } from './media';
 import { defaultOpenDeps, startOpenProcess, type OpenAgentProcess, type OpenProcessDeps, type OpenRunContext } from './open';
 import {
   AgentRunError,
@@ -560,13 +560,13 @@ export function createAcpUpdateHandler(
     kinds.delete(id);
     if (ok) {
       const call = calls.get(id);
-      for (const img of extractToolImages({
+      for (const media of extractToolMedia({
         name: names.get(id) ?? call?.title,
         kind,
         content: u.content ?? call?.content,
         rawOutput: u.rawOutput ?? call?.rawOutput,
       })) {
-        emit({ type: 'image', ...img, toolId: id });
+        emit({ type: 'media', ...media, toolId: id });
       }
     }
   };
@@ -596,10 +596,10 @@ export function createAcpUpdateHandler(
           emit({ type: 'text', text });
           break;
         }
-        const imgs = extractContentImages(u.content);
-        if (imgs.length) {
+        const items = extractContentMedia(u.content);
+        if (items.length) {
           closeText();
-          for (const img of imgs) emit({ type: 'image', ...img });
+          for (const media of items) emit({ type: 'media', ...media });
         }
         break;
       }

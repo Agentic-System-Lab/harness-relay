@@ -5380,82 +5380,99 @@ law custom_acp_never_selects_allow_always:
 law custom_acp_never_selects_reject_always:
   {CustomAcp.custom_acp_permission_option_safe(CustomAcp.OptRejectAlways{}) == False{} : Bool}
 
-# --- 17. Native Agent-Generated Images: Admission Gate & Tool Filter ---------
+# --- 17. Native Agent-Generated Media (Image/Audio/Video): Gate & Tool Filter -
 
-law generated_image_over_count_cap_refused:
+law generated_media_over_count_cap_refused:
   for sz: Bool
   for mag: Bool
   for mime: Bool
-  for src: Sec.GeneratedImageSource
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
   for p: Bool
-  {Sec.generated_image_allowed(False{}, sz, mag, mime, src, p) == False{} : Bool}
+  {Sec.generated_media_allowed(False{}, sz, mag, mime, km, src, p) == False{} : Bool}
 
-law generated_image_over_size_cap_refused:
+law generated_media_over_size_cap_refused:
   for cnt: Bool
   for mag: Bool
   for mime: Bool
-  for src: Sec.GeneratedImageSource
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
   for p: Bool
-  {Sec.generated_image_allowed(cnt, False{}, mag, mime, src, p) == False{} : Bool}
+  {Sec.generated_media_allowed(cnt, False{}, mag, mime, km, src, p) == False{} : Bool}
 
-law generated_image_invalid_magic_refused:
+law generated_media_invalid_magic_refused:
   for cnt: Bool
   for sz: Bool
   for mime: Bool
-  for src: Sec.GeneratedImageSource
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
   for p: Bool
-  {Sec.generated_image_allowed(cnt, sz, False{}, mime, src, p) == False{} : Bool}
+  {Sec.generated_media_allowed(cnt, sz, False{}, mime, km, src, p) == False{} : Bool}
 
-law generated_image_disallowed_mime_refused:
+law generated_media_disallowed_mime_refused:
   for cnt: Bool
   for sz: Bool
   for mag: Bool
-  for src: Sec.GeneratedImageSource
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
   for p: Bool
-  {Sec.generated_image_allowed(cnt, sz, mag, False{}, src, p) == False{} : Bool}
+  {Sec.generated_media_allowed(cnt, sz, mag, False{}, km, src, p) == False{} : Bool}
 
-law generated_image_file_outside_root_refused:
+law generated_media_kind_mismatch_refused:
   for cnt: Bool
   for sz: Bool
   for mag: Bool
   for mime: Bool
-  {Sec.generated_image_allowed(cnt, sz, mag, mime, Sec.ImgFile{}, False{}) == False{} : Bool}
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, False{}, src, p) == False{} : Bool}
 
-law generated_image_file_in_dot_git_refused:
+law generated_media_file_outside_root_refused:
   for cnt: Bool
   for sz: Bool
   for mag: Bool
   for mime: Bool
+  for km: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, km, Sec.MediaFile{}, False{}) == False{} : Bool}
+
+law generated_media_file_in_dot_git_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
   for nul: Bool
   for inside: Bool
   for withheld: Bool
   for reg: Bool
-  {Sec.generated_image_allowed(cnt, sz, mag, mime, Sec.ImgFile{}, Sec.path_allowed_in_root(nul, inside, True{}, withheld, reg)) == False{} : Bool}
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, km, Sec.MediaFile{}, Sec.path_allowed_in_root(nul, inside, True{}, withheld, reg)) == False{} : Bool}
 
-law generated_image_file_withheld_refused:
+law generated_media_file_withheld_refused:
   for cnt: Bool
   for sz: Bool
   for mag: Bool
   for mime: Bool
+  for km: Bool
   for nul: Bool
   for inside: Bool
   for git: Bool
   for reg: Bool
-  {Sec.generated_image_allowed(cnt, sz, mag, mime, Sec.ImgFile{}, Sec.path_allowed_in_root(nul, inside, git, True{}, reg)) == False{} : Bool}
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, km, Sec.MediaFile{}, Sec.path_allowed_in_root(nul, inside, git, True{}, reg)) == False{} : Bool}
 
-law generated_image_valid_inline_allowed:
+law generated_media_valid_inline_allowed:
   for p: Bool
-  {Sec.generated_image_allowed(True{}, True{}, True{}, True{}, Sec.ImgInline{}, p) == True{} : Bool}
+  {Sec.generated_media_allowed(True{}, True{}, True{}, True{}, True{}, Sec.MediaInline{}, p) == True{} : Bool}
 
-law generated_image_valid_file_allowed:
-  {Sec.generated_image_allowed(True{}, True{}, True{}, True{}, Sec.ImgFile{}, True{}) == True{} : Bool}
+law generated_media_valid_file_allowed:
+  {Sec.generated_media_allowed(True{}, True{}, True{}, True{}, True{}, Sec.MediaFile{}, True{}) == True{} : Bool}
 
-law tool_image_read_only_never_emitted:
+law tool_media_read_only_never_emitted:
   for gw: Bool
-  {Sec.tool_image_emit_allowed(True{}, gw) == False{} : Bool}
+  {Sec.tool_media_emit_allowed(True{}, gw) == False{} : Bool}
 
-law tool_image_gateway_never_emitted:
+law tool_media_gateway_never_emitted:
   for ro: Bool
-  {Sec.tool_image_emit_allowed(ro, True{}) == False{} : Bool}
+  {Sec.tool_media_emit_allowed(ro, True{}) == False{} : Bool}
+
 
 

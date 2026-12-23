@@ -38,7 +38,7 @@ import {
   askUnlessEnded,
   endedAnswer,
 } from './acp';
-import { extractContentImages, extractToolImages } from './images';
+import { extractContentMedia, extractToolMedia } from './media';
 import {
   AgentRunError,
   turnTimeoutMs,
@@ -1047,13 +1047,13 @@ export function createGrokUpdateHandler(emit: (e: AgentEvent) => void) {
     const detail = backend.delete(id) ? grokBackendDetail(u.rawOutput) : undefined;
     emit({ type: 'tool_end', id, ok, ...(error ? { error } : {}), ...(output ? { output } : {}), ...(detail ? { detail } : {}) });
     if (ok && !childCalls.has(id)) {
-      for (const img of extractToolImages({
+      for (const media of extractToolMedia({
         name: names.get(id),
         kind: kinds.get(id),
         content: u.content,
         rawOutput: u.rawOutput,
       })) {
-        emit({ type: 'image', ...img, toolId: id });
+        emit({ type: 'media', ...media, toolId: id });
       }
     }
   };
@@ -1207,11 +1207,11 @@ export function createGrokUpdateHandler(emit: (e: AgentEvent) => void) {
           emit({ type: 'text', text });
           break;
         }
-        const imgs = extractContentImages(u.content);
-        if (imgs.length) {
+        const items = extractContentMedia(u.content);
+        if (items.length) {
           heard();
           closeText();
-          for (const img of imgs) emit({ type: 'image', ...img });
+          for (const item of items) emit({ type: 'media', ...item });
         }
         break;
       }

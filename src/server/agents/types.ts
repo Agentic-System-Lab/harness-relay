@@ -59,14 +59,16 @@ export type AgentEvent =
    */
   | { type: 'notice'; text: string }
   /**
-   * An image produced by the CLI or one of its tools (for example Codex's `imageGeneration` item, an ACP
-   * `image` content block, or a tool result returning a generated image). `data` is base64 (or a `data:`
-   * URL); `path` is a local file path where the CLI saved the image (used when `data` is absent or for
-   * deduplication). The orchestrator validates and persists it into the conversation's attachments folder
-   * and embeds it in the reply if not already shown.
+   * Media (image, audio, or video) produced natively by the CLI or one of its tools (for example
+   * Codex's `imageGeneration` item, ACP/MCP `image`/`audio`/`resource` content blocks, or a tool
+   * result returning generated media). `data` is base64 (or a `data:` URL); `path` is a local file
+   * path where the CLI saved the media (used when `data` is absent or for deduplication). The
+   * orchestrator validates and persists it into the conversation's attachments folder and embeds it
+   * in the reply if not already shown.
    */
   | {
-      type: 'image';
+      type: 'media';
+      kind: 'image' | 'audio' | 'video';
       data?: string;
       mimeType?: string;
       path?: string;
