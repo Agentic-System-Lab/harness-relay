@@ -498,9 +498,10 @@ test.describe('files and changes', () => {
     await expect.poll(copied).toEqual([readFileSync(join(relay.workDir, 'src', 'hello.ts'), 'utf8')]);
     await expect(browser.locator('.preview-actions').getByRole('button', { name: 'Copied' })).toBeVisible();
     await expect(copyContents).toBeVisible();
-    // Its line breaks as the file has them (CRLF), not as the page shows them.
+    // Its line breaks as the file has them (CRLF), not as the page shows them (CSV opens in table preview).
     await list.getByText('table.csv', { exact: true }).click();
-    await expect(browser.locator('.code-text')).toContainText('2026-12-08,Hello');
+    await expect(browser.locator('.table-preview table')).toContainText('2026-12-08');
+    await expect(browser.locator('.table-preview table')).toContainText('Hello');
     await copyContents.click();
     await expect.poll(copied).toEqual(['date,text\r\n2026-12-08,Hello\r\n']);
 
