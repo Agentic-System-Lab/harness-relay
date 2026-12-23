@@ -28,6 +28,21 @@ function touchProject(group: string, time = "CAST(ROUND(unixepoch('subsec') * 10
           WHERE id = ${group} AND task_since IS NOT NULL;`;
 }
 
+/** Schema 88 DDL for user-connected custom ACP harnesses (shared with `repairMissingCustomAcpTable`). */
+const CUSTOM_ACP_HARNESSES_DDL = `CREATE TABLE IF NOT EXISTS custom_acp_harnesses (
+    id                    TEXT PRIMARY KEY,
+    name                  TEXT NOT NULL,
+    bin                   TEXT NOT NULL,
+    args_json             TEXT NOT NULL DEFAULT '[]',
+    auth_mode             TEXT NOT NULL DEFAULT 'own',
+    default_model         TEXT NOT NULL DEFAULT '',
+    default_effort        TEXT NOT NULL DEFAULT '',
+    probe_json            TEXT NOT NULL,
+    warnings_acknowledged INTEGER NOT NULL DEFAULT 0,
+    created_at            INTEGER NOT NULL,
+    updated_at            INTEGER NOT NULL
+  );`;
+
 /** Each entry upgrades the schema by one version (tracked in PRAGMA user_version). */
 const MIGRATIONS: string[] = [
   `
@@ -1113,19 +1128,7 @@ const MIGRATIONS: string[] = [
     WHERE expect_reply = 1 AND reply_resolved_at IS NULL;`,
   // 88: user-connected custom ACP-compatible harnesses (`custom_acp_harnesses`), persisted only after
   //     passing server-side automated ACP compatibility checks (`src/server/customAcpProbe.ts`).
-  `CREATE TABLE IF NOT EXISTS custom_acp_harnesses (
-    id                    TEXT PRIMARY KEY,
-    name                  TEXT NOT NULL,
-    bin                   TEXT NOT NULL,
-    args_json             TEXT NOT NULL DEFAULT '[]',
-    auth_mode             TEXT NOT NULL DEFAULT 'own',
-    default_model         TEXT NOT NULL DEFAULT '',
-    default_effort        TEXT NOT NULL DEFAULT '',
-    probe_json            TEXT NOT NULL,
-    warnings_acknowledged INTEGER NOT NULL DEFAULT 0,
-    created_at            INTEGER NOT NULL,
-    updated_at            INTEGER NOT NULL
-  );`,
+  CUSTOM_ACP_HARNESSES_DDL,
 ];
 
 /**
@@ -1177,9 +1180,25 @@ function repairEarlyMeetingsNumbering(db: Database, version: number): number {
   return nextVersion;
 }
 
+/**
+ * Unreleased feature branches (for example `labs-proactive`, which added `proactive_items` at
+ * version 88 before PR #385 merged `custom_acp_harnesses` at version 88) can leave a data folder
+ * at `user_version >= 88` without the `custom_acp_harnesses` table. Ensure the table exists before
+ * running any later migrations, keeping `user_version` and every other table intact.
+ */
+function repairMissingCustomAcpTable(db: Database, version: number): number {
+  if (version < 88) return version;
+  const hasTable = Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'custom_acp_harnesses'").get());
+  if (hasTable) return version;
+  transaction(db, () => {
+    db.exec(CUSTOM_ACP_HARNESSES_DDL);
+  });
+  return version;
+}
+
 function migrate(db: Database): void {
   const initial = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
-  const current = repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial));
+  const current = repairMissingCustomAcpTable(db, repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial)));
   for (let v = current; v < MIGRATIONS.length; v++) {
     transaction(db, () => {
       db.exec(MIGRATIONS[v]!);

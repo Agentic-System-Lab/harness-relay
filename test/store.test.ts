@@ -49,9 +49,10 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 86 takes away: its columns, which cannot be added twice. */
-const UNDO_SCHEMA_87 =
-  'DROP INDEX IF EXISTS task_messages_open_reply; ALTER TABLE task_messages DROP COLUMN expect_reply; ALTER TABLE task_messages DROP COLUMN reply_cycle; ALTER TABLE task_messages DROP COLUMN reply_resolved_at;';
+/** What a rewind to before schema 88 takes away: its table, which can be recreated when replayed. */
+const UNDO_SCHEMA_88 = 'DROP TABLE IF EXISTS custom_acp_harnesses;';
+/** What a rewind to before schema 87 takes away: its columns, and what came after (88). */
+const UNDO_SCHEMA_87 = `${UNDO_SCHEMA_88} DROP INDEX IF EXISTS task_messages_open_reply; ALTER TABLE task_messages DROP COLUMN expect_reply; ALTER TABLE task_messages DROP COLUMN reply_cycle; ALTER TABLE task_messages DROP COLUMN reply_resolved_at;`;
 const UNDO_SCHEMA_86 = `${UNDO_SCHEMA_87} ALTER TABLE task_openings DROP COLUMN unattended_source; ALTER TABLE task_openings DROP COLUMN refuse_approvals;`;
 /** What a rewind to before schema 85 takes away: its columns, and what came after (86), which cannot be added twice. */
 const UNDO_SCHEMA_85 = `${UNDO_SCHEMA_86} ALTER TABLE task_openings DROP COLUMN last_error; ALTER TABLE task_openings DROP COLUMN failed_at;`;
@@ -4797,4 +4798,91 @@ describe('Store schedules', () => {
     }
     expect(s2.openReplyWaitGraph('g87').get(a.id)).toEqual([b.id]);
   });
+
+  it('migrates schema 87 to 88 and creates custom_acp_harnesses', () => {
+    const conv = sampleConversation();
+    new Store(db).create(conv);
+
+    db.exec(`${UNDO_SCHEMA_88} PRAGMA user_version = 87;`);
+    expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'custom_acp_harnesses'").get()).toBeUndefined();
+
+    const reopened = reopen();
+    expect(Number((reopened.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBeGreaterThanOrEqual(88);
+    expect(reopened.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'custom_acp_harnesses'").get()).toBeDefined();
+
+    const settings = new SettingsStore(reopened);
+    expect(settings.customAcp.list()).toEqual([]);
+    expect(new Store(reopened).get(conv.id)?.title).toBe(conv.title);
+  });
+
+  it.each([0, 1])(
+    'repairs missing custom_acp_harnesses when user_version is already latest+%i from an unreleased branch collision',
+    (offset) => {
+      const conv = sampleConversation();
+      new Store(db).create(conv);
+      const latestVersion = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+      const version = latestVersion + offset;
+      const expectedColumns = db.prepare("PRAGMA table_info('custom_acp_harnesses')").all();
+
+      // Simulate an unreleased branch (e.g. labs-proactive) that bumped user_version to 88+ with its own tables
+      // before PR #385 merged custom_acp_harnesses at schema version 88, plus a saved `acp:*` lead_agent that
+      // triggers `this.customAcp.has(...)` during `SettingsStore` construction.
+      db.exec(`
+        DROP TABLE custom_acp_harnesses;
+        CREATE TABLE proactive_items (id TEXT PRIMARY KEY, title TEXT NOT NULL);
+        INSERT INTO proactive_items (id, title) VALUES ('pi-1', 'Keep me');
+        INSERT OR REPLACE INTO app_settings (key, value) VALUES ('lead_agent', '{"provider":"acp:missing"}');
+        PRAGMA user_version = ${version};
+      `);
+      expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'custom_acp_harnesses'").get()).toBeUndefined();
+
+      const reopened = reopen();
+      expect(Number((reopened.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(version);
+      expect(reopened.prepare("PRAGMA table_info('custom_acp_harnesses')").all()).toEqual(expectedColumns);
+      expect(reopened.prepare('SELECT id, title FROM proactive_items').all()).toEqual([{ id: 'pi-1', title: 'Keep me' }]);
+      expect(new Store(reopened).get(conv.id)?.title).toBe(conv.title);
+
+      // Startup callers (`new SettingsStore(db)` checking lead_agent and `settings.customAcp.list()`) and full CRUD work without ERR_SQLITE_ERROR.
+      const settings = new SettingsStore(reopened);
+      expect(settings.customAcp.list()).toEqual([]);
+      expect(settings.customAcp.has('missing')).toBe(false);
+      const saved = settings.customAcp.save({
+        id: 'acme-acp',
+        name: 'Acme ACP',
+        bin: '/usr/local/bin/acme',
+        args: ['--acp'],
+        authMode: 'own',
+        probe: {
+          verdict: 'pass',
+          checkedAt: 1000,
+          checks: [],
+          capabilities: {
+            modes: [],
+            models: [],
+            efforts: [],
+            sessionResume: false,
+            loadSession: false,
+            mcpHttp: false,
+            imagePrompt: false,
+            sandboxOk: true,
+            modelVia: 'none',
+          },
+        },
+        warningsAcknowledged: false,
+        createdAt: 1000,
+        updatedAt: 1000,
+      });
+      expect(saved.provider).toBe('acp:acme-acp');
+
+      // Reopening a second time is idempotent and retains both custom_acp_harnesses and branch tables.
+      const reopenedAgain = reopen();
+      expect(Number((reopenedAgain.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(version);
+      const settingsAgain = new SettingsStore(reopenedAgain);
+      expect(settingsAgain.customAcp.list().map((h) => h.id)).toEqual(['acme-acp']);
+      expect(settingsAgain.customAcp.get('acme-acp')?.name).toBe('Acme ACP');
+      expect(settingsAgain.customAcp.remove('acme-acp')).toBe(true);
+      expect(settingsAgain.customAcp.list()).toEqual([]);
+      expect(reopenedAgain.prepare('SELECT id, title FROM proactive_items').all()).toEqual([{ id: 'pi-1', title: 'Keep me' }]);
+    },
+  );
 });
