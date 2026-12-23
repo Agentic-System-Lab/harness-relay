@@ -22,8 +22,11 @@ export const EMPTY_CUSTOM_ACP_DRAFT: CustomAcpDraft = {
 };
 
 /**
- * Splits an argument string into argv tokens, honoring single and double quotes and backslash escapes.
- * Never passes anything to a shell; purely parses what the user typed in the Arguments field.
+ * Splits an argument string into argv tokens, honoring single and double quotes while preserving
+ * Windows file paths (such as `C:\Users\name\agent.mjs` or `"C:\My Folder\agent.mjs"`).
+ * Inside double quotes, backslashes only escape a following `"` (or a backslash run immediately
+ * preceding `"`, matching Windows `CommandLineToArgvW`); outside quotes, a backslash only escapes
+ * whitespace or quotes. Never passes anything to a shell.
  */
 export function parseArgsInput(raw: string): string[] {
   const out: string[] = [];
@@ -32,15 +35,35 @@ export function parseArgsInput(raw: string): string[] {
   let quote: '"' | "'" | null = null;
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i]!;
-    if (quote) {
-      if (ch === quote) {
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') {
         quote = null;
-      } else if (ch === '\\' && quote === '"' && i + 1 < raw.length) {
-        i++;
-        cur += raw[i]!;
-      } else {
-        cur += ch;
+        continue;
       }
+      if (ch === '\\') {
+        let count = 1;
+        while (i + count < raw.length && raw[i + count] === '\\') count++;
+        if (raw[i + count] === '"') {
+          cur += '\\'.repeat(Math.floor(count / 2));
+          if (count % 2 === 1) {
+            cur += '"';
+            i += count;
+          } else {
+            // Even number of backslashes before `"`: let the next loop iteration close the quote.
+            i += count - 1;
+          }
+          continue;
+        }
+        cur += '\\'.repeat(count);
+        i += count - 1;
+        continue;
+      }
+      cur += ch;
       continue;
     }
     if (ch === '"' || ch === "'") {
@@ -49,10 +72,13 @@ export function parseArgsInput(raw: string): string[] {
       continue;
     }
     if (ch === '\\' && i + 1 < raw.length) {
-      i++;
-      cur += raw[i]!;
-      inToken = true;
-      continue;
+      const next = raw[i + 1]!;
+      if (/\s/.test(next) || next === '"' || next === "'") {
+        i++;
+        cur += next;
+        inToken = true;
+        continue;
+      }
     }
     if (/\s/.test(ch)) {
       if (inToken) {
@@ -74,7 +100,10 @@ export function formatArgsInput(args: readonly string[]): string {
   return args
     .map((a) => {
       if (!a) return '""';
-      if (/[\s"'\\]/.test(a)) return `"${a.replace(/[\\"]/g, '\\$&')}"`;
+      if (/[\s"']/.test(a)) {
+        const escaped = a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
+        return `"${escaped}"`;
+      }
       return a;
     })
     .join(' ');
