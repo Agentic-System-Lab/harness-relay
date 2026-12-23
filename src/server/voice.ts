@@ -121,7 +121,7 @@ export function modelUrl(id: VoiceModelId, base?: string): string {
   return m.downloadUrl ?? `${base ?? MODEL_BASE_URL}/${m.file}`;
 }
 
-/** The prebuilt engines of one whisper.cpp release (v1.9.6), per `<platform>-<arch>`. */
+/** The prebuilt engines of one whisper.cpp release (prebuilt build b5907 for v1.9.6), per `<platform>-<arch>`. */
 export const ENGINE_TAG = WHISPER_ENGINE_TAG;
 /** Where macOS prebuilt engines built by `.github/workflows/whisper-macos.yml` are hosted unless `RELAY_VOICE_ENGINE_BASE_URL` overrides it. */
 export const MACOS_ENGINE_BASE_URL = `https://github.com/Agentic-System-Lab/harness-relay/releases/download/whisper-${ENGINE_TAG}`;
