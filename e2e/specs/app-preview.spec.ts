@@ -1332,3 +1332,49 @@ test('App Preview toolbar keeps all four buttons on one aligned row across deskt
     await panel.getByRole('button', { name: t.common.close }).click();
   }
 });
+
+test('project board Files previews static HTML directly in App preview without chat-only controls', async ({ page, relay }) => {
+  const projectDir = join(relay.workDir, 'board-site');
+  mkdirSync(projectDir, { recursive: true });
+  writeFileSync(join(projectDir, 'index.html'), '<!doctype html><title>Board Demo</title><h1>Hello from Project Board</h1>');
+  writeFileSync(join(projectDir, 'metrics.csv'), 'metric,value\nlatency_ms,42\n');
+
+  const group = await relay.api<{ id: string }>('/api/groups', { method: 'POST', body: { name: 'Board Site' } });
+  await relay.api(`/api/groups/${group.id}/task`, {
+    method: 'PUT',
+    body: { task: true, goal: 'Preview static HTML from the project board', root: projectDir, start: 'manual' },
+  });
+
+  await page.goto(`${relay.base}/#/task/${group.id}`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Board Site' })).toBeVisible();
+
+  // Open Files on the project board and verify CSV table preview and HTML direct preview.
+  await page.getByRole('button', { name: 'Files of “Board Site”' }).click();
+  const files = page.getByRole('dialog', { name: 'Files' });
+  await expect(files.getByRole('button', { name: 'Preview this folder' })).toBeVisible();
+  await files.locator('.file-list').getByTitle('metrics.csv', { exact: true }).click();
+  await expect(files.locator('.table-preview tbody')).toContainText('latency_ms');
+  await files.locator('.file-list').getByTitle('index.html', { exact: true }).click();
+  await files.getByRole('button', { name: 'Preview app', exact: true }).click();
+
+  // Files closes and App preview opens beside the project board.
+  await expect(files).toHaveCount(0);
+  const panel = page.getByLabel('App preview', { exact: true });
+  await expect(panel).toBeVisible();
+  const frame = panel.frameLocator('iframe');
+  await expect(frame.getByRole('heading')).toHaveText('Hello from Project Board');
+  // Project board has no chat: toolbar offers Refresh and Open in new window only (no Point & ask or Publish).
+  await expect(panel.locator('.app-preview-toolbar').getByRole('button')).toHaveText(['Refresh', 'Open in new window']);
+  // Edit tab stays read-only on the project board folder.
+  await panel.getByRole('radio', { name: 'Edit' }).click();
+  await expect(panel.locator('.app-preview-edit-readonly')).toBeVisible();
+  await expect(panel.getByRole('textbox')).toHaveCount(0);
+  await panel.getByRole('radio', { name: 'Page' }).click();
+  await expect(frame.getByRole('heading')).toHaveText('Hello from Project Board');
+  // Mobile viewport opens App preview as a full-screen dialog without horizontal overflow.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole('dialog', { name: 'App preview' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await expect(panel).toHaveCount(0);
+});

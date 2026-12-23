@@ -88,7 +88,8 @@ export function AppPreview({
   /** The divider was moved: a width (`final` once the drag ends, to keep it), or undefined for the default one. */
   onResize?: (width: number | undefined, final: boolean) => void;
   onClose: () => void;
-  onFeedback: (text: string) => void;
+  /** Absent when opened from a project board where there is no chat composer or team to send feedback to. */
+  onFeedback?: (text: string) => void;
   onSendMessage?: (text: string) => Promise<boolean>;
 }) {
   const t = useT();
@@ -420,7 +421,8 @@ export function AppPreview({
   const issues = [failure, notice, ...problems, ...(broken ? [terminalTail(terminalOutput.current)] : [])].filter(Boolean);
   const showPage = view === 'page' && (!container || framed);
   const showEdit = view === 'edit';
-  const canAnnotate = Boolean(session) && !busy && loaded && (!container || term.page);
+  const hasChat = Boolean(onFeedback || onSendMessage);
+  const canAnnotate = hasChat && Boolean(session) && !busy && loaded && (!container || term.page);
 
   // Sync host-toggled element/region annotation mode into the app preview iframe (origin-pinned).
   const postAnnotate = (activeFlag: boolean, clearFlag: boolean) => {
@@ -485,6 +487,7 @@ export function AppPreview({
         setSendingTag(false);
       }
     }
+    if (!onFeedback) return false;
     onFeedback(text);
     return true;
   };
@@ -760,8 +763,8 @@ export function AppPreview({
     };
   }, [pageOpen]);
   const canRun = container && !term.closed && (term.phase === 'running' || term.phase === 'exited') && !running;
-  // Published only once its page answered: a container's port opened, the others' page loaded.
-  const canPublish = Boolean(session) && !busy && (container ? term.page && term.phase === 'running' : loaded);
+  // Published only once its page answered, and only from a conversation (publishing binds to a conversation).
+  const canPublish = hasChat && Boolean(session) && !busy && (container ? term.page && term.phase === 'running' : loaded);
   const collapsible = Boolean(session) || busy;
   const showDetails = detailsOpen || !collapsible;
   const waiting = held && !session && !busy && phase === 'idle' && !failure && !docker;
@@ -808,16 +811,18 @@ export function AppPreview({
           {/* Once the page shows (design §10.3): Point & ask, Refresh, Open in new window, Publish, in a row under the title. */}
           {pageShown && session && (
             <div className="app-preview-toolbar">
-              <button
-                type="button"
-                className={`ghost small-button ui-annotate-toggle ${annotating ? 'on' : ''}`}
-                aria-pressed={annotating}
-                title={g.annotatePanelLabel}
-                disabled={!canAnnotate}
-                onClick={toggleAnnotating}
-              >
-                {g.selectRegion}
-              </button>
+              {hasChat && (
+                <button
+                  type="button"
+                  className={`ghost small-button ui-annotate-toggle ${annotating ? 'on' : ''}`}
+                  aria-pressed={annotating}
+                  title={g.annotatePanelLabel}
+                  disabled={!canAnnotate}
+                  onClick={toggleAnnotating}
+                >
+                  {g.selectRegion}
+                </button>
+              )}
               <button
                 type="button"
                 className="ghost small-button"
@@ -835,14 +840,16 @@ export function AppPreview({
                 <ExternalIcon size={14} />
                 {p.openTab}
               </button>
-              <button
-                type="button"
-                className="ghost small-button app-preview-publish"
-                disabled={!canPublish}
-                onClick={() => setPublishing(true)}
-              >
-                {p.publish}
-              </button>
+              {hasChat && (
+                <button
+                  type="button"
+                  className="ghost small-button app-preview-publish"
+                  disabled={!canPublish}
+                  onClick={() => setPublishing(true)}
+                >
+                  {p.publish}
+                </button>
+              )}
             </div>
           )}
         </header>
@@ -1051,17 +1058,19 @@ export function AppPreview({
             <button type="button" className="ghost small-button" disabled={busy} onClick={() => void change(true)}>
               {t.dialogs.retry}
             </button>
-            <button
-              type="button"
-              className="ghost small-button"
-              onClick={() => {
-                if (narrow) onCollapse?.(true);
-                const where = folder || target.request.folder || '.';
-                onFeedback(`${target.agentName ? '@' + target.agentName + ' ' : ''}${p.noRecipeDraft(where)}`);
-              }}
-            >
-              {p.noRecipe}
-            </button>
+            {onFeedback && (
+              <button
+                type="button"
+                className="ghost small-button"
+                onClick={() => {
+                  if (narrow) onCollapse?.(true);
+                  const where = folder || target.request.folder || '.';
+                  onFeedback(`${target.agentName ? '@' + target.agentName + ' ' : ''}${p.noRecipeDraft(where)}`);
+                }}
+              >
+                {p.noRecipe}
+              </button>
+            )}
           </div>
         )}
         {annotating && showPage && !selection && (
@@ -1329,16 +1338,18 @@ export function AppPreview({
                 </ul>
               </>
             )}
-            <button
-              type="button"
-              className="ghost small-button"
-              onClick={() => {
-                if (narrow) onCollapse?.(true);
-                onFeedback(previewErrorDraft(p.errors, folder || target.request.folder || '.', issues, target.agentName));
-              }}
-            >
-              {p.feedback}
-            </button>
+            {onFeedback && (
+              <button
+                type="button"
+                className="ghost small-button"
+                onClick={() => {
+                  if (narrow) onCollapse?.(true);
+                  onFeedback(previewErrorDraft(p.errors, folder || target.request.folder || '.', issues, target.agentName));
+                }}
+              >
+                {p.feedback}
+              </button>
+            )}
           </div>
         )}
       </aside>

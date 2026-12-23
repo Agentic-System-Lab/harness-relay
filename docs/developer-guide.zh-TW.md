@@ -319,6 +319,7 @@ src/
     stopMarks.ts           瀏覽器依對話記下使用者按的停止，按下送出之後才按了停止的訊息就不送出（它的檔案還在讀、請求還在做）
     meetingCapture.ts meetingCutter.ts meetingManager.ts meetingSetup.ts   會議筆記：錄下麥克風與電腦的聲音（MeetingCaptureSession）、在停頓處切段送去轉錄（PauseCutter）、跨對話錄音中的會議（meetingManager），以及何時預熱語音引擎
     notebook.ts            讀取 Jupyter notebook 來預覽：儲存格與輸出，圖片只用 notebook 自己的
+    delimited.ts           純函式 RFC 4180 CSV／TSV 解析器（含 Unix TSV 退回與截斷末列捨棄）及「檔案」面板檢視模式邏輯（已於 bend/features.bend 證明）
     briefFormat.ts         `ProjectBriefDialog` 友善排版工具列（`applyBriefFormat`）與依專案階段決定儲存後接續動作（`briefSaveAction`）的純函式邏輯
     projectMessages.ts     看板的訊息：列、日期、寄件與收件對象，以及搜尋（messageRows、searchMessages）
     questionUsage.ts       問題用量明細的邏輯：一個問題已完成的階段，以及它們的 token 與費用各列
@@ -368,7 +369,7 @@ src/
                            CreationPage（新對話、新自動任務與新專案的卡片，按鈕固定在底部）、CreationOptions（它們的更多設定：團隊的選項與檢查）、TaskInput（第一個問題、專案目標或自動任務的訊息）、TemplateLibrary（設定 → 團隊的內建與自訂團隊範本）、
                            Flow（三步驟建立流程共用的部分）、SkillMenu（文字框的 / 技能選單，邏輯在 src/web/skills.ts）、AccountPicker（成員用它的 CLI 哪個帳號執行）、RoleText（角色說明，超過幾行就收合）、
                            BranchDialog（從一則回覆開新對話）、QueueTray（等團隊處理的訊息，以及為什麼在等）、QuestionUsage（問題用量明細：一個問題的各階段、token 與費用）、MessageFiles（等著隨訊息送出的檔案與資料夾）、
-                           CodeView（有行號、上色的文字，長行換行）、TextContent（文字檔：Markdown 會渲染，其他當程式碼）、NotebookPreview（Jupyter notebook）、useStackedTables（比檔案瀏覽還寬的 Markdown 表格改成一列一張卡片）、LocalMedia（這台電腦上的圖片、影片或音訊，經 /media 提供）、MathTex（KaTeX 公式）、Mermaid（mermaid 區塊，畫成圖片，支援下載與展開至側邊面板）、SvgBlock（獨立 svg 區塊，以無腳本圖片顯示，支援程式碼檢視、下載與展開至側邊面板）、
+                           CodeView（有行號、上色的文字，長行換行）、TextContent（文字檔：Markdown 會渲染，其他當程式碼）、NotebookPreview（Jupyter notebook）、DelimitedPreview（CSV／TSV 表格預覽，支援分批載入與卡片堆疊）、useStackedTables（比檔案瀏覽還寬的 Markdown 與 CSV／TSV 表格改成一列一張卡片）、LocalMedia（這台電腦上的圖片、影片或音訊，經 /media 提供）、MathTex（KaTeX 公式）、Mermaid（mermaid 區塊，畫成圖片，支援下載與展開至側邊面板）、SvgBlock（獨立 svg 區塊，以無腳本圖片顯示，支援程式碼檢視、下載與展開至側邊面板）、
                            RelayUi、RelayUiChart（互動式回覆的 relay-ui 卡片與圖表）、HtmlWidget（在沙箱 iframe 裡的 relay-html 畫布，以及統一的互動畫面與圖表側邊面板：預覽／程式碼切換、版本歷史、多項切換、響應式寬度與縮放、重新載入、下載、全螢幕與執行錯誤回報）、GenerativeUiSettings（設定 → 工具 → 工具庫 → 互動式回覆）、
                            AppPreview（對話旁的 app 預覽）、PreviewTerminal（容器預覽的終端機）、PreviewDockerDialog（為容器預覽安裝 Docker）、GitInstallDialog（需要 Git，以及安裝它）、
                            ConnectorsSettings（設定 → 工具 → 郵件與行事曆帳號）、ICloudCalendar（iCloud 行事曆的表單）、GithubConnectionRow、GoogleProjectConnection（常用 App 裡的 GitHub 與 Google 列）、PhoneLink（在其他裝置打開，附手機的狀態）、
@@ -1531,6 +1532,7 @@ npx vitest test/store.test.ts
 - `test/highlight-web.test.ts`：檔案瀏覽的程式碼（`src/web/highlight.ts`，`codeLinesHtml()`）：每一行一個附行號的 span、Windows 的行尾算一個行尾而單獨的歸位字元留在該行、highlight.js 的 class、用別名指定語言、沒有的語言以純文字顯示、跨行的 span 在每行結尾關上並在下一行重新打開、最後的換行不另成一行、頁面上的文字就是檔案的文字、文字會跳脫，讓檔案無法在頁面裡放入標記，以及從樹狀結構只保留 span 與它的 class。
 - `test/chunks-web.test.ts`：載入不了的頁面部分（`src/web/chunks.ts`）：頁面為它重新載入一次，之後一分鐘內不再重載；分頁無法記下時、或時間不可靠時也不重載；頁面重新載入時那部分會等著，否則以保留原因的 `PartLoadError` 失敗。
 - `test/notebook-web.test.ts`：讀取筆記本的儲存格、已儲存的輸出、各格的圖片附件與經過 URL 編碼的檔名，並檢查內容不完整或格式不支援時回到原始內容。
+- `test/delimited-web.test.ts`：RFC 4180 CSV／TSV 解析（BOM、CRLF／LF／CR、引號內逗號／換行／跳脫引號、僅標題列與不等長列、Unix TSV 純文字退回、損毀 CSV 回退、超過 512 KB 截斷捨棄不完整末列、512 KB 線性時間效能）以及檢視模式與預覽／原始內容切換決策。
 - `test/files-web.test.ts`：檔案瀏覽的路徑導覽列、篩選、程式語言與行數，以及面板只有一欄時，哪些預覽整頁一起捲動（`previewReadsAsPage()`：文字、筆記本、PDF 與無法顯示的檔案會，編輯器、圖片、影片與音檔不會），以及檔案的**複製內容**複製什麼（`copyableText()`：伺服器標上 `whole` 的文字檔，照原樣、保留 CRLF，也包括面板不能編輯的檔案；圖片、影片、音檔、無法顯示的檔案、空檔案、只載入開頭的檔案、沒有標上 `whole` 的文字（不是 UTF-8、含 NUL）、PDF、重新載入失敗後與編輯中都沒有），以及它放在哪裡（`copyPlace()`：這一行放得下名稱就寫出名稱，只放得下圖示就只留圖示，否則收進 ⋯；比到小數點以下的像素，不留餘裕）。也測試把資料夾下載成 ZIP 檔時的選擇：全部、只包沒被 git 忽略的檔案，或太大。以及從回覆自己記下的變更得知團隊裡誰改了每個檔案（`fileTouches()`、`touchInside()`）：最後一回合的成員與它結束的時間，之後刪掉的檔案不列，用回覆自己的名稱與 CLI，repository 裡的資料夾，Windows 的路徑不分大小寫，worktree 的修改只算在它裡面。
 - `test/fileEdit-web.test.ts`：頁面中「檔案」面板的編輯與上傳（`src/web/fileEdit.ts`）：何時提供編輯（可寫入的根目錄、帶版本的完整文字檔）、文字框的 LF 換行與怎樣算是有修改、Ctrl+S 或 ⌘S、選取或拖放檔案與資料夾會送出哪些（`uploadPlan`、`pickedFromFolderUpload`、`readDroppedUploads`：個別檔案、巢狀資料夾檔案、空資料夾、略過內層 `.git`、取代列表中的檔案，以及被拒絕的不合法名稱、層數過深、太大、重複／路徑衝突、檔名與資料夾衝突、超過上限），以及新檔案的名稱。
 - `test/lead-card.test.ts`：首席成員卡片的草稿（`src/web/leadCard.ts`），由它唯一的儲存一起儲存：每個部分的草稿只留下和已儲存不同的部分，改回已儲存的值就從草稿拿掉，改別的地方則其餘照舊；首席成員自己的代理設定（`leadNativeFor`、`sameLeadNative`、`resolveLeadNative`、`validateLead`、`SettingsStore.leadRunNative()` 對上 `runNative()`、`initialLeadNative`、`toggleLeadNative`、`leadNativeCounts`、`leadConfigurable`、送 `null` 清除的 `leadUpdate()`、保留每個 CLI 草稿的 `switchLeadNative()`）、每種 `LeadRunKind` 的設定（首席成員自己勾選的 workflow 只在 doctor 那一輪開啟），以及內建技能代表首席成員執行時用的 id，`validateAgents()` 絕不給成員；全新安裝時自動選的首席成員（`SettingsStore.adoptFirstLead()`，經由 `ProviderService.statusAll()`，以替身代表這台電腦），絕不選唯讀執行在這裡會被拒絕的成員（`belowFullAccessRefusal()`：原生 Windows 上的每個開源 agent、Linux 上的 OpenCode、macOS 上沒打開終端機開關的 OpenHands，以及 Harness Relay 自己的沙箱無法啟動或檢查失敗時的任何開源 agent；前面都沒拒絕時才詢問沙箱），而是下一個就緒的；選定首席成員之後就不再詢問。
