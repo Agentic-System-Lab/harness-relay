@@ -320,7 +320,7 @@ export function CustomAcpSettings({ harnesses, onChanged }: Props) {
           <SectionTitle section="custom-acp">{m.title}</SectionTitle>
           <p className="muted small">{m.hint}</p>
         </div>
-        {editingId === undefined && list.length < CUSTOM_ACP_LIMITS.maxHarnesses && (
+        {list.length > 0 && editingId === undefined && list.length < CUSTOM_ACP_LIMITS.maxHarnesses && (
           <button type="button" className="ghost" onClick={openAdd}>
             {m.addButton}
           </button>

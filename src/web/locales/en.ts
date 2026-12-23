@@ -5621,6 +5621,7 @@ export const en: Messages = {
       installing: 'Installing…',
       updating: 'Updating…',
       unknown: 'Check connection status',
+      customAcp: 'Connect any ACP-compatible CLI',
     },
     version: {
       title: 'Version',

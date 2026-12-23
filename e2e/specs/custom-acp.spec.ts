@@ -183,7 +183,15 @@ test.describe('custom ACP harnesses', () => {
     await list.locator('details summary').click();
     await expect(list).toContainText(enAcp.authBadge.own);
 
+    // Also appears in Available members overview (ready list) and "+ Add a member" lists Custom ACP harnesses.
+    const overview = page.locator('#settings-overview');
+    await expect(overview.getByRole('link', { name: /Minimal ACP/ })).toBeVisible();
+    await overview.getByRole('button', { name: en.settings.assistants.add }).click();
+    await expect(overview.getByRole('link', { name: en.settings.assistants.connectMember(enAcp.title) })).toBeVisible();
+
     if (shotsDir) {
+      await overview.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(shotsDir, 'desktop-overview-add-member-en.png'), fullPage: false });
       await card.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(shotsDir, 'desktop-connected-en.png'), fullPage: false });
     }

@@ -5513,6 +5513,7 @@ export const zhTW = {
       installing: '安裝中…',
       updating: '更新中…',
       unknown: '確認連線狀態',
+      customAcp: '連接任何支援 ACP 的自訂 CLI',
     },
     version: {
       title: '版本',

@@ -237,7 +237,10 @@ export function SettingsPage({
   const [msg, setMsg] = useState<{ text: string; error?: boolean }>({ text: '' });
   const [cwdSaved, flashCwd] = useSavedNote();
   const installs = useCliInstalls(() => void cliChanged());
-  const ready = new Set(PROVIDERS.filter((p) => memberReady(providers, installs.views, p)));
+  const ready = new Set<Provider>([
+    ...PROVIDERS.filter((p) => memberReady(providers, installs.views, p)),
+    ...providers.filter((s) => isCustomAcpProvider(s.provider) && s.installed && s.auth.loggedIn).map((s) => s.provider),
+  ]);
   /** Whether the members not ready yet (and the model connections) show: "＋ Add a member" opened them. */
   // Open by default where nobody can start yet and where a link to the list arrives (the sidebar's ＋, the home
   // page's Add your first member); the user's own choice afterwards.
@@ -592,14 +595,16 @@ export function SettingsPage({
                   />
                 ))}
               </div>
-              {/* User-connected custom ACP harnesses: automated ACP & design/safety verification. */}
-              <CustomAcpSettings
-                harnesses={settings?.customAcp ?? []}
-                onChanged={() => {
-                  void api.getSettings().then(setSettings, () => undefined);
-                  void cliChanged();
-                }}
-              />
+              {/* User-connected custom ACP harnesses: hidden while Available members is still loading. */}
+              <div hidden={providers.length === 0 || (!addOpen && section !== 'custom-acp' && !settings?.customAcp?.length)}>
+                <CustomAcpSettings
+                  harnesses={settings?.customAcp ?? []}
+                  onChanged={() => {
+                    void api.getSettings().then(setSettings, () => undefined);
+                    void cliChanged();
+                  }}
+                />
+              </div>
               {/* The open agents run on them, and the other CLIs on their endpoints too: with the members being added. */}
               <div hidden={!addOpen && section !== 'backends'}>
                 <BackendsCard
@@ -814,6 +819,13 @@ function MembersOverview({
     };
   });
   const readyStates = states.filter(({ provider }) => ready.has(provider));
+  const customStatuses = providers.filter((s) => isCustomAcpProvider(s.provider));
+  const readyCustom = customStatuses.filter((s) => ready.has(s.provider));
+  const notReadyCustom = customStatuses.filter((s) => !ready.has(s.provider));
+  const readyNames = [
+    ...readyStates.map(({ provider }) => PROVIDER_LABEL[provider]),
+    ...readyCustom.map((s) => s.customAcp?.name || providerLabel(s.provider)),
+  ];
   const others = states
     .filter(({ provider }) => !ready.has(provider))
     .sort((left, right) => Number(!!right.installed) - Number(!!left.installed));
@@ -829,16 +841,16 @@ function MembersOverview({
         <p className="muted small" role="status">
           {t.settings.checking}
         </p>
-      ) : readyStates.length ? (
+      ) : readyNames.length ? (
         <p className="muted small" role="status">
-          {a.canStart(readyStates.map(({ provider }) => PROVIDER_LABEL[provider]).join(t.common.listSeparator))}
+          {a.canStart(readyNames.join(t.common.listSeparator))}
         </p>
       ) : (
         <p className="muted small" role="status">
           {a.empty}
         </p>
       )}
-      {readyStates.length > 0 && (
+      {readyNames.length > 0 && (
         <ul className="settings-member-list">
           {readyStates.map(({ provider, state, update }) => (
             <li key={provider}>
@@ -856,9 +868,25 @@ function MembersOverview({
               </a>
             </li>
           ))}
+          {readyCustom.map((s) => {
+            const label = s.customAcp?.name || providerLabel(s.provider);
+            return (
+              <li key={s.provider}>
+                <a href={settingsHref('custom-acp')} onClick={go('custom-acp')} className="settings-member-row">
+                  <i style={{ background: providerColor(s.provider) }} aria-hidden="true" />
+                  <span className="settings-member-name">{label}</span>
+                  <span className="settings-member-state">
+                    <CheckIcon size={13} />
+                    {a.ready}
+                  </span>
+                  <ChevronIcon size={15} />
+                </a>
+              </li>
+            );
+          })}
         </ul>
       )}
-      {!checking && readyStates.length > 0 && offerKitSetup && (
+      {!checking && readyNames.length > 0 && offerKitSetup && (
         <div className="overview-next-step">
           <p className="small">{t.tools.recommendations.onboarding.memberNextHint}</p>
           <div className="overview-next-step-actions">
@@ -875,7 +903,7 @@ function MembersOverview({
           </div>
         </div>
       )}
-      {!checking && others.length > 0 && (
+      {!checking && (
         <>
           <button type="button" className="settings-add-member" aria-expanded={adding} aria-controls="settings-add-members" onClick={onAdd}>
             {a.add}
@@ -903,6 +931,46 @@ function MembersOverview({
                   </li>
                 );
               })}
+              {notReadyCustom.map((s) => {
+                const label = s.customAcp?.name || providerLabel(s.provider);
+                const needsBackend = s.installed && s.customAcp?.authMode === 'backend' && !s.auth.loggedIn;
+                const target: SettingsSection = needsBackend ? 'backends' : 'custom-acp';
+                const reason = !s.installed ? a.executable : needsBackend ? a.backend : a.unknown;
+                return (
+                  <li key={s.provider} className="settings-member-row">
+                    <i style={{ background: providerColor(s.provider) }} aria-hidden="true" />
+                    <span className="settings-member-name">
+                      {label}
+                      <small>{reason}</small>
+                    </span>
+                    <span className="settings-member-state">{a.notReady}</span>
+                    <a
+                      className="ghost small-button button-link"
+                      href={settingsHref(target)}
+                      onClick={go(target)}
+                      aria-label={a.connectMember(label)}
+                    >
+                      {a.connectShort}
+                    </a>
+                  </li>
+                );
+              })}
+              <li className="settings-member-row">
+                <i style={{ background: 'var(--acp)' }} aria-hidden="true" />
+                <span className="settings-member-name">
+                  {t.settings.customAcp.title}
+                  <small>{a.customAcp}</small>
+                </span>
+                <span className="settings-member-state" aria-hidden="true" />
+                <a
+                  className="ghost small-button button-link"
+                  href={settingsHref('custom-acp')}
+                  onClick={go('custom-acp')}
+                  aria-label={a.connectMember(t.settings.customAcp.title)}
+                >
+                  {a.connectShort}
+                </a>
+              </li>
             </ul>
           )}
         </>
