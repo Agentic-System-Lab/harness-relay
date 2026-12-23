@@ -164,7 +164,7 @@ import {
 } from '../scripts/cli-check/versions';
 import { CLI_RECIPES } from '../src/server/cliInstall';
 import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
-import { PROVIDERS, isOpenProvider, type Provider } from '../src/shared/types';
+import { PROVIDERS, isOpenProvider, type BuiltinProvider as Provider } from '../src/shared/types';
 
 const root = join(import.meta.dirname, '..');
 const read = (p: string) => readFileSync(join(root, p), 'utf8');

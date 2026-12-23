@@ -8,11 +8,14 @@ import {
   catalogFor,
   cwdsOf,
   effectiveMemberPermission,
+  isBuiltinProvider,
+  isCustomAcpProvider,
   isOpenProvider,
   inheritedEffort,
   levelSettings,
   permissionAbove,
   permissionLevel,
+  providerLabel,
   type AgentConfig,
   type Permission,
   type RelayToolGroup,
@@ -40,6 +43,7 @@ import {
   inheritModelLabel,
   initials,
   newAgent,
+  providerColor,
   readyAccount,
   switchProvider,
   type ModelChoice,
@@ -268,10 +272,14 @@ export function TeamEditor({
       button?.focus();
     });
   };
+  const customProviders = useMemo(() => providers.filter((p) => isCustomAcpProvider(p.provider)), [providers]);
+  const addableProviders: Provider[] = useMemo(() => [...PROVIDERS, ...customProviders.map((s) => s.provider)], [customProviders]);
   const addAgent = (p: Provider) => {
+    const customName = customProviders.find((s) => s.provider === p)?.customAcp?.name;
     const agent = newAgent(
       p,
       agents.map((a) => a.name),
+      customName,
     );
     const account = readyAccount(providers.find((s) => s.provider === p));
     setAgents([...agents, account ? { ...agent, account } : agent]);
@@ -284,11 +292,14 @@ export function TeamEditor({
     const state = accountState(status, a.account);
     const account = accountOf(status, a.account);
     const multi = (status?.accounts.length ?? 0) > 1;
+    const label = providerLabel(a.provider, providers);
+    const customWarnings = status?.customAcp?.probe.checks.filter((c) => c.severity === 'warning' && c.status === 'warn').length ?? 0;
     return (
       <>
         <CliPicker
           value={a.provider}
           label={t.team.codingAgent}
+          customProviders={customProviders}
           onPick={(p) => {
             const next = switchProvider(a, p, kept.current.get(a.id) ?? {});
             kept.current.set(a.id, next.kept);
@@ -334,15 +345,20 @@ export function TeamEditor({
         {state !== 'ok' && status && (
           <p className="warn-line">
             {status.tooOld
-              ? t.team.cliTooOld(PROVIDER_LABEL[a.provider] ?? a.provider, status.tooOld)
+              ? t.team.cliTooOld(label, status.tooOld)
               : !status.installed
-                ? t.team.cliMissing(PROVIDER_LABEL[a.provider] ?? a.provider)
+                ? t.team.cliMissing(label)
                 : isOpenProvider(a.provider)
-                  ? t.team.noBackend(PROVIDER_LABEL[a.provider] ?? a.provider)
+                  ? t.team.noBackend(label)
                   : multi && account
-                    ? t.accounts.notLoggedIn(PROVIDER_LABEL[a.provider] ?? a.provider, accountName(account, t))
-                    : t.team.notLoggedIn(PROVIDER_LABEL[a.provider] ?? a.provider)}
-            <a href={settingsHref(a.provider)}>{t.team.goSettings}</a>
+                    ? t.accounts.notLoggedIn(label, accountName(account, t))
+                    : t.team.notLoggedIn(label)}
+            <a href={settingsHref(isBuiltinProvider(a.provider) ? a.provider : 'custom-acp')}>{t.team.goSettings}</a>
+          </p>
+        )}
+        {state === 'ok' && customWarnings > 0 && (
+          <p className="warn-line">
+            {t.settings.customAcp.teamWarningHint(label, customWarnings)} <a href={settingsHref('custom-acp')}>{t.team.goSettings}</a>
           </p>
         )}
       </>
@@ -421,7 +437,7 @@ export function TeamEditor({
               const open = openRows.has(a.id);
               const role = roleLine(a.role);
               return (
-                <li key={a.id} className="member-row" data-member={a.id} style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}>
+                <li key={a.id} className="member-row" data-member={a.id} style={{ ['--accent' as string]: providerColor(a.provider) }}>
                   <div
                     className="member-row-head"
                     onKeyDown={(e) => {
@@ -437,7 +453,7 @@ export function TeamEditor({
                     <span className="member-row-text">
                       <span className="member-row-name">
                         <strong>@{a.name}</strong>
-                        <span className="muted small">{PROVIDER_LABEL[a.provider] ?? a.provider}</span>
+                        <span className="muted small">{providerLabel(a.provider, providers)}</span>
                         {(template
                           ? a.permission
                           : effectiveMemberPermission(settings.permission, a.permission) !== settings.permission
@@ -523,12 +539,12 @@ export function TeamEditor({
         </button>
         {adding && (
           <div className="member-add-list" id={addMemberId} role="group" aria-label={t.team.addMember}>
-            {PROVIDERS.map((p) => (
+            {addableProviders.map((p) => (
               <button
                 key={p}
                 type="button"
                 className="add-agent"
-                style={{ ['--accent' as string]: PROVIDER_COLOR[p] }}
+                style={{ ['--accent' as string]: providerColor(p) }}
                 disabled={agents.length >= maxTeamAgents}
                 onClick={() => {
                   const id = addAgent(p);
@@ -536,7 +552,7 @@ export function TeamEditor({
                   setAdding(false);
                 }}
               >
-                ＋ {PROVIDER_LABEL[p]}
+                ＋ {providerLabel(p, providers)}
               </button>
             ))}
           </div>
@@ -563,7 +579,7 @@ export function TeamEditor({
           <div className="agent-grid">
             {agents.map((a, i) => {
               return (
-                <div key={a.id} className="agent-card" style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}>
+                <div key={a.id} className="agent-card" style={{ ['--accent' as string]: providerColor(a.provider) }}>
                   <div className="agent-card-head">
                     <span className="avatar">{initials(a.name)}</span>
                     <label className="handle-input">
@@ -609,15 +625,15 @@ export function TeamEditor({
               {/* Beside members the card is as tall as theirs and this list scrolls; on a row of its own it lists every CLI (styles.css, .add-card).
                   Named: a list that scrolls takes the focus itself where all its buttons are disabled (a full team). */}
               <div className="add-card-list" role="group" aria-labelledby={addMemberId}>
-                {PROVIDERS.map((p) => (
+                {addableProviders.map((p) => (
                   <button
                     key={p}
                     className="add-agent"
-                    style={{ ['--accent' as string]: PROVIDER_COLOR[p] }}
+                    style={{ ['--accent' as string]: providerColor(p) }}
                     disabled={agents.length >= maxTeamAgents}
                     onClick={() => addAgent(p)}
                   >
-                    ＋ {PROVIDER_LABEL[p]}
+                    ＋ {providerLabel(p, providers)}
                   </button>
                 ))}
               </div>
@@ -778,7 +794,7 @@ function AgentTools({
         ? i.name
         : i.name === 'all'
           ? t.team.toolMemory
-          : t.team.toolProviderMemory(PROVIDER_LABEL[agent.provider] ?? agent.provider);
+          : t.team.toolProviderMemory(providerLabel(agent.provider));
   const kind = (i: ToolItem) => (i.kind === 'mcp' ? 'MCP' : i.kind === 'skill' ? 'Skill' : i.kind === 'relay' ? 'Relay' : '');
   return (
     <div className="field agent-tools">

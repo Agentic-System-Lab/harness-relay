@@ -19,7 +19,7 @@ import type {
   TaskBoard,
   TeamPlan,
 } from '../../../src/shared/types';
-import { PROVIDER_LABEL } from '../../../src/shared/types';
+import { providerLabel } from '../../../src/shared/types';
 import { FLOW_STEPS } from '../../../src/web/flows';
 import type { ChapterSpec } from '../chapters';
 import type { DemoLang } from '../common';
@@ -2165,7 +2165,12 @@ const contractReview: UseCase = {
         const drawer = page.getByRole('dialog', { name: T.chat.teamSettings });
         for (const [i, provider] of expected.entries()) {
           if (members[i]!.provider !== provider)
-            await moveClick(drawer.locator('.agent-card').nth(i).getByRole('radio', { name: PROVIDER_LABEL[provider], exact: true }));
+            await moveClick(
+              drawer
+                .locator('.agent-card')
+                .nth(i)
+                .getByRole('radio', { name: providerLabel(provider), exact: true }),
+            );
         }
         await moveClick(drawer.getByRole('button', { name: T.common.save, exact: true }));
         await drawer.waitFor({ state: 'hidden' });

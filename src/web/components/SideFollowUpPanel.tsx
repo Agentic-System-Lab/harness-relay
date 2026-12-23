@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   LEAD_SKILL_AGENT_ID,
-  PROVIDER_LABEL,
+  providerLabel,
   isFolderAttachment,
   isInlineImage,
   type AgentConfig,
@@ -24,7 +24,7 @@ import {
   threadsForMessage,
   type SideFollowUpTarget,
 } from '../sideFollowUp';
-import { PROVIDER_COLOR, formatBytes, initials } from '../util';
+import { providerColor, formatBytes, initials } from '../util';
 import { insertTranscript } from '../voice';
 import { CopyButton } from './CopyButton';
 import { DialogClose } from './DialogShell';
@@ -246,7 +246,7 @@ export function SideFollowUpPanel({
         aria-modal={narrow || undefined}
         aria-label={s.panelTitle(name, isLead)}
         tabIndex={-1}
-        style={{ ['--accent' as string]: PROVIDER_COLOR[provider] }}
+        style={{ ['--accent' as string]: providerColor(provider) }}
       >
         <header className="side-follow-up-head">
           <div className="side-follow-up-identity">
@@ -256,7 +256,7 @@ export function SideFollowUpPanel({
             <div className="side-follow-up-titles">
               <div className="side-follow-up-title-row">
                 <strong className="ellipsis">{isLead ? name : `@${name}`}</strong>
-                <span className="provider-tag">{PROVIDER_LABEL[provider] ?? provider}</span>
+                <span className="provider-tag">{providerLabel(provider)}</span>
               </div>
               <span className="side-follow-up-privacy">{s.privateNote}</span>
             </div>

@@ -3,7 +3,7 @@
 import {
   MEMORY_SCOPES,
   PROVIDERS,
-  PROVIDER_LABEL,
+  providerLabel,
   agentHasTool,
   isOpenProvider,
   toolKey,
@@ -59,7 +59,7 @@ export function toolItems(lib: ToolLibraryView): ToolItem[] {
  * "Agent homes"); what else it loads (a project's skills, Cline's ~/.agents) Settings lists.
  */
 export function ownSetupText(t: Messages, provider: Provider): string {
-  const cli = PROVIDER_LABEL[provider];
+  const cli = providerLabel(provider);
   return isOpenProvider(provider) ? t.team.toolsOwnSetup.open(cli) : t.team.toolsOwnSetup.own(cli);
 }
 

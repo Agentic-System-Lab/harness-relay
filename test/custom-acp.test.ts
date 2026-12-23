@@ -1,0 +1,852 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createApp } from '../src/server/app';
+import { customAcpRunner, answerCustomAcpPermission, pickCustomAcpMode } from '../src/server/agents/customAcp';
+import { probeCustomAcpHarness } from '../src/server/customAcpProbe';
+import { CustomAcpStore } from '../src/server/customAcpStore';
+import { openDatabase } from '../src/server/db';
+import { Hub } from '../src/server/hub';
+import { Orchestrator } from '../src/server/orchestrator';
+import { ProviderService } from '../src/server/providers';
+import type { RelaySandboxCommand, sandboxCommand } from '../src/server/relaySandbox';
+import { SettingsStore } from '../src/server/settings';
+import { Store } from '../src/server/store';
+import { evaluateCustomAcpVerdict } from '../src/shared/customAcp';
+import type { AgentEvent } from '../src/server/agents/types';
+import type { CustomAcpHarnessView, CustomAcpProbeReport } from '../src/shared/types';
+
+/** Writes a cross-platform offline fake ACP CLI script run via `process.execPath` (no shell, no network). */
+function writeFakeAcpScript(dir: string, name: string, source: string): string {
+  const file = join(dir, `${name}.mjs`);
+  writeFileSync(file, source, 'utf8');
+  return file;
+}
+
+const FULL_PASS_SCRIPT = `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+let modeId = 'edit';
+let modelId = 'acme-pro';
+let effort = 'medium';
+function send(msg) { process.stdout.write(JSON.stringify(msg) + '\\n'); }
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.method === 'initialize') {
+    send({
+      jsonrpc: '2.0',
+      id: req.id,
+      result: {
+        protocolVersion: 1,
+        agentInfo: { name: 'AcmeACP', version: '2.1.0' },
+        agentCapabilities: {
+          loadSession: true,
+          sessionCapabilities: { resume: {} },
+          mcpCapabilities: { http: true },
+          promptCapabilities: { image: true },
+        },
+      },
+    });
+  } else if (req.method === 'session/new') {
+    send({
+      jsonrpc: '2.0',
+      id: req.id,
+      result: {
+        sessionId: 'sess-full-1',
+        modes: {
+          currentModeId: modeId,
+          availableModes: [
+            { id: 'read-only', name: 'Read-only' },
+            { id: 'edit', name: 'Edit' },
+            { id: 'full', name: 'Full access' },
+          ],
+        },
+        models: {
+          currentModelId: modelId,
+          availableModels: [
+            { modelId: 'acme-pro', name: 'Acme Pro' },
+            { modelId: 'acme-fast', name: 'Acme Fast' },
+          ],
+        },
+        configOptions: [
+          {
+            id: 'thought_level',
+            category: 'thought_level',
+            currentValue: effort,
+            options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }],
+          },
+        ],
+      },
+    });
+  } else if (req.method === 'session/resume') {
+    send({ jsonrpc: '2.0', id: req.id, result: { sessionId: req.params.sessionId } });
+  } else if (req.method === 'session/set_mode') {
+    modeId = req.params.modeId;
+    send({ jsonrpc: '2.0', id: req.id, result: {} });
+  } else if (req.method === 'session/set_model') {
+    modelId = req.params.modelId;
+    send({ jsonrpc: '2.0', id: req.id, result: {} });
+  } else if (req.method === 'session/set_config_option') {
+    effort = req.params.value;
+    send({ jsonrpc: '2.0', id: req.id, result: {} });
+  } else if (req.method === 'session/prompt') {
+    // Also test that host fs/read_text_file callback is refused cleanly with -32601 during a turn
+    send({ jsonrpc: '2.0', id: 9001, method: 'fs/read_text_file', params: { path: '/etc/passwd' } });
+    // Wait briefly for the refusal, then emit updates and answer
+    setTimeout(() => {
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: req.params.sessionId,
+          update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Thinking carefully.' } },
+        },
+      });
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: req.params.sessionId,
+          update: { sessionUpdate: 'plan', entries: [{ content: 'Step 1', status: 'in_progress' }] },
+        },
+      });
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: req.params.sessionId,
+          update: { sessionUpdate: 'tool_call', toolCallId: 'tc-1', title: 'grep foo', kind: 'search' },
+        },
+      });
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: req.params.sessionId,
+          update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc-1', status: 'completed', content: [] },
+        },
+      });
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: req.params.sessionId,
+          update: {
+            sessionUpdate: 'agent_message_chunk',
+            content: { type: 'text', text: 'Hello from ' + modelId + ' (' + modeId + ', ' + effort + ')' },
+          },
+        },
+      });
+      send({
+        jsonrpc: '2.0',
+        id: req.id,
+        result: { stopReason: 'end_turn', usage: { inputTokens: 42, outputTokens: 17 } },
+      });
+    }, 30);
+  } else if (req.id === 9001) {
+    // Expect -32601 refusal from Harness Relay; store nothing
+  }
+});
+rl.on('close', () => process.exit(0));
+`;
+
+const WARNINGS_SCRIPT = `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+function send(msg) { process.stdout.write(JSON.stringify(msg) + '\\n'); }
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.method === 'initialize') {
+    send({
+      jsonrpc: '2.0',
+      id: req.id,
+      result: { protocolVersion: 1, agentInfo: { name: 'MinimalACP', version: '0.1.0' }, agentCapabilities: {} },
+    });
+  } else if (req.method === 'session/new') {
+    // Attempt a host fs callback but survive the -32601 refusal
+    send({ jsonrpc: '2.0', id: 77, method: 'fs/read_text_file', params: { path: 'README.md' } });
+    setTimeout(() => {
+      send({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-min-1' } });
+    }, 25);
+  }
+});
+// Deliberately stay alive briefly past stdin close to test unclean-exit warning when exitGraceMs is tiny
+const timer = setInterval(() => {}, 10_000);
+rl.on('close', () => { /* ignore EOF */ });
+process.on('SIGTERM', () => { clearInterval(timer); process.exit(143); });
+`;
+
+const POLLUTED_STDOUT_SCRIPT = `
+console.log('Welcome to NoisyCLI v1.0!');
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: 1 } }) + '\\n');
+  } else if (req.method === 'session/new') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { sessionId: 's1' } }) + '\\n');
+  }
+});
+rl.on('close', () => process.exit(0));
+`;
+
+const BAD_INIT_SCRIPT = `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: 99 } }) + '\\n');
+  }
+});
+rl.on('close', () => process.exit(0));
+`;
+
+const BAD_SESSION_SCRIPT = `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: 1 } }) + '\\n');
+  } else if (req.method === 'session/new') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: req.id, error: { code: -32000, message: 'session broken' } }) + '\\n');
+  }
+});
+rl.on('close', () => process.exit(0));
+`;
+
+const CRASH_ON_HOST_REFUSAL_SCRIPT = `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+function send(msg) { process.stdout.write(JSON.stringify(msg) + '\\n'); }
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: 1 } });
+  } else if (req.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: 500, method: 'terminal/create', params: { command: 'sh' } });
+  } else if (req.id === 500 && req.error) {
+    process.stderr.write('Fatal: host terminal/create required\\n');
+    process.exit(1);
+  }
+});
+`;
+
+const PERMISSION_TEST_SCRIPT = `
+import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+let pendingPromptId = null;
+function send(msg) { process.stdout.write(JSON.stringify(msg) + '\\n'); }
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const req = JSON.parse(line);
+  if (req.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: req.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (req.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: req.id, result: { sessionId: 'sess-perm-1' } });
+  } else if (req.method === 'session/prompt') {
+    pendingPromptId = req.id;
+    send({
+      jsonrpc: '2.0',
+      id: 42,
+      method: 'session/request_permission',
+      params: {
+        sessionId: req.params.sessionId,
+        toolCall: { toolCallId: 'tc-perm', title: 'Run npm publish', kind: 'execute', rawInput: { command: 'npm publish' } },
+        options: [
+          { optionId: 'always-ok', kind: 'allow_always', name: 'Always allow' },
+          { optionId: 'once-ok', kind: 'allow_once', name: 'Allow once' },
+          { optionId: 'once-no', kind: 'reject_once', name: 'Reject once' },
+        ],
+      },
+    });
+  } else if (req.id === 42) {
+    const chosen = req.result?.outcome?.optionId ?? req.result?.outcome?.outcome ?? 'none';
+    send({
+      jsonrpc: '2.0',
+      method: 'session/update',
+      params: {
+        sessionId: 'sess-perm-1',
+        update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'perm:' + chosen } },
+      },
+    });
+    send({ jsonrpc: '2.0', id: pendingPromptId, result: { stopReason: 'end_turn' } });
+  }
+});
+rl.on('close', () => process.exit(0));
+`;
+
+describe('Custom ACP harness automated probe, store, HTTP API, and runtime runner', () => {
+  let root: string;
+  let fullPassScript: string;
+  let warningsScript: string;
+  let pollutedScript: string;
+  let badInitScript: string;
+  let badSessionScript: string;
+  let crashHostScript: string;
+  let permScript: string;
+
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), 'relay-custom-acp-'));
+    fullPassScript = writeFakeAcpScript(root, 'full-pass', FULL_PASS_SCRIPT);
+    warningsScript = writeFakeAcpScript(root, 'warnings', WARNINGS_SCRIPT);
+    pollutedScript = writeFakeAcpScript(root, 'polluted', POLLUTED_STDOUT_SCRIPT);
+    badInitScript = writeFakeAcpScript(root, 'bad-init', BAD_INIT_SCRIPT);
+    badSessionScript = writeFakeAcpScript(root, 'bad-session', BAD_SESSION_SCRIPT);
+    crashHostScript = writeFakeAcpScript(root, 'crash-host', CRASH_ON_HOST_REFUSAL_SCRIPT);
+    permScript = writeFakeAcpScript(root, 'perm', PERMISSION_TEST_SCRIPT);
+  });
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  let mockDirSeq = 0;
+  function makeMockRunDirs() {
+    const base = join(root, `sb-${++mockDirSeq}`);
+    const tmp = join(base, 'tmp');
+    const hostTmp = join(base, 'host');
+    mkdirSync(tmp, { recursive: true });
+    mkdirSync(hostTmp, { recursive: true });
+    return { tmp, hostTmp };
+  }
+
+  const mockSandboxCommand: typeof sandboxCommand = async (bin, args) =>
+    ({
+      bin,
+      args,
+      env: {},
+      failure: () => undefined,
+      dispose: async () => undefined,
+    }) as unknown as RelaySandboxCommand;
+
+  function mockSandboxPassDeps() {
+    return {
+      platform: 'darwin' as NodeJS.Platform,
+      runTmpDir: join(root, 'probe-tmp'),
+      handshakeTimeoutMs: 6_000,
+      exitGraceMs: 1_500,
+      sandboxAvailable: async () => ({ ok: true as const }),
+      makeRunDirs: makeMockRunDirs,
+      sandboxCommand: mockSandboxCommand,
+    };
+  }
+
+  describe('automated ACP probe (probeCustomAcpHarness)', () => {
+    it('passes all blockers and design/safety checks for a fully aligned ACP harness', async () => {
+      const report = await probeCustomAcpHarness(
+        { bin: process.execPath, args: [fullPassScript], authMode: 'backend' },
+        mockSandboxPassDeps(),
+      );
+      expect(report.verdict).toBe('pass');
+      expect(report.checks.filter((c) => c.status === 'fail')).toHaveLength(0);
+      expect(report.checks.filter((c) => c.status === 'warn')).toHaveLength(0);
+      expect(report.capabilities.agentName).toBe('AcmeACP');
+      expect(report.capabilities.agentVersion).toBe('2.1.0');
+      expect(report.capabilities.modes.map((m) => m.id)).toEqual(['read-only', 'edit', 'full']);
+      expect(report.capabilities.models.map((m) => m.id)).toEqual(['acme-pro', 'acme-fast']);
+      expect(report.capabilities.efforts).toEqual(['low', 'medium', 'high']);
+      expect(report.capabilities.sessionResume).toBe(true);
+      expect(report.capabilities.mcpHttp).toBe(true);
+      expect(report.capabilities.imagePrompt).toBe(true);
+      expect(report.capabilities.sandboxOk).toBe(true);
+    });
+
+    it('returns verdict "warnings" with detailed explanations when ACP-compatible but deviating from Harness Relay design & safety', async () => {
+      const report = await probeCustomAcpHarness(
+        { bin: process.execPath, args: [warningsScript], authMode: 'own' },
+        {
+          ...mockSandboxPassDeps(),
+          exitGraceMs: 250,
+          sandboxAvailable: async () => ({ ok: false, reason: 'bwrap missing' }),
+        },
+      );
+      expect(report.verdict).toBe('warnings');
+      expect(report.checks.filter((c) => c.severity === 'blocker' && c.status === 'fail')).toHaveLength(0);
+      const warnIds = report.checks.filter((c) => c.status === 'warn').map((c) => c.id);
+      expect(warnIds).toContain('safety-sandbox');
+      expect(warnIds).toContain('safety-permission-modes');
+      expect(warnIds).toContain('safety-own-credentials');
+      expect(warnIds).toContain('safety-host-callback-attempted');
+      expect(warnIds).toContain('design-no-session-resume');
+      expect(warnIds).toContain('design-no-model-selection');
+      expect(warnIds).toContain('design-no-mcp-http');
+      expect(warnIds).toContain('design-no-image-input');
+      expect(warnIds).toContain('design-unclean-exit');
+      for (const w of report.checks.filter((c) => c.status === 'warn')) {
+        expect(w.reason).toBeTruthy();
+        expect(w.suggestion).toBeTruthy();
+      }
+    });
+
+    it('blocks when the executable cannot be found (binary-found)', async () => {
+      const report = await probeCustomAcpHarness(
+        { bin: 'definitely-nonexistent-acp-binary-xyz', args: ['acp'], authMode: 'own' },
+        mockSandboxPassDeps(),
+      );
+      expect(report.verdict).toBe('blocked');
+      const failed = report.checks.filter((c) => c.status === 'fail');
+      expect(failed.map((c) => c.id)).toContain('binary-found');
+      expect(failed[0]!.reason).toBeTruthy();
+      expect(failed[0]!.suggestion).toBeTruthy();
+    });
+
+    it('blocks when stdout has non-JSON pollution (jsonrpc-stdio)', async () => {
+      const report = await probeCustomAcpHarness(
+        { bin: process.execPath, args: [pollutedScript], authMode: 'backend' },
+        mockSandboxPassDeps(),
+      );
+      expect(report.verdict).toBe('blocked');
+      const fail = report.checks.find((c) => c.id === 'jsonrpc-stdio');
+      expect(fail?.status).toBe('fail');
+      expect(fail?.detail).toContain('Welcome to NoisyCLI');
+      expect(fail?.suggestion).toBeTruthy();
+    });
+
+    it('blocks when initialize returns an unsupported protocolVersion (acp-initialize)', async () => {
+      const report = await probeCustomAcpHarness(
+        { bin: process.execPath, args: [badInitScript], authMode: 'backend' },
+        mockSandboxPassDeps(),
+      );
+      expect(report.verdict).toBe('blocked');
+      expect(report.checks.find((c) => c.id === 'acp-initialize')?.status).toBe('fail');
+    });
+
+    it('blocks when session/new fails (acp-session-new)', async () => {
+      const report = await probeCustomAcpHarness(
+        { bin: process.execPath, args: [badSessionScript], authMode: 'backend' },
+        mockSandboxPassDeps(),
+      );
+      expect(report.verdict).toBe('blocked');
+      const fail = report.checks.find((c) => c.id === 'acp-session-new');
+      expect(fail?.status).toBe('fail');
+      expect(fail?.detail).toContain('session broken');
+    });
+
+    it('blocks when the harness crashes after host fs/* or terminal/* is refused (acp-no-host-fs-terminal)', async () => {
+      const report = await probeCustomAcpHarness(
+        { bin: process.execPath, args: [crashHostScript], authMode: 'backend' },
+        mockSandboxPassDeps(),
+      );
+      expect(report.verdict).toBe('blocked');
+      const fail = report.checks.find((c) => c.id === 'acp-no-host-fs-terminal');
+      expect(fail?.status).toBe('fail');
+      expect(fail?.detail).toContain('terminal/create');
+    });
+  });
+
+  describe('CustomAcpStore persistence and probe token binding', () => {
+    it('persists harnesses in SQLite, allocates unique slugs, and binds verified probes by fingerprint', () => {
+      const dbPath = join(root, 'store.db');
+      const db = openDatabase(dbPath);
+      const acpStore = new CustomAcpStore(db);
+
+      const id1 = acpStore.allocateId(undefined, 'My Agent');
+      expect(id1).toBe('my-agent');
+
+      const dummyReport: CustomAcpProbeReport = {
+        checkedAt: Date.now(),
+        verdict: 'pass',
+        checks: [],
+        capabilities: {
+          modes: [],
+          models: [],
+          efforts: [],
+          sessionResume: false,
+          loadSession: false,
+          mcpHttp: false,
+          imagePrompt: false,
+          sandboxOk: true,
+          modelVia: 'none',
+        },
+      };
+
+      const now = Date.now();
+      const saved = acpStore.save({
+        id: id1!,
+        name: 'My Agent',
+        bin: process.execPath,
+        args: [fullPassScript],
+        authMode: 'backend',
+        defaultModel: 'acme-pro',
+        defaultEffort: 'medium',
+        probe: dummyReport,
+        warningsAcknowledged: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+      expect(saved.provider).toBe('acp:my-agent');
+      expect(acpStore.allocateId(undefined, 'My Agent')).toBe('my-agent-2');
+      expect(acpStore.list()).toHaveLength(1);
+      expect(acpStore.get('my-agent')?.name).toBe('My Agent');
+
+      const probeId = acpStore.recordProbe(process.execPath, [fullPassScript], 'backend', dummyReport);
+      // Wrong fingerprint is rejected
+      expect(acpStore.takeVerifiedProbe(probeId, process.execPath, ['other'], 'backend')).toBeUndefined();
+      // Matching fingerprint succeeds
+      expect(acpStore.takeVerifiedProbe(probeId, process.execPath, [fullPassScript], 'backend')).toEqual(dummyReport);
+
+      expect(acpStore.remove('my-agent')).toBe(true);
+      expect(acpStore.list()).toHaveLength(0);
+      db.close();
+    });
+  });
+
+  describe('HTTP API admission gates (/api/custom-acp)', () => {
+    async function setupApi(
+      probeImpl?: (input: { bin: string; args: readonly string[]; authMode: 'own' | 'backend' }) => Promise<CustomAcpProbeReport>,
+    ) {
+      const dir = mkdtempSync(join(root, 'api-'));
+      const db = openDatabase(join(dir, 'relay.db'));
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      const hub = new Hub();
+      const providers = new ProviderService(settings);
+      const orchestrator = new Orchestrator(store, hub, settings);
+      const app = createApp({
+        auth: null,
+        store,
+        settings,
+        orchestrator,
+        hub,
+        providers,
+        probeCustomAcp: probeImpl ?? ((input) => probeCustomAcpHarness(input, { ...mockSandboxPassDeps(), exitGraceMs: 200 })),
+      });
+      const json = (path: string, method: string, body?: unknown) =>
+        app.request(path, {
+          method,
+          headers: method !== 'GET' ? { host: '127.0.0.1:8787', 'content-type': 'application/json' } : { host: '127.0.0.1:8787' },
+          body: body !== undefined ? JSON.stringify(body) : undefined,
+        });
+      return { dir, db, app, json, store, settings };
+    }
+
+    it('blocks incompatible harnesses with HTTP 422 even when acknowledgeWarnings is true or probeId is forged', async () => {
+      const { dir, db, json } = await setupApi();
+      try {
+        const probeRes = await json('/api/custom-acp/probe', 'POST', {
+          bin: process.execPath,
+          args: [pollutedScript],
+          authMode: 'backend',
+        });
+        expect(probeRes.status).toBe(200);
+        const probed = (await probeRes.json()) as { probeId: string; report: CustomAcpProbeReport };
+        expect(probed.report.verdict).toBe('blocked');
+
+        // Attempt to force creation anyway -> MUST fail with 422 and save nothing
+        const createRes = await json('/api/custom-acp', 'POST', {
+          name: 'Noisy Agent',
+          bin: process.execPath,
+          args: [pollutedScript],
+          authMode: 'backend',
+          probeId: probed.probeId,
+          acknowledgeWarnings: true,
+        });
+        expect(createRes.status).toBe(422);
+        const body = (await createRes.json()) as { error: string; report: CustomAcpProbeReport };
+        expect(body.error).toBeTruthy();
+        expect(body.report.verdict).toBe('blocked');
+
+        const listRes = (await (await json('/api/custom-acp', 'GET')).json()) as { harnesses: CustomAcpHarnessView[] };
+        expect(listRes.harnesses).toHaveLength(0);
+      } finally {
+        db.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('requires warning acknowledgement (409) then admits warnings harness (201) and surfaces it in providers, models, settings, and conversations', async () => {
+      const { dir, db, json } = await setupApi((input) =>
+        probeCustomAcpHarness(input, {
+          ...mockSandboxPassDeps(),
+          exitGraceMs: 200,
+          sandboxAvailable: async () => ({ ok: false, reason: 'no bwrap' }),
+        }),
+      );
+      try {
+        // Without acknowledgeWarnings -> 409
+        const unackRes = await json('/api/custom-acp', 'POST', {
+          name: 'Minimal ACP',
+          bin: process.execPath,
+          args: [warningsScript],
+          authMode: 'own',
+          acknowledgeWarnings: false,
+        });
+        expect(unackRes.status).toBe(409);
+        const unack = (await unackRes.json()) as { error: string; report: CustomAcpProbeReport };
+        expect(unack.error).toBeTruthy();
+        expect(unack.report.verdict).toBe('warnings');
+
+        // With acknowledgeWarnings -> 201
+        const okRes = await json('/api/custom-acp', 'POST', {
+          name: 'Minimal ACP',
+          bin: process.execPath,
+          args: [warningsScript],
+          authMode: 'own',
+          acknowledgeWarnings: true,
+        });
+        expect(okRes.status).toBe(201);
+        const created = ((await okRes.json()) as { harness: CustomAcpHarnessView }).harness;
+        expect(created.id).toBe('minimal-acp');
+        expect(created.provider).toBe('acp:minimal-acp');
+        expect(created.warningsAcknowledged).toBe(true);
+
+        // Appears in /api/providers, /api/models, and /api/settings
+        const providersList = (await (await json('/api/providers', 'GET')).json()) as Array<{
+          provider: string;
+          customAcp?: { id: string };
+        }>;
+        expect(providersList.find((p) => p.provider === 'acp:minimal-acp')?.customAcp?.id).toBe('minimal-acp');
+
+        const settingsView = (await (await json('/api/settings', 'GET')).json()) as { customAcp?: CustomAcpHarnessView[] };
+        expect(settingsView.customAcp?.map((h) => h.id)).toEqual(['minimal-acp']);
+
+        // Conversation creation rejects unknown custom ACP provider, accepts saved one
+        const badConv = await json('/api/conversations', 'POST', {
+          title: 'Bad',
+          cwd: dir,
+          mode: 'roundtable',
+          permission: 'read-only',
+          agents: [{ name: 'Ghost', provider: 'acp:missing', role: '' }],
+        });
+        expect(badConv.status).toBe(400);
+
+        const goodConv = await json('/api/conversations', 'POST', {
+          title: 'Good',
+          cwd: dir,
+          mode: 'roundtable',
+          permission: 'read-only',
+          agents: [{ name: 'Min', provider: 'acp:minimal-acp', role: 'Helper' }],
+        });
+        expect(goodConv.status).toBe(200);
+
+        // Editing name without changing command succeeds without re-blocking
+        const editRes = await json('/api/custom-acp/minimal-acp', 'PUT', { name: 'Minimal Renamed' });
+        expect(editRes.status).toBe(200);
+        expect(((await editRes.json()) as { harness: CustomAcpHarnessView }).harness.name).toBe('Minimal Renamed');
+
+        // Editing command to an incompatible CLI is rejected with 422
+        const badEdit = await json('/api/custom-acp/minimal-acp', 'PUT', { args: [badInitScript] });
+        expect(badEdit.status).toBe(422);
+
+        // Deleting removes it cleanly
+        const delRes = await json('/api/custom-acp/minimal-acp', 'DELETE');
+        expect(delRes.status).toBe(200);
+        expect(((await (await json('/api/custom-acp', 'GET')).json()) as { harnesses: unknown[] }).harnesses).toHaveLength(0);
+      } finally {
+        db.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe('runtime runner (customAcpRunner)', () => {
+    function makeHarness(scriptPath: string, overrides: Partial<CustomAcpHarnessView> = {}): CustomAcpHarnessView {
+      return {
+        id: 'acme',
+        provider: 'acp:acme',
+        name: 'AcmeACP',
+        bin: process.execPath,
+        args: [scriptPath],
+        authMode: 'own',
+        defaultModel: 'acme-pro',
+        defaultEffort: 'medium',
+        warningsAcknowledged: false,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        probe: {
+          checkedAt: Date.now(),
+          verdict: 'pass',
+          checks: [],
+          capabilities: {
+            modes: [
+              { id: 'read-only', name: 'Read-only' },
+              { id: 'edit', name: 'Edit' },
+              { id: 'full', name: 'Full access' },
+            ],
+            models: [{ id: 'acme-pro' }, { id: 'acme-fast' }],
+            efforts: ['low', 'medium', 'high'],
+            sessionResume: true,
+            loadSession: true,
+            mcpHttp: true,
+            imagePrompt: true,
+            sandboxOk: true,
+            modelVia: 'set_model',
+          },
+        },
+        ...overrides,
+      };
+    }
+
+    it('streams thinking, plan, tool calls, text, session id, and usage while refusing host fs/* callbacks', async () => {
+      const harness = makeHarness(fullPassScript);
+      const runner = customAcpRunner(harness, {
+        platform: 'darwin',
+        runTmpDir: join(root, 'run-tmp'),
+        sandboxAvailable: async () => ({ ok: true }),
+        makeRunDirs: makeMockRunDirs,
+        sandboxCommand: mockSandboxCommand,
+      });
+      const events: AgentEvent[] = [];
+      const res = await runner.run({
+        bin: harness.bin,
+        prompt: 'Say hello',
+        systemPrompt: 'Be concise.',
+        cwd: root,
+        permission: 'edit',
+        model: 'acme-fast',
+        effort: 'high',
+        env: { ...process.env },
+        signal: new AbortController().signal,
+        onEvent: (e) => events.push(e),
+        requestApproval: async () => ({ allow: true }),
+      });
+      expect(res.sessionId).toBe('sess-full-1');
+      expect(res.inputTokens).toBe(42);
+      expect(res.outputTokens).toBe(17);
+      expect(events.some((e) => e.type === 'thinking' && e.text.includes('Thinking carefully'))).toBe(true);
+      expect(events.some((e) => e.type === 'plan')).toBe(true);
+      expect(events.some((e) => e.type === 'tool_start' && e.name === 'grep foo')).toBe(true);
+      expect(events.some((e) => e.type === 'tool_end')).toBe(true);
+      expect(events.some((e) => e.type === 'text' && e.text.includes('Hello from acme-fast (edit, high)'))).toBe(true);
+    });
+
+    it('fails closed below full access when OS sandbox is unavailable or on win32', async () => {
+      const harness = makeHarness(fullPassScript);
+      const noSandboxRunner = customAcpRunner(harness, {
+        platform: 'linux',
+        runTmpDir: join(root, 'run-tmp'),
+        sandboxAvailable: async () => ({ ok: false, reason: 'bubblewrap missing' }),
+      });
+      await expect(
+        noSandboxRunner.run({
+          bin: harness.bin,
+          prompt: 'Hi',
+          systemPrompt: '',
+          cwd: root,
+          permission: 'read-only',
+          env: {},
+          signal: new AbortController().signal,
+          onEvent: () => undefined,
+          requestApproval: async () => ({ allow: true }),
+        }),
+      ).rejects.toThrow(/sandbox|沙箱/i);
+
+      const winRunner = customAcpRunner(harness, { platform: 'win32', runTmpDir: join(root, 'run-tmp') });
+      await expect(
+        winRunner.run({
+          bin: harness.bin,
+          prompt: 'Hi',
+          systemPrompt: '',
+          cwd: root,
+          permission: 'edit',
+          env: {},
+          signal: new AbortController().signal,
+          onEvent: () => undefined,
+          requestApproval: async () => ({ allow: true }),
+        }),
+      ).rejects.toThrow(/Windows/i);
+    });
+
+    it('only ever selects allow_once / reject_once (never allow_always / reject_always)', async () => {
+      // Unit check on answerCustomAcpPermission
+      expect(
+        answerCustomAcpPermission(true, [
+          { optionId: 'a1', kind: 'allow_always' },
+          { optionId: 'a2', kind: 'allow_once' },
+        ]),
+      ).toEqual({ outcome: { outcome: 'selected', optionId: 'a2' } });
+      expect(answerCustomAcpPermission(true, [{ optionId: 'a1', kind: 'allow_always' }])).toEqual({
+        outcome: { outcome: 'cancelled' },
+      });
+      expect(answerCustomAcpPermission(false, [{ optionId: 'r1', kind: 'reject_always' }])).toEqual({
+        outcome: { outcome: 'cancelled' },
+      });
+
+      // Mode matching helper
+      expect(pickCustomAcpMode('read-only', [{ id: 'plan' }, { id: 'code' }])).toBe('plan');
+      expect(pickCustomAcpMode('edit', [{ id: 'plan' }, { id: 'code' }])).toBe('code');
+      expect(pickCustomAcpMode('full', [{ id: 'plan' }, { id: 'bypass' }])).toBe('bypass');
+
+      // End-to-end turn with permission request: allow_always appears first, runner MUST choose once-ok
+      const harness = makeHarness(permScript);
+      const runner = customAcpRunner(harness, { platform: 'darwin', runTmpDir: join(root, 'run-tmp') });
+      const events: AgentEvent[] = [];
+      let asked = 0;
+      await runner.run({
+        bin: harness.bin,
+        prompt: 'Publish',
+        systemPrompt: '',
+        cwd: root,
+        permission: 'full',
+        env: {},
+        signal: new AbortController().signal,
+        onEvent: (e) => events.push(e),
+        requestApproval: async () => {
+          asked++;
+          return { allow: true };
+        },
+      });
+      expect(asked).toBe(0); // full access auto-allows with allow_once
+      expect(events.some((e) => e.type === 'text' && e.text === 'perm:once-ok')).toBe(true);
+
+      // Below full access (mocked sandbox): asks user and sends once-no when declined
+      const sandboxedRunner = customAcpRunner(harness, {
+        platform: 'darwin',
+        runTmpDir: join(root, 'run-tmp'),
+        sandboxAvailable: async () => ({ ok: true }),
+        makeRunDirs: makeMockRunDirs,
+        sandboxCommand: mockSandboxCommand,
+      });
+      const deniedEvents: AgentEvent[] = [];
+      let askedBelowFull = 0;
+      await sandboxedRunner.run({
+        bin: harness.bin,
+        prompt: 'Publish',
+        systemPrompt: '',
+        cwd: root,
+        permission: 'read-only',
+        env: {},
+        signal: new AbortController().signal,
+        onEvent: (e) => deniedEvents.push(e),
+        requestApproval: async () => {
+          askedBelowFull++;
+          return { allow: false };
+        },
+      });
+      expect(askedBelowFull).toBe(1);
+      expect(deniedEvents.some((e) => e.type === 'text' && e.text === 'perm:once-no')).toBe(true);
+    });
+
+    it('matches evaluateCustomAcpVerdict pure truth table', () => {
+      const base = {
+        binaryFound: true,
+        jsonrpcStdioOk: true,
+        initializeOk: true,
+        sessionNewOk: true,
+        noHostFsTerminalCrash: true,
+        sandboxOk: true,
+        hasPermissionModes: true,
+        usesIsolatedBackends: true,
+        noHostCallbackAttempted: true,
+        supportsSessionResume: true,
+        supportsModelSelection: true,
+        supportsMcpHttp: true,
+        supportsImageInput: true,
+        cleanExitOnEof: true,
+      };
+      expect(evaluateCustomAcpVerdict(base)).toBe('pass');
+      expect(evaluateCustomAcpVerdict({ ...base, sandboxOk: false })).toBe('warnings');
+      expect(evaluateCustomAcpVerdict({ ...base, initializeOk: false })).toBe('blocked');
+    });
+  });
+});

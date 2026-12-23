@@ -7,7 +7,7 @@ import {
   type GroupSuggestion,
   type Provider,
 } from '../shared/types';
-import { runners } from './agents';
+import { AgentRunError, runnerFor } from './agents';
 import { stateKeys, type OutputSchema } from './agents/types';
 import { decideGroup } from './decisionModel';
 import { HttpError } from './errors';
@@ -238,7 +238,9 @@ export class AutoGrouper {
     const effort = this.effortFor
       ? await this.effortFor(lead.provider, model, lead.effort, lead.account)
       : resolveRunEffort(undefined, model, lead.effort, this.settings.defaultEffort(lead.provider, lead.account), lead.provider);
-    const result = await runners[lead.provider].run({
+    const runner = runnerFor(lead.provider, this.settings.customAcp);
+    if (!runner) throw new AgentRunError(t().unknownProvider(lead.provider));
+    const result = await runner.run({
       bin: this.settings.bin(lead.provider),
       env: this.settings.env(lead.provider, lead.account),
       backends: this.settings.backendsFor(lead.provider),

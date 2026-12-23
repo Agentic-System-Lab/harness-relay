@@ -53,7 +53,14 @@ import { BROWSER, BROWSER_PACKAGES, browserArch, browserUrls, installBrowser } f
 import { BROWSER_CHECK, browserCheckResult, namesChromium } from '../scripts/docker/check';
 import { CLI_RECIPES, installedProgram } from '../src/server/cliInstall';
 import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
-import { ENDPOINT_ID_RE, OPEN_PROVIDERS, PROVIDERS, VOICE_MODELS, isEndpointCli, type Provider } from '../src/shared/types';
+import {
+  ENDPOINT_ID_RE,
+  OPEN_PROVIDERS,
+  PROVIDERS,
+  VOICE_MODELS,
+  isEndpointCli,
+  type BuiltinProvider as Provider,
+} from '../src/shared/types';
 import { DEFAULT_PORT } from '../src/server/ports';
 import { hostTmpRefusal } from '../src/server/relaySandbox';
 import { LINUX_NEEDS } from '../src/server/sandboxSetup';

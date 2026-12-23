@@ -20,7 +20,7 @@
 ```text
 LAWS.bend                  涵蓋 Harness Relay 各子系統的 Bend 2 形式化不變量定律
 PROOF.bend                 對應 LAWS.bend 每一條定律的機械證明（不含 @unsafe 與 ?TODO）
-bend/                      模組化的 Bend 2 模型（permissions、projects、orchestrator、checks、security、automations、features、generative_ui、focus、durable、budget_auth、ollama、role_guides、install_lifecycle）
+bend/                      模組化的 Bend 2 模型（permissions、projects、orchestrator、checks、security、automations、features、generative_ui、focus、durable、budget_auth、ollama、role_guides、install_lifecycle、custom_acp）
 scripts/bend-check.ts      執行 `bend PROOF.bend`（ALL PROOFS CHECK）並將每個 `bend/*.bend` 模組編譯為 `.mjs`
 src/
   shared/types.ts          伺服器與前端共用的型別（以及 PROVIDERS、effortsFor…）
@@ -62,6 +62,7 @@ src/
   shared/diff.ts           伺服器截斷 diff 時加在最後的說明（伺服器寫入，diff 對話框辨認）
   shared/fileNames.ts      「檔案」面板給新檔案或上傳檔案的名稱，伺服器和頁面用同樣的規則檢查
   shared/cliVersions.ts    Harness Relay 最近一次以哪個版本驗證過各個 agent CLI：唯一寫下的地方，供設定裡安裝開源 agent、使用指南與 scripts/cli-check.ts 使用
+  shared/customAcp.ts      自訂 ACP harness 的判定、伺服器驗證入駐閘門、失敗關閉沙箱、拒絕主機回呼與單次核准純規則（於 bend/custom_acp.bend 證明）
   shared/conversationTitle.ts  對話或自動任務從它的問題取的簡短名稱（titleFrom），以及把問題的第一行重新當成標題顯示（伺服器與 UI）
   shared/followUp.ts       追問可以接哪些回覆：最近一輪的，絕不接複製到新主題裡的回覆（伺服器與 UI）
   shared/sideFollowUp.ts   私下側邊追問（整則回覆或選取文字）：唯讀／拒絕核准限制、啟動條件、主對話隔離、分享頁範圍篩選與討論串比對（伺服器與 UI）
@@ -166,7 +167,10 @@ src/
                            使用 ACP 的 開源 agent，一個一個檔案：各自的 `AcpAgentSpec` 與 `OpenAgentDefinition`
       pi.ts                Pi：透過它的 JSONL RPC（`pi --mode rpc`）
       piGate.js            Pi 的 gate 擴充功能（完全存取以外由 Pi 載入）：透過 RPC 在每個工具呼叫前詢問
-      index.ts             runner 註冊表，以及 `openAgents`；每個 runner 都會記下 CLI 為 Harness Relay 每次執行回報的 session id（`sessionLog`，設成 `Store.recordCliSession`），讓提議略過它們
+      customAcp.ts         使用者自行連接的自訂 ACP harness（`acp:<slug>`）：每成員獨立狀態目錄、完全存取以下強制跑在 Harness Relay 自己的作業系統沙箱（失敗即關閉）、拒絕主機 fs/terminal 回呼、僅選單次核准
+      index.ts             runner 註冊表（`runnerFor`），以及 `openAgents`；每個 runner 都會記下 CLI 為 Harness Relay 每次執行回報的 session id（`sessionLog`，設成 `Store.recordCliSession`），讓提議略過它們
+    customAcpStore.ts      自訂 ACP harness 的 SQLite CRUD（`custom_acp_harnesses`，schema 88）與綁定 `(bin, args, authMode)` 的短效伺服器驗證檢查快取
+    customAcpProbe.ts      自動化離線零 token ACP 相容性檢查器（`initialize`、`session/new`、stdout 乾淨度、拒絕主機回呼、作業系統沙箱試跑與能力偵測）
     process.ts             啟動/結束程序（process group、逐行串流、以位元組保存輸出、逾時），伺服器等它結束的簡短檢查用 runSync()，簡短 JSON-RPC 對話用 converse() 與 converseFramed()（JSON lines，或 LSP 的 Content-Length 分框：FrameDecoder）
     winLaunch.ts           在 Windows 上，CLI 是 .cmd 時要啟動什麼（npm 的包裝檔與 Muse Code 的啟動檔）
     executable.ts          在 PATH 上找程式（findOnPath、searchDirs），略過 WSL 裡 Windows 磁碟機的資料夾
@@ -274,6 +278,7 @@ src/
     handover.ts            交出瀏覽器的純邏輯（HandoverCard）：畫面串流的座標與按鍵、網頁的主機
     computer.ts            電腦面板的純邏輯（ComputerPanel）：按鍵變成什麼、點擊、連按兩下或拖曳、滾輪的行數、合併的輸入、串流的事件、Cua 檢視器能在哪裡開
     backends.ts            設定 → 成員 → 模型連線：端點表單的純邏輯（從名稱產生 id、選取或手動輸入的模型 ID、每個模型輸入的上下文長度與輸出上限、表單的問題，以及選取端點模型時是否顯示忽略上下文長度提示）
+    customAcp.ts           設定 → 成員 → 自訂 ACP harness：命令引數解析、草稿指紋、檢查分組，以及含路徑去識別化的一鍵寄信回報建構器（共用 `report.ts`）
     labs.ts                設定 → 進階 → 實驗室：它的純邏輯（子模型能用的模型連線、能透過哪些 CLI 帳號問與它們的模型、模型欄位的建議、儲存時送出什麼或為什麼還不能存、有沒有東西可存）
     memberLimits.ts        團隊編輯器中成員自己的上限：哪些 CLI 有、它的單位與範圍、讀取輸入的值
     budget.ts              軟預算表單草稿、驗證與標記格式（`components/BudgetFields.tsx`：`BudgetFields`、`BudgetBadge`）
@@ -337,6 +342,7 @@ src/
                            CliInstall（設定頁 CLI 卡片上的安裝與移除）、
                            SandboxSetup（設定 → 進階 → 沙箱）、SandboxSetupDialog（新對話的對話框）、
                            BackendsSettings（設定 → 成員 → 模型連線）、
+                           CustomAcpSettings（設定 → 成員 → 自訂 ACP harness：自動化檢查、阻擋與警告顯示、一鍵寄信回報、已連接清單）、
                            SessionsSettings（設定 → 進階 → 成員的工作紀錄）、
                            SharesSettings（設定 → 進階 → 分享的對話）、ShareDialog（複製或分享對話）、
                            SignIn（登入頁）、BrowsersSettings（已登入的瀏覽器）、HomeScreenGuide 與 PhonePairing（設定 → 通知 → 在其他裝置打開）、
@@ -884,6 +890,11 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/backends/ollama/models` | `{ model }` → `OllamaStatusView`：取得單一準備鎖並準備一個本機 Ollama 模型（事前記憶體檢查 → 拉取並即時檢查權重大小 → 拉取後精確記憶體檢查 → 預熱 `/api/generate` → 將模型合併加入 `ModelBackendStore` 的 `ollama` 端點，保留其餘已連線模型）。已有準備／安裝／移除進行中回 409；未安裝、名稱無效、超過上限或記憶體不足回 400 |
 | `DELETE /api/backends/ollama/models` | `{ model }` → `{ ollama: OllamaStatusView, backends: ModelBackendsView }`：中斷單一已連線 Ollama 模型並保留其他模型（移除最後一個時刪除受管端點）。正在移除或正在準備同一模型時回 409，未連線回 404 |
 | `POST /api/backends/ollama/cancel` | `{}` → `OllamaStatusView`：取消進行中的 Ollama 安裝或模型準備並釋放單一準備鎖，不寫入連線清單 |
+| `GET /api/custom-acp` | → `{ harnesses: CustomAcpHarnessView[] }`：列出使用者已接入的自訂 ACP 成員（資料表 `custom_acp_harnesses`，schema 版本 88） |
+| `POST /api/custom-acp/probe` | `{ name?, bin, args?, authMode? }` → `{ probeId, report }`：執行離線自動 ACP 相容性與 OS 沙箱探測，並核發與 `(bin, args, authMode)` 綁定的短期伺服器驗證權杖 `probeId` |
+| `POST /api/custom-acp` | `{ id?, name, bin, args, authMode, defaultModel?, defaultEffort?, probeId?, acknowledgeWarnings? }` → `{ harness, harnesses }`（201）：依伺服器驗證結果執行 `canAdmitCustomAcp()`（不符合必要條件回 422、未確認警告回 409） |
+| `PUT /api/custom-acp/:id` | `{ name?, bin?, args?, authMode?, defaultModel?, defaultEffort?, probeId?, acknowledgeWarnings? }` → `{ harness, harnesses }`：更新自訂 ACP 成員（凡變更 `bin`/`args`/`authMode` 或提供 `probeId` 均重新走伺服器驗證閘門；團隊工作中回 409） |
+| `DELETE /api/custom-acp/:id` | → `{ harnesses }`：移除自訂 ACP 成員與其隔離工作資料夾（團隊工作中回 409） |
 | `POST /api/settings/providers/:provider/accounts` | `{ label }` → `{ id, settings: SettingsView }`：替 CLI 新增一個帳號，尚未登入也沒有金鑰（`label`：最多 40 個字、單行；可以是空的）；新的 Grok 帳號會複製一份預設帳號的資料夾信任。達到帳號上限（`RELAY_MAX_ACCOUNTS`，否則 10 個，含預設帳號）時回 409；開源 agent 沒有登入，也就沒有其他帳號，回 400 |
 | `PUT /api/settings/providers/:provider/accounts/:account` | `{ label?, apiKey?, defaultModel?, defaultEffort?, defaultLimits?, nativeOff?, nativeItems?, nativeOn? }` → `SettingsView`：重新命名帳號（`default` 表示預設帳號）、設定它的金鑰（`null` 表示移除；Codex 的金鑰會用 `codex login --with-api-key` 讓那個帳號登入，不會保存），或修改 Harness Relay 執行它的方式：預設模型與推理強度（空字串＝交給 CLI 在它家目錄裡的設定）；`defaultLimits`（`AgentLimits | null`：`AGENT_LIMITS` 支援的 CLI 帳號預設單輪／session 上限，成員未個別覆寫時沿用；超出範圍回 400，`null` 清除）；`nativeOff`：以這個帳號執行時整類不載入的 CLI 自己的項目，完整清單，可為 `skills`、`mcp`、`tools`、`instructions`、`memory`、`hooks`、`agents`、`plugins` 與 `subagents`（它整個 subagent 功能；CLI 不能關掉的項目會被丟掉）；`nativeItems`：逐項不載入的全部項目，`{ <種類>: [id…] }`，種類為 `skills`、`mcp`、`mcpTools`、`tools`、`instructions`、`hooks`、`agents`、`plugins`，id 來自 `NativeSetup`，每種最多 2,000 個（CLI 不能單獨略過的種類會被丟掉）；`nativeOn`：執行時打開的項目，完整清單，可為 `workflows` 與 `ultracode`（`NATIVE_ON_SUPPORT`；ultracode 需要 workflows；其他會被丟掉）。`SettingsView.providers[].accounts` 的每個帳號都帶有這些執行設定。CLI 沒有這個帳號時回 404 |
 | `DELETE /api/settings/providers/:provider/accounts/:account` | → `SettingsView`：先忘掉帳號與它的金鑰（之後指定它的 agent 與首席 agent 都用預設帳號），再讓它登出（在 15 秒內盡量讓 CLI 登出）並刪除它的資料夾。`default` 回 400，有對話正在執行時回 409 |

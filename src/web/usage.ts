@@ -1,4 +1,4 @@
-import { PROVIDER_LABEL, type AccountUsage, type Lang, type UsageLimit, type UsagePayer } from '../shared/types';
+import { providerLabel, type AccountUsage, type Lang, type UsageLimit, type UsagePayer } from '../shared/types';
 import type { Messages } from './locales/zh-TW';
 
 /*
@@ -86,6 +86,6 @@ export function usageNoneText(u: Pick<AccountUsage, 'provider' | 'none' | 'limit
 /** What went wrong asking the CLI: its own words, else Harness Relay's (`problem`) in the UI's language; empty when nothing did. */
 export function usageProblemText(u: Pick<AccountUsage, 'provider' | 'error' | 'problem'>, t: Messages): string {
   if (u.error) return u.error;
-  if (u.problem === 'cliMissing' || u.problem === 'cliTooOld') return t.usage.problem[u.problem](PROVIDER_LABEL[u.provider]);
+  if (u.problem === 'cliMissing' || u.problem === 'cliTooOld') return t.usage.problem[u.problem](providerLabel(u.provider));
   return u.problem ? t.usage.problem[u.problem] : '';
 }

@@ -284,6 +284,7 @@
                   </details>
                 </li>
                 <li><a href="#subagents">Subagent 與 workflow</a></li>
+                <li><a href="#custom-acp">自訂 ACP 成員</a></li>
               </ol>
             </details>
           </li>
@@ -587,6 +588,25 @@
               />
               <figcaption>這些開關只在 Harness Relay 啟動它時生效，不會修改成員自己的設定。</figcaption>
             </figure>
+          </section>
+
+          <section id="custom-acp" aria-labelledby="custom-acp-title">
+            <h2 id="custom-acp-title">自訂 ACP 成員</h2>
+            <p>
+              在<b>設定 → 成員 → 自訂 ACP 成員</b>，你可以把任何支援 Agent Client Protocol（ACP）stdio 的程式接進團隊。選擇它要使用自己的登入與模型，或是使用 Harness Relay 的<b>模型連線</b>，再按<b>執行自動檢查</b>。
+            </p>
+            <p>Harness Relay 會在新增前自動檢查這個程式：</p>
+            <ul>
+              <li>
+                <b>阻擋新增（不符合必要 ACP 條件）：</b>若找不到或無法直接啟動執行檔、沒有在 stdin/stdout 上使用純淨的 JSON-RPC 2.0、<code>initialize</code> 或 <code>session/new</code> 失敗，或在 Harness Relay 拒絕主機端 <code>fs/*</code>／<code>terminal/*</code> 回呼後崩潰，系統將不允許新增。設定頁會逐項列出失敗原因、具體修改建議，並提供<b>一鍵寄信通知我們</b>按鈕（不含 API 金鑰或本機檔案）。
+              </li>
+              <li>
+                <b>警告但仍可新增（符合 ACP，但與現有安全或設計不同）：</b>若程式通過必要 ACP 檢查，但在安全或設計上與 Harness Relay 的規範不同——例如無法在 OS 沙箱內啟動、未宣告權限模式、使用自有環境憑證、未宣告工作階段延續或模型選擇，或關閉 stdin 後未正常結束——設定頁會列出每項差異與原因。確認了解後仍可將成員加入團隊。
+              </li>
+            </ul>
+            <p>
+              在完全存取以外的權限下，自訂 ACP 成員一律受 Harness Relay 自己的 OS 沙箱保護（無法啟動時直接拒絕執行），且永遠不會取得主機端 <code>fs/*</code>／<code>terminal/*</code> 存取或永久的 <code>allow_always</code> 規則。
+            </p>
           </section>
         </details>
 

@@ -266,6 +266,16 @@ Harness Relay 會把啟動它的環境（shell 裡 export 的變數、codespace 
 <a id="開源-agent-與自定義模型"></a>
 <a id="開源-agent-的-api-key-與端點"></a>
 
+### 自訂 ACP 成員
+
+在 **設定 → 成員 → 自訂 ACP 成員**，你可以把任何支援 [Agent Client Protocol（ACP）](https://agentclientprotocol.com) stdio 的自訂 CLI 接進團隊（`acp:<slug>`）。
+
+1. 填寫 **顯示名稱**、**執行檔名稱或路徑**（直接啟動，不透過 Shell）、進入 ACP stdio 模式的 **啟動參數**（例如 `acp` 或 `--acp`），並選擇 **憑證與模型來源**：沿用該程式自己的登入與環境，或使用 Harness Relay 的 **模型連線**（每次執行只帶所選端點金鑰並隔離家目錄）。
+2. 按 **執行自動檢查**。Harness Relay 會自動執行離線、不消耗 token 的握手檢查（`initialize`、`session/new`、關閉 stdin 退出）以及在 macOS/Linux 上的唯讀 OS 沙箱測試：
+   - **阻擋新增（不符合必要 ACP 條件）：** 若找不到或無法直接啟動執行檔、stdin/stdout 上沒有使用純淨的 JSON-RPC 2.0、`initialize` 或 `session/new` 失敗，或在 Harness Relay 拒絕主機端 `fs/*`／`terminal/*` 回呼後崩潰，將不允許新增。畫面會列出每項失敗原因、具體修改建議，並提供 **一鍵寄信通知我們**（附 Gmail 與複製內容選項，不含金鑰或本機檔案）。
+   - **警告但仍可新增（符合 ACP，但與安全或設計規範不同）：** 若通過必要 ACP 條件，但有與 Harness Relay 安全或設計不同的地方（無法在 OS 沙箱啟動、未宣告權限模式、使用自有環境憑證、曾嘗試呼叫主機 `fs/*`／`terminal/*`、未支援工作階段延續／選模型／HTTP MCP／圖片輸入，或關閉 stdin 後未正常結束），畫面會逐項列出差異並說明原因；確認了解後仍可新增並加入團隊使用。
+3. 在完全存取以外的權限下，自訂 ACP 成員一律受 Harness Relay 自己的 OS 沙箱保護（無法啟動時直接拒絕），且只會收到 `allow_once`／`reject_once` 權限回覆，絕不套用永久規則。
+
 ### 模型連線
 
 OpenCode、Goose、Cline、OpenHands 與 Pi 使用你在 **設定 → 成員 → 模型連線** 設定的模型來源執行，從不使用它們自己的登入。Claude 訂閱帳號與 Grok 的登入不能用在這些 CLI（Anthropic 不允許在第三方 agent 中使用它的訂閱）：請給它們 API key 或你自己的端點。Claude Code 與 Grok 本身的模型照常使用它們的登入。

@@ -7,7 +7,7 @@ import {
   HOOK_PROVIDERS,
   INTERACTIVE_LIMITS,
   LEAD_SKILL_AGENT_ID,
-  PROVIDER_LABEL,
+  providerLabel,
   TEAM_WORKTREE,
   TRACKING_LIMITS,
   isInlineImage,
@@ -1033,10 +1033,10 @@ export function buildBriefing(
     .map((a) => {
       const mPerm = effectiveMemberPermission(settings.permission, a.permission);
       const cap = mPerm !== settings.permission ? `, ${mPerm}` : '';
-      return `- @${a.name} (${PROVIDER_LABEL[a.provider]}${cap})${a.id === agent.id ? ' — this is you' : ''}: ${roleSummary(a.role)}`;
+      return `- @${a.name} (${providerLabel(a.provider)}${cap})${a.id === agent.id ? ' — this is you' : ''}: ${roleSummary(a.role)}`;
     })
     .join('\n');
-  const leadLine = `- ${agent.name} (${PROVIDER_LABEL[agent.provider]}) — this is you: ${roleSummary(agent.role)}`;
+  const leadLine = `- ${agent.name} (${providerLabel(agent.provider)}) — this is you: ${roleSummary(agent.role)}`;
   const team = isLead ? [leadLine, members].filter(Boolean).join('\n') : members;
   const who = isLead
     ? `You are ${agent.name}, the lead member in "Harness Relay"`
@@ -1378,7 +1378,7 @@ export function renderMessage(conv: Conversation, m: ChatMessage): string {
         : '';
     return `<message from="user"${via}${skill}>\n${[forwardText(m), uiResponse, attachmentList(conv, m), event].filter(Boolean).join('\n\n')}\n</message>`;
   }
-  const via = m.provider ? ` via="${PROVIDER_LABEL[m.provider]}"` : '';
+  const via = m.provider ? ` via="${providerLabel(m.provider)}"` : '';
   const status = m.status === 'error' ? ' status="failed"' : m.status === 'aborted' ? ' status="stopped"' : '';
   // A [PASS] still reports the files its turn changed, and what it saved or did in its task group.
   const body = m.passed ? PASS_TOKEN + changeLog(m) + memorySaved(savedNotes(m)) + taskDone(m) : forwardText(m);

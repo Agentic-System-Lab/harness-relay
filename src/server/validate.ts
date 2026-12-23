@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, parse, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { validateCustomAcpInput } from '../shared/customAcp';
 import { recommendedToolById } from '../shared/recommendedTools';
 import { reservedMcpName } from './gateway';
 import { roundUsd } from '../shared/budget';
@@ -35,7 +36,16 @@ import {
   NATIVE_ON_PARTS,
   NATIVE_PARTS,
   PERMISSION_ORDER,
+  CUSTOM_ACP_LIMITS,
   PROVIDERS,
+  isBuiltinProvider,
+  isCustomAcpProvider,
+  providerLabel,
+  type BuiltinProvider,
+  type CustomAcpAuthMode,
+  type CustomAcpCreateRequest,
+  type CustomAcpProbeRequest,
+  type CustomAcpUpdateRequest,
   SCHEDULE_KINDS,
   SCHEDULE_LIMITS,
   WATCH_LIMITS,
@@ -315,7 +325,9 @@ function validAccount(input: unknown): { account?: string } {
 /** The lead agent (auto team) from a settings update. */
 export function validateLead(input: unknown): LeadAgentSettings {
   const l = (input ?? {}) as Partial<Record<keyof LeadAgentSettings, unknown>>;
-  if (!PROVIDERS.includes(l.provider as Provider)) bad(t().unknownProvider(String(l.provider)));
+  if (typeof l.provider !== 'string' || (!isBuiltinProvider(l.provider) && !isCustomAcpProvider(l.provider))) {
+    bad(t().unknownProvider(String(l.provider)));
+  }
   const provider = l.provider as Provider;
   let native: LeadNativeConfig | undefined;
   if (l.native !== undefined && l.native !== null) {
@@ -470,7 +482,7 @@ export function validateAccountUpdate(input: unknown, provider: Provider): Provi
     } else if (typeof u.defaultLimits !== 'object' || Array.isArray(u.defaultLimits)) {
       bad(t().invalidField('defaultLimits'));
     } else {
-      const { limits } = validAgentLimits(provider, u.defaultLimits, PROVIDER_LABEL[provider]);
+      const { limits } = validAgentLimits(provider, u.defaultLimits, providerLabel(provider));
       out.defaultLimits = limits ?? null;
     }
   }
@@ -570,7 +582,9 @@ export function validateAgents(input: unknown, max = CONFIG.maxTeamAgents): Agen
     if (name.toLowerCase() === 'user' || name.toLowerCase() === 'system') bad(t().reservedName(name));
     if (names.has(name.toLowerCase())) bad(t().duplicateName(name));
     names.add(name.toLowerCase());
-    if (!PROVIDERS.includes(a.provider as never)) bad(t().badProvider(name));
+    if (typeof a.provider !== 'string' || (!isBuiltinProvider(a.provider) && !isCustomAcpProvider(a.provider))) {
+      bad(t().badProvider(name));
+    }
     let id = String(a.id ?? '').trim();
     // The id built-in skills run the lead member as (`LEAD_SKILL_AGENT_ID`) is never a member's: its runs take the lead's config.
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || ids.has(id) || id === LEAD_SKILL_AGENT_ID) id = randomUUID();
@@ -622,9 +636,9 @@ const TOOL_KEY_RE = new RegExp(
 );
 
 /** The CLIs a library item is on for by default; absent = all of them. */
-function validProviders(input: unknown, field: string): Provider[] {
+function validProviders(input: unknown, field: string): BuiltinProvider[] {
   if (input === undefined || input === null) return [...PROVIDERS];
-  if (!Array.isArray(input) || input.some((p) => !PROVIDERS.includes(p as Provider))) bad(t().invalidField(field));
+  if (!Array.isArray(input) || input.some((p) => typeof p !== 'string' || !isBuiltinProvider(p))) bad(t().invalidField(field));
   return PROVIDERS.filter((p) => input.includes(p));
 }
 
@@ -1631,4 +1645,94 @@ export function validateCalendarAccount(input: unknown, own: readonly string[] =
     ...(address ? { address } : {}),
     ...(password !== undefined ? { password } : {}),
   };
+}
+
+function customAcpErrorMessage(code: NonNullable<ReturnType<typeof validateCustomAcpInput>>): string {
+  const m = t().customAcp.invalidInput;
+  if (code === 'nameTooLong') return m.nameTooLong(CUSTOM_ACP_LIMITS.maxNameLength);
+  if (code === 'binTooLong') return m.binTooLong(CUSTOM_ACP_LIMITS.maxBinLength);
+  if (code === 'tooManyArgs') return m.tooManyArgs(CUSTOM_ACP_LIMITS.maxArgs);
+  return m[code];
+}
+
+function parseCustomAcpArgs(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw)) bad(t().customAcp.invalidInput.argInvalid);
+  return raw.map((x) => {
+    if (typeof x !== 'string') bad(t().customAcp.invalidInput.argInvalid);
+    return x;
+  });
+}
+
+function parseCustomAcpAuthMode(raw: unknown): CustomAcpAuthMode {
+  if (raw === undefined || raw === null || raw === 'own') return 'own';
+  if (raw === 'backend') return 'backend';
+  bad(t().invalidField('authMode'));
+}
+
+export function validateCustomAcpProbe(
+  input: unknown,
+): Required<Pick<CustomAcpProbeRequest, 'bin' | 'args' | 'authMode'>> & { name?: string } {
+  const b = (input ?? {}) as Record<string, unknown>;
+  const bin = typeof b.bin === 'string' ? b.bin.trim() : '';
+  const args = parseCustomAcpArgs(b.args);
+  const authMode = parseCustomAcpAuthMode(b.authMode);
+  const name = typeof b.name === 'string' ? b.name.trim() : undefined;
+  const err = validateCustomAcpInput({ name, bin, args, requireName: false });
+  if (err) bad(customAcpErrorMessage(err));
+  return { ...(name ? { name } : {}), bin, args, authMode };
+}
+
+export function validateCustomAcpCreate(input: unknown): CustomAcpCreateRequest {
+  const b = (input ?? {}) as Record<string, unknown>;
+  const name = typeof b.name === 'string' ? b.name.trim() : '';
+  const bin = typeof b.bin === 'string' ? b.bin.trim() : '';
+  const args = parseCustomAcpArgs(b.args);
+  const authMode = parseCustomAcpAuthMode(b.authMode);
+  const err = validateCustomAcpInput({ name, bin, args, requireName: true });
+  if (err) bad(customAcpErrorMessage(err));
+  const id = typeof b.id === 'string' && b.id.trim() ? b.id.trim().toLowerCase() : undefined;
+  const probeId = typeof b.probeId === 'string' && b.probeId.trim() ? b.probeId.trim() : undefined;
+  const defaultModel = optionalString(b.defaultModel, 'defaultModel');
+  const defaultEffort = optionalString(b.defaultEffort, 'defaultEffort');
+  return {
+    ...(id ? { id } : {}),
+    name,
+    bin,
+    args,
+    authMode,
+    ...(defaultModel ? { defaultModel } : {}),
+    ...(defaultEffort ? { defaultEffort } : {}),
+    ...(probeId ? { probeId } : {}),
+    acknowledgeWarnings: b.acknowledgeWarnings === true,
+  };
+}
+
+export function validateCustomAcpUpdate(input: unknown): CustomAcpUpdateRequest {
+  const b = (input ?? {}) as Record<string, unknown>;
+  const out: CustomAcpUpdateRequest = {};
+  if (b.name !== undefined) {
+    const name = typeof b.name === 'string' ? b.name.trim() : '';
+    if (!name) bad(t().customAcp.invalidInput.needName);
+    if (name.length > CUSTOM_ACP_LIMITS.maxNameLength) bad(t().customAcp.invalidInput.nameTooLong(CUSTOM_ACP_LIMITS.maxNameLength));
+    out.name = name;
+  }
+  if (b.bin !== undefined) {
+    const bin = typeof b.bin === 'string' ? b.bin.trim() : '';
+    const err = validateCustomAcpInput({ bin, args: [], requireName: false });
+    if (err) bad(customAcpErrorMessage(err));
+    out.bin = bin;
+  }
+  if (b.args !== undefined) {
+    const args = parseCustomAcpArgs(b.args);
+    const err = validateCustomAcpInput({ bin: 'x', args, requireName: false });
+    if (err) bad(customAcpErrorMessage(err));
+    out.args = args;
+  }
+  if (b.authMode !== undefined) out.authMode = parseCustomAcpAuthMode(b.authMode);
+  if (b.defaultModel !== undefined) out.defaultModel = optionalString(b.defaultModel, 'defaultModel') ?? '';
+  if (b.defaultEffort !== undefined) out.defaultEffort = optionalString(b.defaultEffort, 'defaultEffort') ?? '';
+  if (typeof b.probeId === 'string' && b.probeId.trim()) out.probeId = b.probeId.trim();
+  if (b.acknowledgeWarnings === true) out.acknowledgeWarnings = true;
+  return out;
 }

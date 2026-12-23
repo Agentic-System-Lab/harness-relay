@@ -8,7 +8,7 @@
  * Imported only once `isolate()` made the scratch environment this process's own.
  */
 import { readFileSync } from 'node:fs';
-import type { Provider } from '../../src/shared/types';
+import type { BuiltinProvider as Provider } from '../../src/shared/types';
 import { envKeysOf, keptByOpenAgents, piEnvKeysFile } from './envKeys';
 import type { CliScratch } from './scratch';
 import { flagsOf, memoryRecorder, pathsOf, shapeOf, type Shape, type Spawned } from './shape';

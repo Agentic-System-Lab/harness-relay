@@ -1,19 +1,26 @@
 import {
   PROVIDERS,
   PROVIDER_LABEL,
+  customAcpSlug,
+  isBuiltinProvider,
+  isCustomAcpProvider,
   isEndpointCli,
   isOpenProvider,
   keyOnlyAccount,
   type AccountStatus,
   type AccountUsage,
+  type BuiltinProvider,
+  type CustomAcpHarnessView,
   type LoginMethod,
   type LoginSessionView,
   type LoginState,
+  type ModelOption,
   type Provider,
   type ProviderAuth,
   type ProviderModels,
   type ProviderStatus,
 } from '../shared/types';
+import { findOnPath } from './executable';
 import { tooOldFor } from '../shared/cliVersions';
 import {
   antigravityHasKey,
@@ -258,8 +265,8 @@ export class ProviderService {
     const env = this.settings.env(p, id);
     // An account that signs in with its key only has no plan without one (`keyOnlyAccount`); asking
     // its CLI would answer for the default account's sign-in.
-    if (isOpenProvider(p) || (keyOnlyAccount(p, id) && !CREDENTIAL_ENV[p].some((k) => env[k]))) {
-      return { ...base, limits: [], none: isOpenProvider(p) ? 'notReported' : 'signedOut', checkedAt: Date.now() };
+    if (!isBuiltinProvider(p) || isOpenProvider(p) || (keyOnlyAccount(p, id) && !CREDENTIAL_ENV[p].some((k) => env[k]))) {
+      return { ...base, limits: [], none: !isBuiltinProvider(p) || isOpenProvider(p) ? 'notReported' : 'signedOut', checkedAt: Date.now() };
     }
     try {
       return { ...base, ...(await this.ask(p, this.settings.bin(p), env, signal)), checkedAt: Date.now() };
@@ -279,6 +286,11 @@ export class ProviderService {
    * that account's own defaults in Harness Relay layered over the CLI's in its home.
    */
   async models(p: Provider, refresh = false, account = ''): Promise<ProviderModels> {
+    if (isCustomAcpProvider(p)) {
+      const h = this.settings.customAcp.get(customAcpSlug(p));
+      if (!h) return { provider: p, models: [], efforts: [], source: 'builtin' };
+      return this.customAcpModels(h);
+    }
     const id = this.settings.resolveAccount(p, account);
     let entry = this.modelCache.get(slot(p, id));
     if (refresh || !entry || Date.now() - entry.at > 10 * 60_000) {
@@ -298,12 +310,37 @@ export class ProviderService {
     };
   }
 
-  /** Every account of every CLI, each CLI's default account first (`catalogFor` picks one out). */
+  private customAcpModels(h: CustomAcpHarnessView): ProviderModels {
+    const caps = h.probe.capabilities;
+    const models: ModelOption[] = [...caps.models];
+    if (h.authMode === 'backend') {
+      const endpoints = this.settings.backends.view().endpoints;
+      for (const ep of endpoints) {
+        for (const m of ep.models) {
+          const id = `${ep.id}/${m}`;
+          if (!models.some((x) => x.id === id)) models.push({ id, label: `${ep.name} / ${m}`, endpoint: ep.id });
+        }
+      }
+    }
+    return {
+      provider: h.provider,
+      models,
+      efforts: [...caps.efforts],
+      ...(caps.defaultModel ? { cliDefaultModel: caps.defaultModel } : {}),
+      ...(caps.defaultEffort ? { cliDefaultEffort: caps.defaultEffort } : {}),
+      defaultModel: h.defaultModel || caps.defaultModel,
+      defaultEffort: h.defaultEffort || caps.defaultEffort,
+      source: 'cli',
+    };
+  }
+
+  /** Every account of every CLI, each CLI's default account first (`catalogFor` picks one out), plus custom ACP harnesses. */
   async modelsAll(refresh = false): Promise<ProviderModels[]> {
-    const all = await Promise.all(
+    const builtin = await Promise.all(
       PROVIDERS.map((p) => Promise.all(['', ...this.settings.accountIds(p)].map((id) => this.models(p, refresh, id)))),
     );
-    return all.flat();
+    const custom = this.settings.customAcp.list().map((h) => this.customAcpModels(h));
+    return [...builtin.flat(), ...custom];
   }
 
   status(p: Provider, refresh = false): Promise<ProviderStatus> {
@@ -333,7 +370,49 @@ export class ProviderService {
     return entry.status;
   }
 
+  private customAcpStatus(h: CustomAcpHarnessView): ProviderStatus {
+    const checkedAt = (this.lastCheckedAt = Math.max(Date.now(), this.lastCheckedAt + 1));
+    const bin = h.bin;
+    const isPathLike = bin.includes('/') || bin.includes('\\');
+    const found = isPathLike ? true : Boolean(findOnPath(bin, this.settings.env(h.provider), this.here.platform));
+    let auth: ProviderAuth;
+    if (h.authMode === 'backend') {
+      const configured = this.settings.backends.configured();
+      const view = this.settings.backends.view();
+      auth = configured.length
+        ? { loggedIn: true, detail: t().openBackendsReady(configured.map((id) => backendLabel(view, id)).join(', ')) }
+        : { loggedIn: false, detail: t().customAcp.noAuthBackend(h.name) };
+    } else {
+      auth = { loggedIn: true, detail: h.probe.capabilities.agentName || h.name };
+    }
+    return {
+      provider: h.provider,
+      installed: found,
+      bin: h.bin,
+      ...(h.probe.capabilities.agentVersion ? { version: h.probe.capabilities.agentVersion } : {}),
+      auth,
+      usingStoredApiKey: false,
+      accounts: [{ id: '', label: h.name, auth, usingStoredApiKey: false }],
+      checkedAt,
+      customAcp: h,
+    };
+  }
+
   private async checkStatus(p: Provider): Promise<ProviderStatus> {
+    if (isCustomAcpProvider(p)) {
+      const h = this.settings.customAcp.get(customAcpSlug(p));
+      if (h) return this.customAcpStatus(h);
+      const auth: ProviderAuth = { loggedIn: false };
+      return {
+        provider: p,
+        installed: false,
+        bin: '',
+        auth,
+        usingStoredApiKey: false,
+        accounts: [{ id: '', label: '', auth, usingStoredApiKey: false }],
+        checkedAt: Date.now(),
+      };
+    }
     const checkedAt = (this.lastCheckedAt = Math.max(Date.now(), this.lastCheckedAt + 1));
     const bin = this.settings.bin(p);
     const env = this.settings.env(p);
@@ -423,7 +502,9 @@ export class ProviderService {
   }
 
   async statusAll(refresh = false): Promise<ProviderStatus[]> {
-    const list = await Promise.all(PROVIDERS.map((p) => this.status(p, refresh)));
+    const builtin = await Promise.all(PROVIDERS.map((p) => this.status(p, refresh)));
+    const custom = this.settings.customAcp.list().map((h) => this.customAcpStatus(h));
+    const list = [...builtin, ...custom];
     if (!this.settings.leadChosen) {
       const refused = await this.refusedBelowFullAccess(list);
       this.settings.adoptFirstLead(list, (p) => !refused.has(p));
@@ -432,10 +513,9 @@ export class ProviderService {
   }
 
   /**
-   * The ready open agents whose runs below full access are refused on this computer
-   * (`belowFullAccessRefusal()`, as `startOpenProcess()` refuses them): the lead member's runs are all
-   * read-only, so none of them is adopted as the lead, and `plannerContext()` leaves them out below
-   * full access. One whose check fails counts as refused.
+   * The ready open agents (and custom ACP harnesses) whose runs below full access are refused on this
+   * computer (`belowFullAccessRefusal()`): the lead member's runs are all read-only, so none of them is
+   * adopted as the lead, and `plannerContext()` leaves them out below full access.
    */
   async refusedBelowFullAccess(list?: readonly ProviderStatus[]): Promise<Set<Provider>> {
     const statuses = list ?? (await this.statusAll());
@@ -452,13 +532,20 @@ export class ProviderService {
         }).catch((err: unknown) => String(err)),
       ),
     );
-    return new Set(ready.filter((_, i) => refusals[i]));
+    const out = new Set<Provider>(ready.filter((_, i) => refusals[i]));
+    for (const s of statuses) {
+      if (isCustomAcpProvider(s.provider) && s.customAcp) {
+        if (this.here.platform === 'win32' || !s.customAcp.probe.capabilities.sandboxOk) out.add(s.provider);
+      }
+    }
+    return out;
   }
 
   // -------------------------------------------------------------------------
   // Login / logout
 
   loginMethods(p: Provider): LoginMethod[] {
+    if (!isBuiltinProvider(p)) return [];
     return LOGIN_METHODS[p].map(({ id, key }) => {
       const [label, description] = t().login[key]!;
       return { id, label, description };
@@ -478,6 +565,7 @@ export class ProviderService {
 
   /** Signs an account in (empty `account`: the default one), with the CLI's own flow, in its home. */
   startLogin(p: Provider, methodId?: string, account = ''): LoginSessionView {
+    if (!isBuiltinProvider(p)) throw new HttpError(400, t().openNoLogin(p));
     // Its sign-in would replace the default account's (see `keyOnlyAccount`).
     if (keyOnlyAccount(p, this.settings.resolveAccount(p, account))) throw new KeyOnlyAccountError(p);
     const method = LOGIN_METHODS[p].find((m) => m.id === methodId) ?? LOGIN_METHODS[p][0];
@@ -534,7 +622,8 @@ export class ProviderService {
   }
 
   async logout(p: Provider, account = '', timeoutMs = 30_000): Promise<string> {
-    if (!LOGIN_METHODS[p].length) throw new HttpError(400, t().openNoLogin(PROVIDER_LABEL[p]));
+    if (!isBuiltinProvider(p) || !LOGIN_METHODS[p].length)
+      throw new HttpError(400, t().openNoLogin(isBuiltinProvider(p) ? PROVIDER_LABEL[p] : p));
     const env = this.settings.env(p, account);
     return this.logoutIn(p, env, timeoutMs, keyOnlyAccount(p, this.settings.resolveAccount(p, account)));
   }
@@ -544,6 +633,7 @@ export class ProviderService {
    * account's id names the default account).
    */
   async logoutIn(p: Provider, env: NodeJS.ProcessEnv, timeoutMs = 30_000, keyOnly = false): Promise<string> {
+    if (!isBuiltinProvider(p)) throw new HttpError(400, t().openNoLogin(p));
     // An Antigravity or Muse account that signs in with its key only has no sign-in of its own to drop.
     if ((p === 'antigravity' || p === 'muse') && keyOnly) {
       this.invalidate(p);
@@ -592,7 +682,10 @@ export class ProviderService {
  * `key` names the method's label and description in the server messages (i18n.ts); `env` is added to
  * the CLI's environment for the sign-in.
  */
-const LOGIN_METHODS: Record<Provider, { id: string; key: string; args: string[]; env?: Record<string, string>; failsWith?: RegExp }[]> = {
+const LOGIN_METHODS: Record<
+  BuiltinProvider,
+  { id: string; key: string; args: string[]; env?: Record<string, string>; failsWith?: RegExp }[]
+> = {
   claude: [
     {
       id: 'claudeai',

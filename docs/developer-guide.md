@@ -20,7 +20,7 @@ How the code is organized, how to run and test it, and how to extend it. Read [A
 ```text
 LAWS.bend                  formal Bend 2 invariant claims across all Harness Relay subsystems
 PROOF.bend                 mechanical Bend 2 proofs for every law in LAWS.bend (no @unsafe, no ?TODO)
-bend/                      modular Bend 2 models (permissions, projects, orchestrator, checks, security, automations, features, generative_ui, focus, durable, budget_auth, ollama, role_guides, install_lifecycle)
+bend/                      modular Bend 2 models (permissions, projects, orchestrator, checks, security, automations, features, generative_ui, focus, durable, budget_auth, ollama, role_guides, install_lifecycle, custom_acp)
 scripts/bend-check.ts      runs `bend PROOF.bend` (ALL PROOFS CHECK) and compiles every `bend/*.bend` module to `.mjs`
 src/
   shared/types.ts          types shared by server and client (+ PROVIDERS, effortsFor…)
@@ -62,6 +62,7 @@ src/
   shared/diff.ts           the note that ends a diff the server cut short (written by the server, told apart by the diff dialog)
   shared/fileNames.ts      the names the Files panel gives a new or uploaded file, checked alike by the server and the page
   shared/cliVersions.ts    the version of each agent CLI Harness Relay was last checked with: one place, for Settings' installs of the open agents, the user guide and scripts/cli-check.ts
+  shared/customAcp.ts      custom ACP harness verdict, server-verified admission gate, fail-closed sandbox, host-callback refusal and once-only permission rules (proved in bend/custom_acp.bend)
   shared/conversationTitle.ts  the short name a chat or an automation takes from its question (titleFrom), and that question's first line shown again as its heading (server and UI)
   shared/followUp.ts       which replies a follow-up can go to: the latest exchange's, never one copied into a new topic (server and UI)
   shared/sideFollowUp.ts   isolated side follow-ups (whole-reply or selected text): read-only/deny permission clamp, start gate, main-chat isolation, share-range filter, thread matching (server and UI)
@@ -166,7 +167,10 @@ src/
                            the ACP open agents, one file each: their `AcpAgentSpec` and `OpenAgentDefinition`
       pi.ts                Pi over its JSONL RPC (`pi --mode rpc`)
       piGate.js            Pi's gate extension (loaded by Pi below full access): asks before each tool call over the RPC
-      index.ts             runner registry, and `openAgents`; every runner keeps each session id its CLI reports for one of Harness Relay's runs (`sessionLog`, set to `Store.recordCliSession`), for suggestions to leave out
+      customAcp.ts         user-connected custom ACP harnesses (`acp:<slug>`): isolated per-member state, Harness Relay's own OS sandbox below full access (fail-closed), refused host fs/terminal callbacks, once-only permissions
+      index.ts             runner registry (`runnerFor`), and `openAgents`; every runner keeps each session id its CLI reports for one of Harness Relay's runs (`sessionLog`, set to `Store.recordCliSession`), for suggestions to leave out
+    customAcpStore.ts      SQLite CRUD for custom ACP harnesses (`custom_acp_harnesses`, schema 88) and short-lived server-verified probe cache bound to `(bin, args, authMode)`
+    customAcpProbe.ts      automated offline zero-token ACP compatibility probe (`initialize`, `session/new`, stdout cleanliness, host callback refusal, OS sandbox dry-run, capability discovery)
     process.ts             spawn/kill helpers (process groups, line streaming, raw-byte capture, timeouts), runSync() for a quick probe the server waits for, converse() and converseFramed() for a short JSON-RPC exchange (JSON lines, or LSP's Content-Length frames: FrameDecoder)
     winLaunch.ts           on Windows, what to start for a CLI that is a .cmd (npm's shims and Muse Code's launcher)
     executable.ts          looking for a program on the PATH (findOnPath, searchDirs), leaving out WSL's Windows drives
@@ -274,6 +278,7 @@ src/
     handover.ts            a browser hand-over's pure logic (HandoverCard): coordinates and keys for the screencast, a page's host
     computer.ts            the computer panel's pure logic (ComputerPanel): what a key becomes, a click, a double click or a drag, the wheel's lines, the input merged, the stream's events, where Cua's viewer can open
     backends.ts            Settings → Members → Model connections: the endpoint form's pure logic (an id from the name, selected or manually entered model IDs, each model's context window and output limit as typed, its problems, and whether a chosen endpoint model shows the ignored-context-window note)
+    customAcp.ts           Settings → Members → Custom ACP harnesses: command-arg parsing, draft fingerprinting, check grouping, and one-click email report builder with path scrubbing (reusing `report.ts`)
     labs.ts                Settings → Advanced → Labs: its pure logic (the model connections a sub-model can be on, the CLI accounts it can be asked through and their models, the model box's suggestions, what Save sends or why it cannot, whether there is something to save)
     memberLimits.ts        a member's own limit in the team editor: which CLIs have one, its unit and bounds, what is typed read
     budget.ts              soft budget form drafts, validation and badge formatting (`components/BudgetFields.tsx`: `BudgetFields`, `BudgetBadge`)
@@ -337,6 +342,7 @@ src/
                            CliInstall (a CLI's install and removal on its card in Settings),
                            SandboxSetup (Settings → Advanced → Sandboxes), SandboxSetupDialog (New chat's dialog),
                            BackendsSettings (Settings → Members → Model connections),
+                           CustomAcpSettings (Settings → Members → Custom ACP harnesses: automated probe, blockers/warnings display, one-click email report, connected list),
                            SessionsSettings (Settings → Advanced → Members' work history),
                            SharesSettings (Settings → Advanced → Shared conversations), ShareDialog (copy or share a conversation),
                            SignIn (the sign-in page), BrowsersSettings (signed-in sessions), HomeScreenGuide and PhonePairing (Settings → Notifications → Open on another device),
@@ -887,6 +893,11 @@ Every request but `GET /api/auth`, `POST /api/auth/login`, `POST /api/oauth/call
 | `POST /api/backends/ollama/models` | `{ model }` → `OllamaStatusView`: acquires the single-flight preparation lock and prepares ONE local Ollama model (pre-flight memory check → pull with live weight-size memory guard → post-pull exact memory check → warm-up `/api/generate` → merges model into the `ollama` endpoint in `ModelBackendStore`, preserving previously connected models). 409 if another preparation/install/uninstall is running; 400 if no runtime, invalid model tag, at `maxModels`, or insufficient memory |
 | `DELETE /api/backends/ollama/models` | `{ model }` → `{ ollama: OllamaStatusView, backends: ModelBackendsView }`: disconnects one connected Ollama model while keeping the rest (deletes the managed endpoint when the last model is removed). 409 if uninstalling or preparing that same model; 404 if not connected |
 | `POST /api/backends/ollama/cancel` | `{}` → `OllamaStatusView`: cancels an in-flight Ollama installation or model preparation and releases the single-flight lock without committing the model |
+| `GET /api/custom-acp` | → `{ harnesses: CustomAcpHarnessView[] }`: lists all user-connected custom ACP harnesses (table `custom_acp_harnesses`, schema version 88) |
+| `POST /api/custom-acp/probe` | `{ name?, bin, args?, authMode? }` → `{ probeId, report }`: runs the offline automated ACP protocol + OS sandbox compatibility probe and issues a short-lived server-verified `probeId` bound to `(bin, args, authMode)` |
+| `POST /api/custom-acp` | `{ id?, name, bin, args, authMode, defaultModel?, defaultEffort?, probeId?, acknowledgeWarnings? }` → `{ harness, harnesses }` (201): enforces `canAdmitCustomAcp()` against a fresh server-verified probe (422 if blocked, 409 if warnings are unacknowledged) |
+| `PUT /api/custom-acp/:id` | `{ name?, bin?, args?, authMode?, defaultModel?, defaultEffort?, probeId?, acknowledgeWarnings? }` → `{ harness, harnesses }`: updates a custom ACP harness (re-enforces server probe gate whenever `bin`, `args`, `authMode`, or `probeId` is supplied; 409 while a team run is active) |
+| `DELETE /api/custom-acp/:id` | → `{ harnesses }`: removes a custom ACP harness and its isolated Harness Relay session home (409 while a team run is active) |
 | `POST /api/settings/providers/:provider/accounts` | `{ label }` → `{ id, settings: SettingsView }`: adds an account to the CLI, signed out and with no key (`label`: at most 40 characters on one line; empty is allowed); a Grok account starts with a copy of the default account's folder trust. 409 at the account limit (`RELAY_MAX_ACCOUNTS`, else 10, the default one included); 400 for an open agent, which has no sign-in, so no other account |
 | `PUT /api/settings/providers/:provider/accounts/:account` | `{ label?, apiKey?, defaultModel?, defaultEffort?, defaultLimits?, nativeOff?, nativeItems?, nativeOn? }` → `SettingsView`: renames the account (`default` = the default one), sets its key (`null` removes it; a Codex key signs that account in with `codex login --with-api-key` and is not kept), or changes how Harness Relay runs it: its default model and effort (empty = the CLI's own, from its home), `defaultLimits` (`AgentLimits | null`: default per-turn/session limit for CLIs in `AGENT_LIMITS`, inherited when a member leaves its own limit unset; 400 when out of bounds, `null` clears), `nativeOff`: the whole list of the CLI's own parts its runs leave out, of `skills`, `mcp`, `tools`, `instructions`, `memory`, `hooks`, `agents`, `plugins` and `subagents` (its whole subagent feature; parts the CLI cannot leave out are dropped); `nativeItems`: all the single items its runs leave out, `{ <kind>: [id…] }` with kinds `skills`, `mcp`, `mcpTools`, `tools`, `instructions`, `hooks`, `agents`, `plugins` and the ids from `NativeSetup`, at most 2,000 per kind (kinds the CLI cannot leave out alone are dropped); `nativeOn`: the whole list of what its runs turn on, of `workflows` and `ultracode` (`NATIVE_ON_SUPPORT`; ultracode only with workflows; the rest dropped). Each account in `SettingsView.providers[].accounts` carries these run settings. 404 for an account the CLI does not have |
 | `DELETE /api/settings/providers/:provider/accounts/:account` | → `SettingsView`: forgets the account and its key (agents that named it, and the lead agent, use the default account from then on), then signs it out (as far as the CLI can in 15 s) and deletes its folder. 400 for `default`, 409 while a conversation runs |

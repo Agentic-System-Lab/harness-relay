@@ -1,5 +1,5 @@
 import {
-  PROVIDER_LABEL,
+  providerLabel,
   SKILL_MENU_LIMITS,
   type Provider,
   type SkillMenu,
@@ -187,7 +187,7 @@ export const pickOfUse = (u: SkillUse): SkillPick => ({
   source: u.source,
   provider: u.provider,
   ...(u.agentId ? { agentId: u.agentId } : {}),
-  who: u.agentName ?? PROVIDER_LABEL[u.provider],
+  who: u.agentName ?? providerLabel(u.provider),
 });
 
 /** What a box sends for a pick: the member's id, or in a chat not made yet or with no team the CLI. */

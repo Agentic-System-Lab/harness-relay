@@ -287,6 +287,7 @@
                   </details>
                 </li>
                 <li><a href="#subagents">Subagents and workflows</a></li>
+                <li><a href="#custom-acp">Custom ACP harnesses</a></li>
               </ol>
             </details>
           </li>
@@ -703,6 +704,37 @@
               />
               <figcaption>The switches apply to Harness Relay's runs only; the member's own settings stay as they are.</figcaption>
             </figure>
+          </section>
+
+          <section id="custom-acp" aria-labelledby="custom-acp-title">
+            <h2 id="custom-acp-title">Custom ACP harnesses</h2>
+            <p>
+              In <b>Settings → Members → Custom ACP harnesses</b>, you can connect any Agent Client Protocol (ACP)
+              stdio program as a team member. Choose whether it uses its own credentials and models or Harness Relay’s
+              <b>Model connections</b>, then click <b>Run compatibility check</b>.
+            </p>
+            <p>Harness Relay automatically checks the program before adding it:</p>
+            <ul>
+              <li>
+                <b>Blocked (not ACP-compatible):</b> if the program cannot be launched directly, does not speak clean
+                JSON-RPC 2.0 on stdio, fails <code>initialize</code> or <code>session/new</code>, or crashes when
+                Harness Relay refuses host <code>fs/*</code> / <code>terminal/*</code> callbacks, it cannot be added.
+                Settings lists each failed requirement with the exact reason, detailed fix suggestions, and a one-click
+                <b>Email us this report</b> button (no API keys or local files included).
+              </li>
+              <li>
+                <b>Warnings (ACP-compatible with design or safety differences):</b> if the program speaks ACP but
+                differs from Harness Relay’s security or design expectations—such as failing the OS sandbox check, not
+                advertising permission modes, using ambient credentials, lacking session resume or model selection, or
+                not exiting cleanly on stdin EOF—Settings explains each difference and why it matters. Once you
+                acknowledge the warnings, you can still add and use the member.
+              </li>
+            </ul>
+            <p>
+              Below full access, custom ACP harnesses always run inside Harness Relay’s OS sandbox (fail-closed) and
+              never receive host <code>fs/*</code> / <code>terminal/*</code> access or permanent
+              <code>allow_always</code> rules.
+            </p>
           </section>
         </details>
 

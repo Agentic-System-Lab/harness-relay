@@ -156,6 +156,7 @@ describe('client routes', () => {
         'cline',
         'openhands',
         'pi',
+        'custom-acp',
         'backends',
       ],
       teams: ['teams', 'templates'],

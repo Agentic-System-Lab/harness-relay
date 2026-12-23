@@ -18,6 +18,7 @@ import {
   type LeadNativeConfig,
   type Provider,
   type ProviderStatus,
+  type BuiltinProvider,
 } from '../src/shared/types';
 import { validateAgents, validateLead } from '../src/server/validate';
 import {
@@ -186,7 +187,7 @@ describe('the lead member adopted by ProviderService.statusAll()', () => {
         return sandbox();
       },
     });
-    for (const p of here.terminal ?? []) settings.update(p, { sandboxTerminal: true });
+    for (const p of here.terminal ?? []) settings.update(p as BuiltinProvider, { sandboxTerminal: true });
     const byProvider = new Map(list.map((s) => [s.provider, s]));
     vi.spyOn(providers, 'status').mockImplementation(async (p) => byProvider.get(p) ?? status(p, { installed: false }));
     return { providers, asked: () => asked };

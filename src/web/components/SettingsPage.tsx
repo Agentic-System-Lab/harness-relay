@@ -13,11 +13,15 @@ import {
   cwdsOf,
   keyOnlyAccount,
   inheritedEffort,
+  isBuiltinProvider,
+  isCustomAcpProvider,
   isEndpointCli,
   isOpenProvider,
+  providerLabel,
   sameLeadNative,
   type AccountStatus,
   type AgentLimits,
+  type BuiltinProvider,
   type CliInstallView,
   type Lang,
   type LeadAgentSettings,
@@ -90,9 +94,19 @@ import { CliFeatures } from './CliFeatures';
 import { AgentEnvSettings } from './AgentEnvSettings';
 import { assistantReadiness, cliUpdate, statusBeforeInstall } from '../clis';
 import { useCliInstalls } from '../useCliInstalls';
-import { PROVIDER_COLOR, accountName, accountOf, accountState, inheritModelLabel, switchProvider, type ModelChoice } from '../util';
+import {
+  PROVIDER_COLOR,
+  accountName,
+  accountOf,
+  accountState,
+  inheritModelLabel,
+  providerColor,
+  switchProvider,
+  type ModelChoice,
+} from '../util';
 import { AccountPicker } from './AccountPicker';
 import { BackendsCard } from './BackendsSettings';
+import { CustomAcpSettings } from './CustomAcpSettings';
 import { LabsCard } from './LabsSettings';
 import { LimitsCard } from './LimitsSettings';
 import { LongTermMemorySection } from './LongTermMemory';
@@ -146,7 +160,7 @@ interface Props {
 }
 
 /** The CLIs with a sign-in of their own, and so with accounts and API keys (not the open agents). */
-type SignInCli = Exclude<Provider, OpenProvider>;
+type SignInCli = Exclude<BuiltinProvider, OpenProvider>;
 
 /** The variable each CLI reads its API key from, as the server's own environment may set it (Codex keeps its key itself). */
 const KEY_ENV: Record<SignInCli, string> = {
@@ -389,8 +403,8 @@ export function SettingsPage({
    * under the reader (a wrong executable path, a sign-out: its card says why); those ＋ Add a member listed go
    * again when it closes.
    */
-  const shownBefore = useRef(new Set<Provider>());
-  const shown = (p: Provider) => {
+  const shownBefore = useRef(new Set<BuiltinProvider>());
+  const shown = (p: BuiltinProvider) => {
     if (ready.has(p) || section === p) shownBefore.current.add(p);
     return addOpen || shownBefore.current.has(p);
   };
@@ -578,6 +592,14 @@ export function SettingsPage({
                   />
                 ))}
               </div>
+              {/* User-connected custom ACP harnesses: automated ACP & design/safety verification. */}
+              <CustomAcpSettings
+                harnesses={settings?.customAcp ?? []}
+                onChanged={() => {
+                  void api.getSettings().then(setSettings, () => undefined);
+                  void cliChanged();
+                }}
+              />
               {/* The open agents run on them, and the other CLIs on their endpoints too: with the members being added. */}
               <div hidden={!addOpen && section !== 'backends'}>
                 <BackendsCard
@@ -986,13 +1008,17 @@ function LeadCard({
     }
   };
 
+  const customProviders = providers.filter((p) => isCustomAcpProvider(p.provider));
+  const leadName = providerLabel(lead.provider, providers);
+  const leadSection = isBuiltinProvider(lead.provider) ? lead.provider : ('custom-acp' as const);
   return (
-    <section className="card" id={sectionId('lead')} style={{ ['--accent' as string]: PROVIDER_COLOR[lead.provider] }}>
+    <section className="card" id={sectionId('lead')} style={{ ['--accent' as string]: providerColor(lead.provider) }}>
       <SectionTitle section="lead">✦ {t.settings.lead}</SectionTitle>
       <p className="muted small">{t.settings.leadHint}</p>
       <CliPicker
         value={lead.provider}
         label={t.settings.lead}
+        customProviders={customProviders}
         onPick={(p) => {
           const own = switchLeadNative(keptNative.current, lead.provider, lead.native, p);
           keptNative.current = own.kept;
@@ -1019,16 +1045,14 @@ function LeadCard({
           {/* Not installed: its card (the executable path). An open agent without a backend: API Key. Else: sign in. */}
           {!status.installed ? (
             <>
-              {status.tooOld
-                ? t.settings.leadTooOld(PROVIDER_LABEL[lead.provider], status.tooOld)
-                : t.settings.leadNotInstalled(PROVIDER_LABEL[lead.provider])}{' '}
-              <a href={settingsHref(lead.provider)} onClick={() => scrollToSection(lead.provider)}>
-                {t.settings.goCard(PROVIDER_LABEL[lead.provider])}
+              {status.tooOld ? t.settings.leadTooOld(leadName, status.tooOld) : t.settings.leadNotInstalled(leadName)}{' '}
+              <a href={settingsHref(lead.provider)} onClick={() => scrollToSection(leadSection)}>
+                {t.settings.goCard(leadName)}
               </a>
             </>
           ) : isOpenProvider(lead.provider) ? (
             <>
-              {t.settings.leadNoBackend(PROVIDER_LABEL[lead.provider])}{' '}
+              {t.settings.leadNoBackend(leadName)}{' '}
               <a href={settingsHref('backends')} onClick={() => scrollToSection('backends')}>
                 {t.settings.open.goBackends}
               </a>
@@ -1036,10 +1060,10 @@ function LeadCard({
           ) : (
             <>
               {account && status.accounts.length > 1
-                ? t.accounts.notLoggedIn(PROVIDER_LABEL[lead.provider], accountName(account, t))
-                : t.settings.leadNotReady(PROVIDER_LABEL[lead.provider])}{' '}
-              <a href={settingsHref(lead.provider)} onClick={() => scrollToSection(lead.provider)}>
-                {t.settings.goSignIn(PROVIDER_LABEL[lead.provider])}
+                ? t.accounts.notLoggedIn(leadName, accountName(account, t))
+                : t.settings.leadNotReady(leadName)}{' '}
+              <a href={settingsHref(lead.provider)} onClick={() => scrollToSection(leadSection)}>
+                {t.settings.goSignIn(leadName)}
               </a>
             </>
           )}
@@ -1144,7 +1168,7 @@ function LeadAgentConfigSection({
     return (
       <div className="lead-config">
         <p className="muted small">{c.hint}</p>
-        <p className="muted small">{c.noSwitches(PROVIDER_LABEL[provider])}</p>
+        <p className="muted small">{c.noSwitches(providerLabel(provider))}</p>
       </div>
     );
 
@@ -1162,8 +1186,8 @@ function LeadAgentConfigSection({
       {!custom ? (
         <p className="muted small">
           {acctCounts.offCount || acctCounts.onCount
-            ? c.inheritSummary(PROVIDER_LABEL[provider], acctCounts.offCount, acctCounts.onCount)
-            : c.inheritDefault(PROVIDER_LABEL[provider])}
+            ? c.inheritSummary(providerLabel(provider), acctCounts.offCount, acctCounts.onCount)
+            : c.inheritDefault(providerLabel(provider))}
         </p>
       ) : (
         <div className="lead-config-panels">
@@ -1248,7 +1272,7 @@ function CliProblemLine({
   if (checking) return null;
   if (status && !status.installed && !status.tooOld && status.auth.detail) return <p className="warn-line">{status.auth.detail}</p>;
   if (!status?.tooOld) return null;
-  const label = PROVIDER_LABEL[provider];
+  const label = providerLabel(provider);
   return (
     <p className="warn-line">
       {t.settings.tooOld(label, status.version ?? '?', status.tooOld)}
@@ -1280,7 +1304,7 @@ function ProviderCard({
   onDefaults,
 }: InstallProps & {
   hidden?: boolean;
-  provider: Provider;
+  provider: BuiltinProvider;
   status?: ProviderStatus;
   /** This CLI's models, one entry per account (`catalogFor`). */
   catalog: ProviderModels[];
@@ -1542,8 +1566,7 @@ function AccountBlock({
   };
 
   const logout = () => {
-    if (!confirm(id ? t.accounts.confirmLogout(name, PROVIDER_LABEL[provider]) : t.settings.confirmLogout(PROVIDER_LABEL[provider])))
-      return;
+    if (!confirm(id ? t.accounts.confirmLogout(name, providerLabel(provider)) : t.settings.confirmLogout(providerLabel(provider)))) return;
     void act(async () => {
       await api.logout(provider, id);
       await onRefresh();
@@ -1569,7 +1592,7 @@ function AccountBlock({
     }, t.accounts.renamed);
 
   const remove = () => {
-    if (!confirm(t.accounts.confirmRemove(name, PROVIDER_LABEL[provider], account?.home ?? ''))) return;
+    if (!confirm(t.accounts.confirmRemove(name, providerLabel(provider), account?.home ?? ''))) return;
     void act(async () => {
       onSettings(await api.removeAccount(provider, id));
       await onRefresh();
@@ -1789,7 +1812,7 @@ function AccountDefaults({
         {(savedModel || savedEffort) && ` (${[savedModel, savedEffort && t.effortLabel(savedEffort)].filter(Boolean).join(' · ')})`}
       </summary>
       <div className="sub-body">
-        <p className="muted small">{t.settings.defaultsHint(PROVIDER_LABEL[provider])}</p>
+        <p className="muted small">{t.settings.defaultsHint(providerLabel(provider))}</p>
         {catalog?.error && <p className="warn-line">{t.settings.modelsError(catalog.error)}</p>}
         <ModelPicker
           key={`${savedModel}|${catalog?.models.length ?? 0}`}
@@ -1884,8 +1907,8 @@ function AccountLimit({
       <div className="sub-body">
         <p className="muted small">
           {isOpenProvider(provider)
-            ? t.settings.defaultLimitHintOpen(PROVIDER_LABEL[provider])
-            : t.settings.defaultLimitHint(PROVIDER_LABEL[provider])}{' '}
+            ? t.settings.defaultLimitHintOpen(providerLabel(provider))
+            : t.settings.defaultLimitHint(providerLabel(provider))}{' '}
           {t.team.limit.hint[cli](spec.min, spec.max)}
         </p>
         <div className="input-row">
@@ -1957,7 +1980,7 @@ function OpenAgentCard({
   // Just installed from here, its status still being checked again: not "not installed".
   const checking = statusBeforeInstall(status, install);
   const pill = statusPill(checking ? undefined : status, t);
-  const label = PROVIDER_LABEL[provider];
+  const label = providerLabel(provider);
   // An open agent has its default account only (no sign-in): its defaults and what it leaves out are that account's.
   const account = settings?.accounts[0];
 

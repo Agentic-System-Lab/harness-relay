@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import type { Provider } from '../../src/shared/types';
+import type { BuiltinProvider as Provider } from '../../src/shared/types';
 import { normalizeVersion, type Fetch } from './versions';
 
 export type Os = 'linux' | 'darwin';

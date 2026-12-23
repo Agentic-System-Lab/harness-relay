@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmSync, st
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, parse, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PROVIDERS, type Provider } from '../shared/types';
+import { isBuiltinProvider, PROVIDERS, type Provider } from '../shared/types';
 import { CONFIG } from './config';
 import { onWindowsDrive, searchDirs, wslDrives } from './executable';
 import { t } from './i18n';
@@ -383,7 +383,7 @@ function walkPath(
  * one of those folders is kept from agents (`protectedReads()`), and a CLI's run gets its own account's back
  * (`runProtectedPaths()` in agents/index.ts). Unset (tests), none.
  */
-export const signInFolders: { homes?: () => readonly string[]; homeVar?: (p: Provider) => string } = {};
+export const signInFolders: { homes?: () => readonly string[]; homeVar?: (p: Provider) => string | undefined } = {};
 
 /**
  * Keeps the account folders `settings` names from every agent from now on, but from each account's own runs
@@ -392,7 +392,7 @@ export const signInFolders: { homes?: () => readonly string[]; homeVar?: (p: Pro
  */
 export function protectSignInFolders(settings: { signInHomes(): string[]; makeSignInHomes(): void }): void {
   signInFolders.homes = () => settings.signInHomes();
-  signInFolders.homeVar = (p) => AGENT_HOME_ENV[p];
+  signInFolders.homeVar = (p) => (isBuiltinProvider(p) ? AGENT_HOME_ENV[p] : undefined);
   settings.makeSignInHomes();
 }
 

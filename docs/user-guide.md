@@ -266,6 +266,16 @@ What to pass on again, for example: `OPENAI_API_KEY` to Claude Code when the pro
 <a id="open-source-agents-and-custom-models"></a>
 <a id="api-keys-and-endpoints-for-open-source-agents"></a>
 
+### Custom ACP harnesses
+
+Under **Settings → Members → Custom ACP harnesses**, you can connect any custom coding-agent CLI that speaks the [Agent Client Protocol (ACP)](https://agentclientprotocol.com) over stdio (`acp:<slug>`).
+
+1. Enter a display **Name**, the **Executable or path** (started directly, never through a shell), the **Arguments** that launch ACP stdio mode (such as `acp` or `--acp`), and choose **Credentials & models**: either the harness's own sign-in/environment, or Harness Relay's **Model connections** (with per-run key isolation and an isolated home).
+2. Click **Run compatibility check**. Harness Relay automatically runs an offline, zero-token handshake probe (`initialize`, `session/new`, stdin EOF shutdown) and, on macOS/Linux, a read-only OS sandbox probe:
+   - **Blocked (not ACP-compatible):** If the executable cannot be started directly, does not speak clean JSON-RPC 2.0 on stdio, fails `initialize` or `session/new`, or crashes when Harness Relay refuses host `fs/*` / `terminal/*` callbacks, it cannot be added. Settings lists each failed check with the exact reason, detailed fix suggestions, and a one-click **Email us this report** button (with Gmail and Copy options; no API keys or local files included).
+   - **Warnings (ACP-compatible with design or safety differences):** If all required ACP checks pass but the harness differs from Harness Relay's security or design expectations (failing the OS sandbox check, advertising no permission modes, using ambient credentials instead of Model connections, attempting host `fs/*` / `terminal/*` callbacks, lacking session resume/load, model selection, HTTP MCP, image input, or clean stdin EOF exit), Settings lists each difference and why it matters. Once you acknowledge the warnings, you can still add and use the harness in any team.
+3. Below full access, custom ACP harnesses always run inside Harness Relay's own OS sandbox (fail-closed) and only ever receive `allow_once` / `reject_once` permission answers.
+
 ### Model connections
 
 OpenCode, Goose, Cline, OpenHands and Pi run on the model backends you set up under **Settings → Members → Model connections**, never on a sign-in of their own. The Claude subscription and Grok's sign-in cannot be used by these CLIs (Anthropic does not allow its subscription in third-party agents): give them an API key or your own endpoint. Claude Code and Grok themselves keep using their sign-ins for their own models.

@@ -3,7 +3,7 @@ import {
   MAX_CWDS,
   PERMISSION_ORDER,
   PROVIDERS,
-  PROVIDER_LABEL,
+  providerLabel,
   accountUsable,
   agentLimitsFor,
   catalogFor,
@@ -786,7 +786,7 @@ export function historyForLead(messages: ChatMessage[]): string {
             : m.taskWake && !('byUser' in m.taskWake)
               ? 'Harness Relay (project message)'
               : 'User'
-        : `@${m.agentName ?? 'agent'}${m.provider ? ` (${PROVIDER_LABEL[m.provider] ?? m.provider})` : ''}`;
+        : `@${m.agentName ?? 'agent'}${m.provider ? ` (${providerLabel(m.provider)})` : ''}`;
     lines.push(`[${who}]: ${shorten(text, HISTORY_MESSAGE_CHARS)}`);
   }
   const kept: string[] = [];
@@ -913,7 +913,7 @@ function leadRoleGuidesForPrompt(ctx: PlannerContext, permission: Permission): s
 function agentsForLead(ctx: PlannerContext, guided: boolean, convPermission?: Permission): string {
   return visibleProvidersForLead(ctx, convPermission)
     .map(({ provider: p, account, catalog: c, defaultAllowed }) => {
-      const lines = [`- ${p} (${PROVIDER_LABEL[p]})`];
+      const lines = [`- ${p} (${providerLabel(p)})`];
       if (convPermission === 'full' && ctx.refusedBelowFullAccess?.includes(p)) {
         lines.push('  Requires full access on this computer (cannot run with a narrower read-only or edit member permission).');
       }
@@ -1480,7 +1480,7 @@ function fitAssignment(
   const staffing = ctx.staffing!;
   const endpoint = privateEndpoint(provider, effective, staffing);
   if (endpoint && staffing.backends?.deletedEndpoints.includes(endpoint)) {
-    throw new PlanUnavailableError(t().endpointDeleted(PROVIDER_LABEL[provider], endpoint, effective!));
+    throw new PlanUnavailableError(t().endpointDeleted(providerLabel(provider), endpoint, effective!));
   }
 
   const providers = [...new Set([provider, lead.provider, ...ctx.available])];

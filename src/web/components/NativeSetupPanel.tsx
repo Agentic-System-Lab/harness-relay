@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  PROVIDER_LABEL,
+  providerLabel,
   sameNativeItems,
   type FilePreview,
   type NativeItemKind,
@@ -260,7 +260,7 @@ export function NativeSetupPanel({
       )}
       {canLeaveOutAll(provider, shown) && !canPickIn(provider, shown) && (
         <p className="muted small">
-          {provider === 'claude' && shown === 'hooks' ? t.native.claudeHooks : t.native.cannotPick(PROVIDER_LABEL[provider])}
+          {provider === 'claude' && shown === 'hooks' ? t.native.claudeHooks : t.native.cannotPick(providerLabel(provider))}
         </p>
       )}
       {picks.length > 0 &&

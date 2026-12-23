@@ -12,6 +12,7 @@
 
 - **原生 adapter**，給有自己登入的 CLI（Claude Code、Codex、Grok、Cursor、Antigravity、Copilot、Muse Code）。它在自己的家目錄與帳號下執行，低於完全存取時在它自己的 OS 沙箱裡執行；沒有可用的沙箱時，每個指令都先詢問（Cursor、Antigravity）。
 - **開源 agent**，給使用「設定 → 成員 → 模型連線」所提供模型的開源 CLI，用 Harness Relay 自己的家目錄，低於完全存取時在 Harness Relay 自己的沙箱裡執行（[開源 agent](open-agents.zh-TW.md)）。
+- **使用者自行接入的自訂 ACP 成員（無需改程式）**：只要 CLI 支援 ACP stdio，使用者就能直接到 **設定 → 成員 → 自訂 ACP 成員**（`acp:<slug>`）接入，並由系統自動檢查必要 ACP 相容性與安全／設計差異（不符合者阻擋並列出原因、修改建議與一鍵寄信通知；相容但有設計差異者提出警告後仍可新增）。只有在需要專屬設定檔、原生項目探測、用量查詢或專屬沙箱設定時，才需要新增內建 adapter。
 
 從 `main` 開分支，在 repository 裡你自己的 worktree 工作（[AGENTS.md → Worktrees](../AGENTS.md#worktrees)），在裡面執行 `npm install`，並設定一個短的 `RELAY_DATA_DIR`（relay 沙箱的 socket 需要短路徑）。
 

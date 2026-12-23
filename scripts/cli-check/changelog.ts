@@ -5,7 +5,7 @@
  * a project file it now loads by itself, a sandbox flag that means something else. And the slower
  * checks the CLI needs before its version moves forward, with their commands.
  */
-import type { Provider } from '../../src/shared/types';
+import type { BuiltinProvider as Provider } from '../../src/shared/types';
 import { compareVersions, githubRepo, normalizeVersion, type Fetch } from './versions';
 
 export type NotesSource =

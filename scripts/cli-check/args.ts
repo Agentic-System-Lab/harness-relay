@@ -3,7 +3,7 @@
  * command, which CLI, which options. An option it does not know is refused, never passed over, so that
  * a mistyped `--dry-run` can never let `versions --issues` change the issues for real.
  */
-import { PROVIDERS, type Provider } from '../../src/shared/types';
+import { PROVIDERS, type BuiltinProvider as Provider } from '../../src/shared/types';
 import { EXTERNAL_TOOLS, type ExternalTool } from './tools';
 
 export const COMMANDS = ['versions', 'probe', 'run', 'changelog', 'tool'] as const;

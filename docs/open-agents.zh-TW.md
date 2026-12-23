@@ -385,3 +385,12 @@ Goose 每次存取都會重讀 `config.yaml`，而且任何設定鍵都先看同
 **計畫。** Pi 沒有自己的待辦工具，所以 gate 註冊一個 `update_plan`（`PI_PLAN_TOOL`；參數是一般的 JSON Schema，Pi 不論它是怎麼產生的都以 JSON Schema 檢查）：每次送整份清單，每一步是 `pending`、`in_progress` 或 `completed`。它只回答（「Plan updated.」），所以從不詢問，唯讀的 `--tools` 也列出它。它的呼叫成為回覆的計畫（`piPlanEntries()`），不會顯示成工具列。
 
 **限制。** HTTP 的 MCP 伺服器沒有實際測過；`find` 需要 fd、`grep` 需要 ripgrep；Pi 自己的 skill 永遠不會載入（只有工具庫的，透過角色說明）；指示檔只能一次全部略過；gate 檔案必須和 `pi.ts` 放在一起（打包伺服器時需要一併複製）。
+
+## 自訂 ACP 成員
+
+除了上述五個內建開源 agent，使用者也可以從 **設定 → 成員 → 自訂 ACP 成員** 接入任何相容 ACP stdio 的 CLI（`acp:<slug>`，實作位於 `src/server/customAcpProbe.ts`、`src/server/customAcpStore.ts`、`src/server/agents/customAcp.ts` 與 `src/shared/customAcp.ts`）。
+
+- **自動相容性與安全檢查（`POST /api/custom-acp/probe`）：** 新增前 Harness Relay 會自動執行離線探測（帶 `fs: false, terminal: false` 的 `initialize`、`session/new`、關閉 stdin 退出，以及 macOS/Linux 上的唯讀 OS 沙箱 `initialize` 測試）：
+  - **阻擋項目（拒絕新增，HTTP 422）：** `binary-found`、`jsonrpc-stdio`、`acp-initialize`、`acp-session-new`、`acp-no-host-fs-terminal`。每項皆附失敗原因、具體修改建議與一鍵寄信通知按鈕。
+  - **設計與安全警告（確認後仍可新增）：** `safety-sandbox`、`safety-permission-modes`、`safety-own-credentials`、`safety-host-callback-attempted`、`design-no-session-resume`、`design-no-model-selection`、`design-no-mcp-http`、`design-no-image-input`、`design-unclean-exit`。
+- **伺服器端強制驗證與 Bend 形式驗證：** `POST /api/custom-acp` 與 `PUT /api/custom-acp/:id` 絕不信任前端傳入的檢查結果，一律核對與 `(bin, args, authMode)` 綁定的伺服器 `probeId` 或即時重跑檢查。非完全存取下自訂 ACP 成員一律跑在 Harness Relay 自己的 OS 沙箱內（fail-closed）、拒絕主機 `fs/*`／`terminal/*` 回呼（`-32601`），且僅回覆 `allow_once`／`reject_once`。所有准入與執行期安全不變量皆已在 `bend/custom_acp.bend` 完成機械證明。

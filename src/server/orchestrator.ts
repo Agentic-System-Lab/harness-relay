@@ -167,12 +167,14 @@ import {
   STEER_PROVIDERS,
   currentPlan,
   cwdsOf,
+  isCustomAcpProvider,
   isEndpointCli,
   isOpenProvider,
   parseBackendModel,
   pendingPlan,
   permissionAbove,
   planSavable,
+  providerLabel,
 } from '../shared/types';
 import {
   addressedFollowUp,
@@ -191,7 +193,7 @@ import {
   sideFollowUpSettings,
   sideFollowUpTarget,
 } from '../shared/sideFollowUp';
-import { AgentRunError, providerPromptLimit, runners, type AgentEvent, type RunResult } from './agents';
+import { AgentRunError, providerPromptLimit, runnerFor, runners, type AgentEvent, type RunResult } from './agents';
 import { promptByteLength, promptContentByteLength } from './promptFit';
 import { appProblems } from './previewTarget';
 import { withSubModelTokens, type SubModelTokens } from './runCode';
@@ -2271,7 +2273,10 @@ export class Orchestrator {
         // What each open agent kept for its members, its lead agent and its group sorter.
         const members = new Set([...conv.agents.map((a) => a.id), ...Object.keys(conv.agentState)]);
         removeConversationState(
-          OPEN_PROVIDERS.flatMap((p) => this.settings.openAgentHomes(p)),
+          [
+            ...OPEN_PROVIDERS.flatMap((p) => this.settings.openAgentHomes(p)),
+            ...this.settings.customAcp.list().flatMap((h) => this.settings.openAgentHomes(h.provider)),
+          ],
           convId,
           [...members],
           (conv.sideFollowUps ?? []).map((th) => th.id),
@@ -4246,7 +4251,9 @@ export class Orchestrator {
       let reply = '';
       const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
       const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
-      const result = await runners[lead.provider].run({
+      const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
+      if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
+      const result = await leadRunner.run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
@@ -7275,7 +7282,7 @@ export class Orchestrator {
     const lead = this.settings.lead;
     return {
       id: randomUUID(),
-      name: PROVIDER_LABEL[lead.provider].split(' ')[0]!,
+      name: providerLabel(lead.provider, this.settings.customAcp.list()).split(' ')[0]!,
       provider: lead.provider,
       role: t().leadAloneRole,
       ...(lead.model ? { model: lead.model } : {}),
@@ -7295,7 +7302,7 @@ export class Orchestrator {
     }
     return {
       id: randomUUID(),
-      name: PROVIDER_LABEL[lead.provider].split(' ')[0]!,
+      name: providerLabel(lead.provider, this.settings.customAcp.list()).split(' ')[0]!,
       provider: lead.provider,
       role: t().leadAloneRole,
       ...(lead.model ? { model: lead.model } : {}),
@@ -7418,7 +7425,7 @@ export class Orchestrator {
         const member = this.newMemberOn(ctx, p);
         const group = await this.memberSkills(settings, member, p === lead);
         const { agentId: _none, ...rest } = group;
-        return { ...rest, name: PROVIDER_LABEL[p] };
+        return { ...rest, name: providerLabel(p, this.settings.customAcp.list()) };
       }),
     );
     return { groups };
@@ -7549,7 +7556,7 @@ export class Orchestrator {
     this.hub.emit(conv.id, { type: 'message', message: asked });
     const unused = next.filter((u, i) => u.unused && !before[i]?.unused);
     if (unused.length) {
-      const clis = [...new Set(unused.map((u) => PROVIDER_LABEL[u.provider]))].join(', ');
+      const clis = [...new Set(unused.map((u) => providerLabel(u.provider, this.settings.customAcp.list())))].join(', ');
       this.systemNote(conv, t().skillsUnused(unused.map((u) => `/${u.name}`).join(', '), clis));
     }
   }
@@ -7614,7 +7621,7 @@ export class Orchestrator {
     const account = own ? lead.account : ctx.accounts?.[p]?.[0] || undefined;
     return {
       id: randomUUID(),
-      name: PROVIDER_LABEL[p].split(' ')[0]!,
+      name: providerLabel(p, this.settings.customAcp.list()).split(' ')[0]!,
       provider: p,
       role: t().skillAloneRole,
       ...(own && lead.model ? { model: lead.model } : {}),
@@ -9496,13 +9503,13 @@ export class Orchestrator {
     let failed: AgentConfig[] = [];
     const verify = async (a: AgentConfig): Promise<boolean> => {
       const id = randomUUID();
-      const label = `${PROVIDER_LABEL[a.provider] ?? a.provider} · ${assignmentModel(ctx, a) || t().planModelDefault}`;
+      const label = `${providerLabel(a.provider, this.settings.customAcp.list())} · ${assignmentModel(ctx, a) || t().planModelDefault}`;
       this.activity(conv.id, msg, { type: 'tool_start', id, name: t().planCheckModel, detail: label });
       const entry: PlanUsage = { kind: 'modelCheck', provider: a.provider, model: assignmentModel(ctx, a) };
       usage.push(entry);
       let ok = false;
       try {
-        const runner = runners[a.provider];
+        const runner = runnerFor(a.provider, this.settings.customAcp);
         if (!runner) throw new AgentRunError(t().unknownProvider(a.provider));
         const account = this.settings.resolveAccount(a.provider, a.account);
         const result = await checkModel(runner, {
@@ -9558,7 +9565,11 @@ export class Orchestrator {
       }
     }
     throw new PlanUnavailableError(
-      t().planModelChecksFailed(failed.map((a) => `@${a.name} (${assignmentModel(ctx, a) ?? PROVIDER_LABEL[a.provider]})`).join(', ')),
+      t().planModelChecksFailed(
+        failed
+          .map((a) => `@${a.name} (${assignmentModel(ctx, a) ?? providerLabel(a.provider, this.settings.customAcp.list())})`)
+          .join(', '),
+      ),
     );
   }
 
@@ -9639,7 +9650,9 @@ export class Orchestrator {
       const budgets = this.budgetStatusesFor(conv);
       const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
       const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
-      const leadRun = runners[lead.provider].run({
+      const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
+      if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
+      const leadRun = leadRunner.run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
@@ -9843,7 +9856,9 @@ export class Orchestrator {
           let reply = '';
           const reviewModel = await this.modelFor(lead.provider, lead.model, lead.account);
           const reviewEffort = await this.effortFor(lead.provider, reviewModel, lead.effort, lead.account);
-          const result = await runners[lead.provider].run({
+          const reviewRunner = runnerFor(lead.provider, this.settings.customAcp);
+          if (!reviewRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
+          const result = await reviewRunner.run({
             bin: this.settings.bin(lead.provider),
             env: this.settings.env(lead.provider, lead.account),
             backends: this.settings.backendsFor(lead.provider),
@@ -10144,7 +10159,7 @@ export class Orchestrator {
     const memberPerm = permission ?? effectiveMemberPermission(conv.settings.permission, agent.permission);
     if (!list?.length || memberPerm === 'read-only' || this.checkCommandDeps.platform === 'win32') return undefined;
     if (!HOOK_PROVIDERS.includes(agent.provider)) {
-      notice(t().hooksUnsupported(PROVIDER_LABEL[agent.provider]));
+      notice(t().hooksUnsupported(providerLabel(agent.provider, this.settings.customAcp.list())));
       return undefined;
     }
     const place = { ...this.commandPlace(conv, signal, memberPerm), cwds };
@@ -11866,7 +11881,9 @@ export class Orchestrator {
       const budgets = this.budgetStatusesFor(conv);
       const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
       const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
-      result = await runners[lead.provider].run({
+      const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
+      if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
+      result = await leadRunner.run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
@@ -13340,7 +13357,8 @@ export class Orchestrator {
     if (run.cutOff?.delete(agent.id)) info.cutOff = true;
     // A turn of its put off until its plan's usage limit resets is moot now that it takes one (`makeUpTurn()`).
     this.dropLimitRetry(conv, agent.id);
-    if (!PROVIDERS.includes(agent.provider) || !runners[agent.provider]) {
+    const agentRunner = runnerFor(agent.provider, this.settings.customAcp);
+    if (!agentRunner) {
       const msg: ChatMessage = {
         id: randomUUID(),
         author: { kind: 'agent', agentId: agent.id },
@@ -13409,7 +13427,8 @@ export class Orchestrator {
       relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
     const permission = effectiveTurnPermission(basePermission, unattendedRun, editAllowed, Boolean(run.forcedReadOnly));
     const memberApprovals = effectiveMemberApprovals(permission, conv.settings.approvals, undefined);
-    const home = isOpenProvider(agent.provider) ? this.settings.openAgentHome(agent.provider) : undefined;
+    const isolatedState = isOpenProvider(agent.provider) || isCustomAcpProvider(agent.provider);
+    const home = isolatedState ? this.settings.openAgentHome(agent.provider) : undefined;
     // Saved before the record per CLI: the latest run's permission, when it was on this CLI.
     const lastRun = state.byCli
       ? state.byCli[agent.provider]
@@ -13423,7 +13442,7 @@ export class Orchestrator {
       state.sessionId = undefined;
       state.seen = [];
     }
-    const mustEmpty = isOpenProvider(agent.provider) && (raised || lastRun?.mustEmpty === true);
+    const mustEmpty = isolatedState && (raised || lastRun?.mustEmpty === true);
     const ran = { permission, ...(home ? { home } : {}) };
     state.permission = permission;
     state.byCli = { ...state.byCli, [agent.provider]: { ...ran, ...(mustEmpty ? { mustEmpty: true } : {}) } };
@@ -13436,7 +13455,9 @@ export class Orchestrator {
         state.byCli[agent.provider] = ran;
         this.store.saveAgentState(conv.id, agent.id, state);
       } catch (err) {
-        notEmptied = new AgentRunError(t().openStateNotEmptied(PROVIDER_LABEL[agent.provider], (err as Error).message));
+        notEmptied = new AgentRunError(
+          t().openStateNotEmptied(providerLabel(agent.provider, this.settings.customAcp.list()), (err as Error).message),
+        );
       }
     }
     /** The run is told its state is fresh on the first attempt only (a fresh retry runs at the same permission). */
@@ -14338,7 +14359,7 @@ export class Orchestrator {
         const result = await withOutputActivity(
           () => heartbeat.alive(),
           () =>
-            runners[agent.provider].run({
+            agentRunner.run({
               bin: this.settings.bin(agent.provider),
               env: this.settings.env(agent.provider, account),
               backends: this.settings.backendsFor(agent.provider),
@@ -15622,7 +15643,8 @@ export class Orchestrator {
   }): Promise<void> {
     const started = this.clock();
     const threadAlive = () => !this.deleting.has(conv.id) && Boolean(conv.sideFollowUps?.some((th) => th.id === thread.id));
-    if (!PROVIDERS.includes(agent.provider) || !runners[agent.provider]) {
+    const sideRunner = runnerFor(agent.provider, this.settings.customAcp);
+    if (!sideRunner) {
       agentMsg.status = 'error';
       agentMsg.error = t().unknownProvider(agent.provider);
       agentMsg.meta = { durationMs: this.clock() - started };
@@ -15681,7 +15703,7 @@ export class Orchestrator {
         return await withOutputActivity(
           () => heartbeat.alive(),
           () =>
-            runners[agent.provider].run({
+            sideRunner.run({
               bin: this.settings.bin(agent.provider),
               env: this.settings.env(agent.provider, account),
               backends: this.settings.backendsFor(agent.provider),

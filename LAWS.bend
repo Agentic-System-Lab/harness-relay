@@ -14,6 +14,7 @@ import ./bend/ollama.bend as Oll
 import ./bend/role_guides.bend as RG
 import ./bend/install_lifecycle.bend as Inst
 import ./bend/wsl_setup.bend as Wsl
+import ./bend/custom_acp.bend as CustomAcp
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -5239,4 +5240,100 @@ law wsl_existing_native_without_choice_stays_native:
 law wsl_fresh_windows_install_defaults_to_wsl:
   for retries: Bool
   {Wsl.wsl_server_runtime(True{}, Wsl.ChoiceNone{}, False{}, retries, False{}) == Wsl.RunWsl{} : Wsl.ResolvedRuntime}
+
+# --- 16. Custom ACP Harnesses: Automated Probe, Admission & Safety ----------
+
+# Any failing required ACP check ALWAYS yields VerdictBlocked, regardless of design/safety checks.
+law custom_acp_missing_binary_blocked:
+  for j: Bool
+  for i: Bool
+  for s: Bool
+  for h: Bool
+  for d: Bool
+  {CustomAcp.evaluate_custom_acp_verdict(False{}, j, i, s, h, d) == CustomAcp.VerdictBlocked{} : CustomAcp.AcpVerdict}
+
+law custom_acp_bad_jsonrpc_blocked:
+  for b: Bool
+  for i: Bool
+  for s: Bool
+  for h: Bool
+  for d: Bool
+  {CustomAcp.evaluate_custom_acp_verdict(b, False{}, i, s, h, d) == CustomAcp.VerdictBlocked{} : CustomAcp.AcpVerdict}
+
+law custom_acp_failed_initialize_blocked:
+  for b: Bool
+  for j: Bool
+  for s: Bool
+  for h: Bool
+  for d: Bool
+  {CustomAcp.evaluate_custom_acp_verdict(b, j, False{}, s, h, d) == CustomAcp.VerdictBlocked{} : CustomAcp.AcpVerdict}
+
+law custom_acp_failed_session_new_blocked:
+  for b: Bool
+  for j: Bool
+  for i: Bool
+  for h: Bool
+  for d: Bool
+  {CustomAcp.evaluate_custom_acp_verdict(b, j, i, False{}, h, d) == CustomAcp.VerdictBlocked{} : CustomAcp.AcpVerdict}
+
+law custom_acp_host_callback_crash_blocked:
+  for b: Bool
+  for j: Bool
+  for i: Bool
+  for s: Bool
+  for d: Bool
+  {CustomAcp.evaluate_custom_acp_verdict(b, j, i, s, False{}, d) == CustomAcp.VerdictBlocked{} : CustomAcp.AcpVerdict}
+
+law custom_acp_all_blockers_with_design_gaps_warns:
+  {CustomAcp.evaluate_custom_acp_verdict(True{}, True{}, True{}, True{}, True{}, False{}) == CustomAcp.VerdictWarnings{} : CustomAcp.AcpVerdict}
+
+law custom_acp_all_checks_pass:
+  {CustomAcp.evaluate_custom_acp_verdict(True{}, True{}, True{}, True{}, True{}, True{}) == CustomAcp.VerdictPass{} : CustomAcp.AcpVerdict}
+
+# Admission gate: never admits unverified payloads or blocked harnesses; warnings require explicit acknowledgement.
+law custom_acp_unverified_never_admitted:
+  for v: CustomAcp.AcpVerdict
+  for ack: Bool
+  {CustomAcp.is_admitted(CustomAcp.custom_acp_admission(v, ack, False{})) == False{} : Bool}
+
+law custom_acp_blocked_never_admitted:
+  for ack: Bool
+  for verified: Bool
+  {CustomAcp.is_admitted(CustomAcp.custom_acp_admission(CustomAcp.VerdictBlocked{}, ack, verified)) == False{} : Bool}
+
+law custom_acp_warnings_require_ack:
+  {CustomAcp.custom_acp_admission(CustomAcp.VerdictWarnings{}, False{}, True{}) == CustomAcp.BlockedUnacknowledgedWarnings{} : CustomAcp.AdmissionOutcome}
+
+law custom_acp_warnings_admitted_when_acked:
+  {CustomAcp.custom_acp_admission(CustomAcp.VerdictWarnings{}, True{}, True{}) == CustomAcp.Admitted{} : CustomAcp.AdmissionOutcome}
+
+law custom_acp_pass_admitted_when_verified:
+  for ack: Bool
+  {CustomAcp.custom_acp_admission(CustomAcp.VerdictPass{}, ack, True{}) == CustomAcp.Admitted{} : CustomAcp.AdmissionOutcome}
+
+# Runtime safety: OS sandbox is ALWAYS required below Full access regardless of probe_sandbox_ok.
+law custom_acp_sandbox_required_readonly:
+  for ok: Bool
+  {CustomAcp.custom_acp_sandbox_required(CustomAcp.PermReadOnly{}, ok) == True{} : Bool}
+
+law custom_acp_sandbox_required_edit:
+  for ok: Bool
+  {CustomAcp.custom_acp_sandbox_required(CustomAcp.PermEdit{}, ok) == True{} : Bool}
+
+# Host fs/* and terminal/* callbacks are ALWAYS refused.
+law custom_acp_refuses_host_fs_read:
+  {CustomAcp.custom_acp_host_request_allowed(CustomAcp.ReqFsRead{}) == False{} : Bool}
+
+law custom_acp_refuses_host_fs_write:
+  {CustomAcp.custom_acp_host_request_allowed(CustomAcp.ReqFsWrite{}) == False{} : Bool}
+
+law custom_acp_refuses_host_terminal:
+  {CustomAcp.custom_acp_host_request_allowed(CustomAcp.ReqTerminal{}) == False{} : Bool}
+
+# Persistent *_always permission options are NEVER selected.
+law custom_acp_never_selects_allow_always:
+  {CustomAcp.custom_acp_permission_option_safe(CustomAcp.OptAllowAlways{}) == False{} : Bool}
+
+law custom_acp_never_selects_reject_always:
+  {CustomAcp.custom_acp_permission_option_safe(CustomAcp.OptRejectAlways{}) == False{} : Bool}
 

@@ -30,7 +30,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHECKED_VERSIONS } from '../../src/shared/cliVersions';
-import { PROVIDERS, PROVIDER_LABEL, type Provider } from '../../src/shared/types';
+import { PROVIDERS, PROVIDER_LABEL, type BuiltinProvider as Provider } from '../../src/shared/types';
 import { NOTES_SOURCES } from './changelog';
 import { cuaRow, parseCuaMarker } from './cua';
 import { runGh, type Gh } from './issues';

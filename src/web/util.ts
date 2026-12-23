@@ -1,9 +1,14 @@
 import {
   PROVIDER_LABEL,
   accountUsable,
+  customAcpSlug,
+  isBuiltinProvider,
+  isCustomAcpProvider,
   isOpenProvider,
+  providerLabel,
   type AccountStatus,
   type AgentConfig,
+  type BuiltinProvider,
   type ConversationSummary,
   type LeadAgentSettings,
   type Provider,
@@ -40,7 +45,7 @@ export function statusLabel(
   return status === 'handback' && c.handBackReason === 'task-review' ? m.reviewStatus : m.status[status];
 }
 
-export const PROVIDER_COLOR: Record<Provider, string> = {
+export const PROVIDER_COLOR: Record<BuiltinProvider, string> = {
   claude: 'var(--claude)',
   codex: 'var(--codex)',
   grok: 'var(--grok)',
@@ -54,8 +59,15 @@ export const PROVIDER_COLOR: Record<Provider, string> = {
   pi: 'var(--pi)',
 };
 
+/** Accent colour CSS token for any provider (built-in CLI, custom ACP harness, or legacy unknown). */
+export function providerColor(p: Provider): string {
+  if (isBuiltinProvider(p)) return PROVIDER_COLOR[p];
+  if (isCustomAcpProvider(p)) return 'var(--acp)';
+  return '#64748b';
+}
+
 /** A new member's name on each CLI, before a number makes it unique. */
-const AGENT_NAME: Record<Provider, string> = {
+const AGENT_NAME: Record<BuiltinProvider, string> = {
   claude: 'Claude',
   codex: 'Codex',
   grok: 'Grok',
@@ -91,8 +103,8 @@ export function switchProvider<T extends { provider: Provider } & ModelChoice>(
     effort: current.effort ?? '',
     ...(current.account ? { account: current.account } : {}),
   };
-  const remembered = { ...kept, [current.provider]: leaving };
-  const back = remembered[next];
+  const remembered: Partial<Record<Provider, ModelChoice>> = { ...kept, [current.provider]: leaving };
+  const back = remembered[next as keyof typeof remembered];
   // Accounts belong to a CLI too.
   const { account: _left, ...rest } = current;
   const value = {
@@ -131,8 +143,12 @@ export function readyAccount(status: ProviderStatus | undefined): string | undef
   return ready?.id || undefined;
 }
 
-export function newAgent(provider: Provider, taken: string[]): AgentConfig {
-  const base = AGENT_NAME[provider];
+export function newAgent(provider: Provider, taken: string[], customName?: string): AgentConfig {
+  const rawBase = isBuiltinProvider(provider)
+    ? AGENT_NAME[provider]
+    : (customName || (isCustomAcpProvider(provider) ? customAcpSlug(provider) : 'Agent')).replace(/[^\p{L}\p{N}_-]+/gu, '').slice(0, 24) ||
+      'Agent';
+  const base = rawBase;
   let name = base;
   for (let i = 2; taken.some((t) => t.toLowerCase() === name.toLowerCase()); i++) name = `${base}${i}`;
   return { id: crypto.randomUUID(), name, provider, role: '' };
@@ -188,8 +204,8 @@ export function relativeTime(ts: number, t: Messages): string {
 }
 
 /** "Claude Code · opus" */
-export function leadLabel(lead: LeadAgentSettings): string {
-  return `${PROVIDER_LABEL[lead.provider]}${lead.model ? ` · ${lead.model}` : ''}`;
+export function leadLabel(lead: LeadAgentSettings, custom?: readonly ProviderStatus[]): string {
+  return `${providerLabel(lead.provider, custom)}${lead.model ? ` · ${lead.model}` : ''}`;
 }
 
 export function initials(name: string): string {

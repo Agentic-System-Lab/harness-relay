@@ -15,15 +15,24 @@ import { AppPreviews, isPreviewHost } from './appPreviews';
 import { appProblems, changedPreviewTarget, detectPreviewTarget, previewAddress, previewParent, previewTarget } from './previewTarget';
 import { AppPublisher } from './publish';
 import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
+import { canAdmitCustomAcp, customAcpFingerprint } from '../shared/customAcp';
 import {
+  CUSTOM_ACP_LIMITS,
   HANDOFF_LIMITS,
   LEAD_SKILL_AGENT_ID,
   SKILL_MENU_LIMITS,
   STOP_HELD,
   applyConvPermissionToAgents,
+  customAcpSlug,
+  isBuiltinProvider,
+  isCustomAcpProvider,
   nativeItemsFor,
   nativeOffFor,
+  providerLabel,
+  type BuiltinProvider,
+  type CustomAcpProbeReport,
 } from '../shared/types';
+import { probeCustomAcpHarness } from './customAcpProbe';
 import { commandFiles, dropPin, takePin } from './fixedCommands';
 import { RECOMMENDED_SCRIPT_CONTENTS, materializeRecommendedScript } from './recommendedScripts';
 import { createRecommendedCliManager, isManagedCliSlug, type RecommendedCliManager } from './recommendedCliInstall';
@@ -202,6 +211,9 @@ import {
   validVoiceModel,
   validateAccountUpdate,
   validateAgents,
+  validateCustomAcpCreate,
+  validateCustomAcpProbe,
+  validateCustomAcpUpdate,
   validateLead,
   validateNativeItems,
   validateNativeOff,
@@ -273,6 +285,8 @@ export interface AppDeps {
   decisionManager?: DecisionModelManager;
   /** Local Ollama one-click installer/uninstaller and quick-connect model manager; created on demand when not given. */
   ollama?: OllamaManager;
+  /** Automated compatibility & design/safety probe for user-connected custom ACP harnesses (swappable in tests). */
+  probeCustomAcp?: typeof probeCustomAcpHarness;
   /** Local meeting notes; created on demand when not given. */
   meetings?: MeetingService;
   /** Installs and removes the CLIs from Settings; created when not given (it does nothing until asked). */
@@ -467,6 +481,7 @@ export function createApp({
   voice = new VoiceService(settings),
   decisionManager = new DecisionModelManager(),
   ollama = new OllamaManager(DATA_DIR),
+  probeCustomAcp = probeCustomAcpHarness,
   meetings = new MeetingService(store.database, voice, hub),
   clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }),
   recommendedCli = createRecommendedCliManager(),
@@ -740,10 +755,19 @@ export function createApp({
     return conv;
   }
 
-  function provider(c: Context): Provider {
-    const p = c.req.param('provider') as Provider;
-    if (!PROVIDERS.includes(p)) throw new HttpError(404, t().unknownProvider(p));
+  function provider(c: Context): BuiltinProvider {
+    const p = c.req.param('provider') as string;
+    if (!isBuiltinProvider(p)) throw new HttpError(404, t().unknownProvider(p));
     return p;
+  }
+
+  /** Ensures every custom ACP provider referenced by a team or lead exists in `settings.customAcp`. */
+  function assertKnownProviders(list: readonly Provider[]): void {
+    for (const p of list) {
+      if (isCustomAcpProvider(p) && !settings.customAcp.has(customAcpSlug(p))) {
+        throw new HttpError(400, t().customAcp.notFound(customAcpSlug(p)));
+      }
+    }
   }
 
   /**
@@ -753,7 +777,7 @@ export function createApp({
   function account(c: Context, p: Provider): string {
     const raw = c.req.param('account') ?? c.req.query('account') ?? '';
     const id = raw === DEFAULT_ACCOUNT ? '' : raw;
-    if (!settings.hasAccount(p, id)) throw new HttpError(404, t().unknownAccount(PROVIDER_LABEL[p], raw));
+    if (!settings.hasAccount(p, id)) throw new HttpError(404, t().unknownAccount(providerLabel(p), raw));
     return id;
   }
 
@@ -799,6 +823,7 @@ export function createApp({
     if (b.focusReading !== undefined && typeof b.focusReading !== 'boolean') throw new HttpError(400, t().invalidField('focusReading'));
     // Validate everything before saving anything; the folders last, since creating them is a side effect.
     const lead = b.lead !== undefined ? validateLead(b.lead) : undefined;
+    if (lead) assertKnownProviders([lead.provider]);
     // The team checks new chats start with: `null`, or a list without rules, for none.
     let checksDefault: CheckList | null | undefined;
     if (b.checksDefault === null) checksDefault = null;
@@ -1033,6 +1058,143 @@ export function createApp({
   });
 
   app.post('/api/backends/ollama/cancel', async (c) => c.json(await ollama.cancel(settings)));
+
+  // --- Custom ACP harnesses: user-connected ACP-compatible CLIs with automated compatibility checks ---
+
+  app.get('/api/custom-acp', (c) => c.json({ harnesses: settings.customAcp.list() }));
+
+  app.post('/api/custom-acp/probe', async (c) => {
+    const input = validateCustomAcpProbe(await body<unknown>(c));
+    const report = await probeCustomAcp({ bin: input.bin, args: input.args, authMode: input.authMode });
+    const probeId = settings.customAcp.recordProbe(input.bin, input.args, input.authMode, report);
+    return c.json({ probeId, report });
+  });
+
+  app.post('/api/custom-acp', async (c) => {
+    const input = validateCustomAcpCreate(await body<unknown>(c));
+    if (settings.customAcp.count() >= CUSTOM_ACP_LIMITS.maxHarnesses) {
+      throw new HttpError(409, t().customAcp.tooMany(CUSTOM_ACP_LIMITS.maxHarnesses));
+    }
+    const id = settings.customAcp.allocateId(input.id, input.name);
+    if (!id) throw new HttpError(400, t().customAcp.invalidId);
+    if (settings.customAcp.has(id)) throw new HttpError(409, t().customAcp.duplicateId(id));
+
+    // Server-side enforcement: reuse only a fresh server-verified probe matching the exact (bin, args, authMode),
+    // otherwise run the automated compatibility probe right here. Client-supplied verdicts are never trusted.
+    let probeId = input.probeId;
+    let report: CustomAcpProbeReport | undefined = settings.customAcp.takeVerifiedProbe(
+      input.probeId,
+      input.bin,
+      input.args,
+      input.authMode,
+    );
+    if (!report) {
+      report = await probeCustomAcp({ bin: input.bin, args: input.args, authMode: input.authMode });
+      probeId = settings.customAcp.recordProbe(input.bin, input.args, input.authMode, report);
+    }
+
+    const admission = canAdmitCustomAcp(report.verdict, Boolean(input.acknowledgeWarnings), true);
+    if (admission === 'blocked_incompatible') {
+      return c.json({ error: t().customAcp.blockedSave, probeId, report }, 422);
+    }
+    if (admission === 'blocked_unacknowledged_warnings') {
+      return c.json({ error: t().customAcp.warningsNeedAck, probeId, report }, 409);
+    }
+
+    const now = Date.now();
+    const harness = settings.customAcp.save({
+      id,
+      name: input.name,
+      bin: input.bin,
+      args: input.args,
+      authMode: input.authMode,
+      ...(input.defaultModel ? { defaultModel: input.defaultModel } : {}),
+      ...(input.defaultEffort ? { defaultEffort: input.defaultEffort } : {}),
+      probe: report,
+      warningsAcknowledged: report.verdict === 'warnings' && Boolean(input.acknowledgeWarnings),
+      createdAt: now,
+      updatedAt: now,
+    });
+    providers.invalidate();
+    return c.json({ harness, harnesses: settings.customAcp.list() }, 201);
+  });
+
+  app.put('/api/custom-acp/:id', async (c) => {
+    const id = c.req.param('id').trim().toLowerCase();
+    const existing = settings.customAcp.get(id);
+    if (!existing) throw new HttpError(404, t().customAcp.notFound(id));
+    const patch = validateCustomAcpUpdate(await body<unknown>(c));
+    const nextName = patch.name ?? existing.name;
+    const nextBin = patch.bin ?? existing.bin;
+    const nextArgs = patch.args ?? existing.args;
+    const nextAuth = patch.authMode ?? existing.authMode;
+    const commandChanged =
+      customAcpFingerprint(nextBin, nextArgs, nextAuth) !== customAcpFingerprint(existing.bin, existing.args, existing.authMode);
+
+    let report = existing.probe;
+    let probeId = patch.probeId;
+    let warningsAck = existing.warningsAcknowledged;
+
+    if (commandChanged || patch.probeId) {
+      if (commandChanged && orchestrator.anyRunning()) throw new HttpError(409, t().customAcp.busy);
+      const cached = settings.customAcp.takeVerifiedProbe(patch.probeId, nextBin, nextArgs, nextAuth);
+      if (cached) {
+        report = cached;
+      } else {
+        report = await probeCustomAcp({ bin: nextBin, args: nextArgs, authMode: nextAuth });
+        probeId = settings.customAcp.recordProbe(nextBin, nextArgs, nextAuth, report);
+      }
+      const admission = canAdmitCustomAcp(report.verdict, Boolean(patch.acknowledgeWarnings), true);
+      if (admission === 'blocked_incompatible') {
+        return c.json({ error: t().customAcp.blockedSave, probeId, report }, 422);
+      }
+      if (admission === 'blocked_unacknowledged_warnings') {
+        return c.json({ error: t().customAcp.warningsNeedAck, probeId, report }, 409);
+      }
+      warningsAck = report.verdict === 'warnings' && Boolean(patch.acknowledgeWarnings);
+    }
+
+    const harness = settings.customAcp.save({
+      id,
+      name: nextName,
+      bin: nextBin,
+      args: nextArgs,
+      authMode: nextAuth,
+      ...(patch.defaultModel !== undefined
+        ? patch.defaultModel
+          ? { defaultModel: patch.defaultModel }
+          : {}
+        : existing.defaultModel
+          ? { defaultModel: existing.defaultModel }
+          : {}),
+      ...(patch.defaultEffort !== undefined
+        ? patch.defaultEffort
+          ? { defaultEffort: patch.defaultEffort }
+          : {}
+        : existing.defaultEffort
+          ? { defaultEffort: existing.defaultEffort }
+          : {}),
+      probe: report,
+      warningsAcknowledged: warningsAck,
+      createdAt: existing.createdAt,
+      updatedAt: Date.now(),
+    });
+    providers.invalidate();
+    return c.json({ harness, harnesses: settings.customAcp.list() });
+  });
+
+  app.delete('/api/custom-acp/:id', async (c) => {
+    const id = c.req.param('id').trim().toLowerCase();
+    const existing = settings.customAcp.get(id);
+    if (!existing) throw new HttpError(404, t().customAcp.notFound(id));
+    if (orchestrator.anyRunning()) throw new HttpError(409, t().customAcp.busy);
+    settings.customAcp.remove(id);
+    for (const dir of settings.openAgentHomes(existing.provider)) {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+    providers.invalidate();
+    return c.json({ harnesses: settings.customAcp.list() });
+  });
 
   // --- Tool library: MCP servers, skills and memory for the agents --------------
 
@@ -2077,7 +2239,11 @@ export function createApp({
         String(b.description ?? '')
           .trim()
           .slice(0, 2000) || undefined,
-      agents: validateAgents(b.agents, getLimits().maxTeamAgents),
+      agents: (() => {
+        const list = validateAgents(b.agents, getLimits().maxTeamAgents);
+        assertKnownProviders(list.map((a) => a.provider));
+        return list;
+      })(),
       // A template's own list: never marked as Settings' default (`fromDefault`), which it would replace.
       settings: { mode: s.mode, rounds: s.rounds, maxHops: s.maxHops, permission: s.permission, ...ownChecks(s.checks) },
     };
@@ -2956,6 +3122,7 @@ export function createApp({
       // Auto team: the lead agent designs the team for each question, starting with the first.
       // The agents first: creating a missing working directory is a side effect.
       const agents = b.settings?.autoTeam === true ? [] : validateAgents(b.agents, getLimits().maxTeamAgents);
+      assertKnownProviders(agents.map((a) => a.provider));
       // In a project with a folder: that folder alone, whatever folders were sent (its team works in its own worktree of it).
       const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
       const asked = root ? { ...(b.settings ?? {}), cwd: root, extraCwds: undefined } : b.settings;
@@ -3141,6 +3308,7 @@ export function createApp({
       t().busySettings,
       async () => {
         const agents = b.agents ? applyDiscoveryLeadEdit(conv, validateAgents(b.agents, getLimits().maxTeamAgents)) : conv.agents;
+        assertKnownProviders(agents.map((a) => a.provider));
         // After the agents: creating a missing working directory is a side effect.
         if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
         const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };

@@ -1,7 +1,7 @@
 import { rankNotes } from '../shared/memory';
 import {
   DEFAULT_DECISION_CONFIDENCE,
-  PROVIDER_LABEL,
+  providerLabel,
   type AgentConfig,
   type DecisionGate,
   type DecisionModelSettings,
@@ -343,7 +343,7 @@ export async function decideKeepTeam(
 ): Promise<'keep' | 'redesign' | undefined> {
   if (!decisionGateEnabled(cfg, 'keepTeam') || !input.agents.length) return undefined;
   const team = input.agents
-    .map((a) => `- ${a.name} (${PROVIDER_LABEL[a.provider]}): ${shorten(a.role || 'general assistant', 200)}`)
+    .map((a) => `- ${a.name} (${providerLabel(a.provider)}): ${shorten(a.role || 'general assistant', 200)}`)
     .join('\n');
   const state = [
     `Current team (mode: ${input.mode}):\n${team}`,
@@ -474,7 +474,7 @@ export async function decideApproval(
   const words = userWords(input);
   const msgs = words.messages;
   const state = [
-    `Agent: ${input.agent.name} (${PROVIDER_LABEL[input.agent.provider]})`,
+    `Agent: ${input.agent.name} (${providerLabel(input.agent.provider)})`,
     `Permission level: ${input.permission}`,
     `Working directories: ${input.cwds.join(', ')}`,
     ...(input.project?.root ? [`Project folder (readable, never written): ${input.project.root}`] : []),

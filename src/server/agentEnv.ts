@@ -2,7 +2,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ENV_NAME_RE, MAX_PASS_ENV } from '../shared/agentEnv';
-import { isOpenProvider, type OpenProvider, type Provider } from '../shared/types';
+import { isBuiltinProvider, isOpenProvider, type BuiltinProvider, type OpenProvider, type Provider } from '../shared/types';
 
 export { ENV_NAME_RE, MAX_PASS_ENV };
 
@@ -166,7 +166,7 @@ export function claudeProviderSwitch(name: string): boolean {
 }
 
 /** The CLIs with a sign-in of their own: the ones whose runs are given keys of the server's environment. */
-export type SignInProvider = Exclude<Provider, OpenProvider>;
+export type SignInProvider = Exclude<BuiltinProvider, OpenProvider>;
 
 /**
  * The keys of `MODEL_KEY_VARS` each CLI signs in or reaches its models with, which its runs keep:
@@ -229,7 +229,7 @@ const SWITCHES = new Set<string>(CLAUDE_PROVIDER_SWITCHES);
  * named. Undefined for an open agent, or when nothing of `env` signs it in.
  */
 export function envSignIn(p: Provider, env: NodeJS.ProcessEnv, stored?: string): string | undefined {
-  if (isOpenProvider(p)) return undefined;
+  if (!isBuiltinProvider(p) || isOpenProvider(p)) return undefined;
   for (const k of SIGN_IN_ORDER[p]) {
     if (k === stored) return undefined;
     const v = env[k]?.trim();
@@ -293,7 +293,7 @@ export function withheldEnv(
   env: NodeJS.ProcessEnv,
   o: { pass?: readonly string[]; codexKeys?: readonly string[] } = {},
 ): string[] {
-  if (isOpenProvider(p)) return [];
+  if (!isBuiltinProvider(p) || isOpenProvider(p)) return [];
   const own = ownKeyVars(p, o.codexKeys);
   const pass = new Set(o.pass ?? []);
   return MODEL_KEY_VARS.filter((k) => Boolean(env[k]) && !own.has(k) && !pass.has(k));

@@ -15,7 +15,7 @@ import {
   wanted,
 } from '../shared/notify';
 import {
-  PROVIDER_LABEL,
+  providerLabel,
   type AlertKind,
   type AlertPayload,
   type Conversation,
@@ -527,7 +527,7 @@ export const AUTH_EXPIRED_TOPIC_PREFIX = 'auth-expired-';
 
 /** Format the display label for a CLI provider and optional non-default account. */
 export function authAccountDisplay(provider: Provider, accountLabel?: string): string {
-  const cli = PROVIDER_LABEL[provider];
+  const cli = providerLabel(provider);
   return accountLabel ? `${cli} (${accountLabel})` : cli;
 }
 

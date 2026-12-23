@@ -1,6 +1,6 @@
 import { uiPlainText } from '../shared/ui';
 import {
-  PROVIDER_LABEL,
+  providerLabel,
   type AgentConfig,
   type ChatMessage,
   type Conversation,
@@ -194,7 +194,7 @@ export function fallbackExplanation(plan: TeamPlan, t: Messages, lang: Lang) {
   const diagnostic = plan.fallback ? plan.fallback.diagnostic : plan.reason;
   const reported = diagnostic ? reportedLimit(diagnostic) : undefined;
   const window = plan.fallback?.limit;
-  const lead = PROVIDER_LABEL[plan.lead.provider];
+  const lead = providerLabel(plan.lead.provider);
   let explanation: string | undefined;
   if (window || reported) {
     const span = window?.span ?? reported?.span;
@@ -283,7 +283,7 @@ export function conversationMarkdown(conv: Conversation, t: Messages): string {
     ]
       .filter(Boolean)
       .join('\n\n');
-    if (body) blocks.push(`**@${name}**${provider ? ` · ${PROVIDER_LABEL[provider]}` : ''}\n\n${body}`);
+    if (body) blocks.push(`**@${name}**${provider ? ` · ${providerLabel(provider)}` : ''}\n\n${body}`);
   }
   return `# ${conv.title}\n\n${blocks.join('\n\n---\n\n')}\n`;
 }
@@ -343,13 +343,13 @@ export function teamChangeText(c: TeamChange, t: Messages): string {
   const w = t.revise.change;
   switch (c.kind) {
     case 'added':
-      return w.added(c.name, PROVIDER_LABEL[c.provider]);
+      return w.added(c.name, providerLabel(c.provider));
     case 'removed':
       return w.removed(c.name);
     case 'renamed':
       return w.renamed(c.from, c.name);
     case 'cli':
-      return w.cli(c.name, PROVIDER_LABEL[c.provider]);
+      return w.cli(c.name, providerLabel(c.provider));
     case 'role':
       return w.role(c.name);
     case 'model':

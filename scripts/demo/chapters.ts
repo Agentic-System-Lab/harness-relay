@@ -5,7 +5,7 @@
  * When the agents do something new in a recording, change the sentences here (review.md, written
  * next to the recording, lists what they did).
  */
-import { PROVIDER_LABEL, type Provider } from '../../src/shared/types';
+import { PROVIDER_LABEL, type BuiltinProvider as Provider } from '../../src/shared/types';
 import type { DemoLang, Timeline, TimelineMark } from './common';
 
 export interface ChapterSpec {

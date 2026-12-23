@@ -31,7 +31,7 @@ import {
   type FileTouch,
 } from '../files';
 import { readNotebook } from '../notebook';
-import { PROVIDER_COLOR, formatBytes, relativeTime } from '../util';
+import { providerColor, formatBytes, relativeTime } from '../util';
 import { CopyButton } from './CopyButton';
 import { DiscardConfirm } from './DiscardConfirm';
 import { FileEditor, useFolderWrites } from './FileEditing';
@@ -456,7 +456,7 @@ export function FileBrowser({
                               <span className="file-sub" id={subId}>
                                 <i
                                   className="file-sub-dot"
-                                  style={{ background: touch.provider ? PROVIDER_COLOR[touch.provider] : undefined }}
+                                  style={{ background: touch.provider ? providerColor(touch.provider) : undefined }}
                                 />
                                 {(e.kind === 'dir' ? t.files.changedInside : t.files.changedBy)(touch.name, relativeTime(touch.at, t))}
                               </span>

@@ -6,6 +6,8 @@ import {
   PROVIDER_LABEL,
   nativeItemCount,
   sameNativeItems,
+  isBuiltinProvider,
+  providerLabel,
   type NativeAgent,
   type NativeHook,
   type NativeItemKind,
@@ -1876,7 +1878,7 @@ export class NativeSetupService {
     addDirs: readonly string[] = [],
     scope: 'account' | 'lead' = 'account',
   ): string {
-    const home = this.settings.env(provider, account)[AGENT_HOME_ENV[provider]] ?? '';
+    const home = isBuiltinProvider(provider) ? (this.settings.env(provider, account)[AGENT_HOME_ENV[provider]] ?? '') : '';
     return `${scope}\0${provider}\0${this.settings.bin(provider)}\0${cwd}\0${home}\0${addDirs.join('\0')}`;
   }
 
@@ -1954,6 +1956,21 @@ export class NativeSetupService {
     const hit = this.cache.get(key);
     if (hit && !refresh && Date.now() - hit.at < CACHE_MS && sameParts(hit.off, off) && sameNativeItems(hit.items, items))
       return hit.result;
+    if (!isBuiltinProvider(provider)) {
+      return Promise.resolve({
+        provider,
+        cwd,
+        skills: [],
+        mcpServers: [],
+        memory: [],
+        memoryFromFiles: false,
+        nativeOff: off,
+        nativeItems: items,
+        asRun: false,
+        problems: [],
+        checkedAt: Date.now(),
+      });
+    }
     const env = this.settings.env(provider, account);
     // Older than Harness Relay supports: not asked (it might take the question for a prompt), and why is its error.
     const result = assertNotTooOld(provider, bin, versionEnv(provider, env))
@@ -2031,7 +2048,7 @@ export function nativeForClient(probe: NativeProbe): NativeSetup {
 
 export function nativeProblemText(provider: Provider, p: NativeProblem): string {
   const m = t();
-  const cli = PROVIDER_LABEL[provider];
+  const cli = providerLabel(provider);
   if (p.kind === 'as-run') return m.nativeAsRunFailed(cli, nativeProblemText(provider, p.cause));
   if (p.kind === 'as-run-partial') return m.nativeAsRunPartial(cli);
   if (p.kind === 'timeout') return m.nativeTimeout(cli);
