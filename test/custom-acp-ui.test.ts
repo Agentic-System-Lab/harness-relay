@@ -70,7 +70,7 @@ function sampleReport(overrides: Partial<CustomAcpProbeReport> = {}): CustomAcpP
 }
 
 describe('customAcp web helpers', () => {
-  it('parses and formats CLI arguments with quotes and escapes without a shell', () => {
+  it('parses and formats CLI arguments with quotes, escapes, and Windows paths without a shell', () => {
     expect(parseArgsInput('')).toEqual([]);
     expect(parseArgsInput('   ')).toEqual([]);
     expect(parseArgsInput('acp --stdio')).toEqual(['acp', '--stdio']);
@@ -83,8 +83,31 @@ describe('customAcp web helpers', () => {
     ]);
     expect(parseArgsInput('--msg "say \\"hi\\"" --esc a\\ b')).toEqual(['--msg', 'say "hi"', '--esc', 'a b']);
 
-    const formatted = formatArgsInput(['acp', '--dir', '/my dir/a', '--empty', '', '--quote', 'a"b']);
-    expect(parseArgsInput(formatted)).toEqual(['acp', '--dir', '/my dir/a', '--empty', '', '--quote', 'a"b']);
+    // Windows paths (unquoted, quoted with spaces, UNC paths, trailing backslash) keep their backslashes intact.
+    expect(parseArgsInput('C:\\Users\\runneradmin\\AppData\\Local\\Temp\\acp.mjs')).toEqual([
+      'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\acp.mjs',
+    ]);
+    expect(parseArgsInput('"C:\\Users\\runneradmin\\AppData\\Local\\Temp\\relay-e2e\\minimal-acp.mjs"')).toEqual([
+      'C:\\Users\\runneradmin\\AppData\\Local\\Temp\\relay-e2e\\minimal-acp.mjs',
+    ]);
+    expect(parseArgsInput('"C:\\Program Files\\My Agent\\acp.mjs" --dir "C:\\My Dir\\\\"')).toEqual([
+      'C:\\Program Files\\My Agent\\acp.mjs',
+      '--dir',
+      'C:\\My Dir\\',
+    ]);
+    expect(parseArgsInput('"\\\\server\\share\\my folder\\agent.mjs" \\\\server\\share\\plain.mjs')).toEqual([
+      '\\\\server\\share\\my folder\\agent.mjs',
+      '\\\\server\\share\\plain.mjs',
+    ]);
+
+    const cases = [
+      ['acp', '--dir', '/my dir/a', '--empty', '', '--quote', 'a"b'],
+      ['C:\\Users\\alice\\agent.mjs', 'C:\\Program Files\\My App\\agent.mjs', 'C:\\My Dir\\', 'a\\"b', "it's ok"],
+      ['\\\\server\\share\\agent.mjs', '\\\\server\\share\\my folder\\agent.mjs'],
+    ];
+    for (const argv of cases) {
+      expect(parseArgsInput(formatArgsInput(argv))).toEqual(argv);
+    }
   });
 
   it('computes stable draft fingerprints and validates draft inputs', () => {
