@@ -19,7 +19,7 @@ on:
       whisper_tag:
         description: 'whisper.cpp git tag to build (matches ENGINE_TAG in src/server/voice.ts)'
         required: true
-        default: 'b5454'
+        default: 'b5907'
         type: string
       deployment_target:
         description: 'Minimum macOS version (CMAKE_OSX_DEPLOYMENT_TARGET)'

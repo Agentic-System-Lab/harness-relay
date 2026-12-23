@@ -940,10 +940,12 @@ async function main(argv: string[]): Promise<number> {
       }
 
       // The lead member a fresh installation adopts once a member is ready (the cards asked for, as
-      // Settings asks), checked once each CLI has answered below.
+      // Settings asks), checked once each CLI has answered below. Probing every CLI (`--version`,
+      // auth checks including Copilot's ACP session) and the relay sandbox can exceed the 10 s
+      // default HTTP timeout on a busy 2-vCPU runner.
       let lead: string | Error;
       try {
-        await api('/api/providers?refresh=1');
+        await api('/api/providers?refresh=1', undefined, 'GET', 90_000);
         lead = ((await api('/api/settings')) as { lead: { provider: string } }).lead.provider;
       } catch (err) {
         lead = err as Error;

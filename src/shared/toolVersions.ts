@@ -12,7 +12,7 @@
 export const OLLAMA_PINNED_VERSION = '0.40.25';
 
 /** Pinned `ggml-org/whisper.cpp` release tag for `whisper-server` (`src/server/voice.ts`). */
-export const WHISPER_ENGINE_TAG = 'b5454';
+export const WHISPER_ENGINE_TAG = 'b5907';
 
 /** Pinned `k2-fsa/sherpa-onnx` release tag for offline speaker diarization (`src/server/diarization.ts`). */
 export const SHERPA_RELEASE_TAG = 'v2.0.3';

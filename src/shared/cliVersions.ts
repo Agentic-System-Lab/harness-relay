@@ -14,10 +14,10 @@ import type { BuiltinProvider, Provider } from './types';
  * same commit as the shapes it saved (`--accept`) and the user guide's lines.
  */
 export const CHECKED_VERSIONS: Record<BuiltinProvider, string> = {
-  claude: '2.1.356',
-  codex: '0.179.0',
+  claude: '2.1.357',
+  codex: '0.180.0',
   grok: '1.0.77',
-  antigravity: '1.6.2',
+  antigravity: '1.6.3',
   copilot: '1.0.129',
   muse: '1.5.1',
   opencode: '1.19.6',

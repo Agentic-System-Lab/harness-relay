@@ -689,8 +689,12 @@ describe('codex thread config', () => {
       'linux',
       'harness-relay-1a2b',
     );
-    expect(guarded.params).toMatchObject({ permissions: 'harness-relay-1a2b' });
+    expect(guarded.params).toMatchObject({ permissions: 'harness-relay-1a2b', approvalsReviewer: 'user' });
     expect(guarded.params).not.toHaveProperty('sandbox');
+    expect(codexThreadRequest({ ...run, permission: 'read-only' }, user).params).toMatchObject({
+      sandbox: 'read-only',
+      approvalsReviewer: 'user',
+    });
     expect(guarded.params.config).toEqual({
       ...CODEX_FIXED_CONFIG,
       'features.apps': false,
