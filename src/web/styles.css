@@ -12639,6 +12639,76 @@ a.share-row-title:focus-visible .inline-link-icon {
   justify-content: flex-end;
 }
 
+.sandbox-wsl {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.sandbox-wsl-migrate-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft, var(--surface));
+}
+
+.sandbox-wsl-migrate {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-block: 6px;
+  cursor: pointer;
+}
+
+.sandbox-wsl-migrate span {
+  line-height: 1.5;
+}
+
+.sandbox-wsl-migrate input[type='checkbox'] {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.sandbox-wsl-migrate-hint {
+  padding-left: 26px;
+}
+
+.sandbox-wsl-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--info, var(--accent));
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft, var(--surface));
+}
+
+.sandbox-wsl-manual summary {
+  cursor: pointer;
+  padding-block: 6px;
+  line-height: 1.5;
+}
+
+.sandbox-wsl-manual .sandbox-by-hand {
+  margin-top: 6px;
+}
+
+@media (pointer: coarse) {
+  .sandbox-wsl-migrate,
+  .sandbox-wsl-manual summary {
+    padding-block: 11px;
+    min-height: 44px;
+  }
+}
+
 /* A new version of the desktop app, offered once (the tray menu offers it too) */
 .modal.update-dialog {
   width: min(460px, 100%);

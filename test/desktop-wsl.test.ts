@@ -6,30 +6,41 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { PARENT_LINE } from '../src/server/parent';
+import { parsePrefs } from '../desktop/src/prefs';
 import {
+  afterWslProblem,
+  afterWslSetupCommand,
   atLeast,
-  pickedForServer,
-  UPGRADE_SCRIPT,
-  upgradeWsl,
   COPY_SCRIPT,
+  ELEVATE_WSL_SCRIPT,
+  elevatedWslLaunch,
   forwarded,
+  isRebootRequiredResult,
+  isUacCancelled,
+  MIGRATE_DATA_SCRIPT,
+  migrationGate,
   ParentLines,
   parseDistros,
   parseWslVersion,
+  pickedForServer,
+  powershellExe,
   prepareWsl,
+  probeWslStatus,
   PROVISION_SCRIPT,
   PROVISION_VERSION,
   serverKey,
   serverRuntime,
-  afterWslProblem,
-  windowsProtectedFolders,
-  WSL_TRIES,
   spawnWslServer,
+  UPGRADE_SCRIPT,
+  upgradeWsl,
   windowsPathOf,
+  windowsProtectedFolders,
   WSL_DATA_DIR,
   WSL_DISTRO,
   WSL_IMAGE,
   WSL_NODE,
+  WSL_TRIES,
+  wslActionFor,
   wslEnv,
   wslNodeUrl,
   wslPathOf,
@@ -759,5 +770,193 @@ describe("the distribution's packages, kept up to date", () => {
     expect(await upgradeWsl({ run: async () => ({ code: 100, stdout: '', stderr: 'E: Could not get lock' }) })).toBe(
       'failed (100): E: Could not get lock',
     );
+  });
+});
+
+describe('guided WSL2 install, update, elevation, probing and atomic data placement', () => {
+  it('plans the right guided action and elevation requirements for each problem', () => {
+    expect(wslActionFor('virtualization')).toBeUndefined();
+    expect(wslActionFor('not-installed')).toEqual({
+      action: 'install',
+      needsAdmin: true,
+      needsReboot: true,
+      wslArgs: ['--install', '--no-distribution'],
+      command: 'wsl --install --no-distribution',
+    });
+    expect(wslActionFor('not-enabled')).toMatchObject({ action: 'install', needsAdmin: true, needsReboot: true });
+    expect(wslActionFor('old')).toEqual({
+      action: 'update',
+      needsAdmin: true,
+      needsReboot: false,
+      wslArgs: ['--update'],
+      command: 'wsl --update',
+    });
+    expect(wslActionFor('wsl1')).toEqual({
+      action: 'upgrade-version',
+      needsAdmin: false,
+      needsReboot: false,
+      wslArgs: ['--set-version', WSL_DISTRO, '2'],
+      command: `wsl --set-version ${WSL_DISTRO} 2`,
+    });
+    expect(wslActionFor('failed')).toEqual({ action: 'switch', needsAdmin: false, needsReboot: false, wslArgs: [] });
+    expect(wslActionFor(undefined)).toEqual({ action: 'switch', needsAdmin: false, needsReboot: false, wslArgs: [] });
+  });
+
+  it('builds a fixed PowerShell UAC launch without interpolating arguments into script text', () => {
+    const launch = elevatedWslLaunch({ SystemRoot: 'C:\\Windows' }, ['--install', '--no-distribution']);
+    expect(launch.file).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+    expect(launch.args).toEqual(['-NoProfile', '-NonInteractive', '-Command', ELEVATE_WSL_SCRIPT]);
+    expect(launch.env.RELAY_WSL_EXE).toBe('C:\\Windows\\System32\\wsl.exe');
+    expect(launch.env.RELAY_WSL_ARG0).toBe('--install');
+    expect(launch.env.RELAY_WSL_ARG1).toBe('--no-distribution');
+    expect(launch.env.RELAY_WSL_ARG2).toBe('');
+    expect(() => elevatedWslLaunch({}, [])).toThrow();
+    expect(() => elevatedWslLaunch({}, ['a', 'b', 'c', 'd'])).toThrow();
+  });
+
+  it('recognizes UAC cancellation and reboot-required exit results', () => {
+    expect(isUacCancelled(1223, '')).toBe(true);
+    expect(isUacCancelled(1, 'The operation was canceled by the user.')).toBe(true);
+    expect(isUacCancelled(0, 'ok')).toBe(false);
+    expect(isRebootRequiredResult(3010, '')).toBe(true);
+    expect(isRebootRequiredResult(0, 'Changes will not be effective until the system is rebooted.')).toBe(true);
+    expect(isRebootRequiredResult(0, '已安裝，請重新開機')).toBe(true);
+    expect(isRebootRequiredResult(0, 'WSL updated successfully')).toBe(false);
+  });
+
+  it('computes safe post-command transitions and enforces migrationGate', () => {
+    expect(
+      afterWslSetupCommand({
+        action: 'install',
+        succeeded: false,
+        needsReboot: true,
+        migrateRequested: true,
+        sourceHasDb: true,
+        targetHasDb: false,
+      }),
+    ).toEqual({ setRuntimeWsl: false, rebootPending: false, migratePending: false, switchNow: false });
+
+    expect(
+      afterWslSetupCommand({
+        action: 'install',
+        succeeded: true,
+        needsReboot: true,
+        migrateRequested: true,
+        sourceHasDb: true,
+        targetHasDb: false,
+      }),
+    ).toEqual({ setRuntimeWsl: true, rebootPending: true, migratePending: true, switchNow: false });
+
+    expect(
+      afterWslSetupCommand({
+        action: 'update',
+        succeeded: true,
+        needsReboot: false,
+        migrateRequested: true,
+        sourceHasDb: true,
+        targetHasDb: true,
+      }),
+    ).toEqual({ setRuntimeWsl: true, rebootPending: false, migratePending: false, switchNow: true });
+
+    expect(migrationGate({ requested: false, sourceHasDb: true, targetHasDb: false, nativeServerRunning: false })).toBe(
+      'skip-not-requested',
+    );
+    expect(migrationGate({ requested: true, sourceHasDb: false, targetHasDb: false, nativeServerRunning: false })).toBe('skip-no-source');
+    expect(migrationGate({ requested: true, sourceHasDb: true, targetHasDb: true, nativeServerRunning: false })).toBe(
+      'refuse-target-exists',
+    );
+    expect(migrationGate({ requested: true, sourceHasDb: true, targetHasDb: false, nativeServerRunning: true })).toBe('refuse-source-busy');
+    expect(migrationGate({ requested: true, sourceHasDb: true, targetHasDb: false, nativeServerRunning: false })).toBe('allow');
+  });
+
+  it('persists wslMigratePending and wslRebootPending in desktop.json prefs', () => {
+    expect(parsePrefs(JSON.stringify({ runtime: 'wsl', wslMigratePending: true, wslRebootPending: true }))).toMatchObject({
+      runtime: 'wsl',
+      wslMigratePending: true,
+      wslRebootPending: true,
+    });
+    const invalid = parsePrefs(JSON.stringify({ wslMigratePending: 'yes', wslRebootPending: 1 }));
+    expect(invalid.wslMigratePending).toBeUndefined();
+    expect(invalid.wslRebootPending).toBeUndefined();
+  });
+
+  it('probes WSL availability and whether HarnessRelay already has relay.db', async () => {
+    expect(await probeWslStatus({ run: async () => ({ code: 1, stdout: '', stderr: '' }) })).toEqual({
+      problem: 'not-installed',
+      distroPresent: false,
+      hasWslData: false,
+    });
+    expect(await probeWslStatus({ run: async () => ({ code: 0, stdout: 'WSL version: 2.3.0.0\n', stderr: '' }) })).toEqual({
+      problem: 'old',
+      distroPresent: false,
+      hasWslData: false,
+    });
+    const noDistro: WslHost = {
+      run: async (args) =>
+        args[0] === '--version' ? { code: 0, stdout: 'WSL version: 2.5.0.0\n', stderr: '' } : { code: 0, stdout: 'Ubuntu\n', stderr: '' },
+    };
+    expect(await probeWslStatus(noDistro)).toEqual({ distroPresent: false, hasWslData: false });
+
+    const withDb: WslHost = {
+      run: async (args) =>
+        args[0] === '--version'
+          ? { code: 0, stdout: 'WSL version: 2.5.0.0\n', stderr: '' }
+          : args[0] === '--list'
+            ? { code: 0, stdout: `${WSL_DISTRO}\n`, stderr: '' }
+            : { code: 0, stdout: 'yes\n', stderr: '' },
+    };
+    expect(await probeWslStatus(withDb)).toEqual({ distroPresent: true, hasWslData: true });
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'MIGRATE_DATA_SCRIPT places staged data atomically and never overwrites an existing relay.db',
+    () => {
+      const root = mkdtempSync(join(tmpdir(), 'relay-wsl-migscript-'));
+      try {
+        const src = join(root, 'src');
+        const dest = join(root, 'home', '.harness-relay', 'data');
+        mkdirSync(join(src, 'drafts'), { recursive: true });
+        writeFileSync(join(src, 'relay.db'), 'migrated-db');
+        writeFileSync(join(src, 'secrets.key'), 'secret-key-bytes');
+        writeFileSync(join(src, 'drafts', 'a.md'), 'draft');
+
+        const first = spawnSync('/bin/sh', ['-c', MIGRATE_DATA_SCRIPT], {
+          env: { ...process.env, RELAY_MIGRATE_SRC: src, RELAY_MIGRATE_DEST: dest },
+          encoding: 'utf8',
+        });
+        expect(first.status).toBe(0);
+        expect(first.stdout.trim()).toBe('migrated');
+        expect(readFileSync(join(dest, 'relay.db'), 'utf8')).toBe('migrated-db');
+        expect(readFileSync(join(dest, 'secrets.key'), 'utf8')).toBe('secret-key-bytes');
+        expect(readFileSync(join(dest, 'drafts', 'a.md'), 'utf8')).toBe('draft');
+
+        // Second run must NEVER overwrite existing relay.db.
+        writeFileSync(join(src, 'relay.db'), 'newer-overwrite-attempt');
+        const second = spawnSync('/bin/sh', ['-c', MIGRATE_DATA_SCRIPT], {
+          env: { ...process.env, RELAY_MIGRATE_SRC: src, RELAY_MIGRATE_DEST: dest },
+          encoding: 'utf8',
+        });
+        expect(second.status).toBe(0);
+        expect(second.stdout.trim()).toBe('exists');
+        expect(readFileSync(join(dest, 'relay.db'), 'utf8')).toBe('migrated-db');
+
+        // A failed copy (missing source) cleans up $dest.migrating via the EXIT trap.
+        const failedDest = join(root, 'failed-dest');
+        const failed = spawnSync('/bin/sh', ['-c', MIGRATE_DATA_SCRIPT], {
+          env: { ...process.env, RELAY_MIGRATE_SRC: join(root, 'does-not-exist'), RELAY_MIGRATE_DEST: failedDest },
+          encoding: 'utf8',
+        });
+        expect(failed.status).not.toBe(0);
+        expect(existsSync(`${failedDest}.migrating`)).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('ELEVATE_WSL_SCRIPT handles Win32 NativeErrorCode 1223 in any OS language and powershellExe falls back to SYSTEMROOT', () => {
+    expect(ELEVATE_WSL_SCRIPT).toContain('NativeErrorCode -eq 1223');
+    expect(ELEVATE_WSL_SCRIPT).toContain('exit 1223');
+    expect(powershellExe({ SYSTEMROOT: 'D:\\Win' })).toBe('D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
   });
 });

@@ -5,6 +5,8 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/server/app';
 import { InstallJob, NODE_VERSION, folderNpm, type NodeBuild } from '../src/server/cliInstall';
 import { openDatabase } from '../src/server/db';
+import { DesktopWsl } from '../src/server/desktopWsl';
+import type { DesktopWslStatus, ServerToDesktop } from '../src/shared/types';
 import { Hub } from '../src/server/hub';
 import { withLang } from '../src/server/i18n';
 import { Orchestrator } from '../src/server/orchestrator';
@@ -872,5 +874,76 @@ describe('sandbox setup HTTP API', () => {
     );
     expect(invalidate).toHaveBeenCalledWith();
     expect((await a.request('/api/sandbox-setup/install', json('POST'))).status).toBe(400);
+  });
+
+  it('exposes Windows desktop WSL2 status and validates/forwards POST /api/sandbox-setup/wsl', async () => {
+    const db = openDatabase(':memory:');
+    const settings = new SettingsStore(db);
+    const store = new Store(db);
+    const hub = new Hub();
+    const providers = new ProviderService(settings);
+    const orchestrator = new Orchestrator(store, hub, settings);
+    const sent: ServerToDesktop[] = [];
+    let push!: (wsl: DesktopWslStatus) => void;
+    const desktopWsl = new DesktopWsl({ send: (m) => sent.push(m), onWsl: (fn) => (push = fn) });
+    const a = createApp({
+      auth: null,
+      store,
+      settings,
+      hub,
+      orchestrator,
+      providers,
+      desktopWsl,
+      sandboxSetup: new SandboxSetup({}, setup({ platform: 'win32' }).host),
+    });
+
+    const postWsl = (body: string) =>
+      a.request('/api/sandbox-setup/wsl', { method: 'POST', headers: { ...HOST, 'content-type': 'application/json' }, body });
+
+    // Before desktop pushes WSL status: 409 unavailable
+    expect((await postWsl('{"migrateData":true}')).status).toBe(409);
+
+    const wslStatus: DesktopWslStatus = {
+      runtime: 'native',
+      problem: 'not-installed',
+      action: 'install',
+      needsAdmin: true,
+      needsReboot: true,
+      command: 'wsl --install --no-distribution',
+      phase: 'idle',
+      hasNativeData: true,
+      hasWslData: false,
+      nativeWorktrees: 0,
+    };
+    push(wslStatus);
+
+    const view = await a.request('/api/sandbox-setup', { headers: HOST });
+    expect(view.status).toBe(200);
+    expect(await view.json()).toMatchObject({ platform: 'win32', wsl: wslStatus });
+
+    // Rejects non-boolean migrateData
+    expect((await postWsl('{"migrateData":"yes"}')).status).toBe(400);
+
+    // Forwards valid request to desktop parent and immediately transitions phase to elevating for live UI polling
+    const ok = await postWsl('{"migrateData":true}');
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({
+      platform: 'win32',
+      wsl: { ...wslStatus, phase: 'elevating', migratePending: true },
+    });
+    expect(sent).toEqual([{ type: 'wsl-setup', migrateData: true }]);
+
+    // Immediate rapid double-click is rejected as busy before desktop pushes back
+    expect((await postWsl('{"migrateData":true}')).status).toBe(409);
+
+    // Rejects while busy / waiting for reboot / already in WSL2 / virtualization disabled
+    push({ ...wslStatus, phase: 'reboot-required', autoApplyPending: true });
+    expect((await postWsl('{"migrateData":false}')).status).toBe(409);
+    push({ ...wslStatus, phase: 'elevating' });
+    expect((await postWsl('{"migrateData":false}')).status).toBe(409);
+    push({ ...wslStatus, runtime: 'wsl', action: undefined, phase: 'idle' });
+    expect((await postWsl('{"migrateData":false}')).status).toBe(409);
+    push({ ...wslStatus, problem: 'virtualization', action: undefined, phase: 'idle' });
+    expect((await postWsl('{"migrateData":false}')).status).toBe(409);
   });
 });

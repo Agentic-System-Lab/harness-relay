@@ -36,6 +36,16 @@ export interface DesktopPrefs {
    * (`afterWslProblem`): tried again at the next starts until `WSL_TRIES`.
    */
   wslFailed?: number;
+  /**
+   * Windows: the user opted to copy their native Windows data into WSL2 on the next switch (persisted
+   * across a reboot after `wsl --install --no-distribution`, cleared once copied or switched back).
+   */
+  wslMigratePending?: true;
+  /**
+   * Windows: `wsl --install --no-distribution` finished and requires restarting Windows; cleared once
+   * WSL2 starts or the user switches back to native Windows.
+   */
+  wslRebootPending?: true;
 }
 
 export const DEFAULT_PREFS: DesktopPrefs = { keepAwake: false, port: DEFAULT_PORT };
@@ -71,6 +81,8 @@ export function parsePrefs(text: string | undefined): DesktopPrefs {
     ...(Number.isInteger(raw.wslFailed) && (raw.wslFailed as number) > 0 && (raw.wslFailed as number) < 100
       ? { wslFailed: raw.wslFailed as number }
       : {}),
+    ...(raw.wslMigratePending === true ? { wslMigratePending: true as const } : {}),
+    ...(raw.wslRebootPending === true ? { wslRebootPending: true as const } : {}),
   };
 }
 

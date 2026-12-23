@@ -70,6 +70,8 @@ import { cuaOutdated, cuaPreviousFolder, findCua, previousCua } from '../src/ser
 import { ComputerService } from '../src/server/computer/session';
 import { Handovers } from '../src/server/browser/handover';
 import { installPortableArchive, publishPortableDirectory } from '../src/server/portableInstall';
+import { afterWslSetupCommand, migrationGate, serverRuntime, wslActionFor, WSL_TRIES } from '../desktop/src/wsl';
+import type { WslProblem, WslSetupAction } from '../src/shared/types';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import { mayReviewAgain } from '../src/shared/review';
@@ -7055,6 +7057,125 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks Bend wsl_setup guided action, migration gate, transition, and runtime rules against real TS code', async () => {
+    const wsl = await load('wsl_setup');
+
+    const probToBend = (p: WslProblem | undefined) => {
+      switch (p) {
+        case undefined:
+          return { $: 'ProbNone' };
+        case 'not-installed':
+          return { $: 'ProbNotInstalled' };
+        case 'not-enabled':
+          return { $: 'ProbNotEnabled' };
+        case 'old':
+          return { $: 'ProbOld' };
+        case 'wsl1':
+          return { $: 'ProbWsl1' };
+        case 'virtualization':
+          return { $: 'ProbVirtualization' };
+        case 'failed':
+          return { $: 'ProbFailed' };
+      }
+    };
+    const actTag = (a: WslSetupAction | undefined) => {
+      switch (a) {
+        case undefined:
+          return 'ActNone';
+        case 'install':
+          return 'ActInstall';
+        case 'update':
+          return 'ActUpdate';
+        case 'upgrade-version':
+          return 'ActUpgradeVersion';
+        case 'switch':
+          return 'ActSwitch';
+      }
+    };
+
+    // 1. Exhaustive check of `wslActionFor()` against `wsl_action_for`, `wsl_action_needs_admin`, `wsl_action_needs_reboot`.
+    const problems: (WslProblem | undefined)[] = [undefined, 'not-installed', 'not-enabled', 'old', 'wsl1', 'virtualization', 'failed'];
+    for (const p of problems) {
+      const plan = wslActionFor(p);
+      const bendAct = wsl.wsl_action_for!(probToBend(p)) as { $: string };
+      expect(actTag(plan?.action), `action for ${String(p)}`).toBe(bendAct.$);
+      expect(Boolean(plan?.needsAdmin), `needsAdmin for ${String(p)}`).toBe(Boolean(wsl.wsl_action_needs_admin!(bendAct)));
+      expect(Boolean(plan?.needsReboot), `needsReboot for ${String(p)}`).toBe(Boolean(wsl.wsl_action_needs_reboot!(bendAct)));
+    }
+
+    // 2. Exhaustive check of `migrationGate()` against `wsl_migration_gate` & `is_migration_allowed`.
+    const gateTag: Record<ReturnType<typeof migrationGate>, string> = {
+      allow: 'MigAllow',
+      'skip-not-requested': 'MigSkipNotRequested',
+      'skip-no-source': 'MigSkipNoSource',
+      'refuse-target-exists': 'MigRefuseTargetExists',
+      'refuse-source-busy': 'MigRefuseSourceBusy',
+    };
+    for (const requested of [false, true]) {
+      for (const sourceHasDb of [false, true]) {
+        for (const targetHasDb of [false, true]) {
+          for (const nativeServerRunning of [false, true]) {
+            const tsGate = migrationGate({ requested, sourceHasDb, targetHasDb, nativeServerRunning });
+            const bendGate = wsl.wsl_migration_gate!(requested, sourceHasDb, targetHasDb, nativeServerRunning) as { $: string };
+            expect(gateTag[tsGate], JSON.stringify({ requested, sourceHasDb, targetHasDb, nativeServerRunning })).toBe(bendGate.$);
+            expect(tsGate === 'allow').toBe(Boolean(wsl.is_migration_allowed!(bendGate)));
+          }
+        }
+      }
+    }
+
+    // 3. Exhaustive check of `afterWslSetupCommand()` against `wsl_post_install_transition`.
+    const actions: WslSetupAction[] = ['install', 'update', 'upgrade-version', 'switch'];
+    for (const action of actions) {
+      for (const succeeded of [false, true]) {
+        for (const needsReboot of [false, true]) {
+          for (const migrateRequested of [false, true]) {
+            for (const sourceHasDb of [false, true]) {
+              for (const targetHasDb of [false, true]) {
+                const ts = afterWslSetupCommand({ action, succeeded, needsReboot, migrateRequested, sourceHasDb, targetHasDb });
+                const bend = wsl.wsl_post_install_transition!(
+                  { $: actTag(action) },
+                  succeeded,
+                  needsReboot,
+                  migrateRequested,
+                  sourceHasDb,
+                  targetHasDb,
+                );
+                expect(ts.setRuntimeWsl).toBe(Boolean(wsl.trans_set_runtime_wsl!(bend)));
+                expect(ts.rebootPending).toBe(Boolean(wsl.trans_reboot_pending!(bend)));
+                expect(ts.migratePending).toBe(Boolean(wsl.trans_migrate_pending!(bend)));
+                expect(ts.switchNow).toBe(Boolean(wsl.trans_switch_now!(bend)));
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Exhaustive check of `serverRuntime()` against `wsl_server_runtime`.
+    const choices: ('wsl' | 'native' | undefined)[] = [undefined, 'wsl', 'native'];
+    for (const platform of ['linux', 'win32'] as const) {
+      for (const choice of choices) {
+        for (const wslRan of [false, true]) {
+          for (const retriesLeft of [false, true]) {
+            for (const nativeData of [false, true]) {
+              const ts = serverRuntime({
+                platform,
+                choice,
+                wslRan,
+                wslFailed: retriesLeft ? 1 : WSL_TRIES,
+                nativeData,
+              });
+              const bendChoice = choice === 'wsl' ? { $: 'ChoiceWsl' } : choice === 'native' ? { $: 'ChoiceNative' } : { $: 'ChoiceNone' };
+              const bend = wsl.wsl_server_runtime!(platform === 'win32', bendChoice, wslRan, retriesLeft, nativeData) as { $: string };
+              expect(ts === 'wsl' ? 'RunWsl' : 'RunNative').toBe(bend.$);
+            }
+          }
+        }
+      }
     }
   });
 });

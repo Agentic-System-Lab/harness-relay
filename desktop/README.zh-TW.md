@@ -37,8 +37,11 @@ src/main.ts          視窗、系統匣選單、更新、它自己的檢查（--
                      唯一匯入 electron 的檔案
 src/supervisor.ts    啟動、看顧與停止伺服器；登入連結，以及有幾個對話的 agent 正在工作
 src/env.ts           登入 shell 的環境（Windows 則是重新啟動時讀取的環境），以及伺服器的環境
-src/wsl.ts           在 Windows 上預設讓伺服器在 WSL2 中執行：設定 app 自己的發行版（HarnessRelay），
+src/wsl.ts           在 Windows 上預設讓伺服器在 WSL2 中執行：設定 app 自己的發行版（HarnessRelay）、
+                     透過系統管理員提權引導安裝／更新 WSL（`wsl --install --no-distribution`、`wsl --update`）與自動套用，
                      把伺服器複製進去、透過 wsl.exe 在那裡執行，訊息走 stdio，以及 Windows 路徑的轉換
+src/wslMigrate.ts    首次從原生 Windows 切到 WSL2 的資料遷移：複製 relay.db、將 Windows 路徑改寫為 /mnt/…、
+                     把 Windows 認證管理員的金鑰加密寫入新的 secrets.key，並複製可攜資料夾
 src/selftest.ts      app 需要伺服器透過 HTTP 做到的事（smoke.ts 與 --smoke-test）
 src/update.ts        更新到 GitHub 上最新的版本，等沒有對話的 agent 在工作時才切換
 src/updateSource.ts  app 從哪裡下載更新（建置時的 RELAY_UPDATES_REPO、RELAY_UPDATES_TOKEN），
@@ -64,13 +67,13 @@ scripts/check-package.ts、scripts/packaged.ts   打包好的 app 的檢查
 electron-builder.yml 安裝檔；entitlements.mac.plist 與 macos/（各語言的麥克風使用說明）
 ```
 
-伺服器這一端是 `src/server/parent.ts`（透過 Electron 的 `parentPort` 傳的訊息，在 WSL2 中則透過伺服器的 stdin 與 stdout：開始監聽、登入連結、忙碌狀態、關閉、更新，以及在 WSL2 中 Windows 的選擇資料夾對話框）與 `src/server/updates.ts`（聊天中的更新）。
+伺服器這一端是 `src/server/parent.ts`（透過 Electron 的 `parentPort` 傳的訊息，在 WSL2 中則透過伺服器的 stdin 與 stdout：開始監聽、登入連結、忙碌狀態、關閉、更新、Windows WSL2 狀態與設定要求，以及在 WSL2 中 Windows 的選擇資料夾對話框）、`src/server/updates.ts`（聊天中的更新）與 `src/server/desktopWsl.ts`（設定頁與新對話裡的 Windows WSL2 引導設定）。
 
 桌面版的應用程式預覽使用聊天視窗中的獨立 frame。於 `src/lifecycle.ts`，`guardContents()` 只允許子 frame 重新導向到自己的 origin；跨 origin 的子 frame 重新導向會被阻擋，且無法開啟系統瀏覽器。主視窗仍由原本的導覽規則處理。打包驗證會透過伺服器開啟靜態預覽、確認其專屬 origin，並停止預覽。詳見[預覽架構](../docs/architecture.zh-TW.md#應用程式預覽)。
 
 ## 測試與檢查
 
-- **單元測試。**除了 `main.ts`，這裡的程式都不需要 Electron，和其他程式一樣在根目錄的 `test/` 測試（`npm test`）：`desktop-app.test.ts`、`desktop-env.test.ts`、`desktop-supervisor.test.ts`、`desktop-tailscale.test.ts`、`desktop-traymenu.test.ts`、`desktop-update.test.ts`，以及測試伺服器這一端的 `parent.test.ts`。`electron` 只在 `main.ts` 匯入，其他檔案才能這樣測試。
+- **單元測試。**除了 `main.ts`，這裡的程式都不需要 Electron，和其他程式一樣在根目錄的 `test/` 測試（`npm test`）：`desktop-app.test.ts`、`desktop-env.test.ts`、`desktop-supervisor.test.ts`、`desktop-tailscale.test.ts`、`desktop-traymenu.test.ts`、`desktop-update.test.ts`、`desktop-wsl.test.ts`、`desktop-wsl-migrate.test.ts`，以及測試伺服器這一端的 `parent.test.ts`。`electron` 只在 `main.ts` 匯入，其他檔案才能這樣測試。
 - **打包好的伺服器**（`scripts/smoke.ts`）與**打包好的 app**（`scripts/check-package.ts`，會執行 app 自己的 `--smoke-test`）。兩者都會讓端對端測試的假 `claude`、`codex` 與 `grok`（[`e2e/fake-cli/`](../e2e/fake-cli/)）組成的團隊回答一個問題，確認伺服器找得到每個 CLI、說得通它的協定並把回答串流進對話；不會啟動真正的 CLI。CI（[`ci.yml`](../.github/workflows/ci.yml)）會檢查 app 的型別、建置它、執行 `smoke.ts`，並為 Linux 與 Windows 打包（更新用的 token 是編造的）、執行 `check-package.ts`；[發佈 workflow](../.github/workflows/release.yml) 在發佈前會在每個系統上執行這兩者。發佈 workflow 也會檢查 app 的更新：最先、在專用的 job 裡，寫入用的 token 有設定、讀取用的 token 不是它，兩者屬於同一個帳號或 GitHub 沒說屬於誰時發出警告；安裝任何東西之前，檢查更新來源（repository 的名稱、fine-grained 的讀取用 token，以及用它們建置的 app 讀得到那個 repository 的 release）；發佈副本之前，每個安裝檔都是用這次執行的 repository 與 token 建置的（它們的指紋）；發佈副本之後（發佈 release 之前），app 能下載副本。app 自己的檢查見[開發者說明](../docs/developer-guide.zh-TW.md#桌面-app)，發佈 workflow 的檢查見[發佈](../docs/developer-guide.zh-TW.md#發佈)。
 - 修改這裡之後、commit 之前，請執行 `npm run desktop:typecheck`（見 [AGENTS.md](../AGENTS.md)）。
 

@@ -180,6 +180,7 @@ import {
 } from './share';
 import { parseScreenshots, uploadScreenshots } from './screenshots';
 import { Updates } from './updates';
+import { DesktopWsl } from './desktopWsl';
 import { listEndpointModels, verifyEndpointModels } from './endpointModels';
 import type { Store, TaskRequest } from './store';
 import {
@@ -310,6 +311,8 @@ export interface AppDeps {
   };
   /** The desktop app's updates (`updates.ts`); none when it is not given. */
   updates?: Updates;
+  /** The Windows desktop app's WSL2 status and guided setup (`desktopWsl.ts`); none when not given. */
+  desktopWsl?: DesktopWsl;
   /**
    * Tells the desktop app that started the server the language the chat in its window shows (its tray
    * menu, menu bar and dialogs follow it); none for `npm start` and `npm run dev`.
@@ -485,6 +488,7 @@ export function createApp({
   ghLogin = new GhLogin(),
   teams = new TeamsGraph(),
   updates = new Updates(undefined, version),
+  desktopWsl = new DesktopWsl(undefined),
   desktopLang,
   limits,
   envLimits,
@@ -1810,15 +1814,34 @@ export function createApp({
 
   // --- What the sandboxes need ---------------------------------------------------------
 
+  const withDesktopWsl = <T extends object>(view: T) => {
+    const wsl = desktopWsl.status();
+    return wsl ? { ...view, wsl } : view;
+  };
+
   // What the agents' OS sandboxes need that is missing here, how each is installed, and the install
   // under way or the last one (`sandboxSetup.ts`); Settings and New chat's dialog poll it while one runs.
-  app.get('/api/sandbox-setup', (c) => c.json(sandboxSetup.view()));
+  app.get('/api/sandbox-setup', (c) => c.json(withDesktopWsl(sandboxSetup.view())));
 
   // Install everything missing that can be installed here, in the background (one password prompt at most).
-  app.post('/api/sandbox-setup/install', (c) => c.json(sandboxSetup.install()));
+  app.post('/api/sandbox-setup/install', (c) => c.json(withDesktopWsl(sandboxSetup.install())));
 
   // Stop the install under way.
-  app.delete('/api/sandbox-setup/install', (c) => c.json(sandboxSetup.cancel()));
+  app.delete('/api/sandbox-setup/install', (c) => c.json(withDesktopWsl(sandboxSetup.cancel())));
+
+  // Windows desktop app: trigger guided WSL2 install/update/switch (and optional first-time data copy).
+  app.post('/api/sandbox-setup/wsl', async (c) => {
+    const raw = await body<{ migrateData?: unknown }>(c);
+    if (raw.migrateData !== undefined && typeof raw.migrateData !== 'boolean') {
+      throw new HttpError(400, t().invalidField('migrateData'));
+    }
+    const outcome = desktopWsl.setup(Boolean(raw.migrateData));
+    if (outcome === 'unavailable') throw new HttpError(409, t().wslSetupUnavailable);
+    if (outcome === 'already-wsl') throw new HttpError(409, t().wslSetupAlreadyWsl);
+    if (outcome === 'busy') throw new HttpError(409, t().wslSetupBusy);
+    if (outcome === 'no-action') throw new HttpError(409, t().wslSetupNoAction);
+    return c.json(withDesktopWsl(sandboxSetup.view()));
+  });
 
   for (const name of ['github', 'browser', 'cua'] as const) {
     const path = '/api/apps/' + name + '/install';

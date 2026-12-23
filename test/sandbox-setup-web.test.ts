@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import type { SandboxSetupView } from '../src/shared/types';
-import { askOnNewChat, byHand, canInstall, readAsked, setupRunning, usersText, writeAsked } from '../src/web/sandboxSetup';
+import type { DesktopWslStatus, SandboxSetupView, ServerToDesktop } from '../src/shared/types';
+import { DesktopWsl } from '../src/server/desktopWsl';
+import {
+  askOnNewChat,
+  byHand,
+  canInstall,
+  readAsked,
+  setupRunning,
+  usersText,
+  writeAsked,
+  wslActionable,
+  wslCanMigrate,
+  wslRunning,
+} from '../src/web/sandboxSetup';
 
 const packages = {
   kind: 'packages' as const,
@@ -35,6 +47,93 @@ describe('the sandboxes’ setup on the page', () => {
     expect(byHand({ platform: 'linux', needs: [{ ...node, command: '', blocked: 'node' }] })).toEqual([]);
     expect(setupRunning({ platform: 'linux', needs: [], job: job('running') })).toBe(true);
     expect(setupRunning({ platform: 'linux', needs: [], job: job('failed') })).toBe(false);
+  });
+
+  it('handles Windows desktop WSL2 guided setup states and data copy eligibility', () => {
+    const baseWsl: DesktopWslStatus = {
+      runtime: 'native',
+      problem: 'not-installed',
+      action: 'install',
+      needsAdmin: true,
+      needsReboot: true,
+      command: 'wsl --install --no-distribution',
+      phase: 'idle',
+      hasNativeData: true,
+      hasWslData: false,
+      nativeWorktrees: 0,
+    };
+    const view: SandboxSetupView = { platform: 'win32', needs: [], wsl: baseWsl };
+    expect(wslActionable(view)).toBe(true);
+    expect(wslCanMigrate(view)).toBe(true);
+    expect(wslRunning(view)).toBe(false);
+    expect(setupRunning(view)).toBe(false);
+    expect(askOnNewChat(view, false)).toBe(true);
+    expect(askOnNewChat(view, true)).toBe(false);
+
+    // While elevating / preparing / migrating, setupRunning polls and New chat does not re-open.
+    for (const phase of ['elevating', 'preparing', 'migrating'] as const) {
+      const busy = { ...view, wsl: { ...baseWsl, phase } };
+      expect(wslRunning(busy)).toBe(true);
+      expect(setupRunning(busy)).toBe(true);
+      expect(wslActionable(busy)).toBe(false);
+      expect(askOnNewChat(busy, false)).toBe(false);
+    }
+
+    // Waiting for reboot or already in WSL2 or virtualization disabled: not actionable.
+    expect(wslActionable({ ...view, wsl: { ...baseWsl, phase: 'reboot-required' } })).toBe(false);
+    expect(wslActionable({ ...view, wsl: { ...baseWsl, runtime: 'wsl', action: undefined } })).toBe(false);
+    expect(wslActionable({ ...view, wsl: { ...baseWsl, problem: 'virtualization', action: undefined } })).toBe(false);
+
+    // Never offers data migration if WSL2 already has data or native has none.
+    expect(wslCanMigrate({ ...view, wsl: { ...baseWsl, hasWslData: true } })).toBe(false);
+    expect(wslCanMigrate({ ...view, wsl: { ...baseWsl, hasNativeData: false } })).toBe(false);
+  });
+
+  it('DesktopWsl forwards guided setup requests to parent and guards invalid states', () => {
+    const sent: ServerToDesktop[] = [];
+    let push!: (wsl: DesktopWslStatus) => void;
+    const coord = new DesktopWsl({
+      send: (m) => sent.push(m),
+      onWsl: (fn) => (push = fn),
+    });
+
+    expect(coord.status()).toBeUndefined();
+    expect(coord.setup(true)).toBe('unavailable');
+
+    const ready: DesktopWslStatus = {
+      runtime: 'native',
+      problem: 'old',
+      action: 'update',
+      needsAdmin: true,
+      needsReboot: false,
+      phase: 'idle',
+      hasNativeData: true,
+      hasWslData: false,
+      nativeWorktrees: 0,
+    };
+    push(ready);
+    expect(coord.status()).toEqual(ready);
+    expect(coord.setup(true)).toBe('started');
+    expect(coord.status()?.phase).toBe('elevating');
+    expect(coord.status()?.migratePending).toBe(true);
+    expect(coord.setup(true)).toBe('busy');
+    expect(sent).toEqual([{ type: 'wsl-setup', migrateData: true }]);
+
+    push({ ...ready, problem: undefined, action: 'switch', needsAdmin: false, phase: 'idle' });
+    expect(coord.setup(false)).toBe('started');
+    expect(coord.status()?.phase).toBe('preparing');
+
+    push({ ...ready, phase: 'reboot-required', autoApplyPending: true });
+    expect(coord.setup(false)).toBe('busy');
+
+    push({ ...ready, phase: 'elevating' });
+    expect(coord.setup(false)).toBe('busy');
+
+    push({ ...ready, runtime: 'wsl', action: undefined });
+    expect(coord.setup(false)).toBe('already-wsl');
+
+    push({ ...ready, problem: 'virtualization', action: undefined });
+    expect(coord.setup(false)).toBe('no-action');
   });
 
   it('names whose sandboxes need it', () => {

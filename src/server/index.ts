@@ -89,6 +89,7 @@ import { DecisionModelManager } from './decisionSetup';
 import { OllamaManager } from './ollama';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
+import { DesktopWsl } from './desktopWsl';
 import { commonAppDependencies } from './appDependencies';
 import { linuxRuntime, removeCuaRuntime } from './computer/cua';
 import { cuaProcesses } from './computer/launch';
@@ -435,6 +436,7 @@ const extraHosts = (process.env.RELAY_ALLOWED_HOSTS ?? '')
   .filter(Boolean);
 // What the desktop app says of its updates, for the chat to show (only the version otherwise).
 const updates = new Updates(parent, relayVersion);
+const desktopWsl = new DesktopWsl(parent);
 const clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() });
 // On Windows: the user's PATH put back, as it was before an install this server's last run did not see end.
 void clis.recover();
@@ -512,6 +514,7 @@ const app = createApp({
     return undefined;
   },
   updates,
+  desktopWsl,
   desktopLang,
   push,
   alerts,

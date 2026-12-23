@@ -455,7 +455,7 @@
               </tr>
               <tr>
                 <th scope="row">Run in WSL2 (recommended)</th>
-                <td>Windows only: runs Harness Relay in WSL2, where, below full access, the members run their commands in Linux's sandboxes, as on Linux (Antigravity uses its sandbox from 1.6.2 on Linux with unprivileged user namespaces, OpenCode needs full access there, and Grok's was not tried there yet). On for a new install; see <a href="#sandbox-requirements">What the sandboxes need</a>.</td>
+                <td>Windows only: runs Harness Relay in WSL2, where, below full access, the members run their commands in Linux's sandboxes, as on Linux (Antigravity uses its sandbox from 1.6.2 on Linux with unprivileged user namespaces, OpenCode needs full access there, and Grok's was not tried there yet). On for a new install; if you have existing Windows conversations, switching to WSL2 the first time offers to copy them and your keys over. See <a href="#sandbox-requirements">What the sandboxes need</a>.</td>
               </tr>
               <tr>
                 <th scope="row">Update to …</th>
@@ -696,9 +696,13 @@ EOF
               (or gives you the command to run in a terminal), then installs the packages; <b>Not now</b> closes it. The same list, with <b>Install</b>, is always under
               <b>Settings → Advanced → Sandboxes</b>. On Windows the app runs Harness Relay in WSL2 for a new install, and sets the
               sandboxes up there itself the first time (a few minutes: it downloads Ubuntu and Node.js); install the members and sign in
-              to them there from Settings, as on another computer. Where WSL2 cannot run (no virtualization, or WSL not installed), it runs
-              on Windows and says why: there only Codex and Copilot have a sandbox, and they need nothing. <b>Run in WSL2</b> in the menu
-              moves it either way.
+              to them there from Settings, as on another computer. Where WSL2 is missing, turned off, or too old, Harness Relay runs
+              on Windows (where only Codex and Copilot have a sandbox, and they need nothing) and shows a guided button in
+              <b>Settings → Advanced → Sandboxes</b> and the <b>New chat</b> dialog to ask Windows for administrator permission, run
+              <code>wsl --install --no-distribution</code> or <code>wsl --update</code>, and switch to WSL2 automatically (right away
+              when no restart is needed, or on the next launch after you restart Windows). If you already have conversations on native
+              Windows, switching to WSL2 for the first time offers to copy your conversations, settings and keys over without touching
+              your original Windows data. <b>Run in WSL2</b> in the menu moves it either way.
             </p>
             <div class="doc-note is-warn">
               <svg aria-hidden="true"><use href="#i-shield" /></svg>
