@@ -44,7 +44,6 @@ import {
   withCommonPaths,
 } from './env';
 import { capture, spawnDetached } from '../../src/server/process';
-import { KEYRING_SERVICE, type SecretStore } from '../../src/server/secrets';
 import { RELAY_FOLDER } from '../../src/shared/auth';
 import type { DesktopWslStatus, WslSetupPhase } from '../../src/shared/types';
 import { appLang, messages } from './i18n';
@@ -94,7 +93,13 @@ import {
   type WslHost,
   type WslProblem,
 } from './wsl';
-import { inspectNativeData, migrateNativeDataToWsl } from './wslMigrate';
+import {
+  DEFAULT_KEYRING_SERVICE,
+  inspectNativeData,
+  migrateNativeDataToWsl,
+  type KeyringReader,
+  type NativeDataInspection,
+} from './wslMigrate';
 import {
   appImageDownload,
   appImageTarget,
@@ -184,18 +189,15 @@ function serverDir(): string {
 }
 
 /** Opens Windows Credential Manager via the packaged `@napi-rs/keyring` beside `server.mjs` (for WSL2 migration). */
-function openWindowsKeyring(service: string): SecretStore | undefined {
-  if (process.platform !== 'win32') return undefined;
+function openWindowsKeyring(service: string, env: NodeJS.ProcessEnv): KeyringReader | undefined {
+  if (process.platform !== 'win32' || env.RELAY_KEYRING === 'off') return undefined;
   try {
     const req = createRequire(join(serverDir(), 'server.mjs'));
     const keyring = req('@napi-rs/keyring') as typeof import('@napi-rs/keyring');
     const entry = (name: string) => new keyring.Entry(service, name);
     entry('availability-check').getPassword();
     return {
-      storage: 'credential-manager',
       get: (name) => entry(name).getPassword(),
-      set: (name, value) => entry(name).setPassword(value),
-      delete: (name) => void entry(name).deleteCredential(),
     };
   } catch {
     return undefined;
@@ -577,11 +579,18 @@ function run(): void {
   let wslSetupBusy = false;
   /** Why the server last ran on Windows when it was to run in WSL2, and what comes next (`problem:next`), told once per run of the app. */
   let wslToldProblem: string | undefined;
+  /** Cached native Windows data inspection so `tellServer()` never re-opens SQLite synchronously on every tick. */
+  let cachedNativeData: NativeDataInspection | undefined;
   /** Native Windows data folder (own app data folder unless RELAY_DATA_DIR is set). */
   const nativeDataDir = () => env.RELAY_DATA_DIR?.trim() || join(userData, 'data');
+  /** Reads (and caches) native Windows DB presence + active worktree count. */
+  const nativeDataInfo = (refresh = false): NativeDataInspection => {
+    if (refresh || !cachedNativeData) cachedNativeData = inspectNativeData(nativeDataDir());
+    return cachedNativeData;
+  };
   /** Matching Windows Credential Manager service name for `nativeDataDir()`. */
   const nativeKeyringService = () =>
-    env.RELAY_KEYRING_SERVICE?.trim() || (env.RELAY_DATA_DIR?.trim() ? KEYRING_SERVICE : DESKTOP_KEYRING_SERVICE);
+    env.RELAY_KEYRING_SERVICE?.trim() || (env.RELAY_DATA_DIR?.trim() ? DEFAULT_KEYRING_SERVICE : DESKTOP_KEYRING_SERVICE);
   /** Whether the server is to run in WSL2 (`serverRuntime`: the user's choice, else WSL2 for a new install). */
   const wantsWsl = () =>
     serverRuntime({
@@ -740,27 +749,43 @@ function run(): void {
   /** Current Windows WSL2 status pushed to the server for Settings → Advanced → Sandboxes and New chat. */
   function desktopWslStatus(): DesktopWslStatus | undefined {
     if (process.platform !== 'win32') return undefined;
-    const native = inspectNativeData(nativeDataDir());
-    const plan = runtime === 'wsl' ? undefined : wslActionFor(wslProblemNow);
+    if (runtime === 'wsl') {
+      return {
+        runtime: 'wsl',
+        phase: 'idle',
+        hasNativeData: false,
+        hasWslData: true,
+        nativeWorktrees: 0,
+      };
+    }
+    const native = nativeDataInfo();
+    const plan = wslActionFor(wslProblemNow);
     return {
       runtime,
-      ...(runtime === 'native' && wslProblemNow ? { problem: wslProblemNow } : {}),
+      ...(wslProblemNow ? { problem: wslProblemNow } : {}),
       ...(plan ? { action: plan.action, needsAdmin: plan.needsAdmin, needsReboot: plan.needsReboot } : {}),
       ...(plan?.command ? { command: plan.command } : {}),
       phase: wslPhase,
       ...(wslPhase === 'failed' && wslError ? { error: wslError } : {}),
       hasNativeData: native.hasNativeData,
-      hasWslData: runtime === 'wsl' || wslHasData,
+      hasWslData: wslHasData,
       nativeWorktrees: native.nativeWorktrees,
       ...(prefs.wslRebootPending ? { autoApplyPending: true } : {}),
       ...(prefs.wslMigratePending ? { migratePending: true } : {}),
     };
   }
 
+  /** Whether a WSL failure while `prefs.wslRebootPending` is set still indicates a pending Windows restart. */
+  function isPendingRebootProblem(problem: WslProblem, detail: string): boolean {
+    if (!prefs.wslRebootPending) return false;
+    return problem === 'not-installed' || problem === 'not-enabled' || problem === 'virtualization' || isRebootRequiredResult(null, detail);
+  }
+
   /** Background read-only probe of WSL2 state while running on native Windows. */
   async function refreshWslProbe(): Promise<void> {
     if (process.platform !== 'win32' || runtime === 'wsl' || wslSetupBusy) return;
     try {
+      nativeDataInfo(true);
       const probed = await probeWslStatus(wslHost(env));
       wslHasData = probed.hasWslData;
       if (probed.problem) wslProblemNow = probed.problem;
@@ -806,8 +831,8 @@ function run(): void {
     }
     if (!prepared.ok) {
       wslProblemNow = prepared.problem;
-      wslPhase =
-        prefs.wslRebootPending && (prepared.problem === 'not-installed' || prepared.problem === 'not-enabled') ? 'reboot-required' : 'idle';
+      wslPhase = isPendingRebootProblem(prepared.problem, prepared.detail) ? 'reboot-required' : 'idle';
+      nativeDataInfo(true);
       log.write(`[app] the server runs on Windows: WSL2 is not available (${prepared.problem})\n`);
       updateTray();
       tellServer();
@@ -830,7 +855,8 @@ function run(): void {
         requested: true,
         targetHasDb: probed.hasWslData,
         nativeServerRunning: supervisor.state.kind !== 'stopped',
-        sourceKeyring: openWindowsKeyring(nativeKeyringService()),
+        sourceKeyring: openWindowsKeyring(nativeKeyringService(), env),
+        sourceKeyFile: env.RELAY_SECRETS_KEY_FILE?.trim() || undefined,
         log: (line) => log.write(`${line}\n`),
       });
       const { wslMigratePending: _done, ...rest } = prefs;
@@ -891,7 +917,11 @@ function run(): void {
    * switches immediately when no reboot is needed.
    */
   async function runWslGuidedSetup(o: { migrateData: boolean; fromChat: boolean }): Promise<void> {
-    if (process.platform !== 'win32' || runtime === 'wsl' || wslSetupBusy || starting) return;
+    if (process.platform !== 'win32' || runtime === 'wsl' || wslSetupBusy || starting) {
+      // Sync authoritative desktop state back to the server so optimistic UI phase cannot get stuck.
+      if (process.platform === 'win32' && o.fromChat) tellServer();
+      return;
+    }
     wslSetupBusy = true;
     wslError = undefined;
     try {
@@ -908,7 +938,7 @@ function run(): void {
         return;
       }
 
-      const native = inspectNativeData(nativeDataDir());
+      const native = nativeDataInfo(true);
       if (plan.action === 'switch') {
         const next = afterWslSetupCommand({
           action: 'switch',
@@ -930,7 +960,9 @@ function run(): void {
           /* kept for this run */
         }
         wslToldProblem = undefined;
-        wslSetupBusy = false;
+        wslPhase = 'preparing';
+        updateTray();
+        tellServer();
         await stopServer();
         await startServer({ openWindow: true, freshEnv: true });
         return;
@@ -985,10 +1017,12 @@ function run(): void {
         if (isRebootRequiredResult(res.code, combined)) {
           needsReboot = true;
         } else {
-          // If Windows features were already enabled, wsl --version may already succeed right away.
+          // Elevated `-Verb RunAs` does not capture stdout and `wsl --install --no-distribution` often
+          // exits 0 even when VirtualMachinePlatform requires a reboot. Only skip the reboot notice if
+          // a real WSL2 distribution is already present and responds cleanly without a problem.
           const afterProbe = await probeWslStatus(wslHost(env));
           wslHasData = afterProbe.hasWslData;
-          needsReboot = Boolean(afterProbe.problem);
+          needsReboot = !(afterProbe.distroPresent && !afterProbe.problem);
         }
       }
 
@@ -1034,7 +1068,9 @@ function run(): void {
 
       wslProblemNow = undefined;
       wslToldProblem = undefined;
-      wslSetupBusy = false;
+      wslPhase = 'preparing';
+      updateTray();
+      tellServer();
       await stopServer();
       await startServer({ openWindow: true, freshEnv: true });
     } catch (err) {
@@ -1055,7 +1091,7 @@ function run(): void {
    * may pass): in a dialog when the user chose WSL2 in the menu, else in a notification; once per run each.
    */
   async function tellWslProblem(problem: WslProblem, detail: string): Promise<void> {
-    if (prefs.wslRebootPending && (problem === 'not-installed' || problem === 'not-enabled')) {
+    if (isPendingRebootProblem(problem, detail)) {
       const msg = prefs.wslMigratePending ? `${t.wslRebootDetail} ${t.wslRebootMigrateNote}` : t.wslRebootDetail;
       notify(t.wslRebootTitle, msg);
       return;
@@ -1091,8 +1127,8 @@ function run(): void {
       ...(hasGuided ? { cancelId: 2 } : {}),
     });
     if (hasGuided && response === 0) {
-      const native = inspectNativeData(nativeDataDir());
-      void runWslGuidedSetup({ migrateData: native.hasNativeData && !wslHasData, fromChat: false });
+      // Honour the user's explicit prior migration choice instead of silently opting them in.
+      void runWslGuidedSetup({ migrateData: Boolean(prefs.wslMigratePending), fromChat: false });
       return;
     }
     if (response === 1) void shell.openPath(logFile);
@@ -1159,7 +1195,7 @@ function run(): void {
     }
 
     await refreshWslProbe();
-    const native = inspectNativeData(nativeDataDir());
+    const native = nativeDataInfo(true);
     const canCopy = native.hasNativeData && !wslHasData;
     const detailParts = [
       t.wslOnDetail,

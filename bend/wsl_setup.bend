@@ -103,6 +103,13 @@ type WslTransition is Data:
     switch_now: Bool
   }
 
+def is_runnable_action(act: WslActionKind) -> Bool:
+  match act:
+    case ActNone{}:
+      False{}
+    case _:
+      True{}
+
 def wsl_post_install_transition(
   act: WslActionKind,
   succeeded: Bool,
@@ -112,6 +119,8 @@ def wsl_post_install_transition(
   target_has_db: Bool
 ) -> WslTransition:
   match act succeeded needs_reboot:
+    case ActNone{} _ _:
+      WslTrans{False{}, False{}, False{}, False{}}
     case _ False{} _:
       WslTrans{False{}, False{}, False{}, False{}}
     case ActInstall{} True{} True{}:

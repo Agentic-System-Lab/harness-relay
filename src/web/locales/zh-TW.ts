@@ -6112,6 +6112,7 @@ export const zhTW = {
       },
       failed: 'WSL2 設定失敗',
       manualCommand: '如果要自己動手，請用系統管理員身分在終端機執行：',
+      manualCommandPlain: '如果要自己動手，請在終端機執行：',
     },
   },
   agentEnv: {

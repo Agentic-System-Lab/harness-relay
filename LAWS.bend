@@ -5179,15 +5179,24 @@ law wsl_failed_setup_never_sets_reboot_or_migrate:
   for tgt: Bool
   {Bool.or(Wsl.trans_reboot_pending(Wsl.wsl_post_install_transition(act, False{}, reb, mig, src, tgt)), Wsl.trans_migrate_pending(Wsl.wsl_post_install_transition(act, False{}, reb, mig, src, tgt))) == False{} : Bool}
 
-# Successful setup ALWAYS marks runtime=WSL, never queues migration when WSL2 already has data,
-# and either waits for reboot or switches immediately (mutually exclusive).
+# ActNone{} NEVER mutates runtime or pending flags even if succeeded is passed as True.
+law wsl_none_action_never_mutates:
+  for suc: Bool
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Wsl.wsl_post_install_transition(Wsl.ActNone{}, suc, reb, mig, src, tgt) == Wsl.WslTrans{False{}, False{}, False{}, False{}} : Wsl.WslTransition}
+
+# Successful runnable setup ALWAYS marks runtime=WSL (and ActNone{} never does), never queues
+# migration when WSL2 already has data, and either waits for reboot or switches immediately.
 law wsl_succeeded_setup_sets_runtime_wsl:
   for act: Wsl.WslActionKind
   for reb: Bool
   for mig: Bool
   for src: Bool
   for tgt: Bool
-  {Wsl.trans_set_runtime_wsl(Wsl.wsl_post_install_transition(act, True{}, reb, mig, src, tgt)) == True{} : Bool}
+  {Wsl.trans_set_runtime_wsl(Wsl.wsl_post_install_transition(act, True{}, reb, mig, src, tgt)) == Wsl.is_runnable_action(act) : Bool}
 
 law wsl_succeeded_setup_never_queues_migrate_when_target_exists:
   for act: Wsl.WslActionKind

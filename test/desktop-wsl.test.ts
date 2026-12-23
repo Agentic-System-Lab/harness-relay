@@ -23,6 +23,7 @@ import {
   parseDistros,
   parseWslVersion,
   pickedForServer,
+  powershellExe,
   prepareWsl,
   probeWslStatus,
   PROVISION_SCRIPT,
@@ -938,9 +939,24 @@ describe('guided WSL2 install, update, elevation, probing and atomic data placem
         expect(second.status).toBe(0);
         expect(second.stdout.trim()).toBe('exists');
         expect(readFileSync(join(dest, 'relay.db'), 'utf8')).toBe('migrated-db');
+
+        // A failed copy (missing source) cleans up $dest.migrating via the EXIT trap.
+        const failedDest = join(root, 'failed-dest');
+        const failed = spawnSync('/bin/sh', ['-c', MIGRATE_DATA_SCRIPT], {
+          env: { ...process.env, RELAY_MIGRATE_SRC: join(root, 'does-not-exist'), RELAY_MIGRATE_DEST: failedDest },
+          encoding: 'utf8',
+        });
+        expect(failed.status).not.toBe(0);
+        expect(existsSync(`${failedDest}.migrating`)).toBe(false);
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
     },
   );
+
+  it('ELEVATE_WSL_SCRIPT handles Win32 NativeErrorCode 1223 in any OS language and powershellExe falls back to SYSTEMROOT', () => {
+    expect(ELEVATE_WSL_SCRIPT).toContain('NativeErrorCode -eq 1223');
+    expect(ELEVATE_WSL_SCRIPT).toContain('exit 1223');
+    expect(powershellExe({ SYSTEMROOT: 'D:\\Win' })).toBe('D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+  });
 });

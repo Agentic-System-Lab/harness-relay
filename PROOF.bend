@@ -6810,6 +6810,15 @@ def Laws.wsl_failed_setup_never_sets_reboot_or_migrate(act, reb, mig, src, tgt):
     case Wsl.ActSwitch{}:
       {==}
 
+def Laws.wsl_none_action_never_mutates(suc, reb, mig, src, tgt):
+  match suc reb:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
 def Laws.wsl_succeeded_setup_sets_runtime_wsl(act, reb, mig, src, tgt):
   match act reb:
     case Wsl.ActInstall{} True{}:
@@ -6839,11 +6848,7 @@ def Laws.wsl_succeeded_setup_never_queues_migrate_when_target_exists(act, reb, m
       {==}
     case Wsl.ActInstall{} False{} True{} True{}:
       {==}
-    case Wsl.ActNone{} _ False{} _:
-      {==}
-    case Wsl.ActNone{} _ True{} False{}:
-      {==}
-    case Wsl.ActNone{} _ True{} True{}:
+    case Wsl.ActNone{} _ _ _:
       {==}
     case Wsl.ActUpdate{} _ False{} _:
       {==}

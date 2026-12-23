@@ -52,7 +52,7 @@ export function WslSetupSection({
 
   return (
     <div className="sandbox-wsl">
-      <p className="small">{wsl.problem ? w.problem[wsl.problem] : w.nativeHint}</p>
+      {wsl.phase !== 'reboot-required' && <p className="small">{wsl.problem ? w.problem[wsl.problem] : w.nativeHint}</p>}
       {wsl.needsAdmin && !running && wsl.phase !== 'reboot-required' && <p className="muted small">{w.adminHint}</p>}
       {wsl.needsReboot && !running && wsl.phase !== 'reboot-required' && <p className="muted small">{w.rebootHint}</p>}
       {showMigrate && (
@@ -98,7 +98,7 @@ export function WslSetupSection({
           wsl.problem === 'old' ||
           wsl.problem === 'wsl1') && (
           <details className="sandbox-wsl-manual">
-            <summary className="small muted">{w.manualCommand}</summary>
+            <summary className="small muted">{wsl.needsAdmin ? w.manualCommand : w.manualCommandPlain}</summary>
             <div className="sandbox-by-hand">
               <pre className="cli-install-log">{wsl.command}</pre>
               <CopyButton text={() => wsl.command ?? ''} className="ghost small-button" />

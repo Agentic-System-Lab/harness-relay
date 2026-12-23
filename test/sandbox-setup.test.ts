@@ -924,12 +924,21 @@ describe('sandbox setup HTTP API', () => {
     // Rejects non-boolean migrateData
     expect((await postWsl('{"migrateData":"yes"}')).status).toBe(400);
 
-    // Forwards valid request to desktop parent
+    // Forwards valid request to desktop parent and immediately transitions phase to elevating for live UI polling
     const ok = await postWsl('{"migrateData":true}');
     expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({
+      platform: 'win32',
+      wsl: { ...wslStatus, phase: 'elevating', migratePending: true },
+    });
     expect(sent).toEqual([{ type: 'wsl-setup', migrateData: true }]);
 
-    // Rejects while busy / already in WSL2 / virtualization disabled
+    // Immediate rapid double-click is rejected as busy before desktop pushes back
+    expect((await postWsl('{"migrateData":true}')).status).toBe(409);
+
+    // Rejects while busy / waiting for reboot / already in WSL2 / virtualization disabled
+    push({ ...wslStatus, phase: 'reboot-required', autoApplyPending: true });
+    expect((await postWsl('{"migrateData":false}')).status).toBe(409);
     push({ ...wslStatus, phase: 'elevating' });
     expect((await postWsl('{"migrateData":false}')).status).toBe(409);
     push({ ...wslStatus, runtime: 'wsl', action: undefined, phase: 'idle' });

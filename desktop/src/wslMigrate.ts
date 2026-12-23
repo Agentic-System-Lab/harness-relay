@@ -1,28 +1,26 @@
 /**
  * Native Windows → WSL2 data and secrets migration for the desktop app (pure Node, no Electron
- * imports, so Vitest tests it directly on Linux and Windows).
+ * or `src/server/*` imports, so Vitest tests it directly and Electron's `main.cjs` never drags in
+ * server modules like `src/server/db.ts`).
  *
  * Guarantees:
  * - Source data (`%APPDATA%\Harness Relay\data`) is read-only and never mutated or deleted.
  * - Never runs when WSL2 already has a `relay.db` (`migrationGate` + atomic check in `MIGRATE_DATA_SCRIPT`).
  * - Windows paths in SQLite (`conversations`, `conversation_groups`, `memories`, `suggestions`,
- *   `app_settings`) are converted via `wslPathOf()` to `/mnt/<drive>/...`.
+ *   `conversation_agents.tools`, `preset_agents.tools`, `app_settings`) are converted via `wslPathOf()`
+ *   to `/mnt/<drive>/...` without bumping `conversation_groups.task_updated_at`.
  * - Secrets in Windows Credential Manager (and any already-encrypted `secrets` rows) are sealed
- *   into the staged `relay.db` under a freshly generated 32-byte `secrets.key` (AES-256-GCM),
- *   never written in plaintext to disk, logs, env vars, or command arguments.
+ *   into the staged `relay.db` under a freshly generated 32-byte `secrets.key` (AES-256-GCM, matching
+ *   `src/server/secrets.ts`), never written in plaintext to disk, logs, env vars, or command arguments.
  * - OS-specific Windows binaries, CLI homes, sessions, and git worktrees are excluded or reset so
  *   WSL2 starts cleanly without broken Windows paths.
  */
-import { randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { API_BACKENDS, OAUTH_PROVIDERS, PROVIDERS } from '../../src/shared/types';
-import { backendKeyName } from '../../src/server/backends';
-import { secretEntry } from '../../src/server/handoffs';
-import { NEON_SECRET, RENDER_SECRET } from '../../src/server/publish/store';
-import { openEncryptedStore, openSealed, parseSecretsKey, SECRETS_KEY_NAME, type SecretStore } from '../../src/server/secrets';
 import {
   MIGRATE_DATA_SCRIPT,
   migrationGate,
@@ -41,10 +39,67 @@ export const PORTABLE_DATA_DIRS = ['drafts', 'project-inputs'] as const;
 /** Fixed `app_settings` keys that hold Windows-only CLI paths and must be cleared for WSL2. */
 const WINDOWS_ONLY_SETTINGS = ['agent_home', 'open_agent_roots', 'account_folders'] as const;
 
+/** Default OS credential store service name (`KEYRING_SERVICE` in `src/server/secrets.ts`). */
+export const DEFAULT_KEYRING_SERVICE = 'harness-relay';
+/** Encrypted DB key filename (`SECRETS_KEY_NAME` in `src/server/secrets.ts`). */
+const SECRETS_KEY_NAME = 'secrets.key';
 /** Decision-model secret slot name in `src/server/settings.ts`. */
 const DECISION_KEY_SLOT = 'labs:decision:apiKey';
 /** Slack posting secret slot name in `src/server/connectors/slack.ts`. */
 const SLACK_SECRET_SLOT = 'slack.posting';
+/** Publish secret slot names in `src/server/publish/store.ts`. */
+const RENDER_SECRET = 'publish.render';
+const NEON_SECRET = 'publish.neon';
+
+const KEY_BYTES = 32;
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
+const SEALED_PREFIX = 'v1:';
+const API_BACKEND_SET = new Set<string>(API_BACKENDS);
+
+/** Minimal read-only credential store interface for migration (avoids importing `src/server/secrets.ts`). */
+export interface KeyringReader {
+  get(name: string): string | null;
+}
+
+/** Matches `backendKeyName()` in `src/server/backends.ts`. */
+function backendKeyName(id: string): string {
+  return API_BACKEND_SET.has(id) ? `backend-${id}-api-key` : `endpoint-${id}-api-key`;
+}
+
+/** Matches `secretEntry()` in `src/server/handoffs.ts`. */
+function handoffSecretEntry(folder: string, name: string): string {
+  return `handoffs.${createHash('sha256').update(folder).digest('hex').slice(0, 32)}.${name}`;
+}
+
+/** Matches `parseSecretsKey()` in `src/server/secrets.ts`. */
+function parseSecretsKey(text: string): Buffer | undefined {
+  const s = text.trim();
+  if (/^[A-Za-z0-9+/]{43}=$/.test(s)) return Buffer.from(s, 'base64');
+  if (/^[0-9a-fA-F]{64}$/.test(s)) return Buffer.from(s, 'hex');
+  return undefined;
+}
+
+const secretAad = (name: string) => Buffer.from(`harness-relay secret ${name}`, 'utf8');
+
+/** Matches `sealSecret()` in `src/server/secrets.ts`. */
+function sealSecret(key: Buffer, name: string, value: string): string {
+  const iv = randomBytes(IV_BYTES);
+  const cipher = createCipheriv('aes-256-gcm', key, iv, { authTagLength: TAG_BYTES });
+  cipher.setAAD(secretAad(name));
+  const body = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+  return SEALED_PREFIX + Buffer.concat([iv, body, cipher.getAuthTag()]).toString('base64');
+}
+
+/** Matches `openSealed()` in `src/server/secrets.ts`. */
+function openSealed(key: Buffer, name: string, sealed: string): string {
+  const raw = sealed.startsWith(SEALED_PREFIX) ? Buffer.from(sealed.slice(SEALED_PREFIX.length), 'base64') : undefined;
+  if (!raw || raw.length < IV_BYTES + TAG_BYTES) throw new Error(`the secret ${name} is not one Harness Relay encrypted`);
+  const decipher = createDecipheriv('aes-256-gcm', key, raw.subarray(0, IV_BYTES), { authTagLength: TAG_BYTES });
+  decipher.setAAD(secretAad(name));
+  decipher.setAuthTag(raw.subarray(raw.length - TAG_BYTES));
+  return Buffer.concat([decipher.update(raw.subarray(IV_BYTES, raw.length - TAG_BYTES)), decipher.final()]).toString('utf8');
+}
 
 export interface NativeDataInspection {
   hasNativeData: boolean;
@@ -101,6 +156,14 @@ interface HandoffsSavedShape {
   pins?: Record<string, { manifest?: unknown; root?: string; commit?: string }>;
 }
 
+interface ToolLibraryShape {
+  mcpServers?: { id?: string }[];
+  obsidianVaults?: { path?: string; [k: string]: unknown }[];
+  skills?: { path?: string; [k: string]: unknown }[];
+  browser?: string;
+  [k: string]: unknown;
+}
+
 /** Secret slot migration pair: read from `sourceName`, write to `targetName`. */
 interface SecretSlotMapping {
   sourceName: string;
@@ -145,8 +208,8 @@ export function collectSecretSlots(db: DatabaseSync, handoffRenames: readonly Se
       }
     };
 
-    const toolLib = getSetting('tool_library') as { servers?: { id?: string }[] } | undefined;
-    for (const s of toolLib?.servers ?? []) {
+    const toolLib = getSetting('tool_library') as ToolLibraryShape | undefined;
+    for (const s of toolLib?.mcpServers ?? []) {
       if (typeof s?.id === 'string' && s.id) {
         add(`mcp-${s.id}`);
         add(`mcp-oauth.${s.id}`);
@@ -207,16 +270,17 @@ export interface StagedMigrationSummary {
 /**
  * Stages a WSL2-ready copy of `nativeDataDir` inside `stagingDir` without ever modifying `nativeDataDir`:
  * - Copies & checkpoints `relay.db`
- * - Converts Windows paths to `/mnt/...`
+ * - Converts Windows paths to `/mnt/...` (preserving `conversation_groups.task_updated_at`)
  * - Clears Windows-only binary paths, sessions, and git worktree records
- * - Encrypts all migrated secrets (from `sourceKeyring` and/or source `secrets.key`) into `secrets`
+ * - Encrypts all migrated secrets (from `sourceKeyring` and/or `sourceKeyFile`) into `secrets`
  *   using a newly generated 32-byte `secrets.key` in `stagingDir`
  * - Copies allowlisted portable subdirectories (`drafts`, `project-inputs`)
  */
 export function stageNativeMigration(o: {
   nativeDataDir: string;
   stagingDir: string;
-  sourceKeyring?: SecretStore;
+  sourceKeyring?: KeyringReader;
+  sourceKeyFile?: string;
   distro?: string;
 }): StagedMigrationSummary {
   const distro = o.distro ?? WSL_DISTRO;
@@ -231,9 +295,9 @@ export function stageNativeMigration(o: {
     if (existsSync(sidecar)) copyFileSync(sidecar, `${stagedDb}${suffix}`);
   }
 
-  // Read optional existing source secrets.key (if source already had encrypted DB secrets).
+  // Read optional existing source secrets.key (honouring RELAY_SECRETS_KEY_FILE when supplied).
   let sourceKey: Buffer | undefined;
-  const sourceKeyPath = join(o.nativeDataDir, SECRETS_KEY_NAME);
+  const sourceKeyPath = o.sourceKeyFile?.trim() || join(o.nativeDataDir, SECRETS_KEY_NAME);
   if (existsSync(sourceKeyPath)) {
     try {
       sourceKey = parseSecretsKey(readFileSync(sourceKeyPath, 'utf8'));
@@ -281,6 +345,14 @@ export function stageNativeMigration(o: {
 
     db.exec('BEGIN IMMEDIATE');
     try {
+      // Snapshot project activity timestamps so path-rewrite UPDATE triggers do not scramble recency.
+      const savedTaskUpdatedAt: { id: string; task_updated_at: number }[] = hasColumn(db, 'conversation_groups', 'task_updated_at')
+        ? (db.prepare('SELECT id, task_updated_at FROM conversation_groups WHERE task_updated_at IS NOT NULL').all() as {
+            id: string;
+            task_updated_at: number;
+          }[])
+        : [];
+
       // 1. Rewrite `conversations.cwd` and `conversations.extra_cwds`
       if (hasTable(db, 'conversations')) {
         const hasExtra = hasColumn(db, 'conversations', 'extra_cwds');
@@ -333,7 +405,42 @@ export function stageNativeMigration(o: {
         }
       }
 
-      // 4. Rewrite `app_settings` path entries & clear Windows-only keys
+      // 4. Rewrite `skill:<windowsPath>` references in `conversation_agents.tools` and `preset_agents.tools`
+      for (const [table, keyCol] of [
+        ['conversation_agents', 'conversation_id'],
+        ['preset_agents', 'preset_id'],
+      ] as const) {
+        if (hasColumn(db, table, 'tools') && hasColumn(db, table, 'agent_id')) {
+          const rows = db.prepare(`SELECT ${keyCol} AS parent_id, agent_id, tools FROM ${table} WHERE tools IS NOT NULL`).all() as {
+            parent_id: string;
+            agent_id: string;
+            tools: string;
+          }[];
+          const update = db.prepare(`UPDATE ${table} SET tools = ? WHERE ${keyCol} = ? AND agent_id = ?`);
+          for (const r of rows) {
+            try {
+              const parsed = JSON.parse(r.tools);
+              if (Array.isArray(parsed)) {
+                let changed = false;
+                const next = parsed.map((item) => {
+                  if (typeof item === 'string' && item.startsWith('skill:')) {
+                    const mapped = mapPath(item.slice('skill:'.length));
+                    const nextKey = `skill:${mapped}`;
+                    if (nextKey !== item) changed = true;
+                    return nextKey;
+                  }
+                  return item;
+                });
+                if (changed) update.run(JSON.stringify(next), r.parent_id, r.agent_id);
+              }
+            } catch {
+              /* keep malformed JSON unchanged */
+            }
+          }
+        }
+      }
+
+      // 5. Rewrite `app_settings` path entries & clear Windows-only keys
       if (hasTable(db, 'app_settings')) {
         const getVal = (key: string) =>
           (db.prepare('SELECT value FROM app_settings WHERE key = ?').get(key) as { value?: string } | undefined)?.value;
@@ -361,6 +468,56 @@ export function stageNativeMigration(o: {
           }
         }
 
+        const toolLibRaw = getVal('tool_library');
+        if (toolLibRaw) {
+          try {
+            const parsed = JSON.parse(toolLibRaw) as ToolLibraryShape;
+            let changed = false;
+            const next: ToolLibraryShape = { ...parsed };
+            if (Array.isArray(parsed.obsidianVaults)) {
+              next.obsidianVaults = parsed.obsidianVaults.map((v) => {
+                if (typeof v?.path === 'string') {
+                  const mapped = mapPath(v.path);
+                  if (mapped !== v.path) changed = true;
+                  return { ...v, path: mapped };
+                }
+                return v;
+              });
+            }
+            if (Array.isArray(parsed.skills)) {
+              next.skills = parsed.skills.map((s) => {
+                if (typeof s?.path === 'string') {
+                  const mapped = mapPath(s.path);
+                  if (mapped !== s.path) changed = true;
+                  return { ...s, path: mapped };
+                }
+                return s;
+              });
+            }
+            if ('browser' in next && next.browser !== undefined) {
+              delete next.browser;
+              changed = true;
+            }
+            if (changed) setVal.run('tool_library', JSON.stringify(next));
+          } catch {
+            /* keep malformed JSON unchanged */
+          }
+        }
+
+        const voiceRaw = getVal('voice');
+        if (voiceRaw) {
+          try {
+            const parsed = JSON.parse(voiceRaw) as { bin?: string; [k: string]: unknown };
+            if ('bin' in parsed && parsed.bin !== undefined) {
+              const next = { ...parsed };
+              delete next.bin;
+              setVal.run('voice', JSON.stringify(next));
+            }
+          } catch {
+            /* keep malformed JSON unchanged */
+          }
+        }
+
         const handoffsRaw = getVal('handoffs');
         if (handoffsRaw) {
           try {
@@ -370,8 +527,8 @@ export function stageNativeMigration(o: {
               const newFolder = mapPath(oldFolder);
               nextFolders[newFolder] = saved;
               for (const secretName of Object.keys(saved?.secrets ?? {})) {
-                const oldEntry = secretEntry(oldFolder, secretName);
-                const newEntry = secretEntry(newFolder, secretName);
+                const oldEntry = handoffSecretEntry(oldFolder, secretName);
+                const newEntry = handoffSecretEntry(newFolder, secretName);
                 handoffRenames.push({ sourceName: oldEntry, targetName: newEntry });
                 handoffOldNames.add(oldEntry);
               }
@@ -402,7 +559,7 @@ export function stageNativeMigration(o: {
         for (const key of WINDOWS_ONLY_SETTINGS) delVal.run(key);
       }
 
-      // 5. Clear Windows-specific CLI binary paths, sessions, and git worktree rows
+      // 6. Clear Windows-specific CLI binary paths, sessions, and git worktree rows
       if (hasColumn(db, 'provider_settings', 'bin')) {
         db.exec("UPDATE provider_settings SET bin = ''");
       }
@@ -421,14 +578,25 @@ export function stageNativeMigration(o: {
       if (hasTable(db, 'agent_worktrees')) {
         db.exec('DELETE FROM agent_worktrees');
       }
+      if (hasColumn(db, 'side_follow_up_threads', 'session_id')) {
+        db.exec('UPDATE side_follow_up_threads SET session_id = NULL');
+      }
 
-      // 6. Migrate all secrets into `secrets` table encrypted under a fresh 32-byte `secrets.key`
+      // Restore original project recency timestamps after trigger-firing path UPDATEs.
+      if (savedTaskUpdatedAt.length > 0) {
+        const restoreTs = db.prepare('UPDATE conversation_groups SET task_updated_at = ? WHERE id = ?');
+        for (const row of savedTaskUpdatedAt) restoreTs.run(row.task_updated_at, row.id);
+      }
+
+      // 7. Migrate all secrets into `secrets` table encrypted under a fresh 32-byte `secrets.key`
       db.exec('CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL)');
       db.exec('DELETE FROM secrets');
 
-      const targetKey = randomBytes(32);
+      const targetKey = randomBytes(KEY_BYTES);
       const targetKeyPath = join(o.stagingDir, SECRETS_KEY_NAME);
-      const targetStore = openEncryptedStore(db, targetKey, targetKeyPath);
+      const upsertSecret = db.prepare(
+        'INSERT INTO secrets (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value',
+      );
 
       const slots = collectSecretSlots(db, handoffRenames);
       const writtenTargets = new Set<string>();
@@ -449,7 +617,7 @@ export function stageNativeMigration(o: {
       for (const { sourceName, targetName } of slots) {
         const value = readSourceSecret(sourceName);
         if (value !== null && value !== '') {
-          targetStore.set(targetName, value);
+          upsertSecret.run(targetName, sealSecret(targetKey, targetName, value));
           writtenTargets.add(targetName);
           migratedSecrets++;
         }
@@ -460,7 +628,7 @@ export function stageNativeMigration(o: {
       for (const [name, value] of existingEncrypted.entries()) {
         if (handoffOldNames.has(name) || writtenTargets.has(name)) continue;
         if (value !== '') {
-          targetStore.set(name, value);
+          upsertSecret.run(name, sealSecret(targetKey, name, value));
           writtenTargets.add(name);
           migratedSecrets++;
         }
@@ -484,7 +652,7 @@ export function stageNativeMigration(o: {
     rmSync(`${stagedDb}${suffix}`, { force: true });
   }
 
-  // 7. Copy allowlisted OS-independent subdirectories (skipping symlinks & Windows binary folders).
+  // 8. Copy allowlisted OS-independent subdirectories (skipping symlinks & Windows binary folders).
   const copiedDirs: string[] = [];
   for (const dir of PORTABLE_DATA_DIRS) {
     const src = join(o.nativeDataDir, dir);
@@ -514,7 +682,8 @@ export async function migrateNativeDataToWsl(o: {
   requested: boolean;
   targetHasDb: boolean;
   nativeServerRunning: boolean;
-  sourceKeyring?: SecretStore;
+  sourceKeyring?: KeyringReader;
+  sourceKeyFile?: string;
   distro?: string;
   tempRoot?: string;
   log?: (line: string) => void;
@@ -539,6 +708,7 @@ export async function migrateNativeDataToWsl(o: {
       nativeDataDir: o.nativeDataDir,
       stagingDir,
       sourceKeyring: o.sourceKeyring,
+      sourceKeyFile: o.sourceKeyFile,
       distro,
     });
     const wslSrc = wslPathOf(stagingDir, distro);

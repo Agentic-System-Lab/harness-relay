@@ -114,7 +114,17 @@ describe('the sandboxes’ setup on the page', () => {
     push(ready);
     expect(coord.status()).toEqual(ready);
     expect(coord.setup(true)).toBe('started');
+    expect(coord.status()?.phase).toBe('elevating');
+    expect(coord.status()?.migratePending).toBe(true);
+    expect(coord.setup(true)).toBe('busy');
     expect(sent).toEqual([{ type: 'wsl-setup', migrateData: true }]);
+
+    push({ ...ready, problem: undefined, action: 'switch', needsAdmin: false, phase: 'idle' });
+    expect(coord.setup(false)).toBe('started');
+    expect(coord.status()?.phase).toBe('preparing');
+
+    push({ ...ready, phase: 'reboot-required', autoApplyPending: true });
+    expect(coord.setup(false)).toBe('busy');
 
     push({ ...ready, phase: 'elevating' });
     expect(coord.setup(false)).toBe('busy');

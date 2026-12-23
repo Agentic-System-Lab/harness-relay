@@ -6230,6 +6230,7 @@ export const en: Messages = {
       },
       failed: 'WSL2 setup failed',
       manualCommand: 'To run it yourself, open a terminal as administrator and run:',
+      manualCommandPlain: 'To run it yourself, open a terminal and run:',
     },
   },
   agentEnv: {

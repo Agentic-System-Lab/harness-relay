@@ -764,13 +764,15 @@ export function wslActionFor(problem?: WslProblem, distro = WSL_DISTRO): WslActi
 
 /** Windows PowerShell executable, resolved under SystemRoot so PATH manipulation cannot hijack elevation. */
 export function powershellExe(env: NodeJS.ProcessEnv): string {
-  const root = env.SystemRoot?.trim() || 'C:\\Windows';
+  const root = env.SystemRoot?.trim() || env.SYSTEMROOT?.trim() || 'C:\\Windows';
   return win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 }
 
 /**
  * Fixed PowerShell script that triggers Windows UAC (`-Verb RunAs`) to run `wsl.exe` with fixed
  * arguments passed solely through environment variables (never interpolated into script text).
+ * Catches Win32 `ERROR_CANCELLED` (1223) explicitly so UAC dismissal returns exit code 1223 in
+ * every Windows display language.
  */
 export const ELEVATE_WSL_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
@@ -778,8 +780,7 @@ export const ELEVATE_WSL_SCRIPT = [
   'if ($env:RELAY_WSL_ARG0) { $argList += $env:RELAY_WSL_ARG0 }',
   'if ($env:RELAY_WSL_ARG1) { $argList += $env:RELAY_WSL_ARG1 }',
   'if ($env:RELAY_WSL_ARG2) { $argList += $env:RELAY_WSL_ARG2 }',
-  '$p = Start-Process -FilePath $env:RELAY_WSL_EXE -ArgumentList $argList -Verb RunAs -Wait -PassThru',
-  'exit $p.ExitCode',
+  'try { $p = Start-Process -FilePath $env:RELAY_WSL_EXE -ArgumentList $argList -Verb RunAs -Wait -PassThru; exit $p.ExitCode } catch { if (($_.Exception -and $_.Exception.NativeErrorCode -eq 1223) -or ($_.Exception -and $_.Exception.InnerException -and $_.Exception.InnerException.NativeErrorCode -eq 1223)) { exit 1223 }; throw }',
 ].join('; ');
 
 /** Builds the process launch specification for running a fixed `wsl.exe` command elevated via Windows UAC. */
@@ -918,6 +919,7 @@ export const MIGRATE_DATA_SCRIPT = [
   'parent=$(dirname "$dest")',
   'mkdir -p "$parent"',
   'stage="$dest.migrating"',
+  'trap \'rm -rf "$stage"\' EXIT',
   'rm -rf "$stage"',
   'mkdir -p "$stage"',
   'chmod 700 "$stage"',

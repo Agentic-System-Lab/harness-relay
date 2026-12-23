@@ -81,11 +81,26 @@ describe('stageNativeMigration', () => {
     const newFolder = '/mnt/c/Users/Ann/work';
 
     db.prepare(
-      "INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds) VALUES ('c1', 'Chat', 1, 1, 'round-robin', 1, 3, 'edit', ?, ?)",
+      "INSERT INTO conversation_groups (id, name, position, created_at, task_since, task_updated_at, task_root) VALUES ('g1', 'Proj', 0, 1, 100, 123456, ?)",
+    ).run('C:\\Users\\Ann\\monorepo');
+    db.prepare(
+      "INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds, group_id) VALUES ('c1', 'Chat', 1, 1, 'round-robin', 1, 3, 'edit', ?, ?, 'g1')",
     ).run(oldFolder, JSON.stringify(['D:\\shared\\docs', '\\\\server\\share\\x']));
-    db.prepare("INSERT INTO conversation_groups (id, name, position, created_at, task_root) VALUES ('g1', 'Proj', 0, 1, ?)").run(
-      'C:\\Users\\Ann\\monorepo',
-    );
+    db.prepare(
+      "INSERT INTO conversation_agents (conversation_id, agent_id, name, provider, role, position, tools) VALUES ('c1', 'a1', 'Claude', 'claude', 'assistant', 0, ?)",
+    ).run(JSON.stringify(['mcp:github', 'skill:C:\\Users\\Ann\\skills\\review']));
+    db.prepare(
+      "INSERT INTO presets (id, name, mode, rounds, max_hops, permission, created_at) VALUES ('p1', 'Preset', 'round-robin', 1, 3, 'edit', 1)",
+    ).run();
+    db.prepare(
+      "INSERT INTO preset_agents (preset_id, agent_id, name, provider, role, position, tools) VALUES ('p1', 'pa1', 'Claude', 'claude', 'assistant', 0, ?)",
+    ).run(JSON.stringify(['skill:D:\\team-skills\\audit']));
+    db.prepare(
+      "INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, status, created_at) VALUES ('msg1', 'c1', 1, 'agent', 'a1', 'Claude', 'claude', 'done', 1)",
+    ).run();
+    db.prepare(
+      "INSERT INTO side_follow_up_threads (id, conversation_id, message_id, agent_id, agent_name, provider, kind, session_id, created_at, updated_at) VALUES ('sf1', 'c1', 'msg1', 'a1', 'Claude', 'claude', 'message', 'win-side-sess', 1, 1)",
+    ).run();
     db.prepare(
       "INSERT INTO memories (id, text, cwd, basis, state, author, created_at, updated_at) VALUES ('m1', 'fact', ?, 'user', 'active', 'user', 1, 1)",
     ).run(oldFolder);
@@ -110,7 +125,16 @@ describe('stageNativeMigration', () => {
       'publish',
       JSON.stringify({ render: { owners: [], region: 'oregon' }, neon: { orgs: [] }, apps: [{ id: 'a1', folder: oldFolder }] }),
     );
-    setSetting.run('tool_library', JSON.stringify({ servers: [{ id: 'github' }] }));
+    setSetting.run(
+      'tool_library',
+      JSON.stringify({
+        mcpServers: [{ id: 'github', name: 'github' }],
+        obsidianVaults: [{ id: 'v1', name: 'Notes', path: 'C:\\Users\\Ann\\Obsidian' }],
+        skills: [{ path: 'C:\\Users\\Ann\\skills\\review', providers: ['claude'] }],
+        browser: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+      }),
+    );
+    setSetting.run('voice', JSON.stringify({ engine: 'local', bin: 'C:\\Users\\Ann\\whisper\\whisper-cli.exe', model: 'base' }));
     setSetting.run('oauth', JSON.stringify({ clients: { google: { clientId: 'cid' } }, accounts: [{ id: 'oa1' }] }));
     setSetting.run('connectors', JSON.stringify({ mail: [{ id: 'mail1' }], calendar: [{ id: 'cal1' }] }));
 
@@ -128,9 +152,10 @@ describe('stageNativeMigration', () => {
       "INSERT INTO agent_worktrees (conversation_id, agent_id, repo_root, path, branch, base_commit, needs_reset) VALUES ('c1', 'a1', ?, 'C:\\\\wt', 'relay/b', 'abc', 0)",
     ).run(oldFolder);
 
-    // Also include a legacy encrypted row under a source secrets.key to verify re-encryption.
+    // Also include a legacy encrypted row under a custom sourceKeyFile (RELAY_SECRETS_KEY_FILE) to verify re-encryption.
     const legacyKey = Buffer.alloc(32, 7);
-    writeFileSync(join(nativeDir, SECRETS_KEY_NAME), `${legacyKey.toString('base64')}\n`);
+    const customKeyFile = join(makeTemp('relay-custom-key-'), 'custom.key');
+    writeFileSync(customKeyFile, `${legacyKey.toString('base64')}\n`);
     db.prepare('INSERT INTO secrets (name, value) VALUES (?, ?)').run(
       'custom-extra-slot',
       sealSecret(legacyKey, 'custom-extra-slot', 'legacy-val'),
@@ -166,10 +191,15 @@ describe('stageNativeMigration', () => {
       [secretEntry(oldFolder, 'API_TOKEN')]: 'folder-secret-42',
     });
 
-    const summary = stageNativeMigration({ nativeDataDir: nativeDir, stagingDir, sourceKeyring: keyring });
+    const summary = stageNativeMigration({
+      nativeDataDir: nativeDir,
+      stagingDir,
+      sourceKeyring: keyring,
+      sourceKeyFile: customKeyFile,
+    });
 
     expect(summary.migratedSecrets).toBe(16);
-    expect(summary.rewrittenPaths).toBeGreaterThanOrEqual(8);
+    expect(summary.rewrittenPaths).toBeGreaterThanOrEqual(12);
     expect(summary.unreachablePaths).toBe(1);
     expect(summary.copiedDirs).toEqual(['drafts', 'project-inputs']);
 
@@ -184,11 +214,29 @@ describe('stageNativeMigration', () => {
     const conv = outDb.prepare("SELECT cwd, extra_cwds FROM conversations WHERE id = 'c1'").get() as { cwd: string; extra_cwds: string };
     expect(conv.cwd).toBe(newFolder);
     expect(JSON.parse(conv.extra_cwds)).toEqual(['/mnt/d/shared/docs', '\\\\server\\share\\x']);
-    expect((outDb.prepare("SELECT task_root FROM conversation_groups WHERE id = 'g1'").get() as { task_root: string }).task_root).toBe(
-      '/mnt/c/Users/Ann/monorepo',
-    );
+    const groupRow = outDb.prepare("SELECT task_root, task_updated_at FROM conversation_groups WHERE id = 'g1'").get() as {
+      task_root: string;
+      task_updated_at: number;
+    };
+    expect(groupRow.task_root).toBe('/mnt/c/Users/Ann/monorepo');
+    // Trigger-fired path rewrites must preserve original project recency timestamps.
+    expect(groupRow.task_updated_at).toBe(123456);
     expect((outDb.prepare("SELECT cwd FROM memories WHERE id = 'm1'").get() as { cwd: string }).cwd).toBe(newFolder);
     expect((outDb.prepare("SELECT cwd FROM suggestions WHERE id = 's1'").get() as { cwd: string }).cwd).toBe(newFolder);
+    expect(
+      JSON.parse(
+        (outDb.prepare("SELECT tools FROM conversation_agents WHERE conversation_id = 'c1' AND agent_id = 'a1'").get() as { tools: string })
+          .tools,
+      ),
+    ).toEqual(['mcp:github', 'skill:/mnt/c/Users/Ann/skills/review']);
+    expect(
+      JSON.parse(
+        (outDb.prepare("SELECT tools FROM preset_agents WHERE preset_id = 'p1' AND agent_id = 'pa1'").get() as { tools: string }).tools,
+      ),
+    ).toEqual(['skill:/mnt/d/team-skills/audit']);
+    expect(
+      (outDb.prepare("SELECT session_id FROM side_follow_up_threads WHERE id = 'sf1'").get() as { session_id: string | null }).session_id,
+    ).toBeNull();
 
     const getSetting = (k: string) =>
       (outDb.prepare('SELECT value FROM app_settings WHERE key = ?').get(k) as { value?: string } | undefined)?.value;
@@ -197,6 +245,20 @@ describe('stageNativeMigration', () => {
     expect(getSetting('agent_home')).toBeUndefined();
     expect(getSetting('open_agent_roots')).toBeUndefined();
     expect(getSetting('account_folders')).toBeUndefined();
+
+    const toolLib = JSON.parse(getSetting('tool_library')!) as {
+      obsidianVaults: { path: string }[];
+      skills: { path: string }[];
+      browser?: string;
+    };
+    expect(toolLib.obsidianVaults[0]?.path).toBe('/mnt/c/Users/Ann/Obsidian');
+    expect(toolLib.skills[0]?.path).toBe('/mnt/c/Users/Ann/skills/review');
+    expect(toolLib.browser).toBeUndefined();
+
+    const voice = JSON.parse(getSetting('voice')!) as { engine: string; bin?: string; model: string };
+    expect(voice.engine).toBe('local');
+    expect(voice.model).toBe('base');
+    expect(voice.bin).toBeUndefined();
 
     const handoffs = JSON.parse(getSetting('handoffs')!) as { folders: Record<string, unknown>; pins: Record<string, { root?: string }> };
     expect(handoffs.folders[newFolder]).toBeDefined();
@@ -311,5 +373,12 @@ describe('migrateNativeDataToWsl', () => {
     // In both cases, staging folder must be completely deleted.
     const { readdirSync } = await import('node:fs');
     expect(readdirSync(tmpBase)).toEqual([]);
+  });
+
+  it('keeps desktop/src/wslMigrate.ts and desktop/src/main.ts free of src/server/db and src/server/secrets imports (CJS bundle safety)', () => {
+    const migrateSrc = readFileSync(join(process.cwd(), 'desktop/src/wslMigrate.ts'), 'utf8');
+    const mainSrc = readFileSync(join(process.cwd(), 'desktop/src/main.ts'), 'utf8');
+    expect(migrateSrc).not.toMatch(/from\s+['"]\.\.\/\.\.\/src\/server\//);
+    expect(mainSrc).not.toMatch(/from\s+['"]\.\.\/\.\.\/src\/server\/(db|secrets)['"]/);
   });
 });
