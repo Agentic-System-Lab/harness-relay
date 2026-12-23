@@ -20,11 +20,13 @@ import {
   nextTerminalState,
   openPreviewTab,
   pickPreviewEditFile,
+  previewAcceptsSelectMessage,
   previewAnnotationDraft,
   previewEditDraft,
   previewErrorDraft,
   previewFrameError,
   previewFrameSelect,
+  previewShowsProblemsBar,
   previewStep,
   recordPreviewError,
   replyTouchesPreviewFolder,
@@ -152,6 +154,8 @@ export function AppPreview({
   // Pinpoint region/element selection & @Member tagging state.
   const defaultTagged = () => (target.agentName && agentsRef.current.some((a) => a.name === target.agentName) ? [target.agentName] : []);
   const [annotating, setAnnotating] = useState(false);
+  const annotatingRef = useRef(false);
+  annotatingRef.current = annotating;
   const [selection, setSelection] = useState<WidgetRegionSelection | null>(null);
   const [annotNote, setAnnotNote] = useState('');
   const [taggedMembers, setTaggedMembers] = useState<string[]>(defaultTagged);
@@ -181,6 +185,8 @@ export function AppPreview({
   // A new preview, or none: the dialog was for the one before.
   useEffect(() => setPublishing(false), [session]);
 
+  const hasChat = Boolean(onFeedback || onSendMessage);
+
   useLayoutEffect(() => {
     if (!session) return;
     const listen = (event: MessageEvent) => {
@@ -190,6 +196,7 @@ export function AppPreview({
         void api.appPreviewConsoleError(convId, session.id, error).catch(() => {});
         return;
       }
+      if (!previewAcceptsSelectMessage(hasChat, annotatingRef.current)) return;
       const picked = previewFrameSelect(event, frame.current?.contentWindow, session.origin);
       if (picked) {
         setSelection(picked);
@@ -198,7 +205,7 @@ export function AppPreview({
     };
     window.addEventListener('message', listen);
     return () => window.removeEventListener('message', listen);
-  }, [convId, session]);
+  }, [convId, hasChat, session]);
 
   const change = async (start: boolean, quiet = false, stayInEdit = false) => {
     if (start && pending.current) return;
@@ -421,7 +428,6 @@ export function AppPreview({
   const issues = [failure, notice, ...problems, ...(broken ? [terminalTail(terminalOutput.current)] : [])].filter(Boolean);
   const showPage = view === 'page' && (!container || framed);
   const showEdit = view === 'edit';
-  const hasChat = Boolean(onFeedback || onSendMessage);
   const canAnnotate = hasChat && Boolean(session) && !busy && loaded && (!container || term.page);
 
   // Sync host-toggled element/region annotation mode into the app preview iframe (origin-pinned).
@@ -1238,7 +1244,7 @@ export function AppPreview({
             ) : (
               <p className="muted small">{p.cannotEditFile}</p>
             )}
-            {canEditFile && editRelPath && (editDirty || editTouched) && (
+            {hasChat && canEditFile && editRelPath && (editDirty || editTouched) && (
               <div className="ui-annotate-bar">
                 <MemberTagPicker agents={agents} selected={taggedMembers} onToggle={toggleMember} />
                 <div className="ui-annotate-row">
@@ -1275,7 +1281,7 @@ export function AppPreview({
             />
           </Deferred>
         )}
-        {selection && showPage && (
+        {hasChat && selection && showPage && (
           <div className="ui-annotate-bar ui-annotate-panel-foot" role="region" aria-label={g.selectRegion}>
             <div className="ui-annotate-bar-head">
               <div className="ui-annotate-target">
@@ -1326,7 +1332,7 @@ export function AppPreview({
             </div>
           </div>
         )}
-        {issues.length > 0 && (
+        {previewShowsProblemsBar(hasChat, problems.length > 0, issues.length > 0) && (
           <div className="app-preview-problems">
             {problems.length > 0 && (
               <>

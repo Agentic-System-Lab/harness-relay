@@ -1230,11 +1230,14 @@ describe('app preview control and content', () => {
     const groupRes = await app.request('/api/groups', json('POST', { name: 'Board Preview' }));
     expect(groupRes.status).toBe(200);
     const group = (await groupRes.json()) as { id: string };
+    const route = `/api/groups/${group.id}/preview`;
+    const input = { mode: 'static', folder: '', entry: 'index.html' };
+    // A plain (non-project) group is refused with 409.
+    expect((await app.request(`${route}/target`, json('POST', input))).status).toBe(409);
+    expect((await app.request(route, json('POST', input))).status).toBe(409);
     // Make it a project without a root first: preview routes must fail with 404.
     const noRoot = await app.request(`/api/groups/${group.id}/task`, json('PUT', { task: true, goal: 'Build a landing page' }));
     expect(noRoot.status).toBe(200);
-    const route = `/api/groups/${group.id}/preview`;
-    const input = { mode: 'static', folder: '', entry: 'index.html' };
     expect((await app.request(`${route}/target`, json('POST', input))).status).toBe(404);
     expect((await app.request(route, json('POST', input))).status).toBe(404);
 

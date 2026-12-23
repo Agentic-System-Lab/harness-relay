@@ -37,9 +37,9 @@ export function DelimitedPreview({ table, name }: { table: DelimitedTable; name:
           <tbody>
             {shown.map((row, rowIndex) => (
               <tr key={rowIndex}>
-                {row.map((cell, col) => (
+                {table.headers.map((_, col) => (
                   <td key={col} data-label={labels[col]}>
-                    {cell}
+                    {row[col] ?? ''}
                   </td>
                 ))}
               </tr>

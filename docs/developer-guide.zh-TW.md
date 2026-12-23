@@ -371,7 +371,7 @@ src/
                            BranchDialog（從一則回覆開新對話）、QueueTray（等團隊處理的訊息，以及為什麼在等）、QuestionUsage（問題用量明細：一個問題的各階段、token 與費用）、MessageFiles（等著隨訊息送出的檔案與資料夾）、
                            CodeView（有行號、上色的文字，長行換行）、TextContent（文字檔：Markdown 會渲染，其他當程式碼）、NotebookPreview（Jupyter notebook）、DelimitedPreview（CSV／TSV 表格預覽，支援分批載入與卡片堆疊）、useStackedTables（比檔案瀏覽還寬的 Markdown 與 CSV／TSV 表格改成一列一張卡片）、LocalMedia（這台電腦上的圖片、影片或音訊，經 /media 提供）、MathTex（KaTeX 公式）、Mermaid（mermaid 區塊，畫成圖片，支援下載與展開至側邊面板）、SvgBlock（獨立 svg 區塊，以無腳本圖片顯示，支援程式碼檢視、下載與展開至側邊面板）、
                            RelayUi、RelayUiChart（互動式回覆的 relay-ui 卡片與圖表）、HtmlWidget（在沙箱 iframe 裡的 relay-html 畫布，以及統一的互動畫面與圖表側邊面板：預覽／程式碼切換、版本歷史、多項切換、響應式寬度與縮放、重新載入、下載、全螢幕與執行錯誤回報）、GenerativeUiSettings（設定 → 工具 → 工具庫 → 互動式回覆）、
-                           AppPreview（對話旁的 app 預覽）、PreviewTerminal（容器預覽的終端機）、PreviewDockerDialog（為容器預覽安裝 Docker）、GitInstallDialog（需要 Git，以及安裝它）、
+                           AppPreview（對話或專案頁旁的 app 預覽）、PreviewTerminal（容器預覽的終端機）、PreviewDockerDialog（為容器預覽安裝 Docker）、GitInstallDialog（需要 Git，以及安裝它）、
                            ConnectorsSettings（設定 → 工具 → 郵件與行事曆帳號）、ICloudCalendar（iCloud 行事曆的表單）、GithubConnectionRow、GoogleProjectConnection（常用 App 裡的 GitHub 與 Google 列）、PhoneLink（在其他裝置打開，附手機的狀態）、
                            MeetingPanel（對話旁的會議筆記：即時逐字稿、隨手筆記與錄音）、MeetingCard（對話裡的會議卡片）、GlobalMeetingStrip（在別的對話錄音中的會議）、
                            ProjectMessages（看板的訊息、篩選與搜尋）、PendingProjectMessages（看板的待我處理）、ProjectSectionNav（專案頁的區段捷徑）、PlanThreadEditor（在方框裡修改 lead 規劃中的一個對話）、AdjustmentItemEditor（原地修改一項專案調整建議的 add／purpose／message 內容）、ProjectBriefDialog（預設以排版預覽檢視需求釐清整理出的目標與需求規格，並支援預覽／編輯切換與友善排版工具列，另附專案頁唯讀檢視用的 ProjectBriefViewerDialog）、
@@ -844,6 +844,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/conversations/:id/preview/:previewId/tab` | → `{ url }`。只可使用一次、在自己的分頁開啟預覽網頁的網址，只給啟動預覽的瀏覽器（其他瀏覽器 403），一分鐘內有效；最多八個等待（429）。 |
 | `POST /api/conversations/:id/preview/:previewId/run` | `{ command? }` → `{ ok: true }`。再執行一次主服務：用它自己的指令，或給定的指令列（像 shell 那樣切開，但不經過 shell；最多 4096 字元、一行）。啟動中或失敗後回傳 409。 |
 | `POST /api/conversations/:id/preview/:previewId/console` | `{ message }` → `{ ok: true }`。在這個對話與瀏覽器擁有的執行中預覽上記錄一筆 iframe 執行期／console 錯誤（截短、環形緩衝），供 `preview_observe` 唯讀查看。 |
+| `POST /api/groups/:id/preview/target` · `POST /api/groups/:id/preview` · `DELETE /api/groups/:id/preview/:previewId` · `GET`/`POST …/terminal` · `POST …/tab` · `POST …/run` · `POST …/console` | 專案看板的「檔案」面板使用的對應預覽端點（`projectPreviewRequestAllowed()`）：僅限該專案自己的根資料夾（`root` 省略或為 `'cwd'`；帶 `messageId` 或成員 worktree 回傳 400、專案無資料夾回傳 404、一般群組回傳 409），擁有者鍵為 `project:<groupId>`（與對話的 `preview_observe` 隔離），且在專案改回一般群組或刪除群組時自動停止並撤銷憑證。 |
 | `GET /api/publish` | → `PublishSettingsView`：設定 → 進階 → 發布到雲端：遮蔽後的 Render 與 Neon 金鑰、Render 的工作區與選定的那個、區域、Neon 的組織與選定的那個、能否保存金鑰，以及已發布的應用程式。 |
 | `PUT /api/publish/render` · `PUT /api/publish/neon` | `{ apiKey }` → `PublishSettingsView`。存進憑證儲存區前先檢查金鑰（Render 的 `GET /owners`、Neon 的 `GET /users/me/organizations`）；只有一個工作區或組織時直接選定。金鑰被拒為 400，沒有憑證儲存區為 503。 |
 | `PATCH /api/publish/render` · `PATCH /api/publish/neon` | `{ ownerId?, region? }` 或 `{ orgId? }` → `PublishSettingsView`：金鑰能用的工作區或組織之一、`RENDER_REGIONS` 之一。 |
@@ -1194,9 +1195,9 @@ Harness Relay 在 `bend/` 用 Bend 2 建模十四個範圍：權限（包括誰�
 
 - 權限等級、「替我核准」規則、`allowRules`、沙箱強制條件、受保護資料夾（執行讀得到哪些登入資料夾：`run_may_read_sign_in_folder`）或 worktree 隔離（`bend/permissions.bend`、`bend/projects.bend`）。
 - 每個 agent CLI 帳號的執行拿到伺服器環境變數的哪些、Claude Code 回合連到哪個模型供應商、Copilot 的 BYOK 端點環境變數隔離、npm CLI 安裝程式的腳本白名單與環境變數清除，以及端點上下文長度提示（`bend/security.bend` 的 `account_env_keeps`、`endpoint_turn_switch`、`copilot_endpoint_keeps_inherited`、`npm_install_script_policy`、`installer_env_keeps`、`endpoint_context_warning_shown`）；CLI 版本守不住的成員上限（`bend/features.bend` 的 `copilot_turn_starts`）。
-- HTTP 登入／Host／Origin／JSON／`BROWSER_LOADS` 閘門、推播／OAuth／webhook 驗證、固定指令釘選與密鑰、密鑰掃描與遮蔽，或路徑／`.git`／符號連結隔離（`bend/security.bend`、`bend/projects.bend`）。
+- HTTP 登入／Host／Origin／JSON／`BROWSER_LOADS` 閘門、推播／OAuth／webhook 驗證、固定指令釘選與密鑰、密鑰掃描與遮蔽、專案看板預覽範圍與預覽橋接閘門（`project_preview_allowed`、`preview_accepts_select_message`、`preview_shows_problems_bar`），或路徑／`.git`／符號連結隔離（`bend/security.bend`、`bend/projects.bend`）。
 - Harness Relay 自行產生的訊息來源（`scheduled`、`job`、`autoFix`、`taskWake`、`suggested`）、`byUser`／`userMessages` 規則，或連續喚醒／重試／自動修復上限（`bend/permissions.bend`、`bend/projects.bend`、`bend/orchestrator.bend`、`bend/automations.bend`）。
-- 多實體狀態機、專案的加入方式與 `confirmTask` 移動界線、lead 自動分類與重新整理的限制、使用者與 agent 的擁有權不變量（`task_purpose`、卡片 `notes`、長期記憶筆記）、原子還原與先驗證再產生副作用的保證、回合排程／引導／佇列／暫停／`<steps>`／`[PASS]` 規則、團隊檢查狀態與設定閘門、推薦情境工具包與內嵌技能編輯閘門（`bend/features.bend` 的 `rec_*`），或通知／發布轉換規則（`bend/projects.bend`、`bend/orchestrator.bend`、`bend/checks.bend`、`bend/features.bend`）。
+- 多實體狀態機、專案的加入方式與 `confirmTask` 移動界線、lead 自動分類與重新整理的限制、使用者與 agent 的擁有權不變量（`task_purpose`、卡片 `notes`、長期記憶筆記）、原子還原與先驗證再產生副作用的保證、回合排程／引導／佇列／暫停／`<steps>`／`[PASS]` 規則、團隊檢查狀態與設定閘門、推薦情境工具包與內嵌技能編輯閘門（`bend/features.bend` 的 `rec_*`）、CSV／TSV 檔案預覽檢視模式／截斷／複製不變量（`bend/features.bend` 的 `delimited_*`），或通知／發布轉換規則（`bend/projects.bend`、`bend/orchestrator.bend`、`bend/checks.bend`、`bend/features.bend`）。
 - 持久執行：執行紀錄的狀態或階段、重新啟動中斷的執行的恢復、下一次執行開始時還沒結束的執行變成怎樣、計時器何時觸發或再被取走、成員的一輪何時因用量上限延後與何時再輪、暫停提醒、回合的看門狗、訊號的重試，或全新 session 的歷史縮短（`bend/durable.bend`）。
 - 階層式軟預算與登入失效主動提醒：各層級阻擋、Claude `--max-budget-usd` 剩餘預算與重試收緊、`auth` 失敗不盲目重試、帳號故障轉移優先、去重冷卻與恢復清除（`bend/budget_auth.bend`）。
 - 本機受管 Ollama 安裝／移除與快速連線閘門（`bend/ollama.bend`）、模型層級角色指引解析優先序、`extend`/`replace` 組合、私人端點託管家族隔離與唯讀優先序（`bend/role_guides.bend`）、外部工具安裝／更新／回滾／啟動恢復、最低版本擋關與原子可攜壓縮檔發佈不變量（`bend/install_lifecycle.bend`），以及 Windows WSL2 引導設定、UAC 提權邊界、重開機自動套用狀態轉換、重開機後失敗處理與原生資料遷移安全閘門（`bend/wsl_setup.bend`）。

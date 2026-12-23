@@ -281,3 +281,18 @@ def project_preview_allowed(has_root: Bool, has_message_id: Bool, root_is_cwd: B
           False{}
         case False{}:
           root_is_cwd
+
+# Whether `AppPreview` accepts `relay-preview-select` postMessages (`previewAcceptsSelectMessage()`):
+# never without a chat (`has_chat == False` on a project board) and never unless annotation mode is active.
+def preview_accepts_select_message(has_chat: Bool, annotating: Bool) -> Bool:
+  Bool.and(has_chat, annotating)
+
+# Whether `AppPreview` mounts `.app-preview-problems` (`previewShowsProblemsBar()`):
+# on a project board (`has_chat == False`), only when there are concrete runtime errors (`has_problems`),
+# never an empty container for start failure/notice with no feedback button.
+def preview_shows_problems_bar(has_chat: Bool, has_problems: Bool, has_issues: Bool) -> Bool:
+  match has_problems:
+    case True{}:
+      True{}
+    case False{}:
+      Bool.and(has_chat, has_issues)

@@ -2,10 +2,16 @@
 
 export type Delimiter = ',' | '\t';
 
+/** Upper bound on columns rendered as a table so a pathological single-line comma flood falls back to source. */
+export const MAX_DELIMITED_COLUMNS = 500;
+
 export interface DelimitedTable {
-  /** Column headers from the first record, padded to the widest row. */
+  /** Column headers from the first record, padded to the widest row (at most MAX_DELIMITED_COLUMNS). */
   headers: string[];
-  /** Data rows after the header row, each padded to `headers.length`. */
+  /**
+   * Data rows after the header row, kept unpadded to guarantee linear O(N) memory on ragged files;
+   * readers index missing trailing cells as `row[col] ?? ''`.
+   */
   rows: string[][];
 }
 
@@ -58,7 +64,11 @@ export function delimitedShowsSourceToggle(input: DelimitedViewInput): boolean {
   return mode === 'table' || mode === 'source';
 }
 
-type ParseResult = { kind: 'ok'; records: string[][] } | { kind: 'malformed'; at: 'mid' | 'eof' } | { kind: 'empty' };
+type ParseResult =
+  | { kind: 'ok'; records: string[][] }
+  | { kind: 'truncated-quote'; records: string[][]; spanned: boolean }
+  | { kind: 'malformed'; at: 'mid' | 'eof' }
+  | { kind: 'empty' };
 
 /** Single-pass RFC 4180 parser (handles CRLF/LF/CR, quoted delimiters/newlines, and doubled quotes). */
 function parseRfc4180(src: string, delimiter: Delimiter, truncated: boolean): ParseResult {
@@ -67,6 +77,7 @@ function parseRfc4180(src: string, delimiter: Delimiter, truncated: boolean): Pa
   let row: string[] = [];
   let field = '';
   let inQuotes = false;
+  let quoteSpanned = false;
   let fieldStart = true;
   let afterCloseQuote = false;
   let hasPending = false;
@@ -80,9 +91,11 @@ function parseRfc4180(src: string, delimiter: Delimiter, truncated: boolean): Pa
           i++;
         } else {
           inQuotes = false;
+          quoteSpanned = false;
           afterCloseQuote = true;
         }
       } else {
+        if (ch === '\n' || ch === '\r' || ch === delimiter) quoteSpanned = true;
         field += ch;
       }
       continue;
@@ -112,6 +125,7 @@ function parseRfc4180(src: string, delimiter: Delimiter, truncated: boolean): Pa
     hasPending = true;
     if (fieldStart && ch === '"') {
       inQuotes = true;
+      quoteSpanned = false;
       fieldStart = false;
     } else if (ch === delimiter) {
       row.push(field);
@@ -133,8 +147,7 @@ function parseRfc4180(src: string, delimiter: Delimiter, truncated: boolean): Pa
 
   if (inQuotes) {
     if (!truncated) return { kind: 'malformed', at: 'eof' };
-    // The truncation cut fell inside a quoted field: keep only complete rows finished before it.
-    return records.length > 0 ? { kind: 'ok', records } : { kind: 'empty' };
+    return { kind: 'truncated-quote', records, spanned: quoteSpanned };
   }
 
   if (hasPending && delimitedRecordEmitted(truncated, false)) {
@@ -172,22 +185,29 @@ function normalizeTable(records: string[][]): DelimitedTable | null {
   if (records.length === 1 && records[0]!.length === 1 && records[0]![0] === '') return null;
   let cols = 0;
   for (const r of records) if (r.length > cols) cols = r.length;
-  const pad = (r: string[]) => (r.length === cols ? r : [...r, ...Array<string>(cols - r.length).fill('')]);
-  const headers = pad(records[0]!);
-  const rows = records.slice(1).map(pad);
-  return { headers, rows };
+  if (cols > MAX_DELIMITED_COLUMNS) return null;
+  const first = records[0]!;
+  const headers = first.length === cols ? first : [...first, ...Array<string>(cols - first.length).fill('')];
+  return { headers, rows: records.slice(1) };
 }
 
 /**
- * Parse a CSV or TSV text preview into a rectangular table (`headers` + `rows`), or return `null` when
- * the text cannot be read as a table (empty, malformed CSV quotes, or truncated before the first complete row)
- * so the Files panel falls back to raw source.
+ * Parse a CSV or TSV text preview into a table (`headers` + unpadded `rows`), or return `null` when
+ * the text cannot be read as a table (empty, malformed CSV quotes, excessive columns, or truncated before
+ * the first complete row) so the Files panel falls back to raw source.
  */
 export function readDelimited(text: string, delimiter: Delimiter, { truncated = false } = {}): DelimitedTable | null {
   const src = text.startsWith('\uFEFF') ? text.slice(1) : text;
   if (!src) return null;
   const parsed = parseRfc4180(src, delimiter, truncated);
   if (parsed.kind === 'ok') return normalizeTable(parsed.records);
+  if (parsed.kind === 'truncated-quote') {
+    if (delimiter === '\t' && (parsed.records.length === 0 || parsed.spanned)) {
+      const literal = parseLiteralTsv(src, truncated);
+      return literal ? normalizeTable(literal) : null;
+    }
+    return parsed.records.length > 0 ? normalizeTable(parsed.records) : null;
+  }
   if (delimiter === '\t' && parsed.kind === 'malformed') {
     const literal = parseLiteralTsv(src, truncated);
     return literal ? normalizeTable(literal) : null;

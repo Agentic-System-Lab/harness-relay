@@ -88,6 +88,7 @@ import {
   type DelimitedView,
 } from '../src/web/delimited';
 import { copyableText } from '../src/web/files';
+import { previewAcceptsSelectMessage, previewShowsProblemsBar } from '../src/web/appPreview';
 import { projectPreviewOwner, projectPreviewRequestAllowed } from '../src/server/previewTarget';
 import type { CustomAcpAdmissionOutcome, CustomAcpVerdict, WslProblem, WslSetupAction } from '../src/shared/types';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
@@ -7472,5 +7473,21 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     }
     // A project board preview owner (`project:<groupId>`) is disjoint from conversation IDs for `preview_observe`.
     expect(previewObserveAllowed(projectPreviewOwner('g1'), 'g1', 'read')).toBe(false);
+
+    // 5. Exhaustive cross-check of `previewAcceptsSelectMessage()` and `previewShowsProblemsBar()`.
+    for (const hasChat of [false, true]) {
+      for (const annotating of [false, true]) {
+        expect(previewAcceptsSelectMessage(hasChat, annotating)).toBe(
+          Boolean(security.preview_accepts_select_message!(hasChat, annotating)),
+        );
+      }
+      for (const hasProblems of [false, true]) {
+        for (const hasIssues of [false, true]) {
+          expect(previewShowsProblemsBar(hasChat, hasProblems, hasIssues)).toBe(
+            Boolean(security.preview_shows_problems_bar!(hasChat, hasProblems, hasIssues)),
+          );
+        }
+      }
+    }
   });
 });

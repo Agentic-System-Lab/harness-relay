@@ -52,17 +52,14 @@ describe('CSV and TSV parsing (RFC 4180)', () => {
     });
   });
 
-  it('keeps header-only tables and pads ragged rows to the widest record', () => {
+  it('keeps header-only tables, pads headers to the widest row, and keeps ragged rows unpadded for O(N) memory', () => {
     expect(readDelimited('date,text\n', ',')).toEqual({
       headers: ['date', 'text'],
       rows: [],
     });
     expect(readDelimited('a,b\n1,2,3\n4\n', ',')).toEqual({
       headers: ['a', 'b', ''],
-      rows: [
-        ['1', '2', '3'],
-        ['4', '', ''],
-      ],
+      rows: [['1', '2', '3'], ['4']],
     });
   });
 
@@ -113,11 +110,40 @@ describe('CSV and TSV parsing (RFC 4180)', () => {
     });
     // Truncated before even the header line finishes: returns null (falls back to source).
     expect(readDelimited('header_cut_before_newline', ',', { truncated: true })).toBeNull();
-    // Truncated Unix-style TSV also drops the unterminated trailing line.
+    // Truncated Unix-style TSV also drops the unterminated trailing line (both mid-row and unclosed leading quote).
     expect(readDelimited('item\tdesc\n"12" screen\tmatte\npartial\tcut', '\t', { truncated: true })).toEqual({
       headers: ['item', 'desc'],
       rows: [['"12" screen', 'matte']],
     });
+    // Row 1 unclosed leading quote in truncated Unix TSV still falls back to literal tab splitting.
+    expect(readDelimited('"col1\tcol2\n1\t2\n3\tcut', '\t', { truncated: true })).toEqual({
+      headers: ['"col1', 'col2'],
+      rows: [['1', '2']],
+    });
+    // Row 2 unclosed leading quote in truncated Unix TSV does not silently drop subsequent rows.
+    expect(readDelimited('item\tdesc\n"12 inch\tmatte\nMouse\twireless\npartial\tcut', '\t', { truncated: true })).toEqual({
+      headers: ['item', 'desc'],
+      rows: [
+        ['"12 inch', 'matte'],
+        ['Mouse', 'wireless'],
+      ],
+    });
+  });
+
+  it('guards against pathological ragged CSV/TSV column blowups in linear time and memory', () => {
+    // 10,000 commas on row 1 followed by 50,000 1-column rows: rejected cleanly without quadratic padding.
+    const pathological = ','.repeat(10_000) + '\n' + 'x\n'.repeat(50_000);
+    const t0 = performance.now();
+    expect(readDelimited(pathological, ',')).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(1000);
+
+    // 400 columns on row 1 followed by 2,000 1-column rows: parsed without eagerly allocating 800k empty strings.
+    const ragged = Array.from({ length: 400 }, (_, i) => `c${i}`).join(',') + '\n' + 'x\n'.repeat(2_000);
+    const table = readDelimited(ragged, ',');
+    expect(table).not.toBeNull();
+    expect(table!.headers).toHaveLength(400);
+    expect(table!.rows).toHaveLength(2_000);
+    expect(table!.rows[0]).toEqual(['x']);
   });
 
   it('parses a 512 KB CSV in linear time', () => {

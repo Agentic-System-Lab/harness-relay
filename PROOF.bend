@@ -7128,3 +7128,16 @@ def Laws.project_preview_refuses_non_cwd_root(r, m):
 def Laws.project_preview_allows_project_cwd():
   {==}
 
+def Laws.preview_select_refused_without_chat(a):
+  {==}
+
+def Laws.preview_select_refused_when_not_annotating(c):
+  match c:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_problems_bar_hidden_without_chat_and_problems(i):
+  {==}
+

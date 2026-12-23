@@ -5472,3 +5472,17 @@ law project_preview_refuses_non_cwd_root:
 law project_preview_allows_project_cwd:
   {Sec.project_preview_allowed(True{}, False{}, True{}) == True{} : Bool}
 
+# Without a chat (project board), AppPreview NEVER accepts region-selection postMessages and NEVER
+# renders an empty problems bar when there are no console problems.
+law preview_select_refused_without_chat:
+  for a: Bool
+  {Sec.preview_accepts_select_message(False{}, a) == False{} : Bool}
+
+law preview_select_refused_when_not_annotating:
+  for c: Bool
+  {Sec.preview_accepts_select_message(c, False{}) == False{} : Bool}
+
+law preview_problems_bar_hidden_without_chat_and_problems:
+  for i: Bool
+  {Sec.preview_shows_problems_bar(False{}, False{}, i) == False{} : Bool}
+

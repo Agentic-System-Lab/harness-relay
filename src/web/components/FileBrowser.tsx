@@ -770,7 +770,7 @@ function Preview({
   const delimitedInput = {
     isDelimited: Boolean(delimiter),
     isText: preview?.kind === 'text',
-    isEmpty: !preview?.text,
+    isEmpty: !preview?.text?.trim(),
     parsed: Boolean(delimited),
     showSource: source,
     editing: inEditor,
@@ -947,7 +947,7 @@ function Preview({
       ) : showDelimited ? (
         <>
           {preview.truncated && <p className="warn-line small">{t.files.truncatedText(formatBytes(FILE_LIMITS.maxPreviewBytes))}</p>}
-          <DelimitedPreview key={`${preview.size}:${preview.mtime}`} table={delimited} name={name} />
+          <DelimitedPreview key={`${preview.size}:${preview.mtime}:${preview.version ?? ''}`} table={delimited} name={name} />
         </>
       ) : (
         <>
