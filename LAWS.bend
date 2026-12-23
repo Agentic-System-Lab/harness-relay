@@ -3985,6 +3985,84 @@ law side_follow_up_share_excludes_empty:
   for ir: Bool
   {Feat.side_follow_up_share_included(ir, False{}) == False{} : Bool}
 
+law side_follow_up_media_refuses_other_conv:
+  for st: Bool
+  for am: Bool
+  for ma: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(False{}, st, am, ma, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_other_thread:
+  for sc: Bool
+  for am: Bool
+  for ma: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, False{}, am, ma, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_user_msg:
+  for sc: Bool
+  for st: Bool
+  for ma: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, False{}, ma, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_main_attachments:
+  for sc: Bool
+  for st: Bool
+  for am: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, am, True{}, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_other_thread_dir:
+  for sc: Bool
+  for st: Bool
+  for am: Bool
+  for ma: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, am, ma, True{}, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_disallowed_path:
+  for sc: Bool
+  for st: Bool
+  for am: Bool
+  for ma: Bool
+  for ot: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, am, ma, ot, False{}) == False{} : Bool}
+
+law side_follow_up_media_allows_valid:
+  {Feat.side_follow_up_media_allowed(True{}, True{}, True{}, False{}, False{}, True{}) == True{} : Bool}
+
+law side_follow_up_steps_never_in_main_chat:
+  for sa: Bool
+  for tr: Bool
+  for fr: Bool
+  {Feat.side_follow_up_steps_allowed(False{}, sa, tr, fr) == False{} : Bool}
+
+law side_follow_up_steps_refuses_other_author:
+  for sf: Bool
+  for tr: Bool
+  for fr: Bool
+  {Feat.side_follow_up_steps_allowed(sf, False{}, tr, fr) == False{} : Bool}
+
+law side_follow_up_steps_refuses_non_target_msg:
+  for sf: Bool
+  for sa: Bool
+  for fr: Bool
+  {Feat.side_follow_up_steps_allowed(sf, sa, False{}, fr) == False{} : Bool}
+
+law side_follow_up_steps_refuses_resumed_session:
+  for sf: Bool
+  for sa: Bool
+  for tr: Bool
+  {Feat.side_follow_up_steps_allowed(sf, sa, tr, False{}) == False{} : Bool}
+
+law side_follow_up_steps_allows_fresh_same_author_target:
+  {Feat.side_follow_up_steps_allowed(True{}, True{}, True{}, True{}) == True{} : Bool}
+
 # --- 21. CLI Installer npm Script Policy & Endpoint Context Window -----------
 
 law npm_cli_never_allows_unlisted_scripts:

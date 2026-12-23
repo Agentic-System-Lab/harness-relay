@@ -15721,6 +15721,30 @@ mark.side-follow-up-mark:focus-visible {
   min-width: 0;
 }
 
+.side-follow-up-msg.agent .markdown {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.side-follow-up-msg.agent .chat-media {
+  max-height: 280px;
+}
+
+.side-follow-up-msg.agent video.chat-media {
+  max-width: min(100%, 560px);
+}
+
+.side-follow-up-msg.agent .chat-audio {
+  max-width: min(100%, 420px);
+}
+
+.side-follow-up-steps-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
 .side-follow-up-msg-foot {
   display: flex;
   align-items: center;

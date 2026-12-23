@@ -753,6 +753,9 @@ export const api = {
   attachmentUrl: (convId: string, attachmentId: string) => `/api/conversations/${convId}/attachments/${attachmentId}`,
   /** Serves the images, videos and audio a message embeds or plays; add `?path=`. */
   mediaBase: (convId: string, messageId: string) => `/api/conversations/${convId}/messages/${messageId}/media`,
+  /** Serves the images, videos and audio a private side follow-up reply embeds or plays; add `?path=`. */
+  sideFollowUpMediaBase: (convId: string, threadId: string, sideMessageId: string) =>
+    `/api/conversations/${encodeURIComponent(convId)}/side-follow-ups/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(sideMessageId)}/media`,
   /** Downloads the files a message links to; add `?path=`. */
   downloadBase: (convId: string, messageId: string) => `/api/conversations/${convId}/messages/${messageId}/download`,
   resend: (id: string, messageId: string, text: string) =>

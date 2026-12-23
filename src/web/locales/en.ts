@@ -6818,5 +6818,12 @@ export const en: Messages = {
     memberUnavailable: 'This member is no longer in the team, so past follow-ups are read-only.',
     shareBadge: 'Side follow-up',
     shareClose: 'Close side follow-up',
+    stepsIncluded: (thoughts: number, actions: number) => {
+      const parts = [
+        thoughts > 0 ? `${thoughts} ${thoughts === 1 ? 'thought' : 'thoughts'}` : '',
+        actions > 0 ? `${actions} ${actions === 1 ? 'step' : 'steps'}` : '',
+      ].filter(Boolean);
+      return `Includes this reply’s thinking process (${parts.join(' · ')})`;
+    },
   },
 };

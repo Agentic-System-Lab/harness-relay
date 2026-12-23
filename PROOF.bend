@@ -5256,6 +5256,126 @@ def Laws.side_follow_up_share_excludes_empty(ir):
     case True{}:
       {==}
 
+def Laws.side_follow_up_media_refuses_other_conv(st, am, ma, ot, pa):
+  {==}
+
+def Laws.side_follow_up_media_refuses_other_thread(sc, am, ma, ot, pa):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.side_follow_up_media_refuses_user_msg(sc, st, ma, ot, pa):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      match st:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.side_follow_up_media_refuses_main_attachments(sc, st, am, ot, pa):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      match st:
+        case False{}:
+          {==}
+        case True{}:
+          match am:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+
+def Laws.side_follow_up_media_refuses_other_thread_dir(sc, st, am, ma, pa):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      match st:
+        case False{}:
+          {==}
+        case True{}:
+          match am:
+            case False{}:
+              {==}
+            case True{}:
+              match ma:
+                case True{}:
+                  {==}
+                case False{}:
+                  {==}
+
+def Laws.side_follow_up_media_refuses_disallowed_path(sc, st, am, ma, ot):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      match st:
+        case False{}:
+          {==}
+        case True{}:
+          match am:
+            case False{}:
+              {==}
+            case True{}:
+              match ma:
+                case True{}:
+                  {==}
+                case False{}:
+                  match ot:
+                    case True{}:
+                      {==}
+                    case False{}:
+                      {==}
+
+def Laws.side_follow_up_media_allows_valid():
+  {==}
+
+def Laws.side_follow_up_steps_never_in_main_chat(sa, tr, fr):
+  {==}
+
+def Laws.side_follow_up_steps_refuses_other_author(sf, tr, fr):
+  match sf:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.side_follow_up_steps_refuses_non_target_msg(sf, sa, fr):
+  match sf:
+    case False{}:
+      {==}
+    case True{}:
+      match sa:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.side_follow_up_steps_refuses_resumed_session(sf, sa, tr):
+  match sf:
+    case False{}:
+      {==}
+    case True{}:
+      match sa:
+        case False{}:
+          {==}
+        case True{}:
+          match tr:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+
+def Laws.side_follow_up_steps_allows_fresh_same_author_target():
+  {==}
+
 # --- 21. CLI Installer npm Script Policy & Endpoint Context Window -----------
 
 def Laws.npm_cli_never_allows_unlisted_scripts(has_allow):

@@ -312,6 +312,7 @@ import {
   imageInputs,
   removeAttachments,
   removeSideAttachments,
+  removeSideGeneratedMedia,
   saveAttachments,
   sideAttachmentsDir,
   sideAttachmentsRoot,
@@ -321,8 +322,15 @@ import {
   type AttachmentPart,
   type AttachmentUpload,
 } from './attachments';
-import { allowedGeneratedMediaRoots, finalizeGeneratedMedia, persistGeneratedMedia, type SavedGeneratedMedia } from './generatedMedia';
-import { mediaRoots } from './media';
+import {
+  GENERATED_MEDIA_FILE_RE,
+  allowedGeneratedMediaRoots,
+  finalizeGeneratedMedia,
+  finalizeGeneratedMediaText,
+  persistGeneratedMedia,
+  type SavedGeneratedMedia,
+} from './generatedMedia';
+import { mediaRoots, sideFollowUpMediaRoots } from './media';
 import {
   buildBriefing,
   buildSideFollowUpBriefing,
@@ -15632,6 +15640,19 @@ export class Orchestrator {
     const keptIds = new Set(keptFiles.map((f) => f.id));
     const dropFiles = dropped.flatMap((m) => (m.attachments ?? []).filter((f) => !keptIds.has(f.id)));
     if (dropFiles.length) removeSideAttachments(conv.id, thread.id, dropFiles);
+    const keptGenerated = new Set<string>();
+    for (const m of thread.messages) {
+      if (m.role !== 'agent' || !m.text) continue;
+      for (const hit of m.text.matchAll(new RegExp(GENERATED_MEDIA_FILE_RE.source, 'g'))) keptGenerated.add(hit[0]);
+    }
+    const dropGenerated = new Set<string>();
+    for (const m of dropped) {
+      if (m.role !== 'agent' || !m.text) continue;
+      for (const hit of m.text.matchAll(new RegExp(GENERATED_MEDIA_FILE_RE.source, 'g'))) {
+        if (!keptGenerated.has(hit[0])) dropGenerated.add(hit[0]);
+      }
+    }
+    if (dropGenerated.size) removeSideGeneratedMedia(conv.id, thread.id, dropGenerated);
 
     this.hub.emit(conv.id, { type: 'side_follow_up_thread', thread: { ...thread, messages: [...thread.messages] } });
     if (this.budgetStatusesFor(conv).length) this.emitConversation(conv);
@@ -15721,14 +15742,43 @@ export class Orchestrator {
     const prevSessionId = this.store.getSideFollowUpSession(conv.id, thread.id);
     const systemPrompt = buildSideFollowUpBriefing(agent);
     const denial = process.platform === 'win32' ? undefined : await this.projectDenials(conv, isOpenProvider(agent.provider));
-    const protectedPaths = [...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)(), ...(denial?.paths ?? [])];
+    const siblingSideDirs: string[] = [];
+    if (process.platform !== 'win32') {
+      const sideRoot = sideAttachmentsRoot(conv.id);
+      try {
+        for (const entry of readdirSync(sideRoot)) {
+          if (entry === thread.id) continue;
+          siblingSideDirs.push(join(sideRoot, entry));
+        }
+      } catch {
+        /* no side attachments root on disk yet */
+      }
+    }
+    const protectedPaths = [
+      ...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)(),
+      ...(denial?.paths ?? []),
+      ...siblingSideDirs,
+    ];
     const heartbeatMin = this.settings.limits().turnHeartbeatMinutes;
     const timeoutMs = this.settings.limits().turnTimeoutMinutes * 60_000;
     const stateKey = stateKeys.sideFollowUp(conv.id, thread.id);
+    const sideDir = sideAttachmentsDir(conv.id, thread.id);
+    const generatedMedia: SavedGeneratedMedia[] = [];
+    const cleanupGeneratedMedia = () => {
+      if (!generatedMedia.length) return;
+      removeSideGeneratedMedia(
+        conv.id,
+        thread.id,
+        generatedMedia.map((item) => item.filename),
+      );
+      generatedMedia.length = 0;
+    };
 
     const invoke = async (sessionId: string | undefined): Promise<RunResult> => {
       const heartbeat = new TurnHeartbeat({ heartbeatMs: heartbeatMin * 60_000, now: this.clock });
       const attemptSignal = AbortSignal.any([abort.signal, heartbeat.signal]);
+      const attemptEnv = this.settings.env(agent.provider, account);
+      let activeSessionId = sessionId;
       const prompt = buildSideFollowUpPrompt({
         conv,
         reply,
@@ -15744,10 +15794,24 @@ export class Orchestrator {
         heartbeat.alive();
         if (!threadAlive()) return;
         if (e.type === 'session' && e.sessionId) {
+          activeSessionId = e.sessionId;
           this.store.saveSideFollowUpSession(conv.id, thread.id, e.sessionId);
         } else if (e.type === 'text' && e.text) {
           agentMsg.text += e.text;
           this.hub.emit(conv.id, { type: 'side_follow_up_delta', threadId: thread.id, messageId: agentMsg.id, text: e.text });
+        } else if (e.type === 'media') {
+          const saved = persistGeneratedMedia(e, {
+            dir: sideDir,
+            allowedPathRoots: allowedGeneratedMediaRoots({
+              provider: agent.provider,
+              cwd: conv.settings.cwd,
+              addDirs: conv.settings.extraCwds,
+              env: attemptEnv,
+              sessionId: activeSessionId,
+            }),
+            alreadySavedCount: generatedMedia.length,
+          });
+          if (saved) generatedMedia.push(saved);
         }
       };
       try {
@@ -15756,7 +15820,7 @@ export class Orchestrator {
           () =>
             sideRunner.run({
               bin: this.settings.bin(agent.provider),
-              env: this.settings.env(agent.provider, account),
+              env: attemptEnv,
               backends: this.settings.backendsFor(agent.provider),
               nativeOff,
               nativeItems,
@@ -15775,7 +15839,7 @@ export class Orchestrator {
               signal: attemptSignal,
               onEvent,
               ...(userImages.length ? { images: userImages } : {}),
-              ...(hasSideAttachments ? { attachmentsDir: sideAttachmentsDir(conv.id, thread.id) } : {}),
+              ...(hasSideAttachments ? { attachmentsDir: sideDir } : {}),
               protectedPaths,
             }),
         );
@@ -15790,15 +15854,20 @@ export class Orchestrator {
         result = await invoke(prevSessionId);
       } catch (err) {
         // Stale side-thread session: retry once fresh with full side-thread history if nothing streamed yet.
-        if (prevSessionId && !abort.signal.aborted && !agentMsg.text && threadAlive()) {
+        if (prevSessionId && !abort.signal.aborted && !agentMsg.text && !generatedMedia.length && threadAlive()) {
+          cleanupGeneratedMedia();
           this.store.saveSideFollowUpSession(conv.id, thread.id, undefined);
           result = await invoke(undefined);
         } else {
           throw err;
         }
       }
-      if (!threadAlive()) return;
+      if (!threadAlive()) {
+        cleanupGeneratedMedia();
+        return;
+      }
       if (result.sessionId) this.store.saveSideFollowUpSession(conv.id, thread.id, result.sessionId);
+      agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
       agentMsg.status = 'done';
       agentMsg.meta = {
         durationMs: this.clock() - started,
@@ -15811,7 +15880,11 @@ export class Orchestrator {
       this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
       if (this.budgetStatusesFor(conv).length) this.emitConversation(conv);
     } catch (err) {
-      if (!threadAlive()) return;
+      if (!threadAlive()) {
+        cleanupGeneratedMedia();
+        return;
+      }
+      agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
       if (abort.signal.aborted) {
         agentMsg.status = 'aborted';
       } else {

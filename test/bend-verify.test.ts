@@ -216,15 +216,20 @@ import { OllamaManager } from '../src/server/ollama';
 import { jobWakesInARow } from '../src/server/jobs';
 import {
   sideFollowUpMayStart,
+  sideFollowUpMediaAllowed,
   sideFollowUpSettings,
   sideFollowUpShareIncluded,
   sideFollowUpShareThreads,
+  sideFollowUpStepsAllowed,
   sideFollowUpVisibleInMain,
 } from '../src/shared/sideFollowUp';
 
 import { decidePlan, decideRevision, type PlannerContext } from '../src/server/planner';
 import { checkReorganize } from '../src/server/grouping';
-import { decodeAttachments } from '../src/server/attachments';
+import { attachmentsDir, decodeAttachments, removeAttachments, sideAttachmentsDir } from '../src/server/attachments';
+import { resolveMedia, resolveSideFollowUpMedia, sideFollowUpMediaRoots } from '../src/server/media';
+import { DATA_DIR } from '../src/server/settings';
+import { buildSideFollowUpPrompt } from '../src/server/prompt';
 import { generatedMediaAllowed, persistGeneratedMedia } from '../src/server/generatedMedia';
 import { isGatewayToolName, isReadOnlyMediaTool, shouldEmitToolMedia } from '../src/server/agents/media';
 import { notesKept, Store } from '../src/server/store';
@@ -5362,6 +5367,174 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         };
         const kept = sideFollowUpShareThreads([dummyThread], new Set(inRange ? ['m-1'] : ['m-other']));
         expect(kept.length === 1).toBe(feat.side_follow_up_share_included!(inRange, hasMessages));
+      }
+    }
+
+    // Exhaustive cross-check over all 2^6 = 64 combinations of side_follow_up_media_allowed.
+    for (let mask = 0; mask < 1 << 6; mask++) {
+      const b = (i: number) => Boolean((mask >> i) & 1);
+      const args = [b(0), b(1), b(2), b(3), b(4), b(5)] as const;
+      const ts = sideFollowUpMediaAllowed({
+        sameConv: args[0],
+        sameThread: args[1],
+        isAgentMsg: args[2],
+        isMainAttachments: args[3],
+        isOtherThreadDir: args[4],
+        pathAllowed: args[5],
+      });
+      expect(ts).toBe(feat.side_follow_up_media_allowed!(...args));
+    }
+
+    // Drive real sideFollowUpMediaRoots() + resolveSideFollowUpMedia() against side_follow_up_media_allowed,
+    // including when cwd is an ancestor of DATA_DIR (e.g. DATA_DIR itself): own sideAttachmentsDir is served;
+    // main attachmentsDir, sibling thread dir, other conversation's dir, user messages, and .git are all refused.
+    const mediaRoot = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-sidemedia-')));
+    const convId = `bend-side-media-${Date.now()}`;
+    const otherConvId = `bend-side-other-${Date.now()}`;
+    try {
+      const cwd = join(mediaRoot, 'work');
+      mkdirSync(join(cwd, '.git'), { recursive: true });
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
+      writeFileSync(join(cwd, '.git', 'leak.png'), png);
+      mkdirSync(attachmentsDir(convId), { recursive: true });
+      writeFileSync(join(attachmentsDir(convId), 'generated-0000000000000001.png'), png);
+      mkdirSync(sideAttachmentsDir(convId, 'th-a'), { recursive: true });
+      writeFileSync(join(sideAttachmentsDir(convId, 'th-a'), 'generated-0000000000000002.png'), png);
+      mkdirSync(sideAttachmentsDir(convId, 'th-b'), { recursive: true });
+      writeFileSync(join(sideAttachmentsDir(convId, 'th-b'), 'generated-0000000000000003.png'), png);
+      mkdirSync(attachmentsDir(otherConvId), { recursive: true });
+      writeFileSync(join(attachmentsDir(otherConvId), 'generated-0000000000000004.png'), png);
+
+      const dummyConv = {
+        id: convId,
+        title: 't',
+        createdAt: 1,
+        updatedAt: 1,
+        settings: { cwd, mode: 'free', permission: 'read-only' },
+        agents: [],
+        messages: [],
+        worktrees: {},
+        sessions: {},
+      } as unknown as Parameters<typeof sideFollowUpMediaRoots>[0];
+      const rootsA = sideFollowUpMediaRoots(dummyConv, { id: 'th-a' });
+      expect(Boolean(resolveMedia('generated-0000000000000002.png', rootsA))).toBe(
+        feat.side_follow_up_media_allowed!(true, true, true, false, false, true),
+      );
+      expect(Boolean(resolveMedia('generated-0000000000000001.png', rootsA))).toBe(
+        feat.side_follow_up_media_allowed!(true, true, true, true, false, true),
+      );
+      expect(Boolean(resolveMedia('generated-0000000000000003.png', rootsA))).toBe(
+        feat.side_follow_up_media_allowed!(true, true, true, false, true, true),
+      );
+      expect(Boolean(resolveMedia('.git/leak.png', rootsA))).toBe(
+        feat.side_follow_up_media_allowed!(true, true, true, false, false, false),
+      );
+
+      // Even when cwd === DATA_DIR (ancestor of all attachment directories), resolveSideFollowUpMedia() enforces strict isolation.
+      const ancestorConv = { ...dummyConv, settings: { ...dummyConv.settings, cwd: DATA_DIR } };
+      const thA = { id: 'th-a', conversationId: convId };
+      const agentMsgA = { threadId: 'th-a', role: 'agent' as const };
+      const userMsgA = { threadId: 'th-a', role: 'user' as const };
+      expect(Boolean(resolveSideFollowUpMedia(ancestorConv, thA, agentMsgA, 'generated-0000000000000002.png'))).toBe(
+        feat.side_follow_up_media_allowed!(true, true, true, false, false, true),
+      );
+      expect(Boolean(resolveSideFollowUpMedia(ancestorConv, thA, userMsgA, 'generated-0000000000000002.png'))).toBe(
+        feat.side_follow_up_media_allowed!(true, true, false, false, false, true),
+      );
+      expect(Boolean(resolveSideFollowUpMedia(ancestorConv, thA, agentMsgA, `attachments/${convId}/generated-0000000000000001.png`))).toBe(
+        feat.side_follow_up_media_allowed!(true, true, true, true, false, true),
+      );
+      expect(
+        Boolean(resolveSideFollowUpMedia(ancestorConv, thA, agentMsgA, `attachments/${convId}.side/th-b/generated-0000000000000003.png`)),
+      ).toBe(feat.side_follow_up_media_allowed!(true, true, true, false, true, true));
+      expect(
+        Boolean(resolveSideFollowUpMedia(ancestorConv, thA, agentMsgA, `attachments/${otherConvId}/generated-0000000000000004.png`)),
+      ).toBe(feat.side_follow_up_media_allowed!(false, true, true, false, false, true));
+    } finally {
+      removeAttachments(convId);
+      removeAttachments(otherConvId);
+      rmSync(mediaRoot, { recursive: true, force: true });
+    }
+
+    // Exhaustive cross-check over all 2^4 = 16 combinations of side_follow_up_steps_allowed.
+    for (let mask = 0; mask < 1 << 4; mask++) {
+      const b = (i: number) => Boolean((mask >> i) & 1);
+      const args = [b(0), b(1), b(2), b(3)] as const;
+      const ts = sideFollowUpStepsAllowed({
+        isSideFollowUp: args[0],
+        sameAuthor: args[1],
+        isTargetReply: args[2],
+        isFreshSession: args[3],
+      });
+      expect(ts).toBe(feat.side_follow_up_steps_allowed!(...args));
+    }
+
+    // Drive real buildSideFollowUpPrompt() against side_follow_up_steps_allowed.
+    const stepsConv = {
+      id: 'c-steps',
+      title: 'Steps check',
+      createdAt: 1,
+      updatedAt: 1,
+      settings: { cwd: tmpdir(), mode: 'free', permission: 'read-only' },
+      agents: [
+        { id: 'a1', name: 'Alice', provider: 'claude', role: '' },
+        { id: 'a2', name: 'Bob', provider: 'codex', role: '' },
+      ],
+      messages: [
+        {
+          id: 'm0',
+          author: { kind: 'agent', agentId: 'a2' },
+          createdAt: 1,
+          status: 'done',
+          parts: [
+            { type: 'thinking', text: 'BOB_PRIVATE_THOUGHT_MUST_NOT_LEAK' },
+            { type: 'text', text: 'Bob earlier reply' },
+          ],
+        },
+        {
+          id: 'm1',
+          author: { kind: 'agent', agentId: 'a1' },
+          createdAt: 2,
+          status: 'done',
+          parts: [
+            { type: 'thinking', text: 'ALICE_PRIVATE_REASONING_TRACE' },
+            { type: 'tool', id: 't1', name: 'Read', detail: 'src/auth.ts', status: 'done', output: 'timeout = 30s' },
+            { type: 'text', text: 'Alice target reply' },
+          ],
+        },
+      ],
+      worktrees: {},
+      sessions: {},
+    } as unknown as Parameters<typeof buildSideFollowUpPrompt>[0]['conv'];
+    const targetReply = stepsConv.messages[1]!;
+    for (const sameAuthor of bools) {
+      for (const fresh of bools) {
+        const prompt = buildSideFollowUpPrompt({
+          conv: stepsConv,
+          reply: targetReply,
+          thread: {
+            id: 'th-steps',
+            conversationId: 'c-steps',
+            messageId: 'm1',
+            agentId: sameAuthor ? 'a1' : 'a2',
+            agentName: sameAuthor ? 'Alice' : 'Bob',
+            provider: sameAuthor ? 'claude' : 'codex',
+            kind: 'message',
+            createdAt: 3,
+            updatedAt: 3,
+            messages: [],
+          },
+          question: 'Why did you choose 30s?',
+          currentUserMessageId: 'sm-1',
+          fresh,
+        });
+        const expectedTargetSteps = Boolean(feat.side_follow_up_steps_allowed!(true, sameAuthor, true, fresh));
+        expect(prompt.includes('<target_reply_steps>')).toBe(expectedTargetSteps);
+        expect(prompt.includes('ALICE_PRIVATE_REASONING_TRACE')).toBe(expectedTargetSteps);
+        // Earlier message's thinking in <chat_context> NEVER leaks regardless of fresh/sameAuthor.
+        expect(prompt.includes('BOB_PRIVATE_THOUGHT_MUST_NOT_LEAK')).toBe(
+          Boolean(feat.side_follow_up_steps_allowed!(true, sameAuthor, false, fresh)),
+        );
       }
     }
   });

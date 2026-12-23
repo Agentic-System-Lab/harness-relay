@@ -6683,6 +6683,10 @@ export const zhTW = {
     memberUnavailable: '這位成員已不在團隊中，僅可查看過往追問紀錄。',
     shareBadge: '私下追問',
     shareClose: '關閉私下追問',
+    stepsIncluded: (thoughts: number, actions: number) => {
+      const parts = [thoughts > 0 ? `${thoughts} 段思考` : '', actions > 0 ? `${actions} 個步驟` : ''].filter(Boolean);
+      return `已帶入這則回覆的思考過程（${parts.join(' · ')}）`;
+    },
   },
 };
 

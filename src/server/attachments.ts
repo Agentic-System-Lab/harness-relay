@@ -6,7 +6,7 @@ import { cutName, isWindowsDevice, pathClash } from '../shared/fileNames';
 import type { ChatMessage, MessagePart } from '../shared/types';
 import { ATTACHMENT_LIMITS, FOLDER_MIME_TYPE, isFolderAttachment, isInlineImage } from '../shared/types';
 import { HttpError } from './errors';
-import { GENERATED_MEDIA_FILE_RE } from './generatedMedia';
+import { GENERATED_MEDIA_FILE_RE, GENERATED_MEDIA_SINGLE_RE } from './generatedMedia';
 import { t } from './i18n';
 import { DATA_DIR } from './settings';
 
@@ -355,6 +355,19 @@ export function removeSideAttachments(convId: string, threadId?: string, parts?:
     return;
   }
   rmSync(threadId ? sideAttachmentsDir(convId, threadId) : sideAttachmentsRoot(convId), { recursive: true, force: true });
+}
+
+/** Removes specific server-generated media files (`generated-<16 hex>.<ext>`) from one side follow-up thread's folder. */
+export function removeSideGeneratedMedia(convId: string, threadId: string, filenames: Iterable<string>): void {
+  const dir = sideAttachmentsDir(convId, threadId);
+  for (const name of filenames) {
+    if (!GENERATED_MEDIA_SINGLE_RE.test(name)) continue;
+    try {
+      rmSync(join(dir, name), { force: true });
+    } catch {
+      /* best effort */
+    }
+  }
 }
 
 /** Images an agent can be shown directly (in the formats every CLI accepts). */

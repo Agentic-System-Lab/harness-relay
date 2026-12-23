@@ -55,6 +55,9 @@ export function maxBytesForMediaKind(kind?: GeneratedMediaKind): number {
 /** Matches a server-generated media filename in Markdown or text (for branching via `copyShownFiles`). */
 export const GENERATED_MEDIA_FILE_RE = /\bgenerated-[a-f0-9]{16}\.(?:png|jpg|gif|webp|avif|mp3|m4a|aac|wav|ogg|flac|weba|mp4|webm|mov)\b/g;
 
+/** Anchored single-filename matcher for validating server-generated media filenames before cleanup. */
+export const GENERATED_MEDIA_SINGLE_RE = /^generated-[a-f0-9]{16}\.(?:png|jpg|gif|webp|avif|mp3|m4a|aac|wav|ogg|flac|weba|mp4|webm|mov)$/;
+
 export type GeneratedMediaExt =
   'png' | 'jpg' | 'gif' | 'webp' | 'avif' | 'mp3' | 'm4a' | 'aac' | 'wav' | 'ogg' | 'flac' | 'weba' | 'mp4' | 'webm' | 'mov';
 
@@ -856,4 +859,24 @@ export function finalizeGeneratedMedia(
     msg.parts.push({ type: 'text', text: block });
   }
   return true;
+}
+
+/**
+ * Reconciles persisted generated media against a single Markdown text reply (used for private side
+ * follow-up messages): rewrites external `sourcePath` embeds/links, deduplicates already-shown
+ * workspace media, and appends remaining generated media embeds.
+ */
+export function finalizeGeneratedMediaText(
+  text: string,
+  saved: readonly SavedGeneratedMedia[],
+  roots: readonly string[],
+  home: string = homedir(),
+): string {
+  if (!saved.length) return text;
+  const holder: Pick<ChatMessage, 'parts'> = { parts: text ? [{ type: 'text', text }] : [] };
+  finalizeGeneratedMedia(holder, saved, roots, home);
+  return holder.parts
+    .filter((p): p is Extract<ChatMessage['parts'][number], { type: 'text' }> => p.type === 'text')
+    .map((p) => p.text)
+    .join('');
 }

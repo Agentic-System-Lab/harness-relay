@@ -49,6 +49,7 @@ import { stepsBlock, stepsOfMessage } from '../shared/steps';
 import { htmlWidgetForwardTag, uiForwardBlock } from '../shared/ui';
 import { checksFailed, hasChecks, needsFix, protectedPatterns } from '../shared/checks';
 import { mentionsInMarkdown } from '../shared/mentions';
+import { sideFollowUpStepsAllowed } from '../shared/sideFollowUp';
 import { attachmentPath, sideAttachmentPath, type AttachmentPart } from './attachments';
 import { dataAttr, dataBody, dataLine } from './gateway';
 import type { AgentTools } from './tools';
@@ -1730,6 +1731,78 @@ export function isPass(text: string): boolean {
 
 const SIDE_FOLLOW_UP_CONTEXT_CHARS = 24_000;
 const SIDE_FOLLOW_UP_HISTORY_CHARS = 12_000;
+const SIDE_FOLLOW_UP_STEPS_CHARS = 12_000;
+const SIDE_FOLLOW_UP_THOUGHT_CLIP = 4_000;
+const SIDE_FOLLOW_UP_TOOL_DETAIL_CLIP = 240;
+const SIDE_FOLLOW_UP_TOOL_OUTPUT_CLIP = 600;
+const SIDE_FOLLOW_UP_TOOL_ERROR_CLIP = 300;
+const SIDE_FOLLOW_UP_TAGS = [
+  'chat_context',
+  'target_reply',
+  'target_reply_steps',
+  'selected_excerpt',
+  'side_follow_up_history',
+  'user_question',
+];
+
+function clipStepText(text: string, max: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= max) return trimmed;
+  return `${trimmed.slice(0, max).trimEnd()}\n… [truncated]`;
+}
+
+/**
+ * Formats the target reply's own reasoning (`thinking`), plan (`plan`), and tool-call steps (`tool`)
+ * in chronological order for a private side follow-up to the SAME author. Bounded in size and escaped
+ * with `dataBody()` so untrusted tool output or reasoning can never break XML framing.
+ */
+export function formatSideFollowUpSteps(reply: Pick<ChatMessage, 'parts'>, maxChars = SIDE_FOLLOW_UP_STEPS_CHARS): string {
+  const blocks: string[] = [];
+  for (const part of reply.parts) {
+    if (part.type === 'thinking') {
+      const thought = clipStepText(part.text, SIDE_FOLLOW_UP_THOUGHT_CLIP);
+      if (thought) blocks.push(`[Thinking]\n${thought}`);
+    } else if (part.type === 'plan' && part.entries.length > 0) {
+      const lines = part.entries.map((e) => `- [${e.status}] ${dataLine(e.text)}`);
+      blocks.push(`[Plan]\n${lines.join('\n')}`);
+    } else if (part.type === 'tool') {
+      const prefix = part.parentId ? '  ↳ ' : '';
+      const subagent = part.agent ? ` (${dataLine(part.agent)}${part.model ? ` · ${dataLine(part.model)}` : ''})` : '';
+      const detail = part.detail ? ` ${clipStepText(dataLine(part.detail), SIDE_FOLLOW_UP_TOOL_DETAIL_CLIP)}` : '';
+      const lines = [`${prefix}[Step] ${dataLine(part.name)}${subagent}${detail} (${part.status})`];
+      if (part.error?.trim()) {
+        lines.push(`${prefix}  error: ${clipStepText(part.error, SIDE_FOLLOW_UP_TOOL_ERROR_CLIP)}`);
+      }
+      if (part.output?.trim()) {
+        lines.push(`${prefix}  output:\n${clipStepText(part.output, SIDE_FOLLOW_UP_TOOL_OUTPUT_CLIP)}`);
+      }
+      blocks.push(lines.join('\n'));
+    }
+  }
+  if (!blocks.length) return '';
+
+  const kept: string[] = [];
+  let used = 0;
+  let truncated = false;
+  for (const block of blocks) {
+    const safe = dataBody(block, SIDE_FOLLOW_UP_TAGS);
+    const sepLen = kept.length ? 2 : 0;
+    if (used + sepLen + safe.length > maxChars) {
+      const remaining = maxChars - used - sepLen;
+      if (kept.length === 0 && remaining > 40) {
+        kept.push(`${safe.slice(0, remaining - 24).trimEnd()}\n… [truncated]`);
+      }
+      truncated = true;
+      break;
+    }
+    kept.push(safe);
+    used += sepLen + safe.length;
+  }
+  if (truncated && kept.length > 0 && !kept[kept.length - 1]!.endsWith('… [truncated]')) {
+    kept.push('… [remaining steps truncated]');
+  }
+  return kept.join('\n\n');
+}
 
 /**
  * System briefing for an isolated side follow-up turn.
@@ -1744,6 +1817,7 @@ export function buildSideFollowUpBriefing(agent: AgentConfig): string {
     '',
     'This is a private side follow-up between you and the user about one of your earlier replies.',
     '- Other team members will NOT see this side follow-up, and it does NOT enter the main conversation.',
+    '- When <target_reply_steps> is included, it contains your own private reasoning and tool steps from that reply; use it to answer accurately about how you reached your conclusion.',
     '- Answer directly, clearly, and concisely in plain Markdown.',
     '- You are in read-only mode: do not edit files, run destructive commands, hand off to teammates, or emit Harness Relay structured action blocks (<task-card>, <task-message>, <schedule>, <memory>, <relay-steps>, <relay-ui>, <relay-html>).',
   ];
@@ -1753,9 +1827,10 @@ export function buildSideFollowUpBriefing(agent: AgentConfig): string {
 /**
  * Prompt for one turn inside a private side follow-up thread.
  * On a fresh session (`fresh: true`), includes bounded main-chat context up to the target reply (never
- * messages after it and never other side follow-ups), the target reply itself, any selected excerpt,
- * and earlier turns of THIS side thread. On a resumed session (`fresh: false`), sends only the new
- * question (plus a short excerpt reminder for selection threads).
+ * messages after it and never other side follow-ups), the target reply's own thinking & tool steps
+ * (when `sideFollowUpStepsAllowed` passes — same author only, never for teammates), the target reply
+ * itself, any selected excerpt, and earlier turns of THIS side thread. On a resumed session
+ * (`fresh: false`), sends only the new question (plus a short excerpt reminder for selection threads).
  */
 export function buildSideFollowUpPrompt({
   conv,
@@ -1796,6 +1871,15 @@ export function buildSideFollowUpPrompt({
     contextChars += rendered.length + 1;
   }
   const replyText = renderMessage(conv, reply);
+  const sameAuthor = reply.author.kind === 'agent' && reply.author.agentId === thread.agentId;
+  const replySteps = sideFollowUpStepsAllowed({
+    isSideFollowUp: true,
+    sameAuthor,
+    isTargetReply: true,
+    isFreshSession: fresh,
+  })
+    ? formatSideFollowUpSteps(reply)
+    : '';
 
   const priorSide = thread.messages.filter(
     (m) => m.id !== currentUserMessageId && m.status !== 'streaming' && (m.text.trim() || m.attachments?.length),
@@ -1816,6 +1900,11 @@ export function buildSideFollowUpPrompt({
   const sections: string[] = [];
   if (contextLines.length) {
     sections.push(`Earlier messages in the main conversation (context only):\n<chat_context>\n${contextLines.join('\n')}\n</chat_context>`);
+  }
+  if (replySteps) {
+    sections.push(
+      `Your reasoning and tool steps while producing that reply (private to you — never shared with teammates):\n<target_reply_steps>\n${replySteps}\n</target_reply_steps>`,
+    );
   }
   sections.push(`Your reply that the user is following up on:\n<target_reply>\n${replyText}\n</target_reply>`);
   if (thread.kind === 'selection' && thread.quote) {

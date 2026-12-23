@@ -133,10 +133,13 @@ const withoutDirectives = (text) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-/** The last message the user wrote, in a turn prompt's chat (without the list of files it attached). */
+/** The last message the user wrote, in a turn prompt's chat or private side follow-up (without attached file lists). */
 function lastUserMessage(prompt) {
   let last;
-  for (const m of prompt.matchAll(/<message from="user"[^>]*>\n([\s\S]*?)\n<\/message>/g)) last = m[1];
+  for (const m of prompt.matchAll(/<user_question>\n([\s\S]*?)\n<\/user_question>/g)) last = m[1];
+  if (last === undefined) {
+    for (const m of prompt.matchAll(/<message from="user"[^>]*>\n([\s\S]*?)\n<\/message>/g)) last = m[1];
+  }
   return last === undefined ? undefined : last.replace(/\s*<attachments>[\s\S]*?<\/attachments>/g, '');
 }
 
