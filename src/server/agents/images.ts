@@ -35,11 +35,18 @@ const RASTER_EXT_RE = /\.(?:png|jpe?g|gif|webp|avif)$/i;
 
 /** Whether a string looks like a `data:image/...;base64,...` URI for a supported raster image. */
 function parseRasterDataUrl(value: string): { data: string; mimeType: string } | undefined {
-  const m = /^data:([^;,]+);base64,(.+)$/is.exec(value.trim());
-  if (!m) return undefined;
-  const mimeType = normalizeImageMime(m[1]);
-  const data = m[2]!.trim();
-  return mimeType && data ? { data, mimeType } : undefined;
+  let start = 0;
+  while (start < value.length && value.charCodeAt(start) <= 32) start++;
+  if (value.slice(start, start + 5).toLowerCase() !== 'data:') return undefined;
+  const comma = value.indexOf(',', start + 5);
+  if (comma < 0 || comma - start > 256) return undefined;
+  const header = value.slice(start + 5, comma);
+  const parts = header.split(';').map((p) => p.trim());
+  if (parts.length < 2 || parts.at(-1)?.toLowerCase() !== 'base64') return undefined;
+  const mimeType = normalizeImageMime(parts[0]);
+  if (!mimeType) return undefined;
+  const data = value.slice(comma + 1).trim();
+  return data ? { data, mimeType } : undefined;
 }
 
 /** Extracts an inline raster image from a single ACP/MCP/Anthropic/file content block, or undefined. */
@@ -78,6 +85,14 @@ export function extractBlockImage(block: unknown): ExtractedImage | undefined {
       return { data: raw, ...(mimeType ? { mimeType } : {}) };
     }
     return undefined;
+  }
+
+  // Codex dynamicToolCall / OpenAI inputImage item: `{ type: 'inputImage', imageUrl: 'data:image/...;base64,...' }`.
+  if (b.type === 'inputImage' || b.type === 'input_image') {
+    const url = typeof b.imageUrl === 'string' ? b.imageUrl : typeof b.image_url === 'string' ? b.image_url : undefined;
+    if (!url) return undefined;
+    const parsed = parseRasterDataUrl(url);
+    return parsed ? { data: parsed.data, mimeType: parsed.mimeType } : undefined;
   }
 
   // ACP / MCP embedded binary resource: `{ type: 'resource', resource: { blob, mimeType } }`.
@@ -123,27 +138,51 @@ export function extractContentImages(content: unknown): ExtractedImage[] {
   return out;
 }
 
-/** Strips MCP server prefixes (`mcp__server__tool`, `server:tool`, `server/tool`) to get the bare tool name. */
-function bareToolName(name: string): string {
-  const trimmed = name.trim();
-  const mcp = /^mcp__[^_]+(?:_[^_]+)*__(.+)$/i.exec(trimmed);
+/** Strips MCP/namespace prefixes (`mcp__server__tool`, `server:tool`, `server/tool`, `server.tool`) from a single token. */
+function stripTokenPrefix(token: string): string {
+  const cleaned = token.replace(/:+$/g, '');
+  const mcp = /^mcp__[^_\s]+(?:_[^_\s]+)*__(.+)$/i.exec(cleaned);
   if (mcp) return mcp[1]!;
-  const sep = Math.max(trimmed.lastIndexOf(':'), trimmed.lastIndexOf('/'), trimmed.lastIndexOf('.'));
-  return sep >= 0 ? trimmed.slice(sep + 1) : trimmed;
+  const sep = Math.max(cleaned.lastIndexOf(':'), cleaned.lastIndexOf('/'), cleaned.lastIndexOf('.'));
+  return sep >= 0 ? cleaned.slice(sep + 1) : cleaned;
+}
+
+/**
+ * Extracts candidate bare tool identifiers from a tool name or ACP title, handling:
+ * - plain or path-bearing titles (`"Read src/logo.png"`, `"Read: src/logo.png"`, `"browser_screenshot http://..."`),
+ * - spaced extension/server prefixes (`"developer: read_image"`, `"imagen: generate_image"`, `"harness-relay: browser_screenshot"`),
+ * - and compact prefixes (`"mcp__fs__read_file"`, `"relay:browser_screenshot"`, `"default_api:generate_image"`).
+ */
+function toolNameCandidates(name: string): string[] {
+  const trimmed = name.trim();
+  if (!trimmed) return [];
+  const out: string[] = [];
+  const first = trimmed.split(/\s+/)[0] ?? '';
+  const fromFirst = stripTokenPrefix(first);
+  if (fromFirst) out.push(fromFirst);
+  const spaced = /^[A-Za-z0-9_.-]+:\s+(\S+)/.exec(trimmed);
+  if (spaced) {
+    const second = spaced[1]!;
+    // Ignore path/URL arguments after `"Tool: <path>"` so a filename never shadows the tool name.
+    if (!second.includes('/') && !second.includes('\\') && !second.includes('://')) {
+      const fromSecond = stripTokenPrefix(second);
+      if (fromSecond && !out.includes(fromSecond)) out.push(fromSecond);
+    }
+  }
+  return out;
 }
 
 const READ_IMAGE_TOOL_RE = /^(?:read|view|open|load|inspect|cat|show|get)(?:[_-]?(?:file|image|media|attachment|screenshot|picture))?$/i;
 
 /**
  * Whether a tool call is a file-reading or inspection tool whose returned image blocks should NOT be
- * auto-embedded into the final chat reply (for example Claude Code's `Read`, Goose's `read_image`,
+ * auto-embedded into the final chat reply (for example Claude Code's `Read`, Goose's `developer: read_image`,
  * Codex's `view_image`, or Antigravity's `view_file`).
  */
 export function isReadOnlyImageTool(name?: string, kind?: string): boolean {
   if (typeof kind === 'string' && kind.toLowerCase() === 'read') return true;
   if (!name) return false;
-  const bare = bareToolName(name).split(/\s+/)[0] ?? '';
-  return READ_IMAGE_TOOL_RE.test(bare);
+  return toolNameCandidates(name).some((c) => READ_IMAGE_TOOL_RE.test(c));
 }
 
 const GATEWAY_PREFIXES = [`${GATEWAY_SERVER_NAME}:`, `${GATEWAY_SERVER_NAME}_`, `mcp__${GATEWAY_SERVER_NAME}__`];
@@ -158,8 +197,7 @@ export function isGatewayToolName(name?: string): boolean {
   if (!name) return false;
   const lower = name.trim().toLowerCase();
   if (GATEWAY_PREFIXES.some((p) => lower.startsWith(p))) return true;
-  const bare = bareToolName(lower).split(/\s+/)[0] ?? '';
-  return GATEWAY_SCREENSHOT_TOOLS.has(bare);
+  return toolNameCandidates(lower).some((c) => GATEWAY_SCREENSHOT_TOOLS.has(c));
 }
 
 const IMAGE_GEN_TOOL_RE =
@@ -171,8 +209,7 @@ const IMAGE_GEN_TOOL_RE =
  */
 export function isImageGenerationToolName(name?: string): boolean {
   if (!name) return false;
-  const bare = bareToolName(name).split(/\s+/)[0] ?? '';
-  return IMAGE_GEN_TOOL_RE.test(bare);
+  return toolNameCandidates(name).some((c) => IMAGE_GEN_TOOL_RE.test(c));
 }
 
 /** Whether image blocks returned by this tool call should be emitted as outbound reply images. */

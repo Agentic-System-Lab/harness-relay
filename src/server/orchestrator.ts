@@ -14023,6 +14023,13 @@ export class Orchestrator {
         state.sessionId = undefined;
         state.seen = [];
         msg.parts = [...recoveryNotes];
+        for (const img of generatedImages) {
+          try {
+            rmSync(join(attachmentsDir(conv.id), img.filename), { force: true });
+          } catch {
+            /* best effort */
+          }
+        }
         generatedImages.length = 0;
         textOpen = false;
         this.hub.emit(conv.id, { type: 'message', message: msg });
@@ -14937,11 +14944,12 @@ export class Orchestrator {
       owed = { wake: false, undone: [], from: msg.parts.length };
       if (this.fillGaps(conv, msg, agent, gaps)) asks = true;
       if (asks) msg.asked = true;
-      finalizeGeneratedImages(
-        msg,
-        generatedImages,
-        mediaRoots(conv, msg, (id) => this.store.get(id)),
-      );
+      finalizeGeneratedImages(msg, generatedImages, [
+        ...new Set([
+          ...(activeImageContext ? [activeImageContext.cwd, ...(activeImageContext.addDirs ?? [])] : []),
+          ...mediaRoots(conv, msg, (id) => this.store.get(id)),
+        ]),
+      ]);
       const text = textOf(msg);
       // A reply that only reported on the goal, only asked to send something, only gave steps or only wrote to its
       // task group said something.
@@ -14990,11 +14998,6 @@ export class Orchestrator {
         console.warn('[orchestrator] could not record memory notes:', (memoryErr as Error).message);
       }
       takeSchedule(msg);
-      finalizeGeneratedImages(
-        msg,
-        generatedImages,
-        mediaRoots(conv, msg, (id) => this.store.get(id)),
-      );
       // Its task blocks do nothing: taken out, never shown as text, each said not applied on its card, and its writer
       // told at its next turn, its session holding the reply (`stillUndone()`: never asked again). Those it applied
       // before it failed (its turn failing after its blocks were taken) are settled as its turn's end would have: the
@@ -15028,6 +15031,12 @@ export class Orchestrator {
         if (text.trim()) part.text = text;
         else msg.parts.splice(i, 1);
       }
+      finalizeGeneratedImages(msg, generatedImages, [
+        ...new Set([
+          ...(activeImageContext ? [activeImageContext.cwd, ...(activeImageContext.addDirs ?? [])] : []),
+          ...mediaRoots(conv, msg, (id) => this.store.get(id)),
+        ]),
+      ]);
       for (const p of msg.parts) if (p.type === 'tool' && p.status === 'running') p.status = 'error';
     } finally {
       // Never left sending, however the turn ended: what it held goes out (`doneSending()`).

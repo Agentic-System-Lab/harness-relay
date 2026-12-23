@@ -1,8 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import type { ChatMessage, MessagePart, Provider } from '../shared/types';
+import { fileURLToPath } from 'node:url';
+import type { ChatMessage, Provider } from '../shared/types';
 import { localMediaPath } from '../shared/media';
 import { fileKey, withheldFileKeys } from './db';
 import { resolveMedia } from './media';
@@ -23,7 +24,8 @@ import { normalizeImageMime, RASTER_IMAGE_MIME_TYPES } from './agents/images';
  * - File-backed images (`path`, e.g. Codex's `savedPath` with `fileId`) are read ONLY when the path
  *   has no NUL byte, resolves (following symlinks) inside an explicitly allowlisted root for that
  *   turn, is not inside `.git` (case-insensitive), is not a server-withheld file (`relay.db`,
- *   `secrets.key`), and is a regular file within the size cap.
+ *   `secrets.key`), and is opened as a regular file (`O_NOFOLLOW | O_NONBLOCK`, `fstatSync`, capped
+ *   read) within the size cap.
  * - Files are stored under `attachmentsDir(convId)` with owner-only permissions (`0o700` dir,
  *   `0o600` file) and a random server-generated filename `generated-<16 hex>.<ext>`, served through
  *   the existing `/media` endpoint.
@@ -76,7 +78,7 @@ export function generatedImageAllowed(g: GeneratedImageGateInput): boolean {
   return g.sourceKind === 'inline' ? true : g.pathAllowedInRoot;
 }
 
-/** Sniffs a raster image's format from its magic bytes; returns undefined for non-images or SVGs. */
+/** Sniffs a raster image's format from its magic bytes; returns undefined for non-images, SVGs, or HEIC. */
 export function sniffRasterImage(bytes: Buffer): { mimeType: string; ext: RasterImageExt } | undefined {
   if (bytes.length < 3) return undefined;
   // PNG: 89 50 4E 47 0D 0A 1A 0A
@@ -106,11 +108,19 @@ export function sniffRasterImage(bytes: Buffer): { mimeType: string; ext: Raster
   if (bytes.length >= 12 && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP') {
     return { mimeType: 'image/webp', ext: 'webp' };
   }
-  // AVIF: ....ftyp(avif|avis|mif1|msf1)
+  // AVIF: ISO BMFF `ftyp` box with major brand `avif`/`avis`, or `mif1`/`msf1` carrying `avif`/`avis` in compatible brands.
   if (bytes.length >= 12 && bytes.subarray(4, 8).toString('ascii') === 'ftyp') {
     const brand = bytes.subarray(8, 12).toString('ascii');
-    if (brand === 'avif' || brand === 'avis' || brand === 'mif1' || brand === 'msf1') {
+    if (brand === 'avif' || brand === 'avis') {
       return { mimeType: 'image/avif', ext: 'avif' };
+    }
+    if ((brand === 'mif1' || brand === 'msf1') && bytes.length >= 20) {
+      const declaredSize = bytes.readUInt32BE(0);
+      const boxEnd = Math.min(bytes.length, declaredSize >= 16 ? declaredSize : bytes.length);
+      for (let off = 16; off + 4 <= boxEnd; off += 4) {
+        const compat = bytes.subarray(off, off + 4).toString('ascii');
+        if (compat === 'avif' || compat === 'avis') return { mimeType: 'image/avif', ext: 'avif' };
+      }
     }
   }
   return undefined;
@@ -118,24 +128,32 @@ export function sniffRasterImage(bytes: Buffer): { mimeType: string; ext: Raster
 
 /**
  * Decodes an inline base64 payload (or `data:image/...;base64,...` URI) and validates its declared
- * MIME type, decoded byte length, and raster magic bytes.
+ * MIME type, decoded byte length, and raster magic bytes without allocating unbounded copies first.
  */
 export function decodeInlineGeneratedImage(
   raw: string,
   declaredMime?: string,
   maxBytes: number = GENERATED_IMAGE_LIMITS.maxBytes,
 ): { bytes: Buffer; mimeType: string; ext: RasterImageExt } | undefined {
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
+  const maxB64Chars = Math.ceil((maxBytes * 4) / 3) + 64;
+  // O(1) hard ceiling on raw payload length before any scanning, trimming, or regex processing.
+  if (raw.length > maxB64Chars * 2 + 512) return undefined;
+  let start = 0;
+  while (start < raw.length && raw.charCodeAt(start) <= 32) start++;
+  if (start >= raw.length) return undefined;
 
-  let b64 = trimmed;
+  let b64Start = start;
   let mimeToCheck = declaredMime;
-  if (/^data:/i.test(trimmed)) {
-    const m = /^data:([^;,]+);base64,(.+)$/is.exec(trimmed);
-    if (!m) return undefined;
-    mimeToCheck = m[1]!;
-    b64 = m[2]!;
-  } else if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) {
+  const head = raw.slice(start, start + 256);
+  if (/^data:/i.test(head)) {
+    const relComma = head.indexOf(',');
+    if (relComma < 5) return undefined;
+    const header = head.slice(5, relComma);
+    const parts = header.split(';').map((p) => p.trim());
+    if (parts.length < 2 || parts.at(-1)?.toLowerCase() !== 'base64') return undefined;
+    mimeToCheck = parts[0]!;
+    b64Start = start + relComma + 1;
+  } else if (/^[a-z][a-z0-9+.-]*:/i.test(head)) {
     // Reject remote URLs (`http:`, `https:`, `file:`, etc.) passed in `data`.
     return undefined;
   }
@@ -143,9 +161,22 @@ export function decodeInlineGeneratedImage(
   const declaredMimeAllowed = mimeToCheck === undefined || mimeToCheck.trim() === '' ? true : normalizeImageMime(mimeToCheck) !== undefined;
   if (!declaredMimeAllowed) return undefined;
 
-  // Reject oversized base64 strings before allocating the decoded buffer.
-  const compact = b64.replace(/\s+/g, '');
-  if (!compact || compact.length > Math.ceil((maxBytes * 4) / 3) + 64) return undefined;
+  const remaining = raw.length - b64Start;
+  if (remaining <= 0) return undefined;
+  // Hard ceiling on raw payload length (even with whitespace padding) before copying/stripping.
+  if (remaining > maxB64Chars * 2) return undefined;
+  if (remaining > maxB64Chars) {
+    let nonWs = 0;
+    for (let i = b64Start; i < raw.length; i++) {
+      if (raw.charCodeAt(i) > 32) {
+        nonWs++;
+        if (nonWs > maxB64Chars) return undefined;
+      }
+    }
+  }
+
+  const compact = raw.slice(b64Start).replace(/\s+/g, '');
+  if (!compact || compact.length > maxB64Chars) return undefined;
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(compact) || compact.length % 4 === 1) return undefined;
 
   const bytes = Buffer.from(compact, 'base64');
@@ -222,23 +253,68 @@ function expandTilde(ref: string, home: string): string {
   return ref;
 }
 
-/**
- * Resolves a CLI-reported local file path strictly inside `roots` (symlink-checked, never `.git`,
- * never a server-withheld file, regular file, raster extension & verified raster magic bytes, within
- * `maxBytes`). Returns the decoded bytes and canonical real path, or undefined if refused/missing.
- */
-export function resolveGeneratedImageFile(
-  ref: string,
-  roots: readonly string[],
-  maxBytes: number = GENERATED_IMAGE_LIMITS.maxBytes,
-  home: string = homedir(),
-): { bytes: Buffer; mimeType: string; ext: RasterImageExt; realPath: string } | undefined {
+/** Normalizes a CLI-reported local file reference (`file://` URI or `~/` path), refusing NUL and UNC paths. */
+function normalizeLocalRef(ref: string, home: string): string | undefined {
   if (!ref || ref.includes('\0')) return undefined;
-  const expanded = expandTilde(ref.trim(), home);
-  if (!expanded || !RASTER_EXT_RE.test(expanded)) return undefined;
+  let cleaned = ref.trim();
+  if (!cleaned) return undefined;
+  if (/^file:/i.test(cleaned)) {
+    try {
+      cleaned = fileURLToPath(cleaned);
+    } catch {
+      return undefined;
+    }
+  }
+  const expanded = expandTilde(cleaned, home);
+  if (!expanded || expanded.includes('\0')) return undefined;
   // Never connect to UNC shares (`\\host\share\...` or `//host/...`).
   if (/^[\\/]{2}/.test(expanded)) return undefined;
+  return expanded;
+}
 
+/**
+ * Safely opens and reads a regular file without following a swapped symlink or blocking on a FIFO,
+ * checking `fstatSync` against `withheldFileKeys()` and capping bytes read to `maxBytes`.
+ */
+function readRegularCapped(real: string, maxBytes: number): Buffer | undefined {
+  let fd: number | undefined;
+  try {
+    // On platforms without O_NOFOLLOW (Windows), check lstat before opening.
+    if (!constants.O_NOFOLLOW && lstatSync(real).isSymbolicLink()) return undefined;
+    const flags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
+    fd = openSync(real, flags);
+    const st = fstatSync(fd, { bigint: true });
+    if (!st.isFile() || withheldFileKeys().has(fileKey(st))) return undefined;
+    if (st.size <= 0n || st.size > BigInt(maxBytes)) return undefined;
+    const chunks: Buffer[] = [];
+    const buf = Buffer.allocUnsafe(64 * 1024);
+    let total = 0;
+    for (;;) {
+      const n = readSync(fd, buf, 0, Math.min(buf.length, maxBytes + 1 - total), null);
+      if (n <= 0) break;
+      total += n;
+      if (total > maxBytes) return undefined;
+      chunks.push(Buffer.from(buf.subarray(0, n)));
+    }
+    if (total <= 0) return undefined;
+    return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, total);
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
+
+/** Resolves a CLI-reported path inside `roots` without reading file contents (used for deduplication). */
+function resolveGeneratedImagePathOnly(ref: string, roots: readonly string[], home: string = homedir()): string | undefined {
+  const expanded = normalizeLocalRef(ref, home);
+  if (!expanded || !RASTER_EXT_RE.test(expanded)) return undefined;
   for (const root of roots) {
     try {
       const realRoot = realpathSync(root);
@@ -247,11 +323,39 @@ export function resolveGeneratedImageFile(
       const real = realpathSync(target);
       if (!inside(real, realRoot) || inGit(real, realRoot) || !RASTER_EXT_RE.test(real)) continue;
       const st = statSync(real, { bigint: true });
-      const pathOk = st.isFile() && !withheldFileKeys().has(fileKey(st));
-      const size = Number(st.size);
-      const withinSizeCap = pathOk && size > 0 && size <= maxBytes;
-      if (!withinSizeCap) continue;
-      const bytes = readFileSync(real);
+      if (!st.isFile() || withheldFileKeys().has(fileKey(st))) continue;
+      return real;
+    } catch {
+      /* not in this root */
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Resolves a CLI-reported local file path strictly inside `roots` (symlink-checked, never `.git`,
+ * never a server-withheld file, regular file opened non-blocking with `O_NOFOLLOW`, raster extension
+ * & verified raster magic bytes, within `maxBytes`). Returns the decoded bytes and canonical real
+ * path, or undefined if refused/missing.
+ */
+export function resolveGeneratedImageFile(
+  ref: string,
+  roots: readonly string[],
+  maxBytes: number = GENERATED_IMAGE_LIMITS.maxBytes,
+  home: string = homedir(),
+): { bytes: Buffer; mimeType: string; ext: RasterImageExt; realPath: string } | undefined {
+  const expanded = normalizeLocalRef(ref, home);
+  if (!expanded || !RASTER_EXT_RE.test(expanded)) return undefined;
+
+  for (const root of roots) {
+    try {
+      const realRoot = realpathSync(root);
+      const target = resolve(realRoot, expanded);
+      if (!inside(target, realRoot) && !inside(target, resolve(root))) continue;
+      const real = realpathSync(target);
+      if (!inside(real, realRoot) || inGit(real, realRoot) || !RASTER_EXT_RE.test(real)) continue;
+      const bytes = readRegularCapped(real, maxBytes);
+      if (!bytes) continue;
       const sniffed = sniffRasterImage(bytes);
       if (
         !generatedImageAllowed({
@@ -260,7 +364,7 @@ export function resolveGeneratedImageFile(
           validRasterMagic: Boolean(sniffed),
           declaredMimeAllowed: true,
           sourceKind: 'file',
-          pathAllowedInRoot: pathOk,
+          pathAllowedInRoot: true,
         }) ||
         !sniffed
       ) {
@@ -306,10 +410,10 @@ export function persistGeneratedImage(
     const decoded = decodeInlineGeneratedImage(event.data, event.mimeType, maxBytes);
     if (decoded) {
       resolved = decoded;
-      // Still resolve `event.path` (best-effort) purely for deduplication if the agent embeds it.
+      // Still resolve `event.path` (stat/realpath only, no disk read) purely for deduplication if the agent embeds it.
       if (typeof event.path === 'string' && event.path.trim()) {
-        const fromDisk = resolveGeneratedImageFile(event.path, opts.allowedPathRoots, maxBytes, home);
-        if (fromDisk) resolved.realPath = fromDisk.realPath;
+        const realPath = resolveGeneratedImagePathOnly(event.path, opts.allowedPathRoots, home);
+        if (realPath) resolved.realPath = realPath;
       }
     }
   }
@@ -365,6 +469,49 @@ export function formatGeneratedImageMarkdown(filename: string, alt?: string): st
   return `![${cleanAlt}](${filename})`;
 }
 
+/** Applies `transform` only to segments of `line` outside CommonMark backtick inline code spans. */
+function mapOutsideInlineCode(line: string, transform: (plain: string) => string): string {
+  if (!line.includes('`')) return transform(line);
+  let out = '';
+  let plainStart = 0;
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== '`') {
+      i++;
+      continue;
+    }
+    let ticks = 0;
+    while (i + ticks < line.length && line[i + ticks] === '`') ticks++;
+    // Search for a matching closing run of the exact same backtick length.
+    let j = i + ticks;
+    let found = -1;
+    while (j < line.length) {
+      if (line[j] !== '`') {
+        j++;
+        continue;
+      }
+      let closeTicks = 0;
+      while (j + closeTicks < line.length && line[j + closeTicks] === '`') closeTicks++;
+      if (closeTicks === ticks) {
+        found = j + closeTicks;
+        break;
+      }
+      j += closeTicks;
+    }
+    if (found < 0) {
+      // Unclosed backtick run is literal text, not a code span.
+      i += ticks;
+      continue;
+    }
+    if (i > plainStart) out += transform(line.slice(plainStart, i));
+    out += line.slice(i, found);
+    i = found;
+    plainStart = found;
+  }
+  if (plainStart < line.length) out += transform(line.slice(plainStart));
+  return out;
+}
+
 /**
  * Matches Markdown images `![alt](url)` outside fenced code blocks and inline code spans, letting a
  * callback inspect or rewrite each image's target URL.
@@ -383,33 +530,31 @@ function transformMarkdownImages(text: string, visit: (url: string) => string | 
       if (fm && fm[1]![0] === fence.char && fm[1]!.length >= fence.size && !fm[2]!.trim()) fence = undefined;
       return line;
     }
-    // Split on inline code spans (`...`) so code examples are never rewritten.
-    return line
-      .split(/(`+[^`]*?`+)/g)
-      .map((seg, idx) => {
-        if (idx % 2 === 1) return seg;
-        return seg.replace(
-          /!\[([^\]]*)\]\((<[^>\n]+>|[^)\s]+)(\s+"[^"]*"|\s+'[^']*')?\)/g,
-          (full, alt: string, rawUrl: string, title = '') => {
-            const unwrapped = rawUrl.startsWith('<') && rawUrl.endsWith('>') ? rawUrl.slice(1, -1) : rawUrl;
-            const next = visit(unwrapped);
-            if (next === undefined) return full;
-            return `![${alt}](${next}${title})`;
-          },
-        );
-      })
-      .join('');
+    return mapOutsideInlineCode(line, (seg) =>
+      seg.replace(/!\[([^\]]*)\]\((<[^>\n]+>|[^)\s]+)(\s+"[^"]*"|\s+'[^']*')?\)/g, (full, alt: string, rawUrl: string, title = '') => {
+        const unwrapped = rawUrl.startsWith('<') && rawUrl.endsWith('>') ? rawUrl.slice(1, -1) : rawUrl;
+        const next = visit(unwrapped);
+        if (next === undefined) return full;
+        return `![${alt}](${next}${title})`;
+      }),
+    );
   });
   return out.join('\n');
 }
 
+function normalizeCompareKey(p: string): string {
+  const slashed = p.replace(/\\/g, '/');
+  return process.platform === 'win32' ? slashed.toLowerCase() : slashed;
+}
+
 /** Normalizes a local path for comparing CLI-reported `sourcePath` against Markdown image targets. */
-function canonicalComparePath(p: string, home: string): string {
-  const cleaned = expandTilde(p.trim(), home).replace(/\\/g, '/');
+function canonicalComparePath(p: string, home: string, baseDir?: string): string {
+  const cleaned = normalizeLocalRef(p, home) ?? expandTilde(p.trim(), home);
+  const resolved = !isAbsolute(cleaned) && baseDir ? resolve(baseDir, cleaned) : resolve(cleaned);
   try {
-    return realpathSync(cleaned).replace(/\\/g, '/');
+    return normalizeCompareKey(realpathSync(resolved));
   } catch {
-    return resolve(cleaned).replace(/\\/g, '/');
+    return normalizeCompareKey(resolved);
   }
 }
 
@@ -433,12 +578,18 @@ export function finalizeGeneratedImages(
 ): boolean {
   if (!saved.length) return false;
 
+  const baseDir = roots[0];
   // Map normalized source paths (that do not resolve inside `roots`) to their saved image.
   const externalByPath = new Map<string, SavedGeneratedImage>();
   for (const img of saved) {
-    if (!img.sourcePath) continue;
-    const key = canonicalComparePath(img.sourcePath, home);
-    if (!externalByPath.has(key)) externalByPath.set(key, img);
+    if (img.realSourcePath) {
+      const realKey = normalizeCompareKey(img.realSourcePath);
+      if (!externalByPath.has(realKey)) externalByPath.set(realKey, img);
+    }
+    if (img.sourcePath) {
+      const key = canonicalComparePath(img.sourcePath, home, baseDir);
+      if (!externalByPath.has(key)) externalByPath.set(key, img);
+    }
   }
 
   const shownFiles = new Set<string>();
@@ -446,19 +597,10 @@ export function finalizeGeneratedImages(
   const hashCache = new Map<string, string | undefined>();
   const fileHash = (real: string): string | undefined => {
     if (hashCache.has(real)) return hashCache.get(real);
-    try {
-      const st = statSync(real);
-      if (!st.isFile() || st.size > GENERATED_IMAGE_LIMITS.maxBytes) {
-        hashCache.set(real, undefined);
-        return undefined;
-      }
-      const h = createHash('sha256').update(readFileSync(real)).digest('hex');
-      hashCache.set(real, h);
-      return h;
-    } catch {
-      hashCache.set(real, undefined);
-      return undefined;
-    }
+    const bytes = readRegularCapped(real, GENERATED_IMAGE_LIMITS.maxBytes);
+    const h = bytes ? createHash('sha256').update(bytes).digest('hex') : undefined;
+    hashCache.set(real, h);
+    return h;
   };
 
   const embedded = new Set<SavedGeneratedImage>(saved.filter((img) => img.embedded));
@@ -472,14 +614,14 @@ export function finalizeGeneratedImages(
       if (!local) return undefined;
       const inRoots = resolveMedia(local, [...roots]);
       if (inRoots) {
-        shownFiles.add(inRoots.replace(/\\/g, '/'));
+        shownFiles.add(normalizeCompareKey(inRoots));
         const h = fileHash(inRoots);
         if (h) shownHashes.add(h);
         return undefined;
       }
       // Target is outside `mediaRoots`: if it matches a persisted generated image's `sourcePath`,
       // rewrite it in-place to the persisted `generated-<hex>.<ext>` filename.
-      const compare = canonicalComparePath(local, home);
+      const compare = canonicalComparePath(local, home, baseDir);
       const match = externalByPath.get(compare);
       if (match) {
         embedded.add(match);
@@ -497,7 +639,7 @@ export function finalizeGeneratedImages(
   const toAppend: SavedGeneratedImage[] = [];
   for (const img of saved) {
     if (embedded.has(img)) continue;
-    if (img.realSourcePath && shownFiles.has(img.realSourcePath.replace(/\\/g, '/'))) continue;
+    if (img.realSourcePath && shownFiles.has(normalizeCompareKey(img.realSourcePath))) continue;
     if (shownHashes.has(img.sha256)) continue;
     shownHashes.add(img.sha256);
     toAppend.push(img);

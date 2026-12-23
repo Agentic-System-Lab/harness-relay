@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentConfig, ConversationSettings } from '../src/shared/types';
+import { AgentRunError } from '../src/server/agents/types';
 import {
   agentMessages,
   attachmentsDir,
@@ -196,5 +197,57 @@ describe('orchestrator native generated images', () => {
       if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
       else process.env.CODEX_HOME = prevCodexHome;
     }
+  });
+
+  it('preserves generated images on aborted turns even when the reply ends with an unclosed <steps> tag', async () => {
+    runners.codex = { ...runners.claude, provider: 'codex' };
+    const conv = withAgents({ permission: 'read-only', mode: 'roundtable', rounds: 1 }, [
+      { id: 'c1', name: 'Codex', provider: 'codex', role: '' },
+    ]);
+    fake.inTurn = async (_name, o) => {
+      o.onEvent({ type: 'text', text: 'Here is the draft.\n\n<steps>\n- Step 1' });
+      o.onEvent({ type: 'image', data: PNG_B64, mimeType: 'image/png', alt: 'Draft art', toolId: 'ig-abort' });
+      throw new AgentRunError('stopped', true);
+    };
+
+    await orchestrator.send(conv.id, 'Draw and stop');
+    await finish(conv.id);
+
+    const savedConv = store.get(conv.id)!;
+    const reply = agentMessages(savedConv).at(-1)!;
+    expect(reply.status).toBe('aborted');
+    const text = reply.parts
+      .filter((p): p is Extract<(typeof reply.parts)[number], { type: 'text' }> => p.type === 'text')
+      .map((p) => p.text)
+      .join('\n');
+    expect(text).not.toContain('<steps>');
+    expect(text).toMatch(/!\[Draft art\]\(generated-[a-f0-9]{16}\.png\)/);
+  });
+
+  it('enforces the 16-images-per-turn cap and keeps distinct images in order', async () => {
+    runners.codex = { ...runners.claude, provider: 'codex' };
+    const conv = withAgents({ permission: 'read-only', mode: 'roundtable', rounds: 1 }, [
+      { id: 'c1', name: 'Codex', provider: 'codex', role: '' },
+    ]);
+    fake.inTurn = async (_name, o) => {
+      for (let i = 0; i < 20; i++) {
+        const uniquePng = Buffer.concat([PNG_BYTES, Buffer.from([i])]).toString('base64');
+        o.onEvent({ type: 'image', data: uniquePng, mimeType: 'image/png', alt: `Img ${i}`, toolId: `t-${i}` });
+      }
+    };
+    fake.reply = () => 'All generated.';
+
+    await orchestrator.send(conv.id, 'Generate 20 images');
+    await finish(conv.id);
+
+    const savedConv = store.get(conv.id)!;
+    const reply = agentMessages(savedConv).at(-1)!;
+    const text = reply.parts
+      .filter((p): p is Extract<(typeof reply.parts)[number], { type: 'text' }> => p.type === 'text')
+      .map((p) => p.text)
+      .join('\n');
+    const matches = [...text.matchAll(/generated-[a-f0-9]{16}\.png/g)];
+    expect(matches).toHaveLength(16);
+    expect(readdirSync(attachmentsDir(conv.id)).filter((f) => f.startsWith('generated-'))).toHaveLength(16);
   });
 });

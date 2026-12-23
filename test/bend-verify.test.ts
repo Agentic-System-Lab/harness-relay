@@ -1,4 +1,15 @@
-import { existsSync, readFileSync, readdirSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -7420,77 +7431,125 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const outsideFile = join(outsideRoot, 'secret.png');
       const gitFile = join(dotGitDir, 'leak.png');
       const bogusFile = join(allowedRoot, 'fake.png');
+      const dirPng = join(allowedRoot, 'dir.png');
       writeFileSync(validFile, pngBytes);
       writeFileSync(outsideFile, pngBytes);
       writeFileSync(gitFile, pngBytes);
       writeFileSync(bogusFile, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'));
+      mkdirSync(dirPng);
 
-      const cases: Array<{
-        label: string;
-        event: { data?: string; mimeType?: string; path?: string };
-        alreadySavedCount?: number;
-        maxBytes?: number;
-        bendArgs: [boolean, boolean, boolean, boolean, { $: string }, boolean];
-      }> = [
-        {
-          label: 'valid inline PNG',
-          event: { data: pngB64, mimeType: 'image/png' },
-          bendArgs: [true, true, true, true, { $: 'ImgInline' }, false],
-        },
-        {
-          label: 'inline SVG rejected',
-          event: { data: Buffer.from('<svg></svg>').toString('base64'), mimeType: 'image/svg+xml' },
-          bendArgs: [true, true, false, false, { $: 'ImgInline' }, false],
-        },
-        {
-          label: 'inline spoofed PNG magic rejected',
-          event: { data: Buffer.from('not-a-png').toString('base64'), mimeType: 'image/png' },
-          bendArgs: [true, true, false, true, { $: 'ImgInline' }, false],
-        },
-        {
-          label: 'inline over size cap rejected',
-          event: { data: pngB64, mimeType: 'image/png' },
-          maxBytes: 4,
-          bendArgs: [true, false, true, true, { $: 'ImgInline' }, false],
-        },
-        {
-          label: 'inline over count cap rejected',
-          event: { data: pngB64, mimeType: 'image/png' },
-          alreadySavedCount: 16,
-          bendArgs: [false, true, true, true, { $: 'ImgInline' }, false],
-        },
-        {
-          label: 'file inside allowed root accepted',
-          event: { path: validFile },
-          bendArgs: [true, true, true, true, { $: 'ImgFile' }, true],
-        },
-        {
-          label: 'file outside allowed root refused',
-          event: { path: outsideFile },
-          bendArgs: [true, true, true, true, { $: 'ImgFile' }, false],
-        },
-        {
-          label: 'file inside .git refused',
-          event: { path: gitFile },
-          bendArgs: [true, true, true, true, { $: 'ImgFile' }, false],
-        },
-        {
-          label: 'file with invalid magic refused',
-          event: { path: bogusFile },
-          bendArgs: [true, true, false, true, { $: 'ImgFile' }, true],
-        },
-      ];
+      const dbPath = join(allowedRoot, 'relay.db');
+      const tempDb = openDatabase(dbPath);
+      const escapeLink = join(allowedRoot, 'escape.png');
+      const dbLink = join(allowedRoot, 'withheld.png');
+      if (process.platform !== 'win32') {
+        symlinkSync(outsideFile, escapeLink);
+        symlinkSync(dbPath, dbLink);
+      }
 
-      for (const tc of cases) {
-        const saved = persistGeneratedImage(tc.event, {
-          dir: outDir,
-          allowedPathRoots: [allowedRoot],
-          alreadySavedCount: tc.alreadySavedCount ?? 0,
-          ...(tc.maxBytes !== undefined ? { maxBytes: tc.maxBytes } : {}),
-        });
-        const expected = Boolean(sec.generated_image_allowed!(...tc.bendArgs));
-        expect(Boolean(saved), tc.label).toBe(expected);
-        if (saved) expect(existsSync(join(outDir, saved.filename))).toBe(true);
+      try {
+        const cases: Array<{
+          label: string;
+          event: { data?: string; mimeType?: string; path?: string };
+          alreadySavedCount?: number;
+          maxBytes?: number;
+          bendArgs: [boolean, boolean, boolean, boolean, { $: string }, boolean];
+        }> = [
+          {
+            label: 'valid inline PNG',
+            event: { data: pngB64, mimeType: 'image/png' },
+            bendArgs: [true, true, true, true, { $: 'ImgInline' }, false],
+          },
+          {
+            label: 'inline SVG rejected',
+            event: { data: Buffer.from('<svg></svg>').toString('base64'), mimeType: 'image/svg+xml' },
+            bendArgs: [true, true, false, false, { $: 'ImgInline' }, false],
+          },
+          {
+            label: 'inline spoofed PNG magic rejected',
+            event: { data: Buffer.from('not-a-png').toString('base64'), mimeType: 'image/png' },
+            bendArgs: [true, true, false, true, { $: 'ImgInline' }, false],
+          },
+          {
+            label: 'inline over size cap rejected',
+            event: { data: pngB64, mimeType: 'image/png' },
+            maxBytes: 4,
+            bendArgs: [true, false, true, true, { $: 'ImgInline' }, false],
+          },
+          {
+            label: 'inline over count cap rejected',
+            event: { data: pngB64, mimeType: 'image/png' },
+            alreadySavedCount: 16,
+            bendArgs: [false, true, true, true, { $: 'ImgInline' }, false],
+          },
+          {
+            label: 'file inside allowed root accepted',
+            event: { path: validFile },
+            bendArgs: [true, true, true, true, { $: 'ImgFile' }, true],
+          },
+          {
+            label: 'file outside allowed root refused',
+            event: { path: outsideFile },
+            bendArgs: [true, true, true, true, { $: 'ImgFile' }, false],
+          },
+          {
+            label: 'file inside .git refused',
+            event: { path: gitFile },
+            bendArgs: [true, true, true, true, { $: 'ImgFile' }, false],
+          },
+          {
+            label: 'file with invalid magic refused',
+            event: { path: bogusFile },
+            bendArgs: [true, true, false, true, { $: 'ImgFile' }, true],
+          },
+          {
+            label: 'directory named .png refused',
+            event: { path: dirPng },
+            bendArgs: [true, true, true, true, { $: 'ImgFile' }, false],
+          },
+          ...(process.platform !== 'win32'
+            ? [
+                {
+                  label: 'symlink escaping allowed root refused',
+                  event: { path: escapeLink },
+                  bendArgs: [true, true, true, true, { $: 'ImgFile' }, false] as [
+                    boolean,
+                    boolean,
+                    boolean,
+                    boolean,
+                    { $: string },
+                    boolean,
+                  ],
+                },
+                {
+                  label: 'withheld server DB file refused',
+                  event: { path: dbLink },
+                  bendArgs: [true, true, true, true, { $: 'ImgFile' }, false] as [
+                    boolean,
+                    boolean,
+                    boolean,
+                    boolean,
+                    { $: string },
+                    boolean,
+                  ],
+                },
+              ]
+            : []),
+        ];
+
+        for (const tc of cases) {
+          const saved = persistGeneratedImage(tc.event, {
+            dir: outDir,
+            allowedPathRoots: [allowedRoot],
+            alreadySavedCount: tc.alreadySavedCount ?? 0,
+            ...(tc.maxBytes !== undefined ? { maxBytes: tc.maxBytes } : {}),
+          });
+          const expected = Boolean(sec.generated_image_allowed!(...tc.bendArgs));
+          expect(Boolean(saved), tc.label).toBe(expected);
+          if (saved) expect(existsSync(join(outDir, saved.filename))).toBe(true);
+        }
+      } finally {
+        tempDb.close();
       }
     } finally {
       rmSync(tmp, { recursive: true, force: true });
@@ -7499,13 +7558,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     // 3. Cross-check `shouldEmitToolImages()` against `tool_image_emit_allowed`.
     const toolSamples: Array<{ name?: string; kind?: string }> = [
       { name: 'Read', kind: 'read' },
+      { name: 'Read src/logo.png' },
+      { name: 'developer: read_image' },
       { name: 'read_image' },
       { name: 'view_image' },
       { name: 'view_file', kind: 'read' },
       { name: 'harness-relay:browser_screenshot' },
+      { name: 'harness-relay: browser_screenshot' },
+      { name: 'browser_screenshot http://localhost:3000/index.html' },
       { name: 'mcp__harness-relay__computer_screenshot' },
       { name: 'preview_observe' },
       { name: 'generate_image', kind: 'other' },
+      { name: 'imagen: generate_image' },
       { name: 'mcp__imagegen__create_image' },
       { name: 'custom_painter' },
     ];

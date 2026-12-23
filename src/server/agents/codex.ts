@@ -634,7 +634,7 @@ function itemOutcome(item: Record<string, any>): { ok: boolean; output?: string;
     }
     case 'imageGeneration': {
       if (item.status === 'declined') return { ok: false, error: t().approvalDeclined };
-      const ok = item.status !== 'failed' && item.status !== 'cancelled' && item.status !== 'interrupted';
+      const ok = item.status === 'completed' || item.status === undefined;
       const error = !ok && item.error ? clip(String(item.error.message ?? item.error), 240) : undefined;
       // Never put raw base64 `item.result` in tool output; show only the saved path when present.
       const output = ok && typeof item.savedPath === 'string' && item.savedPath ? clipPath(item.savedPath) : undefined;

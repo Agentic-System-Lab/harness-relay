@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { ChatMessage } from '../src/shared/types';
 import { createAcpUpdateHandler } from '../src/server/agents/acpTurn';
@@ -23,6 +24,7 @@ import { openhandsToolResult } from '../src/server/agents/openhands';
 import { createPiEventHandler } from '../src/server/agents/pi';
 import type { AgentEvent } from '../src/server/agents/types';
 import { copyShownFiles, attachmentsDir } from '../src/server/attachments';
+import { openDatabase } from '../src/server/db';
 import {
   GENERATED_IMAGE_LIMITS,
   allowedGeneratedImageRoots,
@@ -629,5 +631,183 @@ describe('all coding agent adapters emit normalized outbound image events', () =
       { type: 'image', data: PNG_B64, mimeType: 'image/png', toolId: 'p1' },
       { type: 'image', data: PNG_B64_2, mimeType: 'image/png' },
     ]);
+  });
+
+  it('handles Goose spaced prefixes, path-bearing ACP titles, acpTurn hooks.toolKind, OpenHands rawOutput, and Codex inputImage/incomplete', () => {
+    // Goose spaced extension prefixes & path-bearing ACP titles.
+    expect(isReadOnlyImageTool('developer: read_image')).toBe(true);
+    expect(isReadOnlyImageTool('Read src/logo.png')).toBe(true);
+    expect(isReadOnlyImageTool('Read: src/logo.png')).toBe(true);
+    expect(isReadOnlyImageTool('Read: logo.png')).toBe(true);
+    expect(shouldEmitToolImages('developer: read_image')).toBe(false);
+    expect(shouldEmitToolImages('Read src/logo.png')).toBe(false);
+    expect(isGatewayToolName('harness-relay: browser_screenshot')).toBe(true);
+    expect(isGatewayToolName('browser_screenshot http://localhost:3000/index.html')).toBe(true);
+    expect(shouldEmitToolImages('browser_screenshot http://localhost:3000/index.html')).toBe(false);
+    expect(isImageGenerationToolName('imagen: generate_image')).toBe(true);
+    expect(shouldEmitToolImages('imagen: generate_image')).toBe(true);
+
+    // acpTurn respects hooks.toolKind (Goose sends raw kind: 'other' for every tool) and in_progress content fallback.
+    const gooseEvents: AgentEvent[] = [];
+    const gooseAcp = createAcpUpdateHandler((e) => gooseEvents.push(e), {
+      toolKind: (u) => (String(u.title ?? '').includes('inspect_asset') ? 'read' : 'other'),
+    });
+    gooseAcp.handle({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'g1',
+      title: 'developer: inspect_asset',
+      kind: 'other',
+      status: 'in_progress',
+    });
+    gooseAcp.handle({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'g1',
+      status: 'completed',
+      content: [{ type: 'content', content: { type: 'image', data: PNG_B64, mimeType: 'image/png' } }],
+    });
+    // Non-read tool streaming content during in_progress and omitting content on final completed update.
+    gooseAcp.handle({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'g2',
+      title: 'imagen: generate_image',
+      kind: 'other',
+      status: 'in_progress',
+      content: [{ type: 'content', content: { type: 'image', data: PNG_B64_2, mimeType: 'image/png' } }],
+    });
+    gooseAcp.handle({ sessionUpdate: 'tool_call_update', toolCallId: 'g2', status: 'completed' });
+    expect(gooseEvents.filter((e) => e.type === 'image')).toEqual([
+      { type: 'image', data: PNG_B64_2, mimeType: 'image/png', toolId: 'g2' },
+    ]);
+
+    // OpenHands: rawOutput.content without observation wrapper, plus savedPath metadata preserved.
+    const ohEvents: AgentEvent[] = [];
+    const ohAcp = createAcpUpdateHandler((e) => ohEvents.push(e));
+    ohAcp.handle({ sessionUpdate: 'tool_call', toolCallId: 'oh2', title: 'mcp__img__paint', kind: 'other', status: 'in_progress' });
+    ohAcp.handle(
+      openhandsToolResult({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'oh2',
+        status: 'completed',
+        rawOutput: { content: [{ type: 'image', data: PNG_B64, mimeType: 'image/png' }] },
+      }),
+    );
+    ohAcp.handle({ sessionUpdate: 'tool_call', toolCallId: 'oh3', title: 'generate_image', kind: 'other', status: 'in_progress' });
+    ohAcp.handle(
+      openhandsToolResult({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'oh3',
+        status: 'completed',
+        rawOutput: { observation: { text: 'done', savedPath: '/work/generated.png' } },
+      }),
+    );
+    expect(ohEvents.filter((e) => e.type === 'image')).toEqual([
+      { type: 'image', data: PNG_B64, mimeType: 'image/png', toolId: 'oh2' },
+      { type: 'image', path: '/work/generated.png', toolId: 'oh3' },
+    ]);
+
+    // Codex: dynamicToolCall inputImage data URL (remote URL rejected) and imageGeneration status: 'incomplete' is ok: false.
+    const codexEvents: AgentEvent[] = [];
+    const codex = createCodexUpdateHandler((e) => codexEvents.push(e));
+    codex.handle('item/started', { item: { type: 'imageGeneration', id: 'ig-inc', prompt: 'castle' } });
+    codex.handle('item/completed', { item: { type: 'imageGeneration', id: 'ig-inc', status: 'incomplete', result: PNG_B64 } });
+    codex.handle('item/started', { item: { type: 'dynamicToolCall', id: 'dt1', tool: 'render_diagram' } });
+    codex.handle('item/completed', {
+      item: {
+        type: 'dynamicToolCall',
+        id: 'dt1',
+        tool: 'render_diagram',
+        status: 'completed',
+        contentItems: [
+          { type: 'inputImage', imageUrl: `data:image/png;charset=utf-8;base64,${PNG_B64}` },
+          { type: 'inputImage', imageUrl: 'https://evil.example/tracker.png' },
+        ],
+      },
+    });
+    const incEnd = codexEvents.find((e) => e.type === 'tool_end' && e.id === 'ig-inc');
+    expect(incEnd).toMatchObject({ type: 'tool_end', id: 'ig-inc', ok: false });
+    expect(codexEvents.filter((e) => e.type === 'image')).toEqual([{ type: 'image', data: PNG_B64, mimeType: 'image/png', toolId: 'dt1' }]);
+  });
+
+  it('rejects HEIC, withheld DB files, directories, and oversized data strings; supports RFC 2397 data URLs, file:// URIs, ~~~ fences, and double-backtick inline code', () => {
+    // AVIF vs HEIC (mif1 without avif/avis compatible brand must be rejected).
+    const heic = Buffer.from([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x69, 0x66, 0x31, 0x00, 0x00, 0x00, 0x00, 0x6d, 0x69, 0x66, 0x31, 0x68, 0x65,
+      0x69, 0x63,
+    ]);
+    const avifCompat = Buffer.from([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x69, 0x66, 0x31, 0x00, 0x00, 0x00, 0x00, 0x6d, 0x69, 0x66, 0x31, 0x61, 0x76,
+      0x69, 0x66,
+    ]);
+    expect(sniffRasterImage(heic)).toBeUndefined();
+    expect(sniffRasterImage(avifCompat)).toEqual({ mimeType: 'image/avif', ext: 'avif' });
+
+    // RFC 2397 data URL with charset param + O(1) early rejection of oversized whitespace-padded base64.
+    const rfc = decodeInlineGeneratedImage(`data:image/png;charset=utf-8;base64,${PNG_B64}`);
+    expect(rfc?.mimeType).toBe('image/png');
+    expect(decodeInlineGeneratedImage(' '.repeat(1000) + PNG_B64, 'image/png', 64)).toBeUndefined();
+    expect(decodeInlineGeneratedImage(PNG_B64 + ' '.repeat(1000), 'image/png', 64)).toBeUndefined();
+
+    // Withheld server file (registered DB), directory named dir.png, and file:// URI support.
+    const tmp = mkdtempSync(join(tmpdir(), 'relay-genimg-sec-'));
+    try {
+      const rootDir = join(tmp, 'work');
+      const codexGen = join(tmp, 'codex-gen');
+      mkdirSync(rootDir, { recursive: true });
+      mkdirSync(codexGen, { recursive: true });
+
+      const dbPath = join(rootDir, 'relay.db');
+      const db = openDatabase(dbPath);
+      try {
+        // Even if someone links/renames or references a withheld DB inode inside an allowed root, refuse it.
+        const dbAlias = join(rootDir, 'db-copy.png');
+        if (process.platform !== 'win32') {
+          symlinkSync(dbPath, dbAlias);
+          expect(resolveGeneratedImageFile(dbAlias, [rootDir])).toBeUndefined();
+        }
+      } finally {
+        db.close();
+      }
+
+      // Directory named dir.png is refused (not a regular file).
+      const dirPng = join(rootDir, 'dir.png');
+      mkdirSync(dirPng);
+      expect(resolveGeneratedImageFile(dirPng, [rootDir])).toBeUndefined();
+
+      // file:// URI pointing to an allowed image resolves cleanly, and Markdown with <path with spaces>, ~~~ fences,
+      // and double-backtick inline code spans behaves correctly.
+      const spacedFile = join(codexGen, 'my image.png');
+      writeFileSync(spacedFile, PNG_BYTES);
+      const fromUrl = resolveGeneratedImageFile(pathToFileURL(spacedFile).href, [codexGen]);
+      expect(fromUrl?.mimeType).toBe('image/png');
+
+      const outDir = join(tmp, 'attachments');
+      const saved = persistGeneratedImage(
+        { path: pathToFileURL(spacedFile).href, alt: 'Spaced' },
+        { dir: outDir, allowedPathRoots: [codexGen], alreadySavedCount: 0 },
+      )!;
+      expect(saved).toBeDefined();
+      const msg: Pick<ChatMessage, 'parts'> = {
+        parts: [
+          {
+            type: 'text',
+            text: [
+              `Example: \`\`code with \` tick ![keep](<${spacedFile}>)\`\` and real ![show](<${spacedFile}>)`,
+              '~~~md',
+              `![in-tilde](<${spacedFile}>)`,
+              '~~~',
+            ].join('\n'),
+          },
+        ],
+      };
+      expect(finalizeGeneratedImages(msg, [saved], [rootDir])).toBe(true);
+      const out = (msg.parts[0] as { type: 'text'; text: string }).text;
+      expect(out).toContain(`\`\`code with \` tick ![keep](<${spacedFile}>)\`\``);
+      expect(out).toContain(`and real ![show](${saved.filename})`);
+      expect(out).toContain(`![in-tilde](<${spacedFile}>)`);
+      // Rewritten in-place, so not appended a second time.
+      expect(out.split(saved.filename).length - 1).toBe(1);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
