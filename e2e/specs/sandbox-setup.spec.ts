@@ -318,4 +318,89 @@ test.describe('Windows desktop WSL2 guided setup and data migration', () => {
     await expect(d).toContainText('Running in WSL2: member commands below full access run inside Linux sandboxes.');
     expect(sent).toEqual([{ migrateData: false }]);
   });
+
+  test('Settings lets the user retry WSL2 from reboot-required at 320px and surfaces a real post-reboot virtualization error', async ({
+    page,
+  }) => {
+    const sent: unknown[] = [];
+    let state: 'reboot-required' | 'preparing' | 'virtualization' = 'reboot-required';
+    const rebootView: SandboxSetupView = {
+      platform: 'win32',
+      needs: [],
+      wsl: {
+        runtime: 'native',
+        problem: 'not-installed',
+        action: 'install',
+        needsAdmin: true,
+        needsReboot: true,
+        phase: 'reboot-required',
+        hasNativeData: true,
+        hasWslData: false,
+        nativeWorktrees: 0,
+        autoApplyPending: true,
+        migratePending: true,
+      },
+    };
+    await page.route(/\/api\/sandbox-setup(\/wsl)?$/, async (route) => {
+      const req = route.request();
+      if (req.method() === 'POST') {
+        sent.push(req.postDataJSON());
+        state = 'preparing';
+        return route.fulfill({
+          json: {
+            ...rebootView,
+            wsl: { ...rebootView.wsl!, phase: 'preparing', autoApplyPending: undefined },
+          },
+        });
+      }
+      if (state === 'preparing') {
+        state = 'virtualization';
+        return route.fulfill({
+          json: {
+            ...rebootView,
+            wsl: { ...rebootView.wsl!, phase: 'preparing', autoApplyPending: undefined },
+          },
+        });
+      }
+      if (state === 'virtualization') {
+        return route.fulfill({
+          json: {
+            platform: 'win32',
+            needs: [],
+            wsl: {
+              runtime: 'native',
+              problem: 'virtualization',
+              phase: 'idle',
+              hasNativeData: true,
+              hasWslData: false,
+              nativeWorktrees: 0,
+              migratePending: true,
+            },
+          },
+        });
+      }
+      return route.fulfill({ json: rebootView });
+    });
+
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto(page.url().replace(/#.*$/, '#/settings/sandboxes'));
+    const card = page.locator('#settings-sandboxes');
+    await expect(card).toContainText('WSL is installed — restart Windows to finish enabling it.');
+    const retryBtn = card.getByRole('button', { name: 'Already restarted? Check and apply WSL2 now' });
+    await expect(retryBtn).toBeVisible();
+    const [btnBox, cardBox, cardFits] = await Promise.all([
+      retryBtn.boundingBox(),
+      card.boundingBox(),
+      card.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ]);
+    expect(btnBox!.x + btnBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width + 0.5);
+    expect(cardFits).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+
+    await retryBtn.click();
+    await expect(card).toContainText('virtualization is turned off in firmware or this VM lacks nested virtualization');
+    await expect(card).not.toContainText('WSL is installed — restart Windows');
+    await expect(retryBtn).toHaveCount(0);
+    expect(sent).toEqual([{ migrateData: true }]);
+  });
 });

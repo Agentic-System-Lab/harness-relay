@@ -6337,6 +6337,7 @@ export const en: Messages = {
         rebootWithMigrate: 'Copying your Windows conversations, settings, and keys is also queued for after the restart.',
       },
       failed: 'WSL2 setup failed',
+      retryAfterReboot: 'Already restarted? Check and apply WSL2 now',
       manualCommand: 'To run it yourself, open a terminal as administrator and run:',
       manualCommandPlain: 'To run it yourself, open a terminal and run:',
     },

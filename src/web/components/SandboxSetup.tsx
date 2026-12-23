@@ -4,7 +4,7 @@ import { api } from '../api';
 import { logTail } from '../clis';
 import { useT } from '../i18n';
 import { sectionId } from '../route';
-import { byHand, canInstall, setupRunning, usersText, wslActionable, wslCanMigrate, wslRunning } from '../sandboxSetup';
+import { byHand, canInstall, setupRunning, usersText, wslActionable, wslCanMigrate, wslCanRetryReboot, wslRunning } from '../sandboxSetup';
 import { useSandboxSetup } from '../useSandboxSetup';
 import { CopyButton } from './CopyButton';
 import { LogoSpinner } from './Logo';
@@ -234,13 +234,14 @@ export function SandboxSetupCard() {
   const [error, setError] = useState('');
   const wslAction = view?.wsl?.action;
   const canRunWsl = wslActionable(view);
+  const canRetryReboot = wslCanRetryReboot(view);
   const effectiveMigrate = wslCanMigrate(view) && migrateData;
 
-  const runWsl = async () => {
+  const runWsl = async (migrate = effectiveMigrate) => {
     setError('');
     setBusyWsl(true);
     try {
-      setError(await startWslSetup(effectiveMigrate, setView));
+      setError(await startWslSetup(migrate, setView));
     } finally {
       setBusyWsl(false);
     }
@@ -253,8 +254,20 @@ export function SandboxSetupCard() {
       <SandboxSetupBody view={view} onView={setView} migrateData={migrateData} onMigrateChange={setMigrateData} />
       {canRunWsl && wslAction && (
         <div className="button-row">
-          <button type="button" className="primary" disabled={busyWsl || wslRunning(view)} onClick={() => void runWsl()}>
+          <button type="button" className="primary sandbox-wsl-action" disabled={busyWsl || wslRunning(view)} onClick={() => void runWsl()}>
             {s.wsl.action[wslAction]}
+          </button>
+        </div>
+      )}
+      {canRetryReboot && (
+        <div className="button-row">
+          <button
+            type="button"
+            className="ghost sandbox-wsl-action"
+            disabled={busyWsl || wslRunning(view)}
+            onClick={() => void runWsl(Boolean(view?.wsl?.migratePending))}
+          >
+            {s.wsl.retryAfterReboot}
           </button>
         </div>
       )}

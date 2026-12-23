@@ -5241,6 +5241,49 @@ law wsl_fresh_windows_install_defaults_to_wsl:
   for retries: Bool
   {Wsl.wsl_server_runtime(True{}, Wsl.ChoiceNone{}, False{}, retries, False{}) == Wsl.RunWsl{} : Wsl.ResolvedRuntime}
 
+# Reboot failure handling invariants:
+# - Without a pending reboot, errors are never suppressed into a reboot prompt.
+# - Once Windows has actually rebooted, any non-reboot failure (including firmware virtualization
+#   disabled or missing WSL) ALWAYS clears the pending reboot flag and reports the real error.
+# - Before the reboot happens, missing WSL / VMP / unstarted hypervisor stay pending while unrelated
+#   problems (outdated WSL, WSL1) report immediately.
+law wsl_no_pending_reboot_always_reports:
+  for has_reb: Bool
+  for exp_reb: Bool
+  for prob: Wsl.WslProblemKind
+  {Wsl.wsl_reboot_failure_outcome(False{}, has_reb, exp_reb, prob) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_after_reboot_never_hides_non_reboot_failure:
+  for reb_pend: Bool
+  for prob: Wsl.WslProblemKind
+  {Wsl.wsl_reboot_failure_outcome(reb_pend, True{}, False{}, prob) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_after_reboot_virtualization_always_reports:
+  {Wsl.wsl_reboot_failure_outcome(True{}, True{}, False{}, Wsl.ProbVirtualization{}) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_hypervisor_stays_pending:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbVirtualization{}) == Wsl.KeepRebootRequired{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_not_installed_stays_pending:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbNotInstalled{}) == Wsl.KeepRebootRequired{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_not_enabled_stays_pending:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbNotEnabled{}) == Wsl.KeepRebootRequired{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_old_wsl_reports_immediately:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbOld{}) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_wsl1_reports_immediately:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbWsl1{}) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_failed_reports_immediately:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbFailed{}) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_explicit_reboot_text_stays_pending:
+  for has_reb: Bool
+  for prob: Wsl.WslProblemKind
+  {Wsl.wsl_reboot_failure_outcome(True{}, has_reb, True{}, prob) == Wsl.KeepRebootRequired{} : Wsl.RebootFailureOutcome}
+
 # --- 16. Custom ACP Harnesses: Automated Probe, Admission & Safety ----------
 
 # Any failing required ACP check ALWAYS yields VerdictBlocked, regardless of design/safety checks.

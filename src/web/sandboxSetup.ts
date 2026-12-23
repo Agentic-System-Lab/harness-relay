@@ -35,6 +35,10 @@ export const wslRunning = (view: SandboxSetupView | undefined): boolean => {
 export const wslActionable = (view: SandboxSetupView | undefined): boolean =>
   Boolean(view?.wsl && view.wsl.runtime === 'native' && view.wsl.action && !wslRunning(view) && view.wsl.phase !== 'reboot-required');
 
+/** Whether Settings should offer a manual "check & apply WSL2 now" retry while waiting for a Windows reboot. */
+export const wslCanRetryReboot = (view: SandboxSetupView | undefined): boolean =>
+  Boolean(view?.wsl && view.wsl.runtime === 'native' && view.wsl.phase === 'reboot-required');
+
 /** Whether the user can opt to copy native Windows data into WSL2 on first switch. */
 export const wslCanMigrate = (view: SandboxSetupView | undefined): boolean =>
   Boolean(view?.wsl && view.wsl.runtime === 'native' && view.wsl.hasNativeData && !view.wsl.hasWslData && view.wsl.action);

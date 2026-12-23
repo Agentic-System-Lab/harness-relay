@@ -6216,6 +6216,7 @@ export const zhTW = {
         rebootWithMigrate: '已排定在重開機後同時複製你原本在 Windows 上的對話、設定與金鑰。',
       },
       failed: 'WSL2 設定失敗',
+      retryAfterReboot: '已重新開機？立即檢查並套用 WSL2',
       manualCommand: '如果要自己動手，請用系統管理員身分在終端機執行：',
       manualCommandPlain: '如果要自己動手，請在終端機執行：',
     },

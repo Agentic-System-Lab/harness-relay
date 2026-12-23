@@ -3,7 +3,7 @@ import Base
 # Formal model of Windows desktop WSL2 guided install/update, UAC elevation boundary,
 # auto-apply state transitions across reboot, and native Windows → WSL2 data migration safety.
 # Mirrors:
-#   - `desktop/src/wsl.ts` (`wslActionFor`, `migrationGate`, `afterWslSetupCommand`, `serverRuntime`)
+#   - `desktop/src/wsl.ts` (`wslActionFor`, `migrationGate`, `afterWslSetupCommand`, `serverRuntime`, `rebootFailureOutcome`)
 #   - `desktop/src/wslMigrate.ts` (`migrateNativeDataToWsl`)
 
 # --- 1. Guided action & UAC elevation boundary ------------------------------
@@ -191,3 +191,31 @@ def wsl_server_runtime(
       RunNative{}
     case True{} ChoiceNone{} False{} False{} False{}:
       RunWsl{}
+
+# --- 5. Post-install reboot failure handling (`rebootFailureOutcome`) -------
+
+type RebootFailureOutcome is Data:
+  KeepRebootRequired{}
+  ClearAndReport{}
+
+def wsl_reboot_failure_outcome(
+  reboot_pending: Bool,
+  has_rebooted: Bool,
+  explicit_reboot_required: Bool,
+  prob: WslProblemKind
+) -> RebootFailureOutcome:
+  match reboot_pending has_rebooted explicit_reboot_required prob:
+    case False{} _ _ _:
+      ClearAndReport{}
+    case True{} _ True{} _:
+      KeepRebootRequired{}
+    case True{} True{} False{} _:
+      ClearAndReport{}
+    case True{} False{} False{} ProbNotInstalled{}:
+      KeepRebootRequired{}
+    case True{} False{} False{} ProbNotEnabled{}:
+      KeepRebootRequired{}
+    case True{} False{} False{} ProbVirtualization{}:
+      KeepRebootRequired{}
+    case True{} False{} False{} _:
+      ClearAndReport{}

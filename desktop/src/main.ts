@@ -71,14 +71,17 @@ import {
   afterWslProblem,
   afterWslSetupCommand,
   elevatedWslLaunch,
+  hasRebootedSince,
   isRebootRequiredResult,
   isUacCancelled,
   pickedForServer,
   prepareWsl,
   probeWslStatus,
+  rebootFailureOutcome,
   serverKey,
   serverRuntime,
   spawnWslServer,
+  systemBootAt,
   windowsPathOf,
   WSL_DATA_DIR,
   WSL_DISTRO,
@@ -568,7 +571,7 @@ function run(): void {
   /** WSL2 being set up (the first time: Ubuntu downloading), before the server starts in it. */
   let wslPreparing = false;
   /** Live phase of a guided WSL2 install/update/switch/migration run from the chat or tray menu. */
-  let wslPhase: WslSetupPhase = prefs.wslRebootPending ? 'reboot-required' : 'idle';
+  let wslPhase: WslSetupPhase = prefs.wslRebootPending && !hasRebootedSince(prefs.wslRebootAt, systemBootAt()) ? 'reboot-required' : 'idle';
   /** Last known WSL problem on Windows when running natively (`prepareWsl` or `probeWslStatus`). */
   let wslProblemNow: WslProblem | undefined;
   /** Last failure detail of a guided WSL2 setup action. */
@@ -775,12 +778,6 @@ function run(): void {
     };
   }
 
-  /** Whether a WSL failure while `prefs.wslRebootPending` is set still indicates a pending Windows restart. */
-  function isPendingRebootProblem(problem: WslProblem, detail: string): boolean {
-    if (!prefs.wslRebootPending) return false;
-    return problem === 'not-installed' || problem === 'not-enabled' || problem === 'virtualization' || isRebootRequiredResult(null, detail);
-  }
-
   /** Background read-only probe of WSL2 state while running on native Windows. */
   async function refreshWslProbe(): Promise<void> {
     if (process.platform !== 'win32' || runtime === 'wsl' || wslSetupBusy) return;
@@ -804,7 +801,19 @@ function run(): void {
     runtime = 'native';
     forkNow = forkServer;
     if (!wantsWsl()) {
-      if (process.platform === 'win32') void refreshWslProbe();
+      if (process.platform === 'win32') {
+        if (prefs.wslRebootPending && hasRebootedSince(prefs.wslRebootAt, systemBootAt())) {
+          const { wslRebootPending: _r, wslRebootAt: _at, ...rest } = prefs;
+          prefs = rest;
+          wslPhase = 'idle';
+          try {
+            savePrefs(prefsFile, prefs);
+          } catch {
+            /* kept for this run */
+          }
+        }
+        void refreshWslProbe();
+      }
       return;
     }
     wslPreparing = true;
@@ -831,12 +840,40 @@ function run(): void {
     }
     if (!prepared.ok) {
       wslProblemNow = prepared.problem;
-      wslPhase = isPendingRebootProblem(prepared.problem, prepared.detail) ? 'reboot-required' : 'idle';
+      const hasRebooted = hasRebootedSince(prefs.wslRebootAt, systemBootAt());
+      const outcome = rebootFailureOutcome({
+        rebootPending: Boolean(prefs.wslRebootPending),
+        hasRebooted,
+        problem: prepared.problem,
+        explicitRebootRequired: isRebootRequiredResult(null, prepared.detail),
+      });
+      if (outcome === 'keep-reboot-required') {
+        wslPhase = 'reboot-required';
+        if (hasRebooted) {
+          prefs = { ...prefs, wslRebootPending: true as const, wslRebootAt: Date.now() };
+          try {
+            savePrefs(prefsFile, prefs);
+          } catch {
+            /* kept for this run */
+          }
+        }
+      } else {
+        wslPhase = 'idle';
+        if (prefs.wslRebootPending || prefs.wslRebootAt !== undefined) {
+          const { wslRebootPending: _r, wslRebootAt: _at, ...rest } = prefs;
+          prefs = rest;
+          try {
+            savePrefs(prefsFile, prefs);
+          } catch {
+            /* kept for this run */
+          }
+        }
+      }
       nativeDataInfo(true);
       log.write(`[app] the server runs on Windows: WSL2 is not available (${prepared.problem})\n`);
       updateTray();
       tellServer();
-      void tellWslProblem(prepared.problem, prepared.detail);
+      void tellWslProblem(prepared.problem, prepared.detail, outcome === 'keep-reboot-required');
       return;
     }
     wslProblemNow = undefined;
@@ -890,8 +927,8 @@ function run(): void {
 
   /** The server runs in WSL2: remembered (a start on Windows later does not move it for good), and its packages kept up to date. */
   function ranInWsl(): void {
-    if (!prefs.wslRan || prefs.wslFailed || prefs.wslRebootPending || prefs.wslMigratePending) {
-      const { wslFailed: _tries, wslRebootPending: _reboot, wslMigratePending: _mig, ...rest } = prefs;
+    if (!prefs.wslRan || prefs.wslFailed || prefs.wslRebootPending || prefs.wslRebootAt !== undefined || prefs.wslMigratePending) {
+      const { wslFailed: _tries, wslRebootPending: _reboot, wslRebootAt: _at, wslMigratePending: _mig, ...rest } = prefs;
       prefs = { ...rest, wslRan: true };
       try {
         savePrefs(prefsFile, prefs);
@@ -925,8 +962,61 @@ function run(): void {
     wslSetupBusy = true;
     wslError = undefined;
     try {
+      const retryingReboot = wslPhase === 'reboot-required' || Boolean(prefs.wslRebootPending);
+      if (retryingReboot) {
+        // Transition to `preparing` before probing so concurrent `tellServer()` pushes cannot
+        // revert the optimistic UI phase back to `reboot-required` and halt polling.
+        wslPhase = 'preparing';
+        updateTray();
+        tellServer();
+      }
       const probed = await probeWslStatus(wslHost(env));
       wslHasData = probed.hasWslData;
+      if (retryingReboot) {
+        const native = nativeDataInfo(true);
+        if (probed.problem) {
+          const { wslRebootPending: _r, wslRebootAt: _at, ...rest } = prefs;
+          prefs = rest;
+          try {
+            savePrefs(prefsFile, prefs);
+          } catch {
+            /* kept for this run */
+          }
+          wslProblemNow = probed.problem;
+          wslPhase = 'idle';
+          updateTray();
+          tellServer();
+          return;
+        }
+        const next = afterWslSetupCommand({
+          action: 'switch',
+          succeeded: true,
+          needsReboot: false,
+          migrateRequested: o.migrateData || Boolean(prefs.wslMigratePending),
+          sourceHasDb: native.hasNativeData,
+          targetHasDb: wslHasData,
+        });
+        const { wslFailed: _f, wslRebootPending: _r, wslRebootAt: _at, wslMigratePending: _m, ...rest } = prefs;
+        prefs = {
+          ...rest,
+          ...(next.setRuntimeWsl ? { runtime: 'wsl' as const } : {}),
+          ...(next.migratePending ? { wslMigratePending: true as const } : {}),
+        };
+        try {
+          savePrefs(prefsFile, prefs);
+        } catch {
+          /* kept for this run */
+        }
+        wslProblemNow = undefined;
+        wslToldProblem = undefined;
+        wslPhase = 'preparing';
+        updateTray();
+        tellServer();
+        await stopServer();
+        await startServer({ openWindow: true, freshEnv: true });
+        return;
+      }
+
       if (probed.problem) wslProblemNow = probed.problem;
       else if (wslProblemNow !== 'virtualization' && wslProblemNow !== 'wsl1') wslProblemNow = undefined;
 
@@ -948,7 +1038,7 @@ function run(): void {
           sourceHasDb: native.hasNativeData,
           targetHasDb: wslHasData,
         });
-        const { wslFailed: _f, wslRebootPending: _r, wslMigratePending: _m, ...rest } = prefs;
+        const { wslFailed: _f, wslRebootPending: _r, wslRebootAt: _at, wslMigratePending: _m, ...rest } = prefs;
         prefs = {
           ...rest,
           ...(next.setRuntimeWsl ? { runtime: 'wsl' as const } : {}),
@@ -985,7 +1075,7 @@ function run(): void {
 
       if (plan.needsAdmin && isUacCancelled(res.code, combined)) {
         log.write(`[app] WSL2 guided setup (${plan.action}) cancelled at UAC prompt\n`);
-        wslPhase = prefs.wslRebootPending ? 'reboot-required' : 'idle';
+        wslPhase = prefs.wslRebootPending && !hasRebootedSince(prefs.wslRebootAt, systemBootAt()) ? 'reboot-required' : 'idle';
         updateTray();
         tellServer();
         return;
@@ -1035,11 +1125,11 @@ function run(): void {
         targetHasDb: wslHasData,
       });
 
-      const { wslFailed: _f, wslRebootPending: _r, wslMigratePending: _m, ...rest } = prefs;
+      const { wslFailed: _f, wslRebootPending: _r, wslRebootAt: _at, wslMigratePending: _m, ...rest } = prefs;
       prefs = {
         ...rest,
         ...(next.setRuntimeWsl ? { runtime: 'wsl' as const } : {}),
-        ...(next.rebootPending ? { wslRebootPending: true as const } : {}),
+        ...(next.rebootPending ? { wslRebootPending: true as const, wslRebootAt: Date.now() } : {}),
         ...(next.migratePending ? { wslMigratePending: true as const } : {}),
       };
       try {
@@ -1090,8 +1180,8 @@ function run(): void {
    * (`afterWslProblem`: tried again, at the next start for a new install that failed for a reason that
    * may pass): in a dialog when the user chose WSL2 in the menu, else in a notification; once per run each.
    */
-  async function tellWslProblem(problem: WslProblem, detail: string): Promise<void> {
-    if (isPendingRebootProblem(problem, detail)) {
+  async function tellWslProblem(problem: WslProblem, detail: string, keepRebootNotice = false): Promise<void> {
+    if (keepRebootNotice) {
       const msg = prefs.wslMigratePending ? `${t.wslRebootDetail} ${t.wslRebootMigrateNote}` : t.wslRebootDetail;
       notify(t.wslRebootTitle, msg);
       return;
@@ -1180,7 +1270,7 @@ function run(): void {
         updateTray();
         return;
       }
-      const { wslMigratePending: _m, wslRebootPending: _r, ...rest } = prefs;
+      const { wslMigratePending: _m, wslRebootPending: _r, wslRebootAt: _at, ...rest } = prefs;
       prefs = { ...rest, runtime: 'native' };
       try {
         savePrefs(prefsFile, prefs);
@@ -1222,7 +1312,7 @@ function run(): void {
       await runWslGuidedSetup({ migrateData, fromChat: false });
       return;
     }
-    const { wslFailed: _f, wslRebootPending: _r, wslMigratePending: _m, ...rest } = prefs;
+    const { wslFailed: _f, wslRebootPending: _r, wslRebootAt: _at, wslMigratePending: _m, ...rest } = prefs;
     prefs = {
       ...rest,
       runtime: 'wsl',
@@ -1871,7 +1961,7 @@ function run(): void {
   function statusLabel(state: ServerState): string {
     if (wslPhase === 'elevating') return t.wslElevating;
     if (wslPhase === 'migrating') return t.wslMigrating;
-    if (wslPreparing) return t.wslPreparing;
+    if (wslPreparing || wslPhase === 'preparing') return t.wslPreparing;
     if (starting || state.kind === 'starting') return t.starting;
     if (state.kind === 'running') {
       if (runtime === 'wsl') return t.runningInWsl(state.url);

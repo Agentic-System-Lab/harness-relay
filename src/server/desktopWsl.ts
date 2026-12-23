@@ -30,23 +30,21 @@ export class DesktopWsl {
   setup(migrateData: boolean): WslSetupRequestOutcome {
     if (!this.parent || !this.last) return 'unavailable';
     if (this.last.runtime === 'wsl') return 'already-wsl';
-    if (
-      this.last.phase === 'elevating' ||
-      this.last.phase === 'preparing' ||
-      this.last.phase === 'migrating' ||
-      this.last.phase === 'reboot-required'
-    ) {
+    if (this.last.phase === 'elevating' || this.last.phase === 'preparing' || this.last.phase === 'migrating') {
       return 'busy';
     }
-    if (!this.last.action) return 'no-action';
-    const nextPhase = this.last.action === 'switch' ? 'preparing' : 'elevating';
-    const { error: _prevErr, ...rest } = this.last;
+    const retryingReboot = this.last.phase === 'reboot-required';
+    if (!retryingReboot && !this.last.action) return 'no-action';
+    const nextPhase = retryingReboot || this.last.action === 'switch' ? 'preparing' : 'elevating';
+    const queueMigrate =
+      (Boolean(migrateData) || (retryingReboot && Boolean(this.last.migratePending))) && this.last.hasNativeData && !this.last.hasWslData;
+    const { error: _prevErr, autoApplyPending: _prevAuto, migratePending: _prevMig, ...rest } = this.last;
     this.last = {
       ...rest,
       phase: nextPhase,
-      ...(Boolean(migrateData) && this.last.hasNativeData && !this.last.hasWslData ? { migratePending: true } : {}),
+      ...(queueMigrate ? { migratePending: true } : {}),
     };
-    this.parent.send({ type: 'wsl-setup', migrateData: Boolean(migrateData) });
+    this.parent.send({ type: 'wsl-setup', migrateData: queueMigrate });
     return 'started';
   }
 }

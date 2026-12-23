@@ -43,9 +43,15 @@ export interface DesktopPrefs {
   wslMigratePending?: true;
   /**
    * Windows: `wsl --install --no-distribution` finished and requires restarting Windows; cleared once
-   * WSL2 starts or the user switches back to native Windows.
+   * WSL2 starts, a post-reboot attempt reports a real failure, or the user switches back to native Windows.
    */
   wslRebootPending?: true;
+  /**
+   * Windows: wall-clock timestamp (ms) when `wslRebootPending` was set. Compared against `systemBootAt()`
+   * so failures after an actual Windows restart (e.g. firmware virtualization disabled) clear the
+   * reboot prompt and surface the real error instead of looping forever.
+   */
+  wslRebootAt?: number;
 }
 
 export const DEFAULT_PREFS: DesktopPrefs = { keepAwake: false, port: DEFAULT_PORT };
@@ -83,6 +89,9 @@ export function parsePrefs(text: string | undefined): DesktopPrefs {
       : {}),
     ...(raw.wslMigratePending === true ? { wslMigratePending: true as const } : {}),
     ...(raw.wslRebootPending === true ? { wslRebootPending: true as const } : {}),
+    ...(raw.wslRebootPending === true && typeof raw.wslRebootAt === 'number' && Number.isFinite(raw.wslRebootAt) && raw.wslRebootAt > 0
+      ? { wslRebootAt: Math.floor(raw.wslRebootAt) }
+      : {}),
   };
 }
 

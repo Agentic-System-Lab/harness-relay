@@ -97,7 +97,7 @@ export function SandboxSetupDialog({ view, onView, onAnswered, onClose }: Props)
                   {d.later}
                 </button>
                 {canAct && (
-                  <button type="button" className="primary" onClick={() => void install()}>
+                  <button type="button" className={wslMode ? 'primary sandbox-wsl-action' : 'primary'} onClick={() => void install()}>
                     {primaryLabel}
                   </button>
                 )}

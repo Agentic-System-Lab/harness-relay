@@ -11,6 +11,7 @@ import {
   writeAsked,
   wslActionable,
   wslCanMigrate,
+  wslCanRetryReboot,
   wslRunning,
 } from '../src/web/sandboxSetup';
 
@@ -79,8 +80,13 @@ describe('the sandboxes’ setup on the page', () => {
       expect(askOnNewChat(busy, false)).toBe(false);
     }
 
-    // Waiting for reboot or already in WSL2 or virtualization disabled: not actionable.
-    expect(wslActionable({ ...view, wsl: { ...baseWsl, phase: 'reboot-required' } })).toBe(false);
+    // Waiting for reboot: New chat does not nag (`wslActionable` false), while Settings offers manual check/retry (`wslCanRetryReboot` true).
+    const rebootView = { ...view, wsl: { ...baseWsl, phase: 'reboot-required' as const, autoApplyPending: true } };
+    expect(wslActionable(rebootView)).toBe(false);
+    expect(askOnNewChat(rebootView, false)).toBe(false);
+    expect(wslCanRetryReboot(rebootView)).toBe(true);
+    expect(wslCanRetryReboot(view)).toBe(false);
+    expect(wslCanRetryReboot({ ...view, wsl: { ...baseWsl, runtime: 'wsl', phase: 'reboot-required' } })).toBe(false);
     expect(wslActionable({ ...view, wsl: { ...baseWsl, runtime: 'wsl', action: undefined } })).toBe(false);
     expect(wslActionable({ ...view, wsl: { ...baseWsl, problem: 'virtualization', action: undefined } })).toBe(false);
 
@@ -123,8 +129,41 @@ describe('the sandboxes’ setup on the page', () => {
     expect(coord.setup(false)).toBe('started');
     expect(coord.status()?.phase).toBe('preparing');
 
-    push({ ...ready, phase: 'reboot-required', autoApplyPending: true });
-    expect(coord.setup(false)).toBe('busy');
+    // Retrying from reboot-required is allowed even when `action` is absent (e.g. virtualization seen before reboot),
+    // transitions optimistically to `preparing`, clears `autoApplyPending`, and preserves queued `migratePending`.
+    push({
+      ...ready,
+      problem: 'virtualization',
+      action: undefined,
+      phase: 'reboot-required',
+      autoApplyPending: true,
+      migratePending: true,
+    });
+    expect(coord.setup(false)).toBe('started');
+    expect(coord.status()?.phase).toBe('preparing');
+    expect(coord.status()?.autoApplyPending).toBeUndefined();
+    expect(coord.status()?.migratePending).toBe(true);
+    expect(sent.at(-1)).toEqual({ type: 'wsl-setup', migrateData: true });
+
+    push({ ...ready, phase: 'reboot-required', autoApplyPending: true, migratePending: undefined });
+    expect(coord.setup(false)).toBe('started');
+    expect(coord.status()?.phase).toBe('preparing');
+    expect(coord.status()?.migratePending).toBeUndefined();
+    expect(sent.at(-1)).toEqual({ type: 'wsl-setup', migrateData: false });
+
+    // Retrying from reboot-required when WSL2 already has data never queues migration.
+    push({ ...ready, hasWslData: true, phase: 'reboot-required', autoApplyPending: true, migratePending: true });
+    expect(coord.setup(true)).toBe('started');
+    expect(coord.status()?.phase).toBe('preparing');
+    expect(coord.status()?.migratePending).toBeUndefined();
+    expect(sent.at(-1)).toEqual({ type: 'wsl-setup', migrateData: false });
+
+    // Outside reboot-required, setup(false) strips any stale migratePending flag.
+    push({ ...ready, phase: 'idle', migratePending: true });
+    expect(coord.setup(false)).toBe('started');
+    expect(coord.status()?.phase).toBe('elevating');
+    expect(coord.status()?.migratePending).toBeUndefined();
+    expect(sent.at(-1)).toEqual({ type: 'wsl-setup', migrateData: false });
 
     push({ ...ready, phase: 'elevating' });
     expect(coord.setup(false)).toBe('busy');
