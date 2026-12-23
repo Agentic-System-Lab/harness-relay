@@ -1370,7 +1370,7 @@ const planMemberSchema = (providers: readonly Provider[]) =>
   });
 
 /** The team design (`buildPlannerPrompt()`, `decidePlan()`): one object for every choice, the others' fields null. */
-export function planSchema(providers?: readonly Provider[]): OutputSchema {
+function buildPlanSchema(providers: readonly Provider[]): OutputSchema {
   return strictObject({
     choice: { type: 'string', enum: ['keep', 'template', 'adapted', 'custom'] },
     templateId: orNull('string', 'For "template": the template\'s id'),
@@ -1381,7 +1381,7 @@ export function planSchema(providers?: readonly Provider[]): OutputSchema {
     rounds: orNull('integer', '1-5'),
     maxHops: orNull('integer', '1-30'),
     agents: {
-      anyOf: [{ type: 'array', items: planMemberSchema(providerEnum(providers)) }, { type: 'null' }],
+      anyOf: [{ type: 'array', items: planMemberSchema(providers) }, { type: 'null' }],
       description: 'For "adapted" and "custom": the whole team',
     },
     skills: {
@@ -1423,10 +1423,15 @@ export function planSchema(providers?: readonly Provider[]): OutputSchema {
   });
 }
 
-export const PLAN_SCHEMA: OutputSchema = planSchema();
+export const PLAN_SCHEMA: OutputSchema = buildPlanSchema(PROVIDERS);
+
+export function planSchema(providers?: readonly Provider[]): OutputSchema {
+  const all = providerEnum(providers);
+  return all.length === PROVIDERS.length ? PLAN_SCHEMA : buildPlanSchema(all);
+}
 
 /** The changed team (`buildRevisePrompt()`, `decideRevision()`): null for what a member keeps. */
-export function revisionSchema(providers?: readonly Provider[]): OutputSchema {
+function buildRevisionSchema(providers: readonly Provider[]): OutputSchema {
   return strictObject({
     mode: MODE_SCHEMA,
     rounds: { type: 'integer', description: '1-5' },
@@ -1436,7 +1441,7 @@ export function revisionSchema(providers?: readonly Provider[]): OutputSchema {
       description: 'Every member, in speaking order',
       items: strictObject({
         name: { type: 'string' },
-        provider: { type: 'string', enum: providerEnum(providers) },
+        provider: { type: 'string', enum: [...providers] },
         role: orNull('string', 'Only for a new member or a role you rewrite; null keeps it'),
         model: orNull('string', 'null keeps what it has; "" for its coding agent\'s default'),
         effort: orNull('string', 'null keeps what it has; "" for its coding agent\'s default'),
@@ -1451,7 +1456,12 @@ export function revisionSchema(providers?: readonly Provider[]): OutputSchema {
   });
 }
 
-export const REVISION_SCHEMA: OutputSchema = revisionSchema();
+export const REVISION_SCHEMA: OutputSchema = buildRevisionSchema(PROVIDERS);
+
+export function revisionSchema(providers?: readonly Provider[]): OutputSchema {
+  const all = providerEnum(providers);
+  return all.length === PROVIDERS.length ? REVISION_SCHEMA : buildRevisionSchema(all);
+}
 
 /** `v` with its null properties left out, all the way down (and null items of arrays). */
 export function withoutNulls(v: unknown): unknown {
