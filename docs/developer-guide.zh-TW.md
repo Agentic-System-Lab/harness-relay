@@ -321,6 +321,7 @@ src/
     stopMarks.ts           瀏覽器依對話記下使用者按的停止，按下送出之後才按了停止的訊息就不送出（它的檔案還在讀、請求還在做）
     meetingCapture.ts meetingCutter.ts meetingManager.ts meetingSetup.ts   會議筆記：錄下麥克風與電腦的聲音（MeetingCaptureSession）、在停頓處切段送去轉錄（PauseCutter）、跨對話錄音中的會議（meetingManager），以及何時預熱語音引擎
     notebook.ts            讀取 Jupyter notebook 來預覽：儲存格與輸出，圖片只用 notebook 自己的
+    delimited.ts           純函式 RFC 4180 CSV／TSV 解析器（含 Unix TSV 退回與截斷末列捨棄）及「檔案」面板檢視模式邏輯（已於 bend/features.bend 證明）
     briefFormat.ts         `ProjectBriefDialog` 友善排版工具列（`applyBriefFormat`）與依專案階段決定儲存後接續動作（`briefSaveAction`）的純函式邏輯
     projectMessages.ts     看板的訊息：列、日期、寄件與收件對象，以及搜尋（messageRows、searchMessages）
     questionUsage.ts       問題用量明細的邏輯：一個問題已完成的階段，以及它們的 token 與費用各列
@@ -370,9 +371,9 @@ src/
                            CreationPage（新對話、新自動任務與新專案的卡片，按鈕固定在底部）、CreationOptions（它們的更多設定：團隊的選項與檢查）、TaskInput（第一個問題、專案目標或自動任務的訊息）、TemplateLibrary（設定 → 團隊的內建與自訂團隊範本）、
                            Flow（三步驟建立流程共用的部分）、SkillMenu（文字框的 / 技能選單，邏輯在 src/web/skills.ts）、AccountPicker（成員用它的 CLI 哪個帳號執行）、RoleText（角色說明，超過幾行就收合）、
                            BranchDialog（從一則回覆開新對話）、QueueTray（等團隊處理的訊息，以及為什麼在等）、QuestionUsage（問題用量明細：一個問題的各階段、token 與費用）、MessageFiles（等著隨訊息送出的檔案與資料夾）、
-                           CodeView（有行號、上色的文字，長行換行）、TextContent（文字檔：Markdown 會渲染，其他當程式碼）、NotebookPreview（Jupyter notebook）、useStackedTables（比檔案瀏覽還寬的 Markdown 表格改成一列一張卡片）、LocalMedia（這台電腦上的圖片、影片或音訊，經 /media 提供）、MathTex（KaTeX 公式）、Mermaid（mermaid 區塊，畫成圖片，支援下載與展開至側邊面板）、SvgBlock（獨立 svg 區塊，以無腳本圖片顯示，支援程式碼檢視、下載與展開至側邊面板）、
+                           CodeView（有行號、上色的文字，長行換行）、TextContent（文字檔：Markdown 會渲染，其他當程式碼）、NotebookPreview（Jupyter notebook）、DelimitedPreview（CSV／TSV 表格預覽，支援分批載入與卡片堆疊）、useStackedTables（比檔案瀏覽還寬的 Markdown 與 CSV／TSV 表格改成一列一張卡片）、LocalMedia（這台電腦上的圖片、影片或音訊，經 /media 提供）、MathTex（KaTeX 公式）、Mermaid（mermaid 區塊，畫成圖片，支援下載與展開至側邊面板）、SvgBlock（獨立 svg 區塊，以無腳本圖片顯示，支援程式碼檢視、下載與展開至側邊面板）、
                            RelayUi、RelayUiChart（互動式回覆的 relay-ui 卡片與圖表）、HtmlWidget（在沙箱 iframe 裡的 relay-html 畫布，以及統一的互動畫面與圖表側邊面板：預覽／程式碼切換、版本歷史、多項切換、響應式寬度與縮放、重新載入、下載、全螢幕與執行錯誤回報）、GenerativeUiSettings（設定 → 工具 → 工具庫 → 互動式回覆）、
-                           AppPreview（對話旁的 app 預覽）、PreviewTerminal（容器預覽的終端機）、PreviewDockerDialog（為容器預覽安裝 Docker）、GitInstallDialog（需要 Git，以及安裝它）、
+                           AppPreview（對話或專案頁旁的 app 預覽）、PreviewTerminal（容器預覽的終端機）、PreviewDockerDialog（為容器預覽安裝 Docker）、GitInstallDialog（需要 Git，以及安裝它）、
                            ConnectorsSettings（設定 → 工具 → 郵件與行事曆帳號）、ICloudCalendar（iCloud 行事曆的表單）、GithubConnectionRow、GoogleProjectConnection（常用 App 裡的 GitHub 與 Google 列）、PhoneLink（在其他裝置打開，附手機的狀態）、
                            MeetingPanel（對話旁的會議筆記：即時逐字稿、隨手筆記與錄音）、MeetingCard（對話裡的會議卡片）、GlobalMeetingStrip（在別的對話錄音中的會議）、
                            ProjectMessages（看板的訊息、篩選與搜尋）、PendingProjectMessages（看板的待我處理）、ProjectSectionNav（專案頁的區段捷徑）、PlanThreadEditor（在方框裡修改 lead 規劃中的一個對話）、AdjustmentItemEditor（原地修改一項專案調整建議的 add／purpose／message 內容）、ProjectBriefDialog（預設以排版預覽檢視需求釐清整理出的目標與需求規格，並支援預覽／編輯切換與友善排版工具列，另附專案頁唯讀檢視用的 ProjectBriefViewerDialog）、
@@ -846,6 +847,7 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `POST /api/conversations/:id/preview/:previewId/tab` | → `{ url }`。只可使用一次、在自己的分頁開啟預覽網頁的網址，只給啟動預覽的瀏覽器（其他瀏覽器 403），一分鐘內有效；最多八個等待（429）。 |
 | `POST /api/conversations/:id/preview/:previewId/run` | `{ command? }` → `{ ok: true }`。再執行一次主服務：用它自己的指令，或給定的指令列（像 shell 那樣切開，但不經過 shell；最多 4096 字元、一行）。啟動中或失敗後回傳 409。 |
 | `POST /api/conversations/:id/preview/:previewId/console` | `{ message }` → `{ ok: true }`。在這個對話與瀏覽器擁有的執行中預覽上記錄一筆 iframe 執行期／console 錯誤（截短、環形緩衝），供 `preview_observe` 唯讀查看。 |
+| `POST /api/groups/:id/preview/target` · `POST /api/groups/:id/preview` · `DELETE /api/groups/:id/preview/:previewId` · `GET`/`POST …/terminal` · `POST …/tab` · `POST …/run` · `POST …/console` | 專案看板的「檔案」面板使用的對應預覽端點（`projectPreviewRequestAllowed()`）：僅限該專案自己的根資料夾（`root` 省略或為 `'cwd'`；帶 `messageId` 或成員 worktree 回傳 400、專案無資料夾回傳 404、一般群組回傳 409），擁有者鍵為 `project:<groupId>`（與對話的 `preview_observe` 隔離），且在專案改回一般群組或刪除群組時自動停止並撤銷憑證。 |
 | `GET /api/publish` | → `PublishSettingsView`：設定 → 進階 → 發布到雲端：遮蔽後的 Render 與 Neon 金鑰、Render 的工作區與選定的那個、區域、Neon 的組織與選定的那個、能否保存金鑰，以及已發布的應用程式。 |
 | `PUT /api/publish/render` · `PUT /api/publish/neon` | `{ apiKey }` → `PublishSettingsView`。存進憑證儲存區前先檢查金鑰（Render 的 `GET /owners`、Neon 的 `GET /users/me/organizations`）；只有一個工作區或組織時直接選定。金鑰被拒為 400，沒有憑證儲存區為 503。 |
 | `PATCH /api/publish/render` · `PATCH /api/publish/neon` | `{ ownerId?, region? }` 或 `{ orgId? }` → `PublishSettingsView`：金鑰能用的工作區或組織之一、`RENDER_REGIONS` 之一。 |
@@ -1196,9 +1198,9 @@ Harness Relay 在 `bend/` 用 Bend 2 建模十四個範圍：權限（包括誰�
 
 - 權限等級、「替我核准」規則、`allowRules`、沙箱強制條件、受保護資料夾（執行讀得到哪些登入資料夾：`run_may_read_sign_in_folder`）或 worktree 隔離（`bend/permissions.bend`、`bend/projects.bend`）。
 - 每個 agent CLI 帳號的執行拿到伺服器環境變數的哪些、Claude Code 回合連到哪個模型供應商、Copilot 的 BYOK 端點環境變數隔離、npm CLI 安裝程式的腳本白名單與環境變數清除，以及端點上下文長度提示（`bend/security.bend` 的 `account_env_keeps`、`endpoint_turn_switch`、`copilot_endpoint_keeps_inherited`、`npm_install_script_policy`、`installer_env_keeps`、`endpoint_context_warning_shown`）；CLI 版本守不住的成員上限（`bend/features.bend` 的 `copilot_turn_starts`）。
-- HTTP 登入／Host／Origin／JSON／`BROWSER_LOADS` 閘門、推播／OAuth／webhook 驗證、固定指令釘選與密鑰、密鑰掃描與遮蔽，或路徑／`.git`／符號連結隔離（`bend/security.bend`、`bend/projects.bend`）。
+- HTTP 登入／Host／Origin／JSON／`BROWSER_LOADS` 閘門、推播／OAuth／webhook 驗證、固定指令釘選與密鑰、密鑰掃描與遮蔽、專案看板預覽範圍與預覽橋接閘門（`project_preview_allowed`、`preview_accepts_select_message`、`preview_shows_problems_bar`、`preview_shows_edit_tab`），或路徑／`.git`／符號連結隔離（`bend/security.bend`、`bend/projects.bend`）。
 - Harness Relay 自行產生的訊息來源（`scheduled`、`job`、`autoFix`、`taskWake`、`suggested`）、`byUser`／`userMessages` 規則，或連續喚醒／重試／自動修復上限（`bend/permissions.bend`、`bend/projects.bend`、`bend/orchestrator.bend`、`bend/automations.bend`）。
-- 多實體狀態機、專案的加入方式與 `confirmTask` 移動界線、lead 自動分類與重新整理的限制、使用者與 agent 的擁有權不變量（`task_purpose`、卡片 `notes`、長期記憶筆記）、原子還原與先驗證再產生副作用的保證、回合排程／引導／佇列／暫停／`<steps>`／`[PASS]` 規則、團隊檢查狀態與設定閘門、推薦情境工具包與內嵌技能編輯閘門（`bend/features.bend` 的 `rec_*`），或通知／發布轉換規則（`bend/projects.bend`、`bend/orchestrator.bend`、`bend/checks.bend`、`bend/features.bend`）。
+- 多實體狀態機、專案的加入方式與 `confirmTask` 移動界線、lead 自動分類與重新整理的限制、使用者與 agent 的擁有權不變量（`task_purpose`、卡片 `notes`、長期記憶筆記）、原子還原與先驗證再產生副作用的保證、回合排程／引導／佇列／暫停／`<steps>`／`[PASS]` 規則、團隊檢查狀態與設定閘門、推薦情境工具包與內嵌技能編輯閘門（`bend/features.bend` 的 `rec_*`）、CSV／TSV 檔案預覽檢視模式／截斷／複製不變量（`bend/features.bend` 的 `delimited_*`），或通知／發布轉換規則（`bend/projects.bend`、`bend/orchestrator.bend`、`bend/checks.bend`、`bend/features.bend`）。
 - 持久執行：執行紀錄的狀態或階段、重新啟動中斷的執行的恢復、下一次執行開始時還沒結束的執行變成怎樣、計時器何時觸發或再被取走、成員的一輪何時因用量上限延後與何時再輪、暫停提醒、回合的看門狗、訊號的重試，或全新 session 的歷史縮短（`bend/durable.bend`）。
 - 階層式軟預算與登入失效主動提醒：各層級阻擋、Claude `--max-budget-usd` 剩餘預算與重試收緊、`auth` 失敗不盲目重試、帳號故障轉移優先、去重冷卻與恢復清除（`bend/budget_auth.bend`）。
 - 本機受管 Ollama 安裝／移除與快速連線閘門（`bend/ollama.bend`）、模型層級角色指引解析優先序、`extend`/`replace` 組合、私人端點託管家族隔離與唯讀優先序（`bend/role_guides.bend`）、外部工具安裝／更新／回滾／啟動恢復、最低版本擋關與原子可攜壓縮檔發佈不變量（`bend/install_lifecycle.bend`），以及 Windows WSL2 引導設定、UAC 提權邊界、重開機自動套用狀態轉換、重開機後失敗處理與原生資料遷移安全閘門（`bend/wsl_setup.bend`）。
@@ -1536,6 +1538,7 @@ npx vitest test/store.test.ts
 - `test/highlight-web.test.ts`：檔案瀏覽的程式碼（`src/web/highlight.ts`，`codeLinesHtml()`）：每一行一個附行號的 span、Windows 的行尾算一個行尾而單獨的歸位字元留在該行、highlight.js 的 class、用別名指定語言、沒有的語言以純文字顯示、跨行的 span 在每行結尾關上並在下一行重新打開、最後的換行不另成一行、頁面上的文字就是檔案的文字、文字會跳脫，讓檔案無法在頁面裡放入標記，以及從樹狀結構只保留 span 與它的 class。
 - `test/chunks-web.test.ts`：載入不了的頁面部分（`src/web/chunks.ts`）：頁面為它重新載入一次，之後一分鐘內不再重載；分頁無法記下時、或時間不可靠時也不重載；頁面重新載入時那部分會等著，否則以保留原因的 `PartLoadError` 失敗。
 - `test/notebook-web.test.ts`：讀取筆記本的儲存格、已儲存的輸出、各格的圖片附件與經過 URL 編碼的檔名，並檢查內容不完整或格式不支援時回到原始內容。
+- `test/delimited-web.test.ts`：RFC 4180 CSV／TSV 解析（BOM、CRLF／LF／CR、引號內逗號／換行／跳脫引號、僅標題列與不等長列、Unix TSV 純文字退回、損毀 CSV 回退、超過 512 KB 截斷捨棄不完整末列、512 KB 線性時間效能）以及檢視模式與預覽／原始內容切換決策。
 - `test/files-web.test.ts`：檔案瀏覽的路徑導覽列、篩選、程式語言與行數，以及面板只有一欄時，哪些預覽整頁一起捲動（`previewReadsAsPage()`：文字、筆記本、PDF 與無法顯示的檔案會，編輯器、圖片、影片與音檔不會），以及檔案的**複製內容**複製什麼（`copyableText()`：伺服器標上 `whole` 的文字檔，照原樣、保留 CRLF，也包括面板不能編輯的檔案；圖片、影片、音檔、無法顯示的檔案、空檔案、只載入開頭的檔案、沒有標上 `whole` 的文字（不是 UTF-8、含 NUL）、PDF、重新載入失敗後與編輯中都沒有），以及它放在哪裡（`copyPlace()`：這一行放得下名稱就寫出名稱，只放得下圖示就只留圖示，否則收進 ⋯；比到小數點以下的像素，不留餘裕）。也測試把資料夾下載成 ZIP 檔時的選擇：全部、只包沒被 git 忽略的檔案，或太大。以及從回覆自己記下的變更得知團隊裡誰改了每個檔案（`fileTouches()`、`touchInside()`）：最後一回合的成員與它結束的時間，之後刪掉的檔案不列，用回覆自己的名稱與 CLI，repository 裡的資料夾，Windows 的路徑不分大小寫，worktree 的修改只算在它裡面。
 - `test/fileEdit-web.test.ts`：頁面中「檔案」面板的編輯與上傳（`src/web/fileEdit.ts`）：何時提供編輯（可寫入的根目錄、帶版本的完整文字檔）、文字框的 LF 換行與怎樣算是有修改、Ctrl+S 或 ⌘S、選取或拖放檔案與資料夾會送出哪些（`uploadPlan`、`pickedFromFolderUpload`、`readDroppedUploads`：個別檔案、巢狀資料夾檔案、空資料夾、略過內層 `.git`、取代列表中的檔案，以及被拒絕的不合法名稱、層數過深、太大、重複／路徑衝突、檔名與資料夾衝突、超過上限），以及新檔案的名稱。
 - `test/lead-card.test.ts`：首席成員卡片的草稿（`src/web/leadCard.ts`），由它唯一的儲存一起儲存：每個部分的草稿只留下和已儲存不同的部分，改回已儲存的值就從草稿拿掉，改別的地方則其餘照舊；首席成員自己的代理設定（`leadNativeFor`、`sameLeadNative`、`resolveLeadNative`、`validateLead`、`SettingsStore.leadRunNative()` 對上 `runNative()`、`initialLeadNative`、`toggleLeadNative`、`leadNativeCounts`、`leadConfigurable`、送 `null` 清除的 `leadUpdate()`、保留每個 CLI 草稿的 `switchLeadNative()`）、每種 `LeadRunKind` 的設定（首席成員自己勾選的 workflow 只在 doctor 那一輪開啟），以及內建技能代表首席成員執行時用的 id，`validateAgents()` 絕不給成員；全新安裝時自動選的首席成員（`SettingsStore.adoptFirstLead()`，經由 `ProviderService.statusAll()`，以替身代表這台電腦），絕不選唯讀執行在這裡會被拒絕的成員（`belowFullAccessRefusal()`：原生 Windows 上的每個開源 agent、Linux 上的 OpenCode、macOS 上沒打開終端機開關的 OpenHands，以及 Harness Relay 自己的沙箱無法啟動或檢查失敗時的任何開源 agent；前面都沒拒絕時才詢問沙箱），而是下一個就緒的；選定首席成員之後就不再詢問。

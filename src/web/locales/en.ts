@@ -5511,6 +5511,11 @@ export const en: Messages = {
     notebookUnreadable: 'Could not preview this notebook. Showing its source.',
     notebookImage: 'Cell output image',
     unsupportedOutput: 'Open Source to see this output format.',
+    tableShape: (rows, cols, truncated = false) =>
+      `${rows.toLocaleString('en')}${truncated ? '+' : ''} ${rows === 1 && !truncated ? 'row' : 'rows'} · ${cols.toLocaleString('en')} ${cols === 1 ? 'column' : 'columns'}`,
+    moreRows: (n) => (n === 1 ? 'Show 1 more row' : `Show ${n} more rows`),
+    tableColumn: (n) => `Column ${n}`,
+    tableUnreadable: 'Could not preview this table. Showing its source.',
     truncatedText: (size) => `Large file: only the first ${size} are shown.`,
     rendered: 'Preview',
     source: 'Source',

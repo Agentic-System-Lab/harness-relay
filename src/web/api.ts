@@ -223,9 +223,11 @@ export class ApiError extends Error {
 /** The id the Files panel shows a project's folder under, on its board: its reads go to the project's routes. */
 export const projectFilesId = (groupId: string): string => `project:${groupId}`;
 
-/** Where the Files panel's reads go: a conversation's, or (`projectFilesId()`) a project's board's. */
+/** Where the Files and App Preview routes go: a conversation's, or (`projectFilesId()`) a project's board's. */
 function filesBase(id: string): string {
-  return id.startsWith('project:') ? `/api/groups/${encodeURIComponent(id.slice('project:'.length))}` : `/api/conversations/${id}`;
+  return id.startsWith('project:')
+    ? `/api/groups/${encodeURIComponent(id.slice('project:'.length))}`
+    : `/api/conversations/${encodeURIComponent(id)}`;
 }
 
 export async function orCreateCwd<T>(call: (createCwd: boolean) => Promise<T>, ask: (missing: string) => boolean): Promise<T> {
@@ -1155,12 +1157,7 @@ export const api = {
     request<{ path: string; skills: SkillCandidate[] }>('GET', `/api/tools/skills/scan?path=${encodeURIComponent(path)}`),
 
   appPreviewTarget: (id: string, target: AppPreviewRequest, signal?: AbortSignal) =>
-    request<{ folder: string; mode: AppPreviewRequest['mode']; entry: string }>(
-      'POST',
-      `/api/conversations/${encodeURIComponent(id)}/preview/target`,
-      target,
-      signal,
-    ),
+    request<{ folder: string; mode: AppPreviewRequest['mode']; entry: string }>('POST', `${filesBase(id)}/preview/target`, target, signal),
   /** The app a finished turn made, from the files it added or changed (404: none that runs). */
   appPreviewChanged: (id: string, messageId: string, signal?: AbortSignal) =>
     request<{ folder: string; mode: AppPreviewRequest['mode']; entry: string; shown: string }>(
@@ -1171,15 +1168,15 @@ export const api = {
     ),
   /** A single-use address that opens a running preview's page in a tab of its own. */
   appPreviewTab: (id: string, session: string) =>
-    request<{ url: string }>('POST', `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/tab`, {}),
+    request<{ url: string }>('POST', `${filesBase(id)}/preview/${encodeURIComponent(session)}/tab`, {}),
   startAppPreview: (id: string, target: AppPreviewRequest, signal: AbortSignal) =>
-    request<AppPreviewSession>('POST', `/api/conversations/${encodeURIComponent(id)}/preview`, target, signal),
+    request<AppPreviewSession>('POST', `${filesBase(id)}/preview`, target, signal),
   /**
    * A container preview's terminal, as the server streams it (SSE). Read with fetch, not EventSource,
    * so that the key goes in its header like every other request's.
    */
   appPreviewTerminal: async (id: string, session: string, signal: AbortSignal): Promise<Response> => {
-    const res = await fetch(`/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/terminal`, {
+    const res = await fetch(`${filesBase(id)}/preview/${encodeURIComponent(session)}/terminal`, {
       headers: headers(false, readKey()),
       signal,
     });
@@ -1191,17 +1188,13 @@ export const api = {
   },
   /** Keystrokes for a container preview's terminal, or its new size. */
   appPreviewTerminalSend: (id: string, session: string, body: { input?: string; cols?: number; rows?: number }) =>
-    request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/terminal`, body),
+    request<{ ok: true }>('POST', `${filesBase(id)}/preview/${encodeURIComponent(session)}/terminal`, body),
   /** Runs a container preview's app again: with its own command, or with the command line given. */
   appPreviewRun: (id: string, session: string, command?: string) =>
-    request<{ ok: true }>(
-      'POST',
-      `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/run`,
-      command === undefined ? {} : { command },
-    ),
+    request<{ ok: true }>('POST', `${filesBase(id)}/preview/${encodeURIComponent(session)}/run`, command === undefined ? {} : { command }),
   /** Reports a preview iframe runtime/console error so read-only agent preview observation can inspect it. */
   appPreviewConsoleError: (id: string, session: string, message: string) =>
-    request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/console`, {
+    request<{ ok: true }>('POST', `${filesBase(id)}/preview/${encodeURIComponent(session)}/console`, {
       message,
     }),
   /** What publishing a running preview would do (Render, Neon), for the dialog. */
@@ -1224,13 +1217,7 @@ export const api = {
       `/api/publish/apps/${encodeURIComponent(appId)}${forget ? '?forget=1' : database ? '?database=1' : ''}`,
     ),
   stopAppPreview: (id: string, session: string) =>
-    request<{ ok: true }>(
-      'DELETE',
-      `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}`,
-      undefined,
-      undefined,
-      { keepalive: true },
-    ),
+    request<{ ok: true }>('DELETE', `${filesBase(id)}/preview/${encodeURIComponent(session)}`, undefined, undefined, { keepalive: true }),
 
   // Files of a conversation's working directory (root: 'cwd' or an agent id)
   listFiles: (id: string, root: string, path: string) => request<FileListing>('GET', `${filesBase(id)}/files?${fileQuery(root, path)}`),

@@ -16,6 +16,7 @@ import {
   type TaskThread,
 } from '../../shared/types';
 import { api, projectFilesId } from '../api';
+import { PREVIEW_WIDTH_KEY, storedPreviewWidth, type PreviewSelection } from '../appPreview';
 import { navigate } from '../App';
 import { BudgetBadge } from './BudgetFields';
 import { checkBudgetScope, emptyBudgetUsage } from '../../shared/budget';
@@ -77,8 +78,9 @@ import { DependsEditor } from './TaskDepends';
 import { PlanThreadEditor } from './PlanThreadEditor';
 import { dependsGraph, type DependsGraph } from '../../shared/taskDepends';
 
-/** The Files panel, loaded when first opened (as the chat's). */
+/** The Files and App preview panels, loaded when first opened (as the chat's). */
 const FileBrowser = lazyPart(() => import('./FileBrowser').then((m) => m.FileBrowser));
+const AppPreview = lazyPart(() => import('./AppPreview').then((m) => m.AppPreview));
 
 /** How often the board looks again while it is on screen (the sidebar's list is polled as often). */
 const POLL_MS = 4000;
@@ -199,8 +201,26 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
   const k = t.taskGroup;
   const [board, setBoard] = useState<Board | null | undefined>(undefined);
   const [error, setError] = useState('');
-  /** The project's Files panel, and the dialog that sets an older project's folder. */
+  /** The project's Files panel, an app preview opened from it, and the dialog that sets an older project's folder. */
   const [files, setFiles] = useState(false);
+  const [appPreview, setAppPreview] = useState<PreviewSelection | null>(null);
+  const [previewWidth, setPreviewWidth] = useState<number | undefined>(() => {
+    try {
+      return storedPreviewWidth(localStorage.getItem(PREVIEW_WIDTH_KEY));
+    } catch {
+      return undefined;
+    }
+  });
+  const resizePreview = useCallback((width: number | undefined, final: boolean) => {
+    setPreviewWidth(width);
+    if (!final) return;
+    try {
+      if (width === undefined) localStorage.removeItem(PREVIEW_WIDTH_KEY);
+      else localStorage.setItem(PREVIEW_WIDTH_KEY, String(width));
+    } catch {
+      /* storage unavailable */
+    }
+  }, []);
   const [viewingBriefId, setViewingBriefId] = useState<string | null>(null);
   const [settingRoot, setSettingRoot] = useState(false);
   const [addingCard, setAddingCard] = useState(false);
@@ -222,8 +242,12 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
     setHighlightedCardId(null);
     setJumpTarget(null);
     setViewingBriefId(null);
+    setAppPreview(null);
     return () => clearTimeout(highlightTimer.current);
   }, [id]);
+  useEffect(() => {
+    if (!board?.root) setAppPreview(null);
+  }, [board?.root]);
   const jumpToCard = useCallback((cardId: string) => {
     setJumpTarget((was) => ({ cardId, seq: (was?.seq ?? 0) + 1 }));
     setHighlightedCardId(cardId);
@@ -414,7 +438,11 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
 
   return (
     <>
-      <div ref={pageRef} className={`page scroll task-page${hasPinnedBanner ? ' has-plan-banner' : ''}`}>
+      <div
+        ref={pageRef}
+        className={`page scroll task-page${hasPinnedBanner ? ' has-plan-banner' : ''}${appPreview && board.root ? ' previewing' : ''}`}
+        style={previewWidth === undefined ? undefined : { ['--preview-width' as string]: `${previewWidth}px` }}
+      >
         {/* The same name as the title, for the eye only (the title is the heading). */}
         <div ref={bandRef} className={`task-band ${band}`} aria-hidden="true">
           <span className="task-band-name">{board.name}</span>
@@ -581,7 +609,14 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
           </header>
           {files && board.root && (
             <Deferred onClose={() => setFiles(false)}>
-              <FileBrowser conv={projectConv(id, board.name, board.root)} onClose={() => setFiles(false)} />
+              <FileBrowser
+                conv={projectConv(id, board.name, board.root)}
+                onClose={() => setFiles(false)}
+                onPreview={(target) => {
+                  setFiles(false);
+                  setAppPreview(target);
+                }}
+              />
             </Deferred>
           )}
           {settingRoot && <ProjectFolderDialog groupId={id} onClose={() => setSettingRoot(false)} onDone={() => void load()} />}
@@ -773,6 +808,17 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
             <MessageComposer threads={board.threads} onSend={(text, to) => act(() => api.sendTaskMessage(id, text, to))} />
           </ProjectMessages>
         </div>
+        {appPreview && board.root && (
+          <Deferred onClose={() => setAppPreview(null)}>
+            <AppPreview
+              key={JSON.stringify(appPreview.request)}
+              convId={projectFilesId(id)}
+              target={appPreview}
+              onResize={resizePreview}
+              onClose={() => setAppPreview(null)}
+            />
+          </Deferred>
+        )}
       </div>
       <ProjectSectionNav id={id} page={pageRef} start={section} />
       {viewingBriefId && (

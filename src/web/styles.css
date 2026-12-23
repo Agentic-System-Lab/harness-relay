@@ -10566,13 +10566,83 @@ mark.side-follow-up-mark.flash {
 }
 
 .preview-markdown,
-.notebook-preview {
+.notebook-preview,
+.table-preview {
   flex: 1;
   min-height: 0;
   overflow: hidden auto;
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 16px 20px;
+}
+
+.table-preview table {
+  border-collapse: collapse;
+  width: 100%;
+  display: table;
+  overflow: visible;
+  font-size: 14px;
+}
+
+.table-preview :is(th, td) {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.table-preview th {
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.table-preview table.stacked,
+.table-preview table.stacked :is(tbody, tr, th, td),
+.table-preview table.stacked thead {
+  display: block;
+}
+
+/* Its header row shows as each cell's name instead, except in a header-only table. */
+.table-preview table.stacked:has(tbody) thead {
+  display: none;
+}
+
+.table-preview table.stacked tr {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 0;
+}
+
+.table-preview table.stacked tr + tr {
+  margin-top: 8px;
+}
+
+.table-preview table.stacked :is(th, td) {
+  border: none;
+  padding: 6px 12px;
+  background: none;
+  overflow-wrap: anywhere;
+}
+
+.table-preview table.stacked [data-label]::before {
+  content: attr(data-label);
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.table-more {
+  margin-top: 16px;
+}
+
+@media (pointer: coarse) {
+  .table-more {
+    min-height: 44px;
+  }
 }
 
 /* In Files nothing scrolls sideways (design language 10.3), where a reply's code block or table would in its own
@@ -10786,6 +10856,7 @@ mark.side-follow-up-mark.flash {
 
   .preview.reads-as-page > .preview-markdown,
   .preview.reads-as-page > .notebook-preview,
+  .preview.reads-as-page > .table-preview,
   .preview.reads-as-page > .pdf-preview {
     flex: none;
     overflow: visible;
@@ -10794,7 +10865,8 @@ mark.side-follow-up-mark.flash {
   /* A document's text runs from edge to edge of the panel, under a line: a frame of its own, there to
      hold what scrolled inside it, would be cut open at the top as the pane scrolls. */
   .preview.reads-as-page > .preview-markdown,
-  .preview.reads-as-page > .notebook-preview {
+  .preview.reads-as-page > .notebook-preview,
+  .preview.reads-as-page > .table-preview {
     border: none;
     border-top: 1px solid var(--border);
     border-radius: 0;
@@ -13423,13 +13495,14 @@ a.share-row-title:focus-visible .inline-link-icon {
 }
 
 /* The preview panel's width: the default one, or the one its divider was dragged to on this
-   browser (--preview-width, see ChatView), always leaving the chat 360 pixels. Percentages are of
-   .main's width, for the chat's margin and the panel (positioned in .main) alike. */
-.chat {
+   browser (--preview-width, see ChatView / TaskBoard), always leaving the main pane 360 pixels. Percentages are of
+   .main's width, for the main pane's margin and the panel (positioned in .main) alike. */
+.chat,
+.task-page {
   --preview-w: min(var(--preview-width, min(43%, 760px)), calc(100% - 360px));
 }
 
-.chat.previewing {
+:is(.chat, .task-page).previewing {
   margin-inline-end: var(--preview-w);
 }
 
@@ -13767,7 +13840,7 @@ a.share-row-title:focus-visible .inline-link-icon {
 }
 
 @media (max-width: 1100px) {
-  .chat.previewing {
+  :is(.chat, .task-page).previewing {
     margin-inline-end: 0;
   }
   .app-preview {

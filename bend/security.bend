@@ -268,6 +268,40 @@ def cline_trust_workspace_allowed(k: ClineExecKind) -> Bool:
     case _:
       False{}
 
+# Project-board app preview gate (`projectPreviewRequestAllowed()` in src/server/previewTarget.ts):
+# `/api/groups/:id/preview*` serves ONLY from the project's own root folder (`root` absent or `'cwd'`),
+# never a chat reply (`messageId`) or an agent worktree, and only when the project has a folder.
+def project_preview_allowed(has_root: Bool, has_message_id: Bool, root_is_cwd: Bool) -> Bool:
+  match has_root:
+    case False{}:
+      False{}
+    case True{}:
+      match has_message_id:
+        case True{}:
+          False{}
+        case False{}:
+          root_is_cwd
+
+# Whether `AppPreview` accepts `relay-preview-select` postMessages (`previewAcceptsSelectMessage()`):
+# never without a chat (`has_chat == False` on a project board) and never unless annotation mode is active.
+def preview_accepts_select_message(has_chat: Bool, annotating: Bool) -> Bool:
+  Bool.and(has_chat, annotating)
+
+# Whether `AppPreview` mounts `.app-preview-problems` (`previewShowsProblemsBar()`):
+# on a project board (`has_chat == False`), only when there are concrete runtime errors (`has_problems`),
+# never an empty container for start failure/notice with no feedback button.
+def preview_shows_problems_bar(has_chat: Bool, has_problems: Bool, has_issues: Bool) -> Bool:
+  match has_problems:
+    case True{}:
+      True{}
+    case False{}:
+      Bool.and(has_chat, has_issues)
+
+# Whether `AppPreview` offers the Edit tab (`previewShowsEditTab()`):
+# never on a read-only project board (`has_chat == False`) and never without a resolved folder.
+def preview_shows_edit_tab(has_chat: Bool, has_folder: Bool) -> Bool:
+  Bool.and(has_chat, has_folder)
+
 # Agent-generated media admission gate (`generatedMediaAllowed()` in `src/server/generatedMedia.ts`),
 # covering raster images, audio, and video.
 # Inline media requires count cap, per-kind size cap, valid magic bytes, allowed MIME (never SVG/HTML/
@@ -298,5 +332,3 @@ def generated_media_allowed(
 # Never auto-embed media returned by read-only inspection tools or Harness Relay's own gateway tools.
 def tool_media_emit_allowed(is_read_only_tool: Bool, is_gateway_tool: Bool) -> Bool:
   Bool.and(Bool.not(is_read_only_tool), Bool.not(is_gateway_tool))
-
-

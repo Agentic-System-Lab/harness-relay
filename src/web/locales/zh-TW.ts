@@ -5403,6 +5403,11 @@ export const zhTW = {
     notebookUnreadable: '無法預覽這份筆記本，以下顯示原始內容。',
     notebookImage: '儲存格輸出的圖片',
     unsupportedOutput: '這個輸出格式無法預覽，可切換到「原始內容」查看。',
+    tableShape: (rows: number, cols: number, truncated = false) =>
+      `${rows.toLocaleString('zh-TW')}${truncated ? '+' : ''} 列 · ${cols.toLocaleString('zh-TW')} 欄`,
+    moreRows: (n: number) => `再顯示 ${n} 列`,
+    tableColumn: (n: number) => `第 ${n} 欄`,
+    tableUnreadable: '無法預覽這份表格，以下顯示原始內容。',
     truncatedText: (size: string) => `檔案較大，只顯示開頭 ${size}。`,
     rendered: '預覽',
     source: '原始內容',

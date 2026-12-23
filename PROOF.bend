@@ -7161,6 +7161,116 @@ def Laws.custom_acp_never_selects_allow_always():
 def Laws.custom_acp_never_selects_reject_always():
   {==}
 
+def Laws.delimited_editing_always_wins(d, tx, em, p, s):
+  {==}
+
+def Laws.delimited_editing_hides_toggle(d, tx, em, p, s):
+  {==}
+
+def Laws.delimited_empty_never_shows_table(d, tx, p, s):
+  match d tx:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.delimited_empty_hides_toggle(d, tx, p, s):
+  match d tx:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.delimited_unreadable_falls_back(s):
+  {==}
+
+def Laws.delimited_unreadable_hides_toggle(s):
+  {==}
+
+def Laws.delimited_valid_defaults_to_table():
+  {==}
+
+def Laws.delimited_valid_switches_to_source():
+  {==}
+
+def Laws.delimited_valid_shows_toggle(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.delimited_truncated_drops_unterminated_row():
+  {==}
+
+def Laws.delimited_terminated_row_always_emitted(tr):
+  {==}
+
+def Laws.delimited_copy_refused_when_truncated(ed, f, tx, em, w):
+  match ed f tx em:
+    case True{} _ _ _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case False{} False{} False{} _:
+      {==}
+    case False{} False{} True{} True{}:
+      {==}
+    case False{} False{} True{} False{}:
+      {==}
+
+def Laws.delimited_copy_allowed_when_whole_text():
+  {==}
+
+def Laws.project_preview_requires_root(m, c):
+  {==}
+
+def Laws.project_preview_refuses_message_id(r, c):
+  match r:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.project_preview_refuses_non_cwd_root(r, m):
+  match r m:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.project_preview_allows_project_cwd():
+  {==}
+
+def Laws.preview_select_refused_without_chat(a):
+  {==}
+
+def Laws.preview_select_refused_when_not_annotating(c):
+  match c:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_problems_bar_hidden_without_chat_and_problems(i):
+  {==}
+
+def Laws.preview_edit_tab_hidden_without_chat(f):
+  {==}
+
+def Laws.preview_edit_tab_requires_folder(c):
+  match c:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
 # --- 17. Native Agent-Generated Media (Image/Audio/Video): Gate & Tool Filter -
 
 def Laws.generated_media_over_count_cap_refused(sz, mag, mime, km, src, p):
@@ -7276,6 +7386,4 @@ def Laws.tool_media_gateway_never_emitted(ro):
       {==}
     case False{}:
       {==}
-
-
 

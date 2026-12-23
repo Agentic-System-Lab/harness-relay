@@ -950,5 +950,110 @@ def rec_can_remove_cli(
             case True{}:
               user_clicked
 
+# --- Delimited (CSV / TSV) file preview state machine (`src/web/delimited.ts`, `src/web/files.ts`) ---
+
+type DelimitedView is Data:
+  ViewTable{}
+  ViewSource{}
+  ViewUnreadable{}
+  ViewEditor{}
+  ViewOther{}
+
+# Which view the Files panel shows for a file (`delimitedViewMode()`).
+def delimited_view_mode(
+  editing: Bool,
+  is_delimited: Bool,
+  is_text: Bool,
+  is_empty: Bool,
+  parsed: Bool,
+  show_source: Bool
+) -> DelimitedView:
+  match editing:
+    case True{}:
+      ViewEditor{}
+    case False{}:
+      match is_delimited:
+        case False{}:
+          ViewOther{}
+        case True{}:
+          match is_text:
+            case False{}:
+              ViewOther{}
+            case True{}:
+              match is_empty:
+                case True{}:
+                  ViewOther{}
+                case False{}:
+                  match parsed:
+                    case False{}:
+                      ViewUnreadable{}
+                    case True{}:
+                      match show_source:
+                        case True{}:
+                          ViewSource{}
+                        case False{}:
+                          ViewTable{}
+
+def view_has_toggle(v: DelimitedView) -> Bool:
+  match v:
+    case ViewTable{}:
+      True{}
+    case ViewSource{}:
+      True{}
+    case _:
+      False{}
+
+# Whether the Preview / Source toggle appears for a CSV/TSV file (`delimitedShowsSourceToggle()`).
+def delimited_shows_source_toggle(
+  editing: Bool,
+  is_delimited: Bool,
+  is_text: Bool,
+  is_empty: Bool,
+  parsed: Bool,
+  show_source: Bool
+) -> Bool:
+  view_has_toggle(delimited_view_mode(editing, is_delimited, is_text, is_empty, parsed, show_source))
+
+# Whether an EOF record may be emitted (`delimitedRecordEmitted()`): a truncated preview (> 512 KB)
+# never emits an unterminated trailing row cut mid-field.
+def delimited_record_emitted(terminated: Bool, truncated: Bool) -> Bool:
+  match terminated:
+    case True{}:
+      True{}
+    case False{}:
+      Bool.not(truncated)
+
+# Whether Copy contents is offered (`copyableText()` in src/web/files.ts): allowed for a whole,
+# non-empty UTF-8 CSV/TSV even when rendered as a table, and never when truncated, editing, or failed.
+def delimited_copy_allowed(
+  editing: Bool,
+  failed: Bool,
+  is_text: Bool,
+  is_empty: Bool,
+  truncated: Bool,
+  whole: Bool
+) -> Bool:
+  match editing:
+    case True{}:
+      False{}
+    case False{}:
+      match failed:
+        case True{}:
+          False{}
+        case False{}:
+          match is_text:
+            case False{}:
+              False{}
+            case True{}:
+              match is_empty:
+                case True{}:
+                  False{}
+                case False{}:
+                  match truncated:
+                    case True{}:
+                      False{}
+                    case False{}:
+                      whole
+
 
 

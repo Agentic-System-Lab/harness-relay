@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../src/server/db';
+import { SettingsStore } from '../src/server/settings';
 import { backendKeyName } from '../src/server/backends';
 import { secretEntry } from '../src/server/handoffs';
 import { NEON_SECRET, RENDER_SECRET } from '../src/server/publish/store';
@@ -303,6 +304,31 @@ describe('stageNativeMigration', () => {
     expect(readFileSync(join(stagingDir, 'project-inputs', 'g1', 'spec.txt'), 'utf8')).toBe('spec');
     expect(existsSync(join(stagingDir, 'cli'))).toBe(false);
     expect(existsSync(join(stagingDir, 'worktrees'))).toBe(false);
+  });
+
+  it('repairs missing custom_acp_harnesses when opening a WSL2-staged schema-88+ database', () => {
+    const nativeDir = makeTemp('relay-native-acp88-');
+    const stagingDir = makeTemp('relay-stage-acp88-');
+
+    let latestVersion: number;
+    const srcDb = openDatabase(join(nativeDir, 'relay.db'));
+    try {
+      latestVersion = Number((srcDb.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+      srcDb.exec('DROP TABLE custom_acp_harnesses;');
+    } finally {
+      srcDb.close();
+    }
+
+    stageNativeMigration({ nativeDataDir: nativeDir, stagingDir });
+
+    const wslDb = openDatabase(join(stagingDir, 'relay.db'));
+    try {
+      const settings = new SettingsStore(wslDb);
+      expect(settings.customAcp.list()).toEqual([]);
+      expect(Number((wslDb.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(latestVersion);
+    } finally {
+      wslDb.close();
+    }
   });
 });
 

@@ -1076,6 +1076,8 @@ Open a PDF to read it page by page, drawn in the panel at its width (pages are d
 
 Open a Jupyter notebook (`.ipynb`) to read its Markdown, code and raw cells in order. Large notebooks open with 40 cells. Use **Show more cells** at the bottom to continue. Markdown cells can display their attached PNG and JPEG images and their LaTeX math. Code cells show their saved execution counts, text output, errors and embedded PNG or JPEG plots. **Source** shows the JSON, which **Edit** opens for editing. The preview reads saved results without running a kernel. A notebook over the 512 KB text preview limit opens at the beginning of its JSON.
 
+Open a CSV or TSV file (`.csv`, `.tsv`) to read it as a table, with its row and column count in the title line. Wide tables automatically stack each row into a card with column labels so nothing scrolls sideways on any screen size. Large tables open with the first 100 rows and offer **Show more rows** at the bottom; files over the 512 KB text preview limit show the complete rows from the beginning with a notice. **Source** shows the raw text, **Copy contents** copies the original file as-is, and **Edit** opens it in the text editor. On a project page, opening **Files** also lets you click **Preview** on an HTML file (or **Preview this folder**) to view it directly in the App preview panel beside the project board.
+
 ![A notebook in Files with Python cells, printed output and a score chart](media/notebook-preview-en.png)
 
 You can also change files in the working directory without asking an agent, from a phone too: adding a row to a `queue.csv`, say.
