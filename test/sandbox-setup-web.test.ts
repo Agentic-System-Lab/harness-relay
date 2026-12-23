@@ -151,6 +151,20 @@ describe('the sandboxes’ setup on the page', () => {
     expect(coord.status()?.migratePending).toBeUndefined();
     expect(sent.at(-1)).toEqual({ type: 'wsl-setup', migrateData: false });
 
+    // Retrying from reboot-required when WSL2 already has data never queues migration.
+    push({ ...ready, hasWslData: true, phase: 'reboot-required', autoApplyPending: true, migratePending: true });
+    expect(coord.setup(true)).toBe('started');
+    expect(coord.status()?.phase).toBe('preparing');
+    expect(coord.status()?.migratePending).toBeUndefined();
+    expect(sent.at(-1)).toEqual({ type: 'wsl-setup', migrateData: false });
+
+    // Outside reboot-required, setup(false) strips any stale migratePending flag.
+    push({ ...ready, phase: 'idle', migratePending: true });
+    expect(coord.setup(false)).toBe('started');
+    expect(coord.status()?.phase).toBe('elevating');
+    expect(coord.status()?.migratePending).toBeUndefined();
+    expect(sent.at(-1)).toEqual({ type: 'wsl-setup', migrateData: false });
+
     push({ ...ready, phase: 'elevating' });
     expect(coord.setup(false)).toBe('busy');
 

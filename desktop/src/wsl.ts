@@ -815,7 +815,7 @@ export function isUacCancelled(code: number | null, output: string): boolean {
 /** Whether `wsl --install` returned a reboot-required status (3010 = ERROR_SUCCESS_REBOOT_REQUIRED). */
 export function isRebootRequiredResult(code: number | null, output: string): boolean {
   if (code === 3010) return true;
-  return /reboot|restart (?:your )?computer|重新開機|重新啟動/i.test(wslText(output));
+  return /reboot|restart (?:your )?computer|重新開機|重新啟動(?:您的)?(?:電腦|系統)/i.test(wslText(output));
 }
 
 /** Approximate wall-clock timestamp (ms) when the operating system last booted. */

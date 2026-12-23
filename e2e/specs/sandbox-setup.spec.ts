@@ -388,6 +388,13 @@ test.describe('Windows desktop WSL2 guided setup and data migration', () => {
     await expect(card).toContainText('WSL is installed — restart Windows to finish enabling it.');
     const retryBtn = card.getByRole('button', { name: 'Already restarted? Check and apply WSL2 now' });
     await expect(retryBtn).toBeVisible();
+    const [btnBox, cardBox, cardFits] = await Promise.all([
+      retryBtn.boundingBox(),
+      card.boundingBox(),
+      card.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ]);
+    expect(btnBox!.x + btnBox!.width).toBeLessThanOrEqual(cardBox!.x + cardBox!.width + 0.5);
+    expect(cardFits).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 
     await retryBtn.click();

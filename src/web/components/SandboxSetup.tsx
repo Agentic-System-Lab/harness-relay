@@ -254,7 +254,7 @@ export function SandboxSetupCard() {
       <SandboxSetupBody view={view} onView={setView} migrateData={migrateData} onMigrateChange={setMigrateData} />
       {canRunWsl && wslAction && (
         <div className="button-row">
-          <button type="button" className="primary" disabled={busyWsl || wslRunning(view)} onClick={() => void runWsl()}>
+          <button type="button" className="primary sandbox-wsl-action" disabled={busyWsl || wslRunning(view)} onClick={() => void runWsl()}>
             {s.wsl.action[wslAction]}
           </button>
         </div>
@@ -263,7 +263,7 @@ export function SandboxSetupCard() {
         <div className="button-row">
           <button
             type="button"
-            className="ghost"
+            className="ghost sandbox-wsl-action"
             disabled={busyWsl || wslRunning(view)}
             onClick={() => void runWsl(Boolean(view?.wsl?.migratePending))}
           >

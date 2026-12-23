@@ -947,10 +947,12 @@ describe('sandbox setup HTTP API', () => {
     });
     const retry = await postWsl('{"migrateData":false}');
     expect(retry.status).toBe(200);
-    expect(await retry.json()).toMatchObject({
+    const retryBody = (await retry.json()) as { platform: string; wsl: DesktopWslStatus };
+    expect(retryBody).toMatchObject({
       platform: 'win32',
       wsl: { phase: 'preparing', migratePending: true },
     });
+    expect(retryBody.wsl.autoApplyPending).toBeUndefined();
     expect(sent.at(-1)).toEqual({ type: 'wsl-setup', migrateData: true });
 
     // Rejects while busy / already in WSL2 / virtualization disabled (outside reboot-required)

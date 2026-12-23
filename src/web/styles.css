@@ -12702,10 +12702,22 @@ a.share-row-title:focus-visible .inline-link-icon {
   margin-top: 6px;
 }
 
+.sandbox-wsl-action {
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  border-radius: 18px;
+  text-align: center;
+}
+
 @media (pointer: coarse) {
   .sandbox-wsl-migrate,
   .sandbox-wsl-manual summary {
     padding-block: 11px;
+    min-height: 44px;
+  }
+
+  .sandbox-wsl-action {
     min-height: 44px;
   }
 }

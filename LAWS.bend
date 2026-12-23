@@ -5264,11 +5264,20 @@ law wsl_after_reboot_virtualization_always_reports:
 law wsl_before_reboot_hypervisor_stays_pending:
   {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbVirtualization{}) == Wsl.KeepRebootRequired{} : Wsl.RebootFailureOutcome}
 
+law wsl_before_reboot_not_installed_stays_pending:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbNotInstalled{}) == Wsl.KeepRebootRequired{} : Wsl.RebootFailureOutcome}
+
 law wsl_before_reboot_not_enabled_stays_pending:
   {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbNotEnabled{}) == Wsl.KeepRebootRequired{} : Wsl.RebootFailureOutcome}
 
 law wsl_before_reboot_old_wsl_reports_immediately:
   {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbOld{}) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_wsl1_reports_immediately:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbWsl1{}) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_failed_reports_immediately:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbFailed{}) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
 
 law wsl_explicit_reboot_text_stays_pending:
   for has_reb: Bool

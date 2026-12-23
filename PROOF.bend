@@ -6908,10 +6908,19 @@ def Laws.wsl_after_reboot_virtualization_always_reports():
 def Laws.wsl_before_reboot_hypervisor_stays_pending():
   {==}
 
+def Laws.wsl_before_reboot_not_installed_stays_pending():
+  {==}
+
 def Laws.wsl_before_reboot_not_enabled_stays_pending():
   {==}
 
 def Laws.wsl_before_reboot_old_wsl_reports_immediately():
+  {==}
+
+def Laws.wsl_before_reboot_wsl1_reports_immediately():
+  {==}
+
+def Laws.wsl_before_reboot_failed_reports_immediately():
   {==}
 
 def Laws.wsl_explicit_reboot_text_stays_pending(has_reb, prob):

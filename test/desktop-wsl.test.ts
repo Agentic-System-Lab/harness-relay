@@ -824,6 +824,9 @@ describe('guided WSL2 install, update, elevation, probing and atomic data placem
     expect(isRebootRequiredResult(3010, '')).toBe(true);
     expect(isRebootRequiredResult(0, 'Changes will not be effective until the system is rebooted.')).toBe(true);
     expect(isRebootRequiredResult(0, '已安裝，請重新開機')).toBe(true);
+    expect(isRebootRequiredResult(0, '請重新啟動電腦以完成安裝')).toBe(true);
+    expect(isRebootRequiredResult(0, '請重新啟動您的系統')).toBe(true);
+    expect(isRebootRequiredResult(0, '請重新啟動 WSL 服務')).toBe(false);
     expect(isRebootRequiredResult(0, 'WSL updated successfully')).toBe(false);
   });
 
@@ -891,6 +894,9 @@ describe('guided WSL2 install, update, elevation, probing and atomic data placem
     const invalid = parsePrefs(JSON.stringify({ wslMigratePending: 'yes', wslRebootPending: true, wslRebootAt: -5 }));
     expect(invalid.wslMigratePending).toBeUndefined();
     expect(invalid.wslRebootAt).toBeUndefined();
+    const zeroAt = parsePrefs(JSON.stringify({ wslRebootPending: true, wslRebootAt: 0 }));
+    expect(zeroAt.wslRebootPending).toBe(true);
+    expect(zeroAt.wslRebootAt).toBeUndefined();
     const invalidFlag = parsePrefs(JSON.stringify({ wslRebootPending: 1, wslRebootAt: 100 }));
     expect(invalidFlag.wslRebootPending).toBeUndefined();
     expect(invalidFlag.wslRebootAt).toBeUndefined();
@@ -899,6 +905,8 @@ describe('guided WSL2 install, update, elevation, probing and atomic data placem
   it('detects whether Windows rebooted since wslRebootAt and clears stale reboot prompts on real post-reboot failures', () => {
     const boot1 = systemBootAt(10_000_000, 600); // booted at 9_400_000
     expect(boot1).toBe(9_400_000);
+    // Negative uptime clamps to 0.
+    expect(systemBootAt(10_000_000, -5)).toBe(10_000_000);
     const rebootRequestedAt = 10_000_000;
     // Same boot: boot time is still before when reboot was requested.
     expect(hasRebootedSince(rebootRequestedAt, systemBootAt(10_300_000, 900))).toBe(false);

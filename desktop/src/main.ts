@@ -963,6 +963,13 @@ function run(): void {
     wslError = undefined;
     try {
       const retryingReboot = wslPhase === 'reboot-required' || Boolean(prefs.wslRebootPending);
+      if (retryingReboot) {
+        // Transition to `preparing` before probing so concurrent `tellServer()` pushes cannot
+        // revert the optimistic UI phase back to `reboot-required` and halt polling.
+        wslPhase = 'preparing';
+        updateTray();
+        tellServer();
+      }
       const probed = await probeWslStatus(wslHost(env));
       wslHasData = probed.hasWslData;
       if (retryingReboot) {
@@ -1954,7 +1961,7 @@ function run(): void {
   function statusLabel(state: ServerState): string {
     if (wslPhase === 'elevating') return t.wslElevating;
     if (wslPhase === 'migrating') return t.wslMigrating;
-    if (wslPreparing) return t.wslPreparing;
+    if (wslPreparing || wslPhase === 'preparing') return t.wslPreparing;
     if (starting || state.kind === 'starting') return t.starting;
     if (state.kind === 'running') {
       if (runtime === 'wsl') return t.runningInWsl(state.url);
