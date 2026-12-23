@@ -321,13 +321,7 @@ import {
   type AttachmentPart,
   type AttachmentUpload,
 } from './attachments';
-import {
-  allowedGeneratedMediaRoots,
-  finalizeGeneratedMedia,
-  formatGeneratedMediaMarkdown,
-  persistGeneratedMedia,
-  type SavedGeneratedMedia,
-} from './generatedMedia';
+import { allowedGeneratedMediaRoots, finalizeGeneratedMedia, persistGeneratedMedia, type SavedGeneratedMedia } from './generatedMedia';
 import { mediaRoots } from './media';
 import {
   buildBriefing,
@@ -13793,13 +13787,10 @@ export class Orchestrator {
             alreadySavedCount: generatedMedia.length,
           });
           if (!saved) return;
-          if (!e.toolId) {
-            saved.embedded = true;
-            textOpen = false;
-            msg.parts.push({ type: 'text', text: formatGeneratedMediaMarkdown(saved.filename, saved.kind, saved.alt) });
-            this.hub.emit(conv.id, { type: 'message', message: msg });
-            saveReply();
-          }
+          // Always defer Markdown embedding to `finalizeGeneratedMedia()` (run after `[ASK_USER]`,
+          // `<steps>`, `<progress>`, and handoff markers are parsed in both normal and aborted paths)
+          // so trailing inline media (e.g. Pi `message_end`, streamed Claude `assistant`, or ACP chunks)
+          // never hides reply markers or duplicates an embed the agent writes itself.
           generatedMedia.push(saved);
           return;
         }

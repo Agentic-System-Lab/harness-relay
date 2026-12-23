@@ -498,7 +498,12 @@ export function clineUpdate(update: Record<string, any>): Record<string, any> {
           ),
         ].map((m) => ({
           type: 'content',
-          content: { type: m.kind, ...(m.data ? { data: m.data } : {}), ...(m.mimeType ? { mimeType: m.mimeType } : {}) },
+          content: {
+            type: m.kind,
+            ...(m.data ? { data: m.data } : {}),
+            ...(m.mimeType ? { mimeType: m.mimeType } : {}),
+            ...(m.alt ? { alt: m.alt } : {}),
+          },
         }));
     const blocks = [...(res.text ? [{ type: 'content', content: { type: 'text', text: res.text } }] : []), ...mediaBlocks];
     if (blocks.length) out.content = blocks;

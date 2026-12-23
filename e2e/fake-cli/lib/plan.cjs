@@ -56,6 +56,7 @@ const DIRECTIVES = {
   svg: 'end the reply with a standalone ```svg illustration, *Fake badge* (rendered safely as an image and expandable to the side panel)',
   imagegen: 'emit a native generated PNG image (Codex `imageGeneration` item or ACP `image` content block) in the turn',
   audiogen: 'emit a native generated WAV audio clip (ACP `audio` content block) in the turn',
+  videogen: 'emit a native generated WebM video clip (ACP `resource` binary blob) in the turn',
   memory: "say the tool library's memory notes its briefing holds",
   env: 'say whether each variable named (`=NAME,OTHER`) is set in its environment, never its value',
   remember:
@@ -700,6 +701,13 @@ function plan(prompt, turn) {
     steps.push({
       type: 'audiogen',
       data: 'UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==',
+    });
+  }
+  if (d.videogen) {
+    steps.push({
+      type: 'videogen',
+      // 1-second 64x36 grey WebM clip (534 bytes, same playable fixture as e2e/specs/mobile.spec.ts).
+      data: 'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAHmEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHYTbuMU6uEElTDZ1OsggEeTbuMU6uEHFO7a1OsggHQ7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsirXsYMPQkBNgI1MYXZmNjAuMTYuMTAwV0GNTGF2ZjYwLjE2LjEwMESJiECPQAAAAAAAFlSua8GuAQAAAAAAADjXgQFzxYhcf7hST/khzpyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhDuaygDgibCBQLqBJJqBAhJUw2f8c3OgY8CAZ8iaRaOHRU5DT0RFUkSHjUxhdmY2MC4xNi4xMDBzc9ZjwItjxYhcf7hST/khzmfIoUWjh0VOQ09ERVJEh5RMYXZjNjAuMzEuMTAyIGxpYnZweGfIoUWjiERVUkFUSU9ORIeTMDA6MDA6MDEuMDAwMDAwMDAwAB9DtnWs54EAo6eBAACAsAIAnQEqQAAkAABHCIWFiJmEiAICAAaOT8zHm/FYAP7D4AAcU7trkbuPs4EAt4r3gQHxggGf8IED',
     });
   }
   if (d.retry) steps.push({ type: 'retry', error: RETRY_ERROR });

@@ -284,4 +284,86 @@ describe('orchestrator native generated media (images, audio, video)', () => {
     expect(matches).toHaveLength(16);
     expect(readdirSync(attachmentsDir(conv.id)).filter((f) => f.startsWith('generated-'))).toHaveLength(16);
   });
+
+  it('preserves [ASK_USER] and <steps> when inline media (!toolId) arrives AFTER streamed text (Pi message_end / Claude assistant / ACP)', async () => {
+    const conv = withAgents({ mode: 'relay', permission: 'read-only' }, [
+      { id: 'claude-1', name: 'Claude', provider: 'claude', role: 'Designer' },
+    ]);
+    // Emit text ending with [ASK_USER] FIRST, then trailing inline media with no toolId.
+    fake.inTurn = async (_name, o) => {
+      o.onEvent({ type: 'text', text: 'Should we ship this animation? [ASK_USER]' });
+      o.onEvent({ type: 'media', kind: 'image', data: PNG_B64, mimeType: 'image/png', alt: 'Preview frame' });
+      o.onEvent({ type: 'media', kind: 'audio', data: WAV_B64, mimeType: 'audio/wav', alt: 'Chime' });
+    };
+    fake.reply = () => '';
+
+    await orchestrator.send(conv.id, 'Preview with audio');
+    await finish(conv.id);
+
+    const savedConv = store.get(conv.id)!;
+    const reply = agentMessages(savedConv).at(-1)!;
+    expect(reply.asked).toBe(true);
+    const fullText = reply.parts
+      .filter((p): p is Extract<(typeof reply.parts)[number], { type: 'text' }> => p.type === 'text')
+      .map((p) => p.text)
+      .join('\n');
+    expect(fullText).toContain('Should we ship this animation?');
+    expect(fullText).not.toContain('[ASK_USER]');
+    expect(fullText).toMatch(/!\[Preview frame\]\(generated-[a-f0-9]{16}\.png\)/);
+    expect(fullText).toMatch(/!\[Chime\]\(generated-[a-f0-9]{16}\.wav\)/);
+
+    // Also verify <steps> followed by trailing inline media still extracts the steps card cleanly.
+    const conv2 = withAgents({ mode: 'relay', permission: 'read-only' }, [
+      { id: 'claude-2', name: 'Claude', provider: 'claude', role: 'Helper' },
+    ]);
+    fake.inTurn = async (_name, o) => {
+      o.onEvent({ type: 'text', text: 'Done.\n\n<steps title="Try it">\n- Open the clip\n</steps>' });
+      o.onEvent({ type: 'media', kind: 'video', data: MP4_B64, mimeType: 'video/mp4', alt: 'Demo clip' });
+    };
+    fake.reply = () => '';
+
+    await orchestrator.send(conv2.id, 'Make demo');
+    await finish(conv2.id);
+
+    const reply2 = agentMessages(store.get(conv2.id)!).at(-1)!;
+    expect(reply2.parts.some((p) => p.type === 'steps')).toBe(true);
+    const text2 = reply2.parts
+      .filter((p): p is Extract<(typeof reply2.parts)[number], { type: 'text' }> => p.type === 'text')
+      .map((p) => p.text)
+      .join('\n');
+    expect(text2).not.toContain('<steps');
+    expect(text2).toMatch(/!\[Demo clip\]\(generated-[a-f0-9]{16}\.mp4\)/);
+  });
+
+  it('removes persisted generated media from a failed resumed attempt when retrying fresh', async () => {
+    const conv = withAgents({ mode: 'relay', permission: 'read-only' }, [
+      { id: 'claude-1', name: 'Claude', provider: 'claude', role: 'Artist' },
+    ]);
+    // Turn 1 establishes a resumable session.
+    fake.inTurn = undefined;
+    fake.reply = () => 'Ready.';
+    await orchestrator.send(conv.id, 'Hello');
+    await finish(conv.id);
+
+    // Turn 2: resumed attempt emits an image then fails with session-not-found (triggers fresh retry);
+    // fresh attempt emits WAV audio and succeeds -> first attempt's PNG must be unlinked.
+    let calls = 0;
+    fake.inTurn = async (_name, o) => {
+      calls++;
+      if (calls === 1) {
+        o.onEvent({ type: 'media', kind: 'image', data: PNG_B64, mimeType: 'image/png', alt: 'Stale', toolId: 't-stale' });
+        throw new Error('session not found');
+      }
+      o.onEvent({ type: 'media', kind: 'audio', data: WAV_B64, mimeType: 'audio/wav', alt: 'Fresh audio', toolId: 't-fresh' });
+    };
+    fake.reply = () => 'Recovered cleanly.';
+
+    await orchestrator.send(conv.id, 'Generate audio');
+    await finish(conv.id);
+
+    expect(calls).toBe(2);
+    const files = readdirSync(attachmentsDir(conv.id)).filter((f) => f.startsWith('generated-'));
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatch(/^generated-[a-f0-9]{16}\.wav$/);
+  });
 });

@@ -273,11 +273,6 @@ def cline_trust_workspace_allowed(k: ClineExecKind) -> Bool:
 # Inline media requires count cap, per-kind size cap, valid magic bytes, allowed MIME (never SVG/HTML/
 # HEIC/remote URLs), and declared-vs-sniffed kind match. File-backed media (`savedPath`) additionally
 # requires `path_allowed_in_root` within an explicitly allowlisted root for that turn.
-type GeneratedMediaKind is Data:
-  MediaImage{}
-  MediaAudio{}
-  MediaVideo{}
-
 type GeneratedMediaSource is Data:
   MediaInline{}
   MediaFile{}

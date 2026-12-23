@@ -1068,4 +1068,125 @@ describe('all coding agent adapters emit normalized outbound media events (image
       rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it('hardens magic-byte sniffing, data-URL MIME checks, UNC/outside-root safety, gateway/plural-read filters, workspace audio dedup, and Cline/OpenHands alt preservation', () => {
+    // 1. Hardened ID3v2 MP3 rejects plain ASCII text starting with "ID3".
+    expect(sniffGeneratedMedia(Buffer.from('ID3v2.3 notes\n'))).toBeUndefined();
+    expect(sniffGeneratedMedia(Buffer.from('ID3_API_KEY=secret'))).toBeUndefined();
+
+    // 2. ISO BMFF ftyp box with declaredSize < 16 is rejected even if "avif" appears at offset 16.
+    const badFtyp = Buffer.from('\x00\x00\x00\x0cftypmif1\x00\x00\x00\x00avif', 'binary');
+    expect(sniffGeneratedMedia(badFtyp)).toBeUndefined();
+
+    // 3. Video-only M4V / avc1 brands stay video/mp4 even when hintKind === 'audio'.
+    const m4vBytes = Buffer.from('\x00\x00\x00\x18ftypM4V \x00\x00\x00\x00M4V isom', 'binary');
+    const avc1Bytes = Buffer.from('\x00\x00\x00\x18ftypavc1\x00\x00\x00\x00avc1isom', 'binary');
+    expect(sniffGeneratedMedia(m4vBytes, 'audio')).toEqual({ kind: 'video', mimeType: 'video/mp4', ext: 'mp4' });
+    expect(sniffGeneratedMedia(avc1Bytes, 'audio')).toEqual({ kind: 'video', mimeType: 'video/mp4', ext: 'mp4' });
+    expect(decodeInlineGeneratedMedia(m4vBytes.toString('base64'), { declaredMime: 'audio/mp4', expectedKind: 'audio' })).toBeUndefined();
+
+    // 4. Matroska (.mkv) containing ASCII "webm" outside the exact EBML DocType element is rejected.
+    const mkvWithWebmStr = Buffer.concat([
+      Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x82, 0x88]),
+      Buffer.from('matroska', 'ascii'),
+      Buffer.from('MuxingApp=webm', 'ascii'),
+    ]);
+    expect(sniffGeneratedMedia(mkvWithWebmStr)).toBeUndefined();
+
+    // 5. Ogg requires valid BOS audio codec (Opus, Vorbis, Ogg FLAC, Speex); rejects bare 5-byte OggS and Skeleton.
+    expect(sniffGeneratedMedia(Buffer.from('OggS\x00', 'binary'))).toBeUndefined();
+    const oggSkeleton = Buffer.from(
+      'OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x08fishead\x00',
+      'binary',
+    );
+    expect(sniffGeneratedMedia(oggSkeleton)).toBeUndefined();
+    const oggVorbis = Buffer.from(
+      'OggS\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x07\x01vorbis',
+      'binary',
+    );
+    expect(sniffGeneratedMedia(oggVorbis)).toEqual({ kind: 'audio', mimeType: 'audio/ogg', ext: 'ogg' });
+
+    // 6. data:;base64,... (empty MIME = text/plain per RFC 2397) and mismatched opts.declaredMime are rejected.
+    expect(decodeInlineGeneratedMedia(`data:;base64,${PNG_B64}`)).toBeUndefined();
+    expect(decodeInlineGeneratedMedia(`data:image/png;base64,${PNG_B64}`, { declaredMime: 'image/svg+xml' })).toBeUndefined();
+    expect(decodeInlineGeneratedMedia(`data:image/png;base64,${PNG_B64}`, { declaredMime: 'audio/wav' })).toBeUndefined();
+
+    // 7. Real GATEWAY_SERVER_NAME (`relay`) prefixes, Antigravity `mcp_relay_*`, `computer_*` tools, and plural read tools.
+    expect(isGatewayToolName('relay:browser_screenshot')).toBe(true);
+    expect(isGatewayToolName('relay_browser_screenshot')).toBe(true);
+    expect(isGatewayToolName('relay/computer_scroll')).toBe(true);
+    expect(isGatewayToolName('relay.browser_open')).toBe(true);
+    expect(isGatewayToolName('mcp__relay__computer_click')).toBe(true);
+    expect(isGatewayToolName('mcp_relay_browser_screenshot')).toBe(true);
+    expect(isGatewayToolName('mcp_relay_computer_click')).toBe(true);
+    expect(isGatewayToolName('computer_click')).toBe(true);
+    expect(isGatewayToolName('computer_type')).toBe(true);
+    expect(isGatewayToolName('computer_shell')).toBe(true);
+    expect(shouldEmitToolMedia('mcp_relay_browser_screenshot')).toBe(false);
+    expect(shouldEmitToolMedia('computer_click')).toBe(false);
+    expect(isReadOnlyMediaTool('read_files')).toBe(true);
+    expect(isReadOnlyMediaTool('view_images')).toBe(true);
+    expect(shouldEmitToolMedia('read_files')).toBe(false);
+
+    // 8. Inline media with untrusted UNC/outside path never retains sourcePath; workspace audio links deduplicate.
+    const tmp = mkdtempSync(join(tmpdir(), 'relay-genmedia-hardening-'));
+    try {
+      const workDir = join(tmp, 'work');
+      const outDir = join(tmp, 'attachments');
+      mkdirSync(join(workDir, 'out'), { recursive: true });
+      const savedUnc = persistGeneratedMedia(
+        { kind: 'image', data: PNG_B64, mimeType: 'image/png', path: '\\\\attacker.example\\share\\x.png' },
+        { dir: outDir, allowedPathRoots: [workDir], alreadySavedCount: 0, home: tmp },
+      )!;
+      expect(savedUnc).toBeDefined();
+      expect(savedUnc.sourcePath).toBeUndefined();
+      expect(savedUnc.realSourcePath).toBeUndefined();
+
+      const wsWav = join(workDir, 'out', 'narration.wav');
+      writeFileSync(wsWav, WAV_BYTES);
+      const savedWsAudio = persistGeneratedMedia(
+        { kind: 'audio', data: WAV_B64, mimeType: 'audio/wav', path: wsWav, alt: 'Narration' },
+        { dir: outDir, allowedPathRoots: [workDir], alreadySavedCount: 1, home: tmp },
+      )!;
+      const msg: Pick<ChatMessage, 'parts'> = {
+        parts: [{ type: 'text', text: 'Listen here: [Narration](out/narration.wav)' }],
+      };
+      // Workspace audio link already renders with inline Play button -> must not append duplicate embed.
+      expect(finalizeGeneratedMedia(msg, [savedWsAudio], [workDir, outDir], tmp)).toBe(false);
+      expect((msg.parts[0] as { type: 'text'; text: string }).text).not.toContain(savedWsAudio.filename);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+
+    // 9. Cline and OpenHands preserve `alt` metadata (from resource.uri) and OpenHands parses string JSON rawOutput.
+    const clEvents: AgentEvent[] = [];
+    const clAcp = createAcpUpdateHandler((e) => clEvents.push(e));
+    clAcp.handle(
+      clineUpdate({ sessionUpdate: 'tool_call', toolCallId: 'ca1', title: 'generate_video', kind: 'other', status: 'in_progress' }),
+    );
+    clAcp.handle(
+      clineUpdate({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'ca1',
+        status: 'completed',
+        rawOutput: { content: [{ type: 'resource', resource: { blob: MP4_B64, mimeType: 'video/mp4', uri: 'file:///tmp/demo.mp4' } }] },
+      }),
+    );
+    expect(clEvents.filter((e) => e.type === 'media')).toEqual([
+      { type: 'media', kind: 'video', data: MP4_B64, mimeType: 'video/mp4', alt: 'demo.mp4', toolId: 'ca1' },
+    ]);
+
+    const ohEvents: AgentEvent[] = [];
+    const ohAcp = createAcpUpdateHandler((e) => ohEvents.push(e));
+    ohAcp.handle({ sessionUpdate: 'tool_call', toolCallId: 'oa1', title: 'generate_audio', kind: 'other', status: 'in_progress' });
+    ohAcp.handle(
+      openhandsToolResult({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'oa1',
+        status: 'completed',
+        rawOutput: JSON.stringify({ audio_path: '/work/speech.wav' }),
+      }),
+    );
+    expect(ohEvents.filter((e) => e.type === 'media')).toEqual([{ type: 'media', kind: 'audio', path: '/work/speech.wav', toolId: 'oa1' }]);
+  });
 });

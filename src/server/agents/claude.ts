@@ -1905,7 +1905,7 @@ export function createClaudeParser(emit: (e: AgentEvent) => void, onControl?: (r
   const streamedMessages = new Set<string>();
   /** Tool calls shown as something else (the to-do list), so their results are not tool rows. */
   const hiddenTools = new Set<string>();
-  /** Tool names by call id, to skip read-only inspection tools when extracting outbound images. */
+  /** Tool names by call id, to skip read-only inspection tools when extracting outbound media. */
   const toolNames = new Map<string, string>();
   /** The calls that start a subagent (`Agent`), whose result is what the subagent reported. */
   const agentCalls = new Set<string>();

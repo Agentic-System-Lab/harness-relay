@@ -308,7 +308,7 @@ export async function copyAttachments(fromConvId: string, toConvId: string, part
 
 /**
  * The files of one conversation's folder its copied replies show by their path or bare name there
- * (the browser's screenshots, `browser-<time>.png`, and persisted agent-generated images,
+ * (the browser's screenshots, `browser-<time>.png`, and persisted agent-generated media,
  * `generated-<16 hex>.<ext>`, which no attachment part names), copied to the branch's folder; any
  * absolute path to the source folder is updated to the branch's folder so the branch shows them as
  * the conversation did, and keeps them if the original conversation is deleted.

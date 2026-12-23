@@ -95,10 +95,18 @@ export function generatedMediaAllowed(g: GeneratedMediaGateInput): boolean {
   return g.sourceKind === 'inline' ? true : g.pathAllowedInRoot;
 }
 
-const MP4_VIDEO_BRANDS = new Set(['isom', 'iso2', 'iso5', 'iso6', 'mp41', 'mp42', 'M4V ', 'avc1', 'dash', 'msnv', 'mp71']);
+const MP4_DUAL_USE_BRANDS = new Set(['isom', 'iso2', 'iso5', 'iso6', 'mp41', 'mp42', 'dash', 'msnv', 'mp71']);
+const MP4_VIDEO_ONLY_BRANDS = new Set(['M4V ', 'avc1']);
 const HEIF_MAJOR_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'msf1']);
-const WEBM_MARKER = Buffer.from('webm', 'ascii');
-const OGG_THEORA_MARKER = Buffer.from('\x80theora', 'latin1');
+// Exact EBML DocType element: ID `0x42 0x82`, VINT length 4 (`0x84`), ASCII `"webm"`.
+const WEBM_DOCTYPE_ELEMENT = Buffer.from([0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d]);
+// Allowlisted Ogg audio BOS packet codec headers (excludes Theora video, Skeleton+Theora, Dirac, VP8, and bare headers).
+const OGG_AUDIO_CODECS = [
+  Buffer.from('OpusHead', 'ascii'),
+  Buffer.from('\x01vorbis', 'latin1'),
+  Buffer.from('\x7fFLAC', 'latin1'),
+  Buffer.from('Speex   ', 'ascii'),
+];
 
 /**
  * Sniffs a generated media file's format from its magic bytes; returns undefined for non-media,
@@ -143,10 +151,12 @@ export function sniffGeneratedMedia(
   }
 
   // --- ISO BMFF (`ftyp` box): AVIF, M4A, MOV, MP4 ---
-  if (bytes.length >= 12 && bytes.subarray(4, 8).toString('ascii') === 'ftyp') {
-    const major = bytes.subarray(8, 12).toString('ascii');
+  if (bytes.length >= 16 && bytes.subarray(4, 8).toString('ascii') === 'ftyp') {
     const declaredSize = bytes.readUInt32BE(0);
-    const boxEnd = Math.min(bytes.length, declaredSize >= 16 ? declaredSize : bytes.length, 256);
+    // A valid ISO BMFF `ftyp` box is at least 16 bytes (size + 'ftyp' + major + minor); reject malformed headers.
+    if (declaredSize < 16) return undefined;
+    const major = bytes.subarray(8, 12).toString('ascii');
+    const boxEnd = Math.min(bytes.length, declaredSize, 256);
     const compat: string[] = [];
     for (let off = 16; off + 4 <= boxEnd; off += 4) {
       compat.push(bytes.subarray(off, off + 4).toString('ascii'));
@@ -167,8 +177,11 @@ export function sniffGeneratedMedia(
     if (major === 'M4A ' || major === 'M4B ') {
       return { kind: 'audio', mimeType: 'audio/mp4', ext: 'm4a' };
     }
-    if (MP4_VIDEO_BRANDS.has(major)) {
-      const isM4aCompat = major !== 'M4V ' && compat.includes('M4A ') && !compat.includes('M4V ');
+    if (MP4_VIDEO_ONLY_BRANDS.has(major)) {
+      return { kind: 'video', mimeType: 'video/mp4', ext: 'mp4' };
+    }
+    if (MP4_DUAL_USE_BRANDS.has(major)) {
+      const isM4aCompat = compat.includes('M4A ') && !compat.includes('M4V ');
       if (hintKind === 'audio' || (isM4aCompat && hintKind !== 'video')) {
         return { kind: 'audio', mimeType: 'audio/mp4', ext: 'm4a' };
       }
@@ -180,7 +193,7 @@ export function sniffGeneratedMedia(
   // --- EBML / WebM (video/webm or audio/webm) ---
   if (bytes.length >= 16 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
     const probe = bytes.subarray(0, Math.min(bytes.length, 64));
-    if (probe.includes(WEBM_MARKER)) {
+    if (probe.includes(WEBM_DOCTYPE_ELEMENT)) {
       if (hintKind === 'audio') return { kind: 'audio', mimeType: 'audio/webm', ext: 'weba' };
       return { kind: 'video', mimeType: 'video/webm', ext: 'webm' };
     }
@@ -188,24 +201,31 @@ export function sniffGeneratedMedia(
   }
 
   // --- Audio-only formats ---
-  // Ogg (Opus / Vorbis / Ogg FLAC; exclude Ogg Theora video)
-  if (bytes.length >= 5 && bytes.subarray(0, 4).toString('ascii') === 'OggS' && bytes[4] === 0x00) {
-    const probe = bytes.subarray(0, Math.min(bytes.length, 64));
-    if (probe.includes(OGG_THEORA_MARKER)) return undefined;
-    return { kind: 'audio', mimeType: 'audio/ogg', ext: 'ogg' };
+  // Ogg (allowlisted audio BOS codecs only: Opus, Vorbis, Ogg FLAC, Speex — excludes Theora & Skeleton+Theora)
+  if (bytes.length >= 28 && bytes.subarray(0, 4).toString('ascii') === 'OggS' && bytes[4] === 0x00) {
+    const packetOffset = 27 + bytes[26]!;
+    if (bytes.length >= packetOffset + 5) {
+      const packetHead = bytes.subarray(packetOffset, Math.min(bytes.length, packetOffset + 8));
+      if (OGG_AUDIO_CODECS.some((sig) => packetHead.length >= sig.length && packetHead.subarray(0, sig.length).equals(sig))) {
+        return { kind: 'audio', mimeType: 'audio/ogg', ext: 'ogg' };
+      }
+    }
+    return undefined;
   }
   // FLAC: fLaC
   if (bytes.length >= 4 && bytes.subarray(0, 4).toString('ascii') === 'fLaC') {
     return { kind: 'audio', mimeType: 'audio/flac', ext: 'flac' };
   }
-  // MP3 with ID3v2 tag (valid version & synchsafe size bytes)
+  // MP3 with ID3v2 tag (strict version 2..4, revision 0, zero reserved flag bits, synchsafe size bytes)
   if (
     bytes.length >= 10 &&
     bytes[0] === 0x49 &&
     bytes[1] === 0x44 &&
     bytes[2] === 0x33 &&
-    bytes[3]! < 0xff &&
-    bytes[4]! < 0xff &&
+    bytes[3]! >= 2 &&
+    bytes[3]! <= 4 &&
+    bytes[4] === 0x00 &&
+    (bytes[5]! & (bytes[3] === 2 ? 0x3f : bytes[3] === 3 ? 0x1f : 0x0f)) === 0 &&
     bytes[6]! < 0x80 &&
     bytes[7]! < 0x80 &&
     bytes[8]! < 0x80 &&
@@ -252,25 +272,32 @@ export function decodeInlineGeneratedMedia(
   while (start < raw.length && raw.charCodeAt(start) <= 32) start++;
   if (start >= raw.length) return undefined;
 
+  // Validate caller-supplied `declaredMime` first so a `data:` URI can never silently bypass an invalid declared MIME.
+  const optsMimeProvided = opts?.declaredMime !== undefined && opts.declaredMime.trim() !== '';
+  const parsedOptsMime = optsMimeProvided ? normalizeMediaMime(opts!.declaredMime) : undefined;
+  if (optsMimeProvided && !parsedOptsMime) return undefined;
+
   let b64Start = start;
-  let mimeToCheck = opts?.declaredMime;
+  let parsedDataUrlMime: { mimeType: string; kind: GeneratedMediaKind } | undefined;
   const head = raw.slice(start, start + 256);
   if (/^data:/i.test(head)) {
     const relComma = head.indexOf(',');
     if (relComma < 5) return undefined;
     const header = head.slice(5, relComma);
     const parts = header.split(';').map((p) => p.trim());
-    if (parts.length < 2 || parts.at(-1)?.toLowerCase() !== 'base64') return undefined;
-    mimeToCheck = parts[0]!;
+    // RFC 2397 empty MIME (`data:;base64,...`) defaults to `text/plain`, never media — require an explicit allowed media MIME.
+    if (parts.length < 2 || !parts[0] || parts.at(-1)?.toLowerCase() !== 'base64') return undefined;
+    parsedDataUrlMime = normalizeMediaMime(parts[0]);
+    if (!parsedDataUrlMime) return undefined;
     b64Start = start + relComma + 1;
   } else if (/^[a-z][a-z0-9+.-]*:/i.test(head)) {
     // Reject remote URLs (`http:`, `https:`, `file:`, etc.) passed in `data`.
     return undefined;
   }
 
-  const parsedMime = mimeToCheck !== undefined && mimeToCheck.trim() !== '' ? normalizeMediaMime(mimeToCheck) : undefined;
-  const declaredMimeAllowed = mimeToCheck === undefined || mimeToCheck.trim() === '' ? true : parsedMime !== undefined;
-  if (!declaredMimeAllowed) return undefined;
+  if (parsedOptsMime && parsedDataUrlMime && parsedOptsMime.kind !== parsedDataUrlMime.kind) return undefined;
+  const parsedMime = parsedDataUrlMime ?? parsedOptsMime;
+  const declaredMimeAllowed = true;
   if (opts?.expectedKind && parsedMime && parsedMime.kind !== opts.expectedKind) return undefined;
 
   const expectedKind = parsedMime?.kind ?? opts?.expectedKind;
@@ -396,11 +423,14 @@ function normalizeLocalRef(ref: string, home: string): string | undefined {
 function readRegularCapped(real: string, maxBytes: number): Buffer | undefined {
   let fd: number | undefined;
   try {
-    // On platforms without O_NOFOLLOW (Windows), check lstat before opening.
-    if (!constants.O_NOFOLLOW && lstatSync(real).isSymbolicLink()) return undefined;
     const flags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
     fd = openSync(real, flags);
     const st = fstatSync(fd, { bigint: true });
+    // On platforms without O_NOFOLLOW (Windows), re-check lstat after opening and confirm the same inode.
+    if (!constants.O_NOFOLLOW) {
+      const entry = lstatSync(real, { bigint: true });
+      if (entry.isSymbolicLink() || entry.ino !== st.ino || entry.dev !== st.dev) return undefined;
+    }
     if (!st.isFile() || withheldFileKeys().has(fileKey(st))) return undefined;
     if (st.size <= 0n || st.size > BigInt(maxBytes)) return undefined;
     const chunks: Buffer[] = [];
@@ -579,6 +609,23 @@ export function persistGeneratedMedia(
     return undefined;
   }
 
+  // Only retain `sourcePath` when it passed `normalizeLocalRef` (no UNC/NUL) AND either resolved inside an
+  // allowlisted root or lies lexically inside one of `allowedPathRoots` (never an arbitrary external/UNC path).
+  let safeSourcePath: string | undefined;
+  if (typeof event.path === 'string' && event.path.trim()) {
+    const normalized = normalizeLocalRef(event.path, home);
+    if (
+      normalized &&
+      (resolved.realPath ||
+        opts.allowedPathRoots.some((root) => {
+          const absRoot = resolve(root);
+          return inside(resolve(absRoot, normalized), absRoot);
+        }))
+    ) {
+      safeSourcePath = normalized;
+    }
+  }
+
   const sha256 = createHash('sha256').update(resolved.bytes).digest('hex');
   const filename = `generated-${randomBytes(8).toString('hex')}.${resolved.ext}`;
   mkdirSync(opts.dir, { recursive: true, mode: 0o700 });
@@ -591,7 +638,7 @@ export function persistGeneratedMedia(
     mimeType: resolved.mimeType,
     sha256,
     ...(event.alt ? { alt: event.alt } : {}),
-    ...(typeof event.path === 'string' && event.path.trim() ? { sourcePath: event.path.trim() } : {}),
+    ...(safeSourcePath ? { sourcePath: safeSourcePath } : {}),
     ...(resolved.realPath ? { realSourcePath: resolved.realPath } : {}),
   };
 }
@@ -694,15 +741,16 @@ function normalizeCompareKey(p: string): string {
   return process.platform === 'win32' ? slashed.toLowerCase() : slashed;
 }
 
-/** Normalizes a local path for comparing CLI-reported `sourcePath` against Markdown media targets. */
-function canonicalComparePath(p: string, home: string, baseDir?: string): string {
-  const cleaned = normalizeLocalRef(p, home) ?? expandTilde(p.trim(), home);
+/**
+ * Purely lexical path normalization for comparing CLI-reported `sourcePath` against Markdown media
+ * targets. Rejects UNC/NUL paths via `normalizeLocalRef` and never calls `realpathSync` on
+ * untrusted outside-root paths.
+ */
+function canonicalComparePath(p: string, home: string, baseDir?: string): string | undefined {
+  const cleaned = normalizeLocalRef(p, home);
+  if (!cleaned) return undefined;
   const resolved = !isAbsolute(cleaned) && baseDir ? resolve(baseDir, cleaned) : resolve(cleaned);
-  try {
-    return normalizeCompareKey(realpathSync(resolved));
-  } catch {
-    return normalizeCompareKey(resolved);
-  }
+  return normalizeCompareKey(resolved);
 }
 
 /**
@@ -734,7 +782,7 @@ export function finalizeGeneratedMedia(
     }
     if (item.sourcePath) {
       const key = canonicalComparePath(item.sourcePath, home, baseDir);
-      if (!externalByPath.has(key)) externalByPath.set(key, item);
+      if (key && !externalByPath.has(key)) externalByPath.set(key, item);
     }
   }
 
@@ -761,7 +809,8 @@ export function finalizeGeneratedMedia(
       if (!local) return undefined;
       const inRoots = resolveMedia(local, [...roots]);
       if (inRoots) {
-        if (isEmbed) {
+        const inRootsKind = mediaKindFromPath(inRoots);
+        if (isEmbed || (inRootsKind && inRootsKind !== 'image')) {
           shownFiles.add(normalizeCompareKey(inRoots));
           const h = fileHash(inRoots);
           if (h) shownHashes.add(h);
@@ -771,7 +820,7 @@ export function finalizeGeneratedMedia(
       // Target is outside `mediaRoots`: if it matches a persisted generated media's `sourcePath`,
       // rewrite it in-place to the persisted `generated-<hex>.<ext>` filename.
       const compare = canonicalComparePath(local, home, baseDir);
-      const match = externalByPath.get(compare);
+      const match = compare ? externalByPath.get(compare) : undefined;
       if (match) {
         // Only mark as already embedded when it is an inline `![...]` embed (or a playable audio/video link).
         if (isEmbed || match.kind !== 'image') {

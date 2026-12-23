@@ -1143,9 +1143,14 @@ export function openhandsToolResult(
 ): Record<string, any> {
   const { rawOutput, ...rest } = u;
   const obs = rawOutput?.observation;
-  const toAcpMediaBlock = (m: { kind: 'image' | 'audio' | 'video'; data?: string; mimeType?: string }) => ({
+  const toAcpMediaBlock = (m: { kind: 'image' | 'audio' | 'video'; data?: string; mimeType?: string; alt?: string }) => ({
     type: 'content',
-    content: { type: m.kind, ...(m.data ? { data: m.data } : {}), ...(m.mimeType ? { mimeType: m.mimeType } : {}) },
+    content: {
+      type: m.kind,
+      ...(m.data ? { data: m.data } : {}),
+      ...(m.mimeType ? { mimeType: m.mimeType } : {}),
+      ...(m.alt ? { alt: m.alt } : {}),
+    },
   });
   if (u.status === 'completed' && obs && typeof obs === 'object') {
     let text = withoutEcho(observationText(obs), command ?? (typeof obs.command === 'string' ? obs.command : undefined));
@@ -1169,8 +1174,9 @@ export function openhandsToolResult(
       .trim();
     return { ...rest, content: block(sandboxed(text, sandbox, isProtected)) };
   }
-  if (u.status === 'completed' && rawOutput && typeof rawOutput === 'object') {
-    const rawMedia = extractContentMedia(rawOutput.content).map(toAcpMediaBlock);
+  if (u.status === 'completed' && rawOutput !== undefined && rawOutput !== null) {
+    const rawMedia =
+      typeof rawOutput === 'object' ? extractContentMedia((rawOutput as Record<string, unknown>).content).map(toAcpMediaBlock) : [];
     const saved = !rawMedia.length ? extractMediaPathFromRawOutput(rawOutput) : undefined;
     if (rawMedia.length || saved) {
       const existing = Array.isArray(rest.content) ? rest.content : rest.content ? [rest.content] : [];

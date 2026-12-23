@@ -111,6 +111,7 @@ function parseMediaDataUrl(value: string): { kind: GeneratedMediaKind; data: str
 }
 
 function extractInlineTypedBlock(b: Record<string, any>, expectedKind: GeneratedMediaKind): ExtractedMedia | undefined {
+  const alt = typeof b.alt === 'string' && b.alt.trim() ? clip(b.alt.trim(), 120) : undefined;
   // Anthropic / source shape: `{ type: 'image'|'audio'|'video', source: { type: 'base64', media_type, data } }`.
   if (b.source && typeof b.source === 'object' && b.source.type === 'base64' && typeof b.source.data === 'string') {
     const data = b.source.data.trim();
@@ -118,21 +119,23 @@ function extractInlineTypedBlock(b: Record<string, any>, expectedKind: Generated
     const norm = normalizeMediaMime(declared);
     if (!data) return undefined;
     if (declared !== undefined && (!norm || norm.kind !== expectedKind)) return undefined;
-    return { kind: expectedKind, data, ...(norm ? { mimeType: norm.mimeType } : {}) };
+    return { kind: expectedKind, data, ...(norm ? { mimeType: norm.mimeType } : {}), ...(alt ? { alt } : {}) };
   }
   // ACP / MCP shape: `{ type: 'image'|'audio'|'video', data, mimeType }`.
   if (typeof b.data === 'string' && b.data.trim()) {
     const raw = b.data.trim();
     if (/^data:/i.test(raw)) {
       const parsed = parseMediaDataUrl(raw);
-      return parsed && parsed.kind === expectedKind ? { kind: expectedKind, data: parsed.data, mimeType: parsed.mimeType } : undefined;
+      return parsed && parsed.kind === expectedKind
+        ? { kind: expectedKind, data: parsed.data, mimeType: parsed.mimeType, ...(alt ? { alt } : {}) }
+        : undefined;
     }
     // Never follow remote URLs in data fields.
     if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) return undefined;
     const declared = b.mimeType ?? b.mime_type ?? b.media_type;
     const norm = normalizeMediaMime(declared);
     if (declared !== undefined && (!norm || norm.kind !== expectedKind)) return undefined;
-    return { kind: expectedKind, data: raw, ...(norm ? { mimeType: norm.mimeType } : {}) };
+    return { kind: expectedKind, data: raw, ...(norm ? { mimeType: norm.mimeType } : {}), ...(alt ? { alt } : {}) };
   }
   return undefined;
 }
@@ -244,12 +247,12 @@ function toolNameCandidates(name: string): string[] {
 }
 
 const READ_MEDIA_TOOL_RE =
-  /^(?:read|view|open|load|inspect|cat|show|get)(?:[_-]?(?:file|image|audio|video|media|attachment|screenshot|picture|sound|clip))?$/i;
+  /^(?:read|view|open|load|inspect|cat|show|get)(?:[_-]?(?:files?|images?|audios?|videos?|medias?|attachments?|screenshots?|pictures?|sounds?|clips?))?$/i;
 
 /**
  * Whether a tool call is a file-reading or inspection tool whose returned media blocks should NOT
- * be auto-embedded into the final chat reply (e.g. Claude's `Read`, Goose's `developer: read_image`,
- * Codex's `view_image`, or Antigravity's `view_file`).
+ * be auto-embedded into the final chat reply (e.g. Claude's `Read`, Cline's `read_files`, Goose's
+ * `developer: read_image`, Codex's `view_image`, or Antigravity's `view_file`).
  */
 export function isReadOnlyMediaTool(name?: string, kind?: string): boolean {
   if (typeof kind === 'string' && kind.toLowerCase() === 'read') return true;
@@ -257,8 +260,35 @@ export function isReadOnlyMediaTool(name?: string, kind?: string): boolean {
   return toolNameCandidates(name).some((c) => READ_MEDIA_TOOL_RE.test(c));
 }
 
-const GATEWAY_PREFIXES = [`${GATEWAY_SERVER_NAME}:`, `${GATEWAY_SERVER_NAME}_`, `mcp__${GATEWAY_SERVER_NAME}__`];
-const GATEWAY_MEDIA_TOOLS = new Set(['browser_screenshot', 'computer_screenshot', 'preview_observe', 'meeting_transcript']);
+const GATEWAY_PREFIXES = [
+  `${GATEWAY_SERVER_NAME}:`,
+  `${GATEWAY_SERVER_NAME}_`,
+  `${GATEWAY_SERVER_NAME}/`,
+  `${GATEWAY_SERVER_NAME}.`,
+  `mcp__${GATEWAY_SERVER_NAME}__`,
+  `mcp_${GATEWAY_SERVER_NAME}_`,
+];
+const GATEWAY_MEDIA_TOOLS = new Set([
+  'browser_open',
+  'browser_snapshot',
+  'browser_click',
+  'browser_type',
+  'browser_hand_over',
+  'browser_screenshot',
+  'computer_screenshot',
+  'computer_click',
+  'computer_type',
+  'computer_key',
+  'computer_scroll',
+  'computer_drag',
+  'computer_open',
+  'computer_shell',
+  'computer_upload',
+  'computer_download',
+  'computer_hand_over',
+  'preview_observe',
+  'meeting_transcript',
+]);
 
 /**
  * Whether a tool call belongs to Harness Relay's own gateway (such as `browser_screenshot` or
