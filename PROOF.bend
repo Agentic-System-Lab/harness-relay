@@ -7141,3 +7141,13 @@ def Laws.preview_select_refused_when_not_annotating(c):
 def Laws.preview_problems_bar_hidden_without_chat_and_problems(i):
   {==}
 
+def Laws.preview_edit_tab_hidden_without_chat(f):
+  {==}
+
+def Laws.preview_edit_tab_requires_folder(c):
+  match c:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+

@@ -5486,3 +5486,11 @@ law preview_problems_bar_hidden_without_chat_and_problems:
   for i: Bool
   {Sec.preview_shows_problems_bar(False{}, False{}, i) == False{} : Bool}
 
+law preview_edit_tab_hidden_without_chat:
+  for f: Bool
+  {Sec.preview_shows_edit_tab(False{}, f) == False{} : Bool}
+
+law preview_edit_tab_requires_folder:
+  for c: Bool
+  {Sec.preview_shows_edit_tab(c, False{}) == False{} : Bool}
+

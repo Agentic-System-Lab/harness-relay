@@ -26,6 +26,7 @@ import {
   previewErrorDraft,
   previewFrameError,
   previewFrameSelect,
+  previewShowsEditTab,
   previewShowsProblemsBar,
   previewStep,
   recordPreviewError,
@@ -426,8 +427,10 @@ export function AppPreview({
   const container = Boolean(session?.terminal);
   const broken = container && (term.phase === 'failed' || (term.phase === 'exited' && term.code !== 0));
   const issues = [failure, notice, ...problems, ...(broken ? [terminalTail(terminalOutput.current)] : [])].filter(Boolean);
+  const showEditTab = previewShowsEditTab(hasChat, Boolean(folder));
+  const showViews = container || showEditTab;
   const showPage = view === 'page' && (!container || framed);
-  const showEdit = view === 'edit';
+  const showEdit = showEditTab && view === 'edit';
   const canAnnotate = hasChat && Boolean(session) && !busy && loaded && (!container || term.page);
 
   // Sync host-toggled element/region annotation mode into the app preview iframe (origin-pinned).
@@ -533,7 +536,7 @@ export function AppPreview({
   // Resolve the preview folder inside the conversation's FileRoots when Edit view is opened,
   // matching both raw roots and canonicalized realpaths (e.g. macOS /tmp -> /private/tmp).
   useEffect(() => {
-    if (view !== 'edit' || !folder || editPlace !== undefined) return;
+    if (!showEditTab || view !== 'edit' || !folder || editPlace !== undefined) return;
     let live = true;
     setEditLoading(true);
     setEditProblem(null);
@@ -568,11 +571,11 @@ export function AppPreview({
     return () => {
       live = false;
     };
-  }, [view, convId, folder, editPlace, target.request.root]);
+  }, [showEditTab, view, convId, folder, editPlace, target.request.root]);
 
   // List the current subfolder inside the preview folder.
   useEffect(() => {
-    if (view !== 'edit' || !editPlace) return;
+    if (!showEditTab || view !== 'edit' || !editPlace) return;
     let live = true;
     const dir = joinPath(editPlace.dir, editSubdir);
     setEditLoading(true);
@@ -598,11 +601,11 @@ export function AppPreview({
     return () => {
       live = false;
     };
-  }, [view, convId, editPlace, editSubdir, entry, editReloadSeq]);
+  }, [showEditTab, view, convId, editPlace, editSubdir, entry, editReloadSeq]);
 
   // Load the selected file's text + version for safe editing or read-only inspection.
   useEffect(() => {
-    if (view !== 'edit' || !editPlace || !editFile) {
+    if (!showEditTab || view !== 'edit' || !editPlace || !editFile) {
       setFilePreview(null);
       setEditDraft('');
       return;
@@ -630,7 +633,7 @@ export function AppPreview({
     return () => {
       live = false;
     };
-  }, [view, convId, editPlace, editSubdir, editFile, editReloadSeq]);
+  }, [showEditTab, view, convId, editPlace, editSubdir, editFile, editReloadSeq]);
 
   useEffect(() => {
     if (!editSavedNow) return;
@@ -859,7 +862,7 @@ export function AppPreview({
             </div>
           )}
         </header>
-        {(collapsible || container || Boolean(folder)) && (
+        {(collapsible || showViews) && (
           <div className="app-preview-bar">
             {collapsible && (
               <button
@@ -876,7 +879,7 @@ export function AppPreview({
                 </span>
               </button>
             )}
-            {(container || Boolean(folder)) && (
+            {showViews && (
               <div className="segmented app-preview-views" role="radiogroup" aria-label={p.views}>
                 <button
                   type="button"
@@ -902,7 +905,7 @@ export function AppPreview({
                     {p.terminal}
                   </button>
                 )}
-                {Boolean(folder) && (
+                {showEditTab && (
                   <button
                     type="button"
                     role="radio"

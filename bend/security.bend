@@ -296,3 +296,8 @@ def preview_shows_problems_bar(has_chat: Bool, has_problems: Bool, has_issues: B
       True{}
     case False{}:
       Bool.and(has_chat, has_issues)
+
+# Whether `AppPreview` offers the Edit tab (`previewShowsEditTab()`):
+# never on a read-only project board (`has_chat == False`) and never without a resolved folder.
+def preview_shows_edit_tab(has_chat: Bool, has_folder: Bool) -> Bool:
+  Bool.and(has_chat, has_folder)

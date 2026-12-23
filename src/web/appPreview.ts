@@ -37,6 +37,11 @@ export function previewShowsProblemsBar(hasChat: boolean, hasProblems: boolean, 
   return hasProblems || (hasChat && hasIssues);
 }
 
+/** Whether `AppPreview` offers the Edit tab (`bend/security.bend`: `preview_shows_edit_tab`): never on a read-only project board. */
+export function previewShowsEditTab(hasChat: boolean, hasFolder: boolean): boolean {
+  return hasChat && hasFolder;
+}
+
 /** Complete SSE messages' data in what was read so far, and what is left for the next read. */
 export function sseMessages(buffer: string): { messages: string[]; rest: string } {
   const parts = buffer.replace(/\r\n/g, '\n').split('\n\n');

@@ -88,7 +88,7 @@ import {
   type DelimitedView,
 } from '../src/web/delimited';
 import { copyableText } from '../src/web/files';
-import { previewAcceptsSelectMessage, previewShowsProblemsBar } from '../src/web/appPreview';
+import { previewAcceptsSelectMessage, previewShowsEditTab, previewShowsProblemsBar } from '../src/web/appPreview';
 import { projectPreviewOwner, projectPreviewRequestAllowed } from '../src/server/previewTarget';
 import type { CustomAcpAdmissionOutcome, CustomAcpVerdict, WslProblem, WslSetupAction } from '../src/shared/types';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
@@ -7474,12 +7474,15 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     // A project board preview owner (`project:<groupId>`) is disjoint from conversation IDs for `preview_observe`.
     expect(previewObserveAllowed(projectPreviewOwner('g1'), 'g1', 'read')).toBe(false);
 
-    // 5. Exhaustive cross-check of `previewAcceptsSelectMessage()` and `previewShowsProblemsBar()`.
+    // 5. Exhaustive cross-check of `previewAcceptsSelectMessage()`, `previewShowsProblemsBar()`, and `previewShowsEditTab()`.
     for (const hasChat of [false, true]) {
       for (const annotating of [false, true]) {
         expect(previewAcceptsSelectMessage(hasChat, annotating)).toBe(
           Boolean(security.preview_accepts_select_message!(hasChat, annotating)),
         );
+      }
+      for (const hasFolder of [false, true]) {
+        expect(previewShowsEditTab(hasChat, hasFolder)).toBe(Boolean(security.preview_shows_edit_tab!(hasChat, hasFolder)));
       }
       for (const hasProblems of [false, true]) {
         for (const hasIssues of [false, true]) {

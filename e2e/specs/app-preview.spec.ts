@@ -1363,13 +1363,10 @@ test('project board Files previews static HTML directly in App preview without c
   await expect(panel).toBeVisible();
   const frame = panel.frameLocator('iframe');
   await expect(frame.getByRole('heading')).toHaveText('Hello from Project Board');
-  // Project board has no chat: toolbar offers Refresh and Open in new window only (no Point & ask or Publish).
+  // Project board has no chat: toolbar offers Refresh and Open in new window only (no Point & ask, Publish, or Edit tab).
   await expect(panel.locator('.app-preview-toolbar').getByRole('button')).toHaveText(['Refresh', 'Open in new window']);
-  // Edit tab stays read-only on the project board folder.
-  await panel.getByRole('radio', { name: 'Edit' }).click();
-  await expect(panel.locator('.app-preview-edit-readonly')).toBeVisible();
-  await expect(panel.getByRole('textbox')).toHaveCount(0);
-  await panel.getByRole('radio', { name: 'Page' }).click();
+  await expect(panel.getByRole('radio', { name: 'Edit' })).toHaveCount(0);
+  await expect(panel.locator('.app-preview-views')).toHaveCount(0);
   await expect(frame.getByRole('heading')).toHaveText('Hello from Project Board');
   // Mobile viewport opens App preview as a full-screen dialog without horizontal overflow.
   await page.setViewportSize({ width: 390, height: 844 });
