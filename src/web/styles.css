@@ -15778,6 +15778,9 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 .side-follow-up-input-box {
+  /* Height of every control in the input row and of its single-line textarea (design language,
+     section 3: vertical centring): 44px on touch screens. */
+  --side-control: 34px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
@@ -15812,8 +15815,17 @@ mark.side-follow-up-mark:focus-visible {
   font: inherit;
   font-size: 14.5px;
   line-height: 1.5;
-  padding: 5px 4px;
+  /* One line as tall as the adjacent buttons, keeping text and placeholder vertically centered. */
+  min-height: var(--side-control);
+  padding: calc((var(--side-control) - 1.5em) / 2) 4px;
   max-height: 144px;
+}
+
+/* One line with ellipsis so narrow phones never wrap the placeholder onto multiple lines. */
+.side-follow-up-input-row textarea::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .side-follow-up-input-row textarea:focus {
@@ -15829,8 +15841,8 @@ mark.side-follow-up-mark:focus-visible {
 
 .side-follow-up-input-row .attach-button,
 .side-follow-up-input-row .mic-button {
-  width: 34px;
-  height: 34px;
+  width: var(--side-control);
+  height: var(--side-control);
   border-radius: 50%;
   flex: none;
 }
@@ -15840,8 +15852,8 @@ mark.side-follow-up-mark:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: var(--side-control);
+  height: var(--side-control);
   padding: 0;
   border-radius: 9px;
 }
@@ -15855,11 +15867,8 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 @media (pointer: coarse) {
-  .side-follow-up-input-row .attach-button,
-  .side-follow-up-input-row .mic-button,
-  .side-follow-up-send {
-    width: 44px;
-    height: 44px;
+  .side-follow-up-input-box {
+    --side-control: 44px;
   }
   .side-follow-up-jump {
     min-height: 44px;

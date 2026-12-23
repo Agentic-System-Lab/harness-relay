@@ -1,6 +1,6 @@
 import { devices } from '@playwright/test';
 import { expect, test } from '../fixtures';
-import { chooseChatAction, finishedReply, openTeamChat, replies, send, settled } from '../support/app';
+import { chooseChatAction, composerRowOffset, finishedReply, openTeamChat, replies, send, settled } from '../support/app';
 import { withClis } from '../support/clis';
 import { fakeGithub, openShared } from '../support/share';
 
@@ -378,6 +378,9 @@ test.describe('private side follow-ups', () => {
     const grokPanel = page.getByRole('region', { name: 'Follow up with @Grok' });
     await expect(grokPanel).toBeVisible();
     await expect(grokPanel.locator('.side-follow-up-steps-note')).toContainText(/Includes this reply’s thinking process/);
+    expect(await composerRowOffset(page, '.side-follow-up-input-row')).toBeLessThanOrEqual(1);
+    await grokPanel.locator('textarea').fill('Single line');
+    expect(await composerRowOffset(page, '.side-follow-up-input-row')).toBeLessThanOrEqual(1);
 
     const logBefore = relay.fakeLog().length;
     await grokPanel.locator('textarea').fill('Show private assets e2e:imagegen e2e:audiogen e2e:videogen');

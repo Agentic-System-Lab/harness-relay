@@ -121,13 +121,15 @@ export function SideFollowUpPanel({
     }
   }, [targetKey, narrow, canSend]);
 
-  // Auto-resize textarea height cleanly.
-  useEffect(() => {
+  // Auto-resize textarea height cleanly. Empty, it stays one line at --side-control height so
+  // text/placeholder stay vertically centered with adjacent buttons on both mouse and touch
+  // (and Safari never counts a wrapped placeholder in scrollHeight).
+  useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(144, el.scrollHeight)}px`;
-  }, [draft]);
+    if (draft) el.style.height = `${Math.min(144, el.scrollHeight)}px`;
+  }, [draft, canSend]);
 
   // Keep the latest side follow-up answer visible as messages arrive or stream.
   const lastMsg = messages.at(-1);
