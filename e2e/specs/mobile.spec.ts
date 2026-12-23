@@ -2021,16 +2021,22 @@ test.describe('on a phone', () => {
     await uploadBtn.tap();
     await expect(uploadMenu).toHaveCount(0);
     await panel.getByTitle('queue.csv', { exact: true }).tap();
+    // CSV opens as a table preview without sideways scroll on a phone.
+    await expect(panel.locator('.table-preview')).toBeVisible();
+    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(await sideways()).toBeLessThanOrEqual(1);
+    expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await panel.getByRole('button', { name: 'Edit', exact: true }).tap();
     const box = panel.getByRole('textbox', { name: 'Contents of queue.csv' });
     await box.fill(
       'date,text,approved\n2026-11-23,A post that is long enough to go past the edge of a phone,yes\n2026-11-24,Added on the go,no\n',
     );
-    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await sideways()).toBeLessThanOrEqual(1);
     expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await panel.getByRole('button', { name: 'Save', exact: true }).tap();
     await expect(box).toHaveCount(0);
+    await expect(panel.locator('.table-preview')).toContainText('Added on the go');
+    expect(await sideways()).toBeLessThanOrEqual(1);
     expect(readFileSync(join(relay.workDir, 'queue.csv'), 'utf8')).toContain('2026-11-24,Added on the go,no\n');
     await panel.getByRole('button', { name: 'Back to the list' }).tap();
     await expect(panel.getByTitle('queue.csv', { exact: true })).toBeVisible();

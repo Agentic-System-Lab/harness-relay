@@ -781,7 +781,7 @@ test.describe('files and changes', () => {
         if (await back.isVisible()) await back.click();
         await browser.locator('.file-list').getByTitle(name, { exact: true }).click();
         await expect(browser.locator('.preview-title strong')).toHaveText(name);
-        await expect(browser.locator('.code-view, .preview-markdown, .notebook-preview').first()).toBeVisible();
+        await expect(browser.locator('.code-view, .preview-markdown, .notebook-preview, .table-preview').first()).toBeVisible();
         expect(await sideways(), `${width}px, ${name}`).toEqual([]);
         if (name === 'long.ts') {
           // Each line's number on its first row only, its text the file's own.
@@ -793,9 +793,16 @@ test.describe('files and changes', () => {
           );
         }
         if (name === 'rows.csv') {
-          // A CRLF line end is one line end: two lines, no empty row between them.
+          // Sixteen columns go a row under another in table preview, each cell under its column's name.
+          const csvTable = browser.locator('.table-preview table');
+          await expect(csvTable).toHaveClass(/\bstacked\b/);
+          await expect(csvTable.locator('td').nth(3)).toHaveAttribute('data-label', 'Column 3');
+          await expect(csvTable.locator('thead')).toBeHidden();
+          // Source view keeps CRLF as one line end: two lines, no empty row between them, and no sideways scroll.
+          await browser.getByRole('radio', { name: 'Source' }).click();
           await expect(browser.locator('.code-line')).toHaveCount(2);
           expect(await browser.locator('.code-text').evaluate((el) => el.textContent!.split('\n').length)).toBe(3);
+          expect(await sideways(), `${width}px, ${name} source`).toEqual([]);
         }
         if (name === 'wide.md') {
           // The sixteen columns go a row under another at every width here, each cell under its column's name;
@@ -857,7 +864,8 @@ test.describe('files and changes', () => {
     await chooseChatAction(page, 'Files');
     const browser = page.getByRole('dialog', { name: 'Files' });
     await browser.locator('.file-list .file-name', { hasText: /^queue\.csv$/ }).click();
-    await expect(browser.locator('.code-text')).toContainText('2026-11-23,Hello');
+    await expect(browser.locator('.table-preview tbody')).toContainText('2026-11-23');
+    await expect(browser.locator('.table-preview tbody')).toContainText('Hello');
 
     // Edit, then Save: the file keeps its CRLF line breaks, and the preview shows what was saved.
     await browser.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -870,7 +878,8 @@ test.describe('files and changes', () => {
     await expect(browser.getByText('Not saved')).toBeVisible();
     await browser.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(box).toHaveCount(0);
-    await expect(browser.locator('.code-text')).toContainText('2026-11-24,From the phone');
+    await expect(browser.locator('.table-preview tbody')).toContainText('2026-11-24');
+    await expect(browser.locator('.table-preview tbody')).toContainText('From the phone');
     expect(readFileSync(join(relay.workDir, 'queue.csv'), 'utf8')).toBe('date,text\r\n2026-11-23,Hello\r\n2026-11-24,From the phone\r\n');
 
     // Changed meanwhile (an agent, another device): the save is refused, and Reload shows the new version.
@@ -1309,5 +1318,78 @@ test.describe('files and changes', () => {
       'work/src/hello.ts',
       'work/src/lib/math.ts',
     ]);
+  });
+
+  test('CSV and TSV files preview as tables with Preview/Source toggle, Copy contents, batching, truncation, and unreadable fallback', async ({
+    page,
+    relay,
+  }) => {
+    const rawCsv = 'item,note,price\r\n"Widget, ""Pro""","Line 1\nLine 2",120\r\nPlain,OK,45\r\n';
+    writeFileSync(join(relay.workDir, 'sales.csv'), rawCsv);
+    writeFileSync(join(relay.workDir, 'items.tsv'), 'item\tdesc\n"12" screen\tmatte\nMouse\twireless\n');
+    writeFileSync(
+      join(relay.workDir, 'many.csv'),
+      ['id,label', ...Array.from({ length: 115 }, (_, i) => `${i + 1},Row ${i + 1}`)].join('\n') + '\n',
+    );
+    writeFileSync(join(relay.workDir, 'broken.csv'), 'a,b\n"unclosed,2\n');
+    // Over 512 KB: truncated preview still parses complete rows into a table, with a warning and no Copy/Edit.
+    const bigRow = '2026-12-24,alpha,beta,gamma,delta,epsilon,zeta,eta,theta,iota\n';
+    writeFileSync(
+      join(relay.workDir, 'large.csv'),
+      'date,c1,c2,c3,c4,c5,c6,c7,c8,c9\n' + bigRow.repeat(Math.ceil((FILE_LIMITS.maxPreviewBytes + 4096) / bigRow.length)),
+    );
+
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await page.evaluate(() => {
+      const copied: string[] = [];
+      (window as unknown as { e2eCopied: string[] }).e2eCopied = copied;
+      navigator.clipboard.writeText = async (text: string) => void copied.push(text);
+    });
+    await chooseChatAction(page, 'Files');
+    const browser = page.getByRole('dialog', { name: 'Files' });
+    const list = browser.locator('.file-list');
+
+    // CSV: table preview by default, quoted values preserved, Copy contents copies the exact raw file.
+    await list.getByTitle('sales.csv', { exact: true }).click();
+    await expect(browser.locator('.preview-title')).toContainText('2 rows · 3 columns');
+    const table = browser.locator('.table-preview table');
+    await expect(table).not.toHaveClass(/\bstacked\b/);
+    await expect(table.locator('thead th')).toHaveText(['item', 'note', 'price']);
+    await expect(table.locator('tbody tr').first().locator('td')).toHaveText(['Widget, "Pro"', 'Line 1\nLine 2', '120']);
+    await expect(browser.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true');
+    await browser.getByRole('button', { name: 'Copy contents' }).click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { e2eCopied: string[] }).e2eCopied)).toEqual([rawCsv]);
+    // Switching to Source shows numbered raw lines and line count.
+    await browser.getByRole('radio', { name: 'Source' }).click();
+    await expect(browser.locator('.preview-title')).toContainText('4 lines');
+    await expect(browser.locator('.code-view')).toContainText('Widget, ""Pro""');
+    await browser.getByRole('radio', { name: 'Preview' }).click();
+    await expect(table).toBeVisible();
+
+    // TSV: Unix-style unescaped quote cell parses cleanly as a table.
+    await list.getByTitle('items.tsv', { exact: true }).click();
+    await expect(browser.locator('.preview-title')).toContainText('2 rows · 2 columns');
+    await expect(browser.locator('.table-preview tbody tr').first().locator('td')).toHaveText(['"12" screen', 'matte']);
+
+    // Batching: shows the first 100 rows and loads the remaining 15 on click.
+    await list.getByTitle('many.csv', { exact: true }).click();
+    await expect(browser.locator('.preview-title')).toContainText('115 rows · 2 columns');
+    await expect(browser.locator('.table-preview tbody tr')).toHaveCount(100);
+    await browser.getByRole('button', { name: 'Show 15 more rows' }).click();
+    await expect(browser.locator('.table-preview tbody tr')).toHaveCount(115);
+
+    // Truncated (> 512 KB) CSV: warning banner + table preview + '+' count, no Copy contents or Edit.
+    await list.getByTitle('large.csv', { exact: true }).click();
+    await expect(browser.locator('.warn-line')).toContainText('only the first 512 KB are shown');
+    await expect(browser.locator('.preview-title')).toContainText(/\+ rows · 10 columns/);
+    await expect(browser.locator('.table-preview tbody tr')).toHaveCount(100);
+    await expect(browser.getByRole('button', { name: 'Copy contents' })).toHaveCount(0);
+    await expect(browser.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0);
+
+    // Malformed CSV: falls back to raw source with notice, no Preview/Source toggle.
+    await list.getByTitle('broken.csv', { exact: true }).click();
+    await expect(browser.locator('.warn-line')).toHaveText('Could not preview this table. Showing its source.');
+    await expect(browser.getByRole('radio', { name: 'Preview' })).toHaveCount(0);
+    await expect(browser.locator('.code-view')).toContainText('"unclosed,2');
   });
 });

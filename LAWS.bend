@@ -5380,3 +5380,117 @@ law custom_acp_never_selects_allow_always:
 law custom_acp_never_selects_reject_always:
   {CustomAcp.custom_acp_permission_option_safe(CustomAcp.OptRejectAlways{}) == False{} : Bool}
 
+# --- Delimited (CSV / TSV) file preview & Project-board HTML/App preview ----
+
+# Editing ALWAYS takes precedence over CSV/TSV table or source view, and hides the Preview/Source toggle.
+law delimited_editing_always_wins:
+  for d: Bool
+  for tx: Bool
+  for em: Bool
+  for p: Bool
+  for s: Bool
+  {Feat.delimited_view_mode(True{}, d, tx, em, p, s) == Feat.ViewEditor{} : Feat.DelimitedView}
+
+law delimited_editing_hides_toggle:
+  for d: Bool
+  for tx: Bool
+  for em: Bool
+  for p: Bool
+  for s: Bool
+  {Feat.delimited_shows_source_toggle(True{}, d, tx, em, p, s) == False{} : Bool}
+
+# Empty or non-delimited or non-text files NEVER render as a table or show the CSV/TSV toggle.
+law delimited_empty_never_shows_table:
+  for d: Bool
+  for tx: Bool
+  for p: Bool
+  for s: Bool
+  {Feat.delimited_view_mode(False{}, d, tx, True{}, p, s) == Feat.ViewOther{} : Feat.DelimitedView}
+
+law delimited_empty_hides_toggle:
+  for d: Bool
+  for tx: Bool
+  for p: Bool
+  for s: Bool
+  {Feat.delimited_shows_source_toggle(False{}, d, tx, True{}, p, s) == False{} : Bool}
+
+# Unreadable CSV/TSV always falls back to unreadable source and hides the toggle.
+law delimited_unreadable_falls_back:
+  for s: Bool
+  {Feat.delimited_view_mode(False{}, True{}, True{}, False{}, False{}, s) == Feat.ViewUnreadable{} : Feat.DelimitedView}
+
+law delimited_unreadable_hides_toggle:
+  for s: Bool
+  {Feat.delimited_shows_source_toggle(False{}, True{}, True{}, False{}, False{}, s) == False{} : Bool}
+
+# Valid parsed CSV/TSV defaults to table view and toggles to source, showing the toggle in both.
+law delimited_valid_defaults_to_table:
+  {Feat.delimited_view_mode(False{}, True{}, True{}, False{}, True{}, False{}) == Feat.ViewTable{} : Feat.DelimitedView}
+
+law delimited_valid_switches_to_source:
+  {Feat.delimited_view_mode(False{}, True{}, True{}, False{}, True{}, True{}) == Feat.ViewSource{} : Feat.DelimitedView}
+
+law delimited_valid_shows_toggle:
+  for s: Bool
+  {Feat.delimited_shows_source_toggle(False{}, True{}, True{}, False{}, True{}, s) == True{} : Bool}
+
+# A truncated preview (> 512 KB) NEVER emits an unterminated trailing row, and NEVER offers Copy contents.
+law delimited_truncated_drops_unterminated_row:
+  {Feat.delimited_record_emitted(False{}, True{}) == False{} : Bool}
+
+law delimited_terminated_row_always_emitted:
+  for tr: Bool
+  {Feat.delimited_record_emitted(True{}, tr) == True{} : Bool}
+
+law delimited_copy_refused_when_truncated:
+  for ed: Bool
+  for f: Bool
+  for tx: Bool
+  for em: Bool
+  for w: Bool
+  {Feat.delimited_copy_allowed(ed, f, tx, em, True{}, w) == False{} : Bool}
+
+law delimited_copy_allowed_when_whole_text:
+  {Feat.delimited_copy_allowed(False{}, False{}, True{}, False{}, False{}, True{}) == True{} : Bool}
+
+# Project-board preview requires a project folder, refuses chat messageId, and allows only root='cwd'.
+law project_preview_requires_root:
+  for m: Bool
+  for c: Bool
+  {Sec.project_preview_allowed(False{}, m, c) == False{} : Bool}
+
+law project_preview_refuses_message_id:
+  for r: Bool
+  for c: Bool
+  {Sec.project_preview_allowed(r, True{}, c) == False{} : Bool}
+
+law project_preview_refuses_non_cwd_root:
+  for r: Bool
+  for m: Bool
+  {Sec.project_preview_allowed(r, m, False{}) == False{} : Bool}
+
+law project_preview_allows_project_cwd:
+  {Sec.project_preview_allowed(True{}, False{}, True{}) == True{} : Bool}
+
+# Without a chat (project board), AppPreview NEVER accepts region-selection postMessages and NEVER
+# renders an empty problems bar when there are no console problems.
+law preview_select_refused_without_chat:
+  for a: Bool
+  {Sec.preview_accepts_select_message(False{}, a) == False{} : Bool}
+
+law preview_select_refused_when_not_annotating:
+  for c: Bool
+  {Sec.preview_accepts_select_message(c, False{}) == False{} : Bool}
+
+law preview_problems_bar_hidden_without_chat_and_problems:
+  for i: Bool
+  {Sec.preview_shows_problems_bar(False{}, False{}, i) == False{} : Bool}
+
+law preview_edit_tab_hidden_without_chat:
+  for f: Bool
+  {Sec.preview_shows_edit_tab(False{}, f) == False{} : Bool}
+
+law preview_edit_tab_requires_folder:
+  for c: Bool
+  {Sec.preview_shows_edit_tab(c, False{}) == False{} : Bool}
+

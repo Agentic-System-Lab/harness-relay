@@ -80,6 +80,16 @@ import {
   type CustomAcpProbeFacts,
 } from '../src/shared/customAcp';
 import { answerCustomAcpPermission } from '../src/server/agents/customAcp';
+import {
+  delimitedRecordEmitted,
+  delimitedShowsSourceToggle,
+  delimitedViewMode,
+  readDelimited,
+  type DelimitedView,
+} from '../src/web/delimited';
+import { copyableText } from '../src/web/files';
+import { previewAcceptsSelectMessage, previewShowsEditTab, previewShowsProblemsBar } from '../src/web/appPreview';
+import { projectPreviewOwner, projectPreviewRequestAllowed } from '../src/server/previewTarget';
 import type { CustomAcpAdmissionOutcome, CustomAcpVerdict, WslProblem, WslSetupAction } from '../src/shared/types';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
@@ -7358,6 +7368,128 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       if (!tsSafe) {
         expect(allowAns.outcome.outcome).toBe('cancelled');
         expect(denyAns.outcome.outcome).toBe('cancelled');
+      }
+    }
+  });
+
+  it('cross-checks Bend CSV/TSV preview state machine, truncation, copy rules and project-board preview gate against real TS code', async () => {
+    const features = await load('features');
+    const security = await load('security');
+
+    const viewTag: Record<DelimitedView, string> = {
+      table: 'ViewTable',
+      source: 'ViewSource',
+      unreadable: 'ViewUnreadable',
+      editor: 'ViewEditor',
+      other: 'ViewOther',
+    };
+
+    // 1. Exhaustive 64-case cross-check of `delimitedViewMode()` and `delimitedShowsSourceToggle()`.
+    for (const isDelimited of [false, true]) {
+      for (const isText of [false, true]) {
+        for (const isEmpty of [false, true]) {
+          for (const parsed of [false, true]) {
+            for (const showSource of [false, true]) {
+              for (const editing of [false, true]) {
+                const input = { isDelimited, isText, isEmpty, parsed, showSource, editing };
+                const tsView = delimitedViewMode(input);
+                const bendView = features.delimited_view_mode!(editing, isDelimited, isText, isEmpty, parsed, showSource) as {
+                  $: string;
+                };
+                expect(viewTag[tsView]).toBe(bendView.$);
+
+                const tsToggle = delimitedShowsSourceToggle(input);
+                const bendToggle = Boolean(
+                  features.delimited_shows_source_toggle!(editing, isDelimited, isText, isEmpty, parsed, showSource),
+                );
+                expect(tsToggle).toBe(bendToggle);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Exhaustive cross-check of `delimitedRecordEmitted()` and real `readDelimited()` truncation drop.
+    for (const truncated of [false, true]) {
+      for (const terminated of [false, true]) {
+        const tsEmitted = delimitedRecordEmitted(truncated, terminated);
+        const bendEmitted = Boolean(features.delimited_record_emitted!(terminated, truncated));
+        expect(tsEmitted).toBe(bendEmitted);
+
+        const csv = terminated ? 'a,b\n1,2\n' : 'a,b\n1,2';
+        const parsed = readDelimited(csv, ',', { truncated });
+        expect(parsed?.rows.length ?? 0).toBe(tsEmitted ? 1 : 0);
+      }
+    }
+
+    // 3. Exhaustive 64-case cross-check of `copyableText()` on CSV/TSV against `delimited_copy_allowed`.
+    for (const isText of [false, true]) {
+      for (const isEmpty of [false, true]) {
+        for (const truncated of [false, true]) {
+          for (const whole of [false, true]) {
+            for (const editing of [false, true]) {
+              for (const failed of [false, true]) {
+                const tsCopy =
+                  copyableText(
+                    {
+                      path: 'data.csv',
+                      size: isEmpty ? 0 : 10,
+                      mtime: 0,
+                      kind: isText ? 'text' : 'binary',
+                      ...(isText ? { text: isEmpty ? '' : 'a,b\n1,2\n' } : {}),
+                      ...(truncated ? { truncated: true } : {}),
+                      ...(whole ? { whole: true } : {}),
+                    },
+                    { editing, pdf: false, failed },
+                  ) !== undefined;
+                const bendCopy = Boolean(features.delimited_copy_allowed!(editing, failed, isText, isEmpty, truncated, whole));
+                expect(tsCopy).toBe(bendCopy);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Exhaustive cross-check of `projectPreviewRequestAllowed()` against `project_preview_allowed`,
+    //    and verification that project preview owners are never observable by conversation turns.
+    for (const hasRoot of [false, true]) {
+      for (const hasMessageId of [false, true]) {
+        for (const rootIsCwd of [false, true]) {
+          const input = {
+            ...(hasMessageId ? { messageId: 'm1' } : {}),
+            ...(rootIsCwd ? { root: 'cwd' } : { root: 'agent-1' }),
+          };
+          const tsAllowed = projectPreviewRequestAllowed(hasRoot, input);
+          const bendAllowed = Boolean(security.project_preview_allowed!(hasRoot, hasMessageId, rootIsCwd));
+          expect(tsAllowed).toBe(bendAllowed);
+          // Omitted `root` also counts as `cwd`.
+          if (rootIsCwd) {
+            expect(projectPreviewRequestAllowed(hasRoot, hasMessageId ? { messageId: 'm1' } : {})).toBe(bendAllowed);
+          }
+        }
+      }
+    }
+    // A project board preview owner (`project:<groupId>`) is disjoint from conversation IDs for `preview_observe`.
+    expect(previewObserveAllowed(projectPreviewOwner('g1'), 'g1', 'read')).toBe(false);
+
+    // 5. Exhaustive cross-check of `previewAcceptsSelectMessage()`, `previewShowsProblemsBar()`, and `previewShowsEditTab()`.
+    for (const hasChat of [false, true]) {
+      for (const annotating of [false, true]) {
+        expect(previewAcceptsSelectMessage(hasChat, annotating)).toBe(
+          Boolean(security.preview_accepts_select_message!(hasChat, annotating)),
+        );
+      }
+      for (const hasFolder of [false, true]) {
+        expect(previewShowsEditTab(hasChat, hasFolder)).toBe(Boolean(security.preview_shows_edit_tab!(hasChat, hasFolder)));
+      }
+      for (const hasProblems of [false, true]) {
+        for (const hasIssues of [false, true]) {
+          expect(previewShowsProblemsBar(hasChat, hasProblems, hasIssues)).toBe(
+            Boolean(security.preview_shows_problems_bar!(hasChat, hasProblems, hasIssues)),
+          );
+        }
       }
     }
   });

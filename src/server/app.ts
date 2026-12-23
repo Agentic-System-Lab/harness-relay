@@ -12,7 +12,16 @@ import { streamSSE } from 'hono/streaming';
 import { AUTH_KEY_HEADER, RELAY_FOLDER, SIGNED_OUT, browserLabel, mobileBrowserLabel } from '../shared/auth';
 import { CODE_TTL_MS, SESSION_COOKIE, SESSION_MAX_AGE_S, type AuthStore } from './auth';
 import { AppPreviews, isPreviewHost } from './appPreviews';
-import { appProblems, changedPreviewTarget, detectPreviewTarget, previewAddress, previewParent, previewTarget } from './previewTarget';
+import {
+  appProblems,
+  changedPreviewTarget,
+  detectPreviewTarget,
+  previewAddress,
+  previewParent,
+  previewTarget,
+  projectPreviewOwner,
+  projectPreviewRequestAllowed,
+} from './previewTarget';
 import { AppPublisher } from './publish';
 import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
 import { canAdmitCustomAcp, customAcpFingerprint } from '../shared/customAcp';
@@ -2332,6 +2341,7 @@ export function createApp({
             }),
         );
       }
+      await previews.stop(projectPreviewOwner(id));
       store.deleteGroup(id);
     });
     // The chats it kept: a review they waited for is settled.
@@ -2480,8 +2490,11 @@ export function createApp({
         }
       }
     }
-    // A plain group again: a review its chats waited for is settled.
-    if (!b.task) orchestrator.leftProject(group.id, threads);
+    // A plain group again: a review its chats waited for is settled, and any board preview stops.
+    if (!b.task) {
+      await previews.stop(projectPreviewOwner(group.id));
+      orchestrator.leftProject(group.id, threads);
+    }
     if (b.task && goal !== undefined && b.skipAdjustmentReview !== true) orchestrator.adjustments.changedGoal(group.id);
     // Its tasks no longer wait for the user's review: what waited goes on.
     if (b.task && review !== undefined && review !== reviewBefore) orchestrator.taskReviewChanged(group.id);
@@ -4176,11 +4189,50 @@ export function createApp({
     return sendFile(c, file, true);
   });
 
-  // App previews use the same working directories and reply worktrees as Files and media.
-  app.post('/api/conversations/:id/preview/target', async (c) => {
+  // App previews use the same working directories and reply worktrees as Files and media;
+  // on a project's board (`/api/groups/:id/preview*`) they use the project's folder alone.
+  const previewScope = (c: Context, input?: Partial<AppPreviewRequest>) => {
+    const id = c.req.param('id') ?? '';
+    if (c.req.path.startsWith('/api/groups/')) {
+      const group = getTaskGroup(id);
+      const root = group.task?.root;
+      if (!root) throw new HttpError(404, t().fileRootNotFound);
+      if (input && !projectPreviewRequestAllowed(true, input)) throw new HttpError(400, t().previewTarget);
+      const ownerId = projectPreviewOwner(group.id);
+      const conv: Conversation = {
+        id: ownerId,
+        title: group.name,
+        createdAt: 0,
+        updatedAt: 0,
+        agents: [],
+        settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: root },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+      };
+      return { ownerId, conv, alive: () => Boolean(store.getGroup(group.id)?.task?.root) };
+    }
+    const conv = getConv(id);
+    return { ownerId: conv.id, conv, alive: () => Boolean(store.get(conv.id)) };
+  };
+  const previewPost = (suffix: string, handler: (c: Context) => Response | Promise<Response>) => {
+    app.post(`/api/conversations/:id${suffix}`, handler);
+    app.post(`/api/groups/:id${suffix}`, handler);
+  };
+  const previewGet = (suffix: string, handler: (c: Context) => Response | Promise<Response>) => {
+    app.get(`/api/conversations/:id${suffix}`, handler);
+    app.get(`/api/groups/:id${suffix}`, handler);
+  };
+  const previewDelete = (suffix: string, handler: (c: Context) => Response | Promise<Response>) => {
+    app.delete(`/api/conversations/:id${suffix}`, handler);
+    app.delete(`/api/groups/:id${suffix}`, handler);
+  };
+
+  previewPost('/preview/target', async (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
     const input = await body<Partial<AppPreviewRequest>>(c);
-    return c.json(detectPreviewTarget(getConv(c.req.param('id')), input, (id) => store.get(id), settings));
+    const { conv } = previewScope(c, input);
+    return c.json(detectPreviewTarget(conv, input, (id) => store.get(id), settings));
   });
   // The app a finished turn made, from the files it added or changed (the card, the header's button and the panel opening by itself).
   app.post('/api/conversations/:id/preview/changed', async (c) => {
@@ -4198,11 +4250,11 @@ export function createApp({
       throw error;
     }
   });
-  app.post('/api/conversations/:id/preview', async (c) => {
+  previewPost('/preview', async (c) => {
     const parent = previewParent(c.req.header('host') ?? '', c.req.header('origin'));
     const address = previewAddress(parent, servingPort(), CONFIG.previewDomain);
     const input = await body<Partial<AppPreviewRequest>>(c);
-    const conv = getConv(c.req.param('id'));
+    const { ownerId, conv, alive } = previewScope(c, input);
     const target = previewTarget(conv, input, (id) => store.get(id), settings);
     if (
       input.expectedFolder !== undefined &&
@@ -4215,18 +4267,16 @@ export function createApp({
     const browser = sessions.get(c.req.raw);
     const live = browser && auth ? () => auth.hasSession(browser) : undefined;
     c.header('cache-control', 'no-store');
-    return c.json(
-      await previews.start(conv.id, target, address, parent.origin, c.req.raw.signal, live, () => Boolean(store.get(conv.id)), browser),
-    );
+    return c.json(await previews.start(ownerId, target, address, parent.origin, c.req.raw.signal, live, alive, browser));
   });
   // A container preview's terminal: what it shows, as SSE, for the browser that started it.
   const PREVIEW_STREAM_QUEUE = 2 * 1024 * 1024;
-  app.get('/api/conversations/:id/preview/:previewId/terminal', (c) => {
+  previewGet('/preview/:previewId/terminal', (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const conv = getConv(c.req.param('id'));
-    const previewId = c.req.param('previewId');
+    const { ownerId } = previewScope(c);
+    const previewId = c.req.param('previewId') ?? '';
     const browser = sessions.get(c.req.raw);
-    const terminal = previews.terminal(conv.id, previewId, browser);
+    const terminal = previews.terminal(ownerId, previewId, browser);
     c.header('cache-control', 'no-store');
     return streamSSE(c, async (stream) => {
       let closed = false;
@@ -4269,7 +4319,7 @@ export function createApp({
           ping = Date.now();
           // Still this browser's, still running: that also keeps it from expiring as idle.
           try {
-            previews.terminal(conv.id, previewId, browser);
+            previews.terminal(ownerId, previewId, browser);
           } catch {
             break;
           }
@@ -4279,11 +4329,11 @@ export function createApp({
       unsubscribe();
     });
   });
-  app.post('/api/conversations/:id/preview/:previewId/terminal', async (c) => {
+  previewPost('/preview/:previewId/terminal', async (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const conv = getConv(c.req.param('id'));
+    const { ownerId } = previewScope(c);
     const b = await body<{ input?: unknown; cols?: unknown; rows?: unknown }>(c);
-    const terminal = previews.terminal(conv.id, c.req.param('previewId'), sessions.get(c.req.raw));
+    const terminal = previews.terminal(ownerId, c.req.param('previewId') ?? '', sessions.get(c.req.raw));
     if (b.input !== undefined) {
       if (typeof b.input !== 'string' || b.input.length > 65536) throw new HttpError(400, t().invalidField('input'));
       if (!terminal.input(b.input)) throw new HttpError(409, t().previewDocker.notRunning);
@@ -4298,38 +4348,39 @@ export function createApp({
     return c.json({ ok: true });
   });
   // A single-use address that opens the preview's page in a tab of its own, for the browser that started it.
-  app.post('/api/conversations/:id/preview/:previewId/tab', (c) => {
+  previewPost('/preview/:previewId/tab', (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const conv = getConv(c.req.param('id'));
-    return c.json({ url: previews.tab(conv.id, c.req.param('previewId'), sessions.get(c.req.raw)) });
+    const { ownerId } = previewScope(c);
+    return c.json({ url: previews.tab(ownerId, c.req.param('previewId') ?? '', sessions.get(c.req.raw)) });
   });
   // Runs the main service again: with its own command, or with the command line given.
-  app.post('/api/conversations/:id/preview/:previewId/run', async (c) => {
+  previewPost('/preview/:previewId/run', async (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const conv = getConv(c.req.param('id'));
+    const { ownerId } = previewScope(c);
     const b = await body<{ command?: unknown }>(c);
     if (
       b.command !== undefined &&
       (typeof b.command !== 'string' || !b.command.trim() || b.command.length > 4096 || /[\0\r\n]/.test(b.command))
     )
       throw new HttpError(400, t().invalidField('command'));
-    const terminal = previews.terminal(conv.id, c.req.param('previewId'), sessions.get(c.req.raw));
+    const terminal = previews.terminal(ownerId, c.req.param('previewId') ?? '', sessions.get(c.req.raw));
     await terminal.run(b.command as string | undefined);
     return c.json({ ok: true });
   });
   // Browser-captured console/runtime errors from the preview iframe, stored for read-only agent observation.
-  app.post('/api/conversations/:id/preview/:previewId/console', async (c) => {
+  previewPost('/preview/:previewId/console', async (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const conv = getConv(c.req.param('id'));
+    const { ownerId } = previewScope(c);
     const b = await body<{ message?: unknown }>(c);
     if (typeof b.message !== 'string' || !b.message.trim() || b.message.length > 4096)
       throw new HttpError(400, t().invalidField('message'));
-    previews.recordConsoleError(conv.id, c.req.param('previewId'), b.message, sessions.get(c.req.raw));
+    previews.recordConsoleError(ownerId, c.req.param('previewId') ?? '', b.message, sessions.get(c.req.raw));
     return c.json({ ok: true });
   });
-  app.delete('/api/conversations/:id/preview/:previewId', async (c) => {
+  previewDelete('/preview/:previewId', async (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    await previews.stop(getConv(c.req.param('id')).id, c.req.param('previewId'));
+    const { ownerId } = previewScope(c);
+    await previews.stop(ownerId, c.req.param('previewId'));
     return c.json({ ok: true });
   });
 
