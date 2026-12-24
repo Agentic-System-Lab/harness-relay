@@ -7654,3 +7654,106 @@ def Laws.telemetry_default_config_disabled(isolated):
       {==}
     case False{}:
       {==}
+
+# --- Project hierarchical progress invariants ---
+
+def Laws.project_progress_discovery_never_done(h, st, f, u):
+  {==}
+
+def Laws.project_progress_held_never_done(d, st, f, u):
+  match d:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.project_progress_stalled_never_done(d, h, f, u):
+  match d h:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.project_progress_unfinished_cards_never_done(d, h, st, f):
+  match d h st f:
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} True{} _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.project_progress_handed_back_never_done(d, h, st, s, u):
+  match d h st s:
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} True{} _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.project_progress_clean_exec_task_is_done():
+  {==}
+
+def Laws.project_progress_undone_bucket_never_done(att, act):
+  match att act:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_progress_no_exec_never_complete(all_done, unass, plan):
+  {==}
+
+def Laws.project_progress_incomplete_task_never_complete(has_exec, unass, plan):
+  match has_exec:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_progress_unassigned_card_blocks_complete(has_exec, all_done, plan):
+  match has_exec all_done:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.project_progress_pending_plan_blocks_complete(has_exec, all_done, unass):
+  match has_exec all_done unass:
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.project_progress_all_satisfied_allows_complete():
+  {==}
+
+def Laws.project_progress_no_exec_never_active_phase(pw, pp, disc):
+  match pw pp disc:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
