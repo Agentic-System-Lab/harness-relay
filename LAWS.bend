@@ -5860,10 +5860,18 @@ law reduced_motion_disables_modal_animation:
   for enabled: Bool
   {Avatars.modal_animation_active(enabled, True{}) == False{} : Bool}
 
+law disabled_avatars_disables_modal_animation:
+  for reduced_motion: Bool
+  {Avatars.modal_animation_active(False{}, reduced_motion) == False{} : Bool}
+
 law lead_always_wears_lead_outfit:
   for has_match: Bool
   for plain: Bool
   {Avatars.resolved_outfit_class(True{}, has_match, plain) == Avatars.OutfitLead{} : Avatars.OutfitClass}
+
+law keyword_match_takes_matched_outfit:
+  for plain: Bool
+  {Avatars.resolved_outfit_class(False{}, True{}, plain) == Avatars.OutfitMatched{} : Avatars.OutfitClass}
 
 law plain_unmatched_member_uses_default_outfit:
   {Avatars.resolved_outfit_class(False{}, False{}, True{}) == Avatars.OutfitDefault{} : Avatars.OutfitClass}

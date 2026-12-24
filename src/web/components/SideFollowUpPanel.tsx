@@ -275,7 +275,10 @@ export function SideFollowUpPanel({
                 className="msg-avatar-btn side-follow-up-avatar-btn"
                 aria-haspopup="dialog"
                 aria-label={t.avatars.inspectMember(isLead ? name : `@${name}`)}
-                onClick={() => openMemberProfile(profileTarget)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openMemberProfile(profileTarget);
+                }}
               >
                 <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} className="side-follow-up-avatar" />
               </button>
@@ -284,7 +287,7 @@ export function SideFollowUpPanel({
             )}
             <div className="side-follow-up-titles">
               <div className="side-follow-up-title-row">
-                <MemberIdentity target={profileTarget} at={!isLead} showAvatar={false} className="ellipsis" />
+                <MemberIdentity target={profileTarget} at={!isLead} showAvatar={false} className="ellipsis side-followup-identity" />
                 <span className="provider-tag">{providerLabel(provider)}</span>
               </div>
               <span className="side-follow-up-privacy">{s.privateNote}</span>

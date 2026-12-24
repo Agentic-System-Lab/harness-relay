@@ -251,7 +251,7 @@ import { DATA_DIR } from '../src/server/settings';
 import { buildSideFollowUpPrompt } from '../src/server/prompt';
 import { generatedMediaAllowed, persistGeneratedMedia } from '../src/server/generatedMedia';
 import { isGatewayToolName, isReadOnlyMediaTool, shouldEmitToolMedia } from '../src/server/agents/media';
-import { avatarSpeciesFor, memberAvatarShown, memberProfileClickable, resolveAvatarOutfit } from '../src/shared/avatar';
+import { avatarSpeciesFor, memberAvatarShown, memberProfileClickable, modalAnimationActive, resolveAvatarOutfit } from '../src/shared/avatar';
 import { readConfig } from '../src/server/config';
 import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
@@ -8076,11 +8076,14 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       rmSync(dir, { recursive: true, force: true });
     }
 
-    // 2. Rendering & profile clickability invariants.
+    // 2. Rendering, profile clickability & reduced-motion animation invariants.
     for (const enabled of [false, true]) {
       expect(memberAvatarShown(enabled)).toBe(avatars.member_avatar_shown!(enabled));
       for (const interactive of [false, true]) {
         expect(memberProfileClickable(enabled, interactive)).toBe(avatars.member_profile_clickable!(enabled, interactive));
+      }
+      for (const reducedMotion of [false, true]) {
+        expect(modalAnimationActive(enabled, reducedMotion)).toBe(avatars.modal_animation_active!(enabled, reducedMotion));
       }
     }
 
@@ -8091,30 +8094,41 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(avatarSpeciesFor(p) === 'acp' ? 'SpeciesCustomAcp' : 'SpeciesBuiltin').toBe(bend);
     }
 
-    // 4. Outfit classification (`resolveAvatarOutfit`) vs `resolved_outfit_class`.
+    // 4. Outfit classification (`resolveAvatarOutfit`) vs `resolved_outfit_class` with exact expected outfits.
     const outfitCases: Array<{
       input: { name?: string; role?: string; isLead?: boolean };
       bendArgs: [boolean, boolean, boolean];
+      expectedOutfit?: string;
     }> = [
-      { input: { name: 'Claude', role: 'Write code', isLead: true }, bendArgs: [true, true, false] },
-      { input: { name: 'Claude', role: '', isLead: true }, bendArgs: [true, false, true] },
-      { input: { name: '架構師', role: '設計系統介面' }, bendArgs: [false, true, false] },
-      { input: { name: 'Builder', role: 'Implement feature' }, bendArgs: [false, true, false] },
-      { input: { name: 'Claude', role: '' }, bendArgs: [false, false, true] },
+      { input: { name: 'Claude', role: 'Write code', isLead: true }, bendArgs: [true, true, false], expectedOutfit: 'lead' },
+      { input: { name: 'Claude', role: '', isLead: true }, bendArgs: [true, false, true], expectedOutfit: 'lead' },
+      { input: { name: '架構師', role: '設計系統介面' }, bendArgs: [false, true, false], expectedOutfit: 'architect' },
+      { input: { name: 'Backend_Dev', role: '' }, bendArgs: [false, true, false], expectedOutfit: 'builder' },
+      {
+        input: { name: 'Claude', role: 'Solve the problem by auditing security vulnerabilities.' },
+        bendArgs: [false, true, true],
+        expectedOutfit: 'security',
+      },
+      { input: { name: 'Claude', role: '' }, bendArgs: [false, false, true], expectedOutfit: 'default' },
       { input: { name: '星象占卜師', role: '推演未知情境' }, bendArgs: [false, false, false] },
     ];
     for (const tc of outfitCases) {
       const out = resolveAvatarOutfit(tc.input);
       const bendClass = (avatars.resolved_outfit_class!(...tc.bendArgs) as { $: string }).$;
-      const tsClass = tc.input.isLead
-        ? out === 'lead'
+      if (tc.expectedOutfit) {
+        expect(out).toBe(tc.expectedOutfit);
+      } else {
+        expect(out).not.toBe('default');
+        expect(out).not.toBe('lead');
+      }
+      const tsClass =
+        out === 'lead'
           ? 'OutfitLead'
-          : 'Other'
-        : out === 'default'
-          ? 'OutfitDefault'
-          : tc.bendArgs[1]
-            ? 'OutfitMatched'
-            : 'OutfitRoleFallback';
+          : out === 'default'
+            ? 'OutfitDefault'
+            : tc.expectedOutfit
+              ? 'OutfitMatched'
+              : 'OutfitRoleFallback';
       expect(tsClass).toBe(bendClass);
     }
   });

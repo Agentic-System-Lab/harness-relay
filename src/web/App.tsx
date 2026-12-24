@@ -792,7 +792,7 @@ function RelayApp() {
   }, []);
 
   return (
-    <MemberProfileProvider signedIn>
+    <MemberProfileProvider signedIn providers={providers}>
       <div className={`app ${sidebarOpen ? 'sidebar-open' : ''} ${collapsed ? 'sidebar-collapsed' : ''}`}>
         {branchSource && (
           <Deferred onClose={() => setBranchSource(undefined)}>

@@ -124,9 +124,19 @@ const PLAIN_BRAND_NAMES = new Set([
   'agent',
 ]);
 
-/** Generic standalone prompts that should keep the base creature without forcing a job uniform. */
-const GENERIC_ROLE_RE =
-  /^(?:answer this question\.?|solve (?:this|the) problem\.?|獨立提出你認為最好的完整解法|independently propose the complete solution)/i;
+/** Generic standalone prompts (exact match) that keep the base creature when paired with a plain brand name. */
+const GENERIC_SOLO_ROLE_RE = /^(?:answer this question\.?|solve (?:this|the) problem\.?)$/i;
+
+/** Built-in parallel-comparison preset prompt where members keep their plain brand mascot instead of a job uniform. */
+const PARALLEL_PRESET_ROLE_RE = /^(?:獨立提出你認為最好的完整解法|independently propose the complete solution)/i;
+
+/** Normalize snake_case, kebab-case, and camelCase handles so English `\b` word-boundary patterns match reliably. */
+function normalizeForMatching(text: string): string {
+  return text
+    .replace(/([a-z\d])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .toLowerCase();
+}
 
 function fnv1a(text: string): number {
   let h = 0x811c9dc5;
@@ -147,11 +157,13 @@ export function resolveAvatarOutfit(input: { name?: string; role?: string; isLea
   const role = (input.role ?? '').trim();
   const lowName = name.toLowerCase();
   const lowRole = role.toLowerCase();
+  const plainName = !lowName || PLAIN_BRAND_NAMES.has(lowName.replace(/[_-]?\d+$/, ''));
 
-  // Keep `'default'` for unroled brand-named members or generic solo/parallel comparison prompts.
-  const plainName = !lowName || PLAIN_BRAND_NAMES.has(lowName.replace(/\d+$/, ''));
-  const plainRole = !lowRole || GENERIC_ROLE_RE.test(role);
-  if (plainName && plainRole) return 'default';
+  // Built-in parallel-comparison preset keeps plain brand mascots without forcing a job uniform.
+  if (plainName && PARALLEL_PRESET_ROLE_RE.test(role)) return 'default';
+
+  const normName = normalizeForMatching(name);
+  const normRole = normalizeForMatching(role);
 
   let best: Exclude<AvatarOutfit, 'default'> | undefined;
   let bestScore = 0;
@@ -159,8 +171,8 @@ export function resolveAvatarOutfit(input: { name?: string; role?: string; isLea
   for (const { outfit, patterns } of OUTFIT_MATCHERS) {
     let score = 0;
     for (const re of patterns) {
-      if (lowName && re.test(lowName)) score += 3;
-      if (lowRole && re.test(lowRole)) score += 1;
+      if (normName && re.test(normName)) score += 3;
+      if (normRole && re.test(normRole)) score += 1;
     }
     if (score > bestScore) {
       bestScore = score;
@@ -169,6 +181,10 @@ export function resolveAvatarOutfit(input: { name?: string; role?: string; isLea
   }
 
   if (best) return best;
+
+  // No keyword match: keep `'default'` for unroled brand-named members or generic solo prompts.
+  const plainRole = !lowRole || GENERIC_SOLO_ROLE_RE.test(role);
+  if (plainName && plainRole) return 'default';
 
   // Custom role name or bespoke role instructions: deterministically assign a role costume so teammates stay varied.
   const seed = `${lowName}|${lowRole}`;
@@ -214,4 +230,12 @@ export function memberAvatarShown(enabled: boolean): boolean {
  */
 export function memberProfileClickable(enabled: boolean, interactive: boolean): boolean {
   return enabled && interactive;
+}
+
+/**
+ * Whether idle CSS animations run inside the character profile modal.
+ * Mirrors `modal_animation_active` in `bend/avatars.bend`.
+ */
+export function modalAnimationActive(enabled: boolean, reducedMotion: boolean): boolean {
+  return enabled && !reducedMotion;
 }

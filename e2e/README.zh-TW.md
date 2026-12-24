@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 73 個 spec 檔、886 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 73 個 spec 檔、887 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -101,7 +101,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [整理會議筆記](#整理會議筆記) | [`meetings.spec.ts`](specs/meetings.spec.ts) | 4 | [使用者說明 → 會議筆記](../docs/user-guide.zh-TW.md#會議筆記)、[架構 → 會議筆記](../docs/architecture.zh-TW.md#會議筆記) |
 | [回報問題](#回報問題) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [使用者說明 → 回報問題](../docs/user-guide.zh-TW.md#回報問題)、[架構 → 回報問題](../docs/architecture.zh-TW.md#回報問題) |
 | [使用導覽與主題](#使用導覽與主題) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 13 | [使用者說明 → 介面語言與使用導覽](../docs/user-guide.zh-TW.md#介面語言與使用導覽) |
-| [成員卡通角色圖案](#成員卡通角色圖案) | [`avatars.spec.ts`](specs/avatars.spec.ts) | 3 | [使用者說明 → 成員卡通角色圖案](../docs/user-guide.zh-TW.md#成員卡通角色圖案)、[架構 → 成員卡通角色圖案](../docs/architecture.zh-TW.md#成員卡通角色圖案) |
+| [成員卡通角色圖案](#成員卡通角色圖案) | [`avatars.spec.ts`](specs/avatars.spec.ts) | 4 | [使用者說明 → 成員卡通角色圖案](../docs/user-guide.zh-TW.md#成員卡通角色圖案)、[架構 → 成員卡通角色與動態著裝](../docs/architecture.zh-TW.md#成員卡通角色與動態著裝) |
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 7 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
@@ -1086,6 +1086,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 角色著裝圖案、點擊頭像或名稱開名片，以及設定頁開關 | Claude Code、Codex、Grok | 團隊簡介卡片與成員回覆顯示對應角色的著裝圖案（`architect`、`builder`、`reviewer`）；點擊回覆頭像或角色名稱皆會開啟 `.member-profile-dialog` 顯示動態角色、名稱與身份說明；在**設定 → 成員 → 可用的成員**最上方關閉開關並儲存後，對話退回經典首字母圓形頭像且名稱不再可點擊，重新開啟即恢復。 |
 | 外觀語言為 `zh-TW` 時使用繁體中文角色名稱 | Claude Code、Codex、Grok | 在 `lang: 'zh-TW'` 下，內建範本回傳繁體中文角色名稱（`架構師`、`實作者`、`審查者`），對話成員依角色換裝，角色名片顯示中文名稱、著裝標籤（`架構規劃裝`）與物種名稱（`暖焰靈狐`）。 |
 | 在 320px、375px、768px 與 1280px 下的響應式版面 | Claude Code、Codex、Grok | 在 `320×640`、`375×812`、`768×1024` 與 `1280×800` 下，顯示角色圖案的對話沒有橫向溢位，開啟後的 `.member-profile-dialog` 也完整落在視窗範圍內。 |
+| 頭像固定於名稱旁、點擊不捲動畫面與名片標籤垂直置中 | Claude Code、Codex | 在多行回覆中 `.msg-avatar-btn` 固定貼齊左上 `.msg-head`（高度 `≤ 36px`、與標題頂端差距 `≤ 8px`），點擊頭像開關名片不會造成 `.messages` 的 `scrollTop` 跳動，且 `.member-profile-badges` 內所有標籤皆為 `inline-flex` 垂直置中且等高。 |
 
 ## 使用導覽與主題
 

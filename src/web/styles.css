@@ -16953,6 +16953,9 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 .msg-avatar-btn {
+  align-self: start;
+  width: 32px;
+  height: 32px;
   padding: 0;
   margin: 0;
   border: none;
@@ -16963,12 +16966,11 @@ mark.side-follow-up-mark:focus-visible {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: transform 0.14s ease;
 }
 
 @media (hover: hover) {
-  .msg-avatar-btn:hover {
-    transform: scale(1.06);
+  .msg-avatar-btn:hover .avatar-character {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, var(--muted)) 38%, transparent);
   }
 }
 
@@ -16983,6 +16985,7 @@ mark.side-follow-up-mark:focus-visible {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  line-height: 1.3;
 }
 
 .member-identity-btn {
@@ -16995,7 +16998,7 @@ mark.side-follow-up-mark:focus-visible {
   background: transparent;
   color: inherit;
   font: inherit;
-  line-height: inherit;
+  line-height: 1.3;
   text-align: left;
   cursor: pointer;
   border-radius: 8px;
@@ -17003,7 +17006,10 @@ mark.side-follow-up-mark:focus-visible {
   max-width: 100%;
 }
 
-.member-identity-btn .member-identity-name {
+.member-identity-btn .member-identity-name,
+.member-identity-static .member-identity-name {
+  display: inline-flex;
+  align-items: center;
   overflow-wrap: anywhere;
 }
 
@@ -17013,22 +17019,15 @@ mark.side-follow-up-mark:focus-visible {
     text-underline-offset: 3px;
   }
   .member-identity-btn:hover .avatar-character {
-    transform: scale(1.06);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, var(--muted)) 38%, transparent);
   }
 }
 
-.member-identity-btn .avatar-character {
-  transition: transform 0.14s ease;
-}
-
-.intro-identity {
-  width: 100%;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.intro-identity .intro-meta {
-  display: block;
+.intro-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .team-chip-identity {
@@ -17044,21 +17043,32 @@ mark.side-follow-up-mark:focus-visible {
   .msg-avatar-btn,
   .msg-name-identity,
   .plan-member-identity,
-  .intro-identity {
+  .intro-name-identity,
+  .side-followup-identity {
     position: relative;
   }
-  .msg-avatar-btn::after,
-  .msg-name-identity::after,
-  .plan-member-identity::after,
-  .team-chip-identity::after,
-  .member-state-identity::after {
+  .msg-avatar-btn::after {
     content: '';
     position: absolute;
-    inset: -8px -4px;
+    inset: -8px;
+  }
+  .msg-name-identity::after,
+  .plan-member-identity::after,
+  .intro-name-identity::after,
+  .side-followup-identity::after {
+    content: '';
+    position: absolute;
+    inset: -12px -6px;
+  }
+  .team-chip,
+  .member-state {
+    min-height: 44px;
+    align-items: center;
   }
   .team-chip-identity,
   .member-state-identity {
-    position: relative;
+    min-height: 44px;
+    align-items: center;
   }
 }
 
@@ -17155,8 +17165,20 @@ mark.side-follow-up-mark:focus-visible {
 .member-profile-badges {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
   gap: 6px;
+}
+
+.member-profile-badges .provider-tag,
+.member-profile-badges .badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 3px 10px;
+  line-height: 1.25;
+  text-box: normal;
 }
 
 .member-profile-role {

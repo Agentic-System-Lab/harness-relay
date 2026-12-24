@@ -2864,7 +2864,10 @@ function AgentMessage({
           aria-haspopup="dialog"
           aria-label={t.avatars.inspectMember(isLead ? name : `@${name}`)}
           title={t.avatars.inspectMember(isLead ? name : `@${name}`)}
-          onClick={() => openMemberProfile(profileTarget)}
+          onClick={(e) => {
+            e.stopPropagation();
+            openMemberProfile(profileTarget);
+          }}
         >
           <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} size="md" />
         </button>

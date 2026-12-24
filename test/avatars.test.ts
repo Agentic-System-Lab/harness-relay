@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   AVATAR_OUTFITS,
   AVATAR_SPECIES,
@@ -10,6 +10,7 @@ import {
   avatarSrc,
   memberAvatarShown,
   memberProfileClickable,
+  modalAnimationActive,
   resolveAvatarOutfit,
 } from '../src/shared/avatar';
 import { findMentions } from '../src/shared/mentions';
@@ -73,10 +74,21 @@ describe('member character avatars & dynamic outfits', () => {
     expect(resolveAvatarOutfit({ name: 'Claude', role: 'Write code', isLead: true })).toBe('lead');
     expect(resolveAvatarOutfit({ name: '首席成員', role: '' })).toBe('lead');
 
+    // Snake_case, kebab-case, and camelCase English role names match cleanly.
+    expect(resolveAvatarOutfit({ name: 'Backend_Dev', role: '' })).toBe('builder');
+    expect(resolveAvatarOutfit({ name: 'Adversarial_Reviewer', role: '' })).toBe('reviewer');
+    expect(resolveAvatarOutfit({ name: 'System_Architect', role: '' })).toBe('architect');
+    expect(resolveAvatarOutfit({ name: 'UI_Designer', role: '' })).toBe('designer');
+    expect(resolveAvatarOutfit({ name: 'Tech_Lead', role: '' })).toBe('lead');
+    expect(resolveAvatarOutfit({ name: 'FrontendEngineer', role: '' })).toBe('builder');
+    expect(resolveAvatarOutfit({ name: 'Backend_Dev', role: 'Review existing API design and implement endpoints' })).toBe('builder');
+
     // Unroled plain brand-named members and generic parallel-comparison prompts keep the default base sprite.
     expect(resolveAvatarOutfit({ name: 'Claude', role: '' })).toBe('default');
     expect(resolveAvatarOutfit({ name: 'Codex2', role: 'Answer this question.' })).toBe('default');
+    expect(resolveAvatarOutfit({ name: 'Codex_2', role: 'Solve this problem.' })).toBe('default');
     expect(resolveAvatarOutfit({ name: 'Grok', role: '獨立提出你認為最好的完整解法，附上關鍵程式碼與理由。' })).toBe('default');
+    expect(resolveAvatarOutfit({ name: 'Claude', role: 'Solve the problem by auditing security vulnerabilities.' })).toBe('security');
     expect(resolveAvatarOutfit({ name: 'Claude', role: 'Review security vulnerabilities in auth.' })).toBe('security');
 
     // Custom role without keyword hits still gets a deterministic non-default costume.
@@ -104,6 +116,11 @@ describe('member character avatars & dynamic outfits', () => {
     expect(memberProfileClickable(false, true)).toBe(false);
     expect(memberProfileClickable(true, false)).toBe(false);
     expect(memberProfileClickable(false, false)).toBe(false);
+
+    expect(modalAnimationActive(true, false)).toBe(true);
+    expect(modalAnimationActive(true, true)).toBe(false);
+    expect(modalAnimationActive(false, false)).toBe(false);
+    expect(modalAnimationActive(false, true)).toBe(false);
   });
 
   it('caches and broadcasts browser preference in src/web/avatars.ts (default on)', () => {
@@ -207,9 +224,13 @@ describe('member character avatars & dynamic outfits', () => {
     const zhGen = zh.find((p) => p.id === 'builtin-general')!;
     expect(zhGen.agents.map((a) => a.name)).toEqual(['分析師', '查核者', '整合者']);
 
-    // Parallel comparison keeps brand names as-is.
+    // Parallel comparison keeps brand names and default outfits; roled presets dress every member.
     const zhPar = zh.find((p) => p.id === 'builtin-parallel')!;
     expect(zhPar.agents.map((a) => a.name)).toEqual(['Claude', 'Codex', 'Grok']);
+    for (const a of zhPar.agents) expect(resolveAvatarOutfit(a)).toBe('default');
+    expect(zhAbr.agents.map((a) => resolveAvatarOutfit(a))).toEqual(['architect', 'builder', 'reviewer']);
+    expect(enAbr.agents.map((a) => resolveAvatarOutfit(a))).toEqual(['architect', 'builder', 'reviewer']);
+    expect(zhGen.agents.map((a) => resolveAvatarOutfit(a))).toEqual(['researcher', 'reviewer', 'writer']);
 
     // Every @mention in every built-in preset role resolves to a real member of that preset.
     for (const preset of [...zh, ...en]) {
@@ -256,6 +277,3 @@ describe('member character avatars & dynamic outfits', () => {
     expect(enTpl).toContain('write role names in English');
   });
 });
-
-// Keep vi referenced cleanly for vitest lint parity.
-void vi;

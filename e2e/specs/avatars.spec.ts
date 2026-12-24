@@ -169,4 +169,61 @@ test.describe('Member character avatars & role profiles', () => {
       await expect(dialog).toBeHidden();
     }
   });
+
+  test('keeps reply icon pinned beside the role name, does not jolt scroll on click, and vertically centers modal badges', async ({
+    page,
+    relay,
+  }) => {
+    const longPrompt = Array.from({ length: 12 }, (_, i) => `Section ${i + 1}: explain step ${i + 1} in detail.`).join('\n');
+    const chatId = await openTeamChat(
+      page,
+      relay,
+      [
+        { name: 'Explainer', provider: 'claude', role: 'Explain concepts clearly with examples.' },
+        { name: 'Reviewer', provider: 'codex', role: 'Check edge cases and verify formulas.' },
+      ],
+      { mode: 'roundtable', rounds: 1 },
+    );
+    await send(page, longPrompt);
+    await settled(relay, chatId);
+
+    const reply = replies(page, 'Explainer').first();
+    const avatarBtn = reply.locator('.msg-avatar-btn');
+    const head = reply.locator('.msg-head');
+    await expect(avatarBtn).toBeVisible({ timeout: TURN_MS });
+
+    // 1. Avatar button stays pinned at top-left right beside the role name (never vertically centered on a tall reply).
+    const [avatarBox, headBox] = await Promise.all([avatarBtn.boundingBox(), head.boundingBox()]);
+    expect(avatarBox && headBox).toBeTruthy();
+    expect(Math.abs(avatarBox!.y - headBox!.y)).toBeLessThanOrEqual(8);
+    expect(avatarBox!.height).toBeLessThanOrEqual(36);
+
+    // 2. Clicking the icon opens the modal without jolting the message list scroll position, and closing keeps it steady.
+    const scrollBefore = await page.locator('.messages').evaluate((el) => el.scrollTop);
+    await avatarBtn.click();
+    const dialog = page.locator('.member-profile-dialog');
+    await expect(dialog).toBeVisible();
+    const scrollOpen = await page.locator('.messages').evaluate((el) => el.scrollTop);
+    expect(Math.abs(scrollOpen - scrollBefore)).toBeLessThanOrEqual(2);
+
+    // 3. Every pill inside `.member-profile-badges` (including `.provider-tag`) shares consistent height and vertical centering.
+    const pillHeights = await dialog.locator('.member-profile-badges > *').evaluateAll((els) =>
+      els.map((el) => {
+        const rect = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return { height: rect.height, display: cs.display, alignItems: cs.alignItems };
+      }),
+    );
+    expect(pillHeights.length).toBeGreaterThanOrEqual(3);
+    for (const p of pillHeights) {
+      expect(p.display).toBe('inline-flex');
+      expect(p.alignItems).toBe('center');
+      expect(Math.abs(p.height - pillHeights[0]!.height)).toBeLessThanOrEqual(2);
+    }
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    const scrollAfter = await page.locator('.messages').evaluate((el) => el.scrollTop);
+    expect(Math.abs(scrollAfter - scrollBefore)).toBeLessThanOrEqual(2);
+  });
 });

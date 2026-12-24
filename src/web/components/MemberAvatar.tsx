@@ -51,7 +51,15 @@ export function useOpenMemberProfile(): (target: MemberProfileTarget) => void {
  * Root provider that keeps `memberAvatars` synced with `GET /api/settings`, localStorage, and live
  * toggles from Settings → Members → Available members, and renders the clickable `MemberProfileModal`.
  */
-export function MemberProfileProvider({ signedIn, children }: { signedIn?: boolean; children: ReactNode }) {
+export function MemberProfileProvider({
+  signedIn,
+  providers,
+  children,
+}: {
+  signedIn?: boolean;
+  providers?: ProviderStatus[];
+  children: ReactNode;
+}) {
   const [enabled, setEnabled] = useState<boolean>(() => memberAvatarsPref(avatarStorage()));
   const [profile, setProfile] = useState<MemberProfileTarget | null>(null);
 
@@ -91,7 +99,9 @@ export function MemberProfileProvider({ signedIn, children }: { signedIn?: boole
   return (
     <MemberAvatarContext.Provider value={{ enabled, openProfile }}>
       {children}
-      {enabled && profile && <MemberProfileModal target={profile} onClose={() => setProfile(null)} />}
+      {enabled && profile && (
+        <MemberProfileModal target={{ ...profile, providers: profile.providers ?? providers }} onClose={() => setProfile(null)} />
+      )}
     </MemberAvatarContext.Provider>
   );
 }

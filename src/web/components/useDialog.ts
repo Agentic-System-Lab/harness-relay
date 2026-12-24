@@ -56,7 +56,7 @@ export function useDialog(
     return () => {
       entry.close();
       document.removeEventListener('keydown', onKey);
-      if (restoreFocus?.current !== false && opener?.isConnected) opener.focus();
+      if (restoreFocus?.current !== false && opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, [ref, enabled, restoreFocus]);
 }

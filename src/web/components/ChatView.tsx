@@ -462,6 +462,7 @@ function TeamStatus({
               provider: agent.provider,
               name: agent.name,
               role: agent.role,
+              isLead: agent.id === LEAD_SKILL_AGENT_ID,
               modelSummary: modelSummary(agent, t) || undefined,
             }}
             at={false}
@@ -2985,35 +2986,53 @@ function BranchFrom({
 
 function TeamIntro({ conv }: { conv: Conversation }) {
   const t = useT();
+  const avatarsEnabled = useMemberAvatars();
+  const openMemberProfile = useOpenMemberProfile();
   return (
     <div className="team-intro">
       <h2>{t.chat.teamReady}</h2>
       <p className="muted">{t.modes[conv.settings.mode].hint}</p>
       <div className="intro-grid">
-        {conv.agents.map((a, i) => (
-          <div key={a.id} className="intro-card" style={{ ['--accent' as string]: providerColor(a.provider) }}>
-            <div className="intro-head">
-              <MemberIdentity
-                target={{
-                  provider: a.provider,
-                  name: a.name,
-                  role: a.role,
-                  modelSummary: modelSummary(a, t) || undefined,
-                }}
-                size="md"
-                className="intro-identity"
-                after={
-                  <div className="muted small intro-meta">
+        {conv.agents.map((a, i) => {
+          const target = {
+            provider: a.provider,
+            name: a.name,
+            role: a.role,
+            modelSummary: modelSummary(a, t) || undefined,
+          };
+          return (
+            <div key={a.id} className="intro-card" style={{ ['--accent' as string]: providerColor(a.provider) }}>
+              <div className="intro-head">
+                {avatarsEnabled ? (
+                  <button
+                    type="button"
+                    className="msg-avatar-btn"
+                    aria-haspopup="dialog"
+                    aria-label={t.avatars.inspectMember(`@${a.name}`)}
+                    title={t.avatars.inspectMember(`@${a.name}`)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openMemberProfile(target);
+                    }}
+                  >
+                    <MemberAvatar provider={a.provider} name={a.name} role={a.role} size="md" />
+                  </button>
+                ) : (
+                  <MemberAvatar provider={a.provider} name={a.name} role={a.role} size="md" />
+                )}
+                <div className="intro-head-text">
+                  <MemberIdentity target={target} showAvatar={false} className="intro-name-identity" />
+                  <div className="muted small">
                     {providerLabel(a.provider)}
                     {modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}
                     {conv.settings.mode === 'relay' && i === 0 ? ` · ${t.chat.leader}` : ''}
                   </div>
-                }
-              />
+                </div>
+              </div>
+              {a.role.trim() ? <RoleText text={a.role.trim()} lines={6} /> : <p className="intro-role">{t.chat.noRole}</p>}
             </div>
-            {a.role.trim() ? <RoleText text={a.role.trim()} lines={6} /> : <p className="intro-role">{t.chat.noRole}</p>}
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

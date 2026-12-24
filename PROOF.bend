@@ -7606,6 +7606,13 @@ def Laws.reduced_motion_disables_modal_animation(enabled):
     case False{}:
       {==}
 
+def Laws.disabled_avatars_disables_modal_animation(reduced_motion):
+  match reduced_motion:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
 def Laws.lead_always_wears_lead_outfit(has_match, plain):
   match has_match plain:
     case True{} True{}:
@@ -7615,6 +7622,13 @@ def Laws.lead_always_wears_lead_outfit(has_match, plain):
     case False{} True{}:
       {==}
     case False{} False{}:
+      {==}
+
+def Laws.keyword_match_takes_matched_outfit(plain):
+  match plain:
+    case True{}:
+      {==}
+    case False{}:
       {==}
 
 def Laws.plain_unmatched_member_uses_default_outfit():
