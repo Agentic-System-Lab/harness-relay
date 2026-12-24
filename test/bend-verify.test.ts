@@ -8159,7 +8159,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(piSettings().enableAnalytics === false && piSettings().enableInstallTelemetry === false).toBe(isolatedDisabled);
       expect(
         openhandsHome('/r', '/s').env.LITELLM_TELEMETRY === 'False' &&
-          openhandsSandbox().quietlyDeniedHosts?.includes('us.i.posthog.com') === true,
+          openhandsSandbox().quietlyDeniedHosts?.some((host) => host === 'us.i.posthog.com') === true,
       ).toBe(isolatedDisabled);
       expect(
         (
