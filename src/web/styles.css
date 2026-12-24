@@ -3982,6 +3982,10 @@ a.branch-source:focus-visible .inline-link-icon {
    the row, and the chat, wider than the screen; so does the line over the message box that names who waits for
    an answer. The team status row and the header's chips are one line that scrolls in its own box instead. */
 .msg-head > strong,
+.msg-head .member-identity-btn,
+.msg-head .member-identity-static,
+.plan-member-head .member-identity-btn,
+.plan-member-head .member-identity-static,
 .approval-head > strong,
 .review-reply-link,
 .ask-card .muted,
@@ -17178,16 +17182,6 @@ mark.side-follow-up-mark:focus-visible {
     content: '';
     position: absolute;
     inset: -12px -6px;
-  }
-  .team-chip,
-  .member-state {
-    min-height: 44px;
-    align-items: center;
-  }
-  .team-chip-identity,
-  .member-state-identity {
-    min-height: 44px;
-    align-items: center;
   }
 }
 
