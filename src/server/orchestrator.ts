@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } fr
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isDefaultMeetingTitle, isMeetingSummaryRequest, meetingSummaryTitleFrom } from '../shared/meeting';
+import { taskProgressDone } from '../shared/projectProgress';
 import {
   canApplyPlanRecommendation,
   canAutoProceedPlan,
@@ -41,6 +42,7 @@ import type {
   ChatMessage,
   Conversation,
   ConversationBranch,
+  ConversationGroup,
   ConversationSchedule,
   EventSource,
   FileChange,
@@ -59,6 +61,7 @@ import type {
   PlannedThread,
   TaskBoard,
   TaskPartAction,
+  TaskThread,
   ProgressStatus,
   Provider,
   ScheduleProposal,
@@ -81,6 +84,7 @@ import type {
   ShareWorkOptions,
   HandoffBlock,
   ProjectBriefDraft,
+  ProjectBriefSynthesis,
   StepsPart,
   TaskUndone,
 } from '../shared/types';
@@ -220,9 +224,18 @@ import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
 import { projectInputs } from './projectInputs';
+import type { ProjectBriefAlertEvent } from './alerts';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
 import { quiescenceHasSignal } from './projectAdjustments';
-import { buildDiscoveryOpeningMessage, clarificationTranscript, syncedDiscoveryLeadAgent } from './projectDiscovery';
+import {
+  briefSynthesisCommitAllowed,
+  briefSynthesisStartAction,
+  buildDiscoveryOpeningMessage,
+  clarificationTranscript,
+  latestCompletedMessageId,
+  syncedDiscoveryLeadAgent,
+} from './projectDiscovery';
+import { snippet } from '../shared/notify';
 import { editPlannedThread, needsPlanOpening, planEditable, projectTitleKey, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
 import { nativeProblemText, probeCompleteness, type NativeProbe } from './native';
@@ -733,10 +746,10 @@ interface Run {
    */
   projectWake?: boolean;
   /**
-   * True when this run is a wake from a background job started by an interactive (user-watched) turn
-   * (`opts.jobWake && !opts.jobWake.automation && !opts.refuseApprovals`). Still bounded by autonomous
-   * budget and unattended turn clamps, while allowing handoff cards (`<interactive>` / `<command>`) for
-   * the user who started the job.
+   * True when this autonomous run is a wake from a background job started by an interactive (user-watched)
+   * turn (with no `unattended`/`refuseApprovals` provenance): still budget-bounded by `isAutonomousRun()`
+   * and `jobWakesInARow`, while preserving the conversation's and member's configured permission, approvals,
+   * `allowRules`, session state, gateway/browser access, and handoff cards (`isUnattendedRun() === false`).
    */
   watchedJobWake?: boolean;
   /**
@@ -944,6 +957,8 @@ interface StartOptions {
   autonomous?: boolean;
   /** Interactive teammate project wake carried across a checkpoint, usage-limit retry, or auto-confirmed team plan (`Run.projectWake`). */
   projectWake?: boolean;
+  /** Watched background job wake carried across a checkpoint, usage-limit retry, or auto-confirmed team plan (`Run.watchedJobWake`). */
+  watchedJobWake?: boolean;
   /** Enforces strictly read-only execution for every turn in this run regardless of conversation permission (`Run.forcedReadOnly`). */
   forcedReadOnly?: boolean;
 }
@@ -973,6 +988,8 @@ function takenAlike(a: DurableTimerRecord, b: DurableTimerRecord, questionOf: (t
     t.payload.unattended ?? null,
     t.payload.autonomous === true,
     t.payload.projectWake === true,
+    t.payload.watchedJobWake === true,
+    t.payload.autoFix ?? null,
     t.payload.forcedReadOnly === true,
     questionOf(t) ?? null,
   ];
@@ -1997,8 +2014,13 @@ export class Orchestrator {
   onSuggestions?: (made: Suggestion[]) => void;
   /** New project task adjustment suggestions: the push notifications. */
   onProjectAdjustments?: (proposed: ProposedProjectAdjustments) => void;
+  /** Background project brief synthesis finished or failed: the push notifications. */
+  onProjectBrief?: (ev: ProjectBriefAlertEvent) => void;
   /** An automation still waits for the user's answer, a while after it asked (`pause_reminder`): reminded by a notification. */
   onReminder?: (convId: string) => void;
+  /** In-flight background project brief synthesis jobs, keyed by discovery conversation id. */
+  private briefSyntheses = new Map<string, { groupId: string; abort: AbortController }>();
+  private briefSynthesisJobs = new Set<Promise<void>>();
 
   private readonly planner: PlannerSource;
   private readonly hasPlanner: boolean;
@@ -2265,6 +2287,8 @@ export class Orchestrator {
       this.clearJobWake(convId);
       // A team checks' command running by itself is stopped: its reservation then ends at once.
       this.checking.get(convId)?.abort();
+      this.briefSyntheses.get(convId)?.abort.abort();
+      this.briefSyntheses.delete(convId);
       // A run being set up gives up when it sees the delete; a settings change or an apply finishes.
       for (let pending = this.reserved.get(convId); pending; pending = this.reserved.get(convId)) await pending;
       const run = this.runs.get(convId);
@@ -4655,6 +4679,7 @@ export class Orchestrator {
     run.unattended = undefined;
     run.autonomous = undefined;
     run.projectWake = undefined;
+    run.watchedJobWake = undefined;
     run.reviewed = undefined;
     this.store.durable.patchCheckpoint(run.durableRunId, { unattendedEnd: null });
     this.noteHumanInteraction(conv);
@@ -6013,6 +6038,7 @@ export class Orchestrator {
     if (this.adjustments.active(id)) throw new HttpError(409, t().projectPlanStarting);
     this.dropProjectPlan(id);
     this.adjustments.cancel(id);
+    this.clearProjectBriefSyntheses(id, { includeRunning: true });
   }
 
   /** Group deletion awaits each chat's cleanup. A stale board cannot launch more chats during those waits. */
@@ -6181,25 +6207,196 @@ export class Orchestrator {
   }
 
   /**
-   * Read-only synthesis of a clarification chat's full redacted transcript into a refined project goal and
-   * lossless Markdown brief (`project-brief.md`). Never writes project state; only the user's explicit save does.
+   * Starts (or reuses an already in-flight) read-only background synthesis of a clarification chat's full
+   * redacted transcript into a refined project goal and lossless Markdown brief (`project-brief.md`).
+   * Persists progress/outcome in `project_brief_syntheses` and sends an inbox + push notification when done
+   * or failed so the user can leave the screen and jump straight back into `ProjectBriefDialog`.
+   * Never writes the project goal or `project-brief.md`; only the user's explicit save does.
    */
-  async synthesizeProjectBrief(groupId: string, convId: string, signal?: AbortSignal): Promise<ProjectBriefDraft> {
+  async startProjectBriefSynthesis(groupId: string, convId: string, options: { force?: boolean } = {}): Promise<ProjectBriefSynthesis> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
     this.privacy.assertGroup(groupId, 'lead.project');
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     if (this.store.groupOf(convId) !== groupId) throw new HttpError(400, t().projectBriefWrongGroup);
+    const force = options.force === true;
+    const existing = this.store.briefSynthesis(convId);
+    if (briefSynthesisStartAction(existing, force) === 'reuse' && this.briefSyntheses.has(convId)) {
+      return existing!;
+    }
     if (this.isRunning(convId)) throw new HttpError(409, t().busy);
     const known = await this.threadSecrets(conv);
     if (group.task.root && !cwdsOf(conv.settings).includes(group.task.root)) {
       known.push(...(await knownSecrets({ folders: [group.task.root], env: {}, saved: [] })));
     }
-    const transcript = clarificationTranscript(conv.messages, undefined, known);
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
+    const latestGroup = this.store.getGroup(groupId);
+    if (!latestGroup?.task) throw new HttpError(404, t().groupNotFound);
+    const latestConv = this.store.get(convId);
+    if (!latestConv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    if (this.store.groupOf(convId) !== groupId) throw new HttpError(400, t().projectBriefWrongGroup);
+    const afterAwait = this.store.briefSynthesis(convId);
+    if (briefSynthesisStartAction(afterAwait, force) === 'reuse' && this.briefSyntheses.has(convId)) {
+      return afterAwait!;
+    }
+    if (this.isRunning(convId)) throw new HttpError(409, t().busy);
+    const transcript = clarificationTranscript(latestConv.messages, undefined, known);
     if (!transcript.length) throw new HttpError(400, t().projectBriefEmpty);
-    return this.drafts.projectBrief({ groupId, name: group.name, goal: group.task.goal, transcript }, signal);
+
+    const sourceMessageId = latestCompletedMessageId(latestConv.messages);
+    this.briefSyntheses.get(convId)?.abort.abort();
+    const controller = new AbortController();
+    this.briefSyntheses.set(convId, { groupId, abort: controller });
+    const version = randomUUID();
+    const synthesis: ProjectBriefSynthesis = {
+      version,
+      groupId,
+      conversationId: convId,
+      state: 'synthesizing',
+      ...(sourceMessageId ? { sourceMessageId } : {}),
+      at: Date.now(),
+    };
+    this.store.setBriefSynthesis(convId, synthesis);
+    this.store.readBriefNotifications(convId);
+    this.emitConversation(latestConv);
+
+    const mine = () =>
+      !controller.signal.aborted &&
+      !this.deleting.has(convId) &&
+      !this.deletingProjects.has(groupId) &&
+      briefSynthesisCommitAllowed(
+        this.briefSyntheses.get(convId)?.abort === controller,
+        this.store.briefSynthesis(convId)?.version === version,
+        this.store.groupOf(convId) === groupId,
+        Boolean(this.store.getGroup(groupId)?.task),
+      );
+
+    const job = this.drafts
+      .projectBrief({ groupId, conversationId: convId, name: latestGroup.name, goal: latestGroup.task.goal, transcript }, controller.signal)
+      .then((draft) => {
+        if (!mine()) return;
+        const grp = this.store.getGroup(groupId);
+        if (!grp?.task) return;
+        const ready: ProjectBriefSynthesis = {
+          version,
+          groupId,
+          conversationId: convId,
+          state: 'ready',
+          draft,
+          ...(sourceMessageId ? { sourceMessageId } : {}),
+          at: Date.now(),
+        };
+        this.store.setBriefSynthesis(convId, ready);
+        this.store.readBriefNotifications(convId);
+        const detail = snippet(draft.summary || draft.goal);
+        const kept = this.store.addNotification({
+          id: randomUUID(),
+          conversationId: convId,
+          kind: 'brief',
+          ...(detail ? { text: detail } : {}),
+          createdAt: Date.now(),
+        });
+        const updatedConv = this.store.get(convId);
+        if (updatedConv) this.emitConversation(updatedConv);
+        if (kept) {
+          this.onProjectBrief?.({
+            groupId,
+            groupName: grp.name,
+            conversationId: convId,
+            version,
+            kind: 'brief',
+            ...(detail ? { detail } : {}),
+          });
+        }
+      })
+      .catch((err: Error) => {
+        if (!mine()) return;
+        const grp = this.store.getGroup(groupId);
+        if (!grp?.task) return;
+        const failed: ProjectBriefSynthesis = {
+          version,
+          groupId,
+          conversationId: convId,
+          state: 'failed',
+          error: err.message,
+          ...(sourceMessageId ? { sourceMessageId } : {}),
+          at: Date.now(),
+        };
+        this.store.setBriefSynthesis(convId, failed);
+        this.store.readBriefNotifications(convId);
+        const detail = snippet(err.message);
+        const kept = this.store.addNotification({
+          id: randomUUID(),
+          conversationId: convId,
+          kind: 'briefError',
+          ...(detail ? { text: detail } : {}),
+          createdAt: Date.now(),
+        });
+        const updatedConv = this.store.get(convId);
+        if (updatedConv) this.emitConversation(updatedConv);
+        if (kept) {
+          this.onProjectBrief?.({
+            groupId,
+            groupName: grp.name,
+            conversationId: convId,
+            version,
+            kind: 'briefError',
+            ...(detail ? { detail } : {}),
+          });
+        }
+      })
+      .finally(() => {
+        this.briefSynthesisJobs.delete(job);
+        if (this.briefSyntheses.get(convId)?.abort === controller) this.briefSyntheses.delete(convId);
+      });
+    this.briefSynthesisJobs.add(job);
+    return synthesis;
+  }
+
+  /** Cancels an in-flight background brief synthesis or discards its stored draft/error for `convId`. */
+  cancelProjectBriefSynthesis(groupId: string, convId: string): void {
+    const group = this.store.getGroup(groupId);
+    if (!group?.task) throw new HttpError(404, t().groupNotFound);
+    const conv = this.store.get(convId);
+    if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    if (this.store.groupOf(convId) !== groupId) throw new HttpError(400, t().projectBriefWrongGroup);
+    this.cancelBriefSynthesisForConversation(convId);
+  }
+
+  /** Stops and clears any stored brief synthesis for a single conversation (e.g. leaving its project). */
+  cancelBriefSynthesisForConversation(convId: string): void {
+    this.briefSyntheses.get(convId)?.abort.abort();
+    this.briefSyntheses.delete(convId);
+    this.store.setBriefSynthesis(convId, null);
+    this.store.readBriefNotifications(convId);
+    const conv = this.store.get(convId);
+    if (conv) this.emitConversation(conv);
+  }
+
+  /** Clears stored brief syntheses for `groupId` (`includeRunning: true` also aborts in-flight jobs). */
+  clearProjectBriefSyntheses(groupId: string, opts: { includeRunning?: boolean } = {}): void {
+    if (opts.includeRunning) {
+      for (const [convId, entry] of [...this.briefSyntheses.entries()]) {
+        if (entry.groupId !== groupId) continue;
+        entry.abort.abort();
+        this.briefSyntheses.delete(convId);
+      }
+    }
+    const cleared = this.store.clearProjectBriefSyntheses(groupId, opts);
+    for (const convId of cleared) {
+      this.store.readBriefNotifications(convId);
+      const conv = this.store.get(convId);
+      if (conv) this.emitConversation(conv);
+    }
+  }
+
+  /** Waits for all in-flight background brief synthesis jobs to settle (tests & graceful teardown). */
+  async briefSynthesesSettled(): Promise<void> {
+    await Promise.allSettled([...this.briefSynthesisJobs]);
   }
 
   /**
@@ -6796,9 +6993,10 @@ export class Orchestrator {
     // Handed back to the user at one of Relay's limits: what Relay sent by itself (a job's end) waits for them;
     // their own messages, and their automation's, go on, and take it along.
     if (holds.handedBack && eligible.every(relayMade)) return false;
-    // Only the schedule's message waits: nobody may be watching this run either.
-    // So does a job's end that a run nobody watched started (an automation's).
-    const unattended = eligible.every((m) => (m.scheduled ? conv.schedule?.approvals !== 'ask' : Boolean(m.job?.unattended)));
+    // Only non-user messages wait: if any of them came from an approval-refusing schedule or an unattended job,
+    // fail closed and refuse approvals for the batch (a human message in the batch means they are here).
+    const noHuman = eligible.every((m) => !byUser(m));
+    const unattended = noHuman && eligible.some((m) => (m.scheduled ? conv.schedule?.approvals !== 'ask' : Boolean(m.job?.unattended)));
     this.startInBackground(conv, {
       act,
       queue: true,
@@ -6820,7 +7018,7 @@ export class Orchestrator {
     conv: Conversation,
     refuseApprovals: boolean,
     act: Act | undefined,
-    carry?: { unattended?: string; autonomous?: boolean; projectWake?: boolean; forcedReadOnly?: boolean },
+    carry?: { unattended?: string; autonomous?: boolean; projectWake?: boolean; watchedJobWake?: boolean; forcedReadOnly?: boolean },
   ): boolean {
     const design = conv.messages.findLast((m) => m.plan?.status === 'ready');
     if (design?.plan?.forSchedule) return this.startNext(conv, act);
@@ -6839,6 +7037,7 @@ export class Orchestrator {
       ...(carry?.unattended ? { unattended: carry.unattended } : {}),
       ...(carry?.autonomous ? { autonomous: true } : {}),
       ...(carry?.projectWake ? { projectWake: true } : {}),
+      ...(carry?.watchedJobWake ? { watchedJobWake: true } : {}),
       ...(carry?.forcedReadOnly ? { forcedReadOnly: true } : {}),
     });
     return true;
@@ -7868,12 +8067,18 @@ export class Orchestrator {
       if (m.scheduled) scheduleSources.add(conv.id);
       if (m.job?.automation) scheduleSources.add(m.job.automation);
     }
+    const isWatchedJobMsg = (m: ChatMessage): boolean => m.eventSource === 'job' && !m.job?.automation && !m.job?.unattended;
+    const queuedHasNoHuman = eligibleQueued.length > 0 && eligibleQueued.every((m) => !byUser(m));
+    const queuedAutomation = queuedHasNoHuman && eligibleQueued.some((m) => m.scheduled || Boolean(m.job?.automation));
+    const queuedUnattendedRefusal =
+      queuedHasNoHuman && eligibleQueued.some((m) => (m.scheduled && conv.schedule?.approvals !== 'ask') || Boolean(m.job?.unattended));
     const autonomousStart =
       !opts.act &&
       (Boolean(directScheduleSource) ||
         Boolean(opts.refuseApprovals) ||
         Boolean(opts.autonomous) ||
         Boolean(opts.projectWake) ||
+        Boolean(opts.watchedJobWake) ||
         Boolean(opts.autoFix) ||
         Boolean(opts.jobWake) ||
         Boolean(opts.openingSource === 'exploration') ||
@@ -7881,6 +8086,7 @@ export class Orchestrator {
         Boolean(
           opts.restart?.record.autonomous ||
           opts.restart?.record.projectWake ||
+          opts.restart?.record.watchedJobWake ||
           opts.restart?.record.refuseApprovals ||
           opts.restart?.record.unattended ||
           opts.restart?.record.autoFix,
@@ -7898,6 +8104,22 @@ export class Orchestrator {
       !opts.restart?.record.refuseApprovals &&
       !opts.restart?.record.autoFix &&
       eligibleQueued.every((m) => !m.scheduled && m.eventSource !== 'job' && !m.autoFix);
+    const watchedJobStart =
+      !opts.act &&
+      !directScheduleSource &&
+      !opts.refuseApprovals &&
+      !opts.autoFix &&
+      !opts.taskWake &&
+      opts.openingSource !== 'exploration' &&
+      !opts.restart?.record.unattended &&
+      !opts.restart?.record.refuseApprovals &&
+      !opts.restart?.record.autoFix &&
+      !queuedAutomation &&
+      !queuedUnattendedRefusal &&
+      ((Boolean(opts.jobWake) && !opts.jobWake!.automation && !opts.jobWake!.unattended) ||
+        Boolean(opts.watchedJobWake) ||
+        Boolean(opts.restart?.record.watchedJobWake) ||
+        (queuedHasNoHuman && eligibleQueued.every(isWatchedJobMsg) && !text.trim() && files.length === 0));
     const budgetHit = scheduleSources.size
       ? [...scheduleSources].map((id) => this.checkBudgetHit(conv, { scheduleSourceId: id, autonomous: autonomousStart })).find(Boolean)
       : this.checkBudgetHit(conv, { autonomous: autonomousStart });
@@ -7944,7 +8166,15 @@ export class Orchestrator {
     try {
       if (sole) this.setSoleMember(conv, sole);
       const forcedReadOnly = Boolean(opts.forcedReadOnly || opts.restart?.record.forcedReadOnly);
-      const fastUnattended = Boolean(opts.unattended || opts.refuseApprovals || opts.autoFix || opts.jobWake);
+      const fastUnattended = isUnattendedRun({
+        autonomous: autonomousStart,
+        unattended: Boolean(directScheduleSource) || (!opts.act && queuedAutomation),
+        refuseApprovals:
+          Boolean(opts.refuseApprovals) || Boolean(opts.restart?.record.refuseApprovals) || (!opts.act && queuedUnattendedRefusal),
+        autoFix: Boolean(opts.autoFix || opts.restart?.record.autoFix),
+        projectWake: interactiveProjectWake,
+        watchedJobWake: watchedJobStart,
+      });
       const fastEditAllowed =
         conv.settings.permission !== 'full' ||
         !fastUnattended ||
@@ -8142,6 +8372,25 @@ export class Orchestrator {
           ...(goesOn ? { alongside: () => this.store.saveHeldByStop({ ...conv, heldByStop: undefined }) } : {}),
         }).id;
       if (goesOn) delete conv.heldByStop;
+      const noHumanPosted = posted.every((m) => !byUser(m));
+      const postedAutomation = noHumanPosted ? posted.find((m) => m.scheduled || m.job?.automation) : undefined;
+      const schedApprovals = (opts.scheduleSource ? this.store.get(opts.scheduleSource) : conv)?.schedule?.approvals;
+      const postedUnattendedRefusal =
+        noHumanPosted &&
+        posted.some(
+          (m) => (m.scheduled && (m === own ? Boolean(opts.refuseApprovals) : schedApprovals !== 'ask')) || Boolean(m.job?.unattended),
+        );
+      const runUnattended =
+        opts.unattended ??
+        (postedAutomation ? (postedAutomation.scheduled ? (opts.scheduleSource ?? convId) : postedAutomation.job!.automation!) : undefined);
+      const runRefuseApprovals = Boolean((opts.refuseApprovals || postedUnattendedRefusal) && noHumanPosted);
+      const runWatchedJobWake =
+        !opts.act &&
+        noHumanPosted &&
+        !runUnattended &&
+        !runRefuseApprovals &&
+        !opts.autoFix &&
+        ((posted.length > 0 && posted.every(isWatchedJobMsg)) || (watchedJobStart && posted.length === 0));
       run = {
         followUp: opts.followUp?.text.slice(0, 600) ?? ((resume && pausedFollowUp) || restarted?.followUp ? '' : undefined),
         ...(runDirect(Boolean(opts.skill), Boolean(resume), Boolean(pausedDirect)) || restarted?.direct ? { direct: true as const } : {}),
@@ -8159,17 +8408,10 @@ export class Orchestrator {
         lockRoots,
         ...(dropTeamWorktrees ? { dropTeamWorktrees } : {}),
         // Only while nothing the user wrote starts it: when they write, they are here.
-        ...(opts.refuseApprovals && posted.every((m) => !byUser(m)) ? { refuseApprovals: true } : {}),
-        ...(autonomousStart && posted.every((m) => !byUser(m)) ? { autonomous: true } : {}),
-        ...(interactiveProjectWake && posted.every((m) => !byUser(m)) ? { projectWake: true } : {}),
-        ...(opts.jobWake &&
-        !opts.jobWake.automation &&
-        !opts.refuseApprovals &&
-        !opts.unattended &&
-        posted.length > 0 &&
-        posted.every((m) => m.eventSource === 'job' && !m.job?.automation)
-          ? { watchedJobWake: true }
-          : {}),
+        ...(runRefuseApprovals ? { refuseApprovals: true } : {}),
+        ...(autonomousStart && noHumanPosted ? { autonomous: true } : {}),
+        ...(interactiveProjectWake && noHumanPosted && !runUnattended && !runRefuseApprovals ? { projectWake: true } : {}),
+        ...(runWatchedJobWake ? { watchedJobWake: true } : {}),
         ...(forcedReadOnly ? { forcedReadOnly: true } : {}),
         ...(planning ? { designs: true } : {}),
         ...(opts.reviewOnly ? { reviewOnly: opts.reviewOnly } : {}),
@@ -8180,15 +8422,7 @@ export class Orchestrator {
         ...(pausedChecks ? { pausedChecks } : {}),
         // An automation's run: its own messages, a background job's end that one of its runs started, or a turn it put
         // off until a usage limit reset, taken again.
-        ...(opts.unattended
-          ? { unattended: opts.unattended }
-          : posted.length && posted.every((m) => m.scheduled || m.job?.automation)
-            ? {
-                unattended: posted.some((m) => m.scheduled)
-                  ? (opts.scheduleSource ?? convId)
-                  : posted.find((m) => m.job?.automation)!.job!.automation!,
-              }
-            : {}),
+        ...(runUnattended ? { unattended: runUnattended } : {}),
         ...(opts.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
         ...(opts.fixChecks ? { fixChecks: opts.fixChecks } : {}),
         ...(opts.autoFix ? { autoFix: opts.autoFix } : {}),
@@ -8199,6 +8433,7 @@ export class Orchestrator {
               ...(restarted.unattended ? { unattended: restarted.unattended } : {}),
               ...(restarted.autonomous ? { autonomous: true } : {}),
               ...(restarted.projectWake ? { projectWake: true } : {}),
+              ...(restarted.watchedJobWake ? { watchedJobWake: true } : {}),
               ...(restarted.forcedReadOnly ? { forcedReadOnly: true } : {}),
               ...(restarted.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
               ...(restarted.fixChecks ? { fixChecks: restarted.fixChecks } : {}),
@@ -8306,6 +8541,7 @@ export class Orchestrator {
                           ...(run.unattended ? { unattended: run.unattended } : {}),
                           ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
                           ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+                          ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
                           ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
                         },
                       }
@@ -8334,7 +8570,14 @@ export class Orchestrator {
   private afterRunEnd(
     conv: Conversation,
     next: {
-      answerNext?: { refuseApprovals: boolean; unattended?: string; autonomous?: boolean; projectWake?: boolean; forcedReadOnly?: boolean };
+      answerNext?: {
+        refuseApprovals: boolean;
+        unattended?: string;
+        autonomous?: boolean;
+        projectWake?: boolean;
+        watchedJobWake?: boolean;
+        forcedReadOnly?: boolean;
+      };
       autoFixNext?: NonNullable<Run['autoFixNext']>;
     },
     unattendedFrom?: { unattended: string; refuseApprovals?: boolean },
@@ -8344,6 +8587,7 @@ export class Orchestrator {
           ...(next.answerNext.unattended ? { unattended: next.answerNext.unattended } : {}),
           ...(next.answerNext.autonomous ? { autonomous: true } : {}),
           ...(next.answerNext.projectWake ? { projectWake: true } : {}),
+          ...(next.answerNext.watchedJobWake ? { watchedJobWake: true } : {}),
           ...(next.answerNext.forcedReadOnly ? { forcedReadOnly: true } : {}),
         })
       : next.autoFixNext
@@ -8388,6 +8632,7 @@ export class Orchestrator {
               ...(run.unattended ? { unattended: run.unattended } : {}),
               ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
               ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+              ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
               ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
             }
           : null,
@@ -8421,6 +8666,7 @@ export class Orchestrator {
                 ...(run.unattended ? { unattended: run.unattended } : {}),
                 ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
                 ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+                ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
                 ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
               },
             }
@@ -8811,6 +9057,8 @@ export class Orchestrator {
     for (const c of this.checking.values()) c.abort();
     for (const set of this.revisions.values()) for (const r of set) r.abort.abort();
     for (const r of this.sideFollowUpRuns.values()) r.abort.abort();
+    for (const b of this.briefSyntheses.values()) b.abort.abort();
+    this.briefSyntheses.clear();
     this.grouper.stopAll();
     this.drafts.stopAll();
     this.memory.stopAll();
@@ -8825,6 +9073,7 @@ export class Orchestrator {
   emitConversation(conv: Conversation): void {
     const statuses = this.budgetStatusesFor(conv);
     const heldOpening = this.heldOpeningInfo(conv.id);
+    const briefSynthesis = this.store.briefSynthesis(conv.id);
     this.hub.emit(conv.id, {
       type: 'conversation',
       title: conv.title,
@@ -8836,6 +9085,7 @@ export class Orchestrator {
       budget: conv.budget,
       ...(statuses.length ? { budgetStatuses: statuses } : {}),
       ...(heldOpening ? { heldOpening } : {}),
+      ...(briefSynthesis ? { briefSynthesis } : {}),
     });
   }
 
@@ -10545,7 +10795,7 @@ export class Orchestrator {
       userWaits: this.userWaits(conv),
       paused: Boolean(conv.pause),
       stopped: run.abort.signal.aborted,
-      unattended: Boolean(run.unattended),
+      unattended: this.isUnattendedRun(run),
       handedBack: handedBack(conv.messages),
       attempts: before,
       limit,
@@ -10661,7 +10911,7 @@ export class Orchestrator {
     if (this.isRunning(conv.id) || this.deleting.has(conv.id) || conv.queue?.length) return false;
     const last = conv.messages.findLast((m) => m.author.kind !== 'system');
     if (last?.author.kind !== 'agent' || last.status !== 'done') return false;
-    if (stoppedLast(conv.messages) || this.projectNeedsUser(conv)) return false;
+    if (stoppedLast(conv.messages) || conv.heldByStop !== undefined || this.projectNeedsUser(conv)) return false;
     return !this.jobs?.running(conv.id).length;
   }
 
@@ -10674,15 +10924,13 @@ export class Orchestrator {
   }
 
   /**
-   * The project's board as the browser reads it (`Store.taskBoard()`): a task that waits to start says which of the
-   * tasks it depends on are not finished yet (`TaskThread.waitsFor`), so that its row names only those; idle upstream
-   * tasks blocking waiting dependents in a stalled state (`error`, `stopped`, `not-started`) are marked with `stalled`
-   * and `blockingCount` so the board and For me to handle surface them.
+   * Populates live runtime fields on a project's `TaskThread[]` (held openings, `waitsFor`, `replyExpectedBy`,
+   * `stalled`, `blockingCount`, and `finished` for execution tasks) so `taskBoard()` and `projectTaskProgress()`
+   * share one authoritative calculation.
    */
-  taskBoard(groupId: string): TaskBoard | undefined {
-    const board = this.store.taskBoard(groupId);
+  private enrichTaskThreads(groupId: string, threads: TaskThread[]): void {
     const dependentCounts = new Map<string, number>();
-    for (const thread of board?.threads ?? []) {
+    for (const thread of threads) {
       if (!thread.held) continue;
       // Started by the user writing in it: it waits for nothing (`releaseOpenings()` forgets its first message).
       if (this.userWroteIn(thread.id)) {
@@ -10697,12 +10945,15 @@ export class Orchestrator {
       for (const on of thread.waitsFor) dependentCounts.set(on, (dependentCounts.get(on) ?? 0) + 1);
     }
     const awaitingReplies = this.store.openReplyExpectationsFor(groupId);
-    for (const thread of board?.threads ?? []) {
+    for (const thread of threads) {
+      const conv = this.store.get(thread.id);
+      if (conv && thread.role !== 'discovery') {
+        thread.finished = this.taskFinished(conv);
+      }
       const blockingCount = dependentCounts.get(thread.id) ?? 0;
       const waitingSenders = awaitingReplies.get(thread.id) ?? [];
       if (waitingSenders.length) thread.replyExpectedBy = waitingSenders;
       if (!blockingCount && !waitingSenders.length) continue;
-      const conv = this.store.get(thread.id);
       if (!conv) continue;
       const last = conv.messages.findLast((m) => m.author.kind !== 'system');
       const hasAnyAgentReply = conv.messages.some((m) => m.author.kind === 'agent');
@@ -10733,6 +10984,72 @@ export class Orchestrator {
           stalled === 'awaiting-reply' ? waitingSenders.length : blockingCount > 0 ? blockingCount : waitingSenders.length;
       }
     }
+  }
+
+  /**
+   * Execution-task progress (`done / total`, excluding discovery chats) for a project group, used by
+   * `GET /api/groups` for the sidebar badge. Undefined when the project has no execution tasks yet.
+   */
+  projectTaskProgress(groupId: string): { done: number; total: number } | undefined {
+    const threads = this.store.taskThreads(groupId);
+    const exec = threads.filter((th) => th.role !== 'discovery');
+    if (!exec.length) return undefined;
+    this.enrichTaskThreads(groupId, threads);
+    const unfinishedThreads = new Set<string>();
+    for (const card of this.store.taskCards(groupId)) {
+      if (card.threadId && card.status !== 'done') unfinishedThreads.add(card.threadId);
+    }
+    let done = 0;
+    for (const th of exec) {
+      if (
+        taskProgressDone({
+          isDiscovery: false,
+          held: Boolean(th.held),
+          stalled: Boolean(th.stalled),
+          finished: Boolean(th.finished),
+          hasUnfinishedCards: unfinishedThreads.has(th.id),
+        })
+      ) {
+        done++;
+      }
+    }
+    return { done, total: exec.length };
+  }
+
+  /** Attaches live execution-task progress to a project group (`ConversationGroup.task.progress`). */
+  groupWithProgress(group: ConversationGroup): ConversationGroup {
+    if (!group.task) return group;
+    const progress = this.projectTaskProgress(group.id);
+    const { progress: _, ...restTask } = group.task;
+    return {
+      ...group,
+      task: {
+        ...restTask,
+        ...(progress ? { progress } : {}),
+      },
+    };
+  }
+
+  /** All sidebar groups, with live execution-task progress attached to every project group. */
+  listGroups(): ConversationGroup[] {
+    return this.store.listGroups().map((g) => this.groupWithProgress(g));
+  }
+
+  /** One sidebar group by id, with live execution-task progress attached when it is a project. */
+  getGroup(id: string): ConversationGroup | undefined {
+    const group = this.store.getGroup(id);
+    return group && this.groupWithProgress(group);
+  }
+
+  /**
+   * The project's board as the browser reads it (`Store.taskBoard()`): a task that waits to start says which of the
+   * tasks it depends on are not finished yet (`TaskThread.waitsFor`), so that its row names only those; idle upstream
+   * tasks blocking waiting dependents in a stalled state (`error`, `stopped`, `not-started`) are marked with `stalled`
+   * and `blockingCount` so the board and For me to handle surface them; each execution task reports `finished`.
+   */
+  taskBoard(groupId: string): TaskBoard | undefined {
+    const board = this.store.taskBoard(groupId);
+    if (board) this.enrichTaskThreads(groupId, board.threads);
     return board;
   }
 
@@ -12287,10 +12604,17 @@ export class Orchestrator {
           rounds: 1,
           hopsLeft: left,
         });
+        // Deliver waiting messages before checkpointing so any mid-run unattended upgrade is persisted on `cp.resume`.
+        if (this.deliverBefore(conv, run, [agent])) {
+          const upgradedHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) });
+          if (upgradedHit) {
+            this.handleBudgetExceeded(conv, upgradedHit, run.durableRunId);
+            break;
+          }
+        }
         // Where the relay stands, its handoff for this turn still to make, should Harness Relay stop meanwhile.
         this.checkpoint(conv, run, s, relayStand([{ agent, handedBy }], hopsLeft));
         hopsLeft--;
-        this.deliverBefore(conv, run, [agent]);
         const msg = await this.turn(conv, agent, run, { mode, round: 1, rounds: 1, handedBy, hopsLeft, answered: answered(agent) });
         await run.checks?.checkpoint(agent.name);
         if (relayHandsOff(spoke(msg), run.followUp !== undefined, Boolean(run.direct))) {
@@ -12367,7 +12691,13 @@ export class Orchestrator {
           return;
         }
         // The round's turns run side by side: they all see what was sent before it starts.
-        this.deliverBefore(conv, run, speakers);
+        if (this.deliverBefore(conv, run, speakers)) {
+          const upgradedHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) });
+          if (upgradedHit) {
+            this.handleBudgetExceeded(conv, upgradedHit, run.durableRunId);
+            return;
+          }
+        }
         this.checkpoint(conv, run, s, {
           mode,
           active: ids(speakers),
@@ -12397,6 +12727,14 @@ export class Orchestrator {
             this.handleBudgetExceeded(conv, budgetHit, run.durableRunId);
             return;
           }
+          // Deliver waiting messages before checkpointing so any mid-run unattended upgrade is persisted on `cp.resume`.
+          if (this.deliverBefore(conv, run, [a])) {
+            const upgradedHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) });
+            if (upgradedHit) {
+              this.handleBudgetExceeded(conv, upgradedHit, run.durableRunId);
+              return;
+            }
+          }
           this.checkpoint(conv, run, s, {
             mode,
             active: [a.id],
@@ -12405,7 +12743,6 @@ export class Orchestrator {
             round,
             rounds: s.rounds,
           });
-          this.deliverBefore(conv, run, [a]);
           const msg = await this.turn(conv, a, run, info(a));
           await run.checks?.checkpoint(a.name);
           msgs.push(msg);
@@ -12430,18 +12767,36 @@ export class Orchestrator {
    * message of its own takes none: a fix of the team checks, and a turn taken again after a usage limit reset (it
    * answers what its failed reply answered, `StartOptions.madeUp`); what waits goes once it ends (`afterRunEnd()`).
    */
-  private deliverBefore(conv: Conversation, run: Run, recipients: AgentConfig[]): void {
-    if (!takesWaitingMessages(ownMessage(run))) return;
+  private deliverBefore(conv: Conversation, run: Run, recipients: AgentConfig[]): boolean {
+    if (!takesWaitingMessages(ownMessage(run))) return false;
     const delivered = this.deliverQueued(conv, { recipients, scheduledOnly: run.scheduledQueueOnly });
+    let upgraded = false;
     if (delivered.some(byUser)) {
       this.noteHumanInteraction(conv);
       run.refuseApprovals = false;
       run.unattended = undefined;
       run.autonomous = undefined;
       run.projectWake = undefined;
+      run.watchedJobWake = undefined;
       // What the lead agent approved before it is reviewed again in its light ("Approve for me").
       run.reviewed = undefined;
       this.store.durable.patchCheckpoint(run.durableRunId, { unattendedEnd: null });
+    } else if (this.isAutonomousRun(run) && delivered.length) {
+      const automation = delivered.find((m) => m.scheduled || m.job?.automation);
+      if (automation && !run.unattended) {
+        run.unattended = automation.scheduled ? conv.id : automation.job!.automation!;
+        run.watchedJobWake = undefined;
+        run.projectWake = undefined;
+        upgraded = true;
+      }
+      if (delivered.some((m) => (m.scheduled && conv.schedule?.approvals !== 'ask') || Boolean(m.job?.unattended))) {
+        if (!run.refuseApprovals) upgraded = true;
+        run.refuseApprovals = true;
+        run.watchedJobWake = undefined;
+        run.projectWake = undefined;
+      }
+      const nextUnattended = this.unattendedProvenance(conv, run);
+      if (nextUnattended) this.store.durable.patchCheckpoint(run.durableRunId, { unattendedEnd: nextUnattended });
     }
     // A tracking schedule's message that waited in the queue joins this run: the goal is reported on at the run's end
     // (`trackedRunEnded()`), but the run stays the one it was (the user's, say), carried on after a restart where its
@@ -12454,6 +12809,7 @@ export class Orchestrator {
         this.store.durable.patchCheckpoint(run.durableRunId, { tracking: { ...tracked, retries: false } });
       }
     }
+    return upgraded;
   }
 
   /**
@@ -12512,6 +12868,7 @@ export class Orchestrator {
         ...(run.unattended ? { unattended: run.unattended } : {}),
         ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
         ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+        ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
         ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
         ...(run.scheduledQueueOnly ? { scheduledQueueOnly: true } : {}),
         ...(run.fixChecks ? { fixChecks: run.fixChecks } : {}),
@@ -12947,7 +13304,9 @@ export class Orchestrator {
         autonomous: timer.payload.autonomous === true,
         unattended: typeof timer.payload.unattended === 'string',
         refuseApprovals: timer.payload.refuseApprovals === true,
+        autoFix: typeof timer.payload.autoFix === 'number',
         projectWake: timer.payload.projectWake === true,
+        watchedJobWake: timer.payload.watchedJobWake === true,
       }),
     });
     if (budgetHit) {
@@ -12966,7 +13325,7 @@ export class Orchestrator {
       if (claimed && this.makeUpStepFor(conv, claimed) === 'take') taken.push(claimed);
     }
     for (const t of taken) this.liftUsageCooldowns(t.payload.provider, t.payload.account);
-    const { refuseApprovals, unattended, autonomous, projectWake, forcedReadOnly } = timer.payload;
+    const { refuseApprovals, unattended, autonomous, projectWake, watchedJobWake, autoFix, forcedReadOnly } = timer.payload;
     this.startInBackground(conv, {
       // Harness Relay's own start.
       act: undefined,
@@ -12977,6 +13336,8 @@ export class Orchestrator {
       ...(typeof unattended === 'string' ? { unattended } : {}),
       ...(autonomous === true ? { autonomous: true } : {}),
       ...(projectWake === true ? { projectWake: true } : {}),
+      ...(watchedJobWake === true ? { watchedJobWake: true } : {}),
+      ...(typeof autoFix === 'number' ? { autoFix } : {}),
       ...(forcedReadOnly === true ? { forcedReadOnly: true } : {}),
     });
     return true;
@@ -13151,6 +13512,8 @@ export class Orchestrator {
         ...(run.unattended ? { unattended: run.unattended } : {}),
         ...(this.isAutonomousRun(run) ? { autonomous: true } : {}),
         ...(run.projectWake && !this.isUnattendedRun(run) ? { projectWake: true } : {}),
+        ...(run.watchedJobWake && !this.isUnattendedRun(run) ? { watchedJobWake: true } : {}),
+        ...(run.autoFix ? { autoFix: run.autoFix } : {}),
         ...(run.forcedReadOnly ? { forcedReadOnly: true } : {}),
       },
     });
@@ -14468,7 +14831,7 @@ export class Orchestrator {
                         msg,
                         { cwd, addDirs },
                         {
-                          unattended: Boolean(run.refuseApprovals),
+                          unattended: Boolean(run.refuseApprovals) || (unattendedRun && !run.unattended),
                           ...(run.unattended ? { automation: run.unattended } : {}),
                         },
                         () => {
@@ -14888,7 +15251,7 @@ export class Orchestrator {
       owed.undone = first;
       // Its share done, the chats it sent messages to by name take them up: once the blocks it is asked to write again
       // are in too, when it is (below), so that none starts on part of what it was sent.
-      const automationHandoff = unattendedRun && !run.watchedJobWake;
+      const automationHandoff = unattendedRun;
       const asksBlocks = asksAgain({
         stopped: run.abort.signal.aborted,
         session: Boolean(state.sessionId),
@@ -14900,7 +15263,7 @@ export class Orchestrator {
       owed.wake = !wakesBefore(asksBlocks);
       if (wakesBefore(asksBlocks)) this.doneSending(conv, msg, sending, true);
       // Secrets asked for and fixed commands proposed wait for the user, as a question does: never acted on from a card
-      // an unattended/autonomous run wrote (except a user-watched job wake), whichever of the reply's runs wrote it (`handoffCardBlock()`).
+      // an unattended run wrote, whichever of the reply's runs wrote it (`handoffCardBlock()`).
       const handoffRun = { automation: automationHandoff };
       const handedOff = this.takeHandoffs(conv, msg, agent, handoffRun);
       // A reply about a tracked goal ends with its <progress> block, before or after an ask marker.
@@ -15254,24 +15617,29 @@ export class Orchestrator {
   }
 
   /** Whether a running run is autonomous for rolling-24h budget safety-net & spend attribution (`isAutonomousBudgetRun()`). */
-  private isAutonomousRun(run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake'>): boolean {
+  private isAutonomousRun(
+    run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake' | 'watchedJobWake'>,
+  ): boolean {
     return isAutonomousBudgetRun(run);
   }
 
   /**
    * Whether a running run is enforced as unattended (permission clamp below `'full'`, Approve-for-me disabled,
-   * `conv.allowRules` ignored, sandboxed hooks/checks, gateway `act` / browser gating, unattended provenance).
-   * Interactive teammate cross-thread project wakes (`projectWake` without `unattended`/`refuseApprovals`/`autoFix`)
-   * stay budget-bounded via `isAutonomousRun()` without silently downgrading `'full'` to `'edit'`.
+   * `conv.allowRules` ignored, sandboxed hooks/checks, gateway `act` / browser gating, automation handoff blocking,
+   * and unattended provenance). Interactive continuations (`projectWake`, `watchedJobWake`, `autoFix`) without
+   * `unattended` or `refuseApprovals` provenance stay budget-bounded via `isAutonomousRun()` without silently
+   * downgrading `'full'` to `'edit'` or altering member state.
    */
-  private isUnattendedRun(run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake'>): boolean {
+  private isUnattendedRun(
+    run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake' | 'watchedJobWake'>,
+  ): boolean {
     return isUnattendedRun(run);
   }
 
   /** Unattended provenance to propagate when an unattended run finishes and releases dependent project openings. */
   private unattendedProvenance(
     conv: Conversation,
-    run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake'>,
+    run: Pick<Run, 'autonomous' | 'unattended' | 'refuseApprovals' | 'autoFix' | 'projectWake' | 'watchedJobWake'>,
   ): { unattended: string; refuseApprovals?: boolean } | undefined {
     if (!this.isUnattendedRun(run)) return undefined;
     return {

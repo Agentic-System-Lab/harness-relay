@@ -38,6 +38,7 @@ import { voiceFolder } from './protect';
 import { currentLang, t } from './i18n';
 import { runProcess, tail, type SpawnOptions, type SpawnResult } from './process';
 import { DATA_DIR, type SettingsStore } from './settings';
+import { applyToolTelemetryEnv, HOMEBREW_TELEMETRY_ENV } from './telemetry';
 import { expandPath } from './validate';
 
 /*
@@ -1028,8 +1029,11 @@ export class VoiceService {
       const r = await this.host.run({
         bin: installer.brew,
         args: ['install', 'whisper-cpp'],
-        // No `brew update` first (it can take minutes), no prompts, no hints.
-        env: { ...this.host.env, HOMEBREW_NO_AUTO_UPDATE: '1', HOMEBREW_NO_ENV_HINTS: '1', NONINTERACTIVE: '1' },
+        // No `brew update` first (it can take minutes), no prompts, no hints, no analytics.
+        env: applyToolTelemetryEnv(
+          { ...this.host.env, HOMEBREW_NO_AUTO_UPDATE: '1', HOMEBREW_NO_ENV_HINTS: '1', NONINTERACTIVE: '1' },
+          HOMEBREW_TELEMETRY_ENV,
+        ),
         signal,
         timeoutMs: 30 * 60 * 1000,
         onLine: (l) => job.append(`${l}\n`),

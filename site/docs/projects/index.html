@@ -293,7 +293,7 @@
               looks right, click <b>Start</b>.
             </li>
             <li>
-              <b>Clarify requirements first (default for new projects)</b>: under <b>How it starts</b>, <b>Clarify requirements with the lead member first</b> is selected by default so you can align on scope, non-goals, constraints and acceptance criteria before splitting tasks. Harness Relay opens a read-only 1-on-1 chat with the lead member (automatically following switches to your Lead member in Settings, without modifying files or triggering per-turn task review). When you’re ready, click <b>Finalize goal &amp; plan tasks</b> above the composer to review the synthesized goal and a formatted <b>Preview</b> of the detailed requirements brief (no Markdown needed—switch to <b>Edit</b> with a simple formatting toolbar, or <b>Remove</b> and <b>Undo</b> anytime), then save and plan tasks; on the project page, click the <b>Requirements brief</b> chip to read it formatted in place. You can return to the same clarification chat anytime while tasks are running—clicking <b>Update goal &amp; review tasks</b> updates the goal and brief and defaults to <b>Save &amp; review tasks</b> so the lead member reviews and adjusts existing tasks.
+              <b>Clarify requirements first (default for new projects)</b>: under <b>How it starts</b>, <b>Clarify requirements with the lead member first</b> is selected by default so you can align on scope, non-goals, constraints and acceptance criteria before splitting tasks. Harness Relay opens a read-only 1-on-1 chat with the lead member (automatically following switches to your Lead member in Settings, without modifying files or triggering per-turn task review). When you’re ready, click <b>Finalize goal &amp; plan tasks</b> above the composer to synthesize in the background—you can click <b>Continue in background</b> or close the dialog and work on anything else while it runs (only clicking <b>Stop</b> cancels it). A slim top status bar tracks progress across screens, and when it finishes (or fails) Harness Relay alerts you in the strip, the notification inbox and browser/push notifications; clicking any notification jumps straight back to the dialog with the synthesized goal and formatted <b>Preview</b> of the detailed requirements brief ready to review (no Markdown needed—switch to <b>Edit</b> with a simple formatting toolbar, or <b>Remove</b> and <b>Undo</b> anytime), then save and plan tasks; on the project page, click the <b>Requirements brief</b> chip to read it formatted in place. You can return to the same clarification chat anytime while tasks are running—clicking <b>Update goal &amp; review tasks</b> updates the goal and brief and defaults to <b>Save &amp; review tasks</b> so the lead member reviews and adjusts existing tasks.
             </li>
             <li>
               <b>Task review</b>: below <b>How it starts</b>, choose how the project goes on once a task is done. With
@@ -349,7 +349,10 @@
           <h2 id="progress-title">See progress and what needs you</h2>
           <ul>
             <li>
-              Open a project to see its progress, creation and update times, any saved <b>Automations</b> (showing each
+              Open a project to see its progress (tracked across execution tasks first—with assigned board cards
+              contributing bounded sub-progress while a task is still running or awaiting review, and a separate
+              <b>Board cards</b> breakdown underneath—so unfinished or unstarted tasks without cards never cause a false
+              100%; the sidebar’s project badge uses the same execution-task count), creation and update times, any saved <b>Automations</b> (showing each
               automation’s summary, cadence, and status—click any item to jump straight to its task), and what waits for you
               in <b>For me to handle</b>: suggested project adjustments from the lead member (with <b>Review suggestions</b>
               to expand them), tasks that need your decision, proposed automations waiting to be created or dismissed (with

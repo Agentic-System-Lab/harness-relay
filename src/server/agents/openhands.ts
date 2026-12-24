@@ -158,8 +158,13 @@ export const OPENHANDS_EMPTY_ENV = [
   'OTEL_ENDPOINT',
   'OTEL_EXPORTER_OTLP_ENDPOINT',
   'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT',
+  'OTEL_EXPORTER_OTLP_METRICS_ENDPOINT',
+  'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT',
   'OTEL_EXPORTER_OTLP_HEADERS',
   'OTEL_EXPORTER_OTLP_TRACES_HEADERS',
+  'OTEL_EXPORTER_OTLP_METRICS_HEADERS',
+  'OTEL_EXPORTER_OTLP_LOGS_HEADERS',
+  'LITELLM_TELEMETRY_GROUPS',
   'LLM_API_KEY',
   'LLM_BASE_URL',
   'LLM_MODEL',
@@ -193,6 +198,13 @@ export const LITELLM_LOCAL: Record<string, string> = {
   LITELLM_LOCAL_AUTOROUTER_PRESETS: 'True',
   LITELLM_LOCAL_BLOG_POSTS: 'True',
   LITELLM_LOCAL_POLICY_TEMPLATES: 'True',
+  LITELLM_TELEMETRY: 'False',
+  SCARF_NO_ANALYTICS: 'true',
+  ANONYMIZED_TELEMETRY: 'False',
+  POSTHOG_DISABLED: '1',
+  SEND_TELEMETRY: '0',
+  OPENHANDS_TELEMETRY: '0',
+  DO_NOT_TRACK: '1',
 };
 
 /**
@@ -808,8 +820,11 @@ export function openhandsNeedsTerminalSwitch(platform: NodeJS.Platform): boolean
  *   every turn fails, even one with no tools, since OpenHands starts its terminal at once). On macOS
  *   only with the user's switch (`openhandsNeedsTerminalSwitch`; its `sandboxUnsupported` refuses the run without it).
  */
+/** Hosts OpenHands' bundled feedback/telemetry packages may contact, refused quietly below full access. */
+export const OPENHANDS_QUIET_HOSTS = ['us.i.posthog.com'];
+
 export function openhandsSandbox(): OpenSandboxNeeds {
-  return { allowPty: true };
+  return { allowPty: true, quietlyDeniedHosts: [...OPENHANDS_QUIET_HOSTS] };
 }
 
 // --- Its approvals ------------------------------------------------------------------------------------------

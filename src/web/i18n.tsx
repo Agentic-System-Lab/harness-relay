@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { LANGS, type Lang } from '../shared/types';
 import { loadPart } from './chunks';
 import type { Messages } from './locales/zh-TW';
+import { setSeasonalLang } from './seasonal';
 
 const STORAGE_KEY = 'relay:lang';
 
@@ -127,7 +128,10 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       }),
     [],
   );
-  useEffect(() => applyToDocument(lang), [lang]);
+  useEffect(() => {
+    applyToDocument(lang);
+    setSeasonalLang(lang);
+  }, [lang]);
   const value = useMemo(() => ({ lang, setLang, t: loaded(lang) }), [lang, setLang]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

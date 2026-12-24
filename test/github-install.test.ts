@@ -71,6 +71,10 @@ describe('the portable GitHub CLI', () => {
       LANG: 'C',
       PATH: system,
       PATHEXT: '.EXE',
+      DO_NOT_TRACK: '1',
+      OTEL_SDK_DISABLED: 'true',
+      POWERSHELL_TELEMETRY_OPTOUT: '1',
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1',
     });
   });
 

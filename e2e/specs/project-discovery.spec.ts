@@ -240,3 +240,199 @@ test('Re-clarifying a project that already has execution tasks defaults to revie
   await expect(page.getByRole('heading', { name: en.taskGroup.adjustments.title })).toBeVisible({ timeout: TURN_MS });
   await expect(page.getByRole('region', { name: en.taskGroup.plan.title })).toHaveCount(0);
 });
+
+test('Background brief synthesis keeps running after leaving the screen, notifies via strip and inbox, and clicking jumps directly back to the brief dialog', async ({
+  page,
+  relay,
+}) => {
+  test.setTimeout(TURN_MS * 4);
+  const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Background Brief App' } });
+  await relay.api(`/api/groups/${group.id}/task`, {
+    method: 'PUT',
+    body: { task: true, goal: 'Build mobile companion e2e:slowbrief=2', start: 'clarify' },
+  });
+  const { conversationId } = await relay.api<{ conversationId: string }>(`/api/groups/${group.id}/task/clarify`, {
+    method: 'POST',
+    body: {},
+  });
+
+  await page.goto(`${relay.base}/#/c/${conversationId}`);
+  await finishedReply(page, 'Lead member');
+
+  // Start synthesis -> dialog shows background hint, Stop, and Continue in background.
+  const bar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
+  await bar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText(en.taskGroup.discovery.synthesizingHint);
+  await expect(dialog.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize })).toBeVisible();
+  await dialog.getByRole('button', { name: en.taskGroup.discovery.continueInBackground }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // Discovery bar shows active background progress while still in the chat.
+  await expect(bar).toContainText(en.taskGroup.discovery.barSynthesizingTitle);
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.barViewProgress })).toBeVisible();
+
+  // Navigate away to Home — synthesis continues in the background and GlobalBriefStrip tracks it.
+  await page.goto(`${relay.base}/#/`);
+  const strip = page.locator('.global-brief-strip');
+  await expect(strip).toContainText(en.taskGroup.discovery.stripSynthesizing('Background Brief App'), { timeout: TURN_MS });
+
+  // Wait for background synthesis to finish while still on Home -> strip switches to ready with Review & save.
+  await expect(strip).toContainText(en.taskGroup.discovery.stripReady('Background Brief App'), { timeout: TURN_MS });
+  await expect(strip.getByRole('button', { name: en.taskGroup.discovery.stripReview })).toBeVisible();
+
+  // Responsive check of GlobalBriefStrip across 320px, 390px, 768px, and 1280px (no horizontal overflow, >= 44px touch targets on narrow widths).
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 740 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+    expect(overflow).toBe(false);
+    if (width <= 600) {
+      const reviewBox = await strip.getByRole('button', { name: en.taskGroup.discovery.stripReview }).boundingBox();
+      expect(Math.round(reviewBox?.height ?? 0)).toBeGreaterThanOrEqual(44);
+      const dismissBox = await strip.getByRole('button', { name: en.taskGroup.discovery.stripDismiss }).boundingBox();
+      expect(Math.round(dismissBox?.height ?? 0)).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // Dismissing the strip hides it without discarding the persisted draft.
+  await strip.getByRole('button', { name: en.taskGroup.discovery.stripDismiss }).click();
+  await expect(strip).toHaveCount(0);
+
+  // Notification inbox bell also holds the unread notification titled with the project name; clicking jumps directly to #/c/<id>/brief.
+  await page
+    .getByRole('button', { name: /Notifications/i })
+    .first()
+    .click();
+  const inbox = page.getByRole('dialog', { name: en.inbox.title });
+  await expect(inbox).toBeVisible();
+  const briefNotice = inbox.locator(`a.inbox-item[href="#/c/${conversationId}/brief"]`);
+  await expect(briefNotice).toContainText('Background Brief App');
+  await expect(briefNotice).toContainText(en.notifications.alert.brief());
+  await briefNotice.click();
+
+  // Deep-link lands straight on the discovery chat with ProjectBriefDialog open in the ready state (no re-synthesis!).
+  await expect(page).toHaveURL(new RegExp(`#/c/${conversationId}/brief$`), { timeout: TURN_MS });
+  const briefDialog = page.getByRole('dialog');
+  await expect(briefDialog).toBeVisible();
+  const goalBox = briefDialog.getByRole('textbox', { name: en.taskGroup.discovery.goalLabel });
+  await expect(goalBox).toHaveValue(/Build mobile companion \(clarified scope/, { timeout: TURN_MS });
+
+  // Closing the dialog cleans the URL AND clears route.brief so re-opening #/c/<id>/brief on the same chat works immediately.
+  await briefDialog.getByRole('button', { name: en.common.cancel }).click();
+  await expect(briefDialog).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`#/c/${conversationId}$`));
+  await expect(bar).toContainText(en.taskGroup.discovery.barReadyTitle);
+
+  await page.evaluate((id) => {
+    window.location.hash = `#/c/${id}/brief`;
+  }, conversationId);
+  await expect(page.getByRole('dialog')).toBeVisible({ timeout: TURN_MS });
+  await expect(page.getByRole('dialog').getByRole('textbox', { name: en.taskGroup.discovery.goalLabel })).toHaveValue(
+    /Build mobile companion \(clarified scope/,
+  );
+  await page.getByRole('dialog').getByRole('button', { name: en.common.cancel }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await page.reload();
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.barReviewDraft })).toBeVisible({ timeout: TURN_MS });
+  await bar.getByRole('button', { name: en.taskGroup.discovery.barReviewDraft }).click();
+  await expect(page.getByRole('dialog').getByRole('textbox', { name: en.taskGroup.discovery.goalLabel })).toHaveValue(
+    /Build mobile companion \(clarified scope/,
+  );
+
+  // Saving clears the stored synthesis and navigates to the project board.
+  await page.getByRole('dialog').getByRole('button', { name: en.taskGroup.discovery.saveAndPlan }).click();
+  await expect(page).toHaveURL(new RegExp(`#/task/${group.id}$`), { timeout: TURN_MS });
+  const afterSave = await relay.api<{ synthesis: unknown }>(
+    `/api/groups/${group.id}/task/clarify/synthesize?conversationId=${encodeURIComponent(conversationId)}`,
+  );
+  expect(afterSave.synthesis).toBeNull();
+
+  // Visiting a stale #/c/<id>/brief deep-link after the draft was saved opens the dialog with noDraftNotice without auto-starting synthesis.
+  await page.goto(`${relay.base}/#/c/${conversationId}/brief`);
+  const staleDialog = page.getByRole('dialog');
+  await expect(staleDialog).toBeVisible({ timeout: TURN_MS });
+  await expect(staleDialog).toContainText(en.taskGroup.discovery.noDraftNotice);
+  const afterStale = await relay.api<{ synthesis: unknown }>(
+    `/api/groups/${group.id}/task/clarify/synthesize?conversationId=${encodeURIComponent(conversationId)}`,
+  );
+  expect(afterStale.synthesis).toBeNull();
+
+  // Re-summarizing from the noDraftNotice banner produces a ready draft, and Discard draft clears it cleanly.
+  await staleDialog.getByRole('button', { name: en.taskGroup.discovery.resummarize }).click();
+  await expect(staleDialog.getByRole('button', { name: en.taskGroup.discovery.discardDraft })).toBeVisible({ timeout: TURN_MS });
+  await staleDialog.getByRole('button', { name: en.taskGroup.discovery.discardDraft }).click();
+  await expect(staleDialog).toHaveCount(0);
+  await expect(bar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toBeVisible();
+  const afterDiscard = await relay.api<{ synthesis: unknown }>(
+    `/api/groups/${group.id}/task/clarify/synthesize?conversationId=${encodeURIComponent(conversationId)}`,
+  );
+  expect(afterDiscard.synthesis).toBeNull();
+});
+
+test('Background brief synthesis supports explicit Stop cancellation and notifies on background failure with deep-link recovery', async ({
+  page,
+  relay,
+}) => {
+  test.setTimeout(TURN_MS * 4);
+  // Part A: Explicit Stop cancels the running synthesis cleanly.
+  const stopGroup = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Stoppable Brief' } });
+  await relay.api(`/api/groups/${stopGroup.id}/task`, {
+    method: 'PUT',
+    body: { task: true, goal: 'Build sync daemon e2e:slowbrief=15', start: 'clarify' },
+  });
+  const { conversationId: stopConvId } = await relay.api<{ conversationId: string }>(`/api/groups/${stopGroup.id}/task/clarify`, {
+    method: 'POST',
+    body: {},
+  });
+
+  await page.goto(`${relay.base}/#/c/${stopConvId}`);
+  await finishedReply(page, 'Lead member');
+  const stopBar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
+  await stopBar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
+  const stopDialog = page.getByRole('dialog');
+  await expect(stopDialog.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize })).toBeVisible();
+  await stopDialog.getByRole('button', { name: en.taskGroup.discovery.stopSynthesize }).click();
+  await expect(stopDialog).toHaveCount(0);
+  await expect(stopBar.getByRole('button', { name: en.taskGroup.discovery.finalize })).toBeVisible();
+  const stoppedState = await relay.api<{ synthesis: unknown }>(
+    `/api/groups/${stopGroup.id}/task/clarify/synthesize?conversationId=${encodeURIComponent(stopConvId)}`,
+  );
+  expect(stoppedState.synthesis).toBeNull();
+
+  // Part B: Background failure surfaces in GlobalBriefStrip and clicking View deep-links straight to the failed dialog.
+  const failGroup = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Failing Background Brief' } });
+  await relay.api(`/api/groups/${failGroup.id}/task`, {
+    method: 'PUT',
+    body: { task: true, goal: 'Build parser e2e:brieffail e2e:slowbrief=2', start: 'clarify' },
+  });
+  const { conversationId: failConvId } = await relay.api<{ conversationId: string }>(`/api/groups/${failGroup.id}/task/clarify`, {
+    method: 'POST',
+    body: {},
+  });
+
+  await page.goto(`${relay.base}/#/c/${failConvId}`);
+  await finishedReply(page, 'Lead member');
+  const failBar = page.getByRole('region', { name: en.taskGroup.discovery.barLabel });
+  await failBar.getByRole('button', { name: en.taskGroup.discovery.finalize }).click();
+  await page.getByRole('dialog').getByRole('button', { name: en.taskGroup.discovery.continueInBackground }).click();
+
+  // Leave for the project board while synthesis runs and fails.
+  await page.goto(`${relay.base}/#/task/${failGroup.id}`);
+  const strip = page.locator('.global-brief-strip');
+  await expect(strip).toContainText(en.taskGroup.discovery.stripFailed('Failing Background Brief'), { timeout: TURN_MS });
+  await strip.getByRole('button', { name: en.taskGroup.discovery.stripView }).click();
+
+  // Jumps straight back to #/c/<id>/brief showing the error + Try again + Fill in myself.
+  await expect(page).toHaveURL(new RegExp(`#/c/${failConvId}/brief$`), { timeout: TURN_MS });
+  const failDialog = page.getByRole('dialog');
+  await expect(failDialog.getByRole('alert')).toBeVisible();
+  await expect(failDialog.getByRole('button', { name: en.taskGroup.discovery.retrySynthesize })).toBeVisible();
+  await expect(failDialog.getByRole('button', { name: en.taskGroup.discovery.editManually })).toBeVisible();
+
+  // Clicking Fill in myself recovers cleanly into the manual goal & brief editor.
+  await failDialog.getByRole('button', { name: en.taskGroup.discovery.editManually }).click();
+  await expect(failDialog.getByRole('textbox', { name: en.taskGroup.discovery.goalLabel })).toBeVisible();
+});

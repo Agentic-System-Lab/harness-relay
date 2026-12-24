@@ -3,6 +3,7 @@ import {
   PROJECT_BRIEF_FILENAME,
   TASK_CARD_STATUSES,
   TASK_LIMITS,
+  TASK_PROGRESS_BUCKETS,
   isFolderAttachment,
   type Conversation,
   type ConversationSummary,
@@ -38,6 +39,7 @@ import {
   cardsByThread,
   decisionThreads,
   previewCardCount,
+  projectProgress,
   offersReadNow,
   taskAutomationState,
   taskDecision,
@@ -121,31 +123,81 @@ function projectConv(id: string, name: string, root: string): Conversation {
   };
 }
 
-function ProjectProgress({ cards }: { cards: TaskCard[] }) {
+function ProjectProgress({ board, threads }: { board: Board; threads: readonly ConversationSummary[] }) {
   const { t, lang } = useI18n();
   const k = t.taskGroup;
-  const { counts, total } = boardProgress(cards);
+  const summary = projectProgress(board, threads);
   const heading = useId();
+  const percentText = summary.percent !== undefined ? (summary.percent / 100).toLocaleString(lang, { style: 'percent' }) : undefined;
+  const notes: string[] = [];
+  if (summary.phase === 'active') {
+    if (summary.planPending) notes.push(k.progressPlanPending);
+    if (summary.cards.unassignedIncomplete > 0) notes.push(k.progressUnassignedCards(summary.cards.unassignedIncomplete));
+    if (summary.cards.total > 0 && summary.tasksWithoutCards > 0) notes.push(k.progressTasksWithoutCards(summary.tasksWithoutCards));
+  }
   return (
     <section className="project-progress" aria-labelledby={heading}>
       <div className="project-progress-head">
         <h2 id={heading}>{k.projectProgress}</h2>
-        {total > 0 && <strong>{(counts.done / total).toLocaleString(lang, { style: 'percent' })}</strong>}
+        {summary.phase === 'active' ? (
+          percentText !== undefined && (
+            <strong className="project-progress-value">
+              {k.progressTasks(summary.tasks.done, summary.tasks.total)} · {percentText}
+            </strong>
+          )
+        ) : (
+          <span className="project-progress-phase muted small">{k.progressPhase[summary.phase]}</span>
+        )}
       </div>
-      {total ? (
+      {summary.phase === 'active' && summary.percent !== undefined && percentText !== undefined && (
         <>
-          <progress value={counts.done} max={total} aria-labelledby={heading} aria-valuetext={k.progress(counts.done, total)} />
+          <div
+            className="project-progress-bar"
+            role="progressbar"
+            aria-labelledby={heading}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={summary.percent}
+            aria-valuetext={k.progressPercent(summary.tasks.done, summary.tasks.total, percentText)}
+          >
+            {TASK_PROGRESS_BUCKETS.map(
+              (bucket) =>
+                summary.segments[bucket] > 0 && (
+                  <span
+                    key={bucket}
+                    className={`project-progress-seg project-progress-${bucket}`}
+                    style={{ flexGrow: summary.segments[bucket] }}
+                  />
+                ),
+            )}
+          </div>
           <ul className="project-status-counts">
-            {TASK_CARD_STATUSES.map((status) => (
-              <li key={status}>
-                <span aria-hidden="true" className={`task-column-dot task-status-${status}`} />
-                {k.columns[status]} <b>{counts[status]}</b>
+            {TASK_PROGRESS_BUCKETS.map((bucket) => (
+              <li key={bucket}>
+                <span aria-hidden="true" className={`task-column-dot project-progress-dot-${bucket}`} />
+                {k.progressBuckets[bucket]} <b>{summary.tasks[bucket]}</b>
               </li>
             ))}
           </ul>
         </>
-      ) : (
-        <span className="muted small">{k.noProgress}</span>
+      )}
+      {notes.length > 0 && <p className="project-progress-note muted small">{notes.join(' · ')}</p>}
+      {(summary.cards.total > 0 || summary.phase === 'active') && (
+        <div className="project-card-summary">
+          <span className="project-card-summary-label">{k.progressCardsLabel}</span>
+          {summary.cards.total > 0 ? (
+            <ul className="project-status-counts project-card-counts">
+              {TASK_CARD_STATUSES.map((status) => (
+                <li key={status}>
+                  <span aria-hidden="true" className={`task-column-dot task-status-${status}`} />
+                  {k.columns[status]} <b>{summary.cards.counts[status]}</b>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <span className="muted small">{k.noProgress}</span>
+          )}
+        </div>
       )}
     </section>
   );
@@ -631,7 +683,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 </>
               )}
             </p>
-            <ProjectProgress cards={board.cards} />
+            <ProjectProgress board={board} threads={threads} />
             <ProjectAutomations automations={board.automations} />
           </header>
           {files && board.root && (

@@ -18,6 +18,7 @@ import {
 import { endpointRunModel, type EndpointModel } from '../backends';
 import { outputReserve, runLimits } from '../contextWindow';
 import { converse, runProcess, tail } from '../process';
+import { applyAgentTelemetryEnv } from '../telemetry';
 import { extractContentMedia, extractToolMedia } from './media';
 import {
   AgentRunError,
@@ -1289,7 +1290,7 @@ export async function claudePlugins(bin: string, env: NodeJS.ProcessEnv, cwd: st
     bin,
     args: ['plugin', 'list', '--json'],
     cwd,
-    env,
+    env: applyAgentTelemetryEnv('claude', { ...env }),
     signal,
     timeoutMs: PROBE_TIMEOUT_MS,
     maxCapture: 4 * 1024 * 1024,
@@ -1361,7 +1362,7 @@ async function askBuiltinAgents(bin: string, env: NodeJS.ProcessEnv): Promise<Cl
     const res = await converse({
       bin,
       cwd: dir,
-      env,
+      env: applyAgentTelemetryEnv('claude', { ...env }),
       timeoutMs: PROBE_TIMEOUT_MS,
       args: [...CLAUDE_PROBE_ARGS, '--setting-sources', '', '--strict-mcp-config', '--settings', JSON.stringify({ disableAllHooks: true })],
       open: (write) => write({ type: 'control_request', request_id: 'relay-builtin', request: { subtype: 'initialize' } }),
@@ -2500,7 +2501,7 @@ async function runClaudeTurn(
     bin: o.bin,
     args,
     cwd: o.cwd,
-    env: { ...o.env, ...claudeNativeEnv(o.nativeOff), ...claudeFeatureEnv(o.nativeOn, timeoutMs) },
+    env: applyAgentTelemetryEnv('claude', { ...o.env, ...claudeNativeEnv(o.nativeOff), ...claudeFeatureEnv(o.nativeOn, timeoutMs) }),
     keepStdinOpen: true,
     onSpawn: (c) => {
       child = c;

@@ -1129,7 +1129,16 @@ const MIGRATIONS: string[] = [
   // 88: user-connected custom ACP-compatible harnesses (`custom_acp_harnesses`), persisted only after
   //     passing server-side automated ACP compatibility checks (`src/server/customAcpProbe.ts`).
   CUSTOM_ACP_HARNESSES_DDL,
-  // 89: a private project's mode (`TaskGroupInfo.privacy`, docs/architecture.md, "Private projects"): set when the
+  // 89: background project requirements-brief synthesis state (`ProjectBriefSynthesis`), keyed per discovery chat
+  //     so synthesis continues after closing the dialog or leaving the screen and deep-linked notifications open
+  //     the persisted draft directly for user review.
+  `CREATE TABLE IF NOT EXISTS project_brief_syntheses (
+    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    group_id        TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    data            TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS project_brief_syntheses_by_group ON project_brief_syntheses(group_id);`,
+  // 90: a private project's mode (`TaskGroupInfo.privacy`, docs/architecture.md, "Private projects"): set when the
   // project is made, never cleared while the group lives.
   `ALTER TABLE conversation_groups ADD COLUMN task_privacy TEXT;`,
 ];

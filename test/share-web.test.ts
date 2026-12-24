@@ -138,6 +138,7 @@ describe('what a shared page holds', () => {
       '.tool-group',
       '.approval-card',
       '.approval-done',
+      '.approval-group',
       '.todo',
       '.changes-card',
       '.chat-head-actions',

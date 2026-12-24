@@ -14,7 +14,8 @@ import {
 import type { AttachmentUpload } from '../api';
 import { enterSends, isTouchScreen, restoredText } from '../chat';
 import { useT } from '../i18n';
-import { providerColor, initials } from '../util';
+import { providerColor } from '../util';
+import { MemberAvatar } from './MemberAvatar';
 import { insertTranscript } from '../voice';
 import { skillRequests, skillsAllowed, targetGroups, type SkillPick } from '../skills';
 import { SkillLine, useSkillMenu } from './SkillMenu';
@@ -453,7 +454,7 @@ export function Composer({
               }}
               style={{ ['--accent' as string]: providerColor(a.provider) }}
             >
-              <span className="avatar sm">{initials(a.name)}</span>
+              <MemberAvatar provider={a.provider} name={a.name} role={a.role} size="sm" />
               <strong>@{a.name}</strong>
               <span className="muted small">{providerLabel(a.provider)}</span>
               <span className="muted small ellipsis">{a.role.split('\n')[0]}</span>

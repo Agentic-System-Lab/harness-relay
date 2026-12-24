@@ -60,7 +60,7 @@ import type {
   CheckOutcome,
   Permission,
   PermissionLevel,
-  ProjectBriefDraft,
+  ProjectBriefSynthesis,
   ProjectStart,
   TaskReview,
   Conversation,
@@ -653,9 +653,24 @@ export const api = {
   /** Starts a read-only 1-on-1 requirements-clarification chat with the lead member inside the project. */
   startProjectClarification: (id: string, fromPlan = false) =>
     request<{ conversationId: string }>('POST', `/api/groups/${encodeURIComponent(id)}/task/clarify`, fromPlan ? { fromPlan: true } : {}),
-  /** Read-only synthesis of a clarification chat into a draft project goal and lossless Markdown brief for user review. */
-  synthesizeProjectBrief: (id: string, conversationId: string, signal?: AbortSignal) =>
-    request<ProjectBriefDraft>('POST', `/api/groups/${encodeURIComponent(id)}/task/clarify/synthesize`, { conversationId }, signal),
+  /** Starts (or reuses an in-flight) read-only background synthesis of a clarification chat into a draft goal and brief. */
+  synthesizeProjectBrief: (id: string, conversationId: string, force = false) =>
+    request<ProjectBriefSynthesis>('POST', `/api/groups/${encodeURIComponent(id)}/task/clarify/synthesize`, {
+      conversationId,
+      ...(force ? { force: true } : {}),
+    }),
+  /** Reads the persisted background brief synthesis state (`synthesizing`, `ready`, or `failed`) for a discovery chat. */
+  getProjectBriefSynthesis: (id: string, conversationId: string) =>
+    request<{ synthesis: ProjectBriefSynthesis | null }>(
+      'GET',
+      `/api/groups/${encodeURIComponent(id)}/task/clarify/synthesize?conversationId=${encodeURIComponent(conversationId)}`,
+    ),
+  /** Stops an in-flight background brief synthesis or discards its stored draft/error. */
+  cancelProjectBriefSynthesis: (id: string, conversationId: string) =>
+    request<{ ok: true }>(
+      'DELETE',
+      `/api/groups/${encodeURIComponent(id)}/task/clarify/synthesize?conversationId=${encodeURIComponent(conversationId)}`,
+    ),
   /** Starts the plan's chats the user kept, then sets the plan aside. */
   startProjectPlan: (id: string, threads: PlannedThread[], version?: string) =>
     request<{ ids: string[] }>('POST', `/api/groups/${encodeURIComponent(id)}/task/plan/start`, { threads, version }),

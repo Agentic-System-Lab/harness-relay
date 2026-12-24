@@ -406,26 +406,39 @@ def is_autonomous_budget_run(
   unattended: Bool,
   refuse_approvals: Bool,
   auto_fix: Bool,
-  project_wake: Bool
+  project_wake: Bool,
+  watched_job_wake: Bool
 ) -> Bool:
-  Bool.or(autonomous, Bool.or(unattended, Bool.or(refuse_approvals, Bool.or(auto_fix, project_wake))))
+  Bool.or(
+    autonomous,
+    Bool.or(unattended, Bool.or(refuse_approvals, Bool.or(auto_fix, Bool.or(project_wake, watched_job_wake))))
+  )
 
 # Unattended permission/approval hardening predicate (`isUnattendedRun()` in src/shared/types.ts /
 # `Orchestrator.isUnattendedRun()`): schedules (`unattended`), approval-refusing background runs
-# (`refuse_approvals`, including `autoExplore` and unattended jobs), `auto_fix`, and non-project
-# autonomous runs (`autonomous && !project_wake`, e.g. background job wakes) are ALWAYS enforced as
-# unattended (never unsandboxed Full, never Approve-for-me, never always-allow bypass).
-# Interactive teammate cross-thread project wakes (`project_wake == True{}` with no `unattended`,
-# `refuse_approvals`, or `auto_fix` provenance) are already privilege-gated by `wake_permission_allowed`
-# and budget-bounded by `is_autonomous_budget_run`, so they keep the project's configured permission.
+# (`refuse_approvals`, including `autoExplore` and unattended jobs), and any unclassified autonomous
+# run (`autonomous` with no attended-continuation marker) are ALWAYS enforced as unattended (never
+# unsandboxed Full, never Approve-for-me, never always-allow bypass).
+# Interactive continuations with no `unattended` or `refuse_approvals` provenance — interactive teammate
+# cross-thread project wakes (`project_wake`, already privilege-gated by `wake_permission_allowed`),
+# user-watched background job wakes (`watched_job_wake`, jobs started during an attended turn), and
+# interactive team-check automatic fixes (`auto_fix`, only scheduled from attended runs) — keep the
+# configured permission and member state while remaining budget-bounded by `is_autonomous_budget_run`.
 def is_unattended_run(
   autonomous: Bool,
   unattended: Bool,
   refuse_approvals: Bool,
   auto_fix: Bool,
-  project_wake: Bool
+  project_wake: Bool,
+  watched_job_wake: Bool
 ) -> Bool:
-  Bool.or(unattended, Bool.or(refuse_approvals, Bool.or(auto_fix, Bool.and(autonomous, Bool.not(project_wake)))))
+  Bool.or(
+    unattended,
+    Bool.or(
+      refuse_approvals,
+      Bool.and(autonomous, Bool.not(Bool.or(project_wake, Bool.or(watched_job_wake, auto_fix))))
+    )
+  )
 
 # Whether conversation-wide `conv.allowRules` may auto-approve a request (`allowRuleApplies()` in src/shared/types.ts):
 # NEVER applies during unattended turns (`unattended == True{}`) OR forced read-only turns

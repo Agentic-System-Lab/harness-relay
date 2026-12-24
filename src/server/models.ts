@@ -17,6 +17,7 @@ import {
   type ProviderModels,
 } from '../shared/types';
 import { antigravityAppDir, antigravityGoogleModel, antigravityProbeEnv, antigravityProbeSettings } from './agents/antigravity';
+import { codexTelemetryArgs } from './agents/codex';
 import { askCopilotModels, parseCopilotModels } from './agents/copilot';
 import { museConfigBase, museDataBase, MUSE_EFFORTS } from './agents/muse';
 import { openAgents } from './agents/index';
@@ -117,7 +118,7 @@ async function discoverCodex(bin: string, env: NodeJS.ProcessEnv): Promise<Disco
     source: 'builtin',
   };
   // The catalog embeds each model's full instructions, so it is several MB of JSON.
-  const r = await capture(bin, ['debug', 'models'], env, { timeoutMs: 30_000, maxCapture: 64 * 1024 * 1024 });
+  const r = await capture(bin, [...codexTelemetryArgs(), 'debug', 'models'], env, { timeoutMs: 30_000, maxCapture: 64 * 1024 * 1024 });
   try {
     const catalog = JSON.parse(r.stdout) as { models?: Record<string, any>[] };
     const models: ModelOption[] = (catalog.models ?? [])

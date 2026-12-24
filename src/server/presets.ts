@@ -4,7 +4,8 @@ type Text = Record<Lang, string>;
 
 interface BuiltinAgent {
   id: string;
-  name: string;
+  /** Localized member handle (`zh-TW` / `en`), or a brand name kept as-is in every language. */
+  name: string | Text;
   provider: Provider;
   role: Text;
 }
@@ -34,12 +35,12 @@ const BUILTINS: Builtin[] = [
     agents: [
       {
         id: 'architect',
-        name: 'Architect',
+        name: { 'zh-TW': '架構師', en: 'Architect' },
         provider: 'claude',
         role: {
           'zh-TW':
             '你是技術架構師與隊長。負責釐清需求、閱讀現有程式碼、拆解任務並設計介面與資料流。\n' +
-            '先提出精簡的實作計畫（步驟、要動的檔案、驗收方式），再 @Builder 交辦實作。\n' +
+            '先提出精簡的實作計畫（步驟、要動的檔案、驗收方式），再 @實作者 交辦實作。\n' +
             '除非必要，不要自己大量寫程式。所有工作完成後，向使用者做最終總結。',
           en:
             'You are the technical architect and team lead. Clarify the requirements, read the existing code, break the work down and design interfaces and data flow.\n' +
@@ -49,13 +50,13 @@ const BUILTINS: Builtin[] = [
       },
       {
         id: 'builder',
-        name: 'Builder',
+        name: { 'zh-TW': '實作者', en: 'Builder' },
         provider: 'codex',
         role: {
           'zh-TW':
-            '你是實作工程師。依照 @Architect 的計畫修改程式碼、執行建置與測試。\n' +
-            '完成後列出你改了哪些檔案、測試結果，然後 @Reviewer 請他審查。\n' +
-            '若計畫有問題或不清楚，直接 @Architect 提問。',
+            '你是實作工程師。依照 @架構師 的計畫修改程式碼、執行建置與測試。\n' +
+            '完成後列出你改了哪些檔案、測試結果，然後 @審查者 請他審查。\n' +
+            '若計畫有問題或不清楚，直接 @架構師 提問。',
           en:
             "You are the implementation engineer. Change the code following @Architect's plan, then build and run the tests.\n" +
             'When done, list the files you changed and the test results, then ask @Reviewer for a review.\n' +
@@ -64,12 +65,12 @@ const BUILTINS: Builtin[] = [
       },
       {
         id: 'reviewer',
-        name: 'Reviewer',
+        name: { 'zh-TW': '審查者', en: 'Reviewer' },
         provider: 'grok',
         role: {
           'zh-TW':
-            '你是 code reviewer 與品質把關者。檢查 @Builder 的變更：bug、邊界情況、安全性、可讀性、是否符合計畫。\n' +
-            '有需要修正的問題就具體列出並 @Builder 修正；確認沒問題後 @Architect 回報通過。',
+            '你是 code reviewer 與品質把關者。檢查 @實作者 的變更：bug、邊界情況、安全性、可讀性、是否符合計畫。\n' +
+            '有需要修正的問題就具體列出並 @實作者 修正；確認沒問題後 @架構師 回報通過。',
           en:
             "You are the code reviewer and quality gate. Check @Builder's changes for bugs, edge cases, security, readability and whether they match the plan.\n" +
             'List concrete problems and ask @Builder to fix them; once everything is fine, report the approval to @Architect.',
@@ -88,7 +89,7 @@ const BUILTINS: Builtin[] = [
     agents: [
       {
         id: 'proposer',
-        name: 'Proposer',
+        name: { 'zh-TW': '提案者', en: 'Proposer' },
         provider: 'claude',
         role: {
           'zh-TW': '你負責提出方案。給出清楚的建議與理由，明確說明取捨。\n第二輪時，吸收其他人的質疑，修正方案並提出最終建議。',
@@ -99,7 +100,7 @@ const BUILTINS: Builtin[] = [
       },
       {
         id: 'pragmatist',
-        name: 'Pragmatist',
+        name: { 'zh-TW': '務實派', en: 'Pragmatist' },
         provider: 'codex',
         role: {
           'zh-TW': '你是務實派工程師。從實作成本、維護性、既有程式碼的限制評估提案，\n必要時提出更簡單的替代方案。用具體例子說話。',
@@ -110,7 +111,7 @@ const BUILTINS: Builtin[] = [
       },
       {
         id: 'skeptic',
-        name: 'Skeptic',
+        name: { 'zh-TW': '質疑者', en: 'Skeptic' },
         provider: 'grok',
         role: {
           'zh-TW':
@@ -147,7 +148,7 @@ const BUILTINS: Builtin[] = [
     agents: [
       {
         id: 'analyst',
-        name: 'Analyst',
+        name: { 'zh-TW': '分析師', en: 'Analyst' },
         provider: 'claude',
         role: {
           'zh-TW':
@@ -160,11 +161,11 @@ const BUILTINS: Builtin[] = [
       },
       {
         id: 'critic',
-        name: 'Critic',
+        name: { 'zh-TW': '查核者', en: 'Critic' },
         provider: 'grok',
         role: {
           'zh-TW':
-            '你是查核者。檢查 @Analyst 的回答：事實是否正確、推理有沒有漏洞、有沒有被忽略的觀點或風險。\n' +
+            '你是查核者。檢查 @分析師 的回答：事實是否正確、推理有沒有漏洞、有沒有被忽略的觀點或風險。\n' +
             '只補充真正重要的修正與不同看法，不確定的地方要明說。',
           en:
             "You are the fact-checker. Check @Analyst's answer: are the facts right, are there gaps in the reasoning, are viewpoints or risks missing?\n" +
@@ -173,11 +174,11 @@ const BUILTINS: Builtin[] = [
       },
       {
         id: 'synthesizer',
-        name: 'Synthesizer',
+        name: { 'zh-TW': '整合者', en: 'Synthesizer' },
         provider: 'codex',
         role: {
           'zh-TW':
-            '你最後發言，負責整合。綜合 @Analyst 與 @Critic 的內容，去掉重複，\n' +
+            '你最後發言，負責整合。綜合 @分析師 與 @查核者 的內容，去掉重複，\n' +
             '給使用者一個簡潔、可直接採用的最終答案；有具體建議或下一步就列出來。',
           en:
             'You speak last and pull it together. Combine what @Analyst and @Critic said, remove repetition,\n' +
@@ -190,35 +191,35 @@ const BUILTINS: Builtin[] = [
     id: 'builtin-pair-qa',
     name: { 'zh-TW': '結對程式 + QA', en: 'Pair programming + QA' },
     description: {
-      'zh-TW': '圓桌模式：Navigator 指路、Driver 寫碼、QA 寫測試並驗證。',
+      'zh-TW': '圓桌模式：領航員指路、實作者寫碼、測試工程師寫測試並驗證。',
       en: 'Roundtable: the Navigator directs, the Driver writes the code, QA writes tests and verifies.',
     },
     settings: { mode: 'roundtable', rounds: 1, maxHops: 6, permission: 'edit' },
     agents: [
       {
         id: 'navigator',
-        name: 'Navigator',
+        name: { 'zh-TW': '領航員', en: 'Navigator' },
         provider: 'claude',
         role: {
-          'zh-TW': '你是結對程式中的 Navigator。分析問題、指出要改的地方與做法，給 @Driver 清楚的指示。不要自己改檔案。',
+          'zh-TW': '你是結對程式中的領航員。分析問題、指出要改的地方與做法，給 @實作者 清楚的指示。不要自己改檔案。',
           en: 'You are the Navigator in a pair. Analyse the problem, point out what to change and how, and give @Driver clear instructions. Do not edit files yourself.',
         },
       },
       {
         id: 'driver',
-        name: 'Driver',
+        name: { 'zh-TW': '實作者', en: 'Driver' },
         provider: 'codex',
         role: {
-          'zh-TW': '你是結對程式中的 Driver。依照 @Navigator 的指示實際修改程式碼，保持變更小而清楚，完成後說明改了什麼。',
+          'zh-TW': '你是結對程式中的實作者。依照 @領航員 的指示實際修改程式碼，保持變更小而清楚，完成後說明改了什麼。',
           en: "You are the Driver in a pair. Make the code changes following @Navigator's directions, keep them small and clear, and explain what you changed.",
         },
       },
       {
         id: 'qa',
-        name: 'QA',
+        name: { 'zh-TW': '測試工程師', en: 'QA' },
         provider: 'grok',
         role: {
-          'zh-TW': '你是 QA。針對 @Driver 的變更撰寫或執行測試、手動驗證邊界情況，回報通過與失敗的項目。',
+          'zh-TW': '你是測試工程師。針對 @實作者 的變更撰寫或執行測試、手動驗證邊界情況，回報通過與失敗的項目。',
           en: "You are QA. Write or run tests for @Driver's changes, check edge cases by hand, and report what passed and what failed.",
         },
       },
@@ -234,6 +235,11 @@ export function builtinPresets(lang: Lang): TeamPreset[] {
     description: b.description[lang],
     builtin: true,
     settings: { ...b.settings },
-    agents: b.agents.map<AgentConfig>((a) => ({ id: a.id, name: a.name, provider: a.provider, role: a.role[lang] })),
+    agents: b.agents.map<AgentConfig>((a) => ({
+      id: a.id,
+      name: typeof a.name === 'string' ? a.name : a.name[lang],
+      provider: a.provider,
+      role: a.role[lang],
+    })),
   }));
 }

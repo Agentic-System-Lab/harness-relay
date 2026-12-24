@@ -38,7 +38,15 @@ import {
   type ClaudeBuiltinAgents,
   type ClaudePlugin,
 } from './agents/claude';
-import { codexMcpConfig, codexMcpOff, codexMcpToolId, codexNativeConfig, codexOverrideArgs, codexUserMcpConfig } from './agents/codex';
+import {
+  codexMcpConfig,
+  codexMcpOff,
+  codexMcpToolId,
+  codexNativeConfig,
+  codexOverrideArgs,
+  codexTelemetryArgs,
+  codexUserMcpConfig,
+} from './agents/codex';
 import { antigravityGeminiDir, antigravityProbeEnv, antigravityProbeSettings } from './agents/antigravity';
 import { copilotHome, copilotProbeEnv, copilotProjectHooks, readCopilotJson } from './agents/copilot';
 import { museConfigBase, museEnv, prepareMuseRun } from './agents/muse';
@@ -946,7 +954,7 @@ async function askCodex(
     asks.slice(from).forEach(([, method, params], i) => write({ jsonrpc: '2.0', id: from + i + 1, method, params }));
   const res = await converse({
     bin,
-    args: [...preArgs, 'app-server'],
+    args: [...codexTelemetryArgs(), ...preArgs, 'app-server'],
     cwd,
     env,
     timeoutMs,

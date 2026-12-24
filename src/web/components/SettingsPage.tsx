@@ -57,6 +57,7 @@ import {
 } from '../leadCard';
 import { useLimits } from '../limits';
 import { scrollInContainer } from '../scroll';
+import { setSeasonalEnabled, useSeasonalEnabled, useSeasonalTheme } from '../seasonal';
 import { setThemeChoice, THEMES, useThemeChoice } from '../theme';
 import {
   RECOMMENDED_TOOLS_ANCHOR,
@@ -82,6 +83,7 @@ import type { ReportKind } from '../report';
 import { hasNativePanel, hasSubagents } from '../native';
 import {
   LEAD_ROWS,
+  MEMBER_AVATARS_ANCHOR,
   envAnchor,
   entryHref,
   entryShown,
@@ -91,6 +93,8 @@ import {
   type SettingsEntry,
 } from '../settingsSearch';
 import { browserStorage, saveFocusReading } from '../focus';
+import { avatarStorage, memberAvatarsPref, saveMemberAvatarsPref } from '../avatars';
+import { MemberAvatar } from './MemberAvatar';
 import { SettingsSearchField, SettingsSearchResults } from './SettingsSearch';
 import { CliFeatures } from './CliFeatures';
 import { AgentEnvSettings } from './AgentEnvSettings';
@@ -257,6 +261,8 @@ export function SettingsPage({
     </a>
   );
   const theme = useThemeChoice();
+  const seasonalEnabled = useSeasonalEnabled();
+  const seasonalTheme = useSeasonalTheme();
   const [settings, setSettings] = useState<SettingsView | null>(null);
   /** The default working directories, as the box has them (saved or not). */
   const [cwds, setCwds] = useState<string[]>([]);
@@ -576,6 +582,8 @@ export function SettingsPage({
                 onAdd={() => setAdding(!addOpen)}
                 offerKitSetup={offerKitSetup}
                 onSkipKitSetup={onCompleteKitSetup}
+                memberAvatars={settings ? settings.memberAvatars : memberAvatarsPref(avatarStorage())}
+                onSettings={setSettings}
               />
               {settings && leadShown && (
                 <LeadCard
@@ -711,6 +719,19 @@ export function SettingsPage({
                     </button>
                   ))}
                 </div>
+                <div className="seasonal-setting" id="settings-theme-seasonal">
+                  <h4 className="seasonal-setting-title">{t.settings.seasonal.title}</h4>
+                  <p className="muted small">{t.settings.seasonal.hint}</p>
+                  <label className="check-row">
+                    <input type="checkbox" checked={seasonalEnabled} onChange={(e) => setSeasonalEnabled(e.target.checked)} />
+                    <span>{t.settings.seasonal.toggle}</span>
+                  </label>
+                  {seasonalTheme && (
+                    <p className="muted small seasonal-setting-status">
+                      {t.settings.seasonal.active(t.settings.seasonal.names[seasonalTheme])}
+                    </p>
+                  )}
+                </div>
               </section>
             </CategoryPanel>
 
@@ -840,6 +861,8 @@ function MembersOverview({
   onAdd,
   offerKitSetup,
   onSkipKitSetup,
+  memberAvatars,
+  onSettings,
 }: {
   providers: ProviderStatus[];
   installs: CliInstallView[];
@@ -848,9 +871,35 @@ function MembersOverview({
   onAdd: () => void;
   offerKitSetup?: boolean;
   onSkipKitSetup?: () => void;
+  memberAvatars: boolean;
+  onSettings: (s: SettingsView) => void;
 }) {
   const t = useT();
   const a = t.settings.assistants;
+  const [avatarsOn, setAvatarsOn] = useState(memberAvatars);
+  const [avatarsBusy, setAvatarsBusy] = useState(false);
+  const [avatarsError, setAvatarsError] = useState('');
+  const [avatarsSaved, flashAvatars] = useSavedNote();
+  useEffect(() => {
+    setAvatarsOn(memberAvatars);
+  }, [memberAvatars]);
+  const toggleAvatars = async (next: boolean) => {
+    setAvatarsOn(next);
+    setAvatarsBusy(true);
+    setAvatarsError('');
+    try {
+      const view = await api.updateSettings({ memberAvatars: next });
+      onSettings(view);
+      setAvatarsOn(view.memberAvatars);
+      saveMemberAvatarsPref(avatarStorage(), view.memberAvatars);
+      flashAvatars();
+    } catch (e) {
+      setAvatarsOn(memberAvatars);
+      setAvatarsError((e as Error).message);
+    } finally {
+      setAvatarsBusy(false);
+    }
+  };
   const states = PROVIDERS.map((provider) => {
     const status = providers.find((s) => s.provider === provider);
     const install = installs.find((i) => i.provider === provider);
@@ -881,6 +930,21 @@ function MembersOverview({
   return (
     <section className="card settings-overview" id={sectionId('overview')} aria-label={a.title}>
       <SectionTitle section="overview">{a.title}</SectionTitle>
+      <div className="settings-avatar-toggle" id={MEMBER_AVATARS_ANCHOR}>
+        <label className="check-row settings-avatar-toggle-row">
+          <input type="checkbox" checked={avatarsOn} disabled={avatarsBusy} onChange={(e) => void toggleAvatars(e.target.checked)} />
+          <span className="settings-avatar-toggle-text">
+            <strong>{a.characterAvatars}</strong>
+            <span className="muted small">{a.characterAvatarsHint}</span>
+          </span>
+        </label>
+        <SavedNote shown={avatarsSaved} />
+        {avatarsError && (
+          <p className="small warn-text" role="alert">
+            {avatarsError}
+          </p>
+        )}
+      </div>
       {checking ? (
         <p className="muted small" role="status">
           {t.settings.checking}
@@ -897,9 +961,13 @@ function MembersOverview({
       {readyNames.length > 0 && (
         <ul className="settings-member-list">
           {readyStates.map(({ provider, state, update }) => (
-            <li key={provider}>
+            <li key={provider} style={{ ['--accent' as string]: PROVIDER_COLOR[provider] }}>
               <a href={settingsHref(provider)} onClick={go(provider)} className="settings-member-row">
-                <i style={{ background: PROVIDER_COLOR[provider] }} aria-hidden="true" />
+                {avatarsOn ? (
+                  <MemberAvatar provider={provider} name={PROVIDER_LABEL[provider]} outfit="default" size="sm" forceShow />
+                ) : (
+                  <i style={{ background: PROVIDER_COLOR[provider] }} aria-hidden="true" />
+                )}
                 <span className="settings-member-name">
                   {PROVIDER_LABEL[provider]}
                   {update?.to && <small>{a.updateAvailable(update.to)}</small>}
@@ -915,9 +983,13 @@ function MembersOverview({
           {readyCustom.map((s) => {
             const label = s.customAcp?.name || providerLabel(s.provider);
             return (
-              <li key={s.provider}>
+              <li key={s.provider} style={{ ['--accent' as string]: providerColor(s.provider) }}>
                 <a href={settingsHref('custom-acp')} onClick={go('custom-acp')} className="settings-member-row">
-                  <i style={{ background: providerColor(s.provider) }} aria-hidden="true" />
+                  {avatarsOn ? (
+                    <MemberAvatar provider={s.provider} name={label} outfit="default" size="sm" forceShow />
+                  ) : (
+                    <i style={{ background: providerColor(s.provider) }} aria-hidden="true" />
+                  )}
                   <span className="settings-member-name">{label}</span>
                   <span className="settings-member-state">
                     <CheckIcon size={13} />
@@ -957,8 +1029,12 @@ function MembersOverview({
               {others.map(({ provider, state }) => {
                 const target: SettingsSection = state.kind === 'backend' ? 'backends' : provider;
                 return (
-                  <li key={provider} className="settings-member-row">
-                    <i style={{ background: PROVIDER_COLOR[provider] }} aria-hidden="true" />
+                  <li key={provider} className="settings-member-row" style={{ ['--accent' as string]: PROVIDER_COLOR[provider] }}>
+                    {avatarsOn ? (
+                      <MemberAvatar provider={provider} name={PROVIDER_LABEL[provider]} outfit="default" size="sm" forceShow />
+                    ) : (
+                      <i style={{ background: PROVIDER_COLOR[provider] }} aria-hidden="true" />
+                    )}
                     <span className="settings-member-name">
                       {PROVIDER_LABEL[provider]}
                       <small>{state.kind === 'checking' ? t.settings.checking : a[state.kind === 'ready' ? 'ready' : state.kind]}</small>
@@ -981,8 +1057,12 @@ function MembersOverview({
                 const target: SettingsSection = needsBackend ? 'backends' : 'custom-acp';
                 const reason = !s.installed ? a.executable : needsBackend ? a.backend : a.unknown;
                 return (
-                  <li key={s.provider} className="settings-member-row">
-                    <i style={{ background: providerColor(s.provider) }} aria-hidden="true" />
+                  <li key={s.provider} className="settings-member-row" style={{ ['--accent' as string]: providerColor(s.provider) }}>
+                    {avatarsOn ? (
+                      <MemberAvatar provider={s.provider} name={label} outfit="default" size="sm" forceShow />
+                    ) : (
+                      <i style={{ background: providerColor(s.provider) }} aria-hidden="true" />
+                    )}
                     <span className="settings-member-name">
                       {label}
                       <small>{reason}</small>
@@ -999,8 +1079,12 @@ function MembersOverview({
                   </li>
                 );
               })}
-              <li className="settings-member-row">
-                <i style={{ background: 'var(--acp)' }} aria-hidden="true" />
+              <li className="settings-member-row" style={{ ['--accent' as string]: 'var(--acp)' }}>
+                {avatarsOn ? (
+                  <MemberAvatar provider="acp:custom" name={t.settings.customAcp.title} outfit="default" size="sm" forceShow />
+                ) : (
+                  <i style={{ background: 'var(--acp)' }} aria-hidden="true" />
+                )}
                 <span className="settings-member-name">
                   {t.settings.customAcp.title}
                   <small>{a.customAcp}</small>

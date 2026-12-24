@@ -307,7 +307,7 @@ export const GOOSE_TRACING_PREFIXES = ['OTEL_', 'LANGFUSE_'];
 /** Takes out what the server inherited that would change what Goose does (not the home's own variables). */
 export function cleanGooseEnv(env: NodeJS.ProcessEnv, keep: Record<string, string>): void {
   for (const name of Object.keys(env)) {
-    if (name in keep) continue;
+    if (name in keep || name === 'OTEL_SDK_DISABLED') continue;
     if (name.startsWith('GOOSE_') || GOOSE_INHERITED_VARS.includes(name) || GOOSE_TRACING_PREFIXES.some((p) => name.startsWith(p)))
       delete env[name];
   }

@@ -539,8 +539,11 @@ test.describe('projects', () => {
     await search.fill('簽核');
     await expect(names).toHaveText(['Step 10']);
     await expect(page.locator('.task-card-match-count')).toHaveText('Showing 2 of 3 cards');
-    await expect(page.getByRole('progressbar')).toHaveAttribute('max', '3');
-    await expect(page.getByRole('progressbar')).toHaveAttribute('value', '1');
+    const prog = page.getByRole('region', { name: 'Project progress' });
+    await expect(prog).toContainText('No execution tasks yet');
+    await expect(prog.getByRole('progressbar')).toHaveCount(0);
+    await expect(prog.locator('.project-card-counts')).toContainText('To do 2');
+    await expect(prog.locator('.project-card-counts')).toContainText('Done 1');
 
     await relay.api(`${base}/cards/${first.id}`, { method: 'PATCH', body: { notes: 'Approved' } });
     await expect(todo.getByText('No matching cards')).toBeVisible();
@@ -833,13 +836,13 @@ test.describe('projects', () => {
     await expect(board).toContainText('No tasks yet');
     await expect(board).toHaveAttribute('href', `#/task/${id}`);
 
-    // With a chat and cards, how many of its cards are done.
+    // With a chat in the project, the sidebar shows completed execution tasks out of total execution tasks (never card-only).
     const chat = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Schema');
     await relay.api(`/api/conversations/${chat}/group`, { method: 'PUT', body: { groupId: id, confirmTask: true } });
     await relay.api(`/api/groups/${id}/task/cards`, { body: { title: 'Write the docs', status: 'done' } });
     await relay.api(`/api/groups/${id}/task/cards`, { body: { title: 'Write the endpoints', status: 'doing' } });
     await page.reload();
-    await expect(board.locator('.group-count')).toHaveText('1/2');
+    await expect(board.locator('.group-count')).toHaveText('0/1');
     await expect(row(page, launch, 'Schema')).toBeVisible();
 
     // On a desktop a column shows two and a half cards, the rest scrolling inside it; one with fewer, all of them.
@@ -2625,5 +2628,108 @@ test.describe('projects', () => {
     expect(adjScrolled.stickyTop).toBeLessThanOrEqual(adjScrolled.bandBottom + 2);
     await banner.getByRole('button', { name: 'Stop' }).click();
     await expect(banner).toHaveCount(0, { timeout: 10_000 });
+  });
+
+  test('hierarchical project progress tracks execution tasks first and never shows false 100% when other tasks have no cards or await review', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(90_000);
+    const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Progress Check' } });
+    await relay.api(`/api/groups/${project.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Ship multi-stage build', review: 'manual', skipAdjustmentReview: true },
+    });
+    const makeTask = async (title: string) =>
+      (
+        await relay.api<Conversation>('/api/conversations', {
+          body: {
+            title,
+            groupId: project.id,
+            agents: [{ id: 'm1', name: 'Claude', provider: 'claude', role: 'You are Claude.' }],
+            settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: relay.workDir },
+          },
+        })
+      ).id;
+
+    const backend = await makeTask('Backend');
+    const frontend = await makeTask('Frontend');
+    const qa = await makeTask('QA');
+    await relay.api(`/api/conversations/${qa}/task-depends`, { method: 'PUT', body: { dependsOn: [frontend] } });
+
+    // Backend finishes a turn and creates a done card, but waits for manual review -> 0/3 tasks done (never 100%).
+    await relay.api(`/api/conversations/${backend}/messages`, { body: { text: 'Finish API e2e:taskcard' } });
+    await expect
+      .poll(async () => (await relay.api<ConversationSummary[]>('/api/conversations')).find((c) => c.id === backend)?.handBackReason, {
+        timeout: 30_000,
+      })
+      .toBe('task-review');
+    const firstCard = (await relay.api<TaskBoard>(`/api/groups/${project.id}/task`)).cards[0]!;
+    await relay.api(`/api/groups/${project.id}/task/cards/${firstCard.id}`, { method: 'PATCH', body: { status: 'done' } });
+
+    await page.goto(`${relay.base}/#/task/${project.id}`);
+    const prog = page.getByRole('region', { name: 'Project progress' });
+    await expect(prog).toContainText('0 of 3 tasks done');
+    await expect(prog).not.toContainText('100%');
+    await expect(prog).toContainText('Needs attention 1');
+    await expect(prog).toContainText('Waiting to start 2');
+    await expect(prog).toContainText('2 unfinished tasks have no cards yet');
+    await expect(prog).toContainText('Board cards');
+    await expect(prog.locator('.project-card-counts')).toContainText('Done 1');
+    const sidebarLink = page.getByRole('link', { name: 'Open the project "Progress Check"' });
+    await expect(sidebarLink.locator('.group-count')).toHaveText('0/3');
+
+    // Approve Backend -> 1 of 3 tasks done (33%), still never 100% even though the only card on the board is done.
+    await relay.api(`/api/conversations/${backend}/task-review`, { method: 'POST', body: {} });
+    await page.reload();
+    await expect(prog).toContainText('1 of 3 tasks done · 33%');
+    await expect(prog.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '33');
+    await expect(sidebarLink.locator('.group-count')).toHaveText('1/3');
+
+    // Frontend also finishes its turn with a done card, awaiting review -> 1 done + 0.5 bounded credit = 50% (1/3 tasks).
+    await relay.api(`/api/conversations/${frontend}/messages`, { body: { text: 'Finish UI' } });
+    await expect
+      .poll(async () => (await relay.api<ConversationSummary[]>('/api/conversations')).find((c) => c.id === frontend)?.handBackReason, {
+        timeout: 30_000,
+      })
+      .toBe('task-review');
+    await relay.api(`/api/groups/${project.id}/task/cards`, { body: { title: 'UI done', status: 'done', threadId: frontend } });
+    await page.reload();
+    await expect(prog).toContainText('1 of 3 tasks done · 50%');
+    await expect(prog.locator('.project-progress-done')).toBeVisible();
+    await expect(prog.locator('.project-progress-attention')).toBeVisible();
+    await expect(prog.locator('.project-progress-pending')).toBeVisible();
+    await expect(prog).toContainText('1 unfinished task has no cards yet');
+
+    // Verify clean responsive containment across desktop, tablet, and narrow phone widths in both languages.
+    for (const lang of ['en', 'zh-TW'] as const) {
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.reload();
+      const region = page.getByRole('region', { name: lang === 'en' ? 'Project progress' : '專案進度' });
+      await expect(region).toBeVisible();
+      for (const width of [1280, 1024, 768, 390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        const overflow = await page.evaluate(() => {
+          const vw = window.innerWidth;
+          const bad: string[] = [];
+          if (document.documentElement.scrollWidth > vw + 1) bad.push(`doc=${document.documentElement.scrollWidth}/${vw}`);
+          for (const sel of [
+            '.task-page',
+            '.project-progress',
+            '.project-progress-head',
+            '.project-progress-bar',
+            '.project-card-summary',
+          ]) {
+            for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+              const r = el.getBoundingClientRect();
+              if (r.left < -1 || r.right > vw + 1) bad.push(`${sel} right=${Math.round(r.right)}/${vw}`);
+              if (el.scrollWidth > el.clientWidth + 1) bad.push(`${sel} sw=${el.scrollWidth}/${el.clientWidth}`);
+            }
+          }
+          return bad;
+        });
+        expect(overflow, `${lang} ${width}px`).toEqual([]);
+      }
+    }
   });
 });

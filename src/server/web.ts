@@ -37,7 +37,11 @@ export function serveWebApp(app: Hono, dir: string, opts?: { sealed?: boolean })
     if (!sealed && c.res.headers.get('content-type')?.startsWith('text/html'))
       c.header('Content-Security-Policy', previewFramePolicy(servingPort(), CONFIG.previewDomain));
     const asset = c.req.path.startsWith('/assets/');
-    c.header('Cache-Control', asset ? 'private, max-age=31536000, immutable' : sealed ? 'no-store' : 'no-cache');
+    const avatar = c.req.path.startsWith('/avatars/');
+    c.header(
+      'Cache-Control',
+      asset ? 'private, max-age=31536000, immutable' : sealed ? 'no-store' : avatar ? 'private, max-age=86400' : 'no-cache',
+    );
   });
   if (sealed) {
     const serveSealedIndex = (c: Context) => c.html(stripInlineScripts(readFileSync(index, 'utf8')));
@@ -47,6 +51,7 @@ export function serveWebApp(app: Hono, dir: string, opts?: { sealed?: boolean })
   app.use('/*', serveStatic({ root: dir }));
   // A missing asset is an error, not the page (which would then be kept under the asset's name).
   app.get('/assets/*', (c) => c.notFound());
+  app.get('/avatars/*', (c) => c.notFound());
   app.get('*', sealed ? (c) => c.html(stripInlineScripts(readFileSync(index, 'utf8'))) : serveStatic({ path: index }));
   return true;
 }

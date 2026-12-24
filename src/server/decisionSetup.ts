@@ -19,6 +19,7 @@ import { OLLAYA_PINNED_TAG } from '../shared/toolVersions';
 import { testDecisionEndpoint } from './decisionModel';
 import { relayPorts } from './relaySandbox';
 import { DATA_DIR, type SettingsStore } from './settings';
+import { applyToolTelemetryEnv, POWERSHELL_TELEMETRY_ENV } from './telemetry';
 
 const execFileAsync = promisify(execFile);
 
@@ -188,7 +189,7 @@ function warmupTargetsFor(model: string): string[] {
 }
 
 async function listOllayaModels(bin: string, root: string, modelsDir: string): Promise<InstalledDecisionModel[]> {
-  const env: NodeJS.ProcessEnv = { ...process.env, OLLAYA_MODELS: modelsDir };
+  const env: NodeJS.ProcessEnv = applyToolTelemetryEnv({ ...process.env, OLLAYA_MODELS: modelsDir });
   delete env.OLLAYA_HOST;
   const { stdout } = await execFileAsync(bin, ['list'], {
     cwd: root,
@@ -462,7 +463,11 @@ async function extractArchive(
           '-Command',
           `Expand-Archive -Path '${archivePath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`,
         ],
-        { timeout: 60_000, signal },
+        {
+          timeout: 60_000,
+          signal,
+          env: applyToolTelemetryEnv({ ...process.env }, POWERSHELL_TELEMETRY_ENV, undefined, 'win32'),
+        },
       );
     } else {
       await execFileAsync('unzip', ['-o', archivePath, '-d', destDir], { timeout: 60_000, signal });
@@ -608,7 +613,7 @@ export class DecisionModelManager {
     const modelsDir = join(root, 'models');
     const bin = this.managedBinary() ?? (await this.deps.findOnPath());
     if (!bin) throw new Error('ollaya is not installed');
-    const env: NodeJS.ProcessEnv = { ...process.env, OLLAYA_MODELS: modelsDir };
+    const env: NodeJS.ProcessEnv = applyToolTelemetryEnv({ ...process.env, OLLAYA_MODELS: modelsDir });
     delete env.OLLAYA_HOST;
     await execFileAsync(bin, ['rm', trimmed], {
       cwd: root,
@@ -993,7 +998,7 @@ export class DecisionModelManager {
     if (this.runId !== myRun || signal.aborted) throw new Error('Setup cancelled');
     const host = `127.0.0.1:${port}`;
     const url = `http://${host}`;
-    const env = { ...process.env, OLLAYA_HOST: host, OLLAYA_MODELS: modelsDir };
+    const env = applyToolTelemetryEnv({ ...process.env, OLLAYA_HOST: host, OLLAYA_MODELS: modelsDir });
 
     this.state = {
       status: 'starting',
@@ -1114,7 +1119,7 @@ export class DecisionModelManager {
     startPct: number,
   ): Promise<void> {
     const root = join(this.dataDir, 'decision-model');
-    const env = { ...process.env, OLLAYA_HOST: running.host, OLLAYA_MODELS: running.modelsDir };
+    const env = applyToolTelemetryEnv({ ...process.env, OLLAYA_HOST: running.host, OLLAYA_MODELS: running.modelsDir });
     this.state = {
       status: 'starting',
       presetId: preset.id,
