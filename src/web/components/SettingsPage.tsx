@@ -55,6 +55,7 @@ import {
 } from '../leadCard';
 import { useLimits } from '../limits';
 import { scrollInContainer } from '../scroll';
+import { setSeasonalEnabled, useSeasonalEnabled, useSeasonalTheme } from '../seasonal';
 import { setThemeChoice, THEMES, useThemeChoice } from '../theme';
 import {
   RECOMMENDED_TOOLS_ANCHOR,
@@ -230,6 +231,8 @@ export function SettingsPage({
     </a>
   );
   const theme = useThemeChoice();
+  const seasonalEnabled = useSeasonalEnabled();
+  const seasonalTheme = useSeasonalTheme();
   const [settings, setSettings] = useState<SettingsView | null>(null);
   /** The default working directories, as the box has them (saved or not). */
   const [cwds, setCwds] = useState<string[]>([]);
@@ -683,6 +686,19 @@ export function SettingsPage({
                       {t.settings.themes[choice]}
                     </button>
                   ))}
+                </div>
+                <div className="seasonal-setting" id="settings-theme-seasonal">
+                  <h4 className="seasonal-setting-title">{t.settings.seasonal.title}</h4>
+                  <p className="muted small">{t.settings.seasonal.hint}</p>
+                  <label className="check-row">
+                    <input type="checkbox" checked={seasonalEnabled} onChange={(e) => setSeasonalEnabled(e.target.checked)} />
+                    <span>{t.settings.seasonal.toggle}</span>
+                  </label>
+                  {seasonalTheme && (
+                    <p className="muted small seasonal-setting-status">
+                      {t.settings.seasonal.active(t.settings.seasonal.names[seasonalTheme])}
+                    </p>
+                  )}
                 </div>
               </section>
             </CategoryPanel>

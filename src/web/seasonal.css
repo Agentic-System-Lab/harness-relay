@@ -1,0 +1,503 @@
+/* Seasonal themes (src/web/seasonal.ts, components/SeasonalBackdrop.tsx, components/Logo.tsx).
+   Kept in its own stylesheet so styles.css preserves its single prefers-color-scheme block.
+   Every seasonal colour is low-opacity atmospheric tinting that never overrides --bg, --text,
+   member colours or status colours (--warn, --danger, --ok, --info). */
+
+/* ---------- Light mode palettes ---------- */
+
+:root[data-seasonal='new-year'] {
+  --seasonal-accent: #c89412;
+  --seasonal-accent-2: #6366f1;
+  --seasonal-glow-1: rgb(212 160 23 / 0.08);
+  --seasonal-glow-2: rgb(99 102 241 / 0.06);
+  --seasonal-particle: #c89412;
+  --seasonal-particle-2: #6366f1;
+}
+
+:root[data-seasonal='lunar-new-year'] {
+  --seasonal-accent: #c81e1e;
+  --seasonal-accent-2: #d99b26;
+  --seasonal-glow-1: rgb(200 30 30 / 0.065);
+  --seasonal-glow-2: rgb(217 155 38 / 0.07);
+  --seasonal-particle: #c81e1e;
+  --seasonal-particle-2: #c98a18;
+}
+
+:root[data-seasonal='valentines'] {
+  --seasonal-accent: #db2777;
+  --seasonal-accent-2: #f472b6;
+  --seasonal-glow-1: rgb(219 39 119 / 0.065);
+  --seasonal-glow-2: rgb(244 114 182 / 0.06);
+  --seasonal-particle: #e11d48;
+  --seasonal-particle-2: #ec4899;
+}
+
+:root[data-seasonal='lantern'] {
+  --seasonal-accent: #d97706;
+  --seasonal-accent-2: #dc4c41;
+  --seasonal-glow-1: rgb(217 119 6 / 0.075);
+  --seasonal-glow-2: rgb(220 76 65 / 0.055);
+  --seasonal-particle: #d97706;
+  --seasonal-particle-2: #dc4c41;
+}
+
+:root[data-seasonal='dragon-boat'] {
+  --seasonal-accent: #15803d;
+  --seasonal-accent-2: #0d9488;
+  --seasonal-glow-1: rgb(21 128 61 / 0.065);
+  --seasonal-glow-2: rgb(13 148 136 / 0.055);
+  --seasonal-particle: #15803d;
+  --seasonal-particle-2: #0d9488;
+}
+
+:root[data-seasonal='mid-autumn'] {
+  --seasonal-accent: #b78103;
+  --seasonal-accent-2: #4f46e5;
+  --seasonal-glow-1: rgb(234 179 8 / 0.085);
+  --seasonal-glow-2: rgb(79 70 229 / 0.055);
+  --seasonal-particle: #ca8a04;
+  --seasonal-particle-2: #6366f1;
+}
+
+:root[data-seasonal='halloween'] {
+  --seasonal-accent: #7e22ce;
+  --seasonal-accent-2: #c2410c;
+  --seasonal-glow-1: rgb(126 34 206 / 0.07);
+  --seasonal-glow-2: rgb(194 65 12 / 0.05);
+  --seasonal-particle: #6b21a8;
+  --seasonal-particle-2: #9a3412;
+}
+
+:root[data-seasonal='thanksgiving'] {
+  --seasonal-accent: #b45309;
+  --seasonal-accent-2: #c2410c;
+  --seasonal-glow-1: rgb(180 83 9 / 0.07);
+  --seasonal-glow-2: rgb(194 65 12 / 0.055);
+  --seasonal-particle: #b45309;
+  --seasonal-particle-2: #9a3412;
+}
+
+:root[data-seasonal='christmas'] {
+  --seasonal-accent: #15803d;
+  --seasonal-accent-2: #0284c7;
+  --seasonal-glow-1: rgb(14 165 233 / 0.075);
+  --seasonal-glow-2: rgb(21 128 61 / 0.06);
+  --seasonal-particle: #0284c7;
+  --seasonal-particle-2: #64748b;
+}
+
+/* ---------- Dark mode palettes (system dark unless light chosen, and dark chosen) ---------- */
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light'])[data-seasonal='new-year'] {
+    --seasonal-accent: #f5c84c;
+    --seasonal-accent-2: #818cf8;
+    --seasonal-glow-1: rgb(245 200 76 / 0.1);
+    --seasonal-glow-2: rgb(129 140 248 / 0.08);
+    --seasonal-particle: #facc15;
+    --seasonal-particle-2: #a5b4fc;
+  }
+
+  :root:not([data-theme='light'])[data-seasonal='lunar-new-year'] {
+    --seasonal-accent: #f87171;
+    --seasonal-accent-2: #fbbf24;
+    --seasonal-glow-1: rgb(239 68 68 / 0.1);
+    --seasonal-glow-2: rgb(251 191 36 / 0.085);
+    --seasonal-particle: #f87171;
+    --seasonal-particle-2: #fcd34d;
+  }
+
+  :root:not([data-theme='light'])[data-seasonal='valentines'] {
+    --seasonal-accent: #fb7185;
+    --seasonal-accent-2: #f472b6;
+    --seasonal-glow-1: rgb(251 113 133 / 0.1);
+    --seasonal-glow-2: rgb(244 114 182 / 0.08);
+    --seasonal-particle: #fb7185;
+    --seasonal-particle-2: #f9a8d4;
+  }
+
+  :root:not([data-theme='light'])[data-seasonal='lantern'] {
+    --seasonal-accent: #fbbf24;
+    --seasonal-accent-2: #f87171;
+    --seasonal-glow-1: rgb(251 191 36 / 0.11);
+    --seasonal-glow-2: rgb(248 113 113 / 0.08);
+    --seasonal-particle: #fcd34d;
+    --seasonal-particle-2: #fb923c;
+  }
+
+  :root:not([data-theme='light'])[data-seasonal='dragon-boat'] {
+    --seasonal-accent: #4ade80;
+    --seasonal-accent-2: #2dd4bf;
+    --seasonal-glow-1: rgb(74 222 128 / 0.09);
+    --seasonal-glow-2: rgb(45 212 191 / 0.075);
+    --seasonal-particle: #4ade80;
+    --seasonal-particle-2: #2dd4bf;
+  }
+
+  :root:not([data-theme='light'])[data-seasonal='mid-autumn'] {
+    --seasonal-accent: #fde047;
+    --seasonal-accent-2: #818cf8;
+    --seasonal-glow-1: rgb(253 224 71 / 0.1);
+    --seasonal-glow-2: rgb(99 102 241 / 0.1);
+    --seasonal-particle: #fde047;
+    --seasonal-particle-2: #a5b4fc;
+  }
+
+  :root:not([data-theme='light'])[data-seasonal='halloween'] {
+    --seasonal-accent: #a855f7;
+    --seasonal-accent-2: #fb923c;
+    --seasonal-glow-1: rgb(168 85 247 / 0.11);
+    --seasonal-glow-2: rgb(251 146 60 / 0.075);
+    --seasonal-particle: #c084fc;
+    --seasonal-particle-2: #fb923c;
+  }
+
+  :root:not([data-theme='light'])[data-seasonal='thanksgiving'] {
+    --seasonal-accent: #f59e0b;
+    --seasonal-accent-2: #ea580c;
+    --seasonal-glow-1: rgb(245 158 11 / 0.1);
+    --seasonal-glow-2: rgb(234 88 12 / 0.08);
+    --seasonal-particle: #fbbf24;
+    --seasonal-particle-2: #fb923c;
+  }
+
+  :root:not([data-theme='light'])[data-seasonal='christmas'] {
+    --seasonal-accent: #4ade80;
+    --seasonal-accent-2: #38bdf8;
+    --seasonal-glow-1: rgb(56 189 248 / 0.1);
+    --seasonal-glow-2: rgb(74 222 128 / 0.085);
+    --seasonal-particle: #e0f2fe;
+    --seasonal-particle-2: #93c5fd;
+  }
+}
+
+:root[data-theme='dark'][data-seasonal='new-year'] {
+  --seasonal-accent: #f5c84c;
+  --seasonal-accent-2: #818cf8;
+  --seasonal-glow-1: rgb(245 200 76 / 0.1);
+  --seasonal-glow-2: rgb(129 140 248 / 0.08);
+  --seasonal-particle: #facc15;
+  --seasonal-particle-2: #a5b4fc;
+}
+
+:root[data-theme='dark'][data-seasonal='lunar-new-year'] {
+  --seasonal-accent: #f87171;
+  --seasonal-accent-2: #fbbf24;
+  --seasonal-glow-1: rgb(239 68 68 / 0.1);
+  --seasonal-glow-2: rgb(251 191 36 / 0.085);
+  --seasonal-particle: #f87171;
+  --seasonal-particle-2: #fcd34d;
+}
+
+:root[data-theme='dark'][data-seasonal='valentines'] {
+  --seasonal-accent: #fb7185;
+  --seasonal-accent-2: #f472b6;
+  --seasonal-glow-1: rgb(251 113 133 / 0.1);
+  --seasonal-glow-2: rgb(244 114 182 / 0.08);
+  --seasonal-particle: #fb7185;
+  --seasonal-particle-2: #f9a8d4;
+}
+
+:root[data-theme='dark'][data-seasonal='lantern'] {
+  --seasonal-accent: #fbbf24;
+  --seasonal-accent-2: #f87171;
+  --seasonal-glow-1: rgb(251 191 36 / 0.11);
+  --seasonal-glow-2: rgb(248 113 113 / 0.08);
+  --seasonal-particle: #fcd34d;
+  --seasonal-particle-2: #fb923c;
+}
+
+:root[data-theme='dark'][data-seasonal='dragon-boat'] {
+  --seasonal-accent: #4ade80;
+  --seasonal-accent-2: #2dd4bf;
+  --seasonal-glow-1: rgb(74 222 128 / 0.09);
+  --seasonal-glow-2: rgb(45 212 191 / 0.075);
+  --seasonal-particle: #4ade80;
+  --seasonal-particle-2: #2dd4bf;
+}
+
+:root[data-theme='dark'][data-seasonal='mid-autumn'] {
+  --seasonal-accent: #fde047;
+  --seasonal-accent-2: #818cf8;
+  --seasonal-glow-1: rgb(253 224 71 / 0.1);
+  --seasonal-glow-2: rgb(99 102 241 / 0.1);
+  --seasonal-particle: #fde047;
+  --seasonal-particle-2: #a5b4fc;
+}
+
+:root[data-theme='dark'][data-seasonal='halloween'] {
+  --seasonal-accent: #a855f7;
+  --seasonal-accent-2: #fb923c;
+  --seasonal-glow-1: rgb(168 85 247 / 0.11);
+  --seasonal-glow-2: rgb(251 146 60 / 0.075);
+  --seasonal-particle: #c084fc;
+  --seasonal-particle-2: #fb923c;
+}
+
+:root[data-theme='dark'][data-seasonal='thanksgiving'] {
+  --seasonal-accent: #f59e0b;
+  --seasonal-accent-2: #ea580c;
+  --seasonal-glow-1: rgb(245 158 11 / 0.1);
+  --seasonal-glow-2: rgb(234 88 12 / 0.08);
+  --seasonal-particle: #fbbf24;
+  --seasonal-particle-2: #fb923c;
+}
+
+:root[data-theme='dark'][data-seasonal='christmas'] {
+  --seasonal-accent: #4ade80;
+  --seasonal-accent-2: #38bdf8;
+  --seasonal-glow-1: rgb(56 189 248 / 0.1);
+  --seasonal-glow-2: rgb(74 222 128 / 0.085);
+  --seasonal-particle: #e0f2fe;
+  --seasonal-particle-2: #93c5fd;
+}
+
+/* ---------- Stacking context & subtle top festive hairline ---------- */
+
+:root[data-seasonal] .main,
+:root[data-seasonal] .signin {
+  position: relative;
+  isolation: isolate;
+}
+
+:root[data-seasonal] .sidebar-top {
+  position: relative;
+}
+
+:root[data-seasonal] .sidebar-top::before,
+:root[data-seasonal] .main::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  pointer-events: none;
+  z-index: 30;
+  background: linear-gradient(90deg, transparent 0%, var(--seasonal-accent) 25%, var(--seasonal-accent-2) 75%, transparent 100%);
+  opacity: 0.55;
+}
+
+/* ---------- Ambient backdrop & particles ---------- */
+
+.seasonal-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  pointer-events: none;
+  z-index: -1;
+  user-select: none;
+}
+
+.seasonal-glow {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(65% 48% at 50% 0%, var(--seasonal-glow-1), transparent 72%),
+    radial-gradient(50% 42% at 88% 92%, var(--seasonal-glow-2), transparent 70%);
+}
+
+.seasonal-subtle .seasonal-glow {
+  opacity: 0.72;
+}
+
+/* Subtle moon glow in the upper corner for Mid-Autumn Festival. */
+.seasonal-moon {
+  position: absolute;
+  top: 28px;
+  right: clamp(24px, 6vw, 72px);
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 38%, rgb(254 240 138 / 0.36), rgb(250 204 21 / 0.08) 62%, transparent 72%);
+  filter: blur(1px);
+}
+
+.seasonal-subtle .seasonal-moon {
+  opacity: 0.55;
+}
+
+.seasonal-particles {
+  position: absolute;
+  inset: 0;
+}
+
+.seasonal-particle {
+  position: absolute;
+  top: -28px;
+  display: block;
+  color: var(--seasonal-particle);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: seasonal-fall var(--dur, 16s) linear var(--delay, 0s) infinite;
+}
+
+.seasonal-particle.seasonal-p-alt {
+  color: var(--seasonal-particle-2);
+}
+
+.seasonal-particle svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.seasonal-particle.is-rising {
+  top: auto;
+  bottom: -28px;
+  animation-name: seasonal-rise;
+}
+
+.seasonal-particle.is-twinkling {
+  animation-name: seasonal-twinkle-fall;
+}
+
+.seasonal-hero {
+  --seasonal-p-opacity: 0.34;
+}
+
+.seasonal-subtle {
+  --seasonal-p-opacity: 0.19;
+}
+
+@keyframes seasonal-fall {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: var(--seasonal-p-opacity);
+  }
+  50% {
+    transform: translate3d(var(--drift, 16px), 52vh, 0) rotate(calc(var(--spin, 160deg) * 0.5));
+  }
+  88% {
+    opacity: var(--seasonal-p-opacity);
+  }
+  100% {
+    transform: translate3d(calc(var(--drift, 16px) * -0.4), 108vh, 0) rotate(var(--spin, 160deg));
+    opacity: 0;
+  }
+}
+
+@keyframes seasonal-rise {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.88);
+    opacity: 0;
+  }
+  12% {
+    opacity: var(--seasonal-p-opacity);
+  }
+  50% {
+    transform: translate3d(var(--drift, 14px), -50vh, 0) scale(1);
+  }
+  85% {
+    opacity: var(--seasonal-p-opacity);
+  }
+  100% {
+    transform: translate3d(calc(var(--drift, 14px) * -0.5), -106vh, 0) scale(0.92);
+    opacity: 0;
+  }
+}
+
+@keyframes seasonal-twinkle-fall {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.65) rotate(0deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: var(--seasonal-p-opacity);
+    transform: translate3d(calc(var(--drift, 14px) * 0.3), 16vh, 0) scale(1.05) rotate(35deg);
+  }
+  45% {
+    opacity: calc(var(--seasonal-p-opacity) * 0.45);
+    transform: translate3d(var(--drift, 14px), 48vh, 0) scale(0.75) rotate(90deg);
+  }
+  75% {
+    opacity: var(--seasonal-p-opacity);
+    transform: translate3d(calc(var(--drift, 14px) * 0.2), 80vh, 0) scale(1.05) rotate(145deg);
+  }
+  100% {
+    transform: translate3d(calc(var(--drift, 14px) * -0.3), 108vh, 0) scale(0.65) rotate(180deg);
+    opacity: 0;
+  }
+}
+
+/* ---------- Brand logo seasonal ornament ---------- */
+
+.brand-logo-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  line-height: 0;
+}
+
+.seasonal-ornament {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.home-logo.has-seasonal-ornament {
+  position: relative;
+}
+
+.home-logo .seasonal-ornament {
+  z-index: 2;
+}
+
+/* ---------- Home quiet greeting ---------- */
+
+.home-greeting {
+  margin: -10px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+  animation: home-line-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) 0.75s both;
+}
+
+/* ---------- Settings → Appearance: seasonal themes toggle ---------- */
+
+.seasonal-setting {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.seasonal-setting-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.seasonal-setting-status {
+  margin: 0;
+}
+
+@media (pointer: coarse) {
+  .seasonal-setting .check-row {
+    min-height: 44px;
+  }
+}
+
+/* ---------- Reduced motion ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .seasonal-particles {
+    display: none;
+  }
+
+  .home-greeting {
+    animation: none;
+  }
+}

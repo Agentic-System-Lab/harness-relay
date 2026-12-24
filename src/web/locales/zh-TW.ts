@@ -43,6 +43,7 @@ import type {
 import type { PlainAction } from '../commandExplain';
 import type { ReportKind } from '../report';
 import type { SearchThreadSectionKey } from '../sidebar';
+import type { SeasonalThemeId } from '../seasonal';
 import type { ThemeChoice } from '../theme';
 
 /** A conversation's state as the sidebar shows it. */
@@ -5583,6 +5584,34 @@ export const zhTW = {
     appearance: '外觀',
     appearanceHint: '介面要用淺色還是深色背景。記在這個瀏覽器；「跟隨系統」會隨電腦或手機的淺色／深色模式切換。',
     themes: { system: '跟隨系統', light: '淺色', dark: '深色' } as Record<ThemeChoice, string>,
+    seasonal: {
+      title: '節慶外觀',
+      hint: '依介面語言在節日期間套用應景的背景與標誌點綴。記在這個瀏覽器。',
+      toggle: '開啟節慶外觀',
+      active: (name: string) => `目前套用：${name}`,
+      names: {
+        'new-year': '跨年與元旦',
+        'lunar-new-year': '農曆春節',
+        valentines: '情人節',
+        lantern: '元宵節',
+        'dragon-boat': '端午節',
+        'mid-autumn': '中秋節',
+        halloween: '萬聖節',
+        thanksgiving: '感恩節',
+        christmas: '聖誕節',
+      } as Record<SeasonalThemeId, string>,
+      greetings: {
+        'new-year': '新年快樂',
+        'lunar-new-year': '新春快樂',
+        valentines: '情人節快樂',
+        lantern: '元宵節快樂',
+        'dragon-boat': '端午安康',
+        'mid-autumn': '中秋節快樂',
+        halloween: '萬聖節快樂',
+        thanksgiving: '感恩節快樂',
+        christmas: '聖誕快樂',
+      } as Record<SeasonalThemeId, string>,
+    },
     lead: '首席成員',
     leadHint:
       '收到新問題時，首席成員會參考先前的對話，決定要沿用目前的團隊、使用或調整範本，還是組建新團隊。它也會替新對話命名、保存長期記憶、主動提議探索的主題，並在重點閱讀中整理每一輪的重點：這些都預設開啟，可以在這裡關掉。',
@@ -5687,7 +5716,7 @@ export const zhTW = {
         notifications: '通知, 提示音, 聲音, 推播, 提醒, 鈴聲, notification, push, sound',
         homeScreen: '手機, 平板, 其他裝置, 主畫面, 配對, 連接手機, QR, iPhone, Android, phone',
         language: '語言, 中文, 繁體中文, 英文, English, language',
-        theme: '主題, 佈景主題, 深色, 淺色, 深色模式, 暗色, 暗黑模式, 夜間模式, 跟隨系統, 顏色, dark, light, theme',
+        theme: '主題, 佈景主題, 深色, 淺色, 深色模式, 暗色, 暗黑模式, 夜間模式, 跟隨系統, 顏色, 節慶, 節日, dark, light, theme, seasonal',
         tour: '導覽, 教學, 新手, 入門, 說明, 上手, tour, onboarding',
         version: '版本, 更新, 升級, 新版, 版本號, 關於, update, version',
         cwd: '資料夾, 預設資料夾, 工作目錄, 目錄, 路徑, 專案, folder, directory, cwd',

@@ -673,3 +673,66 @@ test.describe('the theme', () => {
     await expect(body).toHaveCSS('background-color', BACKGROUND.dark);
   });
 });
+
+test.describe('seasonal themes', () => {
+  test('on by default on holiday dates, follows interface language, renders in home and chat, and can be turned off in Settings → Appearance', async ({
+    page,
+  }) => {
+    // Mid-Autumn 2026 (Sep 25): active in zh-TW, inactive in en. Reload so startSeasonal boots on the mocked date.
+    await page.clock.install({ time: new Date(2026, 8, 25, 12, 0, 0) });
+    await page.reload();
+    await appShown(page);
+
+    const html = page.locator('html');
+    // Fixture starts in English: Mid-Autumn is not an English holiday.
+    await expect(html).not.toHaveAttribute('data-seasonal');
+    await expect(page.locator('[data-seasonal-backdrop]')).toHaveCount(0);
+
+    // Switch interface language to 繁體中文: Mid-Autumn activates immediately.
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    await openSettingsCategory(page, 'Appearance');
+    await page.locator('#settings-language').getByRole('radio', { name: '繁體中文' }).click();
+    await expect(html).toHaveAttribute('data-seasonal', 'mid-autumn');
+    await expect(page.locator('[data-seasonal-backdrop="mid-autumn"]')).toHaveCount(1);
+    await expect(page.locator('.sidebar .seasonal-ornament')).toHaveCount(1);
+
+    const seasonalToggle = page.locator('#settings-theme-seasonal input[type="checkbox"]');
+    await expect(seasonalToggle).toBeChecked();
+    await expect(page.locator('.seasonal-setting-status')).toContainText('中秋節');
+
+    // Home shows the hero-intensity backdrop, logo ornament, and quiet greeting.
+    await page.locator('.brand-home').click();
+    await expect(page.locator('.seasonal-backdrop.seasonal-hero')).toHaveCount(1);
+    await expect(page.locator('.home-logo .seasonal-ornament')).toHaveCount(1);
+    await expect(page.locator('.home-greeting')).toHaveText('中秋節快樂');
+
+    // Narrow phone (320px) stays free of sideways scroll and keeps the sidebar off-canvas with seasonal active.
+    await page.setViewportSize({ width: 320, height: 640 });
+    const mobileMetrics = await page.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      mainWidth: Math.round(document.querySelector('main.main')!.getBoundingClientRect().width),
+      sidebarPos: getComputedStyle(document.querySelector('.sidebar')!).position,
+    }));
+    expect(mobileMetrics.overflow).toBeLessThanOrEqual(0);
+    expect(mobileMetrics.mainWidth).toBe(320);
+    expect(mobileMetrics.sidebarPos).toBe('fixed');
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // New chat / workspace uses the subtle backdrop without blocking input.
+    await page.locator('.home-start').click();
+    await expect(page.locator('.seasonal-backdrop.seasonal-subtle')).toHaveCount(1);
+
+    // Turning off in Settings → Appearance clears it and persists across reload.
+    await page.getByRole('link', { name: '設定', exact: true }).click();
+    await page.getByRole('navigation', { name: '設定分類' }).getByRole('link', { name: '外觀', exact: true }).click();
+    await seasonalToggle.uncheck();
+    await expect(html).not.toHaveAttribute('data-seasonal');
+    await expect(page.locator('[data-seasonal-backdrop]')).toHaveCount(0);
+    await expect(page.locator('.sidebar .seasonal-ornament')).toHaveCount(0);
+
+    await page.reload();
+    await appShown(page);
+    await expect(html).not.toHaveAttribute('data-seasonal');
+    await expect(page.locator('#settings-theme-seasonal input[type="checkbox"]')).not.toBeChecked();
+  });
+});
