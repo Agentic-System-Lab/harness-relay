@@ -10,7 +10,7 @@ export const KITS_SETUP_KEY = 'relay:kits-setup-done';
 export const KITS_COLLAPSED_KEY = 'relay:kits-collapsed';
 /** Set when the user dismisses the scenario tool-kit shortcut in New chat / automation / project. */
 export const KITS_PROMPT_DISMISSED_KEY = 'relay:kits-prompt-dismissed';
-export const TOUR_VERSION = 73;
+export const TOUR_VERSION = 74;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
@@ -26,7 +26,7 @@ export const TOUR_STEPS = [
   { id: 'phone', revision: 23 },
   { id: 'computer', revision: 49, introduced: 49 }, // the chat's Cua computer: watched, taken control of
   { id: 'customize', revision: 69, introduced: 62 }, // Settings → Teams (team templates), Settings → Tools (tool library), and Settings → Advanced (runtime limits)
-  { id: 'labs', revision: 60, introduced: 48 }, // CodeAct, RLM, and Decision model (Laya / SystemOne or fast model connection)
+  { id: 'labs', revision: 74, introduced: 48 }, // CodeAct, RLM, Decision model, and Proactive assistant
 ] as const satisfies readonly { id: string; revision: number; introduced?: number }[];
 
 export type TopicId = (typeof TOUR_STEPS)[number]['id'];

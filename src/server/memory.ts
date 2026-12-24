@@ -160,6 +160,42 @@ export class LongTermMemory {
     return notes.filter((n) => n.updatedAt > since).length;
   }
 
+  /**
+   * Proposes a global (`everywhere`) preference learned from background analysis (e.g. Labs Proactive
+   * implicit feedback digest). Strictly governed by `memoryNeedsReview({ actor: 'lead', cwd: undefined })`
+   * so it ALWAYS enters `pending` for explicit user review and never activates automatically.
+   */
+  proposePendingPreference(rawText: string): MemoryNote | undefined {
+    const text = cleanNoteText(rawText);
+    if (!text) return undefined;
+    const now = Date.now();
+    let created: MemoryNote | undefined;
+    this.store.memoryWrites(() => {
+      const all = this.store.memoryNotes();
+      if (all.length >= MEMORY_LIMITS.maxNotes) return;
+      const duplicate = all.find((n) => n.state !== 'archived' && n.cwd === undefined && sameText(n.text, text));
+      if (duplicate) return;
+      const waits = memoryNeedsReview({
+        actor: 'lead',
+        cwd: undefined,
+        review: this.config.review,
+        replacesUserNote: false,
+      });
+      const note: MemoryNote = {
+        id: newId(),
+        text,
+        basis: 'inferred',
+        state: waits ? 'pending' : 'active',
+        author: { kind: 'lead', provider: this.settings.lead.provider },
+        createdAt: now,
+        updatedAt: now,
+      };
+      this.store.saveMemoryNote(note);
+      created = note;
+    });
+    return created;
+  }
+
   view(): MemoryView {
     const meta = this.meta();
     const notes = this.store.memoryNotes();

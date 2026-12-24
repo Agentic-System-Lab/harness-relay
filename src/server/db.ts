@@ -1138,6 +1138,48 @@ const MIGRATIONS: string[] = [
     data            TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS project_brief_syntheses_by_group ON project_brief_syntheses(group_id);`,
+  // 90: Labs Proactive assistant — waiting/answered items (never storing raw screenshots),
+  //     implicit/explicit feedback events, and local EMA threshold calibration buckets.
+  `CREATE TABLE IF NOT EXISTS proactive_items (
+    id TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    trigger_kind TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    dimensions_json TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    app_category TEXT NOT NULL,
+    body TEXT,
+    prompt TEXT,
+    route_json TEXT,
+    delivery_level INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+    read_at INTEGER,
+    answered_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_proactive_items_state_created ON proactive_items(state, created_at DESC);
+  CREATE TABLE IF NOT EXISTS proactive_feedback (
+    id TEXT PRIMARY KEY,
+    item_id TEXT,
+    created_at INTEGER NOT NULL,
+    app_category TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    primary_dimension TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    dwell_ms INTEGER,
+    reason TEXT,
+    digested_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_proactive_feedback_created ON proactive_feedback(created_at DESC);
+  CREATE TABLE IF NOT EXISTS proactive_calibration (
+    bucket_key TEXT PRIMARY KEY,
+    sample_count INTEGER NOT NULL,
+    ema_score REAL NOT NULL,
+    context_weight REAL NOT NULL,
+    updated_at INTEGER NOT NULL
+  );`,
 ];
 
 /**

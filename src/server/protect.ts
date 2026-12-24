@@ -259,6 +259,7 @@ export const RUN_TMP_PREFIXES = {
   hook: 'hook-',
   ask: 'ask-',
   interactive: 'interactive-',
+  proactive: 'proactive-',
 } as const;
 
 /**

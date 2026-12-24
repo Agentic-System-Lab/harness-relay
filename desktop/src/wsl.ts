@@ -497,7 +497,10 @@ export function spawnWslServer(
   child.stdin?.on('error', () => {});
   return {
     postMessage: (m: DesktopToServer) => {
-      if (child.stdin?.writable) child.stdin.write(`${JSON.stringify(m)}\n`);
+      if (!child.stdin?.writable) return;
+      // Drop ephemeral proactive frames under WSL2 stdio backpressure so interactive control traffic never stalls.
+      if (m.type === 'proactive-frame' && child.stdin.writableNeedDrain) return;
+      child.stdin.write(`${JSON.stringify(m)}\n`);
     },
     kill: () => {
       gone.abort();

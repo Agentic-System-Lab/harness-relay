@@ -109,6 +109,7 @@ import {
   type ScheduleUpdate,
   type Lang,
   type PickedFolders,
+  type ProactiveFeedbackType,
   type Provider,
   type ServerEvent,
   type ReportScreenshots,
@@ -200,6 +201,7 @@ import { parseScreenshots, uploadScreenshots } from './screenshots';
 import { Updates } from './updates';
 import { DesktopWsl } from './desktopWsl';
 import { listEndpointModels, verifyEndpointModels } from './endpointModels';
+import type { ProactiveService } from './proactive';
 import type { Store, TaskRequest } from './store';
 import {
   ensureFolder,
@@ -228,6 +230,7 @@ import {
   validateNativeOff,
   validDecisionModel,
   validLabs,
+  validProactive,
   validateMcpServer,
   validateProviderUpdate,
   validateInboxRead,
@@ -367,6 +370,8 @@ export interface AppDeps {
   oauth?: OAuthService;
   /** The tool library MCP servers' own sign-ins (`oauth/mcp.ts`), with `oauth`'s sign-ins; Settings' own when not given. */
   mcpOAuth?: McpOAuth;
+  /** Labs Proactive assistant engine (`src/server/proactive.ts`). */
+  proactive?: ProactiveService;
   /**
    * Why Settings → Advanced → Labs' modes cannot run on this computer (no sandbox for the code, no Node.js), in the
    * request's language, or undefined when they can (a fake in tests: the real one starts a sandbox).
@@ -532,6 +537,7 @@ export function createApp({
     folderOf: (id) => store.cwdOf(id),
   }),
   publisher = new AppPublisher(settings.publish, { owner: 'test' }),
+  proactive,
   labsUnavailable = async () => {
     if (process.platform === 'win32') return t().labsWindows;
     if (!gatewayNode()) return t().labsNoNode;
@@ -888,9 +894,11 @@ export function createApp({
     const unavailable = await labsUnavailable();
     const { decision: _raw, ...base } = settings.labs();
     const decision = settings.decisionModelView();
+    const proactiveStatus = proactive?.status();
     return {
       ...base,
       ...(decision ? { decision } : {}),
+      ...(proactiveStatus ? { proactiveStatus } : {}),
       ...(unavailable ? { unavailable } : {}),
     };
   };
@@ -900,18 +908,107 @@ export function createApp({
     // one of the CLIs it can be asked through.
     const configured = settings.backends.configured();
     const raw = await body<Record<string, unknown>>(c);
-    if (raw && typeof raw === 'object' && raw.mode === undefined && raw.decision !== undefined) {
-      const decision = validDecisionModel(raw.decision);
-      if (decision) {
-        settings.setDecision(decision);
-        if (!managedDecisionPreset(decision)) decisionManager.stop();
+    if (raw && typeof raw === 'object' && raw.mode === undefined && (raw.decision !== undefined || raw.proactive !== undefined)) {
+      if (raw.decision !== undefined) {
+        const decision = validDecisionModel(raw.decision);
+        if (decision) {
+          settings.setDecision(decision);
+          if (!managedDecisionPreset(decision)) decisionManager.stop();
+        }
+      }
+      if (raw.proactive !== undefined) {
+        const nextProactive = validProactive(raw.proactive, configured, (p, account) => settings.hasAccount(p, account));
+        if (nextProactive) {
+          if (nextProactive.mode !== 'off' && proactive) await proactive.assertPrivacyAllowed(nextProactive);
+          settings.setProactive(nextProactive);
+          proactive?.noteLang(currentLang());
+          proactive?.syncDesktopConfig();
+        }
       }
       return c.json(await labsView());
     }
     const labs = validLabs(raw, configured, (p, account) => settings.hasAccount(p, account));
+    if (labs.proactive && labs.proactive.mode !== 'off' && proactive) {
+      await proactive.assertPrivacyAllowed(labs.proactive);
+    }
     settings.setLabs(labs);
     if (labs.decision && !managedDecisionPreset(labs.decision)) decisionManager.stop();
+    if (labs.proactive) {
+      proactive?.noteLang(currentLang());
+      proactive?.syncDesktopConfig();
+    }
     return c.json(await labsView());
+  });
+
+  // --- Labs → Proactive assistant (`src/server/proactive.ts`) ------------------------------------
+  app.get('/api/proactive/status', (c) => {
+    if (!proactive) {
+      return c.json({
+        state: 'unavailable',
+        pauseReason: 'no_desktop',
+        captureHost: 'none',
+        framesSkippedDiff: 0,
+        framesObserved: 0,
+        vlmCallsToday: 0,
+        isLocalModel: true,
+        calibrationBuckets: 0,
+        unavailable: t().labsProactiveNoDesktop,
+      });
+    }
+    proactive.noteLang(currentLang());
+    return c.json(proactive.status());
+  });
+  app.post('/api/proactive/pause', (c) => {
+    if (!proactive) throw new HttpError(400, t().labsProactiveNoDesktop);
+    return c.json(proactive.setPaused(true));
+  });
+  app.post('/api/proactive/resume', (c) => {
+    if (!proactive) throw new HttpError(400, t().labsProactiveNoDesktop);
+    return c.json(proactive.setPaused(false));
+  });
+  app.post('/api/proactive/capture', (c) => {
+    if (!proactive) throw new HttpError(400, t().labsProactiveCannotCapture);
+    const st = proactive.status();
+    if (st.state === 'off' || st.state === 'unavailable') throw new HttpError(409, st.unavailable ?? t().labsProactiveCannotCapture);
+    proactive.noteLang(currentLang());
+    proactive.requestCaptureNow();
+    return c.json({ ok: true, status: st });
+  });
+  app.get('/api/proactive/items', (c) => c.json(proactive ? proactive.listItems() : []));
+  app.post('/api/proactive/items/:id/delegate', async (c) => {
+    if (!proactive) throw new HttpError(404, t().labsProactiveItemMissing);
+    proactive.noteLang(currentLang());
+    return c.json(await proactive.delegateItem(c.req.param('id')));
+  });
+  app.post('/api/proactive/items/:id/feedback', async (c) => {
+    if (!proactive) throw new HttpError(404, t().labsProactiveItemMissing);
+    const raw = await body<{ event?: unknown; dwellMs?: unknown; reason?: unknown }>(c);
+    const allowed: readonly ProactiveFeedbackType[] = [
+      'copy',
+      'delegate',
+      'dismiss',
+      'quick_dismiss',
+      'thumbs_down',
+      'hovered_only',
+      'explored_continued',
+      'explored_abandoned',
+    ];
+    if (typeof raw?.event !== 'string' || !allowed.includes(raw.event as ProactiveFeedbackType)) {
+      throw new HttpError(400, t().invalidField('event'));
+    }
+    const dwellMs =
+      typeof raw.dwellMs === 'number' && Number.isFinite(raw.dwellMs) && raw.dwellMs >= 0 ? Math.round(raw.dwellMs) : undefined;
+    const reason = typeof raw.reason === 'string' ? raw.reason : undefined;
+    const item = proactive.recordItemFeedback(c.req.param('id'), raw.event as ProactiveFeedbackType, { dwellMs, reason });
+    return c.json({ item });
+  });
+  app.post('/api/proactive/read', (c) => {
+    proactive?.markRead();
+    return c.json({ ok: true });
+  });
+  app.delete('/api/proactive/calibration', (c) => {
+    proactive?.resetCalibration();
+    return c.json({ ok: true, status: proactive?.status() });
   });
   const decisionSetupView = async () => ({
     ...decisionManager.status(),
@@ -2889,17 +2986,25 @@ export function createApp({
   /** How many are unread and where, and the newest one's id: asked with each poll of the conversations. */
   app.get('/api/notifications/summary', (c) => {
     const waiting = orchestrator.suggestions.inboxSummary();
-    return c.json({ ...store.notificationSummary(), ...(waiting ? { suggestions: waiting } : {}) });
+    const waitingProactive = proactive?.inboxSummary();
+    return c.json({
+      ...store.notificationSummary(),
+      ...(waiting ? { suggestions: waiting } : {}),
+      ...(waitingProactive ? { proactive: waitingProactive } : {}),
+    });
   });
 
   /**
    * Marks notifications read: `{ ids }`, `{ conversationId }` (its chat was opened), `{ groupId }` (its project
-   * was opened) or `{ all: true }`, which marks the suggestions the inbox shows seen too.
+   * was opened) or `{ all: true }`, which marks the suggestions and proactive items the inbox shows seen too.
    */
   app.post('/api/notifications/read', async (c) => {
     const which = validateInboxRead(await body<unknown>(c));
     const read = store.readNotifications(which);
-    if ('all' in which) orchestrator.suggestions.markRead('all');
+    if ('all' in which) {
+      orchestrator.suggestions.markRead('all');
+      proactive?.markRead();
+    }
     return c.json({ read });
   });
 
@@ -3987,7 +4092,9 @@ export function createApp({
       if (b.followUp !== undefined && (typeof b.followUp !== 'string' || !b.followUp)) throw new HttpError(400, t().followUpUnavailable);
       // One skill or several (`skill` alone, as a page from before several could be picked sends it).
       const skills = validSkillRequests(b.skills, b.skill);
-      return orchestrator.send(id, String(b.text ?? ''), b.attachments, b.interrupt === true, request, {
+      const text = String(b.text ?? '');
+      if (text.trim()) proactive?.noteUserQuestion(text);
+      return orchestrator.send(id, text, b.attachments, b.interrupt === true, request, {
         followUp: b.followUp,
         ...(skills ? { skills } : {}),
       });

@@ -99,9 +99,9 @@ export function passStatus(t: Messages, view: Pick<SuggestionsView, 'looking' | 
   return m.lastPass(when(last.at), last.made, last.chats, last.outside);
 }
 
-/** The bell's count: unread notifications, and the suggestions not seen yet. */
-export function inboxCount(summary: Pick<InboxSummary, 'unread' | 'suggestions'>): number {
-  return summary.unread + (summary.suggestions?.unread ?? 0);
+/** The bell's count: unread notifications, suggestions not seen yet, and waiting proactive items. */
+export function inboxCount(summary: Pick<InboxSummary, 'unread' | 'suggestions' | 'proactive'>): number {
+  return summary.unread + (summary.suggestions?.unread ?? 0) + (summary.proactive?.unread ?? 0);
 }
 
 /** The suggestions the inbox shows that it has not marked seen yet. */

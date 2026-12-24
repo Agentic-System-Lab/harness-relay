@@ -16,6 +16,7 @@ import ./bend/install_lifecycle.bend as Inst
 import ./bend/wsl_setup.bend as Wsl
 import ./bend/custom_acp.bend as CustomAcp
 import ./bend/avatars.bend as Avatars
+import ./bend/proactive.bend as Proact
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -131,6 +132,9 @@ law project_opening_does_not_force_exploration_worktree:
 
 law exploration_opening_keeps_its_worktree:
   {Proj.forces_exploration_worktree(Proj.ExplorationOpening{}) == True{} : Bool}
+
+law proactive_opening_keeps_its_worktree:
+  {Proj.forces_exploration_worktree(Proj.ProactiveOpening{}) == True{} : Bool}
 
 law stale_adjustment_version_changes_nothing:
   for chosen: Bool
@@ -6086,3 +6090,194 @@ law custom_unmatched_role_uses_fallback_outfit:
 
 law custom_acp_uses_acp_species:
   {Avatars.species_for_provider(False{}) == Avatars.SpeciesCustomAcp{} : Avatars.SpeciesClass}
+
+# --- Labs Proactive assistant (`bend/proactive.bend`) -----------------------
+
+law proactive_off_never_captures:
+  for tr: Proact.CaptureTrigger
+  for p: Bool
+  for i: Bool
+  for m: Bool
+  for w: Bool
+  for ok: Bool
+  for ex: Bool
+  {Proact.proactive_capture_gate(Proact.ModeOff{}, tr, p, i, m, w, ok, ex) == False{} : Bool}
+
+law proactive_excluded_window_never_captures:
+  for md: Proact.ProactiveMode
+  for tr: Proact.CaptureTrigger
+  for p: Bool
+  for i: Bool
+  for m: Bool
+  for w: Bool
+  for ok: Bool
+  {Proact.proactive_capture_gate(md, tr, p, i, m, w, ok, True{}) == False{} : Bool}
+
+law proactive_no_permission_never_captures:
+  for md: Proact.ProactiveMode
+  for tr: Proact.CaptureTrigger
+  for p: Bool
+  for i: Bool
+  for m: Bool
+  for w: Bool
+  for ex: Bool
+  {Proact.proactive_capture_gate(md, tr, p, i, m, w, False{}, ex) == False{} : Bool}
+
+law proactive_ambient_paused_or_meeting_or_wayland_never_captures:
+  for i: Bool
+  for m: Bool
+  for w: Bool
+  for ok: Bool
+  for ex: Bool
+  {Proact.proactive_capture_gate(Proact.ModeAmbient{}, Proact.TrigAmbient{}, True{}, i, m, w, ok, ex) == False{} : Bool}
+
+law proactive_ambient_idle_or_asleep_never_captures:
+  for p: Bool
+  for m: Bool
+  for w: Bool
+  for ok: Bool
+  for ex: Bool
+  {Proact.proactive_capture_gate(Proact.ModeAmbient{}, Proact.TrigAmbient{}, p, True{}, m, w, ok, ex) == False{} : Bool}
+
+law proactive_ambient_meeting_never_captures:
+  for p: Bool
+  for i: Bool
+  for w: Bool
+  for ok: Bool
+  for ex: Bool
+  {Proact.proactive_capture_gate(Proact.ModeAmbient{}, Proact.TrigAmbient{}, p, i, True{}, w, ok, ex) == False{} : Bool}
+
+law proactive_ambient_wayland_never_captures:
+  for p: Bool
+  for i: Bool
+  for m: Bool
+  for ok: Bool
+  for ex: Bool
+  {Proact.proactive_capture_gate(Proact.ModeAmbient{}, Proact.TrigAmbient{}, p, i, m, True{}, ok, ex) == False{} : Bool}
+
+law proactive_cloud_refused_without_consent:
+  {Proact.proactive_vision_target_allowed(False{}, False{}) == False{} : Bool}
+
+law proactive_local_vision_always_allowed:
+  for c: Bool
+  {Proact.proactive_vision_target_allowed(True{}, c) == True{} : Bool}
+
+law proactive_observer_is_always_toolless:
+  for md: Proact.ProactiveMode
+  for tr: Proact.CaptureTrigger
+  {Proact.proactive_observer_offers_tools(md, tr) == False{} : Bool}
+
+law proactive_inbox_delivery_never_pushes:
+  for cd: Bool
+  for fb: Bool
+  for gr: Bool
+  for fs: Bool
+  for mt: Bool
+  for rf: Bool
+  {Proact.proactive_push_gate(Proact.DelInbox{}, cd, fb, gr, fs, mt, rf) == False{} : Bool}
+
+law proactive_push_respects_cooldown_and_feedback:
+  for del: Proact.ProactiveDelivery
+  for fb: Bool
+  for gr: Bool
+  for fs: Bool
+  for mt: Bool
+  for rf: Bool
+  {Proact.proactive_push_gate(del, True{}, fb, gr, fs, mt, rf) == False{} : Bool}
+
+law proactive_push_respects_support_feedback:
+  for del: Proact.ProactiveDelivery
+  for cd: Bool
+  for gr: Bool
+  for fs: Bool
+  for mt: Bool
+  for rf: Bool
+  {Proact.proactive_push_gate(del, cd, True{}, gr, fs, mt, rf) == False{} : Bool}
+
+law proactive_push_blocked_in_meeting_or_fullscreen:
+  for del: Proact.ProactiveDelivery
+  for cd: Bool
+  for fb: Bool
+  for gr: Bool
+  for fs: Bool
+  for rf: Bool
+  {Proact.proactive_push_gate(del, cd, fb, gr, fs, True{}, rf) == False{} : Bool}
+
+law proactive_push_blocked_in_grace_period:
+  for del: Proact.ProactiveDelivery
+  for cd: Bool
+  for fb: Bool
+  for fs: Bool
+  for mt: Bool
+  for rf: Bool
+  {Proact.proactive_push_gate(del, cd, fb, True{}, fs, mt, rf) == False{} : Bool}
+
+law proactive_push_blocked_in_fullscreen:
+  for del: Proact.ProactiveDelivery
+  for cd: Bool
+  for fb: Bool
+  for gr: Bool
+  for mt: Bool
+  for rf: Bool
+  {Proact.proactive_push_gate(del, cd, fb, gr, True{}, mt, rf) == False{} : Bool}
+
+law proactive_push_blocked_when_relay_focused:
+  for del: Proact.ProactiveDelivery
+  for cd: Bool
+  for fb: Bool
+  for gr: Bool
+  for fs: Bool
+  for mt: Bool
+  {Proact.proactive_push_gate(del, cd, fb, gr, fs, mt, True{}) == False{} : Bool}
+
+law proactive_cooldown_monotonic_and_capped:
+  for s: Proact.CooldownStep
+  {Proact.step_le(s, Proact.next_cooldown_step(s)) == True{} : Bool}
+
+law proactive_cooldown_caps_at_max:
+  {Proact.next_cooldown_step(Proact.CdMax{}) == Proact.CdMax{} : Proact.CooldownStep}
+
+law proactive_delegate_never_uses_auto_approvals:
+  for w: Bool
+  for f: Bool
+  for e: Bool
+  {Proact.delegate_uses_auto_approvals(Proact.proactive_delegate_permission(w, f, e)) == False{} : Bool}
+
+law proactive_delegate_never_writes_live_folder:
+  for w: Bool
+  for f: Bool
+  for e: Bool
+  {Proact.delegate_writes_live_folder(Proact.proactive_delegate_permission(w, f, e)) == False{} : Bool}
+
+law proactive_memory_digest_always_pending:
+  for r: Bool
+  {Proact.proactive_memory_needs_review(r) == True{} : Bool}
+
+law proactive_desktop_host_always_wins:
+  for n: Bool
+  {Proact.resolve_capture_host(True{}, n) == Proact.HostDesktop{} : Proact.CaptureHost}
+
+law proactive_none_host_never_captures:
+  for md: Proact.ProactiveMode
+  for tr: Proact.CaptureTrigger
+  for p: Bool
+  for i: Bool
+  for m: Bool
+  for w: Bool
+  for ok: Bool
+  for ex: Bool
+  {Proact.proactive_host_can_capture(Proact.HostNone{}, md, tr, p, i, m, w, ok, ex) == False{} : Bool}
+
+law proactive_native_host_never_shows_toast:
+  {Proact.proactive_host_supports_toast(Proact.HostNative{}) == False{} : Bool}
+
+law proactive_native_host_respects_capture_gate:
+  for md: Proact.ProactiveMode
+  for tr: Proact.CaptureTrigger
+  for p: Bool
+  for i: Bool
+  for m: Bool
+  for w: Bool
+  for ok: Bool
+  for ex: Bool
+  {Proact.proactive_host_can_capture(Proact.HostNative{}, md, tr, p, i, m, w, ok, ex) == Proact.proactive_capture_gate(md, tr, p, i, m, w, ok, ex) : Bool}

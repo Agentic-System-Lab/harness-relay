@@ -92,6 +92,7 @@ src/
     planner.ts             自動組隊：首席 agent 的 prompt（問題、歷史、目前的團隊、各 CLI 的模型與工具、工具庫）、解析回覆、可執行的團隊、備援方案；
     modelCheck.ts          規劃時確認成員的模型會回答：在空資料夾開一個新的 CLI session，請它回 RELAY_MODEL_OK
     decisionModel.ts decisionSetup.ts  實驗室 → 決策模型：在較重的 lead 回合之前，由快速的 System 1 伺服器給出有型別的決定，失敗即關閉（棄權、信心不足或出錯都交回 lead），以及為它安裝並執行 ollaya
+    proactive.ts proactiveCapture.ts proactiveRouter.ts proactiveMemory.ts  實驗室 → 主動助理：三級級聯螢幕觀察、獨立伺服器本機 OS 原生擷取備援（`screencapture`/`import`/`ffmpeg`/`scrot`/PowerShell）、SupportFeedback 與 Horvitz EMA 校準、零啟動即時能力圖譜委派，以及隱式回饋待審核長期記憶整理（`src/shared/proactive.ts`、`bend/proactive.bend`）
                            依使用者的要求修改團隊（修改用的 prompt、`decideRevision`）
     roleGuides.ts          各模型家族與有官網指南之支援模型層級／變體最適合的角色寫法（含優先序、extend／replace 組合與各家官方模型細化），供首席 agent 寫角色時參考
     taskGroups.ts          專案：路由接受什麼、回覆的任務區塊做了什麼（applyTaskOps）、成員的回合會被告知專案的哪些內容（taskNow）、一次移動是否會進出專案
@@ -333,6 +334,7 @@ src/
     questionUsage.ts       問題用量明細的邏輯：一個問題已完成的階段，以及它們的 token 與費用各列
     connectors.ts          郵件與行事曆帳號表單的非 React 部分：各服務常用的伺服器、新帳號的 id、表單要儲存什麼
     publish.ts             發布到雲端對話框的邏輯：app 名稱、它的環境變數（來自 compose 檔或自行加入）、哪些可以送出
+    proactive.ts           實驗室主動助理表單狀態、本機／雲端視覺模型驗證與選項排序的純邏輯
     dialogs.css            對話框的樣式（設計規範 §10.1，搭配 components/DialogShell.tsx）
     flows.css generativeUi.css meetings.css toolLibrary.css   建立流程、互動式回覆、會議筆記與工具庫分頁的樣式
     components/            Sidebar（新對話與它旁邊的 ▾ 選單；新群組覆蓋整個新對話按鈕）、SidebarGroups（各段：已釘選、專案、群組、對話；拖放；每一列的 ⋯ 選單）、MenuButton（▾ 與 ⋯ 的選單）、SidebarSearch（搜尋對話框：開啟即分區列出正在進行中、需要你回覆、新回覆的對話，並支援全文搜尋）、
@@ -343,7 +345,7 @@ src/
                            SettingsPage、SettingsSearch（設定的搜尋框與它的結果）、UsagePanel（設定頁中帳號的方案用量）、CliFeatures（帳號的 subagent 與 workflow）、CopyButton、Logo、Onboarding（使用導覽）、TourArt（使用導覽每個主題的圖）、TourNudge（首頁詢問要不要看剩下的主題）、
                            MemberDots、MemberAvatar（成員原畫風卡通角色、可點擊角色名稱 `MemberIdentity` 與帶微動畫的 `MemberProfileModal` 對話框）、icons、VoiceInput（麥克風、安裝說明對話框、安裝進度）、
                            VoiceSettings（設定 → 進階 → 語音輸入）、LabsSettings（設定 → 進階 → 實驗室：成員怎麼使用 Harness Relay 的工具）、ToolsSettings（設定 → 工具裡的常用 App 與工具庫，各是一張卡片，共用一次讀到的資料：`useToolLibrary()`）、
-                           LongTermMemory（首席成員 → 長期記憶）、SuggestionsSection（首席成員 → 主動提議探索）、SuggestionCard（一則提議，在設定與收件匣裡）、
+                           LongTermMemory（首席成員 → 長期記憶）、SuggestionsSection（首席成員 → 主動提議探索）、SuggestionCard（一則提議，在設定與收件匣裡）、ProactiveCard（收件匣裡的實驗室主動助理建議卡，含複製／委派／關閉／沒幫助動作）、
                            JobsSettings（工具庫 → 背景工作）、JobCard（背景工作在啟動它的回覆裡的卡片）、
                            StepsCard（agent 要使用者在 Harness Relay 之外做的步驟，在對話中勾選並回覆）、
                            HandoffCards（密鑰、固定指令與互動指令的卡片）、HandoffsSettings（設定 →「密鑰與固定指令」）、HandoverCard（交給使用者的瀏覽器：它的卡片、畫面串流的面板）、
@@ -886,7 +888,8 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `PATCH /api/settings/checks-default` | `{ protectedPaths?, commitPattern?, commands?, hooks?, previewApp?, autoFix? }` → `CheckList`. 更新指定的團隊檢查預設欄位，回傳儲存後的清單。省略的欄位保留原值，空陣列或空的 commit 格式會清除該欄位，`false` 會關掉 `previewApp` 或 `autoFix`。 |
 | `PUT /api/settings/providers/:provider` | `{ bin?, apiKey?, sandboxTerminal?, passEnv? }` → `SettingsView`：整個 CLI 共用的設定（執行檔，以及 `passEnv`：伺服器環境變數裡別家的金鑰中，仍要傳給它的執行的完整清單，只有名稱，最多 32 個，每個都是 `[A-Za-z_][A-Za-z0-9_]*`；開源 agent 回 400），以及預設帳號的金鑰（`apiKey: null` 代表移除）。請求裡有 `defaultModel`、`defaultEffort`、`defaultLimits`、`nativeOff`、`nativeItems` 或 `nativeOn` 時回 400：這些是每個帳號自己的（見下一列）。`sandboxTerminal`：macOS 上 OpenHands 的指令能不能在 Harness Relay 的沙箱裡使用終端機，其他 CLI 會忽略它（[開源 agent → OpenHands](open-agents.zh-TW.md#openhands)）；開源 agent 在這裡沒有金鑰，它們的金鑰是模型來源的 |
 | `GET /api/backends` | → `ModelBackendsView`：開源 agent 的模型來源，`apis`（`openai`、`anthropic`、`xai`）與 `endpoints`，金鑰已遮蔽，附上各自存放的位置（`keyStorage`），啟動時金鑰儲存區讀不到的標示 `keyUnreadable`，以及 `deletedEndpoints`：已刪除、既沒有再新增也沒有被忘掉的端點 id。端點的 `limits` 依模型 id 列出，只列有設定的模型：使用者設定的上下文長度與輸出上限（`context`、`output`），以及最近一次檢查模型的儲存時伺服器回報的（`reported`） |
-| `GET /api/labs` | → `LabsView`：「設定 → 進階 → 實驗室」的模式（`off`、`code` 或 `rlm`，帶 `rlmModel`）、它的來源（`saved`；`env`：`RELAY_RUN_CODE` 或 `RELAY_RLM`；或 `default`），以及 `unavailable`：這些模式在這台電腦上不能執行的原因（原生 Windows、沒有 Node.js、Harness Relay 自己的沙箱啟動不了），用請求的語言 |
+| `GET /api/labs` | → `LabsView`：「設定 → 進階 → 實驗室」的模式（`off`、`code` 或 `rlm`，帶 `rlmModel`）、選配的 `decision` 與 `proactive` 設定、即時 `proactiveStatus`、來源（`saved`、`env` 或 `default`），以及 CodeAct/RLM 的 `unavailable` |
+| `GET`/`POST`/`DELETE /api/proactive/*` | 實驗室主動助理：`GET /status`、`POST /pause`、`POST /resume`、`POST /capture`、`GET /items`、`POST /items/:id/delegate`、`POST /items/:id/feedback`、`POST /read`、`DELETE /calibration` |
 | `PUT /api/labs` | `{ mode, rlmModel? }` → `LabsView`：保存模式，從此以它為準、不再看環境變數；`rlm` 必須帶 `rlmModel`，寫成 `<backend>/<model>` 而且是目前已設定的模型連線，或寫成 `cli:<provider>[:<account>][/<model>]` 而且是那個 CLI 有的帳號（Claude Code、Copilot 或 Muse Code：`SUB_MODEL_CLIS`）（否則回 400 並說明原因）；其他模式帶的模型會被捨棄 |
 | `GET /api/jobs/settings` | → `JobsSettingsView`：「設定 → 工具 → 工具庫 → 背景工作」：`on`、它的來源（`saved`；`env`：被 `RELAY_BACKGROUND_JOBS=off` 關閉；或 `default`：開啟），以及 `unavailable`：這台電腦不能執行它們的原因（原生 Windows），用請求的語言 |
 | `PUT /api/jobs/settings` | `{ on }` → `JobsSettingsView`：開啟或關閉背景工作（`SettingsStore.setJobs()`，`app_settings` 鍵 `background_jobs`），從此以它為準、不再看環境變數（`on` 不是布林值時回 400） |

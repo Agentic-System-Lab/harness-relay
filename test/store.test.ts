@@ -49,8 +49,11 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 89 takes away: its table and index, which can be recreated when replayed. */
-const UNDO_SCHEMA_89 = 'DROP INDEX IF EXISTS project_brief_syntheses_by_group; DROP TABLE IF EXISTS project_brief_syntheses;';
+/** What a rewind to before schema 90 takes away: its tables and indexes, which can be recreated when replayed. */
+const UNDO_SCHEMA_90 =
+  'DROP INDEX IF EXISTS idx_proactive_feedback_created; DROP INDEX IF EXISTS idx_proactive_items_state_created; DROP TABLE IF EXISTS proactive_calibration; DROP TABLE IF EXISTS proactive_feedback; DROP TABLE IF EXISTS proactive_items;';
+/** What a rewind to before schema 89 takes away: its table and index, and what came after (90). */
+const UNDO_SCHEMA_89 = `${UNDO_SCHEMA_90} DROP INDEX IF EXISTS project_brief_syntheses_by_group; DROP TABLE IF EXISTS project_brief_syntheses;`;
 /** What a rewind to before schema 88 takes away: its table, and what came after (89). */
 const UNDO_SCHEMA_88 = `${UNDO_SCHEMA_89} DROP TABLE IF EXISTS custom_acp_harnesses;`;
 /** What a rewind to before schema 87 takes away: its columns, and what came after (88). */
@@ -4831,8 +4834,8 @@ describe('Store schedules', () => {
       // triggers `this.customAcp.has(...)` during `SettingsStore` construction.
       db.exec(`
         DROP TABLE custom_acp_harnesses;
-        CREATE TABLE proactive_items (id TEXT PRIMARY KEY, title TEXT NOT NULL);
-        INSERT INTO proactive_items (id, title) VALUES ('pi-1', 'Keep me');
+        CREATE TABLE unreleased_branch_items (id TEXT PRIMARY KEY, title TEXT NOT NULL);
+        INSERT INTO unreleased_branch_items (id, title) VALUES ('pi-1', 'Keep me');
         INSERT OR REPLACE INTO app_settings (key, value) VALUES ('lead_agent', '{"provider":"acp:missing"}');
         PRAGMA user_version = ${version};
       `);
@@ -4841,7 +4844,7 @@ describe('Store schedules', () => {
       const reopened = reopen();
       expect(Number((reopened.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(version);
       expect(reopened.prepare("PRAGMA table_info('custom_acp_harnesses')").all()).toEqual(expectedColumns);
-      expect(reopened.prepare('SELECT id, title FROM proactive_items').all()).toEqual([{ id: 'pi-1', title: 'Keep me' }]);
+      expect(reopened.prepare('SELECT id, title FROM unreleased_branch_items').all()).toEqual([{ id: 'pi-1', title: 'Keep me' }]);
       expect(new Store(reopened).get(conv.id)?.title).toBe(conv.title);
 
       // Startup callers (`new SettingsStore(db)` checking lead_agent and `settings.customAcp.list()`) and full CRUD work without ERR_SQLITE_ERROR.
@@ -4884,7 +4887,7 @@ describe('Store schedules', () => {
       expect(settingsAgain.customAcp.get('acme-acp')?.name).toBe('Acme ACP');
       expect(settingsAgain.customAcp.remove('acme-acp')).toBe(true);
       expect(settingsAgain.customAcp.list()).toEqual([]);
-      expect(reopenedAgain.prepare('SELECT id, title FROM proactive_items').all()).toEqual([{ id: 'pi-1', title: 'Keep me' }]);
+      expect(reopenedAgain.prepare('SELECT id, title FROM unreleased_branch_items').all()).toEqual([{ id: 'pi-1', title: 'Keep me' }]);
     },
   );
 

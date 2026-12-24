@@ -34,6 +34,7 @@ import {
   type AlertPrefs,
   type Conversation,
   type ConversationSummary,
+  type InboxProactive,
   type InboxProjectAdjustment,
   type InboxProjectBrief,
   type InboxSuggestions,
@@ -619,6 +620,8 @@ export class PageAlerts {
   private started = false;
   /** The newest suggestion the inbox had when it last heard (undefined: none); `heardSuggestions` starts from its first. */
   private suggestion?: { newest?: string };
+  /** The newest proactive item the inbox had when it last heard; `heardProactive` starts from its first call. */
+  private proactive?: { newest?: string };
   /** Project adjustment notification IDs already seen (`heardProjectAdjustments` starts from its first call). */
   private adjustments?: Set<string>;
   /** Background project brief notification IDs already seen (`heardProjectBriefs` starts from its first call). */
@@ -697,6 +700,37 @@ export class PageAlerts {
       void this.env
         .show(m.notifyTitle(s.unread), s.topic, 'relay-suggestions', INBOX_HASH)
         .catch((err: unknown) => console.warn('[alerts] could not show a notification:', err));
+    }
+  }
+
+  /**
+   * Unread Labs Proactive items from each poll (`InboxSummary.proactive`): announces a newly arrived
+   * proactive suggestion once, opening `#/inbox` when clicked.
+   */
+  heardProactive(p: InboxProactive | undefined): void {
+    const before = this.proactive;
+    this.proactive = { newest: p?.newest };
+    if (!before || !p || p.newest === before.newest || this.rebase) return;
+    if (!wanted('done', this.env.prefs())) return;
+    const tell = () => this.handleProactive(p);
+    if (this.env.visible()) tell();
+    else this.env.later(tell, BACKGROUND_DELAY_MS);
+  }
+
+  private handleProactive(p: InboxProactive): void {
+    const prefs = this.env.prefs();
+    const visible = this.env.visible();
+    const act = alertActions(
+      { notify: prefs.notify && this.env.allowed(), sound: prefs.sound },
+      { visible, focused: this.env.focused(), viewing: false, pushActive: this.env.pushActive() },
+    );
+    if (!visible && !act.sound && !act.notify) return;
+    if (!claimAlert(this.env.storage, `proactive:${p.newest}`, this.id, this.env.now())) return;
+    if (act.sound) this.env.play('done');
+    if (act.notify) {
+      void this.env
+        .show('Harness Relay', p.title, 'relay-proactive', INBOX_HASH)
+        .catch((err: unknown) => console.warn('[alerts] could not show a proactive notification:', err));
     }
   }
 

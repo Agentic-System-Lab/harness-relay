@@ -2327,6 +2327,8 @@ export interface InboxSummary {
   newest?: string;
   /** Suggestions to explore the user has not seen yet (Labs, `src/server/suggestions.ts`); absent: none. */
   suggestions?: InboxSuggestions;
+  /** Labs proactive suggestions the user has not seen yet (`src/server/proactive.ts`); absent: none. */
+  proactive?: InboxProactive;
   /** Unread project adjustment notifications, newest first (for `PageAlerts`); absent: none. */
   projectAdjustments?: InboxProjectAdjustment[];
   /** Unread project brief synthesis notifications (`brief` / `briefError`), newest first; absent: none. */
@@ -2342,6 +2344,15 @@ export interface InboxSuggestions {
   /** The newest one's id and topic: the page tells the user of it once, and an open list loads again. */
   newest: string;
   topic: string;
+}
+
+/** Labs proactive items the inbox has for the user that they have not seen yet. */
+export interface InboxProactive {
+  /** How many waiting items have not been read yet. */
+  unread: number;
+  /** The newest waiting item's id and title: `PageAlerts` tells the user once, and an open Inbox reloads. */
+  newest: string;
+  title: string;
 }
 
 /**
@@ -4382,8 +4393,8 @@ export interface ChatMessage {
    * its contents separate from instructions the user personally gave (`buildApprovalPrompt()`).
    */
   suggested?: boolean;
-  /** Only a suggestion to explore requires an exploration worktree after this chat leaves a project. */
-  openingSource?: 'exploration' | 'project';
+  /** Exploration and proactive delegate chats require an isolated worktree even outside a project. */
+  openingSource?: 'exploration' | 'project' | 'proactive';
   /** A user message Relay sent by itself to fix the team checks (`CheckList.autoFix`): which attempt, of how many. */
   autoFix?: { attempt: number; of: number };
   /**
@@ -7351,6 +7362,8 @@ export interface OllamaPresetModel {
   contextWindow: number;
   /** Category for quick scanning (`light`, `balanced`, `coding`, `heavy`). */
   tier: 'light' | 'balanced' | 'coding' | 'heavy';
+  /** True when the model accepts multimodal image inputs (suitable for Labs Proactive local VLM). */
+  vision?: boolean;
 }
 
 const GIB = 1024 * 1024 * 1024;
@@ -7366,6 +7379,16 @@ export const OLLAMA_PRESET_MODELS: readonly OllamaPresetModel[] = [
     tier: 'light',
   },
   {
+    id: 'qwen2.5vl:3b',
+    name: 'Qwen 2.5 VL 3B (Vision)',
+    params: '3B',
+    diskBytes: Math.round(3.2 * GIB),
+    minMemoryBytes: Math.round(4.6 * GIB),
+    contextWindow: 32768,
+    tier: 'light',
+    vision: true,
+  },
+  {
     id: 'gemma4:e4b',
     name: 'Gemma 4 E4B',
     params: '4B',
@@ -7373,6 +7396,17 @@ export const OLLAMA_PRESET_MODELS: readonly OllamaPresetModel[] = [
     minMemoryBytes: Math.round(6.8 * GIB),
     contextWindow: 32768,
     tier: 'balanced',
+    vision: true,
+  },
+  {
+    id: 'qwen2.5vl:7b',
+    name: 'Qwen 2.5 VL 7B (Vision)',
+    params: '7B',
+    diskBytes: Math.round(6.0 * GIB),
+    minMemoryBytes: Math.round(8.2 * GIB),
+    contextWindow: 32768,
+    tier: 'balanced',
+    vision: true,
   },
   {
     id: 'qwen2.5-coder:7b',
@@ -7427,6 +7461,7 @@ export const OLLAMA_PRESET_MODELS: readonly OllamaPresetModel[] = [
     minMemoryBytes: Math.round(22.0 * GIB),
     contextWindow: 32768,
     tier: 'heavy',
+    vision: true,
   },
   {
     id: 'qwen3:32b',
@@ -7582,7 +7617,16 @@ export type LabMode = (typeof LAB_MODES)[number];
 export const DECISION_BACKENDS = ['off', 'systemone'] as const;
 export type DecisionBackend = (typeof DECISION_BACKENDS)[number];
 
-export const DECISION_GATES = ['firstQuestion', 'keepTeam', 'approval', 'grouping', 'leadReview', 'passGate'] as const;
+export const DECISION_GATES = [
+  'firstQuestion',
+  'keepTeam',
+  'approval',
+  'grouping',
+  'leadReview',
+  'passGate',
+  'proactiveTriage',
+  'proactiveIntervene',
+] as const;
 export type DecisionGate = (typeof DECISION_GATES)[number];
 
 export const DEFAULT_DECISION_CONFIDENCE = 0.85;
@@ -7690,12 +7734,140 @@ export interface DecisionModelView extends Omit<DecisionModelSettings, 'apiKey'>
   apiKeyMasked?: string;
 }
 
+// --- Labs → Proactive assistant (`src/server/proactive.ts`, `desktop/src/proactiveCapture.ts`) ---
+
+export const PROACTIVE_MODES = ['off', 'ambient'] as const;
+export type ProactiveMode = (typeof PROACTIVE_MODES)[number];
+
+export const PROACTIVE_DELIVERIES = ['inbox', 'nudge', 'toast'] as const;
+export type ProactiveDelivery = (typeof PROACTIVE_DELIVERIES)[number];
+
+export const PROACTIVE_DIMENSIONS = ['execution', 'judgment', 'learning', 'attention', 'motivation'] as const;
+export type ProactiveDimension = (typeof PROACTIVE_DIMENSIONS)[number];
+
+export const PROACTIVE_INTENTS = ['research', 'code_debug', 'code_edit', 'draft_doc', 'browser_task', 'data_analysis'] as const;
+export type ProactiveIntent = (typeof PROACTIVE_INTENTS)[number];
+
+export type ProactiveItemKind = 'content' | 'delegate';
+export type ProactiveItemState = 'waiting' | 'copied' | 'delegated' | 'dismissed' | 'expired';
+export type ProactiveTriggerKind = 'hotkey' | 'ambient_delegation' | 'ambient_struggle' | 'ambient_mistake';
+export type ProactiveFeedbackType =
+  | 'copy'
+  | 'delegate'
+  | 'dismiss'
+  | 'quick_dismiss'
+  | 'thumbs_down'
+  | 'hovered_only'
+  | 'expired_ignored'
+  | 'explored_continued'
+  | 'explored_abandoned'
+  | 'self_asked_similar';
+
+export type ProactivePauseReason = 'user' | 'idle' | 'display_sleep' | 'meeting' | 'permission_denied' | 'no_desktop' | 'wayland';
+
+export interface ProactiveSettings {
+  mode: ProactiveMode;
+  /** Observer VLM: `<backend>/<model>` on a Model Connection (never `cli:*`). */
+  observerModel?: string;
+  /** Optional text-only Judge / Suggestion model (`<backend>/<model>` or `cli:...`); defaults to `observerModel`. */
+  judgeModel?: string;
+  /** Delivery tier: `inbox` (silent Inbox only, default), `nudge` (+ OS notification), `toast` (+ floating Electron card). */
+  delivery: ProactiveDelivery;
+  /** Ambient observation cadence in seconds (default 45, range 15–300). */
+  intervalSec: number;
+  /** System idle timeout in seconds before pausing capture (default 300, range 60–1800). */
+  idleTimeoutSec: number;
+  /** Minimum cooldown between active pushes in seconds (default 180, range 60–1800). */
+  cooldownSec: number;
+  /** Global shortcut for explicit visual ask (default `CommandOrControl+Shift+Space`). */
+  hotkey: string;
+  /** Extra case-insensitive app/window title substrings to exclude from capture. */
+  excludedApps: string[];
+  /** Explicit user opt-in required before sending screenshots to a non-loopback model endpoint. */
+  allowCloudVision: boolean;
+  /** Use Labs SystemOne decision model as Tier 1 pre-filter when configured (default true). */
+  useDecisionModel: boolean;
+  /** Double ambient capture interval when running on battery power (default true). */
+  batterySaver: boolean;
+}
+
+export type ProactiveCaptureHost = 'desktop' | 'native' | 'none';
+
+export interface ProactiveRuntimeStatus {
+  state: 'off' | 'active' | 'paused' | 'idle' | 'sleeping' | 'meeting_paused' | 'unavailable';
+  pauseReason?: ProactivePauseReason;
+  /** Where screen capture runs: Electron desktop host, standalone OS-native capture, or unavailable. */
+  captureHost?: ProactiveCaptureHost;
+  lastObservedAt?: number;
+  lastSuggestedAt?: number;
+  framesSkippedDiff: number;
+  framesObserved: number;
+  vlmCallsToday: number;
+  isLocalModel: boolean;
+  calibrationBuckets: number;
+  unavailable?: string;
+}
+
+export interface ProactiveRoutePreview {
+  strategy: 'single' | 'auto-team';
+  provider?: Provider;
+  account?: string;
+  model?: string;
+  cwd?: string;
+  permission: 'read-only' | 'worktree-ask';
+  matchedTools?: string[];
+  reason: string;
+}
+
+export interface ProactiveItem {
+  id: string;
+  createdAt: number;
+  expiresAt: number;
+  trigger: ProactiveTriggerKind;
+  kind: ProactiveItemKind;
+  title: string;
+  dimensions: ProactiveDimension[];
+  evidence: string;
+  appCategory: string;
+  body?: string;
+  prompt?: string;
+  route?: ProactiveRoutePreview;
+  deliveryLevel: 1 | 2 | 3;
+  state: ProactiveItemState;
+  conversationId?: string;
+  readAt?: number;
+  answeredAt?: number;
+}
+
+/** Compact toast payload kept strictly under 3 KB for atomic WSL2 PIPE_BUF writes. */
+export interface ProactiveToastPayload {
+  id: string;
+  kind: ProactiveItemKind;
+  title: string;
+  evidence: string;
+  preview?: string;
+  /** Full copyable text when it fits within `PROACTIVE_LIMITS.toastMaxBytes`; omitted if too large. */
+  copyText?: string;
+  routeSummary?: string;
+  delivery: ProactiveDelivery;
+}
+
+export interface ProactiveCalibrationBucket {
+  bucketKey: string;
+  sampleCount: number;
+  emaScore: number;
+  contextWeight: number;
+  updatedAt: number;
+}
+
 export interface LabSettings {
   mode: LabMode;
   /** With `rlm`: the sub-model, as `<backend>/<model>` or `cli:<provider>[:<account>][/<model>]`. */
   rlmModel?: string;
   /** Optional Labs decision model settings. */
   decision?: DecisionModelSettings;
+  /** Optional Labs proactive assistant settings (off by default). */
+  proactive?: ProactiveSettings;
 }
 
 // --- Background jobs ------------------------------------------------------------------------
@@ -7740,6 +7912,8 @@ export const JOB_LIMITS = {
 /** `GET /api/labs`: the mode on now, and where it comes from. */
 export interface LabsView extends Omit<LabSettings, 'decision'> {
   decision?: DecisionModelView;
+  /** Live status of Labs Proactive assistant (independent of CodeAct/RLM `unavailable`). */
+  proactiveStatus?: ProactiveRuntimeStatus;
   /** Saved in Settings; the environment's (`RELAY_RUN_CODE`, `RELAY_RLM`) until changed there; or neither (off). */
   source: 'saved' | 'env' | 'default';
   /** Why the modes cannot run on this computer (no sandbox for the code), in the request's language; undefined when they can. */
@@ -8055,7 +8229,38 @@ export type DesktopToServer =
   /** Windows: its WSL2 runtime/setup status, each time that changes and once the server listens. */
   | { type: 'wsl'; wsl: DesktopWslStatus }
   /** The folders the user chose in the dialog `pick-folder` asked for (by its id), as paths the server reads; none when cancelled. */
-  | { type: 'picked-folder'; id: number; folders: string[] };
+  | { type: 'picked-folder'; id: number; folders: string[] }
+  /** Ephemeral screen capture frame from the desktop host (memory-only, capped base64 JPEG). */
+  | {
+      type: 'proactive-frame';
+      frameId: string;
+      trigger: 'ambient' | 'hotkey';
+      capturedAt: number;
+      mime: 'image/jpeg';
+      dataBase64: string;
+      width: number;
+      height: number;
+      mseDiff: number;
+      appName?: string;
+      windowTitle?: string;
+      onBattery?: boolean;
+      fullscreen?: boolean;
+    }
+  /** Desktop host sensing state update (idle, sleep, permission, wayland). */
+  | {
+      type: 'proactive-host-state';
+      state: 'active' | 'idle' | 'sleeping' | 'permission_denied' | 'wayland';
+      idleSeconds: number;
+      onBattery: boolean;
+    }
+  /** User action initiated from the desktop tray menu or floating toast window. */
+  | {
+      type: 'proactive-user-action';
+      action: 'pause' | 'resume' | 'capture-now' | 'toast-action';
+      itemId?: string;
+      feedback?: 'copy' | 'delegate' | 'dismiss' | 'quick_dismiss' | 'thumbs_down' | 'hovered_only';
+      dwellMs?: number;
+    };
 
 /** What the server tells the desktop app that started it. */
 export type ServerToDesktop =
@@ -8082,7 +8287,27 @@ export type ServerToDesktop =
    * The server in WSL (desktop/src/wsl.ts) asks the app to open Windows' folder dialog (WSL has none of
    * its own), titled `title`, at `start` (a path the server reads): answered by `picked-folder`, its id.
    */
-  | { type: 'pick-folder'; id: number; title: string; start: string };
+  | { type: 'pick-folder'; id: number; title: string; start: string }
+  /** Push current Labs Proactive capture configuration to the desktop host. */
+  | {
+      type: 'proactive-config';
+      enabled: boolean;
+      mode: ProactiveMode;
+      paused: boolean;
+      intervalSec: number;
+      idleTimeoutSec: number;
+      hotkey: string;
+      excludedApps: string[];
+      batterySaver: boolean;
+    }
+  /** Acknowledge a processed `proactive-frame` so the desktop host can lift its single-in-flight guard. */
+  | { type: 'proactive-frame-ack'; frameId: string }
+  /** Show a compact floating toast or OS notification on the desktop host (strictly < 3 KB). */
+  | { type: 'proactive-toast'; item: ProactiveToastPayload }
+  /** Sync runtime status to the desktop tray menu. */
+  | { type: 'proactive-status'; state: ProactiveRuntimeStatus['state']; pauseReason?: ProactivePauseReason }
+  /** Request an immediate one-shot desktop capture (`POST /api/proactive/capture`). */
+  | { type: 'proactive-capture-now' };
 
 /** A hand-off block of a reply (`<secret>`, `<command>`, `<command-run>`, `<interactive>`), as `splitHandoffs()` reads it. */
 export type HandoffBlock =

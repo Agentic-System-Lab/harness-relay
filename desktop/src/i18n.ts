@@ -212,6 +212,16 @@ const zhTW = {
   pickDisplayShare: '開始擷取',
   pickDisplayEmpty: '找不到可用的螢幕或視窗',
   pickDisplayAudioNote: '系統與會議聲音會一併錄製',
+
+  // Labs Proactive assistant (proactiveCapture.ts / proactiveToast.ts)
+  proactivePause: '暫停主動助理觀察',
+  proactiveResume: '恢復主動助理觀察',
+  proactiveCaptureNow: '觀察目前螢幕',
+  proactiveToastCopy: '複製內容',
+  proactiveToastDelegate: '交給團隊處理',
+  proactiveToastDismiss: '關閉',
+  proactiveToastNotHelpful: '沒幫助',
+  proactiveToastBadge: '主動助理',
 };
 
 export type DesktopMessages = typeof zhTW;
@@ -402,6 +412,16 @@ const en: DesktopMessages = {
   pickDisplayShare: 'Start capture',
   pickDisplayEmpty: 'No screens or windows are available to capture.',
   pickDisplayAudioNote: 'System and meeting audio will be captured as well',
+
+  // Labs Proactive assistant (proactiveCapture.ts / proactiveToast.ts)
+  proactivePause: 'Pause proactive observer',
+  proactiveResume: 'Resume proactive observer',
+  proactiveCaptureNow: 'Observe current screen',
+  proactiveToastCopy: 'Copy',
+  proactiveToastDelegate: 'Run with team',
+  proactiveToastDismiss: 'Dismiss',
+  proactiveToastNotHelpful: 'Not helpful',
+  proactiveToastBadge: 'Proactive',
 };
 
 export const DESKTOP_MESSAGES: Record<DesktopLang, DesktopMessages> = { 'zh-TW': zhTW, en };

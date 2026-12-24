@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { InboxItem, InboxSummary, Suggestion } from '../../shared/types';
+import type { InboxItem, InboxSummary, ProactiveFeedbackType, ProactiveItem, Suggestion } from '../../shared/types';
 import { api } from '../api';
 import { OPEN_ADJUSTMENTS, OPEN_BRIEF } from '../alerts';
 import { useT } from '../i18n';
@@ -11,6 +11,7 @@ import { useDialog } from './useDialog';
 import { SUGGESTIONS_CHANGED, unseenIds } from '../suggestions';
 import { DialogClose } from './DialogShell';
 import { Loading } from './Loading';
+import { ProactiveCard } from './ProactiveCard';
 import { SuggestionCard } from './SuggestionCard';
 
 interface Props {
@@ -37,13 +38,14 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
   const dialog = useRef<HTMLDivElement>(null);
   const [items, setItems] = useState<InboxItem[]>();
   const [suggestions, setSuggestions] = useState<{ list: Suggestion[]; chats: Record<string, string> }>();
+  const [proactiveItems, setProactiveItems] = useState<ProactiveItem[]>([]);
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   useDialog(dialog, onClose);
 
-  // Loaded as it opens, and again when the summary changes (a notification or a suggestion came, or some
-  // were read or cleared in another browser).
-  const changes = `${summary.unread}:${summary.newest ?? ''}:${summary.unreadIn.join(',')}:${summary.unreadProjects?.join(',') ?? ''}:${summary.suggestions?.newest ?? ''}:${summary.projectAdjustments?.map((a) => a.id).join(',') ?? ''}:${summary.projectBriefs?.map((b) => b.id).join(',') ?? ''}`;
+  // Loaded as it opens, and again when the summary changes (a notification, suggestion, or proactive item came, or
+  // some were read or cleared in another browser).
+  const changes = `${summary.unread}:${summary.newest ?? ''}:${summary.unreadIn.join(',')}:${summary.unreadProjects?.join(',') ?? ''}:${summary.suggestions?.newest ?? ''}:${summary.proactive?.newest ?? ''}:${summary.projectAdjustments?.map((a) => a.id).join(',') ?? ''}:${summary.projectBriefs?.map((b) => b.id).join(',') ?? ''}`;
   useEffect(() => {
     let live = true;
     api
@@ -55,11 +57,53 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
       })
       .catch((e: unknown) => live && setError(m.failed((e as Error).message)));
     loadSuggestions(() => live);
+    loadProactive(() => live);
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [changes, m]);
+
+  function loadProactive(live: () => boolean = () => true) {
+    api
+      .proactiveItems()
+      .then((list) => {
+        if (!live()) return;
+        setProactiveItems(list);
+        if (list.some((x) => x.state === 'waiting' && !x.readAt)) {
+          void api.readProactiveItems().then(onChanged, () => undefined);
+        }
+      })
+      .catch(() => live() && setProactiveItems([]));
+  }
+
+  const delegateProactive = async (id: string) => {
+    setBusy(true);
+    try {
+      const { conversationId } = await api.delegateProactiveItem(id);
+      onClose();
+      onOpened();
+      location.hash = hashFor({ page: 'chat', id: conversationId });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
+
+  const feedbackProactive = async (id: string, event: ProactiveFeedbackType, dwellMs?: number) => {
+    setBusy(true);
+    try {
+      await api.feedbackProactiveItem(id, event, dwellMs);
+      loadProactive();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+      onChanged();
+    }
+  };
 
   /** The suggestions waiting for the user: those not seen yet are marked seen, as they are shown now. */
   function loadSuggestions(live: () => boolean = () => true) {
@@ -177,6 +221,24 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
           </p>
         )}
         <div className="inbox-body">
+          {proactiveItems.length > 0 && (
+            <section className="inbox-suggestions inbox-proactive" aria-labelledby="inbox-proactive-title">
+              <h3 id="inbox-proactive-title">{t.labs.proactive.inboxTitle}</h3>
+              {proactiveItems.map((item) => (
+                <ProactiveCard
+                  key={item.id}
+                  item={item}
+                  busy={busy}
+                  onDelegate={(id) => void delegateProactive(id)}
+                  onFeedback={(id, event, dwellMs) => void feedbackProactive(id, event, dwellMs)}
+                  onOpened={() => {
+                    onClose();
+                    onOpened();
+                  }}
+                />
+              ))}
+            </section>
+          )}
           {suggestions && suggestions.list.length > 0 && (
             <section className="inbox-suggestions" aria-labelledby="inbox-suggestions-title">
               <h3 id="inbox-suggestions-title">{t.suggestions.inboxTitle}</h3>
@@ -200,7 +262,7 @@ export function InboxDialog({ summary, onClose, onChanged, onOpened }: Props) {
           {items === undefined ? (
             !error && <Loading label={m.loading} />
           ) : items.length === 0 ? (
-            !suggestions?.list.length && <p className="inbox-empty muted">{m.empty}</p>
+            !suggestions?.list.length && proactiveItems.length === 0 && <p className="inbox-empty muted">{m.empty}</p>
           ) : (
             <ul className="inbox-list">
               {items.map((i) => (

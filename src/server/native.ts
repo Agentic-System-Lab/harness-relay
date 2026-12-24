@@ -1923,6 +1923,19 @@ export class NativeSetupService {
   }
 
   /**
+   * Zero-spawn cache read for background routing (e.g. Labs Proactive): returns the last recorded
+   * probe for `(provider, cwd, account)` when available, or `undefined` on cache miss without ever
+   * launching a CLI.
+   */
+  peekKnown(provider: Provider, cwd: string, account?: string, addDirs: readonly string[] = []): NativeProbe | undefined {
+    const off = this.settings.nativeOff?.(provider, account) ?? [];
+    const items = this.settings.nativeItems?.(provider, account) ?? {};
+    const last = this.answered.get(this.key(provider, cwd, account, addDirs));
+    if (last && sameParts(last.off, off) && sameNativeItems(last.items, items)) return last.probe;
+    return undefined;
+  }
+
+  /**
    * The latest answer for this CLI, executable, folder, account and scope, however old; the CLI is
    * asked only when there is none yet. For checks against what the UI was shown (opening a reported
    * file), which should not start the CLI again.

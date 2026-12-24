@@ -4,12 +4,15 @@ import {
   DECISION_GATES,
   DECISION_MODEL_PRESETS,
   LAB_MODES,
+  PROACTIVE_DELIVERIES,
+  PROACTIVE_MODES,
   PROVIDER_LABEL,
   type DecisionPresetId,
   type DecisionSetupStatus,
   type LabMode,
   type LabsView,
   type ModelBackendsView,
+  type ProactiveRuntimeStatus,
   type ProviderModels,
   type ProviderStatus,
 } from '../../shared/types';
@@ -33,6 +36,14 @@ import {
   type DecisionFormState,
   type LabSource,
 } from '../labs';
+import {
+  isCloudModelId,
+  proactiveChanged,
+  proactiveDraft,
+  proactiveFormFrom,
+  visionModelChoices,
+  type ProactiveFormState,
+} from '../proactive';
 import { sectionId } from '../route';
 import { accountName } from '../util';
 import { SectionTitle } from './SectionTitle';
@@ -60,6 +71,11 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
   const [setupStatus, setSetupStatus] = useState<DecisionSetupStatus>({ status: 'idle' });
   const [testing, setTesting] = useState(false);
 
+  const [proactive, setProactive] = useState<ProactiveFormState>(() => proactiveFormFrom(undefined));
+  const [proactiveStatus, setProactiveStatus] = useState<ProactiveRuntimeStatus>();
+  const [proactiveBusy, setProactiveBusy] = useState(false);
+  const [proactiveNote, setProactiveNote] = useState<{ text: string; error?: boolean }>();
+
   const show = (v: LabsView, recommendedId?: DecisionPresetId) => {
     setView(v);
     setMode(v.mode);
@@ -69,6 +85,8 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
     const nextDec = decisionFormFrom(v.decision, recommendedId ?? setupStatus.hardware?.recommendedPresetId);
     setDecision(nextDec);
     setConfidenceText(String(nextDec.minConfidence));
+    setProactive(proactiveFormFrom(v.proactive));
+    if (v.proactiveStatus) setProactiveStatus(v.proactiveStatus);
   };
 
   useEffect(() => {
@@ -83,6 +101,8 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
         const nextDec = decisionFormFrom(labs.decision, setup.hardware?.recommendedPresetId);
         setDecision(nextDec);
         setConfidenceText(String(nextDec.minConfidence));
+        setProactive(proactiveFormFrom(labs.proactive));
+        if (labs.proactiveStatus) setProactiveStatus(labs.proactiveStatus);
       },
       (e: Error) => setNote({ text: e.message, error: true }),
     );
@@ -628,6 +648,292 @@ export function LabsCard({ providers = [], catalog = [] }: { providers?: Provide
           </div>
           {decisionNote && <p className={decisionNote.error ? 'error-line' : 'muted small'}>{decisionNote.text}</p>}
         </LibraryCategory>
+
+        {(() => {
+          const lp = l.proactive;
+          const vChoices = visionModelChoices(backends);
+          const pDraft = proactiveDraft(proactive, backends);
+          const pChanged = pDraft.settings ? proactiveChanged(view?.proactive, pDraft.settings) : true;
+          const cloudSelected =
+            isCloudModelId(proactive.observerModel, backends) ||
+            (proactive.judgeModel.trim() !== '' && isCloudModelId(proactive.judgeModel, backends));
+
+          const saveProactive = async () => {
+            if (!pDraft.settings) return;
+            setProactiveBusy(true);
+            setProactiveNote(undefined);
+            try {
+              const updated = await api.updateLabs({ proactive: pDraft.settings });
+              show(updated);
+              setProactiveNote({ text: lp.saved });
+            } catch (e) {
+              setProactiveNote({ text: (e as Error).message, error: true });
+            } finally {
+              setProactiveBusy(false);
+            }
+          };
+
+          const togglePause = async () => {
+            setProactiveBusy(true);
+            setProactiveNote(undefined);
+            try {
+              const next = proactiveStatus?.state === 'paused' ? await api.proactiveResume() : await api.proactivePause();
+              setProactiveStatus(next);
+            } catch (e) {
+              setProactiveNote({ text: (e as Error).message, error: true });
+            } finally {
+              setProactiveBusy(false);
+            }
+          };
+
+          const resetCal = async () => {
+            setProactiveBusy(true);
+            setProactiveNote(undefined);
+            try {
+              const res = await api.resetProactiveCalibration();
+              if (res.status) setProactiveStatus(res.status);
+              setProactiveNote({ text: lp.resetDone });
+            } catch (e) {
+              setProactiveNote({ text: (e as Error).message, error: true });
+            } finally {
+              setProactiveBusy(false);
+            }
+          };
+
+          const captureNow = async () => {
+            setProactiveBusy(true);
+            setProactiveNote(undefined);
+            try {
+              const res = await api.proactiveCapture();
+              if (res.status) setProactiveStatus(res.status);
+              setProactiveNote({ text: lp.captureRequested });
+            } catch (e) {
+              setProactiveNote({ text: (e as Error).message, error: true });
+            } finally {
+              setProactiveBusy(false);
+            }
+          };
+
+          const nativeHost = proactiveStatus?.captureHost === 'native';
+
+          return (
+            <LibraryCategory id="labs-proactive" title={lp.title} hint={lp.summary}>
+              <p className="muted small">{lp.intro}</p>
+              {proactiveStatus?.unavailable && <p className="muted small proactive-notice">{proactiveStatus.unavailable}</p>}
+              {nativeHost && !proactiveStatus?.unavailable && <p className="muted small proactive-notice">{lp.nativeHostNotice}</p>}
+
+              <fieldset className="labs-options" disabled={!view || proactiveBusy}>
+                {PROACTIVE_MODES.map((m) => {
+                  const modeCopy = lp.modes[m];
+                  const tradeoffs = 'tradeoffs' in modeCopy ? String(modeCopy.tradeoffs) : undefined;
+                  return (
+                    <label key={m} className={`labs-option${proactive.mode === m ? ' on' : ''}`}>
+                      <input
+                        type="radio"
+                        name="labs-proactive-mode"
+                        checked={proactive.mode === m}
+                        onChange={() => {
+                          setProactive((prev) => ({ ...prev, mode: m }));
+                          setProactiveNote(undefined);
+                        }}
+                      />
+                      <span className="labs-option-title">{modeCopy.title}</span>
+                      <span className="labs-option-body">
+                        {modeCopy.body}
+                        {tradeoffs && <span className="labs-tradeoffs">{tradeoffs}</span>}
+                      </span>
+                    </label>
+                  );
+                })}
+              </fieldset>
+
+              {proactive.mode !== 'off' && (
+                <div className="labs-model proactive-fields">
+                  <label htmlFor="labs-proactive-observer" className="small">
+                    {lp.observerModel}
+                    {proactive.observerModel.trim() && (
+                      <span className={`proactive-privacy-badge${cloudSelected ? ' cloud' : ' local'}`}>
+                        {cloudSelected ? lp.cloudBadge : lp.localBadge}
+                      </span>
+                    )}
+                  </label>
+                  <input
+                    id="labs-proactive-observer"
+                    list="labs-proactive-vision-models"
+                    value={proactive.observerModel}
+                    placeholder={lp.observerModelPlaceholder}
+                    autoComplete="off"
+                    onChange={(e) => {
+                      setProactive((prev) => ({ ...prev, observerModel: e.target.value }));
+                      setProactiveNote(undefined);
+                    }}
+                  />
+                  <datalist id="labs-proactive-vision-models">
+                    {vChoices.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label} ({c.local ? lp.localBadge : lp.cloudBadge})
+                      </option>
+                    ))}
+                  </datalist>
+                  <p className="muted small">{lp.observerHint}</p>
+
+                  {cloudSelected && (
+                    <div className="proactive-cloud-box">
+                      <p className="small">{lp.cloudWarning}</p>
+                      <label className="check-row small">
+                        <input
+                          type="checkbox"
+                          checked={proactive.allowCloudVision}
+                          onChange={(e) => setProactive((prev) => ({ ...prev, allowCloudVision: e.target.checked }))}
+                        />
+                        <span>{lp.cloudConsent}</span>
+                      </label>
+                    </div>
+                  )}
+
+                  <label htmlFor="labs-proactive-judge" className="small">
+                    {lp.judgeModel}
+                  </label>
+                  <input
+                    id="labs-proactive-judge"
+                    value={proactive.judgeModel}
+                    placeholder={lp.judgeModelPlaceholder}
+                    autoComplete="off"
+                    onChange={(e) => setProactive((prev) => ({ ...prev, judgeModel: e.target.value }))}
+                  />
+
+                  <label htmlFor="labs-proactive-delivery" className="small">
+                    {lp.deliveryTitle}
+                  </label>
+                  <select
+                    id="labs-proactive-delivery"
+                    value={proactive.delivery}
+                    onChange={(e) => setProactive((prev) => ({ ...prev, delivery: e.target.value as ProactiveFormState['delivery'] }))}
+                  >
+                    {PROACTIVE_DELIVERIES.map((d) => (
+                      <option key={d} value={d}>
+                        {lp.deliveries[d]}
+                      </option>
+                    ))}
+                  </select>
+
+                  {!nativeHost && (
+                    <>
+                      <label htmlFor="labs-proactive-hotkey" className="small">
+                        {lp.hotkeyLabel}
+                      </label>
+                      <input
+                        id="labs-proactive-hotkey"
+                        value={proactive.hotkey}
+                        onChange={(e) => setProactive((prev) => ({ ...prev, hotkey: e.target.value }))}
+                      />
+                    </>
+                  )}
+
+                  <div className="proactive-num-grid">
+                    <label className="small">
+                      <span>{lp.intervalLabel}</span>
+                      <input
+                        id="labs-proactive-interval"
+                        type="number"
+                        min={15}
+                        max={300}
+                        value={proactive.intervalSec}
+                        onChange={(e) => setProactive((prev) => ({ ...prev, intervalSec: Number(e.target.value) }))}
+                      />
+                    </label>
+                    <label className="small">
+                      <span>{lp.cooldownLabel}</span>
+                      <input
+                        id="labs-proactive-cooldown"
+                        type="number"
+                        min={60}
+                        max={1800}
+                        value={proactive.cooldownSec}
+                        onChange={(e) => setProactive((prev) => ({ ...prev, cooldownSec: Number(e.target.value) }))}
+                      />
+                    </label>
+                  </div>
+
+                  <label htmlFor="labs-proactive-excluded" className="small">
+                    {lp.excludedLabel}
+                  </label>
+                  <input
+                    id="labs-proactive-excluded"
+                    value={proactive.excludedAppsText}
+                    placeholder={lp.excludedPlaceholder}
+                    onChange={(e) => setProactive((prev) => ({ ...prev, excludedAppsText: e.target.value }))}
+                  />
+
+                  <label className="check-row small">
+                    <input
+                      type="checkbox"
+                      checked={proactive.useDecisionModel}
+                      onChange={(e) => setProactive((prev) => ({ ...prev, useDecisionModel: e.target.checked }))}
+                    />
+                    <span>{lp.useDecisionModel}</span>
+                  </label>
+
+                  <label className="check-row small">
+                    <input
+                      type="checkbox"
+                      checked={proactive.batterySaver}
+                      onChange={(e) => setProactive((prev) => ({ ...prev, batterySaver: e.target.checked }))}
+                    />
+                    <span>{lp.batterySaver}</span>
+                  </label>
+
+                  {pDraft.problem && <p className="error-line">{lp.problems[pDraft.problem]}</p>}
+                </div>
+              )}
+
+              {proactiveStatus && proactiveStatus.state !== 'off' && (
+                <div className="proactive-status-bar small muted">
+                  <span>{lp.statusLabel(proactiveStatus.state)}</span>
+                  <span>
+                    {lp.statusMetrics(
+                      proactiveStatus.framesObserved,
+                      proactiveStatus.framesSkippedDiff,
+                      proactiveStatus.vlmCallsToday,
+                      proactiveStatus.calibrationBuckets,
+                    )}
+                  </span>
+                </div>
+              )}
+
+              <div className="button-row end proactive-actions">
+                {proactiveStatus &&
+                  (proactiveStatus.state === 'active' ||
+                    (proactiveStatus.state === 'paused' && proactiveStatus.pauseReason === 'permission_denied')) && (
+                    <button type="button" className="ghost" disabled={proactiveBusy} onClick={() => void captureNow()}>
+                      {lp.captureNow}
+                    </button>
+                  )}
+                {proactiveStatus &&
+                  (proactiveStatus.state === 'active' ||
+                    (proactiveStatus.state === 'paused' && proactiveStatus.pauseReason === 'user')) && (
+                    <button type="button" className="ghost" disabled={proactiveBusy} onClick={() => void togglePause()}>
+                      {proactiveStatus.state === 'paused' ? lp.resume : lp.pause}
+                    </button>
+                  )}
+                {proactiveStatus && proactiveStatus.calibrationBuckets > 0 && (
+                  <button type="button" className="ghost" disabled={proactiveBusy} onClick={() => void resetCal()}>
+                    {lp.resetCalibration}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => void saveProactive()}
+                  disabled={!view || proactiveBusy || !pDraft.settings || !pChanged}
+                >
+                  {t.common.save}
+                </button>
+              </div>
+              {proactiveNote && <p className={proactiveNote.error ? 'error-line' : 'muted small'}>{proactiveNote.text}</p>}
+            </LibraryCategory>
+          );
+        })()}
       </div>
     </section>
   );

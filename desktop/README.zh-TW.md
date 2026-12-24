@@ -50,6 +50,10 @@ src/traymenu.ts      系統匣選單開著時的處理
 src/lifecycle.ts     不需要 Electron 的決定，以及視窗的防護
 src/displayPicker.ts 會議的 getDisplayMedia 拿到什麼：macOS 15 以後是 macOS 自己的選擇畫面，否則是 app 自己的
                      螢幕與視窗選擇畫面；影像旁邊附上系統聲音（loopback）
+src/proactiveCapture.ts 實驗室主動助理的宿主機截圖：desktopCapturer 縮圖、64x36 灰階 MSE 差異、powerMonitor
+                        閒置／休眠／電池保護、macOS 錄屏權限預檢、Wayland 背景阻擋與敏感視窗排除
+src/proactiveToast.ts 實驗室主動助理的右上角懸浮建議卡：無 Node、沙箱化、focusable:false、嚴格 CSP、safeJson 防 XSS、
+                      hover 暫停自動消失與透過 page-title-updated 回報互動與停留時間
 ../src/server/tailscale.ts  分享到 tailnet（tailscale serve）
 src/autostart.ts     Linux 上的登入時開啟
 src/prefs.ts         desktop.json：port、視窗大小、tailnet 名稱、語言、伺服器在哪裡執行
