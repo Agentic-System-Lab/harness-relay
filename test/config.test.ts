@@ -40,6 +40,7 @@ describe('server configuration from the environment', () => {
       suggestions: true,
       backgroundJobs: true,
       generativeUi: true,
+      memberAvatars: true,
       headlessWindows: false,
       telemetry: false,
     });
@@ -67,8 +68,16 @@ describe('server configuration from the environment', () => {
       RELAY_SUGGESTIONS: ' ',
       RELAY_BACKGROUND_JOBS: ' ',
       RELAY_GENERATIVE_UI: ' ',
+      RELAY_MEMBER_AVATARS: ' ',
     });
     expect(blank).toEqual({ config, problems: [] });
+  });
+
+  it('shows member character avatars unless RELAY_MEMBER_AVATARS is off, and refuses a value that is neither', () => {
+    expect(readConfig({}).config.memberAvatars).toBe(true);
+    expect(readConfig({ RELAY_MEMBER_AVATARS: 'on' }).config.memberAvatars).toBe(true);
+    expect(readConfig({ RELAY_MEMBER_AVATARS: ' Off ' })).toMatchObject({ config: { memberAvatars: false }, problems: [] });
+    expect(readConfig({ RELAY_MEMBER_AVATARS: 'maybe' }).problems).toEqual(['RELAY_MEMBER_AVATARS=maybe is neither on nor off.']);
   });
 
   it('names new conversations unless RELAY_CHAT_TITLES is off, and refuses a value that is neither', () => {

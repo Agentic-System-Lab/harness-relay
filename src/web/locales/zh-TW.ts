@@ -5575,6 +5575,8 @@ export const zhTW = {
       updating: '更新中…',
       unknown: '確認連線狀態',
       customAcp: '連接任何支援 ACP 的自訂 CLI',
+      characterAvatars: '顯示成員卡通角色與動態著裝',
+      characterAvatarsHint: '依當下角色名稱與身份幫每位成員換裝，點頭像或角色名稱可查看完整身份說明。關閉後恢復為字母圓圈。',
     },
     version: {
       title: '版本',
@@ -5701,6 +5703,7 @@ export const zhTW = {
       /** Other words each one is found by (not shown), separated by commas: words people type, English ones too. */
       keywords: {
         overview: '成員, 加入成員, 新增成員, 可用, 安裝, 助理, agent, CLI, member',
+        memberAvatars: '卡通, 角色, 頭像, 著裝, 裝扮, 身份, 造型, avatar, character, mascot, outfit, profile',
         lead: '首席, 組隊, 團隊, 範本, 自動組隊, 規劃, 首席助理, lead, team, template',
         chatTitles: '標題, 命名, 對話名稱, 自動命名, 重新命名, title',
         longTerm: '記憶, 長期記憶, 記住, 忘記, 筆記, memory',
@@ -6517,6 +6520,36 @@ export const zhTW = {
     create: '建立新對話',
     copying: '正在建立新對話…',
   },
+  avatars: {
+    inspectMember: (name: string) => `查看 ${name} 的角色與身份說明`,
+    roleHeading: '角色與身份說明',
+    leadDescription: '統籌團隊分工、自動組隊並於每輪回覆後審閱結果與把關風險。',
+    species: {
+      claude: '暖焰靈狐',
+      codex: '翠羽角鴞',
+      grok: '星夜獰貓',
+      antigravity: '萊姆浮葉靈',
+      copilot: '蒼翼跳岩企鵝',
+      muse: '緋尾小熊貓',
+      opencode: '鈷藍疾狼',
+      goose: '琥珀羽鵝',
+      cline: '翠葉忍蛙',
+      openhands: '蔚浪河獺',
+      pi: '岩影狡浣熊',
+      acp: '天翼機巧兔',
+    },
+    outfits: {
+      default: '預設原畫造型',
+      architect: '架構規劃裝',
+      builder: '工程實作裝',
+      reviewer: '品質審查裝',
+      security: '安全守護裝',
+      designer: '創意設計裝',
+      researcher: '研究分析裝',
+      writer: '文案溝通裝',
+      lead: '首席領航裝',
+    },
+  },
   tour: {
     title: '使用導覽',
     progress: (read: number, n: number) => `已看 ${read} / ${n}`,
@@ -6540,7 +6573,7 @@ export const zhTW = {
       },
       {
         title: '準備一位成員',
-        body: '在「設定」加入成員，或接上自訂 ACP 程式（自動檢查相容性與安全）；開源成員可用金鑰、端點或一鍵本機 Ollama。首席成員保存長期記憶、主動提議探索，也能自訂代理設定；上方「搜尋設定」可快速找到。',
+        body: '在「設定」加入成員或接上自訂 ACP，開源成員可用金鑰、端點或本機 Ollama。每位成員有依角色換裝的卡通頭像，點頭像或名稱可看身份（可在可用的成員上方關閉）；首席成員保存記憶、主動提議探索與代理設定，上方「搜尋設定」可快速找到。',
         action: '開啟設定',
       },
       {

@@ -6,7 +6,7 @@ What the end-to-end tests (`npm run test:e2e`) try today, area by area. They dri
 
 How they work, how to run one and how to write one is in the developer guide, [End-to-end tests](../docs/developer-guide.md#end-to-end-tests). This page is the list of scenarios: when you add, change or remove an end-to-end test, change this page and [its Chinese copy](README.zh-TW.md) in the same commit ([AGENTS.md](../AGENTS.md), "Documentation").
 
-There are 885 tests in 72 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
+There are 889 tests in 73 spec files, in each browser that runs them (Chromium by default). Some run only on some systems, or only where Harness Relay's own sandbox works: see [Platforms and browsers](#platforms-and-browsers).
 
 ## Running them
 
@@ -101,6 +101,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Meeting notes' summary](#meeting-notes-summary) | [`meetings.spec.ts`](specs/meetings.spec.ts) | 4 | [User guide → Meeting notes](../docs/user-guide.md#meeting-notes), [Architecture → Meeting notes](../docs/architecture.md#meeting-notes) |
 | [Reporting a problem](#reporting-a-problem) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [User guide → Reporting a problem](../docs/user-guide.md#reporting-a-problem), [Architecture → Reporting a problem](../docs/architecture.md#reporting-a-problem) |
 | [The guided tour and the theme](#the-guided-tour-and-the-theme) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 14 | [User guide → Language and the guided tour](../docs/user-guide.md#language-and-the-guided-tour) |
+| [Member character avatars](#member-character-avatars) | [`avatars.spec.ts`](specs/avatars.spec.ts) | 4 | [User guide → Member character avatars](../docs/user-guide.md#member-character-avatars), [Architecture → Member character avatars & role costumes](../docs/architecture.md#member-character-avatars--role-costumes) |
 | [Notifications and sound](#notifications-and-sound) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 7 | [User guide → Notifications and sound](../docs/user-guide.md#notifications-and-sound), [Notification inbox](../docs/user-guide.md#notification-inbox), [Architecture → Notifications](../docs/architecture.md#notifications) |
 | [Limits the environment sets](#limits-the-environment-sets) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [Developer guide → Environment variables](../docs/developer-guide.md#environment-variables) |
 | [Languages](#languages) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [Architecture → Languages](../docs/architecture.md#languages) |
@@ -1074,6 +1075,17 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | Optional instructions are sent when filled and guarded on close (Chinese) | Typing into **其他整理需求（選填）** triggers the unsaved-input discard prompt when closing; choosing **繼續編輯** keeps the text, confirming **放棄** clears it on reopen, whitespace-only input closes without prompting and is omitted on submit, and **開始整理** sends `{ runner: 'team', template: 'auto', instructions: '最後用簡報呈現' }`. |
 | The lead member alone, another format, and trimmed optional instructions are sent when entered (English) | **Lead member (fast)** picked by its title, the decision log by the line on its card, and trimmed text in **Additional instructions (optional)**; **Summarize now** sends `{ runner: 'lead', template: 'decisions', instructions: 'Present as slides at the end' }`. |
 | Touch target on mobile (Pixel 7) | The optional instructions input is at least 44px tall and fits inside the dialog without sideways scroll. |
+
+## Member character avatars
+
+[`avatars.spec.ts`](specs/avatars.spec.ts): illustrated cartoon character avatars, fitted role outfits, the clickable animated character profile modal, Traditional Chinese role names when the UI language is `zh-TW`, the **Settings → Members → Available members** toggle, and responsive bounds across phone, tablet and desktop widths.
+
+| Scenario | CLI | What is checked |
+| --- | --- | --- |
+| Role-dressed avatars, profile modal on avatar or role name click, and Settings toggle | Claude Code, Codex, Grok | Team intro cards and agent replies show role-dressed cartoon sprites (`architect`, `builder`, `reviewer`); clicking either the reply avatar or the role name opens `.member-profile-dialog` with the animated character, heading and role description; toggling **Member character avatars** off at the top of **Settings → Members → Available members** saves and reverts chat avatars to classic initial circles with non-clickable names, and toggling back on restores them. |
+| Traditional Chinese role names when UI appearance language is `zh-TW` | Claude Code, Codex, Grok | With `lang: 'zh-TW'`, built-in presets return Traditional Chinese role names (`架構師`, `實作者`, `審查者`), chat intro cards dress them accordingly, and the profile modal shows the Chinese role name, outfit badge (`架構規劃裝`) and species label (`暖焰靈狐`). |
+| Responsive layout across 320px, 375px, 768px and 1280px | Claude Code, Codex, Grok | Across `320×640`, `375×812`, `768×1024` and `1280×800`, chat views with character avatars have zero horizontal overflow and the opened `.member-profile-dialog` fits cleanly within the viewport bounds. |
+| Pinned avatar alignment, steady scroll on click, and vertically centered modal pills | Claude Code, Codex | On a multi-line reply, `.msg-avatar-btn` stays pinned top-left beside `.msg-head` (`≤ 36px` tall, `≤ 8px` top delta), opening and closing the modal via the icon does not shift `.messages` `scrollTop`, and all pills in `.member-profile-badges` share `inline-flex` vertical centering and consistent height. |
 
 ## The guided tour and the theme
 

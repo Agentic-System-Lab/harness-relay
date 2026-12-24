@@ -41,13 +41,13 @@ import {
   accountOf,
   accountState,
   inheritModelLabel,
-  initials,
   newAgent,
   providerColor,
   readyAccount,
   switchProvider,
   type ModelChoice,
 } from '../util';
+import { MemberAvatar } from './MemberAvatar';
 import { AccountPicker } from './AccountPicker';
 import { ChecksEditor, useChecksEnvironment } from './ChecksEditor';
 import { CwdInput } from './CwdInput';
@@ -447,9 +447,7 @@ export function TeamEditor({
                       moveRow(i, e.key === 'ArrowUp' ? -1 : 1);
                     }}
                   >
-                    <span className="avatar" aria-hidden="true">
-                      {initials(a.name)}
-                    </span>
+                    <MemberAvatar provider={a.provider} name={a.name} role={a.role} size="md" />
                     <span className="member-row-text">
                       <span className="member-row-name">
                         <strong>@{a.name}</strong>
@@ -581,7 +579,7 @@ export function TeamEditor({
               return (
                 <div key={a.id} className="agent-card" style={{ ['--accent' as string]: providerColor(a.provider) }}>
                   <div className="agent-card-head">
-                    <span className="avatar">{initials(a.name)}</span>
+                    <MemberAvatar provider={a.provider} name={a.name} role={a.role} size="md" />
                     <label className="handle-input">
                       <span>@</span>
                       <input

@@ -17,6 +17,15 @@ export const OPEN_PROVIDERS: OpenProvider[] = ['opencode', 'goose', 'cline', 'op
 
 export const PROVIDERS: BuiltinProvider[] = ['claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse', ...OPEN_PROVIDERS];
 
+/** Mascot species key for member character avatars: each built-in CLI has its own, custom ACP harnesses share `'acp'`. */
+export type AvatarSpecies = BuiltinProvider | 'acp';
+
+/** Role-matched fitted costume worn by a member character (`src/shared/avatar.ts`). */
+export type AvatarOutfit = 'default' | 'architect' | 'builder' | 'reviewer' | 'security' | 'designer' | 'researcher' | 'writer' | 'lead';
+
+/** Subtle CSS idle animation paired with a member character's outfit in the profile modal. */
+export type AvatarAnimation = 'bob' | 'float' | 'work' | 'inspect' | 'guard' | 'sparkle';
+
 /** Valid slug for a user-added custom ACP harness (lowercase ASCII letters, digits, hyphens; 2–40 chars). */
 export const CUSTOM_ACP_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 
@@ -7000,6 +7009,12 @@ export interface SettingsView {
    */
   focusReading: boolean;
   /**
+   * Show illustrated cartoon character avatars dressed to match each member's current role, with a clickable
+   * profile dialog on avatars and role names (on unless turned off in Settings → Members → Available members;
+   * `src/shared/avatar.ts`, `src/web/avatars.ts`).
+   */
+  memberAvatars: boolean;
+  /**
    * The team checks a new chat or automation starts with (Settings → Tool library), there to change or
    * remove; absent: none. Chats and automations made before keep their own.
    */
@@ -7156,6 +7171,8 @@ export interface SettingsUpdate {
   chatTitles?: boolean;
   /** Whether chats open in focus reading (`SettingsView.focusReading`). */
   focusReading?: boolean;
+  /** Whether member character avatars and clickable role profile modals are enabled (`SettingsView.memberAvatars`). */
+  memberAvatars?: boolean;
   /** Empty = the CLIs use their usual homes again. */
   agentHome?: string;
   /** Empty = off. */

@@ -94,7 +94,8 @@ import {
 } from '../chat';
 import { fallbackExplanation, mentionWarning, messageText, planChecksMentions, planHeadline, planWording, speaker } from '../copy';
 import { useI18n, useT } from '../i18n';
-import { providerColor, formatBytes, formatDuration, formatTokens, initials, leadLabel } from '../util';
+import { providerColor, formatBytes, formatDuration, formatTokens, leadLabel, modelSummary } from '../util';
+import { MemberAvatar, MemberIdentity, useMemberAvatars, useOpenMemberProfile } from './MemberAvatar';
 import { ChangesCard, type ApplyState } from './ChangesCard';
 import { StepsCard } from './StepsCard';
 import { RelayUiCard, StreamingUiCard } from './RelayUi';
@@ -1687,8 +1688,17 @@ function PlanCard({
           return (
             <li key={a.id} style={{ ['--accent' as string]: providerColor(a.provider) }}>
               <div className="plan-member-head">
-                <span className="avatar sm">{initials(a.name)}</span>
-                <strong>@{a.name}</strong>
+                <MemberIdentity
+                  target={{
+                    provider: a.provider,
+                    name: a.name,
+                    role: a.role,
+                    modelSummary: modelSummary(a, t) || undefined,
+                    permissionLabel: cap ? t.permissions[cap].label : undefined,
+                  }}
+                  size="sm"
+                  className="plan-member-identity"
+                />
                 <span className="provider-tag">{providerLabel(a.provider)}</span>
                 {cap && (
                   <span className="round-tag plan-perm" title={t.permissions[cap].hint}>
@@ -2609,7 +2619,21 @@ function AgentMessage({
   const m = msg.meta;
   const copyable = !msg.passed && messageText(msg).length > 0;
   const isLead = agentId === LEAD_SKILL_AGENT_ID;
-  const targetName = agents.find((a) => a.id === agentId)?.name ?? name;
+  const matchedAgent = agents.find((a) => a.id === agentId);
+  const targetName = matchedAgent?.name ?? name;
+  const agentRole = matchedAgent?.role ?? '';
+  const avatarsEnabled = useMemberAvatars();
+  const openMemberProfile = useOpenMemberProfile();
+  const profileTarget = useMemo(
+    () => ({
+      provider,
+      name,
+      role: agentRole,
+      isLead,
+      modelSummary: matchedAgent ? modelSummary(matchedAgent, t) || undefined : undefined,
+    }),
+    [provider, name, agentRole, isLead, matchedAgent, t],
+  );
   const { messageThread, selectionThreads } = useMemo(() => threadsForMessage(sideFollowUps, msg.id), [sideFollowUps, msg.id]);
   const msgFollowUpCount = sideFollowUpQuestionCount(messageThread);
   const showFollowUpButton = Boolean(
@@ -2833,10 +2857,26 @@ function AgentMessage({
       id={replyElementId(msg.id)}
       style={{ ['--accent' as string]: providerColor(provider) }}
     >
-      <span className="avatar">{initials(name)}</span>
+      {avatarsEnabled ? (
+        <button
+          type="button"
+          className="msg-avatar-btn"
+          aria-haspopup="dialog"
+          aria-label={t.avatars.inspectMember(isLead ? name : `@${name}`)}
+          title={t.avatars.inspectMember(isLead ? name : `@${name}`)}
+          onClick={(e) => {
+            e.stopPropagation();
+            openMemberProfile(profileTarget);
+          }}
+        >
+          <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} size="md" />
+        </button>
+      ) : (
+        <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} size="md" />
+      )}
       <div className="msg-body" ref={body}>
         <div className="msg-head">
-          <strong>{isLead ? name : `@${name}`}</strong>
+          <MemberIdentity target={profileTarget} at={!isLead} showAvatar={false} className="msg-name-identity" />
           <span className="provider-tag">{providerLabel(provider)}</span>
           {m?.round && showRound && <span className="round-tag">{t.message.round(m.round)}</span>}
           {live && <span className="live-tag">{t.message.live}</span>}

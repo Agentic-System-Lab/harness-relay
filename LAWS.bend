@@ -15,6 +15,7 @@ import ./bend/role_guides.bend as RG
 import ./bend/install_lifecycle.bend as Inst
 import ./bend/wsl_setup.bend as Wsl
 import ./bend/custom_acp.bend as CustomAcp
+import ./bend/avatars.bend as Avatars
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -6029,3 +6030,59 @@ law project_progress_no_exec_never_active_phase:
   for pp: Bool
   for disc: Bool
   {Proj.is_progress_phase_active(Proj.project_progress_phase(False{}, pw, pp, disc)) == False{} : Bool}
+
+# --- Member character avatars & role costumes (bend/avatars.bend) -----------
+
+law member_avatars_enabled_by_default:
+  {Avatars.member_avatars_enabled(False{}, Avatars.SettingUnset{}) == True{} : Bool}
+
+law member_avatars_env_off_disables_when_unset:
+  {Avatars.member_avatars_enabled(True{}, Avatars.SettingUnset{}) == False{} : Bool}
+
+law member_avatars_saved_on_overrides_env_off:
+  for env_off: Bool
+  {Avatars.member_avatars_enabled(env_off, Avatars.SettingOn{}) == True{} : Bool}
+
+law member_avatars_saved_off_overrides_env:
+  for env_off: Bool
+  {Avatars.member_avatars_enabled(env_off, Avatars.SettingOff{}) == False{} : Bool}
+
+law disabled_member_avatars_hides_art:
+  {Avatars.member_avatar_shown(False{}) == False{} : Bool}
+
+law disabled_member_avatars_disables_profile_click:
+  for interactive: Bool
+  {Avatars.member_profile_clickable(False{}, interactive) == False{} : Bool}
+
+law enabled_interactive_member_profile_is_clickable:
+  {Avatars.member_profile_clickable(True{}, True{}) == True{} : Bool}
+
+law non_interactive_member_never_opens_profile:
+  for enabled: Bool
+  {Avatars.member_profile_clickable(enabled, False{}) == False{} : Bool}
+
+law reduced_motion_disables_modal_animation:
+  for enabled: Bool
+  {Avatars.modal_animation_active(enabled, True{}) == False{} : Bool}
+
+law disabled_avatars_disables_modal_animation:
+  for reduced_motion: Bool
+  {Avatars.modal_animation_active(False{}, reduced_motion) == False{} : Bool}
+
+law lead_always_wears_lead_outfit:
+  for has_match: Bool
+  for plain: Bool
+  {Avatars.resolved_outfit_class(True{}, has_match, plain) == Avatars.OutfitLead{} : Avatars.OutfitClass}
+
+law keyword_match_takes_matched_outfit:
+  for plain: Bool
+  {Avatars.resolved_outfit_class(False{}, True{}, plain) == Avatars.OutfitMatched{} : Avatars.OutfitClass}
+
+law plain_unmatched_member_uses_default_outfit:
+  {Avatars.resolved_outfit_class(False{}, False{}, True{}) == Avatars.OutfitDefault{} : Avatars.OutfitClass}
+
+law custom_unmatched_role_uses_fallback_outfit:
+  {Avatars.resolved_outfit_class(False{}, False{}, False{}) == Avatars.OutfitRoleFallback{} : Avatars.OutfitClass}
+
+law custom_acp_uses_acp_species:
+  {Avatars.species_for_provider(False{}) == Avatars.SpeciesCustomAcp{} : Avatars.SpeciesClass}

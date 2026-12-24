@@ -112,7 +112,8 @@ import {
   scheduleTrouble,
   type ScheduleDraft,
 } from '../schedule';
-import { providerColor, initials, leadLabel, modelSummary } from '../util';
+import { providerColor, leadLabel, modelSummary } from '../util';
+import { MemberAvatar, MemberIdentity, useMemberAvatars, useOpenMemberProfile } from './MemberAvatar';
 import { DiffView } from './ChangesCard';
 import { Composer } from './Composer';
 import { Deferred, lazyPart } from './Deferred';
@@ -456,10 +457,20 @@ function TeamStatus({
     <ul ref={row} className="team-status" aria-label={t.chat.teamStatus}>
       {states.map(({ agent, state, messageId }) => (
         <li key={agent.id} className={`member-state ${state}`} style={{ ['--accent' as string]: providerColor(agent.provider) }}>
-          <span className="avatar xs" aria-hidden>
-            {initials(agent.name)}
-          </span>
-          <b title={agent.name}>{agent.name}</b>
+          <MemberIdentity
+            target={{
+              provider: agent.provider,
+              name: agent.name,
+              role: agent.role,
+              isLead: agent.id === LEAD_SKILL_AGENT_ID,
+              modelSummary: modelSummary(agent, t) || undefined,
+            }}
+            at={false}
+            size="xs"
+            as="b"
+            className="member-state-identity"
+            title={agent.name}
+          />
           <span className="member-state-text">{t.chat.memberState[state]}</span>
           {/* Failed: Retry, once the rest of the team is done (9.3). */}
           {state === 'error' && messageId && !running && (
@@ -2092,15 +2103,29 @@ export function ChatView({
             {conv.agents.map((a) => {
               const mPerm = effectiveMemberPermission(conv.settings.permission, a.permission);
               const capped = mPerm !== conv.settings.permission;
+              const chipTitle = `${providerLabel(a.provider, providers)}${modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}${capped ? ` · ${t.permissions[mPerm].label}` : ''}\n${a.role}`;
               return (
                 <span
                   key={a.id}
                   className={`team-chip ${active.includes(a.id) ? 'speaking' : ''}`}
                   style={{ ['--accent' as string]: providerColor(a.provider) }}
-                  title={`${providerLabel(a.provider, providers)}${modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}${capped ? ` · ${t.permissions[mPerm].label}` : ''}\n${a.role}`}
+                  title={chipTitle}
                 >
-                  <span className="avatar sm">{initials(a.name)}</span>@{a.name}
-                  {capped && <span className="muted small"> · {t.permissions[mPerm].label}</span>}
+                  <MemberIdentity
+                    target={{
+                      provider: a.provider,
+                      name: a.name,
+                      role: a.role,
+                      modelSummary: modelSummary(a, t) || undefined,
+                      permissionLabel: capped ? t.permissions[mPerm].label : undefined,
+                      providers,
+                    }}
+                    size="sm"
+                    as="span"
+                    className="team-chip-identity"
+                    title={chipTitle}
+                    after={capped ? <span className="muted small"> · {t.permissions[mPerm].label}</span> : undefined}
+                  />
                 </span>
               );
             })}
@@ -2961,27 +2986,53 @@ function BranchFrom({
 
 function TeamIntro({ conv }: { conv: Conversation }) {
   const t = useT();
+  const avatarsEnabled = useMemberAvatars();
+  const openMemberProfile = useOpenMemberProfile();
   return (
     <div className="team-intro">
       <h2>{t.chat.teamReady}</h2>
       <p className="muted">{t.modes[conv.settings.mode].hint}</p>
       <div className="intro-grid">
-        {conv.agents.map((a, i) => (
-          <div key={a.id} className="intro-card" style={{ ['--accent' as string]: providerColor(a.provider) }}>
-            <div className="intro-head">
-              <span className="avatar">{initials(a.name)}</span>
-              <div>
-                <strong>@{a.name}</strong>
-                <div className="muted small">
-                  {providerLabel(a.provider)}
-                  {modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}
-                  {conv.settings.mode === 'relay' && i === 0 ? ` · ${t.chat.leader}` : ''}
+        {conv.agents.map((a, i) => {
+          const target = {
+            provider: a.provider,
+            name: a.name,
+            role: a.role,
+            modelSummary: modelSummary(a, t) || undefined,
+          };
+          return (
+            <div key={a.id} className="intro-card" style={{ ['--accent' as string]: providerColor(a.provider) }}>
+              <div className="intro-head">
+                {avatarsEnabled ? (
+                  <button
+                    type="button"
+                    className="msg-avatar-btn"
+                    aria-haspopup="dialog"
+                    aria-label={t.avatars.inspectMember(`@${a.name}`)}
+                    title={t.avatars.inspectMember(`@${a.name}`)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openMemberProfile(target);
+                    }}
+                  >
+                    <MemberAvatar provider={a.provider} name={a.name} role={a.role} size="md" />
+                  </button>
+                ) : (
+                  <MemberAvatar provider={a.provider} name={a.name} role={a.role} size="md" />
+                )}
+                <div className="intro-head-text">
+                  <MemberIdentity target={target} showAvatar={false} className="intro-name-identity" />
+                  <div className="muted small">
+                    {providerLabel(a.provider)}
+                    {modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}
+                    {conv.settings.mode === 'relay' && i === 0 ? ` · ${t.chat.leader}` : ''}
+                  </div>
                 </div>
               </div>
+              {a.role.trim() ? <RoleText text={a.role.trim()} lines={6} /> : <p className="intro-role">{t.chat.noRole}</p>}
             </div>
-            {a.role.trim() ? <RoleText text={a.role.trim()} lines={6} /> : <p className="intro-role">{t.chat.noRole}</p>}
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

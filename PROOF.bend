@@ -8116,3 +8116,86 @@ def Laws.project_progress_no_exec_never_active_phase(pw, pp, disc):
       {==}
     case False{} False{} False{}:
       {==}
+
+# --- Member character avatars & role costumes (bend/avatars.bend) -----------
+
+def Laws.member_avatars_enabled_by_default():
+  {==}
+
+def Laws.member_avatars_env_off_disables_when_unset():
+  {==}
+
+def Laws.member_avatars_saved_on_overrides_env_off(env_off):
+  match env_off:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.member_avatars_saved_off_overrides_env(env_off):
+  match env_off:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.disabled_member_avatars_hides_art():
+  {==}
+
+def Laws.disabled_member_avatars_disables_profile_click(interactive):
+  match interactive:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.enabled_interactive_member_profile_is_clickable():
+  {==}
+
+def Laws.non_interactive_member_never_opens_profile(enabled):
+  match enabled:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.reduced_motion_disables_modal_animation(enabled):
+  match enabled:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.disabled_avatars_disables_modal_animation(reduced_motion):
+  match reduced_motion:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.lead_always_wears_lead_outfit(has_match, plain):
+  match has_match plain:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.keyword_match_takes_matched_outfit(plain):
+  match plain:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.plain_unmatched_member_uses_default_outfit():
+  {==}
+
+def Laws.custom_unmatched_role_uses_fallback_outfit():
+  {==}
+
+def Laws.custom_acp_uses_acp_species():
+  {==}

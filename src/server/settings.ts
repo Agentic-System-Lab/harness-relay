@@ -1202,6 +1202,21 @@ export class SettingsStore {
     this.saveAppSetting('focus_reading', on ? 'on' : 'off');
   }
 
+  /**
+   * Show cartoon character avatars dressed for each member's role with a clickable role profile modal
+   * (`src/shared/avatar.ts`, `src/web/avatars.ts`). As Settings says, else as the environment does
+   * (`CONFIG.memberAvatars`, on unless `RELAY_MEMBER_AVATARS=off`). Purely visual: nothing an agent
+   * sees or does depends on it.
+   */
+  get memberAvatars(): boolean {
+    const v = this.appSetting('member_avatars');
+    return v === undefined ? CONFIG.memberAvatars : v !== 'off';
+  }
+
+  setMemberAvatars(on: boolean): void {
+    this.saveAppSetting('member_avatars', on ? 'on' : 'off');
+  }
+
   /** The team checks new chats and automations start with (validated by the caller); none: undefined. */
   get checksDefault(): CheckList | undefined {
     const list = parseJson(this.appSetting('checks_default') ?? 'null') as CheckList | null;
@@ -1762,6 +1777,7 @@ export class SettingsStore {
       agentsViewLink: this.agentsViewLinkValue,
       chatTitles: this.chatTitles,
       focusReading: this.focusReading,
+      memberAvatars: this.memberAvatars,
       ...(this.checksDefault ? { checksDefault: this.checksDefault } : {}),
       customAcp: this.customAcp.list(),
       providers: PROVIDERS.map((p) => {
