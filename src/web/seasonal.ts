@@ -65,13 +65,9 @@ export function lunarMonthDay(date: Date): LunarDate | null {
     if (!dayMatch) return null;
     const day = Number(dayMatch[1]);
 
-    // Standard ICU numeric output: "1".."12", leap month "6bis" (or "M06bis" in some engines).
-    const plainMonth = /^(\d+)$/.exec(rawMonth);
-    if (plainMonth) return { month: Number(plainMonth[1]), day, leap: false };
-    const prefixedMonth = /^M?0?(\d+)(bis)?$/i.exec(rawMonth);
-    if (prefixedMonth) return { month: Number(prefixedMonth[1]), day, leap: Boolean(prefixedMonth[2]) };
-    const leapSuffix = /^(\d+)\D+/.exec(rawMonth);
-    if (leapSuffix) return { month: Number(leapSuffix[1]), day, leap: true };
+    // Standard ICU numeric output: "1".."12", leap months "6bis" / "M06L" / "M06bis".
+    const monthMatch = /^M?0?(\d+)(\D.*)?$/i.exec(rawMonth);
+    if (monthMatch) return { month: Number(monthMatch[1]), day, leap: Boolean(monthMatch[2]) };
     return null;
   } catch {
     return null;
@@ -212,8 +208,8 @@ export function startSeasonal(initialLang: Lang = currentLang(), now: Date = new
   if (typeof document !== 'undefined') applySeasonal(document, active);
   if (typeof addEventListener === 'function') {
     addEventListener('storage', (e: StorageEvent) => {
-      if (e.key !== SEASONAL_KEY) return;
-      enabled = parseSeasonalEnabled(e.newValue);
+      if (e.key !== null && e.key !== SEASONAL_KEY) return;
+      enabled = e.key === null ? readSeasonalEnabled(browserStorage()) : parseSeasonalEnabled(e.newValue);
       active = enabled ? resolveSeasonalTheme(lang) : null;
       if (typeof document !== 'undefined') applySeasonal(document, active);
       notify();

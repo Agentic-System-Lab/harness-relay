@@ -706,6 +706,21 @@ test.describe('seasonal themes', () => {
     await expect(page.locator('.home-logo .seasonal-ornament')).toHaveCount(1);
     await expect(page.locator('.home-greeting')).toHaveText('中秋節快樂');
 
+    // .main must not trap fixed modals/drawers in its own stacking context, and reduced motion hides particles.
+    const stacking = await page.evaluate(() => ({
+      mainIsolation: getComputedStyle(document.querySelector('main.main')!).isolation,
+      sidebarHairlineZ: getComputedStyle(document.querySelector('.sidebar-top')!, '::before').zIndex,
+    }));
+    expect(stacking.mainIsolation).toBe('auto');
+    expect(Number(stacking.sidebarHairlineZ)).toBeLessThan(20);
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(page.locator('.seasonal-particles')).toBeHidden();
+    await expect(page.locator('.seasonal-glow')).toBeVisible();
+    await expect(page.locator('.home-logo .seasonal-ornament')).toBeVisible();
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect(page.locator('.seasonal-particles')).toBeVisible();
+
     // Narrow phone (320px) stays free of sideways scroll and keeps the sidebar off-canvas with seasonal active.
     await page.setViewportSize({ width: 320, height: 640 });
     const mobileMetrics = await page.evaluate(() => ({

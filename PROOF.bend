@@ -7829,10 +7829,91 @@ def Laws.seasonal_zh_never_shows_thanksgiving(enabled, solar, lunar, leap):
 def Laws.seasonal_zh_lny_beats_valentines():
   {==}
 
+def Laws.seasonal_zh_lantern_beats_valentines():
+  {==}
+
 def Laws.seasonal_en_valentines_on_lny_overlap():
   {==}
 
 def Laws.seasonal_leap_lny_never_lunar_festival(enabled, lang, solar):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      match lang:
+        case Feat.SeasonLangZhTw{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+        case Feat.SeasonLangEn{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+
+def Laws.seasonal_leap_lantern_never_lunar_festival(enabled, lang, solar):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      match lang:
+        case Feat.SeasonLangZhTw{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+        case Feat.SeasonLangEn{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+
+def Laws.seasonal_leap_dragon_boat_never_lunar_festival(enabled, lang, solar):
   match enabled:
     case False{}:
       {==}

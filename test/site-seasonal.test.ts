@@ -30,6 +30,7 @@ interface FakeNode {
   removeAttribute(k: string): void;
   appendChild(child: FakeNode): FakeNode;
   insertBefore(child: FakeNode, ref: FakeNode | null): FakeNode;
+  remove(): void;
   querySelector(selector: string): FakeNode | null;
 }
 
@@ -38,6 +39,7 @@ function makeFakeNode(tag: string): FakeNode {
   const attrs = new Map<string, string>();
   const children: FakeNode[] = [];
   const styleProps = new Map<string, string>();
+  let parent: FakeNode | null = null;
   const node: FakeNode = {
     tag,
     className: '',
@@ -58,18 +60,29 @@ function makeFakeNode(tag: string): FakeNode {
     removeAttribute: (k: string) => void attrs.delete(k),
     appendChild(child: FakeNode) {
       children.push(child);
+      (child as FakeNode & { _setParent?(p: FakeNode | null): void })._setParent?.(node);
       return child;
     },
     insertBefore(child: FakeNode, ref: FakeNode | null) {
       const idx = ref ? children.indexOf(ref) : -1;
       if (idx >= 0) children.splice(idx, 0, child);
       else children.unshift(child);
+      (child as FakeNode & { _setParent?(p: FakeNode | null): void })._setParent?.(node);
       return child;
+    },
+    remove() {
+      if (!parent) return;
+      const idx = parent.children.indexOf(node);
+      if (idx >= 0) parent.children.splice(idx, 1);
+      parent = null;
     },
     querySelector(selector: string) {
       const cls = selector.startsWith('.') ? selector.slice(1) : '';
       return children.find((c) => c.className.split(/\s+/).includes(cls) || c.attrs.get('class') === cls) ?? null;
     },
+  };
+  (node as FakeNode & { _setParent?(p: FakeNode | null): void })._setParent = (p) => {
+    parent = p;
   };
   return node;
 }
@@ -121,10 +134,23 @@ describe("the landing page's seasonal themes", () => {
     expect(enPage.hero.firstChild?.getAttribute('aria-hidden')).toBe('true');
     expect(enPage.brand.children.some((c) => c.getAttribute('class') === 'seasonal-brand-ornament')).toBe(true);
 
-    // Calling applySeasonalPage again does not duplicate layers.
+    // Calling applySeasonalPage again with the same theme does not duplicate layers.
     const countBefore = enPage.hero.children.length;
     applySeasonalPage(enPage.doc, 'christmas');
     expect(enPage.hero.children.length).toBe(countBefore);
+
+    // Switching themes replaces the layer and ornament cleanly; clearing removes both.
+    applySeasonalPage(enPage.doc, 'new-year');
+    expect(enPage.html.getAttribute('data-seasonal')).toBe('new-year');
+    expect(enPage.hero.firstChild?.getAttribute('data-seasonal-backdrop')).toBe('new-year');
+    expect(enPage.hero.children.length).toBe(countBefore);
+    expect(enPage.brand.children.length).toBe(1);
+    expect(enPage.brand.children[0]?.getAttribute('data-seasonal-ornament')).toBe('new-year');
+
+    applySeasonalPage(enPage.doc, null);
+    expect(enPage.html.getAttribute('data-seasonal')).toBeNull();
+    expect(enPage.hero.children.length).toBe(1);
+    expect(enPage.brand.children.length).toBe(0);
 
     // Mid-Autumn activates on zh-TW landing page, not on en landing page.
     const midAutumn = new Date(2026, 8, 25, 12);

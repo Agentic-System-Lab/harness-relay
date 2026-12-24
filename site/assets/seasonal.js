@@ -42,12 +42,8 @@ export function lunarMonthDay(date) {
     if (!dayMatch) return null;
     const day = Number(dayMatch[1]);
 
-    const plainMonth = /^(\d+)$/.exec(rawMonth);
-    if (plainMonth) return { month: Number(plainMonth[1]), day, leap: false };
-    const prefixedMonth = /^M?0?(\d+)(bis)?$/i.exec(rawMonth);
-    if (prefixedMonth) return { month: Number(prefixedMonth[1]), day, leap: Boolean(prefixedMonth[2]) };
-    const leapSuffix = /^(\d+)\D+/.exec(rawMonth);
-    if (leapSuffix) return { month: Number(leapSuffix[1]), day, leap: true };
+    const monthMatch = /^M?0?(\d+)(\D.*)?$/i.exec(rawMonth);
+    if (monthMatch) return { month: Number(monthMatch[1]), day, leap: Boolean(monthMatch[2]) };
     return null;
   } catch {
     return null;
@@ -334,53 +330,66 @@ function brandOrnamentSvg(doc, theme) {
 /** Applies the seasonal attribute, hero ambient layer, and header brand ornament to a landing page. */
 export function applySeasonalPage(doc, theme) {
   const root = doc.documentElement;
+  const hero = doc.querySelector?.('section.hero');
+  const headerBrand = doc.querySelector?.('.site-header .brand');
+  const existingLayer = hero?.querySelector?.('.seasonal-hero-layer');
+  const existingOrnament = headerBrand?.querySelector?.('.seasonal-brand-ornament');
+
   if (!theme) {
     root.removeAttribute('data-seasonal');
+    existingLayer?.remove?.();
+    existingOrnament?.remove?.();
     return;
   }
   root.setAttribute('data-seasonal', theme);
 
-  const hero = doc.querySelector?.('section.hero');
-  if (hero && !hero.querySelector?.('.seasonal-hero-layer')) {
-    const layer = doc.createElement('div');
-    layer.className = 'seasonal-hero-layer';
-    layer.setAttribute('aria-hidden', 'true');
-    layer.setAttribute('data-seasonal-backdrop', theme);
+  if (hero) {
+    if (existingLayer && existingLayer.getAttribute?.('data-seasonal-backdrop') !== theme) existingLayer.remove?.();
+    if (!hero.querySelector?.('.seasonal-hero-layer')) {
+      const layer = doc.createElement('div');
+      layer.className = 'seasonal-hero-layer';
+      layer.setAttribute('aria-hidden', 'true');
+      layer.setAttribute('data-seasonal-backdrop', theme);
 
-    const glow = doc.createElement('div');
-    glow.className = 'seasonal-hero-glow';
-    layer.appendChild(glow);
+      const glow = doc.createElement('div');
+      glow.className = 'seasonal-hero-glow';
+      layer.appendChild(glow);
 
-    if (theme === 'mid-autumn') {
-      const moon = doc.createElement('div');
-      moon.className = 'seasonal-hero-moon';
-      layer.appendChild(moon);
+      if (theme === 'mid-autumn') {
+        const moon = doc.createElement('div');
+        moon.className = 'seasonal-hero-moon';
+        layer.appendChild(moon);
+      }
+
+      const particles = doc.createElement('div');
+      particles.className = 'seasonal-hero-particles';
+      const rising = theme === 'lantern';
+      const twinkling = theme === 'new-year';
+      for (const p of PARTICLES) {
+        const el = doc.createElement('span');
+        el.className = `seasonal-hero-particle ${p.alt ? 'is-alt' : 'is-main'}${rising ? ' is-rising' : ''}${twinkling ? ' is-twinkling' : ''}`;
+        el.style.left = `${p.x}%`;
+        el.style.width = `${p.size}px`;
+        el.style.height = `${p.size}px`;
+        el.style.setProperty('--dur', `${p.dur}s`);
+        el.style.setProperty('--delay', `${p.delay}s`);
+        el.style.setProperty('--drift', `${p.drift}px`);
+        el.style.setProperty('--spin', `${p.spin}deg`);
+        el.appendChild(particleSvg(doc, theme, p.alt));
+        particles.appendChild(el);
+      }
+      layer.appendChild(particles);
+      hero.insertBefore(layer, hero.firstChild);
     }
-
-    const particles = doc.createElement('div');
-    particles.className = 'seasonal-hero-particles';
-    const rising = theme === 'lantern';
-    const twinkling = theme === 'new-year';
-    for (const p of PARTICLES) {
-      const el = doc.createElement('span');
-      el.className = `seasonal-hero-particle ${p.alt ? 'is-alt' : 'is-main'}${rising ? ' is-rising' : ''}${twinkling ? ' is-twinkling' : ''}`;
-      el.style.left = `${p.x}%`;
-      el.style.width = `${p.size}px`;
-      el.style.height = `${p.size}px`;
-      el.style.setProperty('--dur', `${p.dur}s`);
-      el.style.setProperty('--delay', `${p.delay}s`);
-      el.style.setProperty('--drift', `${p.drift}px`);
-      el.style.setProperty('--spin', `${p.spin}deg`);
-      el.appendChild(particleSvg(doc, theme, p.alt));
-      particles.appendChild(el);
-    }
-    layer.appendChild(particles);
-    hero.insertBefore(layer, hero.firstChild);
   }
 
-  const headerBrand = doc.querySelector?.('.site-header .brand');
-  if (headerBrand && !headerBrand.querySelector?.('.seasonal-brand-ornament')) {
-    headerBrand.appendChild(brandOrnamentSvg(doc, theme));
+  if (headerBrand) {
+    if (existingOrnament && existingOrnament.getAttribute?.('data-seasonal-ornament') !== theme) existingOrnament.remove?.();
+    if (!headerBrand.querySelector?.('.seasonal-brand-ornament')) {
+      const ornament = brandOrnamentSvg(doc, theme);
+      ornament.setAttribute('data-seasonal-ornament', theme);
+      headerBrand.appendChild(ornament);
+    }
   }
 }
 

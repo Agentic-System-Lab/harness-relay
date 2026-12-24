@@ -254,7 +254,9 @@
 
 /* ---------- Stacking context & subtle top festive hairline ---------- */
 
-:root[data-seasonal] .main,
+/* Only .signin sets its own opaque background: var(--bg) and has no fixed child modals/drawers.
+   Leave .main without isolation: isolate so non-portalled position: fixed modals/drawers inside
+   .main keep participating in the root stacking context above .sidebar-top::before and strips. */
 :root[data-seasonal] .signin {
   position: relative;
   isolation: isolate;
@@ -273,7 +275,7 @@
   right: 0;
   height: 2px;
   pointer-events: none;
-  z-index: 30;
+  z-index: 2;
   background: linear-gradient(90deg, transparent 0%, var(--seasonal-accent) 25%, var(--seasonal-accent-2) 75%, transparent 100%);
   opacity: 0.55;
 }

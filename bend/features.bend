@@ -1163,19 +1163,6 @@ def resolve_zh_lunar(lunar: LunarWindow, lunar_leap: Bool, solar: SolarWindow) -
     case LunarNone{}:
       resolve_zh_solar_fallback(solar)
 
-def resolve_en_solar(solar: SolarWindow) -> SeasonalTheme:
-  match solar:
-    case SolarThanksgiving{}:
-      SeasonThanksgiving{}
-    case SolarHalloweenEarly{}:
-      SeasonHalloween{}
-    case SolarHalloweenLate{}:
-      SeasonHalloween{}
-    case SolarValentines{}:
-      SeasonValentines{}
-    case _:
-      SeasonNone{}
-
 def resolve_seasonal(
   enabled: Bool,
   lang: SeasonalLang,

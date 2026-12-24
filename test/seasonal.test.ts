@@ -102,12 +102,18 @@ describe('seasonal calendar resolution', () => {
     expect(resolveSeasonalTheme('zh-TW', day(2026, 9, 27))).toBeNull();
     expect(resolveSeasonalTheme('en', day(2026, 9, 25))).toBeNull();
 
-    // 2025 had a leap 6th month (starts Jul 25); leap months never trigger regular lunar festivals.
+    // 2025 had a leap 6th month (starts Jul 25); 2028 has a leap 5th month (5bis/5 = Jun 27).
+    // Leap months never trigger regular lunar festivals.
     const leap = lunarMonthDay(day(2025, 7, 25));
     expect(leap).toEqual({ month: 6, day: 1, leap: true });
-    // 2024: LNY 1/5 overlaps Feb 14 — zh-TW prioritizes Lunar New Year, en shows Valentine's Day.
+    expect(lunarMonthDay(day(2028, 6, 27))).toEqual({ month: 5, day: 5, leap: true });
+    expect(resolveSeasonalTheme('zh-TW', day(2028, 6, 27))).toBeNull();
+    // 2024: LNY 1/5 overlaps Feb 14; 2014: Lantern 1/15 overlaps Feb 14.
+    // zh-TW prioritizes lunar festivals, en shows Valentine's Day.
     expect(resolveSeasonalTheme('zh-TW', day(2024, 2, 14))).toBe('lunar-new-year');
     expect(resolveSeasonalTheme('en', day(2024, 2, 14))).toBe('valentines');
+    expect(resolveSeasonalTheme('zh-TW', day(2014, 2, 14))).toBe('lantern');
+    expect(resolveSeasonalTheme('en', day(2014, 2, 14))).toBe('valentines');
   });
 
   it('resolves Halloween windows per language and Thanksgiving only in English (including Dec 1 rollover)', () => {
@@ -213,13 +219,61 @@ describe('seasonal preference storage and runtime state', () => {
     expect(activeSeasonalTheme()).toBeNull();
     expect(html.has('data-seasonal')).toBe(false);
 
-    // Another tab turns it back on
+    // Another tab turns it back on, or clears localStorage (e.key === null) restoring default ON.
     otherTab!({ key: 'unrelated', newValue: 'on' });
     expect(isSeasonalEnabled()).toBe(false);
     otherTab!({ key: SEASONAL_KEY, newValue: 'on' });
     expect(isSeasonalEnabled()).toBe(true);
     expect(activeSeasonalTheme()).toBe('mid-autumn');
     expect(html.get('data-seasonal')).toBe('mid-autumn');
+
+    setSeasonalEnabled(false, midAutumn);
+    storage.data.clear();
+    otherTab!({ key: null, newValue: null });
+    expect(isSeasonalEnabled()).toBe(true);
+    expect(activeSeasonalTheme()).toBe('mid-autumn');
+  });
+
+  it('refreshes across local midnight and when the tab returns to foreground', () => {
+    vi.useFakeTimers();
+    const beforeXmas = new Date(2026, 11, 19, 23, 59, 55, 0);
+    vi.setSystemTime(beforeXmas);
+
+    const html = new Map<string, string>();
+    let visibilityState = 'hidden';
+    let onVis: (() => void) | undefined;
+    const doc = {
+      documentElement: {
+        setAttribute: (k: string, v: string) => void html.set(k, v),
+        removeAttribute: (k: string) => void html.delete(k),
+      },
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: (type: string, fn: () => void) => {
+        if (type === 'visibilitychange') onVis = fn;
+      },
+    };
+    const storage = memoryStorage();
+    vi.stubGlobal('document', doc);
+    vi.stubGlobal('localStorage', storage);
+    vi.stubGlobal('addEventListener', () => {});
+
+    startSeasonal('en', beforeXmas);
+    expect(activeSeasonalTheme()).toBeNull();
+    expect(html.has('data-seasonal')).toBe(false);
+
+    // Crossing midnight into Dec 20 triggers the scheduled midnight refresh.
+    vi.advanceTimersByTime(8_000);
+    expect(activeSeasonalTheme()).toBe('christmas');
+    expect(html.get('data-seasonal')).toBe('christmas');
+
+    // Moving past Dec 26 while tab is backgrounded, then returning to visible refreshes immediately.
+    vi.setSystemTime(new Date(2026, 11, 27, 10, 0, 0, 0));
+    visibilityState = 'visible';
+    onVis!();
+    expect(activeSeasonalTheme()).toBeNull();
+    expect(html.has('data-seasonal')).toBe(false);
   });
 });
 
