@@ -5886,6 +5886,71 @@ law telemetry_default_config_disabled:
   for isolated: Bool
   {Sec.telemetry_config_disabled(False{}, isolated) == True{} : Bool}
 
+# --- Seasonal appearance themes ---
+
+law seasonal_default_enabled_when_unset:
+  {Feat.parse_seasonal_enabled(Feat.SeasonValUnset{}) == True{} : Bool}
+
+law seasonal_disabled_when_off:
+  {Feat.parse_seasonal_enabled(Feat.SeasonValOff{}) == False{} : Bool}
+
+law seasonal_enabled_on_unknown_value:
+  {Feat.parse_seasonal_enabled(Feat.SeasonValOther{}) == True{} : Bool}
+
+law seasonal_disabled_always_none:
+  for lang: Feat.SeasonalLang
+  for solar: Feat.SolarWindow
+  for lunar: Feat.LunarWindow
+  for leap: Bool
+  {Feat.resolve_seasonal(False{}, lang, solar, lunar, leap) == Feat.SeasonNone{} : Feat.SeasonalTheme}
+
+law seasonal_en_never_shows_lunar_festival:
+  for enabled: Bool
+  for solar: Feat.SolarWindow
+  for lunar: Feat.LunarWindow
+  for leap: Bool
+  {Feat.is_lunar_festival(Feat.resolve_seasonal(enabled, Feat.SeasonLangEn{}, solar, lunar, leap)) == False{} : Bool}
+
+law seasonal_zh_never_shows_thanksgiving:
+  for enabled: Bool
+  for solar: Feat.SolarWindow
+  for lunar: Feat.LunarWindow
+  for leap: Bool
+  {Feat.is_thanksgiving_theme(Feat.resolve_seasonal(enabled, Feat.SeasonLangZhTw{}, solar, lunar, leap)) == False{} : Bool}
+
+law seasonal_zh_lny_beats_valentines:
+  {Feat.resolve_seasonal(True{}, Feat.SeasonLangZhTw{}, Feat.SolarValentines{}, Feat.LunarNewYearDays{}, False{}) == Feat.SeasonLunarNewYear{} : Feat.SeasonalTheme}
+
+law seasonal_zh_lantern_beats_valentines:
+  {Feat.resolve_seasonal(True{}, Feat.SeasonLangZhTw{}, Feat.SolarValentines{}, Feat.LunarLantern{}, False{}) == Feat.SeasonLantern{} : Feat.SeasonalTheme}
+
+law seasonal_en_valentines_on_lny_overlap:
+  {Feat.resolve_seasonal(True{}, Feat.SeasonLangEn{}, Feat.SolarValentines{}, Feat.LunarNewYearDays{}, False{}) == Feat.SeasonValentines{} : Feat.SeasonalTheme}
+
+law seasonal_leap_lny_never_lunar_festival:
+  for enabled: Bool
+  for lang: Feat.SeasonalLang
+  for solar: Feat.SolarWindow
+  {Feat.is_lunar_festival(Feat.resolve_seasonal(enabled, lang, solar, Feat.LunarNewYearDays{}, True{})) == False{} : Bool}
+
+law seasonal_leap_lantern_never_lunar_festival:
+  for enabled: Bool
+  for lang: Feat.SeasonalLang
+  for solar: Feat.SolarWindow
+  {Feat.is_lunar_festival(Feat.resolve_seasonal(enabled, lang, solar, Feat.LunarLantern{}, True{})) == False{} : Bool}
+
+law seasonal_leap_dragon_boat_never_lunar_festival:
+  for enabled: Bool
+  for lang: Feat.SeasonalLang
+  for solar: Feat.SolarWindow
+  {Feat.is_lunar_festival(Feat.resolve_seasonal(enabled, lang, solar, Feat.LunarDragonBoat{}, True{})) == False{} : Bool}
+
+law seasonal_leap_mid_autumn_never_lunar_festival:
+  for enabled: Bool
+  for lang: Feat.SeasonalLang
+  for solar: Feat.SolarWindow
+  {Feat.is_lunar_festival(Feat.resolve_seasonal(enabled, lang, solar, Feat.LunarMidAutumn{}, True{})) == False{} : Bool}
+
 # --- Project hierarchical progress invariants ---
 
 law project_progress_discovery_never_done:

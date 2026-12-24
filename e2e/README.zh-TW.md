@@ -100,7 +100,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [語音輸入的安裝](#語音輸入的安裝) | [`voice.spec.ts`](specs/voice.spec.ts) | 5 | [使用者說明 → 語音輸入](../docs/user-guide.zh-TW.md#語音輸入)、[架構 → 語音輸入](../docs/architecture.zh-TW.md#語音輸入) |
 | [整理會議筆記](#整理會議筆記) | [`meetings.spec.ts`](specs/meetings.spec.ts) | 4 | [使用者說明 → 會議筆記](../docs/user-guide.zh-TW.md#會議筆記)、[架構 → 會議筆記](../docs/architecture.zh-TW.md#會議筆記) |
 | [回報問題](#回報問題) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [使用者說明 → 回報問題](../docs/user-guide.zh-TW.md#回報問題)、[架構 → 回報問題](../docs/architecture.zh-TW.md#回報問題) |
-| [使用導覽與主題](#使用導覽與主題) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 13 | [使用者說明 → 介面語言與使用導覽](../docs/user-guide.zh-TW.md#介面語言與使用導覽) |
+| [使用導覽與主題](#使用導覽與主題) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 14 | [使用者說明 → 介面語言與使用導覽](../docs/user-guide.zh-TW.md#介面語言與使用導覽) |
 | [通知與提示音](#通知與提示音) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 7 | [使用者說明 → 通知與提示音](../docs/user-guide.zh-TW.md#通知與提示音)、[通知收件匣](../docs/user-guide.zh-TW.md#通知收件匣)、[架構 → 通知](../docs/architecture.zh-TW.md#通知) |
 | [環境變數設定的上限](#環境變數設定的上限) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [開發者說明 → 環境變數](../docs/developer-guide.zh-TW.md#環境變數) |
 | [語言](#語言) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [架構 → 語言](../docs/architecture.zh-TW.md#語言) |
@@ -1096,6 +1096,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 圖佔用主題上方的空間，空間太小時就不顯示 | 在 1280×440 下，卡片被裁成螢幕的高度，圖縮到比最大尺寸（216px）小，放在卡片標題列與主題標題之間，內容不捲動；在 1280×320 下圖會隱藏；在 390×844 下，手機的面板會替它留空間，放在**全部主題**與標題之間，主題的內容不捲動。 |
 | 在設定中選的深色或淺色會套用到頁面，重新載入後保留，且優先於系統 | 深色會設定 `data-theme`、背景與 `theme-color` meta，重新載入後仍在；系統是深色時，淺色仍維持淺色。 |
 | 跟隨系統時會跟著系統的淺色或深色模式 | **跟隨系統**會移除 `data-theme`，頁面在開著時與重新載入後都跟著模擬的淺色或深色模式。 |
+| 節慶外觀在節日預設開啟、依介面語言切換、於首頁與工作區呈現，且可在設定 → 外觀關閉 | 時鐘設為 2026 年中秋節（9/25）時英文維持中性；切換至繁體中文立即啟用 `data-seasonal="mid-autumn"`、側邊欄與首頁標誌點綴、背景粒子與問候語；取消勾選**開啟節慶外觀**後清除所有節慶元素且重新載入後維持關閉。 |
 
 ## 通知與提示音
 

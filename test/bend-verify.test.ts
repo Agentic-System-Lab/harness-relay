@@ -62,6 +62,7 @@ import {
   unlistedFamily,
 } from '../src/server/roleGuides';
 import { showsEndpointContextWarning } from '../src/web/backends';
+import { parseSeasonalEnabled, resolveSeasonalTheme, type SeasonalThemeId } from '../src/web/seasonal';
 import { briefSaveAction } from '../src/web/briefFormat';
 import { briefSynthesisCommitAllowed, briefSynthesisStartAction, tracksDiscoveryLead } from '../src/server/projectDiscovery';
 import { runProtectedPaths, runners } from '../src/server/agents/index';
@@ -8176,6 +8177,75 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           }
         )?.openTelemetry === false,
       ).toBe(isolatedDisabled);
+    }
+  });
+
+  it('cross-checks seasonal appearance preference parsing, language scoping, and overlap precedence against features.bend', async () => {
+    const feat = await load('features');
+    const storageCases = [
+      { raw: null, tag: 'SeasonValUnset' },
+      { raw: 'on', tag: 'SeasonValOn' },
+      { raw: 'off', tag: 'SeasonValOff' },
+      { raw: 'unexpected', tag: 'SeasonValOther' },
+    ] as const;
+    for (const c of storageCases) {
+      const bendVal = Boolean(feat.parse_seasonal_enabled!({ $: c.tag }));
+      expect(parseSeasonalEnabled(c.raw), c.tag).toBe(bendVal);
+    }
+
+    const themeTagToId: Record<string, SeasonalThemeId | null> = {
+      SeasonNone: null,
+      SeasonNewYear: 'new-year',
+      SeasonLunarNewYear: 'lunar-new-year',
+      SeasonValentines: 'valentines',
+      SeasonLantern: 'lantern',
+      SeasonDragonBoat: 'dragon-boat',
+      SeasonMidAutumn: 'mid-autumn',
+      SeasonHalloween: 'halloween',
+      SeasonThanksgiving: 'thanksgiving',
+      SeasonChristmas: 'christmas',
+    };
+
+    const dateCases = [
+      { label: 'ordinary day', date: new Date(2026, 3, 15, 12), solar: 'SolarNone', lunar: 'LunarNone', leap: false },
+      { label: 'new year', date: new Date(2027, 0, 1, 12), solar: 'SolarNewYear', lunar: 'LunarNone', leap: false },
+      { label: 'christmas', date: new Date(2026, 11, 24, 12), solar: 'SolarChristmas', lunar: 'LunarNone', leap: false },
+      { label: 'valentines', date: new Date(2026, 1, 14, 12), solar: 'SolarValentines', lunar: 'LunarNone', leap: false },
+      { label: 'lny eve 29-day', date: new Date(2026, 1, 16, 12), solar: 'SolarNone', lunar: 'LunarEve', leap: false },
+      {
+        label: 'lny 2024 overlap valentines',
+        date: new Date(2024, 1, 14, 12),
+        solar: 'SolarValentines',
+        lunar: 'LunarNewYearDays',
+        leap: false,
+      },
+      {
+        label: 'lantern 2014 overlap valentines',
+        date: new Date(2014, 1, 14, 12),
+        solar: 'SolarValentines',
+        lunar: 'LunarLantern',
+        leap: false,
+      },
+      { label: 'lantern', date: new Date(2026, 2, 3, 12), solar: 'SolarNone', lunar: 'LunarLantern', leap: false },
+      { label: 'dragon boat', date: new Date(2026, 5, 19, 12), solar: 'SolarNone', lunar: 'LunarDragonBoat', leap: false },
+      { label: 'leap dragon boat 2028', date: new Date(2028, 5, 27, 12), solar: 'SolarNone', lunar: 'LunarDragonBoat', leap: true },
+      { label: 'mid-autumn', date: new Date(2026, 8, 25, 12), solar: 'SolarNone', lunar: 'LunarMidAutumn', leap: false },
+      { label: 'halloween early', date: new Date(2026, 9, 26, 12), solar: 'SolarHalloweenEarly', lunar: 'LunarNone', leap: false },
+      { label: 'halloween late', date: new Date(2026, 9, 31, 12), solar: 'SolarHalloweenLate', lunar: 'LunarNone', leap: false },
+      { label: 'thanksgiving dec 1', date: new Date(2024, 11, 1, 12), solar: 'SolarThanksgiving', lunar: 'LunarNone', leap: false },
+    ] as const;
+
+    for (const lang of [
+      { ts: 'zh-TW' as const, tag: 'SeasonLangZhTw' },
+      { ts: 'en' as const, tag: 'SeasonLangEn' },
+    ]) {
+      for (const enabled of [false, true]) {
+        for (const c of dateCases) {
+          const bendTheme = feat.resolve_seasonal!(enabled, { $: lang.tag }, { $: c.solar }, { $: c.lunar }, c.leap) as { $: string };
+          const tsTheme = enabled ? resolveSeasonalTheme(lang.ts, c.date) : null;
+          expect(tsTheme, `${lang.ts} enabled=${enabled} ${c.label}`).toBe(themeTagToId[bendTheme.$]);
+        }
+      }
     }
   });
 

@@ -100,7 +100,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [Voice input's install](#voice-inputs-install) | [`voice.spec.ts`](specs/voice.spec.ts) | 5 | [User guide → Voice input](../docs/user-guide.md#voice-input), [Architecture → Voice input](../docs/architecture.md#voice-input) |
 | [Meeting notes' summary](#meeting-notes-summary) | [`meetings.spec.ts`](specs/meetings.spec.ts) | 4 | [User guide → Meeting notes](../docs/user-guide.md#meeting-notes), [Architecture → Meeting notes](../docs/architecture.md#meeting-notes) |
 | [Reporting a problem](#reporting-a-problem) | [`report.spec.ts`](specs/report.spec.ts) | 9 | [User guide → Reporting a problem](../docs/user-guide.md#reporting-a-problem), [Architecture → Reporting a problem](../docs/architecture.md#reporting-a-problem) |
-| [The guided tour and the theme](#the-guided-tour-and-the-theme) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 13 | [User guide → Language and the guided tour](../docs/user-guide.md#language-and-the-guided-tour) |
+| [The guided tour and the theme](#the-guided-tour-and-the-theme) | [`appearance.spec.ts`](specs/appearance.spec.ts) | 14 | [User guide → Language and the guided tour](../docs/user-guide.md#language-and-the-guided-tour) |
 | [Notifications and sound](#notifications-and-sound) | [`notifications.spec.ts`](specs/notifications.spec.ts) | 7 | [User guide → Notifications and sound](../docs/user-guide.md#notifications-and-sound), [Notification inbox](../docs/user-guide.md#notification-inbox), [Architecture → Notifications](../docs/architecture.md#notifications) |
 | [Limits the environment sets](#limits-the-environment-sets) | [`limits.spec.ts`](specs/limits.spec.ts) | 6 | [Developer guide → Environment variables](../docs/developer-guide.md#environment-variables) |
 | [Languages](#languages) | [`i18n.spec.ts`](specs/i18n.spec.ts) | 7 | [Architecture → Languages](../docs/architecture.md#languages) |
@@ -1094,6 +1094,7 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | A picture takes the room above its topic, and is left out where that is too little | At 1280×440 the card is cut to the screen and the picture shrinks below its largest size (216px), between the card's head and the title, the text not scrolling; at 1280×320 it is hidden; at 390×844 the phone's sheet makes room for it, between **All topics** and the title, and the topic's text does not scroll. |
 | Dark or light chosen in Settings is set on the page, kept after a reload, and wins over the system | Dark sets `data-theme`, the background and the `theme-color` metas, and survives a reload; Light stays light with the system dark. |
 | Following the system follows its light or dark mode | **Follow system** removes `data-theme`, and the page follows the emulated light or dark mode, open and after a reload. |
+| Seasonal themes are on by default on holiday dates, follow interface language, render in home and chat, and can be turned off in Settings → Appearance | With the clock on Mid-Autumn 2026 (Sep 25), English stays neutral; switching to 繁體中文 activates `data-seasonal="mid-autumn"`, sidebar/home logo ornaments, hero/subtle backdrops, quiet greeting and status line; unchecking **Enable seasonal appearance** clears all seasonal elements and persists across reload. |
 
 ## Notifications and sound
 

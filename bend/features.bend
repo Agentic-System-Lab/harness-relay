@@ -1055,5 +1055,159 @@ def delimited_copy_allowed(
                     case False{}:
                       whole
 
+# Seasonal appearance themes (`src/web/seasonal.ts`, `site/assets/seasonal.js`):
+# preference parsing (default ON), language scoping, leap-month exclusion, and overlap precedence.
+type SeasonalLang is Data:
+  SeasonLangZhTw{}
+  SeasonLangEn{}
+
+type SeasonalStorageVal is Data:
+  SeasonValUnset{}
+  SeasonValOn{}
+  SeasonValOff{}
+  SeasonValOther{}
+
+type SolarWindow is Data:
+  SolarNone{}
+  SolarNewYear{}
+  SolarChristmas{}
+  SolarValentines{}
+  SolarHalloweenEarly{}
+  SolarHalloweenLate{}
+  SolarThanksgiving{}
+
+type LunarWindow is Data:
+  LunarNone{}
+  LunarEve{}
+  LunarNewYearDays{}
+  LunarLantern{}
+  LunarDragonBoat{}
+  LunarMidAutumn{}
+
+type SeasonalTheme is Data:
+  SeasonNone{}
+  SeasonNewYear{}
+  SeasonLunarNewYear{}
+  SeasonValentines{}
+  SeasonLantern{}
+  SeasonDragonBoat{}
+  SeasonMidAutumn{}
+  SeasonHalloween{}
+  SeasonThanksgiving{}
+  SeasonChristmas{}
+
+def parse_seasonal_enabled(raw: SeasonalStorageVal) -> Bool:
+  match raw:
+    case SeasonValOff{}:
+      False{}
+    case _:
+      True{}
+
+def is_lunar_festival(t: SeasonalTheme) -> Bool:
+  match t:
+    case SeasonLunarNewYear{}:
+      True{}
+    case SeasonLantern{}:
+      True{}
+    case SeasonDragonBoat{}:
+      True{}
+    case SeasonMidAutumn{}:
+      True{}
+    case _:
+      False{}
+
+def is_thanksgiving_theme(t: SeasonalTheme) -> Bool:
+  match t:
+    case SeasonThanksgiving{}:
+      True{}
+    case _:
+      False{}
+
+def resolve_zh_solar_fallback(solar: SolarWindow) -> SeasonalTheme:
+  match solar:
+    case SolarValentines{}:
+      SeasonValentines{}
+    case SolarHalloweenLate{}:
+      SeasonHalloween{}
+    case _:
+      SeasonNone{}
+
+def resolve_zh_lunar(lunar: LunarWindow, lunar_leap: Bool, solar: SolarWindow) -> SeasonalTheme:
+  match lunar:
+    case LunarEve{}:
+      SeasonLunarNewYear{}
+    case LunarNewYearDays{}:
+      match lunar_leap:
+        case False{}:
+          SeasonLunarNewYear{}
+        case True{}:
+          resolve_zh_solar_fallback(solar)
+    case LunarLantern{}:
+      match lunar_leap:
+        case False{}:
+          SeasonLantern{}
+        case True{}:
+          resolve_zh_solar_fallback(solar)
+    case LunarDragonBoat{}:
+      match lunar_leap:
+        case False{}:
+          SeasonDragonBoat{}
+        case True{}:
+          resolve_zh_solar_fallback(solar)
+    case LunarMidAutumn{}:
+      match lunar_leap:
+        case False{}:
+          SeasonMidAutumn{}
+        case True{}:
+          resolve_zh_solar_fallback(solar)
+    case LunarNone{}:
+      resolve_zh_solar_fallback(solar)
+
+def resolve_seasonal(
+  enabled: Bool,
+  lang: SeasonalLang,
+  solar: SolarWindow,
+  lunar: LunarWindow,
+  lunar_leap: Bool
+) -> SeasonalTheme:
+  match enabled:
+    case False{}:
+      SeasonNone{}
+    case True{}:
+      match lang:
+        case SeasonLangZhTw{}:
+          match solar:
+            case SolarNewYear{}:
+              SeasonNewYear{}
+            case SolarChristmas{}:
+              SeasonChristmas{}
+            case SolarValentines{}:
+              resolve_zh_lunar(lunar, lunar_leap, SolarValentines{})
+            case SolarHalloweenEarly{}:
+              resolve_zh_lunar(lunar, lunar_leap, SolarHalloweenEarly{})
+            case SolarHalloweenLate{}:
+              resolve_zh_lunar(lunar, lunar_leap, SolarHalloweenLate{})
+            case SolarThanksgiving{}:
+              resolve_zh_lunar(lunar, lunar_leap, SolarThanksgiving{})
+            case SolarNone{}:
+              resolve_zh_lunar(lunar, lunar_leap, SolarNone{})
+        case SeasonLangEn{}:
+          match solar:
+            case SolarNewYear{}:
+              SeasonNewYear{}
+            case SolarChristmas{}:
+              SeasonChristmas{}
+            case SolarThanksgiving{}:
+              SeasonThanksgiving{}
+            case SolarHalloweenEarly{}:
+              SeasonHalloween{}
+            case SolarHalloweenLate{}:
+              SeasonHalloween{}
+            case SolarValentines{}:
+              SeasonValentines{}
+            case SolarNone{}:
+              SeasonNone{}
+
+
 
 
