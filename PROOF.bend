@@ -7655,6 +7655,365 @@ def Laws.telemetry_default_config_disabled(isolated):
     case False{}:
       {==}
 
+def Laws.seasonal_default_enabled_when_unset():
+  {==}
+
+def Laws.seasonal_disabled_when_off():
+  {==}
+
+def Laws.seasonal_enabled_on_unknown_value():
+  {==}
+
+def Laws.seasonal_disabled_always_none(lang, solar, lunar, leap):
+  {==}
+
+def Laws.seasonal_en_never_shows_lunar_festival(enabled, solar, lunar, leap):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      match solar:
+        case Feat.SolarNone{}:
+          {==}
+        case Feat.SolarNewYear{}:
+          {==}
+        case Feat.SolarChristmas{}:
+          {==}
+        case Feat.SolarValentines{}:
+          {==}
+        case Feat.SolarHalloweenEarly{}:
+          {==}
+        case Feat.SolarHalloweenLate{}:
+          {==}
+        case Feat.SolarThanksgiving{}:
+          {==}
+
+def Laws.seasonal_zh_never_shows_thanksgiving(enabled, solar, lunar, leap):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      match solar:
+        case Feat.SolarNewYear{}:
+          {==}
+        case Feat.SolarChristmas{}:
+          {==}
+        case Feat.SolarNone{}:
+          match lunar:
+            case Feat.LunarEve{}:
+              {==}
+            case Feat.LunarNone{}:
+              {==}
+            case Feat.LunarNewYearDays{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarLantern{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarDragonBoat{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarMidAutumn{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+        case Feat.SolarValentines{}:
+          match lunar:
+            case Feat.LunarEve{}:
+              {==}
+            case Feat.LunarNone{}:
+              {==}
+            case Feat.LunarNewYearDays{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarLantern{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarDragonBoat{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarMidAutumn{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+        case Feat.SolarHalloweenEarly{}:
+          match lunar:
+            case Feat.LunarEve{}:
+              {==}
+            case Feat.LunarNone{}:
+              {==}
+            case Feat.LunarNewYearDays{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarLantern{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarDragonBoat{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarMidAutumn{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+        case Feat.SolarHalloweenLate{}:
+          match lunar:
+            case Feat.LunarEve{}:
+              {==}
+            case Feat.LunarNone{}:
+              {==}
+            case Feat.LunarNewYearDays{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarLantern{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarDragonBoat{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarMidAutumn{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+        case Feat.SolarThanksgiving{}:
+          match lunar:
+            case Feat.LunarEve{}:
+              {==}
+            case Feat.LunarNone{}:
+              {==}
+            case Feat.LunarNewYearDays{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarLantern{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarDragonBoat{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+            case Feat.LunarMidAutumn{}:
+              match leap:
+                case False{}:
+                  {==}
+                case True{}:
+                  {==}
+
+def Laws.seasonal_zh_lny_beats_valentines():
+  {==}
+
+def Laws.seasonal_zh_lantern_beats_valentines():
+  {==}
+
+def Laws.seasonal_en_valentines_on_lny_overlap():
+  {==}
+
+def Laws.seasonal_leap_lny_never_lunar_festival(enabled, lang, solar):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      match lang:
+        case Feat.SeasonLangZhTw{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+        case Feat.SeasonLangEn{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+
+def Laws.seasonal_leap_lantern_never_lunar_festival(enabled, lang, solar):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      match lang:
+        case Feat.SeasonLangZhTw{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+        case Feat.SeasonLangEn{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+
+def Laws.seasonal_leap_dragon_boat_never_lunar_festival(enabled, lang, solar):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      match lang:
+        case Feat.SeasonLangZhTw{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+        case Feat.SeasonLangEn{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+
+def Laws.seasonal_leap_mid_autumn_never_lunar_festival(enabled, lang, solar):
+  match enabled:
+    case False{}:
+      {==}
+    case True{}:
+      match lang:
+        case Feat.SeasonLangZhTw{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+        case Feat.SeasonLangEn{}:
+          match solar:
+            case Feat.SolarNewYear{}:
+              {==}
+            case Feat.SolarChristmas{}:
+              {==}
+            case Feat.SolarNone{}:
+              {==}
+            case Feat.SolarValentines{}:
+              {==}
+            case Feat.SolarHalloweenEarly{}:
+              {==}
+            case Feat.SolarHalloweenLate{}:
+              {==}
+            case Feat.SolarThanksgiving{}:
+              {==}
+
 # --- Project hierarchical progress invariants ---
 
 def Laws.project_progress_discovery_never_done(h, st, f, u):

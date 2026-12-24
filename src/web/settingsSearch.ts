@@ -517,6 +517,36 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
   card('language', s.language, s.languageHint, 'language');
   card('theme', s.appearance, s.appearanceHint, 'theme');
   entries.push({
+    id: 'theme#seasonal',
+    section: 'theme',
+    anchor: 'settings-theme-seasonal',
+    title: s.seasonal.title,
+    description: s.seasonal.hint,
+    where: [cat.appearance, s.appearance],
+    keywords: [
+      '節慶',
+      '節慶主題',
+      '節日',
+      '聖誕',
+      '春節',
+      '中秋',
+      '端午',
+      '元宵',
+      '跨年',
+      '萬聖節',
+      '情人節',
+      'seasonal',
+      'holiday',
+      'festive',
+      'christmas',
+      'halloween',
+      'thanksgiving',
+      'lunar',
+      'new year',
+    ],
+    shared: [],
+  });
+  entries.push({
     id: 'tour',
     section: 'tour',
     title: s.tour,

@@ -31,6 +31,8 @@ import { NewChat, emptyChatDraft } from './components/NewChat';
 import { NewProject, emptyProjectDraft } from './components/NewProject';
 import { NewSchedule, type NewAutomationDraft } from './components/NewSchedule';
 import { SignIn } from './components/SignIn';
+import { SeasonalBackdrop } from './components/SeasonalBackdrop';
+import { MemberProfileProvider } from './components/MemberAvatar';
 import { TourNudge } from './components/TourNudge';
 import { UpdateDialog } from './components/UpdateDialog';
 import { hashFor, routeFromHash, type Route, type SettingsReturn } from './route';
@@ -48,7 +50,6 @@ import { useBrowserSessions } from './browserSessions';
 import { PhoneLink } from './components/PhoneLink';
 import { providerState, Sidebar } from './components/Sidebar';
 import { MenuIcon, PanelIcon } from './components/icons';
-import { MemberProfileProvider } from './components/MemberAvatar';
 import { useI18n, useT } from './i18n';
 import {
   OPEN_BRIEF,
@@ -856,6 +857,7 @@ function RelayApp() {
             onDismiss={dismissBriefStrip}
           />
           <main className="main">
+            <SeasonalBackdrop intensity={route.page === 'home' ? 'hero' : 'subtle'} />
             <button
               className="menu-button"
               aria-label={
