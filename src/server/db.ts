@@ -1138,6 +1138,11 @@ const MIGRATIONS: string[] = [
     data            TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS project_brief_syntheses_by_group ON project_brief_syntheses(group_id);`,
+  // 90: whether an added member (built-in CLI, open agent, or custom ACP harness) is paused
+  //     (`provider_settings.paused`, `custom_acp_harnesses.paused`, 0/1). Paused members keep their
+  //     credentials and configuration intact but cannot speak in teams or be dispatched into new teams.
+  `ALTER TABLE provider_settings ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE custom_acp_harnesses ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 /**
@@ -1201,6 +1206,8 @@ function repairMissingCustomAcpTable(db: Database, version: number): number {
   if (hasTable) return version;
   transaction(db, () => {
     db.exec(CUSTOM_ACP_HARNESSES_DDL);
+    // Databases already at version >= 90 will not replay migration 90, so bring the recreated table up to its schema-90 shape.
+    if (version >= 90) db.exec('ALTER TABLE custom_acp_harnesses ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;');
   });
   return version;
 }

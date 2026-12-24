@@ -24,7 +24,7 @@ import { sectionId } from '../route';
 import { isAppWindow } from '../update';
 import { DialogShell } from './DialogShell';
 import { CopyButton } from './CopyButton';
-import { CopyIcon, MailIcon, TrashIcon } from './icons';
+import { CopyIcon, MailIcon, PauseIcon, PlayIcon, TrashIcon } from './icons';
 import { Loading } from './Loading';
 import { SectionTitle } from './SectionTitle';
 
@@ -74,6 +74,7 @@ export function CustomAcpSettings({ harnesses, onChanged }: Props) {
   const [notice, setNotice] = useState('');
   const [removing, setRemoving] = useState<CustomAcpHarnessView | null>(null);
   const [recheckingId, setRecheckingId] = useState<string | null>(null);
+  const [togglingPauseId, setTogglingPauseId] = useState<string | null>(null);
   const [emailSent, setEmailSent] = useState<Sent>();
 
   const formId = useId();
@@ -263,6 +264,21 @@ export function CustomAcpSettings({ harnesses, onChanged }: Props) {
     }
   };
 
+  const togglePause = async (h: CustomAcpHarnessView) => {
+    setTogglingPauseId(h.id);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api.customAcpUpdate(h.id, { paused: !h.paused });
+      setList(res.harnesses);
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setTogglingPauseId(null);
+    }
+  };
+
   const confirmRemove = async () => {
     if (!removing) return;
     const target = removing;
@@ -333,16 +349,21 @@ export function CustomAcpSettings({ harnesses, onChanged }: Props) {
             const { warnings } = groupCustomAcpChecks(h.probe.checks);
             const caps = h.probe.capabilities;
             const cmd = [h.bin, ...h.args].join(' ');
+            const isPaused = Boolean(h.paused);
             return (
-              <li key={h.id} className="custom-acp-item">
+              <li key={h.id} className={`custom-acp-item${isPaused ? ' paused' : ''}`}>
                 <div className="custom-acp-item-top">
                   <div className="custom-acp-item-main">
                     <div className="custom-acp-item-title">
                       <span className="dot custom-acp-dot" aria-hidden="true" />
                       <strong>{h.name}</strong>
-                      <span className={`pill ${warnings.length ? 'warn' : 'ok'}`}>
-                        {warnings.length ? m.statusWarnings(warnings.length) : m.statusReady}
-                      </span>
+                      {isPaused ? (
+                        <span className="pill paused">{t.settings.pill.paused}</span>
+                      ) : (
+                        <span className={`pill ${warnings.length ? 'warn' : 'ok'}`}>
+                          {warnings.length ? m.statusWarnings(warnings.length) : m.statusReady}
+                        </span>
+                      )}
                     </div>
                     <code className="custom-acp-cmd">{cmd}</code>
                     <div className="custom-acp-caps">
@@ -357,8 +378,19 @@ export function CustomAcpSettings({ harnesses, onChanged }: Props) {
                   <div className="custom-acp-item-actions">
                     <button
                       type="button"
+                      className="ghost small-button member-pause-btn"
+                      disabled={togglingPauseId === h.id || recheckingId === h.id}
+                      aria-label={isPaused ? t.settings.assistants.resumeMember(h.name) : t.settings.assistants.pauseMember(h.name)}
+                      title={isPaused ? t.settings.assistants.resumeMember(h.name) : t.settings.assistants.pauseMember(h.name)}
+                      onClick={() => void togglePause(h)}
+                    >
+                      {isPaused ? <PlayIcon size={13} /> : <PauseIcon size={13} />}
+                      <span>{isPaused ? t.settings.assistants.resume : t.settings.assistants.pause}</span>
+                    </button>
+                    <button
+                      type="button"
                       className="ghost small-button"
-                      disabled={recheckingId === h.id}
+                      disabled={recheckingId === h.id || togglingPauseId === h.id}
                       onClick={() => void recheckExisting(h)}
                     >
                       {recheckingId === h.id ? <Loading /> : m.recheck}
@@ -377,6 +409,7 @@ export function CustomAcpSettings({ harnesses, onChanged }: Props) {
                     </button>
                   </div>
                 </div>
+                {isPaused && <p className="muted small paused-member-note">{t.settings.assistants.pausedHint}</p>}
                 {warnings.length > 0 && (
                   <details className="custom-acp-saved-warnings">
                     <summary className="small warn-text">{m.viewWarnings(warnings.length)}</summary>

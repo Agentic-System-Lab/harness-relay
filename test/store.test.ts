@@ -49,8 +49,10 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 89 takes away: its table and index, which can be recreated when replayed. */
-const UNDO_SCHEMA_89 = 'DROP INDEX IF EXISTS project_brief_syntheses_by_group; DROP TABLE IF EXISTS project_brief_syntheses;';
+/** What a rewind to before schema 90 takes away: its columns, which cannot be added twice. */
+const UNDO_SCHEMA_90 = 'ALTER TABLE provider_settings DROP COLUMN paused; ALTER TABLE custom_acp_harnesses DROP COLUMN paused;';
+/** What a rewind to before schema 89 takes away: its table and index, and what came after (90). */
+const UNDO_SCHEMA_89 = `${UNDO_SCHEMA_90} DROP INDEX IF EXISTS project_brief_syntheses_by_group; DROP TABLE IF EXISTS project_brief_syntheses;`;
 /** What a rewind to before schema 88 takes away: its table, and what came after (89). */
 const UNDO_SCHEMA_88 = `${UNDO_SCHEMA_89} DROP TABLE IF EXISTS custom_acp_harnesses;`;
 /** What a rewind to before schema 87 takes away: its columns, and what came after (88). */
@@ -4919,5 +4921,28 @@ describe('Store schedules', () => {
       state: 'ready',
       draft: { goal: 'Refined goal', brief: '# Spec', summary: 'Ready' },
     });
+  });
+
+  it('migrates schema 89 to 90 and adds paused columns to provider_settings and custom_acp_harnesses', () => {
+    const settings = new SettingsStore(db);
+    settings.update('claude', { bin: '/custom/claude' });
+
+    db.exec(`${UNDO_SCHEMA_90} PRAGMA user_version = 89;`);
+    expect(db.prepare("SELECT 1 FROM pragma_table_info('provider_settings') WHERE name = 'paused'").get()).toBeUndefined();
+    expect(db.prepare("SELECT 1 FROM pragma_table_info('custom_acp_harnesses') WHERE name = 'paused'").get()).toBeUndefined();
+
+    const reopened = reopen();
+    expect(Number((reopened.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBeGreaterThanOrEqual(90);
+    expect(reopened.prepare("SELECT 1 FROM pragma_table_info('provider_settings') WHERE name = 'paused'").get()).toBeDefined();
+    expect(reopened.prepare("SELECT 1 FROM pragma_table_info('custom_acp_harnesses') WHERE name = 'paused'").get()).toBeDefined();
+
+    const migrated = new SettingsStore(reopened);
+    expect(migrated.bin('claude')).toBe('/custom/claude');
+    expect(migrated.isProviderPaused('claude')).toBe(false);
+    migrated.update('claude', { paused: true });
+
+    const again = new SettingsStore(reopen());
+    expect(again.bin('claude')).toBe('/custom/claude');
+    expect(again.isProviderPaused('claude')).toBe(true);
   });
 });

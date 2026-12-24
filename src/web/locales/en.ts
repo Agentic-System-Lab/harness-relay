@@ -279,6 +279,7 @@ export const en: Messages = {
       unknown: 'Status unknown',
       openReady: 'Model access set up',
       openNotReady: 'Model access not set up',
+      paused: 'Paused',
       accounts: (usable, total) => ` (default account; ${usable} of ${total} accounts ready)`,
     },
   },
@@ -426,6 +427,9 @@ export const en: Messages = {
       'Optionally cap this member below the conversation permission (e.g. a read-only reviewer). A member can never exceed the conversation permission.',
     memberPermissionCapped: (effective) => `Effective permission: ${effective} (capped by conversation permission)`,
     notLoggedIn: (p) => `${p} is not signed in.`,
+    paused: (p) => `${p} is paused: it will not participate in discussions or be assigned to new teams.`,
+    pausedBadge: 'Paused',
+    pausedPickerHint: (p) => `${p} is paused: resume it in Settings before assigning it.`,
     noBackend: (p) => `${p} cannot run yet: add an API key or endpoint under Settings → Members → Model connections.`,
     cliMissing: (p) => `${p} CLI not found.`,
     cliTooOld: (p, min) => `${p} is too old: Harness Relay needs ${min} or later. Update it first.`,
@@ -5663,6 +5667,8 @@ export const en: Messages = {
       title: 'Available members',
       empty: 'No members yet.',
       canStart: (names) => `${names} can start.`,
+      canStartWithPaused: (names, pausedNames) => `${names} can start (${pausedNames} paused).`,
+      allPaused: (pausedNames) => `${pausedNames} paused: click Resume to join discussions and new teams again.`,
       add: '＋ Add a member',
       notReadyList: 'Members not ready yet',
       notReady: 'Not ready yet',
@@ -5672,6 +5678,13 @@ export const en: Messages = {
       connectFirst: 'Add a member',
       ready: 'Ready',
       readyAccount: (name) => `Ready · ${name}`,
+      paused: 'Paused',
+      pause: 'Pause',
+      resume: 'Resume',
+      pauseMember: (name) => `Pause ${name}`,
+      resumeMember: (name) => `Resume ${name}`,
+      pausedHint:
+        'Paused: sign-in, keys and settings are kept, but this member will not join existing team discussions or be assigned to new teams.',
       signIn: 'Sign in',
       install: 'Needs installation',
       update: 'Needs an update',
@@ -5775,6 +5788,7 @@ export const en: Messages = {
     },
     saveFirst: 'Save your changes first (Save, at the bottom of this card).',
     leadNotReady: (p) => `${p} is not available right now; sign in first or pick another member.`,
+    leadPaused: (p) => `${p} is paused right now: resume it first, or pick another lead member.`,
     leadNoBackend: (p) => `${p} needs a model. Set one up under Settings → Members → Model connections or pick another member.`,
     leadNotInstalled: (p) => `${p} was not found on this computer: install it (or set its executable on its card), or pick another member.`,
     goCard: (p) => `Go to ${p} →`,
@@ -5818,7 +5832,7 @@ export const en: Messages = {
       },
       /** Other words each one is found by (not shown), separated by commas: words people type. */
       keywords: {
-        overview: 'members, add a member, agents, assistants, install, CLI, ready',
+        overview: 'members, add a member, agents, assistants, install, CLI, ready, pause, resume, paused',
         memberAvatars: 'avatar, avatars, character, cartoon, mascot, outfit, costume, profile, role icon',
         lead: 'lead agent, auto team, team design, templates, planner',
         chatTitles: 'titles, rename, chat names, auto name',
@@ -5828,13 +5842,13 @@ export const en: Messages = {
         config:
           'lead config, agent config, mcp, mcp server, skill, skills, hook, hooks, tool, tools, memory, instructions, plugins, subagents, override, custom',
         member:
-          'sign in, sign out, log in, login, log out, logout, account, API key, token, model, reasoning effort, executable, path, environment variables, env, install, update, roll back, usage, plan, quota, credits, limits, subagents',
-        openAgent: 'open source, open agent, model connection, endpoint, install, update, model, steps',
+          'sign in, sign out, log in, login, log out, logout, pause, resume, paused, account, API key, token, model, reasoning effort, executable, path, environment variables, env, install, update, roll back, usage, plan, quota, credits, limits, subagents',
+        openAgent: 'open source, open agent, model connection, endpoint, pause, resume, paused, install, update, model, steps',
         memberLimit: 'cost limit, per-turn limit, session limit, USD, steps, cap, budget',
         backends:
           'model connections, endpoint, API key, provider, OpenAI, Anthropic, xAI, Ollama, local Ollama, install, remove, warm up, memory check, vLLM, llama.cpp, OpenAI-compatible, local model, context window',
         customAcp:
-          'custom ACP, ACP harness, bring your own agent, connect harness, Agent Client Protocol, stdio, compatibility check, safety warnings, custom CLI',
+          'custom ACP, ACP harness, bring your own agent, connect harness, pause, resume, paused, Agent Client Protocol, stdio, compatibility check, safety warnings, custom CLI',
         templates: 'team templates, manage team templates, team, teams, templates, preset, presets, new template, built-in',
         apps: 'common apps, connect, integrations, services, connectors',
         recommended:
@@ -5919,6 +5933,7 @@ export const en: Messages = {
       unknown: 'Status unknown',
       openReady: 'Ready',
       openNotReady: 'Not ready',
+      paused: 'Paused',
     },
     open: {
       intro: (p) =>
@@ -6696,7 +6711,7 @@ export const en: Messages = {
       },
       {
         title: 'Get a member ready',
-        body: 'Add members in Settings—keys, endpoints, Ollama, or custom ACP. Role-dressed avatars open profiles on click (toggle above). Lead has memory & agent config; use Search settings.',
+        body: 'Add members in Settings (keys, Ollama, or custom ACP). Pause any member without signing out or removing it; toggle avatars above, set lead agent config, or use Search settings.',
         action: 'Open Settings',
       },
       {

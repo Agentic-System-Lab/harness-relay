@@ -1103,6 +1103,11 @@ p {
   background: var(--danger);
 }
 
+.health.paused i {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+
 .sidebar-bottom .phone-link,
 .sidebar-bottom .settings-link {
   display: flex;
@@ -2380,6 +2385,11 @@ p {
 .memory-list-head .segmented button {
   flex: 1 0 auto;
   scroll-snap-align: start;
+}
+
+.segmented.cli-picker button.paused:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .segmented.wide {
@@ -6467,6 +6477,26 @@ video.chat-media {
 .pill.off {
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.pill.paused {
+  color: var(--muted);
+  background: color-mix(in srgb, var(--muted) 16%, transparent);
+}
+
+.provider-head-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.paused-member-note {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
 }
 
 .login-block {
@@ -11526,6 +11556,25 @@ mark.side-follow-up-mark.flash {
   border-bottom: 1px solid var(--border);
 }
 
+.settings-member-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-member-link {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.member-pause-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  white-space: nowrap;
+}
+
 .settings-member-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
@@ -11550,6 +11599,7 @@ a.settings-member-row:hover {
 .settings-member-name {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   font-size: 15px;
   font-weight: 600;
 }
@@ -11566,14 +11616,35 @@ a.settings-member-row:hover {
   gap: 4px;
   color: var(--muted);
   font-size: 13px;
+  white-space: nowrap;
 }
 
 .settings-member-state svg {
   color: var(--ok);
 }
 
+.settings-member-state.paused svg {
+  color: var(--muted);
+}
+
 .settings-member-row > svg {
   color: var(--muted);
+}
+
+.settings-member-item.paused .settings-member-name {
+  color: var(--muted);
+}
+
+.settings-member-item.paused .settings-member-row > i,
+.settings-member-item.paused .avatar,
+.provider-card.paused .provider-swatch,
+.custom-acp-item.paused .custom-acp-dot {
+  opacity: 0.55;
+}
+
+.agent-card.paused,
+.member-row.paused {
+  opacity: 0.9;
 }
 
 .settings-member-list.not-ready .settings-member-name {
@@ -11582,6 +11653,37 @@ a.settings-member-row:hover {
 
 .settings-member-list.not-ready .settings-member-row > i {
   opacity: 0.5;
+}
+
+@media (pointer: coarse) {
+  .member-pause-btn {
+    min-height: 44px;
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+}
+
+@media (max-width: 480px) {
+  .settings-member-item {
+    gap: 6px;
+  }
+
+  .settings-member-link {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 2px;
+  }
+
+  .settings-member-link .settings-member-state {
+    grid-column: 2;
+    grid-row: 2;
+    font-size: 12px;
+    white-space: normal;
+  }
+
+  .settings-member-link > svg {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
 }
 
 .settings-add-member {

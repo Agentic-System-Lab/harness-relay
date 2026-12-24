@@ -343,6 +343,7 @@ export const zhTW = {
       unknown: '狀態未知',
       openReady: '已設定模型連線',
       openNotReady: '尚未設定模型連線',
+      paused: '已暫停',
       accounts: (usable: number, total: number) => `（預設帳號；${total} 個帳號中 ${usable} 個可用）`,
     },
   },
@@ -483,6 +484,9 @@ export const zhTW = {
     memberPermissionHint: '可替單一成員設定更嚴格的權限（例如唯讀審查員）；成員權限絕不會高於對話本身的權限。',
     memberPermissionCapped: (effective: string) => `實際執行權限：${effective}（受對話權限上限約束）`,
     notLoggedIn: (p: string) => `${p} 尚未登入。`,
+    paused: (p: string) => `${p} 已暫停：不會參與討論，也不能指派進新隊伍。`,
+    pausedBadge: '已暫停',
+    pausedPickerHint: (p: string) => `${p} 已暫停：請先在設定中恢復後再指派。`,
     noBackend: (p: string) => `${p} 還不能使用：請先到「設定 → 成員 → 模型連線」加入 API 金鑰或端點。`,
     cliMissing: (p: string) => `找不到 ${p} CLI。`,
     cliTooOld: (p: string, min: string) => `${p} 版本太舊，Harness Relay 需要 ${min} 以上：請先更新它。`,
@@ -5555,6 +5559,8 @@ export const zhTW = {
       title: '可用的成員',
       empty: '還沒有成員。',
       canStart: (names: string) => `${names} 可以開始。`,
+      canStartWithPaused: (names: string, pausedNames: string) => `${names} 可以開始（${pausedNames} 已暫停）。`,
+      allPaused: (pausedNames: string) => `${pausedNames} 目前都已暫停：按「恢復」即可重新參與討論與被派進隊伍。`,
       add: '＋ 加入成員',
       notReadyList: '還不能用的成員',
       notReady: '還不能用',
@@ -5564,6 +5570,12 @@ export const zhTW = {
       connectFirst: '加入成員',
       ready: '已可用',
       readyAccount: (name: string) => `已可用 · ${name}`,
+      paused: '已暫停',
+      pause: '暫停',
+      resume: '恢復',
+      pauseMember: (name: string) => `暫停 ${name}`,
+      resumeMember: (name: string) => `恢復 ${name}`,
+      pausedHint: '已暫停：保留登入、金鑰與設定，但不會參與現有隊伍討論，也不會被派進新隊伍。',
       signIn: '需要登入',
       install: '需要安裝',
       update: '需要更新',
@@ -5659,6 +5671,7 @@ export const zhTW = {
     },
     saveFirst: '請先儲存改動（這張卡片最下方的「儲存」）。',
     leadNotReady: (p: string) => `${p} 目前無法使用，請先登入或改選其他成員。`,
+    leadPaused: (p: string) => `${p} 目前已暫停：請先恢復，或改選其他首席成員。`,
     leadNoBackend: (p: string) => `${p} 需要模型才能執行：請到「設定 → 成員 → 模型連線」設定，或改選其他成員。`,
     leadNotInstalled: (p: string) => `這台電腦上找不到 ${p}：請先安裝（或在它的卡片指定執行檔路徑），或改選其他成員。`,
     goCard: (p: string) => `前往 ${p} →`,
@@ -5702,7 +5715,7 @@ export const zhTW = {
       },
       /** Other words each one is found by (not shown), separated by commas: words people type, English ones too. */
       keywords: {
-        overview: '成員, 加入成員, 新增成員, 可用, 安裝, 助理, agent, CLI, member',
+        overview: '成員, 加入成員, 新增成員, 可用, 暫停, 恢復, 安裝, 助理, agent, CLI, member, pause, resume',
         memberAvatars: '卡通, 角色, 頭像, 著裝, 裝扮, 身份, 造型, avatar, character, mascot, outfit, profile',
         lead: '首席, 組隊, 團隊, 範本, 自動組隊, 規劃, 首席助理, lead, team, template',
         chatTitles: '標題, 命名, 對話名稱, 自動命名, 重新命名, title',
@@ -5712,12 +5725,13 @@ export const zhTW = {
         config:
           '首席成員設定, 代理設定, 首席代理, agent config, mcp, mcp server, skill, hook, tool, 工具, 內建工具, 記憶, memory, 指示, instructions, plugin, subagent',
         member:
-          '登入, 登出, 帳號, API 金鑰, 金鑰, API key, token, 模型, 推理強度, 執行檔, 路徑, 環境變數, env, 安裝, 更新, 退回, 用量, 方案, 額度, 配額, 上限, 子代理, subagent, model, login',
-        openAgent: '開源, 模型連線, 端點, 安裝, 更新, 模型, 步數, open source, endpoint, model',
+          '登入, 登出, 暫停, 恢復, 帳號, API 金鑰, 金鑰, API key, token, 模型, 推理強度, 執行檔, 路徑, 環境變數, env, 安裝, 更新, 退回, 用量, 方案, 額度, 配額, 上限, 子代理, subagent, model, login, pause, resume',
+        openAgent: '開源, 模型連線, 端點, 暫停, 恢復, 安裝, 更新, 模型, 步數, open source, endpoint, model, pause, resume',
         memberLimit: '費用上限, 每一輪的費用上限, 單輪上限, 步數上限, 預算, 上限, cost limit, per-turn limit, steps',
         backends:
           '模型連線, 端點, 金鑰, API 金鑰, API key, OpenAI, Anthropic, xAI, Ollama, 本機 Ollama, 一鍵安裝, 移除, 預熱, 記憶體檢查, vLLM, llama.cpp, OpenAI 相容, 本機模型, 上下文長度, context window, endpoint',
-        customAcp: '自訂 ACP, ACP harness, 自行接入, 外部成員, Agent Client Protocol, stdio, 相容性檢查, 安全性警告, custom ACP',
+        customAcp:
+          '自訂 ACP, ACP harness, 自行接入, 外部成員, 暫停, 恢復, Agent Client Protocol, stdio, 相容性檢查, 安全性警告, custom ACP, pause, resume',
         templates: '團隊範本, 管理團隊範本, 團隊, 範本, 預設團隊, 新增範本, 內建範本, team, teams, template, templates, preset, presets',
         apps: '常用 App, 應用程式, 連線, 整合, 服務, 連接, connector, integration',
         recommended:
@@ -5802,6 +5816,7 @@ export const zhTW = {
       unknown: '狀態未知',
       openReady: '可使用',
       openNotReady: '尚未就緒',
+      paused: '已暫停',
     },
     /** An open agent's card (OpenCode, Goose, Cline, OpenHands, Pi). */
     open: {
@@ -6573,7 +6588,7 @@ export const zhTW = {
       },
       {
         title: '準備一位成員',
-        body: '在「設定」加入成員或接上自訂 ACP，開源成員可用金鑰、端點或本機 Ollama。每位成員有依角色換裝的卡通頭像，點頭像或名稱可看身份（可在可用的成員上方關閉）；首席成員保存記憶、主動提議探索與代理設定，上方「搜尋設定」可快速找到。',
+        body: '在「設定」加入成員或接上自訂 ACP（開源成員可用金鑰、端點或本機 Ollama），也能隨時暫停成員而不必登出或刪除。點卡通頭像可看身份，並可設定首席成員記憶、代理設定或用「搜尋設定」快速尋找。',
         action: '開啟設定',
       },
       {

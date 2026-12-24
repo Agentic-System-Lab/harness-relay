@@ -1782,6 +1782,11 @@ const zhTW = {
 
   // HTTP
   unknownProvider: (p: string) => `未知的 CLI：${p}`,
+  memberPausedAssign: (name: string) => `${name} 已在「設定 → 成員」暫停，無法派進新隊伍。請先恢復它再試。`,
+  memberPausedTurn: (name: string) => `${name} 已在「設定 → 成員」暫停，恢復前無法繼續參與討論。`,
+  memberPausedSkippedNote: (names: string) => `已略過在「設定 → 成員」暫停的成員：${names}。`,
+  allMembersPaused: '這個隊伍的成員目前都已在「設定 → 成員」暫停。請先恢復成員或調整團隊再繼續討論。',
+  leadPaused: (name: string) => `首席成員 ${name} 已在「設定 → 成員」暫停。請先恢復它，或改選其他首席成員。`,
   dirNotFound: (cwd: string) => `資料夾不存在：${cwd}`,
   keyringFailed: (e: string) => `無法把 API key 存進金鑰儲存區：${e}`,
   noLogin: '沒有進行中的登入',
@@ -3914,6 +3919,11 @@ const en: ServerMessages = {
   connectorDiscoverFailed: (why) => `No calendars found: ${why}`,
 
   unknownProvider: (p) => `Unknown CLI: ${p}`,
+  memberPausedAssign: (name) => `${name} is paused in Settings → Members and cannot be assigned to a new team. Resume it first.`,
+  memberPausedTurn: (name) => `${name} is paused in Settings → Members and cannot participate in discussions until resumed.`,
+  memberPausedSkippedNote: (names) => `Skipped members paused in Settings → Members: ${names}.`,
+  allMembersPaused: 'All members in this team are paused in Settings → Members. Resume a member or update the team to continue.',
+  leadPaused: (name) => `Lead member ${name} is paused in Settings → Members. Resume it or choose another lead member.`,
   dirNotFound: (cwd) => `Folder not found: ${cwd}`,
   keyringFailed: (e) => `Could not save the API key to the credential store: ${e}`,
   noLogin: 'No sign-in in progress',

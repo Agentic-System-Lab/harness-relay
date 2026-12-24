@@ -85,6 +85,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
 | [設定](#設定) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [使用者說明 → 登入](../docs/user-guide.zh-TW.md#登入)、[實驗室](../docs/user-guide.zh-TW.md#實驗室)、[首席 agent](../docs/user-guide.zh-TW.md#首席成員)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
+| [暫停與恢復成員](#暫停與恢復成員) | [`member-pause.spec.ts`](specs/member-pause.spec.ts) | 2 | [使用者說明 → 暫停與恢復成員](../docs/user-guide.zh-TW.md#暫停與恢復成員)、[架構 → Provider](../docs/architecture.zh-TW.md#provider狀態登入與模型) |
 | [自訂 ACP harness](#自訂-acp-harness) | [`custom-acp.spec.ts`](specs/custom-acp.spec.ts) | 4 | [使用者說明 → 自訂 ACP harness](../docs/user-guide.zh-TW.md#自訂-acp-harness)、[開源 agent → 自訂 ACP harness](../docs/open-agents.zh-TW.md#自訂-acp-harness) |
 | [本機 Ollama](#本機-ollama) | [`ollama.spec.ts`](specs/ollama.spec.ts) | 2 | [使用者說明 → 模型連線](../docs/user-guide.zh-TW.md#模型連線)、[開源 agent → 模型來源](../docs/open-agents.zh-TW.md#模型來源) |
 | [搜尋設定](#搜尋設定) | [`settings-search.spec.ts`](specs/settings-search.spec.ts) | 4 | [使用者說明 → 搜尋設定](../docs/user-guide.zh-TW.md#搜尋設定) |
@@ -901,6 +902,15 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | 切換語言，選擇會保留 | — | 先開**團隊**顯示 **Three-way debate**；在**外觀**選繁體中文後頁面立即改變（不重載直接切到**團隊**就會即時更新為**三方辯論**），重新載入後仍保留：分類寫著成員、團隊、工具、通知、外觀、進階，**模型連線**（`#/settings/backends`）的標題是模型連線，開源成員的 API Key 與自訂端點的標籤也是中文；選 English 全部改回來（不重載切到 **Teams** 也即時改回 **Three-way debate**）。 |
 | 選另一個 CLI 擔任首席 agent | Codex 當首席 agent | 新對話頁寫出它，團隊卡片寫著「Lead member: Codex」，首席 agent 的 prompt 交給了 Codex。 |
 | 未登入的 CLI 顯示未登入，它的回答說明原因 | 有登入的各一 | `E2E_FAKE_SIGNED_OUT=<cli>`：狀態點與卡片顯示**未登入**（不含 CLI 自己的說法），並有**登入**按鈕，另一個 CLI 則仍然登入；它的回答帶著 CLI 的錯誤。 |
+
+## 暫停與恢復成員
+
+[`member-pause.spec.ts`](specs/member-pause.spec.ts)：在 **設定 → 成員 → 可用的成員** 與成員卡片中暫停／恢復已加入的成員，不登出也不刪除設定。
+
+| 情境 | CLI | 驗證重點 |
+| --- | --- | --- |
+| 暫停保留登入、停止參與討論與新隊伍指派，恢復後重新參與 | Claude Code、Codex | 按**暫停 Claude Code** 後仍留在可用的成員清單並保留登入狀態，側邊欄顯示暫停圓點，新增範本與團隊設定的新增成員清單皆排除 Claude Code 且停用切換成它；既有雙人對話送出訊息時僅 Codex 回覆、不啟動 Claude Code；在卡片按**恢復 Claude Code** 後兩位成員恢復共同回覆。 |
+| 320px、375px、768px、1280px 英文與繁體中文零橫向捲動與 ≥44px 觸控目標 | Claude Code、Codex | 驗證同時顯示已可用與已暫停列時，在窄手機、手機、平板與桌面寬度下皆無橫向捲動、按鈕完整落在視窗範圍內且觸控模式下高度 ≥44px（含繁體中文 320px）。 |
 
 ## 自訂 ACP harness
 

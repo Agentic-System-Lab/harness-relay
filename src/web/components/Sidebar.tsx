@@ -63,8 +63,9 @@ interface Props {
   onOpenReport: () => void;
 }
 
-export function providerState(p?: ProviderStatus): 'ok' | 'warn' | 'off' {
+export function providerState(p?: ProviderStatus): 'ok' | 'paused' | 'warn' | 'off' {
   if (!p || !p.installed) return 'off';
+  if (p.paused) return 'paused';
   if (p.auth.loggedIn === false && !p.usingStoredApiKey) return 'warn';
   return 'ok';
 }
@@ -347,6 +348,7 @@ function healthTitle(p: ProviderStatus | undefined, t: Messages): string {
   if (!p) return h.checking;
   if (p.tooOld) return h.tooOld;
   if (!p.installed) return h.notInstalled;
+  if (p.paused) return h.paused;
   if (isOpenProvider(p.provider)) return p.auth.loggedIn ? h.openReady : h.openNotReady;
   // The dot is the default account's; with more accounts, how many of them agents can run as.
   const more = p.accounts.length > 1 ? h.accounts(p.accounts.filter(accountUsable).length, p.accounts.length) : '';

@@ -85,6 +85,7 @@ In the tables below, the CLI column says which CLIs a test runs with: **each** m
 | [The lead agent's help outside a team](#the-lead-agents-help-outside-a-team) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [User guide → Templates](../docs/user-guide.md#templates), [Team checks](../docs/user-guide.md#team-checks), [Automations](../docs/user-guide.md#automations), [Groups](../docs/user-guide.md#groups), [Architecture → Auto team](../docs/architecture.md#auto-team) |
 | [Automations](#automations) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [User guide → Automations](../docs/user-guide.md#automations), [Architecture → Schedules](../docs/architecture.md#schedules) |
 | [Settings](#settings) | [`settings.spec.ts`](specs/settings.spec.ts) | 28 | [User guide → Signing in](../docs/user-guide.md#signing-in), [Labs](../docs/user-guide.md#labs), [Lead agent](../docs/user-guide.md#lead-member), [Open agents → Model backends](../docs/open-agents.md#model-backends) |
+| [Pausing and resuming members](#pausing-and-resuming-members) | [`member-pause.spec.ts`](specs/member-pause.spec.ts) | 2 | [User guide → Pausing and resuming a member](../docs/user-guide.md#pausing-and-resuming-a-member), [Architecture → Providers](../docs/architecture.md#providers-status-login-and-models) |
 | [Custom ACP harnesses](#custom-acp-harnesses) | [`custom-acp.spec.ts`](specs/custom-acp.spec.ts) | 4 | [User guide → Custom ACP harnesses](../docs/user-guide.md#custom-acp-harnesses), [Open agents → Custom ACP harnesses](../docs/open-agents.md#custom-acp-harnesses) |
 | [Local Ollama](#local-ollama) | [`ollama.spec.ts`](specs/ollama.spec.ts) | 2 | [User guide → Model connections](../docs/user-guide.md#model-connections), [Open agents → Model backends](../docs/open-agents.md#model-backends) |
 | [Settings' search](#settings-search) | [`settings-search.spec.ts`](specs/settings-search.spec.ts) | 4 | [User guide → Searching Settings](../docs/user-guide.md#searching-settings) |
@@ -899,6 +900,15 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 | The language can be switched, and the choice is kept | — | Visiting **Teams** first shows **Three-way debate**; under **Appearance**, 繁體中文 changes the page immediately (switching to **團隊** without reload refreshes built-in templates to **三方辯論**) and a reload keeps it: the categories read 成員, 團隊, 工具, 通知, 外觀, 進階, and **Model connections** (`#/settings/backends`) is titled 模型連線, with the provider keys and custom endpoints labeled in Chinese; English changes it all back (and **Teams** refreshes back to **Three-way debate** without reload). |
 | Another CLI can be the lead agent | Codex as lead agent | The New chat page names it, the team card says "Lead member: Codex", and the lead agent's prompt went to Codex. |
 | A CLI that is not signed in shows as signed out, and its reply says why | each with a sign-in | `E2E_FAKE_SIGNED_OUT=<cli>`: its health dot and card say **Not signed in** (without the CLI's own words), with a **Sign in** button, while another CLI stays signed in; its reply carries the CLI's error. |
+
+## Pausing and resuming members
+
+[`member-pause.spec.ts`](specs/member-pause.spec.ts): pausing and resuming an added member from **Settings → Members → Available members** and from its provider card without signing out or deleting it.
+
+| Scenario | CLIs | What it checks |
+| --- | --- | --- |
+| Pausing keeps sign-in intact, stops speaking and new-team assignment, and resuming restores it | Claude Code, Codex | Clicking **Pause Claude Code** keeps Claude Code in Available members as Paused with its sign-in preserved, marks the sidebar footer indicator paused, excludes Claude Code from New template's and Team settings' Add member lists, disables switching onto it in the CLI picker, skips Claude Code while Codex answers in an existing two-member conversation, and clicking **Resume Claude Code** restores both members' replies. |
+| Zero horizontal overflow and ≥44px touch targets across 320px, 375px, 768px, and 1280px in English and zh-TW | Claude Code, Codex | Verifies both Ready and Paused rows render cleanly with pause/resume buttons inside viewport bounds, ≥44px touch target height on coarse-pointer devices, and zero horizontal overflow across narrow phone, phone, tablet, and desktop widths in both English and Traditional Chinese. |
 
 ## Custom ACP harnesses
 

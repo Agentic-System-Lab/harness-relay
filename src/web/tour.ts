@@ -10,12 +10,12 @@ export const KITS_SETUP_KEY = 'relay:kits-setup-done';
 export const KITS_COLLAPSED_KEY = 'relay:kits-collapsed';
 /** Set when the user dismisses the scenario tool-kit shortcut in New chat / automation / project. */
 export const KITS_PROMPT_DISMISSED_KEY = 'relay:kits-prompt-dismissed';
-export const TOUR_VERSION = 73;
+export const TOUR_VERSION = 74;
 
 /** Ordered like tour.steps in both locales. Topics added after the checklist also record when they first appeared. */
 export const TOUR_STEPS = [
   { id: 'welcome', revision: 17 },
-  { id: 'agents', revision: 73 }, // signing in, member character avatars & clickable role profiles, the open agents' model connections (incl. one-click local Ollama install & quick-connect), custom ACP harnesses with automated compatibility checks, the lead member's memory, suggestions and agent config, Settings' search
+  { id: 'agents', revision: 74 }, // signing in, pausing/resuming members without signing out or deleting, member character avatars & clickable role profiles, the open agents' model connections (incl. one-click local Ollama install & quick-connect), custom ACP harnesses with automated compatibility checks, the lead member's memory, suggestions and agent config, Settings' search
   { id: 'apps', revision: 69 }, // recommended scenario kits, on-demand tool scoping, Auto Team tool suggestions, common apps and the tool library
   { id: 'chat', revision: 64 }, // examples, meeting notes, More settings, per-member read-only cap in Team settings, attachments, local/cloud voice input
   { id: 'team', revision: 65 }, // replies as they come, Search modal quick-switch across active/waiting/new-reply chats, the Files panel, background jobs (their row)

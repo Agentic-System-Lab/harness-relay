@@ -486,3 +486,22 @@ export function MeetingIcon({ size }: { size?: number }) {
     </Svg>
   );
 }
+
+/** Two vertical bars: pause an added member without signing out or deleting it. */
+export function PauseIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <rect x="6" y="5" width="4" height="14" rx="1" />
+      <rect x="14" y="5" width="4" height="14" rx="1" />
+    </Svg>
+  );
+}
+
+/** Play triangle: resume a paused member. */
+export function PlayIcon({ size }: { size?: number }) {
+  return (
+    <Svg size={size}>
+      <polygon points="7 5 19 12 7 19 7 5" />
+    </Svg>
+  );
+}

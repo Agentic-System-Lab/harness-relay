@@ -16,6 +16,7 @@ import ./bend/install_lifecycle.bend as Inst
 import ./bend/wsl_setup.bend as Wsl
 import ./bend/custom_acp.bend as CustomAcp
 import ./bend/avatars.bend as Avatars
+import ./bend/member_pause.bend as MemberPause
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -6086,3 +6087,68 @@ law custom_unmatched_role_uses_fallback_outfit:
 
 law custom_acp_uses_acp_species:
   {Avatars.species_for_provider(False{}) == Avatars.SpeciesCustomAcp{} : Avatars.SpeciesClass}
+
+# --- Pausing an added member (bend/member_pause.bend) -----------------------
+
+law paused_member_never_joins_new_team:
+  for installed: Bool
+  for too_old: Bool
+  for usable: Bool
+  {MemberPause.member_can_join_new_team(installed, too_old, usable, True{}) == False{} : Bool}
+
+law uninstalled_member_never_joins_new_team:
+  for too_old: Bool
+  for usable: Bool
+  for paused: Bool
+  {MemberPause.member_can_join_new_team(False{}, too_old, usable, paused) == False{} : Bool}
+
+law too_old_member_never_joins_new_team:
+  for installed: Bool
+  for usable: Bool
+  for paused: Bool
+  {MemberPause.member_can_join_new_team(installed, True{}, usable, paused) == False{} : Bool}
+
+law unusable_member_never_joins_new_team:
+  for installed: Bool
+  for too_old: Bool
+  for paused: Bool
+  {MemberPause.member_can_join_new_team(installed, too_old, False{}, paused) == False{} : Bool}
+
+law active_ready_member_can_join_new_team:
+  {MemberPause.member_can_join_new_team(True{}, False{}, True{}, False{}) == True{} : Bool}
+
+law paused_member_never_speaks:
+  {MemberPause.member_can_speak(True{}) == False{} : Bool}
+
+law resumed_member_can_speak:
+  {MemberPause.member_can_speak(False{}) == True{} : Bool}
+
+law paused_lead_never_runs:
+  for available: Bool
+  {MemberPause.lead_can_run(available, True{}) == False{} : Bool}
+
+law active_available_lead_can_run:
+  {MemberPause.lead_can_run(True{}, False{}) == True{} : Bool}
+
+law paused_member_never_newly_assigned:
+  {MemberPause.member_can_be_assigned(True{}, False{}) == False{} : Bool}
+
+law existing_paused_member_can_remain_in_team_metadata:
+  {MemberPause.member_can_be_assigned(True{}, True{}) == True{} : Bool}
+
+law active_member_always_assignable:
+  for same: Bool
+  {MemberPause.member_can_be_assigned(False{}, same) == True{} : Bool}
+
+law paused_member_stays_visible_in_overview:
+  for ready: Bool
+  {MemberPause.member_stays_in_overview(ready, True{}) == True{} : Bool}
+
+law paused_member_overview_is_paused:
+  for installed: Bool
+  for too_old: Bool
+  for usable: Bool
+  {MemberPause.member_overview_state(installed, too_old, usable, True{}) == MemberPause.OverviewPaused{} : MemberPause.MemberOverviewState}
+
+law active_ready_member_overview_is_ready:
+  {MemberPause.member_overview_state(True{}, False{}, True{}, False{}) == MemberPause.OverviewReady{} : MemberPause.MemberOverviewState}

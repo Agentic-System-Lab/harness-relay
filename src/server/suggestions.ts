@@ -467,6 +467,9 @@ export class Suggestions {
 
   private async askLead(prompt: string, signal: AbortSignal): Promise<Record<string, any>> {
     const lead = this.settings.lead;
+    if (this.settings.isProviderPaused(lead.provider)) {
+      throw new AgentRunError(t().leadPaused(providerLabel(lead.provider, this.settings.customAcp.list())));
+    }
     const own = questionDir(this.hooks.tmp ?? draftsDir());
     // What it reads is the user's own words and the start of replies, which may quote a page or a mail: no
     // tool at all where the CLI can run so (`toolless`: none of its own nor Harness Relay's, no session kept),

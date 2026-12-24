@@ -25,6 +25,7 @@ import {
 import { AppPublisher } from './publish';
 import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
 import { canAdmitCustomAcp, customAcpFingerprint } from '../shared/customAcp';
+import { firstDisallowedPausedProvider } from '../shared/memberPause';
 import {
   CUSTOM_ACP_LIMITS,
   HANDOFF_LIMITS,
@@ -780,6 +781,21 @@ export function createApp({
   }
 
   /**
+   * Refuses assigning a paused member to a new team (or newly adding / switching a member onto a
+   * paused provider when editing an existing team). Existing members already on that provider may
+   * stay in place while unrelated team settings are edited, though they remain paused from speaking.
+   */
+  function assertNoPausedAssignment(
+    next: readonly Pick<AgentConfig, 'id' | 'provider'>[],
+    existing?: readonly Pick<AgentConfig, 'id' | 'provider'>[],
+  ): void {
+    const paused = firstDisallowedPausedProvider(next, (p) => settings.isProviderPaused(p), existing);
+    if (paused) {
+      throw new HttpError(409, t().memberPausedAssign(providerLabel(paused, settings.customAcp.list())));
+    }
+  }
+
+  /**
    * The account a request is for: the `:account` path parameter, else the `account` query parameter;
    * empty or `default` = the CLI's default account (returned as empty), anything else one it has.
    */
@@ -834,7 +850,12 @@ export function createApp({
     if (b.memberAvatars !== undefined && typeof b.memberAvatars !== 'boolean') throw new HttpError(400, t().invalidField('memberAvatars'));
     // Validate everything before saving anything; the folders last, since creating them is a side effect.
     const lead = b.lead !== undefined ? validateLead(b.lead) : undefined;
-    if (lead) assertKnownProviders([lead.provider]);
+    if (lead) {
+      assertKnownProviders([lead.provider]);
+      if (lead.provider !== settings.lead.provider && settings.isProviderPaused(lead.provider)) {
+        throw new HttpError(409, t().memberPausedAssign(providerLabel(lead.provider, settings.customAcp.list())));
+      }
+    }
     // The team checks new chats start with: `null`, or a list without rules, for none.
     let checksDefault: CheckList | null | undefined;
     if (b.checksDefault === null) checksDefault = null;
@@ -1166,6 +1187,7 @@ export function createApp({
       warningsAck = report.verdict === 'warnings' && Boolean(patch.acknowledgeWarnings);
     }
 
+    const nextPaused = patch.paused !== undefined ? patch.paused : Boolean(existing.paused);
     const harness = settings.customAcp.save({
       id,
       name: nextName,
@@ -1188,9 +1210,11 @@ export function createApp({
           : {}),
       probe: report,
       warningsAcknowledged: warningsAck,
+      ...(nextPaused ? { paused: true } : {}),
       createdAt: existing.createdAt,
       updatedAt: Date.now(),
     });
+    if (patch.paused === true && !existing.paused) orchestrator.pauseProvider(existing.provider);
     providers.invalidate();
     return c.json({ harness, harnesses: settings.customAcp.list() });
   });
@@ -1703,7 +1727,9 @@ export function createApp({
       await providers.codexApiKeyLogin(b.apiKey);
       delete b.apiKey;
     }
+    const wasPaused = settings.isProviderPaused(p);
     settings.update(p, b);
+    if (b.paused === true && !wasPaused) orchestrator.pauseProvider(p);
     if (apiKeyChanged) providers.clearAuthExpired(p, '');
     providers.invalidate(p);
     return c.json(settingsView());
@@ -2200,10 +2226,12 @@ export function createApp({
     let only: Conversation['agents'] | undefined;
     if (runner === 'lead' && conv.agents.length > 0) {
       const lead = settings.lead;
+      const active = conv.agents.filter((a) => !settings.isProviderPaused(a.provider));
+      const pool = active.length ? active : conv.agents;
       const match =
-        conv.agents.find((a) => a.provider === lead.provider && (a.account ?? '') === (lead.account ?? '')) ??
-        conv.agents.find((a) => a.provider === lead.provider) ??
-        conv.agents[0]!;
+        pool.find((a) => a.provider === lead.provider && (a.account ?? '') === (lead.account ?? '')) ??
+        pool.find((a) => a.provider === lead.provider) ??
+        pool[0]!;
       only = [match];
     }
     // In a chat with no team yet, the lead member alone: no team is designed for the summary (`leadAlone()`).
@@ -2244,9 +2272,11 @@ export function createApp({
     if (!name) throw new HttpError(400, t().presetNameRequired);
     // A template has no working directories: only the default one is checked, as it always was.
     const s = validateSettings({ ...b.settings, cwd: settings.defaultCwd, extraCwds: [] }, defaultCwds());
+    const id = typeof b.id === 'string' && /^user-[\w-]{1,80}$/.test(b.id) ? b.id : `user-${randomUUID()}`;
+    const existingPreset = store.listPresets().find((p) => p.id === id);
     const preset: TeamPreset = {
       // Only ids of user templates can be reused (to update one); never a built-in template's.
-      id: typeof b.id === 'string' && /^user-[\w-]{1,80}$/.test(b.id) ? b.id : `user-${randomUUID()}`,
+      id,
       name,
       description:
         String(b.description ?? '')
@@ -2255,6 +2285,7 @@ export function createApp({
       agents: (() => {
         const list = validateAgents(b.agents, getLimits().maxTeamAgents);
         assertKnownProviders(list.map((a) => a.provider));
+        assertNoPausedAssignment(list, existingPreset?.agents);
         return list;
       })(),
       // A template's own list: never marked as Settings' default (`fromDefault`), which it would replace.
@@ -3166,6 +3197,7 @@ export function createApp({
       // The agents first: creating a missing working directory is a side effect.
       const agents = b.settings?.autoTeam === true ? [] : validateAgents(b.agents, getLimits().maxTeamAgents);
       assertKnownProviders(agents.map((a) => a.provider));
+      assertNoPausedAssignment(agents);
       // In a project with a folder: that folder alone, whatever folders were sent (its team works in its own worktree of it).
       const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
       const asked = root ? { ...(b.settings ?? {}), cwd: root, extraCwds: undefined } : b.settings;
@@ -3352,6 +3384,7 @@ export function createApp({
       async () => {
         const agents = b.agents ? applyDiscoveryLeadEdit(conv, validateAgents(b.agents, getLimits().maxTeamAgents)) : conv.agents;
         assertKnownProviders(agents.map((a) => a.provider));
+        if (b.agents) assertNoPausedAssignment(agents, conv.agents);
         // After the agents: creating a missing working directory is a side effect.
         if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
         const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };

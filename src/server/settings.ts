@@ -108,6 +108,8 @@ interface ProviderSettings extends AccountRunSettings {
   accountLabel: string;
   /** Whether the CLI's commands may use a terminal in the relay sandbox (`SANDBOX_TERMINAL_SUPPORT`). */
   sandboxTerminal: boolean;
+  /** Whether the user paused this member in Settings → Members without signing out or deleting it. */
+  paused: boolean;
 }
 
 /** An account of a CLI besides its default one, with run settings of its own. */
@@ -503,11 +505,12 @@ export class SettingsStore {
       nativeItems: {},
       nativeOn: [],
       sandboxTerminal: false,
+      paused: false,
     });
     this.providers = Object.fromEntries(PROVIDERS.map((p) => [p, empty()])) as Record<BuiltinProvider, ProviderSettings>;
     const rows = db
       .prepare(
-        'SELECT provider, bin, api_key, account_label, default_model, default_effort, default_limits, native_off, native_items, native_on, sandbox_terminal FROM provider_settings',
+        'SELECT provider, bin, api_key, account_label, default_model, default_effort, default_limits, native_off, native_items, native_on, sandbox_terminal, paused FROM provider_settings',
       )
       .all() as {
       provider: BuiltinProvider;
@@ -521,6 +524,7 @@ export class SettingsStore {
       native_items: string;
       native_on: string;
       sandbox_terminal: number;
+      paused?: number;
     }[];
     for (const r of rows) {
       if (!isBuiltinProvider(r.provider)) continue;
@@ -536,6 +540,7 @@ export class SettingsStore {
         nativeItems: nativeItemsFor(r.provider, parseJson(r.native_items)),
         nativeOn: nativeOnFor(r.provider, r.native_on.split(',')),
         sandboxTerminal: SANDBOX_TERMINAL_SUPPORT.includes(r.provider) && r.sandbox_terminal === 1,
+        paused: r.paused === 1,
       };
     }
     // The open agents have no sign-in, so no accounts: none is ever added for them.
@@ -1287,7 +1292,7 @@ export class SettingsStore {
   adoptFirstLead(statuses: readonly ProviderStatus[], canLead: (p: Provider) => boolean = () => true): boolean {
     if (this.leadSaved) return false;
     const readyOf = (s: ProviderStatus): { ready: boolean; account?: string } => {
-      if (!s.installed || s.tooOld || !canLead(s.provider)) return { ready: false };
+      if (s.paused || this.isProviderPaused(s.provider) || !s.installed || s.tooOld || !canLead(s.provider)) return { ready: false };
       if (isOpenProvider(s.provider)) return { ready: s.auth.loggedIn === true };
       const acc = s.accounts.find((a) => a.auth.loggedIn || a.usingStoredApiKey);
       return acc ? { ready: true, account: acc.id || undefined } : { ready: false };
@@ -1577,13 +1582,13 @@ export class SettingsStore {
     const limits = agentLimitsFor(p, s.defaultLimits);
     this.db
       .prepare(
-        `INSERT INTO provider_settings (provider, bin, api_key, account_label, default_model, default_effort, default_limits, native_off, native_items, native_on, sandbox_terminal)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO provider_settings (provider, bin, api_key, account_label, default_model, default_effort, default_limits, native_off, native_items, native_on, sandbox_terminal, paused)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(provider) DO UPDATE SET
            bin = excluded.bin, api_key = excluded.api_key, account_label = excluded.account_label,
            default_model = excluded.default_model, default_effort = excluded.default_effort, default_limits = excluded.default_limits,
            native_off = excluded.native_off, native_items = excluded.native_items, native_on = excluded.native_on,
-           sandbox_terminal = excluded.sandbox_terminal`,
+           sandbox_terminal = excluded.sandbox_terminal, paused = excluded.paused`,
       )
       .run(
         p,
@@ -1597,7 +1602,15 @@ export class SettingsStore {
         JSON.stringify(s.nativeItems),
         s.nativeOn.join(','),
         s.sandboxTerminal ? 1 : 0,
+        s.paused ? 1 : 0,
       );
+  }
+
+  /** Whether this added member (built-in CLI, open agent, or custom ACP harness) is paused in Settings → Members. */
+  isProviderPaused(p: Provider): boolean {
+    if (isCustomAcpProvider(p)) return Boolean(this.customAcp.get(customAcpSlug(p))?.paused);
+    if (isBuiltinProvider(p)) return Boolean(this.providers[p].paused);
+    return false;
   }
 
   bin(p: Provider): string {
@@ -1761,6 +1774,7 @@ export class SettingsStore {
     if (u.apiKey !== undefined && API_KEY_ENV[p]) s.apiKey = this.storeKey(p, '', u.apiKey);
     if (u.bin !== undefined) s.bin = u.bin.trim();
     if (u.sandboxTerminal !== undefined) s.sandboxTerminal = SANDBOX_TERMINAL_SUPPORT.includes(p) && u.sandboxTerminal;
+    if (u.paused !== undefined) s.paused = Boolean(u.paused);
     transaction(this.db, () => {
       this.saveProvider(p);
       if (u.passEnv !== undefined && !isOpenProvider(p)) this.setPassEnv(p, u.passEnv);
@@ -1791,6 +1805,7 @@ export class SettingsStore {
           accounts,
           sandboxTerminal: this.providers[p].sandboxTerminal,
           ...(environment ? { environment } : {}),
+          ...(this.providers[p].paused ? { paused: true } : {}),
         };
       }),
     };

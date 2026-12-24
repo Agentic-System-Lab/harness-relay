@@ -15,6 +15,7 @@ import ./bend/role_guides.bend as RG
 import ./bend/install_lifecycle.bend as Inst
 import ./bend/wsl_setup.bend as Wsl
 import ./bend/custom_acp.bend as CustomAcp
+import ./bend/member_pause.bend as MemberPause
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -8198,4 +8199,77 @@ def Laws.custom_unmatched_role_uses_fallback_outfit():
   {==}
 
 def Laws.custom_acp_uses_acp_species():
+  {==}
+
+# --- Pausing an added member (bend/member_pause.bend) -----------------------
+
+def Laws.paused_member_never_joins_new_team(installed, too_old, usable):
+  match installed too_old usable:
+    case True{} False{} True{}:
+      {==}
+    case True{} False{} False{}:
+      {==}
+    case True{} True{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.uninstalled_member_never_joins_new_team(too_old, usable, paused):
+  {==}
+
+def Laws.too_old_member_never_joins_new_team(installed, usable, paused):
+  match installed:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.unusable_member_never_joins_new_team(installed, too_old, paused):
+  match installed too_old:
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.active_ready_member_can_join_new_team():
+  {==}
+
+def Laws.paused_member_never_speaks():
+  {==}
+
+def Laws.resumed_member_can_speak():
+  {==}
+
+def Laws.paused_lead_never_runs(available):
+  match available:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.active_available_lead_can_run():
+  {==}
+
+def Laws.paused_member_never_newly_assigned():
+  {==}
+
+def Laws.existing_paused_member_can_remain_in_team_metadata():
+  {==}
+
+def Laws.active_member_always_assignable(same):
+  {==}
+
+def Laws.paused_member_stays_visible_in_overview(ready):
+  match ready:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.paused_member_overview_is_paused(installed, too_old, usable):
+  {==}
+
+def Laws.active_ready_member_overview_is_ready():
   {==}

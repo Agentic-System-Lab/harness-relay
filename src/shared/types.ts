@@ -6120,6 +6120,8 @@ export interface ProviderStatus {
   checkedAt?: number;
   /** Present when `provider` is a user-connected custom ACP harness (`acp:<slug>`). */
   customAcp?: CustomAcpHarnessView;
+  /** Whether the user paused this member in Settings → Members (credentials kept, cannot speak or join new teams). */
+  paused?: boolean;
 }
 
 /** One account of a CLI and its sign-in. */
@@ -6756,6 +6758,8 @@ export interface ProviderSettingsView {
   sandboxTerminal: boolean;
   /** Which variables of the server's environment this CLI's runs sign in with or are not given; absent for an open agent. */
   environment?: ProviderEnvView;
+  /** Whether this member is paused in Settings → Members (cannot participate in discussions or join new teams). */
+  paused?: boolean;
 }
 
 /**
@@ -7138,6 +7142,8 @@ export interface CustomAcpUpdateRequest {
   defaultEffort?: string;
   probeId?: string;
   acknowledgeWarnings?: boolean;
+  /** Pause or resume this custom ACP member without removing its configuration. */
+  paused?: boolean;
 }
 
 export interface CustomAcpHarnessView {
@@ -7151,6 +7157,8 @@ export interface CustomAcpHarnessView {
   defaultEffort?: string;
   probe: CustomAcpProbeReport;
   warningsAcknowledged: boolean;
+  /** Whether this custom ACP member is paused in Settings → Members. */
+  paused?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -7203,6 +7211,8 @@ export interface ProviderSettingsUpdate {
    * (`ProviderEnvView.pass`), replacing the current one; refused for an open agent.
    */
   passEnv?: string[];
+  /** Pause or resume this member in Settings → Members without signing out or removing it. */
+  paused?: boolean;
 }
 
 // --- Model backends: what the open agents run their models on --------------------------------
