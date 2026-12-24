@@ -7412,7 +7412,9 @@ details.sub summary {
     row-gap: 6px;
   }
 
-  .msg-agent > .avatar {
+  .msg-agent > .avatar,
+  .msg-agent > .msg-avatar-btn,
+  .msg-agent > .msg-avatar-btn > .avatar {
     width: 28px;
     height: 28px;
     font-size: 13px;
@@ -15411,14 +15413,30 @@ summary:focus-visible,
 
 /* What the member does, Retry and the dot keep their size and their words on one line: a long name is
    what gives way, cut with an ellipsis (as a folded team design's names are). */
-.member-state > :not(b) {
+.member-state > :not(b):not(.member-state-identity) {
   flex-shrink: 0;
   white-space: nowrap;
 }
 
+.member-state-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
+}
+
+.member-state-identity b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .member-state .avatar.xs {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   font-size: 10px;
   background: var(--accent);
 }
@@ -16880,5 +16898,401 @@ mark.side-follow-up-mark:focus-visible {
   .custom-acp-card .icon-button {
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+/* --- Member cartoon character avatars & profile modal (MemberAvatar.tsx) --- */
+
+.avatar.avatar-character {
+  background: color-mix(in srgb, var(--accent, var(--muted)) 16%, var(--bg));
+  border: 1.5px solid color-mix(in srgb, var(--accent, var(--muted)) 46%, transparent);
+  padding: 1px;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.avatar.avatar-character img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  user-select: none;
+  pointer-events: none;
+}
+
+.avatar.sm.avatar-character {
+  width: 22px;
+  height: 22px;
+  padding: 1px;
+}
+
+.avatar.xs.avatar-character {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+}
+
+.avatar.lg {
+  width: 64px;
+  height: 64px;
+  font-size: 24px;
+}
+
+.avatar.xl {
+  width: 148px;
+  height: 148px;
+  font-size: 44px;
+  padding: 6px;
+  border-width: 2px;
+}
+
+.member-state .avatar.xs.avatar-character {
+  background: color-mix(in srgb, var(--accent, var(--muted)) 16%, var(--bg));
+}
+
+.msg-avatar-btn {
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.14s ease;
+}
+
+@media (hover: hover) {
+  .msg-avatar-btn:hover {
+    transform: scale(1.06);
+  }
+}
+
+.msg-avatar-btn:focus-visible,
+.member-identity-btn:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.member-identity-static {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.member-identity-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.member-identity-btn .member-identity-name {
+  overflow-wrap: anywhere;
+}
+
+@media (hover: hover) {
+  .member-identity-btn:hover .member-identity-name {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .member-identity-btn:hover .avatar-character {
+    transform: scale(1.06);
+  }
+}
+
+.member-identity-btn .avatar-character {
+  transition: transform 0.14s ease;
+}
+
+.intro-identity {
+  width: 100%;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.intro-identity .intro-meta {
+  display: block;
+}
+
+.team-chip-identity {
+  gap: 5px;
+}
+
+.plan-member-identity {
+  gap: 6px;
+}
+
+/* Touch targets ≥ 44px without expanding compact header/status rows vertically (design §3). */
+@media (pointer: coarse) {
+  .msg-avatar-btn,
+  .msg-name-identity,
+  .plan-member-identity,
+  .intro-identity {
+    position: relative;
+  }
+  .msg-avatar-btn::after,
+  .msg-name-identity::after,
+  .plan-member-identity::after,
+  .team-chip-identity::after,
+  .member-state-identity::after {
+    content: '';
+    position: absolute;
+    inset: -8px -4px;
+  }
+  .team-chip-identity,
+  .member-state-identity {
+    position: relative;
+  }
+}
+
+/* Settings → Members → Available members: character avatar toggle at the top of the card. */
+.settings-avatar-toggle {
+  padding: 10px 12px;
+  margin: 0 0 12px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.settings-avatar-toggle-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  min-height: 36px;
+}
+
+.settings-avatar-toggle-row input[type='checkbox'] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.settings-avatar-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-avatar-toggle .saved-note {
+  margin: 4px 0 0 26px;
+  min-height: 0;
+}
+
+.settings-member-row .avatar.sm.avatar-character {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+@media (pointer: coarse) {
+  .settings-avatar-toggle-row {
+    min-height: 44px;
+    align-items: center;
+  }
+}
+
+/* Character profile modal dialog */
+.member-profile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding-top: 4px;
+}
+
+.member-profile-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+}
+
+.member-profile-aura {
+  position: absolute;
+  width: 166px;
+  height: 166px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--accent, var(--muted)) 28%, transparent) 0%,
+    color-mix(in srgb, var(--accent, var(--muted)) 8%, transparent) 55%,
+    transparent 74%
+  );
+  animation: avatar-aura 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.member-profile-stage .avatar.xl {
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--accent, #000) 20%, transparent);
+}
+
+.member-profile-meta {
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.member-profile-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.member-profile-role {
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.member-profile-role h3 {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.member-profile-role p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Idle character micro-animations in the profile modal */
+.avatar-anim-bob img {
+  animation: avatar-bob 2.6s ease-in-out infinite;
+}
+
+.avatar-anim-float img {
+  animation: avatar-float 2.4s ease-in-out infinite;
+}
+
+.avatar-anim-work img {
+  animation: avatar-work 1.9s ease-in-out infinite;
+}
+
+.avatar-anim-inspect img {
+  animation: avatar-inspect 2.7s ease-in-out infinite;
+}
+
+.avatar-anim-guard img {
+  animation: avatar-guard 2.8s ease-in-out infinite;
+}
+
+.avatar-anim-sparkle img {
+  animation: avatar-sparkle 2.3s ease-in-out infinite;
+}
+
+@keyframes avatar-aura {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes avatar-bob {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-4px) scale(1.02);
+  }
+}
+
+@keyframes avatar-float {
+  0%,
+  100% {
+    transform: translateY(1px) rotate(-1.5deg);
+  }
+  50% {
+    transform: translateY(-6px) rotate(1.5deg);
+  }
+}
+
+@keyframes avatar-work {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  25% {
+    transform: translateY(-3px) rotate(-2.5deg);
+  }
+  75% {
+    transform: translateY(-3px) rotate(2.5deg);
+  }
+}
+
+@keyframes avatar-inspect {
+  0%,
+  100% {
+    transform: translate(0, 0) rotate(0deg);
+  }
+  45% {
+    transform: translate(-3px, -3px) rotate(-2.5deg) scale(1.03);
+  }
+  75% {
+    transform: translate(2px, -2px) rotate(1.5deg);
+  }
+}
+
+@keyframes avatar-guard {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-2.5px) scale(1.035);
+  }
+}
+
+@keyframes avatar-sparkle {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-1deg) scale(1);
+  }
+  50% {
+    transform: translateY(-5px) rotate(1.5deg) scale(1.035);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .member-profile-aura,
+  .avatar-anim-bob img,
+  .avatar-anim-float img,
+  .avatar-anim-work img,
+  .avatar-anim-inspect img,
+  .avatar-anim-guard img,
+  .avatar-anim-sparkle img {
+    animation: none;
   }
 }

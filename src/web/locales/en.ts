@@ -5665,6 +5665,9 @@ export const en: Messages = {
       updating: 'Updating…',
       unknown: 'Check connection status',
       customAcp: 'Connect any ACP-compatible CLI',
+      characterAvatars: 'Show member character avatars & role outfits',
+      characterAvatarsHint:
+        'Dress each member for its current role and open its character profile when clicking the avatar or role name. Turn off to use letter circles.',
     },
     version: {
       title: 'Version',
@@ -5770,6 +5773,7 @@ export const en: Messages = {
       /** Other words each one is found by (not shown), separated by commas: words people type. */
       keywords: {
         overview: 'members, add a member, agents, assistants, install, CLI, ready',
+        memberAvatars: 'avatar, avatars, character, cartoon, mascot, outfit, costume, profile, role icon',
         lead: 'lead agent, auto team, team design, templates, planner',
         chatTitles: 'titles, rename, chat names, auto name',
         longTerm: 'memory, remember, forget, notes',
@@ -6593,6 +6597,36 @@ export const en: Messages = {
     create: 'Create conversation',
     copying: 'Creating the conversation…',
   },
+  avatars: {
+    inspectMember: (name: string) => `View ${name}’s character and role`,
+    roleHeading: 'Role & identity',
+    leadDescription: 'Coordinates the team, designs teams automatically, and reviews each round of replies.',
+    species: {
+      claude: 'Ember Fox',
+      codex: 'Horned Owl',
+      grok: 'Starry Caracal',
+      antigravity: 'Aero Sprout',
+      copilot: 'Crested Penguin',
+      muse: 'Crimson Panda',
+      opencode: 'Cobalt Pup',
+      goose: 'Amber Goose',
+      cline: 'Leaf Frog',
+      openhands: 'River Otter',
+      pi: 'Slate Raccoon',
+      acp: 'Aero Hare-Bot',
+    },
+    outfits: {
+      default: 'Classic look',
+      architect: 'Architect gear',
+      builder: 'Builder gear',
+      reviewer: 'Inspector gear',
+      security: 'Guardian gear',
+      designer: 'Creative gear',
+      researcher: 'Scholar gear',
+      writer: 'Editorial gear',
+      lead: 'Lead regalia',
+    },
+  },
   tour: {
     title: 'Guided tour',
     progress: (read: number, n: number) => `${read} of ${n} read`,
@@ -6616,7 +6650,7 @@ export const en: Messages = {
       },
       {
         title: 'Get a member ready',
-        body: 'Add members in Settings—keys, endpoints, Ollama, or custom ACP harnesses (checked automatically). Lead keeps memory, suggests topics & has agent config. Search settings finds it.',
+        body: 'Add members in Settings—keys, endpoints, Ollama, or custom ACP. Role-dressed avatars open profiles on click (toggle above). Lead has memory & agent config; use Search settings.',
         action: 'Open Settings',
       },
       {

@@ -24,7 +24,8 @@ import {
   threadsForMessage,
   type SideFollowUpTarget,
 } from '../sideFollowUp';
-import { providerColor, formatBytes, initials } from '../util';
+import { providerColor, formatBytes, modelSummary } from '../util';
+import { MemberAvatar, MemberIdentity, useMemberAvatars, useOpenMemberProfile } from './MemberAvatar';
 import { insertTranscript } from '../voice';
 import { CopyButton } from './CopyButton';
 import { DialogClose } from './DialogShell';
@@ -237,6 +238,20 @@ export function SideFollowUpPanel({
   };
 
   const showSwitcher = replyThreads.all.length > 1 || (replyThreads.all.length === 1 && !thread);
+  const matchedAgent = agents.find((a) => a.id === (reply.author.kind === 'agent' ? reply.author.agentId : ''));
+  const agentRole = matchedAgent?.role ?? '';
+  const avatarsEnabled = useMemberAvatars();
+  const openMemberProfile = useOpenMemberProfile();
+  const profileTarget = useMemo(
+    () => ({
+      provider,
+      name,
+      role: agentRole,
+      isLead,
+      modelSummary: matchedAgent ? modelSummary(matchedAgent, t) || undefined : undefined,
+    }),
+    [provider, name, agentRole, isLead, matchedAgent, t],
+  );
 
   return (
     <>
@@ -254,12 +269,22 @@ export function SideFollowUpPanel({
       >
         <header className="side-follow-up-head">
           <div className="side-follow-up-identity">
-            <span className="avatar side-follow-up-avatar" aria-hidden="true">
-              {initials(name)}
-            </span>
+            {avatarsEnabled ? (
+              <button
+                type="button"
+                className="msg-avatar-btn side-follow-up-avatar-btn"
+                aria-haspopup="dialog"
+                aria-label={t.avatars.inspectMember(isLead ? name : `@${name}`)}
+                onClick={() => openMemberProfile(profileTarget)}
+              >
+                <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} className="side-follow-up-avatar" />
+              </button>
+            ) : (
+              <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} className="side-follow-up-avatar" />
+            )}
             <div className="side-follow-up-titles">
               <div className="side-follow-up-title-row">
-                <strong className="ellipsis">{isLead ? name : `@${name}`}</strong>
+                <MemberIdentity target={profileTarget} at={!isLead} showAvatar={false} className="ellipsis" />
                 <span className="provider-tag">{providerLabel(provider)}</span>
               </div>
               <span className="side-follow-up-privacy">{s.privateNote}</span>

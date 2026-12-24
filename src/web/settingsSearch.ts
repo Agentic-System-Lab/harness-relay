@@ -92,6 +92,8 @@ export const HOME_SCREEN_ROWS = {
 
 export const VOICE_DIARIZATION_ANCHOR = 'settings-voice-diarization';
 
+export const MEMBER_AVATARS_ANCHOR = 'settings-member-avatars';
+
 /** The element id of a sign-in member card's Environment variables disclosure. */
 export const envAnchor = (p: Provider): string => `settings-env-${p}`;
 
@@ -133,6 +135,16 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
 
   // Members: the list, the lead member and its folded rows, each member's card, then the model connections.
   card('overview', s.assistants.title, s.categoryLead.members, 'overview');
+  entries.push({
+    id: 'overview#memberAvatars',
+    section: 'overview',
+    anchor: MEMBER_AVATARS_ANCHOR,
+    title: s.assistants.characterAvatars,
+    description: s.assistants.characterAvatarsHint,
+    where: [cat.members, s.assistants.title],
+    keywords: words('memberAvatars'),
+    shared: [],
+  });
   card('lead', s.lead, s.leadHint, 'lead');
   const leadRow = (row: keyof typeof LEAD_ROWS, title: string, description: string) =>
     entries.push({

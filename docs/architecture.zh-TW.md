@@ -289,6 +289,15 @@ Harness Relay 讓執行撐過兩種中斷：成員發言時模型失敗，以及
 
 `bend/focus.bend` 為它建模（哪些回覆會收合、收合會隱藏什麼、本輪重點列出什麼、審閱摘要從哪裡來、對話何時算讀過），並在 `test/bend-verify.test.ts` 交叉檢查。
 
+## 成員卡通角色與動態著裝
+
+每個內建 CLI 成員都有專屬的原創日系賽璐珞原畫風卡通角色，主色完全延用原本的品牌色（`src/web/public/avatars/<species>/<outfit>.webp`），自訂 ACP 成員共用 `'acp'` 角色（`src/shared/avatar.ts`）。每種角色內建基礎立繪（`default`）與 8 套合身職業造型（含頭飾、服裝、道具與專屬姿勢：`architect`、`builder`、`reviewer`、`security`、`designer`、`researcher`、`writer`、`lead`），以靜態 WebP 按需載入，執行期零 token 消耗。
+
+- **動態角色配對（`resolveAvatarOutfit`）**：純函式、確定性、支援繁中／簡中／英文加權評分，綜合比對成員當下的角色名稱（3 倍權重）與身份說明（1 倍權重）；首席成員一律穿著 `lead` 造型，未指定角色的純品牌名成員維持 `default`，未命中關鍵字的自訂角色則以穩定雜湊對應到任一套職業裝，避免同隊撞衫。
+- **可點擊角色資訊對話框（`src/web/components/MemberAvatar.tsx` 的 `MemberProfileModal`、`MemberIdentity`）**：對話中的成員頭像與角色名稱（回覆標頭、團隊狀態列、標題列成員膠囊、團隊介紹卡、團隊設計卡與側邊追問面板）皆可點擊，跳出標準 `DialogShell` 對話框，顯示帶有 CSS 微動畫（尊重 `prefers-reduced-motion`）的放大角色、角色名稱、CLI 與著裝標籤，以及完整角色與身份說明。
+- **角色名稱與外觀語言一致**：內建範本（`src/server/presets.ts`）依 `zh-TW`／`en` 提供在地化角色名稱並同步更新隊內 `@提及`；自動組隊與首席成員代填 prompt（`src/server/planner.ts`）依目前介面語言（`currentLang()`）指示產出對應語言的角色名稱。
+- **設定開關與 Bend 驗證**：預設開啟（`SettingsView.memberAvatars`、`SettingsStore.memberAvatars`、`app_settings` 鍵 `member_avatars`、環境變數 `RELAY_MEMBER_AVATARS`、瀏覽器快取 `src/web/avatars.ts` 的 `relay:memberAvatars`），可在**設定 → 成員 → 可用的成員**最上方關閉；關閉後恢復為彩色字母圓圈並停用點擊開啟角色對話框。不變量在 `bend/avatars.bend` 建模證明並於 `test/bend-verify.test.ts` 交叉檢查。
+
 ## 團隊檢查
 
 在可修改檔案的對話中，Harness Relay 用同一份規則檢查所有成員的工作，包含完全存取的對話。清單是`settings.checks`（`CheckList`），由 `ChecksEditor` 編輯，入口在團隊設定的**進階設定**和範本編輯器的**團隊檢查**，也會隨團隊從範本複製過來（`templateChecks()`：從團隊設計用到或改編的範本，只複製進還沒有清單的對話；對話有了清單之後，就算是空的，換團隊或換範本都不會覆蓋）。新對話和新自動任務一開始帶著設定 → 工具 → 工具庫裡的預設（`SettingsView.checksDefault`，存在 `app_settings` 的 `checks_default`，經由 `PUT /api/settings`；`src/web/checks.ts` 的 `startingChecks()`），在那裡可以修改或拿掉；這份複本會帶著標記（`fromDefault`），直到被改過（在編輯器裡任何修改都會拿掉標記），有自己規則的範本會合併進帶標記的複本（`src/server/checks.ts` 的 `mergeDefaultChecks()`：預設的規則在前，清單滿了也會全部保留；兩邊的受保護路徑，各一次；兩邊的指令，同一行指令和資料夾只留一個，兩邊都有的用範本的時間上限，沙箱的例外要兩邊都開才開；範本有 commit 格式時用範本的；不超過清單的上限），範本沒加任何東西時才保留標記（沒有規則的範本保留它；使用者改過的清單不會動）。範本和預設本身都不會帶標記；改預設不會動到之前建立的對話和自動任務。規則（`src/server/checks.ts`；畫面也用到的部分在 `src/shared/checks.ts`）：

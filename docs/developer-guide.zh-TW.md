@@ -33,6 +33,7 @@ src/
   shared/links.ts          沒包起來的網址在哪裡結束，後面直接接中文時也是（伺服器與介面共用）
   shared/modelLimits.ts    端點模型的上下文長度與輸出上限：「設定」接受哪些值，以及執行時用哪個（使用者的優先於伺服器的）
   shared/ollama.ts         本機 Ollama 共用純邏輯（模型名稱驗證、記憶體上限與估算、適配分類、單一準備鎖與安裝／移除／預熱關卡，於 bend/ollama.bend 證明、多模型合併／移除）
+  shared/avatar.ts         零 token、確定性的成員卡通角色與動態著裝解析器（`avatarSpeciesFor`、`resolveAvatarOutfit`、`avatarAnimationFor`、`avatarSrc`；開關與可點擊不變量於 bend/avatars.bend 證明）
   shared/scan.ts           只讀一遍文字的搜尋，給讀取 agent 或工具寫出內容的程式用：每次從上次結束的地方接著找，所以一則塞滿 `[` 的回覆也拖不住伺服器（test/linear-text.test.ts）
   shared/search.ts         搜尋的詞、不分大小寫的比對、摘錄、標示關鍵字（伺服器與介面共用）
   shared/family.ts         一串分支對話：每個對話的上一層與頂端，頂端刪除後也一樣（伺服器與介面共用）
@@ -245,6 +246,7 @@ src/
     scroll.ts              限制在目標所屬捲動容器內捲動（`scrollInContainer()`、`findScrollContainer()` 與軸向計算純函式），避免跳轉捲動 `.app` 或文件根節點導致版面跑位
     results.ts filePlaces.ts  回覆的成果卡片：這一回合新增或修改的文件、卡片預覽的幾行、每個對話裡檔案面板上次在哪
     focus.ts               重點閱讀：這個瀏覽器上次看到的設定（以設定 → 首席成員為準）、哪些回覆收合與收到哪裡（答案的開頭）、需要使用者處理的事、本輪重點（審閱摘要只取已完成的首席審閱；放在結束對話的首席審閱上面，`digestBefore()`）、閱讀位置與之後新增了什麼（FocusDigest、focus.css）
+    avatars.ts             成員卡通角色的瀏覽器端快取與即時切換訂閱（`relay:memberAvatars`，與 `SettingsView.memberAvatars` 同步）
     plainText.ts           把回覆變成一行或一句純文字：字素、截斷、plainLine（分享頁與本輪重點共用）
     sidebar.ts             側邊欄的純邏輯：各群組的對話、每串分支排成樹狀、還沒確認的移動、釘選的對話與還沒確認的釘選、收合群組或分支的狀態，以及搜尋對話框的快速切換分區（`searchThreadBucket`、`searchThreadSections`）
     swipe.ts               手機與平板上抽屜側邊欄的滑動（向右打開、向左收起，快速輕滑也可以）：哪些觸控可以滑動、怎樣的移動才算滑動、可以左右捲動的區塊何時自己處理（由 useSidebarDrawer 交給它觸控）
@@ -335,7 +337,7 @@ src/
                            GroupOrganizer（側邊欄的「整理群組」）、ModelPicker、CliPicker（選 CLI：可水平捲動的一排）、ChatView、
                            MessageItem（含 plan 卡片）、ChangesCard、Composer、Markdown、
                            SettingsPage、SettingsSearch（設定的搜尋框與它的結果）、UsagePanel（設定頁中帳號的方案用量）、CliFeatures（帳號的 subagent 與 workflow）、CopyButton、Logo、Onboarding（使用導覽）、TourArt（使用導覽每個主題的圖）、TourNudge（首頁詢問要不要看剩下的主題）、
-                           MemberDots、icons、VoiceInput（麥克風、安裝說明對話框、安裝進度）、
+                           MemberDots、MemberAvatar（成員原畫風卡通角色、可點擊角色名稱 `MemberIdentity` 與帶微動畫的 `MemberProfileModal` 對話框）、icons、VoiceInput（麥克風、安裝說明對話框、安裝進度）、
                            VoiceSettings（設定 → 進階 → 語音輸入）、LabsSettings（設定 → 進階 → 實驗室：成員怎麼使用 Harness Relay 的工具）、ToolsSettings（設定 → 工具裡的常用 App 與工具庫，各是一張卡片，共用一次讀到的資料：`useToolLibrary()`）、
                            LongTermMemory（首席成員 → 長期記憶）、SuggestionsSection（首席成員 → 主動提議探索）、SuggestionCard（一則提議，在設定與收件匣裡）、
                            JobsSettings（工具庫 → 背景工作）、JobCard（背景工作在啟動它的回覆裡的卡片）、
@@ -583,6 +585,7 @@ web app manifest，以及手機放到主畫面（或瀏覽器為安裝的 App �
 | `RELAY_RLM` | `off` | 在「設定 → 進階 → 實驗室」改過之前的模式：子模型寫成 `<backend>/<model>`，是「設定」→「模型連線」裡的一個（`anthropic/claude-haiku-5-5`、`homelab/Qwen/Qwen3-30B-A3B`），一開始就是**分段閱讀長文字**：`run_code` 加上 `state`（在 agent 這一回合剩下的時間裡以 JSON 保留）與 `llm_query()`，由伺服器自己詢問那個子模型，沒有工具，金鑰只送到那個連線的主機（`src/server/llmQuery.ts`）；或以某個帳號透過 Claude Code、Copilot 或 Muse Code 來問，寫成 `cli:<provider>[:<account>][/<model>]`（`cli:claude/haiku`、`cli:copilot:<帳號 id>`），每個問題是那個 CLI 一個沒有工具的回合（`src/server/cliSubModel.ts`）。連線或帳號有沒有設定好，每個問題都會重新檢查。同時設定 `RELAY_RUN_CODE=off`，或值不是模型（`on`、`cli:codex/…`）時，伺服器不會啟動 |
 | `RELAY_CHAT_TITLES` | `on` | 在「設定 → 成員 → 首席成員」改過之前，首席 agent 要不要依第一則訊息替新對話命名（`SettingsStore.chatTitles`，`src/server/grouping.ts` 的 `AutoGrouper`）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動。單元測試（`test/setup.ts`）和端對端測試的伺服器（`e2e/support/relay.ts`）把它設為 `off`，命名的測試再把它打開 |
 | `RELAY_FOCUS_READING` | `on` | 在「設定 → 成員 → 首席成員」改過之前，對話要不要以重點閱讀顯示（每則完成的回覆收合到結論、每輪之後有本輪重點：`src/web/focus.ts`；`SettingsStore.focusReading`）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動。端對端測試的伺服器（`e2e/support/relay.ts`）把它設為 `off`，讓回覆完整顯示，`focus.spec.ts` 再把它打開 |
+| `RELAY_MEMBER_AVATARS` | `on` | 在「設定 → 成員 → 可用的成員」最上方改過之前，是否預設啟用成員卡通角色、依角色名稱與身份動態著裝與可點擊角色資訊對話框（`SettingsStore.memberAvatars`、`src/shared/avatar.ts`）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動 |
 | `RELAY_LONG_TERM_MEMORY` | `on` | 在「設定 → 成員 → 首席成員」改過之前，長期記憶要不要開啟（`src/server/memory.ts` 的 `LongTermMemory.config`；使用者儲存的選擇，包括關閉，都會保留）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動。單元測試（`test/setup.ts`）和端對端測試的伺服器（`e2e/support/relay.ts`）把它設為 `off`，長期記憶的測試再把它打開 |
 | `RELAY_SUGGESTIONS` | `on` | 在「設定 → 成員 → 首席成員」改過之前，首席 agent 要不要從使用者的對話主動提議探索的主題（`src/server/suggestions.ts` 的 `Suggestions.config`；使用者儲存的選擇，包括關閉，都會保留；讀取外部對話不論如何都預設開啟，直到使用者關掉，不先問就探索則要使用者開啟）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動。單元測試（`test/setup.ts`）和端對端測試的伺服器（`e2e/support/relay.ts`）把它設為 `off`，主動提議探索的測試再把它打開 |
 | `RELAY_BACKGROUND_JOBS` | `on` | 在「設定 → 工具 → 工具庫 → 背景工作」改過之前，成員能不能啟動背景工作（`src/server/settings.ts` 的 `SettingsStore.jobsOn()`；使用者儲存的選擇，包括關閉，都會保留）。`off` 一開始是關閉；`on` 或 `off` 以外的值會讓伺服器無法啟動。單元測試（`test/setup.ts`）和端對端測試的伺服器（`e2e/support/relay.ts`）把它設為 `off`，背景工作的測試再把它打開 |

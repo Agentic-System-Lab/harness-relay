@@ -826,10 +826,12 @@ export function createApp({
       agentsViewLink?: unknown;
       chatTitles?: unknown;
       focusReading?: unknown;
+      memberAvatars?: unknown;
       checksDefault?: unknown;
     }>(c);
     if (b.chatTitles !== undefined && typeof b.chatTitles !== 'boolean') throw new HttpError(400, t().invalidField('chatTitles'));
     if (b.focusReading !== undefined && typeof b.focusReading !== 'boolean') throw new HttpError(400, t().invalidField('focusReading'));
+    if (b.memberAvatars !== undefined && typeof b.memberAvatars !== 'boolean') throw new HttpError(400, t().invalidField('memberAvatars'));
     // Validate everything before saving anything; the folders last, since creating them is a side effect.
     const lead = b.lead !== undefined ? validateLead(b.lead) : undefined;
     if (lead) assertKnownProviders([lead.provider]);
@@ -863,6 +865,7 @@ export function createApp({
     if (checksDefault !== undefined) settings.setChecksDefault(checksDefault ?? undefined);
     if (typeof b.chatTitles === 'boolean') settings.setChatTitles(b.chatTitles);
     if (typeof b.focusReading === 'boolean') settings.setFocusReading(b.focusReading);
+    if (typeof b.memberAvatars === 'boolean') settings.setMemberAvatars(b.memberAvatars);
     if (home !== undefined && home !== settings.agentHome) {
       settings.setAgentHome(home);
       for (const said of agentHomeWarnings(settings)) console.warn(said);

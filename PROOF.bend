@@ -15,6 +15,7 @@ import ./bend/role_guides.bend as RG
 import ./bend/install_lifecycle.bend as Inst
 import ./bend/wsl_setup.bend as Wsl
 import ./bend/custom_acp.bend as CustomAcp
+import ./bend/avatars.bend as Avatars
 import ./LAWS.bend as Laws
 
 # ============================================================================
@@ -7556,4 +7557,71 @@ def Laws.existing_brief_synthesis_never_autostarts_duplicate(link):
   {==}
 
 def Laws.manual_finalize_without_existing_starts_synthesis():
+  {==}
+
+def Laws.member_avatars_enabled_by_default():
+  {==}
+
+def Laws.member_avatars_env_off_disables_when_unset():
+  {==}
+
+def Laws.member_avatars_saved_on_overrides_env_off(env_off):
+  match env_off:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.member_avatars_saved_off_overrides_env(env_off):
+  match env_off:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.disabled_member_avatars_hides_art():
+  {==}
+
+def Laws.disabled_member_avatars_disables_profile_click(interactive):
+  match interactive:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.enabled_interactive_member_profile_is_clickable():
+  {==}
+
+def Laws.non_interactive_member_never_opens_profile(enabled):
+  match enabled:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.reduced_motion_disables_modal_animation(enabled):
+  match enabled:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.lead_always_wears_lead_outfit(has_match, plain):
+  match has_match plain:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.plain_unmatched_member_uses_default_outfit():
+  {==}
+
+def Laws.custom_unmatched_role_uses_fallback_outfit():
+  {==}
+
+def Laws.custom_acp_uses_acp_species():
   {==}

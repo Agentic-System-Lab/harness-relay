@@ -251,6 +251,8 @@ import { DATA_DIR } from '../src/server/settings';
 import { buildSideFollowUpPrompt } from '../src/server/prompt';
 import { generatedMediaAllowed, persistGeneratedMedia } from '../src/server/generatedMedia';
 import { isGatewayToolName, isReadOnlyMediaTool, shouldEmitToolMedia } from '../src/server/agents/media';
+import { avatarSpeciesFor, memberAvatarShown, memberProfileClickable, resolveAvatarOutfit } from '../src/shared/avatar';
+import { readConfig } from '../src/server/config';
 import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
 import { importChatFiles, projectReadDirs } from '../src/server/projectFolders';
@@ -8046,6 +8048,74 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const ts = shouldEmitToolMedia(sample.name, sample.kind);
       const bend = Boolean(sec.tool_media_emit_allowed!(isReadOnlyMediaTool(sample.name, sample.kind), isGatewayToolName(sample.name)));
       expect(ts).toBe(bend);
+    }
+  });
+
+  it('cross-checks member character avatar invariants against bend/avatars.bend', async () => {
+    const avatars = await load('avatars');
+
+    // 1. Default & persistence (`SettingsStore.memberAvatars` + `readConfig`) vs `member_avatars_enabled`.
+    const dir = mkdtempSync(join(tmpdir(), 'relay-bend-avatars-'));
+    try {
+      for (const envOff of [false, true]) {
+        const cfg = readConfig(envOff ? { RELAY_MEMBER_AVATARS: 'off' } : {}).config;
+        expect(cfg.memberAvatars).toBe(avatars.member_avatars_enabled!(envOff, { $: 'SettingUnset' }));
+      }
+      const db = openDatabase(join(dir, 'relay.db'));
+      try {
+        const s = new SettingsStore(db);
+        expect(s.memberAvatars).toBe(avatars.member_avatars_enabled!(false, { $: 'SettingUnset' }));
+        s.setMemberAvatars(false);
+        expect(s.memberAvatars).toBe(avatars.member_avatars_enabled!(false, { $: 'SettingOff' }));
+        s.setMemberAvatars(true);
+        expect(s.memberAvatars).toBe(avatars.member_avatars_enabled!(true, { $: 'SettingOn' }));
+      } finally {
+        db.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+
+    // 2. Rendering & profile clickability invariants.
+    for (const enabled of [false, true]) {
+      expect(memberAvatarShown(enabled)).toBe(avatars.member_avatar_shown!(enabled));
+      for (const interactive of [false, true]) {
+        expect(memberProfileClickable(enabled, interactive)).toBe(avatars.member_profile_clickable!(enabled, interactive));
+      }
+    }
+
+    // 3. Species mapping (`avatarSpeciesFor`) vs `species_for_provider`.
+    for (const p of [...PROVIDERS, 'acp:custom-harness', 'acp:demo']) {
+      const isBuiltin = (PROVIDERS as readonly string[]).includes(p);
+      const bend = (avatars.species_for_provider!(isBuiltin) as { $: string }).$;
+      expect(avatarSpeciesFor(p) === 'acp' ? 'SpeciesCustomAcp' : 'SpeciesBuiltin').toBe(bend);
+    }
+
+    // 4. Outfit classification (`resolveAvatarOutfit`) vs `resolved_outfit_class`.
+    const outfitCases: Array<{
+      input: { name?: string; role?: string; isLead?: boolean };
+      bendArgs: [boolean, boolean, boolean];
+    }> = [
+      { input: { name: 'Claude', role: 'Write code', isLead: true }, bendArgs: [true, true, false] },
+      { input: { name: 'Claude', role: '', isLead: true }, bendArgs: [true, false, true] },
+      { input: { name: '架構師', role: '設計系統介面' }, bendArgs: [false, true, false] },
+      { input: { name: 'Builder', role: 'Implement feature' }, bendArgs: [false, true, false] },
+      { input: { name: 'Claude', role: '' }, bendArgs: [false, false, true] },
+      { input: { name: '星象占卜師', role: '推演未知情境' }, bendArgs: [false, false, false] },
+    ];
+    for (const tc of outfitCases) {
+      const out = resolveAvatarOutfit(tc.input);
+      const bendClass = (avatars.resolved_outfit_class!(...tc.bendArgs) as { $: string }).$;
+      const tsClass = tc.input.isLead
+        ? out === 'lead'
+          ? 'OutfitLead'
+          : 'Other'
+        : out === 'default'
+          ? 'OutfitDefault'
+          : tc.bendArgs[1]
+            ? 'OutfitMatched'
+            : 'OutfitRoleFallback';
+      expect(tsClass).toBe(bendClass);
     }
   });
 });
