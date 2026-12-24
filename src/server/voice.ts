@@ -18,6 +18,7 @@ import {
   type VoiceCloudApi,
   type VoiceCloudBackend,
   type VoiceCloudStatus,
+  type VoiceControlStatus,
   type VoiceEngineInfo,
   type VoiceJobStep,
   type VoiceJobView,
@@ -645,18 +646,36 @@ export class VoiceService {
     };
   }
 
+  private controlStatus(): VoiceControlStatus {
+    const v = this.settings.voice;
+    const rb = this.settings.backends.forRun();
+    const realtimeReady = Boolean(rb.apis.openai);
+    return {
+      mode: v.controlMode,
+      tts: v.tts,
+      shortcut: v.shortcut,
+      realtimeModel: v.realtimeModel,
+      realtimeVoice: v.realtimeVoice,
+      parserModel: v.parserModel,
+      realtimeReady,
+      ...(!realtimeReady ? { realtimeProblem: t().voiceRealtimeNeedsOpenAiKey } : {}),
+    };
+  }
+
   status(): VoiceStatus {
     const engine = this.engine();
     const model = this.model();
     const recommended = recommendedModel(this.host.platform, this.host.arch);
     const { mode, language, bin } = this.settings.voice;
     const cloud = this.cloudStatus();
+    const control = this.controlStatus();
     const localReady = engine.installed && this.hasModel(model);
     const visibleModels: VoiceModelId[] = [...VOICE_MODELS, ...LEGACY_VOICE_MODELS.filter((id) => this.hasModel(id))];
     return {
       ready: mode === 'cloud' ? cloud.ready : localReady,
       mode,
       cloud,
+      control,
       engine,
       models: visibleModels.map((id) => ({
         id,

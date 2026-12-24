@@ -148,7 +148,11 @@ import type {
   SuggestionsView,
   UpdateStatus,
   VoiceModelId,
+  VoiceParseRequest,
+  VoiceParseResponse,
+  VoiceRealtimeSessionResponse,
   VoiceSettingsUpdate,
+  VoiceShortcut,
   VoiceStatus,
   ActiveMeetingSummary,
   MeetingAudioMode,
@@ -1229,6 +1233,8 @@ export const api = {
   installUpdate: () => request<{ ok: true }>('POST', '/api/update/install'),
   /** Tells the desktop app the language its window's chat shows: its menus and dialogs follow it. */
   desktopLang: (lang: Lang) => request<{ ok: true }>('PUT', '/api/desktop/lang', { lang }),
+  /** Tells the desktop app the global voice-control shortcut configured in Settings. */
+  desktopVoiceShortcut: (shortcut: VoiceShortcut) => request<{ ok: true }>('PUT', '/api/desktop/voice-shortcut', { shortcut }),
   /** A problem report's screenshots (each base64) up to GitHub, as a secret gist through the user's gh. */
   uploadScreenshots: (images: string[]) =>
     request<ReportScreenshots>('POST', '/api/report/screenshots', { files: images.map((data) => ({ data })) }),
@@ -1305,6 +1311,10 @@ export const api = {
   prepareVoice: (opts?: { diarization?: boolean }) => request<{ ok: true }>('POST', '/api/voice/prepare', opts),
   /** `audio`: base64 16 kHz mono WAV. */
   transcribe: (audio: string) => request<{ text: string }>('POST', '/api/voice/transcribe', { audio }),
+  /** Parse a spoken utterance into a validated voice command (local rules first; optional configured model). */
+  parseVoiceCommand: (b: VoiceParseRequest) => request<VoiceParseResponse>('POST', '/api/voice/parse', b),
+  /** Exchange a WebRTC SDP offer with OpenAI Realtime on the server. */
+  createRealtimeVoiceSession: (sdp: string) => request<VoiceRealtimeSessionResponse>('POST', '/api/voice/realtime/session', { sdp }),
 
   // meeting notes
   activeMeeting: () => request<{ active: ActiveMeetingSummary | null }>('GET', '/api/meetings/active'),

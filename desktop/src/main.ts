@@ -14,6 +14,7 @@ import {
   clipboard,
   desktopCapturer,
   dialog,
+  globalShortcut,
   Menu,
   nativeImage,
   nativeTheme,
@@ -40,6 +41,7 @@ import {
   chatAddress,
   crashNotice,
   displayMediaDecision,
+  electronVoiceAccelerator,
   HIDDEN_ARG,
   guardContents,
   launchCommand,
@@ -51,7 +53,7 @@ import {
   tailnetName,
 } from './lifecycle';
 import { ServerLog } from './log';
-import { loadPrefs, savePrefs, withLang, type DesktopPrefs } from './prefs';
+import { loadPrefs, savePrefs, withLang, withVoiceShortcut, type DesktopPrefs } from './prefs';
 import { prepareBrowserDir } from './profile';
 import { checkServer, checkTurn, printsNoCode, withFakeClis, withoutOwnSettings } from './selftest';
 import { portFree, Supervisor, type ServerChild, type ServerRequest, type ServerState, type StartError } from './supervisor';
@@ -554,6 +556,9 @@ function run(): void {
       case 'lang':
         followLang(request.lang);
         return;
+      case 'voice-shortcut':
+        followVoiceShortcut(request.shortcut);
+        return;
       case 'update-check':
         checkAnswers.ask(request.id);
         void checkForUpdate();
@@ -619,6 +624,56 @@ function run(): void {
     Menu.setApplicationMenu(appMenu());
     // Linux: the autostart entry's comment, in it too.
     refreshAutostart();
+  }
+
+  let registeredVoiceShortcut: string | null = null;
+
+  /** Bring the chat window to front and trigger voice control inside it. */
+  async function triggerVoiceControl(): Promise<void> {
+    if (supervisor.state.kind !== 'running') return;
+    await openWindow();
+    const shown = win;
+    if (!shown || shown.isDestroyed()) return;
+    const fire = () =>
+      void shown.webContents.executeJavaScript("window.dispatchEvent(new CustomEvent('relay:voice-trigger'))").catch(() => {});
+    if (shown.webContents.isLoadingMainFrame()) {
+      shown.webContents.once('did-finish-load', fire);
+    } else {
+      fire();
+    }
+  }
+
+  /** Register or clear Electron's global shortcut for waking voice control from any window. */
+  function registerVoiceShortcut(): void {
+    if (registeredVoiceShortcut) {
+      try {
+        globalShortcut.unregister(registeredVoiceShortcut);
+      } catch {
+        /* already unregistered */
+      }
+      registeredVoiceShortcut = null;
+    }
+    const accel = electronVoiceAccelerator(prefs.voiceShortcut);
+    if (!accel) return;
+    try {
+      if (globalShortcut.register(accel, () => void triggerVoiceControl())) {
+        registeredVoiceShortcut = accel;
+      }
+    } catch {
+      /* shortcut unavailable on this platform or taken by another app */
+    }
+  }
+
+  function followVoiceShortcut(value: unknown): void {
+    const next = withVoiceShortcut(prefs, value);
+    if (!next) return;
+    prefs = next;
+    try {
+      savePrefs(prefsFile, prefs);
+    } catch {
+      /* kept for this run */
+    }
+    registerVoiceShortcut();
   }
 
   function openLog(): void {
@@ -1483,6 +1538,7 @@ function run(): void {
     return [
       { id: 'status', label: statusLabel(state), enabled: false },
       { id: 'open', label: t.open, enabled: running, click: () => void openWindow() },
+      { id: 'voice', label: t.voiceControl, enabled: running, click: () => void triggerVoiceControl() },
       { id: 'browser', label: t.openInBrowser, enabled: running, click: () => void openBrowser() },
       { type: 'separator' },
       { id: 'share', label: t.shareWithPhone, enabled: running, click: () => void shareWithPhone() },
@@ -1756,6 +1812,7 @@ function run(): void {
     event.preventDefault();
     if (quitting) return;
     quitting = true;
+    globalShortcut.unregisterAll();
     void stopServer().finally(() => {
       setKeepAwake(false);
       log.close();
@@ -1777,6 +1834,7 @@ function run(): void {
     removeUpdateLeftovers();
     refreshAutostart();
     createTray();
+    registerVoiceShortcut();
     setKeepAwake(prefs.keepAwake);
     const atLogin = startedAtLogin(
       process.argv,

@@ -42,6 +42,12 @@ export function buildSettings(): SettingsStore {
     language: 'auto',
     bin: '',
     diarization: false,
+    controlMode: 'command',
+    tts: true,
+    shortcut: 'Alt+Space',
+    realtimeModel: 'gpt-realtime-mini',
+    realtimeVoice: 'alloy',
+    parserModel: '',
   };
   const settings = {
     get voice() {

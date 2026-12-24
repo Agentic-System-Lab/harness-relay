@@ -101,8 +101,11 @@ import {
   type DecisionPresetId,
   type LabsView,
   type PlannedThread,
+  type VoiceShortcut,
+  VOICE_SHORTCUTS,
   REVISE_REQUEST_MAX,
 } from '../shared/types';
+import { createRealtimeVoiceSession, parseVoiceUtterance, type VoiceControlDeps } from './voiceControl';
 import { ADJUSTMENT_LIMIT } from './projectAdjustments';
 import { plannedThreads } from './projectPlan';
 import { projectRoot } from './projectFolders';
@@ -290,6 +293,10 @@ export interface AppDeps {
    * menu, menu bar and dialogs follow it); none for `npm start` and `npm run dev`.
    */
   desktopLang?: (lang: Lang) => void;
+  /** Tells the desktop app the configured global voice-control shortcut; none for `npm start` and `npm run dev`. */
+  desktopVoiceShortcut?: (shortcut: VoiceShortcut) => void;
+  /** Optional network overrides for voice control parsing and Realtime SDP exchange (used in tests). */
+  voiceControlDeps?: VoiceControlDeps;
   /** Accounts per CLI, team size and the turn timeout, from the environment (`config.ts`; others in tests). */
   limits?: ServerLimits;
   /** Which limit keys were set by the startup environment (tests passing `limits` infer differing keys when omitted). */
@@ -443,6 +450,8 @@ export function createApp({
   teams = new TeamsGraph(),
   updates = new Updates(undefined, version),
   desktopLang,
+  desktopVoiceShortcut,
+  voiceControlDeps,
   limits,
   envLimits,
   push,
@@ -1428,6 +1437,16 @@ export function createApp({
     return c.json({ ok: true });
   });
 
+  app.put('/api/desktop/voice-shortcut', async (c) => {
+    const { shortcut } = await body<{ shortcut?: unknown }>(c);
+    if (!LOCAL_HOST.test(c.req.header('host') ?? '')) throw new HttpError(403, t().desktopLangNotHere);
+    if (typeof shortcut !== 'string' || !(VOICE_SHORTCUTS as readonly string[]).includes(shortcut)) {
+      throw new HttpError(400, t().invalidField('shortcut'));
+    }
+    desktopVoiceShortcut?.(shortcut as VoiceShortcut);
+    return c.json({ ok: true });
+  });
+
   // A problem report's screenshots, which a mail link cannot carry: one secret gist of them, uploaded
   // with the user's GitHub CLI when they press Upload, its page the link the mail carries. Deleting it
   // again (Remove upload) takes only one uploaded here since the server started.
@@ -1618,7 +1637,14 @@ export function createApp({
 
   app.get('/api/voice', (c) => c.json(voice.status()));
 
-  app.put('/api/voice/settings', async (c) => c.json(voice.update(validateVoiceUpdate(await body<unknown>(c)))));
+  app.put('/api/voice/settings', async (c) => {
+    const update = validateVoiceUpdate(await body<unknown>(c));
+    const status = voice.update(update);
+    if (update.shortcut !== undefined && LOCAL_HOST.test(c.req.header('host') ?? '')) {
+      desktopVoiceShortcut?.(status.control.shortcut);
+    }
+    return c.json(status);
+  });
 
   // Install what is missing for a model (the engine, the model) in the background; poll GET /api/voice.
   app.post('/api/voice/install', async (c) => {
@@ -1661,6 +1687,33 @@ export function createApp({
     const b = await body<{ audio?: unknown }>(c);
     if (typeof b.audio !== 'string' || b.audio.length > VOICE_MAX_BASE64) throw new HttpError(400, t().voiceBadAudio);
     return c.json({ text: await voice.transcribe(Buffer.from(b.audio, 'base64')) });
+  });
+
+  // Parse a spoken utterance into a validated voice command (local rules first; optional configured model).
+  app.post('/api/voice/parse', async (c) => {
+    const b = await body<{ text?: unknown; activeConversationId?: unknown; conversationTitles?: unknown }>(c);
+    if (typeof b.text !== 'string' || b.text.length > 4000) throw new HttpError(400, t().invalidField('text'));
+    const activeConversationId =
+      typeof b.activeConversationId === 'string' && b.activeConversationId.trim() ? b.activeConversationId.trim() : undefined;
+    const conversationTitles = Array.isArray(b.conversationTitles)
+      ? b.conversationTitles
+          .filter(
+            (item): item is { id: string; title: string } =>
+              Boolean(item) &&
+              typeof item === 'object' &&
+              typeof (item as { id?: unknown }).id === 'string' &&
+              typeof (item as { title?: unknown }).title === 'string',
+          )
+          .slice(0, 20)
+      : undefined;
+    return c.json(await parseVoiceUtterance(settings, { text: b.text, activeConversationId, conversationTitles }, voiceControlDeps));
+  });
+
+  // Exchange a WebRTC SDP offer with OpenAI Realtime on the server (the API key never leaves the server).
+  app.post('/api/voice/realtime/session', async (c) => {
+    const b = await body<{ sdp?: unknown }>(c);
+    if (typeof b.sdp !== 'string') throw new HttpError(400, t().voiceRealtimeBadSdp);
+    return c.json(await createRealtimeVoiceSession(settings, b.sdp, currentLang(), voiceControlDeps));
   });
 
   // --- Meeting notes -------------------------------------------------------------

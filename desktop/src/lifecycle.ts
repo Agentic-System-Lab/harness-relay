@@ -3,7 +3,15 @@
  * tested: what opening the app again does, when a stopped server is worth a notification, which
  * address the browser opens, and how the app is started at login.
  */
+import type { VoiceShortcut } from '../../src/shared/types';
 import type { ServerState } from './supervisor';
+
+/** Electron globalShortcut accelerator for the configured voice-control shortcut, or null when disabled. */
+export function electronVoiceAccelerator(shortcut: VoiceShortcut | undefined): string | null {
+  if (shortcut === 'off') return null;
+  if (shortcut === 'Control+Space' || shortcut === 'Control+Shift+Space' || shortcut === 'Alt+Space') return shortcut;
+  return 'Alt+Space';
+}
 
 /** Passed when the app is started at login (Windows, Linux): it then does not open the browser. */
 export const HIDDEN_ARG = '--hidden';

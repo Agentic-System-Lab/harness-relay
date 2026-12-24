@@ -20,6 +20,7 @@ import { DraftAppStatus } from './draftAppStatus';
 import { autoTeam, startingPermission } from './autoTeam';
 import { lastAutoConfirm } from './autoConfirm';
 import { GlobalMeetingStrip } from './components/GlobalMeetingStrip';
+import { VoiceControlBar } from './components/VoiceControlBar';
 import { meetingManager } from './meetingManager';
 import { Home } from './components/Home';
 import { TaskBoard } from './components/TaskBoard';
@@ -33,6 +34,7 @@ import { SignIn } from './components/SignIn';
 import { TourNudge } from './components/TourNudge';
 import { UpdateDialog } from './components/UpdateDialog';
 import { hashFor, routeFromHash, type Route, type SettingsReturn } from './route';
+import { prefersReducedMotion, scrollInContainer } from './scroll';
 import {
   askSignedIn,
   runFirstCheck,
@@ -46,7 +48,7 @@ import {
 import { useBrowserSessions } from './browserSessions';
 import { PhoneLink } from './components/PhoneLink';
 import { providerState, Sidebar } from './components/Sidebar';
-import { MenuIcon, PanelIcon } from './components/icons';
+import { MenuIcon, MicIcon, PanelIcon } from './components/icons';
 import { useI18n, useT } from './i18n';
 import {
   OPEN_INBOX,
@@ -248,6 +250,29 @@ function RelayApp() {
     }
   }, [t.meeting.defaultTitle]);
   const [route, setRoute] = useState<Route>(parseHash);
+  const [routeVersion, setRouteVersion] = useState(0);
+  const [voiceControlOpen, setVoiceControlOpen] = useState(false);
+  const [voiceControlActive, setVoiceControlActive] = useState(false);
+  const focusAnchor = useCallback((anchor: string) => {
+    const scroll = (el: HTMLElement) => {
+      scrollInContainer(el, { behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
+      el.classList.add('voice-anchor-highlight');
+      window.setTimeout(() => el.classList.remove('voice-anchor-highlight'), 2200);
+    };
+    const immediate = document.getElementById(anchor);
+    if (immediate) {
+      scroll(immediate);
+      return;
+    }
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      const el = document.getElementById(anchor);
+      if (el || ++tries >= 25) {
+        window.clearInterval(timer);
+        if (el) scroll(el);
+      }
+    }, 100);
+  }, []);
   const [branchSource, setBranchSource] = useState<{ id: string; title: string; messageId?: string }>();
   const [focusChat, setFocusChat] = useState<string>();
   const chooseBranch = useCallback((id: string, title: string, messageId?: string) => {
@@ -298,6 +323,7 @@ function RelayApp() {
       const next = parseHash();
       if (previous.page === 'settings' && next.page !== 'settings') appStatus.clear();
       setRoute(next);
+      setRouteVersion((v) => v + 1);
       setBranchSource(undefined);
       setFocusChat((id) => (next.page === 'chat' && next.id === id ? id : undefined));
       if (next.page !== 'settings') setSettingsReturn(undefined);
@@ -755,6 +781,12 @@ function RelayApp() {
         onHome={() => setSidebarOpen(false)}
         newGroupToken={newGroupToken}
         onNewMeeting={() => void startNewMeeting()}
+        voiceControlOpen={voiceControlOpen}
+        voiceControlActive={voiceControlActive}
+        onToggleVoiceControl={() => {
+          setSidebarOpen(false);
+          setVoiceControlOpen((v) => !v);
+        }}
         route={route}
         conversations={conversations}
         pins={pins}
@@ -783,6 +815,17 @@ function RelayApp() {
             navigate({ page: 'chat', id });
           }}
         />
+        <VoiceControlBar
+          open={voiceControlOpen}
+          onOpenChange={setVoiceControlOpen}
+          route={route}
+          routeVersion={routeVersion}
+          conversations={conversations}
+          onNavigate={navigate}
+          onRefreshConversations={refreshConversations}
+          onFocusAnchor={focusAnchor}
+          onActiveChange={setVoiceControlActive}
+        />
         <main className="main">
           <button
             className="menu-button"
@@ -807,6 +850,16 @@ function RelayApp() {
                 <PanelIcon />
               </button>
               <InboxButton unread={unreadInbox} onOpen={() => setInboxOpen(true)} />
+              <button
+                type="button"
+                className={`icon-button ${voiceControlActive ? 'recording' : ''}`}
+                onClick={() => setVoiceControlOpen((v) => !v)}
+                aria-label={t.voiceControl.title}
+                aria-pressed={voiceControlOpen}
+                title={t.voiceControl.title}
+              >
+                <MicIcon size={17} />
+              </button>
             </div>
           )}
           {route.page === 'home' && (

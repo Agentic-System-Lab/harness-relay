@@ -42,8 +42,11 @@ import {
   OAUTH_USES,
   TOOL_LIMITS,
   VOICE_CLOUD_APIS,
+  VOICE_CONTROL_MODES,
   VOICE_LANGUAGES,
   VOICE_MODES,
+  VOICE_REALTIME_VOICES,
+  VOICE_SHORTCUTS,
   agentLimitValid,
   cwdSettings,
   cliSubModelId,
@@ -98,10 +101,13 @@ import {
   SKILL_MENU_LIMITS,
   type ToolLibraryUpdate,
   type VoiceCloudApi,
+  type VoiceControlMode,
   type VoiceEngineMode,
   type VoiceLanguage,
   type VoiceModelId,
+  type VoiceRealtimeVoice,
   type VoiceSettingsUpdate,
+  type VoiceShortcut,
   type InboxReadRequest,
   approvalsOf,
 } from '../shared/types';
@@ -508,6 +514,30 @@ export function validateVoiceUpdate(input: unknown): VoiceSettingsUpdate {
   if (u.diarization !== undefined) {
     if (typeof u.diarization !== 'boolean') bad(t().invalidField('diarization'));
     out.diarization = u.diarization;
+  }
+  if (u.controlMode !== undefined) {
+    if (!VOICE_CONTROL_MODES.includes(u.controlMode as VoiceControlMode)) bad(t().invalidField('controlMode'));
+    out.controlMode = u.controlMode as VoiceControlMode;
+  }
+  if (u.tts !== undefined) {
+    if (typeof u.tts !== 'boolean') bad(t().invalidField('tts'));
+    out.tts = u.tts;
+  }
+  if (u.shortcut !== undefined) {
+    if (!VOICE_SHORTCUTS.includes(u.shortcut as VoiceShortcut)) bad(t().invalidField('shortcut'));
+    out.shortcut = u.shortcut as VoiceShortcut;
+  }
+  const realtimeModel = optionalString(u.realtimeModel, 'realtimeModel', 128);
+  if (realtimeModel !== undefined) out.realtimeModel = realtimeModel.trim();
+  if (u.realtimeVoice !== undefined) {
+    if (!VOICE_REALTIME_VOICES.includes(u.realtimeVoice as VoiceRealtimeVoice)) bad(t().invalidField('realtimeVoice'));
+    out.realtimeVoice = u.realtimeVoice as VoiceRealtimeVoice;
+  }
+  const parserModel = optionalString(u.parserModel, 'parserModel', 160);
+  if (parserModel !== undefined) {
+    const trimmed = parserModel.trim();
+    if (trimmed && !parseBackendModel(trimmed)) bad(t().invalidField('parserModel'));
+    out.parserModel = trimmed;
   }
   return out;
 }

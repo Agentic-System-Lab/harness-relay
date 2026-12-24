@@ -60,7 +60,7 @@ import {
 } from './protect';
 import { prepareProjectInputs } from './projectInputs';
 import { CONFIG, CONFIG_PROBLEMS } from './config';
-import { OPEN_PROVIDERS, type Lang } from '../shared/types';
+import { OPEN_PROVIDERS, type Lang, type VoiceShortcut } from '../shared/types';
 import { runners, sessionLog } from './agents/index';
 import { RUN_TMP_DIR, clearOpenRunLeftovers, privateRoots } from './agents/open';
 import { keepMuseGrantsIn } from './agents/muse';
@@ -416,6 +416,7 @@ const gitInstall = new GitInstall(sandboxSetup.linux, {}, clis);
 const appDependencies = commonAppDependencies(sandboxSetup.linux, () => Boolean(settings.tools.browserStatus().using), clis);
 // The language the chat in the desktop app's window shows: the app's menus follow it.
 const desktopLang = parent ? (lang: Lang) => parent.send({ type: 'lang', lang }) : undefined;
+const desktopVoiceShortcut = parent ? (shortcut: VoiceShortcut) => parent.send({ type: 'voice-shortcut', shortcut }) : undefined;
 // An installation that only previews static sites never needs to contact Docker. The marker
 // survives a crash. Serialize its first sweep with new starts so it only removes older containers.
 const previewOwner = createHash('sha256').update(realpathSync(DATA_DIR)).digest('hex');
@@ -485,6 +486,7 @@ const app = createApp({
   },
   updates,
   desktopLang,
+  desktopVoiceShortcut,
   push,
   alerts,
   scheduler,

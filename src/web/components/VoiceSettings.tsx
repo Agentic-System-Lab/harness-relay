@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { VOICE_CLOUD_APIS, VOICE_LANGUAGES, VOICE_MODES, type VoiceStatus } from '../../shared/types';
+import {
+  VOICE_CLOUD_APIS,
+  VOICE_CONTROL_MODES,
+  VOICE_LANGUAGES,
+  VOICE_MODES,
+  VOICE_REALTIME_MODELS,
+  VOICE_REALTIME_VOICES,
+  VOICE_SHORTCUTS,
+  type VoiceRealtimeVoice,
+  type VoiceShortcut,
+  type VoiceStatus,
+} from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
 import { siteDocUrl } from '../siteDocs';
@@ -29,8 +40,12 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
   const [busy, setBusy] = useState(false);
   const [bin, setBin] = useState('');
   const [cloudModel, setCloudModel] = useState('');
+  const [parserModel, setParserModel] = useState('');
+  const [realtimeModel, setRealtimeModel] = useState('');
   useEffect(() => setBin(status?.bin ?? ''), [status?.bin]);
   useEffect(() => setCloudModel(status?.cloud.model ?? ''), [status?.cloud.model]);
+  useEffect(() => setParserModel(status?.control.parserModel ?? ''), [status?.control.parserModel]);
+  useEffect(() => setRealtimeModel(status?.control.realtimeModel ?? VOICE_REALTIME_MODELS[0]), [status?.control.realtimeModel]);
   useEffect(() => {
     if (active) void refresh();
   }, [active, refreshKey, refresh]);
@@ -411,6 +426,140 @@ export function VoiceCard({ refreshKey = 0, active = true }: { refreshKey?: numb
             )}
           </div>
         </div>
+      )}
+
+      {status.control && (
+        <details className="sub" open>
+          <summary>{t.voiceControl.settingsTitle}</summary>
+          <div className="sub-body">
+            <p className="muted small">{t.voiceControl.settingsHint}</p>
+            <div className="voice-row">
+              <span className="voice-label">{t.voiceControl.modeLabel}</span>
+              <div className="voice-value">
+                <div className="segmented" role="radiogroup" aria-label={t.voiceControl.modeLabel}>
+                  {VOICE_CONTROL_MODES.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      role="radio"
+                      aria-checked={status.control.mode === m}
+                      className={status.control.mode === m ? 'on' : ''}
+                      disabled={busy}
+                      onClick={() => status.control.mode !== m && void act(() => api.updateVoice({ controlMode: m }))}
+                    >
+                      {t.voiceControl.modes[m]}
+                    </button>
+                  ))}
+                </div>
+                <p className="muted small">{t.voiceControl.modeHints[status.control.mode]}</p>
+              </div>
+            </div>
+
+            <div className="voice-row">
+              <span className="voice-label">{t.voiceControl.shortcutLabel}</span>
+              <div className="voice-value">
+                <select
+                  aria-label={t.voiceControl.shortcutLabel}
+                  value={status.control.shortcut}
+                  disabled={busy}
+                  onChange={(e) => void act(() => api.updateVoice({ shortcut: e.target.value as VoiceShortcut }))}
+                >
+                  {VOICE_SHORTCUTS.map((sc) => (
+                    <option key={sc} value={sc}>
+                      {sc === 'off' ? t.voiceControl.shortcutOff : sc}
+                    </option>
+                  ))}
+                </select>
+                <p className="muted small">{t.voiceControl.shortcutHint}</p>
+              </div>
+            </div>
+
+            <div className="voice-row">
+              <span className="voice-label">{t.voiceControl.ttsLabel}</span>
+              <div className="voice-value">
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={status.control.tts}
+                    disabled={busy}
+                    onChange={(e) => void act(() => api.updateVoice({ tts: e.target.checked }))}
+                  />
+                  <span>{t.voiceControl.ttsHint}</span>
+                </label>
+              </div>
+            </div>
+
+            <div className="voice-row">
+              <span className="voice-label">{t.voiceControl.parserModelLabel}</span>
+              <div className="voice-value">
+                <div className="input-row">
+                  <input
+                    value={parserModel}
+                    placeholder="openai/gpt-5.4-mini"
+                    aria-label={t.voiceControl.parserModelLabel}
+                    spellCheck={false}
+                    disabled={busy}
+                    onChange={(e) => setParserModel(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="ghost"
+                    disabled={busy || parserModel.trim() === status.control.parserModel}
+                    onClick={() => void act(() => api.updateVoice({ parserModel: parserModel.trim() }), t.settings.saved)}
+                  >
+                    {t.common.save}
+                  </button>
+                </div>
+                <p className="muted small">{t.voiceControl.parserModelHint}</p>
+              </div>
+            </div>
+
+            <div className="voice-row">
+              <span className="voice-label">{t.voiceControl.realtimeModelLabel}</span>
+              <div className="voice-value">
+                <div className="voice-control-realtime-row">
+                  <select
+                    aria-label={t.voiceControl.realtimeModelLabel}
+                    value={realtimeModel}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setRealtimeModel(e.target.value);
+                      void act(() => api.updateVoice({ realtimeModel: e.target.value }));
+                    }}
+                  >
+                    {VOICE_REALTIME_MODELS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                    {!(VOICE_REALTIME_MODELS as readonly string[]).includes(realtimeModel) && (
+                      <option value={realtimeModel}>{realtimeModel}</option>
+                    )}
+                  </select>
+                  <select
+                    aria-label={t.voiceControl.realtimeVoiceLabel}
+                    value={status.control.realtimeVoice}
+                    disabled={busy}
+                    onChange={(e) => void act(() => api.updateVoice({ realtimeVoice: e.target.value as VoiceRealtimeVoice }))}
+                  >
+                    {VOICE_REALTIME_VOICES.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {status.control.realtimeProblem ? (
+                  <p className="warn-line">
+                    {status.control.realtimeProblem} <a href={settingsHref('backends')}>{t.voice.cloudOpenBackends}</a>
+                  </p>
+                ) : (
+                  <p className="muted small">{t.voiceControl.realtimeReadyHint}</p>
+                )}
+              </div>
+            </div>
+          </div>
+        </details>
       )}
 
       {!isCloud && (

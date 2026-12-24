@@ -5,6 +5,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DEFAULT_PORT } from '../../src/server/ports';
+import { VOICE_SHORTCUTS, type VoiceShortcut } from '../../src/shared/types';
 import { asDesktopLang, type DesktopLang } from './i18n';
 
 export interface DesktopPrefs {
@@ -24,6 +25,8 @@ export interface DesktopPrefs {
    * at the next start, before the window opens (none until it has told the app: the system's then).
    */
   lang?: DesktopLang;
+  /** Global shortcut registered by Electron to wake voice control (`'off'` disables it). */
+  voiceShortcut?: VoiceShortcut;
   /**
    * Windows: where the user chose to run the server, in WSL2 (desktop/src/wsl.ts) or on Windows itself;
    * none until they choose (`serverRuntime`: WSL2 for a new install).
@@ -59,6 +62,10 @@ export function parsePrefs(text: string | undefined): DesktopPrefs {
   const width = side(win?.width, 360);
   const height = side(win?.height, 400);
   const lang = asDesktopLang(raw.lang);
+  const voiceShortcut =
+    typeof raw.voiceShortcut === 'string' && (VOICE_SHORTCUTS as readonly string[]).includes(raw.voiceShortcut)
+      ? (raw.voiceShortcut as VoiceShortcut)
+      : undefined;
   const runtime = raw.runtime === 'wsl' || raw.runtime === 'native' ? raw.runtime : undefined;
   return {
     keepAwake: typeof raw.keepAwake === 'boolean' ? raw.keepAwake : DEFAULT_PREFS.keepAwake,
@@ -66,6 +73,7 @@ export function parsePrefs(text: string | undefined): DesktopPrefs {
     ...(HOST_NAME.test(name) ? { tailnetName: name } : {}),
     ...(width && height ? { window: { width, height } } : {}),
     ...(lang ? { lang } : {}),
+    ...(voiceShortcut ? { voiceShortcut } : {}),
     ...(runtime ? { runtime } : {}),
     ...(raw.wslRan === true ? { wslRan: true as const } : {}),
     ...(Number.isInteger(raw.wslFailed) && (raw.wslFailed as number) > 0 && (raw.wslFailed as number) < 100
@@ -81,6 +89,15 @@ export function parsePrefs(text: string | undefined): DesktopPrefs {
 export function withLang(prefs: DesktopPrefs, value: unknown): DesktopPrefs | undefined {
   const lang = asDesktopLang(value);
   return lang && lang !== prefs.lang ? { ...prefs, lang } : undefined;
+}
+
+/**
+ * The settings with the global voice-control shortcut the chat sent, or undefined when invalid or unchanged.
+ */
+export function withVoiceShortcut(prefs: DesktopPrefs, value: unknown): DesktopPrefs | undefined {
+  if (typeof value !== 'string' || !(VOICE_SHORTCUTS as readonly string[]).includes(value)) return undefined;
+  const shortcut = value as VoiceShortcut;
+  return shortcut !== prefs.voiceShortcut ? { ...prefs, voiceShortcut: shortcut } : undefined;
 }
 
 export function loadPrefs(file: string): DesktopPrefs {

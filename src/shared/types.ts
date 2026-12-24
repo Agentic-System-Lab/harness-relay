@@ -6737,6 +6737,78 @@ export interface DiarizationStatus {
   provided?: true;
 }
 
+/** Voice control mode: turn-based command (existing STT + rules/optional model) or live OpenAI Realtime WebRTC. */
+export const VOICE_CONTROL_MODES = ['command', 'realtime'] as const;
+export type VoiceControlMode = (typeof VOICE_CONTROL_MODES)[number];
+
+/** Keyboard shortcuts offered for activating voice control (browser + Electron global shortcut). */
+export const VOICE_SHORTCUTS = ['Alt+Space', 'Control+Space', 'Control+Shift+Space', 'off'] as const;
+export type VoiceShortcut = (typeof VOICE_SHORTCUTS)[number];
+
+/** OpenAI Realtime models supported for live bidirectional voice control. */
+export const VOICE_REALTIME_MODELS = ['gpt-realtime-mini', 'gpt-realtime-2.1'] as const;
+export type VoiceRealtimeModel = (typeof VOICE_REALTIME_MODELS)[number];
+
+/** OpenAI Realtime built-in voices. */
+export const VOICE_REALTIME_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'] as const;
+export type VoiceRealtimeVoice = (typeof VOICE_REALTIME_VOICES)[number];
+
+export interface VoiceControlStatus {
+  /** Active voice control mode: turn-based command or live OpenAI Realtime WebRTC. */
+  mode: VoiceControlMode;
+  /** Read command outcomes and summaries aloud via browser speech synthesis in command mode. */
+  tts: boolean;
+  /** Keyboard shortcut that opens/toggles voice control (also synced as Electron global shortcut). */
+  shortcut: VoiceShortcut;
+  /** OpenAI Realtime model used in `realtime` mode. */
+  realtimeModel: string;
+  /** Voice name used by OpenAI Realtime audio output. */
+  realtimeVoice: VoiceRealtimeVoice;
+  /** Optional `<backend>/<model>` connection used to parse free-form voice commands when rules do not match. */
+  parserModel: string;
+  /** True when the OpenAI model connection has an API key configured for Realtime WebRTC. */
+  realtimeReady: boolean;
+  /** Why Realtime mode cannot connect yet (e.g. missing OpenAI API key). */
+  realtimeProblem?: string;
+}
+
+/** Forbidden voice operations that always require clicking on screen. */
+export type VoiceForbiddenAction = 'delete_conversation' | 'send_outbox' | 'approve_always';
+
+/** Normalized command accepted by Harness Relay's unified voice command executor. */
+export type VoiceCommand =
+  | { type: 'new_chat'; prompt?: string }
+  | { type: 'list_conversations'; filter?: 'all' | 'waiting' | 'running' }
+  | { type: 'switch_conversation'; query: string }
+  | { type: 'send_message'; text: string; interrupt?: boolean }
+  | { type: 'stop_conversation'; query?: string }
+  | { type: 'list_waiting' }
+  | { type: 'read_latest_reply'; query?: string }
+  | { type: 'open_decision'; query?: string; index?: number }
+  | { type: 'approve_once'; allow: boolean; conversationId?: string; approvalId?: string; note?: string }
+  | { type: 'confirm_team'; accept: boolean }
+  | { type: 'forbidden'; action: VoiceForbiddenAction; target?: string }
+  | { type: 'unknown'; text: string };
+
+export interface VoiceParseRequest {
+  text: string;
+  activeConversationId?: string;
+  conversationTitles?: { id: string; title: string }[];
+}
+
+export interface VoiceParseResponse {
+  command: VoiceCommand;
+  /** `'rules'` for deterministic local parsing, `'model'` when the configured parser model resolved it. */
+  source: 'rules' | 'model';
+}
+
+export interface VoiceRealtimeSessionResponse {
+  /** WebRTC SDP answer returned by OpenAI Realtime. */
+  sdp: string;
+  model: string;
+  voice: VoiceRealtimeVoice;
+}
+
 export interface VoiceStatus {
   /** Ready to transcribe using the currently selected mode (`local` or `cloud`). */
   ready: boolean;
@@ -6744,6 +6816,8 @@ export interface VoiceStatus {
   mode: VoiceEngineMode;
   /** Cloud transcription configuration and readiness. */
   cloud: VoiceCloudStatus;
+  /** Voice control configuration and Realtime readiness. */
+  control: VoiceControlStatus;
   engine: VoiceEngineInfo;
   models: VoiceModelInfo[];
   /** The selected local model. */
@@ -6776,6 +6850,12 @@ export interface VoiceSettingsUpdate {
   language?: VoiceLanguage;
   bin?: string;
   diarization?: boolean;
+  controlMode?: VoiceControlMode;
+  tts?: boolean;
+  shortcut?: VoiceShortcut;
+  realtimeModel?: string;
+  realtimeVoice?: VoiceRealtimeVoice;
+  parserModel?: string;
 }
 
 // --- The desktop app (desktop/) and the server it runs in an Electron utility process ---------
@@ -6845,6 +6925,11 @@ export type ServerToDesktop =
    * there: the app's menus and dialogs follow it.
    */
   | { type: 'lang'; lang: Lang }
+  /**
+   * The keyboard shortcut for voice control (Settings → Advanced → Voice input): the desktop app
+   * registers it as a global shortcut so the user can wake voice control from any window.
+   */
+  | { type: 'voice-shortcut'; shortcut: VoiceShortcut }
   /**
    * The server in WSL (desktop/src/wsl.ts) asks the app to open Windows' folder dialog (WSL has none of
    * its own), titled `title`, at `start` (a path the server reads): answered by `picked-folder`, its id.

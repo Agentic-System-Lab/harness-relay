@@ -55,8 +55,11 @@ interface Request {
  * What the server asks the app for, on the user's behalf (from the chat: in WSL, Windows' folder dialog
  * too), or tells it of the chat in its window (the language it shows): its message.
  */
-export type ServerRequest = Extract<ServerToDesktop, { type: 'update-check' | 'update-install' | 'lang' | 'pick-folder' }>;
-const REQUESTS: ServerRequest['type'][] = ['update-check', 'update-install', 'lang', 'pick-folder'];
+export type ServerRequest = Extract<
+  ServerToDesktop,
+  { type: 'update-check' | 'update-install' | 'lang' | 'voice-shortcut' | 'pick-folder' }
+>;
+const REQUESTS: ServerRequest['type'][] = ['update-check', 'update-install', 'lang', 'voice-shortcut', 'pick-folder'];
 
 export class Supervisor extends EventEmitter<{ state: [ServerState]; output: [string]; request: [ServerRequest] }> {
   state: ServerState = { kind: 'stopped' };

@@ -1135,6 +1135,7 @@ p {
   min-width: 0;
 }
 
+.sidebar-bottom-row .voice-control-button,
 .sidebar-bottom-row .star-button,
 .sidebar-bottom-row .report-button {
   width: 34px;

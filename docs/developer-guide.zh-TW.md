@@ -62,6 +62,7 @@ src/
   shared/followUp.ts       追問可以接哪些回覆：最近一輪的，絕不接複製到新主題裡的回覆（伺服器與 UI）
   shared/sideFollowUp.ts   私下側邊追問（整則回覆或選取文字）：唯讀／拒絕核准限制、啟動條件、主對話隔離、分享頁範圍篩選與討論串比對（伺服器與 UI）
   shared/meeting.ts        會議筆記的純函式：時間（MM:SS）、說話者標籤、逐字稿的行與區段、讀取匯入的逐字稿、提醒文字、摘要的標題與範本（伺服器與 UI）
+  shared/voiceControl.ts   語音控制的純函式：中英文指令解析、集中式工具驗證、單次權限核准與過期情境檢查、Realtime 工具定義、朗讀摘要整理與快捷鍵比對（伺服器與 UI）
   server/
     index.ts               組裝元件、靜態檔案、啟動與關閉
     web.ts                 提供建置好的介面：帶雜湊的檔案永久快取，index.html 每次都檢查；介面放在哪裡（RELAY_WEB_DIR）
@@ -204,6 +205,7 @@ src/
     presets.ts             內建團隊範本（兩種語言）
     validate.ts            agent、設定、排程與模型來源的輸入驗證
     voice.ts               語音輸入：安裝 whisper.cpp 引擎與模型（固定版本、檢查 SHA-256）、引擎程序、語音轉文字
+    voiceControl.ts        語音控制伺服器：可選的模型輔助指令解析（`llmComplete`），以及伺服器端 OpenAI Realtime WebRTC SDP 交換（金鑰絕不離開伺服器）
     meetings.ts            會議筆記（MeetingService）：伺服器上一次只錄一場，分頁不見時暫停，每個音訊串流依序交給 VoiceService 轉錄，存進 SQLite、經 SSE 送出；綁定所屬對話的 meeting_transcript 工具
     diarization.ts         會議筆記可選的本機多人語者區分（sherpa-onnx，模型固定版本並檢查 checksum，需要時才下載），一場會議各段之間的說話者只在記憶體裡對應
     cliInstall.ts          從設定頁把 CLI 裝進專屬的資料夾（資料資料夾中的 clis/<provider>）：用 npm（Claude Code、Codex 與 Copilot 沒有 npm 時，先把 Node.js 官方版本放進資料夾，核對過檢查碼）、官方腳本（bash，或 Windows 上的 PowerShell 或 Git Bash，以那個資料夾當家目錄）或 uv（缺少時先裝進資料夾）（CLI_RECIPES），在背景安裝、確認能執行、拿掉它在資料夾外留下指向資料夾的連結（Windows 上則把使用者的 PATH 還原成腳本執行前的樣子），能在原處更新（新版能執行前把資料夾移到旁邊，不能執行就移回來；被換下的那份留著供退回，退回時放回它並刪掉較新的那份），也能再移除
@@ -270,6 +272,10 @@ src/
     route.ts               前端放在網址 hash 的路由：#/（首頁）、#/new（新對話）、#/schedule、#/c/<id>（及 #/c/<id>/<messageId> 捲動到指定回覆）、#/settings/<區塊>，以及常用 App 或工具庫的某一列：#/settings/apps/<列> 或 #/settings/tools/<列>（APPS_ITEMS、LIBRARY_ITEMS；由 openItem() 展開；openAnchor() 展開卡片裡沒有自己網址的收合列，markCard() 把焦點放到卡片標題（或它唯一的控制項）並閃一下；OAUTH_SETTINGS 是登入設定的元素 id）
     settingsSearch.ts      搜尋設定：它找得到的東西（每張卡片、App 連線與工具庫的每一列、首席成員卡片裡的收合列、登入設定），取自目前語言的名稱、說明句與其他說法（settings.search.keywords），依序排名（名稱、搜尋分類名稱時該分類的第一張卡片、它自己的其他說法、每張成員卡共有的詞、它在哪裡、說明句；同分照頁面順序；只有標點的詞不算，找不到的英文複數用單數再找），每一筆都去它自己的連結會去的地方，只列頁面上現在看得到的（entryShown()）
     voice.ts               語音輸入的純邏輯：WAV 編碼、靜音判斷、把辨識結果插入游標處、安裝進度
+    voiceSpeech.ts         瀏覽器語音合成（TTS）輔助，供語音控制口頭回報，插話時立即中止朗讀
+    voiceExecutor.ts       不依賴 DOM 的統一語音指令執行器，由指令模式與即時語音模式共用，強制檢查過期情境與安全邊界
+    voiceRealtime.ts       OpenAI Realtime WebRTC 用戶端（`oai-events` 資料通道、插話打斷、經 `voiceExecutor.ts` 執行工具）
+    voiceControl.css       App 層語音控制條與定位高亮樣式
     recorder.ts            在瀏覽器錄音，解碼成 16 kHz 單聲道
     useVoice.ts            語音輸入狀態的 hook（安裝時輪詢）
     clis.ts                從卡片安裝 CLI：卡片要顯示什麼（安裝、為何不能、安裝中、Harness Relay 裝的與移除）、安裝前檢查的狀態、已結束的安裝
@@ -314,7 +320,7 @@ src/
                            GroupOrganizer（側邊欄的「整理群組」）、ModelPicker、CliPicker（選 CLI：可水平捲動的一排）、ChatView、
                            MessageItem（含 plan 卡片）、ChangesCard、Composer、Markdown、
                            SettingsPage、SettingsSearch（設定的搜尋框與它的結果）、UsagePanel（設定頁中帳號的方案用量）、CliFeatures（帳號的 subagent 與 workflow）、CopyButton、Logo、Onboarding（使用導覽）、TourArt（使用導覽每個主題的圖）、TourNudge（首頁詢問要不要看剩下的主題）、
-                           MemberDots、icons、VoiceInput（麥克風、安裝說明對話框、安裝進度）、
+                           MemberDots、icons、VoiceInput（麥克風、安裝說明對話框、安裝進度）、VoiceControlBar（App 層雙模式語音控制條）、
                            VoiceSettings（設定 → 進階 → 語音輸入）、LabsSettings（設定 → 進階 → 實驗室：成員怎麼使用 Harness Relay 的工具）、ToolsSettings（設定 → App 連線的常用 App 與設定 → 進階的工具庫，各是一張卡片，共用一次讀到的資料：`useToolLibrary()`）、
                            LongTermMemory（首席成員 → 長期記憶）、SuggestionsSection（首席成員 → 主動提議探索）、SuggestionCard（一則提議，在設定與收件匣裡）、
                            JobsSettings（工具庫 → 背景工作）、JobCard（背景工作在啟動它的回覆裡的卡片）、
@@ -914,13 +920,16 @@ Docker 映像檔（`Dockerfile`，[用 Docker 執行](docker.zh-TW.md)）設定�
 | `GET /api/git-install` | → `GitInstallView`，包含 Git 是否可用、安裝方式或手動指令，以及進行中或最後一次安裝的狀態。用 `?bash=1` 檢查含 Git Bash 的 Git for Windows。 |
 | `POST /api/git-install` | 在伺服器所在的電腦啟動安裝並回傳 `GitInstallView`。使用相同的查詢選項，接收已登入瀏覽器的 JSON 請求。安裝期間輪詢 GET。 |
 | `GET /api/voice` | → `VoiceStatus`：模式（`local` / `cloud`）、本機引擎與模型、雲端連線／模型／API 狀態、選用的語言、進行中或最近一次的安裝（`job`）、引擎程序（`job.state` 為 `running` 時輪詢）；檔案隨安裝附帶時有 `provided`（`RELAY_VOICE_PROVIDED`），這時語音輸入與語者分離的安裝、取消和刪除都回 409 |
-| `PUT /api/voice/settings` | `{ mode?, model?, language?, bin?, cloudBackend?, cloudModel?, cloudApi? }` → `VoiceStatus`（`bin`：`whisper-server` 路徑，留空代表自動尋找；`cloudApi`：`auto` \| `transcriptions` \| `chat-audio`） |
+| `PUT /api/voice/settings` | `{ mode?, model?, language?, bin?, cloudBackend?, cloudModel?, cloudApi?, controlMode?, tts?, shortcut?, realtimeModel?, realtimeVoice?, parserModel? }` → `VoiceStatus`（`bin`：`whisper-server` 路徑，留空代表自動尋找；`cloudApi`：`auto` \| `transcriptions` \| `chat-audio`；在本機修改 `shortcut` 也會同步通知桌面 app） |
 | `POST /api/voice/install` | `{ model? }` → `VoiceStatus`：在背景安裝缺少的部分（引擎、模型），完成後改用該模型（已有安裝在進行時 409；這台電腦無法自動安裝或硬碟空間不足時 400） |
 | `DELETE /api/voice/install` | 取消安裝 |
 | `DELETE /api/voice/models/:model` | 刪除下載的模型 |
 | `DELETE /api/voice` | 刪除下載的模型與引擎（Homebrew 安裝的會保留） |
 | `POST /api/voice/prepare` | 先啟動本機引擎，準備語音轉文字（雲端模式為空操作；開始錄音時、會議筆記等著開始或繼續時送出）；`{ diarization?: boolean }`：`true` 時若多人語者分離已開啟，也一併暖機（距上次暖機 10 分鐘內不再重跑） |
 | `POST /api/voice/transcribe` | `{ audio }`（base64 的 16 kHz 單聲道 16-bit WAV，最長 120 秒）→ `{ text }`（尚未設定語音輸入時 409；上游辨識失敗時 503） |
+| `POST /api/voice/parse` | `{ text, activeConversationId?, conversationTitles? }` → `{ command, source }`（先以本機中英文規則解析回傳 `rules`，未命中且有設定 `parserModel` 時再以模型解析回傳 `model`；一律強制套用語音安全邊界） |
+| `POST /api/voice/realtime/session` | `{ sdp }` → `{ sdp, model, voice }`：由伺服器代為向 OpenAI Realtime（`POST https://api.openai.com/v1/realtime/calls`）交換 WebRTC SDP，OpenAI API Key 絕不離開伺服器（SDP 無效時 400；未設金鑰或上游失敗時 503） |
+| `PUT /api/desktop/voice-shortcut` | `{ shortcut }` → `{ ok: true }`（僅限本機）：通知桌面 app 註冊或清除全域語音控制快捷鍵 |
 | `GET /api/meetings/active` | → `{ active: ActiveMeetingSummary \| null }`：伺服器目前進行中或暫停中的會議摘要 |
 | `GET /api/conversations/:id/meeting` | → `{ meeting: MeetingView \| null }`：對話的會議狀態、背景資訊、速記與逐字稿段落 |
 | `POST /api/conversations/:id/meeting` | `{ title?, context?, notes? }` → `{ meeting }`：確保對話已建立會議紀錄 |

@@ -31,6 +31,16 @@ function status(over: Partial<VoiceStatus> = {}): VoiceStatus {
       label: 'OpenAI',
       problem: 'missing key',
     },
+    control: {
+      mode: 'command',
+      tts: true,
+      shortcut: 'Alt+Space',
+      realtimeModel: 'gpt-realtime-mini',
+      realtimeVoice: 'alloy',
+      parserModel: '',
+      realtimeReady: false,
+      realtimeProblem: 'missing key',
+    },
     engine: { installed: false, installer: 'download', accel: 'cpu' },
     models: [
       {

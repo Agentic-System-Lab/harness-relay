@@ -1351,7 +1351,12 @@ sequenceDiagram
 - **模型**：Small（多語言）、Large v3 Turbo（q5_0 量化，多語言）與 Distil-Whisper Large v3.5（僅英語）。Apple Silicon 推薦 Large v3 Turbo q5_0；其他電腦用 CPU 執行引擎，推薦 Small。先前提供的舊版模型（Base、Large v3 Turbo、Large v3 q5_0）若已下載在硬碟中仍可繼續使用與移除，移除後即不再顯示。改用已下載的模型只是改設定；未下載的會先安裝。
 - **引擎程序**：`whisper-server` 透過 `process.ts` 啟動，只聽 `127.0.0.1` 上的空閒埠，並加上隨機 128 位元的路徑前綴（`--request-path`），`--public` 指向空資料夾。whisper-server 對任何 origin 都回應（`Access-Control-Allow-Origin: *`），所以是靠這個祕密前綴讓其他網頁無法使用它。第一次使用時（或一開始錄音時，或打開還沒開始或已暫停的會議筆記時：`src/web/meetingSetup.ts` 的 `warmsSpeechEngines()`）啟動，模型或引擎路徑改變時重新啟動，閒置 10 分鐘或伺服器關閉時停止。
 - **語言**：`follow`（跟隨介面語言）、`auto`、`zh` 或 `en`。中文會附上一段繁體中文的 prompt，引導 Whisper 輸出繁體字；僅英語模型（Distil-Whisper）一律以 `en` 辨識且不附中文 prompt。辨識結果會整理過：去掉 `[BLANK_AUDIO]` 之類的標記，中日韓文字之間不留空白。瀏覽器不會送出太短、或從未高過背景噪音的錄音，因為 Whisper 會替靜音編出文字。
-- **設定**：模式（`local` / `cloud`）、本機模型、語言、引擎路徑，以及雲端連線／模型／API 格式以 JSON 存在 `app_settings` 的 `voice` key。
+- **設定**：模式（`local` / `cloud`）、本機模型、語言、引擎路徑、雲端連線／模型／API 格式，以及語音控制設定（`controlMode`、`tts`、`shortcut`、`realtimeModel`、`realtimeVoice`、`parserModel`）以 JSON 存在 `app_settings` 的 `voice` key。
+- **語音控制**：掛載在 App 層的語音控制條（`src/web/components/VoiceControlBar.tsx`），切換對話時不會中斷錄音或即時語音連線。兩種模式共用同一套執行器（`src/web/voiceExecutor.ts`）與安全驗證（`src/shared/voiceControl.ts`）：
+  - **指令模式**（`command`，預設）：沿用現有的本機 `whisper.cpp` 或雲端轉錄，先跑本機中英文規則解析（未命中且有設定 `parserModel` 時才由伺服器呼叫 `llmComplete()` 輔助解析），並可透過瀏覽器 `speechSynthesis`（`src/web/voiceSpeech.ts`）口頭回報結果與最新回覆摘要。
+  - **即時語音模式**（`realtime`）：瀏覽器透過 WebRTC 直連 OpenAI Realtime（`src/web/voiceRealtime.ts`），支援低延遲雙向語音與隨時插話打斷。WebRTC SDP 交換由伺服器代辦（`POST /api/voice/realtime/session` → 經 `pinnedSend()` 不跟隨轉址送往 `POST https://api.openai.com/v1/realtime/calls`），OpenAI API Key 絕不離開伺服器。
+  - **安全邊界**：每個會改動狀態的指令都先檢查 `VoiceContextSnapshot`（`conversationId`、`routeVersion`、來自 `stopMark()` 的 `stopCount`），錄音或辨識途中切換對話或按停止會立即作廢舊指令。免觸控權限核准（`approve_once`）一律強制 `always: false`（絕不新增持久允許規則），有多個待核准請求時不猜測、改列候選清單；刪除對話與對外寄送（outbox）永不透過語音執行（外寄會跳轉定位到卡片由使用者點擊確認）。打斷朗讀不會停止正在工作的團隊。
+  - **快捷鍵**：可設定喚醒快捷鍵（預設 `Alt+Space`），在瀏覽器內與 Electron 桌面 app（`desktop/src/main.ts` 的 `globalShortcut` 與系統匣選單）共用，視窗不在前景時也能喚醒語音控制。
 
 ## 會議筆記
 

@@ -36,9 +36,13 @@ import {
   SANDBOX_TERMINAL_SUPPORT,
   ALL_VOICE_MODELS,
   VOICE_CLOUD_APIS,
+  VOICE_CONTROL_MODES,
   VOICE_LANGUAGES,
   VOICE_MODES,
   VOICE_OPENAI_MODELS,
+  VOICE_REALTIME_MODELS,
+  VOICE_REALTIME_VOICES,
+  VOICE_SHORTCUTS,
   type LeadAgentSettings,
   type LeadNativeConfig,
   type NativeItemsOff,
@@ -53,9 +57,12 @@ import {
   type ProviderSettingsUpdate,
   type SettingsView,
   type VoiceCloudApi,
+  type VoiceControlMode,
   type VoiceEngineMode,
   type VoiceLanguage,
   type VoiceModelId,
+  type VoiceRealtimeVoice,
+  type VoiceShortcut,
 } from '../shared/types';
 import type { RunBackends } from './agents/types';
 import { claudeProviderSwitch, codexHomeFor, codexHomeKeys, envSignIn, passEnvList, withheldEnv } from './agentEnv';
@@ -89,6 +96,12 @@ export interface VoiceSettings {
   language: VoiceLanguage;
   bin: string;
   diarization: boolean;
+  controlMode: VoiceControlMode;
+  tts: boolean;
+  shortcut: VoiceShortcut;
+  realtimeModel: string;
+  realtimeVoice: VoiceRealtimeVoice;
+  parserModel: string;
 }
 
 /** A CLI's settings, with its default account's key, name and run settings. */
@@ -459,6 +472,12 @@ export class SettingsStore {
     language: 'auto',
     bin: '',
     diarization: false,
+    controlMode: 'command',
+    tts: true,
+    shortcut: 'Alt+Space',
+    realtimeModel: VOICE_REALTIME_MODELS[0],
+    realtimeVoice: 'alloy',
+    parserModel: '',
   };
   /** Folder of the CLIs' own homes (absolute); empty = their usual homes. */
   private agentHomeDir: string;
@@ -621,6 +640,12 @@ export class SettingsStore {
           language: VOICE_LANGUAGES.includes(v.language as VoiceLanguage) ? v.language! : 'auto',
           bin: typeof v.bin === 'string' ? v.bin : '',
           diarization: Boolean(v.diarization),
+          controlMode: VOICE_CONTROL_MODES.includes(v.controlMode as VoiceControlMode) ? v.controlMode! : 'command',
+          tts: typeof v.tts === 'boolean' ? v.tts : true,
+          shortcut: VOICE_SHORTCUTS.includes(v.shortcut as VoiceShortcut) ? v.shortcut! : 'Alt+Space',
+          realtimeModel: typeof v.realtimeModel === 'string' && v.realtimeModel.trim() ? v.realtimeModel.trim() : VOICE_REALTIME_MODELS[0],
+          realtimeVoice: VOICE_REALTIME_VOICES.includes(v.realtimeVoice as VoiceRealtimeVoice) ? v.realtimeVoice! : 'alloy',
+          parserModel: typeof v.parserModel === 'string' ? v.parserModel.trim() : '',
         };
       } catch {
         /* keep the defaults */
@@ -1499,6 +1524,12 @@ export class SettingsStore {
     if (update.language !== undefined) next.language = update.language;
     if (update.bin !== undefined) next.bin = update.bin.trim();
     if (update.diarization !== undefined) next.diarization = Boolean(update.diarization);
+    if (update.controlMode !== undefined) next.controlMode = update.controlMode;
+    if (update.tts !== undefined) next.tts = Boolean(update.tts);
+    if (update.shortcut !== undefined) next.shortcut = update.shortcut;
+    if (update.realtimeModel !== undefined) next.realtimeModel = update.realtimeModel.trim() || VOICE_REALTIME_MODELS[0];
+    if (update.realtimeVoice !== undefined) next.realtimeVoice = update.realtimeVoice;
+    if (update.parserModel !== undefined) next.parserModel = update.parserModel.trim();
     this.voiceSettings = next;
     this.db
       .prepare("INSERT INTO app_settings (key, value) VALUES ('voice', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")

@@ -62,6 +62,7 @@ src/
   shared/followUp.ts       which replies a follow-up can go to: the latest exchange's, never one copied into a new topic (server and UI)
   shared/sideFollowUp.ts   isolated side follow-ups (whole-reply or selected text): read-only/deny permission clamp, start gate, main-chat isolation, share-range filter, thread matching (server and UI)
   shared/meeting.ts        meeting notes' pure helpers: times (MM:SS), speakers' labels, transcript lines and windows, an imported transcript read, the notice, the summary's title and templates (server and UI)
+  shared/voiceControl.ts   voice control's pure helpers: bilingual command parser, centralized tool validator, single-use approval & stale-context guards, Realtime tool schemas, speech summary formatting and shortcut matcher (server and UI)
   server/
     index.ts               wiring, static files, startup and shutdown
     web.ts                 serves the built UI: hashed assets cached for good, index.html checked every time; where it is (RELAY_WEB_DIR)
@@ -204,6 +205,7 @@ src/
     presets.ts             built-in team templates, in both languages
     validate.ts            input validation for agents, settings, schedules and model backends
     voice.ts               voice input: whisper.cpp engine and model installs (pinned, SHA-256 checked), the engine process, transcription
+    voiceControl.ts        voice control server: optional model-assisted command parsing (`llmComplete`) and server-side OpenAI Realtime WebRTC SDP exchange (API key stays on the server)
     meetings.ts            meeting notes (MeetingService): one recording at a time on the server, paused when its tab goes, each stream transcribed in turn by VoiceService, kept in SQLite, sent over SSE; the meeting_transcript tool, bound to its chat
     diarization.ts         meeting notes' optional local speaker diarization (sherpa-onnx, its models pinned and checksummed, downloaded on demand), the speakers kept apart across a meeting's pieces in memory only
     cliInstall.ts          installing a CLI from Settings into a folder of its own (clis/<provider> in the data folder): with npm (for Claude Code, Codex and Copilot without one, Node.js's own build put in the folder first, its checksum checked), its maker's script (bash, or on Windows PowerShell or Git Bash, with that folder as its home) or uv (installed into the folder first when missing) (CLI_RECIPES), in the background, checked to run, the links it left outside leading into the folder taken out (on Windows the user's PATH put back as it was before its script), updated in place (the folder moved aside until the new one runs, and back when it does not; the copy it replaced kept to roll back to, which a rollback puts back, deleting the newer one), and removed again
@@ -270,6 +272,10 @@ src/
     route.ts               the client's routes in the URL hash: #/ (home), #/new (New chat), #/schedule, #/c/<id> (and #/c/<id>/<messageId> to scroll to a reply), #/settings/<section>, and a row of Common apps or the tool library, #/settings/apps/<row> or #/settings/tools/<row> (APPS_ITEMS, LIBRARY_ITEMS; openItem() opens it, openAnchor() opens a folded row of a card that has no address of its own, markCard() focuses a card's title (or its one control) and rings it; OAUTH_SETTINGS, the sign-in settings' element id)
     settingsSearch.ts      Settings' search: what it finds (every card, every row of Apps and the tool library, the lead member's folded rows, the sign-in settings), from the shown language's names, sentences and other words (settings.search.keywords), ranked (its name, a category's name finding its first card, then its own other words, the words every member card shares, where it is, its sentence; page order for the same score; a word of marks alone left out, a plural that matches nothing tried as its singular), each leading where its own link does, only what the page shows now (entryShown())
     voice.ts               voice input's pure logic: WAV encoding, silence, inserting the transcript, install progress
+    voiceSpeech.ts         browser speech synthesis (TTS) helper for spoken voice-control feedback, cancellable on barge-in
+    voiceExecutor.ts       unified DOM-free voice command executor shared by Command and Realtime modes, enforcing stale-context and safety guards
+    voiceRealtime.ts       OpenAI Realtime WebRTC client (`oai-events` data channel, barge-in, tool dispatch through `voiceExecutor.ts`)
+    voiceControl.css       styles for the App-level voice control strip and anchor highlight
     recorder.ts            microphone recording in the browser, decoded to 16 kHz mono
     useVoice.ts            the voice status hook (polls while an install runs)
     clis.ts                installing a CLI from its card: what the card shows (install, why it cannot, under way, Harness Relay's with Remove), a status checked before the install, the installs that ended
@@ -314,7 +320,7 @@ src/
                            schedule form share), GroupOrganizer (the sidebar's "Organize groups"), ModelPicker, CliPicker (a choice of CLI: one row that scrolls sideways), ChatView,
                            MessageItem (incl. plan card), ChangesCard, Composer, Markdown,
                            SettingsPage, SettingsSearch (Settings' search field and its results), UsagePanel (an account's plan usage in Settings), CliFeatures (an account's subagents and workflows), CopyButton, Logo, Onboarding (guided tour), TourArt (each topic's picture), TourNudge (the home page's question about the topics left),
-                           MemberDots, icons, VoiceInput (microphone, setup dialog, install progress),
+                           MemberDots, icons, VoiceInput (microphone, setup dialog, install progress), VoiceControlBar (App-level dual-mode voice control strip),
                            VoiceSettings (Settings → Advanced → Voice input), LabsSettings (Settings → Advanced → Labs: how members use Harness Relay's tools), ToolsSettings (Settings → Apps' Common apps and Settings → Advanced's Tool library, one card each, sharing what they read: `useToolLibrary()`),
                            LongTermMemory (Lead member → Long-term memory), SuggestionsSection (Lead member → Suggestions to explore), SuggestionCard (one suggestion, in Settings and the inbox),
                            JobsSettings (Tool library → Background jobs), JobCard (a background job's card in the reply that started it),
@@ -917,13 +923,16 @@ Every request but `GET /api/auth`, `POST /api/auth/login`, `POST /api/oauth/call
 | `GET /api/git-install` | → `GitInstallView` with Git availability, the install method or manual command, and the current or last installation job. Use `?bash=1` to check for Git for Windows with Git Bash. |
 | `POST /api/git-install` | → `GitInstallView` after starting installation on the server host. Takes the same query option and a JSON request from a signed-in browser. Poll GET while the job runs. |
 | `GET /api/voice` | → `VoiceStatus`: mode (`local` / `cloud`), local engine & models, cloud backend/model/API status, selected language, current or last install (`job`), engine process (poll while `job.state` is `running`); `provided` when the files come with the installation (`RELAY_VOICE_PROVIDED`), when every install, cancel and delete of voice input and of speaker separation answers 409 |
-| `PUT /api/voice/settings` | `{ mode?, model?, language?, bin?, cloudBackend?, cloudModel?, cloudApi? }` → `VoiceStatus` (`bin`: path to `whisper-server`, empty = find it; `cloudApi`: `auto` \| `transcriptions` \| `chat-audio`) |
+| `PUT /api/voice/settings` | `{ mode?, model?, language?, bin?, cloudBackend?, cloudModel?, cloudApi?, controlMode?, tts?, shortcut?, realtimeModel?, realtimeVoice?, parserModel? }` → `VoiceStatus` (`bin`: path to `whisper-server`, empty = find it; `cloudApi`: `auto` \| `transcriptions` \| `chat-audio`; changing `shortcut` on localhost also notifies the desktop app) |
 | `POST /api/voice/install` | `{ model? }` → `VoiceStatus`: installs what is missing (engine, model) in the background, then selects the model (409 while another install runs; 400 when it cannot be installed here or the disk is too full) |
 | `DELETE /api/voice/install` | cancels the install |
 | `DELETE /api/voice/models/:model` | deletes a downloaded model |
 | `DELETE /api/voice` | deletes the downloaded models and engine (one installed with Homebrew stays) |
 | `POST /api/voice/prepare` | starts the local engine ahead of a transcription (no-op in cloud mode; sent when recording starts, and when a meeting note waits to start or resume); `{ diarization?: boolean }`: `true` also warms up multi-speaker diarization when it is on (not again within 10 minutes of the last warm-up) |
 | `POST /api/voice/transcribe` | `{ audio }` (base64 16 kHz mono 16-bit WAV, at most 120 s) → `{ text }` (409 when voice input is not set up; 503 when upstream transcription fails) |
+| `POST /api/voice/parse` | `{ text, activeConversationId?, conversationTitles? }` → `{ command, source }` (`rules` from the deterministic bilingual parser, or `model` when an optional `parserModel` connection resolves free-form speech; always enforces voice safety guards) |
+| `POST /api/voice/realtime/session` | `{ sdp }` → `{ sdp, model, voice }`: exchanges a browser WebRTC SDP offer with OpenAI Realtime (`POST https://api.openai.com/v1/realtime/calls`) on the server so the OpenAI API key never leaves the server (400 on invalid SDP; 503 when no OpenAI key is configured or upstream fails) |
+| `PUT /api/desktop/voice-shortcut` | `{ shortcut }` → `{ ok: true }` (localhost only): tells the desktop app to register or clear its global voice-control shortcut |
 | `GET /api/meetings/active` | → `{ active: ActiveMeetingSummary \| null }`: currently recording or paused meeting across the server |
 | `GET /api/conversations/:id/meeting` | → `{ meeting: MeetingView \| null }`: meeting state, metadata, scratch notes and transcript segments |
 | `POST /api/conversations/:id/meeting` | `{ title?, context?, notes? }` → `{ meeting }`: ensures a meeting row exists for this conversation |

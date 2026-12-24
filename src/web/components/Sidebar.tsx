@@ -18,7 +18,7 @@ import { branchCount, readHealthNames, readyCount, writeHealthNames, type Pendin
 import { Deferred, lazyPart } from './Deferred';
 import { InboxButton } from './InboxButton';
 import { inboxCount } from '../suggestions';
-import { ArrowDownIcon, ChevronIcon, PanelIcon, PlusIcon, ReportIcon, SearchIcon, SettingsIcon, StarIcon } from './icons';
+import { ArrowDownIcon, ChevronIcon, MicIcon, PanelIcon, PlusIcon, ReportIcon, SearchIcon, SettingsIcon, StarIcon } from './icons';
 import { MenuButton } from './MenuButton';
 import { createItems } from './createMenu';
 import { Logo } from './Logo';
@@ -55,6 +55,12 @@ interface Props {
   newGroupToken: number;
   /** Starts a fresh conversation ready for local meeting notes. */
   onNewMeeting?: () => void;
+  /** Whether the App-level voice control bar is open. */
+  voiceControlOpen?: boolean;
+  /** Whether voice control is actively listening or in a live Realtime session. */
+  voiceControlActive?: boolean;
+  /** Toggle the App-level voice control bar. */
+  onToggleVoiceControl?: () => void;
   /** The logo and name were clicked: on a phone the sidebar closes, also when the home page is open already. */
   onHome: () => void;
 }
@@ -84,6 +90,9 @@ export function Sidebar({
   onBranch,
   newGroupToken,
   onNewMeeting,
+  voiceControlOpen,
+  voiceControlActive,
+  onToggleVoiceControl,
 }: Props) {
   const t = useT();
   const [searching, setSearching] = useState(false);
@@ -284,12 +293,24 @@ export function Sidebar({
           );
         })()}
         {phoneLink}
-        {/* Star on GitHub and Report a problem: icons only, at the row's end, so Settings keeps the row. */}
+        {/* Voice control, Star on GitHub and Report a problem: icons only, at the row's end, so Settings keeps the row. */}
         <div className="sidebar-bottom-row">
           <a href="#/settings" className={`settings-link ${route.page === 'settings' ? 'active' : ''}`}>
             <SettingsIcon size={18} />
             <span>{t.sidebar.settings}</span>
           </a>
+          {onToggleVoiceControl && (
+            <button
+              type="button"
+              className={`icon-button voice-control-button ${voiceControlActive ? 'voice-active' : voiceControlOpen ? 'active' : ''}`}
+              onClick={onToggleVoiceControl}
+              aria-label={t.voiceControl.title}
+              aria-pressed={voiceControlOpen}
+              title={t.voiceControl.title}
+            >
+              <MicIcon size={18} />
+            </button>
+          )}
           <button
             type="button"
             className="icon-button star-button"

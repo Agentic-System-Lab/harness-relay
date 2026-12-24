@@ -588,9 +588,15 @@ describe('voice settings', () => {
       language: 'en',
       bin: '/opt/w/whisper-server',
       diarization: false,
+      controlMode: 'command',
+      tts: true,
+      shortcut: 'Alt+Space',
+      realtimeModel: 'gpt-realtime-mini',
+      realtimeVoice: 'alloy',
+      parserModel: '',
     });
     db.prepare("UPDATE app_settings SET value = ? WHERE key = 'voice'").run(
-      '{"mode":"mars","cloudApi":"soap","model":"huge","language":"xx"}',
+      '{"mode":"mars","cloudApi":"soap","model":"huge","language":"xx","controlMode":"alien","shortcut":"Cmd+X","realtimeVoice":"robot"}',
     );
     expect(new SettingsStore(db).voice).toEqual({
       mode: 'local',
@@ -601,6 +607,12 @@ describe('voice settings', () => {
       language: 'auto',
       bin: '',
       diarization: false,
+      controlMode: 'command',
+      tts: true,
+      shortcut: 'Alt+Space',
+      realtimeModel: 'gpt-realtime-mini',
+      realtimeVoice: 'alloy',
+      parserModel: '',
     });
   });
 
