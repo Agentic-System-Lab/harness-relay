@@ -11,6 +11,8 @@ import {
   needsOf,
   projectAdjustmentTag,
   projectAdjustmentUrl,
+  projectBriefTag,
+  projectBriefUrl,
   quietHoursDefers,
   wanted,
 } from '../shared/notify';
@@ -27,6 +29,16 @@ import type { ProposedProjectAdjustments } from './adjustmentReviews';
 import { CONFIG } from './config';
 import { t, withLang } from './i18n';
 import { pushTopic, type PushService, type PushSubscriptionRecord } from './push';
+
+/** A completed or failed background project brief synthesis, for push notifications. */
+export interface ProjectBriefAlertEvent {
+  groupId: string;
+  groupName: string;
+  conversationId: string;
+  version: string;
+  kind: 'brief' | 'briefError';
+  detail?: string;
+}
 
 /*
  * Push notifications when agents finish or need the user (`push.ts` sends them). The watcher checks
@@ -79,6 +91,8 @@ export interface AlertWatcherDeps {
   turnTimeoutMs?: () => number;
   /** Whether a held project adjustment proposal is still waiting for the user (`flush()`). */
   hasAdjustments?: (groupId: string, version: string) => boolean;
+  /** Whether a held background project brief synthesis outcome is still current (`flush()`). */
+  hasBriefSynthesis?: (convId: string, version: string, kind: 'brief' | 'briefError') => boolean;
   /** Whether a held auth-expiry push is still expired (`flush()`); cleared accounts drop stale pushes. */
   isAuthExpired?: (provider: Provider, account: string) => boolean;
   /** Optional batching window (ms) for coalescing non-urgent push bursts across ticks (0: coalesce within each tick/flush). */
@@ -96,6 +110,8 @@ interface Held {
   /** For `adjustments`: the project and proposal version checked before a held push goes out. */
   groupId?: string;
   version?: string;
+  /** For `brief` / `briefError`: the discovery chat checked before a held push goes out. */
+  briefConvId?: string;
   /** For `auth`: the CLI provider and account checked before a held push goes out. */
   provider?: Provider;
   account?: string;
@@ -366,6 +382,31 @@ export class AlertWatcher {
   }
 
   /**
+   * Background project brief synthesis finished or failed (`Orchestrator.startProjectBriefSynthesis`):
+   * pushes to subscribed browsers, held while one of their pages is in front and deep-linking straight
+   * back to `#/c/<conversationId>/brief`.
+   */
+  async announceProjectBrief(ev: ProjectBriefAlertEvent): Promise<void> {
+    if (!this.deps.push.hasSubscriptions()) return;
+    const ready: Held[] = [];
+    for (const sub of this.deps.push.subscriptions()) {
+      if (!wanted(ev.kind, sub.prefs)) continue;
+      const held: Held = {
+        sub,
+        payload: projectBriefPayload(ev, sub),
+        kind: ev.kind,
+        convId: `${PROJECT_BRIEF_TOPIC_PREFIX}${ev.conversationId}`,
+        briefConvId: ev.conversationId,
+        version: ev.version,
+        at: this.now(),
+      };
+      if (this.inFront(sub.sessionId)) this.held.push(held);
+      else this.enqueueOrReady(held, ready);
+    }
+    await this.deliverBatch(ready);
+  }
+
+  /**
    * A conversation still needs the user a while after it asked (an automation's question, `pause_reminder`): each
    * subscribed browser that wants to hear of what it needs is told again, once, as a reminder. Not a browser with a
    * page in front: that page shows it (the chat's note, the inbox), and the state the page follows did not change.
@@ -431,6 +472,10 @@ export class AlertWatcher {
           valid =
             !this.deps.hasAdjustments ||
             (h.groupId !== undefined && h.version !== undefined && this.deps.hasAdjustments(h.groupId, h.version));
+        } else if (h.kind === 'brief' || h.kind === 'briefError') {
+          valid =
+            !this.deps.hasBriefSynthesis ||
+            (h.briefConvId !== undefined && h.version !== undefined && this.deps.hasBriefSynthesis(h.briefConvId, h.version, h.kind));
         } else if (h.kind === 'auth') {
           valid = !this.deps.isAuthExpired || (h.provider !== undefined && this.deps.isAuthExpired(h.provider, h.account ?? ''));
         } else {
@@ -448,6 +493,15 @@ export class AlertWatcher {
         if (!liveSub) continue; // unsubscribed while deferred: drop
         if (this.inFront(liveSub.sessionId)) continue; // page came back in front; it already saw the state
         const current: Held = { ...d, sub: liveSub };
+        if (
+          (current.kind === 'brief' || current.kind === 'briefError') &&
+          this.deps.hasBriefSynthesis &&
+          (current.briefConvId === undefined ||
+            current.version === undefined ||
+            !this.deps.hasBriefSynthesis(current.briefConvId, current.version, current.kind))
+        ) {
+          continue;
+        }
         const inQuiet = quietHoursDefers(current.kind, liveSub.prefs.quietHours, now);
         const batchReady = batchMs <= 0 || now - current.at >= batchMs;
         if (!inQuiet && batchReady) ready.push(current);
@@ -518,6 +572,24 @@ export function projectAdjustmentPayload(
       url: projectAdjustmentUrl(proposed.groupId),
       silent: !sub.prefs.sound,
       kind: 'adjustments',
+    };
+  });
+}
+
+/** The push topic prefix for a discovery chat's background brief synthesis: a newer outcome replaces the one before. */
+export const PROJECT_BRIEF_TOPIC_PREFIX = 'project-brief-';
+
+/** The text of a notification for a completed or failed background brief synthesis, in the subscriber's language. */
+export function projectBriefPayload(ev: ProjectBriefAlertEvent, sub: Pick<PushSubscriptionRecord, 'lang' | 'prefs'>): AlertPayload {
+  return withLang(sub.lang, () => {
+    const line = ev.kind === 'brief' ? t().alert.brief() : t().alert.briefError();
+    return {
+      title: ev.groupName.slice(0, 120) || 'Harness Relay',
+      body: ev.detail ? `${line}\n${ev.detail.slice(0, 200)}` : line,
+      tag: projectBriefTag(ev.conversationId),
+      url: projectBriefUrl(ev.conversationId),
+      silent: !sub.prefs.sound,
+      kind: ev.kind,
     };
   });
 }

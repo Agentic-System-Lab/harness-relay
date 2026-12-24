@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 71 個 spec 檔、877 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 72 個 spec 檔、883 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -80,7 +80,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [需要登入的 MCP 伺服器](#需要登入的-mcp-伺服器) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 自己登入的 MCP 伺服器](../docs/architecture.zh-TW.md#自己登入的-mcp-伺服器) |
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
 | [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 23 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
-| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts) | 48 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
+| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts) | 50 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
 | [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts) | 15 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
@@ -807,6 +807,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [規劃卡顯示關鍵假設與待釐清問題，並可一鍵轉進帶入上下文的釐清對話](specs/project-discovery.spec.ts) | Claude Code | 專案目標帶 `e2e:planquestions` 規劃後，規劃卡呈現**這次規劃的假設**（Key assumptions）、**建議先釐清的問題**（Worth clarifying first）與**改與首席成員對話釐清**（Clarify with the lead member）；點選後開啟唯讀釐清對話並自動帶入假設與待釐清問題。 |
 | [規格整理失敗時提供重新整理與改由自己填寫的降級流程](specs/project-discovery.spec.ts) | Claude Code | 整理規格失敗時（`e2e:brieffail`），對話框顯示錯誤與**重新整理**、**改由我自己填寫**按鈕；點選**改由我自己填寫**後可自行編輯並儲存專案目標與 `project-brief.md`。 |
 | [專案已有執行任務時，回到需求釐清對話更新目標預設檢視並調整現有任務](specs/project-discovery.spec.ts) | Claude Code | 專案已包含執行任務時，回到需求釐清對話下方會顯示**更新目標並檢視任務**，對話框預設改為**儲存並檢視調整**；儲存後直接前往 `#/task/<id>/adjustments` 展開**專案調整建議**，不會重新開啟初始規劃卡。 |
+| [背景規格整理離開畫面後仍持續執行，透過頂端橫幅與收件匣通知，點擊直接跳回整理視窗](specs/project-discovery.spec.ts) | Claude Code | 以 `e2e:slowbrief=2` 啟動規格整理時顯示背景執行提示、**停止整理**與**在背景繼續**；關閉對話框後整理仍在伺服器持續執行（對話底部需求釐清列顯示整理中進度），前往首頁時頂端 `GlobalBriefStrip` 即時追蹤並於完成後翻轉為**檢視並儲存**（於 320px、390px、768px、1280px 驗證無橫向捲動且窄螢幕按鈕 ≥ 44px）。通知收件匣亦列出以專案名稱為標題並連向 `#/c/<id>/brief` 的未讀通知；點擊直接跳回已開啟且載入完成草稿的 `ProjectBriefDialog`（不重複整理），關閉後清乾淨網址並於重新載入後保留草稿，確認儲存後清除伺服器暫存。 |
+| [背景規格整理支援明確停止取消，且背景失敗時發送通知並可直達錯誤恢復畫面](specs/project-discovery.spec.ts) | Claude Code | 以 `e2e:slowbrief=15` 執行時按**停止整理**會中止執行並清空伺服器狀態；以 `e2e:brieffail e2e:slowbrief=2` 轉往背景執行並離開到專案看板後，頂端 `GlobalBriefStrip` 顯示失敗提示，點**檢視**直接跳轉 `#/c/<id>/brief` 呈現錯誤訊息、**重新整理**與**改由我自己填寫**。 |
 | [新專案目標的輸入工具](specs/project-goal.spec.ts) | — | 用模擬麥克風輸入目標，加入檔案、資料夾與已連線的 App，確認目標長度、新專案與專案設定頁的**查看目標寫法範例**外部連結皆附底線與右側外連圖示、離開頁面再回來時表單內容還在、重試及儲存結果。 |
 | 搜尋較早的專案訊息並查看前後文 | — | 目前看板的 100 則預覽之外仍能以中文字串或不分大小寫的英文搜尋，依傳送者與收件任務篩選，點選命中項目可查看相鄰訊息，返回後保留查詢。 |
 | 任務等使用者允許指令時列在待我處理，直到做出決定 | Claude Code | 專案任務的成員要求執行指令時，任務顯示 **需要你決定**，**待我處理** 數量為 1 並以任務名稱列出它；它的 **前往決定**（Review decision）連結打開對話，在那裡按 **允許** 後回到看板（不重新載入）就顯示「目前沒有待處理事項」（Nothing to handle）。 |

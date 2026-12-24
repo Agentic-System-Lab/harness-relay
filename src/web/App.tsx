@@ -20,6 +20,7 @@ import { DraftAppStatus } from './draftAppStatus';
 import { autoTeam, startingPermission } from './autoTeam';
 import { lastAutoConfirm } from './autoConfirm';
 import { GlobalMeetingStrip } from './components/GlobalMeetingStrip';
+import { GlobalBriefStrip } from './components/GlobalBriefStrip';
 import { meetingManager } from './meetingManager';
 import { Home } from './components/Home';
 import { TaskBoard } from './components/TaskBoard';
@@ -49,6 +50,7 @@ import { providerState, Sidebar } from './components/Sidebar';
 import { MenuIcon, PanelIcon } from './components/icons';
 import { useI18n, useT } from './i18n';
 import {
+  OPEN_BRIEF,
   OPEN_INBOX,
   PUSH_RESYNC_MS,
   PageAlerts,
@@ -335,6 +337,7 @@ function RelayApp() {
   // list of the conversations, and says with each poll whether this page is in front.
   const routeNow = useRef(route);
   routeNow.current = route;
+  const viewingBriefRef = useRef<string | undefined>(undefined);
   const messagesNow = useRef(t);
   messagesNow.current = t;
   const [alerts] = useState(
@@ -342,6 +345,7 @@ function RelayApp() {
       new PageAlerts({
         viewing: () => (routeNow.current.page === 'chat' ? routeNow.current.id : undefined),
         viewingProject: () => (routeNow.current.page === 'task' ? routeNow.current.id : undefined),
+        viewingBrief: () => viewingBriefRef.current,
         conversation: (id) => api.getConversation(id),
         messages: () => messagesNow.current.notifications,
         suggestionMessages: () => messagesNow.current.suggestions,
@@ -489,12 +493,16 @@ function RelayApp() {
   // A new suggestion to explore is told as a reply is (before the list, which may end a return's pause).
   const newestSuggestion = inbox.suggestions?.newest;
   const adjustmentNoticeKey = inbox.projectAdjustments?.map((a) => a.id).join(',') ?? '';
+  const briefNoticeKey = inbox.projectBriefs?.map((b) => b.id).join(',') ?? '';
   useEffect(() => {
     if (loaded) alerts.heardSuggestions(inboxNow.current.suggestions);
   }, [loaded, newestSuggestion, alerts]);
   useEffect(() => {
     if (loaded) alerts.heardProjectAdjustments(inboxNow.current.projectAdjustments);
   }, [loaded, adjustmentNoticeKey, alerts]);
+  useEffect(() => {
+    if (loaded) alerts.heardProjectBriefs(inboxNow.current.projectBriefs);
+  }, [loaded, briefNoticeKey, alerts]);
   useEffect(() => {
     if (loaded) alerts.heard(conversations, listAskedAt.current);
   }, [loaded, conversations, alerts]);
@@ -742,6 +750,46 @@ function RelayApp() {
     [kitsSetupDone, conversations.length, tourOpen],
   );
 
+  const handleBriefDialogChange = useCallback((convId: string | undefined) => {
+    viewingBriefRef.current = convId;
+  }, []);
+
+  const openBriefFromStrip = useCallback(
+    (convId: string, notificationId?: string) => {
+      if (notificationId) {
+        void api
+          .readNotifications({ ids: [notificationId] })
+          .catch(() => undefined)
+          .finally(() => refreshConversations());
+      }
+      const target = hashFor({ page: 'chat', id: convId, brief: true });
+      if (window.location.hash === target) {
+        window.dispatchEvent(new CustomEvent(OPEN_BRIEF, { detail: convId }));
+      } else {
+        navigate({ page: 'chat', id: convId, brief: true });
+      }
+    },
+    [refreshConversations],
+  );
+
+  const dismissBriefStrip = useCallback(
+    (notificationId: string) => {
+      void api
+        .readNotifications({ ids: [notificationId] })
+        .catch(() => undefined)
+        .finally(() => refreshConversations());
+    },
+    [refreshConversations],
+  );
+
+  const clearBriefRoute = useCallback((convId: string) => {
+    const clean = hashFor({ page: 'chat', id: convId });
+    if (window.location.hash === hashFor({ page: 'chat', id: convId, brief: true })) {
+      history.replaceState(null, '', clean);
+    }
+    setRoute((r) => (r.page === 'chat' && r.id === convId && r.brief ? { page: 'chat', id: convId } : r));
+  }, []);
+
   return (
     <div className={`app ${sidebarOpen ? 'sidebar-open' : ''} ${collapsed ? 'sidebar-collapsed' : ''}`}>
       {branchSource && (
@@ -797,6 +845,13 @@ function RelayApp() {
             setOpenMeetingChat({ id, summarize: true, token: Date.now() });
             navigate({ page: 'chat', id });
           }}
+        />
+        <GlobalBriefStrip
+          currentChatId={route.page === 'chat' ? route.id : undefined}
+          notifications={inbox.projectBriefs}
+          synthesizing={inbox.briefSynthesizing}
+          onOpen={openBriefFromStrip}
+          onDismiss={dismissBriefStrip}
         />
         <main className="main">
           <button
@@ -896,6 +951,9 @@ function RelayApp() {
               chooseBranch={chooseBranch}
               id={route.id}
               messageId={route.messageId}
+              brief={route.brief}
+              onClearBriefRoute={clearBriefRoute}
+              onBriefDialogChange={handleBriefDialogChange}
               providers={providers}
               catalog={catalog}
               conversations={loaded ? conversations : undefined}

@@ -2495,6 +2495,9 @@ export function createApp({
       await previews.stop(projectPreviewOwner(group.id));
       orchestrator.leftProject(group.id, threads);
     }
+    if (b.task && (goal !== undefined || brief !== undefined)) {
+      orchestrator.clearProjectBriefSyntheses(group.id, { includeRunning: false });
+    }
     if (b.task && goal !== undefined && b.skipAdjustmentReview !== true) orchestrator.adjustments.changedGoal(group.id);
     // Its tasks no longer wait for the user's review: what waited goes on.
     if (b.task && review !== undefined && review !== reviewBefore) orchestrator.taskReviewChanged(group.id);
@@ -2631,14 +2634,35 @@ export function createApp({
     return c.json({ conversationId: chat.id }, 201);
   });
 
-  // Synthesizes a clarification chat into a read-only draft of the refined project goal and lossless brief.
-  // Never writes project state; only the user's explicit save (`PUT /api/groups/:id/task`) writes them.
+  // Starts (or reuses an in-flight) read-only background synthesis of a clarification chat into a refined
+  // project goal and lossless brief. Never writes project state; only the user's explicit save (`PUT /api/groups/:id/task`) writes them.
   app.post('/api/groups/:id/task/clarify/synthesize', async (c) => {
     const group = getTaskGroup(c.req.param('id'));
-    const b = await body<{ conversationId?: unknown }>(c);
+    const b = await body<{ conversationId?: unknown; force?: unknown }>(c);
     if (typeof b.conversationId !== 'string' || !b.conversationId.trim()) throw new HttpError(400, t().invalidField('conversationId'));
-    const draft = await orchestrator.synthesizeProjectBrief(group.id, b.conversationId.trim(), c.req.raw.signal);
-    return c.json(draft);
+    if (b.force !== undefined && typeof b.force !== 'boolean') throw new HttpError(400, t().invalidField('force'));
+    const synthesis = await orchestrator.startProjectBriefSynthesis(group.id, b.conversationId.trim(), { force: b.force === true });
+    return c.json(synthesis);
+  });
+
+  // Reads the persisted background brief synthesis state (`synthesizing`, `ready`, or `failed`) for a discovery chat.
+  app.get('/api/groups/:id/task/clarify/synthesize', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const convId = c.req.query('conversationId')?.trim() ?? '';
+    if (!convId) throw new HttpError(400, t().invalidField('conversationId'));
+    const conv = store.get(convId);
+    if (!conv) throw new HttpError(404, t().conversationNotFound);
+    if (store.groupOf(convId) !== group.id) throw new HttpError(400, t().projectBriefWrongGroup);
+    return c.json({ synthesis: store.briefSynthesis(convId) ?? null });
+  });
+
+  // Explicitly stops an in-flight background synthesis or discards its stored draft/error.
+  app.delete('/api/groups/:id/task/clarify/synthesize', (c) => {
+    const group = getTaskGroup(c.req.param('id'));
+    const convId = c.req.query('conversationId')?.trim() ?? '';
+    if (!convId) throw new HttpError(400, t().invalidField('conversationId'));
+    orchestrator.cancelProjectBriefSynthesis(group.id, convId);
+    return c.json({ ok: true });
   });
 
   app.post('/api/groups/:id/task/adjustments', async (c) => {
@@ -3089,10 +3113,12 @@ export function createApp({
     const view = forClient(conv);
     const statuses = orchestrator.budgetStatusesFor(conv);
     const heldOpening = orchestrator.heldOpeningInfo(conv.id);
+    const briefSynthesis = store.briefSynthesis(conv.id);
     return {
       ...view,
       ...(statuses.length ? { budgetStatuses: statuses } : {}),
       ...(heldOpening ? { heldOpening } : {}),
+      ...(briefSynthesis ? { briefSynthesis } : {}),
     };
   };
 
@@ -3379,6 +3405,9 @@ export function createApp({
     const before = left ? store.taskThreads(left).map((thread) => thread.id) : [];
     await orchestrator.moveFamilyToProject(conv.id, groupId, root);
     if (left && left !== groupId) {
+      for (const id of before) {
+        if (store.groupOf(id) !== left) orchestrator.cancelBriefSynthesisForConversation(id);
+      }
       // A review the chats that left waited for is settled; the tasks that waited for them start, if nothing else holds them.
       orchestrator.leftProject(left, before);
       for (const th of store.taskThreads(left)) {

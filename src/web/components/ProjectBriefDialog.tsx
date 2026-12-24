@@ -1,5 +1,12 @@
 import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 'react';
-import { PROJECT_BRIEF_FILENAME, PROJECT_BRIEF_LIMITS, TASK_LIMITS, type ConversationGroup } from '../../shared/types';
+import { briefDialogShouldAutoStart } from '../../shared/notify';
+import {
+  PROJECT_BRIEF_FILENAME,
+  PROJECT_BRIEF_LIMITS,
+  TASK_LIMITS,
+  type ConversationGroup,
+  type ProjectBriefSynthesis,
+} from '../../shared/types';
 import { api } from '../api';
 import { navigate } from '../App';
 import { applyBriefFormat, briefSaveAction, type BriefFormatKind } from '../briefFormat';
@@ -12,21 +19,30 @@ import '../taskBoard.css';
 const Markdown = lazy(() => import('./Markdown').then((m) => ({ default: m.Markdown })));
 
 /**
- * Dialog opened from a project's clarification (discovery) chat when the user is ready to finalize
- * the refined project goal and detailed requirements brief (`project-brief.md`) and optionally
- * trigger task planning. Shows the brief as a clean formatted document by default so users who do
- * not know Markdown never have to read raw syntax, with an optional plain-language Edit mode and
- * formatting toolbar. Synthesis is strictly read-only; nothing is saved until the user confirms.
+ * Dialog opened from a project's clarification (discovery) chat (or deep-linked from a notification
+ * via `#/c/<id>/brief`) when finalizing the refined project goal and lossless requirements brief
+ * (`project-brief.md`). Synthesis runs in the background on the server and persists across closing
+ * the dialog or switching screens; closing this dialog never aborts an active synthesis unless the
+ * user explicitly clicks Stop. Nothing is saved to the project until the user confirms Save.
  */
 export function ProjectBriefDialog({
   group,
   convId,
+  synthesis: liveSynthesis,
+  openedFromLink = false,
+  latestMessageId,
   hasExecutionTasks = false,
   onClose,
   onSaved,
 }: {
   group: ConversationGroup;
   convId: string;
+  /** Live synthesis state from `conv.briefSynthesis` (updated over SSE). */
+  synthesis?: ProjectBriefSynthesis;
+  /** True when opened via notification deep-link (`#/c/<id>/brief`): avoids auto-starting a fresh run if already cleared. */
+  openedFromLink?: boolean;
+  /** Latest completed message id in the discovery chat, to note when newer discussion arrived after synthesis started. */
+  latestMessageId?: string;
   /** Initial hint from sidebar summaries; verified against `GET /api/groups/:id/task` when opened and before saving. */
   hasExecutionTasks?: boolean;
   onClose: () => void;
@@ -38,87 +54,226 @@ export function ProjectBriefDialog({
   const briefId = useId();
   const planId = useId();
 
-  const [phase, setPhase] = useState<'synthesizing' | 'ready' | 'failed'>('synthesizing');
-  const [summary, setSummary] = useState('');
-  const [goal, setGoal] = useState(group.task?.goal ?? '');
-  const [brief, setBrief] = useState('');
-  const [initialGoal, setInitialGoal] = useState(group.task?.goal ?? '');
-  const [initialBrief, setInitialBrief] = useState('');
-  const [briefMode, setBriefMode] = useState<'preview' | 'edit'>('preview');
+  const [phase, setPhase] = useState<'synthesizing' | 'ready' | 'failed'>(() => {
+    if (liveSynthesis?.state === 'ready' && liveSynthesis.draft) return 'ready';
+    if (liveSynthesis?.state === 'failed') return 'failed';
+    return 'synthesizing';
+  });
+  const [activeSynthesis, setActiveSynthesis] = useState<ProjectBriefSynthesis | undefined>(liveSynthesis);
+  const [summary, setSummary] = useState(() => liveSynthesis?.draft?.summary ?? '');
+  const [goal, setGoal] = useState(() => liveSynthesis?.draft?.goal ?? group.task?.goal ?? '');
+  const [brief, setBrief] = useState(() => liveSynthesis?.draft?.brief ?? '');
+  const [initialGoal, setInitialGoal] = useState(() => liveSynthesis?.draft?.goal ?? group.task?.goal ?? '');
+  const [initialBrief, setInitialBrief] = useState(() => liveSynthesis?.draft?.brief ?? '');
+  const [briefMode, setBriefMode] = useState<'preview' | 'edit'>(() => (liveSynthesis?.draft?.brief?.trim() ? 'preview' : 'edit'));
   const [removedBrief, setRemovedBrief] = useState<string | null>(null);
   const [hasTasks, setHasTasks] = useState(hasExecutionTasks);
   const [followUpAfter, setFollowUpAfter] = useState(true);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(() => (liveSynthesis?.state === 'failed' ? d.synthesizeFailed(liveSynthesis.error ?? '') : ''));
+  const [noDraftNotice, setNoDraftNotice] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [stopping, setStopping] = useState(false);
 
-  const abortRef = useRef<AbortController | null>(null);
   const reqIdRef = useRef(0);
+  const mountGetIdRef = useRef(0);
   const mountedRef = useRef(true);
+  const manualOverrideRef = useRef(false);
+  const seenSynthesizingRef = useRef(liveSynthesis?.state === 'synthesizing');
+  const stoppingRef = useRef(false);
+  const appliedVersionRef = useRef<string | null>(
+    liveSynthesis && (liveSynthesis.state === 'ready' || liveSynthesis.state === 'failed') ? liveSynthesis.version : null,
+  );
   const briefRef = useRef<HTMLTextAreaElement | null>(null);
   const dRef = useRef(d);
   dRef.current = d;
 
-  const synthesize = useCallback(() => {
-    abortRef.current?.abort();
-    const ac = new AbortController();
-    abortRef.current = ac;
-    const req = ++reqIdRef.current;
-    setPhase('synthesizing');
-    setError('');
-    setRemovedBrief(null);
-    api
-      .synthesizeProjectBrief(group.id, convId, ac.signal)
-      .then((draft) => {
-        if (ac.signal.aborted || req !== reqIdRef.current || !mountedRef.current) return;
-        setGoal(draft.goal);
-        setBrief(draft.brief);
-        setSummary(draft.summary);
-        setInitialGoal(draft.goal);
-        setInitialBrief(draft.brief);
-        setBriefMode(draft.brief.trim() ? 'preview' : 'edit');
-        setPhase('ready');
-      })
-      .catch((e: Error) => {
-        if (ac.signal.aborted || req !== reqIdRef.current || !mountedRef.current) return;
-        setError(dRef.current.synthesizeFailed(e.message));
-        setPhase('failed');
-      });
-  }, [group.id, convId]);
+  const applySynthesis = useCallback((s: ProjectBriefSynthesis) => {
+    // Supersede any in-flight initial-mount GET so stale `{ synthesis: null }` never races with SSE.
+    mountGetIdRef.current += 1;
+    setActiveSynthesis(s);
+    if (s.state === 'synthesizing') {
+      seenSynthesizingRef.current = true;
+      manualOverrideRef.current = false;
+      setNoDraftNotice(false);
+      setError('');
+      setPhase('synthesizing');
+      return;
+    }
+    seenSynthesizingRef.current = false;
+    if (manualOverrideRef.current) return;
+    if (s.state === 'ready' && s.draft) {
+      if (appliedVersionRef.current === s.version) return;
+      appliedVersionRef.current = s.version;
+      setGoal(s.draft.goal);
+      setBrief(s.draft.brief);
+      setSummary(s.draft.summary);
+      setInitialGoal(s.draft.goal);
+      setInitialBrief(s.draft.brief);
+      setBriefMode(s.draft.brief.trim() ? 'preview' : 'edit');
+      setRemovedBrief(null);
+      setNoDraftNotice(false);
+      setError('');
+      setPhase('ready');
+      return;
+    }
+    if (s.state === 'failed') {
+      if (appliedVersionRef.current === s.version) return;
+      appliedVersionRef.current = s.version;
+      setNoDraftNotice(false);
+      setError(dRef.current.synthesizeFailed(s.error || 'Unknown error'));
+      setPhase('failed');
+    }
+  }, []);
 
+  const openManual = useCallback(
+    async (showNotice = false) => {
+      manualOverrideRef.current = true;
+      seenSynthesizingRef.current = false;
+      const req = ++reqIdRef.current;
+      setError('');
+      setRemovedBrief(null);
+      setNoDraftNotice(showNotice);
+      const currentBrief = await api
+        .projectBrief(group.id)
+        .then((r) => r.brief)
+        .catch(() => '');
+      if (req !== reqIdRef.current || !mountedRef.current) return;
+      const currentGoal = group.task?.goal ?? '';
+      setGoal(currentGoal);
+      setBrief(currentBrief);
+      setInitialGoal(currentGoal);
+      setInitialBrief(currentBrief);
+      setSummary('');
+      setBriefMode(currentBrief.trim() ? 'preview' : 'edit');
+      setPhase('ready');
+    },
+    [group.id, group.task?.goal],
+  );
+
+  const startSynthesize = useCallback(
+    (force = false) => {
+      manualOverrideRef.current = false;
+      seenSynthesizingRef.current = false;
+      appliedVersionRef.current = null;
+      const req = ++reqIdRef.current;
+      mountGetIdRef.current += 1;
+      setPhase('synthesizing');
+      setError('');
+      setNoDraftNotice(false);
+      setRemovedBrief(null);
+      api
+        .synthesizeProjectBrief(group.id, convId, force)
+        .then((s) => {
+          if (req !== reqIdRef.current || !mountedRef.current) return;
+          applySynthesis(s);
+          onSaved?.();
+        })
+        .catch((e: Error) => {
+          if (req !== reqIdRef.current || !mountedRef.current) return;
+          seenSynthesizingRef.current = false;
+          setError(dRef.current.synthesizeFailed(e.message));
+          setPhase('failed');
+        });
+    },
+    [group.id, convId, applySynthesis, onSaved],
+  );
+
+  // Sync live SSE updates from `conv.briefSynthesis` (including external Stop/clear cancellation).
+  useEffect(() => {
+    if (!liveSynthesis) {
+      if (seenSynthesizingRef.current && !stoppingRef.current) {
+        seenSynthesizingRef.current = false;
+        setActiveSynthesis(undefined);
+        void openManual(true);
+      }
+      return;
+    }
+    applySynthesis(liveSynthesis);
+  }, [liveSynthesis, applySynthesis, openManual]);
+
+  // Initial mount: check persisted synthesis state and board tasks; only auto-start when appropriate.
   useEffect(() => {
     mountedRef.current = true;
-    synthesize();
+    const mountReq = ++mountGetIdRef.current;
     void api
       .taskBoard(group.id)
       .then((board) => {
         if (mountedRef.current) setHasTasks(board.threads.some((th) => th.role !== 'discovery'));
       })
       .catch(() => undefined);
+
+    if (liveSynthesis) {
+      applySynthesis(liveSynthesis);
+    } else {
+      void api
+        .getProjectBriefSynthesis(group.id, convId)
+        .then(({ synthesis }) => {
+          if (mountReq !== mountGetIdRef.current || !mountedRef.current) return;
+          if (synthesis) {
+            applySynthesis(synthesis);
+          } else if (briefDialogShouldAutoStart(false, openedFromLink)) {
+            startSynthesize(false);
+          } else {
+            void openManual(true);
+          }
+        })
+        .catch(() => {
+          if (mountReq !== mountGetIdRef.current || !mountedRef.current) return;
+          if (briefDialogShouldAutoStart(false, openedFromLink)) startSynthesize(false);
+          else void openManual(true);
+        });
+    }
+
     return () => {
       mountedRef.current = false;
       reqIdRef.current += 1;
-      abortRef.current?.abort();
+      mountGetIdRef.current += 1;
     };
-  }, [group.id, synthesize]);
+    // Intentionally run once per (group.id, convId) open; live SSE updates flow through the effect above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [group.id, convId]);
 
-  const openManual = async () => {
-    abortRef.current?.abort();
-    const req = ++reqIdRef.current;
-    setError('');
-    setRemovedBrief(null);
-    const currentBrief = await api
-      .projectBrief(group.id)
-      .then((r) => r.brief)
-      .catch(() => '');
-    if (req !== reqIdRef.current || !mountedRef.current) return;
-    const currentGoal = group.task?.goal ?? '';
-    setGoal(currentGoal);
-    setBrief(currentBrief);
-    setInitialGoal(currentGoal);
-    setInitialBrief(currentBrief);
-    setSummary('');
-    setBriefMode('edit');
-    setPhase('ready');
+  // Safety-net poll while synthesizing so state still resolves promptly if SSE reconnects or another tab cancels.
+  useEffect(() => {
+    if (phase !== 'synthesizing') return;
+    let alive = true;
+    const poll = () => {
+      void api
+        .getProjectBriefSynthesis(group.id, convId)
+        .then(({ synthesis }) => {
+          if (!alive || !mountedRef.current || stoppingRef.current) return;
+          if (synthesis) {
+            applySynthesis(synthesis);
+          } else if (seenSynthesizingRef.current) {
+            seenSynthesizingRef.current = false;
+            setActiveSynthesis(undefined);
+            void openManual(true);
+          }
+        })
+        .catch(() => undefined);
+    };
+    const timer = window.setInterval(poll, 2000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [phase, group.id, convId, applySynthesis, openManual]);
+
+  const stopSynthesis = async () => {
+    stoppingRef.current = true;
+    setStopping(true);
+    try {
+      await api.cancelProjectBriefSynthesis(group.id, convId);
+      seenSynthesizingRef.current = false;
+      onSaved?.();
+      onClose();
+    } catch (e) {
+      stoppingRef.current = false;
+      if (mountedRef.current) {
+        setError((e as Error).message);
+        setStopping(false);
+      }
+    }
   };
 
   const applyFormat = (kind: BriefFormatKind) => {
@@ -149,9 +304,17 @@ export function ProjectBriefDialog({
   const trimmedBrief = brief.trim();
   const goalTooLong = trimmedGoal.length > TASK_LIMITS.goalChars;
   const briefTooLong = trimmedBrief.length > PROJECT_BRIEF_LIMITS.briefChars;
-  const canSave = phase === 'ready' && Boolean(trimmedGoal) && !goalTooLong && !briefTooLong && !saving;
+  const canSave = phase === 'ready' && Boolean(trimmedGoal) && !goalTooLong && !briefTooLong && !saving && !stopping;
   const dirty = phase === 'ready' && (goal !== initialGoal || brief !== initialBrief);
   const saveAction = briefSaveAction(hasTasks, followUpAfter);
+  const hasNewerMessages = Boolean(
+    phase === 'ready' &&
+    !manualOverrideRef.current &&
+    activeSynthesis?.state === 'ready' &&
+    activeSynthesis.sourceMessageId &&
+    latestMessageId &&
+    activeSynthesis.sourceMessageId !== latestMessageId,
+  );
 
   const save = async () => {
     if (!canSave) return;
@@ -214,33 +377,50 @@ export function ProjectBriefDialog({
   return (
     <DialogShell
       title={d.dialogTitle(group.name)}
-      onClose={() => {
-        abortRef.current?.abort();
-        onClose();
-      }}
+      onClose={onClose}
       dirty={dirty}
-      closeDisabled={saving}
+      closeDisabled={saving || stopping}
       portal
       className="task-dialog project-brief-dialog"
       footer={(close) => (
         <>
-          <button type="button" className="ghost" onClick={close} disabled={saving}>
-            {t.common.cancel}
-          </button>
+          {phase === 'synthesizing' && (
+            <>
+              <button type="button" className="ghost" onClick={() => void stopSynthesis()} disabled={stopping}>
+                {d.stopSynthesize}
+              </button>
+              <button type="button" className="primary relay-dialog-primary" onClick={close} disabled={stopping}>
+                {d.continueInBackground}
+              </button>
+            </>
+          )}
           {phase === 'failed' && (
             <>
-              <button type="button" className="ghost" onClick={() => void openManual()}>
+              <button type="button" className="ghost" onClick={close}>
+                {t.common.cancel}
+              </button>
+              <button type="button" className="ghost" onClick={() => void openManual(false)}>
                 {d.editManually}
               </button>
-              <button type="button" className="primary relay-dialog-primary" onClick={synthesize}>
+              <button type="button" className="primary relay-dialog-primary" onClick={() => startSynthesize(true)}>
                 {d.retrySynthesize}
               </button>
             </>
           )}
           {phase === 'ready' && (
-            <button type="button" className="primary relay-dialog-primary" disabled={!canSave} onClick={() => void save()}>
-              {saving ? d.saving : saveAction === 'plan' ? d.saveAndPlan : saveAction === 'adjust' ? d.saveAndReview : d.saveOnly}
-            </button>
+            <>
+              <button type="button" className="ghost" onClick={close} disabled={saving || stopping}>
+                {t.common.cancel}
+              </button>
+              {activeSynthesis?.state === 'ready' && !manualOverrideRef.current && (
+                <button type="button" className="ghost" onClick={() => void stopSynthesis()} disabled={saving || stopping}>
+                  {d.discardDraft}
+                </button>
+              )}
+              <button type="button" className="primary relay-dialog-primary" disabled={!canSave} onClick={() => void save()}>
+                {saving ? d.saving : saveAction === 'plan' ? d.saveAndPlan : saveAction === 'adjust' ? d.saveAndReview : d.saveOnly}
+              </button>
+            </>
           )}
         </>
       )}
@@ -248,7 +428,10 @@ export function ProjectBriefDialog({
       {phase === 'synthesizing' && (
         <div className="project-brief-working" role="status" aria-live="polite">
           <LogoSpinner size={18} />
-          <p>{d.synthesizing}</p>
+          <div className="project-brief-working-copy">
+            <p>{d.synthesizing}</p>
+            <p className="small muted">{d.synthesizingHint}</p>
+          </div>
         </div>
       )}
 
@@ -260,6 +443,22 @@ export function ProjectBriefDialog({
 
       {phase === 'ready' && (
         <>
+          {noDraftNotice && (
+            <div className="project-brief-stale-note" role="status">
+              <span className="small muted">{d.noDraftNotice}</span>
+              <button type="button" className="ghost small-button" disabled={saving || stopping} onClick={() => startSynthesize(true)}>
+                {d.resummarize}
+              </button>
+            </div>
+          )}
+          {hasNewerMessages && (
+            <div className="project-brief-stale-note" role="status">
+              <span className="small muted">{d.newerMessagesNote}</span>
+              <button type="button" className="ghost small-button" disabled={saving || stopping} onClick={() => startSynthesize(true)}>
+                {d.resummarize}
+              </button>
+            </div>
+          )}
           {summary && (
             <p className="project-brief-summary small muted" role="status">
               <strong>{d.summaryLabel}:</strong> {summary}

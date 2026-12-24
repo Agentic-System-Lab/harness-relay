@@ -56,7 +56,7 @@ import {
 } from '../src/server/roleGuides';
 import { showsEndpointContextWarning } from '../src/web/backends';
 import { briefSaveAction } from '../src/web/briefFormat';
-import { tracksDiscoveryLead } from '../src/server/projectDiscovery';
+import { briefSynthesisCommitAllowed, briefSynthesisStartAction, tracksDiscoveryLead } from '../src/server/projectDiscovery';
 import { runProtectedPaths, runners } from '../src/server/agents/index';
 import { versionBefore, tooOldFor } from '../src/shared/cliVersions';
 import {
@@ -201,7 +201,16 @@ import { memoryNeedsReview } from '../src/shared/memory';
 import { LongTermMemory, applyTidy } from '../src/server/memory';
 import { endpointProblem } from '../src/server/push';
 import { retryDelayMs } from '../src/shared/tracking';
-import { AlertTracker, alertFor, commandOnlyAlertKind, needsOf, quietHoursDefers, suggestedAdjustments } from '../src/shared/notify';
+import {
+  AlertTracker,
+  alertFor,
+  briefDialogShouldAutoStart,
+  briefHeldPushValid,
+  commandOnlyAlertKind,
+  needsOf,
+  quietHoursDefers,
+  suggestedAdjustments,
+} from '../src/shared/notify';
 import { nextScheduleHealth, shouldHibernateIdle } from '../src/shared/schedule';
 import { handBackOf, handedBack, pendingJobHandBack, relayMade } from '../src/shared/handBack';
 import {
@@ -6019,6 +6028,56 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         }
       }
     }
+
+    // 3. Background brief synthesis state machine vs Bend projects.bend (all combinations)
+    const synthStates = [
+      [undefined, 'BriefSynthIdle'],
+      ['synthesizing' as const, 'BriefSynthRunning'],
+      ['ready' as const, 'BriefSynthReady'],
+      ['failed' as const, 'BriefSynthFailed'],
+    ] as const;
+    for (const [state, tag] of synthStates) {
+      for (const force of bools) {
+        const bendVal = projects.brief_synthesis_start_action!({ $: tag }, force) as { $?: string };
+        const actual = briefSynthesisStartAction(state ? { state } : undefined, force);
+        expect(actual, JSON.stringify({ state, force })).toBe(bendVal?.$ === 'BriefStartReuse' ? 'reuse' : 'start');
+        expect(actual === 'start').toBe(projects.is_brief_start_run!(bendVal));
+      }
+    }
+    for (const ctrlOk of bools) {
+      for (const verOk of bools) {
+        for (const groupOk of bools) {
+          for (const projActive of bools) {
+            expect(
+              briefSynthesisCommitAllowed(ctrlOk, verOk, groupOk, projActive),
+              JSON.stringify({ ctrlOk, verOk, groupOk, projActive }),
+            ).toBe(projects.brief_synthesis_commit_allowed!(ctrlOk, verOk, groupOk, projActive));
+          }
+        }
+      }
+    }
+    for (const [state, tag] of synthStates) {
+      for (const verOk of bools) {
+        for (const targetReady of bools) {
+          const current = state ? { state, version: verOk ? 'v1' : 'v2' } : undefined;
+          const kind = targetReady ? 'brief' : 'briefError';
+          expect(briefHeldPushValid(current, 'v1', kind), JSON.stringify({ state, verOk, targetReady })).toBe(
+            projects.brief_synthesis_held_push_valid!({ $: tag }, verOk, targetReady),
+          );
+        }
+      }
+    }
+    for (const hasExisting of bools) {
+      for (const openedFromLink of bools) {
+        expect(briefDialogShouldAutoStart(hasExisting, openedFromLink), JSON.stringify({ hasExisting, openedFromLink })).toBe(
+          projects.brief_synthesis_deep_link_autostarts!(hasExisting, openedFromLink),
+        );
+      }
+    }
+    // Ready brief notification is urgent (`NEEDS_KINDS`) and never deferred during quiet hours.
+    const quietNow = new Date('2026-06-01T23:00:00Z').getTime();
+    expect(quietHoursDefers('brief', { enabled: true, startHour: 22, endHour: 7, timeZone: 'UTC' }, quietNow)).toBe(false);
+    expect(quietHoursDefers('briefError', { enabled: true, startHour: 22, endHour: 7, timeZone: 'UTC' }, quietNow)).toBe(true);
   });
 
   it('cross-checks unattended safety gates (autonomous budget fallback, scheduleBrake across all modes, unattended approvals & full-permission clamp) against Bend models', async () => {

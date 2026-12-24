@@ -261,7 +261,7 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       const board = (await (await get(`/api/groups/${group.id}/task`)).json()) as TaskBoard;
       expect(board.threads.find((th) => th.id === conversationId)?.role).toBe('discovery');
 
-      // Synthesize is strictly READ-ONLY: must NOT mutate task_goal or project_attachments!
+      // Synthesize runs in the background and is strictly READ-ONLY: must NOT mutate task_goal or project_attachments!
       const synthSpy = vi.spyOn(orchestrator.drafts, 'projectBrief').mockResolvedValue({
         goal: 'Build a customer portal with OAuth2 login and p95 < 200ms.',
         brief: '# Portal Brief\n\n## Decisions\n- OAuth2 SSO\n- p95 < 200ms',
@@ -270,7 +270,15 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       });
       const synthRes = await send('POST', `/api/groups/${group.id}/task/clarify/synthesize`, { conversationId });
       expect(synthRes.status).toBe(200);
+      const started = (await synthRes.json()) as { state: string; version: string };
+      expect(started.state).toBe('synthesizing');
+      await orchestrator.briefSynthesesSettled();
       expect(synthSpy).toHaveBeenCalledTimes(1);
+      const getSynth = (await (
+        await get(`/api/groups/${group.id}/task/clarify/synthesize?conversationId=${encodeURIComponent(conversationId)}`)
+      ).json()) as { synthesis: { state: string; draft?: { goal: string; brief: string } } | null };
+      expect(getSynth.synthesis?.state).toBe('ready');
+      expect(getSynth.synthesis?.draft?.goal).toContain('OAuth2');
       expect(store.getGroup(group.id)?.task?.goal).toBe('Build a customer portal');
       expect(store.projectBriefText(group.id)).toBeUndefined();
 
@@ -706,5 +714,342 @@ describe('project discovery HTTP API & orchestrator workflow', () => {
       runners.claude = originalClaude;
       runners.codex = originalCodex;
     }
+  });
+
+  it('runs brief synthesis in the background, deduplicates in-flight starts, notifies inbox + push on ready/failed, and clears on save/cancel', async () => {
+    const group = (await (await send('POST', '/api/groups', { name: 'Background Brief Proj' })).json()) as { id: string };
+    await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Ship background brief synthesis' });
+    store.create({
+      id: 'c-bg',
+      title: '需求釐清',
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: root },
+      messages: [msg('m1', { kind: 'user' }, 'Clarify scope'), msg('m2', { kind: 'agent', agentId: 'a1' }, 'Scope aligned!')],
+      agentState: {},
+      worktrees: {},
+      taskRole: 'discovery',
+    });
+    store.moveToGroup('c-bg', group.id);
+    store.setTaskRole('c-bg', 'discovery');
+
+    const pushEvents: Array<{ kind: string; groupName: string; conversationId: string; version: string; detail?: string }> = [];
+    orchestrator.onProjectBrief = (ev) => pushEvents.push(ev);
+
+    let resolveDraft!: (v: { goal: string; brief: string; summary: string }) => void;
+    const synthSpy = vi.spyOn(orchestrator.drafts, 'projectBrief').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveDraft = resolve;
+        }),
+    );
+
+    // 1. Start returns immediately with state: 'synthesizing'; duplicate start without force reuses the same run.
+    const first = (await (await send('POST', `/api/groups/${group.id}/task/clarify/synthesize`, { conversationId: 'c-bg' })).json()) as {
+      version: string;
+      state: string;
+      sourceMessageId?: string;
+    };
+    expect(first.state).toBe('synthesizing');
+    expect(first.sourceMessageId).toBe('m2');
+    const second = (await (await send('POST', `/api/groups/${group.id}/task/clarify/synthesize`, { conversationId: 'c-bg' })).json()) as {
+      version: string;
+      state: string;
+    };
+    expect(second.version).toBe(first.version);
+    expect(synthSpy).toHaveBeenCalledTimes(1);
+
+    // While running, notificationSummary exposes briefSynthesizing for GlobalBriefStrip and GET /conversations/:id includes briefSynthesis.
+    const runningSummary = (await (await get('/api/notifications/summary')).json()) as {
+      briefSynthesizing?: Array<{ conversationId: string; title: string; version: string }>;
+    };
+    expect(runningSummary.briefSynthesizing).toEqual([
+      { version: first.version, conversationId: 'c-bg', groupId: group.id, title: 'Background Brief Proj' },
+    ]);
+    const convWhileRunning = (await (await get('/api/conversations/c-bg')).json()) as {
+      briefSynthesis?: { state: string; version: string };
+    };
+    expect(convWhileRunning.briefSynthesis).toMatchObject({ state: 'synthesizing', version: first.version });
+
+    // 2. When background synthesis resolves, it persists ready draft, records unread 'brief' inbox notification titled with project name, and calls onProjectBrief.
+    resolveDraft({
+      goal: 'Ship background brief synthesis with push alerts',
+      brief: '# Spec\n- Runs in background',
+      summary: 'Added background execution & notification deep-link',
+    });
+    await orchestrator.briefSynthesesSettled();
+
+    const readySummary = (await (await get('/api/notifications/summary')).json()) as {
+      unread: number;
+      projectBriefs?: Array<{ conversationId: string; title: string; kind: string; text?: string }>;
+      briefSynthesizing?: unknown[];
+    };
+    expect(readySummary.briefSynthesizing).toBeUndefined();
+    expect(readySummary.unread).toBe(1);
+    expect(readySummary.projectBriefs).toEqual([
+      expect.objectContaining({
+        conversationId: 'c-bg',
+        groupId: group.id,
+        title: 'Background Brief Proj',
+        kind: 'brief',
+        text: 'Added background execution & notification deep-link',
+      }),
+    ]);
+    const inboxList = (await (await get('/api/notifications')).json()) as Array<{ title: string; kind: string; conversationId?: string }>;
+    expect(inboxList[0]).toMatchObject({
+      title: 'Background Brief Proj',
+      kind: 'brief',
+      conversationId: 'c-bg',
+    });
+    expect(pushEvents).toEqual([
+      expect.objectContaining({
+        kind: 'brief',
+        groupName: 'Background Brief Proj',
+        conversationId: 'c-bg',
+        version: first.version,
+      }),
+    ]);
+
+    // 3. Explicit save via PUT /api/groups/:id/task clears the persisted ready draft and marks its brief notification read.
+    const saveRes = await send('PUT', `/api/groups/${group.id}/task`, {
+      task: true,
+      goal: 'Ship background brief synthesis with push alerts',
+      brief: '# Spec\n- Runs in background',
+      skipAdjustmentReview: true,
+    });
+    expect(saveRes.status).toBe(200);
+    const afterSave = (await (await get(`/api/groups/${group.id}/task/clarify/synthesize?conversationId=c-bg`)).json()) as {
+      synthesis: unknown;
+    };
+    expect(afterSave.synthesis).toBeNull();
+    const afterSaveSummary = (await (await get('/api/notifications/summary')).json()) as { unread: number; projectBriefs?: unknown[] };
+    expect(afterSaveSummary.unread).toBe(0);
+    expect(afterSaveSummary.projectBriefs).toBeUndefined();
+
+    // 4. Failure records state: 'failed' + 'briefError' notification and push callback; DELETE discards it cleanly.
+    synthSpy.mockRejectedValueOnce(new Error('Provider rate limit'));
+    const failStart = (await (
+      await send('POST', `/api/groups/${group.id}/task/clarify/synthesize`, { conversationId: 'c-bg', force: true })
+    ).json()) as { version: string; state: string };
+    expect(failStart.state).toBe('synthesizing');
+    await orchestrator.briefSynthesesSettled();
+    const afterFail = (await (await get(`/api/groups/${group.id}/task/clarify/synthesize?conversationId=c-bg`)).json()) as {
+      synthesis: { state: string; error?: string } | null;
+    };
+    expect(afterFail.synthesis).toMatchObject({ state: 'failed', error: 'Provider rate limit' });
+    expect(pushEvents.at(-1)).toMatchObject({ kind: 'briefError', conversationId: 'c-bg', version: failStart.version });
+
+    const delRes = await send('DELETE', `/api/groups/${group.id}/task/clarify/synthesize?conversationId=c-bg`);
+    expect(delRes.status).toBe(200);
+    expect(store.briefSynthesis('c-bg')).toBeUndefined();
+    expect(store.notificationSummary().projectBriefs).toBeUndefined();
+  });
+
+  it('guards against stale callbacks after cancel/move and recovers interrupted syntheses on startup', async () => {
+    const group = (await (await send('POST', '/api/groups', { name: 'Stale Guard Proj' })).json()) as { id: string };
+    await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Goal' });
+    store.create({
+      id: 'c-stale',
+      title: 'Clarify',
+      createdAt: 1,
+      updatedAt: 1,
+      agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: root },
+      messages: [msg('m1', { kind: 'user' }, 'Hi'), msg('m2', { kind: 'agent', agentId: 'a1' }, 'Hello')],
+      agentState: {},
+      worktrees: {},
+      taskRole: 'discovery',
+    });
+    store.moveToGroup('c-stale', group.id);
+    store.setTaskRole('c-stale', 'discovery');
+
+    const pushEvents: unknown[] = [];
+    orchestrator.onProjectBrief = (ev) => pushEvents.push(ev);
+
+    let resolveStale!: (v: { goal: string; brief: string; summary: string }) => void;
+    vi.spyOn(orchestrator.drafts, 'projectBrief').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStale = resolve;
+        }),
+    );
+
+    await send('POST', `/api/groups/${group.id}/task/clarify/synthesize`, { conversationId: 'c-stale' });
+    // User explicitly cancels while in-flight
+    const cancelRes = await send('DELETE', `/api/groups/${group.id}/task/clarify/synthesize?conversationId=c-stale`);
+    expect(cancelRes.status).toBe(200);
+    // Even if the underlying promise later resolves, it must NOT commit or notify.
+    resolveStale({ goal: 'Stale goal', brief: 'Stale brief', summary: 'Stale' });
+    await orchestrator.briefSynthesesSettled();
+    expect(store.briefSynthesis('c-stale')).toBeUndefined();
+    expect(pushEvents).toHaveLength(0);
+    expect(store.notifications()).toHaveLength(0);
+
+    // Startup recovery: a persisted 'synthesizing' row from a prior server process becomes actionable 'failed'.
+    store.setBriefSynthesis('c-stale', {
+      version: 'interrupted-v1',
+      groupId: group.id,
+      conversationId: 'c-stale',
+      state: 'synthesizing',
+      at: Date.now() - 10_000,
+    });
+    store.recoverTaskPlans();
+    const recovered = store.briefSynthesis('c-stale');
+    expect(recovered?.state).toBe('failed');
+    expect(recovered?.error).toBeTruthy();
+  });
+
+  it('cleans up brief syntheses on move out of project, project demotion, and chat deletion', async () => {
+    const group = (await (await send('POST', '/api/groups', { name: 'Cleanup Proj' })).json()) as { id: string };
+    await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Goal' });
+
+    const makeDiscovery = (id: string) => {
+      store.create({
+        id,
+        title: `Clarify ${id}`,
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: root },
+        messages: [msg('m1', { kind: 'user' }, 'Hi'), msg('m2', { kind: 'agent', agentId: 'a1' }, 'Hello')],
+        agentState: {},
+        worktrees: {},
+        taskRole: 'discovery',
+      });
+      store.moveToGroup(id, group.id);
+      store.setTaskRole(id, 'discovery');
+    };
+
+    const seedReady = (id: string) => {
+      store.setBriefSynthesis(id, {
+        version: `v-${id}`,
+        groupId: group.id,
+        conversationId: id,
+        state: 'ready',
+        draft: { goal: 'Refined', brief: '# Spec', summary: 'Done' },
+        at: Date.now(),
+      });
+      store.addNotification({
+        id: `n-${id}`,
+        conversationId: id,
+        kind: 'brief',
+        text: 'Done',
+        createdAt: Date.now(),
+      });
+    };
+
+    makeDiscovery('c-move');
+    makeDiscovery('c-del');
+    makeDiscovery('c-demote');
+    seedReady('c-move');
+    seedReady('c-del');
+    seedReady('c-demote');
+
+    // 1. Moving a discovery chat out of the project cancels/removes its synthesis and marks its notification read.
+    const moveRes = await send('PUT', '/api/conversations/c-move/group', { groupId: null, confirmTask: true });
+    expect(moveRes.status).toBe(200);
+    expect(store.briefSynthesis('c-move')).toBeUndefined();
+    expect(store.notificationSummary().projectBriefs?.some((b) => b.conversationId === 'c-move')).toBeFalsy();
+
+    // 2. Deleting a discovery chat removes its synthesis and notification.
+    const delRes = await send('DELETE', '/api/conversations/c-del');
+    expect(delRes.status).toBe(200);
+    expect(store.briefSynthesis('c-del')).toBeUndefined();
+    expect(store.notificationSummary().projectBriefs?.some((b) => b.conversationId === 'c-del')).toBeFalsy();
+
+    // 3. Demoting the project (`task: false`) cancels/clears remaining project brief syntheses.
+    const demoteRes = await send('PUT', `/api/groups/${group.id}/task`, { task: false });
+    expect(demoteRes.status).toBe(200);
+    expect(store.briefSynthesis('c-demote')).toBeUndefined();
+    expect(store.notificationSummary().projectBriefs).toBeUndefined();
+  });
+
+  it('isolates concurrent discovery chats in the same project, preserves still-running syntheses on save, and supports force restart + validation', async () => {
+    const group = (await (await send('POST', '/api/groups', { name: 'Concurrent Proj' })).json()) as { id: string };
+    await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Goal' });
+
+    for (const id of ['c-one', 'c-two']) {
+      store.create({
+        id,
+        title: `Clarify ${id}`,
+        createdAt: 1,
+        updatedAt: 1,
+        agents: [{ id: 'a1', name: 'Lead', provider: 'claude', role: '' }],
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: root },
+        messages: [msg('m1', { kind: 'user' }, 'Need X'), msg('m2', { kind: 'agent', agentId: 'a1' }, 'Got it')],
+        agentState: {},
+        worktrees: {},
+        taskRole: 'discovery',
+      });
+      store.moveToGroup(id, group.id);
+      store.setTaskRole(id, 'discovery');
+    }
+
+    // 1. Validation errors (400 / 404) on POST, GET, DELETE.
+    expect((await send('POST', `/api/groups/${group.id}/task/clarify/synthesize`, {})).status).toBe(400);
+    expect((await send('POST', `/api/groups/${group.id}/task/clarify/synthesize`, { conversationId: 'missing' })).status).toBe(404);
+    expect((await get(`/api/groups/${group.id}/task/clarify/synthesize`)).status).toBe(400);
+    expect((await get(`/api/groups/${group.id}/task/clarify/synthesize?conversationId=missing`)).status).toBe(404);
+    expect((await send('DELETE', `/api/groups/${group.id}/task/clarify/synthesize`)).status).toBe(400);
+    expect((await send('DELETE', `/api/groups/${group.id}/task/clarify/synthesize?conversationId=missing`)).status).toBe(404);
+    expect((await send('POST', '/api/groups/no-such-group/task/clarify/synthesize', { conversationId: 'c-one' })).status).toBe(404);
+
+    // 2. Two discovery chats synthesize concurrently without aborting each other.
+    let resolveOne!: (v: { goal: string; brief: string; summary: string }) => void;
+    let resolveTwo!: (v: { goal: string; brief: string; summary: string }) => void;
+    let resolveTwoForced!: (v: { goal: string; brief: string; summary: string }) => void;
+    let calls = 0;
+    vi.spyOn(orchestrator.drafts, 'projectBrief').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          calls++;
+          if (calls === 1) resolveOne = resolve;
+          else if (calls === 2) resolveTwo = resolve;
+          else resolveTwoForced = resolve;
+        }),
+    );
+
+    const startOne = (await (
+      await send('POST', `/api/groups/${group.id}/task/clarify/synthesize`, { conversationId: 'c-one' })
+    ).json()) as { version: string; state: string };
+    const startTwo = (await (
+      await send('POST', `/api/groups/${group.id}/task/clarify/synthesize`, { conversationId: 'c-two' })
+    ).json()) as { version: string; state: string };
+    expect(startOne.state).toBe('synthesizing');
+    expect(startTwo.state).toBe('synthesizing');
+
+    // c-one finishes first while c-two is still running.
+    resolveOne({ goal: 'Goal from c-one', brief: '# Brief one', summary: 'One done' });
+    await new Promise((r) => setTimeout(r, 15));
+    expect(store.briefSynthesis('c-one')?.state).toBe('ready');
+    expect(store.briefSynthesis('c-two')?.state).toBe('synthesizing');
+
+    // Saving the project clears c-one's finished draft but preserves c-two's still-running synthesis (`includeRunning: false`).
+    const saveRes = await send('PUT', `/api/groups/${group.id}/task`, {
+      task: true,
+      goal: 'Goal from c-one',
+      brief: '# Brief one',
+      skipAdjustmentReview: true,
+    });
+    expect(saveRes.status).toBe(200);
+    expect(store.briefSynthesis('c-one')).toBeUndefined();
+    expect(store.briefSynthesis('c-two')?.state).toBe('synthesizing');
+
+    // 3. `force: true` on c-two aborts its in-flight run and starts a fresh version; stale resolution is ignored.
+    const forcedTwo = (await (
+      await send('POST', `/api/groups/${group.id}/task/clarify/synthesize`, { conversationId: 'c-two', force: true })
+    ).json()) as { version: string; state: string };
+    expect(forcedTwo.state).toBe('synthesizing');
+    expect(forcedTwo.version).not.toBe(startTwo.version);
+
+    resolveTwo({ goal: 'Stale two', brief: 'Stale', summary: 'Stale' });
+    resolveTwoForced({ goal: 'Fresh two', brief: '# Fresh brief', summary: 'Fresh' });
+    await orchestrator.briefSynthesesSettled();
+    expect(store.briefSynthesis('c-two')).toMatchObject({
+      version: forcedTwo.version,
+      state: 'ready',
+      draft: { goal: 'Fresh two', brief: '# Fresh brief', summary: 'Fresh' },
+    });
   });
 });

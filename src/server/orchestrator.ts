@@ -81,6 +81,7 @@ import type {
   ShareWorkOptions,
   HandoffBlock,
   ProjectBriefDraft,
+  ProjectBriefSynthesis,
   StepsPart,
   TaskUndone,
 } from '../shared/types';
@@ -216,9 +217,18 @@ import { HttpError } from './errors';
 import { AutoGrouper } from './grouping';
 import { LeadDrafts } from './leadDrafts';
 import { projectInputs } from './projectInputs';
+import type { ProjectBriefAlertEvent } from './alerts';
 import { AdjustmentReviews, type ProposedProjectAdjustments } from './adjustmentReviews';
 import { quiescenceHasSignal } from './projectAdjustments';
-import { buildDiscoveryOpeningMessage, clarificationTranscript, syncedDiscoveryLeadAgent } from './projectDiscovery';
+import {
+  briefSynthesisCommitAllowed,
+  briefSynthesisStartAction,
+  buildDiscoveryOpeningMessage,
+  clarificationTranscript,
+  latestCompletedMessageId,
+  syncedDiscoveryLeadAgent,
+} from './projectDiscovery';
+import { snippet } from '../shared/notify';
 import { editPlannedThread, needsPlanOpening, planEditable, projectTitleKey, type PlannedThreadEdit } from './projectPlan';
 import { doctorSection, skillSection, type DoctorCli } from './doctor';
 import { nativeProblemText, probeCompleteness, type NativeProbe } from './native';
@@ -1989,8 +1999,13 @@ export class Orchestrator {
   onSuggestions?: (made: Suggestion[]) => void;
   /** New project task adjustment suggestions: the push notifications. */
   onProjectAdjustments?: (proposed: ProposedProjectAdjustments) => void;
+  /** Background project brief synthesis finished or failed: the push notifications. */
+  onProjectBrief?: (ev: ProjectBriefAlertEvent) => void;
   /** An automation still waits for the user's answer, a while after it asked (`pause_reminder`): reminded by a notification. */
   onReminder?: (convId: string) => void;
+  /** In-flight background project brief synthesis jobs, keyed by discovery conversation id. */
+  private briefSyntheses = new Map<string, { groupId: string; abort: AbortController }>();
+  private briefSynthesisJobs = new Set<Promise<void>>();
 
   private readonly planner: PlannerSource;
   private readonly hasPlanner: boolean;
@@ -2254,6 +2269,8 @@ export class Orchestrator {
       this.clearJobWake(convId);
       // A team checks' command running by itself is stopped: its reservation then ends at once.
       this.checking.get(convId)?.abort();
+      this.briefSyntheses.get(convId)?.abort.abort();
+      this.briefSyntheses.delete(convId);
       // A run being set up gives up when it sees the delete; a settings change or an apply finishes.
       for (let pending = this.reserved.get(convId); pending; pending = this.reserved.get(convId)) await pending;
       const run = this.runs.get(convId);
@@ -5987,6 +6004,7 @@ export class Orchestrator {
     if (this.adjustments.active(id)) throw new HttpError(409, t().projectPlanStarting);
     this.dropProjectPlan(id);
     this.adjustments.cancel(id);
+    this.clearProjectBriefSyntheses(id, { includeRunning: true });
   }
 
   /** Group deletion awaits each chat's cleanup. A stale board cannot launch more chats during those waits. */
@@ -6152,24 +6170,195 @@ export class Orchestrator {
   }
 
   /**
-   * Read-only synthesis of a clarification chat's full redacted transcript into a refined project goal and
-   * lossless Markdown brief (`project-brief.md`). Never writes project state; only the user's explicit save does.
+   * Starts (or reuses an already in-flight) read-only background synthesis of a clarification chat's full
+   * redacted transcript into a refined project goal and lossless Markdown brief (`project-brief.md`).
+   * Persists progress/outcome in `project_brief_syntheses` and sends an inbox + push notification when done
+   * or failed so the user can leave the screen and jump straight back into `ProjectBriefDialog`.
+   * Never writes the project goal or `project-brief.md`; only the user's explicit save does.
    */
-  async synthesizeProjectBrief(groupId: string, convId: string, signal?: AbortSignal): Promise<ProjectBriefDraft> {
+  async startProjectBriefSynthesis(groupId: string, convId: string, options: { force?: boolean } = {}): Promise<ProjectBriefSynthesis> {
     if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
     const group = this.store.getGroup(groupId);
     if (!group?.task) throw new HttpError(404, t().groupNotFound);
     const conv = this.store.get(convId);
     if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
     if (this.store.groupOf(convId) !== groupId) throw new HttpError(400, t().projectBriefWrongGroup);
+    const force = options.force === true;
+    const existing = this.store.briefSynthesis(convId);
+    if (briefSynthesisStartAction(existing, force) === 'reuse' && this.briefSyntheses.has(convId)) {
+      return existing!;
+    }
     if (this.isRunning(convId)) throw new HttpError(409, t().busy);
     const known = await this.threadSecrets(conv);
     if (group.task.root && !cwdsOf(conv.settings).includes(group.task.root)) {
       known.push(...(await knownSecrets({ folders: [group.task.root], env: {}, saved: [] })));
     }
-    const transcript = clarificationTranscript(conv.messages, undefined, known);
+    if (this.closing) throw new HttpError(503, t().shuttingDown);
+    if (this.deletingProjects.has(groupId)) throw new HttpError(409, t().projectPlanStarting);
+    const latestGroup = this.store.getGroup(groupId);
+    if (!latestGroup?.task) throw new HttpError(404, t().groupNotFound);
+    const latestConv = this.store.get(convId);
+    if (!latestConv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    if (this.store.groupOf(convId) !== groupId) throw new HttpError(400, t().projectBriefWrongGroup);
+    const afterAwait = this.store.briefSynthesis(convId);
+    if (briefSynthesisStartAction(afterAwait, force) === 'reuse' && this.briefSyntheses.has(convId)) {
+      return afterAwait!;
+    }
+    if (this.isRunning(convId)) throw new HttpError(409, t().busy);
+    const transcript = clarificationTranscript(latestConv.messages, undefined, known);
     if (!transcript.length) throw new HttpError(400, t().projectBriefEmpty);
-    return this.drafts.projectBrief({ groupId, name: group.name, goal: group.task.goal, transcript }, signal);
+
+    const sourceMessageId = latestCompletedMessageId(latestConv.messages);
+    this.briefSyntheses.get(convId)?.abort.abort();
+    const controller = new AbortController();
+    this.briefSyntheses.set(convId, { groupId, abort: controller });
+    const version = randomUUID();
+    const synthesis: ProjectBriefSynthesis = {
+      version,
+      groupId,
+      conversationId: convId,
+      state: 'synthesizing',
+      ...(sourceMessageId ? { sourceMessageId } : {}),
+      at: Date.now(),
+    };
+    this.store.setBriefSynthesis(convId, synthesis);
+    this.store.readBriefNotifications(convId);
+    this.emitConversation(latestConv);
+
+    const mine = () =>
+      !controller.signal.aborted &&
+      !this.deleting.has(convId) &&
+      !this.deletingProjects.has(groupId) &&
+      briefSynthesisCommitAllowed(
+        this.briefSyntheses.get(convId)?.abort === controller,
+        this.store.briefSynthesis(convId)?.version === version,
+        this.store.groupOf(convId) === groupId,
+        Boolean(this.store.getGroup(groupId)?.task),
+      );
+
+    const job = this.drafts
+      .projectBrief({ groupId, conversationId: convId, name: latestGroup.name, goal: latestGroup.task.goal, transcript }, controller.signal)
+      .then((draft) => {
+        if (!mine()) return;
+        const grp = this.store.getGroup(groupId);
+        if (!grp?.task) return;
+        const ready: ProjectBriefSynthesis = {
+          version,
+          groupId,
+          conversationId: convId,
+          state: 'ready',
+          draft,
+          ...(sourceMessageId ? { sourceMessageId } : {}),
+          at: Date.now(),
+        };
+        this.store.setBriefSynthesis(convId, ready);
+        this.store.readBriefNotifications(convId);
+        const detail = snippet(draft.summary || draft.goal);
+        const kept = this.store.addNotification({
+          id: randomUUID(),
+          conversationId: convId,
+          kind: 'brief',
+          ...(detail ? { text: detail } : {}),
+          createdAt: Date.now(),
+        });
+        const updatedConv = this.store.get(convId);
+        if (updatedConv) this.emitConversation(updatedConv);
+        if (kept) {
+          this.onProjectBrief?.({
+            groupId,
+            groupName: grp.name,
+            conversationId: convId,
+            version,
+            kind: 'brief',
+            ...(detail ? { detail } : {}),
+          });
+        }
+      })
+      .catch((err: Error) => {
+        if (!mine()) return;
+        const grp = this.store.getGroup(groupId);
+        if (!grp?.task) return;
+        const failed: ProjectBriefSynthesis = {
+          version,
+          groupId,
+          conversationId: convId,
+          state: 'failed',
+          error: err.message,
+          ...(sourceMessageId ? { sourceMessageId } : {}),
+          at: Date.now(),
+        };
+        this.store.setBriefSynthesis(convId, failed);
+        this.store.readBriefNotifications(convId);
+        const detail = snippet(err.message);
+        const kept = this.store.addNotification({
+          id: randomUUID(),
+          conversationId: convId,
+          kind: 'briefError',
+          ...(detail ? { text: detail } : {}),
+          createdAt: Date.now(),
+        });
+        const updatedConv = this.store.get(convId);
+        if (updatedConv) this.emitConversation(updatedConv);
+        if (kept) {
+          this.onProjectBrief?.({
+            groupId,
+            groupName: grp.name,
+            conversationId: convId,
+            version,
+            kind: 'briefError',
+            ...(detail ? { detail } : {}),
+          });
+        }
+      })
+      .finally(() => {
+        this.briefSynthesisJobs.delete(job);
+        if (this.briefSyntheses.get(convId)?.abort === controller) this.briefSyntheses.delete(convId);
+      });
+    this.briefSynthesisJobs.add(job);
+    return synthesis;
+  }
+
+  /** Cancels an in-flight background brief synthesis or discards its stored draft/error for `convId`. */
+  cancelProjectBriefSynthesis(groupId: string, convId: string): void {
+    const group = this.store.getGroup(groupId);
+    if (!group?.task) throw new HttpError(404, t().groupNotFound);
+    const conv = this.store.get(convId);
+    if (!conv || this.deleting.has(convId)) throw new HttpError(404, t().conversationNotFound);
+    if (this.store.groupOf(convId) !== groupId) throw new HttpError(400, t().projectBriefWrongGroup);
+    this.cancelBriefSynthesisForConversation(convId);
+  }
+
+  /** Stops and clears any stored brief synthesis for a single conversation (e.g. leaving its project). */
+  cancelBriefSynthesisForConversation(convId: string): void {
+    this.briefSyntheses.get(convId)?.abort.abort();
+    this.briefSyntheses.delete(convId);
+    this.store.setBriefSynthesis(convId, null);
+    this.store.readBriefNotifications(convId);
+    const conv = this.store.get(convId);
+    if (conv) this.emitConversation(conv);
+  }
+
+  /** Clears stored brief syntheses for `groupId` (`includeRunning: true` also aborts in-flight jobs). */
+  clearProjectBriefSyntheses(groupId: string, opts: { includeRunning?: boolean } = {}): void {
+    if (opts.includeRunning) {
+      for (const [convId, entry] of [...this.briefSyntheses.entries()]) {
+        if (entry.groupId !== groupId) continue;
+        entry.abort.abort();
+        this.briefSyntheses.delete(convId);
+      }
+    }
+    const cleared = this.store.clearProjectBriefSyntheses(groupId, opts);
+    for (const convId of cleared) {
+      this.store.readBriefNotifications(convId);
+      const conv = this.store.get(convId);
+      if (conv) this.emitConversation(conv);
+    }
+  }
+
+  /** Waits for all in-flight background brief synthesis jobs to settle (tests & graceful teardown). */
+  async briefSynthesesSettled(): Promise<void> {
+    await Promise.allSettled([...this.briefSynthesisJobs]);
   }
 
   /**
@@ -8762,6 +8951,8 @@ export class Orchestrator {
     for (const c of this.checking.values()) c.abort();
     for (const set of this.revisions.values()) for (const r of set) r.abort.abort();
     for (const r of this.sideFollowUpRuns.values()) r.abort.abort();
+    for (const b of this.briefSyntheses.values()) b.abort.abort();
+    this.briefSyntheses.clear();
     this.grouper.stopAll();
     this.drafts.stopAll();
     this.memory.stopAll();
@@ -8776,6 +8967,7 @@ export class Orchestrator {
   emitConversation(conv: Conversation): void {
     const statuses = this.budgetStatusesFor(conv);
     const heldOpening = this.heldOpeningInfo(conv.id);
+    const briefSynthesis = this.store.briefSynthesis(conv.id);
     this.hub.emit(conv.id, {
       type: 'conversation',
       title: conv.title,
@@ -8787,6 +8979,7 @@ export class Orchestrator {
       budget: conv.budget,
       ...(statuses.length ? { budgetStatuses: statuses } : {}),
       ...(heldOpening ? { heldOpening } : {}),
+      ...(briefSynthesis ? { briefSynthesis } : {}),
     });
   }
 

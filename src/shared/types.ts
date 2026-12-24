@@ -2224,7 +2224,19 @@ export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
  * suggested task adjustments for an ongoing project (`adjustments`), or a CLI account's sign-in
  * expired during a run (`auth`). The notification inbox keeps these kinds alone.
  */
-export const ALERT_KINDS = ['done', 'error', 'approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments', 'auth'] as const;
+export const ALERT_KINDS = [
+  'done',
+  'error',
+  'approval',
+  'confirm',
+  'answer',
+  'blocked',
+  'handback',
+  'adjustments',
+  'brief',
+  'briefError',
+  'auth',
+] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
 /**
@@ -2263,6 +2275,30 @@ export interface InboxProjectAdjustment {
   text?: string;
 }
 
+/** An unread background project brief synthesis notification (`ready` or `failed`), for `PageAlerts` and `GlobalBriefStrip`. */
+export interface InboxProjectBrief {
+  /** The notification's id. */
+  id: string;
+  /** The discovery chat whose brief synthesis finished or failed. */
+  conversationId: string;
+  /** The project's group id. */
+  groupId: string;
+  /** The project's name now (falls back to the discovery chat's title). */
+  title: string;
+  kind: 'brief' | 'briefError';
+  /** Compact summary of the synthesized brief or failure reason. */
+  text?: string;
+}
+
+/** An in-progress background project brief synthesis, for the cross-screen status strip (`GlobalBriefStrip`). */
+export interface ActiveBriefSynthesis {
+  version: string;
+  conversationId: string;
+  groupId: string;
+  /** The project's name now. */
+  title: string;
+}
+
 /** What the bell shows without the list (`GET /api/notifications/summary`). */
 export interface InboxSummary {
   /** How many are unread. */
@@ -2277,6 +2313,10 @@ export interface InboxSummary {
   suggestions?: InboxSuggestions;
   /** Unread project adjustment notifications, newest first (for `PageAlerts`); absent: none. */
   projectAdjustments?: InboxProjectAdjustment[];
+  /** Unread project brief synthesis notifications (`brief` / `briefError`), newest first; absent: none. */
+  projectBriefs?: InboxProjectBrief[];
+  /** In-progress background project brief syntheses (`state === 'synthesizing'`), newest first; absent: none. */
+  briefSynthesizing?: ActiveBriefSynthesis[];
 }
 
 /** The suggestions the inbox has for the user that they have not seen yet. */
@@ -5054,6 +5094,8 @@ export interface Conversation {
   budget?: BudgetLimit;
   /** Role of this conversation inside a project (`'discovery'` for a requirements clarification chat). */
   taskRole?: TaskThreadRole;
+  /** Background requirements-brief synthesis state for a discovery chat, when active, ready, or failed. */
+  briefSynthesis?: ProjectBriefSynthesis;
   /** Live cumulative budget usage across any configured Conversation / Project / Schedule limits (read-only view for client). */
   budgetStatuses?: BudgetStatus[];
   /** It was branched from another conversation (see `ConversationBranch`). */
@@ -5674,6 +5716,30 @@ export interface ProjectBriefDraft {
   meta?: MessageMeta;
 }
 
+/** Lifecycle state of a background project brief synthesis run. */
+export type ProjectBriefSynthesisState = 'synthesizing' | 'ready' | 'failed';
+
+/**
+ * Persisted background synthesis state for a project's requirements-clarification (discovery) chat.
+ * Strictly read-only with respect to project state: never mutates the project goal or `project-brief.md`
+ * until the user explicitly confirms save in `ProjectBriefDialog`.
+ */
+export interface ProjectBriefSynthesis {
+  /** Unique version per synthesis run (prevents stale callbacks or held pushes from overwriting newer runs). */
+  version: string;
+  groupId: string;
+  conversationId: string;
+  state: ProjectBriefSynthesisState;
+  /** Synthesized goal and lossless brief when `state === 'ready'`. */
+  draft?: ProjectBriefDraft;
+  /** Failure reason when `state === 'failed'`. */
+  error?: string;
+  /** Newest completed message ID in the discovery chat when synthesis began. */
+  sourceMessageId?: string;
+  /** Timestamp (ms) of the latest state transition. */
+  at: number;
+}
+
 /** Why a project message whose block was applied was not sent (`TaskPartAction` of kind `message`, `applyTaskOps()`). */
 export type TaskMessageRefusal = 'unknown-thread' | 'self' | 'empty' | 'too-long';
 /** A reply's task block, by what it writes: `<task-message>`, `<task-card>`, `<task-purpose>`, `<task-share>`. */
@@ -5931,6 +5997,7 @@ export type ServerEvent =
       budget?: BudgetLimit;
       budgetStatuses?: BudgetStatus[];
       heldOpening?: Conversation['heldOpening'];
+      briefSynthesis?: Conversation['briefSynthesis'];
     }
   | { type: 'meeting'; meeting: MeetingView | null }
   | { type: 'meeting-segment'; meetingId: string; segment: MeetingSegment }

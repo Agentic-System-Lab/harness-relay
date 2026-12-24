@@ -1246,4 +1246,70 @@ def project_opening_unattended(by_user: Bool, any_dep_unattended: Bool) -> Bool:
     case False{}:
       any_dep_unattended
 
+# Background project requirements-brief synthesis state machine (`src/server/projectDiscovery.ts`,
+# `src/shared/notify.ts`, `src/server/orchestrator.ts`, `src/server/alerts.ts`, `ProjectBriefDialog.tsx`).
+type BriefSynthState is Data:
+  BriefSynthIdle{}
+  BriefSynthRunning{}
+  BriefSynthReady{}
+  BriefSynthFailed{}
 
+type BriefStartAction is Data:
+  BriefStartReuse{}
+  BriefStartRun{}
+
+def is_brief_start_run(a: BriefStartAction) -> Bool:
+  match a:
+    case BriefStartRun{}:
+      True{}
+    case BriefStartReuse{}:
+      False{}
+
+# Mirrors `briefSynthesisStartAction()` in `src/server/projectDiscovery.ts`:
+# Without `force`, an already-running synthesis is reused (no duplicate LLM run).
+# With `force == True{}` (Retry / Summarize again) or any non-running state, a fresh run starts.
+def brief_synthesis_start_action(current: BriefSynthState, force: Bool) -> BriefStartAction:
+  match current force:
+    case BriefSynthRunning{} False{}:
+      BriefStartReuse{}
+    case BriefSynthRunning{} True{}:
+      BriefStartRun{}
+    case BriefSynthIdle{} _:
+      BriefStartRun{}
+    case BriefSynthReady{} _:
+      BriefStartRun{}
+    case BriefSynthFailed{} _:
+      BriefStartRun{}
+
+# Mirrors `briefSynthesisCommitAllowed()` in `src/server/projectDiscovery.ts`:
+# A background synthesis callback commits & notifies ONLY when its controller is still active,
+# the stored version still matches, the chat still belongs to the project, and the project is active.
+def brief_synthesis_commit_allowed(ctrl_ok: Bool, ver_ok: Bool, group_ok: Bool, proj_active: Bool) -> Bool:
+  match ctrl_ok ver_ok group_ok proj_active:
+    case True{} True{} True{} True{}:
+      True{}
+    case _ _ _ _:
+      False{}
+
+# Mirrors `briefHeldPushValid()` in `src/shared/notify.ts`:
+# A held foreground push flushes ONLY when the stored version still matches and the stored state
+# matches the held notification kind (`target_ready == True{}` -> `BriefSynthReady{}`,
+# `target_ready == False{}` -> `BriefSynthFailed{}`).
+def brief_synthesis_held_push_valid(current: BriefSynthState, ver_ok: Bool, target_ready: Bool) -> Bool:
+  match current ver_ok target_ready:
+    case BriefSynthReady{} True{} True{}:
+      True{}
+    case BriefSynthFailed{} True{} False{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Mirrors `briefDialogShouldAutoStart()` in `src/shared/notify.ts`:
+# Opening `ProjectBriefDialog` auto-starts a fresh synthesis ONLY when no stored synthesis exists
+# AND it was opened by explicit user click (never from a stale notification deep-link `#/c/<id>/brief`).
+def brief_synthesis_deep_link_autostarts(has_existing: Bool, opened_from_link: Bool) -> Bool:
+  match has_existing opened_from_link:
+    case False{} False{}:
+      True{}
+    case _ _:
+      False{}
