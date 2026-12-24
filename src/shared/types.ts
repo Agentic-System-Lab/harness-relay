@@ -15,6 +15,7 @@ export type Provider = BuiltinProvider | CustomAcpProvider;
 export type OpenProvider = 'opencode' | 'goose' | 'cline' | 'openhands' | 'pi';
 export const OPEN_PROVIDERS: OpenProvider[] = ['opencode', 'goose', 'cline', 'openhands', 'pi'];
 
+/** Every CLI. The template gallery keeps the same list (`PROVIDERS` in harness-relay-templates' src/template.mjs): change both. */
 export const PROVIDERS: BuiltinProvider[] = ['claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse', ...OPEN_PROVIDERS];
 
 /** Valid slug for a user-added custom ACP harness (lowercase ASCII letters, digits, hyphens; 2–40 chars). */
