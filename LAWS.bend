@@ -5742,3 +5742,85 @@ law tool_media_gateway_never_emitted:
   for ro: Bool
   {Sec.tool_media_emit_allowed(ro, True{}) == False{} : Bool}
 
+# --- Background project requirements-brief synthesis & deep-linked notifications ---
+
+law running_brief_synthesis_reused_without_force:
+  {Proj.brief_synthesis_start_action(Proj.BriefSynthRunning{}, False{}) == Proj.BriefStartReuse{} : Proj.BriefStartAction}
+
+law forced_brief_synthesis_always_runs:
+  for s: Proj.BriefSynthState
+  {Proj.brief_synthesis_start_action(s, True{}) == Proj.BriefStartRun{} : Proj.BriefStartAction}
+
+law non_running_brief_synthesis_starts:
+  for f: Bool
+  {Bool.and(
+    Bool.and(
+      Proj.is_brief_start_run(Proj.brief_synthesis_start_action(Proj.BriefSynthIdle{}, f)),
+      Proj.is_brief_start_run(Proj.brief_synthesis_start_action(Proj.BriefSynthReady{}, f))
+    ),
+    Proj.is_brief_start_run(Proj.brief_synthesis_start_action(Proj.BriefSynthFailed{}, f))
+  ) == True{} : Bool}
+
+law stale_controller_never_commits_brief_synthesis:
+  for v: Bool
+  for g: Bool
+  for p: Bool
+  {Proj.brief_synthesis_commit_allowed(False{}, v, g, p) == False{} : Bool}
+
+law stale_version_never_commits_brief_synthesis:
+  for c: Bool
+  for g: Bool
+  for p: Bool
+  {Proj.brief_synthesis_commit_allowed(c, False{}, g, p) == False{} : Bool}
+
+law moved_chat_never_commits_brief_synthesis:
+  for c: Bool
+  for v: Bool
+  for p: Bool
+  {Proj.brief_synthesis_commit_allowed(c, v, False{}, p) == False{} : Bool}
+
+law inactive_project_never_commits_brief_synthesis:
+  for c: Bool
+  for v: Bool
+  for g: Bool
+  {Proj.brief_synthesis_commit_allowed(c, v, g, False{}) == False{} : Bool}
+
+law current_brief_synthesis_commits:
+  {Proj.brief_synthesis_commit_allowed(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law stale_version_drops_held_brief_push:
+  for s: Proj.BriefSynthState
+  for r: Bool
+  {Proj.brief_synthesis_held_push_valid(s, False{}, r) == False{} : Bool}
+
+law idle_or_running_brief_drops_held_push:
+  for v: Bool
+  for r: Bool
+  {Bool.or(
+    Proj.brief_synthesis_held_push_valid(Proj.BriefSynthIdle{}, v, r),
+    Proj.brief_synthesis_held_push_valid(Proj.BriefSynthRunning{}, v, r)
+  ) == False{} : Bool}
+
+law mismatched_brief_outcome_drops_held_push:
+  for v: Bool
+  {Bool.or(
+    Proj.brief_synthesis_held_push_valid(Proj.BriefSynthReady{}, v, False{}),
+    Proj.brief_synthesis_held_push_valid(Proj.BriefSynthFailed{}, v, True{})
+  ) == False{} : Bool}
+
+law matching_brief_outcome_flushes_held_push:
+  {Bool.and(
+    Proj.brief_synthesis_held_push_valid(Proj.BriefSynthReady{}, True{}, True{}),
+    Proj.brief_synthesis_held_push_valid(Proj.BriefSynthFailed{}, True{}, False{})
+  ) == True{} : Bool}
+
+law brief_deep_link_never_autostarts_synthesis:
+  for ex: Bool
+  {Proj.brief_synthesis_deep_link_autostarts(ex, True{}) == False{} : Bool}
+
+law existing_brief_synthesis_never_autostarts_duplicate:
+  for link: Bool
+  {Proj.brief_synthesis_deep_link_autostarts(True{}, link) == False{} : Bool}
+
+law manual_finalize_without_existing_starts_synthesis:
+  {Proj.brief_synthesis_deep_link_autostarts(False{}, False{}) == True{} : Bool}

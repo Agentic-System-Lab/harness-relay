@@ -22,8 +22,10 @@ import type {
   ConversationSchedule,
   ConversationSummary,
   AlertKind,
+  ActiveBriefSynthesis,
   InboxItem,
   InboxProjectAdjustment,
+  InboxProjectBrief,
   InboxReadRequest,
   InboxSummary,
   Lang,
@@ -39,6 +41,7 @@ import type {
   Permission,
   PermissionLevel,
   ProgressStatus,
+  ProjectBriefSynthesis,
   ProjectPlan,
   PlannedThread,
   ProjectAdjustmentPlan,
@@ -3162,6 +3165,7 @@ export class Store {
     // What it held for the user's review never goes out, and a first message it waited with is not sent.
     const dropHeld = this.db.prepare(`DELETE FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = ${HELD_REVIEW}`);
     const dropOpening = this.db.prepare('DELETE FROM task_openings WHERE conversation_id = ?');
+    const dropBriefSynthesis = this.db.prepare('DELETE FROM project_brief_syntheses WHERE conversation_id = ?');
     const intoTask = groupId !== null && this.getGroup(groupId)?.task !== undefined;
     const joined = this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE id = ?');
     const newest = groupId !== null ? this.newestTaskSeq(groupId) : 0;
@@ -3179,6 +3183,7 @@ export class Store {
         dropDepends.run(was.group_id, id, id);
         dropHeld.run(was.group_id, id);
         dropOpening.run(id);
+        dropBriefSynthesis.run(id);
         left.run(id);
         const cached = this.cache.get(id);
         if (cached) delete cached.taskRole;
@@ -3337,6 +3342,7 @@ export class Store {
         // (what each handled cleared), as when it is deleted; its goal is kept, for the dialog to offer.
         this.db.prepare('DELETE FROM project_attachments WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM project_adjustments WHERE group_id = ?').run(id);
+        this.db.prepare('DELETE FROM project_brief_syntheses WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM notifications WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_cards WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_messages WHERE group_id = ?').run(id);
@@ -3702,6 +3708,78 @@ export class Store {
     return launch && plan.state === 'proposed' ? { ...plan, retryStart: true } : plan;
   }
 
+  /** Persisted background project brief synthesis for a discovery chat, when present. */
+  briefSynthesis(convId: string): ProjectBriefSynthesis | undefined {
+    const row = this.db.prepare('SELECT data FROM project_brief_syntheses WHERE conversation_id = ?').get(convId) as
+      { data: string } | undefined;
+    if (!row?.data) return undefined;
+    try {
+      return JSON.parse(row.data) as ProjectBriefSynthesis;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Persists or clears (`null`) a discovery chat's background project brief synthesis. */
+  setBriefSynthesis(convId: string, synthesis: ProjectBriefSynthesis | null): void {
+    if (!synthesis) {
+      this.db.prepare('DELETE FROM project_brief_syntheses WHERE conversation_id = ?').run(convId);
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO project_brief_syntheses (conversation_id, group_id, data) VALUES (?, ?, ?)
+         ON CONFLICT(conversation_id) DO UPDATE SET group_id = excluded.group_id, data = excluded.data`,
+      )
+      .run(convId, synthesis.groupId, JSON.stringify(synthesis));
+  }
+
+  /**
+   * Clears stored brief syntheses for `groupId` (`includeRunning: false` preserves active `'synthesizing'`
+   * runs while clearing completed/failed drafts after a user save). Returns the cleared conversation IDs.
+   */
+  clearProjectBriefSyntheses(groupId: string, opts: { includeRunning?: boolean } = {}): string[] {
+    const rows = this.db.prepare('SELECT conversation_id, data FROM project_brief_syntheses WHERE group_id = ?').all(groupId) as {
+      conversation_id: string;
+      data: string;
+    }[];
+    const cleared: string[] = [];
+    for (const row of rows) {
+      const parsed = parseJson<ProjectBriefSynthesis | undefined>(row.data, undefined);
+      if (!opts.includeRunning && parsed?.state === 'synthesizing') continue;
+      this.db.prepare('DELETE FROM project_brief_syntheses WHERE conversation_id = ?').run(row.conversation_id);
+      cleared.push(row.conversation_id);
+    }
+    return cleared;
+  }
+
+  /** In-progress (`state === 'synthesizing'`) background brief syntheses across active projects, newest first. */
+  activeBriefSyntheses(): ActiveBriefSynthesis[] {
+    const rows = this.db
+      .prepare(
+        `SELECT s.conversation_id, s.group_id, s.data, g.name AS group_name, c.title AS conv_title
+         FROM project_brief_syntheses s
+         JOIN conversations c ON c.id = s.conversation_id
+         JOIN conversation_groups g ON g.id = s.group_id
+         WHERE g.task_since IS NOT NULL`,
+      )
+      .all() as { conversation_id: string; group_id: string; data: string; group_name: string; conv_title: string }[];
+    const active: (ActiveBriefSynthesis & { at: number })[] = [];
+    for (const row of rows) {
+      const parsed = parseJson<ProjectBriefSynthesis | undefined>(row.data, undefined);
+      if (!parsed || parsed.state !== 'synthesizing') continue;
+      active.push({
+        version: parsed.version,
+        conversationId: row.conversation_id,
+        groupId: row.group_id,
+        title: row.group_name || row.conv_title,
+        at: parsed.at,
+      });
+    }
+    active.sort((a, b) => b.at - a.at);
+    return active.map(({ at: _at, ...item }) => item);
+  }
+
   /** The previous process cannot still be planning or starting chats. Leave interruptions actionable on the board. */
   recoverTaskPlans(): void {
     for (const row of this.db.prepare('SELECT group_id FROM project_adjustments WHERE plan IS NOT NULL').all()) {
@@ -3716,6 +3794,20 @@ export class Store {
       const plan = this.storedTaskPlan(id);
       if (plan?.launch?.complete || (plan?.state !== 'planning' && plan?.state !== 'starting')) continue;
       this.setTaskPlan(id, { ...plan, state: plan.launch ? 'proposed' : 'failed', error: t().projectPlanInterrupted });
+    }
+    const briefs = this.db.prepare('SELECT conversation_id, data FROM project_brief_syntheses').all() as {
+      conversation_id: string;
+      data: string;
+    }[];
+    for (const row of briefs) {
+      const synth = parseJson<ProjectBriefSynthesis | undefined>(row.data, undefined);
+      if (synth?.state !== 'synthesizing') continue;
+      this.setBriefSynthesis(row.conversation_id, {
+        ...synth,
+        state: 'failed',
+        error: t().projectBriefInterrupted,
+        at: Date.now(),
+      });
     }
   }
 
@@ -5313,27 +5405,33 @@ export class Store {
   notifications(): InboxItem[] {
     const rows = this.db
       .prepare(
-        `SELECT n.id, n.conversation_id, n.group_id, COALESCE(c.title, g.name) AS title, n.kind, n.agent, n.text, n.created_at, n.read_at
+        `SELECT n.id, n.conversation_id, n.group_id, COALESCE(c.title, g.name) AS title,
+                cg.name AS project_name, n.kind, n.agent, n.text, n.created_at, n.read_at
          FROM notifications n
          LEFT JOIN conversations c ON c.id = n.conversation_id
          LEFT JOIN conversation_groups g ON g.id = n.group_id
+         LEFT JOIN conversation_groups cg ON cg.id = c.group_id AND cg.task_since IS NOT NULL
          WHERE c.id IS NOT NULL OR (g.id IS NOT NULL AND g.task_since IS NOT NULL)
          ORDER BY n.created_at DESC, n.rowid DESC`,
       )
-      .all() as unknown as NotificationRow[];
+      .all() as unknown as (NotificationRow & { project_name: string | null })[];
     return rows
       .filter((r) => (ALERT_KINDS as readonly string[]).includes(r.kind))
-      .map((r) => ({
-        id: r.id,
-        ...(r.conversation_id !== null ? { conversationId: r.conversation_id } : {}),
-        ...(r.group_id !== null ? { groupId: r.group_id } : {}),
-        title: r.conversation_id !== null ? (this.cache.get(r.conversation_id)?.title ?? r.title) : r.title,
-        kind: r.kind as AlertKind,
-        ...(r.agent ? { agent: r.agent } : {}),
-        ...(r.text ? { text: r.text } : {}),
-        createdAt: r.created_at,
-        read: r.read_at !== null,
-      }));
+      .map((r) => {
+        const convTitle = r.conversation_id !== null ? (this.cache.get(r.conversation_id)?.title ?? r.title) : r.title;
+        const title = (r.kind === 'brief' || r.kind === 'briefError') && r.project_name ? r.project_name : convTitle;
+        return {
+          id: r.id,
+          ...(r.conversation_id !== null ? { conversationId: r.conversation_id } : {}),
+          ...(r.group_id !== null ? { groupId: r.group_id } : {}),
+          title,
+          kind: r.kind as AlertKind,
+          ...(r.agent ? { agent: r.agent } : {}),
+          ...(r.text ? { text: r.text } : {}),
+          createdAt: r.created_at,
+          read: r.read_at !== null,
+        };
+      });
   }
 
   /** How many are unread, in which conversations and projects, and the newest one's id. */
@@ -5363,6 +5461,23 @@ export class Store {
          ORDER BY n.created_at DESC, n.rowid DESC`,
       )
       .all() as { id: string; group_id: string; title: string; text: string | null }[];
+    const briefs = this.db
+      .prepare(
+        `SELECT n.id, n.conversation_id, c.group_id, COALESCE(g.name, c.title) AS title, n.kind, n.text
+         FROM notifications n
+         JOIN conversations c ON c.id = n.conversation_id
+         JOIN conversation_groups g ON g.id = c.group_id
+         WHERE n.read_at IS NULL AND n.kind IN ('brief', 'briefError') AND g.task_since IS NOT NULL
+         ORDER BY n.created_at DESC, n.rowid DESC`,
+      )
+      .all() as {
+      id: string;
+      conversation_id: string;
+      group_id: string;
+      title: string;
+      kind: 'brief' | 'briefError';
+      text: string | null;
+    }[];
     const newest = this.db
       .prepare(
         `SELECT n.id FROM notifications n
@@ -5378,12 +5493,23 @@ export class Store {
       title: a.title,
       ...(a.text ? { text: a.text } : {}),
     }));
+    const projectBriefs: InboxProjectBrief[] = briefs.map((b) => ({
+      id: b.id,
+      conversationId: b.conversation_id,
+      groupId: b.group_id,
+      title: b.title,
+      kind: b.kind,
+      ...(b.text ? { text: b.text } : {}),
+    }));
+    const briefSynthesizing = this.activeBriefSyntheses();
     return {
       unread: unreadConv.reduce((sum, r) => sum + r.n, 0) + unreadProj.reduce((sum, r) => sum + r.n, 0),
       unreadIn: unreadConv.map((r) => r.conversation_id),
       ...(unreadProj.length ? { unreadProjects: unreadProj.map((r) => r.group_id) } : {}),
       ...(newest ? { newest: newest.id } : {}),
       ...(projectAdjustments.length ? { projectAdjustments } : {}),
+      ...(projectBriefs.length ? { projectBriefs } : {}),
+      ...(briefSynthesizing.length ? { briefSynthesizing } : {}),
     };
   }
 
@@ -5405,6 +5531,15 @@ export class Store {
       const mark = this.db.prepare('UPDATE notifications SET read_at = ? WHERE read_at IS NULL AND id = ?');
       return which.ids.reduce((n, id) => n + Number(mark.run(now, id).changes), 0);
     });
+  }
+
+  /** Marks only background project brief synthesis notifications (`brief`, `briefError`) for `convId` read. */
+  readBriefNotifications(convId: string, now = Date.now()): number {
+    return Number(
+      this.db
+        .prepare("UPDATE notifications SET read_at = ? WHERE read_at IS NULL AND conversation_id = ? AND kind IN ('brief', 'briefError')")
+        .run(now, convId).changes,
+    );
   }
 
   /** Removes every notification. */

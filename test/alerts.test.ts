@@ -4,6 +4,7 @@ import {
   PRESENT_MS,
   alertPayload,
   projectAdjustmentPayload,
+  projectBriefPayload,
   pushTtlS,
   suggestionPayload,
   testPayload,
@@ -508,5 +509,159 @@ describe('AlertWatcher', () => {
     projectWatcher.seen('phone', 'tab1', false);
     await new Promise((r) => setTimeout(r, 0));
     expect(push.payloads.map((p) => p.payload.url)).toEqual(['/#/task/g2/adjustments']);
+  });
+
+  it('pushes background project brief completion and failure with deep-link URLs and drops stale held pushes', async () => {
+    const live = new Set(['c1:v1:brief', 'c2:v1:brief', 'c3:v1:briefError']);
+    const briefWatcher = new AlertWatcher({
+      list: () => list,
+      get: conversation,
+      push,
+      now: () => clock,
+      hasBriefSynthesis: (convId, version, kind) => live.has(`${convId}:${version}:${kind}`),
+    });
+    push.subscribe('phone', { endpoint: PHONE, keys: key(1) }, { done: true, needs: true, sound: true }, 'zh-TW');
+
+    await briefWatcher.announceProjectBrief({
+      groupId: 'g1',
+      groupName: 'X-threads-LinkedIn-posts-reply-drafts',
+      conversationId: 'c1',
+      version: 'v1',
+      kind: 'brief',
+      detail: '確認平台規範與語氣',
+    });
+    expect(push.payloads).toEqual([
+      {
+        endpoint: PHONE,
+        urgency: 'high',
+        ttl: pushTtlS(true),
+        payload: {
+          title: 'X-threads-LinkedIn-posts-reply-drafts',
+          body: '目標與規格已整理完成，等你檢視並儲存\n確認平台規範與語氣',
+          tag: 'relay-brief-c1',
+          url: '/#/c/c1/brief',
+          silent: false,
+          kind: 'brief',
+        },
+      },
+    ]);
+
+    expect(
+      projectBriefPayload(
+        {
+          groupId: 'g1',
+          groupName: 'Launch',
+          conversationId: 'c3',
+          version: 'v1',
+          kind: 'briefError',
+          detail: 'Rate limited',
+        },
+        { lang: 'en', prefs: { ...prefs, sound: false } },
+      ),
+    ).toEqual({
+      title: 'Launch',
+      body: 'Couldn’t summarize the goal & brief\nRate limited',
+      tag: 'relay-brief-c3',
+      url: '/#/c/c3/brief',
+      silent: true,
+      kind: 'briefError',
+    });
+
+    // Held while foreground; flushed when backgrounded only if version & state are still current.
+    push.payloads.length = 0;
+    briefWatcher.seen('phone', 'tab1', true);
+    await briefWatcher.announceProjectBrief({
+      groupId: 'g1',
+      groupName: 'Already saved',
+      conversationId: 'c1',
+      version: 'v1',
+      kind: 'brief',
+      detail: 'Draft 1',
+    });
+    await briefWatcher.announceProjectBrief({
+      groupId: 'g2',
+      groupName: 'Still waiting',
+      conversationId: 'c2',
+      version: 'v1',
+      kind: 'brief',
+      detail: 'Draft 2',
+    });
+    expect(push.payloads).toEqual([]);
+    live.delete('c1:v1:brief');
+    briefWatcher.seen('phone', 'tab1', false);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(push.payloads.map((p) => p.payload.url)).toEqual(['/#/c/c2/brief']);
+
+    // briefError uses normal urgency, obeys prefs.done (not prefs.needs), defers during quiet hours,
+    // and drops stale deferred errors if the synthesis was already cleared/retried before quiet hours end.
+    push.payloads.length = 0;
+    // Set clock to 23:00 UTC (inside quiet 22:00–07:00 UTC).
+    clock = Date.UTC(2026, 5, 1, 23, 0, 0);
+    live.add('c4:v1:briefError');
+    live.add('c5:v1:briefError');
+    push.subscribe(
+      'laptop',
+      { endpoint: 'https://fcm.googleapis.com/laptop', keys: key(2) },
+      { done: true, needs: false, sound: true, quietHours: { enabled: true, startHour: 22, endHour: 7, timeZone: 'UTC' } },
+      'en',
+    );
+    // Replace phone prefs so it wants needs=true, done=false (must NOT receive briefError, MUST receive brief even during quiet hours).
+    push.subscribe(
+      'phone',
+      { endpoint: PHONE, keys: key(1) },
+      { done: false, needs: true, sound: true, quietHours: { enabled: true, startHour: 22, endHour: 7, timeZone: 'UTC' } },
+      'en',
+    );
+
+    // Urgent brief breaks through quiet hours to phone (needs=true) and skips laptop (needs=false).
+    await briefWatcher.announceProjectBrief({
+      groupId: 'g2',
+      groupName: 'Urgent Brief',
+      conversationId: 'c2',
+      version: 'v1',
+      kind: 'brief',
+      detail: 'Ready now',
+    });
+    expect(push.payloads.map((p) => [p.endpoint, p.payload.kind, p.urgency])).toEqual([[PHONE, 'brief', 'high']]);
+
+    // briefError skips phone (done=false) and defers for laptop (quiet hours).
+    push.payloads.length = 0;
+    await briefWatcher.announceProjectBrief({
+      groupId: 'g4',
+      groupName: 'Stale Fail',
+      conversationId: 'c4',
+      version: 'v1',
+      kind: 'briefError',
+      detail: 'Old error',
+    });
+    await briefWatcher.announceProjectBrief({
+      groupId: 'g5',
+      groupName: 'Live Fail',
+      conversationId: 'c5',
+      version: 'v1',
+      kind: 'briefError',
+      detail: 'Still failing',
+    });
+    expect(push.payloads).toEqual([]);
+
+    // c4's failed draft is retried/discarded before quiet hours end; c5 remains failed.
+    live.delete('c4:v1:briefError');
+    clock = Date.UTC(2026, 5, 2, 7, 5, 0);
+    await briefWatcher.check();
+    expect(push.payloads).toEqual([
+      {
+        endpoint: 'https://fcm.googleapis.com/laptop',
+        urgency: 'normal',
+        ttl: pushTtlS(false),
+        payload: {
+          title: 'Live Fail',
+          body: 'Couldn’t summarize the goal & brief\nStill failing',
+          tag: 'relay-brief-c5',
+          url: '/#/c/c5/brief',
+          silent: false,
+          kind: 'briefError',
+        },
+      },
+    ]);
   });
 });

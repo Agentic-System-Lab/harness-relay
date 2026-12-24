@@ -146,6 +146,8 @@ import { QuestionUsage } from './QuestionUsage';
 import { questionUsage } from '../questionUsage';
 import { QueueTray } from './QueueTray';
 import { ProjectBriefDialog } from './ProjectBriefDialog';
+import { OPEN_BRIEF } from '../alerts';
+import { LogoSpinner } from './Logo';
 import { RoleText } from './RoleText';
 import { TeamEditor, teamProblems, type Team } from './TeamEditor';
 import { BudgetBadge, BudgetFields } from './BudgetFields';
@@ -240,6 +242,7 @@ function reducer(s: State, e: ServerEvent): State {
           budget: e.budget,
           budgetStatuses: e.budgetStatuses,
           heldOpening: e.heldOpening,
+          briefSynthesis: e.briefSynthesis,
         },
       };
     case 'side_follow_up_thread':
@@ -265,6 +268,12 @@ interface Props {
   openMeeting?: { summarize?: boolean; token: number };
   id: string;
   messageId?: string;
+  /** Opened via a background brief synthesis notification (`#/c/<id>/brief`): open `ProjectBriefDialog` right away. */
+  brief?: true;
+  /** Clears the `/brief` suffix from both the URL and `App`'s route state when `ProjectBriefDialog` closes. */
+  onClearBriefRoute?: (convId: string) => void;
+  /** Tells `App` whether `ProjectBriefDialog` is currently open for this chat so `PageAlerts` silences duplicate alerts. */
+  onBriefDialogChange?: (convId: string | undefined) => void;
   providers: ProviderStatus[];
   catalog: ProviderModels[];
   /** The sidebar's conversations (undefined until loaded): a branch names the one it comes from by its title now. */
@@ -526,6 +535,9 @@ export function ChatView({
   openMeeting,
   id,
   messageId,
+  brief,
+  onClearBriefRoute,
+  onBriefDialogChange,
   providers,
   catalog,
   conversations,
@@ -543,7 +555,34 @@ export function ChatView({
   const [gone, setGone] = useState(false);
   const [teamOpen, setTeamOpen] = useState(false);
   const [teamFocusBudget, setTeamFocusBudget] = useState(false);
-  const [briefDialogOpen, setBriefDialogOpen] = useState(false);
+  const [briefDialogOpen, setBriefDialogOpen] = useState(() => Boolean(brief));
+  const [briefOpenedFromLink, setBriefOpenedFromLink] = useState(() => Boolean(brief));
+  const [briefStopping, setBriefStopping] = useState(false);
+
+  // Open `ProjectBriefDialog` when arriving via `#/c/<id>/brief` or clicking a brief notification while already here.
+  useEffect(() => {
+    if (brief) {
+      setBriefOpenedFromLink(true);
+      setBriefDialogOpen(true);
+    }
+  }, [brief]);
+  useEffect(() => {
+    const onOpenBrief = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== id) return;
+      setBriefOpenedFromLink(true);
+      setBriefDialogOpen(true);
+    };
+    window.addEventListener(OPEN_BRIEF, onOpenBrief);
+    return () => window.removeEventListener(OPEN_BRIEF, onOpenBrief);
+  }, [id]);
+  const listedGroupId = conversations?.find((c) => c.id === id)?.groupId;
+  const briefDialogMounted = Boolean(
+    briefDialogOpen && state.conv?.taskRole === 'discovery' && listedGroupId && groups?.some((g) => g.id === listedGroupId && g.task),
+  );
+  useEffect(() => {
+    onBriefDialogChange?.(briefDialogMounted ? id : undefined);
+    return () => onBriefDialogChange?.(undefined);
+  }, [briefDialogMounted, id, onBriefDialogChange]);
   // Open at once for a webhook New automation made with it: the drawer shows its token, once.
   const [scheduleOpen, setScheduleOpen] = useState(() => handedHook(id) !== undefined);
   /** A schedule a reply proposed, opened in the schedule drawer to be changed before saving it. */
@@ -2523,23 +2562,80 @@ export function ChatView({
         {taskGroup &&
           conv.taskRole === 'discovery' &&
           (() => {
+            const d = t.taskGroup.discovery;
             const hasExecutionTasks = Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'));
+            const synth = conv.briefSynthesis;
+            const synthState = synth?.state;
+            const barClass =
+              synthState === 'ready' ? 'discovery-bar ready' : synthState === 'failed' ? 'discovery-bar warn' : 'discovery-bar';
             return (
-              <div className="discovery-bar" role="region" aria-label={t.taskGroup.discovery.barLabel}>
+              <div className={barClass} role="region" aria-label={d.barLabel}>
                 <div className="discovery-bar-copy">
-                  <strong>{t.taskGroup.discovery.barTitle}</strong>
+                  <strong className="discovery-bar-heading">
+                    {synthState === 'synthesizing' && <LogoSpinner size={14} />}
+                    <span>
+                      {synthState === 'synthesizing'
+                        ? d.barSynthesizingTitle
+                        : synthState === 'ready'
+                          ? d.barReadyTitle
+                          : synthState === 'failed'
+                            ? d.barFailedTitle
+                            : d.barTitle}
+                    </span>
+                  </strong>
                   <span className="muted small">
-                    {hasExecutionTasks ? t.taskGroup.discovery.barHintWithTasks : t.taskGroup.discovery.barHint}
+                    {synthState === 'synthesizing'
+                      ? d.barSynthesizingHint
+                      : synthState === 'ready'
+                        ? synth?.draft?.summary || d.barReadyHint
+                        : synthState === 'failed'
+                          ? synth?.error || d.barFailedTitle
+                          : hasExecutionTasks
+                            ? d.barHintWithTasks
+                            : d.barHint}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  className="primary small-button"
-                  disabled={!connected || running || !conv.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')}
-                  onClick={() => setBriefDialogOpen(true)}
-                >
-                  {hasExecutionTasks ? t.taskGroup.discovery.finalizeWithTasks : t.taskGroup.discovery.finalize}
-                </button>
+                <div className="discovery-bar-actions">
+                  {synthState === 'synthesizing' && (
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      disabled={!connected || briefStopping}
+                      onClick={() => {
+                        setBriefStopping(true);
+                        void api
+                          .cancelProjectBriefSynthesis(taskGroup.id, conv.id)
+                          .then(() => onChanged())
+                          .catch((e: Error) => setError(e.message))
+                          .finally(() => setBriefStopping(false));
+                      }}
+                    >
+                      {d.stopSynthesize}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="primary small-button"
+                    disabled={
+                      !connected ||
+                      (!synthState && (running || !conv.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')))
+                    }
+                    onClick={() => {
+                      setBriefOpenedFromLink(false);
+                      setBriefDialogOpen(true);
+                    }}
+                  >
+                    {synthState === 'synthesizing'
+                      ? d.barViewProgress
+                      : synthState === 'ready'
+                        ? d.barReviewDraft
+                        : synthState === 'failed'
+                          ? d.barReviewError
+                          : hasExecutionTasks
+                            ? d.finalizeWithTasks
+                            : d.finalize}
+                  </button>
+                </div>
               </div>
             );
           })()}
@@ -2631,15 +2727,43 @@ export function ChatView({
           />
         </Deferred>
       )}
-      {briefDialogOpen && taskGroup && conv.taskRole === 'discovery' && (
-        <ProjectBriefDialog
-          group={taskGroup}
-          convId={conv.id}
-          hasExecutionTasks={Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'))}
-          onClose={() => setBriefDialogOpen(false)}
-          onSaved={onChanged}
-        />
-      )}
+      {briefDialogOpen &&
+        taskGroup &&
+        conv.taskRole === 'discovery' &&
+        (() => {
+          let latestMessageId: string | undefined;
+          for (let i = conv.messages.length - 1; i >= 0; i--) {
+            const m = conv.messages[i]!;
+            if (m.author.kind === 'user' && !m.taskWake && !m.autoFix && m.eventSource !== 'job') {
+              latestMessageId = m.id;
+              break;
+            }
+            if (m.author.kind === 'agent' && m.status === 'done') {
+              latestMessageId = m.id;
+              break;
+            }
+          }
+          return (
+            <ProjectBriefDialog
+              group={taskGroup}
+              convId={conv.id}
+              synthesis={conv.briefSynthesis}
+              openedFromLink={briefOpenedFromLink}
+              latestMessageId={latestMessageId}
+              hasExecutionTasks={Boolean(conversations?.some((c) => c.groupId === taskGroup.id && c.taskRole !== 'discovery'))}
+              onClose={() => {
+                setBriefDialogOpen(false);
+                setBriefOpenedFromLink(false);
+                if (onClearBriefRoute) {
+                  onClearBriefRoute(conv.id);
+                } else if (window.location.hash === hashFor({ page: 'chat', id: conv.id, brief: true })) {
+                  history.replaceState(null, '', hashFor({ page: 'chat', id: conv.id }));
+                }
+              }}
+              onSaved={onChanged}
+            />
+          );
+        })()}
       {teamOpen && (
         <TeamDrawer
           conv={conv}

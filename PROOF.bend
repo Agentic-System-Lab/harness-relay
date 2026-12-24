@@ -7461,3 +7461,99 @@ def Laws.tool_media_gateway_never_emitted(ro):
     case False{}:
       {==}
 
+def Laws.running_brief_synthesis_reused_without_force():
+  {==}
+
+def Laws.forced_brief_synthesis_always_runs(s):
+  match s:
+    case Proj.BriefSynthIdle{}:
+      {==}
+    case Proj.BriefSynthRunning{}:
+      {==}
+    case Proj.BriefSynthReady{}:
+      {==}
+    case Proj.BriefSynthFailed{}:
+      {==}
+
+def Laws.non_running_brief_synthesis_starts(f):
+  match f:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.stale_controller_never_commits_brief_synthesis(v, g, p):
+  {==}
+
+def Laws.stale_version_never_commits_brief_synthesis(c, g, p):
+  match c:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.moved_chat_never_commits_brief_synthesis(c, v, p):
+  match c v:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.inactive_project_never_commits_brief_synthesis(c, v, g):
+  match c v g:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.current_brief_synthesis_commits():
+  {==}
+
+def Laws.stale_version_drops_held_brief_push(s, r):
+  match s:
+    case Proj.BriefSynthIdle{}:
+      {==}
+    case Proj.BriefSynthRunning{}:
+      {==}
+    case Proj.BriefSynthReady{}:
+      {==}
+    case Proj.BriefSynthFailed{}:
+      {==}
+
+def Laws.idle_or_running_brief_drops_held_push(v, r):
+  match v r:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.mismatched_brief_outcome_drops_held_push(v):
+  match v:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.matching_brief_outcome_flushes_held_push():
+  {==}
+
+def Laws.brief_deep_link_never_autostarts_synthesis(ex):
+  match ex:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.existing_brief_synthesis_never_autostarts_duplicate(link):
+  {==}
+
+def Laws.manual_finalize_without_existing_starts_synthesis():
+  {==}
