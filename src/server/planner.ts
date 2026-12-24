@@ -2340,7 +2340,7 @@ export function decideRevision(
     return {
       ...fitAgents(
         [a],
-        { ...ctx, available: [], accounts: undefined, refusedBelowFullAccess: undefined },
+        { ...ctx, available: [], accounts: undefined, refusedBelowFullAccess: undefined, paused: undefined },
         lead,
         undefined,
         true,

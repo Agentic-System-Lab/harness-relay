@@ -124,4 +124,23 @@ test.describe('pausing and resuming members', () => {
     const zhOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(zhOverflow).toBeLessThanOrEqual(0);
   });
+
+  test.describe('on a touch device', () => {
+    test.use({ hasTouch: true, viewport: { width: 375, height: 812 } });
+
+    test('pause and resume buttons meet the 44px touch target height with zero overflow', async ({ page, relay }) => {
+      await relay.api('/api/settings/providers/claude', { method: 'PUT', body: { paused: true } });
+      await page.goto(`${relay.base}/#/settings/members`);
+      const overview = page.locator('#settings-overview');
+      await expect(overview.locator('.member-pause-btn').first()).toBeVisible();
+
+      const heights = await overview.locator('.member-pause-btn').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+      expect(heights.length).toBe(2);
+      for (const h of heights) {
+        expect(h).toBeGreaterThanOrEqual(44);
+      }
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      expect(overflow).toBeLessThanOrEqual(0);
+    });
+  });
 });

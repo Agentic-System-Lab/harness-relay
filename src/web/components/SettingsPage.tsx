@@ -387,7 +387,10 @@ export function SettingsPage({
       try {
         if (isCustomAcpProvider(provider)) {
           const slug = customAcpSlug(provider);
-          if (slug) await api.customAcpUpdate(slug, { paused: nextPaused });
+          if (slug) {
+            const res = await api.customAcpUpdate(slug, { paused: nextPaused });
+            setSettings((prev) => (prev ? { ...prev, customAcp: res.harnesses } : prev));
+          }
         } else {
           const view = await api.updateProvider(provider, { paused: nextPaused });
           setSettings(view);

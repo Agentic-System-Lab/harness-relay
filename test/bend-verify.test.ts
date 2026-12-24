@@ -8576,7 +8576,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         s.adoptFirstLead(statuses);
         expect(s.lead.provider).toBe('codex');
 
-        const emptyMemory = {} as Record<import('../src/shared/types').MemoryScope, string>;
+        const emptyMemory = Object.fromEntries(
+          ['all', 'claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse', 'opencode', 'goose', 'cline', 'openhands', 'pi'].map((k) => [
+            k,
+            '',
+          ]),
+        ) as Record<import('../src/shared/types').MemoryScope, string>;
         const ctx = await plannerContext({
           statuses: async () => statuses,
           catalog: async () => [],

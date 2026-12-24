@@ -907,8 +907,8 @@ The tool library's **Open member settings** leads to Settings' **Members**, with
 
 | Scenario | CLIs | What it checks |
 | --- | --- | --- |
-| Pausing keeps sign-in intact, stops speaking and new-team assignment, and resuming restores it | Claude Code, Codex | Clicking **Pause Claude Code** keeps Claude Code in Available members as Paused with its sign-in preserved, marks the sidebar footer indicator paused, excludes Claude Code from New chat's and Team settings' Add member lists, skips Claude Code while Codex answers in an existing two-member conversation, and clicking **Resume Claude Code** restores both members' replies. |
-| Zero horizontal overflow across 320px, 375px, 768px, and 1280px in English and zh-TW | Claude Code, Codex | Verifies both Ready and Paused rows render cleanly with pause/resume buttons inside viewport bounds and zero horizontal overflow across narrow phone, phone, tablet, and desktop widths in both English and Traditional Chinese. |
+| Pausing keeps sign-in intact, stops speaking and new-team assignment, and resuming restores it | Claude Code, Codex | Clicking **Pause Claude Code** keeps Claude Code in Available members as Paused with its sign-in preserved, marks the sidebar footer indicator paused, excludes Claude Code from New template's and Team settings' Add member lists, disables switching onto it in the CLI picker, skips Claude Code while Codex answers in an existing two-member conversation, and clicking **Resume Claude Code** restores both members' replies. |
+| Zero horizontal overflow and ≥44px touch targets across 320px, 375px, 768px, and 1280px in English and zh-TW | Claude Code, Codex | Verifies both Ready and Paused rows render cleanly with pause/resume buttons inside viewport bounds, ≥44px touch target height on coarse-pointer devices, and zero horizontal overflow across narrow phone, phone, tablet, and desktop widths in both English and Traditional Chinese. |
 
 ## Custom ACP harnesses
 

@@ -850,7 +850,12 @@ export function createApp({
     if (b.memberAvatars !== undefined && typeof b.memberAvatars !== 'boolean') throw new HttpError(400, t().invalidField('memberAvatars'));
     // Validate everything before saving anything; the folders last, since creating them is a side effect.
     const lead = b.lead !== undefined ? validateLead(b.lead) : undefined;
-    if (lead) assertKnownProviders([lead.provider]);
+    if (lead) {
+      assertKnownProviders([lead.provider]);
+      if (lead.provider !== settings.lead.provider && settings.isProviderPaused(lead.provider)) {
+        throw new HttpError(409, t().memberPausedAssign(providerLabel(lead.provider, settings.customAcp.list())));
+      }
+    }
     // The team checks new chats start with: `null`, or a list without rules, for none.
     let checksDefault: CheckList | null | undefined;
     if (b.checksDefault === null) checksDefault = null;
@@ -2267,9 +2272,11 @@ export function createApp({
     if (!name) throw new HttpError(400, t().presetNameRequired);
     // A template has no working directories: only the default one is checked, as it always was.
     const s = validateSettings({ ...b.settings, cwd: settings.defaultCwd, extraCwds: [] }, defaultCwds());
+    const id = typeof b.id === 'string' && /^user-[\w-]{1,80}$/.test(b.id) ? b.id : `user-${randomUUID()}`;
+    const existingPreset = store.listPresets().find((p) => p.id === id);
     const preset: TeamPreset = {
       // Only ids of user templates can be reused (to update one); never a built-in template's.
-      id: typeof b.id === 'string' && /^user-[\w-]{1,80}$/.test(b.id) ? b.id : `user-${randomUUID()}`,
+      id,
       name,
       description:
         String(b.description ?? '')
@@ -2278,6 +2285,7 @@ export function createApp({
       agents: (() => {
         const list = validateAgents(b.agents, getLimits().maxTeamAgents);
         assertKnownProviders(list.map((a) => a.provider));
+        assertNoPausedAssignment(list, existingPreset?.agents);
         return list;
       })(),
       // A template's own list: never marked as Settings' default (`fromDefault`), which it would replace.

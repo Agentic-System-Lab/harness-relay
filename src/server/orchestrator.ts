@@ -1922,6 +1922,26 @@ export class Orchestrator {
       }
     }
   }
+
+  /**
+   * Runs a provider CLI call with an extra `AbortController` registered in `activeTurns`, so pausing
+   * that provider in Settings immediately aborts in-flight lead operations (design, review, revision)
+   * and model checks without affecting other providers.
+   */
+  private async withProviderAbort<T>(
+    provider: Provider,
+    parent: AbortSignal,
+    fn: (signal: AbortSignal, pauseAbort: AbortController) => Promise<T>,
+  ): Promise<T> {
+    const pauseAbort = new AbortController();
+    const active = { provider, abort: pauseAbort };
+    this.activeTurns.add(active);
+    try {
+      return await fn(AbortSignal.any([parent, pauseAbort.signal]), pauseAbort);
+    } finally {
+      this.activeTurns.delete(active);
+    }
+  }
   /**
    * Each conversation's latest note of its schedule's skipped times (`noteSkipped()`): the note; the
    * schedule as the scheduler left it, which any save of the user's (and switching it off or on, and
@@ -4577,14 +4597,16 @@ export class Orchestrator {
       if (only?.length && activeSpeakers(only, (p) => this.isPaused(p)).length === 0) {
         throw new HttpError(409, only.length === 1 ? t().memberPausedTurn(this.pausedLabel(only[0]!.provider)) : t().allMembersPaused);
       }
-      if (!picked && !uses && !source && !soleMember && !only?.length && !conv.settings.autoTeam && conv.agents.length > 0) {
+      if (!picked && !uses && !source && !soleMember && !only?.length && conv.agents.length > 0) {
         const mentioned = text ? parseMentions(text, conv.agents) : [];
-        const targets = mentioned.length ? mentioned : conv.agents;
-        if (activeSpeakers(targets, (p) => this.isPaused(p)).length === 0) {
-          throw new HttpError(
-            409,
-            targets.length === 1 ? t().memberPausedTurn(this.pausedLabel(targets[0]!.provider)) : t().allMembersPaused,
-          );
+        if (mentioned.length > 0 || !conv.settings.autoTeam || Boolean(conv.pause)) {
+          const targets = mentioned.length ? mentioned : conv.agents;
+          if (activeSpeakers(targets, (p) => this.isPaused(p)).length === 0) {
+            throw new HttpError(
+              409,
+              targets.length === 1 ? t().memberPausedTurn(this.pausedLabel(targets[0]!.provider)) : t().allMembersPaused,
+            );
+          }
         }
       }
       const files = saveAttachments(conv.id, uploads);
@@ -4910,6 +4932,15 @@ export class Orchestrator {
       const coming = conv.agents.length === 0 && (this.designing.has(convId) || Boolean(pendingPlan(conv.messages)));
       return { result: coming ? 'busy' : 'skipped', reason: t().scheduleNoTeam };
     }
+    // Skip before running fixed commands, consuming held events, or creating empty newChat threads if every
+    // speaker (or the lead for lead-only built-in skills) is currently paused in Settings → Members.
+    if (leadOnlySkills(s.skills)) {
+      if (this.isPaused(this.settings.lead.provider)) {
+        return { result: 'skipped', reason: t().leadPaused(this.pausedLabel(this.settings.lead.provider)) };
+      }
+    } else if (conv.agents.length > 0 && activeSpeakers(conv.agents, (p) => this.isPaused(p)).length === 0) {
+      return { result: 'skipped', reason: t().allMembersPaused };
+    }
     // A schedule that tracks a goal: its runs are followed (`TrackedRun`). Only a time the scheduler sends
     // (`retries`) is tried again: not Run now, nor a webhook's call, whose body a retry would not have.
     const tracking = s.goal
@@ -4996,6 +5027,8 @@ export class Orchestrator {
         : u;
     });
     const members = uses.map((u) => (u.unused || !u.agentId ? undefined : this.agentById(conv, u.agentId)));
+    const pausedMember = members.find((m) => m && this.isPaused(m.provider));
+    if (pausedMember) return { result: 'skipped', reason: t().memberPausedTurn(this.pausedLabel(pausedMember.provider)) };
     const offered = await Promise.all(uses.map((u, i) => (members[i] ? this.offers(conv.settings, members[i], u) : false)));
     const lacking = uses.filter((_, i) => !offered[i]).map((u) => `/${u.name}`);
     if (lacking.length) return { result: 'failed', reason: t().scheduleSkillGone(lacking.join(', ')) };
@@ -7205,14 +7238,16 @@ export class Orchestrator {
     if (source && this.isPaused(source.agent.provider)) {
       throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(source.agent.provider)));
     }
-    if (!kept && !uses && !source && !conv.settings.autoTeam && conv.agents.length > 0) {
+    if (!kept && !uses && !source && conv.agents.length > 0) {
       const mentioned = text ? parseMentions(text, conv.agents) : [];
-      const targets = mentioned.length ? mentioned : conv.agents;
-      if (activeSpeakers(targets, (p) => this.isPaused(p)).length === 0) {
-        throw new HttpError(
-          409,
-          targets.length === 1 ? t().memberPausedTurn(this.pausedLabel(targets[0]!.provider)) : t().allMembersPaused,
-        );
+      if (mentioned.length > 0 || !conv.settings.autoTeam) {
+        const targets = mentioned.length ? mentioned : conv.agents;
+        if (activeSpeakers(targets, (p) => this.isPaused(p)).length === 0) {
+          throw new HttpError(
+            409,
+            targets.length === 1 ? t().memberPausedTurn(this.pausedLabel(targets[0]!.provider)) : t().allMembersPaused,
+          );
+        }
       }
     }
     await this.start(conv, text, {
@@ -7786,7 +7821,7 @@ export class Orchestrator {
   private async offers(settings: SkillSettings, agent: AgentConfig, req: Pick<SkillRequest, 'name' | 'source'>): Promise<boolean> {
     if (req.source === 'builtin')
       return isDoctor(req.name) && agent.id === LEAD_SKILL_AGENT_ID && (await this.leadSkillAvailable(settings.permission));
-    if (agent.id === LEAD_SKILL_AGENT_ID) return false;
+    if (agent.id === LEAD_SKILL_AGENT_ID || this.isPaused(agent.provider)) return false;
     if (req.source === 'library') return this.librarySkills(settings, agent).some((k) => k.name === req.name);
     return (await this.memberSkills(settings, agent, false)).skills.some((k) => k.source === 'cli' && k.name === req.name);
   }
@@ -7817,12 +7852,13 @@ export class Orchestrator {
           return { name: DOCTOR_SKILL, source: 'builtin', provider: lead.provider, agentId: lead.id, agentName: lead.name };
         }
         const member = req.agentId ? conv.agents.find((a) => a.id === req.agentId) : undefined;
+        if (!member && req.provider && this.isPaused(req.provider)) return undefined;
         const agent =
           member ??
           (req.provider && !req.agentId && conv.settings.autoTeam
             ? await this.skillMember(req.provider, conv.settings.permission)
             : undefined);
-        if (!agent || !(await this.offers(conv.settings, agent, req))) return undefined;
+        if (!agent || this.isPaused(agent.provider) || !(await this.offers(conv.settings, agent, req))) return undefined;
         return {
           name: req.name,
           source: req.source,
@@ -9870,15 +9906,18 @@ export class Orchestrator {
         const runner = runnerFor(a.provider, this.settings.customAcp);
         if (!runner) throw new AgentRunError(t().unknownProvider(a.provider));
         const account = this.settings.resolveAccount(a.provider, a.account);
-        const result = await checkModel(runner, {
-          bin: this.settings.bin(a.provider),
-          env: this.settings.env(a.provider, account),
-          backends: this.settings.backendsFor(a.provider),
-          permission: effectiveMemberPermission(ceilingPermission, a.permission) === 'full' ? 'full' : 'read-only',
-          sandboxTerminal: this.settings.sandboxTerminal(a.provider),
-          model: await this.modelFor(a.provider, a.model, account),
-          signal,
-        });
+        const modelName = await this.modelFor(a.provider, a.model, account);
+        const result = await this.withProviderAbort(a.provider, signal, (probeSignal) =>
+          checkModel(runner, {
+            bin: this.settings.bin(a.provider),
+            env: this.settings.env(a.provider, account),
+            backends: this.settings.backendsFor(a.provider),
+            permission: effectiveMemberPermission(ceilingPermission, a.permission) === 'full' ? 'full' : 'read-only',
+            sandboxTerminal: this.settings.sandboxTerminal(a.provider),
+            model: modelName,
+            signal: probeSignal,
+          }),
+        );
         ok = result.ok;
         Object.assign(entry, reportedUsage(result.usage));
       } catch {
@@ -10014,40 +10053,48 @@ export class Orchestrator {
       const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
       const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
       if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
-      const leadRun = leadRunner.run({
-        bin: this.settings.bin(lead.provider),
-        env: this.settings.env(lead.provider, lead.account),
-        backends: this.settings.backendsFor(lead.provider),
-        ...this.settings.leadRunNative(lead, 'design'),
-        sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-        prompt: buildPlannerPrompt(question, { ...conv.settings, permission: designPerm }, ctx, {
-          history,
-          current,
-          ...(run.designFor !== undefined ? { schedule: { newChat: Boolean(conv.schedule?.newChat) } } : {}),
-          ...(project ? { project } : {}),
-          ...(skills?.length ? { skills } : {}),
-          ...(budgets.length ? { budgets } : {}),
-        }),
-        systemPrompt: PLANNER_BRIEFING,
-        outputSchema: planSchema(ctx.available),
-        cwd: conv.settings.cwd,
-        permission: 'read-only',
-        timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
-        stateKey: stateKeys.lead(conv.id),
-        model: leadModel,
-        effort: leadEffort,
-        signal: run.abort.signal,
-        onEvent: (e) => {
-          if (e.type === 'text') reply += e.text;
-          else if (e.type === 'text_end') reply += '\n';
-          else this.activity(conv.id, msg, e);
-        },
-      });
-      result = await leadRun.catch((err: unknown) => {
-        if (err instanceof AgentRunError) Object.assign(planning, reportedUsage(err.usage));
-        if (!run.abort.signal.aborted) msg.plan!.leadUnavailable = true;
-        throw err;
-      });
+      const planCtx = ctx;
+      result = await this.withProviderAbort(lead.provider, run.abort.signal, (leadSignal, pauseAbort) =>
+        leadRunner
+          .run({
+            bin: this.settings.bin(lead.provider),
+            env: this.settings.env(lead.provider, lead.account),
+            backends: this.settings.backendsFor(lead.provider),
+            ...this.settings.leadRunNative(lead, 'design'),
+            sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
+            prompt: buildPlannerPrompt(question, { ...conv.settings, permission: designPerm }, planCtx, {
+              history,
+              current,
+              ...(run.designFor !== undefined ? { schedule: { newChat: Boolean(conv.schedule?.newChat) } } : {}),
+              ...(project ? { project } : {}),
+              ...(skills?.length ? { skills } : {}),
+              ...(budgets.length ? { budgets } : {}),
+            }),
+            systemPrompt: PLANNER_BRIEFING,
+            outputSchema: planSchema(planCtx.available),
+            cwd: conv.settings.cwd,
+            permission: 'read-only',
+            timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
+            stateKey: stateKeys.lead(conv.id),
+            model: leadModel,
+            effort: leadEffort,
+            signal: leadSignal,
+            onEvent: (e) => {
+              if (e.type === 'text') reply += e.text;
+              else if (e.type === 'text_end') reply += '\n';
+              else this.activity(conv.id, msg, e);
+            },
+          })
+          .catch((err: unknown) => {
+            if (err instanceof AgentRunError) Object.assign(planning, reportedUsage(err.usage));
+            if (pauseAbort.signal.aborted && !run.abort.signal.aborted) {
+              msg.plan!.leadUnavailable = true;
+              throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
+            }
+            if (!run.abort.signal.aborted) msg.plan!.leadUnavailable = true;
+            throw err;
+          }),
+      );
       // The lead agent's session belongs to this conversation too.
       if (result.sessionId) this.linkSession(conv, lead.provider, result.sessionId);
       Object.assign(planning, reportedUsage(result));
@@ -10223,27 +10270,38 @@ export class Orchestrator {
           const reviewEffort = await this.effortFor(lead.provider, reviewModel, lead.effort, lead.account);
           const reviewRunner = runnerFor(lead.provider, this.settings.customAcp);
           if (!reviewRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
-          const result = await reviewRunner.run({
-            bin: this.settings.bin(lead.provider),
-            env: this.settings.env(lead.provider, lead.account),
-            backends: this.settings.backendsFor(lead.provider),
-            ...this.settings.leadRunNative(lead, 'review'),
-            sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-            prompt: buildReviewPrompt(material, conv.agents, conv.settings, worktrees, team),
-            systemPrompt: REVIEWER_BRIEFING,
-            outputSchema: REVIEW_SCHEMA,
-            cwd: conv.settings.cwd,
-            ...(addDirs.length ? { addDirs } : {}),
-            permission: 'read-only',
-            timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
-            stateKey: stateKeys.review(conv.id),
-            model: reviewModel,
-            effort: reviewEffort,
-            signal,
-            onEvent: (e) => {
-              if (e.type === 'text') reply += e.text;
-              else if (e.type === 'text_end') reply += '\n';
-            },
+          let pausedDuringReview = false;
+          const result = await this.withProviderAbort(lead.provider, signal, (reviewSignal, pauseAbort) =>
+            reviewRunner
+              .run({
+                bin: this.settings.bin(lead.provider),
+                env: this.settings.env(lead.provider, lead.account),
+                backends: this.settings.backendsFor(lead.provider),
+                ...this.settings.leadRunNative(lead, 'review'),
+                sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
+                prompt: buildReviewPrompt(material, conv.agents, conv.settings, worktrees, team),
+                systemPrompt: REVIEWER_BRIEFING,
+                outputSchema: REVIEW_SCHEMA,
+                cwd: conv.settings.cwd,
+                ...(addDirs.length ? { addDirs } : {}),
+                permission: 'read-only',
+                timeoutMs: this.settings.limits().turnTimeoutMinutes * 60_000,
+                stateKey: stateKeys.review(conv.id),
+                model: reviewModel,
+                effort: reviewEffort,
+                signal: reviewSignal,
+                onEvent: (e) => {
+                  if (e.type === 'text') reply += e.text;
+                  else if (e.type === 'text_end') reply += '\n';
+                },
+              })
+              .catch((err: unknown) => {
+                if (pauseAbort.signal.aborted && !signal.aborted) pausedDuringReview = true;
+                throw err;
+              }),
+          ).catch((err: unknown) => {
+            if (pausedDuringReview) throw new AgentRunError(t().leadPaused(this.pausedLabel(lead.provider)));
+            throw err;
           });
           spent = addUsage(spent, result);
           this.clearAuthExpired(lead.provider, lead.account ?? '', 'turn_succeeded');
@@ -10253,6 +10311,10 @@ export class Orchestrator {
           break;
         } catch (err) {
           if (err instanceof AgentRunError && err.usage) spent = addUsage(spent, err.usage);
+          if (this.isPaused(lead.provider) && !signal.aborted) {
+            failure = t().leadPaused(this.pausedLabel(lead.provider));
+            break;
+          }
           if (signal.aborted || (err instanceof AgentRunError && err.aborted)) break;
           const kind = classifyRunError((err as Error).message, err instanceof AgentRunError ? err.kind : undefined);
           const step = recoveryStep({
@@ -11582,6 +11644,7 @@ export class Orchestrator {
     if (
       !msg?.checks ||
       !agent ||
+      this.isPaused(agent.provider) ||
       !checksFailed(msg.checks) ||
       msg.checks.skippedAt ||
       latestChecks(conv.messages) !== msg ||
@@ -11872,6 +11935,7 @@ export class Orchestrator {
     if (!checksFailed(msg.checks!)) throw new HttpError(409, t().checksPassedAlready);
     const agent = conv.agents.find((a) => a.id === agentId);
     if (!agent) throw new HttpError(404, t().invalidField('agentId'));
+    if (this.isPaused(agent.provider)) throw new HttpError(409, t().memberPausedTurn(this.pausedLabel(agent.provider)));
     if (pendingPlan(conv.messages)) throw new HttpError(409, t().planAwaitingConfirm);
     await this.start(conv, t().checksFixMessage(agent.name), {
       act,
@@ -12322,39 +12386,49 @@ export class Orchestrator {
       const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
       const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
       if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
-      result = await leadRunner.run({
-        bin: this.settings.bin(lead.provider),
-        env: this.settings.env(lead.provider, lead.account),
-        backends: this.settings.backendsFor(lead.provider),
-        ...this.settings.leadRunNative(lead, 'design'),
-        sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
-        prompt: buildRevisePrompt(request, draft, { ...place, permission: revisePerm }, ctx, {
-          history: historyForLead(conv.messages),
-          pending: waiting ? (waiting.forSchedule ? 'schedule' : 'question') : undefined,
-          // Shown while it is on, or when the waiting design is for it.
-          schedule:
-            conv.schedule && (conv.schedule.enabled || waiting?.forSchedule)
-              ? { text: conv.schedule.text, on: conv.schedule.enabled }
-              : undefined,
-          // Told only when the drawer names another folder (not the same one spelled another way).
-          savedCwd: sameFolder(place.cwd, conv.settings.cwd) ? undefined : conv.settings.cwd,
-          ...(budgets.length ? { budgets } : {}),
-        }),
-        systemPrompt: REVISER_BRIEFING,
-        outputSchema: revisionSchema(ctx.available),
-        cwd: conv.settings.cwd,
-        stateKey: stateKeys.revise(conv.id),
-        permission: 'read-only',
-        timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
-        model: leadModel,
-        effort: leadEffort,
-        signal,
-        onEvent: (e) => {
-          if (e.type === 'text') reply += e.text;
-          else if (e.type === 'text_end') reply += '\n';
-        },
-      });
+      result = await this.withProviderAbort(lead.provider, signal, (reviseSignal, pauseAbort) =>
+        leadRunner
+          .run({
+            bin: this.settings.bin(lead.provider),
+            env: this.settings.env(lead.provider, lead.account),
+            backends: this.settings.backendsFor(lead.provider),
+            ...this.settings.leadRunNative(lead, 'design'),
+            sandboxTerminal: this.settings.sandboxTerminal(lead.provider),
+            prompt: buildRevisePrompt(request, draft, { ...place, permission: revisePerm }, ctx, {
+              history: historyForLead(conv.messages),
+              pending: waiting ? (waiting.forSchedule ? 'schedule' : 'question') : undefined,
+              // Shown while it is on, or when the waiting design is for it.
+              schedule:
+                conv.schedule && (conv.schedule.enabled || waiting?.forSchedule)
+                  ? { text: conv.schedule.text, on: conv.schedule.enabled }
+                  : undefined,
+              // Told only when the drawer names another folder (not the same one spelled another way).
+              savedCwd: sameFolder(place.cwd, conv.settings.cwd) ? undefined : conv.settings.cwd,
+              ...(budgets.length ? { budgets } : {}),
+            }),
+            systemPrompt: REVISER_BRIEFING,
+            outputSchema: revisionSchema(ctx.available),
+            cwd: conv.settings.cwd,
+            stateKey: stateKeys.revise(conv.id),
+            permission: 'read-only',
+            timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
+            model: leadModel,
+            effort: leadEffort,
+            signal: reviseSignal,
+            onEvent: (e) => {
+              if (e.type === 'text') reply += e.text;
+              else if (e.type === 'text_end') reply += '\n';
+            },
+          })
+          .catch((err: unknown) => {
+            if (pauseAbort.signal.aborted && !signal.aborted) {
+              throw new HttpError(409, t().leadPaused(this.pausedLabel(lead.provider)));
+            }
+            throw err;
+          }),
+      );
     } catch (err) {
+      if (err instanceof HttpError) throw err;
       if (signal.aborted) throw stopped();
       console.warn('[orchestrator] team revision failed:', (err as Error).message);
       throw new HttpError(503, t().reviseFailed((err as Error).message));
@@ -12625,6 +12699,18 @@ export class Orchestrator {
     if (!s.first.length && !s.participants.length) {
       if (conv.agents.length && conv.agents.every((a) => this.isPaused(a.provider))) {
         this.systemNote(conv, t().allMembersPaused);
+      } else if (conv.agents.some((a) => this.isPaused(a.provider))) {
+        const pausedMentioned = [
+          ...new Set(
+            posted
+              .flatMap((m) => parseMentions(textOf(m), conv.agents))
+              .filter((a) => this.isPaused(a.provider))
+              .map((a) => `@${a.name}`),
+          ),
+        ];
+        if (pausedMentioned.length) {
+          this.systemNote(conv, t().memberPausedSkippedNote(pausedMentioned.join(', ')));
+        }
       }
       return;
     }

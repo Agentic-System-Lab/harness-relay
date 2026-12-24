@@ -34,6 +34,7 @@ export interface CliSubModelSettings {
   bin(p: Provider): string;
   env(p: Provider, account?: string): NodeJS.ProcessEnv;
   defaultModel(p: Provider, account?: string): string;
+  isProviderPaused?(p: Provider): boolean;
 }
 
 /** What `askThroughCli` runs with (swapped in tests). */
@@ -90,6 +91,8 @@ export function questionDir(root = relayTmpDir()): { cwd: string; remove: () => 
 export async function askThroughCli(deps: CliSubModelDeps, m: CliSubModel, req: LlmRequest, signal: AbortSignal): Promise<LlmAnswer> {
   const { settings } = deps;
   const label = PROVIDER_LABEL[m.provider];
+  if (settings.isProviderPaused?.(m.provider))
+    throw new Error(`${label} is paused in Settings → Members. Resume it there or choose another RLM sub-model.`);
   if (m.account && !settings.hasAccount(m.provider, m.account))
     throw new Error(`the ${label} account ${m.account} is not set up in Settings any more`);
   const account = m.account || undefined;

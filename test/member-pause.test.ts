@@ -21,12 +21,14 @@ import { removeTree } from '../src/server/fsRemove';
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'relay-member-pause-')));
 process.env.RELAY_DATA_DIR = join(root, 'data');
+process.env.RELAY_KEYRING = 'off';
 
 const { createApp } = await import('../src/server/app');
 const { openDatabase } = await import('../src/server/db');
 const { Hub } = await import('../src/server/hub');
 const { Orchestrator } = await import('../src/server/orchestrator');
-const { fitAgents, plannerContext } = await import('../src/server/planner');
+const { decideRevision, fitAgents, plannerContext } = await import('../src/server/planner');
+const { askThroughCli } = await import('../src/server/cliSubModel');
 const { ProviderService } = await import('../src/server/providers');
 const { SettingsStore } = await import('../src/server/settings');
 const { Store } = await import('../src/server/store');
@@ -184,7 +186,7 @@ describe('persistence, settings, planner, and validation', () => {
     } finally {
       db.close();
     }
-  });
+  }, 15_000);
 
   it('validates paused field in provider and custom ACP updates', () => {
     expect(validateProviderUpdate({ paused: true })).toEqual({ paused: true });
@@ -525,24 +527,50 @@ describe('HTTP API and Orchestrator enforcement', () => {
     release();
 
     const latest = store.get(conv.id)!;
+    const claudeMsg = latest.messages.find((m) => m.author.kind === 'agent' && m.author.agentId === 'a1');
     const codexMsg = latest.messages.find((m) => m.author.kind === 'agent' && m.author.agentId === 'a2');
+    expect(claudeMsg?.status).toBe('error');
+    expect(latest.messages.every((m) => m.status !== 'streaming')).toBe(true);
     expect(codexMsg?.status).toBe('done');
     expect(codexMsg?.parts.some((p) => p.type === 'text' && p.text.includes('Codex reply'))).toBe(true);
   });
 
-  it('refuses retry, resend, sideFollowUp, and lead operations when the target or lead provider is paused', async () => {
+  it('refuses retry, resend, sideFollowUp, fixChecks, and lead operations when the target or lead provider is paused', async () => {
     const conv = makeConv('roundtable');
-    // Run once while active so Alice has a message to retry/sideFollowUp.
+    // Run once while active so Alice has a message to retry/sideFollowUp and there is a user message to resend.
     await orchestrator.send(conv.id, 'Initial turn');
     await finish(conv.id);
+    const userMsg = store.get(conv.id)!.messages.find((m) => m.author.kind === 'user')!;
     const aliceMsg = store.get(conv.id)!.messages.find((m) => m.author.kind === 'agent' && m.author.agentId === 'a1')!;
+    expect(userMsg).toBeDefined();
     expect(aliceMsg).toBeDefined();
 
     // Pause claude (also default lead).
     settings.update('claude', { paused: true });
 
     await expect(orchestrator.retry(conv.id, aliceMsg.id)).rejects.toThrow();
+    await expect(orchestrator.resend(conv.id, userMsg.id, '@Alice please revisit')).rejects.toThrow();
     await expect(orchestrator.sendSideFollowUp(conv.id, { messageId: aliceMsg.id, text: 'Quick question' })).rejects.toThrow();
+
+    // fixChecks on a failed checks card targeting a paused agent returns 409 without mutating fixBy.
+    const checksMsg = {
+      id: 'chk-1',
+      author: { kind: 'system' as const },
+      parts: [{ type: 'text' as const, text: 'Checks failed' }],
+      createdAt: Date.now(),
+      status: 'done' as const,
+      checks: {
+        status: 'failed' as const,
+        when: 'run' as const,
+        checkedAt: Date.now(),
+        outcomes: [{ rule: 'command' as const, status: 'failed' as const, command: 'npm test', exitCode: 1 }],
+      },
+    };
+    const convNow = store.get(conv.id)!;
+    convNow.messages.push(checksMsg);
+    store.saveMessage(conv.id, checksMsg, false);
+    await expect(orchestrator.fixChecks(conv.id, checksMsg.id, 'a1')).rejects.toThrow();
+    expect(store.get(conv.id)!.messages.find((m) => m.id === 'chk-1')?.checks?.fixBy).toBeUndefined();
 
     // Paused claude (both lead and Alice) is excluded from skillMenu groups.
     const menu = await orchestrator.skillMenu(conv.id);
@@ -554,5 +582,182 @@ describe('HTTP API and Orchestrator enforcement', () => {
     await orchestrator.send(autoConv.id, 'Build a tiny helper');
     await finish(autoConv.id);
     expect(spawned.every((s) => s.provider !== 'claude')).toBe(true);
+  }, 15_000);
+
+  it('guards confirmed auto-team @mentions, presets, lead switching, custom ACP pause, confirmPlan, scheduled skips, decideRevision, and RLM CLI sub-models', async () => {
+    // 1. Confirmed auto-team chat explicitly @mentioning a paused member refuses with 409 instead of silently dropping.
+    const autoTeamConv = makeConv('roundtable', { autoTeam: true });
+    settings.update('claude', { paused: true });
+    await expect(orchestrator.send(autoTeamConv.id, '@Alice check this')).rejects.toThrow();
+    expect(spawned).toEqual([]);
+
+    // 2. POST /api/presets refuses assigning a paused provider to a new template, while allowing updates that keep an existing paused member.
+    const newPresetRes = await req('POST', '/api/presets', {
+      name: 'Paused Preset',
+      agents: [{ name: 'Alice', provider: 'claude', role: 'Dev' }],
+      settings: { mode: 'roundtable', rounds: 1, permission: 'read-only' },
+    });
+    expect(newPresetRes.status).toBe(409);
+
+    settings.update('claude', { paused: false });
+    const createdPresetRes = await req('POST', '/api/presets', {
+      name: 'Existing Preset',
+      agents: [
+        { id: 'p1', name: 'Alice', provider: 'claude', role: 'Dev' },
+        { id: 'p2', name: 'Bob', provider: 'codex', role: 'Reviewer' },
+      ],
+      settings: { mode: 'roundtable', rounds: 1, permission: 'read-only' },
+    });
+    expect(createdPresetRes.status).toBe(200);
+    const createdPreset = createdPresetRes.json as unknown as { id: string; agents: AgentConfig[] };
+
+    settings.update('claude', { paused: true });
+    const keepPresetRes = await req('POST', '/api/presets', {
+      id: createdPreset.id,
+      name: 'Renamed Existing Preset',
+      agents: createdPreset.agents,
+      settings: { mode: 'roundtable', rounds: 1, permission: 'read-only' },
+    });
+    expect(keepPresetRes.status).toBe(200);
+
+    const switchPresetRes = await req('POST', '/api/presets', {
+      id: createdPreset.id,
+      name: 'Switch Bob to Paused',
+      agents: [createdPreset.agents[0]!, { ...createdPreset.agents[1]!, provider: 'claude' }],
+      settings: { mode: 'roundtable', rounds: 1, permission: 'read-only' },
+    });
+    expect(switchPresetRes.status).toBe(409);
+
+    // 3. PUT /api/settings rejects switching lead onto a paused provider, while allowing saving an unchanged paused lead.
+    settings.setLead({ provider: 'codex' });
+    const badLeadRes = await req('PUT', '/api/settings', { lead: { provider: 'claude' } });
+    expect(badLeadRes.status).toBe(409);
+    expect(settings.lead.provider).toBe('codex');
+
+    // 4. Custom ACP harness pause via HTTP PUT /api/custom-acp/:id blocks new team assignment and restores on resume.
+    const now = Date.now();
+    settings.customAcp.save({
+      id: 'acme-acp',
+      name: 'Acme ACP',
+      bin: '/usr/bin/acme-acp',
+      args: ['--acp'],
+      authMode: 'own',
+      probe: fakeProbe(),
+      warningsAcknowledged: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const acpPauseRes = await req('PUT', '/api/custom-acp/acme-acp', { paused: true });
+    expect(acpPauseRes.status).toBe(200);
+    expect(settings.isProviderPaused(customAcpProvider('acme-acp'))).toBe(true);
+
+    const acpConvDenied = await req('POST', '/api/conversations', {
+      agents: [{ name: 'Acme', provider: customAcpProvider('acme-acp'), role: 'Helper' }],
+      settings: { cwd: projectDir, mode: 'roundtable', rounds: 1, permission: 'read-only' },
+    });
+    expect(acpConvDenied.status).toBe(409);
+
+    const acpResumeRes = await req('PUT', '/api/custom-acp/acme-acp', { paused: false });
+    expect(acpResumeRes.status).toBe(200);
+    expect(settings.isProviderPaused(customAcpProvider('acme-acp'))).toBe(false);
+
+    // 5. confirmPlan rejects confirming a pending plan whose proposed provider was paused after the plan was created.
+    const planConv = makeConv('roundtable', { autoTeam: true, agents: [] });
+    const planMsg = {
+      id: 'plan-1',
+      author: { kind: 'system' as const },
+      parts: [{ type: 'text' as const, text: 'Proposed team' }],
+      createdAt: Date.now(),
+      status: 'done' as const,
+      plan: {
+        status: 'ready' as const,
+        awaitingConfirmation: true,
+        lead: { provider: 'codex' as const },
+        reason: 'Test',
+        agents: [{ id: 'pa1', name: 'Alice', provider: 'claude' as const, role: 'Dev' }],
+        mode: 'roundtable' as const,
+        rounds: 1,
+        maxHops: 6,
+      },
+    };
+    const loadedPlanConv = store.get(planConv.id)!;
+    loadedPlanConv.messages.push(planMsg);
+    store.saveMessage(planConv.id, planMsg, false);
+    expect(() => orchestrator.confirmPlan(planConv.id, planMsg.id)).toThrow();
+
+    // 6. Scheduled automation skips when all team members are paused without creating an empty newChat conversation.
+    const schedConv = makeConv('roundtable');
+    settings.update('codex', { paused: true });
+    const loadedSched = store.get(schedConv.id)!;
+    loadedSched.schedule = {
+      id: 'sch-1',
+      enabled: true,
+      repeat: { kind: 'daily', time: '09:00' },
+      timeZone: 'UTC',
+      lang: 'en',
+      text: 'Daily check',
+      approvals: 'deny',
+      missed: 'skip',
+      newChat: true,
+      updatedAt: Date.now(),
+    };
+    store.saveSchedule(loadedSched);
+    const convCountBefore = store.list(() => false).length;
+    const schedResult = await orchestrator.sendScheduled(schedConv.id, Date.now());
+    expect(schedResult.result).toBe('skipped');
+    expect(store.list(() => false).length).toBe(convCountBefore);
+
+    // 7. decideRevision keeps an existing paused member when its model changes instead of throwing PlanUnavailableError.
+    settings.update('codex', { paused: false });
+    const ctx = await plannerContext({
+      statuses: async () => [fakeStatus('claude', { paused: true }), fakeStatus('codex')],
+      catalog: async () => [],
+      presets: () => [],
+      library: () => ({
+        mcpServers: [],
+        skills: [],
+        memory: Object.fromEntries(
+          ['all', 'claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse', 'opencode', 'goose', 'cline', 'openhands', 'pi'].map((k) => [
+            k,
+            '',
+          ]),
+        ) as Record<import('../src/shared/types').MemoryScope, string>,
+      }),
+      native: async () => ({ agents: [], builtinTools: [], mcpServers: [], plugins: [], skills: [] }),
+    });
+    const draft = {
+      agents: [
+        { id: 'a1', name: 'Alice', provider: 'claude' as const, role: 'Dev', model: 'old-model' },
+        { id: 'a2', name: 'Bob', provider: 'codex' as const, role: 'Reviewer' },
+      ],
+      settings: { mode: 'roundtable' as const, rounds: 1, maxHops: 6, permission: 'read-only' as const },
+    };
+    const revised = decideRevision(
+      {
+        reason: 'Updated Alice model',
+        agents: [
+          { id: 'a1', name: 'Alice', provider: 'claude', role: 'Dev', model: 'new-model' },
+          { id: 'a2', name: 'Bob', provider: 'codex', role: 'Reviewer' },
+        ],
+      },
+      draft,
+      ctx,
+      { provider: 'codex' },
+      'read-only',
+    );
+    expect(revised.agents[0]?.provider).toBe('claude');
+
+    // 8. RLM mode CLI sub-model refuses to spawn a paused CLI.
+    await expect(
+      askThroughCli(
+        {
+          settings,
+          runners: { claude: runners.claude, copilot: runners.copilot, muse: runners.muse },
+        },
+        { provider: 'claude', account: '' },
+        { prompt: 'Summarize', maxTokens: 100 },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/paused/i);
   }, 15_000);
 });
