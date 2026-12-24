@@ -715,19 +715,31 @@ function plan(prompt, turn) {
   }
   if (d.retry) steps.push({ type: 'retry', error: RETRY_ERROR });
   if (d.subagent) steps.push({ type: 'subagent', output: safeList(turn.cwd), wait: slowMs(d.subagent === true ? 1 : d.subagent) });
-  if (d.approve)
-    steps.push({
-      type: 'approve',
-      command:
-        d.approve === 'publish'
-          ? 'npm publish e2e-approval'
-          : d.approve === 'long'
-            ? LONG_COMMAND
-            : d.approve === 'readonly'
-              ? 'echo e2e-approval'
-              : 'env echo e2e-approval',
-      ...(d.withdraw ? { withdrawMs: slowMs(d.withdraw === true ? 1 : d.withdraw) } : {}),
-    });
+  if (d.approve) {
+    const withdraw = d.withdraw ? { withdrawMs: slowMs(d.withdraw === true ? 1 : d.withdraw) } : {};
+    if (d.approve === 'repeat') {
+      for (let i = 0; i < 4; i++) steps.push({ type: 'approve', command: 'env echo e2e-approval', ...withdraw });
+    } else if (d.approve === 'multi') {
+      for (let i = 1; i <= 3; i++) steps.push({ type: 'approve', command: `env echo e2e-step-${i}`, ...withdraw });
+    } else if (d.approve === 'mixed') {
+      steps.push({ type: 'approve', command: 'env echo e2e-approval', ...withdraw });
+      steps.push({ type: 'approve', command: 'env echo e2e-approval', ...withdraw });
+      steps.push({ type: 'approve', command: 'npm publish e2e-approval', ...withdraw });
+    } else {
+      steps.push({
+        type: 'approve',
+        command:
+          d.approve === 'publish'
+            ? 'npm publish e2e-approval'
+            : d.approve === 'long'
+              ? LONG_COMMAND
+              : d.approve === 'readonly'
+                ? 'echo e2e-approval'
+                : 'env echo e2e-approval',
+        ...withdraw,
+      });
+    }
+  }
   if (d.bgask) steps.push({ type: 'bgask' });
   if (typeof d.fetch === 'string') steps.push({ type: 'fetch', url: d.fetch });
   if (typeof d.mcp === 'string') {

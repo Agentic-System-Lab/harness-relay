@@ -142,9 +142,38 @@ describe('layers', () => {
     expect(segmentLayer('text', false)).toBe('detail');
     expect(segmentLayer('activity', false)).toBe('detail');
     expect(segmentLayer('todo', false)).toBe('detail');
+    expect(segmentLayer('approvals', false, false)).toBe('detail');
+    expect(segmentLayer('approvals', false, true)).toBe('know');
     expect(foldsAway('detail')).toBe(true);
     expect(foldsAway('know')).toBe(false);
     expect(foldsAway('act')).toBe(false);
+  });
+
+  it('folds routine allowed approvals as detail while keeping declined, withdrawn or expired approvals visible in focus reading', () => {
+    const routineSegs = segments(
+      [
+        text('Checking Pages.'),
+        { type: 'approval', id: 'a1', kind: 'other', detail: '{"app":"Pages"}', status: 'allowed', always: true, auto: true },
+        text('Updated the layout.'),
+      ],
+      false,
+    );
+    expect(routineSegs.map((s) => s.kind)).toEqual(['text', 'approvals', 'text']);
+    expect(answerIndex(routineSegs)).toBe(2);
+    expect(segmentLayers(routineSegs, false)).toEqual(['detail', 'detail', 'know']);
+
+    const deniedSegs = segments(
+      [
+        text('Trying to publish.'),
+        { type: 'approval', id: 'a2', kind: 'command', detail: 'npm publish', status: 'denied', note: 'Not now' },
+        text('Skipped publishing.'),
+      ],
+      false,
+    );
+    expect(segmentLayers(deniedSegs, false)).toEqual(['detail', 'know', 'know']);
+
+    const pendingSegs = segments([{ type: 'approval', id: 'a3', kind: 'command', detail: 'npm publish', status: 'pending' }], true);
+    expect(segmentLayers(pendingSegs, true)).toEqual(['act']);
   });
 
   it('counts a review highlight as flagging a reply unless it is only a note', () => {

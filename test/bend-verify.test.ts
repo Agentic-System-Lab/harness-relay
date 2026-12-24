@@ -301,7 +301,7 @@ import {
   type NeedsItem,
 } from '../src/web/focus';
 import { SEARCH_SECTION_ORDER, searchThreadBucket, searchThreadSections, type SearchThreadSectionKey } from '../src/web/sidebar';
-import type { Segment } from '../src/web/chat';
+import { approvalDisplayMode, approvalNeedsAttention, approvalOutcome, isApprovalPending, segments, type Segment } from '../src/web/chat';
 import { decideApproval, decideLeadReviewNeeded, decideRoundContinue, type DecisionDeps } from '../src/server/decisionModel';
 import { recommendedDecisionPreset } from '../src/server/decisionSetup';
 import { validLabs } from '../src/server/validate';
@@ -3310,35 +3310,90 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     ];
     for (const [m, tag] of messageKinds) expect(focus.starts_round!({ $: tag })).toBe(startsRound(m));
     // Each kind of segment a reply has, in the model's terms: a kind added to `Segment` must be sorted here.
-    const kinds: Record<Segment['kind'], string> = {
-      text: 'SegText',
-      activity: 'SegActivity',
-      todo: 'SegTodo',
-      approval: 'SegAsk',
-      outbox: 'SegAsk',
-      handover: 'SegAsk',
-      secrets: 'SegAsk',
-      command: 'SegAsk',
-      'command-changed': 'SegAsk',
-      steps: 'SegAsk',
-      interactive: 'SegAsk',
-      ui: 'SegAsk',
-      schedule: 'SegAsk',
-      progress: 'SegNote',
-      memory: 'SegNote',
-      task: 'SegNote',
-      notice: 'SegNote',
-      job: 'SegNote',
-      'html-widget': 'SegNote',
+    const kinds: Record<Segment['kind'], { tag: string; notable?: boolean }> = {
+      text: { tag: 'SegText' },
+      activity: { tag: 'SegActivity' },
+      todo: { tag: 'SegTodo' },
+      approval: { tag: 'SegAsk' },
+      approvals: { tag: 'SegApprovals', notable: false },
+      outbox: { tag: 'SegAsk' },
+      handover: { tag: 'SegAsk' },
+      secrets: { tag: 'SegAsk' },
+      command: { tag: 'SegAsk' },
+      'command-changed': { tag: 'SegAsk' },
+      steps: { tag: 'SegAsk' },
+      interactive: { tag: 'SegAsk' },
+      ui: { tag: 'SegAsk' },
+      schedule: { tag: 'SegAsk' },
+      progress: { tag: 'SegNote' },
+      memory: { tag: 'SegNote' },
+      task: { tag: 'SegNote' },
+      notice: { tag: 'SegNote' },
+      job: { tag: 'SegNote' },
+      'html-widget': { tag: 'SegNote' },
     };
     const layerTag = { act: 'LayerAct', know: 'LayerKnow', detail: 'LayerDetail' } as const;
-    for (const [kind, tag] of Object.entries(kinds) as [Segment['kind'], string][]) {
-      for (const answer of bools) {
-        const layer = segmentLayer(kind, answer);
-        expect((focus.segment_layer!({ $: tag }, answer) as { $: string }).$).toBe(layerTag[layer]);
-        expect(focus.folds_away!({ $: layerTag[layer] })).toBe(foldsAway(layer));
-        for (const folds of bools) expect(focus.segment_hidden!(folds, { $: tag }, answer)).toBe(folds && foldsAway(layer));
+    for (const [kind, spec] of Object.entries(kinds) as [Segment['kind'], { tag: string; notable?: boolean }][]) {
+      const notableCases = kind === 'approvals' ? bools : [false];
+      for (const notable of notableCases) {
+        const bendKind = kind === 'approvals' ? { $: spec.tag, notable } : { $: spec.tag };
+        for (const answer of bools) {
+          const layer = segmentLayer(kind, answer, notable);
+          expect((focus.segment_layer!(bendKind, answer) as { $: string }).$).toBe(layerTag[layer]);
+          expect(focus.folds_away!({ $: layerTag[layer] })).toBe(foldsAway(layer));
+          for (const folds of bools) expect(focus.segment_hidden!(folds, bendKind, answer)).toBe(folds && foldsAway(layer));
+        }
       }
+    }
+    // Exhaustive cross-check of resolved approval status, outcome, notability, activity splitting, and display mode.
+    const statusMap = [
+      ['pending', 'StatusPending'],
+      ['allowed', 'StatusAllowed'],
+      ['denied', 'StatusDenied'],
+      ['withdrawn', 'StatusWithdrawn'],
+      ['expired', 'StatusExpired'],
+    ] as const;
+    const outcomeTag: Record<string, string> = {
+      pending: 'OutPending',
+      allowed: 'OutAllowed',
+      allowedAlways: 'OutAllowedAlways',
+      allowedAuto: 'OutAllowedAuto',
+      reviewApproved: 'OutReviewApproved',
+      denied: 'OutDenied',
+      withdrawn: 'OutWithdrawn',
+      expired: 'OutExpired',
+    };
+    for (const [status, statusTag] of statusMap) {
+      for (const live of bools) {
+        const basePart = { type: 'approval' as const, id: 'a', kind: 'command' as const, status };
+        expect(focus.approval_is_pending!({ $: statusTag }, live)).toBe(isApprovalPending(basePart, live));
+        const splitSegs = segments(
+          [{ type: 'tool', id: 't1', name: 'Bash', status: 'done' }, basePart, { type: 'tool', id: 't2', name: 'Bash', status: 'done' }],
+          live,
+        );
+        const splits = splitSegs.filter((s) => s.kind === 'activity').length === 2;
+        expect(focus.approval_splits_activity!({ $: statusTag }, live)).toBe(splits);
+        for (const auto of bools) {
+          for (const reviewApproved of bools) {
+            for (const always of bools) {
+              const p = {
+                ...basePart,
+                ...(auto ? { auto: true } : {}),
+                ...(always ? { always: true } : {}),
+                ...(reviewApproved ? { review: { status: 'approved' as const, reason: 'ok' } } : {}),
+              };
+              const tsOut = approvalOutcome(p, live);
+              const bendOut = focus.approval_outcome!({ $: statusTag }, live, auto, reviewApproved, always) as { $: string };
+              expect(bendOut.$).toBe(outcomeTag[tsOut]);
+              expect(focus.approval_outcome_notable!(bendOut)).toBe(approvalNeedsAttention([p], live));
+            }
+          }
+        }
+      }
+    }
+    const dispTag = { empty: 'DispEmpty', inline: 'DispInline', group: 'DispGroup' } as const;
+    for (const n of [0, 1, 2, 3, 10]) {
+      expect((focus.approval_display_mode!(n) as { $: string }).$).toBe(dispTag[approvalDisplayMode(n)]);
     }
     // What needs the user: an approval while a reply runs (a decision), a question the team waits on (an answer).
     const user: ChatMessage = { id: 'u', author: { kind: 'user' }, createdAt: 1, parts: [{ type: 'text', text: 'Go' }], status: 'done' };

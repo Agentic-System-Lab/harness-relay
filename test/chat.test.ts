@@ -12,9 +12,15 @@ import { en } from '../src/web/locales/en';
 import { zhTW } from '../src/web/locales/zh-TW';
 import {
   activityCounts,
+  approvalDisplayMode,
+  approvalNeedsAttention,
+  approvalOutcome,
   aroundNames,
   afterStreamError,
   applyStates,
+  dedupeApprovals,
+  effectiveApprovalStatus,
+  isApprovalPending,
   isTeamResult,
   resultOwner,
   BOTTOM_SLACK,
@@ -38,6 +44,7 @@ import {
   savedCommandsKey,
   shownSegments,
   showsToEnd,
+  summarizeApprovals,
   teamChanges,
   teamToEdit,
   teamTurns,
@@ -50,6 +57,7 @@ import {
   subagentName,
   onlySwitches,
   savesSwitchesAlone,
+  type ApprovalPart,
 } from '../src/web/chat';
 import type { Team } from '../src/web/components/TeamEditor';
 import { clip, clipPath } from '../src/server/agents/types';
@@ -876,5 +884,154 @@ describe('aroundNames', () => {
         const [before, after] = aroundNames(s);
         expect(before + '@A、@B' + after).toBe(s('@A、@B'));
       }
+  });
+});
+
+describe('resolved approval grouping and deduplication across permission modes', () => {
+  let seq = 0;
+  const appr = (more: Partial<ApprovalPart> = {}): ApprovalPart => ({
+    type: 'approval',
+    id: `a${++seq}`,
+    kind: 'other',
+    tool: 'pages_focus',
+    detail: '{"app":"com.apple.iWork.Pages"}',
+    status: 'allowed',
+    ...more,
+  });
+  const tool = (id: string): MessagePart => ({ type: 'tool', id, name: 'mcp__pages__focus', status: 'done' });
+  const text = (t: string): MessagePart => ({ type: 'text', text: t });
+
+  it('coalesces interleaved resolved approvals and tool calls without splitting activity into 1-action boxes', () => {
+    // Models the screenshot scenario: 1 "Always allow" followed by repeated auto-allows interleaved with tool calls.
+    const parts: MessagePart[] = [
+      appr({ always: true }),
+      appr({ always: true, auto: true }),
+      tool('t1'),
+      appr({ always: true, auto: true }),
+      appr({ always: true, auto: true }),
+      tool('t2'),
+      appr({ always: true, auto: true }),
+      tool('t3'),
+      text('Done in Pages.'),
+    ];
+    const segs = segments(parts, true);
+    expect(segs.map((s) => s.kind)).toEqual(['approvals', 'activity', 'text']);
+    const group = segs[0]!;
+    const act = segs[1]!;
+    if (group.kind !== 'approvals' || act.kind !== 'activity') throw new Error('expected approvals and activity');
+    expect(group.key).toBe(0);
+    expect(act.key).toBe(2);
+    expect(act.items).toHaveLength(3);
+    expect(act.last).toBe(false);
+
+    const deduped = dedupeApprovals(group.parts, true);
+    expect(deduped).toHaveLength(2);
+    expect(deduped[0]).toMatchObject({ outcome: 'allowedAlways', count: 1 });
+    expect(deduped[1]).toMatchObject({ outcome: 'allowedAuto', count: 4 });
+    expect(approvalDisplayMode(deduped.length)).toBe('group');
+    expect(summarizeApprovals(group.parts, true)).toEqual({
+      total: 5,
+      allowed: 5,
+      manual: 1,
+      auto: 4,
+      review: 0,
+      denied: 0,
+      withdrawn: 0,
+      expired: 0,
+    });
+    expect(approvalNeedsAttention(group.parts, true)).toBe(false);
+  });
+
+  it('keeps live pending approvals standalone and splitting activity, while treating dead pending approvals on finished turns as expired', () => {
+    const parts: MessagePart[] = [tool('t1'), appr({ status: 'pending' }), tool('t2')];
+    const liveSegs = segments(parts, true);
+    expect(liveSegs.map((s) => s.kind)).toEqual(['activity', 'approval', 'activity']);
+    expect(isApprovalPending(parts[1] as ApprovalPart, true)).toBe(true);
+    expect(effectiveApprovalStatus(parts[1] as ApprovalPart, true)).toBe('pending');
+    expect(approvalOutcome(parts[1] as ApprovalPart, true)).toBe('pending');
+
+    // On a finished reply, a lingering pending part is expired and coalesces alongside activity.
+    const doneSegs = segments(parts, false);
+    expect(doneSegs.map((s) => s.kind)).toEqual(['activity', 'approvals']);
+    expect(isApprovalPending(parts[1] as ApprovalPart, false)).toBe(false);
+    expect(effectiveApprovalStatus(parts[1] as ApprovalPart, false)).toBe('expired');
+    expect(approvalOutcome(parts[1] as ApprovalPart, false)).toBe('expired');
+    expect(approvalNeedsAttention([parts[1] as ApprovalPart], false)).toBe(true);
+  });
+
+  it('keeps activity.last true when resolved approvals follow activity in the final work stretch', () => {
+    const parts: MessagePart[] = [
+      tool('t1'),
+      appr({ auto: true, always: true }),
+      { type: 'thinking', text: 'Next step' },
+      appr({ auto: true, always: true }),
+    ];
+    const segs = segments(parts, true);
+    expect(segs.map((s) => s.kind)).toEqual(['activity', 'approvals']);
+    expect(segs[0]!.kind === 'activity' && segs[0]!.last).toBe(true);
+  });
+
+  it('collapses repeated identical auto-allows (subsequent turn), lead approvals, and unattended refusals into a single inline row with count', () => {
+    // 1. Subsequent turn after Always allow: all auto-allowed identically -> 1 unique entry (inline ×3).
+    const autoParts = [appr({ auto: true, always: true }), appr({ auto: true, always: true }), appr({ auto: true, always: true })];
+    const autoEntries = dedupeApprovals(autoParts);
+    expect(autoEntries).toHaveLength(1);
+    expect(autoEntries[0]!.count).toBe(3);
+    expect(approvalDisplayMode(autoEntries.length)).toBe('inline');
+
+    // 2. Approve for me: repeated identical lead-approved command with same reason -> inline ×2.
+    const reviewParts = [
+      appr({ kind: 'command', detail: 'npm test', review: { status: 'approved', reason: 'Runs project tests.' } }),
+      appr({ kind: 'command', detail: 'npm test', review: { status: 'approved', reason: 'Runs project tests.' } }),
+    ];
+    expect(dedupeApprovals(reviewParts)).toHaveLength(1);
+    expect(dedupeApprovals(reviewParts)[0]).toMatchObject({ outcome: 'reviewApproved', count: 2 });
+
+    // 3. Different lead reasons keep distinct entries -> group mode.
+    const distinctReviews = [
+      appr({ kind: 'command', detail: 'npm test', review: { status: 'approved', reason: 'Runs unit tests.' } }),
+      appr({ kind: 'command', detail: 'npm run build', review: { status: 'approved', reason: 'Builds UI bundle.' } }),
+    ];
+    expect(dedupeApprovals(distinctReviews)).toHaveLength(2);
+    expect(approvalDisplayMode(dedupeApprovals(distinctReviews).length)).toBe('group');
+    expect(summarizeApprovals(distinctReviews)).toMatchObject({ total: 2, allowed: 2, review: 2, auto: 0, manual: 0 });
+
+    // 4. Read-only + Always allow edits across different files -> group mode.
+    const edits = [
+      appr({ kind: 'edit', detail: 'src/a.ts', always: true }),
+      appr({ kind: 'edit', detail: 'src/b.ts', always: true, auto: true }),
+      appr({ kind: 'edit', detail: 'src/c.ts', always: true, auto: true }),
+    ];
+    expect(dedupeApprovals(edits)).toHaveLength(3);
+    expect(summarizeApprovals(edits)).toMatchObject({ total: 3, allowed: 3, manual: 1, auto: 2 });
+
+    // 5. Unattended approvals:'deny' refusing multiple distinct actions -> group mode, notable = true.
+    const refused = [
+      appr({ kind: 'command', detail: 'rm -rf dist', status: 'denied', note: 'Refused automatically' }),
+      appr({ kind: 'command', detail: 'git push', status: 'denied', note: 'Refused automatically' }),
+    ];
+    expect(dedupeApprovals(refused)).toHaveLength(2);
+    expect(summarizeApprovals(refused)).toMatchObject({ total: 2, allowed: 0, denied: 2 });
+    expect(approvalNeedsAttention(refused)).toBe(true);
+
+    // 6. Mixed outcomes (Approve for me + user decline + CLI withdraw) -> preserves counts and flags attention.
+    const mixed = [
+      appr({ kind: 'command', detail: 'npm test', review: { status: 'approved', reason: 'Safe.' } }),
+      appr({ kind: 'other', detail: '{"app":"Pages"}', always: true, auto: true }),
+      appr({ kind: 'command', detail: 'npm publish', status: 'denied', note: 'Not yet' }),
+      appr({ kind: 'command', detail: 'ls', status: 'withdrawn' }),
+    ];
+    expect(summarizeApprovals(mixed)).toEqual({
+      total: 4,
+      allowed: 2,
+      manual: 0,
+      auto: 1,
+      review: 1,
+      denied: 1,
+      withdrawn: 1,
+      expired: 0,
+    });
+    expect(approvalNeedsAttention(mixed)).toBe(true);
+    expect(approvalDisplayMode(0)).toBe('empty');
   });
 });

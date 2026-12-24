@@ -2384,6 +2384,20 @@ export const zhTW = {
     pageTitle: (n: number) => `(${n}) 等你回覆 · Harness Relay`,
     withNote: (note: string) => `：${note}`,
     moreLines: (n: number) => `還有 ${n} 行`,
+    times: (n: number) => `重複 ${n} 次`,
+    group: {
+      allowed: (n: number) => `已允許 ${n} 項動作`,
+      allowedAuto: (n: number) => `已自動允許 ${n} 項動作`,
+      reviewApproved: (n: number) => `首席成員已替你核准 ${n} 項動作`,
+      denied: (n: number) => `已拒絕 ${n} 項動作`,
+      withdrawn: (n: number) => `已撤回 ${n} 項動作`,
+      expired: (n: number) => `${n} 項動作沒有回覆`,
+      autoCount: (n: number) => `自動允許 ${n}`,
+      reviewCount: (n: number) => `首席成員核准 ${n}`,
+      deniedCount: (n: number) => `已拒絕 ${n} 項`,
+      withdrawnCount: (n: number) => `已撤回 ${n} 項`,
+      expiredCount: (n: number) => `沒有回覆 ${n} 項`,
+    },
     /**
      * The line above a command the agent said nothing of (its CLI gave no description, `explainCommand()`):
      * what it does, in plain words. `more`: it does more than the actions said.
