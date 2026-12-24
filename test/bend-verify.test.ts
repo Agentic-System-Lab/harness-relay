@@ -277,8 +277,13 @@ import { launchArgs } from '../src/server/browser/session';
 import { buildSideFollowUpPrompt } from '../src/server/prompt';
 import { generatedMediaAllowed, persistGeneratedMedia } from '../src/server/generatedMedia';
 import { isGatewayToolName, isReadOnlyMediaTool, shouldEmitToolMedia } from '../src/server/agents/media';
-import { avatarSpeciesFor, memberAvatarShown, memberProfileClickable, modalAnimationActive, resolveAvatarOutfit } from '../src/shared/avatar';
-import { readConfig } from '../src/server/config';
+import {
+  avatarSpeciesFor,
+  memberAvatarShown,
+  memberProfileClickable,
+  modalAnimationActive,
+  resolveAvatarOutfit,
+} from '../src/shared/avatar';
 import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
 import { importChatFiles, projectReadDirs } from '../src/server/projectFolders';
@@ -8403,13 +8408,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(out).not.toBe('lead');
       }
       const tsClass =
-        out === 'lead'
-          ? 'OutfitLead'
-          : out === 'default'
-            ? 'OutfitDefault'
-            : tc.expectedOutfit
-              ? 'OutfitMatched'
-              : 'OutfitRoleFallback';
+        out === 'lead' ? 'OutfitLead' : out === 'default' ? 'OutfitDefault' : tc.expectedOutfit ? 'OutfitMatched' : 'OutfitRoleFallback';
       expect(tsClass).toBe(bendClass);
     }
   });

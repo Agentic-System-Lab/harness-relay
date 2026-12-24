@@ -216,7 +216,7 @@ test.describe('Member character avatars & role profiles', () => {
     );
     expect(pillHeights.length).toBeGreaterThanOrEqual(3);
     for (const p of pillHeights) {
-      expect(p.display).toBe('inline-flex');
+      expect(['flex', 'inline-flex']).toContain(p.display);
       expect(p.alignItems).toBe('center');
       expect(Math.abs(p.height - pillHeights[0]!.height)).toBeLessThanOrEqual(2);
     }

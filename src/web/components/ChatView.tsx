@@ -113,7 +113,7 @@ import {
   type ScheduleDraft,
 } from '../schedule';
 import { providerColor, leadLabel, modelSummary } from '../util';
-import { MemberIdentity } from './MemberAvatar';
+import { MemberAvatar, MemberIdentity, useMemberAvatars, useOpenMemberProfile } from './MemberAvatar';
 import { DiffView } from './ChangesCard';
 import { Composer } from './Composer';
 import { Deferred, lazyPart } from './Deferred';
