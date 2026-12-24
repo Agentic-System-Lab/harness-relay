@@ -45,6 +45,7 @@ a.group-board {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .task-dialog-label-row {
@@ -181,7 +182,9 @@ a.group-board {
 
 .project-progress {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
   width: min(100%, 36rem);
   margin-top: 4px;
 }
@@ -234,7 +237,9 @@ a.group-board {
 /* Automations saved on the project's tasks: summary, cadence and direct jump to each task. */
 .project-automations {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
   width: 100%;
   margin-top: 8px;
 }
@@ -409,7 +414,9 @@ a.group-board {
 
 .project-pending {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
 }
 
 .project-pending-head,
@@ -428,7 +435,9 @@ a.group-board {
 
 .project-pending ol {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -436,6 +445,7 @@ a.group-board {
 
 .project-pending li {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   min-width: 0;
   border-inline-start: 3px solid var(--warn);
@@ -518,6 +528,7 @@ a.group-board {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
 
 .task-section-head h2 {
@@ -1021,6 +1032,8 @@ a.task-new-chat:hover {
 
 .task-card-meta {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   font-size: 11px;
   line-height: 1.5;
   color: var(--muted);
@@ -1113,6 +1126,7 @@ a.task-new-chat:hover {
 
 .task-card-actions label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   flex: 1 1 7rem;
   min-width: 0;
@@ -1152,6 +1166,7 @@ a.task-new-chat:hover {
   flex: 1 1 144px;
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   color: var(--muted);
 }
@@ -1754,6 +1769,7 @@ a.task-badge span {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
@@ -1809,6 +1825,10 @@ a.task-badge span {
   font-weight: 600;
 }
 
+.task-plan-message {
+  min-width: 0;
+}
+
 .task-plan-message summary {
   cursor: pointer;
   color: var(--muted);
@@ -1847,12 +1867,14 @@ a.task-badge span {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
 }
 
 .task-plan-field {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 /* Named as the dependency picker below them is. */
@@ -2016,6 +2038,8 @@ a.task-badge span {
 
   .project-dates > div {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
     align-content: start;
     gap: 2px;
   }
@@ -2180,7 +2204,9 @@ a.task-badge span {
 
 .project-adjustments {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
   padding: 12px 0;
   border-block: 1px solid var(--border);
   overflow-wrap: anywhere;
@@ -2245,10 +2271,12 @@ a.task-badge span {
 .project-adjustment-list {
   list-style: none;
   padding: 0;
+  min-width: 0;
   border-block: 1px solid var(--border);
 }
 
 .project-adjustment-list > li {
+  min-width: 0;
   padding-block: 10px;
 }
 
@@ -2260,6 +2288,7 @@ a.task-badge span {
   display: flex;
   align-items: flex-start;
   gap: 8px;
+  min-width: 0;
 }
 
 .project-adjustment-head .project-adjustment-pick {
@@ -2278,6 +2307,11 @@ a.task-badge span {
   align-items: baseline;
   gap: 10px;
   cursor: pointer;
+}
+
+.project-adjustment-pick > span {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .project-adjustment-pick input {
@@ -2305,7 +2339,9 @@ a.task-badge span {
 .project-adjustment-detail {
   margin: 4px 0 0 26px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+  min-width: 0;
   font-size: 13px;
   line-height: 1.5;
   white-space: pre-wrap;

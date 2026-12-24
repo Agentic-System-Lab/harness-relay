@@ -4634,6 +4634,7 @@ a.branch-source:focus-visible .inline-link-icon {
 /* Markdown */
 
 .markdown {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
@@ -16164,6 +16165,7 @@ mark.side-follow-up-mark:focus-visible {
 }
 .skill-preview-wrap {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
 }
@@ -16509,6 +16511,7 @@ mark.side-follow-up-mark:focus-visible {
   background: var(--surface, var(--bg-soft));
   line-height: 1.65;
   min-width: 0;
+  max-width: 100%;
   overflow-wrap: anywhere;
 }
 .project-brief-preview-tall {
@@ -16544,6 +16547,7 @@ mark.side-follow-up-mark:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 .project-brief-toolbar {
   display: flex;
