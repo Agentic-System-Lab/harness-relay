@@ -26,6 +26,7 @@ describe('client routes', () => {
     // A route this version does not know opens the home page.
     expect(routeFromHash('#/nope')).toEqual({ page: 'home' });
     expect(routeFromHash('#/c/abc')).toEqual({ page: 'chat', id: 'abc' });
+    expect(routeFromHash('#/c/abc/brief')).toEqual({ page: 'chat', id: 'abc', brief: true });
     expect(routeFromHash('#/c/abc/msg-1')).toEqual({ page: 'chat', id: 'abc', messageId: 'msg-1' });
     expect(routeFromHash('#/c/abc/msg%201')).toEqual({ page: 'chat', id: 'abc', messageId: 'msg 1' });
     expect(routeFromHash('#/c/abc/%E0%A4%A')).toEqual({ page: 'chat', id: 'abc' });
@@ -78,6 +79,7 @@ describe('client routes', () => {
       '#/schedule',
       '#/new-project',
       '#/c/abc',
+      '#/c/abc/brief',
       '#/c/abc/msg-1',
       '#/task/g1',
       '#/task/g1/adjustments',

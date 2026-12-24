@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { devices, type Locator, type Page } from '@playwright/test';
-import { PROVIDERS, SCHEDULE_KINDS } from '../../src/shared/types';
+import { PROVIDERS, SCHEDULE_KINDS, type Conversation, type ConversationGroup } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
 import { zhTW } from '../../src/web/locales/zh-TW';
 import { expect, test } from '../fixtures';
@@ -822,6 +822,27 @@ test.describe('on a phone', () => {
     // Its long line wraps inside the box.
     expect(await full.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     expect(await sideways()).toBeLessThanOrEqual(1);
+  });
+
+  test('grouped resolved approvals have a 44px touch target and never overflow at 320px', async ({ page, relay }) => {
+    await page.setViewportSize({ width: 320, height: viewport.height });
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'read-only' });
+    await composer(page).fill('Run four times e2e:approve=repeat');
+    await page.getByRole('button', { name: 'Send' }).tap();
+    await page
+      .getByRole('region', { name: '@Claude wants to run a command' })
+      .getByRole('button', { name: /^Always allow/ })
+      .tap();
+    const reply = await finishedReply(page, 'Claude');
+    const group = reply.locator('.approval-group');
+    const summary = group.locator('> summary');
+    await expect(summary).toBeVisible();
+    const box = await summary.boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    await summary.tap();
+    await expect(group.locator('> ul > li')).toHaveCount(2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
   });
 
   test.describe("a member that ran out of its plan's usage", () => {
@@ -1798,8 +1819,8 @@ test.describe('on a phone', () => {
         await page.route('**/api/computer', (route) =>
           route.fulfill({
             json: {
-              cua: { version: '0.33.7', own: true, path: '/x/cua' },
-              installs: '0.33.7',
+              cua: { version: '0.34.10', own: true, path: '/x/cua' },
+              installs: '0.34.10',
               image: { downloadedAt: Date.now() },
               computers: [
                 { name: 'a', folder: '/home/someone/chats', chats: ['c1'], status: 'off' },
@@ -2770,6 +2791,161 @@ test.describe('on a phone', () => {
         }
         await summary.tap();
         await expect(data).toBeHidden();
+      }
+    }
+  });
+
+  test('project adjustments with long titles, paths, tables, and code blocks fit on phone and tablet without horizontal overflow', async ({
+    page,
+    relay,
+  }) => {
+    const conv = await relay.api<{ id: string }>('/api/conversations', {
+      body: { title: '三平台唯讀海巡與語氣建模', agents: [{ name: 'Claude', provider: 'claude' }] },
+    });
+    const group = await relay.api<{ id: string }>('/api/groups', {
+      body: { name: 'X-threads-LinkedIn-posts-reply-drafts' },
+    });
+    const base = `/api/groups/${group.id}/task`;
+    const richBrief = [
+      '# 專案需求規格書：X-threads-LinkedIn-posts-reply-drafts',
+      '',
+      '- **專案目錄**：`/home/cyyeh/X-threads-LinkedIn-posts-reply-drafts`',
+      '- **推廣目標產品**：Harness Relay（官網 `https://harnessrelay.app` / GitHub `Agentic-System-Lab/harness-relay`）',
+      '',
+      '| 模組 | 存放路徑 | 權限 | 說明 |',
+      '| --- | --- | --- | --- |',
+      '| Playwright persistent profile | `$XTL_HOME/profiles/chromium-persistent` | `0700` | 維持跨重開機登入態，嚴禁應用程式匯出 Cookie |',
+      '',
+      '```bash',
+      'XTL_HOME=/home/cyyeh/.local/state/x-threads-linkedin-posts-reply-drafts npm run crawl -- --platforms=x,threads,linkedin --mode=readonly',
+      '```',
+    ].join('\n');
+
+    await relay.api(base, {
+      method: 'PUT',
+      body: {
+        task: true,
+        goal: '建立一套跑在本機 Linux 的唯讀海巡與回覆草稿系統。',
+        brief: richBrief,
+        skipAdjustmentReview: true,
+      },
+    });
+    await relay.api(`/api/conversations/${conv.id}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+    await relay.api(`/api/conversations/${conv.id}/task-purpose`, { method: 'PUT', body: { purpose: '三平台唯讀海巡與語氣建模' } });
+    await relay.api(`${base}/cards`, { body: { title: '建立 persistent profile', status: 'done' } });
+
+    await relay.api(`${base}/adjustments`, {
+      body: { version: null, request: '對齊規格與實作 e2e:adjustments=scope' },
+    });
+    await expect
+      .poll(async () => (await relay.api<{ adjustmentPlan?: { state: string } }>(base)).adjustmentPlan?.state, { timeout: 15_000 })
+      .toBe('proposed');
+    const board = await relay.api<{ adjustmentPlan?: { version: string; items?: { id: string; kind: string }[] } }>(base);
+    const briefItem = board.adjustmentPlan!.items!.find((i) => i.kind === 'brief')!;
+    await relay.api(`${base}/adjustments/${briefItem.id}`, {
+      method: 'PUT',
+      body: { version: board.adjustmentPlan!.version, brief: richBrief },
+    });
+
+    for (const lang of ['zh-TW', 'en'] as const) {
+      const t = lang === 'en' ? en : zhTW;
+      const k = t.taskGroup.adjustments;
+      await page.goto(`${relay.base}/#/task/${group.id}/adjustments`);
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.reload();
+      const review = page.getByRole('region', { name: k.title });
+      await expect(review).toBeVisible();
+      await expect(review.getByRole('region', { name: k.brief }).locator('table')).toBeVisible();
+
+      for (const width of [320, 390, 412, 768, 1024]) {
+        await page.setViewportSize({ width, height: 844 });
+        const check = await page.evaluate(() => {
+          const vw = window.innerWidth;
+          const bad: string[] = [];
+          if (document.documentElement.scrollWidth > vw + 1) bad.push(`doc sw=${document.documentElement.scrollWidth} vw=${vw}`);
+          for (const sel of [
+            '.task-page',
+            '.task-board',
+            '.task-section',
+            '.project-adjustments',
+            '.project-adjustment-list',
+            '.project-adjustment-head',
+            '.project-adjustment-detail',
+            '.project-adjustment-detail details[open] .project-brief-preview',
+          ]) {
+            for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+              const r = el.getBoundingClientRect();
+              if (r.left < -1 || r.right > vw + 1) bad.push(`${sel} rect=[${Math.round(r.left)},${Math.round(r.right)}] vw=${vw}`);
+              if (el.scrollWidth > el.clientWidth + 1) bad.push(`${sel} sw=${el.scrollWidth} cw=${el.clientWidth}`);
+            }
+          }
+          for (const btn of document.querySelectorAll<HTMLElement>('.project-adjustment-tools button')) {
+            const r = btn.getBoundingClientRect();
+            if (r.right > vw + 1) bad.push(`pencil right=${Math.round(r.right)} vw=${vw}`);
+            if (r.width < 44 || r.height < 44) bad.push(`pencil size=${Math.round(r.width)}x${Math.round(r.height)}`);
+          }
+          return bad;
+        });
+        expect(check, `${lang} ${width}px`).toEqual([]);
+      }
+    }
+  });
+
+  test('hierarchical project progress stays cleanly contained across phone and tablet touch widths in both languages', async ({
+    page,
+    relay,
+  }) => {
+    const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Mobile Progress' } });
+    await relay.api(`/api/groups/${group.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Deliver v2 across backend, frontend, and QA', review: 'manual', skipAdjustmentReview: true },
+    });
+    const makeTask = async (title: string) =>
+      (
+        await relay.api<Conversation>('/api/conversations', {
+          body: {
+            title,
+            groupId: group.id,
+            agents: [{ id: 'm1', name: 'Claude', provider: 'claude', role: 'You are Claude.' }],
+            settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: relay.workDir },
+          },
+        })
+      ).id;
+    const t1 = await makeTask('Backend API');
+    const t2 = await makeTask('Frontend UI');
+    await makeTask('End-to-end QA');
+    await relay.api(`/api/groups/${group.id}/task/cards`, { body: { title: 'Schema migration', status: 'done', threadId: t1 } });
+    await relay.api(`/api/groups/${group.id}/task/cards`, { body: { title: 'API contract', status: 'doing', threadId: t2 } });
+
+    for (const lang of ['zh-TW', 'en'] as const) {
+      await page.goto(`${relay.base}/#/task/${group.id}`);
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.reload();
+      const region = page.getByRole('region', { name: lang === 'en' ? 'Project progress' : '專案進度' });
+      await expect(region).toBeVisible();
+      await expect(region).not.toContainText('100%');
+      for (const width of [320, 390, 412, 768, 1024]) {
+        await page.setViewportSize({ width, height: 844 });
+        const bad = await page.evaluate(() => {
+          const vw = window.innerWidth;
+          const issues: string[] = [];
+          if (document.documentElement.scrollWidth > vw + 1) issues.push(`doc=${document.documentElement.scrollWidth}/${vw}`);
+          for (const sel of [
+            '.task-page',
+            '.project-progress',
+            '.project-progress-head',
+            '.project-progress-bar',
+            '.project-card-summary',
+          ]) {
+            for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+              const r = el.getBoundingClientRect();
+              if (r.left < -1 || r.right > vw + 1) issues.push(`${sel} right=${Math.round(r.right)}/${vw}`);
+              if (el.scrollWidth > el.clientWidth + 1) issues.push(`${sel} sw=${el.scrollWidth}/${el.clientWidth}`);
+            }
+          }
+          return issues;
+        });
+        expect(bad, `${lang} ${width}px`).toEqual([]);
       }
     }
   });

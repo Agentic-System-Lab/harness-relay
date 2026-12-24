@@ -22,7 +22,7 @@ export type Route =
   | { page: 'new'; group?: string }
   | { page: 'schedule' }
   | { page: 'newProject' }
-  | { page: 'chat'; id: string; messageId?: string }
+  | { page: 'chat'; id: string; messageId?: string; brief?: true }
   | { page: 'task'; id: string; section?: ProjectSection; adjustments?: true }
   | { page: 'settings'; section?: SettingsSection; item?: SettingsItem; template?: string };
 
@@ -130,10 +130,11 @@ export function routeFromHash(hash: string): Route {
     const slash = rest.indexOf('/');
     if (slash < 0) return rest ? { page: 'chat', id: rest } : { page: 'home' };
     const id = rest.slice(0, slash);
-    const msg = rest.slice(slash + 1);
+    const tail = rest.slice(slash + 1);
     if (!id) return { page: 'home' };
+    if (tail === 'brief') return { page: 'chat', id, brief: true };
     try {
-      return msg ? { page: 'chat', id, messageId: decodeURIComponent(msg) } : { page: 'chat', id };
+      return tail ? { page: 'chat', id, messageId: decodeURIComponent(tail) } : { page: 'chat', id };
     } catch {
       return { page: 'chat', id };
     }
@@ -181,7 +182,10 @@ export function routeFromHash(hash: string): Route {
 }
 
 export function hashFor(r: Route): string {
-  if (r.page === 'chat') return r.messageId ? `#/c/${r.id}/${encodeURIComponent(r.messageId)}` : `#/c/${r.id}`;
+  if (r.page === 'chat') {
+    if (r.brief) return `#/c/${r.id}/brief`;
+    return r.messageId ? `#/c/${r.id}/${encodeURIComponent(r.messageId)}` : `#/c/${r.id}`;
+  }
   if (r.page === 'task') return `#/task/${encodeURIComponent(r.id)}${r.adjustments ? '/adjustments' : r.section ? `/${r.section}` : ''}`;
   if (r.page === 'settings') {
     if (r.template) return `#/template/${r.template}`;

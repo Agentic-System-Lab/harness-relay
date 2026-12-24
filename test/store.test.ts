@@ -50,8 +50,10 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 89 takes away: its table and column, which cannot be added twice. */
-const UNDO_SCHEMA_89 = 'DROP TABLE published_templates; ALTER TABLE presets DROP COLUMN source;';
+/** What a rewind to before schema 90 takes away: its table and column, which cannot be added twice. */
+const UNDO_SCHEMA_90 = 'DROP TABLE published_templates; ALTER TABLE presets DROP COLUMN source;';
+/** What a rewind to before schema 89 takes away: its table and index, and what came after (90). */
+const UNDO_SCHEMA_89 = `${UNDO_SCHEMA_90} DROP INDEX IF EXISTS project_brief_syntheses_by_group; DROP TABLE IF EXISTS project_brief_syntheses;`;
 /** What a rewind to before schema 88 takes away: its table, and what came after (89). */
 const UNDO_SCHEMA_88 = `${UNDO_SCHEMA_89} DROP TABLE IF EXISTS custom_acp_harnesses;`;
 /** What a rewind to before schema 87 takes away: its columns, and what came after (88). */
@@ -89,7 +91,7 @@ const UNDO_FROM_SCHEMA_70 = `${UNDO_SINCE_SCHEMA_72} DROP TABLE task_openings; D
 
 /** Restore the project tables from schema 54 before replaying migrations against older databases. */
 function restoreProjectSchema54(keepGallery = false): void {
-  db.exec(keepGallery ? UNDO_FROM_SCHEMA_70.replace(UNDO_SCHEMA_89, '') : UNDO_FROM_SCHEMA_70);
+  db.exec(keepGallery ? UNDO_FROM_SCHEMA_70.replace(UNDO_SCHEMA_90, '') : UNDO_FROM_SCHEMA_70);
   const triggers = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'task_updated_*'").all();
   for (const { name } of triggers) db.exec(`DROP TRIGGER "${String(name).replace(/"/g, '""')}"`);
   db.exec(`DROP TRIGGER project_goal_review;
@@ -1554,7 +1556,7 @@ describe('Store (SQLite)', () => {
     expect(migrated.messages[0]!.changes).toEqual(turn.changes);
   });
 
-  it.each(['main-38', 'gallery-38', 'gallery-39', 'gallery-80'] as const)(
+  it.each(['main-38', 'gallery-38', 'gallery-39', 'gallery-80', 'gallery-89'] as const)(
     'upgrades a %s database to the latest schema, keeping gallery templates and adding main-branch tables',
     (kind) => {
       const store = new Store(db);
@@ -1581,8 +1583,13 @@ describe('Store (SQLite)', () => {
       }
       transaction(db, () => {
         if (kind === 'gallery-80') {
-          db.exec(UNDO_SCHEMA_80.replace(UNDO_SCHEMA_89, ''));
+          db.exec(UNDO_SCHEMA_80.replace(UNDO_SCHEMA_90, ''));
           db.exec('PRAGMA user_version = 80');
+          return;
+        }
+        if (kind === 'gallery-89') {
+          db.exec(UNDO_SCHEMA_89.replace(UNDO_SCHEMA_90, ''));
+          db.exec('PRAGMA user_version = 89');
           return;
         }
         restoreProjectSchema54(kind !== 'main-38');
@@ -1607,6 +1614,7 @@ describe('Store (SQLite)', () => {
       reopen();
       expect(db.prepare('PRAGMA user_version').get()).toEqual({ user_version: latestVersion });
       expect(db.prepare('SELECT data FROM schedule_attachments').all()).toEqual([]);
+      expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_brief_syntheses'").get()).toBeDefined();
       expect(db.prepare('SELECT edit_key FROM published_templates').all()).toHaveLength(kind === 'main-38' ? 0 : 1);
       if (kind !== 'main-38') {
         expect(new Store(db).listPresets().find((p) => p.id === 'user-kept')).toMatchObject({
@@ -5031,4 +5039,37 @@ describe('Store schedules', () => {
       expect(reopenedAgain.prepare('SELECT id, title FROM proactive_items').all()).toEqual([{ id: 'pi-1', title: 'Keep me' }]);
     },
   );
+
+  it('migrates schema 88 to 89 and creates project_brief_syntheses with persistence across restarts', () => {
+    const store = new Store(db);
+    store.createGroup({ id: 'g89', name: 'Proj 89' });
+    store.setTaskGroup('g89', true, 'Goal');
+    const conv = sampleConversation();
+    store.create(conv);
+    store.moveToGroup(conv.id, 'g89');
+
+    db.exec(`${UNDO_SCHEMA_89} PRAGMA user_version = 88;`);
+    expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_brief_syntheses'").get()).toBeUndefined();
+
+    const reopened = reopen();
+    expect(Number((reopened.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBeGreaterThanOrEqual(89);
+    expect(reopened.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_brief_syntheses'").get()).toBeDefined();
+
+    const migrated = new Store(reopened);
+    migrated.setBriefSynthesis(conv.id, {
+      version: 'v-89',
+      groupId: 'g89',
+      conversationId: conv.id,
+      state: 'ready',
+      draft: { goal: 'Refined goal', brief: '# Spec', summary: 'Ready' },
+      at: 1234,
+    });
+    const again = new Store(reopen());
+    expect(again.briefSynthesis(conv.id)).toMatchObject({
+      version: 'v-89',
+      groupId: 'g89',
+      state: 'ready',
+      draft: { goal: 'Refined goal', brief: '# Spec', summary: 'Ready' },
+    });
+  });
 });

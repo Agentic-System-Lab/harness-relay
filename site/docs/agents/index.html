@@ -246,6 +246,7 @@
         <p class="doc-toc-title">On this page</p>
         <ol>
           <li><a href="#settings">Members in Settings</a></li>
+          <li><a href="#character-avatars">Member characters &amp; role outfits</a></li>
           <li><a href="#sign-in">Sign in to a member</a></li>
           <li>
             <details>
@@ -340,6 +341,21 @@
           <p>
             A member whose program is not on this computer is not listed there. Click a member to open its card, or
             <b>＋ Add a member</b> for the others.
+          </p>
+        </section>
+
+        <section id="character-avatars" aria-labelledby="character-avatars-title">
+          <h2 id="character-avatars-title">Member characters &amp; role outfits</h2>
+          <p>
+            Every member CLI has its own original illustrated cartoon character in its brand colour. In each conversation,
+            Harness Relay dresses the character with a fitted outfit and pose matched to that member’s current role name and
+            identity description (architect, builder, reviewer, security, designer, researcher, writer, or lead). Built-in
+            team templates and Auto Team also name roles in the language of the UI.
+          </p>
+          <p>
+            Click any member’s avatar or role name in a chat to open its character profile dialog with an animated portrait
+            and its full role description. This is on by default; turn off <b>Show member character avatars &amp; role outfits</b>
+            at the top of <b>Settings → Members → Available members</b> to switch back to plain letter circles.
           </p>
         </section>
 
@@ -596,6 +612,9 @@
               tests call OpenAI, pass it on under <b>Environment variables</b> in that member's card in <b>Settings → Members</b>, which
               lists the keys it is not given (shared across all accounts of that member CLI). Members whose CLI supports a turn or session cap (such as Claude Code's <b>Cost limit per
               turn (US$)</b>) can also set a per-account default limit directly in their card; it applies whenever a team member leaves its own limit blank, is overridden by an explicit limit in <b>Team settings</b>, and for Claude Code is further tightened by any active conversation, project or automation USD <b>Soft budget limit</b>.
+            </p>
+            <p>
+              <b>Telemetry is disabled by default</b> for every official coding agent, custom ACP harness, and third-party tool or browser Harness Relay starts (using each CLI's supported opt-out flags, per-run settings, and standard variables such as <code>DO_NOT_TRACK=1</code> and <code>OTEL_SDK_DISABLED=true</code>). Start Harness Relay with <code>RELAY_TELEMETRY=on</code> to leave telemetry to each tool's own defaults.
             </p>
           </section>
 

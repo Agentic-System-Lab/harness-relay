@@ -637,3 +637,143 @@ test('adjusts project goal and requirements brief alongside tasks, supports inli
   expect(after.threads.some((th) => th.title === 'Verify decision owners')).toBe(true);
   expect(after.cards[0]?.status).toBe('doing');
 });
+
+test('project adjustments with long names, paths, tables, and code blocks never overflow across 320px to 1280px', async ({
+  page,
+  relay,
+}) => {
+  const thread = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Write the summary');
+  const projectName = 'X-threads-LinkedIn-posts-reply-drafts';
+  const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: projectName } });
+  const base = `/api/groups/${group.id}/task`;
+  const richBrief = [
+    `# Requirements Brief: ${projectName}`,
+    '',
+    '## 1. Environment & Paths',
+    '- Project directory: `/home/example/workspace/X-threads-LinkedIn-posts-reply-drafts/subpath/very_long_directory_name_without_spaces`',
+    '- Docs URL: `https://harnessrelay.app/docs/projects/extremely-long-path-segment-that-must-wrap-cleanly`',
+    '',
+    '## 2. Persistence Matrix',
+    '| Module | Storage Path | Permissions | Notes |',
+    '| --- | --- | --- | --- |',
+    '| Persistent profile | `$XTL_HOME/profiles/chromium-persistent-session-profile` | `0700` | Must persist across restarts without exporting cookies |',
+    '| Tone cache | `/home/example/X-threads-LinkedIn-posts-reply-drafts/data/tone-model.json` | `0600` | Stores only public summaries and tone statistics |',
+    '',
+    '```bash',
+    'XTL_HOME=/home/example/.local/state/x-threads-linkedin-posts-reply-drafts npm run crawl -- --platforms=x,threads,linkedin --mode=readonly',
+    '```',
+  ].join('\n');
+
+  await relay.api(base, {
+    method: 'PUT',
+    body: {
+      task: true,
+      goal: 'Publish the weekly summary with local-only persistence.',
+      brief: richBrief,
+      skipAdjustmentReview: true,
+    },
+  });
+  await relay.api(`/api/conversations/${thread}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+  await relay.api(`/api/conversations/${thread}/task-purpose`, { method: 'PUT', body: { purpose: 'Draft weekly summary.' } });
+  await relay.api(`${base}/cards`, { body: { title: 'Collect the notes', status: 'done' } });
+
+  await relay.api(`${base}/adjustments`, {
+    body: { version: null, request: 'Align brief and tasks. e2e:adjustments=scope' },
+  });
+  await expect.poll(async () => (await relay.api<TaskBoard>(base)).adjustmentPlan?.state, { timeout: 15_000 }).toBe('proposed');
+  const proposed = (await relay.api<TaskBoard>(base)).adjustmentPlan!;
+  const briefItem = proposed.items!.find((i) => i.kind === 'brief')!;
+  await relay.api(`${base}/adjustments/${briefItem.id}`, {
+    method: 'PUT',
+    body: { version: proposed.version, brief: richBrief },
+  });
+
+  await page.goto(`${relay.base}/#/task/${group.id}/adjustments`);
+  const review = page.getByRole('region', { name: k.title });
+  await expect(review).toBeVisible();
+  const proposedBrief = review.getByRole('region', { name: k.brief });
+  await expect(proposedBrief.locator('table')).toBeVisible();
+  await expect(proposedBrief.locator('pre')).toBeVisible();
+
+  // Also expand the previous brief so both previews are measured simultaneously.
+  await review.getByText(k.previousBrief, { exact: true }).click();
+  await expect(review.getByRole('region', { name: k.previousBrief }).locator('table')).toBeVisible();
+
+  async function assertContained(label: string) {
+    const check = await page.evaluate(() => {
+      const vw = window.innerWidth;
+      const bad: string[] = [];
+      if (document.documentElement.scrollWidth > vw + 1) bad.push(`documentElement sw=${document.documentElement.scrollWidth} vw=${vw}`);
+      const selectors = [
+        '.task-page',
+        '.task-board',
+        '.task-section',
+        '.project-adjustments',
+        '.project-adjustment-list',
+        '.project-adjustment-head',
+        '.project-adjustment-detail',
+        '.project-adjustment-detail details[open] .project-brief-preview',
+      ];
+      for (const sel of selectors) {
+        for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+          if (!el.offsetParent && el !== document.querySelector('.task-page')) continue;
+          const r = el.getBoundingClientRect();
+          if (r.left < -1 || r.right > vw + 1) bad.push(`${sel} rect=[${Math.round(r.left)},${Math.round(r.right)}] vw=${vw}`);
+          if (el.scrollWidth > el.clientWidth + 1) bad.push(`${sel} sw=${el.scrollWidth} cw=${el.clientWidth}`);
+        }
+      }
+      for (const btn of document.querySelectorAll<HTMLElement>('.project-adjustment-tools button')) {
+        const r = btn.getBoundingClientRect();
+        if (r.right > vw + 1) bad.push(`edit-btn right=${Math.round(r.right)} vw=${vw}`);
+      }
+      for (const preview of document.querySelectorAll<HTMLElement>('.project-brief-preview')) {
+        if (!preview.offsetParent) continue;
+        const pr = preview.getBoundingClientRect();
+        for (const inner of preview.querySelectorAll<HTMLElement>('table, pre')) {
+          const ir = inner.getBoundingClientRect();
+          if (ir.right > pr.right + 1) bad.push(`${inner.tagName} right=${Math.round(ir.right)} previewRight=${Math.round(pr.right)}`);
+        }
+      }
+      return bad;
+    });
+    expect(check, label).toEqual([]);
+  }
+
+  for (const width of [320, 390, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await assertContained(`proposed view at ${width}px`);
+  }
+
+  // Open the inline brief editor in Preview mode and check every viewport width as well.
+  await review.getByRole('button', { name: k.editBrief }).click();
+  const briefForm = review.getByRole('form', { name: k.editBrief });
+  await briefForm.getByRole('button', { name: en.taskGroup.discovery.briefPreview }).click();
+  await expect(briefForm.getByRole('region', { name: k.briefLabel }).locator('table')).toBeVisible();
+  for (const width of [320, 390, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await assertContained(`editor preview at ${width}px`);
+  }
+  await briefForm.getByRole('button', { name: en.common.cancel }).click();
+
+  // Open the Requirements brief viewer dialog from the project header and confirm no overflow at 320px and 1280px.
+  const briefChip = page.locator('.task-goal-files').getByRole('button', { name: en.taskGroup.discovery.briefViewAction });
+  await briefChip.click();
+  const viewer = page.getByRole('dialog');
+  await expect(viewer.locator('table')).toBeVisible();
+  for (const width of [320, 390, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const dialogBad = await viewer.evaluate((el) => {
+      const vw = window.innerWidth;
+      const r = el.getBoundingClientRect();
+      const preview = el.querySelector<HTMLElement>('.project-brief-preview');
+      const bad: string[] = [];
+      if (r.right > vw + 1 || r.left < -1) bad.push(`dialog rect=[${Math.round(r.left)},${Math.round(r.right)}] vw=${vw}`);
+      if (preview && (preview.scrollWidth > preview.clientWidth + 1 || preview.getBoundingClientRect().right > vw + 1)) {
+        bad.push(`viewer preview sw=${preview.scrollWidth} cw=${preview.clientWidth}`);
+      }
+      return bad;
+    });
+    expect(dialogBad, `brief viewer dialog at ${width}px`).toEqual([]);
+  }
+  await viewer.getByRole('button', { name: en.common.close }).first().click();
+});

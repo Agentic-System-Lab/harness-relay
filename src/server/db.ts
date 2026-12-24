@@ -1129,7 +1129,16 @@ const MIGRATIONS: string[] = [
   // 88: user-connected custom ACP-compatible harnesses (`custom_acp_harnesses`), persisted only after
   //     passing server-side automated ACP compatibility checks (`src/server/customAcpProbe.ts`).
   CUSTOM_ACP_HARNESSES_DDL,
-  // 89: shared templates. presets.source: where a template of the user's was loaded from (JSON: kind
+  // 89: background project requirements-brief synthesis state (`ProjectBriefSynthesis`), keyed per discovery chat
+  //     so synthesis continues after closing the dialog or leaving the screen and deep-linked notifications open
+  //     the persisted draft directly for user review.
+  `CREATE TABLE IF NOT EXISTS project_brief_syntheses (
+    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    group_id        TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    data            TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS project_brief_syntheses_by_group ON project_brief_syntheses(group_id);`,
+  // 90: shared templates. presets.source: where a template of the user's was loaded from (JSON: kind
   // 'gallery' or 'file', the gallery's id, author and page, when; NULL: made here).
   // published_templates: the user's templates sent to the template gallery from here: the gallery
   // (gallery_url) and the template's id there, the author name shown, and the key that lets this
@@ -1216,7 +1225,7 @@ function repairMissingCustomAcpTable(db: Database, version: number): number {
 function migrate(db: Database): void {
   const initial = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
   let current = repairMissingCustomAcpTable(db, repairEarlyMeetingsNumbering(db, repairEarlyNumbering(db, initial)));
-  // Earlier gallery builds applied migration 89 as version 28, 38, 39 or 80. Their gallery tables
+  // Earlier gallery builds applied migration 90 as version 28, 38, 39, 80 or 89. Their gallery tables
   // already hold user data. Apply only the main-branch migrations those builds missed.
   const hasPublishedTemplates = Boolean(
     db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'published_templates'").get(),
@@ -1226,13 +1235,14 @@ function migrate(db: Database): void {
     (current === 28 ||
       current === 38 ||
       current === 39 ||
-      (current === 80 && !db.prepare("SELECT 1 FROM pragma_table_info('conversation_groups') WHERE name = 'task_lead_review'").get()));
+      (current === 80 && !db.prepare("SELECT 1 FROM pragma_table_info('conversation_groups') WHERE name = 'task_lead_review'").get()) ||
+      (current === 89 && !db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_brief_syntheses'").get()));
   if (earlyGallery) {
     transaction(db, () => {
-      for (let v = current - 1; v < 88; v++) db.exec(MIGRATIONS[v]!);
-      db.exec('PRAGMA user_version = 89');
+      for (let v = current - 1; v < 89; v++) db.exec(MIGRATIONS[v]!);
+      db.exec('PRAGMA user_version = 90');
     });
-    current = 89;
+    current = 90;
   }
   for (let v = current; v < MIGRATIONS.length; v++) {
     transaction(db, () => {

@@ -150,8 +150,13 @@ describe('shareToGist', () => {
     } finally {
       vi.unstubAllEnvs();
     }
-    expect(ghEnv({ CODESPACES: 'true', GITHUB_TOKEN: 'ghu_x', PATH: '/bin' })).toEqual({ CODESPACES: 'true', PATH: '/bin' });
-    expect(ghEnv({ GITHUB_TOKEN: 'ghp_x' })).toEqual({ GITHUB_TOKEN: 'ghp_x' });
+    const telemetry = { DO_NOT_TRACK: '1', OTEL_SDK_DISABLED: 'true', GH_TELEMETRY: 'false' };
+    expect(ghEnv({ CODESPACES: 'true', GITHUB_TOKEN: 'ghu_x', PATH: '/bin' })).toEqual({
+      CODESPACES: 'true',
+      PATH: '/bin',
+      ...telemetry,
+    });
+    expect(ghEnv({ GITHUB_TOKEN: 'ghp_x' })).toEqual({ GITHUB_TOKEN: 'ghp_x', ...telemetry });
   });
 
   it('says how to install gh when it is missing, with a code the UI explains', async () => {

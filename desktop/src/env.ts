@@ -165,14 +165,32 @@ export function mergeWindowsEnv(base: NodeJS.ProcessEnv, current: WindowsEnv): N
   return env;
 }
 
+/** PowerShell telemetry opt-out env for Windows probes and UAC helpers (case-insensitive on Windows). */
+export function powershellTelemetryEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const relayTelemetry = Object.entries(env).find(([k]) => k.toLowerCase() === 'relay_telemetry')?.[1];
+  if (relayTelemetry?.trim().toLowerCase() === 'on') return { ...env };
+  const defaults: Record<string, string> = {
+    DO_NOT_TRACK: '1',
+    POWERSHELL_TELEMETRY_OPTOUT: '1',
+    DOTNET_CLI_TELEMETRY_OPTOUT: '1',
+  };
+  const drop = new Set(Object.keys(defaults).map((k) => k.toLowerCase()));
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (!drop.has(k.toLowerCase())) out[k] = v;
+  }
+  return { ...out, ...defaults };
+}
+
 /** Windows' current variables (`WINDOWS_ENV_SCRIPT`), or undefined when PowerShell could not tell. */
 export async function windowsEnv(env: NodeJS.ProcessEnv, timeoutMs = 15_000): Promise<WindowsEnv | undefined> {
   const root = env.SystemRoot ?? env.SYSTEMROOT ?? 'C:\\Windows';
+  const psEnv = powershellTelemetryEnv(env);
   try {
     const r = await capture(
       `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
       ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_ENV_SCRIPT],
-      env,
+      psEnv,
       {
         timeoutMs,
         maxCapture: 4 * 1024 * 1024,

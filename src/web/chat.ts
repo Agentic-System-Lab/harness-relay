@@ -411,6 +411,124 @@ export function enterSends(
 export type ToolPart = Extract<MessagePart, { type: 'tool' }>;
 export type ApprovalPart = Extract<MessagePart, { type: 'approval' }>;
 
+/** How a resolved approval part ended, across every file permission mode (read-only, edit, Approve for me, full). */
+export type ApprovalOutcome = 'allowed' | 'allowedAlways' | 'allowedAuto' | 'reviewApproved' | 'denied' | 'withdrawn' | 'expired';
+
+/** Effective status of an approval part: a pending request on a finished turn is expired. */
+export function effectiveApprovalStatus(part: ApprovalPart, live = true): ApprovalPart['status'] {
+  return part.status === 'pending' && !live ? 'expired' : part.status;
+}
+
+/** Whether an approval part still waits for a decision (the user or the lead member). Mirrors `approval_is_pending` in bend/focus.bend. */
+export function isApprovalPending(part: ApprovalPart, live = true): boolean {
+  return effectiveApprovalStatus(part, live) === 'pending';
+}
+
+/** Resolved outcome of an approval part, or `'pending'` while it still waits. Mirrors `approval_outcome_notable` in bend/focus.bend. */
+export function approvalOutcome(part: ApprovalPart, live = true): ApprovalOutcome | 'pending' {
+  const status = effectiveApprovalStatus(part, live);
+  if (status === 'pending') return 'pending';
+  if (status === 'allowed') {
+    if (part.auto) return 'allowedAuto';
+    if (part.review?.status === 'approved') return 'reviewApproved';
+    if (part.always) return 'allowedAlways';
+    return 'allowed';
+  }
+  return status;
+}
+
+/** Whether any resolved approval in `parts` was declined, withdrawn or expired (stayed notable in focus reading). */
+export function approvalNeedsAttention(parts: readonly ApprovalPart[], live = true): boolean {
+  return parts.some((p) => {
+    const o = approvalOutcome(p, live);
+    return o === 'denied' || o === 'withdrawn' || o === 'expired';
+  });
+}
+
+/** One deduplicated row in a resolved approvals group: identical action and outcome collapsed with `count`. */
+export interface GroupedApproval {
+  part: ApprovalPart;
+  outcome: ApprovalOutcome;
+  count: number;
+}
+
+/** Deduplication key for resolved approvals: every field shown on a resolved line. */
+function approvalDedupeKey(part: ApprovalPart, outcome: ApprovalOutcome): string {
+  const why = outcome === 'reviewApproved' && part.review?.reason ? part.review.reason : '';
+  return JSON.stringify([part.kind, part.kind === 'other' ? (part.tool ?? '') : '', part.detail ?? '', outcome, why, part.note ?? '']);
+}
+
+/** Deduplicate identical resolved approvals in a stretch, preserving first-appearance order. */
+export function dedupeApprovals(parts: readonly ApprovalPart[], live = true): GroupedApproval[] {
+  const out: GroupedApproval[] = [];
+  const byKey = new Map<string, GroupedApproval>();
+  for (const part of parts) {
+    const outcome = approvalOutcome(part, live);
+    if (outcome === 'pending') continue;
+    const key = approvalDedupeKey(part, outcome);
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.count++;
+    } else {
+      const entry: GroupedApproval = { part, outcome, count: 1 };
+      byKey.set(key, entry);
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
+/** Counts of resolved approvals in a stretch, broken down by permission/approval source and outcome. */
+export interface ApprovalSummary {
+  total: number;
+  allowed: number;
+  manual: number;
+  auto: number;
+  review: number;
+  denied: number;
+  withdrawn: number;
+  expired: number;
+}
+
+/** Count resolved approvals by outcome for the collapsed summary row. */
+export function summarizeApprovals(parts: readonly ApprovalPart[], live = true): ApprovalSummary {
+  const s: ApprovalSummary = { total: 0, allowed: 0, manual: 0, auto: 0, review: 0, denied: 0, withdrawn: 0, expired: 0 };
+  for (const part of parts) {
+    const outcome = approvalOutcome(part, live);
+    if (outcome === 'pending') continue;
+    s.total++;
+    if (outcome === 'allowed' || outcome === 'allowedAlways') {
+      s.allowed++;
+      s.manual++;
+    } else if (outcome === 'allowedAuto') {
+      s.allowed++;
+      s.auto++;
+    } else if (outcome === 'reviewApproved') {
+      s.allowed++;
+      s.review++;
+    } else if (outcome === 'denied') {
+      s.denied++;
+    } else if (outcome === 'withdrawn') {
+      s.withdrawn++;
+    } else {
+      s.expired++;
+    }
+  }
+  return s;
+}
+
+/**
+ * How a resolved approvals stretch renders: none when empty, a single inline line (with `×N` when
+ * repeated) when every resolved approval deduplicates to one entry, or a collapsible summary row when
+ * two or more distinct entries occurred. Mirrors `approval_display_mode` in bend/focus.bend.
+ */
+export type ApprovalDisplayMode = 'empty' | 'inline' | 'group';
+
+export function approvalDisplayMode(uniqueEntries: number): ApprovalDisplayMode {
+  if (uniqueEntries <= 0) return 'empty';
+  return uniqueEntries === 1 ? 'inline' : 'group';
+}
+
 /**
  * One step of an agent's work between its words: a tool call, or a stretch of its reasoning. A call
  * that started a subagent holds the subagent's own calls (`steps`: those whose `parentId` is its id),
@@ -421,13 +539,18 @@ export type ToolItem = { kind: 'tool'; part: ToolPart; key: number; steps?: Acti
 
 /**
  * How an agent's message is drawn, in order. Tool calls and thinking that follow each other, with no reply
- * text between them, make one `activity` block: a single row that opens to show every step.
+ * text between them, make one `activity` block: a single row that opens to show every step. Resolved
+ * approvals in the same stretch coalesce into one `approvals` block without splitting `activity`, while a
+ * pending approval stays its own interactive `approval` card.
  */
 export type Segment =
   | { kind: 'text'; text: string; key: number }
   | { kind: 'activity'; items: ActivityItem[]; key: number; last: boolean }
   | { kind: 'todo'; entries: PlanEntry[]; key: number }
+  /** A pending approval card waiting on the user or being reviewed by the lead member. */
   | { kind: 'approval'; part: ApprovalPart; key: number }
+  /** One or more resolved approvals from the same work stretch, deduplicated and grouped. */
+  | { kind: 'approvals'; parts: ApprovalPart[]; key: number }
   | { kind: 'progress'; status: ProgressStatus; text: string; key: number }
   | { kind: 'outbox'; part: OutboxPart; key: number }
   /** The agent handed the chat's browser to the user (`browser_hand_over`). */
@@ -473,22 +596,40 @@ export function restoredText(current: string, restore: { text: string; once?: bo
 
 /**
  * A message's parts as segments. Blank text and thinking are left out, so they don't split a run of
- * activity. Keys are the index of the segment's first part, so a block keeps its key (and stays open or
- * closed) while more steps stream into it. `last` marks an activity block that ends the message.
+ * activity. Resolved approvals coalesce alongside activity in the same work stretch without splitting it,
+ * while pending approvals (`live` streaming) stay standalone interactive cards. Keys are the index of the
+ * segment's first part, so a block keeps its key (and stays open or closed) while more steps stream into
+ * it. `last` marks an activity block in the message's final work stretch.
  */
-export function segments(parts: MessagePart[]): Segment[] {
+export function segments(parts: MessagePart[], live = true): Segment[] {
   const out: Segment[] = [];
+  let runActivity: Extract<Segment, { kind: 'activity' }> | undefined;
+  let runApprovals: Extract<Segment, { kind: 'approvals' }> | undefined;
+  const pushOther = (seg: Segment) => {
+    runActivity = undefined;
+    runApprovals = undefined;
+    out.push(seg);
+  };
   const step = (item: ActivityItem) => {
-    const prev = out[out.length - 1];
-    if (prev?.kind === 'activity') prev.items.push(item);
-    else out.push({ kind: 'activity', items: [item], key: item.key, last: false });
+    if (runActivity) runActivity.items.push(item);
+    else {
+      runActivity = { kind: 'activity', items: [item], key: item.key, last: false };
+      out.push(runActivity);
+    }
+  };
+  const resolvedApproval = (part: ApprovalPart, key: number) => {
+    if (runApprovals) runApprovals.parts.push(part);
+    else {
+      runApprovals = { kind: 'approvals', parts: [part], key };
+      out.push(runApprovals);
+    }
   };
   /** Every call so far, by id: a subagent's call goes into the one that started it, wherever that is. */
   const calls = new Map<string, ToolItem>();
   parts.forEach((p, i) => {
     switch (p.type) {
       case 'text':
-        if (p.text.trim()) out.push({ kind: 'text', text: p.text, key: i });
+        if (p.text.trim()) pushOther({ kind: 'text', text: p.text, key: i });
         break;
       case 'thinking':
         if (p.text.trim()) step({ kind: 'thinking', text: p.text, key: i });
@@ -503,61 +644,61 @@ export function segments(parts: MessagePart[]): Segment[] {
         break;
       }
       case 'plan':
-        if (p.entries.length) out.push({ kind: 'todo', entries: p.entries, key: i });
+        if (p.entries.length) pushOther({ kind: 'todo', entries: p.entries, key: i });
         break;
       case 'approval':
-        out.push({ kind: 'approval', part: p, key: i });
+        if (isApprovalPending(p, live)) pushOther({ kind: 'approval', part: p, key: i });
+        else resolvedApproval(p, i);
         break;
       case 'progress':
-        out.push({ kind: 'progress', status: p.status, text: p.text, key: i });
+        pushOther({ kind: 'progress', status: p.status, text: p.text, key: i });
         break;
       case 'outbox':
-        out.push({ kind: 'outbox', part: p, key: i });
+        pushOther({ kind: 'outbox', part: p, key: i });
         break;
       case 'handover':
-        out.push({ kind: 'handover', part: p, key: i });
+        pushOther({ kind: 'handover', part: p, key: i });
         break;
       case 'memory':
-        if (p.notes.length) out.push({ kind: 'memory', part: p, key: i });
+        if (p.notes.length) pushOther({ kind: 'memory', part: p, key: i });
         break;
       case 'task':
-        if (p.actions.length) out.push({ kind: 'task', part: p, key: i });
+        if (p.actions.length) pushOther({ kind: 'task', part: p, key: i });
         break;
       case 'schedule':
         // A part a server kept that this one could not read again has no message: nothing to create.
-        if (p.proposal.text) out.push({ kind: 'schedule', part: p, key: i });
+        if (p.proposal.text) pushOther({ kind: 'schedule', part: p, key: i });
         break;
       case 'notice':
-        out.push({ kind: 'notice', text: p.text, key: i });
+        pushOther({ kind: 'notice', text: p.text, key: i });
         break;
       case 'secrets':
-        if (p.asks.length) out.push({ kind: 'secrets', part: p, key: i });
+        if (p.asks.length) pushOther({ kind: 'secrets', part: p, key: i });
         break;
       case 'command':
-        out.push({ kind: 'command', part: p, key: i });
+        pushOther({ kind: 'command', part: p, key: i });
         break;
       case 'command-changed':
-        if (p.commandId) out.push({ kind: 'command-changed', part: p, key: i });
+        if (p.commandId) pushOther({ kind: 'command-changed', part: p, key: i });
         break;
       case 'steps':
-        if (p.items.length) out.push({ kind: 'steps', part: p, key: i });
+        if (p.items.length) pushOther({ kind: 'steps', part: p, key: i });
         break;
       case 'interactive':
-        out.push({ kind: 'interactive', part: p, key: i });
+        pushOther({ kind: 'interactive', part: p, key: i });
         break;
       case 'job':
-        if (p.id) out.push({ kind: 'job', part: p, key: i });
+        if (p.id) pushOther({ kind: 'job', part: p, key: i });
         break;
       case 'ui':
-        if (p.spec?.components?.length) out.push({ kind: 'ui', part: p, key: i });
+        if (p.spec?.components?.length) pushOther({ kind: 'ui', part: p, key: i });
         break;
       case 'html-widget':
-        if (p.html || p.file) out.push({ kind: 'html-widget', part: p, key: i });
+        if (p.html || p.file) pushOther({ kind: 'html-widget', part: p, key: i });
         break;
     }
   });
-  const end = out[out.length - 1];
-  if (end?.kind === 'activity') end.last = true;
+  if (runActivity) runActivity.last = true;
   return out;
 }
 
