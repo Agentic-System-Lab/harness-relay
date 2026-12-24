@@ -255,6 +255,25 @@ import { checkReorganize } from '../src/server/grouping';
 import { attachmentsDir, decodeAttachments, removeAttachments, sideAttachmentsDir } from '../src/server/attachments';
 import { resolveMedia, resolveSideFollowUpMedia, sideFollowUpMediaRoots } from '../src/server/media';
 import { DATA_DIR } from '../src/server/settings';
+import {
+  ANTIGRAVITY_TELEMETRY_FLAG_FROM,
+  COPILOT_TELEMETRY_FLAG_FROM,
+  GH_TELEMETRY_ENV,
+  antigravityTelemetryFlagAllowed,
+  applyAgentTelemetryEnv,
+  applyToolTelemetryEnv,
+  copilotTelemetryFlagAllowed,
+  telemetryDisabled,
+} from '../src/server/telemetry';
+import { readConfig } from '../src/server/config';
+import { antigravityArgs, antigravityRunSettings } from '../src/server/agents/antigravity';
+import { copilotArgs } from '../src/server/agents/copilot';
+import { museRunSettings } from '../src/server/agents/muse';
+import { codexConfig, codexTelemetryArgs } from '../src/server/agents/codex';
+import { opencodeRunConfig } from '../src/server/agents/opencode';
+import { openhandsHome, openhandsSandbox } from '../src/server/agents/openhands';
+import { piSettings } from '../src/server/agents/pi';
+import { launchArgs } from '../src/server/browser/session';
 import { buildSideFollowUpPrompt } from '../src/server/prompt';
 import { generatedMediaAllowed, persistGeneratedMedia } from '../src/server/generatedMedia';
 import { isGatewayToolName, isReadOnlyMediaTool, shouldEmitToolMedia } from '../src/server/agents/media';
@@ -8053,6 +8072,109 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       const ts = shouldEmitToolMedia(sample.name, sample.kind);
       const bend = Boolean(sec.tool_media_emit_allowed!(isReadOnlyMediaTool(sample.name, sample.kind), isGatewayToolName(sample.name)));
       expect(ts).toBe(bend);
+    }
+
+    // 4. Cross-check default-disabled telemetry policy (`src/server/telemetry.ts`, `config.ts`,
+    //    adapters, and browser launch args) against `security.bend`.
+    const telemetryAction = (enabled: boolean, kind: 'TelemetryOptOut' | 'TelemetryOptInOverride' | 'TelemetryUnrelated') =>
+      (sec.telemetry_env_outcome!(enabled, { $: kind }) as { $: string }).$;
+
+    for (const enabled of [false, true]) {
+      const cfg = readConfig(enabled ? { RELAY_TELEMETRY: 'on' } : {});
+      const disabled = telemetryDisabled(cfg.config);
+      expect(disabled).toBe(!enabled);
+
+      // Opt-out vars & opt-in override drops (Claude, Grok, OpenHands) + unrelated var preservation.
+      const claudeEnv = applyAgentTelemetryEnv(
+        'claude',
+        { DISABLE_TELEMETRY: '0', CLAUDE_CODE_ENABLE_TELEMETRY: '1', UNRELATED_VAR: 'keep' },
+        disabled,
+      );
+      expect(telemetryAction(enabled, 'TelemetryOptOut')).toBe(
+        claudeEnv.DISABLE_TELEMETRY === '1' ? 'TelemetrySetDisabled' : 'TelemetryLeaveAmbient',
+      );
+      expect(telemetryAction(enabled, 'TelemetryOptInOverride')).toBe(
+        claudeEnv.CLAUDE_CODE_ENABLE_TELEMETRY === undefined ? 'TelemetryDropVar' : 'TelemetryLeaveAmbient',
+      );
+      expect(telemetryAction(enabled, 'TelemetryUnrelated')).toBe('TelemetryLeaveAmbient');
+      expect(claudeEnv.UNRELATED_VAR).toBe('keep');
+
+      const grokEnvOut = applyAgentTelemetryEnv(
+        'grok',
+        { GROK_TELEMETRY_ENABLED: '1', GROK_ERROR_REPORTING: '1', UNRELATED_VAR: 'keep' },
+        disabled,
+      );
+      expect(telemetryAction(enabled, 'TelemetryOptOut')).toBe(
+        grokEnvOut.GROK_TELEMETRY_ENABLED === '0' ? 'TelemetrySetDisabled' : 'TelemetryLeaveAmbient',
+      );
+      expect(telemetryAction(enabled, 'TelemetryOptInOverride')).toBe(
+        grokEnvOut.GROK_ERROR_REPORTING === undefined ? 'TelemetryDropVar' : 'TelemetryLeaveAmbient',
+      );
+
+      // Third-party tool env opt-outs (`applyToolTelemetryEnv`).
+      const toolEnvOut = applyToolTelemetryEnv(
+        { DO_NOT_TRACK: '0', GH_TELEMETRY: 'true', UNRELATED_VAR: 'keep' },
+        GH_TELEMETRY_ENV,
+        disabled,
+      );
+      expect(telemetryAction(enabled, 'TelemetryOptOut')).toBe(
+        toolEnvOut.DO_NOT_TRACK === '1' && toolEnvOut.GH_TELEMETRY === 'false' ? 'TelemetrySetDisabled' : 'TelemetryLeaveAmbient',
+      );
+      expect(toolEnvOut.UNRELATED_VAR).toBe('keep');
+
+      // Version-gated CLI flags (Copilot & Antigravity), verified on both helper and real arg builders.
+      const copilotVersions: Array<[string | undefined, boolean, boolean]> = [
+        [undefined, false, false],
+        ['1.0.103', true, false],
+        [COPILOT_TELEMETRY_FLAG_FROM, true, true],
+        ['1.0.129', true, true],
+      ];
+      for (const [ver, known, meets] of copilotVersions) {
+        const expected = Boolean(sec.telemetry_cli_flag_emitted!(enabled, known, meets));
+        const allowed = copilotTelemetryFlagAllowed(ver, disabled);
+        expect(allowed).toBe(expected);
+        expect(copilotArgs({ permission: 'edit', disableTelemetry: allowed }).includes('--disable-client-telemetry')).toBe(expected);
+      }
+      const agyVersions: Array<[string | undefined, boolean, boolean]> = [
+        [undefined, false, false],
+        ['1.5.0', true, false],
+        [ANTIGRAVITY_TELEMETRY_FLAG_FROM, true, true],
+        ['1.6.4', true, true],
+      ];
+      for (const [ver, known, meets] of agyVersions) {
+        const expected = Boolean(sec.telemetry_cli_flag_emitted!(enabled, known, meets));
+        const allowed = antigravityTelemetryFlagAllowed(ver, disabled);
+        expect(allowed).toBe(expected);
+        expect(antigravityArgs({}, 'edit', 'run-x', false, allowed).includes('--disable-telemetry')).toBe(expected);
+      }
+
+      // Per-adapter config telemetry opt-out (sign-in adapters/browser follow `enabled`; isolated open agents stay off).
+      const signInDisabled = Boolean(sec.telemetry_config_disabled!(enabled, false));
+      const isolatedDisabled = Boolean(sec.telemetry_config_disabled!(enabled, true));
+      expect(
+        antigravityRunSettings({}, 'edit', false, false, false, undefined, {}, '/h', 'linux', disabled).enableTelemetry === false,
+      ).toBe(signInDisabled);
+      expect(
+        (museRunSettings({}, 'edit', [], [], {}, false, disabled).telemetry as { enabled?: boolean } | undefined)?.enabled === false,
+      ).toBe(signInDisabled);
+      expect(codexConfig('edit', undefined, [], { off: [] }, [], undefined, disabled)['analytics.enabled'] === false).toBe(signInDisabled);
+      expect(codexTelemetryArgs(disabled).includes('analytics.enabled=false')).toBe(signInDisabled);
+      expect(launchArgs({ profile: '/p', proxyPort: 9999, disableTelemetry: disabled }).includes('--disable-crash-reporter')).toBe(
+        signInDisabled,
+      );
+      expect(clineGlobalSettings().telemetryOptOut === true).toBe(isolatedDisabled);
+      expect(piSettings().enableAnalytics === false && piSettings().enableInstallTelemetry === false).toBe(isolatedDisabled);
+      expect(
+        openhandsHome('/r', '/s').env.LITELLM_TELEMETRY === 'False' &&
+          openhandsSandbox().quietlyDeniedHosts?.some((host) => host === 'us.i.posthog.com') === true,
+      ).toBe(isolatedDisabled);
+      expect(
+        (
+          opencodeRunConfig({ permission: 'edit' }, { kind: 'openai', backend: 'openai', model: 'gpt-5' }, []).experimental as {
+            openTelemetry?: boolean;
+          }
+        )?.openTelemetry === false,
+      ).toBe(isolatedDisabled);
     }
   });
 

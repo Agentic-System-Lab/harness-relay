@@ -395,7 +395,7 @@ describe('OpenCode turns replayed from the real CLI', () => {
       const config = JSON.parse(r.log()[0]!.env.OPENCODE_CONFIG_CONTENT);
       expect(config.permission).toMatchObject({ '*': 'ask', read: 'allow', task: 'deny' });
       expect(config.permission.edit).toBeUndefined();
-      expect(config.experimental).toEqual({ continue_loop_on_deny: true });
+      expect(config.experimental).toEqual({ continue_loop_on_deny: true, openTelemetry: false });
       expect(config.agent.title).toEqual({ disable: true });
     },
   );

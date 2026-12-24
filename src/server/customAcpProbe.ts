@@ -13,6 +13,7 @@ import { removeTree } from './fsRemove';
 import { t } from './i18n';
 import { CommandNotFoundError, runProcess, tail } from './process';
 import { protectedReads, RELAY_ROOT } from './protect';
+import { applyToolTelemetryEnv, TOOL_TELEMETRY_ENV } from './telemetry';
 import {
   makeRunDirs,
   removeRunDirs,
@@ -191,7 +192,7 @@ function probeEnvFor(authMode: CustomAcpAuthMode, baseEnv: NodeJS.ProcessEnv, pr
   env.TMPDIR = probeTmp;
   env.TMP = probeTmp;
   env.TEMP = probeTmp;
-  return env;
+  return applyToolTelemetryEnv(env, TOOL_TELEMETRY_ENV);
 }
 
 async function runDirectAcpProbe(

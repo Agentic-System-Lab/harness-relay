@@ -9,6 +9,7 @@ import type { HostedApp, HostedAppStatus, HostedProvider } from '../../shared/ty
 import { claudeMcpName } from '../agents/claude';
 import { codexMcpToolId, codexNativeConfig, codexOverrideArgs } from '../agents/codex';
 import { tooOld } from '../cliVersion';
+import { telemetryDisabled } from '../telemetry';
 import { converse, runProcess } from '../process';
 import { profilePermission, profileStatus, profileTool } from './codexHostedProfile';
 import { AGENT_HOME_ENV, type SettingsStore } from '../settings';
@@ -116,7 +117,9 @@ async function checkCodex(
           // sqlite_home makes Codex initialize its state database again before the first RPC.
           log_dir: folder,
         }
-      : {};
+      : telemetryDisabled()
+        ? { 'analytics.enabled': false }
+        : {};
     const { timedOut } = await converse({
       bin,
       env: folder ? { ...env, RUST_LOG: 'off' } : env,

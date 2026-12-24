@@ -4,6 +4,7 @@ import type { PreviewDockerView } from '../shared/types';
 import { findOnPath, isProgram } from './executable';
 import { t } from './i18n';
 import { runProcess, tail, type SpawnOptions, type SpawnResult } from './process';
+import { applyToolTelemetryEnv } from './telemetry';
 
 interface DockerHost {
   platform: NodeJS.Platform;
@@ -74,7 +75,7 @@ export async function localDocker(signal?: AbortSignal, machine = realHost()): P
     machine.platform === 'win32'
       ? Object.fromEntries(Object.entries(machine.env).map(([key, val]) => [key.toUpperCase(), val]))
       : machine.env;
-  const env: NodeJS.ProcessEnv = { ...original, PATH: search };
+  const env: NodeJS.ProcessEnv = applyToolTelemetryEnv({ ...original, PATH: search }, {}, undefined, machine.platform);
   const cli = (args: string[], commandEnv: NodeJS.ProcessEnv, options?: DockerOptions) =>
     machine.run({ bin, args, env: commandEnv, timeoutMs: 15000, ...options });
   let host = env.DOCKER_CONTEXT ? undefined : env.DOCKER_HOST;
