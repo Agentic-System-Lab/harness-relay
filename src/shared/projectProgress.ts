@@ -157,7 +157,11 @@ export function computeProjectProgress(input: {
     const hasUnfinishedCards = assignedDone < assigned.length;
     const clientSettled = !th.running && !th.hasQueuedMessages && !th.hasDecision && th.lastStatus === 'done';
     const effectiveFinished =
-      (th.finished ?? clientSettled) && !th.running && !th.hasQueuedMessages && !th.hasDecision && th.lastStatus !== 'error';
+      (th.finished ?? clientSettled) &&
+      !th.running &&
+      !th.hasQueuedMessages &&
+      !th.hasDecision &&
+      (th.lastStatus === undefined || th.lastStatus === 'done');
     const isDone = taskProgressDone({
       isDiscovery: false,
       held: th.held,

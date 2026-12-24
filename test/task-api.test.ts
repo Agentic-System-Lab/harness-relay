@@ -1676,5 +1676,15 @@ describe('task groups API', () => {
     await json(await send('PATCH', `/api/groups/${group.id}/task/cards/${todoCard.id}`, { status: 'done' }));
     const renamed = await json<ConversationGroup>(await send('PATCH', `/api/groups/${group.id}`, { name: 'Release v2' }));
     expect(renamed.task?.progress).toEqual({ done: 1, total: 3 });
+
+    // A Stop-held task (`heldByStop`) whose last agent reply was `done` must never report finished or count in progress.
+    t1.heldByStop = true;
+    store.saveMeta(t1);
+    const boardHeldByStop = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(boardHeldByStop.threads.find((th) => th.id === t1.id)?.finished).toBe(false);
+    expect((await json<ConversationGroup[]>(await get('/api/groups'))).find((g) => g.id === group.id)?.task?.progress).toEqual({
+      done: 0,
+      total: 3,
+    });
   });
 });

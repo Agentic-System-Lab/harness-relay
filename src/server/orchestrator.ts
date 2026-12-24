@@ -10797,7 +10797,7 @@ export class Orchestrator {
     if (this.isRunning(conv.id) || this.deleting.has(conv.id) || conv.queue?.length) return false;
     const last = conv.messages.findLast((m) => m.author.kind !== 'system');
     if (last?.author.kind !== 'agent' || last.status !== 'done') return false;
-    if (stoppedLast(conv.messages) || this.projectNeedsUser(conv)) return false;
+    if (stoppedLast(conv.messages) || conv.heldByStop !== undefined || this.projectNeedsUser(conv)) return false;
     return !this.jobs?.running(conv.id).length;
   }
 

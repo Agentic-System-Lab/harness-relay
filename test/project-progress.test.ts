@@ -321,4 +321,19 @@ describe('projectProgress board + live sidebar fusion (src/web/taskGroups.ts)', 
     expect(res.percent).toBe(16);
     expect(res.tasksWithoutCards).toBe(2);
   });
+
+  it('never flashes 100% when live SSE reports aborted or streaming before the next board poll clears finished', () => {
+    const staleBoard: Pick<TaskBoard, 'threads' | 'cards' | 'plan' | 'adjustmentPlan'> = {
+      threads: [{ id: 't1', title: 'API', finished: true }],
+      cards: [{ id: 'c1', title: 'Done card', status: 'done', threadId: 't1', author: { kind: 'user' }, createdAt: 1, updatedAt: 1 }],
+    };
+
+    const aborted = projectProgress(staleBoard, [conv('t1', { running: false, lastStatus: 'aborted' })]);
+    expect(aborted.tasks).toEqual({ done: 0, active: 1, attention: 0, pending: 0, total: 1 });
+    expect(aborted.percent).toBe(50);
+
+    const streaming = projectProgress(staleBoard, [conv('t1', { running: false, lastStatus: 'streaming' })]);
+    expect(streaming.tasks).toEqual({ done: 0, active: 1, attention: 0, pending: 0, total: 1 });
+    expect(streaming.percent).toBe(50);
+  });
 });
