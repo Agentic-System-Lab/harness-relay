@@ -117,8 +117,14 @@ import {
   type DelimitedView,
 } from '../src/web/delimited';
 import { copyableText } from '../src/web/files';
-import { previewAcceptsSelectMessage, previewShowsEditTab, previewShowsProblemsBar } from '../src/web/appPreview';
-import { projectPreviewOwner, projectPreviewRequestAllowed } from '../src/server/previewTarget';
+import {
+  hasFolderPreviewEntry,
+  previewAcceptsSelectMessage,
+  previewShowsEditTab,
+  previewShowsFolderButton,
+  previewShowsProblemsBar,
+} from '../src/web/appPreview';
+import { hasPreviewableFolderEntry, projectPreviewOwner, projectPreviewRequestAllowed } from '../src/server/previewTarget';
 import type { CustomAcpAdmissionOutcome, CustomAcpVerdict, ProviderStatus, WslProblem, WslSetupAction } from '../src/shared/types';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
@@ -321,7 +327,14 @@ import {
   withdrawnOnPass,
 } from '../src/server/taskGroups';
 import { asksAgain, handoffCardBlock, wakesAfter, wakesBefore } from '../src/server/handoffGaps';
-import { normalizeProjectStart, projectStartOptions } from '../src/web/taskGroups';
+import {
+  PROJECT_GOAL_FOLD_LINES,
+  normalizeProjectStart,
+  projectGoalExceedsLines,
+  projectGoalFolds,
+  projectGoalShowsToggle,
+  projectStartOptions,
+} from '../src/web/taskGroups';
 import { closesLoop, dependsGraph, dependsProblem } from '../src/shared/taskDepends';
 import { needsPlanOpening, planEditable } from '../src/server/projectPlan';
 import {
@@ -8597,6 +8610,91 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('checks folder_entry_qualifies, preview_shows_folder_button, project_goal_folds, and project_goal_shows_toggle', async () => {
+    const sec = await load('security');
+    const proj = await load('projects');
+    const bools = [false, true] as const;
+
+    // 1. Exhaustive cross-check of `previewShowsFolderButton()` vs `preview_shows_folder_button`.
+    for (const hasPreview of bools) {
+      for (const folderPreviewable of bools) {
+        expect(previewShowsFolderButton(hasPreview, folderPreviewable)).toBe(
+          Boolean(sec.preview_shows_folder_button!(hasPreview, folderPreviewable)),
+        );
+      }
+    }
+
+    // 2. Exhaustive cross-check of `folder_entry_qualifies` against real `hasFolderPreviewEntry()` and
+    //    real filesystem `hasPreviewableFolderEntry()`.
+    const entryCases: readonly { tag: string; name: string }[] = [
+      { tag: 'EntryCompose', name: 'compose.yaml' },
+      { tag: 'EntryDockerfile', name: 'Dockerfile' },
+      { tag: 'EntryPackageJson', name: 'package.json' },
+      { tag: 'EntryIndexHtml', name: 'index.html' },
+      { tag: 'EntryOtherHtml', name: 'about.html' },
+      { tag: 'EntryOther', name: 'main.go' },
+    ];
+    const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-folder-preview-')));
+    try {
+      const targetFile = join(tmp, 'link-target.txt');
+      writeFileSync(targetFile, 'target');
+      let caseIdx = 0;
+      for (const { tag, name } of entryCases) {
+        for (const isFile of bools) {
+          for (const isSymlink of bools) {
+            for (const pathSafe of bools) {
+              const bendExpected = Boolean(sec.folder_entry_qualifies!({ $: tag }, isFile, isSymlink, pathSafe));
+              // Pure client-side entry filter (when pathSafe is true).
+              if (pathSafe) {
+                const entry = { name, kind: isFile ? ('file' as const) : ('dir' as const), ...(isSymlink ? { link: true } : {}) };
+                expect(hasFolderPreviewEntry([entry])).toBe(bendExpected);
+              }
+              // Real filesystem server check (`hasPreviewableFolderEntry`).
+              const sub = `case-${++caseIdx}`;
+              const dirPath = join(tmp, sub);
+              mkdirSync(dirPath);
+              const entryPath = join(dirPath, name);
+              if (isSymlink) {
+                if (isFile) symlinkSync(targetFile, entryPath);
+                else {
+                  const realSub = join(tmp, `dir-target-${caseIdx}`);
+                  mkdirSync(realSub);
+                  symlinkSync(realSub, entryPath);
+                }
+              } else if (isFile) {
+                writeFileSync(entryPath, 'x');
+              } else {
+                mkdirSync(entryPath);
+              }
+              const isPrivate = pathSafe ? () => false : (p: string) => p === entryPath;
+              expect(hasPreviewableFolderEntry(tmp, sub, isPrivate)).toBe(bendExpected);
+            }
+          }
+        }
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+
+    // 3. Exhaustive cross-check of `projectGoalFolds()` and `projectGoalShowsToggle()` vs `bend/projects.bend`.
+    expect(PROJECT_GOAL_FOLD_LINES).toBe(5);
+    for (const hasGoal of bools) {
+      for (const exceedsLines of bools) {
+        const lineHeight = 26;
+        const measuredHeight = exceedsLines ? lineHeight * 6 : lineHeight * 5;
+        const measuredExceeds = projectGoalExceedsLines(measuredHeight, lineHeight, PROJECT_GOAL_FOLD_LINES);
+        expect(measuredExceeds).toBe(exceedsLines);
+        expect(projectGoalShowsToggle(hasGoal, measuredExceeds)).toBe(Boolean(proj.project_goal_shows_toggle!(hasGoal, exceedsLines)));
+        for (const opened of bools) {
+          const folded = projectGoalFolds(hasGoal, measuredExceeds, opened);
+          expect(folded).toBe(Boolean(proj.project_goal_folds!(hasGoal, exceedsLines, opened)));
+          // Invariant: a folded goal always exposes its toggle.
+          if (folded) expect(projectGoalShowsToggle(hasGoal, measuredExceeds)).toBe(true);
+        }
+      }
     }
   });
 });

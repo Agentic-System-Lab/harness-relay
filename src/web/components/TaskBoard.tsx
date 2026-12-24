@@ -30,6 +30,7 @@ import {
   CARD_SORTS,
   COLUMN_CARDS,
   DESKTOP,
+  PROJECT_GOAL_FOLD_LINES,
   awaitsReview,
   heldBy,
   boardCardsHeight,
@@ -38,6 +39,9 @@ import {
   cardsByThread,
   decisionThreads,
   previewCardCount,
+  projectGoalExceedsLines,
+  projectGoalFolds,
+  projectGoalShowsToggle,
   projectProgress,
   offersReadNow,
   taskAutomationState,
@@ -119,6 +123,75 @@ function projectConv(id: string, name: string, root: string): Conversation {
     agentState: {},
     worktrees: {},
   };
+}
+
+/** Project goal in the page header: folds past 5 lines behind "Show full goal", like folded member replies in chat. */
+function ProjectGoal({ groupId, goal }: { groupId: string; goal: string }) {
+  const t = useT();
+  const k = t.taskGroup;
+  const textId = useId();
+  const boxRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLParagraphElement>(null);
+  const [overflows, setOverflows] = useState(false);
+  const [cutPx, setCutPx] = useState<number | undefined>(undefined);
+  const [opened, setOpened] = useState(false);
+
+  useEffect(() => {
+    setOpened(false);
+  }, [groupId]);
+
+  useEffect(() => {
+    if (!overflows) setOpened(false);
+  }, [overflows]);
+
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!goal || !el) {
+      setOverflows(false);
+      setCutPx(undefined);
+      return;
+    }
+    const measure = () => {
+      if (!el.isConnected) return;
+      const style = getComputedStyle(el);
+      const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.75;
+      const next = projectGoalExceedsLines(el.scrollHeight, lineHeight, PROJECT_GOAL_FOLD_LINES);
+      const nextCut = next ? Math.ceil(lineHeight * PROJECT_GOAL_FOLD_LINES) : undefined;
+      setOverflows(next);
+      setCutPx((was) => (was === nextCut ? was : nextCut));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [goal]);
+
+  const folds = projectGoalFolds(Boolean(goal), overflows, opened);
+  const showToggle = projectGoalShowsToggle(Boolean(goal), overflows);
+
+  const toggle = () => {
+    if (opened) requestAnimationFrame(() => scrollInContainer(boxRef.current, { block: 'nearest' }));
+    setOpened((o) => !o);
+  };
+
+  return (
+    <div ref={boxRef} className={`task-goal-box${folds ? ' folded' : ''}`}>
+      <p
+        ref={textRef}
+        id={textId}
+        className={goal ? `task-goal task-goal-text${folds ? ' task-goal-folded' : ''}` : 'task-goal task-goal-text muted'}
+        style={folds && cutPx !== undefined ? { ['--goal-cut' as string]: `${cutPx}px` } : undefined}
+      >
+        <span className="task-goal-label">{k.goal}</span>
+        {goal || k.noGoal}
+      </p>
+      {showToggle && (
+        <button type="button" className="show-more task-goal-toggle" onClick={toggle} aria-expanded={!folds} aria-controls={textId}>
+          {folds ? k.showFullGoal : k.collapseGoal}
+        </button>
+      )}
+    </div>
+  );
 }
 
 function ProjectProgress({ board, threads }: { board: Board; threads: readonly ConversationSummary[] }) {
@@ -553,10 +626,7 @@ export function TaskBoard({ id, conversations, seen, section, adjustments, onCha
                 {board.name}
               </h1>
             </div>
-            <p className={board.goal ? 'task-goal task-goal-text' : 'task-goal task-goal-text muted'}>
-              <span className="task-goal-label">{k.goal}</span>
-              {board.goal || k.noGoal}
-            </p>
+            <ProjectGoal groupId={id} goal={board.goal} />
             <dl className="project-dates">
               <div>
                 <dt>{k.projectCreated}</dt>

@@ -1220,6 +1220,8 @@ export const zhTW = {
     moveAcross: '移到另一個專案',
     goal: '目標',
     noGoal: '還沒寫目標。說明想達成的成果、產出或排程，成員會照著它規劃與分工。',
+    showFullGoal: '顯示完整目標',
+    collapseGoal: '收合目標',
     progress: (done: number, total: number) => `${done} / ${total} 完成`,
     progressTasks: (done: number, total: number) => `${done} / ${total} 個任務完成`,
     progressPercent: (done: number, total: number, percent: string) => `${done} / ${total} 個任務完成（${percent}）`,

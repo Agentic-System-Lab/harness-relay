@@ -6,7 +6,7 @@
 
 它們如何運作、怎麼執行單一測試、怎麼撰寫新測試，見開發者說明的[端對端測試](../docs/developer-guide.zh-TW.md#端對端測試)。這一頁是情境清單：新增、修改或刪除端對端測試時，請在同一個 commit 裡一起修改這一頁與[英文版](README.md)（見 [AGENTS.md](../AGENTS.md) 的「Documentation」）。
 
-目前共有 73 個 spec 檔、889 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
+目前共有 73 個 spec 檔、891 個測試，在每個執行的瀏覽器中各跑一次（預設是 Chromium）。有些只在某些系統上執行，或只在 Harness Relay 自己的沙箱能運作的地方執行：見[平台與瀏覽器](#平台與瀏覽器)。
 
 ## 執行
 
@@ -80,7 +80,7 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [需要登入的 MCP 伺服器](#需要登入的-mcp-伺服器) | [`mcp-oauth.spec.ts`](specs/mcp-oauth.spec.ts) | 5 | [使用者說明 → 工具庫](../docs/user-guide.zh-TW.md#工具庫mcp-伺服器skill-與記憶)、[架構 → 自己登入的 MCP 伺服器](../docs/architecture.zh-TW.md#自己登入的-mcp-伺服器) |
 | [修改對話的歷史](#修改對話的歷史) | [`history.spec.ts`](specs/history.spec.ts) | 4 | [使用者說明 → 複製、編輯與重試](../docs/user-guide.zh-TW.md#複製編輯與重試)、[分支對話](../docs/user-guide.zh-TW.md#分支對話) |
 | [複製與分享](#複製與分享) | [`share.spec.ts`](specs/share.spec.ts) | 23 | [使用者說明 → 分享對話](../docs/user-guide.zh-TW.md#分享對話)、[架構 → 分享對話](../docs/architecture.zh-TW.md#分享對話) |
-| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts) | 52 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
+| [專案](#專案) | [`task-groups.spec.ts`](specs/task-groups.spec.ts), [`project-goal.spec.ts`](specs/project-goal.spec.ts), [`project-adjustments.spec.ts`](specs/project-adjustments.spec.ts), [`task-review.spec.ts`](specs/task-review.spec.ts), [`project-discovery.spec.ts`](specs/project-discovery.spec.ts) | 54 | [使用者說明 → 專案](../docs/user-guide.zh-TW.md#專案)、[架構 → 專案](../docs/architecture.zh-TW.md#專案) |
 | [側邊欄](#側邊欄) | [`sidebar.spec.ts`](specs/sidebar.spec.ts) | 15 | [使用者說明 → 群組](../docs/user-guide.zh-TW.md#群組)、[釘選的對話](../docs/user-guide.zh-TW.md#釘選的對話)、[搜尋](../docs/user-guide.zh-TW.md#搜尋)、[在 GitHub 給 Harness Relay 一顆星星](../docs/user-guide.zh-TW.md#在-github-給-harness-relay-一顆星星) |
 | [首席 agent 在團隊之外的協助](#首席-agent-在團隊之外的協助) | [`lead-drafts.spec.ts`](specs/lead-drafts.spec.ts) | 8 | [使用者說明 → 範本](../docs/user-guide.zh-TW.md#範本)、[團隊檢查](../docs/user-guide.zh-TW.md#團隊檢查)、[自動任務](../docs/user-guide.zh-TW.md#自動任務)、[群組](../docs/user-guide.zh-TW.md#群組)、[架構 → 自動組隊](../docs/architecture.zh-TW.md#自動組隊) |
 | [自動任務](#自動任務) | [`schedule.spec.ts`](specs/schedule.spec.ts) | 13 | [使用者說明 → 自動任務](../docs/user-guide.zh-TW.md#自動任務)、[架構 → 排程](../docs/architecture.zh-TW.md#排程) |
@@ -482,12 +482,12 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | Dockerfile 的容器預覽（模擬） | Claude Code | 用模擬的引擎與終端機串流：面板說明應用程式沒有網路，應用程式提供網頁時開啟網頁，且不會傳訊息給還沒載入網頁的 frame（透過 CDP 讀取 Chromium 自己的記錄），終端機顯示建置與應用程式的輸出，提供正在執行的指令，送出按鍵（手機上面板是對話框時，Escape 與 Tab 也一樣），並能原樣、用修改後的指令列，以及以 shell 再執行一次。 |
 | 容器建置失敗（模擬） | Claude Code | 從「檔案」開啟 compose 檔：建置失敗時說明，不提供再執行一次，終端機最後幾行（去掉顏色）連同原本的草稿放進回報。 |
 | 終端機重新連線時預覽已不在（模擬） | Claude Code | 串流結束，重新連線找不到預覽：面板不再提供再執行一次，也不再顯示重新連線。 |
-| 沒有執行方式的資料夾 | Claude Code | 沒有 Dockerfile 的 Go 資料夾：面板提到 Dockerfile，**請成員加上 Dockerfile** 會在輸入框放一份給團隊的草稿；資料夾有了自己的網頁後，同一個面板的**重試**（Retry）會打開它。 |
+| 「預覽這個資料夾」只對符合條件的資料夾顯示，無啟動腳本的 package.json 仍提供 Dockerfile 提示 | Claude Code | 不含 `index.html`、`package.json`、`Dockerfile` 或 compose 檔的資料夾（僅有 `README.md` 的根目錄、純 Go 資料夾、名為 `Dockerfile` 的子資料夾、僅含 `about.html` 的資料夾）皆不顯示 **預覽這個資料夾**，但點開 `about.html` 仍可按單檔 **預覽應用程式**；含空 `package.json` 的資料夾會顯示 **預覽這個資料夾**，點擊後顯示提示與 **請成員加上 Dockerfile** 草稿，補上 `index.html` 後按 **重試** 即可開啟預覽。 |
 | 透過 Docker 執行的 WebSocket 應用程式 | Claude Code | 啟用 `E2E_PREVIEW_DOCKER=1`：沒有任何函式庫的 Node WebSocket 伺服器，它的網頁經由預覽自己的 origin 連到 `/live`，送出 ping 後顯示伺服器的回答，瀏覽器的 Cookie 不會到達應用程式。 |
 | 透過 Docker 執行 Python 的 Dockerfile 應用程式 | Claude Code | 啟用 `E2E_PREVIEW_DOCKER=1`：面板先顯示終端機，再顯示網頁；網頁沒有網路，由映像檔 `EXPOSE` 的 port 提供；終端機有伺服器的輸出。 |
 | 透過 Docker 執行終端機程式 | Claude Code | 啟用 `E2E_PREVIEW_DOCKER=1`，從「檔案」開啟：出現提示，輸入得到回應，顯示結束代碼；修改後的指令會帶參數再執行，以錯誤結束時放進回報，**開啟 shell** 得到設有 `PORT` 的 shell。 |
 | 透過 Docker 執行有 Redis 的 compose 應用程式 | Claude Code | 啟用 `E2E_PREVIEW_DOCKER=1`：從專案建置的網頁服務在 Redis 健康後用服務名稱連到它，讀到掛載進來的專案檔案，套用變數的預設值，且連不到外部，也沒有通往這台電腦的閘道。停止後，帶它標籤的東西都不會留下：容器、網路、映像檔，以及 Redis 的匿名 volume。 |
-| 專案頁「檔案」面板可直接預覽靜態 HTML，且不顯示綁定對話的控制項 | Claude Code | 在專案首頁開啟「檔案」，確認可預覽 CSV 表格，點開 `index.html` 後按**預覽**：關閉「檔案」並在專案頁旁開啟應用程式預覽，工具列僅顯示**重新整理**與**在新視窗開啟**（不顯示圈選提問、發布或編輯頁籤），在 390px 手機上以全螢幕對話框開啟且零橫向溢位。 |
+| 專案頁「檔案」面板可直接預覽靜態 HTML，且不顯示綁定對話的控制項 | Claude Code | 在專案首頁開啟「檔案」，確認含 `index.html` 的根目錄顯示 **預覽這個資料夾**、進入不含符合條件檔案的 `notes` 子資料夾時隱藏該按鈕且不留空白 `.file-actions` 列，接著預覽 CSV 表格、點開 `index.html` 後按 **預覽**：關閉「檔案」並在專案頁旁開啟應用程式預覽，工具列僅顯示 **重新整理** 與 **在新視窗開啟**（不顯示圈選提問、發布或編輯頁籤），在 390px 手機上以全螢幕對話框開啟且零橫向溢位。 |
 
 ## 發布應用程式
 
@@ -812,6 +812,8 @@ Playwright 給 `relay` fixture 兩分鐘來啟動、設定及清理伺服器。�
 | [背景規格整理離開畫面後仍持續執行，透過頂端橫幅與收件匣通知，點擊直接跳回整理視窗](specs/project-discovery.spec.ts) | Claude Code | 以 `e2e:slowbrief=2` 啟動規格整理時顯示背景執行提示、**停止整理**與**在背景繼續**；關閉對話框後整理仍在伺服器持續執行（對話底部需求釐清列顯示整理中進度），前往首頁時頂端 `GlobalBriefStrip` 即時追蹤並於完成後翻轉為**檢視並儲存**（於 320px、390px、768px、1280px 驗證無橫向捲動且窄螢幕按鈕 ≥ 44px）。通知收件匣亦列出以專案名稱為標題並連向 `#/c/<id>/brief` 的未讀通知；點擊直接跳回已開啟且載入完成草稿的 `ProjectBriefDialog`（不重複整理），關閉後清乾淨網址並於重新載入後保留草稿，確認儲存後清除伺服器暫存。 |
 | [背景規格整理支援明確停止取消，且背景失敗時發送通知並可直達錯誤恢復畫面](specs/project-discovery.spec.ts) | Claude Code | 以 `e2e:slowbrief=15` 執行時按**停止整理**會中止執行並清空伺服器狀態；以 `e2e:brieffail e2e:slowbrief=2` 轉往背景執行並離開到專案看板後，頂端 `GlobalBriefStrip` 顯示失敗提示，點**檢視**直接跳轉 `#/c/<id>/brief` 呈現錯誤訊息、**重新整理**與**改由我自己填寫**。 |
 | [新專案目標的輸入工具](specs/project-goal.spec.ts) | — | 用模擬麥克風輸入目標，加入檔案、資料夾與已連線的 App，確認目標長度、新專案與專案設定頁的**查看目標寫法範例**外部連結皆附底線與右側外連圖示、離開頁面再回來時表單內容還在、重試及儲存結果。 |
+| [專案首頁長目標超過 5 行自動收合並可點擊展開（多尺寸與雙語）](specs/project-goal.spec.ts) | — | 短目標（≤ 5 行）不收合、不顯示按鈕；長目標（> 5 行）預設收合為約 5 行並顯示 **Show full goal**／**顯示完整目標**，點擊後展開完整內容並切換為 **Show less**／**收合目標**，再點一次收合；於英文與繁體中文的 1280px、768px、390px、320px 皆零橫向溢位。 |
+| [觸控螢幕上的專案首頁長目標展開／收合](specs/project-goal.spec.ts) | — | 在 Pixel 7 繁體中文觸控模式下，**顯示完整目標** 與 **收合目標** 皆達 ≥ 44px 觸控高度，輕觸即可順暢展開與收合且零橫向溢位。 |
 | 搜尋較早的專案訊息並查看前後文 | — | 目前看板的 100 則預覽之外仍能以中文字串或不分大小寫的英文搜尋，依傳送者與收件任務篩選，點選命中項目可查看相鄰訊息，返回後保留查詢。 |
 | 任務等使用者允許指令時列在待我處理，直到做出決定 | Claude Code | 專案任務的成員要求執行指令時，任務顯示 **需要你決定**，**待我處理** 數量為 1 並以任務名稱列出它；它的 **前往決定**（Review decision）連結打開對話，在那裡按 **允許** 後回到看板（不重新載入）就顯示「目前沒有待處理事項」（Nothing to handle）。 |
 | Relay 在接力上限停下的任務列在待我處理，直到使用者讓團隊繼續 | Claude Code | 專案裡一個接力模式、兩位成員、只能交棒一次的任務（`e2e:handoff=Bob`），以 Relay 的說明 *Reached the relay limit (1 hand-offs)* 結束。看板上它那一列顯示 **交還給你**（Back to you），**待我處理** 數量為 1，以任務名稱與交還原因（*Back to you: relay reached its hand-off limit; paused for you to check in.*）列出它；它的 **前往接手**（Pick it up）連結（*Pick it up: Release notes*）打開對話。在那裡按 **讓團隊繼續**（Let the team continue）、隊長再回答一次後，回到看板（不重新載入）就顯示「目前沒有待處理事項」（Nothing to handle），那一列也不再顯示 **交還給你**。 |

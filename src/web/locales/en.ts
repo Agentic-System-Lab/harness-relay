@@ -1166,6 +1166,8 @@ export const en: Messages = {
     moveAcross: 'Move to the other project',
     goal: 'Goal',
     noGoal: 'No goal yet. Describe the outcome, deliverables, or schedule so members can plan and split the work.',
+    showFullGoal: 'Show full goal',
+    collapseGoal: 'Show less',
     progress: (done, total) => `${done} of ${total} done`,
     progressTasks: (done, total) => `${done} of ${total} ${total === 1 ? 'task' : 'tasks'} done`,
     progressPercent: (done, total, percent) => `${done} of ${total} ${total === 1 ? 'task' : 'tasks'} done (${percent})`,

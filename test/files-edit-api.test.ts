@@ -394,4 +394,52 @@ describe('uploading files', () => {
     await send('POST', `/api/conversations/${writer.id}/stop`, {});
     await vi.waitFor(() => expect(orchestrator.isRunning(writer.id)).toBe(false));
   });
+
+  it('reports previewable only for folders directly holding index.html, package.json, Dockerfile, or a compose file', async () => {
+    const conv = await createConversation();
+    // Plain folder with README.md only is not folder-previewable.
+    expect(((await (await get(`/api/conversations/${conv.id}/files`)).json()) as FileListing).previewable).toBe(false);
+
+    // Folders holding each eligible entry report previewable: true.
+    for (const [sub, file] of [
+      ['static-site', 'index.html'],
+      ['npm-app', 'package.json'],
+      ['docker-app', 'Dockerfile'],
+      ['compose-yaml', 'compose.yaml'],
+      ['compose-yml', 'compose.yml'],
+      ['dc-yaml', 'docker-compose.yaml'],
+      ['dc-yml', 'docker-compose.yml'],
+    ] as const) {
+      mkdirSync(join(project, sub));
+      writeFileSync(join(project, sub, file), 'ok\n');
+      const res = await get(`/api/conversations/${conv.id}/files?path=${encodeURIComponent(sub)}`);
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as FileListing).previewable, `${sub}/${file}`).toBe(true);
+    }
+
+    // Other HTML files, non-app source files, directories named Dockerfile, symlinks, symlinked folders, and node_modules are false.
+    mkdirSync(join(project, 'other-html'));
+    writeFileSync(join(project, 'other-html', 'about.html'), '<h1>About</h1>');
+    mkdirSync(join(project, 'go-only'));
+    writeFileSync(join(project, 'go-only', 'main.go'), 'package main\n');
+    mkdirSync(join(project, 'dir-named-entry', 'Dockerfile'), { recursive: true });
+    mkdirSync(join(project, 'symlink-entry'));
+    symlinkSync(join(project, 'static-site', 'index.html'), join(project, 'symlink-entry', 'index.html'));
+    symlinkSync(join(project, 'static-site'), join(project, 'linked-site'));
+    mkdirSync(join(project, 'node_modules'));
+    writeFileSync(join(project, 'node_modules', 'package.json'), '{}');
+    for (const sub of ['other-html', 'go-only', 'dir-named-entry', 'symlink-entry', 'linked-site', 'node_modules']) {
+      const res = await get(`/api/conversations/${conv.id}/files?path=${encodeURIComponent(sub)}`);
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as FileListing).previewable, sub).toBe(false);
+    }
+
+    // Project board /api/groups/:id/files reports the same previewable flag.
+    const grpId = 'grp-previewable';
+    store.createGroup({ id: grpId, name: 'Previewable' });
+    store.setTaskGroup(grpId, true, 'Test folder previewable', Date.now(), { root: project });
+    expect(((await (await get(`/api/groups/${grpId}/files`)).json()) as FileListing).previewable).toBe(false);
+    expect(((await (await get(`/api/groups/${grpId}/files?path=static-site`)).json()) as FileListing).previewable).toBe(true);
+    expect(((await (await get(`/api/groups/${grpId}/files?path=other-html`)).json()) as FileListing).previewable).toBe(false);
+  });
 });

@@ -3,7 +3,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parse as parseModule } from 'es-module-lexer/minimal/js';
 import type { AppPreviewRequest, Conversation } from '../shared/types';
-import { PREVIEW_NO_RECIPE, PREVIEW_RECIPES, inDependencies, isAppEntry } from '../shared/types';
+import { FOLDER_PREVIEW_ENTRIES, PREVIEW_NO_RECIPE, PREVIEW_RECIPES, inDependencies, isAppEntry } from '../shared/types';
 import { HttpError } from './errors';
 import { fileRoots, readPreview, resolveInRoot } from './files';
 import { mediaRoots, replyWorktrees } from './media';
@@ -254,13 +254,37 @@ function projectMode(location: PreviewLocation): 'server' | 'build' | undefined 
   }
 }
 
+/**
+ * Whether `folder` inside `canonicalRoot` directly holds a safe, regular preview entry
+ * (`FOLDER_PREVIEW_ENTRIES`: compose file, `Dockerfile`, `package.json`, or `index.html`),
+ * applying the same folder, privacy, symlink, and regular-file checks as `detectPreviewTarget`.
+ */
+export function hasPreviewableFolderEntry(
+  canonicalRoot: string,
+  folder: string,
+  isPrivate: (path: string) => boolean = previewPrivatePath(),
+): boolean {
+  try {
+    if (folder.length > 4096 || /[\x00-\x1f]/.test(folder) || folder.split(/[\\/]/).some((p) => p === '..')) return false;
+    if (isAbsolute(folder) || /^[a-z]:|^[\\/]/i.test(folder)) return false;
+    const sub = relative(canonicalRoot, resolve(canonicalRoot, folder));
+    if (isAbsolute(sub) || /^[a-z]:|^[\\/]/i.test(sub) || isPrivate(canonicalRoot)) return false;
+    const selectedFolder = sub.split(sep).join('/');
+    previewFolderParts(selectedFolder);
+    const location: PreviewLocation = { root: canonicalRoot, folder: selectedFolder, isPrivate };
+    return FOLDER_PREVIEW_ENTRIES.some((name) => hasEntry(location, name));
+  } catch {
+    return false;
+  }
+}
+
 /** Resolve once in reply-root order before inspecting adjacent files. Never choose a different
  * worktree just because its project has a build or start script. */
 export function detectPreviewTarget(conv: Conversation, input: Partial<AppPreviewRequest>, lookup: Lookup, settings?: SettingsStore) {
   const { location, entry } = locatePreviewEntry(
     conv,
     input,
-    input.entry === undefined ? [...CONTAINER_ENTRIES, 'package.json', 'index.html'] : [input.entry],
+    input.entry === undefined ? [...FOLDER_PREVIEW_ENTRIES] : [input.entry],
     lookup,
     settings,
   );

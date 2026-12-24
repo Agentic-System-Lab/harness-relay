@@ -1,7 +1,9 @@
+import { devices } from '@playwright/test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { FOLDER_MIME_TYPE, TASK_LIMITS, type VoiceStatus } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
+import { zhTW } from '../../src/web/locales/zh-TW';
 import { expect, test } from '../fixtures';
 import { chooseToCreate, expectLinkAffordance, newProjectPage } from '../support/app';
 import { availableDraftApps } from '../support/draft-apps';
@@ -147,4 +149,131 @@ test('a project goal keeps selected apps and attachments and accepts dictation',
   ]);
   expect(zipDownload.suggestedFilename()).toBe('references.zip');
   expect(await zipDownload.failure()).toBeNull();
+});
+
+test('a project goal longer than 5 lines folds behind Show full goal and expands on click across viewports and languages', async ({
+  page,
+  relay,
+}) => {
+  const shortGoal = ['Line 1: Ship the redesigned dashboard.', 'Line 2: Keep latency under 50ms.', 'Line 3: Verify mobile layout.'].join(
+    '\n',
+  );
+  const longGoal = [
+    'Line 1: Redesign the quarterly analytics workspace for product and operations teams.',
+    'Line 2: Consolidate KPI scorecards, funnel drop-off charts, and regional revenue comparisons.',
+    'Line 3: Ensure every chart exports clean CSV snapshots and prints without clipping.',
+    'Line 4: Preserve keyboard navigation, screen-reader landmarks, and 44px touch targets.',
+    'Line 5: Support both Traditional Chinese and English copy with zero horizontal overflow.',
+    'Line 6: Add end-to-end tests covering narrow mobile (320px), tablet (768px), and desktop (1280px).',
+    'Line 7: Coordinate API schema updates with backend owners before deploying to staging.',
+    'Line 8: Final milestone marker — hidden until the user clicks Show full goal.',
+  ].join('\n');
+
+  const shortGroup = await relay.api<{ id: string }>('/api/groups', { method: 'POST', body: { name: 'Short Goal Project' } });
+  await relay.api(`/api/groups/${shortGroup.id}/task`, {
+    method: 'PUT',
+    body: { task: true, goal: shortGoal, start: 'manual' },
+  });
+  const longGroup = await relay.api<{ id: string }>('/api/groups', { method: 'POST', body: { name: 'Long Goal Project' } });
+  await relay.api(`/api/groups/${longGroup.id}/task`, {
+    method: 'PUT',
+    body: { task: true, goal: longGoal, start: 'manual' },
+  });
+
+  // Short goal (<= 5 lines): never folds and shows no toggle button.
+  await page.goto(`${relay.base}/#/task/${shortGroup.id}`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Short Goal Project' })).toBeVisible();
+  await expect(page.locator('.task-goal-text')).not.toHaveClass(/task-goal-folded/);
+  await expect(page.locator('.task-goal-toggle')).toHaveCount(0);
+
+  // Long goal (> 5 lines): starts folded to ~5 lines and toggles cleanly across languages and device widths.
+  for (const lang of ['en', 'zh-TW'] as const) {
+    const t = lang === 'en' ? en : zhTW;
+    await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+    await page.goto(`${relay.base}/#/task/${longGroup.id}`);
+    await page.reload();
+    await expect(page.getByRole('heading', { level: 1, name: 'Long Goal Project' })).toBeVisible();
+
+    for (const width of [1280, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      const goalEl = page.locator('.task-goal-text');
+      const toggle = page.getByRole('button', { name: t.taskGroup.showFullGoal, exact: true });
+      await expect(goalEl).toHaveClass(/task-goal-folded/);
+      await expect(toggle).toBeVisible();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+      const foldedMetrics = await goalEl.evaluate((el) => {
+        const style = getComputedStyle(el);
+        const lh = parseFloat(style.lineHeight);
+        const toggleEl = el.parentElement!.querySelector<HTMLElement>('.task-goal-toggle')!;
+        return {
+          clientHeight: el.clientHeight,
+          scrollHeight: el.scrollHeight,
+          fiveLines: Math.ceil(lh * 5),
+          goalLeft: el.getBoundingClientRect().left,
+          toggleLeft: toggleEl.getBoundingClientRect().left,
+          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        };
+      });
+      expect(foldedMetrics.clientHeight, `${lang} ${width}px folded height`).toBeLessThanOrEqual(foldedMetrics.fiveLines + 2);
+      expect(foldedMetrics.scrollHeight, `${lang} ${width}px overflows 5 lines`).toBeGreaterThan(foldedMetrics.clientHeight);
+      expect(Math.abs(foldedMetrics.toggleLeft - foldedMetrics.goalLeft), `${lang} ${width}px toggle aligns left`).toBeLessThanOrEqual(2);
+      expect(foldedMetrics.overflow, `${lang} ${width}px folded page overflow`).toBeLessThanOrEqual(1);
+
+      // Click to expand full goal.
+      await toggle.click();
+      await expect(goalEl).not.toHaveClass(/task-goal-folded/);
+      const collapse = page.getByRole('button', { name: t.taskGroup.collapseGoal, exact: true });
+      await expect(collapse).toBeVisible();
+      await expect(collapse).toHaveAttribute('aria-expanded', 'true');
+      const expandedMetrics = await goalEl.evaluate((el) => ({
+        clientHeight: el.clientHeight,
+        scrollHeight: el.scrollHeight,
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }));
+      expect(expandedMetrics.clientHeight, `${lang} ${width}px expanded height`).toBeGreaterThan(foldedMetrics.clientHeight + 20);
+      expect(expandedMetrics.scrollHeight - expandedMetrics.clientHeight).toBeLessThanOrEqual(2);
+      expect(expandedMetrics.overflow, `${lang} ${width}px expanded page overflow`).toBeLessThanOrEqual(1);
+
+      // Click again to fold back before checking the next width.
+      await collapse.click();
+      await expect(goalEl).toHaveClass(/task-goal-folded/);
+    }
+  }
+});
+
+test.describe('project goal fold on touch screen', () => {
+  const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
+  test.use({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, lang: 'zh-TW' });
+
+  test('Show full goal meets the 44px touch target and toggles cleanly on tap without overflow', async ({ page, relay }) => {
+    const longGoal = Array.from({ length: 8 }, (_, i) => `第 ${i + 1} 行：建立完整的季度營運儀表板並驗證行動裝置排版與觸控目標。`).join(
+      '\n',
+    );
+    const group = await relay.api<{ id: string }>('/api/groups', { method: 'POST', body: { name: '觸控長目標專案' } });
+    await relay.api(`/api/groups/${group.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: longGoal, start: 'manual' },
+    });
+
+    await page.goto(`${relay.base}/#/task/${group.id}`);
+    await expect(page.getByRole('heading', { level: 1, name: '觸控長目標專案' })).toBeVisible();
+
+    const goalEl = page.locator('.task-goal-text');
+    const toggle = page.getByRole('button', { name: zhTW.taskGroup.showFullGoal, exact: true });
+    await expect(goalEl).toHaveClass(/task-goal-folded/);
+    await expect(toggle).toBeVisible();
+
+    const box = (await toggle.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+
+    await toggle.tap();
+    await expect(goalEl).not.toHaveClass(/task-goal-folded/);
+    const collapse = page.getByRole('button', { name: zhTW.taskGroup.collapseGoal, exact: true });
+    await expect(collapse).toBeVisible();
+    expect((await collapse.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await collapse.tap();
+    await expect(goalEl).toHaveClass(/task-goal-folded/);
+  });
 });
