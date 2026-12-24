@@ -99,7 +99,15 @@ describe('pickerCommand', () => {
     expect(cmd.shell).toBe('powershell.exe');
     expect(cmd.flags).toContain('-STA');
     expect(cmd.flags).toContain('-NoProfile');
-    expect(cmd.env).toEqual({ Path: 'C:\\Windows', RELAY_PICK_TITLE: 'Choose', RELAY_PICK_START: 'C:\\Users\\me\\work' });
+    expect(cmd.env).toEqual({
+      Path: 'C:\\Windows',
+      RELAY_PICK_TITLE: 'Choose',
+      RELAY_PICK_START: 'C:\\Users\\me\\work',
+      DO_NOT_TRACK: '1',
+      OTEL_SDK_DISABLED: 'true',
+      POWERSHELL_TELEMETRY_OPTOUT: '1',
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1',
+    });
     expect(cmd.script).toContain('$env:RELAY_PICK_TITLE');
     expect(cmd.script).toContain('$env:RELAY_PICK_START');
     expect(cmd.script).not.toContain('Users');

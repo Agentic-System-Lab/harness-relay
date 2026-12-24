@@ -18,13 +18,14 @@ import { agentLimitsFor, endpointEffort, PROVIDER_LABEL, type NativeItemsOff, ty
 import { versionBefore } from '../../shared/cliVersions';
 import { endpointRunModel, type EndpointModel } from '../backends';
 import { outputReserve, runLimits } from '../contextWindow';
-import { cliVersion } from '../cliVersion';
+import { cachedCliVersion, cliVersion } from '../cliVersion';
 import { isPublishCommand } from '../commands';
 import { allowReadOnlyCommand } from '../readOnlyCommand';
 import { t } from '../i18n';
 import { converse, runProcess, stripAnsi, tail } from '../process';
 import { patternPath, agentProtectedReads, realPath, relayTmpDir, RUN_TMP_PREFIXES } from '../protect';
 import { PROJECT_AGENT_CONFIG } from '../relaySandbox';
+import { applyAgentTelemetryEnv, copilotTelemetryFlagAllowed } from '../telemetry';
 import {
   JsonRpcConnection,
   RpcError,
@@ -523,6 +524,8 @@ export function copilotArgs(o: {
   maxAiCredits?: number;
   /** RLM's sub-model (`RunOptions.toolless`): no tool for the model (`--available-tools` naming none). */
   toolless?: boolean;
+  /** Disable client-side telemetry (`--disable-client-telemetry`, version-gated via `copilotTelemetryFlagAllowed()`). */
+  disableTelemetry?: boolean;
 }): string[] {
   const off = new Set(o.nativeOff ?? []);
   return [
@@ -534,6 +537,7 @@ export function copilotArgs(o: {
     // Its question form (`ask_user`): over ACP without elicitation it is refused and the model told; the
     // agent asks in its reply instead (`[ASK_USER]`). In Copilot 1.0.112's help.
     '--no-ask-user',
+    ...(o.disableTelemetry ? ['--disable-client-telemetry'] : []),
     ...(off.has('skills') ? ['--excluded-tools', 'skill'] : []),
     ...(off.has('mcp') ? ['--disable-builtin-mcps'] : []),
     ...(off.has('mcp') ? [] : (o.nativeItems?.mcp ?? []).flatMap((name) => ['--disable-mcp-server', name])),
@@ -699,7 +703,7 @@ export function copilotEnv(
     // Nothing from GitHub on the user's own model (see the top of this file).
     out.COPILOT_OFFLINE = 'true';
   }
-  return out;
+  return applyAgentTelemetryEnv('copilot', out);
 }
 
 /** The environment of a question to Copilot (its models, its lists), in the account's home or `home`. */
@@ -707,7 +711,7 @@ export function copilotProbeEnv(env: NodeJS.ProcessEnv, home?: string): NodeJS.P
   const out: NodeJS.ProcessEnv = { ...env, NO_COLOR: '1' };
   for (const k of DROPPED_VARS) delete out[k];
   if (home) out.COPILOT_HOME = home;
-  return out;
+  return applyAgentTelemetryEnv('copilot', out);
 }
 
 // --- The sandbox policy ------------------------------------------------------------------------
@@ -1753,11 +1757,15 @@ export const copilotRunner: AgentRunner = {
     const maxAiCredits = endpoint ? undefined : agentLimitsFor('copilot', o.limits)?.aiCredits;
     // An older `copilot --acp` takes the limit and runs past it without a word: the turn does not start,
     // before anything is asked or granted (its project's hooks). A version it cannot read is let through, as `tooOld()` does.
+    let version: string | undefined;
     if (maxAiCredits) {
-      const version = await cliVersion(o.bin, o.env).catch(() => undefined);
+      version = await cliVersion(o.bin, o.env).catch(() => undefined);
       if (!copilotTurnStarts(Boolean(endpoint), maxAiCredits, version))
         throw new AgentRunError(t().copilotCreditLimitTooOld(version!, COPILOT_CREDIT_LIMIT_FROM));
+    } else {
+      version = await cachedCliVersion(o.bin, o.env);
     }
+    const disableTelemetry = copilotTelemetryFlagAllowed(version);
     const protectedPaths = copilotProtectedPaths(o);
     // A path its sandbox would read as a pattern would be left unprotected: the run does not start.
     const pattern = patternPath(protectedPaths);
@@ -1807,6 +1815,7 @@ export const copilotRunner: AgentRunner = {
         // Its own models only: the user's own endpoint uses no AI credits.
         ...(maxAiCredits ? { maxAiCredits } : {}),
         ...(o.toolless ? { toolless: true } : {}),
+        ...(disableTelemetry ? { disableTelemetry: true } : {}),
       });
     const prepare = (prep: () => CopilotRun): CopilotRun => {
       try {
@@ -1830,7 +1839,12 @@ export const copilotRunner: AgentRunner = {
             const bare = { ...o, cwd: home.cwd!, sessionId: undefined, mcpServers: [], images: [] };
             await copilotTurn(
               bare,
-              copilotArgs({ permission: o.permission, addDirs: o.addDirs, nativeOff: ALL_PARTS }),
+              copilotArgs({
+                permission: o.permission,
+                addDirs: o.addDirs,
+                nativeOff: ALL_PARTS,
+                ...(disableTelemetry ? { disableTelemetry: true } : {}),
+              }),
               copilotEnv(o.env, home.dir, ALL_PARTS, endpoint),
               {
                 ...how,
@@ -2146,9 +2160,10 @@ export async function copilotLogout(bin: string, env: NodeJS.ProcessEnv, timeout
   let error: string | undefined;
   let done = false;
   const failed = (msg: Record<string, any>) => String(msg.error?.data?.message ?? msg.error?.message ?? 'error');
+  const telemetryFlag = copilotTelemetryFlagAllowed(await cachedCliVersion(bin, env)) ? ['--disable-client-telemetry'] : [];
   const res = await converse({
     bin,
-    args: ['--acp'],
+    args: ['--acp', ...telemetryFlag],
     cwd: homedir(),
     env: copilotProbeEnv(env),
     timeoutMs,
@@ -2210,9 +2225,10 @@ export async function askCopilotModels(
     let error: string | undefined;
     const failed = (msg: Record<string, any>) => String(msg.error?.data?.message ?? msg.error?.message ?? 'error');
     const cwd = probe.cwd!;
+    const telemetryFlag = copilotTelemetryFlagAllowed(await cachedCliVersion(bin, env)) ? ['--disable-client-telemetry'] : [];
     const res = await converse({
       bin,
-      args: ['--acp'],
+      args: ['--acp', ...telemetryFlag],
       cwd,
       env: copilotProbeEnv(env, probe.dir),
       timeoutMs,

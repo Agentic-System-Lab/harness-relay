@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { PROVIDER_TELEMETRY_ENV, TOOL_TELEMETRY_ENV } from '../src/server/telemetry';
 import { AcpEndedCalls, askUnlessEnded, endedAnswer, JsonRpcConnection, RpcError } from '../src/server/agents/acp';
 import {
   createGrokUpdateHandler,
@@ -803,6 +804,7 @@ describe('leaving out what Grok loads by itself', () => {
   });
 
   it("keeps the user's variables and the sandbox next to them", () => {
+    const telemetry = { ...TOOL_TELEMETRY_ENV, ...PROVIDER_TELEMETRY_ENV.grok };
     // Below full access a run leaves its subagents out (`runNativeOff()`).
     const off = ['memory', 'mcp', 'subagents'] as const;
     expect(grokEnv({ env: { PATH: '/bin', GROK_MEMORY: '1' }, nativeOff: off, permission: 'edit' }, 'linux')).toEqual({
@@ -813,6 +815,7 @@ describe('leaving out what Grok loads by itself', () => {
       GROK_CLAUDE_MCPS_ENABLED: 'false',
       GROK_CURSOR_MCPS_ENABLED: 'false',
       GROK_SANDBOX: 'harness-relay',
+      ...telemetry,
     });
     // Read-only runs in the same profile: Grok's `read-only` one refuses to start on some machines,
     // and a session resumes only under the profile it started with.
@@ -821,6 +824,7 @@ describe('leaving out what Grok loads by itself', () => {
       ...ASK,
       GROK_SUBAGENTS: '0',
       GROK_SANDBOX: 'harness-relay',
+      ...telemetry,
     });
     // Its subagents on (full access): bounded, whatever the user's variables say.
     expect(grokEnv({ env: { PATH: '/bin', GROK_MAX_CONCURRENT_SUBAGENTS: '64' }, permission: 'full' }, 'linux')).toEqual({
@@ -828,6 +832,7 @@ describe('leaving out what Grok loads by itself', () => {
       ...ASK,
       GROK_MAX_CONCURRENT_SUBAGENTS: '4',
       GROK_SUBAGENTS_MAX_DEPTH: '1',
+      ...telemetry,
     });
     // Windows: no sandbox to give a deny list to; the built-in profile as before.
     expect(grokEnv({ env: { PATH: '/bin' }, nativeOff: ['subagents'], permission: 'edit' }, 'win32')).toEqual({
@@ -835,6 +840,7 @@ describe('leaving out what Grok loads by itself', () => {
       ...ASK,
       GROK_SUBAGENTS: '0',
       GROK_SANDBOX: 'workspace',
+      ...telemetry,
     });
   });
 });

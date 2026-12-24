@@ -25,6 +25,7 @@ import { endpointKeyEnv, endpointRunModel, ENDPOINT_KEY_ENV } from '../backends'
 import { outputReserve, runLimits } from '../contextWindow';
 import { isPublishCommand } from '../commands';
 import { allowReadOnlyCommand } from '../readOnlyCommand';
+import { applyAgentTelemetryEnv } from '../telemetry';
 import { runProcess, tail } from '../process';
 import { commandPaths, patternPath, agentProtectedReads, realPath, relayTmpDir } from '../protect';
 import {
@@ -1387,7 +1388,12 @@ export function grokEnv(
 ): NodeJS.ProcessEnv {
   const sandbox = grokSandboxProfile(o.permission, platform, grokReadWrite(o.addDirs), o.protectedPaths);
   const caps = o.nativeOff?.includes('subagents') ? {} : GROK_SUBAGENT_CAPS;
-  return { ...o.env, ...grokNativeEnv(o.nativeOff, o.nativeOn), ...caps, ...(sandbox ? { GROK_SANDBOX: sandbox } : {}) };
+  return applyAgentTelemetryEnv(
+    'grok',
+    { ...o.env, ...grokNativeEnv(o.nativeOff, o.nativeOn), ...caps, ...(sandbox ? { GROK_SANDBOX: sandbox } : {}) },
+    undefined,
+    platform,
+  );
 }
 
 /**

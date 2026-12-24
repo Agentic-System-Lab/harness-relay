@@ -259,6 +259,7 @@ Harness Relay 會把啟動它的環境（shell 裡 export 的變數、codespace 
 - **把金鑰傳過去**：按金鑰旁的 **傳給它**，或輸入變數名稱後按 **加入**。之後這個 CLI 的執行（它的每個帳號）都會拿到它（它的[其他帳號](#多個帳號)仍然拿不到啟動環境裡它自己的登入變數），它們啟動的每個指令和 MCP server 也拿得到。按 **×** 就不再傳。每個 CLI 最多 32 個名稱。
 - **更新之後**：有已安裝的 CLI 拿不到某個金鑰時，第一次開啟 **新對話** 會跳出提示列出它們，只出現一次，並附上前往設定的連結。
 - 開源 agent 不受影響：它們本來就拿不到啟動環境裡的金鑰，只拿到[模型連線](#模型連線)裡這次執行自己的那一把。
+- **預設停用遙測**：Harness Relay 會預設替所有官方支援的 coding agent、自訂 ACP 成員，以及它啟動的第三方工具與瀏覽器停用遙測與用量回報，套用各工具支援的停用環境變數、單次執行設定檔與命令列旗標（`DO_NOT_TRACK=1`、`OTEL_SDK_DISABLED=true`、各 CLI 專屬停用選項與 Chromium 遙測旗標）。若想沿用各工具原本的預設值，可在啟動 Harness Relay 時設定 `RELAY_TELEMETRY=on`。
 
 要再傳過去的例子：專案的測試會呼叫 OpenAI 時，把 `OPENAI_API_KEY` 傳給 Claude Code；有腳本要從 Hugging Face 下載需要授權的模型時，把 `HF_TOKEN` 傳給執行它的 CLI；你在 CLI 自己的設定裡加的 MCP server 從環境讀金鑰時（例如 `PERPLEXITY_API_KEY`），把那個金鑰傳過去（更好的做法是把這個 server 加進[工具庫](#工具庫mcp-伺服器skill-與記憶)，它會保管金鑰，而且只交給那個 server）；CLI 自己的設定在 Harness Relay 不讀的地方指名的金鑰，例如專案 `.codex/config.toml` 裡的模型供應商（只讀 Codex 家目錄裡的那個）、Claude Code 的 `apiKeyHelper`，或專案 `.mcp.json` 裡的 `${VAR}`。指令因為缺金鑰而失敗時，不會說金鑰是被擋下的，agent 可能會往別的方向找問題：卡片上會寫每個 CLI 拿不到哪些。
 
