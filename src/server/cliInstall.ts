@@ -39,6 +39,7 @@ import { replacingProgram } from './cliReplacing';
 import { cliFolder } from './protect';
 import { parseVersion } from './providers';
 import type { SettingsStore } from './settings';
+import { applyToolTelemetryEnv, INSTALLER_TELEMETRY_ENV } from './telemetry';
 import { windowsGitRoots } from './gitProcess';
 import { BREW_DIRS, findOnPath, searchDirs, sha256Of } from './executable';
 
@@ -546,7 +547,7 @@ export function installerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(env)) if (!NOT_FOR_INSTALLERS.test(k) && !NPM_CONFIG_OVERRIDES.test(k)) out[k] = v;
   out.NO_COLOR = '1';
-  return out;
+  return applyToolTelemetryEnv(out, INSTALLER_TELEMETRY_ENV);
 }
 
 /** The variable that holds the PATH in `env` (`Path` on Windows, as it is often spelled there). */

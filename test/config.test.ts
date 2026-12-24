@@ -41,6 +41,7 @@ describe('server configuration from the environment', () => {
       backgroundJobs: true,
       generativeUi: true,
       headlessWindows: false,
+      telemetry: false,
     });
     expect(limitsOf(config)).toEqual(DEFAULT_LIMITS);
     const blank = readConfig({

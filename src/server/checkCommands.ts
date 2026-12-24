@@ -6,6 +6,7 @@ import { nextOf } from '../shared/scan';
 import { removeTree } from './fsRemove';
 import { t } from './i18n';
 import { DATA_DIR } from './settings';
+import { applyToolTelemetryEnv } from './telemetry';
 import { runProcess, runShellScript, type SpawnResult } from './process';
 import {
   PROJECT_AGENT_CONFIG,
@@ -78,7 +79,7 @@ export function checkEnv(base: NodeJS.ProcessEnv, command: string, tmp?: string)
       COREPACK_HOME: join(tmp, 'corepack'),
     });
   }
-  return env;
+  return applyToolTelemetryEnv(env);
 }
 
 /** What the sandbox refused, as a command's output shows it. */

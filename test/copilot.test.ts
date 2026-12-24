@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { PROVIDER_TELEMETRY_ENV, TOOL_TELEMETRY_ENV } from '../src/server/telemetry';
 
 // A data folder of its own: each turn's home goes in its tmp folder.
 const dataDir = await vi.hoisted(async () => {
@@ -987,12 +988,13 @@ describe("Copilot's home and settings for one run", () => {
   });
 
   it("gives it the run's home, none of the variables that would allow everything, and on an endpoint its BYOK variables, offline", () => {
+    const telemetry = { ...TOOL_TELEMETRY_ENV, ...PROVIDER_TELEMETRY_ENV.copilot };
     const env = copilotEnv(
       { PATH: '/bin', COPILOT_ALLOW_ALL: 'true', COPILOT_ASSISTED_APPROVAL: '1', COPILOT_SKILLS_DIRS: '/s', COPILOT_HOME: '/acct' },
       '/run',
       ['skills', 'plugins'],
     );
-    expect(env).toEqual({ PATH: '/bin', COPILOT_HOME: '/run', COPILOT_PLUGIN_DIR_ONLY: 'true' });
+    expect(env).toEqual({ PATH: '/bin', COPILOT_HOME: '/run', COPILOT_PLUGIN_DIR_ONLY: 'true', ...telemetry });
     const endpoint = {
       id: 'homelab/gemma4',
       model: 'gemma4',
@@ -1025,6 +1027,7 @@ describe("Copilot's home and settings for one run", () => {
       COPILOT_PROVIDER_API_KEY: 'k-1',
       // Nothing from GitHub: 1.0.117 would otherwise wait on `gh auth token --user` as it starts.
       COPILOT_OFFLINE: 'true',
+      ...telemetry,
     });
     expect(
       copilotEnv({ COPILOT_PROVIDER_API_KEY: 'stale' }, '/run', [], { ...endpoint, endpoint: { ...endpoint.endpoint, apiKey: undefined } }),

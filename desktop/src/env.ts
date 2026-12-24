@@ -168,11 +168,15 @@ export function mergeWindowsEnv(base: NodeJS.ProcessEnv, current: WindowsEnv): N
 /** Windows' current variables (`WINDOWS_ENV_SCRIPT`), or undefined when PowerShell could not tell. */
 export async function windowsEnv(env: NodeJS.ProcessEnv, timeoutMs = 15_000): Promise<WindowsEnv | undefined> {
   const root = env.SystemRoot ?? env.SYSTEMROOT ?? 'C:\\Windows';
+  const psEnv =
+    env.RELAY_TELEMETRY?.trim().toLowerCase() === 'on'
+      ? env
+      : { ...env, DO_NOT_TRACK: '1', POWERSHELL_TELEMETRY_OPTOUT: '1', DOTNET_CLI_TELEMETRY_OPTOUT: '1' };
   try {
     const r = await capture(
       `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
       ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_ENV_SCRIPT],
-      env,
+      psEnv,
       {
         timeoutMs,
         maxCapture: 4 * 1024 * 1024,

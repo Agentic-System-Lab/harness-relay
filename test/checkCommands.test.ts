@@ -63,6 +63,8 @@ describe('a check command’s environment', () => {
       NO_COLOR: '1',
       FORCE_COLOR: '0',
       CI: '1',
+      DO_NOT_TRACK: '1',
+      OTEL_SDK_DISABLED: 'true',
       RELAY_CHECK_COMMAND: 'npm test',
     });
   });

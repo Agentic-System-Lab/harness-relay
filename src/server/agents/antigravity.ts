@@ -16,7 +16,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { versionBefore } from '../../shared/cliVersions';
 import type { Permission } from '../../shared/types';
-import { cliVersion } from '../cliVersion';
+import { cachedCliVersion, cliVersion } from '../cliVersion';
 import { isPublishCommand } from '../commands';
 import { findOnPath } from '../executable';
 import { t } from '../i18n';
@@ -25,6 +25,7 @@ import { agentProtectedReads, patternPath, realPath } from '../protect';
 import { allowReadOnlyCommand, extractCommandCwd } from '../readOnlyCommand';
 import { googleOwnModel } from '../roleGuides';
 import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_KEY_ONLY_ENV } from '../settings';
+import { antigravityTelemetryFlagAllowed, applyAgentTelemetryEnv, telemetryDisabled } from '../telemetry';
 import {
   JsonRpcConnection,
   RpcError,
@@ -189,7 +190,7 @@ export function antigravityProbeEnv(env: NodeJS.ProcessEnv, platform: NodeJS.Pla
   delete out[ANTIGRAVITY_HOME_ENV];
   delete out[ANTIGRAVITY_KEY_ONLY_ENV];
   if (root) out[platform === 'win32' ? 'USERPROFILE' : 'HOME'] = root;
-  return out;
+  return applyAgentTelemetryEnv('antigravity', out, undefined, platform);
 }
 
 /**
@@ -350,12 +351,19 @@ export function antigravitySandboxAvailable(platform: NodeJS.Platform = process.
  * its own settings folder (`--cli_dir_name`, relative to the CLI folder: agy takes no absolute one),
  * `--sandbox` below full access when its terminal sandbox is active, and in full access nothing asks.
  */
-export function antigravityArgs(env: NodeJS.ProcessEnv, permission: Permission, runDir: string, sandboxed = false): string[] {
+export function antigravityArgs(
+  env: NodeJS.ProcessEnv,
+  permission: Permission,
+  runDir: string,
+  sandboxed = false,
+  disableTelemetry = false,
+): string[] {
   return [
     'acp',
     ...(env[ANTIGRAVITY_HOME_ENV] ? ['--gemini-dir', antigravityGeminiDir(env)] : []),
     '--cli_dir_name',
     runDir,
+    ...(disableTelemetry ? ['--disable-telemetry'] : []),
     ...(permission === 'full' ? ['--dangerously-skip-permissions'] : sandboxed ? ['--sandbox'] : []),
   ];
 }
@@ -565,6 +573,7 @@ export function antigravityRunSettings(
   env: NodeJS.ProcessEnv = process.env,
   home = homedir(),
   platform: NodeJS.Platform = process.platform,
+  disableTelemetry: boolean = telemetryDisabled(),
 ): Record<string, unknown> {
   const base = own && typeof own === 'object' && !Array.isArray(own) ? (own as Record<string, unknown>) : {};
   const onKey = apiKey || keyOnly;
@@ -577,6 +586,7 @@ export function antigravityRunSettings(
     ...kept,
     toolPermission: permission === 'full' ? 'always-proceed' : 'request-review',
     agentMode: '',
+    ...(disableTelemetry ? { enableTelemetry: false } : {}),
     ...(permission === 'full' ? {} : { allowNonWorkspaceAccess: false }),
     ...(permission !== 'full' && sandbox
       ? { enableTerminalSandbox: true, permissions: antigravitySandboxPermissions(sandbox, env, home, platform) }
@@ -1367,8 +1377,9 @@ export const antigravityRunner: AgentRunner = {
     await antigravityProjectGate(o);
     const protectedPaths = o.permission === 'full' ? [] : (o.protectedPaths ?? agentProtectedReads());
     let sandboxed = false;
+    let ver: string | undefined;
     if (o.permission !== 'full') {
-      const ver = await cliVersion(o.bin, antigravityProbeEnv(o.env)).catch(() => undefined);
+      ver = await cliVersion(o.bin, antigravityProbeEnv(o.env)).catch(() => undefined);
       const workDirs = [o.cwd, ...(o.addDirs ?? [])];
       const pathsSafe = antigravitySandboxPathsSafe(protectedPaths, workDirs);
       sandboxed = antigravitySandboxEnabled(o.permission, ver, antigravitySandboxAvailable(process.platform, o.env), pathsSafe);
@@ -1376,7 +1387,10 @@ export const antigravityRunner: AgentRunner = {
         const bad = patternPath(protectedPaths);
         if (bad) throw new AgentRunError(t().protectedPattern(bad));
       }
+    } else {
+      ver = await cachedCliVersion(o.bin, antigravityProbeEnv(o.env));
     }
+    const disableTelemetryFlag = antigravityTelemetryFlagAllowed(ver);
     const sandboxPolicy: AntigravitySandboxPolicy | undefined =
       sandboxed && o.permission !== 'full'
         ? {
@@ -1404,7 +1418,7 @@ export const antigravityRunner: AgentRunner = {
       throw new AgentRunError(t().antigravityConfigFailed((err as Error).message));
     }
     try {
-      return await antigravityTurn(o, run.name, sandboxed, protectedPaths);
+      return await antigravityTurn(o, run.name, sandboxed, protectedPaths, disableTelemetryFlag);
     } finally {
       run.done();
     }
@@ -1518,7 +1532,13 @@ export class AntigravityPrompts {
 }
 
 /** One Antigravity turn over ACP, with its own settings folder `runDir` (in the account's CLI folder). */
-async function antigravityTurn(o: RunOptions, runDir: string, sandboxed: boolean, protectedPaths: readonly string[]): Promise<RunResult> {
+async function antigravityTurn(
+  o: RunOptions,
+  runDir: string,
+  sandboxed: boolean,
+  protectedPaths: readonly string[],
+  disableTelemetryFlag = false,
+): Promise<RunResult> {
   let child: ChildProcess | undefined;
   let sessionId: string | undefined;
   let userAborted = false;
@@ -1597,12 +1617,12 @@ async function antigravityTurn(o: RunOptions, runDir: string, sandboxed: boolean
   };
   o.signal.addEventListener('abort', onAbort, { once: true });
 
-  const env: NodeJS.ProcessEnv = { ...o.env };
+  const env: NodeJS.ProcessEnv = applyAgentTelemetryEnv('antigravity', { ...o.env });
   delete env[ANTIGRAVITY_HOME_ENV];
   delete env[ANTIGRAVITY_KEY_ONLY_ENV];
   const exited = runProcess({
     bin: o.bin,
-    args: antigravityArgs(o.env, o.permission, runDir, sandboxed),
+    args: antigravityArgs(o.env, o.permission, runDir, sandboxed, disableTelemetryFlag),
     cwd: o.cwd, // agy reads its rules (GEMINI.md, AGENTS.md, .agents/) from the folder it starts in up to the repository's root
     env,
     signal: stop.signal,

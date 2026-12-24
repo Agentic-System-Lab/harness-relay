@@ -18,6 +18,7 @@ import {
   type RelaySandboxSpec,
 } from '../relaySandbox';
 import { DATA_DIR, OPEN_AGENT_HOME_ENV } from '../settings';
+import { applyAgentTelemetryEnv } from '../telemetry';
 import { AcpEndedCalls, askUnlessEnded, endedAnswer, JsonRpcConnection, RpcError } from './acp';
 import {
   ACP_REFUSAL_NOTE,
@@ -161,6 +162,7 @@ async function runCustomAcpTurn(o: RunOptions, harness: CustomAcpHarnessView, de
   env.TMPDIR = tmpDir;
   env.TMP = tmpDir;
   env.TEMP = tmpDir;
+  applyAgentTelemetryEnv(harness.provider, env);
 
   let spawnBin = harness.bin;
   let spawnArgs = [...harness.args];

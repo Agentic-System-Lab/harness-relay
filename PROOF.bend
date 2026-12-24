@@ -7557,3 +7557,77 @@ def Laws.existing_brief_synthesis_never_autostarts_duplicate(link):
 
 def Laws.manual_finalize_without_existing_starts_synthesis():
   {==}
+
+# --- Default-disabled telemetry for coding agents and third-party tools ---
+
+def Laws.telemetry_default_sets_opt_out():
+  {==}
+
+def Laws.telemetry_default_drops_opt_in_override():
+  {==}
+
+def Laws.telemetry_never_touches_unrelated_var(enabled):
+  match enabled:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.telemetry_opt_in_leaves_env_ambient(v):
+  match v:
+    case Sec.TelemetryOptOut{}:
+      {==}
+    case Sec.TelemetryOptInOverride{}:
+      {==}
+    case Sec.TelemetryUnrelated{}:
+      {==}
+
+def Laws.telemetry_cli_flag_never_emitted_when_enabled(known, meets):
+  match known meets:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.telemetry_cli_flag_never_emitted_when_version_unknown(enabled, meets):
+  match enabled meets:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.telemetry_cli_flag_never_emitted_below_min_version(enabled, known):
+  match enabled known:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.telemetry_cli_flag_emitted_when_disabled_and_supported():
+  {==}
+
+def Laws.telemetry_isolated_always_disabled(enabled):
+  match enabled:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.telemetry_default_config_disabled(isolated):
+  match isolated:
+    case True{}:
+      {==}
+    case False{}:
+      {==}

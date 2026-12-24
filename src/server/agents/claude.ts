@@ -18,6 +18,7 @@ import {
 import { endpointRunModel, type EndpointModel } from '../backends';
 import { outputReserve, runLimits } from '../contextWindow';
 import { converse, runProcess, tail } from '../process';
+import { applyAgentTelemetryEnv } from '../telemetry';
 import { extractContentMedia, extractToolMedia } from './media';
 import {
   AgentRunError,
@@ -2500,7 +2501,7 @@ async function runClaudeTurn(
     bin: o.bin,
     args,
     cwd: o.cwd,
-    env: { ...o.env, ...claudeNativeEnv(o.nativeOff), ...claudeFeatureEnv(o.nativeOn, timeoutMs) },
+    env: applyAgentTelemetryEnv('claude', { ...o.env, ...claudeNativeEnv(o.nativeOff), ...claudeFeatureEnv(o.nativeOn, timeoutMs) }),
     keepStdinOpen: true,
     onSpawn: (c) => {
       child = c;

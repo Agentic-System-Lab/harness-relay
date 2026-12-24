@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PROVIDER_TELEMETRY_ENV, TOOL_TELEMETRY_ENV } from '../src/server/telemetry';
 import {
   ANTIGRAVITY_NOTES,
   ANTIGRAVITY_SANDBOX_MIN_VERSION,
@@ -411,6 +412,7 @@ describe("Antigravity's settings and home for one run", () => {
       toolPermission: 'request-review',
       agentMode: '',
       allowNonWorkspaceAccess: false,
+      enableTelemetry: false,
     });
     expect(antigravityRunSettings(own, 'read-only', true)).toEqual({
       model: 'gemini-4-argon-high',
@@ -419,12 +421,18 @@ describe("Antigravity's settings and home for one run", () => {
       agentMode: '',
       allowNonWorkspaceAccess: false,
       modelProvider: 'gemini',
+      enableTelemetry: false,
     });
-    expect(antigravityRunSettings(undefined, 'full', false)).toEqual({ toolPermission: 'always-proceed', agentMode: '' });
+    expect(antigravityRunSettings(undefined, 'full', false)).toEqual({
+      toolPermission: 'always-proceed',
+      agentMode: '',
+      enableTelemetry: false,
+    });
     expect(antigravityRunSettings([1, 2], 'edit', false)).toEqual({
       toolPermission: 'request-review',
       agentMode: '',
       allowNonWorkspaceAccess: false,
+      enableTelemetry: false,
     });
     // An account that runs on its key only is told to use it, also without one (agy then fails, never takes the default account's sign-in).
     expect(antigravityRunSettings(undefined, 'edit', false, true)).toMatchObject({ modelProvider: 'gemini' });
@@ -568,6 +576,7 @@ describe("Antigravity's settings and home for one run", () => {
         agentMode: '',
         allowNonWorkspaceAccess: false,
         modelProvider: 'gemini',
+        enableTelemetry: false,
       });
       expect(JSON.parse(readFileSync(join(app, 'settings.json'), 'utf8'))).toEqual({ toolPermission: 'proceed-in-sandbox' });
       run.done();
@@ -618,7 +627,13 @@ describe("Antigravity's settings and home for one run", () => {
 
   it("asks it things with the account's home as HOME (USERPROFILE on Windows), and with no browser opened", () => {
     const env = antigravityProbeEnv({ PATH: '/bin', HOME: '/home/me', [ANTIGRAVITY_HOME_ENV]: '/data/a1' }, 'darwin');
-    expect(env).toEqual({ PATH: '/bin', HOME: '/data/a1', SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0' });
+    expect(env).toEqual({
+      PATH: '/bin',
+      HOME: '/data/a1',
+      SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0',
+      ...TOOL_TELEMETRY_ENV,
+      ...PROVIDER_TELEMETRY_ENV.antigravity,
+    });
     expect(antigravityProbeEnv({ USERPROFILE: 'C:\\Users\\me', [ANTIGRAVITY_HOME_ENV]: 'D:\\a1' }, 'win32').USERPROFILE).toBe('D:\\a1');
     expect(antigravityProbeEnv({ HOME: '/home/me' }, 'linux').HOME).toBe('/home/me');
   });
@@ -903,6 +918,7 @@ describe.skipIf(process.platform === 'win32')('an Antigravity turn (with a stand
       agentMode: '',
       allowNonWorkspaceAccess: false,
       modelProvider: 'gemini',
+      enableTelemetry: false,
     });
     // The run's settings folder is gone with the run.
     expect(readdirSync(join(r.home, '.gemini', 'antigravity-cli')).filter((f) => f.startsWith(ANTIGRAVITY_RUN_PREFIX))).toEqual([]);

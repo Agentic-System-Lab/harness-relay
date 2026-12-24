@@ -5824,3 +5824,45 @@ law existing_brief_synthesis_never_autostarts_duplicate:
 
 law manual_finalize_without_existing_starts_synthesis:
   {Proj.brief_synthesis_deep_link_autostarts(False{}, False{}) == True{} : Bool}
+
+# --- Default-disabled telemetry for coding agents and third-party tools ---
+
+law telemetry_default_sets_opt_out:
+  {Sec.telemetry_env_outcome(False{}, Sec.TelemetryOptOut{}) == Sec.TelemetrySetDisabled{} : Sec.TelemetryEnvAction}
+
+law telemetry_default_drops_opt_in_override:
+  {Sec.telemetry_env_outcome(False{}, Sec.TelemetryOptInOverride{}) == Sec.TelemetryDropVar{} : Sec.TelemetryEnvAction}
+
+law telemetry_never_touches_unrelated_var:
+  for enabled: Bool
+  {Sec.telemetry_env_outcome(enabled, Sec.TelemetryUnrelated{}) == Sec.TelemetryLeaveAmbient{} : Sec.TelemetryEnvAction}
+
+law telemetry_opt_in_leaves_env_ambient:
+  for v: Sec.TelemetryVarKind
+  {Sec.telemetry_env_outcome(True{}, v) == Sec.TelemetryLeaveAmbient{} : Sec.TelemetryEnvAction}
+
+law telemetry_cli_flag_never_emitted_when_enabled:
+  for known: Bool
+  for meets: Bool
+  {Sec.telemetry_cli_flag_emitted(True{}, known, meets) == False{} : Bool}
+
+law telemetry_cli_flag_never_emitted_when_version_unknown:
+  for enabled: Bool
+  for meets: Bool
+  {Sec.telemetry_cli_flag_emitted(enabled, False{}, meets) == False{} : Bool}
+
+law telemetry_cli_flag_never_emitted_below_min_version:
+  for enabled: Bool
+  for known: Bool
+  {Sec.telemetry_cli_flag_emitted(enabled, known, False{}) == False{} : Bool}
+
+law telemetry_cli_flag_emitted_when_disabled_and_supported:
+  {Sec.telemetry_cli_flag_emitted(False{}, True{}, True{}) == True{} : Bool}
+
+law telemetry_isolated_always_disabled:
+  for enabled: Bool
+  {Sec.telemetry_config_disabled(enabled, True{}) == True{} : Bool}
+
+law telemetry_default_config_disabled:
+  for isolated: Bool
+  {Sec.telemetry_config_disabled(False{}, isolated) == True{} : Bool}

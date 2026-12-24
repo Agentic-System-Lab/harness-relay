@@ -332,3 +332,51 @@ def generated_media_allowed(
 # Never auto-embed media returned by read-only inspection tools or Harness Relay's own gateway tools.
 def tool_media_emit_allowed(is_read_only_tool: Bool, is_gateway_tool: Bool) -> Bool:
   Bool.and(Bool.not(is_read_only_tool), Bool.not(is_gateway_tool))
+
+# Default-disabled telemetry policy (`src/server/telemetry.ts`, `src/server/config.ts`):
+# By default (`telemetry_enabled == False`, i.e. `RELAY_TELEMETRY` unset or `off`), Harness Relay
+# enforces telemetry opt-out environment variables (`TelemetrySetDisabled`), drops ambient opt-in
+# override variables (`TelemetryDropVar`), and leaves all unrelated variables untouched.
+# Setting `RELAY_TELEMETRY=on` (`telemetry_enabled == True`) leaves ambient variables untouched.
+type TelemetryVarKind is Data:
+  TelemetryOptOut{}
+  TelemetryOptInOverride{}
+  TelemetryUnrelated{}
+
+type TelemetryEnvAction is Data:
+  TelemetrySetDisabled{}
+  TelemetryDropVar{}
+  TelemetryLeaveAmbient{}
+
+def telemetry_env_outcome(telemetry_enabled: Bool, v: TelemetryVarKind) -> TelemetryEnvAction:
+  match telemetry_enabled v:
+    case True{} _:
+      TelemetryLeaveAmbient{}
+    case False{} TelemetryOptOut{}:
+      TelemetrySetDisabled{}
+    case False{} TelemetryOptInOverride{}:
+      TelemetryDropVar{}
+    case False{} TelemetryUnrelated{}:
+      TelemetryLeaveAmbient{}
+
+# Version-gated CLI telemetry flag emission (`cliTelemetryFlagAllowed()`, `copilotTelemetryFlagAllowed()`,
+# `antigravityTelemetryFlagAllowed()` in `src/server/telemetry.ts`):
+# Emitted ONLY when telemetry is disabled AND the CLI version is known AND meets the verified minimum,
+# so older or unknown CLI builds never fail on an unrecognized flag.
+def telemetry_cli_flag_emitted(telemetry_enabled: Bool, version_known: Bool, version_meets_min: Bool) -> Bool:
+  match telemetry_enabled version_known version_meets_min:
+    case False{} True{} True{}:
+      True{}
+    case _ _ _:
+      False{}
+
+# Per-adapter config telemetry opt-out (`antigravityRunSettings`, `museRunSettings`, `codexConfig`,
+# `clineGlobalSettings`, `piSettings`, `opencodeRunConfig`, `launchArgs`):
+# Open-agent sandbox-isolated adapters (`always_isolated == True`) always keep telemetry off so
+# sandbox isolation never regresses; sign-in adapters & tools disable it by default (`telemetry_enabled == False`).
+def telemetry_config_disabled(telemetry_enabled: Bool, always_isolated: Bool) -> Bool:
+  match always_isolated:
+    case True{}:
+      True{}
+    case False{}:
+      Bool.not(telemetry_enabled)
