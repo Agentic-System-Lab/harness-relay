@@ -6638,17 +6638,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const unattended of bools)
         for (const refuseApprovals of bools)
           for (const autoFix of bools)
-            for (const projectWake of bools) {
-              const runFlags = { autonomous, unattended, refuseApprovals, autoFix, projectWake };
-              expect(
-                perm.is_autonomous_budget_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake),
-                JSON.stringify({ kind: 'budget', ...runFlags }),
-              ).toBe(isAutonomousBudgetRun(runFlags));
-              expect(
-                perm.is_unattended_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake),
-                JSON.stringify({ kind: 'unattended', ...runFlags }),
-              ).toBe(isUnattendedRun(runFlags));
-            }
+            for (const projectWake of bools)
+              for (const watchedJobWake of bools) {
+                const runFlags = { autonomous, unattended, refuseApprovals, autoFix, projectWake, watchedJobWake };
+                expect(
+                  perm.is_autonomous_budget_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake, watchedJobWake),
+                  JSON.stringify({ kind: 'budget', ...runFlags }),
+                ).toBe(isAutonomousBudgetRun(runFlags));
+                expect(
+                  perm.is_unattended_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake, watchedJobWake),
+                  JSON.stringify({ kind: 'unattended', ...runFlags }),
+                ).toBe(isUnattendedRun(runFlags));
+              }
 
     for (const byUser of bools)
       for (const anyDepUnattended of bools) {
