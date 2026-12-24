@@ -12466,10 +12466,17 @@ export class Orchestrator {
           rounds: 1,
           hopsLeft: left,
         });
+        // Deliver waiting messages before checkpointing so any mid-run unattended upgrade is persisted on `cp.resume`.
+        if (this.deliverBefore(conv, run, [agent])) {
+          const upgradedHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) });
+          if (upgradedHit) {
+            this.handleBudgetExceeded(conv, upgradedHit, run.durableRunId);
+            break;
+          }
+        }
         // Where the relay stands, its handoff for this turn still to make, should Harness Relay stop meanwhile.
         this.checkpoint(conv, run, s, relayStand([{ agent, handedBy }], hopsLeft));
         hopsLeft--;
-        this.deliverBefore(conv, run, [agent]);
         const msg = await this.turn(conv, agent, run, { mode, round: 1, rounds: 1, handedBy, hopsLeft, answered: answered(agent) });
         await run.checks?.checkpoint(agent.name);
         if (relayHandsOff(spoke(msg), run.followUp !== undefined, Boolean(run.direct))) {
@@ -12546,7 +12553,13 @@ export class Orchestrator {
           return;
         }
         // The round's turns run side by side: they all see what was sent before it starts.
-        this.deliverBefore(conv, run, speakers);
+        if (this.deliverBefore(conv, run, speakers)) {
+          const upgradedHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) });
+          if (upgradedHit) {
+            this.handleBudgetExceeded(conv, upgradedHit, run.durableRunId);
+            return;
+          }
+        }
         this.checkpoint(conv, run, s, {
           mode,
           active: ids(speakers),
@@ -12576,6 +12589,14 @@ export class Orchestrator {
             this.handleBudgetExceeded(conv, budgetHit, run.durableRunId);
             return;
           }
+          // Deliver waiting messages before checkpointing so any mid-run unattended upgrade is persisted on `cp.resume`.
+          if (this.deliverBefore(conv, run, [a])) {
+            const upgradedHit = this.checkBudgetHit(conv, { scheduleSourceId: run.unattended, autonomous: this.isAutonomousRun(run) });
+            if (upgradedHit) {
+              this.handleBudgetExceeded(conv, upgradedHit, run.durableRunId);
+              return;
+            }
+          }
           this.checkpoint(conv, run, s, {
             mode,
             active: [a.id],
@@ -12584,7 +12605,6 @@ export class Orchestrator {
             round,
             rounds: s.rounds,
           });
-          this.deliverBefore(conv, run, [a]);
           const msg = await this.turn(conv, a, run, info(a));
           await run.checks?.checkpoint(a.name);
           msgs.push(msg);
@@ -12609,9 +12629,10 @@ export class Orchestrator {
    * message of its own takes none: a fix of the team checks, and a turn taken again after a usage limit reset (it
    * answers what its failed reply answered, `StartOptions.madeUp`); what waits goes once it ends (`afterRunEnd()`).
    */
-  private deliverBefore(conv: Conversation, run: Run, recipients: AgentConfig[]): void {
-    if (!takesWaitingMessages(ownMessage(run))) return;
+  private deliverBefore(conv: Conversation, run: Run, recipients: AgentConfig[]): boolean {
+    if (!takesWaitingMessages(ownMessage(run))) return false;
     const delivered = this.deliverQueued(conv, { recipients, scheduledOnly: run.scheduledQueueOnly });
+    let upgraded = false;
     if (delivered.some(byUser)) {
       this.noteHumanInteraction(conv);
       run.refuseApprovals = false;
@@ -12627,10 +12648,14 @@ export class Orchestrator {
       if (automation && !run.unattended) {
         run.unattended = automation.scheduled ? conv.id : automation.job!.automation!;
         run.watchedJobWake = undefined;
+        run.projectWake = undefined;
+        upgraded = true;
       }
       if (delivered.some((m) => (m.scheduled && conv.schedule?.approvals !== 'ask') || Boolean(m.job?.unattended))) {
+        if (!run.refuseApprovals) upgraded = true;
         run.refuseApprovals = true;
         run.watchedJobWake = undefined;
+        run.projectWake = undefined;
       }
       const nextUnattended = this.unattendedProvenance(conv, run);
       if (nextUnattended) this.store.durable.patchCheckpoint(run.durableRunId, { unattendedEnd: nextUnattended });
@@ -12646,6 +12671,7 @@ export class Orchestrator {
         this.store.durable.patchCheckpoint(run.durableRunId, { tracking: { ...tracked, retries: false } });
       }
     }
+    return upgraded;
   }
 
   /**
@@ -15047,7 +15073,7 @@ export class Orchestrator {
       owed.wake = !wakesBefore(asksBlocks);
       if (wakesBefore(asksBlocks)) this.doneSending(conv, msg, sending, true);
       // Secrets asked for and fixed commands proposed wait for the user, as a question does: never acted on from a card
-      // an unattended/autonomous run wrote (except a user-watched job wake), whichever of the reply's runs wrote it (`handoffCardBlock()`).
+      // an unattended run wrote, whichever of the reply's runs wrote it (`handoffCardBlock()`).
       const handoffRun = { automation: automationHandoff };
       const handedOff = this.takeHandoffs(conv, msg, agent, handoffRun);
       // A reply about a tracked goal ends with its <progress> block, before or after an ask marker.

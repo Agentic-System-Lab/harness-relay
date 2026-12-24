@@ -15,7 +15,22 @@ import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { calls, conversation, db, fake, finish, orchestrator, project, runners, settings, store, withLang } from './orchestrator-harness';
+import {
+  Orchestrator,
+  Store,
+  calls,
+  conversation,
+  db,
+  fake,
+  finish,
+  orchestrator,
+  project,
+  runners,
+  setOrchestrator,
+  settings,
+  store,
+  withLang,
+} from './orchestrator-harness';
 import {
   AUTONOMOUS_BUDGET_WINDOW_MS,
   DEFAULT_AUTONOMOUS_BUDGET,
@@ -1852,6 +1867,142 @@ describe('Gap 4: Autonomous budget vs. unattended boundary, rolling 24h non-repl
       expect(store.get(unattConv.id)!.messages.some((m) => m.autoFix)).toBe(false);
     } finally {
       runners.claude.run = origRun2;
+    }
+
+    // 3. Interactive edit + Approve-for-me + conv.allowRules chat: autoFix still honors BOTH allowRules and Approve-for-me!
+    writeFileSync(join(project, '.env'), 'SECRET=1\n');
+    const editFixConv = makeConv({
+      permission: 'edit',
+      approvals: 'auto',
+      checks: { protectedPaths: ['.env'], autoFix: true },
+    });
+    editFixConv.allowRules = [{ kind: 'command', key: 'npm test' }];
+    store.saveMeta(editFixConv);
+    let editFixTurn = 0;
+    let afRuleRes: { allow: boolean } | undefined;
+    let afReviewRes: { allow: boolean } | undefined;
+    const approverBefore = calls.filter((c) => c.name === 'approver').length;
+    fake.approverReply = '{"decision": "approve", "reason": "Matches user request"}';
+    fake.inTurn = async (_name, opts) => {
+      editFixTurn++;
+      if (editFixTurn === 1) {
+        writeFileSync(join(project, '.env'), 'SECRET=changed\n');
+      } else if (editFixTurn === 2) {
+        writeFileSync(join(project, '.env'), 'SECRET=1\n');
+        if (opts.requestApproval) {
+          afRuleRes = await opts.requestApproval({ kind: 'command', command: 'npm test', detail: 'npm test' });
+          afReviewRes = await opts.requestApproval({ kind: 'command', command: 'npm run lint', detail: 'npm run lint' });
+        }
+      }
+    };
+    try {
+      await withLang('en', () => orchestrator.send(editFixConv.id, 'run lint and fix config'));
+      await vi.waitFor(() => expect(editFixTurn).toBe(2));
+      await finish(editFixConv.id);
+      expect(afRuleRes).toEqual({ allow: true });
+      expect(afReviewRes).toEqual({ allow: true });
+      expect(calls.filter((c) => c.name === 'approver').length).toBe(approverBefore + 1);
+    } finally {
+      fake.inTurn = undefined;
+    }
+
+    // 4. Interactive autoFix carried across server restart AND usage-limit reset (putOffForUsageReset -> makeUpTurn) stays 'full'!
+    const resetAt = Date.now() + 60_000;
+    const afResetStore = new Store(db);
+    const afResetOrch = new Orchestrator(afResetStore, new Hub(), settings, {
+      context: async () => ({ available: ['claude'], catalog: [], presets: [] }),
+      usageResetAt: async () => resetAt,
+    } as never);
+    setOrchestrator(afResetOrch);
+    writeFileSync(join(project, '.env'), 'SECRET=1\n');
+    const afResetConv = afResetStore.get(
+      conversation({ mode: 'roundtable', permission: 'full', rounds: 1, checks: { protectedPaths: ['.env'], autoFix: true } }).id,
+    )!;
+    afResetConv.agents = [{ id: 'a1', name: 'Alice', provider: 'claude', role: '' }];
+    afResetStore.saveMeta(afResetConv);
+    const afResetPerms: Permission[] = [];
+    let afResetTurns = 0;
+    const origRun3 = runners.claude.run;
+    runners.claude.run = async (opts) => {
+      afResetTurns++;
+      afResetPerms.push(opts.permission);
+      if (afResetTurns === 1) {
+        writeFileSync(join(project, '.env'), 'SECRET=broken\n');
+        opts.onEvent({ type: 'text', text: 'first' });
+        return { sessionId: 's-af-reset' };
+      }
+      if (afResetTurns === 2) {
+        throw new Error('You have hit your usage limit; resets soon');
+      }
+      opts.onEvent({ type: 'text', text: 'fixed after reset' });
+      return { sessionId: 's-af-reset' };
+    };
+    try {
+      await withLang('en', () => afResetOrch.send(afResetConv.id, 'edit safely'));
+      await vi.waitFor(() => expect(afResetStore.durable.liveTimers(afResetConv.id).some((t) => t.kind === 'usage_reset')).toBe(true));
+      await finish(afResetConv.id);
+      const timer = afResetStore.durable.liveTimers(afResetConv.id).find((t) => t.kind === 'usage_reset')!;
+      expect(timer.payload).toMatchObject({ autonomous: true, autoFix: 1 });
+      // Once the checks hold is cleared, the usage_reset make-up turn runs at 'full' and stays budget-autonomous.
+      const checksMsg = afResetConv.messages.find((m) => m.checks)!;
+      checksMsg.checks = { ...checksMsg.checks!, skippedAt: Date.now() };
+      afResetStore.saveMessage(afResetConv.id, checksMsg, true);
+      await new Scheduler(afResetStore, afResetOrch, () => timer.wakeAt + 1).durableTimersTick(timer.wakeAt + 1);
+      await vi.waitFor(() => expect(afResetTurns).toBe(3));
+      await finish(afResetConv.id);
+      expect(afResetPerms).toEqual(['full', 'full', 'full']);
+    } finally {
+      runners.claude.run = origRun3;
+    }
+
+    // 5. Interactive autoFix interrupted by server restart -> carryOnRun stays 'full'!
+    writeFileSync(join(project, '.env'), 'SECRET=1\n');
+    const afRestartStore = new Store(db);
+    const afRestartOrch = new Orchestrator(afRestartStore, new Hub(), settings, {
+      context: async () => ({ available: ['claude'], catalog: [], presets: [] }),
+    } as never);
+    setOrchestrator(afRestartOrch);
+    const afRestartConv = afRestartStore.get(
+      conversation({ mode: 'roundtable', permission: 'full', rounds: 1, checks: { protectedPaths: ['.env'], autoFix: true } }).id,
+    )!;
+    afRestartConv.agents = [{ id: 'a1', name: 'Alice', provider: 'claude', role: '' }];
+    afRestartStore.saveMeta(afRestartConv);
+    const afRestartPerms: Permission[] = [];
+    let afRestartStep = 0;
+    fake.inTurn = async (_name, opts) => {
+      afRestartStep++;
+      afRestartPerms.push(opts.permission);
+      if (afRestartStep === 1) {
+        writeFileSync(join(project, '.env'), 'SECRET=broken-2\n');
+      } else if (afRestartStep === 2) {
+        fake.gates = { Alice: new Promise(() => undefined) };
+      } else if (afRestartStep === 3) {
+        writeFileSync(join(project, '.env'), 'SECRET=1\n');
+      }
+    };
+    try {
+      await withLang('en', () => afRestartOrch.send(afRestartConv.id, 'edit before restart'));
+      await vi.waitFor(() => expect(afRestartStep).toBe(2));
+      afRestartOrch.stopAll();
+      await afRestartOrch.settled(10_000);
+      afRestartOrch.stoppedCleanly();
+      fake.gates = {};
+      const resumedStore = new Store(db);
+      const resumedOrch = new Orchestrator(resumedStore, new Hub(), settings, {
+        context: async () => ({ available: ['claude'], catalog: [], presets: [] }),
+      } as never);
+      try {
+        await resumedOrch.resumeInterrupted();
+        await vi.waitFor(() => expect(afRestartStep).toBe(3), { timeout: 20_000, interval: 50 });
+        await vi.waitFor(() => expect(resumedOrch.isRunning(afRestartConv.id)).toBe(false), { timeout: 20_000, interval: 50 });
+        expect(afRestartPerms).toEqual(['full', 'full', 'full']);
+      } finally {
+        resumedOrch.stopAll();
+        await resumedOrch.settled(10_000);
+      }
+    } finally {
+      fake.gates = {};
+      fake.inTurn = undefined;
     }
   });
 });
