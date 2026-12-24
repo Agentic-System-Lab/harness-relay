@@ -4834,45 +4834,63 @@ law forced_read_only_always_allow_never_applies:
   for mp: Perm.MemberPerm
   {Perm.allow_rule_applies(u, True{}, cp, mp) == False{} : Bool}
 
-# Unattended run classification: schedules, refuseApprovals, autoFix, and non-project autonomous runs
-# are ALWAYS unattended; interactive teammate project wakes stay budget-autonomous without silently
-# clamping Full access; and unattended upstream releases keep downstream project openings unattended.
+# Unattended run classification: schedules, refuseApprovals, and unclassified autonomous runs are
+# ALWAYS unattended; interactive continuations (teammate project wakes, user-watched background job
+# wakes, and interactive team-check autoFix) stay budget-autonomous without silently clamping Full
+# access; and unattended upstream releases keep downstream project openings unattended.
 law schedule_run_always_unattended:
   for a: Bool
   for r: Bool
   for f: Bool
   for pw: Bool
-  {Perm.is_unattended_run(a, True{}, r, f, pw) == True{} : Bool}
+  for wj: Bool
+  {Perm.is_unattended_run(a, True{}, r, f, pw, wj) == True{} : Bool}
 
 law refuse_approvals_run_always_unattended:
   for a: Bool
   for u: Bool
   for f: Bool
   for pw: Bool
-  {Perm.is_unattended_run(a, u, True{}, f, pw) == True{} : Bool}
+  for wj: Bool
+  {Perm.is_unattended_run(a, u, True{}, f, pw, wj) == True{} : Bool}
 
-law non_project_autonomous_run_always_unattended:
+law unclassified_autonomous_run_always_unattended:
   for u: Bool
   for r: Bool
-  for f: Bool
-  {Perm.is_unattended_run(True{}, u, r, f, False{}) == True{} : Bool}
-
-law auto_fix_run_always_unattended:
-  for a: Bool
-  for u: Bool
-  for r: Bool
-  for pw: Bool
-  {Perm.is_unattended_run(a, u, r, True{}, pw) == True{} : Bool}
+  {Perm.is_unattended_run(True{}, u, r, False{}, False{}, False{}) == True{} : Bool}
 
 law project_wake_still_budget_autonomous:
   for a: Bool
   for u: Bool
   for r: Bool
   for f: Bool
-  {Perm.is_autonomous_budget_run(a, u, r, f, True{}) == True{} : Bool}
+  for wj: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, f, True{}, wj) == True{} : Bool}
+
+law watched_job_wake_still_budget_autonomous:
+  for a: Bool
+  for u: Bool
+  for r: Bool
+  for f: Bool
+  for pw: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, f, pw, True{}) == True{} : Bool}
+
+law auto_fix_still_budget_autonomous:
+  for a: Bool
+  for u: Bool
+  for r: Bool
+  for pw: Bool
+  for wj: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, True{}, pw, wj) == True{} : Bool}
 
 law interactive_project_wake_preserves_permission:
-  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, True{}) == False{} : Bool}
+  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, True{}, False{}) == False{} : Bool}
+
+law watched_job_wake_preserves_permission:
+  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, False{}, True{}) == False{} : Bool}
+
+law interactive_auto_fix_preserves_permission:
+  {Perm.is_unattended_run(True{}, False{}, False{}, True{}, False{}, False{}) == False{} : Bool}
 
 # Monotonicity: every unattended run ALWAYS counts toward the autonomous budget safety net.
 law unattended_implies_autonomous_budget:
@@ -4881,7 +4899,8 @@ law unattended_implies_autonomous_budget:
   for r: Bool
   for f: Bool
   for pw: Bool
-  {Bool.or(Perm.is_autonomous_budget_run(a, u, r, f, pw), Bool.not(Perm.is_unattended_run(a, u, r, f, pw))) == True{} : Bool}
+  for wj: Bool
+  {Bool.or(Perm.is_autonomous_budget_run(a, u, r, f, pw, wj), Bool.not(Perm.is_unattended_run(a, u, r, f, pw, wj))) == True{} : Bool}
 
 law unattended_release_keeps_project_opening_unattended:
   {Proj.project_opening_unattended(False{}, True{}) == True{} : Bool}
@@ -5932,3 +5951,81 @@ law seasonal_leap_mid_autumn_never_lunar_festival:
   for solar: Feat.SolarWindow
   {Feat.is_lunar_festival(Feat.resolve_seasonal(enabled, lang, solar, Feat.LunarMidAutumn{}, True{})) == False{} : Bool}
 
+# --- Project hierarchical progress invariants ---
+
+law project_progress_discovery_never_done:
+  for h: Bool
+  for st: Bool
+  for f: Bool
+  for u: Bool
+  {Proj.task_progress_done(True{}, h, st, f, u) == False{} : Bool}
+
+law project_progress_held_never_done:
+  for d: Bool
+  for st: Bool
+  for f: Bool
+  for u: Bool
+  {Proj.task_progress_done(d, True{}, st, f, u) == False{} : Bool}
+
+law project_progress_stalled_never_done:
+  for d: Bool
+  for h: Bool
+  for f: Bool
+  for u: Bool
+  {Proj.task_progress_done(d, h, True{}, f, u) == False{} : Bool}
+
+law project_progress_unfinished_cards_never_done:
+  for d: Bool
+  for h: Bool
+  for st: Bool
+  for f: Bool
+  {Proj.task_progress_done(d, h, st, f, True{}) == False{} : Bool}
+
+law project_progress_handed_back_never_done:
+  for d: Bool
+  for h: Bool
+  for st: Bool
+  for s: Bool
+  for u: Bool
+  {Proj.task_progress_done(d, h, st, Proj.task_finished(s, True{}), u) == False{} : Bool}
+
+law project_progress_clean_exec_task_is_done:
+  {Proj.task_progress_done(False{}, False{}, False{}, Proj.task_finished(True{}, False{}), False{}) == True{} : Bool}
+
+law project_progress_undone_bucket_never_done:
+  for att: Bool
+  for act: Bool
+  {Proj.is_task_bucket_done(Proj.classify_task_progress(False{}, att, act)) == False{} : Bool}
+
+law project_progress_no_exec_never_complete:
+  for all_done: Bool
+  for unass: Bool
+  for plan: Bool
+  {Proj.project_progress_allows_complete(False{}, all_done, unass, plan) == False{} : Bool}
+
+law project_progress_incomplete_task_never_complete:
+  for has_exec: Bool
+  for unass: Bool
+  for plan: Bool
+  {Proj.project_progress_allows_complete(has_exec, False{}, unass, plan) == False{} : Bool}
+
+law project_progress_unassigned_card_blocks_complete:
+  for has_exec: Bool
+  for all_done: Bool
+  for plan: Bool
+  {Proj.project_progress_allows_complete(has_exec, all_done, True{}, plan) == False{} : Bool}
+
+law project_progress_pending_plan_blocks_complete:
+  for has_exec: Bool
+  for all_done: Bool
+  for unass: Bool
+  {Proj.project_progress_allows_complete(has_exec, all_done, unass, True{}) == False{} : Bool}
+
+law project_progress_all_satisfied_allows_complete:
+  {Proj.project_progress_allows_complete(True{}, True{}, False{}, False{}) == True{} : Bool}
+
+law project_progress_no_exec_never_active_phase:
+  for pw: Bool
+  for pp: Bool
+  for disc: Bool
+  {Proj.is_progress_phase_active(Proj.project_progress_phase(False{}, pw, pp, disc)) == False{} : Bool}

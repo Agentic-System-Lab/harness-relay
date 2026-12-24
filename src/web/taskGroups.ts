@@ -1,3 +1,4 @@
+import { computeProjectProgress } from '../shared/projectProgress';
 import {
   PROJECT_STARTS,
   TASK_CARD_STATUSES,
@@ -5,8 +6,11 @@ import {
   type ConversationSummary,
   type HandBackReason,
   type Lang,
+  type ProjectProgressSummary,
+  type ProjectProgressThreadInput,
   type ProjectStart,
   type TaskAutomation,
+  type TaskBoard,
   type TaskCard,
   type TaskCardStatus,
   type TaskThread,
@@ -304,6 +308,49 @@ export function boardProgress(cards: readonly TaskCard[]) {
   const counts: Record<TaskCardStatus, number> = { todo: 0, doing: 0, blocked: 0, done: 0 };
   for (const card of cards) counts[card.status]++;
   return { counts, total: cards.length };
+}
+
+/**
+ * Hierarchical project progress for the board overview (`TaskBoard.tsx`): merges the board snapshot's server
+ * thread state (`held`, `stalled`, `finished`, `role`) with live sidebar `ConversationSummary` state so newly
+ * created, running, waiting, or awaiting-review tasks are reflected immediately without false 100%.
+ */
+export function projectProgress(
+  board: Pick<TaskBoard, 'threads' | 'cards' | 'plan' | 'adjustmentPlan'>,
+  threads: readonly ConversationSummary[],
+): ProjectProgressSummary {
+  const convById = new Map(threads.map((c) => [c.id, c]));
+  const boardById = new Map(board.threads.map((th) => [th.id, th]));
+  const seenIds = new Set<string>();
+  const inputs: ProjectProgressThreadInput[] = [];
+  const add = (id: string) => {
+    if (seenIds.has(id)) return;
+    seenIds.add(id);
+    const th = boardById.get(id);
+    const conv = convById.get(id);
+    const isDiscovery = (th?.role ?? conv?.taskRole) === 'discovery';
+    const status = conv ? convStatus(conv, undefined) : undefined;
+    inputs.push({
+      id,
+      isDiscovery,
+      held: Boolean(th?.held),
+      openingError: Boolean(th?.openingError),
+      stalled: Boolean(th?.stalled),
+      ...(th?.finished !== undefined ? { finished: th.finished } : {}),
+      running: Boolean(conv?.running),
+      hasQueuedMessages: Boolean(conv?.hasQueuedMessages),
+      hasDecision: Boolean(taskDecision(status)),
+      ...(conv?.lastStatus ? { lastStatus: conv.lastStatus } : {}),
+    });
+  };
+  for (const th of board.threads) add(th.id);
+  for (const conv of threads) add(conv.id);
+  return computeProjectProgress({
+    threads: inputs,
+    cards: board.cards,
+    planState: board.plan?.state,
+    adjustmentState: board.adjustmentPlan?.state,
+  });
 }
 
 /** Attention order for cards assigned to one task: blocked and in-progress surface ahead of todo and done. */

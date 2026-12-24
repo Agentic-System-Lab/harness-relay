@@ -185,13 +185,14 @@ a.group-board {
   grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
-  width: min(100%, 36rem);
+  width: min(100%, 38rem);
   margin-top: 4px;
 }
 
 .project-progress-head {
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 
 .project-progress-head h2,
@@ -201,27 +202,87 @@ a.group-board {
   font-weight: 600;
 }
 
-.project-progress progress {
-  display: block;
+.project-progress-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.project-progress-phase {
+  font-weight: 500;
+}
+
+.project-progress-bar {
+  display: flex;
   width: 100%;
-  height: 6px;
-  appearance: none;
-  border: 0;
-  border-radius: 3px;
+  height: 7px;
+  border-radius: 999px;
   overflow: hidden;
   background: var(--border);
+  gap: 1px;
 }
 
-.project-progress progress::-webkit-progress-bar {
-  background: var(--border);
+.project-progress-seg {
+  flex: 0 0 0;
+  min-width: 3px;
+  height: 100%;
 }
 
-.project-progress progress::-webkit-progress-value {
+.project-progress-seg.project-progress-done {
   background: var(--ok);
 }
 
-.project-progress progress::-moz-progress-bar {
+.project-progress-seg.project-progress-active {
+  background: var(--info);
+}
+
+.project-progress-seg.project-progress-attention {
+  background: var(--warn);
+}
+
+.project-progress-seg.project-progress-pending {
+  background: transparent;
+}
+
+.task-column-dot.project-progress-dot-done {
   background: var(--ok);
+}
+
+.task-column-dot.project-progress-dot-active {
+  background: var(--info);
+}
+
+.task-column-dot.project-progress-dot-attention {
+  background: var(--warn);
+}
+
+.task-column-dot.project-progress-dot-pending {
+  background: var(--muted);
+}
+
+.project-progress-note {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.project-card-summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  min-width: 0;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+.project-card-summary-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.project-card-counts {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .project-status-counts li {
@@ -2051,6 +2112,12 @@ a.task-badge span {
   .project-progress {
     margin-block: 8px;
     gap: 10px;
+  }
+
+  .project-card-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
   }
 
   .project-status-counts {

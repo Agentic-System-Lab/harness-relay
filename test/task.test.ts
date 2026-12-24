@@ -540,15 +540,14 @@ describe('task groups in the store', () => {
     expect(store.taskThreads('g')).toEqual([{ id: 'c1', title: 'Schema' }]);
   });
 
-  it("gives a project's card progress with its group, once it has cards", () => {
+  it("leaves a project's live execution-task progress for Orchestrator rather than computing card-only progress in Store", () => {
     store.createGroup({ id: 'g', name: 'Launch' });
     store.setTaskGroup('g', true, 'Ship v2', 1000);
     expect(store.getGroup('g')!.task).toEqual({ goal: 'Ship v2', since: 1000 });
     store.addTaskCard('g', { title: 'A', status: 'done', author: { kind: 'user' } });
     store.addTaskCard('g', { title: 'B', status: 'doing', author: { kind: 'user' } });
-    store.addTaskCard('g', { title: 'C', status: 'todo', author: { kind: 'user' } });
-    expect(store.getGroup('g')!.task?.progress).toEqual({ done: 1, total: 3 });
-    expect(store.listGroups()[0]!.task?.progress).toEqual({ done: 1, total: 3 });
+    expect(store.getGroup('g')!.task?.progress).toBeUndefined();
+    expect(store.listGroups()[0]!.task?.progress).toBeUndefined();
   });
 
   it('holds at most TASK_LIMITS.cards cards', () => {

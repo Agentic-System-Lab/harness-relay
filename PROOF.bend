@@ -6333,28 +6333,17 @@ def Laws.forced_read_only_always_allow_never_applies(u, cp, mp):
     case False{}:
       {==}
 
-def Laws.schedule_run_always_unattended(a, r, f, pw):
+def Laws.schedule_run_always_unattended(a, r, f, pw, wj):
   {==}
 
-def Laws.refuse_approvals_run_always_unattended(a, u, f, pw):
+def Laws.refuse_approvals_run_always_unattended(a, u, f, pw, wj):
   match u:
     case True{}:
       {==}
     case False{}:
       {==}
 
-def Laws.non_project_autonomous_run_always_unattended(u, r, f):
-  match u r f:
-    case True{} _ _:
-      {==}
-    case False{} True{} _:
-      {==}
-    case False{} False{} True{}:
-      {==}
-    case False{} False{} False{}:
-      {==}
-
-def Laws.auto_fix_run_always_unattended(a, u, r, pw):
+def Laws.unclassified_autonomous_run_always_unattended(u, r):
   match u r:
     case True{} _:
       {==}
@@ -6363,7 +6352,7 @@ def Laws.auto_fix_run_always_unattended(a, u, r, pw):
     case False{} False{}:
       {==}
 
-def Laws.project_wake_still_budget_autonomous(a, u, r, f):
+def Laws.project_wake_still_budget_autonomous(a, u, r, f, wj):
   match a u r f:
     case True{} _ _ _:
       {==}
@@ -6376,10 +6365,7 @@ def Laws.project_wake_still_budget_autonomous(a, u, r, f):
     case False{} False{} False{} False{}:
       {==}
 
-def Laws.interactive_project_wake_preserves_permission():
-  {==}
-
-def Laws.unattended_implies_autonomous_budget(a, u, r, f, pw):
+def Laws.watched_job_wake_still_budget_autonomous(a, u, r, f, pw):
   match a u r f pw:
     case True{} _ _ _ _:
       {==}
@@ -6392,6 +6378,43 @@ def Laws.unattended_implies_autonomous_budget(a, u, r, f, pw):
     case False{} False{} False{} False{} True{}:
       {==}
     case False{} False{} False{} False{} False{}:
+      {==}
+
+def Laws.auto_fix_still_budget_autonomous(a, u, r, pw, wj):
+  match a u r:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}
+
+def Laws.interactive_project_wake_preserves_permission():
+  {==}
+
+def Laws.watched_job_wake_preserves_permission():
+  {==}
+
+def Laws.interactive_auto_fix_preserves_permission():
+  {==}
+
+def Laws.unattended_implies_autonomous_budget(a, u, r, f, pw, wj):
+  match a u r f pw wj:
+    case True{} _ _ _ _ _:
+      {==}
+    case False{} True{} _ _ _ _:
+      {==}
+    case False{} False{} True{} _ _ _:
+      {==}
+    case False{} False{} False{} True{} _ _:
+      {==}
+    case False{} False{} False{} False{} True{} _:
+      {==}
+    case False{} False{} False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{} False{} False{}:
       {==}
 
 def Laws.unattended_release_keeps_project_opening_unattended():
@@ -7991,3 +8014,105 @@ def Laws.seasonal_leap_mid_autumn_never_lunar_festival(enabled, lang, solar):
             case Feat.SolarThanksgiving{}:
               {==}
 
+# --- Project hierarchical progress invariants ---
+
+def Laws.project_progress_discovery_never_done(h, st, f, u):
+  {==}
+
+def Laws.project_progress_held_never_done(d, st, f, u):
+  match d:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.project_progress_stalled_never_done(d, h, f, u):
+  match d h:
+    case False{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case True{} _:
+      {==}
+
+def Laws.project_progress_unfinished_cards_never_done(d, h, st, f):
+  match d h st f:
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} True{} _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.project_progress_handed_back_never_done(d, h, st, s, u):
+  match d h st s:
+    case False{} False{} False{} True{}:
+      {==}
+    case False{} False{} False{} False{}:
+      {==}
+    case False{} False{} True{} _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case True{} _ _ _:
+      {==}
+
+def Laws.project_progress_clean_exec_task_is_done():
+  {==}
+
+def Laws.project_progress_undone_bucket_never_done(att, act):
+  match att act:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.project_progress_no_exec_never_complete(all_done, unass, plan):
+  {==}
+
+def Laws.project_progress_incomplete_task_never_complete(has_exec, unass, plan):
+  match has_exec:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.project_progress_unassigned_card_blocks_complete(has_exec, all_done, plan):
+  match has_exec all_done:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.project_progress_pending_plan_blocks_complete(has_exec, all_done, unass):
+  match has_exec all_done unass:
+    case True{} True{} False{}:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.project_progress_all_satisfied_allows_complete():
+  {==}
+
+def Laws.project_progress_no_exec_never_active_phase(pw, pp, disc):
+  match pw pp disc:
+    case True{} _ _:
+      {==}
+    case False{} True{} _:
+      {==}
+    case False{} False{} True{}:
+      {==}
+    case False{} False{} False{}:
+      {==}

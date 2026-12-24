@@ -13,6 +13,13 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import {
+  classifyTaskProgress,
+  computeProjectProgress,
+  projectAllowsComplete,
+  projectProgressPhase,
+  taskProgressDone,
+} from '../src/shared/projectProgress';
 import { prepareProjectInputs, ProjectInputReaders } from '../src/server/projectInputs';
 import { StartClaims } from '../src/server/durableRuns';
 import { projectInputsRoot, protectedReads, agentProtectedReads, realPath, signInFolders } from '../src/server/protect';
@@ -6639,17 +6646,18 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const unattended of bools)
         for (const refuseApprovals of bools)
           for (const autoFix of bools)
-            for (const projectWake of bools) {
-              const runFlags = { autonomous, unattended, refuseApprovals, autoFix, projectWake };
-              expect(
-                perm.is_autonomous_budget_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake),
-                JSON.stringify({ kind: 'budget', ...runFlags }),
-              ).toBe(isAutonomousBudgetRun(runFlags));
-              expect(
-                perm.is_unattended_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake),
-                JSON.stringify({ kind: 'unattended', ...runFlags }),
-              ).toBe(isUnattendedRun(runFlags));
-            }
+            for (const projectWake of bools)
+              for (const watchedJobWake of bools) {
+                const runFlags = { autonomous, unattended, refuseApprovals, autoFix, projectWake, watchedJobWake };
+                expect(
+                  perm.is_autonomous_budget_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake, watchedJobWake),
+                  JSON.stringify({ kind: 'budget', ...runFlags }),
+                ).toBe(isAutonomousBudgetRun(runFlags));
+                expect(
+                  perm.is_unattended_run!(autonomous, unattended, refuseApprovals, autoFix, projectWake, watchedJobWake),
+                  JSON.stringify({ kind: 'unattended', ...runFlags }),
+                ).toBe(isUnattendedRun(runFlags));
+              }
 
     for (const byUser of bools)
       for (const anyDepUnattended of bools) {
@@ -8238,6 +8246,157 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
           expect(tsTheme, `${lang.ts} enabled=${enabled} ${c.label}`).toBe(themeTagToId[bendTheme.$]);
         }
       }
+    }
+  });
+
+  it('matches Bend hierarchical project progress invariants across pure functions and live Orchestrator', async () => {
+    const model = await load('projects');
+    const bools = [false, true] as const;
+
+    // 1. Exhaustive cross-check of `taskProgressDone()` vs `task_progress_done`.
+    for (const isDiscovery of bools)
+      for (const held of bools)
+        for (const stalled of bools)
+          for (const finished of bools)
+            for (const hasUnfinishedCards of bools) {
+              expect(taskProgressDone({ isDiscovery, held, stalled, finished, hasUnfinishedCards })).toBe(
+                Boolean(model.task_progress_done!(isDiscovery, held, stalled, finished, hasUnfinishedCards)),
+              );
+            }
+
+    // 2. Exhaustive cross-check of `classifyTaskProgress()` vs `classify_task_progress`.
+    const bucketTags = {
+      done: 'TaskBucketDone',
+      active: 'TaskBucketActive',
+      attention: 'TaskBucketAttention',
+      pending: 'TaskBucketPending',
+    } as const;
+    for (const isDone of bools)
+      for (const needsAttention of bools)
+        for (const isActive of bools) {
+          const ts = classifyTaskProgress(isDone, needsAttention, isActive);
+          const bend = model.classify_task_progress!(isDone, needsAttention, isActive) as { $: string };
+          expect(bucketTags[ts]).toBe(bend.$);
+          expect(ts === 'done').toBe(Boolean(model.is_task_bucket_done!(bend)));
+        }
+
+    // 3. Exhaustive cross-check of `projectAllowsComplete()` + `computeProjectProgress().percent === 100`
+    //    against `project_progress_allows_complete`.
+    for (const hasExec of bools)
+      for (const allDone of bools)
+        for (const hasUnassigned of bools)
+          for (const planPending of bools) {
+            const expected = Boolean(model.project_progress_allows_complete!(hasExec, allDone, hasUnassigned, planPending));
+            expect(
+              projectAllowsComplete({
+                hasExecTasks: hasExec,
+                allExecDone: allDone,
+                hasIncompleteUnassigned: hasUnassigned,
+                planPending,
+              }),
+            ).toBe(expected);
+            const computed = computeProjectProgress({
+              threads: hasExec
+                ? [
+                    {
+                      id: 't1',
+                      isDiscovery: false,
+                      held: false,
+                      openingError: false,
+                      stalled: false,
+                      finished: allDone,
+                      running: !allDone,
+                      hasQueuedMessages: false,
+                      hasDecision: false,
+                      lastStatus: allDone ? 'done' : undefined,
+                    },
+                  ]
+                : [],
+              cards: hasUnassigned ? [{ status: 'todo' }] : [{ status: 'done', threadId: 't1' }],
+              ...(planPending ? { planState: 'proposed' as const } : {}),
+            });
+            expect(computed.percent === 100).toBe(expected);
+          }
+
+    // 4. Exhaustive cross-check of `projectProgressPhase()` vs `project_progress_phase`.
+    const phaseTags = {
+      active: 'PhaseActive',
+      planning: 'PhasePlanning',
+      'plan-review': 'PhasePlanReview',
+      clarifying: 'PhaseClarifying',
+      'no-tasks': 'PhaseNoTasks',
+    } as const;
+    for (const hasExecTasks of bools)
+      for (const planWorking of bools)
+        for (const planProposed of bools)
+          for (const hasDiscovery of bools) {
+            const ts = projectProgressPhase({ hasExecTasks, planWorking, planProposed, hasDiscovery });
+            const bend = model.project_progress_phase!(hasExecTasks, planWorking, planProposed, hasDiscovery) as { $: string };
+            expect(phaseTags[ts]).toBe(bend.$);
+            expect(ts === 'active').toBe(Boolean(model.is_progress_phase_active!(bend)));
+          }
+
+    // 5. Drive real Store + Orchestrator (`projectTaskProgress()` and `taskBoard()`) against Bend.
+    const db = openDatabase(':memory:');
+    try {
+      const store = new Store(db);
+      const settings = new SettingsStore(db);
+      const orch = new Orchestrator(store, new Hub(), settings);
+      store.createGroup({ id: 'pg', name: 'Launch' });
+      store.setTaskGroup('pg', true, 'Ship v2', 1000, { review: 'manual' });
+      const makeConv = (id: string, title: string, opts: { role?: 'discovery'; msgs?: ChatMessage[] } = {}) => {
+        store.create({
+          id,
+          title,
+          createdAt: 1,
+          updatedAt: 1,
+          agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: '' }],
+          settings: { mode: 'relay', rounds: 1, maxHops: 5, permission: 'read-only', cwd: '/tmp' },
+          messages: opts.msgs ?? [],
+          agentState: {},
+          worktrees: {},
+          ...(opts.role ? { taskRole: opts.role } : {}),
+        });
+        store.moveToGroup(id, 'pg');
+        if (opts.role) store.setTaskRole(id, opts.role);
+      };
+      const doneReply: ChatMessage = {
+        id: 'm1',
+        author: { kind: 'agent', agentId: 'a' },
+        parts: [{ type: 'text', text: 'Done.' }],
+        createdAt: 2,
+        status: 'done',
+      };
+      const reviewHandBack: ChatMessage = {
+        id: 'm2',
+        author: { kind: 'system' },
+        parts: [{ type: 'text', text: 'Waiting for your review.', handBack: 'task-review' }],
+        createdAt: 3,
+        status: 'done',
+      };
+      // Discovery chat + 3 execution tasks: t-done (cleanly done), t-review (done card, handed back), t-held (waiting).
+      makeConv('d1', 'Clarify', { role: 'discovery', msgs: [doneReply] });
+      makeConv('t-done', 'Schema', { msgs: [doneReply] });
+      makeConv('t-review', 'API', { msgs: [doneReply, reviewHandBack] });
+      makeConv('t-held', 'UI', { msgs: [] });
+      store.setTaskDepends('t-held', 'pg', ['t-review']);
+      store.holdTaskOpening('pg', 't-held', 'Build UI', true);
+      store.addTaskCard('pg', { title: 'Schema card', status: 'done', threadId: 't-done', author: { kind: 'user' } });
+      store.addTaskCard('pg', { title: 'API card', status: 'done', threadId: 't-review', author: { kind: 'user' } });
+
+      const board = orch.taskBoard('pg')!;
+      expect(board.threads.find((th) => th.id === 'd1')?.finished).toBeUndefined();
+      expect(board.threads.find((th) => th.id === 't-done')?.finished).toBe(true);
+      expect(board.threads.find((th) => th.id === 't-review')?.finished).toBe(false);
+      expect(board.threads.find((th) => th.id === 't-held')?.finished).toBe(false);
+      // Only t-done satisfies Bend's `task_progress_done`; t-review (handed back) and t-held do not, and d1 is excluded.
+      expect(orch.projectTaskProgress('pg')).toEqual({ done: 1, total: 3 });
+      expect(orch.getGroup('pg')?.task?.progress).toEqual({ done: 1, total: 3 });
+      // Adding an unfinished card on t-done drops its completion immediately (matching Bend `unfinished_cards_never_done`).
+      store.addTaskCard('pg', { title: 'Schema follow-up', status: 'todo', threadId: 't-done', author: { kind: 'user' } });
+      expect(orch.projectTaskProgress('pg')).toEqual({ done: 0, total: 3 });
+    } finally {
+      db.close();
     }
   });
 });
