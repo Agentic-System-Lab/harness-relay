@@ -675,6 +675,8 @@ test.describe('the theme', () => {
 });
 
 test.describe('seasonal themes', () => {
+  test.use({ seasonal: true });
+
   test('on by default on holiday dates, follows interface language, renders in home and chat, and can be turned off in Settings → Appearance', async ({
     page,
   }) => {
