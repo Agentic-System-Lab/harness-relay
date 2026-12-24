@@ -53,7 +53,7 @@ import { roundUsd } from '../shared/budget';
 import { uiPlainText } from '../shared/ui';
 import { dataAttr, dataBody, dataLine } from './gateway';
 import { CONFIG } from './config';
-import { t } from './i18n';
+import { currentLang, t } from './i18n';
 import { probeCompleteness, type NativeProblem } from './native';
 import { guideMark, guidesForLead, resolveRoleGuide, roleGuidesForLead, unlistedFamily } from './roleGuides';
 import { validateAgents } from './validate';
@@ -817,6 +817,13 @@ const TEAM_FIELDS =
   '"name": "<short team name>", "description": "<one line>", "mode": "roundtable" | "parallel" | "relay", "rounds": <1-5>, "maxHops": <1-30>, ' +
   `"agents": [{"name": "<Name>", "provider": ${PROVIDER_CHOICES}, "role": "<instructions>", "model": "<optional>", "effort": "<optional>", "permission": "<optional: stricter cap than conversation permission>"}]`;
 
+/** Member-naming guidance matched to the UI appearance language (`currentLang()`). */
+function memberNameRule(): string {
+  return currentLang() === 'zh-TW'
+    ? 'letters, digits, _ or - only (no spaces), unique; write role names in Traditional Chinese to match the Chinese UI appearance (e.g. 研究員, 後端工程師, 審查者), unless the user explicitly asked for or @mentioned specific names'
+    : 'letters, digits, _ or - only (no spaces), unique; write role names in English to match the English UI appearance (e.g. Researcher, Backend_Dev, Reviewer), unless the user explicitly asked for or @mentioned specific names';
+}
+
 /** At most `max` names, then how many more there are. */
 function names(list: string[], max = TOOL_NAMES_MAX): string {
   return list.length > max ? `${list.slice(0, max).join(', ')}, … (${list.length - max} more)` : list.join(', ');
@@ -1230,7 +1237,7 @@ For an adapted or custom team:
 - Mixing coding agents helps: different models catch different things.
 ${STAFFING}${conv.routing ? `\n${conv.routing.rules}` : ''}
 ${ROLE_RULE("each member's role", guides)}
-- Member names: letters, digits, _ or - only (no spaces), unique, e.g. Researcher, Backend_Dev. A member who stays on from the current team keeps its name and coding agent, so it keeps what it learned.
+- Member names: ${memberNameRule()}. A member who stays on from the current team keeps its name and coding agent, so it keeps what it learned.
 - Give "model" and "effort" (from the lists above) only when the member's work needs other than its coding agent's default.${
     settings.permission === 'edit'
       ? '\n- Give "permission" only when a member should be capped stricter than "edit" (for example "read-only" on a Reviewer, Critic, Researcher, or Evaluator); leave it out to inherit "edit".'
@@ -2178,7 +2185,7 @@ How to change the team:
 - Change only what the user asks for, and what that change needs (for example, roles that hand off to a member who was renamed or removed). List every member, in speaking order, but give "role" only for a new member or a role you rewrite: leave it out for every other member, whose role then stays exactly as it is.
 - A member who stays keeps its name and coding agent: then it keeps what it learned in this conversation. Rename a member or move it to another coding agent only when the user asks for it, and then give its current name as "was", so it stays the same member with its settings (moved to another coding agent, it reads this conversation afresh). "was" is only for that: never for a new member, even one based on another.
 ${ROLE_RULE('a new or rewritten role', guides)}
-- Member names: letters, digits, _ or - only (no spaces), unique, e.g. Researcher, Backend_Dev. At most ${memberCount(teamLimit(ctx))}.
+- Member names: ${memberNameRule()}. At most ${memberCount(teamLimit(ctx))}.
 - "model" and "effort": for a member who stays, leave them out to keep what it has, or give "" for its coding agent's default. For a new member, give them (from the lists above) only when its work needs other than its coding agent's default.${
     settings.permission === 'edit'
       ? '\n- "permission": for a member who stays, leave it out to keep its current cap, give "" or "edit" to clear a cap and inherit "edit", or give a stricter level (e.g. "read-only") to cap it. For a new member, give it only when it should be capped stricter than "edit".'
@@ -2403,7 +2410,7 @@ How to write the template:
 - List every member, in speaking order. Give "role" for a member who has none yet, a new member, or a role you rewrite: leave it out for every other member, whose role then stays exactly as it is. Every member must end up with a role.
 - To rename a member who has a role, or move it to another coding agent, give its current name as "was", so it stays the same member with its settings. "was" is only for that: never for a new member, even one based on another.
 ${ROLE_RULE('each role', guides)}
-- Member names: letters, digits, _ or - only (no spaces), unique, e.g. Researcher, Backend_Dev. At most ${memberCount(teamLimit(ctx))}.
+- Member names: ${memberNameRule()}. At most ${memberCount(teamLimit(ctx))}.
 - "model" and "effort": for a member who stays, leave them out to keep what it has, or give "" for its coding agent's default. For a new member, give them (from the lists above) only when its work needs other than its coding agent's default.
 ${STAFFING}
 - "name": a short name for the team (at most ${TEMPLATE_TEXT_MAX.name} characters). "description": one or two sentences on the questions this team is good for, so that you can tell later when to pick it. Keep the ones the template has unless the user asks otherwise or they no longer fit; write them when it has none.

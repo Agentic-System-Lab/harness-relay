@@ -7,6 +7,7 @@ import {
   type Conversation,
   type LeadAgentSettings,
   type ProjectBriefDraft,
+  type ProjectBriefSynthesis,
   type ProjectPlan,
 } from '../shared/types';
 import type { OutputSchema } from './agents/types';
@@ -169,6 +170,41 @@ export function decideProjectBrief(raw: Record<string, unknown>): ProjectBriefDr
   const brief = cut(typeof raw.brief === 'string' ? raw.brief.trim() : '', PROJECT_BRIEF_LIMITS.briefChars);
   const summary = cut(typeof raw.summary === 'string' ? raw.summary.trim() : '', PROJECT_BRIEF_LIMITS.summaryChars);
   return { goal, brief, summary };
+}
+
+/**
+ * Whether starting brief synthesis for a discovery chat reuses an already in-flight run (`'reuse'`)
+ * or starts a fresh run (`'start'`). Mirrors `brief_synthesis_start_action` in `bend/projects.bend`.
+ */
+export function briefSynthesisStartAction(current: Pick<ProjectBriefSynthesis, 'state'> | undefined, force: boolean): 'reuse' | 'start' {
+  if (!force && current?.state === 'synthesizing') return 'reuse';
+  return 'start';
+}
+
+/**
+ * Whether a completed or failed background brief synthesis callback is still authoritative and may
+ * persist its outcome and notify the user. Mirrors `brief_synthesis_commit_allowed` in `bend/projects.bend`.
+ */
+export function briefSynthesisCommitAllowed(
+  controllerMatches: boolean,
+  versionMatches: boolean,
+  groupMatches: boolean,
+  projectActive: boolean,
+): boolean {
+  return controllerMatches && versionMatches && groupMatches && projectActive;
+}
+
+/** Newest completed user/agent message id in a discovery chat, used to detect newer messages after synthesis started. */
+export function latestCompletedMessageId(messages: readonly ChatMessage[]): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.author.kind === 'user') {
+      if (m.taskWake || m.autoFix || m.eventSource === 'job') continue;
+      return m.id;
+    }
+    if (m.author.kind === 'agent' && m.status === 'done') return m.id;
+  }
+  return undefined;
 }
 
 /**

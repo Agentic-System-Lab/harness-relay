@@ -31,6 +31,7 @@
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="preload" href="../assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="../assets/site.css" />
+    <link rel="stylesheet" href="../assets/seasonal.css" />
     <script>
       document.documentElement.classList.add('js');
       // The theme the visitor picked with the theme button (assets/theme.js), set before anything is drawn
@@ -47,6 +48,7 @@
     <script src="../assets/site.js" defer></script>
     <script type="module" src="../assets/downloads.js"></script>
     <script type="module" src="../assets/theme.js"></script>
+    <script type="module" src="../assets/seasonal.js"></script>
     <!-- What search and answer engines read about the page and the app: what the page says, and what
          its links lead to (test/site-structured-data.test.ts keeps it in step with the page and the English page).
          No version, price, star count or rating. -->
@@ -271,13 +273,13 @@
     <p class="app-mock-plan-head"><svg aria-hidden="true"><use href="#i-mark" /></svg><b>團隊設計</b><span class="app-mock-plan-by">首席成員：Claude Code</span><button class="app-mock-plan-toggle" type="button" aria-expanded="true" data-plan-fold>收合</button></p>
     <p class="app-mock-plan-headline"><b>自訂團隊「會議摘要」</b><span>圓桌 · 1 輪</span></p>
     <p class="app-mock-plan-reason">讀筆記、寫成一頁、準備寄信是同一條線上的事，一位成員從頭做到尾最順。</p>
-    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">讀這週的會議筆記，整理成一頁摘要；寄給團隊的信先留給使用者確認。</p></li></ul>
+    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="../assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">讀這週的會議筆記，整理成一頁摘要；寄給團隊的信先留給使用者確認。</p></li></ul>
     <p class="app-mock-plan-done"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>已直接採用</p>
   </div>
   <p class="app-mock-plan-folded"><svg aria-hidden="true"><use href="#i-mark" /></svg><span class="app-mock-plan-line" data-plan-line="answering">@Claude 正在回答</span><span class="app-mock-plan-line" data-plan-line="answered">@Claude 已回答</span><span aria-hidden="true">·</span><button class="app-mock-plan-toggle" type="button" aria-expanded="false" data-plan-unfold>查看團隊</button></p>
 </div>
 <article class="app-mock-reply t-claude" data-by="claude">
-  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-who"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="../assets/avatars/claude.webp" alt="" width="28" height="28" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p>
   <p class="app-mock-text">本週 4 場會議的重點整理好了，摘要在檔案裡。信先放在下面，等你確認。</p>
 <div class="result-card">
   <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>本週會議摘要.pdf</p>
@@ -296,7 +298,7 @@
                 </div>
               </div>
               <div class="app-mock-dock">
-                <ul class="app-mock-status" aria-label="團隊進度" data-mock-status><li class="app-mock-member t-claude is-done" data-member="claude"><span class="app-mock-face" aria-hidden="true">C</span><b>Claude</b><span class="app-mock-state">已完成</span><i class="app-mock-dot" aria-hidden="true"></i></li></ul>
+                <ul class="app-mock-status" aria-label="團隊進度" data-mock-status><li class="app-mock-member t-claude is-done" data-member="claude"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="../assets/avatars/claude.webp" alt="" width="20" height="20" decoding="async" /></span><b>Claude</b><span class="app-mock-state">已完成</span><i class="app-mock-dot" aria-hidden="true"></i></li></ul>
                 <p class="app-mock-context">
                   <button class="app-mock-reminder" type="button" data-mock-reminder>還有 1 件事等你決定 ›</button>
                   <span class="app-mock-route" data-mock-route hidden>接下來由 @Claude 回答 · <u>改問全隊</u></span>
@@ -311,17 +313,17 @@
     <p class="app-mock-plan-head"><svg aria-hidden="true"><use href="#i-mark" /></svg><b>團隊設計</b><span class="app-mock-plan-by">首席成員：Claude Code</span><button class="app-mock-plan-toggle" type="button" aria-expanded="true" data-plan-fold>收合</button></p>
     <p class="app-mock-plan-headline"><b>依範本「一般問題智囊團」調整的團隊「報價比較」</b><span>圓桌 · 1 輪</span></p>
     <p class="app-mock-plan-reason">一位讀懂三份報價的條件，另一位核對數字、做比較表並寫信；兩個人看過，比較不會漏。</p>
-    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">讀完三份報價，整理交期、保固與付款條件的差異。</p></li><li class="t-codex"><p class="app-mock-plan-member"><span class="app-mock-face" aria-hidden="true">C</span><b>@Codex</b><span class="pill">Codex</span></p><p class="app-mock-plan-role">核對每份報價的數字，做成一頁比較表；寄給採購的信先留給使用者確認。</p></li></ul>
+    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="../assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">讀完三份報價，整理交期、保固與付款條件的差異。</p></li><li class="t-codex"><p class="app-mock-plan-member"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="../assets/avatars/codex.webp" alt="" width="24" height="24" decoding="async" /></span><b>@Codex</b><span class="pill">Codex</span></p><p class="app-mock-plan-role">核對每份報價的數字，做成一頁比較表；寄給採購的信先留給使用者確認。</p></li></ul>
     <p class="app-mock-plan-done"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>已直接採用</p>
   </div>
   <p class="app-mock-plan-folded"><svg aria-hidden="true"><use href="#i-mark" /></svg><span class="app-mock-plan-line" data-plan-line="answering">@Claude、@Codex 正在回答</span><span class="app-mock-plan-line" data-plan-line="answered">@Claude、@Codex 已回答</span><span aria-hidden="true">·</span><button class="app-mock-plan-toggle" type="button" aria-expanded="false" data-plan-unfold>查看團隊</button></p>
 </div>
 <article class="app-mock-reply t-claude" data-by="claude">
-  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-who"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="../assets/avatars/claude.webp" alt="" width="28" height="28" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p>
   <p class="app-mock-text">三份報價都讀完了，主要差在交期和保固。</p>
 </article>
 <article class="app-mock-reply t-codex" data-by="codex">
-  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Codex</b><span class="pill">Codex</span></p>
+  <p class="app-mock-who"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="../assets/avatars/codex.webp" alt="" width="28" height="28" decoding="async" /></span><b>@Codex</b><span class="pill">Codex</span></p>
   <p class="app-mock-text">數字核對過了，比較表在檔案裡。要寄給採購的信也準備好了，等你確認。</p>
 <div class="result-card">
   <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>報價比較.pdf</p>
@@ -345,13 +347,13 @@
     <p class="app-mock-plan-head"><svg aria-hidden="true"><use href="#i-mark" /></svg><b>團隊設計</b><span class="app-mock-plan-by">首席成員：Claude Code</span><button class="app-mock-plan-toggle" type="button" aria-expanded="true" data-plan-fold>收合</button></p>
     <p class="app-mock-plan-headline"><b>自訂團隊「週報」</b><span>圓桌 · 1 輪</span></p>
     <p class="app-mock-plan-reason">週報只要整理這週做完的事，一位成員就夠；發到 Slack 之前會先停下來。</p>
-    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">把這週做完的事寫成一頁週報；要發到 Slack 的訊息先留給使用者確認。</p></li></ul>
+    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="../assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">把這週做完的事寫成一頁週報；要發到 Slack 的訊息先留給使用者確認。</p></li></ul>
     <p class="app-mock-plan-done"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>已直接採用</p>
   </div>
   <p class="app-mock-plan-folded"><svg aria-hidden="true"><use href="#i-mark" /></svg><span class="app-mock-plan-line" data-plan-line="answering">@Claude 正在回答</span><span class="app-mock-plan-line" data-plan-line="answered">@Claude 已回答</span><span aria-hidden="true">·</span><button class="app-mock-plan-toggle" type="button" aria-expanded="false" data-plan-unfold>查看團隊</button></p>
 </div>
 <article class="app-mock-reply t-claude" data-by="claude">
-  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-who"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="../assets/avatars/claude.webp" alt="" width="28" height="28" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p>
   <p class="app-mock-text">這週做完的事整理成週報了。要發到 Slack 的訊息在下面，等你確認。</p>
 <div class="result-card">
   <p class="result-file"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h6" /></svg>本週週報.md</p>
@@ -375,13 +377,13 @@
     <p class="app-mock-plan-head"><svg aria-hidden="true"><use href="#i-mark" /></svg><b>團隊設計</b><span class="app-mock-plan-by">首席成員：Claude Code</span><button class="app-mock-plan-toggle" type="button" aria-expanded="true" data-plan-fold>收合</button></p>
     <p class="app-mock-plan-headline"><b>自訂團隊「你的問題」</b><span>圓桌 · 1 輪</span></p>
     <p class="app-mock-plan-reason">這是預覽：在 App 裡，首席成員會讀你的問題，從你的範本和成員裡組一支適合它的團隊。</p>
-    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">回答這一題。</p></li></ul>
+    <ul class="app-mock-plan-members"><li class="t-claude"><p class="app-mock-plan-member"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="../assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p><p class="app-mock-plan-role">回答這一題。</p></li></ul>
     <p class="app-mock-plan-done"><svg class="mock-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 12 5 5L20 6.5" /></svg>已直接採用</p>
   </div>
   <p class="app-mock-plan-folded"><svg aria-hidden="true"><use href="#i-mark" /></svg><span class="app-mock-plan-line" data-plan-line="answering">@Claude 正在回答</span><span class="app-mock-plan-line" data-plan-line="answered">@Claude 已回答</span><span aria-hidden="true">·</span><button class="app-mock-plan-toggle" type="button" aria-expanded="false" data-plan-unfold>查看團隊</button></p>
 </div>
 <article class="app-mock-reply t-claude" data-by="claude">
-  <p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">C</span><b>@Claude</b><span class="pill">Claude Code</span></p>
+  <p class="app-mock-who"><span class="app-mock-face has-avatar" aria-hidden="true"><img src="../assets/avatars/claude.webp" alt="" width="28" height="28" decoding="async" /></span><b>@Claude</b><span class="pill">Claude Code</span></p>
   <p class="app-mock-text">這是預覽，不會真的送出。在 App 裡，團隊會在你的電腦上回答這一題；要寄信或發訊息之前，會先停下來問你。</p>
 </article>
 </template>
@@ -2687,22 +2689,22 @@
               <div class="agent-group">
                 <h3 class="agent-group-label">用你的帳號登入</h3>
                 <ul class="agent-chips">
-                  <li class="agent-chip t-claude">Claude Code</li>
-                  <li class="agent-chip t-codex">Codex</li>
-                  <li class="agent-chip t-grok">Grok</li>
-                  <li class="agent-chip t-antigravity">Antigravity</li>
-                  <li class="agent-chip t-copilot">Copilot</li>
-                  <li class="agent-chip t-muse">Muse Code</li>
+                  <li class="agent-chip has-avatar t-claude"><img class="agent-chip-avatar" src="../assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Claude Code</li>
+                  <li class="agent-chip has-avatar t-codex"><img class="agent-chip-avatar" src="../assets/avatars/codex.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Codex</li>
+                  <li class="agent-chip has-avatar t-grok"><img class="agent-chip-avatar" src="../assets/avatars/grok.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Grok</li>
+                  <li class="agent-chip has-avatar t-antigravity"><img class="agent-chip-avatar" src="../assets/avatars/antigravity.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Antigravity</li>
+                  <li class="agent-chip has-avatar t-copilot"><img class="agent-chip-avatar" src="../assets/avatars/copilot.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Copilot</li>
+                  <li class="agent-chip has-avatar t-muse"><img class="agent-chip-avatar" src="../assets/avatars/muse.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Muse Code</li>
                 </ul>
               </div>
               <div class="agent-group" id="open">
                 <h3 class="agent-group-label">開源成員，用自有模型</h3>
                 <ul class="agent-chips">
-                  <li class="agent-chip t-opencode">OpenCode</li>
-                  <li class="agent-chip t-goose">Goose</li>
-                  <li class="agent-chip t-cline">Cline</li>
-                  <li class="agent-chip t-openhands">OpenHands</li>
-                  <li class="agent-chip t-pi">Pi</li>
+                  <li class="agent-chip has-avatar t-opencode"><img class="agent-chip-avatar" src="../assets/avatars/opencode.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />OpenCode</li>
+                  <li class="agent-chip has-avatar t-goose"><img class="agent-chip-avatar" src="../assets/avatars/goose.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Goose</li>
+                  <li class="agent-chip has-avatar t-cline"><img class="agent-chip-avatar" src="../assets/avatars/cline.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Cline</li>
+                  <li class="agent-chip has-avatar t-openhands"><img class="agent-chip-avatar" src="../assets/avatars/openhands.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />OpenHands</li>
+                  <li class="agent-chip has-avatar t-pi"><img class="agent-chip-avatar" src="../assets/avatars/pi.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />Pi</li>
                 </ul>
                 <p class="agent-group-note">
                   可接 OpenAI、Anthropic 或 xAI 金鑰、一鍵安裝本機 Ollama（自動檢查記憶體並完成預熱），或自己架的 vLLM、LM Studio 與 llama.cpp，跑在 Harness Relay 的沙箱裡。
@@ -2711,7 +2713,7 @@
               <div class="agent-group" id="custom-acp">
                 <h3 class="agent-group-label">自訂 agent CLI，支援 ACP</h3>
                 <ul class="agent-chips">
-                  <li class="agent-chip t-acp">自訂 ACP CLI</li>
+                  <li class="agent-chip has-avatar t-acp"><img class="agent-chip-avatar" src="../assets/avatars/acp.webp" alt="" width="24" height="24" decoding="async" loading="lazy" />自訂 ACP CLI</li>
                 </ul>
                 <p class="agent-group-note">
                   只要支援 ACP（Agent Client Protocol），就能連上你自己的客製化 agent CLI。新增前自動檢查協定相容性與安全性，完全存取以下同樣跑在 Harness Relay 的沙箱裡。
@@ -2800,38 +2802,38 @@
             </div>
             <div class="tpl">
               <span class="members" aria-hidden="true"
-                ><span class="av t-claude">A</span><span class="av t-codex">B</span><span class="av t-grok">R</span></span
+                ><span class="av has-avatar t-claude"><img src="../assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-codex"><img src="../assets/avatars/codex.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-grok"><img src="../assets/avatars/grok.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span></span
               >
               <span class="tpl-title">架構師 → 實作者 → 審查者 <span class="chip">接力</span></span>
               <p>Claude 規劃、Codex 實作、Grok 審查，用 @ 互相交棒。</p>
             </div>
             <div class="tpl">
               <span class="members" aria-hidden="true"
-                ><span class="av t-claude">P</span><span class="av t-codex">P</span><span class="av t-grok">S</span></span
+                ><span class="av has-avatar t-claude"><img src="../assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-codex"><img src="../assets/avatars/codex.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-grok"><img src="../assets/avatars/grok.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span></span
               >
               <span class="tpl-title">三方辯論 <span class="chip">圓桌 × 2</span></span>
               <p>提案、挑戰、收斂，適合技術選型與設計討論。</p>
             </div>
             <div class="tpl">
               <span class="members" aria-hidden="true"
-                ><span class="av t-claude">C</span><span class="av t-codex">C</span><span class="av t-grok">G</span></span
+                ><span class="av has-avatar t-claude"><img src="../assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-codex"><img src="../assets/avatars/codex.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-grok"><img src="../assets/avatars/grok.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span></span
               >
               <span class="tpl-title">平行解題比較 <span class="chip">平行</span></span>
               <p>三位成員同時、獨立解同一個問題，方便比較。</p>
             </div>
             <div class="tpl">
               <span class="members" aria-hidden="true"
-                ><span class="av t-claude">A</span><span class="av t-grok">C</span><span class="av t-codex">S</span></span
+                ><span class="av has-avatar t-claude"><img src="../assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-grok"><img src="../assets/avatars/grok.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-codex"><img src="../assets/avatars/codex.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span></span
               >
               <span class="tpl-title">一般問題智囊團 <span class="chip">圓桌</span></span>
               <p>不限寫程式：分析、查核、整合成一個清楚的答案。</p>
             </div>
             <div class="tpl">
               <span class="members" aria-hidden="true"
-                ><span class="av t-claude">N</span><span class="av t-codex">D</span><span class="av t-grok">Q</span></span
+                ><span class="av has-avatar t-claude"><img src="../assets/avatars/claude.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-codex"><img src="../assets/avatars/codex.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span><span class="av has-avatar t-grok"><img src="../assets/avatars/grok.webp" alt="" width="24" height="24" decoding="async" loading="lazy" /></span></span
               >
               <span class="tpl-title">結對程式 + QA <span class="chip">圓桌</span></span>
-              <p>Navigator 指路、Driver 寫碼、QA 寫測試並驗證。</p>
+              <p>領航員指路、實作者寫碼、測試工程師寫測試並驗證。</p>
             </div>
           </div>
         </div>
@@ -2847,11 +2849,11 @@
           <div class="control-grid">
             <article class="excerpt">
               <div class="ui ui-msg t-grok">
-                <span class="av" aria-hidden="true">S</span>
-                <div class="ui-head">@Skeptic <span class="pill">Grok</span> <span class="chip">第 1 輪</span></div>
+                <span class="av has-avatar" aria-hidden="true"><img src="../assets/avatars/grok.webp" alt="" width="28" height="28" decoding="async" loading="lazy" /></span>
+                <div class="ui-head">@質疑者 <span class="pill">Grok</span> <span class="chip">第 1 輪</span></div>
                 <div class="ui-body">
                   <div class="ui-approval">
-                    <div class="ui-approval-head"><span>@Skeptic 想執行指令</span><span class="waiting">等你決定</span></div>
+                    <div class="ui-approval-head"><span>@質疑者 想執行指令</span><span class="waiting">等你決定</span></div>
                     <pre>npx tsx -e "import { mentionsInMarkdown } from './src/shared/mentions.ts'; …"</pre>
                     <div class="ui-actions">
                       <span class="ui-btn dark">允許</span><span class="ui-btn">本對話都允許「npx tsx」</span><span class="ui-btn">拒絕</span>
@@ -2867,8 +2869,8 @@
 
             <article class="excerpt">
               <div class="ui ui-msg t-codex">
-                <span class="av" aria-hidden="true">B</span>
-                <div class="ui-head">@Builder <span class="pill">Codex</span> <span class="chip">在 worktree</span></div>
+                <span class="av has-avatar" aria-hidden="true"><img src="../assets/avatars/codex.webp" alt="" width="28" height="28" decoding="async" loading="lazy" /></span>
+                <div class="ui-head">@實作者 <span class="pill">Codex</span> <span class="chip">在 worktree</span></div>
                 <div class="ui-body">
                   <div class="ui-changes">
                     <div class="ui-changes-head">
@@ -2891,8 +2893,8 @@
 
             <article class="excerpt">
               <div class="ui ui-msg t-claude">
-                <span class="av" aria-hidden="true">A</span>
-                <div class="ui-head">@Architect <span class="pill">Claude Code</span></div>
+                <span class="av has-avatar" aria-hidden="true"><img src="../assets/avatars/claude.webp" alt="" width="28" height="28" decoding="async" loading="lazy" /></span>
+                <div class="ui-head">@架構師 <span class="pill">Claude Code</span></div>
                 <div class="ui-body">
                   <p>比較方案之前想先確認：舊的 <code>/v1</code> API 一定要繼續能用嗎？還是可以不相容？</p>
                   <span class="waiting">等你回答</span>

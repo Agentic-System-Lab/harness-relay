@@ -45,6 +45,7 @@ a.group-board {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 .task-dialog-label-row {
@@ -181,14 +182,17 @@ a.group-board {
 
 .project-progress {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
-  width: min(100%, 36rem);
+  min-width: 0;
+  width: min(100%, 38rem);
   margin-top: 4px;
 }
 
 .project-progress-head {
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
 }
 
 .project-progress-head h2,
@@ -198,27 +202,87 @@ a.group-board {
   font-weight: 600;
 }
 
-.project-progress progress {
-  display: block;
+.project-progress-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.project-progress-phase {
+  font-weight: 500;
+}
+
+.project-progress-bar {
+  display: flex;
   width: 100%;
-  height: 6px;
-  appearance: none;
-  border: 0;
-  border-radius: 3px;
+  height: 7px;
+  border-radius: 999px;
   overflow: hidden;
   background: var(--border);
+  gap: 1px;
 }
 
-.project-progress progress::-webkit-progress-bar {
-  background: var(--border);
+.project-progress-seg {
+  flex: 0 0 0;
+  min-width: 3px;
+  height: 100%;
 }
 
-.project-progress progress::-webkit-progress-value {
+.project-progress-seg.project-progress-done {
   background: var(--ok);
 }
 
-.project-progress progress::-moz-progress-bar {
+.project-progress-seg.project-progress-active {
+  background: var(--info);
+}
+
+.project-progress-seg.project-progress-attention {
+  background: var(--warn);
+}
+
+.project-progress-seg.project-progress-pending {
+  background: transparent;
+}
+
+.task-column-dot.project-progress-dot-done {
   background: var(--ok);
+}
+
+.task-column-dot.project-progress-dot-active {
+  background: var(--info);
+}
+
+.task-column-dot.project-progress-dot-attention {
+  background: var(--warn);
+}
+
+.task-column-dot.project-progress-dot-pending {
+  background: var(--muted);
+}
+
+.project-progress-note {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.project-card-summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  min-width: 0;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+.project-card-summary-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.project-card-counts {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .project-status-counts li {
@@ -234,7 +298,9 @@ a.group-board {
 /* Automations saved on the project's tasks: summary, cadence and direct jump to each task. */
 .project-automations {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
   width: 100%;
   margin-top: 8px;
 }
@@ -409,7 +475,9 @@ a.group-board {
 
 .project-pending {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
 }
 
 .project-pending-head,
@@ -428,7 +496,9 @@ a.group-board {
 
 .project-pending ol {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -436,6 +506,7 @@ a.group-board {
 
 .project-pending li {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   min-width: 0;
   border-inline-start: 3px solid var(--warn);
@@ -518,6 +589,7 @@ a.group-board {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
 }
 
 .task-section-head h2 {
@@ -1021,6 +1093,8 @@ a.task-new-chat:hover {
 
 .task-card-meta {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   font-size: 11px;
   line-height: 1.5;
   color: var(--muted);
@@ -1113,6 +1187,7 @@ a.task-new-chat:hover {
 
 .task-card-actions label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   flex: 1 1 7rem;
   min-width: 0;
@@ -1152,6 +1227,7 @@ a.task-new-chat:hover {
   flex: 1 1 144px;
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   color: var(--muted);
 }
@@ -1754,6 +1830,7 @@ a.task-badge span {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 
@@ -1809,6 +1886,10 @@ a.task-badge span {
   font-weight: 600;
 }
 
+.task-plan-message {
+  min-width: 0;
+}
+
 .task-plan-message summary {
   cursor: pointer;
   color: var(--muted);
@@ -1847,12 +1928,14 @@ a.task-badge span {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
 }
 
 .task-plan-field {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
 }
 
 /* Named as the dependency picker below them is. */
@@ -2016,6 +2099,8 @@ a.task-badge span {
 
   .project-dates > div {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
     align-content: start;
     gap: 2px;
   }
@@ -2027,6 +2112,12 @@ a.task-badge span {
   .project-progress {
     margin-block: 8px;
     gap: 10px;
+  }
+
+  .project-card-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
   }
 
   .project-status-counts {
@@ -2180,7 +2271,9 @@ a.task-badge span {
 
 .project-adjustments {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
+  min-width: 0;
   padding: 12px 0;
   border-block: 1px solid var(--border);
   overflow-wrap: anywhere;
@@ -2245,10 +2338,12 @@ a.task-badge span {
 .project-adjustment-list {
   list-style: none;
   padding: 0;
+  min-width: 0;
   border-block: 1px solid var(--border);
 }
 
 .project-adjustment-list > li {
+  min-width: 0;
   padding-block: 10px;
 }
 
@@ -2260,6 +2355,7 @@ a.task-badge span {
   display: flex;
   align-items: flex-start;
   gap: 8px;
+  min-width: 0;
 }
 
 .project-adjustment-head .project-adjustment-pick {
@@ -2278,6 +2374,11 @@ a.task-badge span {
   align-items: baseline;
   gap: 10px;
   cursor: pointer;
+}
+
+.project-adjustment-pick > span {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .project-adjustment-pick input {
@@ -2305,7 +2406,9 @@ a.task-badge span {
 .project-adjustment-detail {
   margin: 4px 0 0 26px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+  min-width: 0;
   font-size: 13px;
   line-height: 1.5;
   white-space: pre-wrap;

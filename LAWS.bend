@@ -16,6 +16,7 @@ import ./bend/role_guides.bend as RG
 import ./bend/install_lifecycle.bend as Inst
 import ./bend/wsl_setup.bend as Wsl
 import ./bend/custom_acp.bend as CustomAcp
+import ./bend/avatars.bend as Avatars
 
 # ============================================================================
 # Harness Relay Formal Laws (Bend 2)
@@ -2475,6 +2476,82 @@ law focus_unfolded_reply_hides_nothing:
   for answer: Bool
   {Focus.segment_hidden(False{}, kind, answer) == False{} : Bool}
 
+law focus_notable_approvals_never_hidden:
+  for folds: Bool
+  for answer: Bool
+  {Focus.segment_hidden(folds, Focus.SegApprovals{True{}}, answer) == False{} : Bool}
+
+law focus_routine_approvals_fold_as_detail:
+  for answer: Bool
+  {Focus.segment_layer(Focus.SegApprovals{False{}}, answer) == Focus.LayerDetail{} : Focus.Layer}
+
+law approval_live_pending_splits_activity:
+  {Focus.approval_splits_activity(Focus.StatusPending{}, True{}) == True{} : Bool}
+
+law approval_finished_never_pending:
+  for status: Focus.ApprovalStatus
+  {Focus.approval_is_pending(status, False{}) == False{} : Bool}
+
+law approval_allowed_never_splits_activity:
+  for live: Bool
+  {Focus.approval_splits_activity(Focus.StatusAllowed{}, live) == False{} : Bool}
+
+law approval_denied_never_splits_activity:
+  for live: Bool
+  {Focus.approval_splits_activity(Focus.StatusDenied{}, live) == False{} : Bool}
+
+law approval_withdrawn_never_splits_activity:
+  for live: Bool
+  {Focus.approval_splits_activity(Focus.StatusWithdrawn{}, live) == False{} : Bool}
+
+law approval_expired_never_splits_activity:
+  for live: Bool
+  {Focus.approval_splits_activity(Focus.StatusExpired{}, live) == False{} : Bool}
+
+law approval_denied_always_notable:
+  for live: Bool
+  for auto: Bool
+  for rev: Bool
+  for always: Bool
+  {Focus.approval_outcome_notable(Focus.approval_outcome(Focus.StatusDenied{}, live, auto, rev, always)) == True{} : Bool}
+
+law approval_withdrawn_always_notable:
+  for live: Bool
+  for auto: Bool
+  for rev: Bool
+  for always: Bool
+  {Focus.approval_outcome_notable(Focus.approval_outcome(Focus.StatusWithdrawn{}, live, auto, rev, always)) == True{} : Bool}
+
+law approval_expired_always_notable:
+  for live: Bool
+  for auto: Bool
+  for rev: Bool
+  for always: Bool
+  {Focus.approval_outcome_notable(Focus.approval_outcome(Focus.StatusExpired{}, live, auto, rev, always)) == True{} : Bool}
+
+law approval_dead_pending_expires_notable:
+  for auto: Bool
+  for rev: Bool
+  for always: Bool
+  {Focus.approval_outcome_notable(Focus.approval_outcome(Focus.StatusPending{}, False{}, auto, rev, always)) == True{} : Bool}
+
+law approval_allowed_never_notable:
+  for live: Bool
+  for auto: Bool
+  for rev: Bool
+  for always: Bool
+  {Focus.approval_outcome_notable(Focus.approval_outcome(Focus.StatusAllowed{}, live, auto, rev, always)) == False{} : Bool}
+
+law approval_display_empty:
+  {Focus.approval_display_mode(0n) == Focus.DispEmpty{} : Focus.ApprovalDisplay}
+
+law approval_display_inline:
+  {Focus.approval_display_mode(1n) == Focus.DispInline{} : Focus.ApprovalDisplay}
+
+law approval_display_group:
+  for k: Nat
+  {Focus.approval_display_mode(1n+1n+k) == Focus.DispGroup{} : Focus.ApprovalDisplay}
+
 law focus_decisions_always_listed:
   for running: Bool
   {Focus.needs_listed(Focus.NeedDecision{}, running, True{}) == True{} : Bool}
@@ -4882,45 +4959,63 @@ law forced_read_only_always_allow_never_applies:
   for mp: Perm.MemberPerm
   {Perm.allow_rule_applies(u, True{}, cp, mp) == False{} : Bool}
 
-# Unattended run classification: schedules, refuseApprovals, autoFix, and non-project autonomous runs
-# are ALWAYS unattended; interactive teammate project wakes stay budget-autonomous without silently
-# clamping Full access; and unattended upstream releases keep downstream project openings unattended.
+# Unattended run classification: schedules, refuseApprovals, and unclassified autonomous runs are
+# ALWAYS unattended; interactive continuations (teammate project wakes, user-watched background job
+# wakes, and interactive team-check autoFix) stay budget-autonomous without silently clamping Full
+# access; and unattended upstream releases keep downstream project openings unattended.
 law schedule_run_always_unattended:
   for a: Bool
   for r: Bool
   for f: Bool
   for pw: Bool
-  {Perm.is_unattended_run(a, True{}, r, f, pw) == True{} : Bool}
+  for wj: Bool
+  {Perm.is_unattended_run(a, True{}, r, f, pw, wj) == True{} : Bool}
 
 law refuse_approvals_run_always_unattended:
   for a: Bool
   for u: Bool
   for f: Bool
   for pw: Bool
-  {Perm.is_unattended_run(a, u, True{}, f, pw) == True{} : Bool}
+  for wj: Bool
+  {Perm.is_unattended_run(a, u, True{}, f, pw, wj) == True{} : Bool}
 
-law non_project_autonomous_run_always_unattended:
+law unclassified_autonomous_run_always_unattended:
   for u: Bool
   for r: Bool
-  for f: Bool
-  {Perm.is_unattended_run(True{}, u, r, f, False{}) == True{} : Bool}
-
-law auto_fix_run_always_unattended:
-  for a: Bool
-  for u: Bool
-  for r: Bool
-  for pw: Bool
-  {Perm.is_unattended_run(a, u, r, True{}, pw) == True{} : Bool}
+  {Perm.is_unattended_run(True{}, u, r, False{}, False{}, False{}) == True{} : Bool}
 
 law project_wake_still_budget_autonomous:
   for a: Bool
   for u: Bool
   for r: Bool
   for f: Bool
-  {Perm.is_autonomous_budget_run(a, u, r, f, True{}) == True{} : Bool}
+  for wj: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, f, True{}, wj) == True{} : Bool}
+
+law watched_job_wake_still_budget_autonomous:
+  for a: Bool
+  for u: Bool
+  for r: Bool
+  for f: Bool
+  for pw: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, f, pw, True{}) == True{} : Bool}
+
+law auto_fix_still_budget_autonomous:
+  for a: Bool
+  for u: Bool
+  for r: Bool
+  for pw: Bool
+  for wj: Bool
+  {Perm.is_autonomous_budget_run(a, u, r, True{}, pw, wj) == True{} : Bool}
 
 law interactive_project_wake_preserves_permission:
-  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, True{}) == False{} : Bool}
+  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, True{}, False{}) == False{} : Bool}
+
+law watched_job_wake_preserves_permission:
+  {Perm.is_unattended_run(True{}, False{}, False{}, False{}, False{}, True{}) == False{} : Bool}
+
+law interactive_auto_fix_preserves_permission:
+  {Perm.is_unattended_run(True{}, False{}, False{}, True{}, False{}, False{}) == False{} : Bool}
 
 # Monotonicity: every unattended run ALWAYS counts toward the autonomous budget safety net.
 law unattended_implies_autonomous_budget:
@@ -4929,7 +5024,8 @@ law unattended_implies_autonomous_budget:
   for r: Bool
   for f: Bool
   for pw: Bool
-  {Bool.or(Perm.is_autonomous_budget_run(a, u, r, f, pw), Bool.not(Perm.is_unattended_run(a, u, r, f, pw))) == True{} : Bool}
+  for wj: Bool
+  {Bool.or(Perm.is_autonomous_budget_run(a, u, r, f, pw, wj), Bool.not(Perm.is_unattended_run(a, u, r, f, pw, wj))) == True{} : Bool}
 
 law unattended_release_keeps_project_opening_unattended:
   {Proj.project_opening_unattended(False{}, True{}) == True{} : Bool}
@@ -5790,3 +5886,327 @@ law tool_media_gateway_never_emitted:
   for ro: Bool
   {Sec.tool_media_emit_allowed(ro, True{}) == False{} : Bool}
 
+# --- Background project requirements-brief synthesis & deep-linked notifications ---
+
+law running_brief_synthesis_reused_without_force:
+  {Proj.brief_synthesis_start_action(Proj.BriefSynthRunning{}, False{}) == Proj.BriefStartReuse{} : Proj.BriefStartAction}
+
+law forced_brief_synthesis_always_runs:
+  for s: Proj.BriefSynthState
+  {Proj.brief_synthesis_start_action(s, True{}) == Proj.BriefStartRun{} : Proj.BriefStartAction}
+
+law non_running_brief_synthesis_starts:
+  for f: Bool
+  {Bool.and(
+    Bool.and(
+      Proj.is_brief_start_run(Proj.brief_synthesis_start_action(Proj.BriefSynthIdle{}, f)),
+      Proj.is_brief_start_run(Proj.brief_synthesis_start_action(Proj.BriefSynthReady{}, f))
+    ),
+    Proj.is_brief_start_run(Proj.brief_synthesis_start_action(Proj.BriefSynthFailed{}, f))
+  ) == True{} : Bool}
+
+law stale_controller_never_commits_brief_synthesis:
+  for v: Bool
+  for g: Bool
+  for p: Bool
+  {Proj.brief_synthesis_commit_allowed(False{}, v, g, p) == False{} : Bool}
+
+law stale_version_never_commits_brief_synthesis:
+  for c: Bool
+  for g: Bool
+  for p: Bool
+  {Proj.brief_synthesis_commit_allowed(c, False{}, g, p) == False{} : Bool}
+
+law moved_chat_never_commits_brief_synthesis:
+  for c: Bool
+  for v: Bool
+  for p: Bool
+  {Proj.brief_synthesis_commit_allowed(c, v, False{}, p) == False{} : Bool}
+
+law inactive_project_never_commits_brief_synthesis:
+  for c: Bool
+  for v: Bool
+  for g: Bool
+  {Proj.brief_synthesis_commit_allowed(c, v, g, False{}) == False{} : Bool}
+
+law current_brief_synthesis_commits:
+  {Proj.brief_synthesis_commit_allowed(True{}, True{}, True{}, True{}) == True{} : Bool}
+
+law stale_version_drops_held_brief_push:
+  for s: Proj.BriefSynthState
+  for r: Bool
+  {Proj.brief_synthesis_held_push_valid(s, False{}, r) == False{} : Bool}
+
+law idle_or_running_brief_drops_held_push:
+  for v: Bool
+  for r: Bool
+  {Bool.or(
+    Proj.brief_synthesis_held_push_valid(Proj.BriefSynthIdle{}, v, r),
+    Proj.brief_synthesis_held_push_valid(Proj.BriefSynthRunning{}, v, r)
+  ) == False{} : Bool}
+
+law mismatched_brief_outcome_drops_held_push:
+  for v: Bool
+  {Bool.or(
+    Proj.brief_synthesis_held_push_valid(Proj.BriefSynthReady{}, v, False{}),
+    Proj.brief_synthesis_held_push_valid(Proj.BriefSynthFailed{}, v, True{})
+  ) == False{} : Bool}
+
+law matching_brief_outcome_flushes_held_push:
+  {Bool.and(
+    Proj.brief_synthesis_held_push_valid(Proj.BriefSynthReady{}, True{}, True{}),
+    Proj.brief_synthesis_held_push_valid(Proj.BriefSynthFailed{}, True{}, False{})
+  ) == True{} : Bool}
+
+law brief_deep_link_never_autostarts_synthesis:
+  for ex: Bool
+  {Proj.brief_synthesis_deep_link_autostarts(ex, True{}) == False{} : Bool}
+
+law existing_brief_synthesis_never_autostarts_duplicate:
+  for link: Bool
+  {Proj.brief_synthesis_deep_link_autostarts(True{}, link) == False{} : Bool}
+
+law manual_finalize_without_existing_starts_synthesis:
+  {Proj.brief_synthesis_deep_link_autostarts(False{}, False{}) == True{} : Bool}
+
+# --- Default-disabled telemetry for coding agents and third-party tools ---
+
+law telemetry_default_sets_opt_out:
+  {Sec.telemetry_env_outcome(False{}, Sec.TelemetryOptOut{}) == Sec.TelemetrySetDisabled{} : Sec.TelemetryEnvAction}
+
+law telemetry_default_drops_opt_in_override:
+  {Sec.telemetry_env_outcome(False{}, Sec.TelemetryOptInOverride{}) == Sec.TelemetryDropVar{} : Sec.TelemetryEnvAction}
+
+law telemetry_never_touches_unrelated_var:
+  for enabled: Bool
+  {Sec.telemetry_env_outcome(enabled, Sec.TelemetryUnrelated{}) == Sec.TelemetryLeaveAmbient{} : Sec.TelemetryEnvAction}
+
+law telemetry_opt_in_leaves_env_ambient:
+  for v: Sec.TelemetryVarKind
+  {Sec.telemetry_env_outcome(True{}, v) == Sec.TelemetryLeaveAmbient{} : Sec.TelemetryEnvAction}
+
+law telemetry_cli_flag_never_emitted_when_enabled:
+  for known: Bool
+  for meets: Bool
+  {Sec.telemetry_cli_flag_emitted(True{}, known, meets) == False{} : Bool}
+
+law telemetry_cli_flag_never_emitted_when_version_unknown:
+  for enabled: Bool
+  for meets: Bool
+  {Sec.telemetry_cli_flag_emitted(enabled, False{}, meets) == False{} : Bool}
+
+law telemetry_cli_flag_never_emitted_below_min_version:
+  for enabled: Bool
+  for known: Bool
+  {Sec.telemetry_cli_flag_emitted(enabled, known, False{}) == False{} : Bool}
+
+law telemetry_cli_flag_emitted_when_disabled_and_supported:
+  {Sec.telemetry_cli_flag_emitted(False{}, True{}, True{}) == True{} : Bool}
+
+law telemetry_isolated_always_disabled:
+  for enabled: Bool
+  {Sec.telemetry_config_disabled(enabled, True{}) == True{} : Bool}
+
+law telemetry_default_config_disabled:
+  for isolated: Bool
+  {Sec.telemetry_config_disabled(False{}, isolated) == True{} : Bool}
+
+# --- Seasonal appearance themes ---
+
+law seasonal_default_enabled_when_unset:
+  {Feat.parse_seasonal_enabled(Feat.SeasonValUnset{}) == True{} : Bool}
+
+law seasonal_disabled_when_off:
+  {Feat.parse_seasonal_enabled(Feat.SeasonValOff{}) == False{} : Bool}
+
+law seasonal_enabled_on_unknown_value:
+  {Feat.parse_seasonal_enabled(Feat.SeasonValOther{}) == True{} : Bool}
+
+law seasonal_disabled_always_none:
+  for lang: Feat.SeasonalLang
+  for solar: Feat.SolarWindow
+  for lunar: Feat.LunarWindow
+  for leap: Bool
+  {Feat.resolve_seasonal(False{}, lang, solar, lunar, leap) == Feat.SeasonNone{} : Feat.SeasonalTheme}
+
+law seasonal_en_never_shows_lunar_festival:
+  for enabled: Bool
+  for solar: Feat.SolarWindow
+  for lunar: Feat.LunarWindow
+  for leap: Bool
+  {Feat.is_lunar_festival(Feat.resolve_seasonal(enabled, Feat.SeasonLangEn{}, solar, lunar, leap)) == False{} : Bool}
+
+law seasonal_zh_never_shows_thanksgiving:
+  for enabled: Bool
+  for solar: Feat.SolarWindow
+  for lunar: Feat.LunarWindow
+  for leap: Bool
+  {Feat.is_thanksgiving_theme(Feat.resolve_seasonal(enabled, Feat.SeasonLangZhTw{}, solar, lunar, leap)) == False{} : Bool}
+
+law seasonal_zh_lny_beats_valentines:
+  {Feat.resolve_seasonal(True{}, Feat.SeasonLangZhTw{}, Feat.SolarValentines{}, Feat.LunarNewYearDays{}, False{}) == Feat.SeasonLunarNewYear{} : Feat.SeasonalTheme}
+
+law seasonal_zh_lantern_beats_valentines:
+  {Feat.resolve_seasonal(True{}, Feat.SeasonLangZhTw{}, Feat.SolarValentines{}, Feat.LunarLantern{}, False{}) == Feat.SeasonLantern{} : Feat.SeasonalTheme}
+
+law seasonal_en_valentines_on_lny_overlap:
+  {Feat.resolve_seasonal(True{}, Feat.SeasonLangEn{}, Feat.SolarValentines{}, Feat.LunarNewYearDays{}, False{}) == Feat.SeasonValentines{} : Feat.SeasonalTheme}
+
+law seasonal_leap_lny_never_lunar_festival:
+  for enabled: Bool
+  for lang: Feat.SeasonalLang
+  for solar: Feat.SolarWindow
+  {Feat.is_lunar_festival(Feat.resolve_seasonal(enabled, lang, solar, Feat.LunarNewYearDays{}, True{})) == False{} : Bool}
+
+law seasonal_leap_lantern_never_lunar_festival:
+  for enabled: Bool
+  for lang: Feat.SeasonalLang
+  for solar: Feat.SolarWindow
+  {Feat.is_lunar_festival(Feat.resolve_seasonal(enabled, lang, solar, Feat.LunarLantern{}, True{})) == False{} : Bool}
+
+law seasonal_leap_dragon_boat_never_lunar_festival:
+  for enabled: Bool
+  for lang: Feat.SeasonalLang
+  for solar: Feat.SolarWindow
+  {Feat.is_lunar_festival(Feat.resolve_seasonal(enabled, lang, solar, Feat.LunarDragonBoat{}, True{})) == False{} : Bool}
+
+law seasonal_leap_mid_autumn_never_lunar_festival:
+  for enabled: Bool
+  for lang: Feat.SeasonalLang
+  for solar: Feat.SolarWindow
+  {Feat.is_lunar_festival(Feat.resolve_seasonal(enabled, lang, solar, Feat.LunarMidAutumn{}, True{})) == False{} : Bool}
+
+# --- Project hierarchical progress invariants ---
+
+law project_progress_discovery_never_done:
+  for h: Bool
+  for st: Bool
+  for f: Bool
+  for u: Bool
+  {Proj.task_progress_done(True{}, h, st, f, u) == False{} : Bool}
+
+law project_progress_held_never_done:
+  for d: Bool
+  for st: Bool
+  for f: Bool
+  for u: Bool
+  {Proj.task_progress_done(d, True{}, st, f, u) == False{} : Bool}
+
+law project_progress_stalled_never_done:
+  for d: Bool
+  for h: Bool
+  for f: Bool
+  for u: Bool
+  {Proj.task_progress_done(d, h, True{}, f, u) == False{} : Bool}
+
+law project_progress_unfinished_cards_never_done:
+  for d: Bool
+  for h: Bool
+  for st: Bool
+  for f: Bool
+  {Proj.task_progress_done(d, h, st, f, True{}) == False{} : Bool}
+
+law project_progress_handed_back_never_done:
+  for d: Bool
+  for h: Bool
+  for st: Bool
+  for s: Bool
+  for u: Bool
+  {Proj.task_progress_done(d, h, st, Proj.task_finished(s, True{}), u) == False{} : Bool}
+
+law project_progress_clean_exec_task_is_done:
+  {Proj.task_progress_done(False{}, False{}, False{}, Proj.task_finished(True{}, False{}), False{}) == True{} : Bool}
+
+law project_progress_undone_bucket_never_done:
+  for att: Bool
+  for act: Bool
+  {Proj.is_task_bucket_done(Proj.classify_task_progress(False{}, att, act)) == False{} : Bool}
+
+law project_progress_no_exec_never_complete:
+  for all_done: Bool
+  for unass: Bool
+  for plan: Bool
+  {Proj.project_progress_allows_complete(False{}, all_done, unass, plan) == False{} : Bool}
+
+law project_progress_incomplete_task_never_complete:
+  for has_exec: Bool
+  for unass: Bool
+  for plan: Bool
+  {Proj.project_progress_allows_complete(has_exec, False{}, unass, plan) == False{} : Bool}
+
+law project_progress_unassigned_card_blocks_complete:
+  for has_exec: Bool
+  for all_done: Bool
+  for plan: Bool
+  {Proj.project_progress_allows_complete(has_exec, all_done, True{}, plan) == False{} : Bool}
+
+law project_progress_pending_plan_blocks_complete:
+  for has_exec: Bool
+  for all_done: Bool
+  for unass: Bool
+  {Proj.project_progress_allows_complete(has_exec, all_done, unass, True{}) == False{} : Bool}
+
+law project_progress_all_satisfied_allows_complete:
+  {Proj.project_progress_allows_complete(True{}, True{}, False{}, False{}) == True{} : Bool}
+
+law project_progress_no_exec_never_active_phase:
+  for pw: Bool
+  for pp: Bool
+  for disc: Bool
+  {Proj.is_progress_phase_active(Proj.project_progress_phase(False{}, pw, pp, disc)) == False{} : Bool}
+
+# --- Member character avatars & role costumes (bend/avatars.bend) -----------
+
+law member_avatars_enabled_by_default:
+  {Avatars.member_avatars_enabled(False{}, Avatars.SettingUnset{}) == True{} : Bool}
+
+law member_avatars_env_off_disables_when_unset:
+  {Avatars.member_avatars_enabled(True{}, Avatars.SettingUnset{}) == False{} : Bool}
+
+law member_avatars_saved_on_overrides_env_off:
+  for env_off: Bool
+  {Avatars.member_avatars_enabled(env_off, Avatars.SettingOn{}) == True{} : Bool}
+
+law member_avatars_saved_off_overrides_env:
+  for env_off: Bool
+  {Avatars.member_avatars_enabled(env_off, Avatars.SettingOff{}) == False{} : Bool}
+
+law disabled_member_avatars_hides_art:
+  {Avatars.member_avatar_shown(False{}) == False{} : Bool}
+
+law disabled_member_avatars_disables_profile_click:
+  for interactive: Bool
+  {Avatars.member_profile_clickable(False{}, interactive) == False{} : Bool}
+
+law enabled_interactive_member_profile_is_clickable:
+  {Avatars.member_profile_clickable(True{}, True{}) == True{} : Bool}
+
+law non_interactive_member_never_opens_profile:
+  for enabled: Bool
+  {Avatars.member_profile_clickable(enabled, False{}) == False{} : Bool}
+
+law reduced_motion_disables_modal_animation:
+  for enabled: Bool
+  {Avatars.modal_animation_active(enabled, True{}) == False{} : Bool}
+
+law disabled_avatars_disables_modal_animation:
+  for reduced_motion: Bool
+  {Avatars.modal_animation_active(False{}, reduced_motion) == False{} : Bool}
+
+law lead_always_wears_lead_outfit:
+  for has_match: Bool
+  for plain: Bool
+  {Avatars.resolved_outfit_class(True{}, has_match, plain) == Avatars.OutfitLead{} : Avatars.OutfitClass}
+
+law keyword_match_takes_matched_outfit:
+  for plain: Bool
+  {Avatars.resolved_outfit_class(False{}, True{}, plain) == Avatars.OutfitMatched{} : Avatars.OutfitClass}
+
+law plain_unmatched_member_uses_default_outfit:
+  {Avatars.resolved_outfit_class(False{}, False{}, True{}) == Avatars.OutfitDefault{} : Avatars.OutfitClass}
+
+law custom_unmatched_role_uses_fallback_outfit:
+  {Avatars.resolved_outfit_class(False{}, False{}, False{}) == Avatars.OutfitRoleFallback{} : Avatars.OutfitClass}
+
+law custom_acp_uses_acp_species:
+  {Avatars.species_for_provider(False{}) == Avatars.SpeciesCustomAcp{} : Avatars.SpeciesClass}

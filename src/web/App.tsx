@@ -20,6 +20,7 @@ import { DraftAppStatus } from './draftAppStatus';
 import { autoTeam, startingPermission } from './autoTeam';
 import { lastAutoConfirm } from './autoConfirm';
 import { GlobalMeetingStrip } from './components/GlobalMeetingStrip';
+import { GlobalBriefStrip } from './components/GlobalBriefStrip';
 import { meetingManager } from './meetingManager';
 import { Home } from './components/Home';
 import { TaskBoard } from './components/TaskBoard';
@@ -30,6 +31,8 @@ import { NewChat, emptyChatDraft } from './components/NewChat';
 import { NewProject, emptyProjectDraft } from './components/NewProject';
 import { NewSchedule, type NewAutomationDraft } from './components/NewSchedule';
 import { SignIn } from './components/SignIn';
+import { SeasonalBackdrop } from './components/SeasonalBackdrop';
+import { MemberProfileProvider } from './components/MemberAvatar';
 import { TourNudge } from './components/TourNudge';
 import { UpdateDialog } from './components/UpdateDialog';
 import { hashFor, routeFromHash, type Route, type SettingsReturn } from './route';
@@ -49,6 +52,7 @@ import { providerState, Sidebar } from './components/Sidebar';
 import { MenuIcon, PanelIcon } from './components/icons';
 import { useI18n, useT } from './i18n';
 import {
+  OPEN_BRIEF,
   OPEN_INBOX,
   PUSH_RESYNC_MS,
   PageAlerts,
@@ -335,6 +339,7 @@ function RelayApp() {
   // list of the conversations, and says with each poll whether this page is in front.
   const routeNow = useRef(route);
   routeNow.current = route;
+  const viewingBriefRef = useRef<string | undefined>(undefined);
   const messagesNow = useRef(t);
   messagesNow.current = t;
   const [alerts] = useState(
@@ -342,6 +347,7 @@ function RelayApp() {
       new PageAlerts({
         viewing: () => (routeNow.current.page === 'chat' ? routeNow.current.id : undefined),
         viewingProject: () => (routeNow.current.page === 'task' ? routeNow.current.id : undefined),
+        viewingBrief: () => viewingBriefRef.current,
         conversation: (id) => api.getConversation(id),
         messages: () => messagesNow.current.notifications,
         suggestionMessages: () => messagesNow.current.suggestions,
@@ -489,12 +495,16 @@ function RelayApp() {
   // A new suggestion to explore is told as a reply is (before the list, which may end a return's pause).
   const newestSuggestion = inbox.suggestions?.newest;
   const adjustmentNoticeKey = inbox.projectAdjustments?.map((a) => a.id).join(',') ?? '';
+  const briefNoticeKey = inbox.projectBriefs?.map((b) => b.id).join(',') ?? '';
   useEffect(() => {
     if (loaded) alerts.heardSuggestions(inboxNow.current.suggestions);
   }, [loaded, newestSuggestion, alerts]);
   useEffect(() => {
     if (loaded) alerts.heardProjectAdjustments(inboxNow.current.projectAdjustments);
   }, [loaded, adjustmentNoticeKey, alerts]);
+  useEffect(() => {
+    if (loaded) alerts.heardProjectBriefs(inboxNow.current.projectBriefs);
+  }, [loaded, briefNoticeKey, alerts]);
   useEffect(() => {
     if (loaded) alerts.heard(conversations, listAskedAt.current);
   }, [loaded, conversations, alerts]);
@@ -742,268 +752,321 @@ function RelayApp() {
     [kitsSetupDone, conversations.length, tourOpen],
   );
 
+  const handleBriefDialogChange = useCallback((convId: string | undefined) => {
+    viewingBriefRef.current = convId;
+  }, []);
+
+  const openBriefFromStrip = useCallback(
+    (convId: string, notificationId?: string) => {
+      if (notificationId) {
+        void api
+          .readNotifications({ ids: [notificationId] })
+          .catch(() => undefined)
+          .finally(() => refreshConversations());
+      }
+      const target = hashFor({ page: 'chat', id: convId, brief: true });
+      if (window.location.hash === target) {
+        window.dispatchEvent(new CustomEvent(OPEN_BRIEF, { detail: convId }));
+      } else {
+        navigate({ page: 'chat', id: convId, brief: true });
+      }
+    },
+    [refreshConversations],
+  );
+
+  const dismissBriefStrip = useCallback(
+    (notificationId: string) => {
+      void api
+        .readNotifications({ ids: [notificationId] })
+        .catch(() => undefined)
+        .finally(() => refreshConversations());
+    },
+    [refreshConversations],
+  );
+
+  const clearBriefRoute = useCallback((convId: string) => {
+    const clean = hashFor({ page: 'chat', id: convId });
+    if (window.location.hash === hashFor({ page: 'chat', id: convId, brief: true })) {
+      history.replaceState(null, '', clean);
+    }
+    setRoute((r) => (r.page === 'chat' && r.id === convId && r.brief ? { page: 'chat', id: convId } : r));
+  }, []);
+
   return (
-    <div className={`app ${sidebarOpen ? 'sidebar-open' : ''} ${collapsed ? 'sidebar-collapsed' : ''}`}>
-      {branchSource && (
-        <Deferred onClose={() => setBranchSource(undefined)}>
-          <BranchDialog
-            {...branchSource}
-            taskGroup={taskGroupName(conversations, groups, branchSource.id)}
-            onClose={() => setBranchSource(undefined)}
-            onCreated={(id) => {
-              setBranchSource(undefined);
-              setFocusChat(id);
-              refreshConversations();
+    <MemberProfileProvider signedIn providers={providers}>
+      <div className={`app ${sidebarOpen ? 'sidebar-open' : ''} ${collapsed ? 'sidebar-collapsed' : ''}`}>
+        {branchSource && (
+          <Deferred onClose={() => setBranchSource(undefined)}>
+            <BranchDialog
+              {...branchSource}
+              taskGroup={taskGroupName(conversations, groups, branchSource.id)}
+              onClose={() => setBranchSource(undefined)}
+              onCreated={(id) => {
+                setBranchSource(undefined);
+                setFocusChat(id);
+                refreshConversations();
+                navigate({ page: 'chat', id });
+              }}
+            />
+          </Deferred>
+        )}
+        <Sidebar
+          appStatus={appStatus}
+          onBranch={chooseBranch}
+          phoneLink={phoneLink}
+          onCollapse={() => setCollapsed(true)}
+          inbox={inbox}
+          onOpenInbox={() => setInboxOpen(true)}
+          onHome={() => setSidebarOpen(false)}
+          onOpenReport={() => openReport()}
+          newGroupToken={newGroupToken}
+          onNewMeeting={() => void startNewMeeting()}
+          route={route}
+          conversations={conversations}
+          pins={pins}
+          onPin={pinConversation}
+          groups={groups}
+          seen={seen ?? {}}
+          providers={providers}
+          onChanged={refreshConversations}
+          onDeleted={(id) => {
+            void meetingManager.onConversationDeleted(id);
+            refreshConversations();
+            if (route.page === 'chat' && route.id === id) navigate({ page: 'home' });
+          }}
+        />
+        <div className="sidebar-scrim" onClick={() => setSidebarOpen(false)} />
+        <div className="main-col">
+          <GlobalMeetingStrip
+            currentChatId={route.page === 'chat' ? route.id : undefined}
+            existingChatIds={existingChatIds}
+            onReturn={(id) => {
+              setOpenMeetingChat({ id, token: Date.now() });
+              navigate({ page: 'chat', id });
+            }}
+            onFinishAndReturn={(id) => {
+              setOpenMeetingChat({ id, summarize: true, token: Date.now() });
               navigate({ page: 'chat', id });
             }}
           />
-        </Deferred>
-      )}
-      <Sidebar
-        appStatus={appStatus}
-        onBranch={chooseBranch}
-        phoneLink={phoneLink}
-        onCollapse={() => setCollapsed(true)}
-        inbox={inbox}
-        onOpenInbox={() => setInboxOpen(true)}
-        onHome={() => setSidebarOpen(false)}
-        onOpenReport={() => openReport()}
-        newGroupToken={newGroupToken}
-        onNewMeeting={() => void startNewMeeting()}
-        route={route}
-        conversations={conversations}
-        pins={pins}
-        onPin={pinConversation}
-        groups={groups}
-        seen={seen ?? {}}
-        providers={providers}
-        onChanged={refreshConversations}
-        onDeleted={(id) => {
-          void meetingManager.onConversationDeleted(id);
-          refreshConversations();
-          if (route.page === 'chat' && route.id === id) navigate({ page: 'home' });
-        }}
-      />
-      <div className="sidebar-scrim" onClick={() => setSidebarOpen(false)} />
-      <div className="main-col">
-        <GlobalMeetingStrip
-          currentChatId={route.page === 'chat' ? route.id : undefined}
-          existingChatIds={existingChatIds}
-          onReturn={(id) => {
-            setOpenMeetingChat({ id, token: Date.now() });
-            navigate({ page: 'chat', id });
-          }}
-          onFinishAndReturn={(id) => {
-            setOpenMeetingChat({ id, summarize: true, token: Date.now() });
-            navigate({ page: 'chat', id });
-          }}
-        />
-        <main className="main">
-          <button
-            className="menu-button"
-            aria-label={
-              deciding ? t.app.openSidebarDecisions(deciding) : unreadInbox ? t.app.openSidebarUnread(unreadInbox) : t.app.openSidebar
-            }
-            onClick={() => setSidebarOpen(true)}
-          >
-            <MenuIcon />
-            {/* A chat waiting for the user's decision (amber, as its row), else notifications unread (the bell is in the sidebar). */}
-            {(deciding > 0 || unreadInbox > 0) && <span className={`menu-dot ${deciding ? 'warn' : ''}`} aria-hidden />}
-          </button>
-          {collapsed && (
-            <div className="sidebar-tools">
-              {/* The expand button keeps the corner; the bell is beside it, on its inner side (as beside the collapse button). */}
-              <button
-                className="icon-button"
-                onClick={() => setCollapsed(false)}
-                aria-label={t.app.expandSidebar}
-                title={t.app.expandSidebar}
-              >
-                <PanelIcon />
-              </button>
-              <InboxButton unread={unreadInbox} onOpen={() => setInboxOpen(true)} />
-            </div>
-          )}
-          {route.page === 'home' && (
-            <>
-              {phoneLink && <div className="home-phone-corner">{phoneLink}</div>}
-              <Home
-                mobile={mobile}
-                waiting={conversations.find((c) => c.confirmTeam)}
-                welcome={tourStart === 'welcome' && !tourOpen ? { onTour: openTour } : undefined}
-                kitSetup={offerKitSetup ? { onSkip: completeKitSetup } : undefined}
-                // How many members can answer (undefined until the server said): none, and the first step is adding one.
-                members={providers.length ? providers.filter((p) => providerState(p) === 'ok').length : undefined}
-                onNewMeeting={() => void startNewMeeting()}
-                onNewGroup={() => {
-                  setCollapsed(false);
-                  setSidebarOpen(true);
-                  setNewGroupToken((n) => n + 1);
-                }}
-              />
-            </>
-          )}
-          {route.page === 'new' && (
-            <NewChat
-              project={route.group ? groups.find((g) => g.id === route.group && g.task) : undefined}
-              tasks={route.group ? taskThreads(conversations, route.group) : undefined}
-              appStatus={appStatus}
-              draft={chatDraft}
-              onDraft={setChatDraft}
-              busy={startingChat}
-              setBusy={setStartingChat}
-              error={chatError}
-              setError={setChatError}
-              providers={providers}
-              catalog={catalog}
-              onCreated={(conv) => {
-                setChatDraft(emptyChatDraft);
-                showCreated('new', conv.id);
-              }}
-            />
-          )}
-          {route.page === 'newProject' && (
-            <NewProject
-              appStatus={appStatus}
-              draft={projectDraft}
-              onDraft={setProjectDraft}
-              onChanged={refreshConversations}
-              onCreated={(id, project) => showCreated('newProject', id, project)}
-            />
-          )}
-          {route.page === 'schedule' && (
-            <NewSchedule
-              appStatus={appStatus}
-              draft={scheduleDraft}
-              onDraft={setScheduleDraft}
-              busy={creatingSchedule}
-              setBusy={setCreatingSchedule}
-              error={scheduleError}
-              setError={setScheduleError}
-              providers={providers}
-              catalog={catalog}
-              onCreated={(conv) => {
-                setScheduleDraft(null);
-                showCreated('schedule', conv.id);
-              }}
-            />
-          )}
-          {route.page === 'chat' && (
-            <ChatView
-              key={route.id}
-              focusComposer={focusChat === route.id}
-              openMeeting={openMeetingChat?.id === route.id ? openMeetingChat : undefined}
-              chooseBranch={chooseBranch}
-              id={route.id}
-              messageId={route.messageId}
-              providers={providers}
-              catalog={catalog}
-              conversations={loaded ? conversations : undefined}
-              groups={groups}
-              pins={pins}
-              onPin={pinConversation}
-              onChanged={refreshConversations}
-            />
-          )}
-          {route.page === 'task' && (
-            <TaskBoard
-              key={route.id}
-              id={route.id}
-              section={route.section}
-              adjustments={route.adjustments}
-              conversations={conversations}
-              seen={seen ?? {}}
-              onChanged={refreshConversations}
-            />
-          )}
-          {route.page === 'settings' && (
-            <Deferred inPage>
-              <SettingsPage
-                browsers={browsers}
-                settingsReturn={settingsReturn}
-                section={route.section}
-                item={route.item}
+          <GlobalBriefStrip
+            currentChatId={route.page === 'chat' ? route.id : undefined}
+            notifications={inbox.projectBriefs}
+            synthesizing={inbox.briefSynthesizing}
+            onOpen={openBriefFromStrip}
+            onDismiss={dismissBriefStrip}
+          />
+          <main className="main">
+            <SeasonalBackdrop intensity={route.page === 'home' ? 'hero' : 'subtle'} />
+            <button
+              className="menu-button"
+              aria-label={
+                deciding ? t.app.openSidebarDecisions(deciding) : unreadInbox ? t.app.openSidebarUnread(unreadInbox) : t.app.openSidebar
+              }
+              onClick={() => setSidebarOpen(true)}
+            >
+              <MenuIcon />
+              {/* A chat waiting for the user's decision (amber, as its row), else notifications unread (the bell is in the sidebar). */}
+              {(deciding > 0 || unreadInbox > 0) && <span className={`menu-dot ${deciding ? 'warn' : ''}`} aria-hidden />}
+            </button>
+            {collapsed && (
+              <div className="sidebar-tools">
+                {/* The expand button keeps the corner; the bell is beside it, on its inner side (as beside the collapse button). */}
+                <button
+                  className="icon-button"
+                  onClick={() => setCollapsed(false)}
+                  aria-label={t.app.expandSidebar}
+                  title={t.app.expandSidebar}
+                >
+                  <PanelIcon />
+                </button>
+                <InboxButton unread={unreadInbox} onOpen={() => setInboxOpen(true)} />
+              </div>
+            )}
+            {route.page === 'home' && (
+              <>
+                {phoneLink && <div className="home-phone-corner">{phoneLink}</div>}
+                <Home
+                  mobile={mobile}
+                  waiting={conversations.find((c) => c.confirmTeam)}
+                  welcome={tourStart === 'welcome' && !tourOpen ? { onTour: openTour } : undefined}
+                  kitSetup={offerKitSetup ? { onSkip: completeKitSetup } : undefined}
+                  // How many members can answer (undefined until the server said): none, and the first step is adding one.
+                  members={providers.length ? providers.filter((p) => providerState(p) === 'ok').length : undefined}
+                  onNewMeeting={() => void startNewMeeting()}
+                  onNewGroup={() => {
+                    setCollapsed(false);
+                    setSidebarOpen(true);
+                    setNewGroupToken((n) => n + 1);
+                  }}
+                />
+              </>
+            )}
+            {route.page === 'new' && (
+              <NewChat
+                project={route.group ? groups.find((g) => g.id === route.group && g.task) : undefined}
+                tasks={route.group ? taskThreads(conversations, route.group) : undefined}
+                appStatus={appStatus}
+                draft={chatDraft}
+                onDraft={setChatDraft}
+                busy={startingChat}
+                setBusy={setStartingChat}
+                error={chatError}
+                setError={setChatError}
                 providers={providers}
                 catalog={catalog}
-                refreshProviders={refreshProviderInfo}
-                onShowTour={openTour}
-                offerKitSetup={offerKitSetup}
-                onCompleteKitSetup={completeKitSetup}
-                onOpenReport={openReport}
-                update={update}
-                onCheckUpdate={checkUpdate}
-                onInstallUpdate={installUpdate}
+                onCreated={(conv) => {
+                  setChatDraft(emptyChatDraft);
+                  showCreated('new', conv.id);
+                }}
               />
-            </Deferred>
-          )}
-        </main>
-      </div>
-      {inboxOpen && (
-        <Deferred onClose={() => setInboxOpen(false)}>
-          <InboxDialog
-            summary={inbox}
-            onClose={() => setInboxOpen(false)}
-            onChanged={refreshConversations}
-            onOpened={() => setSidebarOpen(false)}
-          />
-        </Deferred>
-      )}
-      {tourOpen && (
-        <Deferred onClose={closeTour}>
-          <Onboarding onClose={closeTour} />
-        </Deferred>
-      )}
-      {reportOpen && (
-        <Deferred onClose={() => setReportOpen(false)}>
-          <ReportDialog providers={providers} initialKind={reportOpen.kind} onClose={() => setReportOpen(false)} />
-        </Deferred>
-      )}
-      {tourAsk && !tourOpen && route.page === 'home' && <TourNudge onShow={openTour} onLater={() => setTourAsk(false)} />}
-      {sandboxOpen && sandbox.view && (
-        <Deferred
-          onClose={() => {
-            setSandboxClosed(true);
-            setSandboxOpen(false);
-          }}
-        >
-          <SandboxSetupDialog
-            view={sandbox.view}
-            onView={sandbox.setView}
-            onAnswered={() => {
-              writeAsked();
-              setSandboxAsked(true);
-            }}
+            )}
+            {route.page === 'newProject' && (
+              <NewProject
+                appStatus={appStatus}
+                draft={projectDraft}
+                onDraft={setProjectDraft}
+                onChanged={refreshConversations}
+                onCreated={(id, project) => showCreated('newProject', id, project)}
+              />
+            )}
+            {route.page === 'schedule' && (
+              <NewSchedule
+                appStatus={appStatus}
+                draft={scheduleDraft}
+                onDraft={setScheduleDraft}
+                busy={creatingSchedule}
+                setBusy={setCreatingSchedule}
+                error={scheduleError}
+                setError={setScheduleError}
+                providers={providers}
+                catalog={catalog}
+                onCreated={(conv) => {
+                  setScheduleDraft(null);
+                  showCreated('schedule', conv.id);
+                }}
+              />
+            )}
+            {route.page === 'chat' && (
+              <ChatView
+                key={route.id}
+                focusComposer={focusChat === route.id}
+                openMeeting={openMeetingChat?.id === route.id ? openMeetingChat : undefined}
+                chooseBranch={chooseBranch}
+                id={route.id}
+                messageId={route.messageId}
+                brief={route.brief}
+                onClearBriefRoute={clearBriefRoute}
+                onBriefDialogChange={handleBriefDialogChange}
+                providers={providers}
+                catalog={catalog}
+                conversations={loaded ? conversations : undefined}
+                groups={groups}
+                pins={pins}
+                onPin={pinConversation}
+                onChanged={refreshConversations}
+              />
+            )}
+            {route.page === 'task' && (
+              <TaskBoard
+                key={route.id}
+                id={route.id}
+                section={route.section}
+                adjustments={route.adjustments}
+                conversations={conversations}
+                seen={seen ?? {}}
+                onChanged={refreshConversations}
+              />
+            )}
+            {route.page === 'settings' && (
+              <Deferred inPage>
+                <SettingsPage
+                  browsers={browsers}
+                  settingsReturn={settingsReturn}
+                  section={route.section}
+                  item={route.item}
+                  providers={providers}
+                  catalog={catalog}
+                  refreshProviders={refreshProviderInfo}
+                  onShowTour={openTour}
+                  offerKitSetup={offerKitSetup}
+                  onCompleteKitSetup={completeKitSetup}
+                  onOpenReport={openReport}
+                  update={update}
+                  onCheckUpdate={checkUpdate}
+                  onInstallUpdate={installUpdate}
+                />
+              </Deferred>
+            )}
+          </main>
+        </div>
+        {inboxOpen && (
+          <Deferred onClose={() => setInboxOpen(false)}>
+            <InboxDialog
+              summary={inbox}
+              onClose={() => setInboxOpen(false)}
+              onChanged={refreshConversations}
+              onOpened={() => setSidebarOpen(false)}
+            />
+          </Deferred>
+        )}
+        {tourOpen && (
+          <Deferred onClose={closeTour}>
+            <Onboarding onClose={closeTour} />
+          </Deferred>
+        )}
+        {reportOpen && (
+          <Deferred onClose={() => setReportOpen(false)}>
+            <ReportDialog providers={providers} initialKind={reportOpen.kind} onClose={() => setReportOpen(false)} />
+          </Deferred>
+        )}
+        {tourAsk && !tourOpen && route.page === 'home' && <TourNudge onShow={openTour} onLater={() => setTourAsk(false)} />}
+        {sandboxOpen && sandbox.view && (
+          <Deferred
             onClose={() => {
               setSandboxClosed(true);
               setSandboxOpen(false);
             }}
+          >
+            <SandboxSetupDialog
+              view={sandbox.view}
+              onView={sandbox.setView}
+              onAnswered={() => {
+                writeAsked();
+                setSandboxAsked(true);
+              }}
+              onClose={() => {
+                setSandboxClosed(true);
+                setSandboxOpen(false);
+              }}
+            />
+          </Deferred>
+        )}
+        {envItems && (
+          <Deferred onClose={closeEnv}>
+            <WithheldEnvDialog items={envItems} onClose={closeEnv} />
+          </Deferred>
+        )}
+        {offer && update?.available && (
+          <UpdateDialog
+            version={update.available.version}
+            current={update.current}
+            changes={update.available.changes}
+            busy={conversations.some((c) => c.running)}
+            onUpdate={installUpdate}
+            onLater={() => dismiss(update.available!.version)}
+            onClose={() => setClosedFor(update.available!.version)}
           />
-        </Deferred>
-      )}
-      {envItems && (
-        <Deferred onClose={closeEnv}>
-          <WithheldEnvDialog items={envItems} onClose={closeEnv} />
-        </Deferred>
-      )}
-      {offer && update?.available && (
-        <UpdateDialog
-          version={update.available.version}
-          current={update.current}
-          changes={update.available.changes}
-          busy={conversations.some((c) => c.running)}
-          onUpdate={installUpdate}
-          onLater={() => dismiss(update.available!.version)}
-          onClose={() => setClosedFor(update.available!.version)}
-        />
-      )}
-      {gitOffer && (
-        <GitInstallDialog
-          key={`${gitOffer.requirement}:${gitOffer.revision}`}
-          requirement={gitOffer.requirement}
-          open={gitOffer.open}
-          onClose={closeGitInstall}
-        />
-      )}
-    </div>
+        )}
+        {gitOffer && (
+          <GitInstallDialog
+            key={`${gitOffer.requirement}:${gitOffer.revision}`}
+            requirement={gitOffer.requirement}
+            open={gitOffer.open}
+            onClose={closeGitInstall}
+          />
+        )}
+      </div>
+    </MemberProfileProvider>
   );
 }

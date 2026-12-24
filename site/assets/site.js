@@ -175,7 +175,12 @@ if (ask && askPreview) {
         const face = row.querySelector('.app-mock-face');
         const name = { claude: 'Claude', codex: 'Codex', grok: 'Grok' }[agent] ?? agent;
         row.dataset.member = agent;
-        face.textContent = name[0];
+        const faceImg = face.querySelector('img');
+        if (faceImg) {
+          faceImg.setAttribute('src', (faceImg.getAttribute('src') || '').replace(/[^/]+\.webp$/, `${agent}.webp`));
+        } else {
+          face.textContent = name[0];
+        }
         row.querySelector('b').textContent = name;
         row.querySelector('.app-mock-state').textContent = askPreview.dataset.working;
         row.className = `app-mock-member t-${agent} is-working`;

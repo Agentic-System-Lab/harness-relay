@@ -43,6 +43,7 @@ export const SHARE_DROP = [
   '.todo',
   '.approval-card',
   '.approval-done',
+  '.approval-group',
   '.outbox-card',
   // What the user's long-term memory holds stays out of a shared page.
   '.memory-card',

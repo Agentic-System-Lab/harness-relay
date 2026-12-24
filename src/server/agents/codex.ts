@@ -18,6 +18,7 @@ import { unwrapShell } from '../commands';
 import { t } from '../i18n';
 import { runProcess, tail } from '../process';
 import { patternPath, agentProtectedReads } from '../protect';
+import { telemetryDisabled } from '../telemetry';
 import { codexErrorKind } from '../turnRecovery';
 import { JsonRpcConnection, RpcError } from './acp';
 import { codexBindTeamHooks, codexListTeamHooks, codexTeamHooks, codexVerifyTeamHooks } from './codexHooks';
@@ -153,11 +154,26 @@ export function codexGuardRefuses(
  * - `tools.experimental_request_user_input.enabled`: its question form, which Harness Relay answers with
  *   no answers (`item/tool/requestUserInput`); only plan mode, which Harness Relay never uses, offers it
  *   by default, so this is a guard. The briefing has the agent ask in its reply (`[ASK_USER]`).
+ * - `analytics.enabled`: disables Codex's built-in analytics/telemetry exporter by default (see
+ *   `src/server/telemetry.ts`; omitted when `RELAY_TELEMETRY=on`).
  */
 export const CODEX_FIXED_CONFIG: Readonly<Record<string, unknown>> = {
   'features.goals': false,
   'tools.experimental_request_user_input.enabled': false,
 };
+
+/** Fixed thread config overrides, adding `analytics.enabled = false` when telemetry is disabled by default. */
+export function codexFixedConfig(disableTelemetry: boolean = telemetryDisabled()): Record<string, unknown> {
+  return {
+    ...CODEX_FIXED_CONFIG,
+    ...(disableTelemetry ? { 'analytics.enabled': false } : {}),
+  };
+}
+
+/** Global Codex CLI arguments that disable analytics by default (works before `app-server` and `debug models`). */
+export function codexTelemetryArgs(disableTelemetry: boolean = telemetryDisabled()): string[] {
+  return disableTelemetry ? ['-c', 'analytics.enabled=false'] : [];
+}
 
 /**
  * Config overrides for a thread. Edit mode keeps the sandbox off the network even when the user's
@@ -172,13 +188,14 @@ export function codexConfig(
   native: { off: readonly NativePart[]; items?: NativeItemsOff; user?: CodexUserMcp } = { off: [] },
   addDirs: readonly string[] = [],
   timeoutMs: number = TURN_TIMEOUT_MS,
+  disableTelemetry: boolean = telemetryDisabled(),
 ): Record<string, unknown> {
   const mcpOff = codexMcpOff(native.off, native.items ?? {}, native.user ?? NO_USER_MCP);
   const write = { network_access: false, ...(addDirs.length ? { writable_roots: [...addDirs] } : {}) };
   return {
     ...(effort ? { model_reasoning_effort: effort } : {}),
     ...(permission === 'edit' ? { sandbox_workspace_write: write } : {}),
-    ...CODEX_FIXED_CONFIG,
+    ...codexFixedConfig(disableTelemetry),
     ...codexNativeConfig(native.off, native.items),
     ...codexMcpConfig(mcpServers, permission === 'full', mcpOff.turnOff, mcpOff.toolsOff, timeoutMs),
   };
@@ -1130,6 +1147,7 @@ const codexTurnRunner: AgentRunner = {
       'app-server',
       '-c',
       'model_reasoning_summary="auto"',
+      ...codexTelemetryArgs(),
       ...codexOverrideArgs(codexNativeConfig(nativeOff ?? [], o.nativeItems)),
       ...(team ? codexOverrideArgs(team.config) : []),
       ...(endpoint ? codexOverrideArgs(codexEndpointProviderConfig(endpoint)) : []),

@@ -1759,6 +1759,44 @@ html:not(.js) .cases-toggle {
   background: var(--agent);
 }
 
+.agent-chip.has-avatar {
+  padding: 5px 14px 5px 6px;
+}
+
+.agent-chip.has-avatar::before {
+  display: none;
+}
+
+.agent-chip-avatar {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: contain;
+  background: color-mix(in srgb, var(--agent) 16%, var(--bg));
+  border: 1.5px solid color-mix(in srgb, var(--agent) 46%, transparent);
+  padding: 1px;
+  display: block;
+}
+
+.app-mock-face.has-avatar,
+.member-face.has-avatar,
+.av.has-avatar {
+  background: color-mix(in srgb, var(--agent, var(--text)) 16%, var(--bg));
+  border: 1.5px solid color-mix(in srgb, var(--agent, var(--text)) 46%, transparent);
+  padding: 1px;
+  overflow: hidden;
+}
+
+.app-mock-face.has-avatar img,
+.member-face.has-avatar img,
+.av.has-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
 .agent-group-note {
   margin: 2px 0 0;
   font-size: 13.5px;

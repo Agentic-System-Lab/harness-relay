@@ -17,6 +17,15 @@ export const OPEN_PROVIDERS: OpenProvider[] = ['opencode', 'goose', 'cline', 'op
 
 export const PROVIDERS: BuiltinProvider[] = ['claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse', ...OPEN_PROVIDERS];
 
+/** Mascot species key for member character avatars: each built-in CLI has its own, custom ACP harnesses share `'acp'`. */
+export type AvatarSpecies = BuiltinProvider | 'acp';
+
+/** Role-matched fitted costume worn by a member character (`src/shared/avatar.ts`). */
+export type AvatarOutfit = 'default' | 'architect' | 'builder' | 'reviewer' | 'security' | 'designer' | 'researcher' | 'writer' | 'lead';
+
+/** Subtle CSS idle animation paired with a member character's outfit in the profile modal. */
+export type AvatarAnimation = 'bob' | 'float' | 'work' | 'inspect' | 'guard' | 'sparkle';
+
 /** Valid slug for a user-added custom ACP harness (lowercase ASCII letters, digits, hyphens; 2–40 chars). */
 export const CUSTOM_ACP_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 
@@ -254,8 +263,9 @@ export function effectiveTurnPermission(
 /**
  * Whether a run counts as autonomous for rolling-24h budget safety-net enforcement and autonomous spend
  * attribution (`messages.autonomous`): TRUE for schedules (`unattended`), approval-refusing background
- * runs (`refuseApprovals`, e.g. `autoExplore` and automation job wakes), automatic check fixes (`autoFix`),
- * background job wakes, and teammate `!byUser` cross-thread project wakes (`projectWake`).
+ * runs (`refuseApprovals`, e.g. `autoExplore` and unattended job wakes), automatic check fixes (`autoFix`),
+ * background job wakes (`watchedJobWake` or unattended), and teammate `!byUser` cross-thread project wakes
+ * (`projectWake`).
  * Mirrors `is_autonomous_budget_run` in `bend/permissions.bend`.
  */
 export function isAutonomousBudgetRun(run: {
@@ -264,21 +274,24 @@ export function isAutonomousBudgetRun(run: {
   refuseApprovals?: boolean;
   autoFix?: number | boolean;
   projectWake?: boolean;
+  watchedJobWake?: boolean;
 }): boolean {
-  return Boolean(run.autonomous || run.unattended || run.refuseApprovals || run.autoFix || run.projectWake);
+  return Boolean(run.autonomous || run.unattended || run.refuseApprovals || run.autoFix || run.projectWake || run.watchedJobWake);
 }
 
 /**
  * Whether a run is enforced as unattended (clamping `'full'` to `'edit'`/`'read-only'`, disabling
  * Approve-for-me, ignoring `conv.allowRules`, sandboxing hooks/checks, gating gateway `act` and browser
- * hosts, and stamping unattended provenance on outgoing project messages):
+ * hosts, blocking handoff cards as automation, and stamping unattended provenance on outgoing project messages):
  * - ALWAYS TRUE for schedules (`unattended`), approval-refusing background runs (`refuseApprovals`,
- *   including `autoExplore` and automation job wakes), automatic check fixes (`autoFix`), and non-project
- *   autonomous runs (`autonomous && !projectWake`, e.g. background job wakes).
- * - FALSE for interactive teammate cross-thread project wakes (`projectWake === true` with no unattended,
- *   refuseApprovals, or autoFix flag), which are already privilege-gated by `wakePermissionCeiling`
- *   (so lower-privilege or unattended senders can never wake a `'full'` thread) and budget-bounded by
- *   `isAutonomousBudgetRun()`.
+ *   including `autoExplore` and unattended jobs), and any unclassified autonomous run (`autonomous`
+ *   without an attended-continuation marker).
+ * - FALSE for interactive continuations with no `unattended` or `refuseApprovals` provenance:
+ *   - interactive teammate cross-thread project wakes (`projectWake`, already privilege-gated by
+ *     `wakePermissionCeiling`),
+ *   - user-watched background job wakes (`watchedJobWake`, jobs started during an attended turn), and
+ *   - interactive team-check automatic fixes (`autoFix`, only scheduled from attended runs).
+ *   All three remain budget-bounded by `isAutonomousBudgetRun()` and their own consecutive-wake/fix caps.
  * Mirrors `is_unattended_run` in `bend/permissions.bend`.
  */
 export function isUnattendedRun(run: {
@@ -287,8 +300,11 @@ export function isUnattendedRun(run: {
   refuseApprovals?: boolean;
   autoFix?: number | boolean;
   projectWake?: boolean;
+  watchedJobWake?: boolean;
 }): boolean {
-  return Boolean(run.unattended || run.refuseApprovals || run.autoFix || (run.autonomous && !run.projectWake));
+  if (run.unattended || run.refuseApprovals) return true;
+  if (run.projectWake || run.watchedJobWake || run.autoFix) return false;
+  return Boolean(run.autonomous);
 }
 
 /**
@@ -2224,7 +2240,19 @@ export type HandBackReason = (typeof HAND_BACK_REASONS)[number];
  * suggested task adjustments for an ongoing project (`adjustments`), or a CLI account's sign-in
  * expired during a run (`auth`). The notification inbox keeps these kinds alone.
  */
-export const ALERT_KINDS = ['done', 'error', 'approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments', 'auth'] as const;
+export const ALERT_KINDS = [
+  'done',
+  'error',
+  'approval',
+  'confirm',
+  'answer',
+  'blocked',
+  'handback',
+  'adjustments',
+  'brief',
+  'briefError',
+  'auth',
+] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
 /**
@@ -2263,6 +2291,30 @@ export interface InboxProjectAdjustment {
   text?: string;
 }
 
+/** An unread background project brief synthesis notification (`ready` or `failed`), for `PageAlerts` and `GlobalBriefStrip`. */
+export interface InboxProjectBrief {
+  /** The notification's id. */
+  id: string;
+  /** The discovery chat whose brief synthesis finished or failed. */
+  conversationId: string;
+  /** The project's group id. */
+  groupId: string;
+  /** The project's name now (falls back to the discovery chat's title). */
+  title: string;
+  kind: 'brief' | 'briefError';
+  /** Compact summary of the synthesized brief or failure reason. */
+  text?: string;
+}
+
+/** An in-progress background project brief synthesis, for the cross-screen status strip (`GlobalBriefStrip`). */
+export interface ActiveBriefSynthesis {
+  version: string;
+  conversationId: string;
+  groupId: string;
+  /** The project's name now. */
+  title: string;
+}
+
 /** What the bell shows without the list (`GET /api/notifications/summary`). */
 export interface InboxSummary {
   /** How many are unread. */
@@ -2277,6 +2329,10 @@ export interface InboxSummary {
   suggestions?: InboxSuggestions;
   /** Unread project adjustment notifications, newest first (for `PageAlerts`); absent: none. */
   projectAdjustments?: InboxProjectAdjustment[];
+  /** Unread project brief synthesis notifications (`brief` / `briefError`), newest first; absent: none. */
+  projectBriefs?: InboxProjectBrief[];
+  /** In-progress background project brief syntheses (`state === 'synthesizing'`), newest first; absent: none. */
+  briefSynthesizing?: ActiveBriefSynthesis[];
 }
 
 /** The suggestions the inbox has for the user that they have not seen yet. */
@@ -4980,6 +5036,7 @@ export interface RunResume {
   unattended?: string;
   autonomous?: boolean;
   projectWake?: boolean;
+  watchedJobWake?: boolean;
   forcedReadOnly?: boolean;
   scheduledQueueOnly?: boolean;
   fixChecks?: string;
@@ -5032,7 +5089,14 @@ export interface DurableCheckpoint {
   tracking?: TrackedRun;
   signalId?: string;
   /** The team the lead agent designed answers once the run ends (`startConfirmed()`), keeping its unattended/autonomous/read-only flags. */
-  answerNext?: { refuseApprovals: boolean; unattended?: string; autonomous?: boolean; projectWake?: boolean; forcedReadOnly?: boolean };
+  answerNext?: {
+    refuseApprovals: boolean;
+    unattended?: string;
+    autonomous?: boolean;
+    projectWake?: boolean;
+    watchedJobWake?: boolean;
+    forcedReadOnly?: boolean;
+  };
   /** Unattended provenance recorded at run end so dependency-released project openings inherit it across restarts. */
   unattendedEnd?: { unattended: string; refuseApprovals?: boolean };
   /** The team checks' fix the run's end starts (`startAutoFix()`). */
@@ -5270,6 +5334,8 @@ export interface Conversation {
   budget?: BudgetLimit;
   /** Role of this conversation inside a project (`'discovery'` for a requirements clarification chat). */
   taskRole?: TaskThreadRole;
+  /** Background requirements-brief synthesis state for a discovery chat, when active, ready, or failed. */
+  briefSynthesis?: ProjectBriefSynthesis;
   /** Live cumulative budget usage across any configured Conversation / Project / Schedule limits (read-only view for client). */
   budgetStatuses?: BudgetStatus[];
   /** It was branched from another conversation (see `ConversationBranch`). */
@@ -5479,7 +5545,7 @@ export interface TaskGroupInfo {
   goal: string;
   /** When the user made it a task group. */
   since: number;
-  /** Its board's cards, done and in all, when it has any (the sidebar's "1/5"). */
+  /** Its execution tasks (excluding discovery chats), done and in all, when it has any (the sidebar's "1/4"). */
   progress?: { done: number; total: number };
   /**
    * The project's folder (its root: docs/architecture.md, "Project folders"): each of its chats works in it, its team in
@@ -5548,6 +5614,59 @@ export interface TaskThread {
   blockingCount?: number;
   /** Project thread ids currently awaiting a reply to an `expect-reply` message sent to this thread. */
   replyExpectedBy?: string[];
+  /**
+   * Authoritative completion state for execution tasks (`Orchestrator.taskFinished(conv)`): settled and not handed
+   * back (e.g. approved when manual review is enabled). Absent on discovery chats.
+   */
+  finished?: boolean;
+}
+
+/** Mutually-exclusive display buckets for execution tasks in project progress. */
+export const TASK_PROGRESS_BUCKETS = ['done', 'active', 'attention', 'pending'] as const;
+export type TaskProgressBucket = (typeof TASK_PROGRESS_BUCKETS)[number];
+
+/** High-level execution phase of a project's progress display. */
+export type ProjectProgressPhase = 'active' | 'planning' | 'plan-review' | 'clarifying' | 'no-tasks';
+
+/** Normalized per-thread input to `computeProjectProgress()` in `src/shared/projectProgress.ts`. */
+export interface ProjectProgressThreadInput {
+  id: string;
+  isDiscovery: boolean;
+  held: boolean;
+  openingError: boolean;
+  stalled: boolean;
+  /** Server-verified `TaskThread.finished`, when available from `GET /api/groups/:id/task`. */
+  finished?: boolean;
+  running: boolean;
+  hasQueuedMessages: boolean;
+  hasDecision: boolean;
+  lastStatus?: MessageStatus;
+}
+
+/** Hierarchical project progress computed from execution tasks and board cards (`src/shared/projectProgress.ts`). */
+export interface ProjectProgressSummary {
+  phase: ProjectProgressPhase;
+  /** Integer 0..100 when execution tasks exist (`phase === 'active'`), otherwise undefined (never a false 100%). */
+  percent?: number;
+  tasks: {
+    done: number;
+    active: number;
+    attention: number;
+    pending: number;
+    total: number;
+  };
+  cards: {
+    counts: Record<TaskCardStatus, number>;
+    total: number;
+    unassigned: number;
+    unassignedIncomplete: number;
+  };
+  /** Visual segment proportions (0..100, summing to 100 when `phase === 'active'`). */
+  segments: Record<TaskProgressBucket, number>;
+  /** Unfinished execution tasks that have not created any assigned cards yet. */
+  tasksWithoutCards: number;
+  /** True when a project plan (`planning`/`proposed`/`starting`) or adjustment apply is pending. */
+  planPending: boolean;
 }
 
 /** A task board card's column, in the board's order. */
@@ -5890,6 +6009,30 @@ export interface ProjectBriefDraft {
   meta?: MessageMeta;
 }
 
+/** Lifecycle state of a background project brief synthesis run. */
+export type ProjectBriefSynthesisState = 'synthesizing' | 'ready' | 'failed';
+
+/**
+ * Persisted background synthesis state for a project's requirements-clarification (discovery) chat.
+ * Strictly read-only with respect to project state: never mutates the project goal or `project-brief.md`
+ * until the user explicitly confirms save in `ProjectBriefDialog`.
+ */
+export interface ProjectBriefSynthesis {
+  /** Unique version per synthesis run (prevents stale callbacks or held pushes from overwriting newer runs). */
+  version: string;
+  groupId: string;
+  conversationId: string;
+  state: ProjectBriefSynthesisState;
+  /** Synthesized goal and lossless brief when `state === 'ready'`. */
+  draft?: ProjectBriefDraft;
+  /** Failure reason when `state === 'failed'`. */
+  error?: string;
+  /** Newest completed message ID in the discovery chat when synthesis began. */
+  sourceMessageId?: string;
+  /** Timestamp (ms) of the latest state transition. */
+  at: number;
+}
+
 /** Why a project message whose block was applied was not sent (`TaskPartAction` of kind `message`, `applyTaskOps()`). */
 export type TaskMessageRefusal = 'unknown-thread' | 'self' | 'empty' | 'too-long';
 /** A reply's task block, by what it writes: `<task-message>`, `<task-card>`, `<task-purpose>`, `<task-share>`. */
@@ -6147,6 +6290,7 @@ export type ServerEvent =
       budget?: BudgetLimit;
       budgetStatuses?: BudgetStatus[];
       heldOpening?: Conversation['heldOpening'];
+      briefSynthesis?: Conversation['briefSynthesis'];
     }
   | { type: 'meeting'; meeting: MeetingView | null }
   | { type: 'meeting-segment'; meetingId: string; segment: MeetingSegment }
@@ -7081,6 +7225,12 @@ export interface SettingsView {
    */
   focusReading: boolean;
   /**
+   * Show illustrated cartoon character avatars dressed to match each member's current role, with a clickable
+   * profile dialog on avatars and role names (on unless turned off in Settings → Members → Available members;
+   * `src/shared/avatar.ts`, `src/web/avatars.ts`).
+   */
+  memberAvatars: boolean;
+  /**
    * The team checks a new chat or automation starts with (Settings → Tool library), there to change or
    * remove; absent: none. Chats and automations made before keep their own.
    */
@@ -7237,6 +7387,8 @@ export interface SettingsUpdate {
   chatTitles?: boolean;
   /** Whether chats open in focus reading (`SettingsView.focusReading`). */
   focusReading?: boolean;
+  /** Whether member character avatars and clickable role profile modals are enabled (`SettingsView.memberAvatars`). */
+  memberAvatars?: boolean;
   /** Empty = the CLIs use their usual homes again. */
   agentHome?: string;
   /** Empty = off. */

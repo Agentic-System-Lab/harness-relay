@@ -122,6 +122,18 @@ export async function assertNotTooOld(p: Provider, bin: string, env: NodeJS.Proc
   if (old) throw new CliTooOldError(p, old);
 }
 
+/**
+ * The cached version of `bin` (`cliVersion()`) when it was already read (for example by `tooOld()`
+ * before a turn starts), without spawning the CLI. Undefined when not yet cached or expired.
+ */
+export async function cachedCliVersion(bin: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+  const key = `${bin}\0${env.PATH ?? env.Path ?? ''}`;
+  const file = fileOf(bin, env);
+  const kept = read.get(key);
+  if (!file || !kept || kept.file !== file || Date.now() - kept.at >= VERSION_TTL_MS) return undefined;
+  return kept.version.catch(() => undefined);
+}
+
 /** Forgets the versions read (tests). */
 export function forgetVersions(): void {
   read.clear();

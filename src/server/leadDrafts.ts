@@ -317,12 +317,12 @@ export class LeadDrafts {
    * Never writes project state; the user reviews and explicitly saves via `PUT /api/groups/:id/task`.
    */
   async projectBrief(
-    o: { groupId: string; name: string; goal: string; transcript: readonly TranscriptEntry[] },
+    o: { groupId: string; conversationId?: string; name: string; goal: string; transcript: readonly TranscriptEntry[] },
     signal?: AbortSignal,
   ): Promise<ProjectBriefDraft> {
     const existingBrief = this.store.projectBriefText(o.groupId);
     const answer = await this.run({
-      key: `project-brief.${o.groupId}`,
+      key: o.conversationId ? `project-brief.${o.groupId}.${o.conversationId}` : `project-brief.${o.groupId}`,
       projectGroup: o.groupId,
       filesSystemPrompt: PROJECT_FILES_BRIEF_BRIEFING,
       prompt: buildProjectBriefPrompt({ name: o.name, goal: o.goal, transcript: o.transcript, existingBrief }),

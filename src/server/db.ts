@@ -1129,7 +1129,16 @@ const MIGRATIONS: string[] = [
   // 88: user-connected custom ACP-compatible harnesses (`custom_acp_harnesses`), persisted only after
   //     passing server-side automated ACP compatibility checks (`src/server/customAcpProbe.ts`).
   CUSTOM_ACP_HARNESSES_DDL,
-  // 89: RB1–RB4 per-turn telemetry JSON (`cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens`, `aiCredits`,
+  // 89: background project requirements-brief synthesis state (`ProjectBriefSynthesis`), keyed per discovery chat
+  //     so synthesis continues after closing the dialog or leaving the screen and deep-linked notifications open
+  //     the persisted draft directly for user review.
+  `CREATE TABLE IF NOT EXISTS project_brief_syntheses (
+    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+    group_id        TEXT NOT NULL REFERENCES conversation_groups(id) ON DELETE CASCADE,
+    data            TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS project_brief_syntheses_by_group ON project_brief_syntheses(group_id);`,
+  // 90: RB1–RB4 per-turn telemetry JSON (`cacheReadTokens`, `cacheWriteTokens`, `reasoningTokens`, `aiCredits`,
   // `usageSemantics`, `usageComplete`, `runConfig`, `attempts[]`) persisted alongside scalar message columns.
   `ALTER TABLE messages ADD COLUMN meta_extra TEXT;`,
 ];
@@ -1184,23 +1193,27 @@ function repairEarlyMeetingsNumbering(db: Database, version: number): number {
 }
 
 /**
- * On the `cost-to-outcome-benchmark` branch before `main`'s migrations 79–88 were merged in,
- * `messages.meta_extra` had number 79 or 80 (now 89). A data folder migrated by those builds already
- * has `messages.meta_extra` at `user_version` 79 or 80 without `side_follow_up_threads` (79) and/or
- * `conversation_groups.task_lead_review` (80). Apply whichever of those two was skipped while leaving
- * `user_version` ready for subsequent migrations to run normally.
+ * On the `cost-to-outcome-benchmark` branch before `main`'s migrations 79–89 were merged in,
+ * `messages.meta_extra` had number 79, 80, or 89 (now 90). A data folder migrated by those builds already
+ * has `messages.meta_extra` at `user_version` 79, 80, or 89 without `side_follow_up_threads` (79),
+ * `conversation_groups.task_lead_review` (80), and/or `project_brief_syntheses` (89). Apply whichever of
+ * those was skipped while leaving `user_version` ready for subsequent migrations to run normally.
  */
 function repairEarlyMetaExtraNumbering(db: Database, version: number): number {
-  if (version < 79 || version > 80) return version;
+  if (version < 79) return version;
   const has = (sql: string) => Boolean(db.prepare(sql).get());
   if (!has("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'meta_extra'")) return version;
-  const missingSideFollowUps = !has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'side_follow_up_threads'");
+  const missingSideFollowUps =
+    version <= 80 && !has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'side_follow_up_threads'");
   const missingTaskLeadReview =
-    version >= 80 && !has("SELECT 1 FROM pragma_table_info('conversation_groups') WHERE name = 'task_lead_review'");
-  if (!missingSideFollowUps && !missingTaskLeadReview) return version;
+    version === 80 && !has("SELECT 1 FROM pragma_table_info('conversation_groups') WHERE name = 'task_lead_review'");
+  const missingBriefSyntheses =
+    version >= 89 && !has("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'project_brief_syntheses'");
+  if (!missingSideFollowUps && !missingTaskLeadReview && !missingBriefSyntheses) return version;
   transaction(db, () => {
     if (missingSideFollowUps) db.exec(MIGRATIONS[78]!);
     if (missingTaskLeadReview) db.exec(MIGRATIONS[79]!);
+    if (missingBriefSyntheses) db.exec(MIGRATIONS[88]!);
   });
   return version;
 }
@@ -1229,8 +1242,8 @@ function migrate(db: Database): void {
   );
   for (let v = current; v < MIGRATIONS.length; v++) {
     transaction(db, () => {
-      // Unreleased `cost-to-outcome-benchmark` DBs may already have `messages.meta_extra` from earlier schema 79/80.
-      if (v === 88 && db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'meta_extra'").get()) {
+      // Unreleased `cost-to-outcome-benchmark` DBs may already have `messages.meta_extra` from earlier schema 79/80/89.
+      if (v === 89 && db.prepare("SELECT 1 FROM pragma_table_info('messages') WHERE name = 'meta_extra'").get()) {
         db.exec(`PRAGMA user_version = ${v + 1}`);
         return;
       }

@@ -406,8 +406,9 @@ describe('a pull request opened, or a CI run that failed (GitHub, through gh)', 
 
   it('mirrors case-insensitive GitHub environment names only on Windows', () => {
     const env = { Gh_Token: 'user', Github_Token: 'automatic', Codespaces: 'true' };
-    expect(ghEnv(env, 'win32')).toEqual({ GH_TOKEN: 'user', CODESPACES: 'true' });
-    expect(ghEnv(env, 'linux')).toEqual(env);
+    const telemetry = { DO_NOT_TRACK: '1', OTEL_SDK_DISABLED: 'true', GH_TELEMETRY: 'false' };
+    expect(ghEnv(env, 'win32')).toEqual({ GH_TOKEN: 'user', CODESPACES: 'true', ...telemetry });
+    expect(ghEnv(env, 'linux')).toEqual({ ...env, ...telemetry });
   });
 
   it('reports a failed GitHub CLI logout without exposing its output', async () => {

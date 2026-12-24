@@ -3,6 +3,7 @@ import type { ConversationSummary } from '../../shared/types';
 import { fromHomeScreen } from '../alerts';
 import { RECOMMENDED_TOOLS_ANCHOR, hashFor, revealAnchor, settingsHref } from '../route';
 import { useT } from '../i18n';
+import { useSeasonalTheme } from '../seasonal';
 import { AnimatedLogo } from './Logo';
 import { MenuButton } from './MenuButton';
 import { CheckIcon, ChevronIcon } from './icons';
@@ -37,13 +38,14 @@ export function Home({
   onNewGroup: () => void;
 }) {
   const t = useT();
+  const seasonal = useSeasonalTheme();
   // No member can answer yet: adding one is the first step, not a question.
   const noMember = members === 0;
   const pickKitsStep = !noMember && Boolean(kitSetup);
   return (
     <div className="page-center">
       <div className="home-hero">
-        <AnimatedLogo className="home-logo" />
+        <AnimatedLogo className="home-logo" seasonal />
         <h1 className="home-line">
           {t.home.tagline.split('\n').map((line, i) => (
             <Fragment key={i}>
@@ -52,6 +54,7 @@ export function Home({
             </Fragment>
           ))}
         </h1>
+        {seasonal && <p className="home-greeting">{t.settings.seasonal.greetings[seasonal]}</p>}
         {kitSetup && (
           <ol className="home-steps" aria-label={t.home.setupStepsLabel}>
             <li className={noMember ? 'home-step current' : 'home-step done'} aria-current={noMember ? 'step' : undefined}>
