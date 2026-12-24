@@ -13,11 +13,15 @@ import {
   cwdsOf,
   keyOnlyAccount,
   inheritedEffort,
+  isBuiltinProvider,
+  isCustomAcpProvider,
   isEndpointCli,
   isOpenProvider,
+  providerLabel,
   sameLeadNative,
   type AccountStatus,
   type AgentLimits,
+  type BuiltinProvider,
   type CliInstallView,
   type Lang,
   type LeadAgentSettings,
@@ -51,26 +55,33 @@ import {
 } from '../leadCard';
 import { useLimits } from '../limits';
 import { scrollInContainer } from '../scroll';
+import { setSeasonalEnabled, useSeasonalEnabled, useSeasonalTheme } from '../seasonal';
 import { setThemeChoice, THEMES, useThemeChoice } from '../theme';
 import {
+  RECOMMENDED_TOOLS_ANCHOR,
   SETTINGS_CATEGORIES,
   categoryOf,
   isCategory,
   markCard,
   openAnchor,
   openItem,
+  peekPendingAnchor,
+  revealAnchor,
   scrollToSection,
   sectionId,
   hashFor,
   settingsHref,
+  takePendingAnchor,
   type SettingsCategory,
   type SettingsItem,
   type SettingsSection,
   type SettingsReturn,
 } from '../route';
+import type { ReportKind } from '../report';
 import { hasNativePanel, hasSubagents } from '../native';
 import {
   LEAD_ROWS,
+  MEMBER_AVATARS_ANCHOR,
   envAnchor,
   entryHref,
   entryShown,
@@ -80,14 +91,26 @@ import {
   type SettingsEntry,
 } from '../settingsSearch';
 import { browserStorage, saveFocusReading } from '../focus';
+import { avatarStorage, memberAvatarsPref, saveMemberAvatarsPref } from '../avatars';
+import { MemberAvatar } from './MemberAvatar';
 import { SettingsSearchField, SettingsSearchResults } from './SettingsSearch';
 import { CliFeatures } from './CliFeatures';
 import { AgentEnvSettings } from './AgentEnvSettings';
 import { assistantReadiness, cliUpdate, statusBeforeInstall } from '../clis';
 import { useCliInstalls } from '../useCliInstalls';
-import { PROVIDER_COLOR, accountName, accountOf, accountState, inheritModelLabel, switchProvider, type ModelChoice } from '../util';
+import {
+  PROVIDER_COLOR,
+  accountName,
+  accountOf,
+  accountState,
+  inheritModelLabel,
+  providerColor,
+  switchProvider,
+  type ModelChoice,
+} from '../util';
 import { AccountPicker } from './AccountPicker';
 import { BackendsCard } from './BackendsSettings';
+import { CustomAcpSettings } from './CustomAcpSettings';
 import { LabsCard } from './LabsSettings';
 import { LimitsCard } from './LimitsSettings';
 import { LongTermMemorySection } from './LongTermMemory';
@@ -109,6 +132,9 @@ import { SharesCard } from './SharesSettings';
 import { SuggestionsSection } from './SuggestionsSection';
 import { PublishCard } from './PublishSettings';
 import { HandoffsCard } from './HandoffsSettings';
+import { AccountSignInProvider } from './OAuthAccounts';
+import { RecommendedTools } from './RecommendedTools';
+import { TemplateLibrary } from './TemplateLibrary';
 import { LibraryCategory, ToolsCard, useToolLibrary } from './ToolsSettings';
 import { VersionCard } from './VersionSettings';
 import { VoiceCard } from './VoiceSettings';
@@ -126,6 +152,9 @@ interface Props {
   catalog: ProviderModels[];
   refreshProviders: (force?: boolean) => Promise<void>;
   onShowTour: () => void;
+  offerKitSetup?: boolean;
+  onCompleteKitSetup?: () => void;
+  onOpenReport?: (kind?: ReportKind) => void;
   /** This version and the desktop app's updates (undefined until the server answered). */
   update?: UpdateStatus;
   /** Has the desktop app check GitHub for a new version now. */
@@ -135,14 +164,13 @@ interface Props {
 }
 
 /** The CLIs with a sign-in of their own, and so with accounts and API keys (not the open agents). */
-type SignInCli = Exclude<Provider, OpenProvider>;
+type SignInCli = Exclude<BuiltinProvider, OpenProvider>;
 
 /** The variable each CLI reads its API key from, as the server's own environment may set it (Codex keeps its key itself). */
 const KEY_ENV: Record<SignInCli, string> = {
   claude: 'ANTHROPIC_API_KEY',
   codex: 'CODEX_API_KEY',
   grok: 'XAI_API_KEY',
-  cursor: 'CURSOR_API_KEY',
   antigravity: 'GEMINI_API_KEY',
   copilot: 'COPILOT_GITHUB_TOKEN',
   muse: 'META_API_KEY',
@@ -153,7 +181,6 @@ const KEY_PLACEHOLDER: Record<SignInCli, string> = {
   claude: 'sk-ant-…',
   codex: 'sk-…',
   grok: 'xai-…',
-  cursor: 'key_…',
   antigravity: 'AIza…',
   copilot: 'github_pat_…',
   muse: 'meta-…',
@@ -168,6 +195,9 @@ export function SettingsPage({
   catalog,
   refreshProviders,
   onShowTour,
+  offerKitSetup,
+  onCompleteKitSetup,
+  onOpenReport,
   update,
   onCheckUpdate,
   onInstallUpdate,
@@ -204,6 +234,8 @@ export function SettingsPage({
     </a>
   );
   const theme = useThemeChoice();
+  const seasonalEnabled = useSeasonalEnabled();
+  const seasonalTheme = useSeasonalTheme();
   const [settings, setSettings] = useState<SettingsView | null>(null);
   /** The default working directories, as the box has them (saved or not). */
   const [cwds, setCwds] = useState<string[]>([]);
@@ -211,7 +243,10 @@ export function SettingsPage({
   const [msg, setMsg] = useState<{ text: string; error?: boolean }>({ text: '' });
   const [cwdSaved, flashCwd] = useSavedNote();
   const installs = useCliInstalls(() => void cliChanged());
-  const ready = new Set(PROVIDERS.filter((p) => memberReady(providers, installs.views, p)));
+  const ready = new Set<Provider>([
+    ...PROVIDERS.filter((p) => memberReady(providers, installs.views, p)),
+    ...providers.filter((s) => isCustomAcpProvider(s.provider) && s.installed && s.auth.loggedIn).map((s) => s.provider),
+  ]);
   /** Whether the members not ready yet (and the model connections) show: "＋ Add a member" opened them. */
   // Open by default where nobody can start yet and where a link to the list arrives (the sidebar's ＋, the home
   // page's Add your first member); the user's own choice afterwards.
@@ -243,15 +278,15 @@ export function SettingsPage({
   // its name and first sentence in view, as for the others. Once, as its link is followed: not again when
   // the settings arrive (half a second on a slow computer), by which time the reader may have scrolled it.
   useEffect(() => {
-    if ((!section || isCategory(section)) && !item) {
+    if ((!section || isCategory(section) || section === 'tour') && !item) {
       const scroller = document.querySelector<HTMLElement>('.settings-page');
       if (scroller) scroller.scrollTop = 0;
     }
   }, [section, item, landing?.key]);
   useEffect(() => {
     const scroller = document.querySelector<HTMLElement>('.settings-page');
-    /** A search result's folded row with no link of its own, and whether the card it leads to takes the focus. */
-    const anchor = landing?.entry.anchor;
+    /** A search result's or tour link's folded row with no address of its own, and whether the card it leads to takes the focus. */
+    const anchor = landing?.entry.anchor ?? peekPendingAnchor() ?? undefined;
     const mark = Boolean(landing && !item && !anchor);
     // A row of Apps and tools goes on to the row, and so does a search result's row in it (the sign-in
     // settings); a category alone stays at its top (above).
@@ -259,6 +294,14 @@ export function SettingsPage({
     if (!loaded) return;
     const layout = scroller?.querySelector<HTMLElement>('.page-inner');
     if (!layout || !scroller) return;
+    // The guided tour button lives in the Settings header at the top of the page: keep the page at its top
+    // (below the floating menu button on narrow screens) rather than scrolling the button flush with y = 0.
+    if (section === 'tour') {
+      scroller.scrollTop = 0;
+      const card = document.getElementById(sectionId('tour'));
+      if (card && mark) markCard(card);
+      return;
+    }
     let previous: string | undefined;
     let row: HTMLElement | null = null;
     let marked = false;
@@ -269,7 +312,10 @@ export function SettingsPage({
       const card = document.getElementById(sectionId(section!));
       if (!card) return;
       if (item && !row) row = openItem(item);
-      if (anchor && !row) row = openAnchor(anchor);
+      if (anchor && !row) {
+        row = openAnchor(anchor);
+        if (row && !landing?.entry.anchor) takePendingAnchor(anchor);
+      }
       if (mark && !marked) {
         marked = true;
         markCard(card);
@@ -366,8 +412,8 @@ export function SettingsPage({
    * under the reader (a wrong executable path, a sign-out: its card says why); those ＋ Add a member listed go
    * again when it closes.
    */
-  const shownBefore = useRef(new Set<Provider>());
-  const shown = (p: Provider) => {
+  const shownBefore = useRef(new Set<BuiltinProvider>());
+  const shown = (p: BuiltinProvider) => {
     if (ready.has(p) || section === p) shownBefore.current.add(p);
     return addOpen || shownBefore.current.has(p);
   };
@@ -444,13 +490,18 @@ export function SettingsPage({
   return (
     <div className="page scroll settings-page">
       <div className="page-inner settings-layout">
-        {/* The title and its button share a row (phones too). */}
+        {/* The title and its header actions share a row (wrapping cleanly on narrow phones). */}
         <header className="page-head">
           <div className="page-title-row">
             <h1>{t.settings.title}</h1>
-            <button className="ghost" onClick={refresh} disabled={refreshing}>
-              {refreshing ? t.settings.checking : t.settings.recheck}
-            </button>
+            <div className="page-title-actions">
+              <button type="button" className="ghost" id={sectionId('tour')} onClick={onShowTour}>
+                {t.settings.tour}
+              </button>
+              <button type="button" className="ghost" onClick={refresh} disabled={refreshing}>
+                {refreshing ? t.settings.checking : t.settings.recheck}
+              </button>
+            </div>
           </div>
         </header>
 
@@ -502,6 +553,10 @@ export function SettingsPage({
                 ready={ready}
                 adding={addOpen}
                 onAdd={() => setAdding(!addOpen)}
+                offerKitSetup={offerKitSetup}
+                onSkipKitSetup={onCompleteKitSetup}
+                memberAvatars={settings ? settings.memberAvatars : memberAvatarsPref(avatarStorage())}
+                onSettings={setSettings}
               />
               {settings && leadShown && (
                 <LeadCard
@@ -548,6 +603,16 @@ export function SettingsPage({
                   />
                 ))}
               </div>
+              {/* User-connected custom ACP harnesses: hidden while Available members is still loading. */}
+              <div hidden={providers.length === 0 || (!addOpen && section !== 'custom-acp' && !settings?.customAcp?.length)}>
+                <CustomAcpSettings
+                  harnesses={settings?.customAcp ?? []}
+                  onChanged={() => {
+                    void api.getSettings().then(setSettings, () => undefined);
+                    void cliChanged();
+                  }}
+                />
+              </div>
               {/* The open agents run on them, and the other CLIs on their endpoints too: with the members being added. */}
               <div hidden={!addOpen && section !== 'backends'}>
                 <BackendsCard
@@ -559,8 +624,24 @@ export function SettingsPage({
               </div>
             </CategoryPanel>
 
+            <CategoryPanel category="teams" shown={shownCategory}>
+              <TemplateLibrary providers={providers} catalog={catalog} active={category === 'teams'} />
+            </CategoryPanel>
+
             <CategoryPanel category="apps" shown={shownCategory}>
-              <ToolsCard part="apps" tools={tools} activeApps={section === 'apps'} settings={settings} />
+              <AccountSignInProvider>
+                <RecommendedTools
+                  lib={tools.lib}
+                  onLibraryChanged={tools.setLib}
+                  autoExpand={section === 'apps' && !item}
+                  onboarding={offerKitSetup}
+                  onCompleteOnboarding={onCompleteKitSetup}
+                  onSuggest={onOpenReport ? () => onOpenReport('idea') : undefined}
+                  selectedKitRequest={landing?.entry.kit ? { kit: landing.entry.kit, key: landing.key } : undefined}
+                />
+                <ToolsCard part="apps" tools={tools} activeApps={section === 'apps'} settings={settings} />
+                <ToolsCard part="tools" tools={tools} activeApps={false} settings={settings} />
+              </AccountSignInProvider>
             </CategoryPanel>
 
             <CategoryPanel category="notifications" shown={shownCategory}>
@@ -611,13 +692,19 @@ export function SettingsPage({
                     </button>
                   ))}
                 </div>
-              </section>
-
-              {/* The tour in one line. */}
-              <section className="card settings-tour-line" id={sectionId('tour')} aria-label={t.settings.tour}>
-                <button type="button" className="link-button" onClick={onShowTour}>
-                  {t.settings.tourLine}
-                </button>
+                <div className="seasonal-setting" id="settings-theme-seasonal">
+                  <h4 className="seasonal-setting-title">{t.settings.seasonal.title}</h4>
+                  <p className="muted small">{t.settings.seasonal.hint}</p>
+                  <label className="check-row">
+                    <input type="checkbox" checked={seasonalEnabled} onChange={(e) => setSeasonalEnabled(e.target.checked)} />
+                    <span>{t.settings.seasonal.toggle}</span>
+                  </label>
+                  {seasonalTheme && (
+                    <p className="muted small seasonal-setting-status">
+                      {t.settings.seasonal.active(t.settings.seasonal.names[seasonalTheme])}
+                    </p>
+                  )}
+                </div>
               </section>
             </CategoryPanel>
 
@@ -647,7 +734,6 @@ export function SettingsPage({
 
               <VoiceCard refreshKey={backendsTick} active={category === 'advanced'} />
 
-              <ToolsCard part="tools" tools={tools} activeApps={false} settings={settings} />
               <SandboxSetupCard />
               <LimitsCard />
               <HandoffsCard />
@@ -665,7 +751,7 @@ export function SettingsPage({
 }
 
 /**
- * One of Settings' five categories: its name, its first sentence and its cards. Every category stays on the
+ * One of Settings' six categories: its name, its first sentence and its cards. Every category stays on the
  * page, the others hidden, so that what is typed in one is kept while another is read (or while searching,
  * when none shows).
  */
@@ -729,15 +815,47 @@ function MembersOverview({
   ready,
   adding,
   onAdd,
+  offerKitSetup,
+  onSkipKitSetup,
+  memberAvatars,
+  onSettings,
 }: {
   providers: ProviderStatus[];
   installs: CliInstallView[];
   ready: Set<Provider>;
   adding: boolean;
   onAdd: () => void;
+  offerKitSetup?: boolean;
+  onSkipKitSetup?: () => void;
+  memberAvatars: boolean;
+  onSettings: (s: SettingsView) => void;
 }) {
   const t = useT();
   const a = t.settings.assistants;
+  const [avatarsOn, setAvatarsOn] = useState(memberAvatars);
+  const [avatarsBusy, setAvatarsBusy] = useState(false);
+  const [avatarsError, setAvatarsError] = useState('');
+  const [avatarsSaved, flashAvatars] = useSavedNote();
+  useEffect(() => {
+    setAvatarsOn(memberAvatars);
+  }, [memberAvatars]);
+  const toggleAvatars = async (next: boolean) => {
+    setAvatarsOn(next);
+    setAvatarsBusy(true);
+    setAvatarsError('');
+    try {
+      const view = await api.updateSettings({ memberAvatars: next });
+      onSettings(view);
+      setAvatarsOn(view.memberAvatars);
+      saveMemberAvatarsPref(avatarStorage(), view.memberAvatars);
+      flashAvatars();
+    } catch (e) {
+      setAvatarsOn(memberAvatars);
+      setAvatarsError((e as Error).message);
+    } finally {
+      setAvatarsBusy(false);
+    }
+  };
   const states = PROVIDERS.map((provider) => {
     const status = providers.find((s) => s.provider === provider);
     const install = installs.find((i) => i.provider === provider);
@@ -750,6 +868,13 @@ function MembersOverview({
     };
   });
   const readyStates = states.filter(({ provider }) => ready.has(provider));
+  const customStatuses = providers.filter((s) => isCustomAcpProvider(s.provider));
+  const readyCustom = customStatuses.filter((s) => ready.has(s.provider));
+  const notReadyCustom = customStatuses.filter((s) => !ready.has(s.provider));
+  const readyNames = [
+    ...readyStates.map(({ provider }) => PROVIDER_LABEL[provider]),
+    ...readyCustom.map((s) => s.customAcp?.name || providerLabel(s.provider)),
+  ];
   const others = states
     .filter(({ provider }) => !ready.has(provider))
     .sort((left, right) => Number(!!right.installed) - Number(!!left.installed));
@@ -761,25 +886,44 @@ function MembersOverview({
   return (
     <section className="card settings-overview" id={sectionId('overview')} aria-label={a.title}>
       <SectionTitle section="overview">{a.title}</SectionTitle>
+      <div className="settings-avatar-toggle" id={MEMBER_AVATARS_ANCHOR}>
+        <label className="check-row settings-avatar-toggle-row">
+          <input type="checkbox" checked={avatarsOn} disabled={avatarsBusy} onChange={(e) => void toggleAvatars(e.target.checked)} />
+          <span className="settings-avatar-toggle-text">
+            <strong>{a.characterAvatars}</strong>
+            <span className="muted small">{a.characterAvatarsHint}</span>
+          </span>
+        </label>
+        <SavedNote shown={avatarsSaved} />
+        {avatarsError && (
+          <p className="small warn-text" role="alert">
+            {avatarsError}
+          </p>
+        )}
+      </div>
       {checking ? (
         <p className="muted small" role="status">
           {t.settings.checking}
         </p>
-      ) : readyStates.length ? (
+      ) : readyNames.length ? (
         <p className="muted small" role="status">
-          {a.canStart(readyStates.map(({ provider }) => PROVIDER_LABEL[provider]).join(t.common.listSeparator))}
+          {a.canStart(readyNames.join(t.common.listSeparator))}
         </p>
       ) : (
         <p className="muted small" role="status">
           {a.empty}
         </p>
       )}
-      {readyStates.length > 0 && (
+      {readyNames.length > 0 && (
         <ul className="settings-member-list">
           {readyStates.map(({ provider, state, update }) => (
-            <li key={provider}>
+            <li key={provider} style={{ ['--accent' as string]: PROVIDER_COLOR[provider] }}>
               <a href={settingsHref(provider)} onClick={go(provider)} className="settings-member-row">
-                <i style={{ background: PROVIDER_COLOR[provider] }} aria-hidden="true" />
+                {avatarsOn ? (
+                  <MemberAvatar provider={provider} name={PROVIDER_LABEL[provider]} outfit="default" size="sm" forceShow />
+                ) : (
+                  <i style={{ background: PROVIDER_COLOR[provider] }} aria-hidden="true" />
+                )}
                 <span className="settings-member-name">
                   {PROVIDER_LABEL[provider]}
                   {update?.to && <small>{a.updateAvailable(update.to)}</small>}
@@ -792,9 +936,46 @@ function MembersOverview({
               </a>
             </li>
           ))}
+          {readyCustom.map((s) => {
+            const label = s.customAcp?.name || providerLabel(s.provider);
+            return (
+              <li key={s.provider} style={{ ['--accent' as string]: providerColor(s.provider) }}>
+                <a href={settingsHref('custom-acp')} onClick={go('custom-acp')} className="settings-member-row">
+                  {avatarsOn ? (
+                    <MemberAvatar provider={s.provider} name={label} outfit="default" size="sm" forceShow />
+                  ) : (
+                    <i style={{ background: providerColor(s.provider) }} aria-hidden="true" />
+                  )}
+                  <span className="settings-member-name">{label}</span>
+                  <span className="settings-member-state">
+                    <CheckIcon size={13} />
+                    {a.ready}
+                  </span>
+                  <ChevronIcon size={15} />
+                </a>
+              </li>
+            );
+          })}
         </ul>
       )}
-      {!checking && others.length > 0 && (
+      {!checking && readyNames.length > 0 && offerKitSetup && (
+        <div className="overview-next-step">
+          <p className="small">{t.tools.recommendations.onboarding.memberNextHint}</p>
+          <div className="overview-next-step-actions">
+            <a
+              className="primary small-button button-link"
+              href={settingsHref('apps')}
+              onClick={() => revealAnchor(RECOMMENDED_TOOLS_ANCHOR)}
+            >
+              {t.tools.recommendations.onboarding.memberNextAction}
+            </a>
+            <a className="link-button small-button" href={hashFor({ page: 'new' })} onClick={onSkipKitSetup}>
+              {t.tools.recommendations.onboarding.memberSkipAsk}
+            </a>
+          </div>
+        </div>
+      )}
+      {!checking && (
         <>
           <button type="button" className="settings-add-member" aria-expanded={adding} aria-controls="settings-add-members" onClick={onAdd}>
             {a.add}
@@ -804,8 +985,12 @@ function MembersOverview({
               {others.map(({ provider, state }) => {
                 const target: SettingsSection = state.kind === 'backend' ? 'backends' : provider;
                 return (
-                  <li key={provider} className="settings-member-row">
-                    <i style={{ background: PROVIDER_COLOR[provider] }} aria-hidden="true" />
+                  <li key={provider} className="settings-member-row" style={{ ['--accent' as string]: PROVIDER_COLOR[provider] }}>
+                    {avatarsOn ? (
+                      <MemberAvatar provider={provider} name={PROVIDER_LABEL[provider]} outfit="default" size="sm" forceShow />
+                    ) : (
+                      <i style={{ background: PROVIDER_COLOR[provider] }} aria-hidden="true" />
+                    )}
                     <span className="settings-member-name">
                       {PROVIDER_LABEL[provider]}
                       <small>{state.kind === 'checking' ? t.settings.checking : a[state.kind === 'ready' ? 'ready' : state.kind]}</small>
@@ -822,6 +1007,54 @@ function MembersOverview({
                   </li>
                 );
               })}
+              {notReadyCustom.map((s) => {
+                const label = s.customAcp?.name || providerLabel(s.provider);
+                const needsBackend = s.installed && s.customAcp?.authMode === 'backend' && !s.auth.loggedIn;
+                const target: SettingsSection = needsBackend ? 'backends' : 'custom-acp';
+                const reason = !s.installed ? a.executable : needsBackend ? a.backend : a.unknown;
+                return (
+                  <li key={s.provider} className="settings-member-row" style={{ ['--accent' as string]: providerColor(s.provider) }}>
+                    {avatarsOn ? (
+                      <MemberAvatar provider={s.provider} name={label} outfit="default" size="sm" forceShow />
+                    ) : (
+                      <i style={{ background: providerColor(s.provider) }} aria-hidden="true" />
+                    )}
+                    <span className="settings-member-name">
+                      {label}
+                      <small>{reason}</small>
+                    </span>
+                    <span className="settings-member-state">{a.notReady}</span>
+                    <a
+                      className="ghost small-button button-link"
+                      href={settingsHref(target)}
+                      onClick={go(target)}
+                      aria-label={a.connectMember(label)}
+                    >
+                      {a.connectShort}
+                    </a>
+                  </li>
+                );
+              })}
+              <li className="settings-member-row" style={{ ['--accent' as string]: 'var(--acp)' }}>
+                {avatarsOn ? (
+                  <MemberAvatar provider="acp:custom" name={t.settings.customAcp.title} outfit="default" size="sm" forceShow />
+                ) : (
+                  <i style={{ background: 'var(--acp)' }} aria-hidden="true" />
+                )}
+                <span className="settings-member-name">
+                  {t.settings.customAcp.title}
+                  <small>{a.customAcp}</small>
+                </span>
+                <span className="settings-member-state" aria-hidden="true" />
+                <a
+                  className="ghost small-button button-link"
+                  href={settingsHref('custom-acp')}
+                  onClick={go('custom-acp')}
+                  aria-label={a.connectMember(t.settings.customAcp.title)}
+                >
+                  {a.connectShort}
+                </a>
+              </li>
             </ul>
           )}
         </>
@@ -927,13 +1160,17 @@ function LeadCard({
     }
   };
 
+  const customProviders = providers.filter((p) => isCustomAcpProvider(p.provider));
+  const leadName = providerLabel(lead.provider, providers);
+  const leadSection = isBuiltinProvider(lead.provider) ? lead.provider : ('custom-acp' as const);
   return (
-    <section className="card" id={sectionId('lead')} style={{ ['--accent' as string]: PROVIDER_COLOR[lead.provider] }}>
+    <section className="card" id={sectionId('lead')} style={{ ['--accent' as string]: providerColor(lead.provider) }}>
       <SectionTitle section="lead">✦ {t.settings.lead}</SectionTitle>
       <p className="muted small">{t.settings.leadHint}</p>
       <CliPicker
         value={lead.provider}
         label={t.settings.lead}
+        customProviders={customProviders}
         onPick={(p) => {
           const own = switchLeadNative(keptNative.current, lead.provider, lead.native, p);
           keptNative.current = own.kept;
@@ -960,16 +1197,14 @@ function LeadCard({
           {/* Not installed: its card (the executable path). An open agent without a backend: API Key. Else: sign in. */}
           {!status.installed ? (
             <>
-              {status.tooOld
-                ? t.settings.leadTooOld(PROVIDER_LABEL[lead.provider], status.tooOld)
-                : t.settings.leadNotInstalled(PROVIDER_LABEL[lead.provider])}{' '}
-              <a href={settingsHref(lead.provider)} onClick={() => scrollToSection(lead.provider)}>
-                {t.settings.goCard(PROVIDER_LABEL[lead.provider])}
+              {status.tooOld ? t.settings.leadTooOld(leadName, status.tooOld) : t.settings.leadNotInstalled(leadName)}{' '}
+              <a href={settingsHref(lead.provider)} onClick={() => scrollToSection(leadSection)}>
+                {t.settings.goCard(leadName)}
               </a>
             </>
           ) : isOpenProvider(lead.provider) ? (
             <>
-              {t.settings.leadNoBackend(PROVIDER_LABEL[lead.provider])}{' '}
+              {t.settings.leadNoBackend(leadName)}{' '}
               <a href={settingsHref('backends')} onClick={() => scrollToSection('backends')}>
                 {t.settings.open.goBackends}
               </a>
@@ -977,10 +1212,10 @@ function LeadCard({
           ) : (
             <>
               {account && status.accounts.length > 1
-                ? t.accounts.notLoggedIn(PROVIDER_LABEL[lead.provider], accountName(account, t))
-                : t.settings.leadNotReady(PROVIDER_LABEL[lead.provider])}{' '}
-              <a href={settingsHref(lead.provider)} onClick={() => scrollToSection(lead.provider)}>
-                {t.settings.goSignIn(PROVIDER_LABEL[lead.provider])}
+                ? t.accounts.notLoggedIn(leadName, accountName(account, t))
+                : t.settings.leadNotReady(leadName)}{' '}
+              <a href={settingsHref(lead.provider)} onClick={() => scrollToSection(leadSection)}>
+                {t.settings.goSignIn(leadName)}
               </a>
             </>
           )}
@@ -1085,7 +1320,7 @@ function LeadAgentConfigSection({
     return (
       <div className="lead-config">
         <p className="muted small">{c.hint}</p>
-        <p className="muted small">{c.noSwitches(PROVIDER_LABEL[provider])}</p>
+        <p className="muted small">{c.noSwitches(providerLabel(provider))}</p>
       </div>
     );
 
@@ -1103,8 +1338,8 @@ function LeadAgentConfigSection({
       {!custom ? (
         <p className="muted small">
           {acctCounts.offCount || acctCounts.onCount
-            ? c.inheritSummary(PROVIDER_LABEL[provider], acctCounts.offCount, acctCounts.onCount)
-            : c.inheritDefault(PROVIDER_LABEL[provider])}
+            ? c.inheritSummary(providerLabel(provider), acctCounts.offCount, acctCounts.onCount)
+            : c.inheritDefault(providerLabel(provider))}
         </p>
       ) : (
         <div className="lead-config-panels">
@@ -1189,7 +1424,7 @@ function CliProblemLine({
   if (checking) return null;
   if (status && !status.installed && !status.tooOld && status.auth.detail) return <p className="warn-line">{status.auth.detail}</p>;
   if (!status?.tooOld) return null;
-  const label = PROVIDER_LABEL[provider];
+  const label = providerLabel(provider);
   return (
     <p className="warn-line">
       {t.settings.tooOld(label, status.version ?? '?', status.tooOld)}
@@ -1221,7 +1456,7 @@ function ProviderCard({
   onDefaults,
 }: InstallProps & {
   hidden?: boolean;
-  provider: Provider;
+  provider: BuiltinProvider;
   status?: ProviderStatus;
   /** This CLI's models, one entry per account (`catalogFor`). */
   catalog: ProviderModels[];
@@ -1483,8 +1718,7 @@ function AccountBlock({
   };
 
   const logout = () => {
-    if (!confirm(id ? t.accounts.confirmLogout(name, PROVIDER_LABEL[provider]) : t.settings.confirmLogout(PROVIDER_LABEL[provider])))
-      return;
+    if (!confirm(id ? t.accounts.confirmLogout(name, providerLabel(provider)) : t.settings.confirmLogout(providerLabel(provider)))) return;
     void act(async () => {
       await api.logout(provider, id);
       await onRefresh();
@@ -1510,7 +1744,7 @@ function AccountBlock({
     }, t.accounts.renamed);
 
   const remove = () => {
-    if (!confirm(t.accounts.confirmRemove(name, PROVIDER_LABEL[provider], account?.home ?? ''))) return;
+    if (!confirm(t.accounts.confirmRemove(name, providerLabel(provider), account?.home ?? ''))) return;
     void act(async () => {
       onSettings(await api.removeAccount(provider, id));
       await onRefresh();
@@ -1579,13 +1813,7 @@ function AccountBlock({
       />
 
       {keyOnly ? (
-        <p className="muted small">
-          {provider === 'antigravity'
-            ? t.settings.keyOnlyAntigravity
-            : provider === 'muse'
-              ? t.settings.keyOnlyMuse
-              : t.settings.keyOnlyAccount}
-        </p>
+        <p className="muted small">{provider === 'antigravity' ? t.settings.keyOnlyAntigravity : t.settings.keyOnlyMuse}</p>
       ) : (
         <>
           <div className="method-list" role="radiogroup">
@@ -1736,13 +1964,14 @@ function AccountDefaults({
         {(savedModel || savedEffort) && ` (${[savedModel, savedEffort && t.effortLabel(savedEffort)].filter(Boolean).join(' · ')})`}
       </summary>
       <div className="sub-body">
-        <p className="muted small">{t.settings.defaultsHint(PROVIDER_LABEL[provider])}</p>
+        <p className="muted small">{t.settings.defaultsHint(providerLabel(provider))}</p>
         {catalog?.error && <p className="warn-line">{t.settings.modelsError(catalog.error)}</p>}
         <ModelPicker
           key={`${savedModel}|${catalog?.models.length ?? 0}`}
           catalog={catalog}
           model={model}
           effort={effort}
+          inheritedModel={catalog?.cliDefaultModel ?? ''}
           onChange={(v) => {
             setModel(v.model);
             setEffort(v.effort);
@@ -1830,8 +2059,8 @@ function AccountLimit({
       <div className="sub-body">
         <p className="muted small">
           {isOpenProvider(provider)
-            ? t.settings.defaultLimitHintOpen(PROVIDER_LABEL[provider])
-            : t.settings.defaultLimitHint(PROVIDER_LABEL[provider])}{' '}
+            ? t.settings.defaultLimitHintOpen(providerLabel(provider))
+            : t.settings.defaultLimitHint(providerLabel(provider))}{' '}
           {t.team.limit.hint[cli](spec.min, spec.max)}
         </p>
         <div className="input-row">
@@ -1903,7 +2132,7 @@ function OpenAgentCard({
   // Just installed from here, its status still being checked again: not "not installed".
   const checking = statusBeforeInstall(status, install);
   const pill = statusPill(checking ? undefined : status, t);
-  const label = PROVIDER_LABEL[provider];
+  const label = providerLabel(provider);
   // An open agent has its default account only (no sign-in): its defaults and what it leaves out are that account's.
   const account = settings?.accounts[0];
 
@@ -1986,6 +2215,7 @@ function OpenAgentCard({
             catalog={catalog}
             model={model}
             effort={effort}
+            inheritedModel={catalog?.cliDefaultModel ?? ''}
             onChange={(v) => {
               setModel(v.model);
               setEffort(v.effort);

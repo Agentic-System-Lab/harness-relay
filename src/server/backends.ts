@@ -105,7 +105,7 @@ export const INHERITED_BACKEND_VARS = [
   'LITELLM_API_KEY',
   'OLLAMA_HOST',
   'OLLAMA_API_KEY',
-  // The other model APIs Pi reads a key from (its package's `env-api-keys.js`, Pi 1.10.0; checked against
+  // The other model APIs Pi reads a key from (its package's `env-api-keys.js`, Pi 1.11.0; checked against
   // it by `scripts/cli-check.ts`), its Anthropic sign-in by token among them.
   'ANTHROPIC_OAUTH_TOKEN',
   'AI_GATEWAY_API_KEY',

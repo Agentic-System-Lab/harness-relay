@@ -36,6 +36,9 @@ describe('what tasks depend on', () => {
     const lots = new Set(many);
     expect(dependsProblem(lots, new Map(), 'x', many)).toBe('tooMany');
     expect(dependsProblem(lots, new Map(), 'x', many.slice(1))).toBeUndefined();
+    // Discovery (requirements clarification) chats cannot be depended on.
+    expect(dependsProblem(tasks, graph, 'd', ['a'], new Set(['a']))).toBe('discovery');
+    expect(dependsProblem(tasks, graph, 'd', ['c'], new Set(['a']))).toBeUndefined();
   });
 
   it('keeps the names of the new tasks’ dependencies in order, leaving out unknown, own, repeated and loop-closing ones', () => {

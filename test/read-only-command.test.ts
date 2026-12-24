@@ -8,7 +8,6 @@ import { acpPermissionDecision } from '../src/server/agents/acpTurn';
 import { antigravityPermissionDecision } from '../src/server/agents/antigravity';
 import { claudeAutoAllowsReadOnly } from '../src/server/agents/claude';
 import { copilotPermissionDecision } from '../src/server/agents/copilot';
-import { cursorPermissionDecision } from '../src/server/agents/cursor';
 import { gooseCallInfo } from '../src/server/agents/goose';
 import { grokPermissionDecision } from '../src/server/agents/grok';
 import { musePermissionDecision } from '../src/server/agents/muse';
@@ -29,6 +28,59 @@ describe('isReadOnlyCommand', () => {
     ["sed -n '20,$p' src/app.ts", true],
     ["sed -n '1,5p' -- -weird.ts", true],
     ['cat src/a.ts | sed -n "1,10p"', true],
+    // Harmless POSIX /dev/null discard and 2>&1 stderr merge redirections are allowed.
+    ['ls server/src 2>/dev/null | head -100', true],
+    ['ls server/src 2> /dev/null | head -100', true],
+    ['ls server/src 2>>/dev/null', true],
+    ['cat src/a.ts >/dev/null', true],
+    ['cat src/a.ts 1>/dev/null', true],
+    ['rg -n foo src 2>&1 | head -n 20', true],
+    ['ls src >/dev/null 2>&1', true],
+    ['2>/dev/null ls src', true],
+    [
+      "cd /home/user/repo && ls && ls server/src 2>/dev/null | head -100; find . -path ./node_modules -prune -o -path ./data -prune -o \\( -name 'a.ts' -o -name 'b.ts' \\) -print",
+      true,
+    ],
+    // Malformed, non-POSIX (`&>`), redirection-only, or file-writing redirections remain rejected.
+    ['ls src &>/dev/null', false],
+    ['ls src &>>/dev/null', false],
+    ['ls 2>/dev/nullfoo', false],
+    ['ls 2>/dev/null/bar', false],
+    ['ls 2>&10', false],
+    ['ls 2>&1>out.txt', false],
+    ['ls 2>/tmp/out.txt', false],
+    ['ls &>/tmp/out.txt', false],
+    ['cat < /dev/null', false],
+    ['ls 2>/dev/null &', false],
+    ['ls & >/dev/null', false],
+    ['2>/dev/null', false],
+    ['ls && 2>/dev/null; cat src/a.ts', false],
+    ['ls && 2>/dev/null || cat src/a.ts', false],
+    ['ls && 2>/dev/null\ncat src/a.ts', false],
+    ['cat src/a.ts |& head -n 10', false],
+    // Explicit single-target `cd` is allowed; bare `cd`, `cd -`, `cd -- -`, trailing args (`cd . -P` in zsh), and unknown flags are rejected.
+    ['cd /tmp && ls', true],
+    ['cd ./src && cat app.ts', true],
+    ['cd -P /tmp && ls', true],
+    ['cd -- /tmp && ls', true],
+    ['cd src && ls', true],
+    ['cd', false],
+    ['cd -', false],
+    ['cd -- -', false],
+    ['cd . -P', false],
+    ['cd src --', false],
+    ['cd a b', false],
+    ['cd -z src', false],
+    // `tr` and single-input `uniq` are allowed; any 2nd arg to `uniq` (even `-c`/`--` on BSD/POSIX) is rejected.
+    ['rg -n foo src | sort | uniq -c', true],
+    ['uniq -ic src/app.ts', true],
+    ['cat src/app.ts | tr a-z A-Z', true],
+    ['uniq src/a.ts src/out.ts', false],
+    ['uniq -c src/a.ts src/out.ts', false],
+    ['uniq -- src/a.ts src/out.ts', false],
+    ['echo pwned | uniq - -c', false],
+    ['echo pwned | uniq - --', false],
+    ['uniq src/a.ts -c', false],
     // Dangerous sed forms are always rejected.
     ["sed -i 's/a/b/' src/app.ts", false],
     ["sed -n '1e rm -rf /' src/app.ts", false],
@@ -266,6 +318,68 @@ describe('allowReadOnlyCommand unsandboxed containment', () => {
     expect(check('cat app.ts', { commandCwd: null })).toBe(false);
   });
 
+  it('tracks chained cd, /dev/null redirections, and uniq safely when unsandboxed', () => {
+    // Valid workspace-contained `cd` + harmless redirections.
+    expect(check(`cd ${shQuote(src)} && cat app.ts`)).toBe(true);
+    expect(check('cd ./src && cat app.ts')).toBe(true);
+    expect(check(`cd ${shQuote(src)} && ls 2>/dev/null | head -100`)).toBe(true);
+    expect(check(`cd ${shQuote(src)} && find . -type f 2>/dev/null`)).toBe(true);
+    expect(check(`cd ${shQuote(src)} && rg -n export . 2>&1 | sort | uniq -c`)).toBe(true);
+    expect(check('uniq -c src/app.ts')).toBe(true);
+    expect(check('cat src/app.ts | tr a-z A-Z')).toBe(true);
+
+    // Escapes and protected paths via `cd`, `CDPATH`-eligible bare names, symlinks, and control operators.
+    expect(check(`cd ${shQuote(outside)} && cat secret.txt`)).toBe(false);
+    expect(check('cd ../outside && cat secret.txt')).toBe(false);
+    expect(check(`cd ${shQuote(src)} && cat ../data/relay.db`)).toBe(false);
+    expect(check(`cd ${shQuote(src)} && cat ../../outside/secret.txt`)).toBe(false);
+    expect(check(`cd ${shQuote(join(work, 'does-not-exist'))} && ls`)).toBe(false);
+    expect(check(`cd ${shQuote(join(src, 'app.ts'))} && ls`)).toBe(false);
+    // Bare relative `cd src` is rejected unsandboxed (CDPATH safety) but allowed sandboxed.
+    expect(check('cd src && cat app.ts')).toBe(false);
+    expect(check('cd src && cat app.ts', { sandboxed: true })).toBe(true);
+    // Pipeline subshell does not change outer cwd; `;` and `||` keep fallback cwds enclosing `data/relay.db`.
+    expect(check(`cd ${shQuote(src)} | cat ../outside/secret.txt`)).toBe(false);
+    expect(check(`cd ${shQuote(src)}; find . -type f`)).toBe(false);
+    expect(check(`cd ${shQuote(src)} && cat app.ts || find . -type f`)).toBe(false);
+    // `cd A || cd B && cmd`: if `cd A` succeeded, `cmd` runs in A (`data/relay.db` must be caught).
+    expect(check(`cd ${shQuote(protectedDirInWork)} || cd ${shQuote(src)} && cat relay.db`)).toBe(false);
+    // Harmless redirections never hide unsafe operands, drop barriers, or allow non-POSIX `&>`.
+    expect(check('cat /etc/passwd >/dev/null')).toBe(false);
+    expect(check('cat data/relay.db 2>/dev/null')).toBe(false);
+    expect(check('ls ./nonexistent && cd ./src && 2>/dev/null; cat ../outside/secret.txt')).toBe(false);
+    expect(check('ls ./nonexistent && cd ./src && 2>/dev/null\ncat ../outside/secret.txt')).toBe(false);
+    expect(check('ls ./nonexistent && cd ./src && 2>/dev/null || cat data/relay.db')).toBe(false);
+    expect(check('cd ./src &>/dev/null && cat ../outside/secret.txt')).toBe(false);
+    // zsh/ksh last-stage pipeline `cd` runs in the current shell: must still catch protected paths.
+    expect(check('echo hi | cd ./data && cat relay.db')).toBe(false);
+    // Pipe followed by newline (`|\n` / `|\n\n`) is still a pipeline continuation: `cd` in bash runs in a subshell.
+    const nestedDir = join(src, 'a', 'b');
+    mkdirSync(nestedDir, { recursive: true });
+    expect(check('echo hi |\ncd ./src/a/b && cat ../outside/secret.txt')).toBe(false);
+    expect(check('echo hi |\n\ncd ./src/a/b && cat ../outside/secret.txt')).toBe(false);
+    expect(check('uniq /etc/passwd')).toBe(false);
+    expect(check('uniq data/relay.db')).toBe(false);
+    if (process.platform !== 'win32') {
+      expect(check('cd ./link-outside-dir && cat secret.txt')).toBe(false);
+      // Logical vs physical symlink state-splitting regression test (`cd ./link1 && cd .. && cd ./otherlink && cd -P ..`).
+      const deepDir = join(work, 'deep', 'dir');
+      const aDir = join(work, 'a');
+      const abDir = join(aDir, 'b');
+      const protectedSecret = join(aDir, 'secret.db');
+      mkdirSync(deepDir, { recursive: true });
+      mkdirSync(abDir, { recursive: true });
+      writeFileSync(protectedSecret, 'db-secret\n');
+      symlinkSync(deepDir, join(work, 'link1'));
+      symlinkSync(abDir, join(work, 'otherlink'));
+      expect(
+        check('cd ./link1 && cd .. && cd ./otherlink && cd -P .. && cat secret.db', {
+          protectedPaths: [protectedInWork, protectedOutside, protectedSecret],
+        }),
+      ).toBe(false);
+    }
+  });
+
   it('never auto-allows sandbox escapes, network checks, PowerShell, or Windows', () => {
     expect(check('cat README.md', { sandboxed: true, outsideSandbox: true })).toBe(false);
     expect(check('cat README.md', { sandboxed: true, network: true })).toBe(false);
@@ -313,17 +427,6 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
             platform: 'linux',
           },
         );
-      case 'cursor':
-        return cursorPermissionDecision(
-          permission,
-          { kind: 'execute', title: `\`${command}\``, rawInput: { command } },
-          work,
-          [],
-          [outside],
-          [],
-          undefined,
-          'linux',
-        ).allow;
       case 'antigravity':
         return (
           antigravityPermissionDecision(
@@ -390,7 +493,7 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
     }
   };
 
-  const ALL_CLIS = ['claude', 'cursor', 'antigravity', 'grok', 'copilot', 'muse', 'opencode', 'goose', 'cline', 'openhands', 'pi'] as const;
+  const ALL_CLIS = ['claude', 'antigravity', 'grok', 'copilot', 'muse', 'opencode', 'goose', 'cline', 'openhands', 'pi'] as const;
 
   it.each(ALL_CLIS)(
     '%s: auto-allows pure file-reading commands in read-only and edit (Approve for me), gates non-read commands in read-only',
@@ -403,7 +506,7 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
       for (const cmd of ['touch b.txt', 'npm test', 'git status', 'cat a.txt > b.txt', 'rm a.txt']) {
         expect(await decideFor(cli, 'read-only', cmd), `${cli} read-only ${cmd}`).toBe(false);
       }
-      if (cli === 'cursor' || cli === 'antigravity') {
+      if (cli === 'antigravity') {
         const outsideCmd = `cat '${join(outside, 'secret.txt').replace(/'/g, "'\\''")}'`;
         expect(await decideFor(cli, 'read-only', outsideCmd), `${cli} read-only outside`).toBe(false);
         expect(await decideFor(cli, 'edit', outsideCmd), `${cli} edit outside`).toBe(false);
@@ -419,7 +522,7 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
     },
   );
 
-  it('enforces adapter-specific hardening (toolless, non-execute tools, title-only Cursor, conflicting Antigravity keys, Muse monitor, OpenHands is_input, Goose win32)', () => {
+  it('enforces adapter-specific hardening (toolless, non-execute tools, conflicting Antigravity keys, Muse monitor, OpenHands is_input, Goose win32)', () => {
     // Claude toolless never auto-allows.
     expect(
       claudeAutoAllowsReadOnly(
@@ -427,10 +530,6 @@ describe('table-driven CLI entry-point matrix (read-only, edit / Approve for me)
         { command: 'cat a.txt' },
         { outsideSandbox: false, sandboxed: true, cwd: work, platform: 'linux', toolless: true },
       ),
-    ).toBe(false);
-    // Cursor never auto-allows from title fallback without rawInput.command.
-    expect(
-      cursorPermissionDecision('read-only', { kind: 'execute', title: '`ls`' }, work, [], [outside], [], undefined, 'linux').allow,
     ).toBe(false);
     // Antigravity fails closed on conflicting CommandLine vs command keys.
     expect(

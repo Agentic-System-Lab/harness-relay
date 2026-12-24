@@ -6,7 +6,7 @@
     <title>Teams and modes · Harness Relay docs</title>
     <meta
       name="description"
-      content="Harness Relay docs: how the lead member picks a team for a new question, the templates and team checks it can write for you, members and the three modes."
+      content="Harness Relay docs: design custom AI teams for what you build—auto team, templates, roles, turn modes and team checks."
     />
     <link rel="canonical" href="https://harnessrelay.app/docs/teams/" />
     <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/teams/" />
@@ -19,10 +19,10 @@
     <meta property="og:title" content="Teams and modes · Harness Relay docs" />
     <meta
       property="og:description"
-      content="How teams work in Harness Relay: the lead member picks or designs a team for a new question from your templates, and writes a template or the team checks for you when you ask; each member has a role, the program it runs on and a model, the team takes turns in roundtable, parallel or relay mode, and Harness Relay checks its work against your team checks."
+      content="How AI-native users design and run teams in Harness Relay: the lead member picks or designs a team from your templates, and drafts templates or team checks on request; each member has a role, program and model, works in roundtable, parallel or relay mode, and is verified against your team checks."
     />
     <meta property="og:url" content="https://harnessrelay.app/docs/teams/" />
-    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=c489e6c624" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=7636bce607" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="en_US" />
@@ -58,7 +58,7 @@
         "@id": "https://harnessrelay.app/docs/teams/#webpage",
         "url": "https://harnessrelay.app/docs/teams/",
         "name": "Teams and modes · Harness Relay docs",
-        "description": "Harness Relay docs: how the lead member picks a team for a new question, the templates and team checks it can write for you, members and the three modes.",
+        "description": "Harness Relay docs: design custom AI teams for what you build—auto team, templates, roles, turn modes and team checks.",
         "inLanguage": "en",
         "isPartOf": {
           "@id": "https://harnessrelay.app/#website"
@@ -144,16 +144,6 @@
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
           <span>Harness Relay</span>
         </a>
-        <nav class="site-nav" aria-label="Sections">
-          <a href="../../use-cases/">Use cases</a>
-          <a href="../../#agents">Members</a>
-          <a href="../../#teams">Teams</a>
-          <a href="../../#more">Features</a>
-          <a href="../../#safety">Safety</a>
-          <a href="../../#faq">FAQ</a>
-          <a href="../../#start">Quick start</a>
-          <a href="../" aria-current="true">Docs</a>
-        </nav>
         <div class="header-tools">
           <details class="explore">
             <summary>Explore</summary>
@@ -166,6 +156,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
           </details>
           <nav class="lang" aria-label="Language">
@@ -291,10 +282,12 @@
             <b>Team design</b> card.
           </p>
           <p>
-            It staffs the team by what each member's program can do: its models, and the tools it has. A member
-            that has to search the web goes on a program that can, and hard reasoning gets a stronger model or effort. It
-            writes each role the way that member's model takes instructions best; roles in your templates stay as you
-            wrote them.
+            It staffs the team by what each member's program can do at this conversation's permission: its models,
+            supported reasoning efforts, and the tools it has. Below full access (and in unattended automations),
+            programs that require full access on your computer (such as OpenCode on Linux) are left out so the team can
+            run as designed. A member that has to search the web goes on a program that can, and hard reasoning gets a
+            stronger model or effort. It writes each role the way that member's model takes instructions best; roles in
+            your templates stay as you wrote them.
           </p>
           <figure class="doc-figure">
             <img
@@ -305,8 +298,8 @@
               loading="lazy"
             />
             <figcaption>
-              A team adapted from a built-in template, from the use case
-              <a href="../../use-cases/#fix-a-bug">Fix a bug three ways, keep the best one</a>.
+              A team adapted from a built-in template in parallel mode. Watch twelve live team runs in
+              <a href="../../use-cases/">Use cases</a>.
             </figcaption>
           </figure>
           <ul>
@@ -373,7 +366,7 @@
             </tbody>
           </table>
           <p>
-            On the <b>New chat</b> page, open <b>Manage team templates</b>. Click one to open it, or <b>New template</b> to start from a
+            Open <b>Settings → Teams</b> to manage your <b>Team templates</b>. Click one to open it, or <b>New template</b> to start from a
             blank team. A template has a name, a <b>Description</b> (the lead member reads it when it picks a template,
             so say what the team is good for), its members, and how they take turns.
           </p>
@@ -436,13 +429,15 @@
             </dd>
             <dt>Member file permission</dt>
             <dd>
-              Defaults to <b>Inherit conversation permission</b>. You—or the lead member during team design and
+              Defaults to <b>Inherit conversation permission</b>. You—or the lead member during team design in an
+              <b>Allow file changes</b> / <b>Approve for me</b> chat, or when you explicitly ask during team
               revision—can optionally cap an individual member lower than the conversation’s permission (for example,
-              keeping a reviewer or evaluator <b>Read-only</b> in an <b>Allow file changes</b>, <b>Approve for me</b>,
-              or <b>Full access</b> chat). A member’s effective permission never exceeds the conversation’s, capped
-              members show a badge on the team design card and chat header, do not inherit the conversation’s
-              always-allow rules, and can still inspect teammates’ diffs and observe the running app preview
-              (<code>preview_observe</code>) without write access.
+              keeping a reviewer or evaluator <b>Read-only</b>). Switching a conversation to <b>Full access</b> clears
+              existing member caps and Auto Team plans under <b>Full access</b> keep every member at full access, while
+              still letting you manually cap a specific member afterward. A member’s effective permission never exceeds
+              the conversation’s, capped members show a badge on the team design card and chat header, do not inherit
+              the conversation’s always-allow rules, and can still inspect teammates’ diffs and observe the running app
+              preview (<code>preview_observe</code>) without write access.
               <a href="../permissions/#levels">Permission levels</a>
             </dd>
             <dt>Tools</dt>
@@ -659,7 +654,7 @@
               them and choose <b>Confirm, run the commands and share if they pass</b>.
             </p>
             <p>
-              In <b>Settings → Advanced → Tool library</b>, <b>Hooks</b> and <b>Default team checks</b> hold the rules every new chat and automation starts with.
+              In <b>Settings → Tools → Tool library</b>, <b>Hooks</b> and <b>Default team checks</b> hold the rules every new chat and automation starts with.
               When an automation runs with nobody watching, a failure is that run's result, and nothing waits for you.
             </p>
             <div class="doc-note is-warn">
@@ -675,20 +670,6 @@
           </section>
         </details>
 
-        <aside class="doc-more" aria-label="Technical details">
-          <svg aria-hidden="true"><use href="#i-github" /></svg>
-          <div>
-            <p>What the lead member reads, every field of a member, each mode's rules and every case of team checks are in the user guide on GitHub:</p>
-            <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#auto-team">Auto team</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#templates">Templates</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#team-members">Team members</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#conversation-rules">Conversation rules</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#team-checks">Team checks</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#editing-the-team-mid-chat">Editing the team mid-chat</a></li>
-            </ul>
-          </div>
-        </aside>
 
         <nav class="doc-pager" aria-label="Pages">
           <a href="../first-chat/" rel="prev"><span>Previous</span><b>Your first chat</b></a>

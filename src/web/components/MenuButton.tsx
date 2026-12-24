@@ -124,6 +124,7 @@ export function MenuButton({
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
+      e.nativeEvent.stopPropagation();
       if (sub) setSub(null);
       else close();
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

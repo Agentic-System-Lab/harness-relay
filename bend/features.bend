@@ -151,8 +151,8 @@ def handed_back(msgs_rev: List<&2, ChatEntry>) -> Bool:
       False{}
 
 # What a chat needs from the user now, the most urgent first (`needsOf()` in src/shared/notify.ts):
-# an approval and a team to confirm whatever else; a question, a goal held up and a hand-back only
-# while no run goes on.
+# an approval and a team to confirm whatever else; a question, a goal held up and a hand-back
+# only while no run goes on.
 type NeedKind is Data:
   NeedNone{}
   NeedApproval{}
@@ -161,24 +161,33 @@ type NeedKind is Data:
   NeedBlocked{}
   NeedHandBack{}
 
-def needs_of(waiting: Bool, confirm: Bool, running: Bool, asking: Bool, blocked: Bool, handed_back: Bool) -> NeedKind:
-  match waiting confirm running:
-    case True{} _ _:
+def needs_of(
+  waiting: Bool,
+  confirm: Bool,
+  running: Bool,
+  asking: Bool,
+  blocked: Bool,
+  handed_back: Bool
+) -> NeedKind:
+  match waiting confirm:
+    case True{} _:
       NeedApproval{}
-    case False{} True{} _:
+    case False{} True{}:
       NeedConfirm{}
-    case False{} False{} True{}:
-      NeedNone{}
-    case False{} False{} False{}:
-      match asking blocked handed_back:
-        case True{} _ _:
-          NeedAnswer{}
-        case False{} True{} _:
-          NeedBlocked{}
-        case False{} False{} True{}:
-          NeedHandBack{}
-        case False{} False{} False{}:
+    case False{} False{}:
+      match running:
+        case True{}:
           NeedNone{}
+        case False{}:
+          match asking blocked handed_back:
+            case True{} _ _:
+              NeedAnswer{}
+            case False{} True{} _:
+              NeedBlocked{}
+            case False{} False{} True{}:
+              NeedHandBack{}
+            case False{} False{} False{}:
+              NeedNone{}
 
 # App publishing gate (`src/server/publish/`).
 def can_publish_app(
@@ -232,6 +241,49 @@ def can_append_meeting_audio(state: MeetingState, within_segment_limit: Bool) ->
     case _ _:
       False{}
 
+# End & summarize (`src/shared/meeting.ts`): optional custom instructions are included only when
+# provided as a non-blank string, and never alter the first-line summary request marker or the
+# team auto-format consistency rule.
+type SummaryTemplate is Data:
+  SumAuto{}
+  SumOnepage{}
+  SumDecisions{}
+  SumClient{}
+
+type SummaryRunner is Data:
+  SumTeam{}
+  SumLead{}
+
+type SummaryPromptShape is Data:
+  SumPrompt{keeps_opening: Bool, includes_team_format_note: Bool, includes_instructions: Bool}
+
+def meeting_summary_includes_instructions(is_string: Bool, non_blank: Bool) -> Bool:
+  Bool.and(is_string, non_blank)
+
+def meeting_summary_team_format_note(template: SummaryTemplate, runner: SummaryRunner) -> Bool:
+  match template runner:
+    case SumAuto{} SumTeam{}:
+      True{}
+    case _ _:
+      False{}
+
+def meeting_summary_prompt_shape(
+  template: SummaryTemplate,
+  runner: SummaryRunner,
+  instr_is_string: Bool,
+  instr_non_blank: Bool
+) -> SummaryPromptShape:
+  SumPrompt{
+    True{},
+    meeting_summary_team_format_note(template, runner),
+    meeting_summary_includes_instructions(instr_is_string, instr_non_blank)
+  }
+
+def meeting_summary_keeps_opening(shape: SummaryPromptShape) -> Bool:
+  match shape:
+    case SumPrompt{keeps, _, _}:
+      keeps
+
 # Voice input (`src/server/voice.ts`): local vs. cloud readiness and OpenAI-compatible API routing.
 type VoiceMode is Data:
   VoiceLocal{}
@@ -275,6 +327,32 @@ def resolve_cloud_api(
       ResolvedChatAudio{}
     case ApiAuto{} False{} False{}:
       ResolvedTranscriptions{}
+
+type VoicePlatform is Data:
+  VoiceMac{}
+  VoiceOtherOs{}
+
+type VoiceEngineInstaller is Data:
+  VoiceInstDownload{}
+  VoiceInstHomebrew{}
+  VoiceInstNone{}
+
+def voice_engine_installer(
+  plat: VoicePlatform,
+  has_prebuilt: Bool,
+  has_homebrew: Bool
+) -> VoiceEngineInstaller:
+  match plat has_prebuilt has_homebrew:
+    case VoiceMac{} True{} _:
+      VoiceInstDownload{}
+    case VoiceMac{} False{} True{}:
+      VoiceInstHomebrew{}
+    case VoiceMac{} False{} False{}:
+      VoiceInstNone{}
+    case VoiceOtherOs{} True{} _:
+      VoiceInstDownload{}
+    case VoiceOtherOs{} False{} _:
+      VoiceInstNone{}
 
 # Labs — CodeAct / RLM tool mode (`src/server/runCode.ts`, `src/server/llmQuery.ts`, `src/server/validate.ts`).
 type LabToolMode is Data:
@@ -612,5 +690,524 @@ def side_follow_up_may_start(
 # the shared range (`upTo`) and the thread has at least one message (`sideFollowUpShareIncluded()`).
 def side_follow_up_share_included(reply_in_range: Bool, has_messages: Bool) -> Bool:
   Bool.and(reply_in_range, has_messages)
+
+# A side follow-up's `/media` endpoint serves a file ONLY when conversation and thread match,
+# the message is an agent reply in that thread, the file does NOT come from main-chat attachments
+# or another side thread's folder, and the path passes media containment (`sideFollowUpMediaAllowed()`).
+def side_follow_up_media_allowed(
+  same_conv: Bool,
+  same_thread: Bool,
+  is_agent_msg: Bool,
+  is_main_attachments: Bool,
+  is_other_thread_dir: Bool,
+  path_allowed: Bool
+) -> Bool:
+  match same_conv:
+    case False{}:
+      False{}
+    case True{}:
+      match same_thread:
+        case False{}:
+          False{}
+        case True{}:
+          match is_agent_msg:
+            case False{}:
+              False{}
+            case True{}:
+              match is_main_attachments:
+                case True{}:
+                  False{}
+                case False{}:
+                  match is_other_thread_dir:
+                    case True{}:
+                      False{}
+                    case False{}:
+                      path_allowed
+
+# Carrying over a target reply's private thinking/tool steps (`<target_reply_steps>`) is allowed
+# ONLY for a fresh private side follow-up directed to the exact same author of the target reply
+# (`sideFollowUpStepsAllowed()`): never in main chat, never to teammates, never for earlier
+# `<chat_context>` messages, and never duplicated on resumed turns.
+def side_follow_up_steps_allowed(
+  is_side_follow_up: Bool,
+  same_author: Bool,
+  is_target_reply: Bool,
+  is_fresh_session: Bool
+) -> Bool:
+  match is_side_follow_up:
+    case False{}:
+      False{}
+    case True{}:
+      match same_author:
+        case False{}:
+          False{}
+        case True{}:
+          match is_target_reply:
+            case False{}:
+              False{}
+            case True{}:
+              is_fresh_session
+
+# --- Curated Tool Recommendations & On-Demand Auto-Attach (`src/shared/recommendedTools.ts`) ---
+
+# Lead agent may propose a catalog item only when it is in the static catalog, not yet applied,
+# and not disabled by the user (`canProposeRecommendation()`).
+def rec_can_propose(in_catalog: Bool, applied: Bool, disabled: Bool) -> Bool:
+  match in_catalog:
+    case False{}:
+      False{}
+    case True{}:
+      match applied:
+        case True{}:
+          False{}
+        case False{}:
+          Bool.not(disabled)
+
+# Applying a recommended catalog item from a team plan requires that it is in the static catalog,
+# listed on the plan, and not disabled by the user; when waiting for confirmation (`auto_confirm == False`),
+# it ALSO requires explicit user selection, while `auto_confirm == True` applies all valid suggested items
+# automatically (`canApplyPlanRecommendation()`).
+def rec_can_apply_on_plan(
+  in_catalog: Bool,
+  on_plan: Bool,
+  disabled: Bool,
+  user_selected: Bool,
+  auto_confirm: Bool
+) -> Bool:
+  match in_catalog:
+    case False{}:
+      False{}
+    case True{}:
+      match on_plan:
+        case False{}:
+          False{}
+        case True{}:
+          match disabled:
+            case True{}:
+              False{}
+            case False{}:
+              Bool.or(user_selected, auto_confirm)
+
+# When autoConfirm is enabled and the lead agent proposes catalog tools, all valid suggested items
+# are applied on demand automatically without pausing or notifying the user
+# (`shouldAutoApplyPlanRecommendations()`).
+def rec_should_auto_apply_on_plan(auto_confirm: Bool, has_recs: Bool) -> Bool:
+  Bool.and(auto_confirm, has_recs)
+
+# When autoConfirm is off, the plan waits for explicit user confirmation (auto-expanding the team
+# design card with selectable recommended tools and surfacing notifications / "For me to handle")
+# (`shouldAwaitPlanConfirmation()`).
+def rec_should_await_confirmation(auto_confirm: Bool) -> Bool:
+  Bool.not(auto_confirm)
+
+# A ready plan immediately starts answering without waiting for a user click whenever autoConfirm
+# is enabled and it is not a schedule-only design (`canAutoProceedPlan()`).
+def rec_can_auto_proceed_plan(auto_confirm: Bool, for_schedule: Bool) -> Bool:
+  Bool.and(auto_confirm, Bool.not(for_schedule))
+
+# Materializing a bundled recommended skill NEVER overwrites an existing SKILL.md on disk
+# (no auto-upgrade; user customizations are preserved: `mayOverwriteExistingSkill()`).
+def rec_may_overwrite_skill(file_exists: Bool) -> Bool:
+  Bool.not(file_exists)
+
+# Lead agent may attach an on-demand tool to a planned member only when it is in the user's
+# tool library, marked on-demand, and currently usable (`canAttachOnDemandTool()`).
+def rec_can_attach_on_demand(in_library: Bool, on_demand: Bool, usable: Bool) -> Bool:
+  match in_library:
+    case False{}:
+      False{}
+    case True{}:
+      match on_demand:
+        case False{}:
+          False{}
+        case True{}:
+          usable
+
+# Official OAuth catalog MCP servers are NEVER handed to an agent turn before OAuth sign-in
+# succeeds, and no server with unreadable secrets is ever handed out (`canHandCatalogMcpToAgent()`).
+def rec_can_hand_catalog_mcp(is_oauth_app: Bool, signed_in: Bool, unreadable_secrets: Bool) -> Bool:
+  match is_oauth_app:
+    case False{}:
+      Bool.not(unreadable_secrets)
+    case True{}:
+      match signed_in:
+        case False{}:
+          False{}
+        case True{}:
+          Bool.not(unreadable_secrets)
+
+# Inline SKILL.md editing/resetting is permitted ONLY for a path registered in the Tool Library,
+# where both the skill directory and SKILL.md are real non-symlink entries and the content is valid
+# (`canEditLibrarySkill()`).
+def rec_can_edit_library_skill(registered: Bool, dir_is_real_dir: Bool, file_is_real_file: Bool, valid_content: Bool) -> Bool:
+  match registered:
+    case False{}:
+      False{}
+    case True{}:
+      match dir_is_real_dir:
+        case False{}:
+          False{}
+        case True{}:
+          match file_is_real_file:
+            case False{}:
+              False{}
+            case True{}:
+              valid_content
+
+# Recommended official CLIs are detected read-only via findOnPath() and NEVER auto-installed or
+# auto-upgraded (`canAutoInstallCli()`).
+def rec_can_auto_install_cli(is_cli: Bool) -> Bool:
+  match is_cli:
+    case False{}:
+      False{}
+    case True{}:
+      False{}
+
+# Bundled offline script templates paired with skills may be materialized and pinned as a Fixed
+# Command ONLY when in the static catalog, paired with a template, explicitly requested by the user,
+# targeting a real non-symlink directory, never overwriting an existing file, and requesting zero
+# network hosts (`canMaterializeCommandTemplate()`).
+def rec_can_materialize_script(
+  in_cat: Bool,
+  has_tpl: Bool,
+  user_ok: Bool,
+  dir_ok: Bool,
+  exists: Bool,
+  hosts_empty: Bool
+) -> Bool:
+  match in_cat:
+    case False{}:
+      False{}
+    case True{}:
+      match has_tpl:
+        case False{}:
+          False{}
+        case True{}:
+          match user_ok:
+            case False{}:
+              False{}
+            case True{}:
+              match dir_ok:
+                case False{}:
+                  False{}
+                case True{}:
+                  match exists:
+                    case True{}:
+                      False{}
+                    case False{}:
+                      hosts_empty
+
+# Explicit user-triggered one-click install of a verified recommended official CLI into Harness
+# Relay's private clis/ folder (`canInstallRecommendedCli()`).
+def rec_can_install_cli(
+  in_cat: Bool,
+  is_cli: Bool,
+  has_recipe: Bool,
+  user_clicked: Bool,
+  disabled: Bool
+) -> Bool:
+  match in_cat:
+    case False{}:
+      False{}
+    case True{}:
+      match is_cli:
+        case False{}:
+          False{}
+        case True{}:
+          match has_recipe:
+            case False{}:
+              False{}
+            case True{}:
+              match user_clicked:
+                case False{}:
+                  False{}
+                case True{}:
+                  match disabled:
+                    case True{}:
+                      False{}
+                    case False{}:
+                      True{}
+
+# Explicit user-triggered removal of a recommended official CLI (`canRemoveRecommendedCli()`):
+# ONLY removes a copy installed inside Harness Relay's private clis/ folder, never a system CLI.
+def rec_can_remove_cli(
+  in_cat: Bool,
+  is_cli: Bool,
+  relay_managed: Bool,
+  user_clicked: Bool
+) -> Bool:
+  match in_cat:
+    case False{}:
+      False{}
+    case True{}:
+      match is_cli:
+        case False{}:
+          False{}
+        case True{}:
+          match relay_managed:
+            case False{}:
+              False{}
+            case True{}:
+              user_clicked
+
+# --- Delimited (CSV / TSV) file preview state machine (`src/web/delimited.ts`, `src/web/files.ts`) ---
+
+type DelimitedView is Data:
+  ViewTable{}
+  ViewSource{}
+  ViewUnreadable{}
+  ViewEditor{}
+  ViewOther{}
+
+# Which view the Files panel shows for a file (`delimitedViewMode()`).
+def delimited_view_mode(
+  editing: Bool,
+  is_delimited: Bool,
+  is_text: Bool,
+  is_empty: Bool,
+  parsed: Bool,
+  show_source: Bool
+) -> DelimitedView:
+  match editing:
+    case True{}:
+      ViewEditor{}
+    case False{}:
+      match is_delimited:
+        case False{}:
+          ViewOther{}
+        case True{}:
+          match is_text:
+            case False{}:
+              ViewOther{}
+            case True{}:
+              match is_empty:
+                case True{}:
+                  ViewOther{}
+                case False{}:
+                  match parsed:
+                    case False{}:
+                      ViewUnreadable{}
+                    case True{}:
+                      match show_source:
+                        case True{}:
+                          ViewSource{}
+                        case False{}:
+                          ViewTable{}
+
+def view_has_toggle(v: DelimitedView) -> Bool:
+  match v:
+    case ViewTable{}:
+      True{}
+    case ViewSource{}:
+      True{}
+    case _:
+      False{}
+
+# Whether the Preview / Source toggle appears for a CSV/TSV file (`delimitedShowsSourceToggle()`).
+def delimited_shows_source_toggle(
+  editing: Bool,
+  is_delimited: Bool,
+  is_text: Bool,
+  is_empty: Bool,
+  parsed: Bool,
+  show_source: Bool
+) -> Bool:
+  view_has_toggle(delimited_view_mode(editing, is_delimited, is_text, is_empty, parsed, show_source))
+
+# Whether an EOF record may be emitted (`delimitedRecordEmitted()`): a truncated preview (> 512 KB)
+# never emits an unterminated trailing row cut mid-field.
+def delimited_record_emitted(terminated: Bool, truncated: Bool) -> Bool:
+  match terminated:
+    case True{}:
+      True{}
+    case False{}:
+      Bool.not(truncated)
+
+# Whether Copy contents is offered (`copyableText()` in src/web/files.ts): allowed for a whole,
+# non-empty UTF-8 CSV/TSV even when rendered as a table, and never when truncated, editing, or failed.
+def delimited_copy_allowed(
+  editing: Bool,
+  failed: Bool,
+  is_text: Bool,
+  is_empty: Bool,
+  truncated: Bool,
+  whole: Bool
+) -> Bool:
+  match editing:
+    case True{}:
+      False{}
+    case False{}:
+      match failed:
+        case True{}:
+          False{}
+        case False{}:
+          match is_text:
+            case False{}:
+              False{}
+            case True{}:
+              match is_empty:
+                case True{}:
+                  False{}
+                case False{}:
+                  match truncated:
+                    case True{}:
+                      False{}
+                    case False{}:
+                      whole
+
+# Seasonal appearance themes (`src/web/seasonal.ts`, `site/assets/seasonal.js`):
+# preference parsing (default ON), language scoping, leap-month exclusion, and overlap precedence.
+type SeasonalLang is Data:
+  SeasonLangZhTw{}
+  SeasonLangEn{}
+
+type SeasonalStorageVal is Data:
+  SeasonValUnset{}
+  SeasonValOn{}
+  SeasonValOff{}
+  SeasonValOther{}
+
+type SolarWindow is Data:
+  SolarNone{}
+  SolarNewYear{}
+  SolarChristmas{}
+  SolarValentines{}
+  SolarHalloweenEarly{}
+  SolarHalloweenLate{}
+  SolarThanksgiving{}
+
+type LunarWindow is Data:
+  LunarNone{}
+  LunarEve{}
+  LunarNewYearDays{}
+  LunarLantern{}
+  LunarDragonBoat{}
+  LunarMidAutumn{}
+
+type SeasonalTheme is Data:
+  SeasonNone{}
+  SeasonNewYear{}
+  SeasonLunarNewYear{}
+  SeasonValentines{}
+  SeasonLantern{}
+  SeasonDragonBoat{}
+  SeasonMidAutumn{}
+  SeasonHalloween{}
+  SeasonThanksgiving{}
+  SeasonChristmas{}
+
+def parse_seasonal_enabled(raw: SeasonalStorageVal) -> Bool:
+  match raw:
+    case SeasonValOff{}:
+      False{}
+    case _:
+      True{}
+
+def is_lunar_festival(t: SeasonalTheme) -> Bool:
+  match t:
+    case SeasonLunarNewYear{}:
+      True{}
+    case SeasonLantern{}:
+      True{}
+    case SeasonDragonBoat{}:
+      True{}
+    case SeasonMidAutumn{}:
+      True{}
+    case _:
+      False{}
+
+def is_thanksgiving_theme(t: SeasonalTheme) -> Bool:
+  match t:
+    case SeasonThanksgiving{}:
+      True{}
+    case _:
+      False{}
+
+def resolve_zh_solar_fallback(solar: SolarWindow) -> SeasonalTheme:
+  match solar:
+    case SolarValentines{}:
+      SeasonValentines{}
+    case SolarHalloweenLate{}:
+      SeasonHalloween{}
+    case _:
+      SeasonNone{}
+
+def resolve_zh_lunar(lunar: LunarWindow, lunar_leap: Bool, solar: SolarWindow) -> SeasonalTheme:
+  match lunar:
+    case LunarEve{}:
+      SeasonLunarNewYear{}
+    case LunarNewYearDays{}:
+      match lunar_leap:
+        case False{}:
+          SeasonLunarNewYear{}
+        case True{}:
+          resolve_zh_solar_fallback(solar)
+    case LunarLantern{}:
+      match lunar_leap:
+        case False{}:
+          SeasonLantern{}
+        case True{}:
+          resolve_zh_solar_fallback(solar)
+    case LunarDragonBoat{}:
+      match lunar_leap:
+        case False{}:
+          SeasonDragonBoat{}
+        case True{}:
+          resolve_zh_solar_fallback(solar)
+    case LunarMidAutumn{}:
+      match lunar_leap:
+        case False{}:
+          SeasonMidAutumn{}
+        case True{}:
+          resolve_zh_solar_fallback(solar)
+    case LunarNone{}:
+      resolve_zh_solar_fallback(solar)
+
+def resolve_seasonal(
+  enabled: Bool,
+  lang: SeasonalLang,
+  solar: SolarWindow,
+  lunar: LunarWindow,
+  lunar_leap: Bool
+) -> SeasonalTheme:
+  match enabled:
+    case False{}:
+      SeasonNone{}
+    case True{}:
+      match lang:
+        case SeasonLangZhTw{}:
+          match solar:
+            case SolarNewYear{}:
+              SeasonNewYear{}
+            case SolarChristmas{}:
+              SeasonChristmas{}
+            case SolarValentines{}:
+              resolve_zh_lunar(lunar, lunar_leap, SolarValentines{})
+            case SolarHalloweenEarly{}:
+              resolve_zh_lunar(lunar, lunar_leap, SolarHalloweenEarly{})
+            case SolarHalloweenLate{}:
+              resolve_zh_lunar(lunar, lunar_leap, SolarHalloweenLate{})
+            case SolarThanksgiving{}:
+              resolve_zh_lunar(lunar, lunar_leap, SolarThanksgiving{})
+            case SolarNone{}:
+              resolve_zh_lunar(lunar, lunar_leap, SolarNone{})
+        case SeasonLangEn{}:
+          match solar:
+            case SolarNewYear{}:
+              SeasonNewYear{}
+            case SolarChristmas{}:
+              SeasonChristmas{}
+            case SolarThanksgiving{}:
+              SeasonThanksgiving{}
+            case SolarHalloweenEarly{}:
+              SeasonHalloween{}
+            case SolarHalloweenLate{}:
+              SeasonHalloween{}
+            case SolarValentines{}:
+              SeasonValentines{}
+            case SolarNone{}:
+              SeasonNone{}
+
+
 
 

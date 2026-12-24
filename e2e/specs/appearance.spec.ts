@@ -112,16 +112,15 @@ test.describe('the guided tour', () => {
     await expect(shown(page)).toHaveText('Automations');
     await expect(listed(page, 'Automations')).toHaveAttribute('aria-current', 'step');
     await expect(checked(page)).toHaveText([titles[0], titles[1], 'Automations']);
-    // The arrow keys step too.
-    await page.keyboard.press('ArrowLeft');
-    await expect(shown(page)).toHaveText('Open on another device');
+    // The arrow keys step too (Automations comes before Projects).
     await page.keyboard.press('ArrowRight');
+    await expect(shown(page)).toHaveText('Projects');
+    await page.keyboard.press('ArrowLeft');
     await expect(shown(page)).toHaveText('Automations');
 
-    // The last topic finishes it (Customize settings, with links to Tool library and Runtime limits).
+    // The last topic finishes it (Labs, right after Customize settings).
     await listed(page, titles.at(-1)!).click();
-    await expect(tour(page).getByRole('link', { name: 'Open Tool library' })).toHaveAttribute('href', '#/settings/tools');
-    await expect(tour(page).getByRole('link', { name: 'Open Runtime limits' })).toHaveAttribute('href', '#/settings/limits');
+    await expect(tour(page).getByRole('link', { name: 'Open Labs' })).toHaveAttribute('href', '#/settings/labs');
     await expect(tour(page).getByRole('button', { name: 'Next' })).toHaveCount(0);
     await tour(page).getByRole('button', { name: 'Done' }).click();
     await expect(tour(page)).toBeHidden();
@@ -208,10 +207,17 @@ test.describe('the guided tour', () => {
     await appShown(page);
     await expect(nudge(page)).toContainText(`The guided tour has ${titles.length - 2} topics you have not read.`);
     await nudge(page).getByRole('button', { name: 'Show me' }).click();
-    // Getting a member ready changed since: it tells of the lead member's long-term memory, suggestions and agent config, and Settings' search, now.
+    // Getting a member ready changed since: it tells of one-click Ollama, custom ACP, role-dressed avatars, the lead member's memory and agent config, and Settings' search, now.
     await expect(shown(page)).toHaveText('Get a member ready');
-    await expect(tour(page)).toContainText('The lead member keeps long-term memory, suggests topics and has its own agent config.');
-    await expect(tour(page)).toContainText('Search settings finds any setting.');
+    await expect(tour(page)).toContainText('custom ACP');
+    await expect(tour(page)).toContainText('Role-dressed avatars open profiles on click');
+    await expect(tour(page)).toContainText('Lead has memory & agent config; use Search settings.');
+    // Apps & scenario kits sits right under Get a member ready and updated since version 47.
+    await expect(listed(page, 'Apps & scenario kits')).toContainText('Updated');
+    await tour(page).getByRole('button', { name: 'Next' }).click();
+    await expect(shown(page)).toHaveText('Apps & scenario kits');
+    await expect(tour(page)).toContainText('Apply vetted offline skills, official HTTPS MCPs and built-in apps by workflow');
+    await expect(tour(page).getByRole('link', { name: 'Open Tools' })).toHaveAttribute('href', /#\/settings\/apps$/);
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('Start a chat');
     await expect(tour(page)).toContainText('cap a member read-only in Team settings');
@@ -223,11 +229,10 @@ test.describe('the guided tour', () => {
     await expect(listed(page, 'Labs')).not.toContainText('Updated');
     // Projects are new since then: unread, not updated.
     await expect(listed(page, 'Projects')).not.toContainText('Updated');
-    // The chat's computer is new since then: unread, not updated; the apps topic, now with the tool library, updated.
+    // The chat's computer is new since then: unread, not updated.
     await expect(listed(page, 'Computer')).not.toContainText('Updated');
-    await expect(listed(page, 'Common apps')).toContainText('Updated');
     await tour(page).getByRole('button', { name: 'Next' }).click();
-    await expect(tour(page)).toContainText('click Search to jump to waiting, new-reply or active chats.');
+    await expect(tour(page)).toContainText('click Search to jump to active, waiting or new-reply chats.');
     await expect(tour(page)).toContainText('Long commands run as jobs that wake members.');
     await tour(page).getByRole('button', { name: 'Next' }).click();
     await expect(shown(page)).toHaveText('After a reply');
@@ -238,20 +243,18 @@ test.describe('the guided tour', () => {
     await listed(page, 'Views & app previews').click();
     await expect(tour(page)).toContainText('interactive views, SVGs, diagrams, and live app previews');
     await expect(tour(page)).toContainText('open previews refresh automatically');
-    await listed(page, 'Common apps').click();
-    await expect(tour(page)).toContainText('Add MCP servers, skills and memory in the tool library under Advanced.');
-    await expect(tour(page).getByRole('link', { name: 'Open Apps' })).toHaveAttribute('href', /#\/settings\/apps$/);
     await listed(page, 'Computer').click();
     await expect(tour(page)).toContainText('take control any time');
     // Settings' Computer (Cua) row itself, not only its card.
     await expect(tour(page).getByRole('link', { name: 'Install Cua' })).toHaveAttribute('href', /#\/settings\/apps\/computer$/);
-    // Projects: both ways to create one, verified cards, budget and where to handle member requests.
+    // Projects: both ways to create one, read-only requirements clarification, full brief, plan assumptions, verified cards and budgets.
     await listed(page, 'Projects').click();
     await expect(tour(page)).toContainText('New project');
     await expect(tour(page)).toContainText('Make it a project');
-    await expect(tour(page)).toContainText('verified cards');
-    await expect(tour(page)).toContainText('project budget');
-    await expect(tour(page)).toContainText('handle requests from members');
+    await expect(tour(page)).toContainText('read-only chat');
+    await expect(tour(page)).toContainText('full brief');
+    await expect(tour(page)).toContainText('plan assumptions');
+    await expect(tour(page)).toContainText('verified cards and budgets');
     // Automations: schedules, events, and optional soft budget limit in More settings.
     await listed(page, 'Automations').click();
     await expect(tour(page)).toContainText('soft budget limit');
@@ -310,7 +313,7 @@ test.describe('the guided tour', () => {
 
     await page.getByRole('link', { name: 'Settings', exact: true }).click();
     await replayTour(page);
-    await listed(page, 'Open on another device').click();
+    await listed(page, 'Connect other devices').click();
     await tour(page).getByRole('link', { name: 'Open on another device' }).click();
     await expect(tour(page)).toBeHidden();
     await expect(page).toHaveURL(/#\/settings\/home-screen$/);
@@ -668,5 +671,83 @@ test.describe('the theme', () => {
     await expect(body).toHaveCSS('background-color', BACKGROUND.light);
     await page.emulateMedia({ colorScheme: 'dark' });
     await expect(body).toHaveCSS('background-color', BACKGROUND.dark);
+  });
+});
+
+test.describe('seasonal themes', () => {
+  test('on by default on holiday dates, follows interface language, renders in home and chat, and can be turned off in Settings → Appearance', async ({
+    page,
+  }) => {
+    // Mid-Autumn 2026 (Sep 25): active in zh-TW, inactive in en. Reload so startSeasonal boots on the mocked date.
+    await page.clock.install({ time: new Date(2026, 8, 25, 12, 0, 0) });
+    await page.reload();
+    await appShown(page);
+
+    const html = page.locator('html');
+    // Fixture starts in English: Mid-Autumn is not an English holiday.
+    await expect(html).not.toHaveAttribute('data-seasonal');
+    await expect(page.locator('[data-seasonal-backdrop]')).toHaveCount(0);
+
+    // Switch interface language to 繁體中文: Mid-Autumn activates immediately.
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+    await openSettingsCategory(page, 'Appearance');
+    await page.locator('#settings-language').getByRole('radio', { name: '繁體中文' }).click();
+    await expect(html).toHaveAttribute('data-seasonal', 'mid-autumn');
+    await expect(page.locator('[data-seasonal-backdrop="mid-autumn"]')).toHaveCount(1);
+    await expect(page.locator('.sidebar .seasonal-ornament')).toHaveCount(1);
+
+    const seasonalToggle = page.locator('#settings-theme-seasonal input[type="checkbox"]');
+    await expect(seasonalToggle).toBeChecked();
+    await expect(page.locator('.seasonal-setting-status')).toContainText('中秋節');
+
+    // Home shows the hero-intensity backdrop, logo ornament, and quiet greeting.
+    await page.locator('.brand-home').click();
+    await expect(page.locator('.seasonal-backdrop.seasonal-hero')).toHaveCount(1);
+    await expect(page.locator('.home-logo .seasonal-ornament')).toHaveCount(1);
+    await expect(page.locator('.home-greeting')).toHaveText('中秋節快樂');
+
+    // .main must not trap fixed modals/drawers in its own stacking context, and reduced motion hides particles.
+    const stacking = await page.evaluate(() => ({
+      mainIsolation: getComputedStyle(document.querySelector('main.main')!).isolation,
+      sidebarHairlineZ: getComputedStyle(document.querySelector('.sidebar-top')!, '::before').zIndex,
+    }));
+    expect(stacking.mainIsolation).toBe('auto');
+    expect(Number(stacking.sidebarHairlineZ)).toBeLessThan(20);
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(page.locator('.seasonal-particles')).toBeHidden();
+    await expect(page.locator('.seasonal-glow')).toBeVisible();
+    await expect(page.locator('.home-logo .seasonal-ornament')).toBeVisible();
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await expect(page.locator('.seasonal-particles')).toBeVisible();
+
+    // Narrow phone (320px) stays free of sideways scroll and keeps the sidebar off-canvas with seasonal active.
+    await page.setViewportSize({ width: 320, height: 640 });
+    const mobileMetrics = await page.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      mainWidth: Math.round(document.querySelector('main.main')!.getBoundingClientRect().width),
+      sidebarPos: getComputedStyle(document.querySelector('.sidebar')!).position,
+    }));
+    expect(mobileMetrics.overflow).toBeLessThanOrEqual(0);
+    expect(mobileMetrics.mainWidth).toBe(320);
+    expect(mobileMetrics.sidebarPos).toBe('fixed');
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // New chat / workspace uses the subtle backdrop without blocking input.
+    await page.locator('.home-start').click();
+    await expect(page.locator('.seasonal-backdrop.seasonal-subtle')).toHaveCount(1);
+
+    // Turning off in Settings → Appearance clears it and persists across reload.
+    await page.getByRole('link', { name: '設定', exact: true }).click();
+    await page.getByRole('navigation', { name: '設定分類' }).getByRole('link', { name: '外觀', exact: true }).click();
+    await seasonalToggle.uncheck();
+    await expect(html).not.toHaveAttribute('data-seasonal');
+    await expect(page.locator('[data-seasonal-backdrop]')).toHaveCount(0);
+    await expect(page.locator('.sidebar .seasonal-ornament')).toHaveCount(0);
+
+    await page.reload();
+    await appShown(page);
+    await expect(html).not.toHaveAttribute('data-seasonal');
+    await expect(page.locator('#settings-theme-seasonal input[type="checkbox"]')).not.toBeChecked();
   });
 });

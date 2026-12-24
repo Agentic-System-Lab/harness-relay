@@ -36,6 +36,7 @@ import { allowReadOnlyCommand } from '../readOnlyCommand';
 import { runProcess, tail } from '../process';
 import { patternPath, agentProtectedReads, realPath } from '../protect';
 import { DATA_DIR, MUSE_HOME_ENV, MUSE_KEY_ONLY_ENV } from '../settings';
+import { applyAgentTelemetryEnv, telemetryDisabled } from '../telemetry';
 import {
   JsonRpcConnection,
   RpcError,
@@ -49,6 +50,7 @@ import {
   endedAnswer,
 } from './acp';
 import { agentConfigPath } from './antigravity';
+import { extractContentMedia, extractToolMedia } from './media';
 import {
   AgentRunError,
   TURN_TIMEOUT_MS,
@@ -138,7 +140,7 @@ export function museProbeEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   }
   delete out[MUSE_HOME_ENV];
   delete out[MUSE_KEY_ONLY_ENV];
-  return out;
+  return applyAgentTelemetryEnv('muse', out);
 }
 
 // --- A run's own config folder ---------------------------------------------------------------------
@@ -253,6 +255,7 @@ export function museRunSettings(
   nativeItems: NativeItemsOff = {},
   /** RLM's sub-model (`RunOptions.toolless`): every reminder of Muse's own off too (`MUSE_REMINDERS`). */
   toolless = false,
+  disableTelemetry: boolean = telemetryDisabled(),
 ): Record<string, unknown> {
   const base: Record<string, any> = isObject(own) ? own : {};
   const out: Record<string, any> = Object.fromEntries(MUSE_KEPT_SETTINGS.filter((k) => base[k] !== undefined).map((k) => [k, base[k]]));
@@ -270,6 +273,9 @@ export function museRunSettings(
     else if (isObject(out[key]) && nativeItems.mcp?.length) {
       out[key] = Object.fromEntries(Object.entries(out[key]).filter(([name]) => !nativeItems.mcp!.includes(name)));
     }
+  }
+  if (disableTelemetry) {
+    out.telemetry = { ...(isObject(out.telemetry) ? out.telemetry : {}), enabled: false };
   }
   return { ...out, schema_version: 1, run: { ...MUSE_RUN_RUN_SETTINGS }, permissions: musePermissions(permission, protectedPaths) };
 }
@@ -966,6 +972,16 @@ export function createMuseUpdateHandler(emit: (e: AgentEvent) => void) {
               ? tailText(printed, 500)
               : undefined));
     emit({ type: 'tool_end', id, ok, ...(error ? { error } : {}), ...(output ? { output } : {}) });
+    if (ok) {
+      for (const media of extractToolMedia({
+        name: c.name || c.title,
+        kind: c.kind,
+        content: u.content,
+        rawOutput: u.rawOutput,
+      })) {
+        emit({ type: 'media', ...media, toolId: id });
+      }
+    }
   };
 
   function handle(u: Record<string, any> | undefined): void {
@@ -973,9 +989,16 @@ export function createMuseUpdateHandler(emit: (e: AgentEvent) => void) {
     switch (u.sessionUpdate) {
       case 'agent_message_chunk': {
         const text = u.content?.text;
-        if (typeof text !== 'string' || !text) break;
-        inText = true;
-        emit({ type: 'text', text });
+        if (typeof text === 'string' && text) {
+          inText = true;
+          emit({ type: 'text', text });
+          break;
+        }
+        const items = extractContentMedia(u.content);
+        if (items.length) {
+          closeText();
+          for (const media of items) emit({ type: 'media', ...media });
+        }
         break;
       }
       case 'agent_thought_chunk': {
@@ -1005,7 +1028,7 @@ export function createMuseUpdateHandler(emit: (e: AgentEvent) => void) {
         const c = remember(id, u);
         if (!open.has(id)) start(id, c);
         const early = endedEarly.get(id);
-        const said = u.rawOutput !== undefined || acpContentText(u.content) !== undefined;
+        const said = u.rawOutput !== undefined || acpContentText(u.content) !== undefined || extractContentMedia(u.content).length > 0;
         if (early && said) {
           endedEarly.delete(id);
           finish(id, c, { ...early, ...u, status: DONE.has(u.status) ? u.status : early.status });

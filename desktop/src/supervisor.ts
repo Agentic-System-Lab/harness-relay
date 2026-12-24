@@ -57,9 +57,9 @@ interface Request {
  */
 export type ServerRequest = Extract<
   ServerToDesktop,
-  { type: 'update-check' | 'update-install' | 'lang' | 'voice-shortcut' | 'pick-folder' }
+  { type: 'update-check' | 'update-install' | 'wsl-setup' | 'lang' | 'voice-shortcut' | 'pick-folder' }
 >;
-const REQUESTS: ServerRequest['type'][] = ['update-check', 'update-install', 'lang', 'voice-shortcut', 'pick-folder'];
+const REQUESTS: ServerRequest['type'][] = ['update-check', 'update-install', 'wsl-setup', 'lang', 'voice-shortcut', 'pick-folder'];
 
 export class Supervisor extends EventEmitter<{ state: [ServerState]; output: [string]; request: [ServerRequest] }> {
   state: ServerState = { kind: 'stopped' };
@@ -216,7 +216,7 @@ export class Supervisor extends EventEmitter<{ state: [ServerState]; output: [st
   }
 
   /** Tells the running server `message` (nothing when none runs: a server tells the app once it listens). */
-  tell(message: Extract<DesktopToServer, { type: 'update' | 'picked-folder' }>): void {
+  tell(message: Extract<DesktopToServer, { type: 'update' | 'wsl' | 'picked-folder' }>): void {
     if (this.child && this.state.kind === 'running') this.child.postMessage(message);
   }
 

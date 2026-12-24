@@ -6,7 +6,7 @@ import {
   type ConnectorsView,
   MEMORY_SCOPES,
   PROVIDERS,
-  PROVIDER_LABEL,
+  providerLabel,
   TOOL_LIMITS,
   type McpServerView,
   type McpTransport,
@@ -21,14 +21,14 @@ import { api } from '../api';
 import { checkProblems, hooksFromRows, sameChecks } from '../checks';
 import { useT, type Messages } from '../i18n';
 import { sameServerUrl } from '../oauth';
-import { PROVIDER_COLOR } from '../util';
-import { itemId, sectionId, settingsHref, type LibraryItem } from '../route';
+import { providerColor } from '../util';
+import { RECOMMENDED_TOOLS_ANCHOR, itemId, revealAnchor, sectionId, settingsHref, type LibraryItem } from '../route';
 import { ChecksEditor, HooksEditor, useChecksEnvironment } from './ChecksEditor';
 import { AppDependencyInstall } from './AppDependencyInstall';
 import { CommonApps } from './CommonApps';
+import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialog';
 import { JobsSection } from './JobsSettings';
 import { GenerativeUiSection } from './GenerativeUiSettings';
-import { AccountSignInProvider } from './OAuthAccounts';
 import { ConnectorsSettings } from './ConnectorsSettings';
 import { McpSignIn } from './McpSignIn';
 import { SectionTitle } from './SectionTitle';
@@ -97,6 +97,7 @@ export function useToolLibrary() {
   };
   return {
     lib,
+    setLib,
     error,
     appError,
     setAppError,
@@ -112,7 +113,7 @@ export function useToolLibrary() {
 }
 export type ToolLibraryState = ReturnType<typeof useToolLibrary>;
 
-/** Settings → Apps' Common apps (`part: 'apps'`), or Settings → Advanced's tool library (`part: 'tools'`). */
+/** Settings → Tools' Common apps (`part: 'apps'`) or Tool library (`part: 'tools'`). */
 export function ToolsCard({
   part,
   tools,
@@ -152,31 +153,29 @@ export function ToolsCard({
             </p>
           )}
           {lib ? (
-            <AccountSignInProvider>
-              <CommonApps
-                activeApps={activeApps}
-                lib={lib}
-                oauth={oauth}
-                hostedAccounts={{
-                  claude: settings?.providers.find((p) => p.provider === 'claude')?.accounts ?? [],
-                  codex: settings?.providers.find((p) => p.provider === 'codex')?.accounts ?? [],
-                }}
-                connectors={connectors}
-                accountSettings={(kind) => (
-                  <ConnectorsSettings
-                    kind={kind}
-                    view={connectors}
-                    reloadConnectors={reloadConnectors}
-                    oauth={oauth}
-                    reloadOAuth={reloadOAuth}
-                  />
-                )}
-                relayAccess={(group) => <RelayAccess group={group} lib={lib} change={(call) => change(call, setAppError)} />}
-                browserSettings={<BrowserPath lib={lib} change={(call) => change(call, setAppError)} />}
-                change={(call, report = setAppError) => change(call, report)}
-                refreshAccounts={refreshAccounts}
-              />
-            </AccountSignInProvider>
+            <CommonApps
+              activeApps={activeApps}
+              lib={lib}
+              oauth={oauth}
+              hostedAccounts={{
+                claude: settings?.providers.find((p) => p.provider === 'claude')?.accounts ?? [],
+                codex: settings?.providers.find((p) => p.provider === 'codex')?.accounts ?? [],
+              }}
+              connectors={connectors}
+              accountSettings={(kind) => (
+                <ConnectorsSettings
+                  kind={kind}
+                  view={connectors}
+                  reloadConnectors={reloadConnectors}
+                  oauth={oauth}
+                  reloadOAuth={reloadOAuth}
+                />
+              )}
+              relayAccess={(group) => <RelayAccess group={group} lib={lib} change={(call) => change(call, setAppError)} />}
+              browserSettings={<BrowserPath lib={lib} change={(call) => change(call, setAppError)} />}
+              change={(call, report = setAppError) => change(call, report)}
+              refreshAccounts={refreshAccounts}
+            />
           ) : error ? (
             <p>{error}</p>
           ) : (
@@ -192,6 +191,12 @@ export function ToolsCard({
       <div className="apps-tools-panel">
         <p className="muted small">
           {t.tools.hint} <a href={settingsHref('agents')}>{t.tools.agentSettings}</a>
+        </p>
+        <p className="muted small">
+          {t.tools.recommendedShortcut}{' '}
+          <a href={settingsHref('apps')} onClick={() => revealAnchor(RECOMMENDED_TOOLS_ANCHOR)}>
+            {t.tools.recommendedShortcutLink}
+          </a>
         </p>
         {error && <p className="error-line">{error}</p>}
         {!lib ? (
@@ -257,10 +262,10 @@ export function LibraryCategory({
 }
 
 /** Who gets an item by default, in a few words (`all`: the CLIs that can get it). */
-function givenTo(providers: Provider[], t: Messages, all: readonly Provider[] = PROVIDERS): string {
+function givenTo(providers: Provider[], t: Messages, all: readonly Provider[] = PROVIDERS, onDemand?: boolean): string {
   if (providers.length === all.length) return t.tools.allMembers;
-  if (!providers.length) return t.tools.offByDefault;
-  return t.tools.onlyFor(providers.map((p) => PROVIDER_LABEL[p]).join(t.common.listSeparator));
+  if (!providers.length) return onDemand ? t.tools.onDemand : t.tools.offByDefault;
+  return t.tools.onlyFor(providers.map((p) => providerLabel(p)).join(t.common.listSeparator));
 }
 
 /** One toggle per CLI: the CLIs whose agents get an item by default (of `choices`, every CLI unless given). */
@@ -285,10 +290,10 @@ function ProviderPicks({
             type="button"
             aria-pressed={on}
             className={on ? 'on' : ''}
-            style={{ ['--accent' as string]: PROVIDER_COLOR[p] }}
+            style={{ ['--accent' as string]: providerColor(p) }}
             onClick={() => onChange(on ? value.filter((x) => x !== p) : choices.filter((x) => x === p || value.includes(x)))}
           >
-            {PROVIDER_LABEL[p]}
+            {providerLabel(p)}
           </button>
         );
       })}
@@ -406,7 +411,9 @@ function McpSection({ lib, change }: { lib: ToolLibraryView; change: Change }) {
               <div className="lib-row-main">
                 <span className="lib-name">{s.name}</span>
                 <code className="lib-detail">{s.transport === 'http' ? s.url : [s.command, ...s.args].join(' ')}</code>
-                <span className={`tool-scope ${s.providers.length ? '' : 'off'}`}>{givenTo(s.providers, t)}</span>
+                <span className={`tool-scope ${s.providers.length || s.onDemand ? '' : 'off'}`}>
+                  {givenTo(s.providers, t, PROVIDERS, s.onDemand)}
+                </span>
                 {s.oauth && (
                   <span className={`badge ${s.oauth.status === 'reauth' ? 'warn' : ''}`}>
                     {s.oauth.status === 'reauth' ? t.tools.signIn.reauth : t.tools.signIn.signedIn}
@@ -465,6 +472,7 @@ function McpForm({ server, change, onDone }: { server?: McpServerView; change: C
     (server?.headers ?? []).map((v) => ({ name: v.name, value: '', masked: v.masked, stored: v.name })),
   );
   const [providers, setProviders] = useState<Provider[]>(server?.providers ?? [...PROVIDERS]);
+  const [onDemand, setOnDemand] = useState<boolean>(Boolean(server?.onDemand && !server.providers.length));
   const [saving, setSaving] = useState(false);
 
   const http = transport === 'http';
@@ -498,6 +506,7 @@ function McpForm({ server, change, onDone }: { server?: McpServerView; change: C
               env: vars(env),
             }),
         providers,
+        ...(onDemand && !providers.length ? { onDemand: true } : {}),
         ...(server ? { previousName: server.name } : {}),
       }),
     );
@@ -595,11 +604,33 @@ function McpForm({ server, change, onDone }: { server?: McpServerView; change: C
       </div>
       <details className="sub library-access">
         <summary>
-          {t.tools.givenTo} · {t.tools.defaultAccess(providers.length, PROVIDERS.length)}
+          {t.tools.givenTo} ·{' '}
+          {onDemand && !providers.length
+            ? t.tools.recommendations.status['on-demand']
+            : t.tools.defaultAccess(providers.length, PROVIDERS.length)}
         </summary>
         <div className="field">
-          <ProviderPicks value={providers} onChange={setProviders} label={t.tools.givenTo} />
-          <span className="muted small">{givenTo(providers, t)}</span>
+          <label className="check-row small">
+            <input
+              type="checkbox"
+              checked={onDemand && !providers.length}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setOnDemand(next);
+                if (next) setProviders([]);
+              }}
+            />
+            <span>{t.tools.onDemandLabel}</span>
+          </label>
+          <ProviderPicks
+            value={providers}
+            onChange={(next) => {
+              setProviders(next);
+              if (next.length) setOnDemand(false);
+            }}
+            label={t.tools.givenTo}
+          />
+          <span className="muted small">{givenTo(providers, t, PROVIDERS, onDemand)}</span>
         </div>
       </details>
       <div className="button-row">
@@ -625,7 +656,8 @@ function SkillsSection({ lib, change }: { lib: ToolLibraryView; change: Change }
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const [picking, setPicking] = useState<{ path: string; skills: SkillCandidate[] } | null>(null);
-  const list = lib.skills.map((s) => ({ path: s.path, providers: s.providers }));
+  const [previewTarget, setPreviewTarget] = useState<SkillPreviewTarget | null>(null);
+  const list = lib.skills.map((s) => ({ path: s.path, providers: s.providers, ...(s.onDemand ? { onDemand: true } : {}) }));
 
   const addPaths = async (paths: string[]) =>
     change(() => api.updateTools({ skills: [...list, ...paths.map((p) => ({ path: p, providers: [...PROVIDERS] }))] }));
@@ -664,18 +696,53 @@ function SkillsSection({ lib, change }: { lib: ToolLibraryView; change: Change }
               {s.problem && <span className="warn-line">{s.problem}</span>}
               <details className="sub library-access">
                 <summary>
-                  {t.tools.givenTo} · {t.tools.defaultAccess(s.providers.length, PROVIDERS.length)}
+                  {t.tools.givenTo} ·{' '}
+                  {s.onDemand && !s.providers.length
+                    ? t.tools.recommendations.status['on-demand']
+                    : t.tools.defaultAccess(s.providers.length, PROVIDERS.length)}
                 </summary>
+                <label className="check-row small">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(s.onDemand && !s.providers.length)}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      void change(() =>
+                        api.updateTools({
+                          skills: list.map((x, j) =>
+                            j === i ? { path: x.path, providers: next ? [] : x.providers, ...(next ? { onDemand: true } : {}) } : x,
+                          ),
+                        }),
+                      );
+                    }}
+                  />
+                  <span>{t.tools.onDemandLabel}</span>
+                </label>
                 <ProviderPicks
                   value={s.providers}
                   label={`${s.name}: ${t.tools.givenTo}`}
                   onChange={(providers) =>
-                    change(() => api.updateTools({ skills: list.map((x, j) => (j === i ? { ...x, providers } : x)) }))
+                    change(() =>
+                      api.updateTools({
+                        skills: list.map((x, j) =>
+                          j === i ? { path: x.path, providers, ...(providers.length ? {} : x.onDemand ? { onDemand: true } : {}) } : x,
+                        ),
+                      }),
+                    )
                   }
                 />
               </details>
             </div>
             <div className="lib-row-actions">
+              {!s.problem && (
+                <button
+                  type="button"
+                  className="ghost small-button"
+                  onClick={() => setPreviewTarget({ kind: 'library', path: s.path, title: s.name })}
+                >
+                  {t.tools.recommendations.actions.preview}
+                </button>
+              )}
               <button
                 className="icon-button danger"
                 aria-label={t.common.remove}
@@ -711,6 +778,13 @@ function SkillsSection({ lib, change }: { lib: ToolLibraryView; change: Change }
               setPath('');
             }
           }}
+        />
+      )}
+      {previewTarget && (
+        <SkillPreviewDialog
+          target={previewTarget}
+          onClose={() => setPreviewTarget(null)}
+          onLibraryChanged={(next) => void change(() => Promise.resolve(next))}
         />
       )}
     </LibraryCategory>
@@ -828,7 +902,7 @@ function MemorySection({ lib, change }: { lib: ToolLibraryView; change: Change }
   const [scope, setScope] = useState<MemoryScope>('all');
   const [saved, setSaved] = useState(false);
   const max = TOOL_LIMITS.maxMemoryChars;
-  const scopeName = (s: MemoryScope) => (s === 'all' ? t.tools.allMembers : PROVIDER_LABEL[s]);
+  const scopeName = (s: MemoryScope) => (s === 'all' ? t.tools.allMembers : providerLabel(s));
   const changed = MEMORY_SCOPES.filter((s) => memory[s] !== lib.memory[s]);
 
   return (
@@ -841,7 +915,7 @@ function MemorySection({ lib, change }: { lib: ToolLibraryView; change: Change }
             role="tab"
             aria-selected={scope === s}
             className={scope === s ? 'on' : ''}
-            style={s === 'all' ? undefined : { ['--accent' as string]: PROVIDER_COLOR[s] }}
+            style={s === 'all' ? undefined : { ['--accent' as string]: providerColor(s) }}
             onClick={() => setScope(s)}
           >
             {scopeName(s)}

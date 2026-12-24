@@ -20,7 +20,7 @@ withClis('codex', 'grok');
 /*
  * A tool library MCP server's own sign-in (MCP's authorization), against a stand-in MCP server and its
  * authorization server on this computer: the server answers 401 and names its protected resource
- * metadata, which names the authorization server; Settings → Advanced → Tool library's Sign in registers Harness
+ * metadata, which names the authorization server; Settings → Tools → Tool library's Sign in registers Harness
  * Relay there and opens its page in a new tab (opened on the click, navigated once the server answers),
  * whose Allow sends the browser back to the web app's /oauth/callback; the server then says it is signed
  * in, and a fake Claude Code's turn gets its access token in the server's Authorization header. Revoked at
@@ -512,7 +512,7 @@ test("a library MCP server signs in in a new tab, comes back to the web app's ca
   await send(page, 'And now?');
   const reply = await finishedReply(page, 'Claude');
   await expect(reply.getByRole('note')).toHaveText(
-    'The MCP server "linear" was left out of this turn: its sign-in no longer works (invalid_grant). Sign in to it again in Settings → Advanced → Tool library → MCP servers.',
+    'The MCP server "linear" was left out of this turn: its sign-in no longer works (invalid_grant). Sign in to it again in Settings → Tools → Tool library → MCP servers.',
   );
   expect(relay.fakeLog().filter((e) => e.cli === 'claude' && e.mcpEnv?.linear)).toHaveLength(before);
 

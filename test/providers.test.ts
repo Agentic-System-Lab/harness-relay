@@ -117,7 +117,7 @@ describe('a CLI older than Harness Relay supports', () => {
 
 describe('a signed-out account', () => {
   // What each CLI prints when its home has no sign-in (tried with the real ones).
-  const SIGNED_OUT: Record<'claude' | 'codex' | 'grok' | 'cursor' | 'muse', string> = {
+  const SIGNED_OUT: Record<'claude' | 'codex' | 'grok' | 'muse', string> = {
     claude: `case "$1 $2" in
   "--version ") echo "2.1.323 (Claude Code)" ;;
   "auth status") echo '{\n  "loggedIn": false,\n  "authMethod": "none",\n  "apiProvider": "firstParty",\n  "loginExpiresAt": null\n}'; exit 1 ;;
@@ -130,10 +130,6 @@ esac`,
   --version) echo "grok 1.2.0" ;;
   models) printf 'You are not authenticated.\\n\\nDefault model: grok-4.6\\n' ;;
 esac`,
-    cursor: `case "$1 $2 $3" in
-  "--version  ") echo "2026.11.11-043ef28" ;;
-  "status --format json") printf '{\\n  "status": "unauthenticated",\\n  "isAuthenticated": false,\\n  "message": "Not logged in"\\n}\\n' ;;
-esac`,
     muse: `case "$1" in
   --version) echo "Muse Code 1.4.18 (1.4.18-R8587.1)" ;;
   usage) echo 'muse usage: not logged in: run \`muse login\` first' >&2; exit 1 ;;
@@ -141,7 +137,7 @@ esac`,
   };
   const posixIt = process.platform === 'win32' ? it.skip : it;
 
-  for (const provider of ['claude', 'codex', 'grok', 'cursor', 'muse'] as const) {
+  for (const provider of ['claude', 'codex', 'grok', 'muse'] as const) {
     posixIt(`says only that it is signed out (${provider}), with nothing of the CLI's own words after the pill`, async () => {
       // A Meta API key in the environment would sign Muse Code in without asking it.
       vi.stubEnv('META_API_KEY', '');
@@ -161,86 +157,6 @@ esac`,
       }
     });
   }
-});
-
-describe("Cursor's one sign-in", () => {
-  // A stand-in for \`cursor-agent\`: its sign-in is the computer user's (here, a file outside its
-  // config folder), and \`status\` reads only the store it is given: with the in-memory store it says
-  // signed out, key or no key (as the real one does).
-  const FAKE_CURSOR = `#!/bin/sh
-signed="$FAKE_CURSOR_DIR/signed-in"
-case "$1" in
-  --version) echo "2026.11.11-043ef28" ;;
-  status)
-    if [ "$AGENT_CLI_CREDENTIAL_STORE" != "memory" ] && [ -f "$signed" ]; then printf '{"status":"authenticated","isAuthenticated":true,"userInfo":{"email":"%s"}}\\n' "$(cat "$signed")"
-    else echo '{"status":"unauthenticated","isAuthenticated":false,"message":"Not logged in"}'; fi ;;
-  login) echo "login browser=\${NO_OPEN_BROWSER:-open}" >> "$FAKE_CURSOR_DIR/log"; echo "Open a browser and navigate to this link: https://cursor.com/loginDeepControl?challenge=abc"; echo "me@example.com" > "$signed" ;;
-  logout) echo "logout store=\${AGENT_CLI_CREDENTIAL_STORE:-system} key=\${CURSOR_API_KEY:-none}" >> "$FAKE_CURSOR_DIR/log"; rm -f "$signed" ;;
-esac
-`;
-  const posixIt = process.platform === 'win32' ? it.skip : it;
-
-  posixIt('belongs to the default account; another account signs in with its API key only, apart from it', async () => {
-    const { KeyOnlyAccountError } = await import('../src/server/providers');
-    const dir = join(root, 'cursor-sign-in');
-    mkdirSync(dir, { recursive: true });
-    const bin = join(dir, 'cursor-agent');
-    writeFileSync(bin, FAKE_CURSOR, { mode: 0o755 });
-    vi.stubEnv('FAKE_CURSOR_DIR', dir);
-    vi.stubEnv('CURSOR_API_KEY', '');
-    vi.stubEnv('CURSOR_AUTH_TOKEN', '');
-    try {
-      const settings = new SettingsStore(openDatabase(':memory:'));
-      settings.update('cursor', { bin });
-      settings.setAgentHome(join(dir, 'homes'));
-      const team = settings.addAccount('cursor', 'Team');
-      const service = new ProviderService(settings);
-      const log = () => (existsSync(join(dir, 'log')) ? readFileSync(join(dir, 'log'), 'utf8').trim().split('\n') : []);
-
-      // Its sign-in link is printed, not opened in a browser here.
-      service.startLogin('cursor');
-      await vi.waitFor(() => expect(service.login('cursor')?.state).toBe('success'));
-      expect(service.login('cursor')?.urls).toEqual(['https://cursor.com/loginDeepControl?challenge=abc']);
-      expect(log()).toEqual(['login browser=1']);
-      expect(() => service.startLogin('cursor', undefined, team)).toThrow(KeyOnlyAccountError);
-
-      const status = await service.status('cursor', true);
-      expect(status).toMatchObject({ installed: true, version: '2026.11.11-043ef28' });
-      expect(status.accounts.map((a) => [a.id, a.auth])).toEqual([
-        ['', { loggedIn: true, account: 'me@example.com' }],
-        [team, { loggedIn: false }], // not the default account's sign-in
-      ]);
-      settings.updateAccount('cursor', team, { apiKey: 'key_team' });
-      service.invalidate('cursor');
-      // Its key signs it in for each run only, which \`status\` cannot see: it is taken as signed in by it.
-      expect((await service.status('cursor', true)).accounts[1]).toMatchObject({
-        auth: { loggedIn: true, method: 'API key' },
-        usingStoredApiKey: true,
-      });
-
-      // A key only in the server's environment: the default account runs on it, and shows so.
-      vi.stubEnv('CURSOR_API_KEY', 'key_from_shell');
-      expect((await service.status('cursor', true)).accounts[0]).toMatchObject({
-        auth: { loggedIn: true, method: 'API key' },
-        usingStoredApiKey: false,
-      });
-      vi.stubEnv('CURSOR_API_KEY', '');
-
-      // Signing the other account out signs nothing out: it kept nothing.
-      await service.logout('cursor', team);
-      expect(log()).toEqual(['login browser=1']);
-      // The default account signs out of Cursor's own sign-in, also when it has a key of its own.
-      settings.updateAccount('cursor', '', { apiKey: 'key_default' });
-      await service.logout('cursor');
-      expect(log()).toEqual(['login browser=1', 'logout store=system key=none']);
-      // In the store the server was started with, when it names one.
-      vi.stubEnv('AGENT_CLI_CREDENTIAL_STORE', 'file');
-      await service.logout('cursor');
-      expect(log().at(-1)).toBe('logout store=file key=none');
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
 });
 
 describe("Antigravity's sign-in", () => {
@@ -447,7 +363,7 @@ describe("Copilot's sign-in", () => {
         service.invalidate('copilot');
 
         // The status asked Copilot itself: a session in a home of its own, never the account's, with no prompt.
-        const asks = starts().filter((l) => l.argv.join(' ') === '--acp');
+        const asks = starts().filter((l) => l.argv.join(' ') === '--acp --disable-client-telemetry');
         expect(asks.length).toBeGreaterThan(0);
         expect(asks.every((l) => l.env.COPILOT_HOME !== home)).toBe(true);
         expect(log().some((l) => l.method === 'session/prompt')).toBe(false);
@@ -457,7 +373,7 @@ describe("Copilot's sign-in", () => {
         const logout = starts()
           .filter((l) => l.env.COPILOT_HOME === home)
           .at(-1)!;
-        expect(logout.argv).toEqual(['--acp']);
+        expect(logout.argv).toEqual(['--acp', '--disable-client-telemetry']);
         expect(log().filter((l) => l.method === 'logout')).toHaveLength(1);
         expect((await service.status('copilot', true)).accounts[0]!.auth.loggedIn).toBe(false);
       } finally {
@@ -694,7 +610,6 @@ esac
       settings.update('codex', { bin: join(root, 'no-such-codex') });
       settings.update('grok', { bin: join(root, 'no-such-grok-models') });
       for (const p of OPEN_PROVIDERS) settings.update(p, { bin: join(root, `no-such-${p}-models`) });
-      settings.update('cursor', { bin: join(root, 'no-such-cursor-models') });
       const work = settings.addAccount('claude', 'Work');
       const team = settings.addAccount('grok', 'Team');
       writeFileSync(
@@ -729,7 +644,6 @@ esac
         ['codex', ''],
         ['grok', ''],
         ['grok', team],
-        ['cursor', ''],
         ['antigravity', ''],
         ['copilot', ''],
         ['muse', ''],
@@ -853,17 +767,16 @@ describe("each account's plan usage", () => {
 
   it("gives an account of a CLI that signs in with its key only no plan without its key, without asking (the CLI would answer for the default account's sign-in)", async () => {
     const { settings, service, ask } = setup();
-    vi.stubEnv('CURSOR_API_KEY', '');
-    vi.stubEnv('CURSOR_AUTH_TOKEN', '');
+    vi.stubEnv('GEMINI_API_KEY', '');
     try {
-      const team = settings.addAccount('cursor', 'Team');
-      expect(await service.usage('cursor', team)).toMatchObject({ account: team, limits: [], none: 'signedOut' });
+      const team = settings.addAccount('antigravity', 'Team');
+      expect(await service.usage('antigravity', team)).toMatchObject({ account: team, limits: [], none: 'signedOut' });
       expect(ask).not.toHaveBeenCalled();
-      settings.updateAccount('cursor', team, { apiKey: 'key_team' });
-      service.invalidate('cursor');
-      await service.usage('cursor', team);
+      settings.updateAccount('antigravity', team, { apiKey: 'AIza_team' });
+      service.invalidate('antigravity');
+      await service.usage('antigravity', team);
       expect(ask).toHaveBeenCalledTimes(1);
-      expect(ask.mock.calls[0]![2].CURSOR_API_KEY).toBe('key_team');
+      expect(ask.mock.calls[0]![2].GEMINI_API_KEY).toBe('AIza_team');
     } finally {
       vi.unstubAllEnvs();
     }

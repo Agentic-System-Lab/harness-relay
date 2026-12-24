@@ -23,6 +23,7 @@ import {
   userAnthropicDir,
   clearRunTmp,
   cliFolder,
+  ollamaFolder,
   CODESPACE_SHARED_DIR,
   codespaceSecretDirs,
   makeCodespaceGhDir,
@@ -430,6 +431,8 @@ describe('what decides how the agents run, as a working directory', () => {
     expect(agentFolderOverlap(join(root, 'data', 'worktrees', 'x'), clis)).toBeUndefined();
     // By default, the data folder's.
     expect(agentFolderOverlap(join(cliFolder(), 'grok'), o)).toBe(cliFolder());
+    expect(ollamaFolder(join(root, 'data'))).toBe(join(root, 'data', 'ollama'));
+    expect(agentFolderOverlap(join(ollamaFolder(), 'runtime'), o)).toBe(ollamaFolder());
     const xdgMuse = { ...o, env: { XDG_CONFIG_HOME: join(root, 'xdg'), XDG_DATA_HOME: join(root, 'xdg-data') } };
     expect(agentFolderOverlap(join(root, 'xdg/muse/skills'), xdgMuse)).toBe(join(root, 'xdg/muse'));
     expect(agentFolderOverlap(join(root, 'xdg-data/muse'), xdgMuse)).toBe(join(root, 'xdg-data/muse'));

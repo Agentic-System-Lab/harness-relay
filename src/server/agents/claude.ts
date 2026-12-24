@@ -18,6 +18,8 @@ import {
 import { endpointRunModel, type EndpointModel } from '../backends';
 import { outputReserve, runLimits } from '../contextWindow';
 import { converse, runProcess, tail } from '../process';
+import { applyAgentTelemetryEnv } from '../telemetry';
+import { extractContentMedia, extractToolMedia } from './media';
 import {
   AgentRunError,
   TURN_TIMEOUT_MS,
@@ -1288,7 +1290,7 @@ export async function claudePlugins(bin: string, env: NodeJS.ProcessEnv, cwd: st
     bin,
     args: ['plugin', 'list', '--json'],
     cwd,
-    env,
+    env: applyAgentTelemetryEnv('claude', { ...env }),
     signal,
     timeoutMs: PROBE_TIMEOUT_MS,
     maxCapture: 4 * 1024 * 1024,
@@ -1360,7 +1362,7 @@ async function askBuiltinAgents(bin: string, env: NodeJS.ProcessEnv): Promise<Cl
     const res = await converse({
       bin,
       cwd: dir,
-      env,
+      env: applyAgentTelemetryEnv('claude', { ...env }),
       timeoutMs: PROBE_TIMEOUT_MS,
       args: [...CLAUDE_PROBE_ARGS, '--setting-sources', '', '--strict-mcp-config', '--settings', JSON.stringify({ disableAllHooks: true })],
       open: (write) => write({ type: 'control_request', request_id: 'relay-builtin', request: { subtype: 'initialize' } }),
@@ -1904,6 +1906,8 @@ export function createClaudeParser(emit: (e: AgentEvent) => void, onControl?: (r
   const streamedMessages = new Set<string>();
   /** Tool calls shown as something else (the to-do list), so their results are not tool rows. */
   const hiddenTools = new Set<string>();
+  /** Tool names by call id, to skip read-only inspection tools when extracting outbound media. */
+  const toolNames = new Map<string, string>();
   /** The calls that start a subagent (`Agent`), whose result is what the subagent reported. */
   const agentCalls = new Set<string>();
   /**
@@ -2034,6 +2038,7 @@ export function createClaudeParser(emit: (e: AgentEvent) => void, onControl?: (r
               hiddenTools.add(block.id);
               emit({ type: 'plan', entries: todos });
             } else {
+              if (typeof block.id === 'string' && typeof block.name === 'string') toolNames.set(block.id, block.name);
               if (CLAUDE_AGENT_TOOLS.has(block.name)) agentCalls.add(block.id);
               // A workflow always runs in the background, and a command asked to.
               if (block.name === 'Workflow' || block.input?.run_in_background === true) background.add(block.id);
@@ -2041,6 +2046,8 @@ export function createClaudeParser(emit: (e: AgentEvent) => void, onControl?: (r
             }
           } else if (parentId) {
             continue;
+          } else if (block.type === 'image' || block.type === 'audio' || block.type === 'video' || block.type === 'resource') {
+            for (const media of extractContentMedia([block])) emit({ type: 'media', ...media });
           } else if (!streamed && block.type === 'thinking' && block.thinking) {
             emit({ type: 'thinking', text: block.thinking });
           } else if (!streamed && block.type === 'text' && block.text) {
@@ -2078,6 +2085,15 @@ export function createClaudeParser(emit: (e: AgentEvent) => void, onControl?: (r
                 ? { error: clip(text, 240) }
                 : { output: tailText(text) };
           emit({ type: 'tool_end', id: block.tool_use_id, ok: !block.is_error, ...extra });
+          if (!block.is_error && !parentId) {
+            for (const media of extractToolMedia({
+              name: toolNames.get(id),
+              content: block.content,
+              rawOutput: ev.tool_use_result,
+            })) {
+              emit({ type: 'media', ...media, toolId: id });
+            }
+          }
         }
         break;
       }
@@ -2485,7 +2501,7 @@ async function runClaudeTurn(
     bin: o.bin,
     args,
     cwd: o.cwd,
-    env: { ...o.env, ...claudeNativeEnv(o.nativeOff), ...claudeFeatureEnv(o.nativeOn, timeoutMs) },
+    env: applyAgentTelemetryEnv('claude', { ...o.env, ...claudeNativeEnv(o.nativeOff), ...claudeFeatureEnv(o.nativeOn, timeoutMs) }),
     keepStdinOpen: true,
     onSpawn: (c) => {
       child = c;

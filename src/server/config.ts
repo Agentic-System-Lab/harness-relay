@@ -24,7 +24,7 @@ export interface ServerConfig extends ServerLimits {
   previewDomain?: string;
   /** The folder the voice models are in (`<base>/<file>`); undefined = Hugging Face, pinned to one commit. */
   voiceModelBaseUrl?: string;
-  /** The folder the voice engine's archives are in (`<base>/<asset>`); undefined = whisper.cpp's release on GitHub. */
+  /** The folder the voice engine's archives are in (`<base>/<asset>`); undefined = whisper.cpp's release on GitHub (or `whisper-<tag>` for macOS prebuilt builds). */
   voiceEngineBaseUrl?: string;
   /** Where voice input keeps its models and engine; undefined = `voice` in the data folder. */
   voiceDir?: string;
@@ -84,6 +84,12 @@ export interface ServerConfig extends ServerLimits {
    */
   focusReading: boolean;
   /**
+   * Whether member cartoon character avatars with role-matched outfits and clickable profile dialogs are on
+   * (`SettingsStore.memberAvatars`), until it is changed in Settings → Members → Available members: on unless
+   * `RELAY_MEMBER_AVATARS=off`.
+   */
+  memberAvatars: boolean;
+  /**
    * Whether long-term memory is on (`LongTermMemory.config`), until it is changed in Settings → Members → Lead
    * member: on unless `RELAY_LONG_TERM_MEMORY=off`.
    */
@@ -95,12 +101,12 @@ export interface ServerConfig extends ServerLimits {
   suggestions: boolean;
   /**
    * Whether members may start background jobs (`SettingsStore.jobsOn()`, `src/server/jobs.ts`), until it is
-   * changed in Settings → Advanced → Tool library: on unless `RELAY_BACKGROUND_JOBS=off`.
+   * changed in Settings → Tools → Tool library: on unless `RELAY_BACKGROUND_JOBS=off`.
    */
   backgroundJobs: boolean;
   /**
    * Whether members may return interactive native UI cards and sandboxed canvases (`SettingsStore.generativeUiOn()`,
-   * `src/shared/ui.ts`), until it is changed in Settings → Advanced → Tool library: on unless `RELAY_GENERATIVE_UI=off`.
+   * `src/shared/ui.ts`), until it is changed in Settings → Tools → Tool library: on unless `RELAY_GENERATIVE_UI=off`.
    */
   generativeUi: boolean;
   /**
@@ -125,6 +131,12 @@ export interface ServerConfig extends ServerLimits {
    * headless, so that a test runs them without a display. false = where this computer can show one, for real.
    */
   headlessWindows: boolean;
+  /**
+   * Whether telemetry for supported coding-agent CLIs and third-party tools is left enabled
+   * (`RELAY_TELEMETRY=on`). Off by default (`false`): Harness Relay disables telemetry across
+   * coding agents and third-party libraries/tools unless explicitly opted in (`src/server/telemetry.ts`).
+   */
+  telemetry: boolean;
 }
 
 /**
@@ -151,6 +163,8 @@ const RANGES = {
   RELAY_EVENT_RETRIES: [SERVER_LIMIT_SPECS.eventRetries.min, SERVER_LIMIT_SPECS.eventRetries.max],
   RELAY_EVENT_RETRY_MIN: [SERVER_LIMIT_SPECS.eventRetryMinutes.min, SERVER_LIMIT_SPECS.eventRetryMinutes.max],
   RELAY_PAUSE_REMINDER_HOURS: [SERVER_LIMIT_SPECS.pauseReminderHours.min, SERVER_LIMIT_SPECS.pauseReminderHours.max],
+  RELAY_AUTONOMOUS_BUDGET_USD: [SERVER_LIMIT_SPECS.autonomousBudgetUsd.min, SERVER_LIMIT_SPECS.autonomousBudgetUsd.max],
+  RELAY_AUTONOMOUS_BUDGET_TOKENS: [SERVER_LIMIT_SPECS.autonomousBudgetTokens.min, SERVER_LIMIT_SPECS.autonomousBudgetTokens.max],
 } as const;
 
 /** Parses a whole-number environment variable within `[min, max]`; returns undefined when unset, NaN when invalid. */
@@ -289,6 +303,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
   const onUnlessOff = (name: string): boolean => (env[name]?.trim() ? onOff(name) : true);
   const chatTitles = onUnlessOff('RELAY_CHAT_TITLES');
   const focusReading = onUnlessOff('RELAY_FOCUS_READING');
+  const memberAvatars = onUnlessOff('RELAY_MEMBER_AVATARS');
   const longTermMemory = onUnlessOff('RELAY_LONG_TERM_MEMORY');
   const suggestions = onUnlessOff('RELAY_SUGGESTIONS');
   const backgroundJobs = onUnlessOff('RELAY_BACKGROUND_JOBS');
@@ -369,6 +384,8 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     eventRetries: whole('RELAY_EVENT_RETRIES', DEFAULT_LIMITS.eventRetries),
     eventRetryMinutes: whole('RELAY_EVENT_RETRY_MIN', DEFAULT_LIMITS.eventRetryMinutes),
     pauseReminderHours: whole('RELAY_PAUSE_REMINDER_HOURS', DEFAULT_LIMITS.pauseReminderHours),
+    autonomousBudgetUsd: whole('RELAY_AUTONOMOUS_BUDGET_USD', DEFAULT_LIMITS.autonomousBudgetUsd),
+    autonomousBudgetTokens: whole('RELAY_AUTONOMOUS_BUDGET_TOKENS', DEFAULT_LIMITS.autonomousBudgetTokens),
     voiceModelBaseUrl: base('RELAY_VOICE_MODEL_BASE_URL'),
     voiceEngineBaseUrl: base('RELAY_VOICE_ENGINE_BASE_URL'),
     voiceDir,
@@ -382,6 +399,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     runCode: runCode || Boolean(rlmModel),
     chatTitles,
     focusReading,
+    memberAvatars,
     longTermMemory,
     suggestions,
     backgroundJobs,
@@ -391,6 +409,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): { config: Serv
     neonApiUrl: local('RELAY_NEON_API_URL'),
     publishGitDir: folder('RELAY_PUBLISH_GIT_DIR'),
     headlessWindows: onOff('RELAY_HEADLESS_WINDOWS'),
+    telemetry: onOff('RELAY_TELEMETRY'),
   };
   return { config, problems };
 }
@@ -415,6 +434,8 @@ export function limitsOf(c: ServerLimits): ServerLimits {
     eventRetries: c.eventRetries,
     eventRetryMinutes: c.eventRetryMinutes,
     pauseReminderHours: c.pauseReminderHours,
+    autonomousBudgetUsd: c.autonomousBudgetUsd,
+    autonomousBudgetTokens: c.autonomousBudgetTokens,
   };
 }
 

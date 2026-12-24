@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { FOLDER_MIME_TYPE, TASK_LIMITS, type VoiceStatus } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
 import { expect, test } from '../fixtures';
-import { chooseToCreate, newProjectPage } from '../support/app';
+import { chooseToCreate, expectLinkAffordance, newProjectPage } from '../support/app';
 import { availableDraftApps } from '../support/draft-apps';
 import { syntheticMicrophone } from '../support/voice';
 
@@ -17,6 +17,7 @@ test('a project goal keeps selected apps and attachments and accepts dictation',
   const guide = dialog.getByRole('link', { name: en.taskGroup.goalExamplesLink });
   await expect(guide).toHaveAttribute('href', /\/docs\/projects\/#goal-examples$/);
   await expect(guide).toHaveAttribute('target', '_blank');
+  await expectLinkAffordance(guide, '.task-link-text');
   // File permission, soft budget limit, start mode and review live under More settings, below Project folder.
   const more = dialog.locator('details.chat-options.more-settings');
   await expect(more).not.toHaveAttribute('open', '');
@@ -130,6 +131,7 @@ test('a project goal keeps selected apps and attachments and accepts dictation',
   const adjust = page.getByRole('dialog', { name: en.taskGroup.settings.open });
   const editGuide = adjust.getByRole('link', { name: en.taskGroup.goalExamplesLink });
   await expect(editGuide).toHaveAttribute('href', /\/docs\/projects\/#goal-examples$/);
+  await expectLinkAffordance(editGuide, '.task-link-text');
   await adjust.getByRole('button', { name: en.common.cancel }).click();
   await expect(adjust).toHaveCount(0);
   await page.reload();

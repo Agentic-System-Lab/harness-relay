@@ -51,7 +51,7 @@ const TEXT_READ = 4000;
  * a card drawn again is a new address, which previews fetch anew. scripts/social-cards.ts writes them here
  * as it writes them into the pages (test/share-link.test.ts checks they are the cards' own).
  */
-export const SITE_CARD_VERSIONS: Record<Lang, string> = { en: 'c489e6c624', 'zh-TW': '958f0c0958' };
+export const SITE_CARD_VERSIONS: Record<Lang, string> = { en: '7636bce607', 'zh-TW': 'a9b8ad2eaa' };
 
 /** The start of a card's data URL (SHARE_CARD_PREFIX in src/web/share.ts). */
 const CARD_PREFIX = 'data:image/png;base64,';

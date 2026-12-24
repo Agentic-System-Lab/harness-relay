@@ -116,6 +116,7 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '.github/workflows/cli-versions.yml',
     '.github/workflows/contributors.yml',
     '.github/workflows/security-watch.yml',
+    '.github/workflows/whisper-macos.yml',
     '.github/dependabot.yml',
   ],
   // The packaged app is the server and the UI (src/), the app itself (desktop/), the installers'
@@ -180,9 +181,10 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     // The releases' notes backfilled once (the desktop app imports release.ts and release-notes.ts only).
     'scripts/release-notes-backfill.ts',
     'scripts/release-notes-backfill.json',
-    // The security watch, and Dependabot's settings.
+    // The security watch, macOS whisper builder, and Dependabot's settings.
     'scripts/security-watch.ts',
     '.github/workflows/security-watch.yml',
+    '.github/workflows/whisper-macos.yml',
     '.github/dependabot.yml',
   ],
   // The end-to-end tests are the server and the UI (src/), the specs and the fake CLIs (e2e/), the
@@ -237,6 +239,7 @@ export const IGNORES: Record<Scope, readonly string[]> = {
     '.github/workflows/cli-versions.yml',
     '.github/workflows/contributors.yml',
     '.github/workflows/security-watch.yml',
+    '.github/workflows/whisper-macos.yml',
     '.github/dependabot.yml',
   ],
 };

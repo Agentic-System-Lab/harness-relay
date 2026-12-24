@@ -98,19 +98,43 @@ describe('the notification inbox in the page', () => {
     expect(inboxLine({ kind: 'handback' }, zhTW.notifications)).toBe('團隊到了上限，交還給你');
     expect(inboxLine({ kind: 'adjustments' }, en.notifications)).toBe('The lead member suggested task adjustments');
     expect(inboxLine({ kind: 'adjustments' }, zhTW.notifications)).toBe('首席成員建議調整任務');
+    expect(inboxLine({ kind: 'brief' }, en.notifications)).toBe('Goal & brief are ready to review and save');
+    expect(inboxLine({ kind: 'brief' }, zhTW.notifications)).toBe('目標與規格已整理完成，等你檢視並儲存');
+    expect(inboxLine({ kind: 'briefError' }, en.notifications)).toBe('Couldn’t summarize the goal & brief');
+    expect(inboxLine({ kind: 'briefError' }, zhTW.notifications)).toBe('沒能自動整理目標與規格');
   });
 
   it('marks what needs the user apart from errors and replies done', () => {
-    expect(['approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments'].map((k) => inboxTone(k as InboxItem['kind']))).toEqual([
-      'needs',
-      'needs',
-      'needs',
-      'needs',
-      'needs',
-      'needs',
-    ]);
+    expect(
+      ['approval', 'confirm', 'answer', 'blocked', 'handback', 'adjustments', 'brief'].map((k) => inboxTone(k as InboxItem['kind'])),
+    ).toEqual(['needs', 'needs', 'needs', 'needs', 'needs', 'needs', 'needs']);
     expect(inboxTone('error')).toBe('error');
+    expect(inboxTone('briefError')).toBe('error');
     expect(inboxTone('done')).toBe('done');
+  });
+
+  it('links brief synthesis notifications directly to the discovery chat brief dialog and tracks summary diffs', () => {
+    expect(inboxHref({ conversationId: 'c-disc', kind: 'brief' })).toBe('#/c/c-disc/brief');
+    expect(inboxHref({ conversationId: 'c-disc', groupId: 'g-1', kind: 'brief' })).toBe('#/c/c-disc/brief');
+    expect(inboxHref({ conversationId: 'c-disc', kind: 'briefError' })).toBe('#/c/c-disc/brief');
+    expect(
+      sameSummary(
+        { unread: 1, unreadIn: ['c1'], projectBriefs: [{ id: 'b1', conversationId: 'c1', groupId: 'g1', title: 'P', kind: 'brief' }] },
+        { unread: 1, unreadIn: ['c1'], projectBriefs: [{ id: 'b1', conversationId: 'c1', groupId: 'g1', title: 'P', kind: 'brief' }] },
+      ),
+    ).toBe(true);
+    expect(
+      sameSummary(
+        { unread: 1, unreadIn: ['c1'], projectBriefs: [{ id: 'b1', conversationId: 'c1', groupId: 'g1', title: 'P', kind: 'brief' }] },
+        { unread: 1, unreadIn: ['c1'], projectBriefs: [{ id: 'b2', conversationId: 'c1', groupId: 'g1', title: 'P', kind: 'briefError' }] },
+      ),
+    ).toBe(false);
+    expect(
+      sameSummary(
+        { unread: 0, unreadIn: [], briefSynthesizing: [{ version: 'v1', conversationId: 'c1', groupId: 'g1', title: 'P' }] },
+        { unread: 0, unreadIn: [], briefSynthesizing: [{ version: 'v2', conversationId: 'c1', groupId: 'g1', title: 'P' }] },
+      ),
+    ).toBe(false);
   });
 
   it('shows notifications read before the server answers', () => {

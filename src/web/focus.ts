@@ -2,7 +2,7 @@ import { LEAD_SKILL_AGENT_ID, pendingPlan, type ChatMessage, type ReviewHighligh
 import { askingReplies } from '../shared/ask';
 import { checksHold } from '../shared/checks';
 import { stepsOfMessage } from '../shared/steps';
-import { segments, waitingDecisions, type Segment } from './chat';
+import { approvalNeedsAttention, segments, waitingDecisions, type Segment } from './chat';
 import { clip, plainLine } from './plainText';
 import { checksElementId, planElementId, replyElementId, reviewElementId } from './review';
 
@@ -79,29 +79,30 @@ const ACT_KINDS: ReadonlySet<Segment['kind']> = new Set([
 /** What a reply shows for itself, worth knowing: notes of Harness Relay's, its memory, its project's messages, jobs, canvases. */
 const KNOW_KINDS: ReadonlySet<Segment['kind']> = new Set(['progress', 'memory', 'task', 'notice', 'job', 'html-widget']);
 
-/** Which layer a segment of a reply is in: `answer` says it is the reply's answer (`answerIndex`). */
-export function segmentLayer(kind: Segment['kind'], answer: boolean): FocusLayer {
+/** Which layer a segment of a reply is in: `answer` says it is the reply's answer (`answerIndex`), `notable` marks resolved approvals that include a denial, withdrawal or expiry. */
+export function segmentLayer(kind: Segment['kind'], answer: boolean, notable = false): FocusLayer {
   if (ACT_KINDS.has(kind)) return 'act';
   if (KNOW_KINDS.has(kind)) return 'know';
+  if (kind === 'approvals') return notable ? 'know' : 'detail';
   if (kind === 'text') return answer ? 'know' : 'detail';
   return 'detail'; // activity, todo
 }
 
 /**
- * The reply's answer among its segments: its first text after its last tool calls (or to-do list), what
- * a CLI writes once its work is done; when no text follows them, its last text. -1: it has none. Text
- * before that is what the member said on the way (`detail`).
+ * The reply's answer among its segments: its first text after its last tool calls, resolved approvals
+ * or to-do list, what a CLI writes once its work is done; when no text follows them, its last text.
+ * -1: it has none. Text before that is what the member said on the way (`detail`).
  */
 export function answerIndex(segs: readonly Pick<Segment, 'kind'>[]): number {
-  const work = segs.findLastIndex((s) => s.kind === 'activity' || s.kind === 'todo');
+  const work = segs.findLastIndex((s) => s.kind === 'activity' || s.kind === 'todo' || s.kind === 'approvals');
   const after = segs.findIndex((s, i) => i > work && s.kind === 'text');
   return after >= 0 ? after : segs.findLastIndex((s) => s.kind === 'text');
 }
 
 /** Each segment's layer, in order. */
-export function segmentLayers(segs: readonly Pick<Segment, 'kind'>[]): FocusLayer[] {
+export function segmentLayers(segs: readonly Segment[], live = false): FocusLayer[] {
   const answer = answerIndex(segs);
-  return segs.map((s, i) => segmentLayer(s.kind, i === answer));
+  return segs.map((s, i) => segmentLayer(s.kind, i === answer, s.kind === 'approvals' && approvalNeedsAttention(s.parts, live)));
 }
 
 /** Only `detail` folds away: a folded reply still shows its answer's opening and every card (bend/focus.bend). */
@@ -255,8 +256,8 @@ export function needsYou(o: { messages: ChatMessage[]; pause?: Pick<RunPause, 'a
 export const DIGEST_LINE_CHARS = 140;
 
 /** A reply's answer as Markdown (`answerIndex`), or '' when it has none. */
-export function answerText(m: Pick<ChatMessage, 'parts'>): string {
-  const segs = segments(m.parts);
+export function answerText(m: Pick<ChatMessage, 'parts'> & { status?: ChatMessage['status'] }): string {
+  const segs = segments(m.parts, m.status === 'streaming');
   const i = answerIndex(segs);
   const s = i >= 0 ? segs[i] : undefined;
   return s?.kind === 'text' ? s.text : '';

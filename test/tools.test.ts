@@ -428,7 +428,6 @@ describe('ToolLibrary', () => {
       claude: '',
       codex: '',
       grok: '',
-      cursor: '',
       antigravity: '',
       copilot: '',
       muse: '',

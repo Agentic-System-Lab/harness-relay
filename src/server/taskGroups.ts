@@ -14,10 +14,12 @@ import {
   type TaskMessageHandoff,
   type TaskMessageRefusal,
   type TaskPartAction,
+  type TaskStallReason,
   type TaskUndone,
   type TaskReview,
 } from '../shared/types';
 import { findThread, isUndone, messageTarget, threadKey, toNobody, type TaskOp } from '../shared/task';
+import { closesLoop } from '../shared/taskDepends';
 import { HttpError } from './errors';
 import { isApprovedTaskNote, t } from './i18n';
 import { TASK_LEFT, taskContext, taskMessagesSection } from './prompt';
@@ -108,6 +110,26 @@ export function wakePermissionCeiling(
   return { allowed: !permissionAbove(receiver, lowestSender), lowestSender };
 }
 
+/**
+ * What `expect-reply="yes"` on a `<task-message>` does (`expect_reply_outcome` in `bend/projects.bend`):
+ * ignored unless addressed to a specific other thread (`toNamedThread`); if recording the wait edge would close a
+ * cycle in the open wait-for graph (`closesWaitLoop`), the message is delivered without opening a cyclic wait edge
+ * and marked `replyCycle` so waking the recipient hands it back to the user (`task-reply-cycle`).
+ */
+export function expectReplyOutcome(toNamedThread: boolean, closesWaitLoop: boolean): 'ignored' | 'cycle' | 'open' {
+  if (!toNamedThread) return 'ignored';
+  return closesWaitLoop ? 'cycle' : 'open';
+}
+
+/**
+ * Whether a cross-thread wake is blocked by a reply-wait cycle (`wake_reply_cycle_hands_back` in `bend/projects.bend`):
+ * an agent-originated wake (`!byUser`) is handed back whenever any unread named message carries `replyCycle`, and a
+ * newer agent `replyCycle` message sent after an unreceipted user board message cannot piggyback on `byUser`.
+ */
+export function wakeReplyCycleBlocked(byUser: boolean, hasReplyCycle: boolean, hasNewerAgentReplyCycle: boolean): boolean {
+  return byUser ? hasNewerAgentReplyCycle : hasReplyCycle;
+}
+
 /** Whether a string is a valid `Permission` (`read-only | edit | full`). */
 export function isPermission(v: unknown): v is Permission {
   return typeof v === 'string' && (PERMISSION_ORDER as readonly string[]).includes(v);
@@ -116,21 +138,31 @@ export function isPermission(v: unknown): v is Permission {
 /**
  * Whether a task's project message is held until the user approves its sender's work (`TaskMessage.held`): in a
  * project whose tasks the user reviews (`TaskReview` `manual`), every message to another task or to every task;
- * never one to the user, which is theirs already (`holds_task_message` in `bend/projects.bend`).
+ * never one to the user, which is theirs already, and never one from a discovery (requirements clarification) chat,
+ * which never enters task-review (`holds_task_message` / `task_holds_message` in `bend/projects.bend`).
  */
-export function holdsTaskMessage(review: TaskReview | undefined, toUser: boolean): boolean {
-  return review === 'manual' && !toUser;
+export function holdsTaskMessage(review: TaskReview | undefined, toUser: boolean, discovery = false): boolean {
+  return !discovery && review === 'manual' && !toUser;
 }
 
 /**
  * What a project task's run ending does (`Orchestrator.taskRunEnded()`), once nothing else started after it and the run
- * was not stopped: nothing while it is not settled or is handed back already; else, where the user reviews the tasks,
- * a hand-back for their review (`task-review`); otherwise the tasks that wait for it may start (`run_end_step` in
- * `bend/projects.bend`).
+ * was not stopped: nothing for a discovery (requirements clarification) chat, while it is not settled, or when it is
+ * handed back already; else, where the user reviews the tasks, a hand-back for their review (`task-review`); in auto
+ * mode, if the task works in the project folder with unshared worktree changes and downstream held tasks wait on it,
+ * a hand-back (`task-unshared`) so downstream tasks do not start on stale files; otherwise the tasks that wait for it
+ * may start (`run_end_step` / `task_run_end_step` / `task_run_end_step_unshared` in `bend/projects.bend`).
  */
-export function runEndStep(review: TaskReview | undefined, settled: boolean, handedBack: boolean): 'none' | 'review' | 'release' {
-  if (!settled || handedBack) return 'none';
-  return review === 'manual' ? 'review' : 'release';
+export function runEndStep(
+  review: TaskReview | undefined,
+  settled: boolean,
+  handedBack: boolean,
+  discovery = false,
+  unsharedBlocksAuto = false,
+): 'none' | 'review' | 'release' | 'unshared' {
+  if (discovery || !settled || handedBack) return 'none';
+  if (review === 'manual') return 'review';
+  return unsharedBlocksAuto ? 'unshared' : 'release';
 }
 
 /**
@@ -142,11 +174,62 @@ export function taskDone(settled: boolean, handedBack: boolean): boolean {
 }
 
 /**
- * Whether a lead-planned chat's first message goes out (`Orchestrator.openPlannedChat()`, `releaseOpenings()`): when no
- * task it depends on is unfinished, or the user starts it now (`opening_starts` in `bend/projects.bend`).
+ * Whether a lead-planned (or user-deferred) chat's first message goes out (`Orchestrator.openPlannedChat()`,
+ * `releaseOpenings()`): when no task it depends on is unfinished, or the user starts it now (`opening_starts` in
+ * `bend/projects.bend`).
  */
 export function openingGoes(waitsForDepends: boolean, byUser: boolean): boolean {
   return byUser || !waitsForDepends;
+}
+
+/**
+ * Whether a held opening attempts delivery during automatic `releaseOpenings()` (`opening_auto_starts` in
+ * `bend/projects.bend`): user-initiated starts always proceed; automatic releases proceed only when all dependencies
+ * are finished and either there is no recorded failure or `retryFailed` is explicitly requested (e.g. on server startup).
+ */
+export function openingAutoGoes(waitsForDepends: boolean, hasFailedError: boolean, retryFailed: boolean, byUser: boolean): boolean {
+  if (byUser) return true;
+  if (waitsForDepends) return false;
+  return retryFailed || !hasFailedError;
+}
+
+/**
+ * Whether a silent or stopped background job ending must re-check `taskRunEnded()` (`job_end_checks_task` in
+ * `bend/projects.bend`): only when no team run is active, no other background jobs remain running for this chat,
+ * and the job end did not itself wake the team.
+ */
+export function jobEndChecksTask(replying: boolean, remainingJobs: number, woke: boolean): boolean {
+  return !replying && remainingJobs === 0 && !woke;
+}
+
+/**
+ * Why an idle task is stalling downstream held tasks or unanswered `expect-reply` senders
+ * (`task_stalled_blocker` / `task_stalled_with_replies` in `bend/projects.bend`), or undefined when nobody waits
+ * on it, it is actively running/queued, it already surfaces via a user decision/hand-back, or it is itself held
+ * waiting upstream.
+ */
+export function taskStallReason(o: {
+  hasDependents: boolean;
+  hasAwaitingReplies?: boolean;
+  held: boolean;
+  running: boolean;
+  queued: boolean;
+  needsUser: boolean;
+  handedBack: boolean;
+  runningJobs: number;
+  lastReplyStatus?: 'streaming' | 'done' | 'error' | 'aborted';
+  stoppedLast: boolean;
+  heldByStop: boolean;
+  hasAnyAgentReply: boolean;
+}): TaskStallReason | undefined {
+  const awaiting = Boolean(o.hasAwaitingReplies);
+  if ((!o.hasDependents && !awaiting) || o.held || o.running || o.queued || o.needsUser || o.handedBack || o.runningJobs > 0)
+    return undefined;
+  if (o.lastReplyStatus === 'error') return 'error';
+  if (o.lastReplyStatus === 'aborted' || o.stoppedLast || o.heldByStop) return 'stopped';
+  if (!o.hasAnyAgentReply) return 'not-started';
+  if (awaiting) return 'awaiting-reply';
+  return undefined;
 }
 
 /** Whether moving a conversation to `to` (`null`: "Other") takes it into or out of a task group. */
@@ -380,6 +463,7 @@ export function applyTaskOps(
   known: readonly string[] = [],
   messageId?: string,
   finished = true,
+  provenance?: { permission?: Permission; unattended?: string; refuseApprovals?: boolean },
 ): { groupId: string; name: string; actions: TaskPartAction[] } | undefined {
   const group = store.taskGroupOf(conv.id);
   if (!group) return undefined;
@@ -397,7 +481,8 @@ export function applyTaskOps(
   const threads = store.taskThreads(group.id);
   const self = threads.find((th) => th.id === conv.id) ?? { id: conv.id, title: conv.title };
   // In a project whose tasks the user reviews, what a task tells the other tasks waits for the user to approve its work.
-  const held = holdsTaskMessage(group.task.review, false) ? { held: true as const } : {};
+  // Discovery chats never enter task-review, so their messages are never held indefinitely.
+  const held = holdsTaskMessage(group.task.review, false, conv.taskRole === 'discovery') ? { held: true as const } : {};
   // One block applied: what its line says. Each write is whole on its own (`Store`).
   const apply = (op: Exclude<TaskOp, { kind: 'share' } | { kind: 'stray' }>): TaskPartAction => {
     if (op.kind === 'message') {
@@ -466,20 +551,42 @@ export function applyTaskOps(
       }
       // Held until the user approves this task's work, where they review the tasks; never one to the user.
       const hold = target === 'user' ? {} : held;
+      const replyMode = op.expectReply
+        ? expectReplyOutcome(
+            Boolean(to && target === 'thread'),
+            Boolean(to && closesLoop(store.openReplyWaitGraph(group.id, true), conv.id, to.id)),
+          )
+        : 'ignored';
+      const expectReply = replyMode === 'open' ? { expectReply: true as const } : {};
+      const replyCycle = replyMode === 'cycle' ? { replyCycle: true as const } : {};
       store.addTaskMessage(
         group.id,
         {
           from: { threadId: conv.id, title: self.title, name: agent.name },
-          fromPermission: effectiveMemberPermission(conv.settings.permission, agent.permission),
+          fromPermission: provenance?.permission ?? effectiveMemberPermission(conv.settings.permission, agent.permission),
+          ...(provenance?.unattended ? { fromUnattended: provenance.unattended } : {}),
+          ...(provenance?.refuseApprovals ? { fromRefuseApprovals: true } : {}),
           ...(to ? { to: { threadId: to.id, title: to.title } } : {}),
           ...(target === 'user' ? { toUser: true as const } : {}),
           text,
           ...(handoff ? { handoff } : {}),
+          ...expectReply,
+          ...replyCycle,
           ...hold,
         },
         now,
       );
-      return { kind: 'message', ...recipient, text, ...(handoff ? { handoff } : {}), status: 'sent', ...hidden, ...hold };
+      return {
+        kind: 'message',
+        ...recipient,
+        text,
+        ...(handoff ? { handoff } : {}),
+        status: 'sent',
+        ...hidden,
+        ...hold,
+        ...expectReply,
+        ...replyCycle,
+      };
     }
     if (op.kind === 'purpose') {
       const blanked = blank(op.text);
@@ -680,6 +787,8 @@ export interface TaskNow {
   keys: string[];
   /** The newest message given: the thread's agents took the task's messages up to it, once the turn ends well. */
   readSeq?: number;
+  /** Active sender threads whose delivered messages in this turn requested a reply (`expect-reply="yes"`) and remain unanswered. */
+  expectingReplies?: { threadId: string; title: string }[];
 }
 
 /**
@@ -726,9 +835,33 @@ export function taskNow(
   const fresh = !seen.has(key);
   if (!fresh && !messages.length) return undefined;
   const readSeq = messages.length ? messages[messages.length - 1]!.seq : after;
+  const openSenders = store.openReplyExpectationsFor(group.id).get(conv.id) ?? [];
+  const expectingSeen = new Set<string>();
+  const expectingReplies: { threadId: string; title: string }[] = [];
+  if (messages.length && openSenders.length) {
+    // Include senders whose `expect-reply` arrived in this turn first, then any still-open earlier senders
+    // (e.g. Alpha waiting on Beta after Gamma answered Beta's delegated request).
+    for (const m of messages) {
+      if (!m.expectReply || !m.from || m.to?.threadId !== conv.id) continue;
+      const id = m.from.threadId;
+      if (!openSenders.includes(id) || expectingSeen.has(id)) continue;
+      const live = threads.find((th) => th.id === id);
+      if (!live) continue;
+      expectingSeen.add(id);
+      expectingReplies.push({ threadId: id, title: live.title });
+    }
+    for (const id of openSenders) {
+      if (expectingSeen.has(id)) continue;
+      const live = threads.find((th) => th.id === id);
+      if (!live) continue;
+      expectingSeen.add(id);
+      expectingReplies.push({ threadId: id, title: live.title });
+    }
+  }
   return {
     ...(fresh ? { task: context } : {}),
     ...(messages.length ? { taskMessages: taskMessagesSection(messages, total - messages.length), readSeq } : {}),
+    ...(expectingReplies.length ? { expectingReplies } : {}),
     keys: [key, `${readPrefix}${readSeq}`],
   };
 }

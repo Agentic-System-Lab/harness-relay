@@ -1,6 +1,6 @@
 {
   "provider": "muse",
-  "version": "1.4.28",
+  "version": "1.5.1",
   "shapes": {
     "probe": {
       "kinds": {},
@@ -92,6 +92,7 @@
           "provider:string",
           "skills[].description:string",
           "skills[].enabled:boolean",
+          "skills[].name=3d-asset-generation",
           "skills[].name=blender",
           "skills[].name=browser-app-delivery",
           "skills[].name=browser-game",
@@ -100,6 +101,7 @@
           "skills[].name=doctor",
           "skills[].name=durable-test-collateral",
           "skills[].name=game-3d-visuals",
+          "skills[].name=gamedev",
           "skills[].name=git",
           "skills[].name=greenfield-project-scaffolding",
           "skills[].name=grill",
@@ -107,8 +109,6 @@
           "skills[].name=manage-settings",
           "skills[].name=migrate",
           "skills[].name=plan",
-          "skills[].name=plugin:meta-3d-generation:3d-asset-generation",
-          "skills[].name=plugin:threejs:threejs",
           "skills[].name=python-env",
           "skills[].name=read-session",
           "skills[].name=requirements-clarification",
@@ -116,6 +116,7 @@
           "skills[].name=resume-codex",
           "skills[].name=table-fit",
           "skills[].name=taste",
+          "skills[].name=threejs",
           "skills[].name=visual-coding",
           "skills[].name=web3d",
           "skills[].name=workflow-authoring",

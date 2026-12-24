@@ -469,10 +469,6 @@ h4.flow-title {
   white-space: normal;
 }
 
-.template-library .flow-draft {
-  margin-top: 12px;
-}
-
 /* The checks' summary: a rule a line. */
 .check-summary {
   margin: 0;

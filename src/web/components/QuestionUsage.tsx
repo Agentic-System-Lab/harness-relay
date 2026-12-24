@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { PROVIDER_LABEL, type ChatMessage, type DecisionUsage, type ReportedUsage } from '../../shared/types';
+import { providerLabel, type ChatMessage, type DecisionUsage, type ReportedUsage } from '../../shared/types';
 import { useI18n } from '../i18n';
 import { formatDecisionPercent, reportedSubtotal, usageRows, type UsageRow } from '../questionUsage';
 
@@ -38,7 +38,7 @@ export function QuestionUsage({ messages }: { messages: ChatMessage[] }) {
   const stage = (row: UsageRow): ReactNode => {
     if (row.kind === 'decision') return decisionStage(row);
     if (row.kind === 'member') return `@${row.name}${row.round ? ` · ${t.message.round(row.round)}` : ''}`;
-    if (row.kind === 'modelCheck') return `${labels.modelCheck} · ${PROVIDER_LABEL[row.provider]}${row.model ? ` / ${row.model}` : ''}`;
+    if (row.kind === 'modelCheck') return `${labels.modelCheck} · ${providerLabel(row.provider)}${row.model ? ` / ${row.model}` : ''}`;
     return labels[row.kind];
   };
   const number = (value: number | undefined, key: keyof ReportedUsage, emptyLabel = labels.unknown) => {

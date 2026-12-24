@@ -7,7 +7,7 @@
 #   docker compose -f compose.yaml -f compose.computer.yaml up -d
 #
 # or put COMPOSE_FILE=compose.yaml:compose.computer.yaml in `.env`, so that plain `docker compose` takes
-# both. Harness Relay still needs Cua's program: install it in Settings → Apps → Computer (Cua), or use
+# both. Harness Relay still needs Cua's program: install it in Settings → Tools → Computer (Cua), or use
 # the offline image, which comes with it (docs/docker.md, "The offline image").
 #
 # Settings for it, in `.env` too:

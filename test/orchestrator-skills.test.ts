@@ -52,7 +52,7 @@ function probe(over: Partial<NativeProbe> = {}): NativeProbe {
 const contextAsked: unknown[][] = [];
 
 /** An orchestrator whose planner also says what the fake CLI loads by itself (`PlannerSource.native`). */
-function withNative(answer: () => NativeProbe = () => probe(), available: ('claude' | 'codex' | 'cursor')[] = ['claude']) {
+function withNative(answer: () => NativeProbe = () => probe(), available: ('claude' | 'codex' | 'antigravity')[] = ['claude']) {
   contextAsked.length = 0;
   setOrchestrator(
     new Orchestrator(store, new Hub(), settings, {
@@ -271,13 +271,13 @@ describe('skills picked with /', () => {
   });
 
   it('in a chat with no team yet, lists the built-in doctor only on the lead CLI, and runs it on the configured lead without creating a team', async () => {
-    withNative(() => probe(), ['claude', 'codex', 'cursor']);
+    withNative(() => probe(), ['claude', 'codex', 'antigravity']);
     const conv = conversation({ mode: 'roundtable', rounds: 1, permission: 'read-only', autoTeam: true });
     conv.agents = [];
     store.saveMeta(conv);
     const menu = await orchestrator.skillMenu(conv.id);
-    // Lead CLI (claude) is first and gets the built-in doctor; non-lead CLIs (codex, cursor) do not.
-    expect(menu.groups.map((g) => g.provider)).toEqual(['claude', 'codex', 'cursor']);
+    // Lead CLI (claude) is first and gets the built-in doctor; non-lead CLIs (codex, antigravity) do not.
+    expect(menu.groups.map((g) => g.provider)).toEqual(['claude', 'codex', 'antigravity']);
     expect(menu.groups[0]).toMatchObject({
       provider: 'claude',
       name: 'Claude Code',
@@ -288,7 +288,7 @@ describe('skills picked with /', () => {
     expect(menu.groups[0]!.agentId).toBeUndefined();
     // Which CLIs the lead agent could choose: the planner asked without a folder, so no CLI is asked what it loads.
     expect(contextAsked.length).toBeGreaterThan(0);
-    expect(contextAsked.every((args) => args.length === 0)).toBe(true);
+    expect(contextAsked.every((args) => args[0] === undefined)).toBe(true);
     // Built-in skill for a non-lead CLI is refused.
     await expect(
       orchestrator.send(conv.id, `/${DOCTOR_SKILL}`, undefined, false, undefined, {
@@ -305,7 +305,7 @@ describe('skills picked with /', () => {
     expect(agentMessages(conv)).toHaveLength(1);
     expect(agentMessages(conv)[0]!.author).toEqual({ kind: 'agent', agentId: LEAD_SKILL_AGENT_ID });
     expect(calls.at(-1)!.prompt).toContain('<doctor_report>');
-    expect(contextAsked.every((args) => args.length === 0)).toBe(true);
+    expect(contextAsked.every((args) => args[0] === undefined)).toBe(true);
   });
 
   it('in a chat with no team yet, takes a skill of the CLI the menu listed', async () => {
@@ -1236,12 +1236,12 @@ describe('skills picked with /', () => {
   });
 
   it('runs built-in skills on the configured lead member even when no team member uses the lead CLI, including follow-ups and parallel worktrees', async () => {
-    withNative(() => probe(), ['claude', 'codex', 'cursor']);
+    withNative(() => probe(), ['claude', 'codex', 'antigravity']);
     settings.setLead({ provider: 'claude', model: 'lead-custom-model', effort: 'high' });
     const conv = conversation({ mode: 'parallel', rounds: 1, permission: 'edit' });
     conv.agents = [
       { id: 'c1', name: 'Cody', provider: 'codex', role: 'Backend' },
-      { id: 'c2', name: 'Cura', provider: 'cursor', role: 'Frontend' },
+      { id: 'c2', name: 'Cura', provider: 'antigravity', role: 'Frontend' },
     ];
     store.saveMeta(conv);
     // Menu lists Lead member (claude) with built-in doctor first; Cody and Cura have no built-in skill.

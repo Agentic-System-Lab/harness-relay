@@ -240,7 +240,7 @@ describe('the rule about waiting for its own subagents', () => {
   it('asks the CLIs whose subagents can still be at work when the reply ends, unless they are off for the run', () => {
     for (const provider of ['antigravity', 'grok', 'muse'] as const) expect(subagentRules(provider)).toMatch(/wait for every one of them/);
     expect(subagentRules('grok', ['subagents'])).toBe('');
-    for (const provider of ['claude', 'codex', 'cursor', 'copilot', 'opencode', 'goose', 'cline', 'openhands', 'pi'] as const)
+    for (const provider of ['claude', 'codex', 'copilot', 'opencode', 'goose', 'cline', 'openhands', 'pi'] as const)
       expect(subagentRules(provider)).toBe('');
     const agy = { ...team[0]!, provider: 'antigravity' as const };
     expect(buildBriefing({ ...conv, agents: [agy, team[1]!] }, agy)).toContain('wait for every one of them to finish');
@@ -289,7 +289,7 @@ describe('buildBriefing', () => {
     expect(briefing).toContain('Draft a Teams channel or chat message with teams_send_message');
     expect(briefing).toContain('selects Send in the chat to post it');
     expect(briefing).toContain('Never send a Teams message through another connector, the browser or the command line');
-    expect(briefing).toContain('Settings → Apps → Microsoft Teams');
+    expect(briefing).toContain('Settings → Tools → Microsoft Teams');
   });
 
   it("names the snapshot each teammate's worktree started from", () => {
@@ -393,7 +393,7 @@ describe('buildBriefing', () => {
     expect(plain).not.toContain('# Skills');
     // Every member is told what kinds of agents the chat holds: the open-source ones too.
     expect(plain).toContain(
-      '(Claude Code, Codex, Grok, Cursor, Antigravity, GitHub Copilot, Muse Code, and open-source coding agents such as OpenCode, Goose, Cline, OpenHands and Pi)',
+      '(Claude Code, Codex, Grok, Antigravity, GitHub Copilot, Muse Code, and open-source coding agents such as OpenCode, Goose, Cline, OpenHands and Pi)',
     );
   });
 
@@ -422,7 +422,7 @@ describe('buildBriefing', () => {
     );
     expect(briefing).toContain('# Tool library: left out of this turn');
     expect(briefing).toContain(
-      '- linear: its sign-in no longer works; the user can sign in to it again in Settings → Advanced → Tool library → MCP servers\n',
+      '- linear: its sign-in no longer works; the user can sign in to it again in Settings → Tools → Tool library → MCP servers\n',
     );
     expect(briefing).toContain('- notion: its sign-in could not be renewed just now');
     // The user's note, in their language, is the reply's; the briefing stays in English.
@@ -736,9 +736,9 @@ describe('scheduled messages', () => {
     expect(refusing).toContain(`ask the user (${ASK_TOKEN}) only when no reasonable answer is possible`);
     expect(refusing).toContain('refused automatically');
     expect(buildBriefing(withSchedule('ask'), team[0]!)).not.toContain('refused automatically');
-    // Full access asks nothing, so nothing is refused.
+    // Unattended runs cap full access too, so actions outside file access are still refused automatically.
     const full = { ...withSchedule('deny'), settings: { ...conv.settings, permission: 'full' as const } };
-    expect(buildBriefing(full, team[0]!)).not.toContain('refused automatically');
+    expect(buildBriefing(full, team[0]!)).toContain('refused automatically');
   });
 
   it('are explained in a chat a schedule opened, which has no schedule of its own, and refused there only in a run nobody may be watching', () => {
@@ -751,7 +751,7 @@ describe('scheduled messages', () => {
     expect(attended).toContain('A user message marked via="schedule" was sent automatically');
     expect(attended).not.toContain('refused automatically');
     const full = { ...opened, settings: { ...conv.settings, permission: 'full' as const } };
-    expect(buildBriefing(full, team[0]!, undefined, undefined, [], {}, true)).not.toContain('refused automatically');
+    expect(buildBriefing(full, team[0]!, undefined, undefined, [], {}, true)).toContain('refused automatically');
   });
 
   it('are not mentioned in a conversation whose schedule sends them in a new chat each time', () => {

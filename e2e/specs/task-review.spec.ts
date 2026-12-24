@@ -1,7 +1,7 @@
 import type { Conversation, ConversationGroup, TaskBoard } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
 import { expect, test } from '../fixtures';
-import { chooseToCreate, finishedReply, send, showTaskList, TURN_MS, newProjectPage } from '../support/app';
+import { chooseToCreate, finishedReply, rowMenu, send, showTaskList, TURN_MS, newProjectPage } from '../support/app';
 import type { RelayServer } from '../support/relay';
 
 /*
@@ -46,25 +46,35 @@ test('New project is a page as New chat is, and asks how its tasks go on once do
   await page.getByRole('link', { name: en.taskGroup.returnToDraft }).click();
   await expect(page).toHaveURL(/#\/new-project$/);
   await expect(dialog.getByRole('textbox', { name: en.taskGroup.nameLabel })).toHaveValue('Draft kept');
-  // File permission, soft budget limit, how to start and task review live under More settings, folded by default.
+  // File permission, lead review, soft budget limit, how to start and task review live under More settings, folded by default.
   const more = dialog.locator('details.chat-options.more-settings');
   const moreSummary = more.locator('> summary');
   await expect(moreSummary).toContainText(en.permissions.auto.label);
+  await expect(moreSummary).toContainText(en.team.leadReviewLine.off);
   await expect(moreSummary).toContainText(en.taskGroup.review.manual.label);
   await moreSummary.click();
   const perm = more.getByRole('group', { name: en.team.permission });
+  const leadReviewBlock = more.locator('.lead-review');
+  const leadReview = leadReviewBlock.getByRole('checkbox', { name: en.team.leadReview });
   const budget = more.locator('.budget-fields');
   const review = more.getByRole('group', { name: en.taskGroup.review.legend });
-  // Order: File permission -> Soft budget limit -> How to start -> Task review.
-  const [permBox, budgetBox, start, below] = await Promise.all([
+  await expect(leadReview).not.toBeChecked();
+  await expect(leadReview).toHaveAccessibleDescription(en.team.leadReviewHint.off);
+  // Order: File permission -> Lead review -> Soft budget limit -> How to start -> Task review.
+  const [permBox, leadReviewBox, budgetBox, start, below] = await Promise.all([
     perm.boundingBox(),
+    leadReviewBlock.boundingBox(),
     budget.boundingBox(),
     more.getByRole('group', { name: en.taskGroup.start.legend }).boundingBox(),
     review.boundingBox(),
   ]);
-  expect(permBox!.y + permBox!.height).toBeLessThanOrEqual(budgetBox!.y + 1);
+  expect(permBox!.y + permBox!.height).toBeLessThanOrEqual(leadReviewBox!.y + 1);
+  expect(leadReviewBox!.y + leadReviewBox!.height).toBeLessThanOrEqual(budgetBox!.y + 1);
   expect(budgetBox!.y + budgetBox!.height).toBeLessThanOrEqual(start!.y + 1);
   expect(start!.y + start!.height).toBeLessThanOrEqual(below!.y + 1);
+  await leadReview.check();
+  await expect(leadReview).toHaveAccessibleDescription(en.team.leadReviewHint.on);
+  await expect(moreSummary).toContainText(en.team.leadReviewLine.on);
   await budget.locator('input').first().fill('12');
   await expect(moreSummary).toContainText('Soft budget limit $12');
   await expect(review.getByRole('radio', { name: new RegExp(en.taskGroup.review.manual.label) })).toBeChecked();
@@ -90,10 +100,10 @@ test('New project is a page as New chat is, and asks how its tasks go on once do
   await more.getByRole('radio', { name: /start the tasks myself/ }).check();
   const request = page.waitForRequest((req) => req.method() === 'PUT' && /\/api\/groups\/[^/]+\/task$/.test(req.url()));
   await dialog.getByRole('button', { name: en.taskGroup.create }).click();
-  expect((await request).postDataJSON()).toMatchObject({ review: 'manual', start: 'manual', budget: { maxCostUsd: 12 } });
+  expect((await request).postDataJSON()).toMatchObject({ leadReview: true, review: 'manual', start: 'manual', budget: { maxCostUsd: 12 } });
   await expect(dialog).toHaveCount(0);
   const group = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Reviewed')!;
-  expect(group.task).toMatchObject({ review: 'manual', start: 'manual', budget: { maxCostUsd: 12 } });
+  expect(group.task).toMatchObject({ leadReview: true, review: 'manual', start: 'manual', budget: { maxCostUsd: 12 } });
 });
 
 test('a task done waits for my review, its message held, and goes on once I approve it', async ({ page, relay }) => {
@@ -216,6 +226,7 @@ test('Project settings, a drawer as a chat’s team settings, change the name, g
   // The page says how the project runs, beside its dates.
   const dates = page.locator('.project-dates');
   await expect(dates).toContainText(`${en.taskGroup.settings.permissionTerm}${en.permissions.auto.label}`);
+  await expect(dates).toContainText(`${en.taskGroup.settings.leadReviewTerm}${en.taskGroup.settings.leadReviewValue.off}`);
   await expect(dates).toContainText(`${en.taskGroup.settings.reviewTerm}${en.taskGroup.settings.reviewValue.manual}`);
   const open = page.getByRole('button', { name: en.taskGroup.settings.open });
   await open.click();
@@ -236,6 +247,7 @@ test('Project settings, a drawer as a chat’s team settings, change the name, g
   await expect(name).toHaveAccessibleDescription(en.taskGroup.settings.nameHelp);
   await expect(goal).toHaveAccessibleDescription(en.taskGroup.settings.goalHelpNoTasks);
   await expect(dialog).toContainText(en.taskGroup.settings.permissionHelp);
+  await expect(dialog).toContainText(en.taskGroup.settings.leadReviewHelp);
   await expect(dialog).toContainText(en.taskGroup.settings.startHelp);
   const save = dialog.getByRole('button', { name: en.common.save });
   await expect(save).toBeDisabled();
@@ -247,20 +259,122 @@ test('Project settings, a drawer as a chat’s team settings, change the name, g
   await name.fill('Launch v2');
   await goal.fill('Ship the v2 API and its docs');
   const permissions = dialog.getByRole('group', { name: en.team.permission });
-  // Soft budget limit sits directly below File permissions in Project settings (not folded in Advanced settings).
+  const leadReviewBlock = dialog.locator('.lead-review');
+  const leadReview = leadReviewBlock.getByRole('checkbox', { name: en.team.leadReview });
+  await expect(leadReview).not.toBeChecked();
+  // Order: File permission -> Lead review -> Soft budget limit (not folded in Advanced settings).
   await expect(dialog.locator('details .budget-fields')).toHaveCount(0);
-  const [permBox, budgetBox] = await Promise.all([permissions.boundingBox(), dialog.locator('.budget-fields').boundingBox()]);
-  expect(permBox!.y + permBox!.height).toBeLessThanOrEqual(budgetBox!.y + 1);
+  const [permBox, leadReviewBox, budgetBox] = await Promise.all([
+    permissions.boundingBox(),
+    leadReviewBlock.boundingBox(),
+    dialog.locator('.budget-fields').boundingBox(),
+  ]);
+  expect(permBox!.y + permBox!.height).toBeLessThanOrEqual(leadReviewBox!.y + 1);
+  expect(leadReviewBox!.y + leadReviewBox!.height).toBeLessThanOrEqual(budgetBox!.y + 1);
   await permissions.getByRole('button', { name: en.permissions['read-only'].label, exact: true }).click();
+  await leadReview.check();
   await save.click();
   await expect(dialog).toHaveCount(0);
   await expect(open).toBeFocused();
   await expect(page.getByRole('heading', { level: 1, name: 'Launch v2' })).toBeVisible();
   await expect(page.locator('.task-goal')).toContainText('Ship the v2 API and its docs');
   await expect(dates).toContainText(`${en.taskGroup.settings.permissionTerm}${en.permissions['read-only'].label}`);
+  await expect(dates).toContainText(`${en.taskGroup.settings.leadReviewTerm}${en.taskGroup.settings.leadReviewValue.on}`);
   await expect(dates).toContainText(`${en.taskGroup.settings.reviewTerm}${en.taskGroup.settings.reviewValue.auto}`);
   const group = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.id === id)!;
   expect(group.name).toBe('Launch v2');
-  expect(group.task).toMatchObject({ goal: 'Ship the v2 API and its docs', permission: 'read-only' });
+  expect(group.task).toMatchObject({ goal: 'Ship the v2 API and its docs', permission: 'read-only', leadReview: true });
   expect(group.task).not.toHaveProperty('review');
+});
+
+test('a project with lead review enabled reviews planned tasks and pre-checks new tasks without altering existing tasks when toggled off', async ({
+  page,
+  relay,
+}) => {
+  test.setTimeout(TURN_MS * 3);
+  await chooseToCreate(page, 'New project');
+  const form = newProjectPage(page);
+  await form.getByRole('textbox', { name: en.taskGroup.nameLabel }).fill('Careful build');
+  await form.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Build the rules e2e:projectplan=1');
+  const more = form.locator('details.chat-options.more-settings');
+  await more.locator('> summary').click();
+  await more.getByRole('checkbox', { name: en.team.leadReview }).check();
+  await more.getByRole('radio', { name: new RegExp(en.taskGroup.start.auto.label) }).check();
+  await form.getByRole('button', { name: en.taskGroup.create }).click();
+
+  // Wait for the planned task to appear on the project page.
+  await showTaskList(page);
+  const taskLink = page.locator('.task-thread-title').first();
+  await expect(taskLink).toBeVisible({ timeout: TURN_MS });
+  const plannedTitle = (await taskLink.textContent())!.trim();
+  const group = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Careful build')!;
+  expect(group.task?.leadReview).toBe(true);
+
+  // Open the planned task: it inherited leadReview and runs a lead review after the team finishes.
+  await taskLink.click();
+  await expect(page.locator('.review-card')).toBeVisible({ timeout: TURN_MS });
+  const planned = (await relay.api<Conversation[]>('/api/conversations')).find((c) => c.title === plannedTitle)!;
+  expect((await relay.api<Conversation>(`/api/conversations/${planned.id}`)).settings.leadReview).toBe(true);
+
+  // Starting a New task in this project pre-checks lead review in More settings.
+  await page.goto(`${relay.base}/#/task/${group.id}`);
+  await page.getByRole('link', { name: en.taskGroup.newTaskIn('Careful build') }).click();
+  const newTaskMore = page.locator('details.chat-options.more-settings');
+  await expect(newTaskMore.locator('> summary')).toContainText(en.team.leadReviewLine.on);
+  await newTaskMore.locator('> summary').click();
+  await expect(newTaskMore.getByRole('checkbox', { name: en.team.leadReview })).toBeChecked();
+
+  // Turning lead review off in Project settings keeps existing tasks reviewed, while subsequent new tasks start unchecked.
+  await page.goto(`${relay.base}/#/task/${group.id}`);
+  await page.getByRole('button', { name: en.taskGroup.settings.open }).click();
+  const drawer = page.getByRole('dialog', { name: en.taskGroup.settings.open });
+  await drawer.getByRole('checkbox', { name: en.team.leadReview }).uncheck();
+  await drawer.getByRole('button', { name: en.common.save }).click();
+  await expect(drawer).toHaveCount(0);
+  expect((await relay.api<Conversation>(`/api/conversations/${planned.id}`)).settings.leadReview).toBe(true);
+
+  await page.getByRole('link', { name: en.taskGroup.newTaskIn('Careful build') }).click();
+  const afterMore = page.locator('details.chat-options.more-settings');
+  await expect(afterMore.locator('> summary')).toContainText(en.team.leadReviewLine.off);
+  await afterMore.locator('> summary').click();
+  await expect(afterMore.getByRole('checkbox', { name: en.team.leadReview })).not.toBeChecked();
+
+  // Make it a project dialog also places lead review under File permission, guards unsaved toggles,
+  // persists leadReview, restores keptLeadReview after demotion, and clears it when unticked.
+  const plain = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Converted' } });
+  await page.reload();
+  const groupRow = page.locator('.conv-group', { hasText: 'Converted' });
+  await (await rowMenu(page, groupRow)).getByRole('menuitem', { name: en.taskGroup.make }).click();
+  const makeDialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Converted') });
+  const makePerm = makeDialog.getByRole('group', { name: en.team.permission });
+  const makeLrBlock = makeDialog.locator('.lead-review');
+  const makeLr = makeLrBlock.getByRole('checkbox', { name: en.team.leadReview });
+  await expect(makeLr).not.toBeChecked();
+  const [makePermBox, makeLrBox] = await Promise.all([makePerm.boundingBox(), makeLrBlock.boundingBox()]);
+  expect(makePermBox!.y + makePermBox!.height).toBeLessThanOrEqual(makeLrBox!.y + 1);
+  // Toggling lead review alone marks the dialog dirty; Escape prompts and Keep editing preserves it.
+  await makeLr.check();
+  await page.keyboard.press('Escape');
+  const makeDiscard = page.getByRole('alertdialog', { name: en.dialogs.discardTitle });
+  await makeDiscard.getByRole('button', { name: en.dialogs.keepEditing }).click();
+  await expect(makeLr).toBeChecked();
+  await makeDialog.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Audit API');
+  await makeDialog.getByRole('radio', { name: /start the tasks myself/ }).check();
+  await makeDialog.getByRole('button', { name: en.taskGroup.make }).click();
+  await expect(makeDialog).toHaveCount(0);
+  expect((await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.id === plain.id)?.task?.leadReview).toBe(true);
+
+  // Demote and reopen Make it a project: keptLeadReview restores the checkbox as ticked; unchecking clears it.
+  await relay.api(`/api/groups/${plain.id}/task`, { method: 'PUT', body: { task: false } });
+  await page.reload();
+  const demotedRow = page.locator('.conv-group', { hasText: 'Converted' });
+  await (await rowMenu(page, demotedRow)).getByRole('menuitem', { name: en.taskGroup.make }).click();
+  const reopenDialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Converted') });
+  const reopenLr = reopenDialog.getByRole('checkbox', { name: en.team.leadReview });
+  await expect(reopenLr).toBeChecked();
+  await reopenLr.uncheck();
+  await reopenDialog.getByRole('radio', { name: /start the tasks myself/ }).check();
+  await reopenDialog.getByRole('button', { name: en.taskGroup.make }).click();
+  await expect(reopenDialog).toHaveCount(0);
+  expect((await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.id === plain.id)?.task?.leadReview).toBeUndefined();
 });

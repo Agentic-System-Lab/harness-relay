@@ -8,6 +8,7 @@ import {
   chatId,
   chooseChatAction,
   chooseToCreate,
+  expectLinkAffordance,
   finishedReply,
   middle,
   moveWithMenu,
@@ -156,7 +157,9 @@ test.describe('projects', () => {
     await send(page, 'Please choose a release date e2e:taskmsg=user');
     const reply = await finishedReply(page, 'Claude');
     await expect(reply.locator('.task-part')).toContainText('Sent to you');
-    await reply.getByRole('link', { name: 'Board' }).click();
+    const boardLink = reply.getByRole('link', { name: 'Board' });
+    await expectLinkAffordance(boardLink, '.task-link-text');
+    await boardLink.click();
     // The reply's Board opens the project at its Board section (below For me to handle and Tasks), focused.
     await expect(page).toHaveURL(new RegExp(`#/task/${project.id}/board$`));
     const boardHeading = page.getByRole('heading', { name: 'Board', exact: true });
@@ -174,7 +177,9 @@ test.describe('projects', () => {
     await expect.poll(() => page.locator('.task-page').evaluate((el) => el.scrollTop)).toBe(0);
     const pending = page.getByRole('region', { name: 'For me to handle' });
     await expect(pending).toContainText('Please choose a release date');
-    await expect(pending.getByRole('link', { name: 'Open source task' })).toHaveAttribute('href', `#/c/${thread}`);
+    const sourceLink = pending.getByRole('link', { name: 'Open source task' });
+    await expect(sourceLink).toHaveAttribute('href', `#/c/${thread}`);
+    await expectLinkAffordance(sourceLink, '.task-link-text');
     await expect(page.locator('.project-dates time').first()).toHaveAttribute('datetime', new Date(created).toISOString());
     const saved = await relay.api<TaskBoard>(base);
     await expect(page.locator('.project-dates time').last()).toHaveAttribute('datetime', new Date(saved.updatedAt).toISOString());
@@ -316,13 +321,16 @@ test.describe('projects', () => {
     await expect(task).toContainText('1 message waits for it');
     const answer = task.getByRole('link', { name: 'Go to answer' });
     await expect(answer).toHaveAttribute('href', `#/c/${id}`);
+    await expectLinkAffordance(answer, '.task-link-text');
     // The question waits in For me to handle too, until it is answered in the chat.
     const pending = page.getByRole('region', { name: 'For me to handle' });
     await expect(pending.locator('.project-pending-head .group-count')).toHaveText('1');
     const decision = pending.locator('.project-pending-decision');
     await expect(decision).toContainText('Release review');
     await expect(decision).toContainText('Answer needed');
-    await expect(pending.getByRole('link', { name: 'Go to answer: Release review' })).toHaveAttribute('href', `#/c/${id}`);
+    const pendingAnswer = pending.getByRole('link', { name: 'Go to answer: Release review' });
+    await expect(pendingAnswer).toHaveAttribute('href', `#/c/${id}`);
+    await expectLinkAffordance(pendingAnswer, '.task-link-text');
     await more.click();
     await expect(page.getByRole('menuitem', { name: 'Edit task purpose' })).toBeVisible();
     await expect(process).toHaveCount(0);
@@ -531,8 +539,11 @@ test.describe('projects', () => {
     await search.fill('簽核');
     await expect(names).toHaveText(['Step 10']);
     await expect(page.locator('.task-card-match-count')).toHaveText('Showing 2 of 3 cards');
-    await expect(page.getByRole('progressbar')).toHaveAttribute('max', '3');
-    await expect(page.getByRole('progressbar')).toHaveAttribute('value', '1');
+    const prog = page.getByRole('region', { name: 'Project progress' });
+    await expect(prog).toContainText('No execution tasks yet');
+    await expect(prog.getByRole('progressbar')).toHaveCount(0);
+    await expect(prog.locator('.project-card-counts')).toContainText('To do 2');
+    await expect(prog.locator('.project-card-counts')).toContainText('Done 1');
 
     await relay.api(`${base}/cards/${first.id}`, { method: 'PATCH', body: { notes: 'Approved' } });
     await expect(todo.getByText('No matching cards')).toBeVisible();
@@ -577,11 +588,13 @@ test.describe('projects', () => {
     await (await rowMenu(page, launch)).getByRole('menuitem', { name: 'Make it a project' }).click();
     const make = page.getByRole('dialog', { name: 'Make "Launch" a project' });
     await expect(make).toContainText('A project splits a complex task into several subtasks (chats)');
+    await expectLinkAffordance(make.getByRole('link', { name: 'See goal examples' }), '.task-link-text');
     // It needs a goal: the field first, and nothing to confirm until one is written.
     await expect(make.getByRole('textbox')).toBeFocused();
     await expect(make.getByRole('button', { name: 'Make it a project' })).toBeDisabled();
     await make.getByRole('textbox').fill('Ship the v2 API');
     await expect(make.getByRole('button', { name: 'Make it a project' })).toBeEnabled();
+    await make.getByRole('radio', { name: /start the tasks myself/ }).check();
     // Each task reviewed by default: this one goes on by itself, its messages going out at once.
     const review = make.getByRole('group', { name: 'Task review' });
     await expect(review.getByRole('radio', { name: /^Notify me to review each task/ })).toBeChecked();
@@ -806,6 +819,8 @@ test.describe('projects', () => {
     await expect(create).toBeDisabled();
     await goal.fill('Ship the v2 API');
     await expect(create).toBeEnabled();
+    await dialog.locator('details.chat-options.more-settings > summary').click();
+    await dialog.getByRole('radio', { name: /start the tasks myself/ }).check();
     await create.click();
     await expect(dialog).toHaveCount(0);
     // Made a project at once, its board opened; New project starts afresh after it.
@@ -821,13 +836,13 @@ test.describe('projects', () => {
     await expect(board).toContainText('No tasks yet');
     await expect(board).toHaveAttribute('href', `#/task/${id}`);
 
-    // With a chat and cards, how many of its cards are done.
+    // With a chat in the project, the sidebar shows completed execution tasks out of total execution tasks (never card-only).
     const chat = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Schema');
     await relay.api(`/api/conversations/${chat}/group`, { method: 'PUT', body: { groupId: id, confirmTask: true } });
     await relay.api(`/api/groups/${id}/task/cards`, { body: { title: 'Write the docs', status: 'done' } });
     await relay.api(`/api/groups/${id}/task/cards`, { body: { title: 'Write the endpoints', status: 'doing' } });
     await page.reload();
-    await expect(board.locator('.group-count')).toHaveText('1/2');
+    await expect(board.locator('.group-count')).toHaveText('0/1');
     await expect(row(page, launch, 'Schema')).toBeVisible();
 
     // On a desktop a column shows two and a half cards, the rest scrolling inside it; one with fewer, all of them.
@@ -1030,7 +1045,7 @@ test.describe('projects', () => {
     const chats = (await relay.api<ConversationSummary[]>('/api/conversations')).filter((c) => c.groupId === mine);
     expect(chats.map((c) => c.title)).toEqual(['Build the game page']);
 
-    // Started at once: every chat of the plan, without a review; the next New project is for review first again.
+    // Started at once: every chat of the plan, without a review; the next New project defaults to clarify first again.
     await newProject('Snake', 'Build a snake web game e2e:plan3', /starts them/);
     await expect(page.locator('.task-map-node')).toHaveCount(3, { timeout: 30_000 });
     await showTaskList(page);
@@ -1047,7 +1062,7 @@ test.describe('projects', () => {
     await expect(plan).toHaveCount(0);
     await chooseToCreate(page, 'New project');
     await page.locator('details.chat-options.more-settings > summary').click();
-    await expect(page.getByRole('radio', { name: /I look first/ })).toBeChecked();
+    await expect(page.getByRole('radio', { name: /Clarify requirements with the lead member first/ })).toBeChecked();
 
     // No plan: why, Plan again and Not now.
     await newProject('Tetris', 'Build a tetris game e2e:planfail', /I look first/);
@@ -1324,6 +1339,8 @@ test.describe('projects', () => {
     const dialog = newProjectPage(page);
     await dialog.getByRole('textbox', { name: 'Project name' }).fill('Newest');
     await dialog.getByRole('textbox', { name: 'Goal of the project' }).fill('Show it first');
+    await dialog.locator('details.chat-options.more-settings > summary').click();
+    await dialog.getByRole('radio', { name: /start the tasks myself/ }).check();
     await dialog.getByRole('button', { name: 'Create project' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Newest' })).toBeVisible();
     const projects = page.getByRole('group', { name: 'Projects', exact: true });
@@ -1402,47 +1419,128 @@ test.describe('projects', () => {
     await expect(loose.getByRole('heading', { name: 'Not connected yet' })).toBeVisible();
     await expect(loose.locator('.task-map-node-name')).toHaveText(['Notes']);
 
-    // Selected, a task's own lines stand out, and below the map what went each way.
+    // Selected, a task's own lines stand out, and a right-side drawer opens with its row and connections.
     await mapNode(page, 'Plan').click();
     await expect(mapNode(page, 'Plan')).toHaveAttribute('aria-pressed', 'true');
     await expect(map.locator('.task-map-line.on')).toHaveCount(2);
     await expect(map.locator('.task-map-line.off')).toHaveCount(1);
     await expect(mapNode(page, 'Notes')).toHaveClass(/\bdim\b/);
+    // Right-side drawer geometry on desktop: anchored to right edge, full height, room for scrim on the left,
+    // and its header title & Close button vertically centered within 1px.
+    const details = page.getByRole('dialog', { name: 'Task details', exact: true });
+    await expect(details).toBeVisible();
+    await expect
+      .poll(() => details.evaluate((el) => Math.abs(el.getBoundingClientRect().right - window.innerWidth)))
+      .toBeLessThanOrEqual(1);
+    const drawerGeo = await details.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const h = el.querySelector('.task-map-drawer-head h2')!.getBoundingClientRect();
+      const c = el.querySelector('.task-map-drawer-head .relay-dialog-close')!.getBoundingClientRect();
+      return {
+        right: Math.abs(r.right - window.innerWidth),
+        top: Math.abs(r.top),
+        height: Math.abs(r.height - window.innerHeight),
+        width: r.width,
+        left: r.left,
+        headAlign: Math.abs(h.top + h.height / 2 - (c.top + c.height / 2)),
+        overflowX: el.scrollWidth - el.clientWidth,
+      };
+    });
+    expect(drawerGeo.right).toBeLessThanOrEqual(1);
+    expect(drawerGeo.top).toBeLessThanOrEqual(1);
+    expect(drawerGeo.height).toBeLessThanOrEqual(1);
+    expect(drawerGeo.width).toBeLessThanOrEqual(520.5);
+    expect(drawerGeo.left).toBeGreaterThanOrEqual(47);
+    expect(drawerGeo.headAlign).toBeLessThanOrEqual(1);
+    expect(drawerGeo.overflowX).toBeLessThanOrEqual(0);
     // Its row, as the list has it: the task opens from its title, and its ⋯ has the list's actions.
-    const details = page.getByRole('region', { name: 'Plan', exact: true });
-    await expect(details.getByRole('link', { name: 'Plan', exact: true })).toHaveAttribute('href', `#/c/${chats.Plan}`);
+    const planLink = details.getByRole('link', { name: 'Plan', exact: true });
+    await expect(planLink).toHaveAttribute('href', `#/c/${chats.Plan}`);
+    await expectLinkAffordance(planLink, '.conv-title-text');
     await details.getByRole('button', { name: 'More for "Plan"' }).click();
     await expect(page.getByRole('menuitem', { name: 'Edit task purpose' })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Edit what it depends on' })).toBeVisible();
+    // Escape closes only the ⋯ menu, leaving the task details drawer open.
     await page.keyboard.press('Escape');
+    await expect(page.getByRole('menuitem', { name: 'Edit task purpose' })).toHaveCount(0);
+    await expect(details).toBeVisible();
+    // Escape inside the inline purpose editor (even from its Save button) closes only the editor, leaving the drawer open.
+    await details.getByRole('button', { name: 'More for "Plan"' }).click();
+    await page.getByRole('menuitem', { name: 'Edit task purpose' }).click();
+    await expect(details.getByRole('textbox', { name: 'Edit what "Plan" handles' })).toBeFocused();
+    await details.getByRole('button', { name: 'Save' }).focus();
+    await page.keyboard.press('Escape');
+    await expect(details.getByRole('textbox', { name: 'Edit what "Plan" handles' })).toHaveCount(0);
+    await expect(details).toBeVisible();
     const sent = details.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Sent to' }) });
     const received = details.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Received from' }) });
     await expect(sent.locator('li')).toHaveText([/^Build\s*1 message, 1 card · /]);
     await expect(received.locator('li')).toHaveText([/^Research\s*1 message · /]);
-    // On to another task from there, by keyboard: the focus goes to its title there.
+    await expectLinkAffordance(sent.getByRole('button', { name: 'Build' }), '.task-map-goto-text');
+    await expectLinkAffordance(received.getByRole('button', { name: 'Research' }), '.task-map-goto-text');
+    // On to another task from there, by keyboard: the drawer switches in place and focus goes to its title link.
     await sent.getByRole('button', { name: 'Build' }).focus();
     await page.keyboard.press('Enter');
     await expect(mapNode(page, 'Build')).toHaveAttribute('aria-pressed', 'true');
-    const build = page.getByRole('region', { name: 'Build', exact: true });
-    await expect(build.getByRole('link', { name: 'Build', exact: true })).toBeFocused();
+    await expect(details.getByRole('link', { name: 'Build', exact: true })).toBeFocused();
     await expect(
-      build
+      details
         .locator('.task-map-relations')
         .filter({ has: page.getByRole('heading', { name: 'Received from' }) })
         .locator('li'),
     ).toHaveCount(2);
-    // Selected again, none; so does a click between the tasks.
-    await mapNode(page, 'Build').click();
-    await expect(page.locator('.task-map-details')).toHaveText('Select a task to see its details here, and what you can do with it.');
+    // Escape closes the drawer, clears selection, and returns focus to the last selected task node (Build).
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
+    await expect(mapNode(page, 'Build')).toHaveAttribute('aria-pressed', 'false');
+    await expect(mapNode(page, 'Build')).toBeFocused();
+    // Clicking Close or clicking the dimmed scrim also closes the drawer and clears selection.
     await mapNode(page, 'Plan').click();
-    const [plan, research] = [(await box('Plan'))!, (await box('Research'))!];
-    await page.mouse.click((research.x + research.width + plan.x) / 2, plan.y + plan.height + 4);
+    await expect(details).toBeVisible();
+    await details.getByRole('button', { name: 'Close' }).click();
+    await expect(details).toHaveCount(0);
     await expect(mapNode(page, 'Plan')).toHaveAttribute('aria-pressed', 'false');
-    // The mouse on a task shows its lines too, until it leaves.
+    await mapNode(page, 'Plan').click();
+    await expect(details).toBeVisible();
+    await page.mouse.click(24, 200);
+    await expect(details).toHaveCount(0);
+    await expect(mapNode(page, 'Plan')).toHaveAttribute('aria-pressed', 'false');
+    // Unlinked tasks under "Not connected yet" also open the details drawer and restore focus on Escape.
+    await mapNode(page, 'Notes').click();
+    await expect(details).toBeVisible();
+    await expect(details.getByRole('link', { name: 'Notes', exact: true })).toBeVisible();
+    await expect(details).toContainText('Not connected to another task yet.');
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
+    await expect(mapNode(page, 'Notes')).toBeFocused();
+    // The mouse on a task while the drawer is closed shows its lines too, until it leaves.
     await mapNode(page, 'Plan').hover();
     await expect(map.locator('.task-map-line.on')).toHaveCount(2);
     await page.mouse.move(1, 1);
     await expect(map.locator('.task-map-line.on, .task-map-line.off')).toHaveCount(0);
+
+    // Tablet portrait (768x1024): still opens as a right-side drawer with room for the scrim on the left.
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await mapNode(page, 'Plan').click();
+    await expect(details).toBeVisible();
+    await expect
+      .poll(() => details.evaluate((el) => Math.abs(el.getBoundingClientRect().right - window.innerWidth)))
+      .toBeLessThanOrEqual(1);
+    const tabletGeo = await details.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        right: Math.abs(r.right - window.innerWidth),
+        height: Math.abs(r.height - window.innerHeight),
+        left: r.left,
+        overflowX: el.scrollWidth - el.clientWidth,
+      };
+    });
+    expect(tabletGeo.right).toBeLessThanOrEqual(1);
+    expect(tabletGeo.height).toBeLessThanOrEqual(1);
+    expect(tabletGeo.left).toBeGreaterThanOrEqual(47);
+    expect(tabletGeo.overflowX).toBeLessThanOrEqual(0);
+    await details.getByRole('button', { name: 'Close' }).click();
+    await expect(details).toHaveCount(0);
 
     // Still the map after a reload.
     await page.reload();
@@ -1485,11 +1583,37 @@ test.describe('projects', () => {
         return el.scrollLeft;
       }),
     ).toBe(end);
-    // Out of the box's sight, a task selected from another's details scrolls into it: the map's box alone.
+    // On a phone width (360px): opens as a bottom-up sheet growing from the bottom, with rounded top corners.
     await view.evaluate((el) => el.scrollTo({ left: 0, behavior: 'instant' }));
     await mapNode(page, 'Research').click();
-    await page
-      .getByRole('region', { name: 'Research', exact: true })
+    await expect(details).toBeVisible();
+    await expect
+      .poll(() => details.evaluate((el) => Math.abs(el.getBoundingClientRect().bottom - window.innerHeight)))
+      .toBeLessThanOrEqual(1);
+    const sheetGeo = await details.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const s = getComputedStyle(el);
+      return {
+        left: Math.abs(r.left),
+        width: Math.abs(r.width - window.innerWidth),
+        bottom: Math.abs(r.bottom - window.innerHeight),
+        top: r.top,
+        radiusTopLeft: s.borderTopLeftRadius,
+        radiusTopRight: s.borderTopRightRadius,
+        radiusBottomLeft: s.borderBottomLeftRadius,
+        overflowX: el.scrollWidth - el.clientWidth,
+      };
+    });
+    expect(sheetGeo.left).toBeLessThanOrEqual(1);
+    expect(sheetGeo.width).toBeLessThanOrEqual(1);
+    expect(sheetGeo.bottom).toBeLessThanOrEqual(1);
+    expect(sheetGeo.top).toBeGreaterThanOrEqual(48);
+    expect(sheetGeo.radiusTopLeft).toBe('14px');
+    expect(sheetGeo.radiusTopRight).toBe('14px');
+    expect(sheetGeo.radiusBottomLeft).toBe('0px');
+    expect(sheetGeo.overflowX).toBeLessThanOrEqual(0);
+    // Out of the box's sight, a task selected from another's details scrolls into it: the map's box alone.
+    await details
       .locator('.task-map-relations')
       .filter({ has: page.getByRole('heading', { name: 'Sent to' }) })
       .getByRole('button', { name: 'Build' })
@@ -1498,8 +1622,10 @@ test.describe('projects', () => {
     await expect.poll(() => shownWhole(page, 'Build')).toBe(true);
     await expect(page.locator('.task-map-more.left')).toHaveCount(1);
     await expect(page.locator('.task-map-more.right')).toHaveCount(0);
+    await details.getByRole('button', { name: 'Close' }).click();
+    await expect(details).toHaveCount(0);
     // Clicked with the mouse where it shows, a task partly past the box's side scrolls into it whole as well, the page
-    // staying where it is (under the pointer, it keeps its own lines).
+    // staying where it is and its lines highlighted behind the sheet.
     await view.evaluate((el) => el.scrollTo({ left: 0, behavior: 'instant' }));
     await view.scrollIntoViewIfNeeded();
     expect(await shownWhole(page, 'Plan')).toBe(false);
@@ -1507,10 +1633,13 @@ test.describe('projects', () => {
     const [part, shown] = [await box('Plan'), (await view.boundingBox())!];
     await page.mouse.click((part.x + shown.x + shown.width) / 2, part.y + part.height / 2);
     await expect(mapNode(page, 'Plan')).toHaveAttribute('aria-pressed', 'true');
+    await expect(details).toBeVisible();
     await expect.poll(() => shownWhole(page, 'Plan')).toBe(true);
     await expect(map.locator('.task-map-line.on')).toHaveCount(2);
     expect(await page.locator('.task-page').evaluate((el) => el.scrollTop)).toBe(pageAt);
     expect(await page.locator('.task-page').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    await details.getByRole('button', { name: 'Close' }).click();
+    await expect(details).toHaveCount(0);
     await views.getByRole('radio', { name: 'List' }).click();
     await expect(page.locator('.task-thread')).toHaveCount(4);
     await expect(map).toHaveCount(0);
@@ -1550,15 +1679,18 @@ test.describe('projects', () => {
     expect(await scroller.evaluate((el) => el.scrollTop)).toBe(pageAt);
     await view.evaluate((el) => el.scrollTo({ top: 0 }));
     await expect(page.locator('.task-map-more.top')).toHaveCount(0);
-    // Clicked with the mouse, a task is selected where it is: the page does not move to its details below, which
-    // would leave the pointer on another task and show that one's lines instead.
+    // Clicked with the mouse, a task opens its details drawer and highlights its line without scrolling the page.
+    const details = page.getByRole('dialog', { name: 'Task details', exact: true });
     await mapNode(page, 'Part 1').click();
+    await expect(details).toBeVisible();
     await expect(mapNode(page, 'Part 1')).toHaveAttribute('aria-pressed', 'true');
     await expect(map.locator('.task-map-line.on')).toHaveCount(1);
     await expect(mapNode(page, 'Part 1')).not.toHaveClass(/\bdim\b/);
     expect(await scroller.evaluate((el) => el.scrollTop)).toBe(pageAt);
-    // A task cut by the box's bottom, clicked just above that edge: the box scrolls it into sight, by more than the gap
-    // to the next task, which comes under the pointer; the clicked task keeps its lines until the mouse itself moves.
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
+    // A task cut by the box's bottom, clicked just above that edge: the box scrolls it into sight whole and opens its
+    // drawer, keeping it highlighted even though the next task scrolled under the pointer's old coordinates.
     const cutAtBottom = () =>
       view.evaluate((el) => {
         const nodes = [...el.querySelectorAll<HTMLElement>('.task-map-node')];
@@ -1571,39 +1703,24 @@ test.describe('projects', () => {
     const [cut, next] = await cutAtBottom();
     const [part, shown] = [(await mapNode(page, cut).boundingBox())!, (await view.boundingBox())!];
     const [x, y] = [part.x + part.width / 2, shown.y + shown.height - 3];
-    const held = async () => {
-      await page.mouse.click(x, y);
-      await expect(mapNode(page, cut)).toHaveAttribute('aria-pressed', 'true');
-      await expect.poll(() => shownWhole(page, cut)).toBe(true);
-      await expect.poll(() => mapNode(page, next).evaluate((el) => el.matches(':hover'))).toBe(true);
-      await expect(mapNode(page, next)).toHaveClass(/\bdim\b/);
-      await expect(mapNode(page, cut)).not.toHaveClass(/\bdim\b/);
-    };
-    await held();
-    // Clicked again without moving, the mouse selects the task now under it, whose lines show.
     await page.mouse.click(x, y);
-    await expect(mapNode(page, next)).toHaveAttribute('aria-pressed', 'true');
-    await expect(mapNode(page, next)).not.toHaveClass(/\bdim\b/);
-    await expect(mapNode(page, cut)).toHaveClass(/\bdim\b/);
-    // Scrolled into sight in turn, it left a gap under the pointer: clicked there, nothing is selected or pointed at.
-    await expect.poll(() => shownWhole(page, next)).toBe(true);
-    expect(await page.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest('.task-map-node') ?? null, [x, y])).toBeNull();
-    await page.mouse.click(x, y);
+    await expect(details).toBeVisible();
+    await expect(details.getByRole('link', { name: cut, exact: true })).toBeVisible();
+    await expect(mapNode(page, cut)).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => shownWhole(page, cut)).toBe(true);
+    await expect(mapNode(page, next)).toHaveClass(/\bdim\b/);
+    await expect(mapNode(page, cut)).not.toHaveClass(/\bdim\b/);
+    // Closing the drawer clears selection; moving the pointer away leaves nothing dimmed.
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
     await expect(map.locator('.task-map-node[aria-pressed="true"]')).toHaveCount(0);
-    await expect(map.locator('.task-map-node.dim')).toHaveCount(0);
-    // Once more at the edge; then moved, the mouse points at the task under it again.
-    await cutAtBottom();
-    await held();
-    await page.mouse.move(x, y - 1);
-    await expect(mapNode(page, cut)).toHaveClass(/\bdim\b/);
-    await expect(mapNode(page, next)).not.toHaveClass(/\bdim\b/);
     await page.mouse.move(1, 1);
+    await expect(map.locator('.task-map-node.dim')).toHaveCount(0);
     await view.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
-    // Selected from Plan's details, the last part, below the box's sight, scrolls into it.
+    // Selected from Plan's details drawer, the last part, below the box's sight, scrolls into it.
     expect(await shownWhole(page, 'Part 9')).toBe(false);
     await mapNode(page, 'Plan').click();
-    await page
-      .getByRole('region', { name: 'Plan', exact: true })
+    await details
       .locator('.task-map-relations')
       .filter({ has: page.getByRole('heading', { name: 'Needed by' }) })
       .getByRole('button', { name: 'Part 9' })
@@ -1612,9 +1729,36 @@ test.describe('projects', () => {
     await expect.poll(() => shownWhole(page, 'Part 9')).toBe(true);
     await expect(page.locator('.task-map-more.bottom')).toHaveCount(0);
     await expect(page.locator('.task-map-more.top')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
     // On a shorter screen (a phone on its side, a small window), the box is 60% of its height.
     await page.setViewportSize({ width: 1280, height: 600 });
     await expect.poll(() => view.evaluate((el) => el.clientHeight)).toBe(360);
+    // When task details overflow vertically, the drawer body scrolls cleanly with its header pinned (desktop & phone).
+    for (const [width, height] of [
+      [1280, 420],
+      [390, 420],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await mapNode(page, 'Plan').click();
+      await expect(details).toBeVisible();
+      const scrollState = await details.evaluate((el) => {
+        const head = el.querySelector<HTMLElement>('.task-map-drawer-head')!;
+        const body = el.querySelector<HTMLElement>('.task-map-drawer-body')!;
+        const headTopBefore = head.getBoundingClientRect().top;
+        body.scrollTop = body.scrollHeight;
+        return {
+          overflowY: body.scrollHeight - body.clientHeight,
+          scrolledTo: body.scrollTop,
+          headShift: Math.abs(head.getBoundingClientRect().top - headTopBefore),
+        };
+      });
+      expect(scrollState.overflowY, `${width}x${height}`).toBeGreaterThan(0);
+      expect(scrollState.scrolledTo, `${width}x${height}`).toBeGreaterThan(0);
+      expect(scrollState.headShift, `${width}x${height}`).toBeLessThanOrEqual(1);
+      await page.keyboard.press('Escape');
+      await expect(details).toHaveCount(0);
+    }
   });
 
   test('a new task can depend on tasks of the project: the map draws it at once, dotted, and its row changes it, never into a loop', async ({
@@ -1645,9 +1789,9 @@ test.describe('projects', () => {
     const box = async (t: string) => (await mapNode(page, t).boundingBox())!;
     expect((await box('Research')).x + (await box('Research')).width).toBeLessThan((await box(title)).x);
 
-    // Its details list what it depends on; its ⋯ there adds Plan.
+    // Its details drawer lists what it depends on; its ⋯ there adds Plan (Escape cancels editor without closing drawer).
     await mapNode(page, title).click();
-    const details = page.getByRole('region', { name: title, exact: true });
+    const details = page.getByRole('dialog', { name: 'Task details', exact: true });
     const dependsOn = details.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Depends on' }) });
     await expect(dependsOn.locator('li')).toHaveText(['Research']);
     await details.getByRole('button', { name: `More for "${title}"` }).click();
@@ -1660,18 +1804,22 @@ test.describe('projects', () => {
     await expect(page.locator('.task-map-unlinked')).toHaveCount(0);
     await expect(dependsOn.locator('li')).toHaveText(['Research', 'Plan']);
 
-    // Research: needed by it, which it cannot depend on in turn.
-    await mapNode(page, 'Research').click();
-    const research = page.getByRole('region', { name: 'Research', exact: true });
-    await expect(research.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Needed by' }) })).toContainText(
+    // Switch to Research from inside the drawer: needed by it, which it cannot depend on in turn.
+    await dependsOn.getByRole('button', { name: 'Research' }).click();
+    await expect(details.locator('.task-map-relations').filter({ has: page.getByRole('heading', { name: 'Needed by' }) })).toContainText(
       title,
     );
-    await research.getByRole('button', { name: 'More for "Research"' }).click();
+    await details.getByRole('button', { name: 'More for "Research"' }).click();
     await page.getByRole('menuitem', { name: 'Edit what it depends on' }).click();
-    const loop = research.locator('.task-depends-option').filter({ hasText: title });
+    const loop = details.locator('.task-depends-option').filter({ hasText: title });
     await expect(loop.getByRole('checkbox')).toBeDisabled();
     await expect(loop).toContainText('depends on this task');
-    await research.getByRole('button', { name: 'Cancel' }).click();
+    // Escape cancels the dependency editor while keeping the task details drawer open.
+    await page.keyboard.press('Escape');
+    await expect(details.getByRole('group', { name: 'What "Research" depends on' })).toHaveCount(0);
+    await expect(details).toBeVisible();
+    await details.getByRole('button', { name: 'Close' }).click();
+    await expect(details).toHaveCount(0);
     await expect(
       relay.api(`/api/conversations/${chats.Research}/task-depends`, { method: 'PUT', body: { dependsOn: [built] } }),
     ).rejects.toThrow(/: 400 /);
@@ -1729,16 +1877,50 @@ test.describe('projects', () => {
       await expect(page.locator('.task-map-more.right')).toHaveCount(1);
       await expect(page.locator('.task-map-more.left')).toHaveCount(0);
       // Tapped, though partly past the box's right side: the box alone scrolls to show it whole, that side no longer
-      // fading; its details, below the map, come into view.
+      // fading; its details rise from the bottom as a sheet (matching the onboarding tour).
       expect(await shownWhole(page, '定位')).toBe(false);
       await mapNode(page, '定位').tap();
       await expect(mapNode(page, '定位')).toHaveAttribute('aria-pressed', 'true');
       await expect.poll(() => shownWhole(page, '定位')).toBe(true);
       await expect(page.locator('.task-map-more.right')).toHaveCount(0);
       await expect(page.locator('.task-map-more.left')).toHaveCount(1);
-      const details = page.getByRole('region', { name: '定位', exact: true });
+      const details = page.getByRole('dialog', { name: '任務詳情', exact: true });
+      await expect(details).toBeVisible();
       await expect(details.getByRole('link', { name: '定位', exact: true })).toBeInViewport();
       await expect(details.locator('.task-map-relations li')).toHaveText([/^市場研究\s*1 則訊息 · /]);
+      await expectLinkAffordance(details.getByRole('link', { name: '定位', exact: true }), '.conv-title-text');
+      await expectLinkAffordance(details.getByRole('button', { name: '市場研究' }), '.task-map-goto-text');
+      // Bottom sheet geometry on phone: anchored to bottom, full width, grows up from bottom (top >= 48), rounded top
+      // corners, header aligned within 1px, and Close's ::after touch reach >= 44px.
+      await expect
+        .poll(() => details.evaluate((el) => Math.abs(el.getBoundingClientRect().bottom - window.innerHeight)))
+        .toBeLessThanOrEqual(1);
+      const mobileSheet = await details.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const s = getComputedStyle(el);
+        const h = el.querySelector('.task-map-drawer-head h2')!.getBoundingClientRect();
+        const closeBtn = el.querySelector('.task-map-drawer-head .relay-dialog-close')!;
+        const c = closeBtn.getBoundingClientRect();
+        const reach = parseFloat(getComputedStyle(closeBtn, '::after').height);
+        return {
+          left: Math.abs(r.left),
+          width: Math.abs(r.width - window.innerWidth),
+          bottom: Math.abs(r.bottom - window.innerHeight),
+          top: r.top,
+          radiusTop: s.borderTopLeftRadius,
+          headAlign: Math.abs(h.top + h.height / 2 - (c.top + c.height / 2)),
+          closeReach: reach,
+          overflowX: el.scrollWidth - el.clientWidth,
+        };
+      });
+      expect(mobileSheet.left).toBeLessThanOrEqual(1);
+      expect(mobileSheet.width).toBeLessThanOrEqual(1);
+      expect(mobileSheet.bottom).toBeLessThanOrEqual(1);
+      expect(mobileSheet.top).toBeGreaterThanOrEqual(48);
+      expect(mobileSheet.radiusTop).toBe('14px');
+      expect(mobileSheet.headAlign).toBeLessThanOrEqual(1);
+      expect(mobileSheet.closeReach).toBeGreaterThanOrEqual(44);
+      expect(mobileSheet.overflowX).toBeLessThanOrEqual(0);
       for (const control of [
         views.getByRole('radio', { name: '關聯圖' }),
         views.getByRole('radio', { name: '列表' }),
@@ -1760,15 +1942,44 @@ test.describe('projects', () => {
       });
       expect(Math.abs(ends.left - ends.from), JSON.stringify(ends)).toBeLessThanOrEqual(0.5);
       expect(Math.abs(ends.right + 7 - ends.to), JSON.stringify(ends)).toBeLessThanOrEqual(0.5);
-      // From its details, 市場研究, now partly past the box's left side: the box scrolls back to show it whole.
+      // From its details sheet, 市場研究, now partly past the box's left side: switches in place and scrolls into the box whole.
       expect(await shownWhole(page, '市場研究')).toBe(false);
       await details.getByRole('button', { name: '市場研究' }).tap();
       await expect(mapNode(page, '市場研究')).toHaveAttribute('aria-pressed', 'true');
-      await expect(
-        page.getByRole('region', { name: '市場研究', exact: true }).getByRole('link', { name: '市場研究', exact: true }),
-      ).toBeFocused();
+      await expect(details.getByRole('link', { name: '市場研究', exact: true })).toBeFocused();
       await expect.poll(() => shownWhole(page, '市場研究')).toBe(true);
       await expect(page.locator('.task-map-more.left')).toHaveCount(0);
+      // On the narrowest phone (320px), the open sheet fits with zero horizontal overflow and keeps link cues intact;
+      // on a tablet (1024px), it adapts to the right-side drawer with zero overflow.
+      await page.setViewportSize({ width: 320, height: 640 });
+      await expect
+        .poll(() =>
+          details.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            return { bottom: Math.abs(r.bottom - window.innerHeight), overflowX: el.scrollWidth - el.clientWidth };
+          }),
+        )
+        .toEqual({ bottom: expect.any(Number), overflowX: 0 });
+      expect(await details.evaluate((el) => Math.abs(el.getBoundingClientRect().bottom - window.innerHeight))).toBeLessThanOrEqual(1);
+      await expectLinkAffordance(details.getByRole('link', { name: '市場研究', exact: true }), '.conv-title-text');
+      await expectLinkAffordance(details.getByRole('button', { name: '定位' }), '.task-map-goto-text');
+      await page.setViewportSize({ width: 1024, height: 768 });
+      await expect
+        .poll(() => details.evaluate((el) => Math.abs(el.getBoundingClientRect().right - window.innerWidth)))
+        .toBeLessThanOrEqual(1);
+      const tabletSheet = await details.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          right: Math.abs(r.right - window.innerWidth),
+          height: Math.abs(r.height - window.innerHeight),
+          overflowX: el.scrollWidth - el.clientWidth,
+        };
+      });
+      expect(tabletSheet.right).toBeLessThanOrEqual(1);
+      expect(tabletSheet.height).toBeLessThanOrEqual(1);
+      expect(tabletSheet.overflowX).toBeLessThanOrEqual(0);
+      await details.getByRole('button', { name: '關閉' }).tap();
+      await expect(details).toHaveCount(0);
       // On the narrowest phone, the same columns in the same box; on a tablet, where they fit, nothing to scroll.
       const board = page.locator('.task-page');
       for (const [width, height, scrolls] of [
@@ -1787,6 +1998,8 @@ test.describe('projects', () => {
       await page.setViewportSize(viewport);
       // A finger's swipe scrolls the map, not the page, and back the other way scrolls it back without opening the sidebar.
       if (browserName === 'chromium') {
+        // The tablet had no overflow. Wait for the phone layout to expose the scrollable columns again.
+        await expect(page.locator('.task-map-more.right')).toBeVisible();
         await browserSwipe(page, ...(await middle(view, 0.5, 0.2)), -150);
         await expect.poll(() => view.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
         await expect(page.locator('.task-map-more.left')).toHaveCount(1);
@@ -2118,9 +2331,9 @@ test.describe('projects', () => {
     // Docs has 0 cards: no card summary block.
     await expect(mapNode(page, 'Docs').locator('.task-map-node-cards')).toHaveCount(0);
 
-    // Select Backend on the map: details show all 4 prioritized cards + expand toggle for the remaining 2.
+    // Select Backend on the map: details drawer shows all 4 prioritized cards + expand toggle for the remaining 2.
     await backendNode.click();
-    const details = page.getByRole('region', { name: 'Backend', exact: true });
+    const details = page.getByRole('dialog', { name: 'Task details', exact: true });
     await expect(details.locator('.task-thread-cards-count')).toHaveText('6');
     await expect(details.locator('.task-thread-card-title')).toHaveText([
       'Unblock OAuth scope',
@@ -2130,25 +2343,45 @@ test.describe('projects', () => {
     ]);
     await details.getByRole('button', { name: 'Show 2 more cards' }).click();
     await expect(details.locator('.task-thread-card-item')).toHaveCount(6);
+    await expectLinkAffordance(details.getByRole('link', { name: 'Backend', exact: true }), '.conv-title-text');
+    await expectLinkAffordance(details.locator('.task-thread-card-item').first(), '.task-thread-card-title');
+    await expectLinkAffordance(details.locator('.task-thread-card-item.task-status-done').first(), '.task-thread-card-title');
+    await expectLinkAffordance(details.locator('.task-map-goto').first(), '.task-map-goto-text');
 
-    // Filter the board so "Unblock OAuth scope" is hidden, then click it from the task row:
-    // the filter clears, and the target card is highlighted and focused on the board.
+    // Filter the board so "Unblock OAuth scope" is hidden, then reopen the drawer and click that card:
+    // the drawer closes, the filter clears, and the target card is highlighted and focused on the board.
+    await details.getByRole('button', { name: 'Close' }).click();
+    await expect(details).toHaveCount(0);
     const search = page.getByRole('searchbox', { name: 'Search cards' });
     await search.fill('Polish empty state');
     const oauthCardId = created.find((c) => c.title === 'Unblock OAuth scope')!.id;
     await expect(page.locator(`#task-card-${oauthCardId}`)).toHaveCount(0);
+    await backendNode.click();
+    await expect(details).toBeVisible();
     await details.getByRole('button', { name: 'Jump to card "Unblock OAuth scope" (Blocked) on the board' }).click();
+    await expect(details).toHaveCount(0);
     await expect(search).toHaveValue('');
     const targetCard = page.locator(`#task-card-${oauthCardId}`);
     await expect(targetCard).toBeVisible();
     await expect(targetCard).toHaveClass(/\btask-card-highlight\b/);
     await expect(targetCard).toBeFocused();
+    await expectLinkAffordance(targetCard.locator('.task-card-link'), '.task-card-link-text');
+    // Unlinked manual cards stay plain text (no link wrapper, underline, or icon).
+    const unlinked = await relay.api<{ id: string }>(`/api/groups/${id}/task/cards`, {
+      body: { title: 'Manual follow-up', status: 'todo' },
+    });
+    const unlinkedCard = page.locator(`#task-card-${unlinked.id}`);
+    await expect(unlinkedCard).toBeVisible({ timeout: 10_000 });
+    await expect(unlinkedCard.locator('.task-card-link')).toHaveCount(0);
+    await expect(unlinkedCard.locator('.task-link-icon')).toHaveCount(0);
 
-    // Switch to List view: both Backend and Frontend rows show their assigned cards and status pills.
+    // Switch to List view: both Backend and Frontend rows show their assigned cards, status pills, and link cues.
     await showTaskList(page);
     const backendRow = page.locator('.task-thread').filter({ has: page.getByRole('link', { name: 'Backend', exact: true }) });
     await expect(backendRow.locator('.task-thread-cards-count')).toHaveText('6');
     await expect(backendRow.locator('.task-card-status-pill').first()).toHaveText('Blocked');
+    await expectLinkAffordance(backendRow.getByRole('link', { name: 'Backend', exact: true }), '.conv-title-text');
+    await expectLinkAffordance(backendRow.locator('.task-thread-card-item').first(), '.task-thread-card-title');
     const docsRow = page.locator('.task-thread').filter({ has: page.getByRole('link', { name: 'Docs', exact: true }) });
     await expect(docsRow.locator('.task-thread-cards')).toHaveCount(0);
   });
@@ -2169,8 +2402,6 @@ test.describe('projects', () => {
 
     await page.setViewportSize({ width: 1280, height: 640 });
     await page.goto(`${relay.base}/#/task/${id}`);
-    await mapNode(page, 'Backend').click();
-    const details = page.getByRole('region', { name: 'Backend', exact: true });
 
     // Ensure the project page starts at the top and both `.task-page` and `.task-column-cards` overflow.
     const todoList = page.getByRole('region', { name: 'To do', exact: true }).locator('.task-column-cards');
@@ -2179,7 +2410,10 @@ test.describe('projects', () => {
     await page.locator('.task-page').evaluate((el) => el.scrollTo(0, 0));
     await todoList.evaluate((el) => el.scrollTo(0, 0));
 
+    await mapNode(page, 'Backend').click();
+    const details = page.getByRole('dialog', { name: 'Task details', exact: true });
     await details.getByRole('button', { name: 'Jump to card "Todo card 5" (To do) on the board' }).click();
+    await expect(details).toHaveCount(0);
     const targetCard = page.locator(`#task-card-${lastCardId}`);
     await expect(targetCard).toBeInViewport();
     await expect(targetCard).toBeFocused();
@@ -2231,11 +2465,13 @@ test.describe('projects', () => {
     await expect(going).toHaveAttribute('title', '1 message waits for it');
     expect(await going.evaluate((el) => getComputedStyle(el).color)).not.toBe(doneColour);
 
-    // The row in the map's details, and in the list, says the same.
+    // The row in the map's details drawer, and in the list, says the same.
     await mapNode(page, 'Research').click();
-    const details = page.getByRole('region', { name: 'Research', exact: true });
+    const details = page.getByRole('dialog', { name: 'Task details', exact: true });
     await expect(details.locator('.task-waiting-later')).toHaveText('Done · 1 new message kept for its next turn');
     await expect(details.locator('.task-waiting-count')).toHaveCount(0);
+    await details.getByRole('button', { name: 'Close' }).click();
+    await expect(details).toHaveCount(0);
     await showTaskList(page);
     const taskRow = (title: string) => page.locator('.task-thread').filter({ has: page.getByRole('link', { name: title, exact: true }) });
     await expect(taskRow('Research').locator('.task-waiting-later')).toHaveText('Done · 1 new message kept for its next turn');
@@ -2298,5 +2534,200 @@ test.describe('projects', () => {
     // Clicking the automation card jumps directly into the corresponding task.
     await card.click();
     await expect(page).toHaveURL(new RegExp(`#/c/${watcherId}$`));
+  });
+
+  test('pins the lead planning waiting status at the top of the project page across viewports and while scrolling', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(60_000);
+    const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Pinned Planning' } });
+    const longGoal =
+      'e2e:slowplan=30 ' +
+      Array.from(
+        { length: 8 },
+        (_, i) =>
+          `Milestone ${i + 1}: Coordinate architecture, API design, implementation, verification, and release notes across multiple teams.`,
+      ).join('\n');
+    await relay.api(`/api/groups/${group.id}/task`, { method: 'PUT', body: { task: true, goal: longGoal } });
+    await relay.api(`/api/groups/${group.id}/task/plan`, { body: { mode: 'review' } });
+
+    await page.goto(`${relay.base}/#/task/${group.id}`);
+    const banner = page.locator('.task-plan-sticky .task-plan.working');
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText('The lead member is planning which tasks this project needs…');
+    const stopBtn = banner.getByRole('button', { name: 'Stop' });
+    await expect(stopBtn).toBeVisible();
+
+    for (const vp of [
+      { width: 1280, height: 800, mobile: false },
+      { width: 768, height: 900, mobile: true },
+      { width: 390, height: 844, mobile: true },
+      { width: 320, height: 640, mobile: true },
+    ]) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.locator('.task-page').evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+
+      const topMetrics = await page.evaluate(() => {
+        const pageEl = document.querySelector('.task-page')!;
+        const sticky = document.querySelector('.task-plan-sticky')!.getBoundingClientRect();
+        const card = document.querySelector('.task-plan.working')!.getBoundingClientRect();
+        const head = document.querySelector('.task-head')!.getBoundingClientRect();
+        const btn = document.querySelector('.task-plan.working button')!.getBoundingClientRect();
+        return {
+          bannerAboveHead: card.bottom <= head.top + 1,
+          inViewport: card.top >= 0 && card.bottom <= window.innerHeight,
+          noOverflow: pageEl.scrollWidth <= pageEl.clientWidth + 1 && document.documentElement.scrollWidth <= window.innerWidth + 1,
+          stickyTop: sticky.top,
+          btnHeight: btn.height,
+        };
+      });
+      expect(topMetrics.bannerAboveHead).toBe(true);
+      expect(topMetrics.inViewport).toBe(true);
+      expect(topMetrics.noOverflow).toBe(true);
+      if (vp.width <= 600) expect(topMetrics.btnHeight).toBeGreaterThanOrEqual(44);
+
+      // Scroll down past the header: the banner stays pinned at the top (below the 56px menu band on <= 820px).
+      await page.locator('.task-page').evaluate((el) => el.scrollTo({ top: 600, behavior: 'instant' }));
+      const scrolled = await page.evaluate(() => {
+        const sticky = document.querySelector('.task-plan-sticky')!.getBoundingClientRect();
+        const band = document.querySelector('.task-band')!.getBoundingClientRect();
+        const card = document.querySelector('.task-plan.working')!.getBoundingClientRect();
+        return { stickyTop: sticky.top, bandBottom: band.height > 0 ? band.bottom : 0, cardTop: card.top, cardBottom: card.bottom };
+      });
+      if (vp.mobile) {
+        expect(scrolled.stickyTop).toBeGreaterThanOrEqual(scrolled.bandBottom - 1);
+        expect(scrolled.stickyTop).toBeLessThanOrEqual(scrolled.bandBottom + 2);
+      } else {
+        expect(scrolled.stickyTop).toBeGreaterThanOrEqual(-1);
+        expect(scrolled.stickyTop).toBeLessThanOrEqual(2);
+      }
+      expect(scrolled.cardBottom).toBeLessThanOrEqual(vp.height);
+    }
+
+    // Stop dismisses the pinned waiting banner cleanly.
+    await stopBtn.click();
+    await expect(banner).toHaveCount(0, { timeout: 10_000 });
+
+    // Adjustment planning also pins cleanly at the top of the project page and stays sticky while scrolling.
+    await relay.api(`/api/groups/${group.id}/task/adjustments`, {
+      body: { version: null, request: 'e2e:slowadjust=30 Review tasks' },
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.task-page').evaluate((el) => el.scrollTo({ top: 500, behavior: 'instant' }));
+    await expect(banner).toBeVisible({ timeout: 10_000 });
+    await expect(banner).toContainText('The lead member is reviewing the project…');
+    const adjScrolled = await page.evaluate(() => {
+      const sticky = document.querySelector('.task-plan-sticky')!.getBoundingClientRect();
+      const band = document.querySelector('.task-band')!.getBoundingClientRect();
+      return { stickyTop: sticky.top, bandBottom: band.bottom };
+    });
+    expect(adjScrolled.stickyTop).toBeGreaterThanOrEqual(adjScrolled.bandBottom - 1);
+    expect(adjScrolled.stickyTop).toBeLessThanOrEqual(adjScrolled.bandBottom + 2);
+    await banner.getByRole('button', { name: 'Stop' }).click();
+    await expect(banner).toHaveCount(0, { timeout: 10_000 });
+  });
+
+  test('hierarchical project progress tracks execution tasks first and never shows false 100% when other tasks have no cards or await review', async ({
+    page,
+    relay,
+  }) => {
+    test.setTimeout(90_000);
+    const project = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Progress Check' } });
+    await relay.api(`/api/groups/${project.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Ship multi-stage build', review: 'manual', skipAdjustmentReview: true },
+    });
+    const makeTask = async (title: string) =>
+      (
+        await relay.api<Conversation>('/api/conversations', {
+          body: {
+            title,
+            groupId: project.id,
+            agents: [{ id: 'm1', name: 'Claude', provider: 'claude', role: 'You are Claude.' }],
+            settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: relay.workDir },
+          },
+        })
+      ).id;
+
+    const backend = await makeTask('Backend');
+    const frontend = await makeTask('Frontend');
+    const qa = await makeTask('QA');
+    await relay.api(`/api/conversations/${qa}/task-depends`, { method: 'PUT', body: { dependsOn: [frontend] } });
+
+    // Backend finishes a turn and creates a done card, but waits for manual review -> 0/3 tasks done (never 100%).
+    await relay.api(`/api/conversations/${backend}/messages`, { body: { text: 'Finish API e2e:taskcard' } });
+    await expect
+      .poll(async () => (await relay.api<ConversationSummary[]>('/api/conversations')).find((c) => c.id === backend)?.handBackReason, {
+        timeout: 30_000,
+      })
+      .toBe('task-review');
+    const firstCard = (await relay.api<TaskBoard>(`/api/groups/${project.id}/task`)).cards[0]!;
+    await relay.api(`/api/groups/${project.id}/task/cards/${firstCard.id}`, { method: 'PATCH', body: { status: 'done' } });
+
+    await page.goto(`${relay.base}/#/task/${project.id}`);
+    const prog = page.getByRole('region', { name: 'Project progress' });
+    await expect(prog).toContainText('0 of 3 tasks done');
+    await expect(prog).not.toContainText('100%');
+    await expect(prog).toContainText('Needs attention 1');
+    await expect(prog).toContainText('Waiting to start 2');
+    await expect(prog).toContainText('2 unfinished tasks have no cards yet');
+    await expect(prog).toContainText('Board cards');
+    await expect(prog.locator('.project-card-counts')).toContainText('Done 1');
+    const sidebarLink = page.getByRole('link', { name: 'Open the project "Progress Check"' });
+    await expect(sidebarLink.locator('.group-count')).toHaveText('0/3');
+
+    // Approve Backend -> 1 of 3 tasks done (33%), still never 100% even though the only card on the board is done.
+    await relay.api(`/api/conversations/${backend}/task-review`, { method: 'POST', body: {} });
+    await page.reload();
+    await expect(prog).toContainText('1 of 3 tasks done · 33%');
+    await expect(prog.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '33');
+    await expect(sidebarLink.locator('.group-count')).toHaveText('1/3');
+
+    // Frontend also finishes its turn with a done card, awaiting review -> 1 done + 0.5 bounded credit = 50% (1/3 tasks).
+    await relay.api(`/api/conversations/${frontend}/messages`, { body: { text: 'Finish UI' } });
+    await expect
+      .poll(async () => (await relay.api<ConversationSummary[]>('/api/conversations')).find((c) => c.id === frontend)?.handBackReason, {
+        timeout: 30_000,
+      })
+      .toBe('task-review');
+    await relay.api(`/api/groups/${project.id}/task/cards`, { body: { title: 'UI done', status: 'done', threadId: frontend } });
+    await page.reload();
+    await expect(prog).toContainText('1 of 3 tasks done · 50%');
+    await expect(prog.locator('.project-progress-done')).toBeVisible();
+    await expect(prog.locator('.project-progress-attention')).toBeVisible();
+    await expect(prog.locator('.project-progress-pending')).toBeVisible();
+    await expect(prog).toContainText('1 unfinished task has no cards yet');
+
+    // Verify clean responsive containment across desktop, tablet, and narrow phone widths in both languages.
+    for (const lang of ['en', 'zh-TW'] as const) {
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.reload();
+      const region = page.getByRole('region', { name: lang === 'en' ? 'Project progress' : '專案進度' });
+      await expect(region).toBeVisible();
+      for (const width of [1280, 1024, 768, 390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        const overflow = await page.evaluate(() => {
+          const vw = window.innerWidth;
+          const bad: string[] = [];
+          if (document.documentElement.scrollWidth > vw + 1) bad.push(`doc=${document.documentElement.scrollWidth}/${vw}`);
+          for (const sel of [
+            '.task-page',
+            '.project-progress',
+            '.project-progress-head',
+            '.project-progress-bar',
+            '.project-card-summary',
+          ]) {
+            for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+              const r = el.getBoundingClientRect();
+              if (r.left < -1 || r.right > vw + 1) bad.push(`${sel} right=${Math.round(r.right)}/${vw}`);
+              if (el.scrollWidth > el.clientWidth + 1) bad.push(`${sel} sw=${el.scrollWidth}/${el.clientWidth}`);
+            }
+          }
+          return bad;
+        });
+        expect(overflow, `${lang} ${width}px`).toEqual([]);
+      }
+    }
   });
 });

@@ -19,6 +19,8 @@ import {
   PROVIDERS,
   PROVIDER_LABEL,
   isOpenProvider,
+  providerLabel,
+  type BuiltinProvider,
   type CliInstallBlock,
   type CliInstallJobView,
   type CliInstallMethod,
@@ -27,6 +29,7 @@ import {
   type Provider,
 } from '../shared/types';
 import { CHECKED_VERSIONS, tooOldFor, versionBefore } from '../shared/cliVersions';
+import { cliKeepReplaced, cliPreviousCopyValid, cliRollbackGate, cliSettleStep, cliUpdateGate } from '../shared/installLifecycle';
 import { openAgents } from './agents/index';
 import { openHomeEnv } from './agents/open';
 import { HttpError } from './errors';
@@ -36,6 +39,7 @@ import { replacingProgram } from './cliReplacing';
 import { cliFolder } from './protect';
 import { parseVersion } from './providers';
 import type { SettingsStore } from './settings';
+import { applyToolTelemetryEnv, INSTALLER_TELEMETRY_ENV } from './telemetry';
 import { windowsGitRoots } from './gitProcess';
 import { BREW_DIRS, findOnPath, searchDirs, sha256Of } from './executable';
 
@@ -157,9 +161,11 @@ export type CliRecipe =
   /**
    * `command`: the program the package links in the prefix's `bin` folder (on Windows, its `.cmd` in
    * the prefix); `withNode`: without npm on the PATH, Node.js's own build goes into the folder first
-   * (`nodeBuildFor`), and its npm installs the package.
+   * (`nodeBuildFor`), and its npm installs the package; `allowScripts`: exact package names whose own
+   * install scripts are required (npm 12 blocks install scripts by default, and packages without this
+   * run with `--ignore-scripts`).
    */
-  | { method: 'npm'; package: string; command: string; withNode?: true }
+  | { method: 'npm'; package: string; command: string; withNode?: true; allowScripts?: readonly string[] }
   /**
    * `command`: the program `uv tool install` links in its bin folder; `windowsPython`: the Python it
    * runs on, on Windows; `with`: packages it needs that its own do not ask for (`uvInstallArgs`).
@@ -193,8 +199,15 @@ export const UV_INSTALLERS: Record<'posix' | 'windows', ScriptInstaller> = {
 };
 
 /** How each CLI is installed (see the top of this file). */
-export const CLI_RECIPES: Record<Provider, CliRecipe> = {
-  claude: { method: 'npm', package: `@anthropic-ai/claude-code@${CHECKED_VERSIONS.claude}`, command: 'claude', withNode: true },
+export const CLI_RECIPES: Record<BuiltinProvider, CliRecipe> = {
+  claude: {
+    method: 'npm',
+    package: `@anthropic-ai/claude-code@${CHECKED_VERSIONS.claude}`,
+    command: 'claude',
+    withNode: true,
+    // Its postinstall (`install.cjs`) replaces the placeholder stub with its platform native binary.
+    allowScripts: ['@anthropic-ai/claude-code'],
+  },
   codex: { method: 'npm', package: `@openai/codex@${CHECKED_VERSIONS.codex}`, command: 'codex', withNode: true },
   // Its program in ~/.grok/downloads, linked (on Windows copied) into GROK_BIN_DIR.
   grok: {
@@ -205,17 +218,6 @@ export const CLI_RECIPES: Record<Provider, CliRecipe> = {
       shell: 'powershell',
       bin: ['bin', 'grok.exe'],
       env: (dir) => ({ GROK_BIN_DIR: join(dir, 'bin') }),
-    },
-  },
-  // No setting of its own: its versions in ~/.local/share/cursor-agent linked from ~/.local/bin; on
-  // Windows in %LOCALAPPDATA%\cursor-agent, with its launcher (`winLaunch.ts` starts it).
-  cursor: {
-    method: 'script',
-    posix: { url: 'https://cursor.com/install', shell: 'bash', bin: ['home', '.local', 'bin', 'cursor-agent'] },
-    windows: {
-      url: 'https://cursor.com/install?win32=true',
-      shell: 'powershell',
-      bin: ['home', 'AppData', 'Local', 'cursor-agent', 'cursor-agent.cmd'],
     },
   },
   antigravity: {
@@ -251,7 +253,13 @@ export const CLI_RECIPES: Record<Provider, CliRecipe> = {
       env: (dir) => ({ MUSE_INSTALL_DIR: join(dir, 'bin'), MUSE_NO_MODIFY_PATH: '1' }),
     },
   },
-  opencode: { method: 'npm', package: `opencode-ai@${CHECKED_VERSIONS.opencode}`, command: 'opencode' },
+  opencode: {
+    method: 'npm',
+    package: `opencode-ai@${CHECKED_VERSIONS.opencode}`,
+    command: 'opencode',
+    // Its postinstall (`postinstall.mjs`) replaces the placeholder stub with its platform native binary.
+    allowScripts: ['opencode-ai'],
+  },
   // Goose's own installer, of the version checked (Homebrew's formula would go outside the folder);
   // on Windows the same script, which supports Git for Windows' bash, makes `goose.exe`.
   goose: {
@@ -260,7 +268,13 @@ export const CLI_RECIPES: Record<Provider, CliRecipe> = {
     posix: { url: GOOSE_SCRIPT, shell: 'bash', bin: ['bin', 'goose'], env: gooseEnv, programs: ['bzip2'] },
     windows: { url: GOOSE_SCRIPT, shell: 'bash', bin: ['bin', 'goose.exe'], env: gooseEnv },
   },
-  cline: { method: 'npm', package: `cline@${CHECKED_VERSIONS.cline}`, command: 'cline' },
+  cline: {
+    method: 'npm',
+    package: `cline@${CHECKED_VERSIONS.cline}`,
+    command: 'cline',
+    // Its postinstall (`postinstall.mjs`) caches its platform binary at `bin/.cline` and shields hub discovery.
+    allowScripts: ['cline'],
+  },
   // On Windows on the x64 Python 3.12 (the only one it runs on), also on Arm: some of its packages
   // (tiktoken) have no wheels for Windows on Arm, and building them takes Rust. Windows runs it
   // emulated there; on an x64 computer it is the Python uv would pick anyway.
@@ -294,7 +308,7 @@ export const INSTALLS_CHECKED: ReadonlySet<Provider> = new Set<Provider>([
 ]);
 
 /** The version an install of the CLI puts in, when it is the one checked (`INSTALLS_CHECKED`); undefined when it is the maker's newest. */
-export function installsVersion(p: Provider): string | undefined {
+export function installsVersion(p: BuiltinProvider): string | undefined {
   return INSTALLS_CHECKED.has(p) ? CHECKED_VERSIONS[p] : undefined;
 }
 
@@ -325,10 +339,10 @@ export function uvInstallArgs(r: Extract<CliRecipe, { method: 'uv' }>, platform:
  * The Node.js `withNode` recipes install with when npm is not on the PATH: a release of its current
  * long-term support line, from nodejs.org, checked against these SHA-256 checksums (its release's
  * `SHASUMS256.txt`, whose signature by a Node.js releaser was checked). To move to a newer release,
- * change both, from that release's `SHASUMS256.txt` once its signature checks. Its npm (11.21) runs a
- * package's install scripts, warning only that `allowScripts` does not cover them yet: Claude Code's
- * postinstall puts its native binary in place of a stub that only says it is missing, so check that
- * a newer npm still does before moving to it.
+ * change both, from that release's `SHASUMS256.txt` once its signature checks. `npmInstallArgs()`
+ * passes `--allow-scripts=<pkg>` for recipes whose postinstall is required (`allowScripts`, such as
+ * Claude Code's and OpenCode's native binary install) and `--ignore-scripts` for all others, so both
+ * npm 11 and npm 12+ install cleanly.
  */
 export const NODE_VERSION = '26.15.0';
 const NODE_SHA256: Readonly<Record<string, string>> = {
@@ -395,11 +409,53 @@ export function folderNpm(dir: string, platform: NodeJS.Platform): { bin: string
 const scriptCommand = (s: ScriptInstaller) => (s.shell === 'powershell' ? `irm ${s.url} | iex` : `curl -fsSL ${s.url} | bash`);
 
 /**
+ * `npm`'s arguments for installing an npm recipe into `dir`:
+ * - Always passes `--strict-allow-scripts=false` so a user's `strict-allow-scripts=true` in `~/.npmrc`
+ *   neither aborts on unrelated transitive deps nor triggers npm 11/12's pre-flight `lstat(<prefix>/lib)` failure.
+ * - Recipes with `allowScripts` (packages whose own postinstall puts their native binary in place) pass
+ *   `--ignore-scripts=false`, `--dangerously-allow-all-scripts=false` (so `~/.npmrc` cannot bypass the
+ *   allowlist), and `--allow-scripts=<pkg>` for only those packages.
+ * - Recipes without `allowScripts` pass `--ignore-scripts` so no transitive dependency script runs.
+ */
+export function npmInstallArgs(
+  npmArgs: readonly string[],
+  dir: string,
+  cache: string,
+  recipe: Extract<CliRecipe, { method: 'npm' }>,
+): string[] {
+  const scripts = recipe.allowScripts?.length
+    ? [
+        '--ignore-scripts=false',
+        '--strict-allow-scripts=false',
+        '--dangerously-allow-all-scripts=false',
+        ...recipe.allowScripts.map((name) => `--allow-scripts=${name}`),
+      ]
+    : ['--strict-allow-scripts=false', '--ignore-scripts'];
+  return [
+    ...npmArgs,
+    'install',
+    '--global',
+    '--prefix',
+    dir,
+    '--cache',
+    cache,
+    '--no-audit',
+    '--no-fund',
+    '--no-update-notifier',
+    ...scripts,
+    recipe.package,
+  ];
+}
+
+/**
  * What an install runs on `platform`, as one would type it; `withUv`: uv's own installer first (uv is
  * not on the PATH); `node`: Node.js's build first, for its npm (npm is not on the PATH).
  */
 export function installCommand(r: CliRecipe, platform: NodeJS.Platform = process.platform, withUv = false, node?: NodeBuild): string {
-  if (r.method === 'npm') return `${node ? `curl -fsSLO ${node.url}; tar -xf ${node.file}; ` : ''}npm install -g ${r.package}`;
+  if (r.method === 'npm') {
+    const allow = r.allowScripts?.length ? ` ${r.allowScripts.map((name) => `--allow-scripts=${name}`).join(' ')}` : '';
+    return `${node ? `curl -fsSLO ${node.url}; tar -xf ${node.file}; ` : ''}npm install -g${allow} ${r.package}`;
+  }
   if (r.method === 'uv') {
     const uv = withUv ? uvInstallerFor(platform) : undefined;
     return `${uv ? `${scriptCommand(uv)}; ` : ''}uv ${uvInstallArgs(r, platform).join(' ')}`;
@@ -478,8 +534,10 @@ const uvDirs = (home: string, platform: NodeJS.Platform) =>
 const SYSTEM_DIRS = ['/usr/bin', '/bin'];
 
 /** Variables of the server's environment no installer is given: Claude Code's nesting markers, and npm's own of the run that started the server (`npm start`). */
-const NOT_FOR_INSTALLERS =
-  /^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_PID|AI_AGENT|npm_lifecycle_.*|npm_package_.*|npm_config_(local_prefix|global_prefix|prefix)|INIT_CWD)$/;
+const NOT_FOR_INSTALLERS = /^(CLAUDECODE|CLAUDE_CODE_.*|CLAUDE_PID|AI_AGENT|npm_lifecycle_.*|npm_package_.*|INIT_CWD)$/;
+/** npm config environment variables (case-insensitive in npm) that would redirect the prefix or override the recipe's install-script policy. */
+const NPM_CONFIG_OVERRIDES =
+  /^npm_config_(local_prefix|global_prefix|prefix|ignore_scripts|strict_allow_scripts|allow_scripts|dangerously_allow_all_scripts)$/i;
 
 /** Variables that would move a maker's installer out of the folder it is given as its home. */
 const HOME_MOVERS = ['ZDOTDIR', 'CURSOR_CONFIG_DIR', 'GROK_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'COPILOT_HOME', 'BASH_ENV', 'ENV'];
@@ -487,9 +545,9 @@ const HOME_MOVERS = ['ZDOTDIR', 'CURSOR_CONFIG_DIR', 'GROK_HOME', 'CODEX_HOME', 
 /** The environment an installer starts from: the server's, without what is not for it. */
 export function installerEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(env)) if (!NOT_FOR_INSTALLERS.test(k)) out[k] = v;
+  for (const [k, v] of Object.entries(env)) if (!NOT_FOR_INSTALLERS.test(k) && !NPM_CONFIG_OVERRIDES.test(k)) out[k] = v;
   out.NO_COLOR = '1';
-  return out;
+  return applyToolTelemetryEnv(out, INSTALLER_TELEMETRY_ENV);
 }
 
 /** The variable that holds the PATH in `env` (`Path` on Windows, as it is often spelled there). */
@@ -708,7 +766,7 @@ function inside(path: string, dir: string): boolean {
 
 /** What `INSTALL_NOTE` records. */
 interface InstallNote {
-  provider: Provider;
+  provider: BuiltinProvider;
   method: CliInstallMethod;
   /** The package or the script's address. */
   source: string;
@@ -921,7 +979,7 @@ export class CliInstaller {
     private settings: SettingsStore,
     private hooks: {
       /** A CLI was installed or removed (or an install of it ended): its status is asked again. */
-      changed?: (p: Provider) => void;
+      changed?: (p: BuiltinProvider) => void;
       /** Whether agents are at work, which a removal waits for. */
       busy?: () => boolean;
     } = {},
@@ -959,7 +1017,7 @@ export class CliInstaller {
     return PROVIDERS.map((p) => this.view(p));
   }
 
-  view(p: Provider): CliInstallView {
+  view(p: BuiltinProvider): CliInstallView {
     const recipe = CLI_RECIPES[p];
     const job = this.jobs.get(p);
     const blocked = this.blocked(p);
@@ -990,7 +1048,7 @@ export class CliInstaller {
   }
 
   /** Why the CLI cannot be installed here, or undefined. */
-  private blocked(p: Provider): CliInstallBlock | undefined {
+  private blocked(p: BuiltinProvider): CliInstallBlock | undefined {
     const recipe = CLI_RECIPES[p];
     const { env, platform, isFile } = this.host;
     if (recipe.method === 'npm') {
@@ -1053,7 +1111,7 @@ export class CliInstaller {
   }
 
   /** What Harness Relay installed of the CLI, when its note is there and its program too. */
-  private installed(p: Provider): InstallNote | undefined {
+  private installed(p: BuiltinProvider): InstallNote | undefined {
     const note = this.note(p);
     return note && this.host.isFile(note.bin) ? note : undefined;
   }
@@ -1062,7 +1120,7 @@ export class CliInstaller {
    * The install's note in the CLI's folder (or in `from`, where that folder is moved), when it is one
    * Harness Relay wrote for this CLI: its program is named where it is in the CLI's folder.
    */
-  private note(p: Provider, from = this.folder(p)): InstallNote | undefined {
+  private note(p: BuiltinProvider, from = this.folder(p)): InstallNote | undefined {
     let raw: unknown;
     try {
       raw = JSON.parse(readFileSync(join(from, INSTALL_NOTE), 'utf8'));
@@ -1087,20 +1145,23 @@ export class CliInstaller {
    * there: its program as its note names it, where it is in the CLI's folder (so it is looked for in
    * the copy kept, and a link there counts, which may lead into the folder until it is moved back).
    */
-  private previousCopy(p: Provider): InstallNote | undefined {
+  private previousCopy(p: BuiltinProvider): InstallNote | undefined {
     const kept = this.previous(p);
     const note = this.note(p, kept);
     if (!note) return undefined;
     // Only an earlier version than the copy in use, where both are known (a newer one is never rolled back to:
     // left by an older Harness Relay's switch, it is deleted when settled).
     const current = this.note(p)?.version;
-    if (note.version && current && versionBefore(note.version, current) !== true) return undefined;
+    let programExists = false;
     try {
       lstatSync(join(kept, relative(this.folder(p), note.bin)));
-      return note;
+      programExists = true;
     } catch {
-      return undefined;
+      programExists = false;
     }
+    const bothKnown = Boolean(note.version && current);
+    const prevBefore = Boolean(note.version && current && versionBefore(note.version, current) === true);
+    return cliPreviousCopyValid(true, programExists, bothKnown, prevBefore) ? note : undefined;
   }
 
   /** Refuses what changes the CLI's folders while one of them is being installed, removed or rolled back. */
@@ -1111,8 +1172,8 @@ export class CliInstaller {
   }
 
   /** Starts installing the CLI in the background; its view says how it goes. */
-  install(p: Provider): CliInstallView {
-    const label = PROVIDER_LABEL[p];
+  install(p: BuiltinProvider): CliInstallView {
+    const label = providerLabel(p);
     this.notBusy(p, label);
     // A copy an update or a rollback left, put back just now: that is what the card should show.
     if (this.settle(p) && this.installed(p)) return this.view(p);
@@ -1125,27 +1186,34 @@ export class CliInstaller {
     return this.view(p);
   }
 
+  private isOpBusy(p: Provider): boolean {
+    return this.jobs.get(p)?.state === 'running' || this.removing.has(p) || this.rollingBack.has(p);
+  }
+
   /**
    * Starts updating what Harness Relay installed of the CLI in the background: what an install puts in
    * now (`installsVersion`, else the maker's newest) in its place, the copy there kept aside until the
    * new one runs, and put back when it does not (see the top of this file). Not while agents are at
    * work, as for a removal: a turn of the CLI would lose its program under it.
    */
-  update(p: Provider): CliInstallView {
-    const label = PROVIDER_LABEL[p];
-    this.notBusy(p, label);
-    // A copy an update or a rollback left, put back just now: the card shows it before anything else.
-    if (this.settle(p)) return this.view(p);
-    const current = this.installed(p);
-    if (!current) throw new HttpError(404, t().cliNotInstalledHere(label));
-    if (this.hooks.busy?.()) throw new HttpError(409, t().cliUpdateBusy(label));
-    const blocked = this.blocked(p);
-    if (blocked) throw new HttpError(400, t().cliInstallBlocked(label, blocked));
+  update(p: BuiltinProvider): CliInstallView {
+    const label = providerLabel(p);
+    const opBusy = this.isOpBusy(p);
+    if (opBusy) this.notBusy(p, label);
+    const settled = this.settle(p);
+    const current = settled ? undefined : this.installed(p);
+    const agentsBusy = !settled && Boolean(current) && Boolean(this.hooks.busy?.());
+    const blocked = !settled && Boolean(current) && !agentsBusy ? this.blocked(p) : undefined;
+    const outcome = cliUpdateGate(opBusy, settled, Boolean(current), agentsBusy, Boolean(blocked));
+    if (outcome === 'settled') return this.view(p);
+    if (outcome === 'refused_not_installed') throw new HttpError(404, t().cliNotInstalledHere(label));
+    if (outcome === 'refused_agents_busy') throw new HttpError(409, t().cliUpdateBusy(label));
+    if (outcome === 'refused_blocked') throw new HttpError(400, t().cliInstallBlocked(label, blocked!));
     const job = new InstallJob();
     job.update = true;
     this.jobs.set(p, job);
     // No run starts on its program until the update has ended (`newEnoughOnly()`), and its status says it is not there meanwhile.
-    if (this.settings.customBin(p) === current.bin) replacingProgram(p, current.bin);
+    if (this.settings.customBin(p) === current!.bin) replacingProgram(p, current!.bin);
     job.ended = this.runJob(p, job).finally(() => replacingProgram(p));
     this.hooks.changed?.(p);
     return this.view(p);
@@ -1157,21 +1225,25 @@ export class CliInstaller {
    * (`ROLLED_BACK`), and back when the kept one cannot go in: nothing changed then. Nothing is downloaded
    * or run. Not while agents are at work: a turn of the CLI would lose its program under it.
    */
-  async rollBack(p: Provider): Promise<CliInstallView> {
-    const label = PROVIDER_LABEL[p];
-    this.notBusy(p, label);
-    if (this.settle(p)) return this.view(p);
-    const current = this.installed(p);
-    if (!current) throw new HttpError(404, t().cliNotInstalledHere(label));
-    const kept = this.previousCopy(p);
-    if (!kept) throw new HttpError(404, t().cliRollbackNone(label));
-    if (this.hooks.busy?.()) throw new HttpError(409, t().cliRollbackBusy(label));
+  async rollBack(p: BuiltinProvider): Promise<CliInstallView> {
+    const label = providerLabel(p);
+    const opBusy = this.isOpBusy(p);
+    if (opBusy) this.notBusy(p, label);
+    const settled = this.settle(p);
+    const current = settled ? undefined : this.installed(p);
+    const kept = !settled && current ? this.previousCopy(p) : undefined;
+    const agentsBusy = !settled && Boolean(current) && Boolean(kept) && Boolean(this.hooks.busy?.());
+    const outcome = cliRollbackGate(opBusy, settled, Boolean(current), Boolean(kept), agentsBusy);
+    if (outcome === 'settled') return this.view(p);
+    if (outcome === 'refused_not_installed') throw new HttpError(404, t().cliNotInstalledHere(label));
+    if (outcome === 'refused_no_previous') throw new HttpError(404, t().cliRollbackNone(label));
+    if (outcome === 'refused_agents_busy') throw new HttpError(409, t().cliRollbackBusy(label));
     const dir = this.folder(p);
     const out = this.rolledBack(p);
     const previous = this.previous(p);
-    const inUse = this.settings.customBin(p) === current.bin;
+    const inUse = this.settings.customBin(p) === current!.bin;
     this.rollingBack.add(p);
-    if (inUse) replacingProgram(p, current.bin);
+    if (inUse) replacingProgram(p, current!.bin);
     try {
       const move = (from: string, to: string) => moveFolder(from, to, this.host.platform, this.host.rename);
       try {
@@ -1196,12 +1268,12 @@ export class CliInstaller {
       // The copy kept is in place: nothing after this undoes the rollback, nor says it failed.
       try {
         // When it was put in place, so that what a status said of the other copy is not taken for it.
-        writeFileSync(join(dir, INSTALL_NOTE), JSON.stringify({ ...kept, at: Date.now() }, null, 2) + '\n');
+        writeFileSync(join(dir, INSTALL_NOTE), JSON.stringify({ ...kept!, at: Date.now() }, null, 2) + '\n');
       } catch (err) {
         console.warn(`[clis] could not note when ${dir} was put in place: ${(err as Error).message}`);
       }
       // Its program where the copy rolled back to has it (the same path, unless a newer Harness Relay moved it).
-      if (inUse) this.settings.update(p, { bin: kept.bin });
+      if (inUse) this.settings.update(p, { bin: kept!.bin });
       // The newer copy goes (or at the next start, `settle`): Update installs it again.
       await rm(out, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 }).catch((err: Error) =>
         console.warn(`[clis] could not delete ${out}: ${err.message}`),
@@ -1238,8 +1310,9 @@ export class CliInstaller {
    * is deleted. Never while an install, a removal or a rollback of the CLI runs. Whether a copy went back
    * in place of what the folder held.
    */
-  private settle(p: Provider): boolean {
-    if (this.jobs.get(p)?.state === 'running' || this.removing.has(p) || this.rollingBack.has(p)) return false;
+  private settle(p: BuiltinProvider): boolean {
+    const busy = this.isOpBusy(p);
+    if (busy) return false;
     const dir = this.folder(p);
     const moving = this.moving(p);
     const previous = this.previous(p);
@@ -1253,28 +1326,33 @@ export class CliInstaller {
       }
     };
     let putBack = false;
-    // An update's first: a newer copy a rollback could not delete (still in `ROLLED_BACK`) must never go back
-    // in place of the copy an update stopped half way had moved aside, the one rolled back to.
-    step(moving, () => {
-      if (!existsSync(moving)) return;
-      if (this.installed(p)) {
-        rmrf(previous);
-        renameSync(moving, previous);
-      } else {
-        rmrf(dir);
-        renameSync(moving, dir);
-        putBack = true;
+    // Dispatch through the Bend-verified `cliSettleStep()` priority gate (`MOVING` always before `ROLLED_BACK`).
+    for (let i = 0; i < 2; i++) {
+      const action = cliSettleStep(false, existsSync(moving), existsSync(out), Boolean(this.installed(p)));
+      if (action === 'noop') break;
+      if (action === 'promote_moving') {
+        step(moving, () => {
+          rmrf(previous);
+          renameSync(moving, previous);
+        });
+      } else if (action === 'restore_moving') {
+        step(moving, () => {
+          rmrf(dir);
+          renameSync(moving, dir);
+          putBack = true;
+        });
+      } else if (action === 'delete_rolled_back') {
+        step(out, () => {
+          rmrf(out);
+        });
+      } else if (action === 'restore_rolled_back') {
+        step(out, () => {
+          rmrf(dir);
+          renameSync(out, dir);
+          putBack = true;
+        });
       }
-    });
-    step(out, () => {
-      if (!existsSync(out)) return;
-      if (this.installed(p)) rmrf(out);
-      else {
-        rmrf(dir);
-        renameSync(out, dir);
-        putBack = true;
-      }
-    });
+    }
     step(previous, () => {
       if (existsSync(previous) && !this.previousCopy(p)) rmrf(previous);
     });
@@ -1283,9 +1361,9 @@ export class CliInstaller {
   }
 
   /** Stops the CLI's install under way; what it left is removed. */
-  cancel(p: Provider): CliInstallView {
+  cancel(p: BuiltinProvider): CliInstallView {
     const job = this.jobs.get(p);
-    if (job?.state !== 'running') throw new HttpError(409, t().cliInstallNone(PROVIDER_LABEL[p]));
+    if (job?.state !== 'running') throw new HttpError(409, t().cliInstallNone(providerLabel(p)));
     job.abort.abort();
     return this.view(p);
   }
@@ -1295,8 +1373,8 @@ export class CliInstaller {
    * what it was before the install when it still names the program removed. Not while agents are at
    * work: a turn of the CLI would lose its program under it.
    */
-  async remove(p: Provider): Promise<CliInstallView> {
-    const label = PROVIDER_LABEL[p];
+  async remove(p: BuiltinProvider): Promise<CliInstallView> {
+    const label = providerLabel(p);
     this.notBusy(p, label);
     this.settle(p);
     const note = this.note(p);
@@ -1348,7 +1426,7 @@ export class CliInstaller {
     }
   }
 
-  private async runJob(p: Provider, job: InstallJob): Promise<void> {
+  private async runJob(p: BuiltinProvider, job: InstallJob): Promise<void> {
     const dir = this.folder(p);
     const aside = this.moving(p);
     const recipe = CLI_RECIPES[p];
@@ -1450,7 +1528,7 @@ export class CliInstaller {
     const previous = this.previous(p);
     const rmrf = (path: string) => rm(path, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
     try {
-      if (!earlier || (earlier.version && tooOldFor(p, earlier.version))) {
+      if (!earlier || !cliKeepReplaced(true, Boolean(earlier.version && tooOldFor(p, earlier.version)))) {
         await rmrf(moving);
         job.append(`Deleted ${moving}: ${earlier?.version ?? 'it'} is too old to roll back to\n`);
         return;
@@ -1477,7 +1555,7 @@ export class CliInstaller {
   /** Runs the recipe's installer into `dir`, its output into the job's log. */
   private async runInstaller(p: Provider, recipe: CliRecipe, dir: string, job: InstallJob): Promise<void> {
     const base = installerEnv(this.host.env);
-    const label = PROVIDER_LABEL[p];
+    const label = providerLabel(p);
     if (recipe.method === 'npm') {
       let npm = npmLaunch(this.host.env, this.host.platform, this.host.isFile);
       // The folder of the Node npm runs on: the PATH's (the system's paths), or the one in the CLI's own folder (this computer's).
@@ -1489,23 +1567,12 @@ export class CliInstaller {
       }
       // Its cache (and the logs it writes there) in the folder, not the user's `~/.npm`.
       const cache = join(dir, INSTALL_CACHE, 'npm');
-      const args = [
-        ...npm.args,
-        'install',
-        '--global',
-        '--prefix',
-        dir,
-        '--cache',
-        cache,
-        '--no-audit',
-        '--no-fund',
-        '--no-update-notifier',
-        recipe.package,
-      ];
+      const args = npmInstallArgs(npm.args, dir, cache, recipe);
       // npm's folder first on the PATH: the Node beside it runs npm's script (`#!/usr/bin/env node`),
       // and the packages' install scripts, also when that folder is not on the PATH (Homebrew's).
       const env = pathFirst(base, nodeDir!, this.host.platform);
-      await this.step(job, `npm install -g --prefix ${dir} ${recipe.package}`, { bin: npm.bin, args, env, cwd: dir });
+      const allow = recipe.allowScripts?.length ? ` ${recipe.allowScripts.map((name) => `--allow-scripts=${name}`).join(' ')}` : '';
+      await this.step(job, `npm install -g --prefix ${dir}${allow} ${recipe.package}`, { bin: npm.bin, args, env, cwd: dir });
       return;
     }
     const { platform } = this.host;

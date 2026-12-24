@@ -1,46 +1,65 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import type { ProviderModels, ProviderStatus, TeamPreset } from '../../shared/types';
+import type { Lang, ProviderModels, ProviderStatus, TeamPreset } from '../../shared/types';
 import { api } from '../api';
 import { useI18n } from '../i18n';
+import { sectionId } from '../route';
 import { Deferred, lazyPart } from './Deferred';
 import { MemberDots } from './MemberDots';
 import { FlowDraftNotice } from './Flow';
 import { templateDrafts, type TemplateFlowDraft } from '../flows';
 import { Loading } from './Loading';
+import { SectionTitle } from './SectionTitle';
 
 const TemplateEditor = lazyPart(() => import('./TemplateEditor').then((m) => m.TemplateEditor));
 
 type Editing = { key: string; preset?: TeamPreset; resume?: TemplateFlowDraft };
 
-/** The same saved teams are available when starting a chat or an automation. */
-export function TemplateLibrary({ providers, catalog }: { providers: ProviderStatus[]; catalog: ProviderModels[] }) {
+/** Saved and built-in team templates, managed under Settings → Teams. */
+export function TemplateLibrary({
+  providers,
+  catalog,
+  active = true,
+}: {
+  providers: ProviderStatus[];
+  catalog: ProviderModels[];
+  /** Loads presets when Settings → Teams is shown (and refreshes when the UI language changes). */
+  active?: boolean;
+}) {
   const { t, lang } = useI18n();
-  const [expanded, setExpanded] = useState(false);
   const [presets, setPresets] = useState<TeamPreset[]>();
   const [editing, setEditing] = useState<Editing | null>(null);
   const [error, setError] = useState('');
+  const loadedLang = useRef<Lang | undefined>(undefined);
   /** A template's editor closed with changes: kept, and offered here until it is saved or discarded. */
   const kept = useSyncExternalStore(templateDrafts.subscribe, templateDrafts.get);
 
-  // The built-in names and descriptions follow the current language.
+  // Close a portaled editor if the user leaves Settings → Teams (e.g. browser Back/Forward).
   useEffect(() => {
-    if (!expanded) return;
-    let active = true;
+    if (!active) setEditing(null);
+  }, [active]);
+
+  // The built-in names and descriptions follow the current language. Revisiting Teams in the same
+  // language refreshes quietly in place without flashing a loading state.
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
     setError('');
-    setPresets(undefined);
+    if (loadedLang.current !== lang) setPresets(undefined);
     api
       .listPresets()
       .then((list) => {
-        if (active) setPresets(list);
+        if (!live) return;
+        loadedLang.current = lang;
+        setPresets(list);
       })
       .catch((e) => {
-        if (active) setError(String(e.message ?? e));
+        if (live) setError(String(e.message ?? e));
       });
     return () => {
-      active = false;
+      live = false;
     };
-  }, [expanded, lang]);
+  }, [active, lang]);
 
   /** Opens a template, or a new one: the draft kept for it continues; another one's is discarded first, if the user agrees. */
   const open = (preset?: TeamPreset) => {
@@ -75,11 +94,8 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
 
   return (
     <>
-      <details className="template-library" onToggle={(e) => setExpanded(e.currentTarget.open)}>
-        <summary>
-          {t.newChat.templates}
-          {kept && <span className="muted small template-draft-note"> · {t.flow.draftKept}</span>}
-        </summary>
+      <section className="card template-library" id={sectionId('templates')} aria-label={t.settings.templates}>
+        <SectionTitle section="templates">{t.settings.templates}</SectionTitle>
         <p className="muted small">{t.newChat.templatesHint}</p>
         {kept && (
           <FlowDraftNotice
@@ -102,7 +118,7 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
             {presets.map((p) => (
               <div key={p.id} className="preset-card">
                 {/* Every card the same size: a long name or description ends in "…" (in full on hover). */}
-                <button className="preset-main" onClick={() => open(p)} aria-haspopup="dialog">
+                <button type="button" className="preset-main" onClick={() => open(p)} aria-haspopup="dialog">
                   <span className="preset-top">
                     <MemberDots agents={p.agents} className="preset-dots" max={6} />
                     {p.builtin && <span className="preset-tag">{t.newChat.builtin}</span>}
@@ -117,14 +133,19 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
                   )}
                 </button>
                 {!p.builtin && (
-                  <button className="icon-button preset-delete" aria-label={t.newChat.deleteTemplate} onClick={() => deletePreset(p)}>
+                  <button
+                    type="button"
+                    className="icon-button preset-delete"
+                    aria-label={t.newChat.deleteTemplate}
+                    onClick={() => deletePreset(p)}
+                  >
                     ×
                   </button>
                 )}
               </div>
             ))}
             <div className="preset-card new-template">
-              <button className="preset-main" onClick={() => open()} aria-haspopup="dialog">
+              <button type="button" className="preset-main" onClick={() => open()} aria-haspopup="dialog">
                 <strong className="preset-name">＋ {t.newChat.newTemplate}</strong>
                 <span className="muted small preset-desc">{t.newChat.newTemplateDescription}</span>
               </button>
@@ -133,7 +154,7 @@ export function TemplateLibrary({ providers, catalog }: { providers: ProviderSta
         ) : (
           !error && <Loading />
         )}
-      </details>
+      </section>
       {editing &&
         createPortal(
           <Deferred onClose={() => setEditing(null)}>

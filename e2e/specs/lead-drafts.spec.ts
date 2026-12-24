@@ -8,9 +8,9 @@ import {
   flowNext,
   openFlowMore,
   openLeadPart,
-  openNewChat,
   saveLead,
   openTeamChat,
+  openTeamTemplates,
   send,
   startChat,
   openMoreSettings,
@@ -28,9 +28,7 @@ import { needsRelaySandbox, withClis } from '../support/clis';
 
 test.describe("the lead agent's drafts in the editors", () => {
   test('writes a new template, which can be undone, and is kept once saved', async ({ page }) => {
-    await openNewChat(page);
-    await openMoreSettings(page);
-    await page.locator('.template-library > summary').click();
+    await openTeamTemplates(page);
     await page.locator('.preset-card.new-template .preset-main').click();
     const editor = page.getByRole('dialog', { name: 'New template' });
     const name = editor.getByRole('textbox', { name: 'Template name' });
@@ -81,9 +79,7 @@ test.describe("the lead agent's drafts in the editors", () => {
       await route.fulfill({ response });
     });
     await page.reload();
-    await openNewChat(page);
-    await openMoreSettings(page);
-    await page.locator('.template-library > summary').click();
+    await openTeamTemplates(page);
     await page.locator('.preset-card.new-template .preset-main').click();
     const editor = page.getByRole('dialog', { name: 'New template' });
     await editor.getByRole('button', { name: en.flow.fill }).click();

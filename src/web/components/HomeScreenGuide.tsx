@@ -20,10 +20,12 @@ export function HomeScreenGuide({ phone }: { phone: BrowserSessions['phone'] }) 
     <section className="card home-screen-guide" id={sectionId('home-screen')}>
       <SectionTitle section="home-screen">{t.title}</SectionTitle>
       <PhonePairing phone={phone} onPhone={onPhone} />
-      <h4 className="guide-install-title">{t.installHeading}</h4>
+      <h4 className="guide-install-title" id="settings-home-install">
+        {t.installHeading}
+      </h4>
       <div className="guide-platforms" role="group" aria-label={t.platform}>
         <button type="button" aria-pressed={ios} onClick={() => setPlatform('ios')}>
-          iPhone · Safari
+          iOS/iPadOS · Safari
         </button>
         <button type="button" aria-pressed={!ios} onClick={() => setPlatform('android')}>
           Android · Chrome
@@ -71,7 +73,7 @@ export function HomeScreenGuide({ phone }: { phone: BrowserSessions['phone'] }) 
           <p>{steps.launchHint}</p>
         </li>
       </ol>
-      <div className="guide-notifications">
+      <div className="guide-notifications" id="settings-home-notify">
         <h4>{t.notifications}</h4>
         <p className="small">{steps.notify}</p>
         {onPhone && (

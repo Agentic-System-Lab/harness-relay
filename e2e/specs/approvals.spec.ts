@@ -74,18 +74,18 @@ test.describe('approvals', () => {
   });
 
   test.describe(() => {
-    withClis('cursor');
-    test('a command is said in plain words above it, also for a CLI that describes none (Cursor)', async ({ page, relay }) => {
-      needsBelowFull('cursor');
-      const cursor = CLIS.find((c) => c.provider === 'cursor')!;
-      await openTeamChat(page, relay, [member(cursor)], { permission: 'read-only' });
+    withClis('antigravity');
+    test('a command is said in plain words above it, also for a CLI that describes none (Antigravity)', async ({ page, relay }) => {
+      needsBelowFull('antigravity');
+      const agy = CLIS.find((c) => c.provider === 'antigravity')!;
+      await openTeamChat(page, relay, [member(agy)], { permission: 'read-only' });
       await send(page, 'Publish the package e2e:approve=publish');
-      const card = page.getByRole('region', { name: '@Cursor wants to run a command' });
+      const card = page.getByRole('region', { name: '@Antigravity wants to run a command' });
       const explain = card.locator('.approval-explain');
       await expect(explain).toHaveText('This command will publish a package for other people to download.');
       await expectAbove(explain, card.locator('.approval-detail'));
       await card.getByRole('button', { name: 'Decline' }).click();
-      await expect((await finishedReply(page, 'Cursor')).locator('.approval-done')).toContainText('Declined');
+      await expect((await finishedReply(page, 'Antigravity')).locator('.approval-done')).toContainText('Declined');
     });
   });
 
@@ -302,5 +302,79 @@ test.describe('approvals', () => {
     const reply = await finishedReply(page, 'Claude');
     await expect(reply).toContainText('The command was declined.');
     await expect(page.locator('.approval-card')).toHaveCount(0);
+  });
+
+  test('repeated auto-allows and Approve for me group cleanly without splitting tool activity into 1-action rows', async ({
+    page,
+    relay,
+  }) => {
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'read-only' });
+    await send(page, 'Run four times e2e:approve=repeat');
+    const card = page.getByRole('region', { name: '@Claude wants to run a command' });
+    await card.getByRole('button', { name: /^Always allow/ }).click();
+    const first = await finishedReply(page, 'Claude');
+    // Coalesced into ONE activity row (4 actions) and ONE collapsible approval group (1 always + 3 auto).
+    await expect(first.locator('.tool-group')).toHaveCount(1);
+    await expect(first.locator('.tool-group > summary')).toContainText('4 actions');
+    const group = first.locator('.approval-group');
+    await expect(group).toHaveCount(1);
+    await expect(group.locator('> summary')).toContainText('4 actions allowed');
+    await expect(group.locator('> summary')).toContainText('3 automatic');
+    await group.locator('> summary').click();
+    await expect(group.locator('> ul > li')).toHaveCount(2);
+    await expect(group.locator('> ul > li').nth(0)).toContainText('Allowed for the rest of this chat');
+    await expect(group.locator('> ul > li').nth(1)).toContainText('Allowed automatically (earlier answer in this chat)');
+    await expect(group.locator('> ul > li').nth(1).locator('.approval-count')).toHaveText('×3');
+
+    // Subsequent turn: all 4 identical auto-allows collapse into ONE single inline line with ×4 and ONE 4-action row.
+    await send(page, 'Again four times e2e:approve=repeat');
+    await expect(replies(page, 'Claude')).toHaveCount(2);
+    const second = await finishedReply(page, 'Claude');
+    await expect(second.locator('.tool-group')).toHaveCount(1);
+    await expect(second.locator('.tool-group > summary')).toContainText('4 actions');
+    await expect(second.locator('.approval-group')).toHaveCount(0);
+    await expect(second.locator('.approval-done')).toHaveCount(1);
+    await expect(second.locator('.approval-done')).toContainText('Allowed automatically (earlier answer in this chat)');
+    await expect(second.locator('.approval-done .approval-count')).toHaveText('×4');
+
+    // Responsive check across desktop (1280px), tablet (820px), and narrow phone (320px): no horizontal overflow.
+    for (const width of [1280, 820, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    }
+  });
+
+  test('"Approve for me": multiple distinct lead-approved commands and mixed allowed/declined summarize into one row', async ({
+    page,
+    relay,
+  }) => {
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit', approvals: 'auto' });
+    await send(page, 'Run three steps e2e:approve=multi');
+    const first = await finishedReply(page, 'Claude');
+    await expect(first.locator('.tool-group')).toHaveCount(1);
+    await expect(first.locator('.tool-group > summary')).toContainText('3 actions');
+    const multi = first.locator('.approval-group');
+    await expect(multi).toHaveCount(1);
+    await expect(multi.locator('> summary')).toContainText('3 actions approved by the lead member');
+    await multi.locator('> summary').click();
+    await expect(multi.locator('> ul > li')).toHaveCount(3);
+
+    // Mixed: 2 identical lead-approved + 1 publish skipped to user and declined -> one group with danger badge.
+    await send(page, 'Run mixed e2e:approve=mixed');
+    const publish = page.getByRole('region', { name: '@Claude wants to run a command' });
+    await expect(publish.locator('.approval-detail')).toContainText('npm publish e2e-approval');
+    await publish.getByRole('button', { name: 'Decline' }).click();
+    await expect(replies(page, 'Claude')).toHaveCount(2);
+    const second = await finishedReply(page, 'Claude');
+    await expect(second.locator('.tool-group')).toHaveCount(1);
+    await expect(second.locator('.tool-group > summary')).toContainText('3 actions');
+    const mixed = second.locator('.approval-group');
+    await expect(mixed).toHaveCount(1);
+    await expect(mixed.locator('> summary')).toContainText('2 actions approved by the lead member');
+    await expect(mixed.locator('.approval-group-denied')).toHaveText('1 declined');
+    await mixed.locator('> summary').click();
+    await expect(mixed.locator('> ul > li')).toHaveCount(2);
+    await expect(mixed.locator('> ul > li').nth(0).locator('.approval-count')).toHaveText('×2');
+    await expect(mixed.locator('> ul > li').nth(1)).toContainText('Declined');
   });
 });

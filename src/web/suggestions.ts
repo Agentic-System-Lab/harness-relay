@@ -3,7 +3,7 @@
 // (src/server/suggestions.ts).
 
 import {
-  PROVIDER_LABEL,
+  providerLabel,
   type InboxSummary,
   type OutsideFolder,
   type Suggestion,
@@ -22,9 +22,9 @@ export const SUGGESTIONS_CHANGED = 'relay:suggestions-changed';
  * name, and the names of the CLIs with none here (once each, in the order given).
  */
 export function outsidePlaces(folders: readonly OutsideFolder[]): { found: { cli: string; path: string }[]; missing: string[] } {
-  const found = folders.filter((f) => f.found).map((f) => ({ cli: PROVIDER_LABEL[f.cli] ?? f.cli, path: f.path }));
+  const found = folders.filter((f) => f.found).map((f) => ({ cli: providerLabel(f.cli), path: f.path }));
   const here = new Set(folders.filter((f) => f.found).map((f) => f.cli));
-  const missing = [...new Set(folders.filter((f) => !here.has(f.cli)).map((f) => PROVIDER_LABEL[f.cli] ?? f.cli))];
+  const missing = [...new Set(folders.filter((f) => !here.has(f.cli)).map((f) => providerLabel(f.cli)))];
   return { found, missing };
 }
 
@@ -60,7 +60,7 @@ export function sourceLabels(t: Messages, sources: readonly SuggestionSource[], 
   return sources.map((s) =>
     s.kind === 'chat'
       ? m.sourceChat(chats[s.conversationId] ?? s.title)
-      : m.sourceOutside(PROVIDER_LABEL[s.cli] ?? s.cli, s.project ? folderName(s.project) : ''),
+      : m.sourceOutside(providerLabel(s.cli), s.project ? folderName(s.project) : ''),
   );
 }
 

@@ -1,4 +1,5 @@
 import { join, win32, posix } from 'node:path';
+import { GITHUB_CLI_VERSION } from '../shared/toolVersions';
 import type { InstallJob } from './cliInstall';
 import { BREW_DIRS, findOnPath, isProgram } from './executable';
 import { t } from './i18n';
@@ -6,18 +7,19 @@ import { installPortableArchive, portableInstallEnv, systemArchiveTool, type Arc
 import { runProcess } from './process';
 import { cliFolder } from './protect';
 
-const VERSION = '2.105.0';
-// https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_checksums.txt
+const VERSION = GITHUB_CLI_VERSION;
+export { GITHUB_CLI_VERSION };
+// https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_checksums.txt
 const SUMS: Record<string, string> = {
-  macOS_amd64: '23602cbccbbdc6285a8520745b714cb927ce2ca621779373c2a20cd8e33fda66',
-  macOS_arm64: '2a5d03103ae444927383b93d9ffd65579a26e2eb900ce1cf11f55258d5319ded',
-  linux_386: 'fd3b7a5fd9404bd4560f476018ca87bc080980774115fdf2792ffc09a67fb445',
-  linux_amd64: '79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f',
-  linux_arm64: 'b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02',
-  linux_armv6: '245d24e084724ff2cce4fb914d632dd4d0976a4161de18e61ea619360209a3c5',
-  windows_386: 'df02ca46a6655ffa0dd6d2f6d1387d1ebff63ab05272ff76301246925f67b8c7',
-  windows_amd64: '8813a72c899900afaa10e3fec8fbc64b908c89dbfe837e95ed2fa500fc140627',
-  windows_arm64: '5282a09c7757210c6e2dfb11a56b11e14e646df9b3b6a49f155465f5f881c3b7',
+  macOS_amd64: '6cbee34b495083414c5d24539741b1cd0628ac96f8ee1007ca205f1a4a3f50c4',
+  macOS_arm64: '1d64e18a3b08c9c22109179b4c7e71efee59851afdcf36a67f0dbedbb77dc509',
+  linux_386: 'd49bb99ea094b012a1581b318b393c405cca8ff6e3b7f062cfe5678b8bd7ecaf',
+  linux_amd64: '09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e',
+  linux_arm64: '46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02',
+  linux_armv6: 'f29480e946c6db6033b9da3ef9e335a123047db7f8b5093b01a742801d876460',
+  windows_386: '98b271472aad678952b86dae3dc9a564b0f9699e1d9d43f48977e35c8407f47d',
+  windows_amd64: 'fbf16c540c4c167fd0b55da15e52cd62ee47a36bdb54e3092583699eff301ef7',
+  windows_arm64: 'b5c83ab9c836e89ebbe779902495565903b9eddf98688c7bf4af8898693c087e',
 };
 
 /** The version `gh --version` printed ("gh version 2.88.1 (2026-03-12)"). */

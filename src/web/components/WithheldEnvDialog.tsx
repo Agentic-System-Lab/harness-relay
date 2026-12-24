@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { PROVIDER_LABEL, type Provider } from '../../shared/types';
+import { providerLabel, type Provider } from '../../shared/types';
 import { useT } from '../i18n';
 import { settingsHref } from '../route';
 import { useDialog } from './useDialog';
@@ -35,7 +35,7 @@ export function WithheldEnvDialog({ items, onClose }: { items: { provider: Provi
         <p>{n.body}</p>
         <ul className="withheld-env-list small">
           {items.map((i) => (
-            <li key={i.provider}>{n.item(PROVIDER_LABEL[i.provider], i.names.join(t.agentEnv.sep))}</li>
+            <li key={i.provider}>{n.item(providerLabel(i.provider), i.names.join(t.agentEnv.sep))}</li>
           ))}
         </ul>
         <p className="muted small">{n.hint}</p>

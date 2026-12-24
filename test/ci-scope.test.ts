@@ -148,6 +148,7 @@ describe('needsOf', () => {
     expect(runs('.github/workflows/cli-versions.yml')).toEqual([]);
     expect(runs('.github/workflows/contributors.yml')).toEqual([]);
     expect(runs('.github/workflows/security-watch.yml')).toEqual([]);
+    expect(runs('.github/workflows/whisper-macos.yml')).toEqual([]);
     expect(runs('.github/dependabot.yml')).toEqual([]);
     // The security watch's script: its tests run on Windows too; the app and the end-to-end tests never import it.
     expect(runs('scripts/security-watch.ts')).toEqual(['windows']);

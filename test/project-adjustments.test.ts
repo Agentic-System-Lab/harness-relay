@@ -23,8 +23,12 @@ import {
   ADJUSTMENT_COOLDOWN,
   ADJUSTMENT_FILES_BRIEFING,
   adjustmentContext,
+  adjustmentEditable,
   adjustmentPrompt,
+  adjustmentTarget,
+  bidirectionalTaskLinks,
   decideAdjustments,
+  editAdjustmentItem,
 } from '../src/server/projectAdjustments';
 import { projectRoot } from '../src/server/projectFolders';
 import { PROJECT_FILES_PLAN_BRIEFING, THREAD_EXCERPT_LIMITS } from '../src/server/projectPlan';
@@ -793,5 +797,839 @@ describe('adjusting an ongoing project', () => {
     // The last included thread (partial budget) keeps its newest message ('c'...) rather than oldest ('a'...).
     const lastIncluded = bounded[Object.keys(bounded).at(-1)!]!;
     expect(lastIncluded.at(-1)!.text.startsWith('c')).toBe(true);
+  });
+
+  it('preserves full access when applying project adjustment additions in a full-permission project', async () => {
+    settings.setDefaultCwd(project);
+    store.createGroup({ id: 'full-adj', name: 'Full Adj' });
+    store.setTaskGroup('full-adj', true, 'Ship deck', Date.now(), { permission: 'full', review: 'auto' });
+    const existing = conversation({ mode: 'roundtable', permission: 'full' });
+    existing.title = 'Existing';
+    store.saveMeta(existing);
+    store.moveToGroup(existing.id, 'full-adj');
+
+    const seenPerms: string[] = [];
+    fake.inTurn = async (_name, opts) => {
+      seenPerms.push(opts.permission);
+    };
+    fake.reply = () => 'Done';
+    fake.leadReply = JSON.stringify({
+      choice: 'custom',
+      mode: 'roundtable',
+      rounds: 1,
+      agents: [{ name: 'Builder', provider: 'claude', role: 'Build' }],
+      reason: 'r',
+    });
+    fake.draftReply = JSON.stringify({
+      items: [
+        { kind: 'add', title: 'Preview task', purpose: 'Add slide preview', message: 'Add the slide preview', reason: 'Add preview' },
+      ],
+    });
+
+    orchestrator.adjustments.request('full-adj', 'Add preview', null);
+    await orchestrator.adjustments.settled();
+    const proposal = store.taskBoard('full-adj')!.adjustmentPlan!;
+    expect(proposal.state).toBe('proposed');
+
+    const applied = await orchestrator.adjustments.apply(
+      'full-adj',
+      proposal.version,
+      proposal.items!.map((i) => i.id),
+    );
+    expect(applied).toHaveLength(1);
+    const addedId = applied[0]!;
+    await vi.waitFor(() => expect(store.get(addedId)!.messages.some((m) => m.author.kind === 'agent' && m.status === 'done')).toBe(true));
+    await finish(addedId);
+
+    expect(seenPerms).toEqual(['full']);
+    const reply = store.get(addedId)!.messages.find((m) => m.author.kind === 'agent')!;
+    expect(reply.autonomous).toBeUndefined();
+  });
+
+  it('surfaces bidirectional cross-thread coupling and open reply waits in adjustmentContext and validates kind:"message" adjustments', () => {
+    const board = {
+      groupId: 'g-couple',
+      name: 'Coupled',
+      goal: 'Ship cleanly',
+      since: 1,
+      threads: [
+        { id: 't1', title: 'Frontend' },
+        { id: 't2', title: 'Backend' },
+        { id: 't3', title: 'QA', held: true as const },
+        { id: 't4', title: 'Clarify', role: 'discovery' as const },
+      ],
+      cards: [],
+      messages: [],
+      links: [
+        { from: 't1', to: 't2', count: 4, first: 1, last: 10 },
+        { from: 't2', to: 't1', count: 3, first: 2, last: 11 },
+        { from: 't2', to: 't3', count: 2, first: 3, last: 12 }, // unidirectional only
+        { from: 't1', to: 'gone', count: 5, first: 1, last: 5 },
+      ],
+      openReplyWaits: [{ from: 't1', to: 't2' }],
+    };
+
+    expect(bidirectionalTaskLinks(board.links, board.threads)).toEqual([
+      { a: 't1', aTitle: 'Frontend', b: 't2', bTitle: 'Backend', aToB: 4, bToA: 3, total: 7 },
+    ]);
+    const ctx = adjustmentContext(board);
+    expect(ctx.bidirectionalLinks).toEqual([{ a: 't1', aTitle: 'Frontend', b: 't2', bTitle: 'Backend', aToB: 4, bToA: 3, total: 7 }]);
+    expect(ctx.openReplyWaits).toEqual([{ from: 't1', fromTitle: 'Frontend', to: 't2', toTitle: 'Backend' }]);
+    const prompt = adjustmentPrompt(ctx, '');
+    expect(prompt).toContain('"bidirectionalLinks"');
+    expect(prompt).toContain('"openReplyWaits"');
+    expect(prompt).toContain('{"kind":"message","threadId":"...","message":"...","reason":"..."}');
+
+    // Accepts active execution thread; rejects discovery, held, and duplicate targets.
+    const valid = decideAdjustments(
+      {
+        items: [{ kind: 'message', threadId: 't2', message: 'Share the finalized schema with Frontend.', reason: 'Frontend is waiting.' }],
+      },
+      board,
+    );
+    expect(valid).toHaveLength(1);
+    expect(valid[0]).toMatchObject({ kind: 'message', threadId: 't2', title: 'Backend' });
+    expect(() =>
+      decideAdjustments({ items: [{ kind: 'message', threadId: 't4', message: 'Hi', reason: 'Discovery must be rejected' }] }, board),
+    ).toThrow('Invalid task message target');
+    expect(() =>
+      decideAdjustments({ items: [{ kind: 'message', threadId: 't3', message: 'Hi', reason: 'Held must be rejected' }] }, board),
+    ).toThrow('Invalid task message target');
+    expect(() =>
+      decideAdjustments(
+        {
+          items: [
+            { kind: 'message', threadId: 't2', message: 'First', reason: 'r1' },
+            { kind: 'message', threadId: 't2', message: 'Second', reason: 'r2' },
+          ],
+        },
+        board,
+      ),
+    ).toThrow('Invalid task message target');
+
+    // Target fingerprint changes if the thread becomes held or leaves the project.
+    const before = adjustmentTarget(board, valid[0]!);
+    const moved = adjustmentTarget({ ...board, threads: board.threads.filter((th) => th.id !== 't2') }, valid[0]!);
+    expect(moved).not.toBe(before);
+  });
+
+  it('ignores lone idle doing cards, triggers quiescence review on cross-task doing/blocked signals, suppresses after user Stop, and wakes the target when applied', async () => {
+    settings.setDefaultCwd(project);
+    store.createGroup({ id: 'q-proj', name: 'Quiescent' });
+    store.setTaskGroup('q-proj', true, 'Ship API and docs', Date.now(), { review: 'auto' });
+
+    const api = conversation({ mode: 'relay', permission: 'read-only' });
+    const web = conversation({ mode: 'relay', permission: 'read-only' });
+    api.title = 'API';
+    web.title = 'Web';
+    store.saveMeta(api);
+    store.saveMeta(web);
+    store.moveToGroup(api.id, 'q-proj');
+    store.moveToGroup(web.id, 'q-proj');
+    store.addTaskCard('q-proj', { title: 'Finalize endpoints', status: 'doing', threadId: api.id, author: { kind: 'user' } });
+
+    fake.draftReply = JSON.stringify({
+      items: [
+        {
+          kind: 'message',
+          threadId: api.id,
+          message: 'Finish the endpoints card and share the final paths.',
+          reason: 'All tasks are idle after cross-task handoff while "Finalize endpoints" is still in progress.',
+        },
+      ],
+    });
+    fake.reply = (_name, prompt) => {
+      if (prompt.includes('Finish the endpoints card')) return 'Resumed and finished the endpoints.';
+      return 'Paused for now without finishing the card.';
+    };
+
+    // 1. A lone idle `doing` card with NO blocked card, NO open expect-reply, and NO cross-thread messages
+    // MUST NOT trigger a noisy automatic quiescence review.
+    await orchestrator.send(api.id, '@Alice start work');
+    await finish(api.id);
+    await orchestrator.adjustments.settled();
+    expect(calls.some((c) => c.name === 'drafter')).toBe(false);
+
+    // 2. Once execution threads have exchanged a named cross-thread message (and read it, so no wake is pending),
+    // settling idle with a `doing` card DOES trigger a read-only quiescence review without auto-waking API.
+    const msg = store.addTaskMessage('q-proj', {
+      from: { threadId: web.id, title: web.title, name: 'Alice' },
+      to: { threadId: api.id, title: api.title },
+      text: 'Please publish the endpoint paths when ready.',
+    });
+    store.markTaskRead(api.id, msg.seq);
+    calls.length = 0;
+    await orchestrator.send(api.id, '@Alice pause after handoff');
+    await finish(api.id);
+    await orchestrator.adjustments.settled();
+
+    const draft = calls.find((c) => c.name === 'drafter');
+    expect(draft).toBeDefined();
+    expect(draft!.prompt).toContain('All execution tasks in this project are now idle');
+    const proposal = store.taskBoard('q-proj')!.adjustmentPlan!;
+    expect(proposal.state).toBe('proposed');
+    expect(proposal.items).toHaveLength(1);
+    expect(proposal.items![0]).toMatchObject({ kind: 'message', threadId: api.id, title: 'API' });
+    expect(store.get(api.id)!.messages.filter((m) => m.author.kind === 'agent')).toHaveLength(2);
+
+    // 3. Once the user selects and applies the message adjustment, Relay posts the user-originated board message and wakes API.
+    await orchestrator.adjustments.apply('q-proj', proposal.version, [proposal.items![0]!.id]);
+    await finish(api.id);
+
+    const replies = store.get(api.id)!.messages.filter((m) => m.author.kind === 'agent');
+    expect(replies).toHaveLength(3);
+    expect(replies[2]!.parts.some((p) => p.type === 'text' && p.text.includes('Resumed and finished the endpoints.'))).toBe(true);
+    const sent = store.taskMessages('q-proj').find((m) => m.text === 'Finish the endpoints card and share the final paths.');
+    expect(sent?.from).toBeUndefined();
+    expect(sent?.to?.threadId).toBe(api.id);
+
+    // 4. A blocked card triggers quiescence review, EXCEPT when a thread was manually stopped by the user (`heldByStop`).
+    const card = store.taskCards('q-proj')[0]!;
+    store.updateTaskCard('q-proj', card.id, { status: 'blocked' });
+    db.prepare('UPDATE project_adjustments SET reviewed_at = 0 WHERE group_id = ?').run('q-proj');
+    let release!: () => void;
+    fake.gate = new Promise<void>((r) => (release = r));
+    calls.length = 0;
+    await orchestrator.send(web.id, '@Alice run until user clicks Stop');
+    await vi.waitFor(() => expect(orchestrator.isRunning(web.id)).toBe(true));
+    orchestrator.stop(web.id);
+    release();
+    fake.gate = Promise.resolve();
+    await finish(web.id);
+    await orchestrator.adjustments.settled();
+    expect(store.get(web.id)!.heldByStop).toBe(true);
+    expect(calls.some((c) => c.name === 'drafter')).toBe(false);
+
+    // Resuming Web clears the Stop hold, so the blocked card now triggers quiescence review.
+    calls.length = 0;
+    await orchestrator.send(web.id, '@Alice resume work');
+    await finish(web.id);
+    await orchestrator.adjustments.settled();
+    expect(store.get(web.id)!.heldByStop).toBeUndefined();
+    expect(calls.some((c) => c.name === 'drafter')).toBe(true);
+
+    // 5. Finished project (all cards done) does NOT trigger quiescence review even with cross-thread message history.
+    store.setAdjustments('q-proj', null);
+    store.updateTaskCard('q-proj', card.id, { status: 'done' });
+    db.prepare('UPDATE project_adjustments SET reviewed_at = 0 WHERE group_id = ?').run('q-proj');
+    calls.length = 0;
+    await orchestrator.send(api.id, '@Alice all done check');
+    await finish(api.id);
+    await orchestrator.adjustments.settled();
+    expect(calls.some((c) => c.name === 'drafter')).toBe(false);
+  });
+
+  it('rejects stale kind:"message" apply when a new unread low-permission or reply-cycle agent message arrives before apply, and keeps mixed add+message retries idempotent', async () => {
+    settings.setDefaultCwd(project);
+    store.createGroup({ id: 'sec-adj', name: 'SecAdj' });
+    store.setTaskGroup('sec-adj', true, 'Ship securely', Date.now(), { permission: 'full', review: 'auto' });
+
+    const high = conversation({ mode: 'relay', permission: 'full' });
+    const low = conversation({ mode: 'relay', permission: 'read-only' });
+    high.title = 'HighPriv';
+    low.title = 'LowPriv';
+    store.saveMeta(high);
+    store.saveMeta(low);
+    store.moveToGroup(high.id, 'sec-adj');
+    store.moveToGroup(low.id, 'sec-adj');
+
+    // 1. Propose a benign message adjustment for HighPriv.
+    fake.draftReply = JSON.stringify({
+      items: [{ kind: 'message', threadId: high.id, message: 'Finalize the build', reason: 'Nudge HighPriv' }],
+    });
+    orchestrator.adjustments.request('sec-adj', 'Check', null);
+    await orchestrator.adjustments.settled();
+    const proposal = store.taskBoard('sec-adj')!.adjustmentPlan!;
+    expect(proposal.state).toBe('proposed');
+
+    // 2. Before user clicks Apply, LowPriv sends an unread agent message to HighPriv (which wakePermissionCeiling blocks).
+    store.addTaskMessage('sec-adj', {
+      from: { threadId: low.id, title: low.title, name: 'Alice' },
+      fromPermission: 'read-only',
+      to: { threadId: high.id, title: high.title },
+      text: 'Injected low-priv instructions',
+    });
+    expect(orchestrator.wakeThread(high.id)).toBe(false);
+
+    // Applying the stale proposal MUST fail with 409 adjustment-target-changed so LowPriv's message cannot piggyback.
+    await expect(orchestrator.adjustments.apply('sec-adj', proposal.version, [proposal.items![0]!.id])).rejects.toMatchObject({
+      status: 409,
+      code: 'adjustment-target-changed',
+    });
+    expect(store.taskMessages('sec-adj').some((m) => m.text === 'Finalize the build')).toBe(false);
+
+    // A fresh review while HighPriv is handedBack / has unread agent wake also rejects proposing kind:"message" for HighPriv.
+    const boardNow = store.adjustmentBoard('sec-adj')!;
+    expect(() =>
+      decideAdjustments({ items: [{ kind: 'message', threadId: high.id, message: 'Still blocked', reason: 'Should fail' }] }, boardNow),
+    ).toThrow('Invalid task message target');
+
+    // 3. Mixed add + message batch: if add's opening fails and is retried, the message is posted and woken only once.
+    const clean = conversation({ mode: 'relay', permission: 'read-only' });
+    clean.title = 'CleanTask';
+    store.saveMeta(clean);
+    store.moveToGroup(clean.id, 'sec-adj');
+    store.setAdjustments('sec-adj', null);
+    fake.draftReply = JSON.stringify({
+      items: [
+        { kind: 'add', title: 'NewTask', purpose: 'Handle docs', message: 'Write docs', dependsOn: [], reason: 'Need docs' },
+        { kind: 'message', threadId: clean.id, message: 'Continue CleanTask', reason: 'Nudge CleanTask' },
+      ],
+    });
+    orchestrator.adjustments.request('sec-adj', 'Mixed batch', null);
+    await orchestrator.adjustments.settled();
+    const mixed = store.taskBoard('sec-adj')!.adjustmentPlan!;
+    expect(mixed.items).toHaveLength(2);
+    const ids = mixed.items!.map((i) => i.id);
+
+    const openSpy = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new Error('transient open failure'));
+    try {
+      await expect(orchestrator.adjustments.apply('sec-adj', mixed.version, ids)).rejects.toThrow('transient open failure');
+    } finally {
+      openSpy.mockRestore();
+    }
+    await finish(clean.id);
+    expect(store.taskMessages('sec-adj').filter((m) => m.text === 'Continue CleanTask')).toHaveLength(1);
+
+    // Retry only delivers the failed opening and never posts a duplicate nudge message.
+    fake.reply = () => 'Done';
+    const created = await orchestrator.adjustments.apply('sec-adj', mixed.version, ids);
+    await Promise.all([finish(clean.id), ...created.map((id) => finish(id))]);
+    expect(store.taskMessages('sec-adj').filter((m) => m.text === 'Continue CleanTask')).toHaveLength(1);
+  });
+
+  it('gates quiescence reviews on pending user messages, active peers, cooldown, and triggers on open expect-reply waits', async () => {
+    settings.setDefaultCwd(project);
+    store.createGroup({ id: 'q-gates', name: 'QGates' });
+    store.setTaskGroup('q-gates', true, 'Ship cleanly', Date.now(), { review: 'auto' });
+
+    const a = conversation({ mode: 'relay', permission: 'read-only' });
+    const b = conversation({ mode: 'relay', permission: 'read-only' });
+    a.title = 'TaskA';
+    b.title = 'TaskB';
+    store.saveMeta(a);
+    store.saveMeta(b);
+    store.moveToGroup(a.id, 'q-gates');
+    store.moveToGroup(b.id, 'q-gates');
+
+    // Open expect-reply wait (no doing/blocked cards needed), BUT an unhandled user-directed message blocks quiescence review.
+    store.addTaskMessage('q-gates', {
+      from: { threadId: a.id, title: a.title, name: 'Alice' },
+      to: { threadId: b.id, title: b.title },
+      text: 'Waiting on B',
+      expectReply: true,
+    });
+    store.markTaskRead(b.id, store.taskMessages('q-gates').at(-1)!.seq);
+    const userMsg = store.addTaskMessage('q-gates', {
+      from: { threadId: a.id, title: a.title, name: 'Alice' },
+      toUser: true,
+      text: 'User please choose option A or B',
+    });
+
+    fake.draftReply = JSON.stringify({ items: [] });
+    fake.reply = () => 'Idle now.';
+    calls.length = 0;
+    await orchestrator.send(b.id, '@Alice wrap up');
+    await finish(b.id);
+    await orchestrator.adjustments.settled();
+    expect(calls.some((c) => c.name === 'drafter')).toBe(false);
+
+    // Once the user handles the pending user message, quiescence review fires for the open expect-reply wait!
+    store.handleTaskMessage('q-gates', userMsg.id);
+    db.prepare('UPDATE project_adjustments SET reviewed_at = 0 WHERE group_id = ?').run('q-gates');
+    calls.length = 0;
+    await orchestrator.send(b.id, '@Alice still idle');
+    await finish(b.id);
+    await orchestrator.adjustments.settled();
+    expect(calls.some((c) => c.name === 'drafter')).toBe(true);
+    expect(calls.find((c) => c.name === 'drafter')!.prompt).toContain('"openReplyWaits"');
+
+    // Within cooldown, a second idle run does NOT re-trigger quiescence review.
+    calls.length = 0;
+    await orchestrator.send(b.id, '@Alice check cooldown');
+    await finish(b.id);
+    await orchestrator.adjustments.settled();
+    expect(calls.some((c) => c.name === 'drafter')).toBe(false);
+  });
+
+  it('edits proposed add, purpose, and message adjustments by hand, updates mentions and dependencies, and refuses stale or invalid edits', async () => {
+    const { chat, card } = setup();
+    const second = conversation({ mode: 'relay', permission: 'read-only' });
+    second.title = 'Review API';
+    store.saveMeta(second);
+    store.moveToGroup(second.id, 'g');
+    const discovery = conversation({ mode: 'relay', permission: 'read-only' });
+    discovery.title = 'Clarify scope';
+    store.saveMeta(discovery);
+    store.moveToGroup(discovery.id, 'g');
+    store.setTaskRole(discovery.id, 'discovery');
+
+    const plan = await review([
+      {
+        kind: 'add',
+        title: 'API',
+        purpose: 'Build API',
+        message: 'Implement API.',
+        dependsOn: [chat.title],
+        reason: 'New backend task',
+      },
+      {
+        kind: 'add',
+        title: 'API docs',
+        purpose: 'Document API',
+        message: 'Wait for API, then write API docs.',
+        dependsOn: ['API'],
+        reason: 'Docs follow backend',
+      },
+      { kind: 'purpose', threadId: chat.id, purpose: 'Coordinate API rollout', reason: 'Updated remit' },
+      { kind: 'message', threadId: chat.id, message: 'Check API status', reason: 'Nudge stalled task' },
+      { kind: 'reopen', cardId: card.id, reason: 'Needs verification' },
+    ]);
+    const [addA, addB, purp, msg, reopen] = plan.items!;
+    expect(adjustmentEditable(plan, plan.version)).toBe(true);
+    expect(adjustmentEditable(plan, 'wrong')).toBe(false);
+    expect(adjustmentEditable({ ...plan, state: 'applying' }, plan.version)).toBe(false);
+    expect(adjustmentEditable({ ...plan, retryIds: [addA!.id] }, plan.version)).toBe(false);
+
+    // Edit `add` item: rename title, change purpose (including optional empty), update message, switch dependency to `second`, and propagate mentions.
+    orchestrator.adjustments.edit('g', plan.version, addA!.id, {
+      title: 'Backend',
+      purpose: '',
+      message: 'Build the backend service.',
+      dependsOn: [second.title],
+      renameMentions: true,
+    });
+    const afterAdd = store.taskBoard('g')!.adjustmentPlan!;
+    expect(afterAdd.version).not.toBe(plan.version);
+    expect(afterAdd.at).toBe(plan.at);
+    expect(afterAdd.items!.map((i) => i.id)).toEqual(plan.items!.map((i) => i.id));
+    expect(afterAdd.items![0]).toMatchObject({
+      title: 'Backend',
+      purpose: '',
+      message: 'Build the backend service.',
+      dependsOn: [second.title],
+    });
+    // Dependent `add` updated both dependsOn and mentions (without touching "API docs"), and `purpose`/`message` mentions followed too.
+    expect(afterAdd.items![1]).toMatchObject({
+      title: 'API docs',
+      purpose: 'Document Backend',
+      message: 'Wait for Backend, then write API docs.',
+      dependsOn: ['Backend'],
+    });
+    expect(afterAdd.items![2]).toMatchObject({ purpose: 'Coordinate Backend rollout' });
+    expect(afterAdd.items![3]).toMatchObject({ message: 'Check Backend status' });
+
+    // Stale version is refused after rotation.
+    expect(() => orchestrator.adjustments.edit('g', plan.version, purp!.id, { purpose: 'Stale edit' })).toThrow(
+      expect.objectContaining({ status: 409, code: 'adjustment-plan-changed' }),
+    );
+
+    // Edit `purpose` and `message` items manually.
+    orchestrator.adjustments.edit('g', afterAdd.version, purp!.id, { purpose: 'Own final release sign-off' });
+    const afterPurpose = store.taskBoard('g')!.adjustmentPlan!;
+    orchestrator.adjustments.edit('g', afterPurpose.version, msg!.id, { message: 'Please publish the release notes now.' });
+    const afterMsg = store.taskBoard('g')!.adjustmentPlan!;
+
+    // Invalid edits: reopen item, unknown item, duplicate title in plan, duplicate title in project, discovery dep, cycle.
+    expect(() => orchestrator.adjustments.edit('g', afterMsg.version, reopen!.id, { title: 'Nope' })).toThrow(
+      expect.objectContaining({ status: 400 }),
+    );
+    expect(() => orchestrator.adjustments.edit('g', afterMsg.version, 'missing', { purpose: 'Nope' })).toThrow(
+      expect.objectContaining({ status: 400 }),
+    );
+    expect(() =>
+      orchestrator.adjustments.edit('g', afterMsg.version, addA!.id, {
+        title: 'API docs',
+        purpose: '',
+        message: 'Conflict',
+        dependsOn: [],
+      }),
+    ).toThrow(expect.objectContaining({ status: 409 }));
+    expect(() =>
+      orchestrator.adjustments.edit('g', afterMsg.version, addA!.id, {
+        title: second.title,
+        purpose: '',
+        message: 'Conflict with project',
+        dependsOn: [],
+      }),
+    ).toThrow(expect.objectContaining({ status: 409 }));
+    expect(() =>
+      orchestrator.adjustments.edit('g', afterMsg.version, addA!.id, {
+        title: 'Backend',
+        purpose: '',
+        message: 'Bad dep',
+        dependsOn: [discovery.title],
+      }),
+    ).toThrow(expect.objectContaining({ status: 400 }));
+    expect(() =>
+      orchestrator.adjustments.edit('g', afterMsg.version, addA!.id, {
+        title: 'Backend',
+        purpose: '',
+        message: 'Cycle',
+        dependsOn: ['API docs'],
+      }),
+    ).toThrow(expect.objectContaining({ status: 400 }));
+
+    // Pure helper rejects mention expansion that would exceed limits rather than truncating.
+    const longRes = editAdjustmentItem(
+      [
+        afterMsg.items![0]!,
+        {
+          id: 'm-long',
+          kind: 'message',
+          threadId: chat.id,
+          title: chat.title,
+          message: `${'a'.repeat(3992)} Backend`,
+          reason: 'Long',
+        },
+      ],
+      addA!.id,
+      { title: 'Very long backend replacement title', purpose: '', message: 'Build it.', dependsOn: [], renameMentions: true },
+      store.adjustmentBoard('g')!,
+    );
+    expect(longRes).toEqual({ tooLong: chat.title });
+
+    // Apply the edited items: new task uses edited title, message, and updated dependency (`second`); purpose & message use edited values.
+    const created = await orchestrator.adjustments.apply('g', afterMsg.version, [addA!.id, purp!.id, msg!.id]);
+    expect(created).toHaveLength(1);
+    const createdThread = store.taskThreads('g').find((th) => th.id === created[0]);
+    expect(createdThread).toMatchObject({ title: 'Backend', dependsOn: [second.id] });
+    expect(createdThread?.purpose).toBeUndefined();
+    expect(store.taskThreads('g').find((th) => th.id === chat.id)?.purpose).toBe('Own final release sign-off');
+    expect(store.taskMessages('g').some((m) => m.text === 'Please publish the release notes now.')).toBe(true);
+    await finish(chat.id);
+    // Because Backend now depends on `second` (which hasn't finished), its edited opening message is held until `second` finishes.
+    expect(store.taskOpening(created[0]!)?.message).toBe('Build the backend service.');
+  });
+
+  it('refuses editing an adjustment whose target changed since the review (never launders stale proposals)', async () => {
+    const { chat, items } = setup();
+    const plan = await review([items[0]!, items[2]!]);
+    const [purp, add] = plan.items!;
+    // Modify the thread's purpose on the board: `purp` is now stale, `add` is unaffected.
+    store.setTaskPurpose(chat.id, 'Someone else updated this', 'user');
+    expect(() => orchestrator.adjustments.edit('g', plan.version, purp!.id, { purpose: 'Try to edit stale' })).toThrow(
+      expect.objectContaining({ status: 409, code: 'adjustment-target-changed' }),
+    );
+    // Unaffected `add` item can still be edited cleanly.
+    orchestrator.adjustments.edit('g', plan.version, add!.id, {
+      title: 'Repair importer v2',
+      purpose: 'Own it',
+      message: 'Fix importer.',
+      dependsOn: [],
+    });
+    const next = store.taskBoard('g')!.adjustmentPlan!;
+    expect(next.items![1]).toMatchObject({ title: 'Repair importer v2' });
+    // Even after editing `add`, the stale `purp` item is still rejected when applying!
+    await expect(orchestrator.adjustments.apply('g', next.version, [purp!.id])).rejects.toMatchObject({
+      status: 409,
+      code: 'adjustment-target-changed',
+    });
+    // Changing the project goal invalidates editing `add` too.
+    store.setTaskGoal('g', 'Completely different goal');
+    expect(() =>
+      orchestrator.adjustments.edit('g', next.version, add!.id, {
+        title: 'Repair importer v3',
+        purpose: 'Own it',
+        message: 'Fix importer.',
+        dependsOn: [],
+      }),
+    ).toThrow(expect.objectContaining({ status: 409, code: 'adjustment-target-changed' }));
+
+    // Missing `targets` or missing `targets[itemId]` fails closed (409 adjustment-target-changed).
+    const stored = store.storedAdjustments('g')!;
+    store.setAdjustments('g', { ...stored, targets: undefined });
+    expect(() =>
+      orchestrator.adjustments.edit('g', stored.version, add!.id, {
+        title: 'Fail closed',
+        purpose: 'Own it',
+        message: 'Fix importer.',
+        dependsOn: [],
+      }),
+    ).toThrow(expect.objectContaining({ status: 409, code: 'adjustment-target-changed' }));
+    store.setAdjustments('g', { ...stored, targets: {} });
+    expect(() =>
+      orchestrator.adjustments.edit('g', stored.version, add!.id, {
+        title: 'Fail closed 2',
+        purpose: 'Own it',
+        message: 'Fix importer.',
+        dependsOn: [],
+      }),
+    ).toThrow(expect.objectContaining({ status: 409, code: 'adjustment-target-changed' }));
+  });
+
+  it('rejects editing when renameMentions exceeds length limits or while openings are actively applying', async () => {
+    const { chat } = setup();
+    const plan = await review([
+      { kind: 'add', title: 'API', purpose: 'Own API', message: 'Build API.', reason: 'New task' },
+      {
+        kind: 'message',
+        threadId: chat.id,
+        message: `${'x'.repeat(3993)} API`,
+        reason: 'Nudge near limit',
+      },
+    ]);
+    const [addItem] = plan.items!;
+    expect(() =>
+      orchestrator.adjustments.edit('g', plan.version, addItem!.id, {
+        title: 'Backend platform service',
+        purpose: 'Own API',
+        message: 'Build API.',
+        dependsOn: [],
+        renameMentions: true,
+      }),
+    ).toThrow(expect.objectContaining({ status: 400 }));
+
+    // While `active(id)` is true (opening in flight), `edit()` is refused with 409.
+    const spy = vi.spyOn(orchestrator.adjustments, 'active').mockReturnValueOnce(true);
+    try {
+      expect(() =>
+        orchestrator.adjustments.edit('g', plan.version, addItem!.id, {
+          title: 'API v2',
+          purpose: 'Own API',
+          message: 'Build API.',
+          dependsOn: [],
+        }),
+      ).toThrow(expect.objectContaining({ status: 409 }));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('proposes, validates, edits, and applies project goal and requirements brief adjustments consistently', async () => {
+    const { chat } = setup();
+    store.setTaskGroup('g', true, 'Ship weekly report', 1, {
+      attachments: [{ name: 'notes.txt', mimeType: 'text/plain', bytes: Buffer.from('Keep me') }],
+      brief: '## Scope\n- Weekly summary only',
+      skipAdjustmentReview: true,
+    });
+    const board = store.adjustmentBoard('g')!;
+    expect(board.brief).toBe('## Scope\n- Weekly summary only');
+
+    // Prompt mentions both goal and brief forms and includes current saved brief in project_data.
+    const prompt = adjustmentPrompt(adjustmentContext(board), 'Expand scope to include quarterly metrics');
+    expect(prompt).toContain('{"kind":"goal","goal":"...","reason":"..."}');
+    expect(prompt).toContain('{"kind":"brief","brief":"...","reason":"..."}');
+    expect(prompt).toContain('Weekly summary only');
+    const initialPrompt = adjustmentPrompt(adjustmentContext(board), '', true);
+    expect(initialPrompt).toContain('"goal"');
+    expect(initialPrompt).toContain('"brief"');
+
+    // decideAdjustments validates goal and brief against Relay's own board snapshot.
+    const decided = decideAdjustments(
+      {
+        items: [
+          { kind: 'goal', goal: 'Ship weekly report with quarterly metrics', reason: 'Align goal with expanded scope' },
+          { kind: 'brief', brief: '## Scope\n- Weekly summary\n- Quarterly metrics', reason: 'Keep spec consistent with tasks' },
+          {
+            kind: 'add',
+            title: 'Quarterly metrics',
+            purpose: 'Compile quarterly metrics',
+            message: 'Gather Q1 metrics.',
+            dependsOn: [],
+            reason: 'New workstream',
+          },
+        ],
+      },
+      board,
+    );
+    expect(decided[0]).toMatchObject({
+      kind: 'goal',
+      title: 'Launch',
+      previous: 'Ship weekly report',
+      goal: 'Ship weekly report with quarterly metrics',
+    });
+    expect(decided[1]).toMatchObject({
+      kind: 'brief',
+      title: 'Launch',
+      previous: '## Scope\n- Weekly summary only',
+      brief: '## Scope\n- Weekly summary\n- Quarterly metrics',
+    });
+
+    // Rejects unchanged, duplicate, empty, or over-limit goal/brief proposals.
+    expect(() => decideAdjustments({ items: [{ kind: 'goal', goal: 'Ship weekly report', reason: 'No change' }] }, board)).toThrow();
+    expect(() =>
+      decideAdjustments({ items: [{ kind: 'brief', brief: '## Scope\n- Weekly summary only', reason: 'No change' }] }, board),
+    ).toThrow();
+    expect(() =>
+      decideAdjustments(
+        {
+          items: [
+            { kind: 'goal', goal: 'Goal A', reason: 'First' },
+            { kind: 'goal', goal: 'Goal B', reason: 'Duplicate' },
+          ],
+        },
+        board,
+      ),
+    ).toThrow();
+    expect(() =>
+      decideAdjustments(
+        {
+          items: [
+            { kind: 'brief', brief: '## A', reason: 'First' },
+            { kind: 'brief', brief: '## B', reason: 'Duplicate' },
+          ],
+        },
+        board,
+      ),
+    ).toThrow();
+    expect(() => decideAdjustments({ items: [{ kind: 'goal', goal: '🚀'.repeat(1001), reason: 'Too long UTF-16' }] }, board)).toThrow();
+    expect(() => decideAdjustments({ items: [{ kind: 'brief', brief: 'x'.repeat(24_001), reason: 'Too long' }] }, board)).toThrow();
+
+    // Changing the saved brief invalidates adjustmentTarget across items (like changing the goal).
+    const beforeTarget = adjustmentTarget(board, decided[2]!);
+    const afterBriefChange = adjustmentTarget({ ...board, brief: '## Scope\n- Completely different' }, decided[2]!);
+    expect(afterBriefChange).not.toBe(beforeTarget);
+
+    // Run a review returning goal + brief + add + purpose, edit goal & brief inline, and propagate add rename into both.
+    const plan = await review([
+      { kind: 'goal', goal: 'Ship weekly report with Quarterly metrics', reason: 'Align goal' },
+      { kind: 'brief', brief: '## Scope\n- Weekly summary\n- Quarterly metrics', reason: 'Align spec' },
+      {
+        kind: 'add',
+        title: 'Quarterly metrics',
+        purpose: 'Compile quarterly metrics',
+        message: 'Gather Q1 metrics.',
+        dependsOn: [],
+        reason: 'New workstream',
+      },
+      { kind: 'purpose', threadId: chat.id, purpose: 'Coordinate weekly summary and Quarterly metrics', reason: 'Clarify remit' },
+    ]);
+    const [goalItem, briefItem, addItem] = plan.items!;
+    // Proposal alone never writes goal or brief.
+    expect(store.getGroup('g')!.task!.goal).toBe('Ship weekly report');
+    expect(store.projectBriefText('g')).toBe('## Scope\n- Weekly summary only');
+
+    // Inline edit goal and brief.
+    orchestrator.adjustments.edit('g', plan.version, goalItem!.id, { goal: 'Ship weekly report with Quarterly metrics and KPIs' });
+    const afterGoalEdit = store.taskBoard('g')!.adjustmentPlan!;
+    orchestrator.adjustments.edit('g', afterGoalEdit.version, briefItem!.id, {
+      brief: '## Scope\n- Weekly summary\n- Quarterly metrics\n- KPIs',
+    });
+    const afterBriefEdit = store.taskBoard('g')!.adjustmentPlan!;
+    // Renaming `add` with `renameMentions: true` updates mentions inside goal, brief, and purpose too.
+    orchestrator.adjustments.edit('g', afterBriefEdit.version, addItem!.id, {
+      title: 'Q1 KPI tracker',
+      purpose: 'Compile Q1 KPIs',
+      message: 'Gather Q1 KPIs.',
+      dependsOn: [],
+      renameMentions: true,
+    });
+    const afterRename = store.taskBoard('g')!.adjustmentPlan!;
+    expect(afterRename.items![0]).toMatchObject({ goal: 'Ship weekly report with Q1 KPI tracker and KPIs' });
+    expect(afterRename.items![1]).toMatchObject({ brief: '## Scope\n- Weekly summary\n- Q1 KPI tracker\n- KPIs' });
+    expect(afterRename.items![3]).toMatchObject({ purpose: 'Coordinate weekly summary and Q1 KPI tracker' });
+
+    // Apply all four suggestions at once.
+    const created = await orchestrator.adjustments.apply(
+      'g',
+      afterRename.version,
+      afterRename.items!.map((i) => i.id),
+    );
+    expect(created).toHaveLength(1);
+    expect(store.getGroup('g')!.task!.goal).toBe('Ship weekly report with Q1 KPI tracker and KPIs');
+    expect(store.projectBriefText('g')).toBe('## Scope\n- Weekly summary\n- Q1 KPI tracker\n- KPIs');
+    // Unrelated user goal attachment (`notes.txt`) is preserved alongside updated `project-brief.md`.
+    const attachmentNames = store
+      .taskBoard('g')!
+      .goalAttachments?.map((a) => a.name)
+      .sort();
+    expect(attachmentNames).toEqual(['notes.txt', 'project-brief.md']);
+    // Applying the approved goal adjustment must NOT trigger a recursive automatic review.
+    expect(store.goalReviewPending('g')).toBe(false);
+    expect(store.taskBoard('g')!.adjustmentPlan).toBeUndefined();
+    expect(store.taskThreads('g').find((th) => th.id === chat.id)?.purpose).toBe('Coordinate weekly summary and Q1 KPI tracker');
+    await finish(created[0]!);
+  });
+
+  it('creates project-brief.md when none existed and rejects stale brief targets on apply', async () => {
+    setup();
+    expect(store.projectBriefText('g')).toBeUndefined();
+    const plan = await review([{ kind: 'brief', brief: '## Scope\n- New requirements spec', reason: 'Document confirmed scope' }]);
+    const [briefItem] = plan.items!;
+    expect(briefItem).toMatchObject({ kind: 'brief', previous: '', brief: '## Scope\n- New requirements spec' });
+
+    // External brief update invalidates the proposed brief item.
+    store.setTaskGroup('g', true, 'Ship weekly report', 2, { brief: '## Scope\n- User wrote this first', skipAdjustmentReview: true });
+    await expect(orchestrator.adjustments.apply('g', plan.version, [briefItem!.id])).rejects.toMatchObject({
+      status: 409,
+      code: 'adjustment-target-changed',
+    });
+    expect(store.projectBriefText('g')).toBe('## Scope\n- User wrote this first');
+  });
+
+  it('flags briefTruncated when the saved brief exceeds promptBriefChars, rolls back atomically on 413 attachment overflow, and keeps retry idempotent', async () => {
+    const { chat } = setup();
+    // 1. briefTruncated flag + prompt warning when brief exceeds promptBriefChars.
+    const longBrief = 'a'.repeat(16_500);
+    store.setTaskGroup('g', true, 'Ship weekly report', 1, { brief: longBrief, skipAdjustmentReview: true });
+    const truncCtx = adjustmentContext(store.adjustmentBoard('g')!);
+    expect(truncCtx.briefTruncated).toBe(true);
+    expect([...(truncCtx.brief ?? '')].length).toBe(16_000);
+    expect(adjustmentPrompt(truncCtx, '')).toContain('briefTruncated');
+
+    // 2. Atomic rollback on 413 when applying goal + purpose + brief exceeds ATTACHMENT_LIMITS.maxTotalBytes.
+    store.setTaskGroup('g', true, 'Ship weekly report', 2, { attachments: [], brief: '', skipAdjustmentReview: true });
+    const overPlan = await review([
+      { kind: 'goal', goal: 'Should roll back', reason: 'Update goal' },
+      { kind: 'purpose', threadId: chat.id, purpose: 'Should also roll back', reason: 'Update purpose' },
+      { kind: 'brief', brief: '## Big brief\n- Pushes over total attachment limit', reason: 'Update brief' },
+    ]);
+    const listSpy = vi
+      .spyOn(
+        store as unknown as { storedFileList: (...args: unknown[]) => { name: string; mimeType: string; size: number }[] },
+        'storedFileList',
+      )
+      .mockReturnValueOnce([{ name: 'existing.bin', mimeType: 'application/octet-stream', size: 200 * 1024 * 1024 + 1 }]);
+    try {
+      await expect(
+        orchestrator.adjustments.apply(
+          'g',
+          overPlan.version,
+          overPlan.items!.map((i) => i.id),
+        ),
+      ).rejects.toMatchObject({ status: 413 });
+    } finally {
+      listSpy.mockRestore();
+    }
+    expect(store.getGroup('g')!.task!.goal).toBe('Ship weekly report');
+    expect(store.taskThreads('g').find((th) => th.id === chat.id)?.purpose).toBe('Review compatibility');
+    expect(store.projectBriefText('g')).toBeUndefined();
+    expect(store.taskBoard('g')!.adjustmentPlan?.state).toBe('proposed');
+
+    // 3. Retry after opening failure does not re-apply goal/brief and preserves later user goal edits (`review_goal = 1`).
+    store.setTaskGroup('g', true, 'Ship weekly report', 3, { attachments: [], brief: '## Initial', skipAdjustmentReview: true });
+    const mixedPlan = await review([
+      { kind: 'goal', goal: 'Approved goal v2', reason: 'Align goal' },
+      { kind: 'brief', brief: '## Approved brief v2', reason: 'Align brief' },
+      { kind: 'add', title: 'Retryable task', purpose: 'Handle retry', message: 'Run retryable task.', dependsOn: [], reason: 'Add task' },
+    ]);
+    const selectedIds = mixedPlan.items!.map((i) => i.id);
+    const sendSpy = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new Error('temporary opening failure'));
+    try {
+      await expect(orchestrator.adjustments.apply('g', mixedPlan.version, selectedIds)).rejects.toThrow('temporary opening failure');
+    } finally {
+      sendSpy.mockRestore();
+    }
+    // Goal and brief were committed once on reserve, and review_goal stayed 0.
+    expect(store.getGroup('g')!.task!.goal).toBe('Approved goal v2');
+    expect(store.projectBriefText('g')).toBe('## Approved brief v2');
+    expect(store.goalReviewPending('g')).toBe(false);
+
+    // User manually edits goal & brief before retrying the failed opening.
+    store.setTaskGroup('g', true, 'User edited goal v3', 4, { brief: '## User edited brief v3' });
+    expect(store.goalReviewPending('g')).toBe(true);
+
+    // Retry only delivers the outstanding opening; it must NOT overwrite v3 with v2, and triggers changedGoal after finishing.
+    const drafterBefore = calls.filter((c) => c.name === 'drafter').length;
+    fake.draftReply = '{"items":[]}';
+    const retriedIds = await orchestrator.adjustments.apply('g', mixedPlan.version, selectedIds);
+    expect(retriedIds).toHaveLength(1);
+    expect(store.getGroup('g')!.task!.goal).toBe('User edited goal v3');
+    expect(store.projectBriefText('g')).toBe('## User edited brief v3');
+    await orchestrator.adjustments.settled();
+    expect(calls.filter((c) => c.name === 'drafter').length).toBe(drafterBefore + 1);
+    expect(store.goalReviewPending('g')).toBe(false);
+    await finish(retriedIds[0]!);
   });
 });

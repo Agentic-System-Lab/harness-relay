@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { devices, type Locator, type Page } from '@playwright/test';
-import { SCHEDULE_KINDS } from '../../src/shared/types';
+import { PROVIDERS, SCHEDULE_KINDS, type Conversation, type ConversationGroup } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
 import { zhTW } from '../../src/web/locales/zh-TW';
 import { expect, test } from '../fixtures';
@@ -11,6 +11,7 @@ import {
   changeStep,
   composer,
   composerRowOffset,
+  eventBlockLine,
   inLineTolerance,
   linesOverBoxRoom,
   finishedReply,
@@ -169,16 +170,16 @@ test('the desktop home links to pairing and follows a phone opening, closing, an
     const guide = tab.locator('#settings-home-screen');
     await expect(guide.getByRole('button', { name: 'Android · Chrome' })).toHaveAttribute('aria-pressed', 'true');
     await expect(guide.locator('.guide-steps li')).toHaveCount(3);
-    await guide.getByRole('button', { name: 'iPhone · Safari' }).click();
+    await guide.getByRole('button', { name: 'iOS/iPadOS · Safari' }).click();
     await expect(guide.locator('li').first()).toContainText(/Safari/);
     await expect(guide.locator('li').nth(1)).toContainText(/Open as Web App/i);
     await guide.locator('a[href="#/settings/notifications"]').click();
     await expect(tab.locator('#settings-notifications .section-title')).toBeInViewport();
-    await expect(card.getByRole('heading', { name: 'Phone connected' })).toBeVisible();
+    await expect(card.getByRole('heading', { name: 'Device connected' })).toBeVisible();
     await page.goto(relay.base + '/#/');
-    await expect(home).toContainText('Phone connected');
+    await expect(home).toContainText('Device connected');
     await tab.close();
-    await expect(home).toContainText('Phone paired', { timeout: 20_000 });
+    await expect(home).toContainText('Device paired', { timeout: 20_000 });
     await home.click();
     page.once('dialog', (d) => d.accept());
     await openSettingsCategory(page, 'Advanced');
@@ -258,7 +259,7 @@ test.describe('on a phone', () => {
     await expect(page.locator('#settings-browsers').getByRole('button', { name: 'Sign in another device' })).toHaveCount(0);
     await card.locator('.guide-pairing > summary').click();
     await card.locator('.phone-setup summary').click();
-    await expect(card.getByRole('img', { name: 'Need Tailscale on your phone?' })).toBeVisible();
+    await expect(card.getByRole('img', { name: 'Need Tailscale on your other device?' })).toBeVisible();
     await expect(card.getByRole('link', { name: /official Tailscale/ })).toHaveAttribute('href', 'https://tailscale.com/download');
     await expect(card.locator('.browsers-code')).toHaveCount(0);
     // Stand in for the desktop's Serve address, retaining the actual code from the server.
@@ -350,12 +351,39 @@ test.describe('on a phone', () => {
           await page.locator('.composer .send').tap();
         };
         await sendNow('Hi');
-        await finishedReply(page, 'Claude');
+        const reply = await finishedReply(page, 'Claude');
         await expect(page.locator('.composer .mic-button')).toHaveCSS('height', '44px');
         expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
         await composer(page).fill(lang === 'en' ? 'A follow-up question' : '想接著問的問題');
         expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
         await composer(page).fill('');
+
+        // The private side follow-up input row must also center its text against its 44px touch buttons
+        // on both phone and tablet viewports, empty (placeholder) and with one line typed.
+        const copy = lang === 'en' ? en : zhTW;
+        await reply.getByRole('button', { name: copy.message.followUp('Claude'), exact: true }).tap();
+        const sidePanel = page.locator('.side-follow-up-panel');
+        await expect(sidePanel).toBeVisible();
+        const sideInput = sidePanel.locator('.side-follow-up-input-row textarea');
+        const initialViewport = page.viewportSize()!;
+        for (const [width, height] of [
+          [320, 568],
+          [390, 844],
+          [768, 1024],
+          [1024, 768],
+        ] as const) {
+          await page.setViewportSize({ width, height });
+          await expect(sidePanel.locator('.side-follow-up-send')).toHaveCSS('height', '44px');
+          expect(await composerRowOffset(page, '.side-follow-up-input-row'), `${lang} empty @ ${width}x${height}`).toBeLessThanOrEqual(1);
+          const sample = width <= 320 ? (lang === 'en' ? 'Why?' : '為什麼？') : lang === 'en' ? 'Why this approach?' : '為什麼用這個做法？';
+          await sideInput.fill(sample);
+          expect(await composerRowOffset(page, '.side-follow-up-input-row'), `${lang} typed @ ${width}x${height}`).toBeLessThanOrEqual(1);
+          await sideInput.fill('');
+        }
+        await page.setViewportSize(initialViewport);
+        await sidePanel.locator('.side-follow-up-head > button').tap();
+        await expect(sidePanel).toBeHidden();
+
         await sendNow('Go slowly e2e:slow=8');
         await expect(page.locator('.composer .stop')).toBeVisible();
         expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
@@ -794,6 +822,27 @@ test.describe('on a phone', () => {
     // Its long line wraps inside the box.
     expect(await full.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     expect(await sideways()).toBeLessThanOrEqual(1);
+  });
+
+  test('grouped resolved approvals have a 44px touch target and never overflow at 320px', async ({ page, relay }) => {
+    await page.setViewportSize({ width: 320, height: viewport.height });
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'read-only' });
+    await composer(page).fill('Run four times e2e:approve=repeat');
+    await page.getByRole('button', { name: 'Send' }).tap();
+    await page
+      .getByRole('region', { name: '@Claude wants to run a command' })
+      .getByRole('button', { name: /^Always allow/ })
+      .tap();
+    const reply = await finishedReply(page, 'Claude');
+    const group = reply.locator('.approval-group');
+    const summary = group.locator('> summary');
+    await expect(summary).toBeVisible();
+    const box = await summary.boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    await summary.tap();
+    await expect(group.locator('> ul > li')).toHaveCount(2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
   });
 
   test.describe("a member that ran out of its plan's usage", () => {
@@ -1770,8 +1819,8 @@ test.describe('on a phone', () => {
         await page.route('**/api/computer', (route) =>
           route.fulfill({
             json: {
-              cua: { version: '0.31.22', own: true, path: '/x/cua' },
-              installs: '0.31.22',
+              cua: { version: '0.34.10', own: true, path: '/x/cua' },
+              installs: '0.34.10',
               image: { downloadedAt: Date.now() },
               computers: [
                 { name: 'a', folder: '/home/someone/chats', chats: ['c1'], status: 'off' },
@@ -1841,7 +1890,7 @@ test.describe('on a phone', () => {
                   [document.documentElement, ...document.querySelectorAll<HTMLElement>('*')]
                     .filter(
                       (el) =>
-                        !el.matches('.settings-categories > ul, .cli-picker, textarea, pre') &&
+                        !el.matches('.settings-categories > ul, .cli-picker, .example-pills, textarea, pre') &&
                         el.scrollWidth > el.clientWidth + 1 &&
                         (el === document.documentElement || ['auto', 'scroll'].includes(getComputedStyle(el).overflowX)),
                     )
@@ -1852,7 +1901,7 @@ test.describe('on a phone', () => {
             .toEqual([]);
         for (const width of [320, 390]) {
           await page.setViewportSize({ width, height: 844 });
-          // Settings → Apps: the computers' Delete, beside the folder's name and path.
+          // Settings → Tools: the computers' Delete, beside the folder's name and path.
           await page.goto(`${relay.base}/#/settings/apps/computer`);
           const computers = page.locator('.computer-list .lib-row');
           await expect(computers).toHaveCount(2);
@@ -2020,16 +2069,22 @@ test.describe('on a phone', () => {
     await uploadBtn.tap();
     await expect(uploadMenu).toHaveCount(0);
     await panel.getByTitle('queue.csv', { exact: true }).tap();
+    // CSV opens as a table preview without sideways scroll on a phone.
+    await expect(panel.locator('.table-preview')).toBeVisible();
+    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(await sideways()).toBeLessThanOrEqual(1);
+    expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await panel.getByRole('button', { name: 'Edit', exact: true }).tap();
     const box = panel.getByRole('textbox', { name: 'Contents of queue.csv' });
     await box.fill(
       'date,text,approved\n2026-11-23,A post that is long enough to go past the edge of a phone,yes\n2026-11-24,Added on the go,no\n',
     );
-    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await sideways()).toBeLessThanOrEqual(1);
     expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await panel.getByRole('button', { name: 'Save', exact: true }).tap();
     await expect(box).toHaveCount(0);
+    await expect(panel.locator('.table-preview')).toContainText('Added on the go');
+    expect(await sideways()).toBeLessThanOrEqual(1);
     expect(readFileSync(join(relay.workDir, 'queue.csv'), 'utf8')).toContain('2026-11-24,Added on the go,no\n');
     await panel.getByRole('button', { name: 'Back to the list' }).tap();
     await expect(panel.getByTitle('queue.csv', { exact: true })).toBeVisible();
@@ -2164,11 +2219,55 @@ test.describe('on a phone', () => {
     // 320px: an iPhone SE (1st generation), or a mini with Display Zoom, narrower than a 290px member card
     // and its margins; 280px: a foldable's cover screen, where English's "hand-offs / message" goes on a
     // line of its own.
+    // Seed a custom template so its top-right × delete button is verified for touch target size and clearance.
+    await relay.api('/api/presets', {
+      method: 'POST',
+      body: {
+        name: 'A long custom template name that must stay clear of delete',
+        description: 'Custom team to check coarse-pointer delete target and layout.',
+        agents: [{ name: 'Claude', provider: 'claude', role: 'Lead.' }],
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'read-only', cwd: '' },
+      },
+    });
     const widths = [320, 280];
     await page.getByRole('button', { name: 'Open menu' }).tap();
-    await page.getByRole('button', { name: 'New chat' }).first().tap();
-    await openMoreSettings(page);
-    await page.locator('.template-library > summary').tap();
+    await page.getByRole('link', { name: 'Settings', exact: true }).tap();
+    await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Teams', exact: true }).tap();
+    await expect(page.locator('#settings-templates .preset-row')).toBeVisible();
+    const customCard = page.locator('#settings-templates .preset-card', { hasText: 'A long custom template name' });
+    await expect(customCard).toBeVisible();
+    // Settings → Teams itself does not scroll sideways on narrow phones or tablets, and its delete button keeps >= 44px touch targets without overlapping text.
+    for (const width of [320, 280, 390, 768, 1024]) {
+      await page.setViewportSize({ width, height: 640 });
+      expect(await sideways('.settings-page'), `Settings → Teams at ${width}px`).toBeLessThanOrEqual(1);
+      const tourBtn = (await page.locator('#settings-tour').boundingBox())!;
+      expect(tourBtn.height, `tour button touch height at ${width}px`).toBeGreaterThanOrEqual(44);
+      const del = (await customCard.locator('.preset-delete').boundingBox())!;
+      const nameBox = (await customCard.locator('.preset-name').boundingBox())!;
+      const dotsBox = (await customCard.locator('.preset-dots').boundingBox())!;
+      expect(del.width, `delete width at ${width}px`).toBeGreaterThanOrEqual(44);
+      expect(del.height, `delete height at ${width}px`).toBeGreaterThanOrEqual(44);
+      expect(nameBox.x + nameBox.width, `name clears delete at ${width}px`).toBeLessThanOrEqual(del.x + 1);
+      expect(dotsBox.x + dotsBox.width, `dots clear delete at ${width}px`).toBeLessThanOrEqual(del.x + 1);
+    }
+    // Deep-linking to #/settings/tour on a narrow phone keeps the page at scrollTop 0 so #settings-tour stays clear of the floating menu button.
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto(relay.base + '/#/settings/tour');
+    await expect(page.locator('#settings-tour')).toBeVisible();
+    expect(await page.locator('.settings-page').evaluate((el) => el.scrollTop)).toBe(0);
+    const [menuBox, tourHeaderBox] = await Promise.all([
+      page.getByRole('button', { name: 'Open menu' }).boundingBox(),
+      page.locator('#settings-tour').boundingBox(),
+    ]);
+    const overlapsMenu =
+      tourHeaderBox!.x < menuBox!.x + menuBox!.width &&
+      tourHeaderBox!.x + tourHeaderBox!.width > menuBox!.x &&
+      tourHeaderBox!.y < menuBox!.y + menuBox!.height &&
+      tourHeaderBox!.y + tourHeaderBox!.height > menuBox!.y;
+    expect(overlapsMenu, '#settings-tour stays clear of .menu-button at 320px').toBe(false);
+    await page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name: 'Teams', exact: true }).tap();
+    await expect(page.locator('#settings-templates .preset-row')).toBeVisible();
+    await page.setViewportSize(viewport);
     // A relay template: its rules have the hand-off limit, a number box with its unit.
     await page.locator('.preset-card', { hasText: 'Architect → Builder → Reviewer' }).locator('.preset-main').tap();
     const editor = page.getByRole('dialog');
@@ -2178,7 +2277,7 @@ test.describe('on a phone', () => {
     await openFlowMore(editor);
     await expect(editor.getByText('hand-offs / message')).toBeAttached();
     await editor.getByRole('button', { name: '＋ Add a member' }).tap();
-    await expect(editor.getByRole('group', { name: 'Add member' }).getByRole('button')).toHaveCount(12);
+    await expect(editor.getByRole('group', { name: 'Add member' }).getByRole('button')).toHaveCount(PROVIDERS.length);
     for (const width of widths) {
       await page.setViewportSize({ width, height: 640 });
       expect(await sideways('.template-editor-body')).toBeLessThanOrEqual(1);
@@ -2307,17 +2406,15 @@ test.describe('on a phone', () => {
           }
         }
       }
-      // The third: the summary, and the templates under More settings.
+      // The third: the summary, and More settings without team templates (now in Settings → Teams).
       await page.setViewportSize(viewport);
       await page.getByRole('radio', { name: s.flow.choices.daily.label, exact: true }).tap();
       await page.getByRole('button', { name: messages.flow.next, exact: true }).tap();
       await page.setViewportSize({ width: 250, height: 640 });
       expect(await sideways(), `${lang}, the summary`).toEqual([]);
       await openFlowMore(page, messages.flow.more);
-      const library = page.locator('.creation-fields .template-library');
-      await library.locator('summary').tap();
-      await expect(library.locator('.preset-card').first()).toBeVisible();
-      expect(await sideways(), `${lang}, expanded team templates`).toEqual([]);
+      await expect(page.locator('.creation-fields .template-library')).toHaveCount(0);
+      expect(await sideways(), `${lang}, expanded more settings`).toEqual([]);
     }
 
     // A chat's Automation drawer, with the week's days.
@@ -2427,10 +2524,15 @@ test.describe('on a phone', () => {
     await searchBtn.tap();
     const dialog = page.getByRole('dialog', { name: 'Search conversations' });
     await expect(dialog).toBeVisible();
-    const needsSection = dialog.locator('.search-thread-section[data-section="needsReply"]');
-    const runningSection = dialog.locator('.search-thread-section[data-section="running"]');
-    await expect(needsSection).toContainText('Needs answer');
-    await expect(runningSection).toContainText('Still working');
+    const sections = dialog.locator('.search-thread-section');
+    await expect(sections).toHaveCount(2);
+    await expect(sections.nth(0)).toHaveAttribute('data-section', 'running');
+    await expect(sections.nth(0).locator('h3')).toHaveText('In progress');
+    await expect(sections.nth(0)).toContainText('Still working');
+    await expect(sections.nth(1)).toHaveAttribute('data-section', 'needsReply');
+    await expect(sections.nth(1).locator('h3')).toHaveText('Needs your reply');
+    await expect(sections.nth(1)).toContainText('Needs answer');
+    const needsSection = sections.nth(1);
 
     for (const width of [320, 390, 768, 1024]) {
       await page.setViewportSize({ width, height: 800 });
@@ -2465,8 +2567,12 @@ test.describe('on a phone', () => {
     await page.getByRole('button', { name: /開啟選單/ }).tap();
     await sidebar.getByRole('button', { name: '搜尋', exact: true }).tap();
     const zhDialog = page.getByRole('dialog', { name: '搜尋對話' });
-    await expect(zhDialog.locator('.search-thread-section[data-section="needsReply"] h3')).toHaveText('需要你回覆');
-    await expect(zhDialog.locator('.search-thread-section[data-section="running"] h3')).toHaveText('正在進行中');
+    const zhSections = zhDialog.locator('.search-thread-section');
+    await expect(zhSections).toHaveCount(2);
+    await expect(zhSections.nth(0)).toHaveAttribute('data-section', 'running');
+    await expect(zhSections.nth(0).locator('h3')).toHaveText('正在進行中');
+    await expect(zhSections.nth(1)).toHaveAttribute('data-section', 'needsReply');
+    await expect(zhSections.nth(1).locator('h3')).toHaveText('需要你回覆');
     const zhOverflow = await zhDialog.evaluate((el) => ({
       page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       dialog: el.scrollWidth - el.clientWidth,
@@ -2482,5 +2588,365 @@ test.describe('on a phone', () => {
     await expect
       .poll(async () => (await relay.api<{ id: string; running: boolean }[]>('/api/conversations')).find((c) => c.id === askId)?.running)
       .toBe(false);
+  });
+
+  test('New project lead review checkbox sits under File permission with 44px touch targets and zero overflow across phone and tablet widths', async ({
+    page,
+    relay,
+  }) => {
+    for (const lang of ['en', 'zh-TW'] as const) {
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.goto(`${relay.base}/#/new-project`);
+      await page.reload();
+      // The scenario tip loads above the form and can move the summary during a tap.
+      const t = lang === 'en' ? en : zhTW;
+      await expect(page.getByRole('complementary', { name: t.tools.recommendations.title })).toBeVisible();
+      const more = page.locator('details.chat-options.more-settings');
+      const summary = more.locator('> summary');
+      await expect(summary).toBeVisible();
+      await summary.tap();
+      const checkboxLabel = more.locator('.lead-review .check-row');
+      await expect(checkboxLabel).toBeVisible();
+
+      for (const width of [320, 390, 768, 1024]) {
+        await page.setViewportSize({ width, height: 800 });
+        const check = await more.evaluate((el) => {
+          const perm = el.querySelector<HTMLElement>('.segmented.levels')!.closest('.task-dialog-field')!;
+          const lr = el.querySelector<HTMLElement>('.lead-review')!;
+          const row = lr.querySelector<HTMLElement>('.check-row')!;
+          const rowText = row.querySelector<HTMLElement>('span')!;
+          const hint = lr.querySelector<HTMLElement>('.small.muted')!;
+          const budget = el.querySelector<HTMLElement>('.budget-fields')!;
+          const pRect = perm.getBoundingClientRect();
+          const lRect = lr.getBoundingClientRect();
+          const rowRect = row.getBoundingClientRect();
+          const textRect = rowText.getBoundingClientRect();
+          const hintRect = hint.getBoundingClientRect();
+          const bRect = budget.getBoundingClientRect();
+          return {
+            pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            moreOverflow: el.scrollWidth - el.clientWidth,
+            rowHeight: rowRect.height,
+            belowPerm: pRect.bottom <= lRect.top + 1,
+            aboveBudget: lRect.bottom <= bRect.top + 1,
+            noHintOverlap: rowRect.bottom <= hintRect.top + 0.5 && textRect.bottom <= hintRect.top + 0.5,
+          };
+        });
+        expect(check.pageOverflow, `${lang} ${width}px page`).toBe(0);
+        expect(check.moreOverflow, `${lang} ${width}px more`).toBe(0);
+        expect(check.rowHeight, `${lang} ${width}px checkbox row`).toBeGreaterThanOrEqual(44);
+        expect(check.belowPerm, `${lang} ${width}px below permission`).toBe(true);
+        expect(check.aboveBudget, `${lang} ${width}px above budget`).toBe(true);
+        expect(check.noHintOverlap, `${lang} ${width}px label and hint do not overlap`).toBe(true);
+      }
+
+      await page.setViewportSize(viewport);
+      const input = checkboxLabel.locator('input[type="checkbox"]');
+      await expect(input).not.toBeChecked();
+      await checkboxLabel.tap();
+      await expect(input).toBeChecked();
+    }
+  });
+
+  test('App Preview toolbar keeps all four buttons on one row with 44px touch targets and zero overflow across phone and tablet widths', async ({
+    page,
+    relay,
+  }) => {
+    const site = join(relay.workDir, 'touch-preview');
+    mkdirSync(site);
+    writeFileSync(
+      join(site, 'index.html'),
+      '<!doctype html><meta charset="utf-8"><title>Touch Preview</title><main style="font-family:system-ui;padding:24px"><h1>Touch Preview</h1></main>',
+    );
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+
+    for (const lang of ['zh-TW', 'en'] as const) {
+      const t = lang === 'en' ? en : zhTW;
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.reload();
+      await page.setViewportSize(viewport);
+
+      await page.locator('.chat-head .more-button').tap();
+      await page.locator('.chat-head-actions').getByRole('button', { name: t.chat.files, exact: true }).tap();
+      const files = page.getByRole('dialog', { name: t.chat.files });
+      await files.getByRole('button', { name: 'touch-preview', exact: true }).tap();
+      await files.getByRole('button', { name: t.appPreview.openFolder }).tap();
+
+      const panel = page.getByRole('dialog', { name: t.appPreview.title });
+      const toolbar = panel.locator('.app-preview-toolbar');
+      await expect(toolbar.getByRole('button')).toHaveText([
+        t.generativeUi.selectRegion,
+        t.appPreview.reload,
+        t.appPreview.openTab,
+        t.appPreview.publish,
+      ]);
+      await expect(panel.frameLocator('iframe').getByRole('heading')).toHaveText('Touch Preview');
+
+      const mustFitWithoutScroll = lang === 'zh-TW' ? [360, 390, 412, 768, 1024] : [768, 1024];
+      for (const width of [320, 360, 390, 412, 768, 1024]) {
+        await page.setViewportSize({ width, height: 800 });
+        const check = await panel.evaluate((aside) => {
+          const head = aside.querySelector<HTMLElement>('.drawer-head')!;
+          const close = head.querySelector<HTMLElement>('.relay-dialog-close')!;
+          const tb = head.querySelector<HTMLElement>('.app-preview-toolbar')!;
+          const closeRect = close.getBoundingClientRect();
+          const tbRect = tb.getBoundingClientRect();
+          const btns = [...tb.querySelectorAll<HTMLButtonElement>('button')].map((b) => {
+            const r = b.getBoundingClientRect();
+            return {
+              text: b.textContent?.trim() ?? '',
+              top: r.top,
+              bottom: r.bottom,
+              left: r.left,
+              right: r.right,
+              width: r.width,
+              height: r.height,
+            };
+          });
+          return {
+            pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            panelOverflow: aside.scrollWidth - aside.clientWidth,
+            toolbarScrollOverflow: tb.scrollWidth - tb.clientWidth,
+            toolbarRight: tbRect.right,
+            closeBottom: closeRect.bottom,
+            btns,
+          };
+        });
+
+        expect(check.pageOverflow, `${lang} ${width}px page overflow`).toBeLessThanOrEqual(1);
+        expect(check.panelOverflow, `${lang} ${width}px panel overflow`).toBeLessThanOrEqual(1);
+        expect(check.btns).toHaveLength(4);
+
+        const first = check.btns[0]!;
+        const firstMidY = (first.top + first.bottom) / 2;
+        for (let i = 0; i < check.btns.length; i++) {
+          const cur = check.btns[i]!;
+          const curMidY = (cur.top + cur.bottom) / 2;
+          expect(cur.height, `${lang} ${width}px ${cur.text} touch height`).toBeGreaterThanOrEqual(44);
+          expect(cur.width, `${lang} ${width}px ${cur.text} touch width`).toBeGreaterThanOrEqual(44);
+          expect(Math.abs(cur.top - first.top), `${lang} ${width}px ${cur.text} single row`).toBeLessThanOrEqual(1);
+          expect(Math.abs(curMidY - firstMidY), `${lang} ${width}px ${cur.text} centered`).toBeLessThanOrEqual(1);
+          // DialogClose's touch ::after extends 4px below Close; it must not overlap the toolbar buttons.
+          expect(cur.top, `${lang} ${width}px ${cur.text} clears Close touch reach`).toBeGreaterThanOrEqual(check.closeBottom + 4 - 0.5);
+          if (i > 0) {
+            expect(check.btns[i - 1]!.right, `${lang} ${width}px no overlap`).toBeLessThan(cur.left);
+          }
+        }
+
+        if (mustFitWithoutScroll.includes(width)) {
+          expect(check.toolbarScrollOverflow, `${lang} ${width}px fits without scroll`).toBeLessThanOrEqual(1);
+          expect(check.btns[3]!.right, `${lang} ${width}px Publish visible`).toBeLessThanOrEqual(check.toolbarRight + 1);
+        }
+      }
+
+      // Tapping Point & ask on phone toggles annotation mode cleanly.
+      await page.setViewportSize({ width: 390, height: 844 });
+      const selectBtn = toolbar.getByRole('button', { name: t.generativeUi.selectRegion });
+      await selectBtn.tap();
+      await expect(selectBtn).toHaveAttribute('aria-pressed', 'true');
+      await selectBtn.tap();
+      await expect(selectBtn).toHaveAttribute('aria-pressed', 'false');
+
+      await panel.getByRole('button', { name: t.common.close }).tap();
+    }
+  });
+
+  test('what an automation gave a message opens and closes at its right edge, arrow and words, across phone and tablet widths', async ({
+    page,
+    relay,
+  }) => {
+    const id = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }]);
+    await relay.api(`/api/conversations/${id}/schedule`, {
+      method: 'PUT',
+      body: { text: 'CI reported', repeat: { kind: 'manual' }, timeZone: 'UTC' },
+    });
+    const { token, url } = await relay.api<{ token: string; url: string }>(`/api/conversations/${id}/schedule/hook`, { body: {} });
+    // Longer than any of the widths: the block opens as wide as the message.
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ event: 'ci-failed', log: 'the build failed again '.repeat(20) }),
+    });
+    expect(res.status).toBe(202);
+    await finishedReply(page, 'Claude');
+
+    for (const lang of ['zh-TW', 'en'] as const) {
+      const t = lang === 'en' ? en : zhTW;
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.reload();
+      const sent = page.locator('.msg-user', { hasText: 'CI reported' });
+      const summary = sent.getByText(t.schedule.hook.eventTag, { exact: true });
+      const data = sent.locator('.event-block pre');
+      for (const width of [320, 390, 412, 768, 1024]) {
+        await page.setViewportSize({ width, height: 800 });
+        for (const open of [false, true]) {
+          if (open) await summary.tap();
+          await expect(data).toBeVisible({ visible: open });
+          const line = await eventBlockLine(sent);
+          const at = `${lang} ${width}px ${open ? 'open' : 'closed'}`;
+          expect(Math.abs(line.fromRight), `${at}, from the right edge`).toBeLessThanOrEqual(1);
+          expect(line.beforeWords, `${at}, the arrow's room`).toBeGreaterThan(5);
+          expect(line.beforeWords, `${at}, the arrow's room`).toBeLessThanOrEqual(24);
+          expect(line.overflow, `${at}, sideways`).toBe(0);
+        }
+        await summary.tap();
+        await expect(data).toBeHidden();
+      }
+    }
+  });
+
+  test('project adjustments with long titles, paths, tables, and code blocks fit on phone and tablet without horizontal overflow', async ({
+    page,
+    relay,
+  }) => {
+    const conv = await relay.api<{ id: string }>('/api/conversations', {
+      body: { title: '三平台唯讀海巡與語氣建模', agents: [{ name: 'Claude', provider: 'claude' }] },
+    });
+    const group = await relay.api<{ id: string }>('/api/groups', {
+      body: { name: 'X-threads-LinkedIn-posts-reply-drafts' },
+    });
+    const base = `/api/groups/${group.id}/task`;
+    const richBrief = [
+      '# 專案需求規格書：X-threads-LinkedIn-posts-reply-drafts',
+      '',
+      '- **專案目錄**：`/home/cyyeh/X-threads-LinkedIn-posts-reply-drafts`',
+      '- **推廣目標產品**：Harness Relay（官網 `https://harnessrelay.app` / GitHub `Agentic-System-Lab/harness-relay`）',
+      '',
+      '| 模組 | 存放路徑 | 權限 | 說明 |',
+      '| --- | --- | --- | --- |',
+      '| Playwright persistent profile | `$XTL_HOME/profiles/chromium-persistent` | `0700` | 維持跨重開機登入態，嚴禁應用程式匯出 Cookie |',
+      '',
+      '```bash',
+      'XTL_HOME=/home/cyyeh/.local/state/x-threads-linkedin-posts-reply-drafts npm run crawl -- --platforms=x,threads,linkedin --mode=readonly',
+      '```',
+    ].join('\n');
+
+    await relay.api(base, {
+      method: 'PUT',
+      body: {
+        task: true,
+        goal: '建立一套跑在本機 Linux 的唯讀海巡與回覆草稿系統。',
+        brief: richBrief,
+        skipAdjustmentReview: true,
+      },
+    });
+    await relay.api(`/api/conversations/${conv.id}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+    await relay.api(`/api/conversations/${conv.id}/task-purpose`, { method: 'PUT', body: { purpose: '三平台唯讀海巡與語氣建模' } });
+    await relay.api(`${base}/cards`, { body: { title: '建立 persistent profile', status: 'done' } });
+
+    await relay.api(`${base}/adjustments`, {
+      body: { version: null, request: '對齊規格與實作 e2e:adjustments=scope' },
+    });
+    await expect
+      .poll(async () => (await relay.api<{ adjustmentPlan?: { state: string } }>(base)).adjustmentPlan?.state, { timeout: 15_000 })
+      .toBe('proposed');
+    const board = await relay.api<{ adjustmentPlan?: { version: string; items?: { id: string; kind: string }[] } }>(base);
+    const briefItem = board.adjustmentPlan!.items!.find((i) => i.kind === 'brief')!;
+    await relay.api(`${base}/adjustments/${briefItem.id}`, {
+      method: 'PUT',
+      body: { version: board.adjustmentPlan!.version, brief: richBrief },
+    });
+
+    for (const lang of ['zh-TW', 'en'] as const) {
+      const t = lang === 'en' ? en : zhTW;
+      const k = t.taskGroup.adjustments;
+      await page.goto(`${relay.base}/#/task/${group.id}/adjustments`);
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.reload();
+      const review = page.getByRole('region', { name: k.title });
+      await expect(review).toBeVisible();
+      await expect(review.getByRole('region', { name: k.brief }).locator('table')).toBeVisible();
+
+      for (const width of [320, 390, 412, 768, 1024]) {
+        await page.setViewportSize({ width, height: 844 });
+        const check = await page.evaluate(() => {
+          const vw = window.innerWidth;
+          const bad: string[] = [];
+          if (document.documentElement.scrollWidth > vw + 1) bad.push(`doc sw=${document.documentElement.scrollWidth} vw=${vw}`);
+          for (const sel of [
+            '.task-page',
+            '.task-board',
+            '.task-section',
+            '.project-adjustments',
+            '.project-adjustment-list',
+            '.project-adjustment-head',
+            '.project-adjustment-detail',
+            '.project-adjustment-detail details[open] .project-brief-preview',
+          ]) {
+            for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+              const r = el.getBoundingClientRect();
+              if (r.left < -1 || r.right > vw + 1) bad.push(`${sel} rect=[${Math.round(r.left)},${Math.round(r.right)}] vw=${vw}`);
+              if (el.scrollWidth > el.clientWidth + 1) bad.push(`${sel} sw=${el.scrollWidth} cw=${el.clientWidth}`);
+            }
+          }
+          for (const btn of document.querySelectorAll<HTMLElement>('.project-adjustment-tools button')) {
+            const r = btn.getBoundingClientRect();
+            if (r.right > vw + 1) bad.push(`pencil right=${Math.round(r.right)} vw=${vw}`);
+            if (r.width < 44 || r.height < 44) bad.push(`pencil size=${Math.round(r.width)}x${Math.round(r.height)}`);
+          }
+          return bad;
+        });
+        expect(check, `${lang} ${width}px`).toEqual([]);
+      }
+    }
+  });
+
+  test('hierarchical project progress stays cleanly contained across phone and tablet touch widths in both languages', async ({
+    page,
+    relay,
+  }) => {
+    const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Mobile Progress' } });
+    await relay.api(`/api/groups/${group.id}/task`, {
+      method: 'PUT',
+      body: { task: true, goal: 'Deliver v2 across backend, frontend, and QA', review: 'manual', skipAdjustmentReview: true },
+    });
+    const makeTask = async (title: string) =>
+      (
+        await relay.api<Conversation>('/api/conversations', {
+          body: {
+            title,
+            groupId: group.id,
+            agents: [{ id: 'm1', name: 'Claude', provider: 'claude', role: 'You are Claude.' }],
+            settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: relay.workDir },
+          },
+        })
+      ).id;
+    const t1 = await makeTask('Backend API');
+    const t2 = await makeTask('Frontend UI');
+    await makeTask('End-to-end QA');
+    await relay.api(`/api/groups/${group.id}/task/cards`, { body: { title: 'Schema migration', status: 'done', threadId: t1 } });
+    await relay.api(`/api/groups/${group.id}/task/cards`, { body: { title: 'API contract', status: 'doing', threadId: t2 } });
+
+    for (const lang of ['zh-TW', 'en'] as const) {
+      await page.goto(`${relay.base}/#/task/${group.id}`);
+      await page.evaluate((l) => localStorage.setItem('relay:lang', l), lang);
+      await page.reload();
+      const region = page.getByRole('region', { name: lang === 'en' ? 'Project progress' : '專案進度' });
+      await expect(region).toBeVisible();
+      await expect(region).not.toContainText('100%');
+      for (const width of [320, 390, 412, 768, 1024]) {
+        await page.setViewportSize({ width, height: 844 });
+        const bad = await page.evaluate(() => {
+          const vw = window.innerWidth;
+          const issues: string[] = [];
+          if (document.documentElement.scrollWidth > vw + 1) issues.push(`doc=${document.documentElement.scrollWidth}/${vw}`);
+          for (const sel of [
+            '.task-page',
+            '.project-progress',
+            '.project-progress-head',
+            '.project-progress-bar',
+            '.project-card-summary',
+          ]) {
+            for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+              const r = el.getBoundingClientRect();
+              if (r.left < -1 || r.right > vw + 1) issues.push(`${sel} right=${Math.round(r.right)}/${vw}`);
+              if (el.scrollWidth > el.clientWidth + 1) issues.push(`${sel} sw=${el.scrollWidth}/${el.clientWidth}`);
+            }
+          }
+          return issues;
+        });
+        expect(bad, `${lang} ${width}px`).toEqual([]);
+      }
+    }
   });
 });

@@ -37,7 +37,7 @@ body:
       options:
         - Chat and turns · 對話與輪流發言
         - Teams / templates / the lead agent · 團隊／範本／首席 agent
-        - Agent CLIs (Claude Code / Codex / Grok / Cursor / the open-source agents) · Agent CLI
+        - Agent CLIs (Claude Code / Codex / Grok / Antigravity / Copilot / Muse Code / the open-source agents) · Agent CLI
         - Model connections · 模型連線
         - Files / workspaces / git · 檔案／工作目錄／git
         - Tools / skills / memory · 工具／skill／記憶

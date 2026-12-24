@@ -378,6 +378,29 @@ test.describe('focus reading', () => {
     expect(body).not.toContain('Show full reply');
     expect(body).not.toContain('focus-reading');
   });
+
+  test('folds routine allowed approvals with tool calls when a reply finishes, while keeping declined approvals in sight', async ({
+    page,
+    relay,
+  }) => {
+    await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], { permission: 'edit', approvals: 'auto' });
+    await send(page, 'Run three steps e2e:approve=multi');
+    const allowedReply = await finishedReply(page, 'Claude');
+    await expect(allowedReply).toHaveClass(/focus-folded/);
+    await expect(allowedReply.locator('.approval-group')).toBeHidden();
+    await allowedReply.getByRole('button', { name: 'Show full reply' }).click();
+    await expect(allowedReply.locator('.approval-group')).toBeVisible();
+
+    await send(page, 'Run mixed e2e:approve=mixed');
+    const publish = page.getByRole('region', { name: '@Claude wants to run a command' });
+    await expect(publish.locator('.approval-detail')).toContainText('npm publish e2e-approval');
+    await publish.getByRole('button', { name: 'Decline' }).click();
+    await expect(replies(page, 'Claude')).toHaveCount(2);
+    const mixedReply = await finishedReply(page, 'Claude');
+    await expect(mixedReply).toHaveClass(/focus-folded/);
+    await expect(mixedReply.locator('.approval-group')).toBeVisible();
+    await expect(mixedReply.locator('.approval-group-denied')).toHaveText('1 declined');
+  });
 });
 
 /** Where the coming-back note's parts are: the strip inside its padding, the words and their lines, its buttons. */

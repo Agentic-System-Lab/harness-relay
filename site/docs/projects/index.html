@@ -6,7 +6,7 @@
     <title>Projects · Harness Relay docs</title>
     <meta
       name="description"
-      content="Harness Relay docs: Create a project, give its tasks a shared goal, track progress on the board and review changes with the lead member."
+      content="Harness Relay docs: split a larger build into coordinated tasks with a shared goal, live board, verified progress and budget."
     />
     <link rel="canonical" href="https://harnessrelay.app/docs/projects/" />
     <link rel="alternate" hreflang="en" href="https://harnessrelay.app/docs/projects/" />
@@ -19,10 +19,10 @@
     <meta property="og:title" content="Projects · Harness Relay docs" />
     <meta
       property="og:description"
-      content="Harness Relay docs: Create a project, give its tasks a shared goal, track progress on the board and review changes with the lead member."
+      content="Split a larger build or initiative into coordinated tasks in Harness Relay: share a goal, folder and live board, let teams message across tasks, review verified deliverables, and adjust the plan with the lead member."
     />
     <meta property="og:url" content="https://harnessrelay.app/docs/projects/" />
-    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=c489e6c624" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=7636bce607" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="en_US" />
@@ -58,7 +58,7 @@
         "@id": "https://harnessrelay.app/docs/projects/#webpage",
         "url": "https://harnessrelay.app/docs/projects/",
         "name": "Projects · Harness Relay docs",
-        "description": "Harness Relay docs: Create a project, give its tasks a shared goal, track progress on the board and review changes with the lead member.",
+        "description": "Harness Relay docs: split a larger build into coordinated tasks with a shared goal, live board, verified progress and budget.",
         "inLanguage": "en",
         "isPartOf": {
           "@id": "https://harnessrelay.app/#website"
@@ -144,16 +144,6 @@
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
           <span>Harness Relay</span>
         </a>
-        <nav class="site-nav" aria-label="Sections">
-          <a href="../../use-cases/">Use cases</a>
-          <a href="../../#agents">Members</a>
-          <a href="../../#teams">Teams</a>
-          <a href="../../#more">Features</a>
-          <a href="../../#safety">Safety</a>
-          <a href="../../#faq">FAQ</a>
-          <a href="../../#start">Quick start</a>
-          <a href="../" aria-current="true">Docs</a>
-        </nav>
         <div class="header-tools">
           <details class="explore">
             <summary>Explore</summary>
@@ -166,6 +156,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
           </details>
           <nav class="lang" aria-label="Language">
@@ -269,7 +260,7 @@
         <section id="create" aria-labelledby="create-title">
           <h2 id="create-title">Create a project</h2>
           <p>
-            A project splits a complex task into several subtasks (chats). Each chat is one thread of the project, with its own
+            A project splits a larger build or initiative into several coordinated subtasks (chats). Each chat is one thread of the project, with its own
             team and its own history; together they share the project's goal and a board, and their members can send each
             other messages. A message sent to one chat starts it carrying on when it isn't at work (at most three times in a row
             without you, then it is <b>Back to you</b>); one sent to every chat waits for each one's next turn. A group, by
@@ -283,32 +274,34 @@
               audience, or recurring schedule you want so members can plan and split the work; it needs both). Place
               reference files in the project folder or attach files and folders directly in the dialog so members can read
               them when planning tasks. You can also choose apps or dictate your goal, check the <b>Project folder</b>, and
-              open <b>More settings</b> (whose summary line shows your current permission, optional soft budget limit, start mode and task review)
+              open <b>More settings</b> (whose summary line shows your current permission, lead review default, optional soft budget limit, start mode and task review)
               to adjust the default <b>File permission</b> (<b>Approve for me</b> by default, shared by new tasks in the project),
-              optional <b>Soft budget limit</b> (right below <b>File permissions</b>), <b>How it starts</b> and <b>Task review</b>, then
-              click <b>Create project</b>: the project’s page opens. To turn a group you have into a project, choose
-              <b>Make it a project</b> in the group's <b>⋯</b>, fill in the goal, folder, file permission, and <b>How it starts</b>:
+              <b>Have the lead member review the team’s replies</b> (right below <b>File permission</b>, off by default),
+              optional <b>Soft budget limit</b>, <b>How it starts</b> and <b>Task review</b>, then
+              click <b>Create project</b>: its clarification chat (or project page) opens. To turn a group you have into a project, choose
+              <b>Make it a project</b> in the group's <b>⋯</b>, fill in the goal, folder, file permission, lead review default, and <b>How it starts</b>:
               empty groups offer the same start choices as <b>New project</b>, while groups that already contain conversations let
               the lead member review the goal, current files in the project folder and attachments, and existing conversations to
               suggest task adjustments and new tasks for you to choose and apply.
             </li>
             <li>
               <b>The lead member’s plan</b>: under <b>How it starts</b>, choose <b>The lead member plans the tasks; I look first</b>,
-              and the project’s page shows its plan: how it would go about the goal, and each task’s title, what it handles and its
+              and the project’s page shows its plan: how it would go about the goal, any key assumptions or open questions it spotted, and each task’s title, what it handles and its
               first message. Untick the tasks you don’t want. To change one yourself, click the pencil at its top right, edit its
               title, what it handles, its first message and what it depends on, and click <b>Save</b> (renamed, the tasks that depend
-              on it follow, and so can the messages that name it, never inside another task’s title); or write what should change and click <b>Plan again</b>. When it
+              on it follow, and so can the messages that name it, never inside another task’s title); write what should change and click <b>Plan again</b>; or click <b>Clarify with the lead member</b> to open a read-only chat seeded with the goal and open questions before planning again. When it
               looks right, click <b>Start</b>.
+            </li>
+            <li>
+              <b>Clarify requirements first (default for new projects)</b>: under <b>How it starts</b>, <b>Clarify requirements with the lead member first</b> is selected by default so you can align on scope, non-goals, constraints and acceptance criteria before splitting tasks. Harness Relay opens a read-only 1-on-1 chat with the lead member (automatically following switches to your Lead member in Settings, without modifying files or triggering per-turn task review). When you’re ready, click <b>Finalize goal &amp; plan tasks</b> above the composer to synthesize in the background—you can click <b>Continue in background</b> or close the dialog and work on anything else while it runs (only clicking <b>Stop</b> cancels it). A slim top status bar tracks progress across screens, and when it finishes (or fails) Harness Relay alerts you in the strip, the notification inbox and browser/push notifications; clicking any notification jumps straight back to the dialog with the synthesized goal and formatted <b>Preview</b> of the detailed requirements brief ready to review (no Markdown needed—switch to <b>Edit</b> with a simple formatting toolbar, or <b>Remove</b> and <b>Undo</b> anytime), then save and plan tasks; on the project page, click the <b>Requirements brief</b> chip to read it formatted in place. You can return to the same clarification chat anytime while tasks are running—clicking <b>Update goal &amp; review tasks</b> updates the goal and brief and defaults to <b>Save &amp; review tasks</b> so the lead member reviews and adjusts existing tasks.
             </li>
             <li>
               <b>Task review</b>: below <b>How it starts</b>, choose how the project goes on once a task is done. With
               <b>Notify me to review each task when it’s done; go on once I approve</b> (the default), you’re notified when a
               task is done, and it waits in <b>For me to handle</b>: its messages to the other tasks wait, and the tasks that
-              depend on it don’t start. If something it wrote for the project was not sent or applied since you last approved it, its note says
-              how many, and so does a line beside <b>Approve and continue</b>, since approving goes on without it. Look at the result, then click <b>Approve and continue</b> (under its note in the chat,
+              depend on it don’t start. If something it wrote for the project was not sent or applied since you last approved it, or if it still has unshared worktree changes, its note and a line beside <b>Approve and continue</b> say so, since approving goes on without them. Look at the result, then click <b>Approve and continue</b> (under its note in the chat,
               or in <b>For me to handle</b>), or say what to change in that task. With <b>Go on automatically when each task is
-              done</b>, its messages go out at once and the tasks that depend on it start once it’s done. Either way, a planned
-              task that depends on others waits until they’re done; <b>Start now</b> on its row starts it anyway.
+              done</b>, its messages go out at once and the tasks that depend on it start once it’s done—unless the task has unshared worktree changes in the project folder while downstream tasks wait on it, in which case Relay pauses until you share them. Either way, a waiting task whose dependencies finish starts automatically (failed starts and stalled upstream blockers surface in <b>For me to handle</b> with <b>Retry start</b>; opening the waiting chat shows a bar above the composer to preview, start, or discard its planned opening). While the lead member is planning or reviewing task adjustments, its waiting status banner stays pinned at the top of the project page.
             </li>
             <li>
               <b>Start with skills</b>: type <code>/</code> at the start of the goal to pick skills. The project then starts with one
@@ -356,7 +349,10 @@
           <h2 id="progress-title">See progress and what needs you</h2>
           <ul>
             <li>
-              Open a project to see its progress, creation and update times, any saved <b>Automations</b> (showing each
+              Open a project to see its progress (tracked across execution tasks first—with assigned board cards
+              contributing bounded sub-progress while a task is still running or awaiting review, and a separate
+              <b>Board cards</b> breakdown underneath—so unfinished or unstarted tasks without cards never cause a false
+              100%; the sidebar’s project badge uses the same execution-task count), creation and update times, any saved <b>Automations</b> (showing each
               automation’s summary, cadence, and status—click any item to jump straight to its task), and what waits for you
               in <b>For me to handle</b>: suggested project adjustments from the lead member (with <b>Review suggestions</b>
               to expand them), tasks that need your decision, proposed automations waiting to be created or dismissed (with
@@ -392,13 +388,13 @@
               <b>Tasks</b> opens on <b>Map</b>; <b>List</b> shows each task’s purpose, assigned cards (with status counts and
               status pills—click any card to jump to and highlight it on the board below), and waiting messages in a row of
               its own. Choose <b>New task</b> to add one. To change what a task covers, choose <b>Edit task purpose</b> in
-              its <b>⋯</b> menu, on its row or below the map once you select the task. The current purpose appears in a
+              its <b>⋯</b> menu, on its row or in the task details drawer once you select the task on the map. The current purpose appears in a
               centered note above the task’s messages. Members read your changes on their next turn. To start an idle task,
               open its <b>⋯</b> menu and choose <b>Process pending messages now</b>. If it has a question for you, choose
               <b>Go to answer</b>.
             </li>
             <li>
-              When a task needs other tasks’ results first, tick them under <b>Depends on (optional)</b> as you create it, or
+              When a task needs other tasks’ results first, tick them under <b>Depends on (optional)</b> as you create it (requirements-clarification chats are excluded, and you can optionally tick <b>Wait for selected dependencies to finish before sending the first message</b>), or
               later with <b>Edit what it depends on</b> in its <b>⋯</b> menu. Members on both sides are told, and tasks never
               wait for each other in a loop. When the lead member plans the project’s chats or suggests a new task, it marks
               what each depends on too.
@@ -414,7 +410,7 @@
               with the project yet, and—when cards are assigned to it—shows a segmented status bar, completion ratio, and a
               prioritized preview of its cards with status dots. On a phone as on a computer, the tasks stand in columns; a map larger than its space
               scrolls inside it, sideways too (with a mouse, Shift and the wheel), and fades out at the edges where there is
-              more. Select a task to see its row (with the list’s actions and all of its assigned cards), what it depends on and what it sent and received,
+              more. Select a task to open its details in a right-side drawer on desktop and tablet (or a bottom sheet rising from the bottom on a phone), showing its row (with the list’s actions, its underlined task link, and all of its assigned cards—each clickable link marked with an underline and right arrow), what it depends on and what it sent and received,
               then move on to another task from there. Your browser remembers the view you chose.
             </li>
             <li>
@@ -465,7 +461,7 @@
               sharing work with the project folder automatically attaches the verified git commit ref and file count.
               When a member writes a longer one, a block Harness Relay cannot take, or a share that could not go (including failed team checks run on a candidate copy before writing to the project folder), it is asked in the
               same reply to write it again: with the details in a file shared with the project when its chat works in the project’s
-              folder, in several messages otherwise. The reply’s project card shows anything not sent or applied, and why. A lower-permission task never wakes a higher-permission task automatically; Relay hands the target task back to you to review and continue.
+              folder, in several messages otherwise. The reply’s project card shows anything not sent or applied, and why. A lower-permission task (or an unattended automation run) never wakes a higher-permission task automatically; Relay hands the target task back to you to review and continue. When a task sends a named message expecting a reply (<code>expect-reply="yes"</code>), Relay reminds the recipient in the same turn if it forgets to reply, surfaces idle unanswered targets in <b>For me to handle</b>, and hands circular waits back to you instead of auto-waking a loop. User-approved project plan and adjustment tasks—including dependency-released steps and interactive teammate wakes within the same permission tier—keep the project’s configured file permission (including <b>Full access</b>), while cross-thread teammate wakes remain bounded by the rolling 24-hour autonomous safety budget and consecutive wake limit.
             </li>
           </ul>
           <figure class="doc-figure">
@@ -476,7 +472,7 @@
 
         <section id="review" aria-labelledby="review-title">
           <h2 id="review-title">Review the division of work</h2>
-          <p>When a member updates a card or sends a project message, the lead member can review the work. You can also describe a change or a blocker under <b>Tasks → Review tasks</b> and ask for a review. To change the goal itself, use <b>Project settings</b> at the top right of the project’s page. If the project already has tasks, saving a new goal requests a fresh review. Whenever the lead member proposes changes, they also appear in <b>For me to handle</b> and in notifications (clicking a notification opens the project with its suggestions expanded). Each suggestion explains why it would help. Select the suggestions you want to use, then apply them. For example, you can add a task to verify a new payment method and leave a completed card as it is.</p>
+          <p>When a member updates a card or sends a project message—or when every execution task goes idle without pending user decisions or stops while a blocked card, an unanswered reply expectation, or cross-task messaging with an in-progress card remains—the lead member can review the work (including any heavy two-way messaging pairs between tasks). You can also describe a change or a blocker under <b>Tasks → Review tasks</b> and ask for a review. To change the goal itself, use <b>Project settings</b> at the top right of the project’s page. If the project already has tasks, saving a new goal requests a fresh review. Whenever the lead member proposes changes—including adding tasks, refining purposes, reopening cards, messaging tasks, or updating the <b>project goal</b> and <b>requirements brief</b> so they never contradict the adjusted tasks—they also appear in <b>For me to handle</b> and in notifications (clicking a notification opens the project with its suggestions expanded). Each suggestion explains why it would help. Before applying, you can click the pencil on any suggested new task, purpose change, message, project goal, or requirements brief to edit it by hand (the brief editor offers Preview/Edit and formatting tools, saving keeps your checked selections, and renaming a new task can update dependent suggestions and mentions automatically). Pick individual suggestions or click <b>Select all</b> / <b>Deselect all</b> to toggle them all at once, then apply them. For example, you can add a task to verify a new payment method, update the goal and brief to match, send a nudge message to wake a stalled task, clarify overlapping purposes, or leave a completed card as it is.</p>
           <figure class="doc-figure">
             <img src="../../assets/media/docs/conversations-project-review-request-en.webp" width="956" height="201" loading="lazy" alt="Expanded review under Tasks, with the optional context field and the request button beside it on desktop." />
             <figcaption>On desktop, request a review beside the context field. On phones and tablets, the button sits below it on the right.</figcaption>
@@ -502,11 +498,11 @@
               to <b>Chats</b>.
             </li>
             <li>
-              The project’s page shows its file permission and task review beside its dates.
-              <b>Project settings</b>, at the top right beside <b>Files</b>, opens a panel from the side, as a chat’s
+              The project’s page shows its file permission, lead review default and task review beside its dates.
+              <b>Project settings</b>, at the top right beside <b>Files</b> (which browses the project’s folder, previews CSV/TSV tables, and opens HTML pages or folders directly in the App preview panel beside the board), opens a panel from the side, as a chat’s
               team settings do, and changes its name, goal,
-              default file permission, optional soft budget limit (right below file permission), how it starts and its task review together. A line under each says what the change does
-              to the tasks to come: a new name or file permission reaches tasks from their next turn or new tasks only; a new
+              default file permission, <b>Have the lead member review the team’s replies</b> (right below file permission), optional soft budget limit, how it starts and its task review together. A line under each says what the change does
+              to the tasks to come: a new name, file permission or lead review default reaches tasks from their next turn or new tasks only; a new
               goal on a project with tasks asks the lead member for one review of the division of work, without interrupting
               tasks at work; a new way to start has the lead member plan (or, with tasks, suggest changes); switching to going on
               automatically approves every task waiting for your review at once.
@@ -525,10 +521,6 @@
 
         <p class="doc-next"><a href="../automations/">Next → Have it run at a set time</a></p>
 
-        <aside class="doc-more" aria-label="Technical details">
-          <svg aria-hidden="true"><use href="#i-github" /></svg>
-          <div><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#projects">Projects in the user guide</a></div>
-        </aside>
 
         <nav class="doc-pager" aria-label="Pages">
           <a href="../meetings/" rel="prev"><span>Previous</span><b>Meeting notes</b></a>

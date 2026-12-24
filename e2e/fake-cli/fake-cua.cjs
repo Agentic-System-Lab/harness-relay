@@ -7,7 +7,7 @@
  * would put it. It never starts a container.
  *
  * It answers what Harness Relay asks of cua:
- * - `--version`: `cua 0.31.22`, or the version a `fake-version` file beside it says (a copy kept to roll back to,
+ * - `--version`: `cua 0.34.10`, or the version a `fake-version` file beside it says (a copy kept to roll back to,
  *   `<data>/clis/cua.previous/`);
  * - `--json runtime doctor`: a container engine, ready;
  * - `--json sb info <ref>`, `--json sb ls --local --no-size`: its sandboxes, kept as files in
@@ -345,7 +345,7 @@ function mcp(ref) {
         reply(m.id, {
           protocolVersion: m.params?.protocolVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: 'cua', version: '0.31.22' },
+          serverInfo: { name: 'cua', version: '0.34.10' },
         });
       else if (m.method === 'tools/list') reply(m.id, { tools: tools.map((t) => ({ name: t, inputSchema: { type: 'object' } })) });
       else if (m.method === 'tools/call') {
@@ -380,7 +380,7 @@ function main() {
   };
   if (args[0] === '--version') {
     const kept = keptVersion();
-    return process.stdout.write(kept ? `cua ${kept}\n` : 'cua 0.31.22\n');
+    return process.stdout.write(kept ? `cua ${kept}\n` : 'cua 0.34.10\n');
   }
   if (!STATE) return fail('CUA_HOME is not set');
   if (cmd === 'runtime' && sub === 'doctor')

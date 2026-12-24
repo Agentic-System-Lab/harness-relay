@@ -80,20 +80,30 @@ export async function saveLead(page: Page): Promise<void> {
   await expect(card.locator('.saved-note')).toHaveText('Saved');
 }
 
-/** Shows one of Settings' five categories (Members, Apps, Notifications, Appearance, Advanced), from its link on the page. */
+/** Shows one of Settings' six categories (Members, Teams, Tools, Notifications, Appearance, Advanced), from its link on the page. */
 export async function openSettingsCategory(
   page: Page,
-  name: 'Members' | 'Apps' | 'Notifications' | 'Appearance' | 'Advanced',
+  name: 'Members' | 'Teams' | 'Tools' | 'Notifications' | 'Appearance' | 'Advanced',
 ): Promise<void> {
   const link = page.getByRole('navigation', { name: 'Settings categories' }).getByRole('link', { name, exact: true });
   await link.click();
   await expect(link).toHaveAttribute('aria-current', 'page');
 }
 
-/** The guided tour from Settings → Appearance (the Settings page open). */
+/** Opens Settings → Teams and waits for the team templates card to show its presets. */
+export async function openTeamTemplates(page: Page): Promise<Locator> {
+  if (!/#\/settings(\/|$)/.test(page.url())) {
+    await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  }
+  await openSettingsCategory(page, 'Teams');
+  const library = page.locator('#settings-templates');
+  await expect(library.locator('.preset-row')).toBeVisible();
+  return library;
+}
+
+/** The guided tour from Settings' top-right header button (the Settings page open). */
 export async function replayTour(page: Page): Promise<void> {
-  await openSettingsCategory(page, 'Appearance');
-  await page.locator('#settings-tour').getByRole('button', { name: 'New here? Take the 1-minute tour' }).click();
+  await page.locator('#settings-tour').click();
 }
 
 /** Opens the New chat page from the sidebar. */
@@ -138,6 +148,15 @@ export async function openNewAutomation(page: Page): Promise<void> {
 export async function openFromSidebar(page: Page, name: 'New chat' | 'New automation'): Promise<void> {
   if (name === 'New chat') await openNewChat(page);
   else await openNewAutomation(page);
+}
+
+/**
+ * On a fresh account the scenario tip loads above the input asynchronously, moving the fields and
+ * footer. Wait for it before comparing positions across separate measurements.
+ */
+export async function openCreationForMeasurement(page: Page, name: 'New chat' | 'New automation'): Promise<void> {
+  await openFromSidebar(page, name);
+  await expect(page.getByRole('complementary', { name: 'Recommended scenario kits' })).toBeVisible();
 }
 
 /** Makes a group from the ▾ beside New chat (**New group**), as the user does, and returns its section. */
@@ -197,8 +216,8 @@ export async function showTaskList(page: Page, name: 'List' | '列表' = 'List')
 export const firstQuestion = (page: Page) => page.getByRole('textbox', { name: 'What would you like the team to do?' });
 
 /**
- * Opens New chat's **More settings** (the folder, the file permission, the templates, confirming the team
- * and lead review), or New automation's settings, unless open already.
+ * Opens New chat's **More settings** (the folder, the file permission, confirming the team,
+ * lead review, soft budget limit, and team checks), or New automation's settings, unless open already.
  */
 export async function openMoreSettings(page: Page): Promise<void> {
   const details = page.locator('details.chat-options').first();
@@ -438,6 +457,25 @@ export async function openTeamChat(
 }
 
 /**
+ * Where the fold under a user's message (`.event-block`: what a webhook, a fixed command… gave it) has
+ * its words, from the message's right edge, and how much room is left of them in the line that opens it
+ * (its arrow's, when the arrow is beside them), with how far the page scrolls sideways.
+ */
+export function eventBlockLine(message: Locator): Promise<{ fromRight: number; beforeWords: number; overflow: number }> {
+  return message.evaluate((el) => {
+    const summary = el.querySelector('.event-block > summary')!;
+    const range = document.createRange();
+    range.selectNodeContents(summary);
+    const words = range.getBoundingClientRect();
+    return {
+      fromRight: el.getBoundingClientRect().right - words.right,
+      beforeWords: words.left - summary.getBoundingClientRect().left,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  });
+}
+
+/**
  * A team editor card's height, and its height with the add card hidden. They are the same when the
  * add card takes its row's height rather than setting it: comparing the add card with the member
  * beside it proves nothing, as the cards of a grid row are always as tall as each other.
@@ -463,13 +501,13 @@ export function acceptNextDialog(page: Page, answer?: string): void {
  * the middle of the buttons on its row, at most (the design language's vertical centring: within 1px).
  * A button's middle is its text's, where it has some, else its box's (an icon).
  */
-export async function composerRowOffset(page: Page): Promise<number> {
-  return page.evaluate(() => {
-    const box = document.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+export async function composerRowOffset(page: Page, row = '.composer-row'): Promise<number> {
+  return page.evaluate((rowSel) => {
+    const box = document.querySelector<HTMLTextAreaElement>(`${rowSel} textarea`)!;
     const style = getComputedStyle(box);
     const rect = box.getBoundingClientRect();
     const textMid = rect.top + parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2;
-    const mids = [...document.querySelectorAll<HTMLElement>('.composer-row button')]
+    const mids = [...document.querySelectorAll<HTMLElement>(`${rowSel} button`)]
       .map((b) => ({ b, r: b.getBoundingClientRect() }))
       .filter(({ b, r }) => b.offsetParent && r.width > 0 && r.top < rect.bottom && r.bottom > rect.top)
       .map(({ b, r }) => {
@@ -480,7 +518,7 @@ export async function composerRowOffset(page: Page): Promise<number> {
         return t.top + t.height / 2;
       });
     return mids.length ? Math.max(...mids.map((m) => Math.abs(m - textMid))) : Infinity;
-  });
+  }, row);
 }
 
 /**
@@ -611,4 +649,59 @@ export async function browserSwipe(page: Page, x: number, y: number, dx: number,
 export async function middle(on: Locator, fx = 0.5, fy = 0.5): Promise<[number, number]> {
   const box = (await on.boundingBox())!;
   return [box.x + box.width * fx, box.y + box.height * fy];
+}
+
+/**
+ * Verifies that a clickable text link renders an always-visible underline (`text-underline-offset: 3px`)
+ * on its text span and a right-side decorative icon (`aria-hidden="true"`, non-zero SVG) inside the link
+ * bounds without underlining the icon itself.
+ */
+export async function expectLinkAffordance(
+  link: Locator,
+  textSelector: string,
+  iconSelector = '.task-link-icon, .inline-link-icon',
+): Promise<void> {
+  const res = await link.evaluate(
+    (el, { textSel, iconSel }) => {
+      const text = el.querySelector<HTMLElement>(textSel);
+      const icon = el.querySelector<HTMLElement>(iconSel);
+      const svg = icon?.querySelector('svg');
+      if (!text || !icon || !svg) return { ok: false as const, missing: { text: !text, icon: !icon, svg: !svg } };
+      const linkRect = el.getBoundingClientRect();
+      const textRect = text.getBoundingClientRect();
+      const iconRect = icon.getBoundingClientRect();
+      const svgRect = svg.getBoundingClientRect();
+      const textStyle = getComputedStyle(text);
+      const iconStyle = getComputedStyle(icon);
+      const lineHeight = parseFloat(textStyle.lineHeight);
+      const firstLineMid = Number.isFinite(lineHeight) ? textRect.top + lineHeight / 2 : textRect.top + textRect.height / 2;
+      const iconMid = iconRect.top + iconRect.height / 2;
+      const alignToBox = Math.abs(iconMid - (textRect.top + textRect.height / 2));
+      const alignToFirstLine = Math.abs(iconMid - firstLineMid);
+      return {
+        ok: true as const,
+        underline: textStyle.textDecorationLine.includes('underline'),
+        underlineOffset: textStyle.textUnderlineOffset,
+        iconUnderlined: iconStyle.textDecorationLine.includes('underline'),
+        iconHidden: icon.getAttribute('aria-hidden') === 'true',
+        svgWidth: svgRect.width,
+        svgHeight: svgRect.height,
+        rightOfText: iconRect.left >= textRect.right - 1,
+        insideLink: iconRect.right <= linkRect.right + 1 && iconRect.left >= linkRect.left - 1,
+        alignDelta: Math.min(alignToBox, alignToFirstLine),
+      };
+    },
+    { textSel: textSelector, iconSel: iconSelector },
+  );
+  expect(res.ok, JSON.stringify(res)).toBe(true);
+  if (!res.ok) return;
+  expect(res.underline, 'text should be underlined without hovering').toBe(true);
+  expect(res.underlineOffset).toBe('3px');
+  expect(res.iconUnderlined, 'icon itself should not be underlined').toBe(false);
+  expect(res.iconHidden, 'decorative icon should be aria-hidden').toBe(true);
+  expect(res.svgWidth).toBeGreaterThan(0);
+  expect(res.svgHeight).toBeGreaterThan(0);
+  expect(res.rightOfText, 'icon should sit to the right of text').toBe(true);
+  expect(res.insideLink, 'icon should stay within link bounds').toBe(true);
+  expect(res.alignDelta, 'icon and text should share the vertical midline').toBeLessThanOrEqual(1);
 }

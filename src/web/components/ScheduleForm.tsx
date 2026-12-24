@@ -77,7 +77,7 @@ export function ScheduleForm({
   team?: string[];
   /** New automation only: Create a webhook too, under optional run settings (the drawer adds one to a saved automation). */
   creation?: { withHook: boolean; onHook: (on: boolean) => void; apps: DraftAppSelection };
-  /** The last step's More settings, before how it runs (New automation's team, title and templates). */
+  /** The last step's More settings, before how it runs (New automation's team, budget, and checks). */
   children?: ReactNode;
   /** What the last step's More settings holds, beside its summary. */
   moreNote?: ReactNode;

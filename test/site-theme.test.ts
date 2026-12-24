@@ -283,7 +283,7 @@ describe("the landing page's theme in its styles and pages", () => {
       const html = read(page);
       const placed = [
         ...html.matchAll(
-          /<div class="ui ui-msg t-(claude|codex|grok)">\s*<span class="av" aria-hidden="true">\w<\/span>\s*<div class="ui-head">[^<]*<span class="pill">/g,
+          /<div class="ui ui-msg t-(claude|codex|grok)">\s*<span class="av(?: has-avatar)?" aria-hidden="true">(?:\w|<img\b[^>]*>)<\/span>\s*<div class="ui-head">[^<]*<span class="pill">/g,
         ),
       ];
       const facts = [...html.matchAll(/<ul class="usecase-facts"[^>]*>(.*?)<\/ul>/g)].flatMap((m) => [
@@ -292,13 +292,13 @@ describe("the landing page's theme in its styles and pages", () => {
       // The landing page's preview, a copy of the app's chat: each reply's head, the agent's helper class on the reply.
       const mock = [
         ...html.matchAll(
-          /<article class="app-mock-reply t-(claude|codex|grok)" data-by="\1">\s*<p class="app-mock-who"><span class="app-mock-face" aria-hidden="true">\w<\/span><b>@\w+<\/b><span class="pill">/g,
+          /<article class="app-mock-reply t-(claude|codex|grok)" data-by="\1">\s*<p class="app-mock-who"><span class="app-mock-face(?: has-avatar)?" aria-hidden="true">(?:\w|<img\b[^>]*>)<\/span><b>@[^\s<]+<\/b><span class="pill">/g,
         ),
       ];
       // ...and each scenario's team design (the lead member's card before the replies), the agent's helper class on the member.
       const plan = [
         ...html.matchAll(
-          /<li class="t-(claude|codex|grok)"><p class="app-mock-plan-member"><span class="app-mock-face" aria-hidden="true">\w<\/span><b>@\w+<\/b><span class="pill">/g,
+          /<li class="t-(claude|codex|grok)"><p class="app-mock-plan-member"><span class="app-mock-face(?: has-avatar)?" aria-hidden="true">(?:\w|<img\b[^>]*>)<\/span><b>@[^\s<]+<\/b><span class="pill">/g,
         ),
       ];
       const home = SITE_PAGES.find((p) => p.file === page)?.path === '';

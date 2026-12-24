@@ -7,6 +7,7 @@ import { homedir } from 'node:os';
 import { dirname, win32 } from 'node:path';
 import { runProcess, runShellScript, tail, type RunOptions, type SpawnResult } from './process';
 import { findOnPath } from './executable';
+import { applyToolTelemetryEnv, POWERSHELL_TELEMETRY_ENV } from './telemetry';
 
 export type PickerKind = 'osascript' | 'zenity' | 'kdialog' | 'powershell';
 
@@ -128,7 +129,17 @@ export function pickerCommand(kind: PickerKind, bin: string, title: string, star
     case 'kdialog':
       return { bin, args: ['--title', title, '--getexistingdirectory', start], env: withUtf8(env) };
     case 'powershell':
-      return { shell: bin, flags: POWERSHELL_FLAGS, script: POWERSHELL, env: { ...env, RELAY_PICK_TITLE: title, RELAY_PICK_START: start } };
+      return {
+        shell: bin,
+        flags: POWERSHELL_FLAGS,
+        script: POWERSHELL,
+        env: applyToolTelemetryEnv(
+          { ...env, RELAY_PICK_TITLE: title, RELAY_PICK_START: start },
+          POWERSHELL_TELEMETRY_ENV,
+          undefined,
+          'win32',
+        ),
+      };
   }
 }
 

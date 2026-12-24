@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { Readable, Transform, type TransformCallback } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
+import { SHERPA_RELEASE_TAG } from '../shared/toolVersions';
 import type { DiarizationJobStep, DiarizationJobView, DiarizationStatus, LoginState } from '../shared/types';
 import { CONFIG } from './config';
 import { fileExists } from './executable';
@@ -35,7 +36,7 @@ import type { SettingsStore } from './settings';
  * CLI are always removed in `finally`.
  */
 
-export const SHERPA_TAG = 'v2.0.3';
+export const SHERPA_TAG = SHERPA_RELEASE_TAG;
 export const SHERPA_RELEASE_BASE = `https://github.com/k2-fsa/sherpa-onnx/releases/download/${SHERPA_TAG}`;
 
 export interface SherpaBuild {

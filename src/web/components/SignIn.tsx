@@ -3,6 +3,7 @@ import { api } from '../api';
 import { useT } from '../i18n';
 import { codeFromInput, signInFailure, type SignInFailure, type SignInWhere } from '../signin';
 import { Logo } from './Logo';
+import { SeasonalBackdrop } from './SeasonalBackdrop';
 import '../dialogs.css';
 
 /**
@@ -39,9 +40,10 @@ export function SignIn({ error, where = 'terminal', onSignedIn }: { error?: Sign
 
   return (
     <main className="signin" data-signin="">
+      <SeasonalBackdrop intensity="hero" />
       <section className="card signin-card">
         <header className="signin-head">
-          <Logo size={40} />
+          <Logo size={40} seasonal />
           <h1>{s.title}</h1>
         </header>
         <p>{s.intro}</p>

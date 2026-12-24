@@ -12,6 +12,7 @@ import { runProcess } from '../process';
 import { removeTree } from '../fsRemove';
 import { relayBrowserDir } from '../protect';
 import { isLocalHost, isLoopbackHost, isPrivateAddress } from '../relaySandbox';
+import { BROWSER_TELEMETRY_ARGS, telemetryDisabled } from '../telemetry';
 import { HANDOVER_LIMITS, type HandoverInput, type HandoverMode, type HandoverWindowAt } from '../../shared/types';
 import { CdpConnection } from './cdp';
 import { HANDOVER_UNASKED, Handovers, cardUrl, handoverOutcome, inputCalls, type HandoverTicket, type HandoverWake } from './handover';
@@ -476,8 +477,11 @@ export function launchArgs(o: {
   platform?: NodeJS.Platform;
   /** The server runs as root (a container, say), where Chromium's own sandbox cannot start. */
   root?: boolean;
+  /** Disable crash reporting, UMA metrics uploading, and auditing pings (default: `telemetryDisabled()`). */
+  disableTelemetry?: boolean;
 }): string[] {
   const platform = o.platform ?? process.platform;
+  const disableTelemetry = o.disableTelemetry ?? telemetryDisabled();
   return [
     ...(o.window ? [] : ['--headless=new']),
     ...(o.person ? ['--disable-blink-features=AutomationControlled'] : []),
@@ -490,6 +494,7 @@ export function launchArgs(o: {
     '--disable-component-update',
     '--disable-default-apps',
     '--disable-sync',
+    ...(disableTelemetry ? BROWSER_TELEMETRY_ARGS : []),
     '--mute-audio',
     '--password-store=basic',
     '--use-mock-keychain',
@@ -655,7 +660,7 @@ function grantsFor(s: BrowserSession): { allowed: Set<string>; nearby: Set<strin
   const allowed = new Set<string>();
   const nearby = new Set<string>();
   for (const [key, g] of s.granted) {
-    if (ctx?.permission === 'full' || (g.asked && !ctx?.unattended)) {
+    if (!ctx?.unattended && (ctx?.permission === 'full' || g.asked)) {
       allowed.add(key);
       if (g.nearby) nearby.add(key);
     }
@@ -1090,7 +1095,7 @@ export class BrowserService {
       const ctx = s.current;
       // The question says when the page is on this computer or the local network: allowing it lets its pages reach there.
       const nearby = leadsNearby(new URL(url).hostname, rules.addresses ?? [], rules.own ?? []);
-      if (ctx?.permission === 'full') allow = true;
+      if (ctx?.permission === 'full' && !ctx?.unattended) allow = true;
       else if (ctx?.ask) {
         const ask = () =>
           ctx.ask!({ kind: 'fetch', detail: url, reason: nearby ? t().gw.openNearbyReason : t().gw.openReason, noLock: true });
@@ -1111,7 +1116,10 @@ export class BrowserService {
     if (allow && key && verdict === 'ask') {
       // Allowed while it leads here: its local service may be reached, also by its own pages and sockets.
       const nearby = leadsNearby(new URL(url).hostname, rules.addresses ?? [], rules.own ?? []);
-      s.granted.set(key, { asked: s.current?.permission !== 'full' || Boolean(s.granted.get(key)?.asked), nearby });
+      s.granted.set(key, {
+        asked: s.current?.permission !== 'full' || Boolean(s.current?.unattended) || Boolean(s.granted.get(key)?.asked),
+        nearby,
+      });
       s.callGranted.set(key, { nearby });
     }
     // A hand-over's screencast says so in its panel.

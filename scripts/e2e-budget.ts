@@ -4,19 +4,19 @@
  * more in a helper every test uses, or a test that does far more than it needs, add up to minutes on
  * every run.
  *
- * - After each job (one half of the tests, `--shard`): `node scripts/e2e-budget.ts <results.json>`
+ * - After each job (one part of the tests, `--shard`): `node scripts/e2e-budget.ts <results.json>`
  *   lists the tests that passed but used more than NEAR_LIMIT of their own time limit (`timeout`,
  *   `test.setTimeout()`, `test.slow()`), as warnings, and the slowest. A slower runner would see them
  *   time out (as the Teams sign-in test did on Windows, which had passed at 88% of its limit): make
  *   them faster, or give them the time they need. It never fails the job.
  * - Once every job passed (the workflow's last check): `node scripts/e2e-budget.ts --runs <folder>
- *   --parts <n>` adds up, for each system and Node.js whose halves all ran, the minutes of test time its
+ *   --parts <n>` adds up, for each system and Node.js whose parts all ran, the minutes of test time its
  *   tests took in Chromium (each one's last attempt: a retry is a flaky test's cost, not the suite's),
  *   from the jobs' reports downloaded into the folder, and compares them with that system's budget
  *   (BUDGET_MINUTES). Over it, the check fails on the systems in ENFORCED (Linux, whose runners take
  *   about the same time from one run to the next); on macOS and Windows, whose runners vary too much,
- *   it is reported. The whole suite, not each half: the halves are split by test count, so a test added
- *   anywhere moves others from one to the other. A change that makes the suite slower for a good reason
+ *   it is reported. The whole suite, not each part: the parts are split by test count, so a test added
+ *   anywhere moves others between them. A change that makes the suite slower for a good reason
  *   raises the budget in the same commit, saying why: the budget only moves on purpose.
  *
  * The system is RUNNER_OS in GitHub Actions (`--system Linux|macOS|Windows` elsewhere). The summary
@@ -46,8 +46,15 @@ export type System = (typeof SYSTEMS)[number];
  * 60.5 (the slowest with every spec file slower, about a quarter in all, than the fastest), macOS
  * 58.6 to 83.0, Windows 86.7 to 146.0; set by the same rule: Linux a quarter over its slowest, macOS
  * and Windows as far over theirs as before.
+ * Raised on 2026-12-18 alongside splitting each system into 4 CI shards after Windows part 2 timed
+ * out at 45 minutes in run 50198330397 (846 tests in Chromium on Linux, 44 added since 2026-12-11
+ * including scenario tool kits, side follow-ups, project lead review, and settings search). Across
+ * the eight runs from 2026-12-15 to 2026-12-18 (49661905737 to 50198330397), Linux took 59.4 to
+ * 78.3 minutes (run 50198330397 landed both Linux parts on ~1.3x slower runners than 49819750199),
+ * macOS 81.9 to 118.7, Windows 140.0 to 196.4. Set with the same ~20-25% headroom over the slowest
+ * observed run on Linux and matching room on macOS and Windows.
  */
-export const BUDGET_MINUTES: Record<System, number> = { Linux: 75, macOS: 100, Windows: 150 };
+export const BUDGET_MINUTES: Record<System, number> = { Linux: 95, macOS: 140, Windows: 220 };
 
 /** The systems whose budget fails the check; the others' is reported. */
 export const ENFORCED: readonly System[] = ['Linux'];
@@ -147,7 +154,7 @@ const prop = (s: string) => data(s).replace(/:/g, '%3A').replace(/,/g, '%2C');
 export function jobSummary(system: System, ran: readonly Ran[]): string {
   const near = nearLimit(ran);
   const lines = [
-    `### End-to-end tests' time (${system}, this half)`,
+    `### End-to-end tests' time (${system}, this part)`,
     '',
     `${budgeted(ran).length} tests in ${BUDGET_PROJECT} took ${minutesOf(ran).toFixed(1)} minutes of test time.`,
     '',
@@ -222,7 +229,7 @@ export interface Verdict {
 }
 
 /**
- * Each system and Node.js's suite, from its jobs' tests: all `parts` halves, each with tests in the
+ * Each system and Node.js's suite, from its jobs' tests: all `parts` shards, each with tests in the
  * budget's browser, or it is not counted (never 0 minutes within the budget).
  */
 export function verdicts(jobs: readonly { job: Job; ran: readonly Ran[] }[], parts: number): Verdict[] {
@@ -235,9 +242,9 @@ export function verdicts(jobs: readonly { job: Job; ran: readonly Ran[] }[], par
     const { system, node } = group[0]!.job;
     const whole = group.length === parts && new Set(group.map((g) => g.job.part)).size === parts;
     const missing = !whole
-      ? "a half's results are missing"
+      ? "a part's results are missing"
       : group.some((g) => !budgeted(g.ran).length)
-        ? `a half ran no test in ${BUDGET_PROJECT}`
+        ? `a part ran no test in ${BUDGET_PROJECT}`
         : undefined;
     const halves = missing ? undefined : group.map((g) => minutesOf(g.ran));
     const minutes = halves ? halves.reduce((a, b) => a + b, 0) : 0;
@@ -340,7 +347,7 @@ function main(args: string[]): number {
       const jobs = latestJobs(names).flatMap((job) => {
         const file = join(runs, job.name, RESULTS_FILE);
         if (!existsSync(file)) {
-          missing.push(`::warning::${data(`No results in ${job.name} (${RESULTS_FILE}): its half is not counted`)}`);
+          missing.push(`::warning::${data(`No results in ${job.name} (${RESULTS_FILE}): its part is not counted`)}`);
           return [];
         }
         return [{ job, ran: testsOf(JSON.parse(readFileSync(file, 'utf8')) as Report) }];

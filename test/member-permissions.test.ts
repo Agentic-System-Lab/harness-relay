@@ -3,9 +3,12 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   PERMISSION_ORDER,
+  applyConvPermissionToAgents,
   effectiveMemberApprovals,
   effectiveMemberPermission,
   memberInheritsConvAllowRules,
+  memberPermissionOnConvChange,
+  normalizeAutoTeamMemberPermission,
   normalizePlannedMemberPermission,
   permissionAbove,
   type AgentConfig,
@@ -13,6 +16,9 @@ import {
   type Permission,
   type TeamPreset,
 } from '../src/shared/types';
+import { createApp } from '../src/server/app';
+import { Hub } from '../src/server/hub';
+import { ProviderService } from '../src/server/providers';
 import { validateAgents } from '../src/server/validate';
 import { buildBriefing, hooksRules } from '../src/server/prompt';
 import { sharesWithProject } from '../src/server/taskGroups';
@@ -20,7 +26,15 @@ import { gatewayDecision, ToolGateway } from '../src/server/gateway';
 import { Outbox } from '../src/server/outbox';
 import { AppPreviews } from '../src/server/appPreviews';
 import { previewObserveTool } from '../src/server/previewObserve';
-import { buildPlannerPrompt, buildRevisePrompt, decidePlan, decideRevision, fromTemplate, sameTeam } from '../src/server/planner';
+import {
+  buildPlannerPrompt,
+  buildRevisePrompt,
+  decidePlan,
+  decideRevision,
+  fallbackPlan,
+  fromTemplate,
+  sameTeam,
+} from '../src/server/planner';
 import { calls, db, fake, finish, orchestrator, project, root, runners, settings, Store, store } from './orchestrator-harness';
 
 function mkAgent(name: string, permission?: Permission): AgentConfig {
@@ -461,6 +475,172 @@ describe('lead-member proactive per-member permission caps (planner)', () => {
     expect(normalizePlannedMemberPermission('full', 'read-only')).toBe('read-only');
     expect(normalizePlannedMemberPermission('full', 'edit')).toBe('edit');
     expect(normalizePlannedMemberPermission('full', 'full')).toBeUndefined();
+  });
+
+  it('keeps all auto-planned members at full access under a full conversation while still allowing edit caps', () => {
+    expect(normalizeAutoTeamMemberPermission('read-only', 'read-only')).toBeUndefined();
+    expect(normalizeAutoTeamMemberPermission('edit', 'read-only')).toBe('read-only');
+    expect(normalizeAutoTeamMemberPermission('edit', 'full')).toBeUndefined();
+    expect(normalizeAutoTeamMemberPermission('full', undefined)).toBeUndefined();
+    expect(normalizeAutoTeamMemberPermission('full', 'read-only')).toBeUndefined();
+    expect(normalizeAutoTeamMemberPermission('full', 'edit')).toBeUndefined();
+    expect(normalizeAutoTeamMemberPermission('full', 'full')).toBeUndefined();
+
+    const presetWithReadOnly: TeamPreset = {
+      id: 'review-preset',
+      name: 'Build and Review',
+      description: 'Builder + read-only Reviewer',
+      settings: { mode: 'roundtable', rounds: 1, maxHops: 4, permission: 'edit' },
+      agents: [mkAgent('Builder'), mkAgent('Reviewer', 'read-only')],
+    };
+    const ctxWithPreset = { ...ctx, presets: [presetWithReadOnly] };
+
+    // Custom Auto Team plan in a `full` conversation strips proposed read-only/edit caps.
+    const customFull = decidePlan(
+      {
+        choice: 'custom',
+        name: 'Full Team',
+        mode: 'roundtable',
+        rounds: 1,
+        agents: [
+          { name: 'Builder', provider: 'claude', role: 'Implement', permission: 'edit' },
+          { name: 'Reviewer', provider: 'codex', role: 'Review', permission: 'read-only' },
+        ],
+        reason: 'Full access team.',
+      },
+      ctxWithPreset,
+      lead,
+      undefined,
+      'full',
+    );
+    expect(customFull.agents.every((a) => a.permission === undefined)).toBe(true);
+
+    // Template Auto Team plan in a `full` conversation also strips template read-only caps.
+    const templateFull = decidePlan(
+      {
+        choice: 'template',
+        templateId: 'review-preset',
+        reason: 'Use preset.',
+      },
+      ctxWithPreset,
+      lead,
+      undefined,
+      'full',
+    );
+    expect(templateFull.agents.every((a) => a.permission === undefined)).toBe(true);
+
+    // Template fallback in a `full` conversation strips template read-only caps immediately.
+    const fbTemplateFull = fallbackPlan(ctxWithPreset, lead, 'lead failed', undefined, 'full');
+    expect(fbTemplateFull.source).toBe('fallback');
+    expect(fbTemplateFull.presetId).toBe('review-preset');
+    expect(fbTemplateFull.agents.every((a) => a.permission === undefined)).toBe(true);
+
+    // Current-team fallback in a `full` conversation preserves manually capped members (`!presetId`).
+    const fbCurrentFull = fallbackPlan(
+      ctxWithPreset,
+      lead,
+      'lead failed',
+      { settings: { mode: 'roundtable', rounds: 1, maxHops: 4 }, agents: [mkAgent('Builder'), mkAgent('Reviewer', 'read-only')] },
+      'full',
+    );
+    expect(fbCurrentFull.source).toBe('fallback');
+    expect(fbCurrentFull.presetId).toBeUndefined();
+    expect(fbCurrentFull.agents.find((a) => a.name === 'Reviewer')?.permission).toBe('read-only');
+
+    // buildPlannerPrompt in `full` mode instructs the lead not to cap members and strips template caps.
+    const fullPrompt = buildPlannerPrompt(
+      'Investigate and fix',
+      { mode: 'roundtable', rounds: 1, maxHops: 4, cwd: '/repo', permission: 'full' },
+      ctxWithPreset,
+    );
+    expect(fullPrompt).toContain('every planned member runs with full access');
+    expect(fullPrompt).not.toContain('"permission":"read-only"');
+    expect(fullPrompt).not.toContain('stricter "permission" cap');
+
+    // buildRevisePrompt in `full` mode tells the lead not to add stricter caps unless explicitly requested.
+    const reviseFull = buildRevisePrompt(
+      'Add a tester',
+      { settings: { mode: 'roundtable', rounds: 1, maxHops: 4 }, agents: [mkAgent('Builder')] },
+      { permission: 'full', cwd: '/repo' },
+      ctxWithPreset,
+    );
+    expect(reviseFull).toContain('do not add a stricter "permission" cap unless the user explicitly asks');
+  });
+
+  it('clears member caps when switching a conversation into full access while allowing manual per-member overrides afterward', async () => {
+    expect(memberPermissionOnConvChange('edit', 'full', 'read-only')).toBeUndefined();
+    expect(memberPermissionOnConvChange('read-only', 'full', 'read-only')).toBeUndefined();
+    expect(memberPermissionOnConvChange('full', 'full', 'read-only')).toBe('read-only');
+    expect(memberPermissionOnConvChange('full', 'edit', 'read-only')).toBe('read-only');
+    expect(memberPermissionOnConvChange('edit', 'edit', 'read-only')).toBe('read-only');
+
+    const initialAgents = [mkAgent('Builder'), mkAgent('Reviewer', 'read-only')];
+    const cleared = applyConvPermissionToAgents('edit', 'full', initialAgents);
+    expect(cleared.map((a) => a.permission)).toEqual([undefined, undefined]);
+    expect(applyConvPermissionToAgents('full', 'full', initialAgents).map((a) => a.permission)).toEqual([undefined, 'read-only']);
+
+    // Verify PATCH /api/conversations/:id clears caps on settings-only transition to `full`
+    // and preserves a subsequent manual per-member cap.
+    const app = createApp({ auth: null, store, settings, hub: new Hub(), orchestrator, providers: new ProviderService(settings) });
+    const conv = mkConv('conv-switch-full', 'edit', [mkAgent('Builder'), mkAgent('Reviewer', 'read-only')]);
+    store.create(conv);
+
+    // 1. Settings-only PATCH switching edit -> full clears existing read-only member cap.
+    const toFullRes = await app.request(`/api/conversations/${conv.id}`, {
+      method: 'PATCH',
+      headers: { host: '127.0.0.1:8787', 'content-type': 'application/json' },
+      body: JSON.stringify({ settings: { ...conv.settings, permission: 'full' } }),
+    });
+    expect(toFullRes.status).toBe(200);
+    const afterFull = store.get(conv.id)!;
+    expect(afterFull.settings.permission).toBe('full');
+    expect(afterFull.agents.find((a) => a.name === 'Reviewer')?.permission).toBeUndefined();
+
+    // 2. Manual PATCH afterward can still restrict a single member to read-only in the full conversation.
+    const manualCapRes = await app.request(`/api/conversations/${conv.id}`, {
+      method: 'PATCH',
+      headers: { host: '127.0.0.1:8787', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        agents: afterFull.agents.map((a) => (a.name === 'Reviewer' ? { ...a, permission: 'read-only' } : a)),
+      }),
+    });
+    expect(manualCapRes.status).toBe(200);
+    const afterManualCap = store.get(conv.id)!;
+    expect(afterManualCap.settings.permission).toBe('full');
+    expect(afterManualCap.agents.find((a) => a.name === 'Reviewer')?.permission).toBe('read-only');
+    expect(
+      effectiveMemberPermission(afterManualCap.settings.permission, afterManualCap.agents.find((a) => a.name === 'Reviewer')?.permission),
+    ).toBe('read-only');
+
+    // 3. Settings-only PATCH switching edit -> full also clears caps on a pending `kept` plan awaiting confirmation.
+    const pendingConv = mkConv('conv-pending-plan-full', 'edit', [mkAgent('Builder'), mkAgent('Reviewer', 'read-only')], {
+      autoTeam: true,
+    });
+    pendingConv.messages.push({
+      id: 'plan-msg-1',
+      author: { kind: 'system' },
+      status: 'done',
+      parts: [],
+      createdAt: 2,
+      plan: {
+        status: 'ready',
+        source: 'kept',
+        lead,
+        awaitingConfirmation: true,
+        settings: { mode: 'roundtable', rounds: 1, maxHops: 4 },
+        agents: [mkAgent('Builder'), mkAgent('Reviewer', 'read-only')],
+      },
+    });
+    store.create(pendingConv);
+    const pendingToFullRes = await app.request(`/api/conversations/${pendingConv.id}`, {
+      method: 'PATCH',
+      headers: { host: '127.0.0.1:8787', 'content-type': 'application/json' },
+      body: JSON.stringify({ settings: { ...pendingConv.settings, permission: 'full' } }),
+    });
+    expect(pendingToFullRes.status).toBe(200);
+    const updatedPending = store.get(pendingConv.id)!;
+    const planMsg = updatedPending.messages.find((m) => m.id === 'plan-msg-1')!;
+    expect(planMsg.plan?.agents?.every((a) => a.permission === undefined)).toBe(true);
   });
 
   it('keeps a proposed read-only Reviewer in an edit chat while Builder inherits edit', () => {

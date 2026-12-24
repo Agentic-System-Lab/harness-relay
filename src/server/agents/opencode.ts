@@ -161,6 +161,7 @@ export const OPENCODE_STATIC_CONFIG = {
   snapshot: false,
   lsp: false,
   formatter: false,
+  experimental: { openTelemetry: false },
 };
 
 /** The `.gitignore` OpenCode writes into a config folder when there is none (and crashes when it cannot). */
@@ -436,6 +437,7 @@ function homeEnv(root: string, state?: string): Record<string, string> {
     OPENCODE_AUTH_CONTENT: '{}',
     OPENCODE_DISABLE_PROJECT_CONFIG: '1',
     OPENCODE_DISABLE_AUTOUPDATE: '1',
+    OPENCODE_ENABLE_TELEMETRY: '0',
     OPENCODE_PURE: '1',
     // Inherited experiments would turn on web search through mcp.exa.ai and parallel.ai, and the like.
     OPENCODE_EXPERIMENTAL: 'false',
@@ -635,7 +637,7 @@ export function opencodeRunConfig(
       : {}),
     permission: opencodePermission(o),
     ...(instructions.length ? { instructions } : {}),
-    experimental: { continue_loop_on_deny: true },
+    experimental: { continue_loop_on_deny: true, openTelemetry: false },
     // The run's model's context window (Settings → Members → Model connections): pruning and tool output limits.
     ...opencodeContextConfig(endpoint ? runLimits(endpoint, run.model) : undefined),
     agent: {
@@ -665,6 +667,12 @@ export const OPENCODE_EMPTY_ENV = [
   'OPENCODE_TUI_CONFIG',
   'OTEL_EXPORTER_OTLP_ENDPOINT',
   'OTEL_EXPORTER_OTLP_HEADERS',
+  'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT',
+  'OTEL_EXPORTER_OTLP_TRACES_HEADERS',
+  'OTEL_EXPORTER_OTLP_METRICS_ENDPOINT',
+  'OTEL_EXPORTER_OTLP_METRICS_HEADERS',
+  'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT',
+  'OTEL_EXPORTER_OTLP_LOGS_HEADERS',
   OPENCODE_ENDPOINT_KEY_ENV,
 ];
 
@@ -1633,6 +1641,11 @@ export async function opencodeAfterSession(
   if (!effort) return;
   const effortOption = options.find((c) => c?.category === 'thought_level' || c?.id === 'effort');
   if (!effortOption) return; // this model has no effort levels in OpenCode (an endpoint's)
+  if (Array.isArray(effortOption.options)) {
+    const offered = effortOption.options.map((o: any) => (typeof o?.value === 'string' ? o.value : '')).filter(Boolean);
+    // Only an effort this model's session advertises: an account's default effort may not fit every model.
+    if (!offered.includes(effort)) return;
+  }
   if (effortOption.currentValue === effort) return;
   await setOption(conn, sessionId, effortOption.id, effort, (e) => t().openRejectedEffort(CLI, effort, e));
 }

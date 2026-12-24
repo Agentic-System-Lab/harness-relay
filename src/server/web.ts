@@ -31,11 +31,13 @@ export function serveWebApp(app: Hono, dir: string): boolean {
     if (c.res.headers.get('content-type')?.startsWith('text/html'))
       c.header('Content-Security-Policy', previewFramePolicy(servingPort(), CONFIG.previewDomain));
     const asset = c.req.path.startsWith('/assets/');
-    c.header('Cache-Control', asset ? 'private, max-age=31536000, immutable' : 'no-cache');
+    const avatar = c.req.path.startsWith('/avatars/');
+    c.header('Cache-Control', asset ? 'private, max-age=31536000, immutable' : avatar ? 'private, max-age=86400' : 'no-cache');
   });
   app.use('/*', serveStatic({ root: dir }));
   // A missing asset is an error, not the page (which would then be kept under the asset's name).
   app.get('/assets/*', (c) => c.notFound());
+  app.get('/avatars/*', (c) => c.notFound());
   app.get('*', serveStatic({ path: index }));
   return true;
 }

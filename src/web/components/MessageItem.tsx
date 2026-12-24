@@ -14,10 +14,11 @@ import {
 import { createPortal, flushSync } from 'react-dom';
 import {
   LEAD_SKILL_AGENT_ID,
-  PROVIDER_LABEL,
+  providerLabel,
   TASK_LIMITS,
   isFolderAttachment,
   isInlineImage,
+  normalizeAutoTeamMemberPermission,
   normalizePlannedMemberPermission,
   planSavable,
   type AgentConfig,
@@ -57,9 +58,14 @@ import { cardEntry } from '../memory';
 import { approvalExplanation } from '../commandExplain';
 import { api } from '../api';
 import { hashFor, settingsHref } from '../route';
+import { SkillPreviewDialog, type SkillPreviewTarget } from './SkillPreviewDialog';
 import {
   aroundNames,
   activityCounts,
+  approvalDisplayMode,
+  approvalOutcome,
+  dedupeApprovals,
+  effectiveApprovalStatus,
   enterSends,
   foldedDetail,
   isPathDetail,
@@ -73,9 +79,11 @@ import {
   shownSegments,
   subagentName,
   steeredNames,
+  summarizeApprovals,
   thoughtTail,
   thoughtTitle,
   type ActivityItem,
+  type ApprovalOutcome,
   type ApprovalPart,
   type ToolItem,
   type ToolPart,
@@ -86,7 +94,8 @@ import {
 } from '../chat';
 import { fallbackExplanation, mentionWarning, messageText, planChecksMentions, planHeadline, planWording, speaker } from '../copy';
 import { useI18n, useT } from '../i18n';
-import { PROVIDER_COLOR, formatBytes, formatDuration, formatTokens, initials, leadLabel } from '../util';
+import { providerColor, formatBytes, formatDuration, formatTokens, leadLabel, modelSummary } from '../util';
+import { MemberAvatar, MemberIdentity, useMemberAvatars, useOpenMemberProfile } from './MemberAvatar';
 import { ChangesCard, type ApplyState } from './ChangesCard';
 import { StepsCard } from './StepsCard';
 import { RelayUiCard, StreamingUiCard } from './RelayUi';
@@ -98,6 +107,7 @@ import { ChecksCard } from './ChecksCard';
 import { CopyButton } from './CopyButton';
 import { GrokTrustNote, asksGrokTrust } from './GrokTrust';
 import {
+  ArrowUpRightIcon,
   BranchIcon,
   ClockIcon,
   CommandIcon,
@@ -602,8 +612,11 @@ function TaskPartCard({ part }: { part: TaskPart }) {
         <BoardIcon size={15} />
         <span>{p.title(part.name)}</span>
         {part.groupId && (
-          <a className="task-part-board" href={hashFor({ page: 'task', id: part.groupId, section: 'board' })}>
-            {p.openBoard}
+          <a className="task-part-board task-inline-link" href={hashFor({ page: 'task', id: part.groupId, section: 'board' })}>
+            <span className="task-link-text">{p.openBoard}</span>
+            <span className="task-link-icon" aria-hidden="true">
+              <ArrowUpRightIcon size={13} />
+            </span>
           </a>
         )}
       </header>
@@ -631,6 +644,8 @@ function TaskPartCard({ part }: { part: TaskPart }) {
               <li key={i}>
                 {a.toUser ? p.sentToUser : a.to ? p.sentTo(a.to) : p.sentAll}
                 {a.held && <span className="task-tag task-message-held">{k.heldMessage}</span>}
+                {a.expectReply && <span className="task-tag">{k.expectReplyMessage}</span>}
+                {a.replyCycle && <span className="task-tag task-message-held">{k.replyCycleMessage}</span>}
                 <span className="task-part-quote">{a.text}</span>
                 {hidden}
               </li>
@@ -853,6 +868,167 @@ function TodoList({ entries, className }: { entries: PlanEntry[]; className?: st
   );
 }
 
+/** One resolved approval line (optionally with a repeat count when identical requests were deduplicated). */
+function ApprovalDoneLine({
+  part,
+  outcome,
+  agentName,
+  count = 1,
+  className,
+}: {
+  part: ApprovalPart;
+  outcome: ApprovalOutcome;
+  agentName: string;
+  count?: number;
+  className?: string;
+}) {
+  const t = useT();
+  const status = outcome === 'denied' || outcome === 'withdrawn' || outcome === 'expired' ? outcome : 'allowed';
+  const heading = `@${agentName} ${t.approval.heading[part.kind]}${part.kind === 'other' && part.tool ? ` ${part.tool}` : ''}`;
+  const outcomeText =
+    outcome === 'allowedAuto'
+      ? t.approval.allowedAuto
+      : outcome === 'reviewApproved'
+        ? t.approval.reviewApproved
+        : outcome === 'allowedAlways'
+          ? t.approval.allowedAlways
+          : outcome === 'allowed'
+            ? t.approval.allowed
+            : outcome === 'denied'
+              ? t.approval.denied
+              : outcome === 'withdrawn'
+                ? t.approval.withdrawn
+                : t.approval.expired;
+  // The lead agent's reason it approved it ("Approve for me").
+  const why = outcome === 'reviewApproved' && part.review?.reason ? part.review.reason : '';
+  const countBadge =
+    count > 1 ? (
+      <span className="approval-count" aria-label={t.approval.times(count)}>
+        ×{count}
+      </span>
+    ) : null;
+  const said = (
+    <span className="approval-outcome">
+      {outcomeText}
+      {why ? t.approval.withNote(why) : ''}
+      {part.note ? t.approval.withNote(part.note) : ''}
+      {countBadge}
+    </span>
+  );
+  const mark = (
+    <span className="approval-mark" aria-hidden>
+      {status === 'allowed' ? '✓' : status === 'denied' ? '✗' : status === 'withdrawn' ? '↩' : '–'}
+    </span>
+  );
+  const extra = className ? ` ${className}` : '';
+  // A long command: its first line beside the answer, click it to read all of it. Never the files a
+  // change names, whose names a cut at the end would hide (they wrap as they are).
+  const fold = part.detail && part.kind !== 'edit' ? foldedDetail(part.detail) : undefined;
+  if (fold) {
+    return (
+      <details className={`approval-done approval-fold ${status}${extra}`}>
+        <summary>
+          {mark}
+          <span className="approval-text">
+            <code className="approval-head-line">{fold.head}</code>
+            {fold.more > 0 && <span className="approval-more">{t.approval.moreLines(fold.more)}</span>}
+            {said}
+          </span>
+        </summary>
+        <pre className="approval-full">{part.detail}</pre>
+      </details>
+    );
+  }
+  return (
+    <div className={`approval-done ${status}${extra}`}>
+      {mark}
+      {/* One run of text, so a command that wraps goes under itself and the mark stays beside it. */}
+      <span className="approval-text">
+        <span className="approval-what">{part.detail ? <code>{part.detail}</code> : heading}</span>
+        {said}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Resolved approvals from one work stretch: a single quiet line (with `×N` when repeated) when every
+ * approval deduplicates to one entry, or one collapsible summary row when several distinct actions or
+ * outcomes occurred, keeping every detail one click away.
+ */
+function ApprovalGroup({
+  parts,
+  agentName,
+  live,
+  className,
+}: {
+  parts: ApprovalPart[];
+  agentName: string;
+  live: boolean;
+  className?: string;
+}) {
+  const t = useT();
+  const entries = useMemo(() => dedupeApprovals(parts, live), [parts, live]);
+  const summary = useMemo(() => summarizeApprovals(parts, live), [parts, live]);
+  const mode = approvalDisplayMode(entries.length);
+  if (mode === 'empty') return null;
+  if (mode === 'inline') {
+    const only = entries[0]!;
+    return <ApprovalDoneLine part={only.part} outcome={only.outcome} agentName={agentName} count={only.count} className={className} />;
+  }
+
+  const g = t.approval.group;
+  const tone = summary.allowed > 0 ? 'allowed' : summary.denied > 0 ? 'denied' : summary.withdrawn > 0 ? 'withdrawn' : 'expired';
+  const markGlyph = tone === 'allowed' ? '✓' : tone === 'denied' ? '✗' : tone === 'withdrawn' ? '↩' : '–';
+  const headline =
+    summary.allowed > 0
+      ? summary.auto === summary.allowed
+        ? g.allowedAuto(summary.allowed)
+        : summary.review === summary.allowed
+          ? g.reviewApproved(summary.allowed)
+          : g.allowed(summary.allowed)
+      : summary.denied > 0
+        ? g.denied(summary.denied)
+        : summary.withdrawn > 0
+          ? g.withdrawn(summary.withdrawn)
+          : g.expired(summary.expired);
+
+  // Breakdown of allowed sources only when mixed (pure auto / pure lead-review / pure manual already say so in headline).
+  const breakdown: string[] = [];
+  if (summary.allowed > 0 && summary.auto !== summary.allowed && summary.review !== summary.allowed) {
+    if (summary.review > 0) breakdown.push(g.reviewCount(summary.review));
+    if (summary.auto > 0) breakdown.push(g.autoCount(summary.auto));
+  }
+  const extras: string[] = [];
+  if ((summary.allowed > 0 || summary.denied > 0) && summary.withdrawn > 0) extras.push(g.withdrawnCount(summary.withdrawn));
+  if ((summary.allowed > 0 || summary.denied > 0 || summary.withdrawn > 0) && summary.expired > 0)
+    extras.push(g.expiredCount(summary.expired));
+  const extraClass = className ? ` ${className}` : '';
+
+  return (
+    <details className={`approval-done approval-group ${tone}${extraClass}`}>
+      <summary>
+        <span className="approval-mark" aria-hidden>
+          {markGlyph}
+        </span>
+        <span className="approval-group-main">
+          <span className="approval-group-summary">{headline}</span>
+          {breakdown.length > 0 && <span className="approval-group-breakdown">· {breakdown.join(' · ')}</span>}
+        </span>
+        {summary.allowed > 0 && summary.denied > 0 && <span className="approval-group-denied">{g.deniedCount(summary.denied)}</span>}
+        {extras.length > 0 && <span className="approval-group-extra">{extras.join(' · ')}</span>}
+      </summary>
+      <ul>
+        {entries.map((entry, idx) => (
+          <li key={`${entry.part.id}-${idx}`}>
+            <ApprovalDoneLine part={entry.part} outcome={entry.outcome} agentName={agentName} count={entry.count} />
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 /** An agent asks to do something its permission does not cover. */
 function ApprovalCard({
   part,
@@ -868,7 +1044,7 @@ function ApprovalCard({
   const t = useT();
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
-  const status = part.status === 'pending' && !live ? 'expired' : part.status;
+  const status = effectiveApprovalStatus(part, live);
   // Read once per command, not at every render of a streaming reply (a long here-document takes a while),
   // and only while it waits: an answered card shows no such line.
   const explained = useMemo(
@@ -877,63 +1053,9 @@ function ApprovalCard({
   );
   const heading = `@${agentName} ${t.approval.heading[part.kind]}${part.kind === 'other' && part.tool ? ` ${part.tool}` : ''}`;
 
-  if (status !== 'pending') {
-    const outcome =
-      status === 'allowed'
-        ? part.auto
-          ? t.approval.allowedAuto
-          : part.review?.status === 'approved'
-            ? t.approval.reviewApproved
-            : part.always
-              ? t.approval.allowedAlways
-              : t.approval.allowed
-        : status === 'denied'
-          ? t.approval.denied
-          : status === 'withdrawn'
-            ? t.approval.withdrawn
-            : t.approval.expired;
-    // The lead agent's reason it approved it ("Approve for me").
-    const why = status === 'allowed' && part.review?.status === 'approved' && part.review.reason ? part.review.reason : '';
-    const said = (
-      <span className="approval-outcome">
-        {outcome}
-        {why ? t.approval.withNote(why) : ''}
-        {part.note ? t.approval.withNote(part.note) : ''}
-      </span>
-    );
-    const mark = (
-      <span className="approval-mark" aria-hidden>
-        {status === 'allowed' ? '✓' : status === 'denied' ? '✗' : status === 'withdrawn' ? '↩' : '–'}
-      </span>
-    );
-    // A long command: its first line beside the answer, click it to read all of it. Never the files a
-    // change names, whose names a cut at the end would hide (they wrap as they are).
-    const fold = part.detail && part.kind !== 'edit' ? foldedDetail(part.detail) : undefined;
-    if (fold) {
-      return (
-        <details className={`approval-done approval-fold ${status}`}>
-          <summary>
-            {mark}
-            <span className="approval-text">
-              <code className="approval-head-line">{fold.head}</code>
-              {fold.more > 0 && <span className="approval-more">{t.approval.moreLines(fold.more)}</span>}
-              {said}
-            </span>
-          </summary>
-          <pre className="approval-full">{part.detail}</pre>
-        </details>
-      );
-    }
-    return (
-      <div className={`approval-done ${status}`}>
-        {mark}
-        {/* One run of text, so a command that wraps goes under itself and the mark stays beside it. */}
-        <span className="approval-text">
-          <span className="approval-what">{part.detail ? <code>{part.detail}</code> : heading}</span>
-          {said}
-        </span>
-      </div>
-    );
+  const outcome = approvalOutcome(part, live);
+  if (outcome !== 'pending') {
+    return <ApprovalDoneLine part={part} outcome={outcome} agentName={agentName} />;
   }
 
   const reviewing = part.review?.status === 'reviewing';
@@ -1083,7 +1205,11 @@ interface Props {
   /** Replace a user message and run the team again from it; resolves true once sent. */
   onResend: (messageId: string, text: string) => Promise<boolean>;
   /** Accept the team the lead agent designed for a question (auto team), so it answers. */
-  onConfirmPlan: (messageId: string) => Promise<void>;
+  onConfirmPlan: (messageId: string, applyRecommendations?: string[]) => Promise<void>;
+  /** Apply recommended tools from an already-confirmed (or auto-confirmed) plan card. */
+  onApplyPlanRec?: (messageId: string, itemIds: string[]) => Promise<void>;
+  /** Dismiss a recommended tool on a plan card (optionally disabling it globally). */
+  onDismissPlanRec?: (messageId: string, itemId: string, disable?: boolean) => Promise<void>;
   /** Decline it: the current team answers instead. */
   onDeclinePlan: (messageId: string) => Promise<void>;
   /** The conversation's latest team design: one used at once still says how Grok trusts the folder. */
@@ -1113,10 +1239,12 @@ interface Props {
   onRetry: (messageId: string) => Promise<void>;
   /** Have the replies reviewed again (a failed or skipped review's card that ends the chat, the team not working). */
   onReviewAgain?: (messageId: string) => void;
-  /** Process waiting project messages directly from an active `task-wakes` hand-back note. */
+  /** Process waiting project messages directly from an active `task-wakes`, `task-permission`, or `task-reply-cycle` hand-back note. */
   onReadTaskMessages?: () => Promise<void>;
   /** Approve the task's finished work from its active `task-review` hand-back note: the project goes on. */
   onApproveTask?: () => Promise<void>;
+  /** Share the task's unshared worktree changes directly from an active `task-unshared` hand-back note. */
+  onShareTask?: () => Promise<void>;
   /** This reply's question waits for the user's answer (the team stopped for it). */
   waitingAnswer?: boolean;
   /** The other agents that wait for the user's answer too, as `@name`s (its steps card says an answer there is this reply's alone). */
@@ -1181,6 +1309,8 @@ function PlanCard({
   fallbackStatus,
   scheduleText,
   onConfirmPlan,
+  onApplyPlanRec,
+  onDismissPlanRec,
   onDeclinePlan,
   onSavePlan,
   onAdjustTeam,
@@ -1201,6 +1331,8 @@ function PlanCard({
   | 'fallbackStatus'
   | 'scheduleText'
   | 'onConfirmPlan'
+  | 'onApplyPlanRec'
+  | 'onDismissPlanRec'
   | 'onDeclinePlan'
   | 'onSavePlan'
   | 'onAdjustTeam'
@@ -1211,9 +1343,27 @@ function PlanCard({
   const { t, lang } = useI18n();
   const [saving, setSaving] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [recBusy, setRecBusy] = useState<string | null>(null);
   /** A folded design opened by the user (its details: the members, saving it as a template, lead review). */
   const [open, setOpen] = useState(false);
   const plan = msg.plan!;
+  const [selectedRecs, setSelectedRecs] = useState<string[]>(() =>
+    (plan.recommendedTools ?? []).filter((r) => r.auth === 'none' && !r.appliedAt && !r.skipped).map((r) => r.id),
+  );
+  const seenRecIdsRef = useRef<Set<string>>(new Set((plan.recommendedTools ?? []).map((r) => r.id)));
+  const [previewTarget, setPreviewTarget] = useState<SkillPreviewTarget | null>(null);
+  useEffect(() => {
+    const recs = plan.recommendedTools ?? [];
+    const valid = new Set(recs.filter((r) => !r.appliedAt && !r.skipped).map((r) => r.id));
+    const newlyAddedDefaults = recs
+      .filter((r) => !seenRecIdsRef.current.has(r.id) && r.auth === 'none' && !r.appliedAt && !r.skipped)
+      .map((r) => r.id);
+    for (const r of recs) seenRecIdsRef.current.add(r.id);
+    setSelectedRecs((prev) => {
+      const kept = prev.filter((id) => valid.has(id));
+      return newlyAddedDefaults.length ? [...kept, ...newlyAddedDefaults.filter((id) => !kept.includes(id))] : kept;
+    });
+  }, [plan.recommendedTools]);
   const lead = leadLabel(plan.lead);
   const wording = planWording(plan, t, lead);
   const changeLead = plan.leadUnavailable && <a href={settingsHref('lead')}>{t.plan.leadUnavailableHint}</a>;
@@ -1304,10 +1454,136 @@ function PlanCard({
     }
   };
 
+  const toggleRec = (id: string) => {
+    setSelectedRecs((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const activeRecs = plan.declinedAt ? [] : (plan.recommendedTools ?? []).filter((r) => !r.skipped || r.appliedAt);
+  const canApplyPostConfirm = Boolean(plan.confirmedAt) && !awaiting && !plan.declinedAt;
+  const recCopyMap = t.tools.recommendations.items as Record<string, { name: string; description: string } | undefined>;
+  const recommendationsBlock = activeRecs.length > 0 && (
+    <div className="plan-recommendations">
+      <div className="plan-recommendations-head">
+        <strong>{t.plan.recommendedTitle}</strong>
+        <span className="muted small">
+          {awaiting
+            ? t.plan.recommendedHint
+            : activeRecs.every((r) => Boolean(r.appliedAt))
+              ? t.plan.recommendedHintApplied
+              : t.plan.recommendedHintAfter}
+        </span>
+      </div>
+      <ul className="plan-recommendations-list">
+        {activeRecs.map((rec) => {
+          const itemCopy = recCopyMap[rec.id];
+          const label = itemCopy?.name ?? rec.slug;
+          const checked = selectedRecs.includes(rec.id);
+          const membersText = rec.members.map((m) => `@${m}`).join(t.common.listSeparator);
+          const authNote =
+            rec.auth === 'oauth' ? t.plan.recommendedNeedsSignIn : rec.auth === 'connection' ? t.plan.recommendedNeedsConnection : '';
+          const attachedOnPlan = (plan.attachedTools ?? []).some(
+            (a) => a.kind === rec.kind && (a.name === `${rec.kind}:${rec.slug}` || a.name === rec.slug),
+          );
+          const showAuthNote = Boolean(authNote) && (!rec.appliedAt || (rec.auth === 'oauth' && !attachedOnPlan));
+          return (
+            <li key={rec.id} className={`plan-rec-row${rec.appliedAt ? ' applied' : ''}`}>
+              <div className="plan-rec-main">
+                {awaiting && !rec.appliedAt ? (
+                  <label className="plan-rec-check">
+                    <input type="checkbox" checked={checked} onChange={() => toggleRec(rec.id)} disabled={confirming || running} />
+                    <span className="plan-rec-name">{label}</span>
+                  </label>
+                ) : (
+                  <span className="plan-rec-name">{label}</span>
+                )}
+                <span className="badge rec-kind">{t.tools.recommendations.kind[rec.kind]}</span>
+                <span className="muted small">{t.plan.recommendedFor(membersText)}</span>
+                {rec.appliedAt && <span className="badge plan-rec-applied">✓ {t.plan.recommendedApplied}</span>}
+              </div>
+              <p className="plan-rec-reason small muted">
+                {rec.reason}
+                {showAuthNote ? ` · ${authNote}` : ''}
+              </p>
+              {(!rec.appliedAt || rec.kind === 'skill') && (
+                <div className="plan-rec-actions">
+                  {rec.kind === 'skill' && (
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      onClick={() => setPreviewTarget({ kind: 'recommended', itemId: rec.id, title: label })}
+                    >
+                      {t.tools.recommendations.actions.preview}
+                    </button>
+                  )}
+                  {!rec.appliedAt && canApplyPostConfirm && onApplyPlanRec && (
+                    <button
+                      type="button"
+                      className="primary small-button"
+                      disabled={recBusy !== null}
+                      onClick={async () => {
+                        setRecBusy(rec.id);
+                        try {
+                          await onApplyPlanRec(msg.id, [rec.id]);
+                        } finally {
+                          setRecBusy(null);
+                        }
+                      }}
+                    >
+                      {recBusy === rec.id ? t.plan.recommendedApplying : t.plan.recommendedApplyNow}
+                    </button>
+                  )}
+                  {!rec.appliedAt && canApplyPostConfirm && onDismissPlanRec && (
+                    <button
+                      type="button"
+                      className="ghost small-button"
+                      disabled={recBusy !== null}
+                      onClick={async () => {
+                        setRecBusy(rec.id);
+                        try {
+                          await onDismissPlanRec(msg.id, rec.id, false);
+                        } finally {
+                          setRecBusy(null);
+                        }
+                      }}
+                    >
+                      {t.plan.recommendedDismiss}
+                    </button>
+                  )}
+                  {!rec.appliedAt && (awaiting || canApplyPostConfirm) && onDismissPlanRec && (
+                    <button
+                      type="button"
+                      className="link-button small-button"
+                      disabled={recBusy !== null || confirming}
+                      onClick={async () => {
+                        setRecBusy(rec.id);
+                        try {
+                          await onDismissPlanRec(msg.id, rec.id, true);
+                        } finally {
+                          setRecBusy(null);
+                        }
+                      }}
+                    >
+                      {t.plan.recommendedNeverSuggest}
+                    </button>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+
   const confirmation = awaiting && (
     <div className="plan-confirm">
       <span className="small">{plan.checkOnConfirm ? t.plan.checkOnConfirm : wording.confirmHint}</span>
-      <button type="button" className="primary small-button" onClick={() => answer(onConfirmPlan)} disabled={confirming || running}>
+      <button
+        type="button"
+        className="primary small-button"
+        onClick={() => answer((id) => onConfirmPlan(id, selectedRecs.length ? selectedRecs : undefined))}
+        disabled={confirming || running}
+      >
         {confirming || msg.status === 'streaming' ? t.plan.confirming : t.plan.confirm}
       </button>
       {adjust}
@@ -1403,13 +1679,27 @@ function PlanCard({
       )}
       <ul className="plan-members">
         {plan.agents?.map((a) => {
-          const cap = permission ? normalizePlannedMemberPermission(permission, a.permission) : a.permission;
+          const keepsManualCaps = plan.source === 'kept' || (plan.source === 'fallback' && !plan.presetId);
+          const cap = permission
+            ? keepsManualCaps
+              ? normalizePlannedMemberPermission(permission, a.permission)
+              : normalizeAutoTeamMemberPermission(permission, a.permission)
+            : a.permission;
           return (
-            <li key={a.id} style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}>
+            <li key={a.id} style={{ ['--accent' as string]: providerColor(a.provider) }}>
               <div className="plan-member-head">
-                <span className="avatar sm">{initials(a.name)}</span>
-                <strong>@{a.name}</strong>
-                <span className="provider-tag">{PROVIDER_LABEL[a.provider]}</span>
+                <MemberIdentity
+                  target={{
+                    provider: a.provider,
+                    name: a.name,
+                    role: a.role,
+                    modelSummary: modelSummary(a, t) || undefined,
+                    permissionLabel: cap ? t.permissions[cap].label : undefined,
+                  }}
+                  size="sm"
+                  className="plan-member-identity"
+                />
+                <span className="provider-tag">{providerLabel(a.provider)}</span>
                 {cap && (
                   <span className="round-tag plan-perm" title={t.permissions[cap].hint}>
                     {t.permissions[cap].label}
@@ -1421,6 +1711,14 @@ function PlanCard({
                   .map((k) => (
                     <span key={k.name} className="queued-tag plan-skill">
                       /{k.name}
+                    </span>
+                  ))}
+                {/* On-demand library tools the lead member attached to this member for this task. */}
+                {plan.attachedTools
+                  ?.filter((tool) => tool.members.includes(a.name))
+                  .map((tool) => (
+                    <span key={tool.name} className="queued-tag plan-attached-tool" title={t.plan.attachedTools}>
+                      {tool.name}
                     </span>
                   ))}
               </div>
@@ -1437,6 +1735,7 @@ function PlanCard({
       )}
       {/* Before the user lets a team with a Grok member answer: Grok may not load this project's own setup. */}
       {(awaiting || (plan.autoConfirmed && latestPlan)) && asksGrokTrust(plan.agents ?? [], cwd) && <GrokTrustNote cwd={cwd} />}
+      {recommendationsBlock}
       {!fallback && confirmation}
       <div className="plan-actions">
         {plan.confirmedAt && <span className="small plan-saved">✓ {plan.autoConfirmed ? t.plan.autoConfirmed : t.plan.confirmed}</span>}
@@ -1463,6 +1762,7 @@ function PlanCard({
           {foldedSummary}
         </div>
       )}
+      {!copy && previewTarget && <SkillPreviewDialog target={previewTarget} onClose={() => setPreviewTarget(null)} />}
     </PlanCardLayout>
   );
   if (foldable && !open) {
@@ -1515,7 +1815,7 @@ function PlanCardLayout({
 
 function PlanActivity({ msg }: { msg: ChatMessage }) {
   const t = useT();
-  const groups = segments(msg.parts);
+  const groups = segments(msg.parts, msg.status === 'streaming');
   const items = groups.flatMap((segment) => (segment.kind === 'activity' ? segment.items : []));
   const todo = groups.find((segment) => segment.kind === 'todo');
   return items.length ? (
@@ -1997,6 +2297,8 @@ export const MessageItem = memo(function MessageItem({
   worktreesKey,
   onResend,
   onConfirmPlan,
+  onApplyPlanRec,
+  onDismissPlanRec,
   onDeclinePlan,
   latestPlan,
   answeredBy,
@@ -2038,6 +2340,7 @@ export const MessageItem = memo(function MessageItem({
   onReviewAgain,
   onReadTaskMessages,
   onApproveTask,
+  onShareTask,
 }: Props) {
   const t = useT();
 
@@ -2070,6 +2373,8 @@ export const MessageItem = memo(function MessageItem({
           fallbackStatus={fallbackStatus}
           scheduleText={scheduleText}
           onConfirmPlan={onConfirmPlan}
+          onApplyPlanRec={onApplyPlanRec}
+          onDismissPlanRec={onDismissPlanRec}
           onDeclinePlan={onDeclinePlan}
           onSavePlan={onSavePlan}
           onAdjustTeam={onAdjustTeam}
@@ -2091,7 +2396,11 @@ export const MessageItem = memo(function MessageItem({
     return (
       <div
         className={
-          changed.length || block ? 'msg-system with-card' : onReadTaskMessages || onApproveTask ? 'msg-system with-action' : 'msg-system'
+          changed.length || block
+            ? 'msg-system with-card'
+            : onReadTaskMessages || onApproveTask || onShareTask
+              ? 'msg-system with-action'
+              : 'msg-system'
         }
       >
         {block ? (
@@ -2109,6 +2418,7 @@ export const MessageItem = memo(function MessageItem({
         )}
         {onReadTaskMessages && <SystemReadNowButton onRead={onReadTaskMessages} label={t.taskGroup.readNow} />}
         {onApproveTask && <SystemReadNowButton onRead={onApproveTask} label={t.taskGroup.approve} primary />}
+        {onShareTask && <SystemReadNowButton onRead={onShareTask} label={t.taskGroup.share} primary />}
         {changed.map((p, i) => (
           <CommandChangedCard key={`${p.commandId}-${i}`} part={p} convId={convId} />
         ))}
@@ -2302,14 +2612,28 @@ function AgentMessage({
   const name = who.name;
   const previewFile = useMemo(() => onPreview && ((path: string) => onPreview(msg.id, name, path)), [onPreview, msg.id, name]);
   const provider = who.provider ?? 'claude';
-  const segs = segments(msg.parts);
+  const segs = segments(msg.parts, live);
   const passed = Boolean(msg.passed && msg.status === 'done');
   const { shown, typing } = shownSegments(segs, passed, live);
   const marked = marks?.highlights.length ?? 0;
   const m = msg.meta;
   const copyable = !msg.passed && messageText(msg).length > 0;
   const isLead = agentId === LEAD_SKILL_AGENT_ID;
-  const targetName = agents.find((a) => a.id === agentId)?.name ?? name;
+  const matchedAgent = agents.find((a) => a.id === agentId);
+  const targetName = matchedAgent?.name ?? name;
+  const agentRole = matchedAgent?.role ?? '';
+  const avatarsEnabled = useMemberAvatars();
+  const openMemberProfile = useOpenMemberProfile();
+  const profileTarget = useMemo(
+    () => ({
+      provider,
+      name,
+      role: agentRole,
+      isLead,
+      modelSummary: matchedAgent ? modelSummary(matchedAgent, t) || undefined : undefined,
+    }),
+    [provider, name, agentRole, isLead, matchedAgent, t],
+  );
   const { messageThread, selectionThreads } = useMemo(() => threadsForMessage(sideFollowUps, msg.id), [sideFollowUps, msg.id]);
   const msgFollowUpCount = sideFollowUpQuestionCount(messageThread);
   const showFollowUpButton = Boolean(
@@ -2437,7 +2761,7 @@ function AgentMessage({
   const answerBox = useRef<HTMLDivElement>(null);
   const [opened, setOpened] = useState(false);
   const [lead, setLead] = useState<{ cut: number; masked: boolean } | undefined>();
-  const layers = focus ? segmentLayers(shown) : undefined;
+  const layers = focus ? segmentLayers(shown, live) : undefined;
   const answerAt = layers ? answerIndex(shown) : -1;
   // Whether it could fold, its length aside: measured only then.
   const foldable = replyFolds({
@@ -2531,13 +2855,29 @@ function AgentMessage({
       ref={root}
       className={`msg-agent ${msg.passed ? 'passed' : ''}${folds ? ' focus-folded' : ''}`}
       id={replyElementId(msg.id)}
-      style={{ ['--accent' as string]: PROVIDER_COLOR[provider] }}
+      style={{ ['--accent' as string]: providerColor(provider) }}
     >
-      <span className="avatar">{initials(name)}</span>
+      {avatarsEnabled ? (
+        <button
+          type="button"
+          className="msg-avatar-btn"
+          aria-haspopup="dialog"
+          aria-label={t.avatars.inspectMember(isLead ? name : `@${name}`)}
+          title={t.avatars.inspectMember(isLead ? name : `@${name}`)}
+          onClick={(e) => {
+            e.stopPropagation();
+            openMemberProfile(profileTarget);
+          }}
+        >
+          <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} size="md" />
+        </button>
+      ) : (
+        <MemberAvatar provider={provider} name={name} role={agentRole} isLead={isLead} size="md" />
+      )}
       <div className="msg-body" ref={body}>
         <div className="msg-head">
-          <strong>{isLead ? name : `@${name}`}</strong>
-          <span className="provider-tag">{PROVIDER_LABEL[provider]}</span>
+          <MemberIdentity target={profileTarget} at={!isLead} showAvatar={false} className="msg-name-identity" />
+          <span className="provider-tag">{providerLabel(provider)}</span>
           {m?.round && showRound && <span className="round-tag">{t.message.round(m.round)}</span>}
           {live && <span className="live-tag">{t.message.live}</span>}
           {msg.asked && !waitingAnswer && <span className="round-tag">{t.message.askedTag}</span>}
@@ -2617,6 +2957,8 @@ function AgentMessage({
                 return <TodoList key={s.key} entries={s.entries} className={segClass(i)} />;
               case 'approval':
                 return <ApprovalCard key={s.key} part={s.part} agentName={name} live={live} onAnswer={onApproval} />;
+              case 'approvals':
+                return <ApprovalGroup key={s.key} parts={s.parts} agentName={name} live={live} className={segClass(i)} />;
               case 'progress':
                 return <ProgressCard key={s.key} status={s.status} text={s.text} />;
               case 'outbox':

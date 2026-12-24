@@ -22,7 +22,7 @@
       content="How to install Harness Relay: the desktop app for macOS, Windows and Linux, what to do the first time it opens, what else it needs (a member, Git, the sandboxes), how it updates itself, and how to uninstall it. Or try it in GitHub Codespaces, or run it with Docker on a server."
     />
     <meta property="og:url" content="https://harnessrelay.app/docs/install/" />
-    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=c489e6c624" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=7636bce607" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="en_US" />
@@ -145,16 +145,6 @@
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
           <span>Harness Relay</span>
         </a>
-        <nav class="site-nav" aria-label="Sections">
-          <a href="../../use-cases/">Use cases</a>
-          <a href="../../#agents">Members</a>
-          <a href="../../#teams">Teams</a>
-          <a href="../../#more">Features</a>
-          <a href="../../#safety">Safety</a>
-          <a href="../../#faq">FAQ</a>
-          <a href="../../#start">Quick start</a>
-          <a href="../" aria-current="true">Docs</a>
-        </nav>
         <div class="header-tools">
           <details class="explore">
             <summary>Explore</summary>
@@ -167,6 +157,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
           </details>
           <nav class="lang" aria-label="Language">
@@ -364,8 +355,8 @@
         <section id="first-open" aria-labelledby="first-open-title">
           <h2 id="first-open-title">Open it the first time</h2>
           <p>
-            The installers are not signed for distribution yet, so your system warns you the first time the app opens.
-            Here is how to get past it on each system:
+            The macOS installer is signed and notarized with Apple Developer ID, so it opens directly. The Windows and Linux
+            installers are not signed for distribution yet; here is how to install and open the app on each system:
           </p>
           <table class="doc-table">
             <thead>
@@ -377,7 +368,7 @@
             <tbody>
               <tr>
                 <th scope="row">macOS</th>
-                <td>Open the <code>.dmg</code> and drag Harness Relay to Applications. The first time it opens, macOS says <i>Apple could not verify “Harness Relay”</i>. Open <b>System Settings → Privacy &amp; Security</b> and click <b>Open Anyway</b> next to Harness Relay.</td>
+                <td>Open the <code>.dmg</code>, drag Harness Relay to Applications, and open it.</td>
               </tr>
               <tr>
                 <th scope="row">Windows</th>
@@ -389,6 +380,11 @@
               </tr>
             </tbody>
           </table>
+          <p>
+            To verify that any downloaded installer was built by Harness Relay's Release workflow, run
+            <code>gh attestation verify Harness-Relay-… --repo Agentic-System-Lab/harness-relay</code> with the
+            GitHub CLI.
+          </p>
           <p>
             Harness Relay then opens the chat in its own window, signed in: there is no code to type. On a Mac, if a member
             later works in a folder such as Documents or Desktop, or you use voice input, macOS asks whether Harness Relay
@@ -402,12 +398,14 @@
             </li>
             <li>
               Its colours follow your system's light or dark mode. To keep one, choose <b>Light</b> or <b>Dark</b> under
-              <b>Settings → Appearance</b>; <b>Follow system</b> goes back.
+              <b>Settings → Appearance</b>; <b>Follow system</b> goes back. <b>Seasonal appearance</b> is on by default in the
+              same card, showing subtle festive backgrounds and mark accents for holidays matching your interface language; uncheck
+              <b>Enable seasonal appearance</b> to turn it off.
             </li>
             <li>
               The first time, the home page offers <b>Take the tour</b>, a short guided tour: eleven topics with illustrations and short
               instructions, checked as you read them (<kbd>←</kbd> and <kbd>→</kbd> to move, <kbd>Esc</kbd> to close). Next time, the home page asks whether you want
-              to read the rest. Open it again from <b>Settings → Appearance</b>: choose <b>New here? Take the 1-minute tour</b>.
+              to read the rest. Open it again any time from the top-right <b>Guided tour</b> button in <b>Settings</b>.
             </li>
             <li>
               To find a setting, type its name or another word for it (<i>dark mode</i>, <i>Gmail</i>, <i>API key</i>) in
@@ -459,7 +457,7 @@
               </tr>
               <tr>
                 <th scope="row">Run in WSL2 (recommended)</th>
-                <td>Windows only: runs Harness Relay in WSL2, where, below full access, the members run their commands in Linux's sandboxes, as on Linux (Cursor and Antigravity have none anywhere, OpenCode needs full access there, and Grok's was not tried there yet). On for a new install; see <a href="#sandbox-requirements">What the sandboxes need</a>.</td>
+                <td>Windows only: runs Harness Relay in WSL2, where, below full access, the members run their commands in Linux's sandboxes, as on Linux (Antigravity uses its sandbox from 1.6.2 on Linux with unprivileged user namespaces, OpenCode needs full access there, and Grok's was not tried there yet). On for a new install; if you have existing Windows conversations, switching to WSL2 the first time offers to copy them and your keys over. See <a href="#sandbox-requirements">What the sandboxes need</a>.</td>
               </tr>
               <tr>
                 <th scope="row">Update to …</th>
@@ -483,8 +481,8 @@
           <h2 id="what-else-title">What else you need</h2>
           <h3 id="install-an-agent">At least one member</h3>
           <p>
-            Your members are programs you already have: any of the seven you sign in to (Claude Code, Codex, Grok,
-            Cursor, Antigravity, Copilot and Muse Code) or the five open-source ones (OpenCode, Goose, Cline, OpenHands and
+            Your members are programs you already have: any of the six you sign in to (Claude Code, Codex, Grok,
+            Antigravity, Copilot and Muse Code) or the five open-source ones (OpenCode, Goose, Cline, OpenHands and
             Pi), in any mix. One is enough to start. <a href="../agents/">Add members</a> shows how to sign each one
             in.
           </p>
@@ -493,7 +491,7 @@
             <b>Settings → Members</b>, shows a button to install it. One click installs it in a folder of its own, for
             Harness Relay alone, shows the installer's output as it goes, and checks that it runs; <b>Remove</b> takes it away
             again. Claude Code, Codex and Copilot install this way even without Node.js on your computer. Each installs the
-            version Harness Relay was checked with (Grok, Cursor, Antigravity and Muse Code: their newest, as their installers take no version); after a newer Harness Relay was checked with a newer one, the card offers <b>Update to …</b>, which
+            version Harness Relay was checked with (Grok, Antigravity and Muse Code: their newest, as their installers take no version); after a newer Harness Relay was checked with a newer one, the card offers <b>Update to …</b>, which
             keeps the copy you had if the new one does not install, and keeps it beside the new one afterwards: if the new version
             has a problem, <b>Roll back to …</b> asks first, then puts it back at once and deletes the new one, which <b>Update</b> installs again. If you install a
             member's program yourself in a terminal while the app is open, choose <b>Restart server…</b> in its menu so that it finds
@@ -578,7 +576,7 @@
           <section id="use-codespaces" aria-labelledby="use-codespaces-title">
             <h2 id="use-codespaces-title">No computer to install it on?</h2>
             <p>
-              Try it in GitHub Codespaces: a Linux machine of your own in GitHub's cloud, in your browser, with the seven
+              Try it in GitHub Codespaces: a Linux machine of your own in GitHub's cloud, in your browser, with the six
               members that are not open source installed and Harness Relay started. It runs on your GitHub account: a free
               personal account includes about 60 hours of it a month. Start from the <a href="../../#start">quick start on the home page</a>, which says what
               to expect first, or read <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/codespaces.md">Try it in GitHub Codespaces</a>.
@@ -638,7 +636,7 @@ EOF
               The same, tagged <code>offline</code>, with what Settings would otherwise download ready from the start: voice input's
               engine, its three models and speaker separation, and Cua for the computer tools (about 2.9 GB more). These commands
               also start the computer's desktop in a container beside it, which every chat shares (about 1.4 GB to download, 3.3 GB
-              on disk). Choose the members that may use it in <b>Settings → Apps → Computer (Cua)</b>.
+              on disk). Choose the members that may use it in <b>Settings → Tools → Computer (Cua)</b>.
             </p>
             <div class="cmd">
               <pre id="cmd-docker-offline"><span class="prompt">$ </span>git clone --branch latest-release https://github.com/Agentic-System-Lab/harness-relay
@@ -700,9 +698,14 @@ EOF
               (or gives you the command to run in a terminal), then installs the packages; <b>Not now</b> closes it. The same list, with <b>Install</b>, is always under
               <b>Settings → Advanced → Sandboxes</b>. On Windows the app runs Harness Relay in WSL2 for a new install, and sets the
               sandboxes up there itself the first time (a few minutes: it downloads Ubuntu and Node.js); install the members and sign in
-              to them there from Settings, as on another computer. Where WSL2 cannot run (no virtualization, or WSL not installed), it runs
-              on Windows and says why: there only Codex and Copilot have a sandbox, and they need nothing. <b>Run in WSL2</b> in the menu
-              moves it either way.
+              to them there from Settings, as on another computer. Where WSL2 is missing, turned off, or too old, Harness Relay runs
+              on Windows (where only Codex and Copilot have a sandbox, and they need nothing) and shows a guided button in
+              <b>Settings → Advanced → Sandboxes</b> and the <b>New chat</b> dialog to ask Windows for administrator permission, run
+              <code>wsl --install --no-distribution</code> or <code>wsl --update</code>, and switch to WSL2 automatically (right away
+              when no restart is needed, or on the next launch after you restart Windows; Settings also offers a button to check and
+              apply WSL2 immediately if you already restarted). If you already have conversations on native
+              Windows, switching to WSL2 for the first time offers to copy your conversations, settings and keys over without touching
+              your original Windows data. <b>Run in WSL2</b> in the menu moves it either way.
             </p>
             <div class="doc-note is-warn">
               <svg aria-hidden="true"><use href="#i-shield" /></svg>
@@ -717,19 +720,6 @@ EOF
           </section>
         </details>
 
-        <aside class="doc-more" aria-label="Technical details">
-          <svg aria-hidden="true"><use href="#i-github" /></svg>
-          <div>
-            <p>The user guide covers the rest: every menu item, how updates are checked, what differs from running from source, and the data the app keeps.</p>
-            <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#desktop-app">Desktop app</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#installing-a-cli-from-settings">Installing a member from Settings</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#setting-up-the-sandboxes">Setting up the sandboxes</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/codespaces.md">Try it in GitHub Codespaces</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/docker.md">Run it with Docker</a></li>
-            </ul>
-          </div>
-        </aside>
 
         <nav class="doc-pager" aria-label="Pages">
           <a href="../" rel="prev"><span>Previous</span><b>Overview</b></a>

@@ -30,14 +30,23 @@ type SegKind is Data:
   SegActivity{}
   # Its to-do list.
   SegTodo{}
-  # A card that asks the user or hands them something to do (approval, outbox, handover, secrets,
+  # A card that asks the user or hands them something to do (pending approval, outbox, handover, secrets,
   # command, steps, interactive, ui, schedule).
   SegAsk{}
+  # Resolved approvals from one work stretch: notable when any was declined, withdrawn or expired.
+  SegApprovals{notable: Bool}
   # What a reply shows for itself (progress, memory, task, notice, job, canvas).
   SegNote{}
 
 def text_layer(answer: Bool) -> Layer:
   match answer:
+    case True{}:
+      LayerKnow{}
+    case False{}:
+      LayerDetail{}
+
+def approvals_layer(notable: Bool) -> Layer:
+  match notable:
     case True{}:
       LayerKnow{}
     case False{}:
@@ -54,6 +63,8 @@ def segment_layer(kind: SegKind, answer: Bool) -> Layer:
       LayerDetail{}
     case SegAsk{}:
       LayerAct{}
+    case SegApprovals{notable}:
+      approvals_layer(notable)
     case SegNote{}:
       LayerKnow{}
 
@@ -147,11 +158,11 @@ def at_reading_end(at_bottom: Bool, landed_on_last: Bool, at_landing: Bool) -> B
   Bool.or(at_bottom, Bool.and(landed_on_last, at_landing))
 
 # Quick-switch search dialog thread classification (`convStatus()` in src/web/util.ts and
-# `searchThreadBucket()` in src/web/sidebar.ts):
-# Before a query is typed, the search modal auto-lists conversations in three disjoint sections:
+# `searchThreadBucket()` / `SEARCH_SECTION_ORDER` in src/web/sidebar.ts):
+# Before a query is typed, the search modal auto-lists conversations in three disjoint sections, in display order:
+# - In progress (`SecRunning`): running without a pending decision or team confirmation
 # - Needs your reply (`SecNeedsReply`): waiting, confirmTeam, or (when idle) asking/blocked/handedBack
 # - New replies (`SecUnread`): idle, unseen, finished with done or error
-# - In progress (`SecRunning`): running without a pending decision or team confirmation
 # Idle, seen (or aborted/empty) conversations map to `SecNone`.
 type LastReplyState is Data:
   LastNone{}
@@ -212,3 +223,184 @@ def search_thread_section(
                                   SecNone{}
                                 case LastAborted{}:
                                   SecNone{}
+
+# Display rank of each quick-switch section in the search modal (`SEARCH_SECTION_ORDER` in src/web/sidebar.ts):
+# 0: In progress (`SecRunning`), 1: Needs your reply (`SecNeedsReply`), 2: New replies (`SecUnread`), 3: omitted (`SecNone`).
+def search_section_rank(s: SearchSection) -> Nat:
+  match s:
+    case SecRunning{}:
+      0n
+    case SecNeedsReply{}:
+      1n
+    case SecUnread{}:
+      2n
+    case SecNone{}:
+      3n
+
+# Whether section `a` is displayed strictly before section `b` in the search modal.
+def search_section_before(a: SearchSection, b: SearchSection) -> Bool:
+  match a:
+    case SecRunning{}:
+      match b:
+        case SecRunning{}:
+          False{}
+        case SecNeedsReply{}:
+          True{}
+        case SecUnread{}:
+          True{}
+        case SecNone{}:
+          True{}
+    case SecNeedsReply{}:
+      match b:
+        case SecRunning{}:
+          False{}
+        case SecNeedsReply{}:
+          False{}
+        case SecUnread{}:
+          True{}
+        case SecNone{}:
+          True{}
+    case SecUnread{}:
+      match b:
+        case SecRunning{}:
+          False{}
+        case SecNeedsReply{}:
+          False{}
+        case SecUnread{}:
+          False{}
+        case SecNone{}:
+          True{}
+    case SecNone{}:
+      False{}
+
+# Resolved approval grouping and presentation (`src/web/chat.ts`):
+# - Live pending approvals stay standalone interactive cards and split activity runs.
+# - Resolved approvals (allowed, auto-allowed, lead-approved, declined, withdrawn, expired, or
+#   pending on a finished turn) coalesce alongside activity without splitting it.
+# - Declined, withdrawn and expired approvals are notable (`LayerKnow`: never hidden in focus reading);
+#   routine allowed approvals fold cleanly as `LayerDetail`.
+# - Display mode: 0 unique entries -> empty, 1 unique entry -> inline (with ×N if repeated), 2+ -> group.
+
+type ApprovalStatus is Data:
+  StatusPending{}
+  StatusAllowed{}
+  StatusDenied{}
+  StatusWithdrawn{}
+  StatusExpired{}
+
+type ApprovalOutcome is Data:
+  OutPending{}
+  OutAllowed{}
+  OutAllowedAlways{}
+  OutAllowedAuto{}
+  OutReviewApproved{}
+  OutDenied{}
+  OutWithdrawn{}
+  OutExpired{}
+
+type ApprovalDisplay is Data:
+  DispEmpty{}
+  DispInline{}
+  DispGroup{}
+
+def effective_approval_status(status: ApprovalStatus, live: Bool) -> ApprovalStatus:
+  match status:
+    case StatusPending{}:
+      match live:
+        case True{}:
+          StatusPending{}
+        case False{}:
+          StatusExpired{}
+    case StatusAllowed{}:
+      StatusAllowed{}
+    case StatusDenied{}:
+      StatusDenied{}
+    case StatusWithdrawn{}:
+      StatusWithdrawn{}
+    case StatusExpired{}:
+      StatusExpired{}
+
+def approval_is_pending(status: ApprovalStatus, live: Bool) -> Bool:
+  match status:
+    case StatusPending{}:
+      live
+    case StatusAllowed{}:
+      False{}
+    case StatusDenied{}:
+      False{}
+    case StatusWithdrawn{}:
+      False{}
+    case StatusExpired{}:
+      False{}
+
+def approval_splits_activity(status: ApprovalStatus, live: Bool) -> Bool:
+  approval_is_pending(status, live)
+
+def allowed_outcome(auto: Bool, review_approved: Bool, always: Bool) -> ApprovalOutcome:
+  match auto:
+    case True{}:
+      OutAllowedAuto{}
+    case False{}:
+      match review_approved:
+        case True{}:
+          OutReviewApproved{}
+        case False{}:
+          match always:
+            case True{}:
+              OutAllowedAlways{}
+            case False{}:
+              OutAllowed{}
+
+def approval_outcome(
+  status: ApprovalStatus,
+  live: Bool,
+  auto: Bool,
+  review_approved: Bool,
+  always: Bool
+) -> ApprovalOutcome:
+  match status:
+    case StatusPending{}:
+      match live:
+        case True{}:
+          OutPending{}
+        case False{}:
+          OutExpired{}
+    case StatusAllowed{}:
+      allowed_outcome(auto, review_approved, always)
+    case StatusDenied{}:
+      OutDenied{}
+    case StatusWithdrawn{}:
+      OutWithdrawn{}
+    case StatusExpired{}:
+      OutExpired{}
+
+def approval_outcome_notable(outcome: ApprovalOutcome) -> Bool:
+  match outcome:
+    case OutPending{}:
+      False{}
+    case OutAllowed{}:
+      False{}
+    case OutAllowedAlways{}:
+      False{}
+    case OutAllowedAuto{}:
+      False{}
+    case OutReviewApproved{}:
+      False{}
+    case OutDenied{}:
+      True{}
+    case OutWithdrawn{}:
+      True{}
+    case OutExpired{}:
+      True{}
+
+def approval_display_mode(unique: Nat) -> ApprovalDisplay:
+  match unique:
+    case 0n:
+      DispEmpty{}
+    case 1n+rest:
+      match rest:
+        case 0n:
+          DispInline{}
+        case 1n+_:
+          DispGroup{}
+

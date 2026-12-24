@@ -1,3 +1,4 @@
+import { computeProjectProgress } from '../shared/projectProgress';
 import {
   PROJECT_STARTS,
   TASK_CARD_STATUSES,
@@ -5,8 +6,11 @@ import {
   type ConversationSummary,
   type HandBackReason,
   type Lang,
+  type ProjectProgressSummary,
+  type ProjectProgressThreadInput,
   type ProjectStart,
   type TaskAutomation,
+  type TaskBoard,
   type TaskCard,
   type TaskCardStatus,
   type TaskThread,
@@ -105,20 +109,49 @@ export function awaitsReview(conv: Pick<ConversationSummary, 'handedBack' | 'han
   return Boolean(conv.handedBack && !conv.running && conv.handBackReason === 'task-review');
 }
 
+/** Whether a project's task waits for its unshared worktree changes to be shared (`HandBackReason` `task-unshared`). */
+export function awaitsShare(conv: Pick<ConversationSummary, 'handedBack' | 'handBackReason' | 'running'>): boolean {
+  return Boolean(conv.handedBack && !conv.running && conv.handBackReason === 'task-unshared');
+}
+
+/** Why a task with a held opening (`TaskThread.held`) has not started yet, as its row says it. */
+export type HeldStatus = {
+  kind: 'failed' | 'review' | 'unshared' | 'stalled' | 'waiting' | 'ready';
+  /** For `review`: tasks waiting for review; `unshared`: waiting to share; `stalled`: stalled blockers; `waiting`: unfinished deps. */
+  titles: string[];
+  /** Kept for compatibility with `kind === 'review'`. */
+  review: boolean;
+  /** For `failed`: why the last opening delivery attempt failed. */
+  error?: string;
+};
+
 /**
- * What a task that waits to start (`TaskThread.held`) waits for, as its row says it: of the tasks it depends on that
- * are not finished yet (`waitsFor`, else every one it depends on), those that wait for the user's review (`review`),
- * when any do, else all of them; their titles, in the project's order. Undefined when it does not wait.
+ * What a task that waits to start (`TaskThread.held`) waits for, as its row says it:
+ * - `failed`: all deps finished (or user retried) but delivering the opening failed (`openingError`).
+ * - `review`: at least one unfinished dependency waits for the user's review (`task-review`).
+ * - `unshared`: at least one unfinished dependency finished with unshared worktree changes (`task-unshared`).
+ * - `stalled`: at least one unfinished dependency is idle in a stalled state (`error` / `stopped` / `not-started`).
+ * - `waiting`: unfinished dependencies are running or waiting further upstream.
+ * - `ready`: all dependencies are already finished (never renders an empty title list).
+ * Undefined when it does not wait.
  */
 export function heldBy(
-  thread: Pick<TaskThread, 'held' | 'dependsOn' | 'waitsFor'> | undefined,
+  thread: Pick<TaskThread, 'held' | 'dependsOn' | 'waitsFor' | 'openingError'> | undefined,
   tasks: readonly Pick<ConversationSummary, 'id' | 'title' | 'handedBack' | 'handBackReason' | 'running'>[],
-): { review: boolean; titles: string[] } | undefined {
+  boardThreads: readonly Pick<TaskThread, 'id' | 'stalled'>[] = [],
+): HeldStatus | undefined {
   if (!thread?.held) return undefined;
+  if (thread.openingError) return { kind: 'failed', review: false, titles: [], error: thread.openingError };
   const deps = (thread.waitsFor ?? thread.dependsOn ?? []).flatMap((id) => tasks.find((task) => task.id === id) ?? []);
   const reviewing = deps.filter(awaitsReview);
-  if (reviewing.length) return { review: true, titles: reviewing.map((task) => task.title) };
-  return { review: false, titles: deps.map((task) => task.title) };
+  if (reviewing.length) return { kind: 'review', review: true, titles: reviewing.map((task) => task.title) };
+  const unshared = deps.filter(awaitsShare);
+  if (unshared.length) return { kind: 'unshared', review: false, titles: unshared.map((task) => task.title) };
+  const stalledIds = new Set(boardThreads.filter((th) => th.stalled).map((th) => th.id));
+  const stalled = deps.filter((task) => stalledIds.has(task.id));
+  if (stalled.length) return { kind: 'stalled', review: false, titles: stalled.map((task) => task.title) };
+  if (deps.length) return { kind: 'waiting', review: false, titles: deps.map((task) => task.title) };
+  return { kind: 'ready', review: false, titles: [] };
 }
 
 /**
@@ -158,7 +191,7 @@ export function taskFinished(
 
 /**
  * Whether a project task's chat offers to read its pending project messages directly on its active
- * `task-wakes` or `task-permission` hand-back note: idle, connected, with a team, folder not held,
+ * `task-wakes`, `task-permission`, or `task-reply-cycle` hand-back note: idle, connected, with a team, folder not held,
  * nothing queued and no other user decision waiting (matching the server's `readTaskMessages()` gate).
  */
 export function offersChatReadNow(o: {
@@ -176,7 +209,7 @@ export function offersChatReadNow(o: {
   reason: HandBackReason | undefined;
 }): boolean {
   return (
-    (o.reason === 'task-wakes' || o.reason === 'task-permission') &&
+    (o.reason === 'task-wakes' || o.reason === 'task-permission' || o.reason === 'task-reply-cycle') &&
     o.inProject &&
     o.connected &&
     o.hasTeam &&
@@ -277,6 +310,49 @@ export function boardProgress(cards: readonly TaskCard[]) {
   return { counts, total: cards.length };
 }
 
+/**
+ * Hierarchical project progress for the board overview (`TaskBoard.tsx`): merges the board snapshot's server
+ * thread state (`held`, `stalled`, `finished`, `role`) with live sidebar `ConversationSummary` state so newly
+ * created, running, waiting, or awaiting-review tasks are reflected immediately without false 100%.
+ */
+export function projectProgress(
+  board: Pick<TaskBoard, 'threads' | 'cards' | 'plan' | 'adjustmentPlan'>,
+  threads: readonly ConversationSummary[],
+): ProjectProgressSummary {
+  const convById = new Map(threads.map((c) => [c.id, c]));
+  const boardById = new Map(board.threads.map((th) => [th.id, th]));
+  const seenIds = new Set<string>();
+  const inputs: ProjectProgressThreadInput[] = [];
+  const add = (id: string) => {
+    if (seenIds.has(id)) return;
+    seenIds.add(id);
+    const th = boardById.get(id);
+    const conv = convById.get(id);
+    const isDiscovery = (th?.role ?? conv?.taskRole) === 'discovery';
+    const status = conv ? convStatus(conv, undefined) : undefined;
+    inputs.push({
+      id,
+      isDiscovery,
+      held: Boolean(th?.held),
+      openingError: Boolean(th?.openingError),
+      stalled: Boolean(th?.stalled),
+      ...(th?.finished !== undefined ? { finished: th.finished } : {}),
+      running: Boolean(conv?.running),
+      hasQueuedMessages: Boolean(conv?.hasQueuedMessages),
+      hasDecision: Boolean(taskDecision(status)),
+      ...(conv?.lastStatus ? { lastStatus: conv.lastStatus } : {}),
+    });
+  };
+  for (const th of board.threads) add(th.id);
+  for (const conv of threads) add(conv.id);
+  return computeProjectProgress({
+    threads: inputs,
+    cards: board.cards,
+    planState: board.plan?.state,
+    adjustmentState: board.adjustmentPlan?.state,
+  });
+}
+
 /** Attention order for cards assigned to one task: blocked and in-progress surface ahead of todo and done. */
 const CARD_ATTENTION_ORDER: Record<TaskCardStatus, number> = { blocked: 0, doing: 1, todo: 2, done: 3 };
 
@@ -308,8 +384,8 @@ export function previewCardCount(total: number, max: number): number {
 
 /**
  * Which start options `TaskGroupDialog` offers: converting a group that already contains conversations
- * never auto-starts or auto-mutates tasks without user review (`review` and `manual` only); a new project
- * or an empty group offers all three (`PROJECT_STARTS`).
+ * never auto-starts or opens a fresh blank clarification chat without reviewing existing chats
+ * (`review` and `manual` only); a new project or an empty group offers all four (`PROJECT_STARTS`).
  */
 export function projectStartOptions(hasExistingChats: boolean): readonly ProjectStart[] {
   return hasExistingChats ? (['review', 'manual'] as const) : PROJECT_STARTS;
@@ -317,7 +393,7 @@ export function projectStartOptions(hasExistingChats: boolean): readonly Project
 
 /** Normalizes a selected project start mode against whether the group already contains conversations. */
 export function normalizeProjectStart(start: ProjectStart, hasExistingChats: boolean): ProjectStart {
-  return hasExistingChats && start === 'auto' ? 'review' : start;
+  return hasExistingChats && (start === 'auto' || start === 'clarify') ? 'review' : start;
 }
 
 /** The name of the task group a conversation is a thread of (the sidebar's list says its group); undefined when none. */

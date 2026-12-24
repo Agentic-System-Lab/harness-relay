@@ -39,6 +39,22 @@ export interface DesktopPrefs {
    * (`afterWslProblem`): tried again at the next starts until `WSL_TRIES`.
    */
   wslFailed?: number;
+  /**
+   * Windows: the user opted to copy their native Windows data into WSL2 on the next switch (persisted
+   * across a reboot after `wsl --install --no-distribution`, cleared once copied or switched back).
+   */
+  wslMigratePending?: true;
+  /**
+   * Windows: `wsl --install --no-distribution` finished and requires restarting Windows; cleared once
+   * WSL2 starts, a post-reboot attempt reports a real failure, or the user switches back to native Windows.
+   */
+  wslRebootPending?: true;
+  /**
+   * Windows: wall-clock timestamp (ms) when `wslRebootPending` was set. Compared against `systemBootAt()`
+   * so failures after an actual Windows restart (e.g. firmware virtualization disabled) clear the
+   * reboot prompt and surface the real error instead of looping forever.
+   */
+  wslRebootAt?: number;
 }
 
 export const DEFAULT_PREFS: DesktopPrefs = { keepAwake: false, port: DEFAULT_PORT };
@@ -78,6 +94,11 @@ export function parsePrefs(text: string | undefined): DesktopPrefs {
     ...(raw.wslRan === true ? { wslRan: true as const } : {}),
     ...(Number.isInteger(raw.wslFailed) && (raw.wslFailed as number) > 0 && (raw.wslFailed as number) < 100
       ? { wslFailed: raw.wslFailed as number }
+      : {}),
+    ...(raw.wslMigratePending === true ? { wslMigratePending: true as const } : {}),
+    ...(raw.wslRebootPending === true ? { wslRebootPending: true as const } : {}),
+    ...(raw.wslRebootPending === true && typeof raw.wslRebootAt === 'number' && Number.isFinite(raw.wslRebootAt) && raw.wslRebootAt > 0
+      ? { wslRebootAt: Math.floor(raw.wslRebootAt) }
       : {}),
   };
 }

@@ -26,11 +26,15 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { uptime } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
 import { posix, win32 } from 'node:path';
 import { PARENT_LINE } from '../../src/server/parent';
-import type { DesktopToServer } from '../../src/shared/types';
+import type { DesktopToServer, WslProblem, WslSetupAction } from '../../src/shared/types';
+import { powershellTelemetryEnv } from './env';
 import type { ServerChild } from './supervisor';
+
+export type { WslProblem, WslSetupAction };
 
 /** The app's own distribution. */
 export const WSL_DISTRO = 'HarnessRelay';
@@ -63,21 +67,6 @@ export const WSL_NODE = {
 } as const;
 export const wslNodeUrl = (arch: 'x64' | 'arm64') =>
   `https://nodejs.org/dist/v${WSL_NODE.version}/node-v${WSL_NODE.version}-linux-${arch}.tar.gz`;
-
-/** What keeps the server from running in WSL2 here, for the app to say. */
-export type WslProblem =
-  /** No WSL of the Store's kind (`wsl --version` does not answer). */
-  | 'not-installed'
-  /** Older than `WSL_MIN_VERSION`. */
-  | 'old'
-  /** WSL2's virtual machine cannot start: virtualization is off, or this is a virtual machine without nested virtualization. */
-  | 'virtualization'
-  /** The Virtual Machine Platform feature is not turned on. */
-  | 'not-enabled'
-  /** The app's distribution runs as WSL1 (the user's default version), which has no user namespaces for the sandboxes. */
-  | 'wsl1'
-  /** Anything else: the output says what. */
-  | 'failed';
 
 // --- Paths -------------------------------------------------------------------------------------
 
@@ -712,3 +701,288 @@ export async function upgradeWsl(host: WslHost, distro = WSL_DISTRO): Promise<st
   const said = wslText(`${r.stdout}\n${r.stderr}`).trim();
   return r.code === 0 ? (said.split('\n').at(-1) ?? '') : `failed (${r.code}): ${said.slice(-600)}`;
 }
+
+// --- Guided WSL2 install / update & auto-apply -------------------------------------------------
+
+/** Plan for the guided WSL2 setup action offered for a given WSL problem (or when WSL is ready). */
+export interface WslActionPlan {
+  action: WslSetupAction;
+  needsAdmin: boolean;
+  needsReboot: boolean;
+  /** Arguments passed to `wsl.exe`; empty for `switch` (prepareWsl handles distro setup directly). */
+  wslArgs: readonly string[];
+  /** Human-readable command shown for manual fallback. */
+  command?: string;
+}
+
+/**
+ * Decides what guided action Harness Relay can run to get WSL2 working for `problem`:
+ * - `not-installed` / `not-enabled`: elevated `wsl --install --no-distribution` (requires reboot).
+ * - `old`: elevated `wsl --update` (applies immediately without reboot).
+ * - `wsl1`: non-elevated `wsl --set-version HarnessRelay 2` (applies immediately).
+ * - `virtualization`: undefined (BIOS / nested virtualization cannot be enabled by software).
+ * - `failed` / undefined (ready): `switch` (no elevation, runs `prepareWsl` and switches).
+ * Mirrored formally in `bend/wsl_setup.bend` (`wsl_action_for`).
+ */
+export function wslActionFor(problem?: WslProblem, distro = WSL_DISTRO): WslActionPlan | undefined {
+  switch (problem) {
+    case 'virtualization':
+      return undefined;
+    case 'not-installed':
+    case 'not-enabled':
+      return {
+        action: 'install',
+        needsAdmin: true,
+        needsReboot: true,
+        wslArgs: ['--install', '--no-distribution'],
+        command: 'wsl --install --no-distribution',
+      };
+    case 'old':
+      return {
+        action: 'update',
+        needsAdmin: true,
+        needsReboot: false,
+        wslArgs: ['--update'],
+        command: 'wsl --update',
+      };
+    case 'wsl1':
+      return {
+        action: 'upgrade-version',
+        needsAdmin: false,
+        needsReboot: false,
+        wslArgs: ['--set-version', distro, '2'],
+        command: `wsl --set-version ${distro} 2`,
+      };
+    case 'failed':
+    case undefined:
+      return {
+        action: 'switch',
+        needsAdmin: false,
+        needsReboot: false,
+        wslArgs: [],
+      };
+  }
+}
+
+/** Windows PowerShell executable, resolved under SystemRoot so PATH manipulation cannot hijack elevation. */
+export function powershellExe(env: NodeJS.ProcessEnv): string {
+  const root = env.SystemRoot?.trim() || env.SYSTEMROOT?.trim() || 'C:\\Windows';
+  return win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
+/**
+ * Fixed PowerShell script that triggers Windows UAC (`-Verb RunAs`) to run `wsl.exe` with fixed
+ * arguments passed solely through environment variables (never interpolated into script text).
+ * Catches Win32 `ERROR_CANCELLED` (1223) explicitly so UAC dismissal returns exit code 1223 in
+ * every Windows display language.
+ */
+export const ELEVATE_WSL_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  '$argList = @()',
+  'if ($env:RELAY_WSL_ARG0) { $argList += $env:RELAY_WSL_ARG0 }',
+  'if ($env:RELAY_WSL_ARG1) { $argList += $env:RELAY_WSL_ARG1 }',
+  'if ($env:RELAY_WSL_ARG2) { $argList += $env:RELAY_WSL_ARG2 }',
+  'try { $p = Start-Process -FilePath $env:RELAY_WSL_EXE -ArgumentList $argList -Verb RunAs -Wait -PassThru; exit $p.ExitCode } catch { if (($_.Exception -and $_.Exception.NativeErrorCode -eq 1223) -or ($_.Exception -and $_.Exception.InnerException -and $_.Exception.InnerException.NativeErrorCode -eq 1223)) { exit 1223 }; throw }',
+].join('; ');
+
+/** Builds the process launch specification for running a fixed `wsl.exe` command elevated via Windows UAC. */
+export function elevatedWslLaunch(
+  baseEnv: NodeJS.ProcessEnv,
+  wslArgs: readonly string[],
+): { file: string; args: string[]; env: NodeJS.ProcessEnv } {
+  if (wslArgs.length === 0 || wslArgs.length > 3) {
+    throw new Error(`Unexpected elevated WSL argument count: ${wslArgs.length}`);
+  }
+  const env: NodeJS.ProcessEnv = powershellTelemetryEnv({
+    ...baseEnv,
+    RELAY_WSL_EXE: wslExe(baseEnv),
+    RELAY_WSL_ARG0: wslArgs[0] ?? '',
+    RELAY_WSL_ARG1: wslArgs[1] ?? '',
+    RELAY_WSL_ARG2: wslArgs[2] ?? '',
+  });
+  return {
+    file: powershellExe(baseEnv),
+    args: ['-NoProfile', '-NonInteractive', '-Command', ELEVATE_WSL_SCRIPT],
+    env,
+  };
+}
+
+/** Whether an elevated PowerShell / UAC invocation was dismissed by the user (ERROR_CANCELLED = 1223). */
+export function isUacCancelled(code: number | null, output: string): boolean {
+  if (code === 1223) return true;
+  return /canceled by the user|cancelled by the user|The operation was canceled|1223/i.test(wslText(output));
+}
+
+/** Whether `wsl --install` returned a reboot-required status (3010 = ERROR_SUCCESS_REBOOT_REQUIRED). */
+export function isRebootRequiredResult(code: number | null, output: string): boolean {
+  if (code === 3010) return true;
+  return /reboot|restart (?:your )?computer|重新開機|重新啟動(?:您的)?(?:電腦|系統)/i.test(wslText(output));
+}
+
+/** Approximate wall-clock timestamp (ms) when the operating system last booted. */
+export function systemBootAt(nowMs = Date.now(), uptimeSec = uptime()): number {
+  return Math.floor(nowMs - Math.max(0, uptimeSec) * 1000);
+}
+
+/**
+ * Whether the operating system has rebooted since `wslRebootAt` (the epoch ms recorded when
+ * `wsl --install` deferred switching until restart). A legacy `wslRebootPending` without
+ * `wslRebootAt` is treated as already rebooted (`true`) so an upgraded install never loops forever
+ * on a real post-reboot failure.
+ */
+export function hasRebootedSince(wslRebootAt: number | undefined, bootAtMs: number): boolean {
+  if (wslRebootAt === undefined) return true;
+  return bootAtMs >= wslRebootAt;
+}
+
+/** Outcome when `prepareWsl()` fails while `prefs.wslRebootPending` may be set. */
+export type RebootFailureOutcome = 'keep-reboot-required' | 'clear-and-report';
+
+/**
+ * Decides whether a `prepareWsl()` failure means Windows is still waiting for its post-install
+ * reboot (`keep-reboot-required`) or whether `wslRebootPending` must be cleared so the user sees
+ * the real error (`clear-and-report`).
+ *
+ * - Without `rebootPending`, always reports the failure.
+ * - Before Windows has actually rebooted (`!hasRebooted`), `not-installed`, `not-enabled`,
+ *   `virtualization` (Hyper-V/VMP not active yet), or explicit reboot-required text stay in
+ *   `reboot-required`.
+ * - Once Windows HAS rebooted (`hasRebooted`), non-reboot failures (including `virtualization` when
+ *   firmware/nested virtualization is off, or `not-installed`/`not-enabled`) ALWAYS clear
+ *   `wslRebootPending` and report the real error, unless Windows itself explicitly reported a
+ *   reboot-required message (`explicitRebootRequired`).
+ *
+ * Mirrored formally in `bend/wsl_setup.bend` (`wsl_reboot_failure_outcome`).
+ */
+export function rebootFailureOutcome(o: {
+  rebootPending: boolean;
+  hasRebooted: boolean;
+  problem: WslProblem;
+  explicitRebootRequired: boolean;
+}): RebootFailureOutcome {
+  if (!o.rebootPending) return 'clear-and-report';
+  if (o.explicitRebootRequired) return 'keep-reboot-required';
+  if (o.hasRebooted) return 'clear-and-report';
+  if (o.problem === 'not-installed' || o.problem === 'not-enabled' || o.problem === 'virtualization') {
+    return 'keep-reboot-required';
+  }
+  return 'clear-and-report';
+}
+
+/** Outcome of `migrationGate()`: whether native Windows data may be copied into WSL2. */
+export type MigrationGateOutcome = 'allow' | 'skip-not-requested' | 'skip-no-source' | 'refuse-target-exists' | 'refuse-source-busy';
+
+/**
+ * Single safety gate for native Windows → WSL2 data migration:
+ * - Never overwrites an existing WSL2 `relay.db` (`targetHasDb`).
+ * - Never reads a live native Windows database while its server is still running (`nativeServerRunning`).
+ * - Only runs when explicitly requested by the user and native `relay.db` exists.
+ * Mirrored formally in `bend/wsl_setup.bend` (`wsl_migration_gate`).
+ */
+export function migrationGate(o: {
+  requested: boolean;
+  sourceHasDb: boolean;
+  targetHasDb: boolean;
+  nativeServerRunning: boolean;
+}): MigrationGateOutcome {
+  if (!o.requested) return 'skip-not-requested';
+  if (!o.sourceHasDb) return 'skip-no-source';
+  if (o.targetHasDb) return 'refuse-target-exists';
+  if (o.nativeServerRunning) return 'refuse-source-busy';
+  return 'allow';
+}
+
+/** Next persisted state after running a guided WSL setup command (`install`, `update`, `upgrade-version`, `switch`). */
+export interface WslSetupTransition {
+  /** Whether the user's persisted `runtime` should be updated to `'wsl'` (and `wslFailed` cleared). */
+  setRuntimeWsl: boolean;
+  /** Whether the app should wait for a Windows reboot before switching (auto-applies on next launch). */
+  rebootPending: boolean;
+  /** Whether native data migration should be queued for the upcoming switch. */
+  migratePending: boolean;
+  /** Whether the app should immediately restart the server into WSL2 right now. */
+  switchNow: boolean;
+}
+
+/**
+ * Pure state-machine transition after running a guided WSL command (or clicking Switch).
+ * If the command failed or UAC was cancelled (`succeeded === false`), nothing is mutated and the app
+ * never forces `runtime = 'wsl'` or sets pending flags.
+ * Mirrored formally in `bend/wsl_setup.bend` (`wsl_post_install_transition`).
+ */
+export function afterWslSetupCommand(o: {
+  action: WslSetupAction;
+  succeeded: boolean;
+  needsReboot: boolean;
+  migrateRequested: boolean;
+  sourceHasDb: boolean;
+  targetHasDb: boolean;
+}): WslSetupTransition {
+  if (!o.succeeded) {
+    return { setRuntimeWsl: false, rebootPending: false, migratePending: false, switchNow: false };
+  }
+  const canMigrate = o.migrateRequested && o.sourceHasDb && !o.targetHasDb;
+  const reboot = o.action === 'install' && o.needsReboot;
+  return {
+    setRuntimeWsl: true,
+    rebootPending: reboot,
+    migratePending: canMigrate,
+    switchNow: !reboot,
+  };
+}
+
+/** Quick read-only probe of WSL availability and whether Harness Relay's WSL2 distro already has a `relay.db`. */
+export async function probeWslStatus(
+  host: WslHost,
+  distro = WSL_DISTRO,
+): Promise<{ problem?: WslProblem; distroPresent: boolean; hasWslData: boolean }> {
+  const version = await host.run(['--version'], { timeoutMs: 15_000 });
+  const v = version.code === 0 ? parseWslVersion(version.stdout) : undefined;
+  if (!v) return { problem: 'not-installed', distroPresent: false, hasWslData: false };
+  if (!atLeast(v, WSL_MIN_VERSION)) return { problem: 'old', distroPresent: false, hasWslData: false };
+  const list = await host.run(['--list', '--quiet'], { timeoutMs: 15_000 });
+  const distroPresent = list.code === 0 && parseDistros(list.stdout).some((d) => d.toLowerCase() === distro.toLowerCase());
+  if (!distroPresent) return { distroPresent: false, hasWslData: false };
+  const check = await host.run(
+    ['-d', distro, '-u', WSL_USER, '--exec', '/bin/sh', '-c', 'if [ -f "$RELAY_DATA_FILE" ]; then echo yes; else echo no; fi'],
+    {
+      vars: { RELAY_DATA_FILE: posix.join(WSL_DATA_DIR, 'relay.db') },
+      timeoutMs: 15_000,
+    },
+  );
+  if (check.code !== 0) {
+    const out = `${check.stdout}\n${check.stderr}`;
+    return { problem: wslProblem(out), distroPresent: true, hasWslData: false };
+  }
+  return { distroPresent: true, hasWslData: wslText(check.stdout).trim() === 'yes' };
+}
+
+/**
+ * Fixed shell script run as `WSL_USER` inside `HarnessRelay` to atomically place staged migrated data
+ * (`RELAY_MIGRATE_SRC`, on a Windows drive) into `RELAY_MIGRATE_DEST` (`WSL_DATA_DIR`).
+ * Refuses to overwrite if `$dest/relay.db` already exists (prints `exists` and exits 0).
+ * Sets strict permissions (`700` on data dir, `600` on `relay.db` and `secrets.key`).
+ */
+export const MIGRATE_DATA_SCRIPT = [
+  'set -eu',
+  'src=$RELAY_MIGRATE_SRC',
+  'dest=$RELAY_MIGRATE_DEST',
+  'if [ -f "$dest/relay.db" ]; then echo exists; exit 0; fi',
+  'parent=$(dirname "$dest")',
+  'mkdir -p "$parent"',
+  'stage="$dest.migrating"',
+  'trap \'rm -rf "$stage"\' EXIT',
+  'rm -rf "$stage"',
+  'mkdir -p "$stage"',
+  'chmod 700 "$stage"',
+  'cp -R "$src/." "$stage/"',
+  'if [ -f "$stage/relay.db" ]; then chmod 600 "$stage/relay.db"; fi',
+  'if [ -f "$stage/secrets.key" ]; then chmod 600 "$stage/secrets.key"; fi',
+  'if [ -d "$dest" ]; then',
+  '  if [ -f "$dest/relay.db" ]; then rm -rf "$stage"; echo exists; exit 0; fi',
+  '  rm -rf "$dest"',
+  'fi',
+  'mv "$stage" "$dest"',
+  'chmod 700 "$dest"',
+  'echo migrated',
+].join('\n');

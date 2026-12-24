@@ -36,12 +36,17 @@ function keptApiKey() {
 
 function codexStatic() {
   if (has('--version')) return void process.stdout.write(`${module.exports.version}\n`);
-  if (args[0] === 'login' && args[1] === 'status') {
+  const cmd = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '-c' && i + 1 < args.length) i++;
+    else cmd.push(args[i]);
+  }
+  if (cmd[0] === 'login' && cmd[1] === 'status') {
     return void process.stderr.write(
       signedOut() ? 'Not logged in\n' : keptApiKey() ? 'Logged in using an API key\n' : 'Logged in using ChatGPT\n',
     );
   }
-  if (args[0] === 'login' && args[1] === '--with-api-key') {
+  if (cmd[0] === 'login' && cmd[1] === '--with-api-key') {
     // The key comes on stdin, as `printenv OPENAI_API_KEY | codex login --with-api-key`.
     let key = '';
     process.stdin.setEncoding('utf8');
@@ -53,11 +58,11 @@ function codexStatic() {
     });
     return;
   }
-  if (args[0] === 'logout') {
+  if (cmd[0] === 'logout') {
     signIn.logout();
     return void process.stderr.write('Successfully logged out\n');
   }
-  if (args[0] === 'debug' && args[1] === 'models') {
+  if (cmd[0] === 'debug' && cmd[1] === 'models') {
     const levels = ['low', 'medium', 'high'].map((effort) => ({ effort, description: effort }));
     return void process.stdout.write(
       JSON.stringify({
@@ -357,6 +362,20 @@ async function codexTurn(peer, threadId, turnId, t, steps) {
       note('item/started', { item: { ...base, status: 'inProgress', aggregatedOutput: null, exitCode: null } });
       await sleep(20);
       note('item/completed', { item: { ...base, status: 'completed', aggregatedOutput: step.output, exitCode: 0, durationMs: 5 } });
+    }
+    if (step.type === 'imagegen') {
+      const id = `ig_${++n}`;
+      note('item/started', { item: { type: 'imageGeneration', id, status: 'in_progress' } });
+      await sleep(20);
+      note('item/completed', {
+        item: {
+          type: 'imageGeneration',
+          id,
+          status: 'completed',
+          revisedPrompt: step.alt,
+          result: step.data,
+        },
+      });
     }
     if (step.type === 'approve') {
       const id = `call_${++n}`;

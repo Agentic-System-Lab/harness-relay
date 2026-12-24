@@ -1077,6 +1077,62 @@ describe('task groups API', () => {
     expect(store.get(ro.ids[0]!)!.settings.permission).toBe('read-only');
   });
 
+  it('validates and persists project default leadReview and applies it only to tasks started from then on', async () => {
+    const group = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'LeadReviewProj' }));
+    const badRoot = join(root, 'lead-review-bad-root');
+    // Non-boolean leadReview or leadReview on task: false is refused before creating any folder.
+    expect(
+      (await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Ship', root: badRoot, createRoot: true, leadReview: 'yes' }))
+        .status,
+    ).toBe(400);
+    expect(existsSync(badRoot)).toBe(false);
+    expect((await send('PUT', `/api/groups/${group.id}/task`, { task: false, leadReview: true })).status).toBe(400);
+
+    const projectDir = join(root, 'lead-review-proj-root');
+    const saved = await json<ConversationGroup>(
+      await send('PUT', `/api/groups/${group.id}/task`, {
+        task: true,
+        goal: 'Ship with review',
+        root: projectDir,
+        createRoot: true,
+        permission: 'edit',
+        leadReview: true,
+      }),
+    );
+    expect(saved.task?.leadReview).toBe(true);
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).leadReview).toBe(true);
+
+    // Goal-only update preserves leadReview.
+    await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, goal: 'Ship with thorough review' }));
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).leadReview).toBe(true);
+
+    // Planned tasks started in this project inherit leadReview: true.
+    const first = await json<{ ids: string[] }>(
+      await send('POST', `/api/groups/${group.id}/task/plan/start`, {
+        threads: [{ title: 'ReviewedTask', purpose: 'Work with review', message: 'Do the work' }],
+      }),
+    );
+    expect(store.get(first.ids[0]!)!.settings.leadReview).toBe(true);
+
+    // Turning leadReview off affects only subsequent tasks; already-started tasks keep their own setting.
+    const updated = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, leadReview: false }));
+    expect(updated.task?.leadReview).toBeUndefined();
+    expect((await json<TaskBoard>(await get(`/api/groups/${group.id}/task`))).leadReview).toBeUndefined();
+    expect(store.get(first.ids[0]!)!.settings.leadReview).toBe(true);
+
+    const second = await json<{ ids: string[] }>(
+      await send('POST', `/api/groups/${group.id}/task/plan/start`, {
+        threads: [{ title: 'UnreviewedTask', purpose: 'Work without review', message: 'Do more work' }],
+      }),
+    );
+    expect(store.get(second.ids[0]!)!.settings.leadReview).toBeUndefined();
+
+    // Re-enabling and demoting preserves keptLeadReview.
+    await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: true, leadReview: true }));
+    const plain = await json<ConversationGroup>(await send('PUT', `/api/groups/${group.id}/task`, { task: false }));
+    expect(plain.keptLeadReview).toBe(true);
+  });
+
   it('keeps a project’s task review and how it started, refused on a plain group or when unknown, and sends what waited on when it stops asking', async () => {
     const group = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Reviewed' }));
     const path = `/api/groups/${group.id}/task`;
@@ -1200,6 +1256,150 @@ describe('task groups API', () => {
     expect(waits(gone.id)).toBe(false);
   });
 
+  it('rejects depending on discovery chats, surfaces failed openings and stalled blockers, supports discarding openings, and defers manual tasks when waitForDepends is set', async () => {
+    const group = await taskGroup('DepReliability');
+    const disc = conv('dep-disc', 'Clarify');
+    const up = conv('dep-up', 'Upstream');
+    const down = conv('dep-down', 'Downstream');
+    store.moveToGroup(disc.id, group.id);
+    store.setTaskRole(disc.id, 'discovery');
+    store.moveToGroup(up.id, group.id);
+    store.moveToGroup(down.id, group.id);
+
+    // P0-3: depending on a discovery chat is refused via both task-depends and POST /api/conversations.
+    expect((await send('PUT', `/api/conversations/${down.id}/task-depends`, { dependsOn: [disc.id] })).status).toBe(400);
+    expect(
+      (
+        await send('POST', '/api/conversations', {
+          title: 'Bad',
+          groupId: group.id,
+          dependsOn: [disc.id],
+          agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: 'Helper' }],
+          settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: root },
+        })
+      ).status,
+    ).toBe(400);
+
+    // P0-4: upstream never started -> surfaced as stalled ('not-started') while downstream waits on it.
+    await json(await send('PUT', `/api/conversations/${down.id}/task-depends`, { dependsOn: [up.id] }));
+    store.holdTaskOpening(group.id, down.id, 'Build downstream', false);
+    const boardNotStarted = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(boardNotStarted.threads.find((th) => th.id === up.id)).toMatchObject({ stalled: 'not-started', blockingCount: 1 });
+
+    // Upstream errored -> surfaced as stalled ('error').
+    const errMsg: ChatMessage = {
+      id: 'err-1',
+      author: { kind: 'agent', agentId: 'a' },
+      agentName: 'Alice',
+      createdAt: 10,
+      status: 'error',
+      parts: [{ type: 'text', text: 'boom' }],
+    };
+    up.messages.push(errMsg);
+    store.saveMessage(up.id, errMsg, true);
+    const boardErr = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(boardErr.threads.find((th) => th.id === up.id)).toMatchObject({ stalled: 'error', blockingCount: 1 });
+
+    // Upstream stopped by user -> surfaced as stalled ('stopped').
+    const abortMsg: ChatMessage = {
+      id: 'abort-1',
+      author: { kind: 'agent', agentId: 'a' },
+      agentName: 'Alice',
+      createdAt: 20,
+      status: 'aborted',
+      interrupted: true,
+      parts: [{ type: 'text', text: '' }],
+    };
+    up.messages.push(abortMsg);
+    store.saveMessage(up.id, abortMsg, true);
+    const boardStopped = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(boardStopped.threads.find((th) => th.id === up.id)).toMatchObject({ stalled: 'stopped', blockingCount: 1 });
+
+    // Upstream had a prior done reply followed by an unanswered user turn (e.g. failed design) -> surfaced as 'error'.
+    const priorDone: ChatMessage = {
+      id: 'prior-done',
+      author: { kind: 'agent', agentId: 'a' },
+      agentName: 'Alice',
+      createdAt: 22,
+      status: 'done',
+      parts: [{ type: 'text', text: 'first pass' }],
+    };
+    const unansweredUser: ChatMessage = {
+      id: 'unanswered-user',
+      author: { kind: 'user' },
+      createdAt: 24,
+      status: 'done',
+      parts: [{ type: 'text', text: 'follow up that failed before reply' }],
+    };
+    up.messages.push(priorDone, unansweredUser);
+    store.saveMessage(up.id, priorDone, true);
+    store.saveMessage(up.id, unansweredUser, true);
+    const boardUnanswered = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(boardUnanswered.threads.find((th) => th.id === up.id)).toMatchObject({ stalled: 'error', blockingCount: 1 });
+
+    // P1-6: GET /api/conversations/:id exposes heldOpening, and DELETE discards it cleanly.
+    const downConv = await json<Conversation>(await get(`/api/conversations/${down.id}`));
+    expect(downConv.heldOpening).toEqual({ message: 'Build downstream', waitsFor: ['Upstream'] });
+    await json(await send('DELETE', `/api/conversations/${down.id}/task-opening`));
+    expect(store.taskOpenings(group.id)).toEqual([]);
+    const downAfterDiscard = await json<Conversation>(await get(`/api/conversations/${down.id}`));
+    expect(downAfterDiscard.heldOpening).toBeUndefined();
+    expect((await send('DELETE', `/api/conversations/${down.id}/task-opening`)).status).toBe(409);
+
+    // P1-7: POST /api/conversations with waitForDepends: true holds text-only opening and derives title when omitted.
+    const sendSpy = vi.spyOn(orchestrator, 'send').mockResolvedValue(undefined as never);
+    const created = await json<Conversation>(
+      await send('POST', '/api/conversations', {
+        firstMessage: 'Run after upstream finishes',
+        groupId: group.id,
+        dependsOn: [up.id],
+        waitForDepends: true,
+        agents: [{ id: 'a', name: 'Alice', provider: 'claude', role: 'Helper' }],
+        settings: { mode: 'relay', rounds: 1, maxHops: 4, permission: 'read-only', cwd: root },
+      }),
+    );
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(created.title).toBe('Run after upstream finishes');
+    expect(created.heldOpening).toEqual({ message: 'Run after upstream finishes', waitsFor: ['Upstream'] });
+
+    // PUT /api/conversations/:id/task-depends emits a conversation SSE event for still-held tasks.
+    const emitSpy = vi.spyOn(orchestrator, 'emitConversation');
+    await json(await send('PUT', `/api/conversations/${created.id}/task-depends`, { dependsOn: [up.id] }));
+    expect(emitSpy).toHaveBeenCalledWith(expect.objectContaining({ id: created.id }));
+    emitSpy.mockRestore();
+
+    // P0-1: failed release (even with empty error message) records non-empty openingError, skips silent retry, and succeeds on manual retry.
+    const doneMsg: ChatMessage = {
+      id: 'done-1',
+      author: { kind: 'agent', agentId: 'a' },
+      agentName: 'Alice',
+      createdAt: 30,
+      status: 'done',
+      parts: [{ type: 'text', text: 'all done' }],
+    };
+    up.messages.push(doneMsg);
+    store.saveMessage(up.id, doneMsg, true);
+    sendSpy.mockRejectedValueOnce(new Error(''));
+    orchestrator.releaseOpenings(group.id);
+    await vi.waitFor(() => expect(store.taskOpening(created.id)?.lastError).toBe('Unknown error'));
+    const boardFailed = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(boardFailed.threads.find((th) => th.id === created.id)).toMatchObject({
+      held: true,
+      waitsFor: [],
+      openingError: 'Unknown error',
+    });
+    // Subsequent automatic releaseOpenings does not blindly retry the failed opening.
+    const callsBefore = sendSpy.mock.calls.length;
+    orchestrator.releaseOpenings(group.id);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(sendSpy.mock.calls.length).toBe(callsBefore);
+    // Explicit user retry succeeds and drops the opening.
+    sendSpy.mockResolvedValueOnce(undefined as never);
+    await json(await send('POST', `/api/conversations/${created.id}/task-opening`));
+    expect(store.taskOpening(created.id)).toBeUndefined();
+    sendSpy.mockRestore();
+  });
+
   it('validates and forwards initial flag on project adjustment reviews', async () => {
     const draft = vi.spyOn(orchestrator.drafts, 'adjustments').mockResolvedValue([]);
     const group = await taskGroup();
@@ -1208,5 +1408,283 @@ describe('task groups API', () => {
     await json(await send('POST', path, { version: null, initial: true }));
     await orchestrator.adjustments.settled();
     expect(draft).toHaveBeenCalledWith(expect.objectContaining({ groupId: group.id }), '', expect.any(AbortSignal), true);
+  });
+
+  it('edits proposed project adjustments via PUT /api/groups/:id/task/adjustments/:itemId and enforces validation', async () => {
+    const group = await taskGroup();
+    const chat = await json<Conversation>(
+      await send('POST', '/api/conversations', {
+        title: 'Summary',
+        groupId: group.id,
+        agents: [{ name: 'Alice', provider: 'claude' }],
+        settings: { cwd: root },
+      }),
+    );
+    const card = await json<{ id: string }>(
+      await send('POST', `/api/groups/${group.id}/task/cards`, { title: 'Collect notes', status: 'done' }),
+    );
+    const addItem = {
+      id: 'adj-add',
+      kind: 'add' as const,
+      title: 'Draft notes',
+      purpose: 'Draft',
+      message: 'Draft the release notes.',
+      reason: 'Missing task',
+    };
+    const purposeItem = {
+      id: 'adj-purpose',
+      kind: 'purpose' as const,
+      threadId: chat.id,
+      title: chat.title,
+      previous: '',
+      purpose: 'Summarize everything',
+      reason: 'Clarify remit',
+    };
+    const messageItem = {
+      id: 'adj-msg',
+      kind: 'message' as const,
+      threadId: chat.id,
+      title: chat.title,
+      message: 'Continue the summary.',
+      reason: 'Idle task',
+    };
+    const reopenItem = {
+      id: 'adj-reopen',
+      kind: 'reopen' as const,
+      cardId: card.id,
+      title: 'Collect notes',
+      reason: 'Needs rework',
+    };
+    const items = [addItem, purposeItem, messageItem, reopenItem];
+    const board = store.adjustmentBoard(group.id)!;
+    const { adjustmentTarget } = await import('../src/server/projectAdjustments');
+    const targets = Object.fromEntries(items.map((item) => [item.id, adjustmentTarget(board, item)]));
+    store.setAdjustments(group.id, { version: 'v1', state: 'proposed', at: 100, items, targets });
+
+    const put = (itemId: string, body: unknown) =>
+      send('PUT', `/api/groups/${group.id}/task/adjustments/${encodeURIComponent(itemId)}`, body);
+
+    // Invalid body shapes / limits.
+    await json(await put('adj-add', { version: '', title: 'X', message: 'Y' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 123, message: 'Y' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', purpose: 123, message: 'Y' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', message: 123 }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'a'.repeat(81), message: 'Y' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', message: 'Y', renameMentions: 'yes' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', message: 'Y', dependsOn: 'Summary' }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', message: 'Y', dependsOn: Array(11).fill('Summary') }), 400);
+    await json(await put('adj-add', { version: 'v1', title: 'X', message: 'Y', dependsOn: ['bad'.repeat(100)] }), 400);
+    await json(await put('adj-purpose', { version: 'v1', purpose: '   ' }), 400);
+    await json(await put('adj-msg', { version: 'v1', message: '   ' }), 400);
+    await json(await put('adj-reopen', { version: 'v1', title: 'X' }), 400);
+    await json(await send('PUT', '/api/groups/missing-group/task/adjustments/adj-add', { version: 'v1', title: 'X', message: 'Y' }), 404);
+
+    // Valid emoji title at exact 80 code points is accepted.
+    const emojiTitle = `${'🚀'.repeat(40)}${'a'.repeat(40)}`;
+    const afterAdd = await json<TaskBoard>(
+      await put('adj-add', { version: 'v1', title: emojiTitle, purpose: 'Own notes', message: 'Write them.', dependsOn: ['Summary'] }),
+    );
+    expect(afterAdd.adjustmentPlan!.version).not.toBe('v1');
+    expect(afterAdd.adjustmentPlan!.items![0]).toMatchObject({
+      title: emojiTitle,
+      purpose: 'Own notes',
+      message: 'Write them.',
+      dependsOn: ['Summary'],
+    });
+    const v2 = afterAdd.adjustmentPlan!.version;
+
+    // Stale version rejected with 409.
+    await json(await put('adj-purpose', { version: 'v1', purpose: 'Stale' }), 409);
+
+    // Edit purpose and message.
+    const afterPurpose = await json<TaskBoard>(await put('adj-purpose', { version: v2, purpose: 'Own final summary' }));
+    expect(afterPurpose.adjustmentPlan!.items![1]).toMatchObject({ purpose: 'Own final summary' });
+    const v3 = afterPurpose.adjustmentPlan!.version;
+    const afterMsg = await json<TaskBoard>(await put('adj-msg', { version: v3, message: 'Please finish the summary.' }));
+    expect(afterMsg.adjustmentPlan!.items![2]).toMatchObject({ message: 'Please finish the summary.' });
+    const v4 = afterMsg.adjustmentPlan!.version;
+
+    // Mention expansion exceeding limit returns 400.
+    const cur = store.storedAdjustments(group.id)!;
+    store.setAdjustments(group.id, {
+      ...cur,
+      items: [{ ...addItem, title: 'API' }, cur.items![1]!, { ...messageItem, message: `${'x'.repeat(3993)} API` }, reopenItem],
+      targets: { ...cur.targets!, [addItem.id]: adjustmentTarget(store.adjustmentBoard(group.id)!, { ...addItem, title: 'API' }) },
+    });
+    await json(
+      await put('adj-add', {
+        version: v4,
+        title: 'Backend platform service',
+        purpose: 'Draft',
+        message: 'Write them.',
+        dependsOn: [],
+        renameMentions: true,
+      }),
+      400,
+    );
+
+    // Stale target returns 409 adjustment-target-changed.
+    store.setTaskPurpose(chat.id, 'Changed elsewhere', 'user');
+    const stale = await json<{ code?: string }>(await put('adj-purpose', { version: v4, purpose: 'Will fail' }), 409);
+    expect(stale.code).toBe('adjustment-target-changed');
+
+    // Plain group rejected.
+    const plain = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Plain' }));
+    await json(await send('PUT', `/api/groups/${plain.id}/task/adjustments/adj-add`, { version: 'v1', title: 'X', message: 'Y' }), 409);
+  });
+
+  it('edits and applies goal and brief adjustments through the HTTP API', async () => {
+    const group = await json<ConversationGroup>(await send('POST', '/api/groups', { name: 'Scope sync' }));
+    await json(
+      await send('PUT', `/api/groups/${group.id}/task`, {
+        task: true,
+        goal: 'Initial goal',
+        brief: '## Scope\n- Initial spec',
+        skipAdjustmentReview: true,
+      }),
+    );
+    const goalItem = {
+      id: 'adj-goal',
+      kind: 'goal' as const,
+      title: group.name,
+      previous: 'Initial goal',
+      goal: 'Revised goal',
+      reason: 'Align goal',
+    };
+    const briefItem = {
+      id: 'adj-brief',
+      kind: 'brief' as const,
+      title: group.name,
+      previous: '## Scope\n- Initial spec',
+      brief: '## Scope\n- Revised spec',
+      reason: 'Align spec',
+    };
+    const items = [goalItem, briefItem];
+    const board = store.adjustmentBoard(group.id)!;
+    const { adjustmentTarget } = await import('../src/server/projectAdjustments');
+    const targets = Object.fromEntries(items.map((item) => [item.id, adjustmentTarget(board, item)]));
+    store.setAdjustments(group.id, { version: 'v1', state: 'proposed', at: 100, items, targets });
+
+    // Validation errors on edit.
+    await json(await send('PUT', `/api/groups/${group.id}/task/adjustments/adj-goal`, { version: 'v1', goal: '   ' }), 400);
+    await json(await send('PUT', `/api/groups/${group.id}/task/adjustments/adj-goal`, { version: 'v1', goal: 'g'.repeat(2001) }), 400);
+    await json(await send('PUT', `/api/groups/${group.id}/task/adjustments/adj-brief`, { version: 'v1', brief: '   ' }), 400);
+    await json(await send('PUT', `/api/groups/${group.id}/task/adjustments/adj-brief`, { version: 'v1', brief: 'b'.repeat(24_001) }), 400);
+
+    // Edit both inline.
+    const afterGoal = await json<TaskBoard>(
+      await send('PUT', `/api/groups/${group.id}/task/adjustments/adj-goal`, { version: 'v1', goal: 'Hand-edited goal' }),
+    );
+    expect(afterGoal.adjustmentPlan!.items![0]).toMatchObject({ goal: 'Hand-edited goal' });
+    const afterBrief = await json<TaskBoard>(
+      await send('PUT', `/api/groups/${group.id}/task/adjustments/adj-brief`, {
+        version: afterGoal.adjustmentPlan!.version,
+        brief: '## Scope\n- Hand-edited spec',
+      }),
+    );
+    expect(afterBrief.adjustmentPlan!.items![1]).toMatchObject({ brief: '## Scope\n- Hand-edited spec' });
+
+    // Apply both.
+    const applied = await json<{ ids: string[] }>(
+      await send('POST', `/api/groups/${group.id}/task/adjustments/apply`, {
+        version: afterBrief.adjustmentPlan!.version,
+        ids: ['adj-goal', 'adj-brief'],
+      }),
+    );
+    expect(applied.ids).toEqual([]);
+    expect((await json<TaskBoard>(await app.request(`/api/groups/${group.id}/task`, { headers: HOST }))).goal).toBe('Hand-edited goal');
+    expect((await json<{ brief: string }>(await app.request(`/api/groups/${group.id}/task/brief`, { headers: HOST }))).brief).toBe(
+      '## Scope\n- Hand-edited spec',
+    );
+    expect(store.goalReviewPending(group.id)).toBe(false);
+  });
+
+  it('reports execution-task progress on GET /api/groups and thread.finished on GET /api/groups/:id/task without false 100%', async () => {
+    const group = await taskGroup('Release');
+    // No execution tasks yet: progress is omitted even if a card is marked done.
+    await json(await send('POST', `/api/groups/${group.id}/task/cards`, { title: 'Manual card', status: 'done' }));
+    expect((await json<ConversationGroup[]>(await get('/api/groups'))).find((g) => g.id === group.id)?.task?.progress).toBeUndefined();
+
+    const addMsg = (c: Conversation, msg: ChatMessage) => {
+      c.messages.push(msg);
+      store.saveMessage(c.id, msg, true);
+    };
+
+    // Discovery chat alone does not count as an execution task.
+    const disc = conv('disc', 'Clarify');
+    store.setTaskRole(disc.id, 'discovery');
+    store.moveToGroup(disc.id, group.id);
+    addMsg(disc, {
+      id: 'dm1',
+      author: { kind: 'agent', agentId: 'a' },
+      parts: [{ type: 'text', text: 'Clarified.' }],
+      createdAt: 2,
+      status: 'done',
+    });
+    expect((await json<ConversationGroup[]>(await get('/api/groups'))).find((g) => g.id === group.id)?.task?.progress).toBeUndefined();
+
+    // Add 3 execution tasks: t1 finished with a done card, t2 handed back for review with a done card, t3 held waiting on t2.
+    const t1 = conv('t1', 'Backend');
+    const t2 = conv('t2', 'Frontend');
+    const t3 = conv('t3', 'QA');
+    for (const c of [t1, t2, t3]) store.moveToGroup(c.id, group.id);
+    addMsg(t1, {
+      id: 'm1',
+      author: { kind: 'agent', agentId: 'a' },
+      parts: [{ type: 'text', text: 'Backend done.' }],
+      createdAt: 2,
+      status: 'done',
+    });
+    addMsg(t2, {
+      id: 'm2',
+      author: { kind: 'agent', agentId: 'a' },
+      parts: [{ type: 'text', text: 'Frontend done.' }],
+      createdAt: 2,
+      status: 'done',
+    });
+    addMsg(t2, {
+      id: 'm2-review',
+      author: { kind: 'system' },
+      parts: [{ type: 'text', text: 'Waiting for your review.', handBack: 'task-review' }],
+      createdAt: 3,
+      status: 'done',
+    });
+    store.setTaskDepends(t3.id, group.id, [t2.id]);
+    store.holdTaskOpening(group.id, t3.id, 'Run QA', true);
+    await json(await send('POST', `/api/groups/${group.id}/task/cards`, { title: 'API', status: 'done', threadId: t1.id }));
+    await json(await send('POST', `/api/groups/${group.id}/task/cards`, { title: 'UI', status: 'done', threadId: t2.id }));
+
+    const listed = (await json<ConversationGroup[]>(await get('/api/groups'))).find((g) => g.id === group.id);
+    expect(listed?.task?.progress).toEqual({ done: 1, total: 3 });
+
+    const board = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(board.threads.find((th) => th.id === disc.id)?.finished).toBeUndefined();
+    expect(board.threads.find((th) => th.id === t1.id)?.finished).toBe(true);
+    expect(board.threads.find((th) => th.id === t2.id)?.finished).toBe(false);
+    expect(board.threads.find((th) => th.id === t3.id)?.finished).toBe(false);
+
+    // Adding an unfinished card to t1 drops completed execution tasks to 0/3 even while its turn was settled.
+    const todoCard = await json<TaskCard>(
+      await send('POST', `/api/groups/${group.id}/task/cards`, { title: 'Migration', status: 'todo', threadId: t1.id }),
+    );
+    expect((await json<ConversationGroup[]>(await get('/api/groups'))).find((g) => g.id === group.id)?.task?.progress).toEqual({
+      done: 0,
+      total: 3,
+    });
+
+    // Completing that card restores 1/3, and renaming the group keeps progress intact.
+    await json(await send('PATCH', `/api/groups/${group.id}/task/cards/${todoCard.id}`, { status: 'done' }));
+    const renamed = await json<ConversationGroup>(await send('PATCH', `/api/groups/${group.id}`, { name: 'Release v2' }));
+    expect(renamed.task?.progress).toEqual({ done: 1, total: 3 });
+
+    // A Stop-held task (`heldByStop`) whose last agent reply was `done` must never report finished or count in progress.
+    t1.heldByStop = true;
+    store.saveMeta(t1);
+    const boardHeldByStop = await json<TaskBoard>(await get(`/api/groups/${group.id}/task`));
+    expect(boardHeldByStop.threads.find((th) => th.id === t1.id)?.finished).toBe(false);
+    expect((await json<ConversationGroup[]>(await get('/api/groups'))).find((g) => g.id === group.id)?.task?.progress).toEqual({
+      done: 0,
+      total: 3,
+    });
   });
 });

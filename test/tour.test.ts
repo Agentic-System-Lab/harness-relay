@@ -4,14 +4,23 @@ import { scrollBy, TOPIC_LINKS } from '../src/web/components/Onboarding';
 import { itemTab, routeFromHash } from '../src/web/route';
 import {
   changed,
+  dismissKitsPrompt,
   guideOnStart,
+  markKitsSetupDone,
   markRead,
   parseGuide,
   pendingTour,
   quietTour,
+  readKitsCollapsed,
+  readKitsPromptDismissed,
+  readKitsSetupDone,
+  shouldAutoExpandKits,
+  shouldOfferKitSetup,
+  shouldShowKitPrompt,
   TOUR_STEPS,
   TOUR_VERSION,
   unread,
+  writeKitsCollapsed,
   type TopicId,
 } from '../src/web/tour';
 import { en } from '../src/web/locales/en';
@@ -26,6 +35,7 @@ function storage(initial: Record<string, string> = {}) {
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => void values.set(key, value),
+    removeItem: (key: string) => void values.delete(key),
   });
   return values;
 }
@@ -62,10 +72,17 @@ describe('guided tour', () => {
     // While the team works: the tool library's Background jobs row itself.
     expect(TOPIC_LINKS.team).toEqual({ href: '#/settings/tools/jobs', item: 'jobs' });
     expect(TOPIC_LINKS.computer).toEqual({ href: '#/settings/apps/computer', item: 'computer' });
-    expect(TOPIC_LINKS.apps).toEqual({ href: '#/settings/apps', section: 'apps' });
+    expect(TOPIC_LINKS.apps).toEqual({ href: '#/settings/apps', section: 'apps', anchor: 'recommended-tools' });
     expect(TOPIC_LINKS.labs).toEqual({ href: '#/settings/labs', section: 'labs' });
-    // Customize settings (the last topic): Tool library and Runtime limits under Settings → Advanced.
-    expect(TOUR_STEPS.at(-1)!.id).toBe('customize');
+    // Labs (the last topic) follows Customize settings; Apps & scenario kits sits right under Get a member ready;
+    // Automations precedes Projects.
+    expect(TOUR_STEPS[2]!.id).toBe('apps');
+    expect(TOUR_STEPS.findIndex((s) => s.id === 'automations')).toBeLessThan(TOUR_STEPS.findIndex((s) => s.id === 'tasks'));
+    expect(TOUR_STEPS.at(-2)!.id).toBe('customize');
+    expect(TOUR_STEPS.at(-1)!.id).toBe('labs');
+    const customizeIdx = TOUR_STEPS.findIndex((s) => s.id === 'customize');
+    expect(en.tour.steps[customizeIdx]!.body).toContain('Settings → Teams');
+    expect(zhTW.tour.steps[customizeIdx]!.body).toContain('設定 → 團隊');
     expect(TOPIC_LINKS.customize).toEqual([
       { href: '#/settings/tools', section: 'tools' },
       { href: '#/settings/limits', section: 'limits' },
@@ -100,59 +117,65 @@ describe('guided tour', () => {
     const old = parseGuide('20', null);
     expect(unread(old)).toEqual([
       'agents',
+      'apps',
       'chat',
       'team',
       'replies',
       'previews',
+      'automations',
       'tasks',
       'phone',
-      'automations',
-      'apps',
       'computer',
-      'labs',
       'customize',
+      'labs',
     ]);
-    expect(unread(old).filter((id) => !changed(old, id))).toEqual(['replies', 'previews', 'tasks', 'computer', 'labs', 'customize']);
+    expect(unread(old).filter((id) => !changed(old, id))).toEqual(['replies', 'previews', 'tasks', 'computer', 'customize', 'labs']);
     expect(guideOnStart(old)).toBe('ask');
     const last = parseGuide('47', null);
     // Getting a member ready now tells of the lead member's long-term memory and suggestions (53): changed too.
     expect(unread(last)).toEqual([
       'agents',
+      'apps',
       'chat',
       'team',
       'replies',
       'previews',
-      'tasks',
       'automations',
-      'apps',
+      'tasks',
       'computer',
-      'labs',
       'customize',
+      'labs',
     ]);
-    expect(unread(last).filter((id) => changed(last, id))).toEqual(['agents', 'chat', 'team', 'replies', 'automations', 'apps']);
+    expect(unread(last).filter((id) => changed(last, id))).toEqual(['agents', 'apps', 'chat', 'team', 'replies', 'automations']);
     // The tour before it had versions.
     expect(unread(parseGuide('1', null))).toEqual(ALL);
     // A topic read since counts, whatever the old version.
-    // Getting a member ready read in 59, before it told of the lead member's agent config (63): asked about again, as changed.
-    const before = parseGuide('20', guide({ seen: { agents: 59, chat: 64 } }));
+    // Getting a member ready read in 63, before it told of one-click local Ollama (71): asked about again, as changed.
+    const before = parseGuide('20', guide({ seen: { agents: 63, chat: 64 } }));
     expect(unread(before)[0]).toBe('agents');
     expect(changed(before, 'agents')).toBe(true);
     const agents = TOUR_STEPS.findIndex((s) => s.id === 'agents');
     expect(en.tour.steps[agents]!.body).toContain('Search settings');
     expect(en.tour.steps[agents]!.body).toContain('agent config');
+    expect(en.tour.steps[agents]!.body).toContain('Ollama');
+    expect(en.tour.steps[agents]!.body).toContain('ACP');
+    expect(en.tour.steps[agents]!.body).toContain('avatars');
     expect(zhTW.tour.steps[agents]!.body).toContain('搜尋設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('代理設定');
-    expect(unread(parseGuide('20', guide({ seen: { agents: 63, chat: 64 } })))).toEqual([
+    expect(zhTW.tour.steps[agents]!.body).toContain('Ollama');
+    expect(zhTW.tour.steps[agents]!.body).toContain('ACP');
+    expect(zhTW.tour.steps[agents]!.body).toContain('卡通頭像');
+    expect(unread(parseGuide('20', guide({ seen: { agents: 73, chat: 64 } })))).toEqual([
+      'apps',
       'team',
       'replies',
       'previews',
+      'automations',
       'tasks',
       'phone',
-      'automations',
-      'apps',
       'computer',
-      'labs',
       'customize',
+      'labs',
     ]);
   });
 
@@ -290,6 +313,50 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 67, fingerprint: '2b020270f2af' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 73, fingerprint: 'd425d7b539e8' });
+  });
+
+  it('offers the first-run scenario kit setup only until completed, skipped, onboarded, or a chat exists', () => {
+    expect(shouldOfferKitSetup(null, false, false)).toBe(true);
+    expect(shouldOfferKitSetup(parseGuide(null, guide({ seen: { welcome: 17 } })), false, false)).toBe(true);
+    expect(shouldOfferKitSetup(null, true, false)).toBe(false);
+    expect(shouldOfferKitSetup(null, false, true)).toBe(false);
+    expect(shouldOfferKitSetup(parseGuide('999', null), false, false)).toBe(false);
+    const store = storage();
+    try {
+      expect(readKitsSetupDone()).toBe(false);
+      markKitsSetupDone();
+      expect(readKitsSetupDone()).toBe(true);
+      expect(store.get('relay:kits-setup-done')).toBe('1');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('auto-expands Recommended kits only while nothing is applied and not collapsed, and gates creation prompts until applied or dismissed', () => {
+    expect(shouldAutoExpandKits(0, false)).toBe(true);
+    expect(shouldAutoExpandKits(0, true)).toBe(false);
+    expect(shouldAutoExpandKits(1, false)).toBe(false);
+    expect(shouldShowKitPrompt(undefined, false)).toBe(false);
+    expect(shouldShowKitPrompt(0, false)).toBe(true);
+    expect(shouldShowKitPrompt(0, true)).toBe(false);
+    expect(shouldShowKitPrompt(2, false)).toBe(false);
+    const store = storage();
+    try {
+      expect(readKitsCollapsed()).toBe(false);
+      writeKitsCollapsed(true);
+      expect(readKitsCollapsed()).toBe(true);
+      expect(store.get('relay:kits-collapsed')).toBe('1');
+      writeKitsCollapsed(false);
+      expect(readKitsCollapsed()).toBe(false);
+      expect(store.has('relay:kits-collapsed')).toBe(false);
+
+      expect(readKitsPromptDismissed()).toBe(false);
+      dismissKitsPrompt();
+      expect(readKitsPromptDismissed()).toBe(true);
+      expect(store.get('relay:kits-prompt-dismissed')).toBe('1');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -122,17 +122,35 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
   // The agents in Settings: one signed in (checked), one to sign in to, one on an API key.
   agents: () => (
     <svg viewBox="0 0 400 280" focusable="false">
+      <defs>
+        {[60, 140, 220].map((y) => (
+          <clipPath key={y} id={`tour-agent-clip-${y}`}>
+            <circle cx="102" cy={y} r="16" />
+          </clipPath>
+        ))}
+      </defs>
       <g className="enter">
         <rect className="tour-art-card" x="64" y="20" width="272" height="240" rx="16" />
         <path className="divider" d="M84 100h232M84 180h232" />
       </g>
       {[
-        { y: 60, color: 'var(--claude)', name: 112, sub: 70 },
-        { y: 140, color: 'var(--codex)', name: 92, sub: 56 },
-        { y: 220, color: 'var(--opencode)', name: 104, sub: 64 },
+        { y: 60, color: 'var(--claude)', species: 'claude', name: 112, sub: 70 },
+        { y: 140, color: 'var(--codex)', species: 'codex', name: 92, sub: 56 },
+        { y: 220, color: 'var(--opencode)', species: 'opencode', name: 104, sub: 64 },
       ].map((row, n) => (
         <g key={row.y}>
-          <circle className="pop" cx="102" cy={row.y} r="15" fill={row.color} style={at(0.2 + n * 0.12)} />
+          <g className="pop" style={at(0.2 + n * 0.12)}>
+            <circle cx="102" cy={row.y} r="17" fill={row.color} fillOpacity="0.18" stroke={row.color} strokeWidth="1.5" />
+            <image
+              href={`/avatars/${row.species}/default.webp`}
+              x="86"
+              y={row.y - 16}
+              width="32"
+              height="32"
+              preserveAspectRatio="xMidYMid meet"
+              clipPath={`url(#tour-agent-clip-${row.y})`}
+            />
+          </g>
           <rect className="line" x="130" y={row.y - 12} width={row.name} height="9" rx="4.5" style={at(0.35 + n * 0.12)} />
           <rect className="line faint" x="130" y={row.y + 4} width={row.sub} height="7" rx="3.5" style={at(0.45 + n * 0.12)} />
         </g>
@@ -156,6 +174,13 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
   // A new chat: your question, its working directory and file permission, sent; the lead agent puts a team together.
   chat: () => (
     <svg viewBox="0 0 400 280" focusable="false">
+      <defs>
+        {[0, 1, 2].map((n) => (
+          <clipPath key={n} id={`tour-chat-clip-${n}`}>
+            <circle cx={156 + n * 44} cy="64" r="18" />
+          </clipPath>
+        ))}
+      </defs>
       <g className="enter">
         <rect className="tour-art-card" x="40" y="148" width="320" height="112" rx="18" />
         <rect className="line" x="64" y="170" width="214" height="9" rx="4.5" style={at(0.25)} />
@@ -188,8 +213,23 @@ const PICTURES: Record<TopicId, () => ReactNode> = {
       <g className="enter" style={from(1.15, 'translateY(8px)')}>
         <rect className="tour-art-card surface" x="110" y="22" width="180" height="84" rx="18" />
       </g>
-      {['var(--claude)', 'var(--codex)', 'var(--copilot)'].map((color, n) => (
-        <circle key={color} className="pop" cx={156 + n * 44} cy="64" r="18" fill={color} style={at(1.3 + n * 0.14)} />
+      {[
+        { color: 'var(--claude)', src: '/avatars/claude/architect.webp' },
+        { color: 'var(--codex)', src: '/avatars/codex/builder.webp' },
+        { color: 'var(--copilot)', src: '/avatars/copilot/reviewer.webp' },
+      ].map((item, n) => (
+        <g key={item.color} className="pop" style={at(1.3 + n * 0.14)}>
+          <circle cx={156 + n * 44} cy="64" r="19" fill={item.color} fillOpacity="0.18" stroke={item.color} strokeWidth="1.5" />
+          <image
+            href={item.src}
+            x={156 + n * 44 - 17}
+            y="47"
+            width="34"
+            height="34"
+            preserveAspectRatio="xMidYMid meet"
+            clipPath={`url(#tour-chat-clip-${n})`}
+          />
+        </g>
       ))}
       {/* The lead agent's star. */}
       <g className="pop" style={at(1.85)}>

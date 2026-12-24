@@ -228,3 +228,82 @@ def can_wake_after_job(
   Bool.and(wake_requested,
     Bool.and(Bool.not(was_stopped),
       Bool.and(Bool.not(chat_deleting), Nat.is_lt(wakes_so_far, wake_limit))))
+
+# Automation dispatch modes (`Orchestrator.trySendScheduled()`): in-chat, new chat, or fixed command only.
+type ScheduleMode is Data:
+  ModeInChat{}
+  ModeNewChat{}
+  ModeCommandOnly{}
+
+# Unified pre-dispatch conversation brake gate (`Orchestrator.scheduleBrake()`): applies equally to
+# ALL modes (in-chat, `newChat`, AND `commandOnly`) before any fixed command runs, any new chat opens,
+# or any scheduled message is posted.
+def schedule_brake_allows(
+  mode: ScheduleMode,
+  act_outdated: Bool,
+  paused: Bool,
+  stopped: Bool,
+  handed_back: Bool,
+  by_user: Bool,
+  budget_exceeded: Bool
+) -> Bool:
+  match act_outdated:
+    case True{}:
+      False{}
+    case False{}:
+      match paused:
+        case True{}:
+          False{}
+        case False{}:
+          match stopped handed_back by_user:
+            case True{} _ False{}:
+              False{}
+            case _ True{} False{}:
+              False{}
+            case _ _ _:
+              Bool.not(budget_exceeded)
+
+# Automation health gate (A1, `nextScheduleHealth()` in src/shared/schedule.ts):
+# Trips the circuit breaker when consecutive failures reach or exceed `limit`.
+def schedule_health_trips(is_failed: Bool, prev_failures: Nat, limit: Nat) -> Bool:
+  match is_failed:
+    case False{}:
+      False{}
+    case True{}:
+      Bool.not(Nat.is_lt(1n+prev_failures, limit))
+
+# Automation idle hibernation gate (D3, `shouldHibernateIdle()` in src/shared/schedule.ts):
+# Hibernates ONLY when BOTH consecutive unattended runs reach `max_runs` AND elapsed idle days reach threshold.
+def schedule_idle_hibernates(runs_reached: Bool, idle_elapsed: Bool) -> Bool:
+  Bool.and(runs_reached, idle_elapsed)
+
+# `commandOnly` inbox/alert status mapping (C1, `commandOnlyAlertKind()` in src/shared/notify.ts):
+# `CmdPassed` produces no alert; `CmdNews`, `CmdChanged`, and `CmdFailed` all notify the inbox/alerts.
+type CmdOnlyStatus is Data:
+  CmdPassed{}
+  CmdNews{}
+  CmdChanged{}
+  CmdFailed{}
+
+def command_only_notifies(s: CmdOnlyStatus) -> Bool:
+  match s:
+    case CmdPassed{}:
+      False{}
+    case CmdNews{}:
+      True{}
+    case CmdChanged{}:
+      True{}
+    case CmdFailed{}:
+      True{}
+
+# Quiet hours push deferral gate (D1, `quietHoursDefers()` in src/shared/notify.ts):
+# Urgent human-action alerts (`is_urgent == True{}`) are NEVER deferred by quiet hours;
+# non-urgent alerts are deferred while quiet hours are active.
+def quiet_hours_defers(in_quiet: Bool, is_urgent: Bool) -> Bool:
+  match in_quiet is_urgent:
+    case _ True{}:
+      False{}
+    case True{} False{}:
+      True{}
+    case False{} False{}:
+      False{}

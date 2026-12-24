@@ -26,7 +26,7 @@ import {
   type SubModelCli,
   type CheckHook,
   type Permission,
-  type Provider,
+  type BuiltinProvider as Provider,
 } from '../../src/shared/types';
 import { claudeProjectSetup } from '../../src/server/agents/claude';
 import type { AgentEvent, ApprovalRequest, RunOptions, RunResult } from '../../src/server/agents/types';
@@ -59,7 +59,6 @@ export const BELOW_FULL = [
 
 /** Why a CLI has no layer 3. */
 export const NO_RUN: Partial<Record<Provider, string>> = {
-  cursor: 'Cursor runs only on its own service: it takes no model address.',
   grok: 'Grok needs its own sign-in to start, even on an endpoint of the user’s own.',
 };
 
@@ -134,6 +133,9 @@ export function guardsShell(p: Provider, permission: Permission, platform: NodeJ
   // Its permission profile's `read` entries, below full access (full access has none); on Linux only for
   // a path that is there, and the scenario's is not.
   if (p === 'codex') return permission === 'edit' && platform !== 'linux';
+  // Antigravity's terminal sandbox blocks guarded writes (including non-existent `.env`) via `permissions.deny`
+  // on macOS (and on Linux when unprivileged user namespaces are available).
+  if (p === 'antigravity') return permission === 'edit' && platform === 'darwin';
   if (isOpenProvider(p)) return permission === 'edit' && platform === 'darwin';
   return false;
 }

@@ -23,6 +23,8 @@ import {
   alertUrl,
   projectAdjustmentTag,
   projectAdjustmentUrl,
+  projectBriefTag,
+  projectBriefUrl,
   wanted,
 } from '../shared/notify';
 import {
@@ -33,6 +35,7 @@ import {
   type Conversation,
   type ConversationSummary,
   type InboxProjectAdjustment,
+  type InboxProjectBrief,
   type InboxSuggestions,
   type PushSubscriptionJson,
 } from '../shared/types';
@@ -59,7 +62,8 @@ export function parseAlertPrefs(value: string | null | undefined): BrowserAlertP
   } catch {
     /* defaults */
   }
-  const flag = (k: keyof BrowserAlertPrefs) => (typeof raw[k] === 'boolean' ? (raw[k] as boolean) : DEFAULT_ALERT_PREFS[k]);
+  const flag = (k: 'notify' | 'sound' | 'done' | 'needs'): boolean =>
+    typeof raw[k] === 'boolean' ? (raw[k] as boolean) : DEFAULT_ALERT_PREFS[k];
   return { notify: flag('notify'), sound: flag('sound'), done: flag('done'), needs: flag('needs') };
 }
 
@@ -443,6 +447,9 @@ export const OPEN_INBOX = 'relay:open-inbox';
 /** The event that opens a project's adjustments panel when the page is already on its adjustments route. */
 export const OPEN_ADJUSTMENTS = 'relay:open-adjustments';
 
+/** The event that opens a discovery chat's brief dialog when the page is already on `#/c/<id>/brief`. */
+export const OPEN_BRIEF = 'relay:open-brief';
+
 /** Whether a link's fragment is the inbox's (`INBOX_HASH`). */
 export const opensInbox = (hash: string): boolean => hash.replace(/^#\/?/, '') === 'inbox';
 
@@ -459,6 +466,8 @@ export function openUrl(url: string): void {
         const route = routeFromHash(u.hash);
         if (route.page === 'task' && route.adjustments) {
           window.dispatchEvent(new CustomEvent(OPEN_ADJUSTMENTS, { detail: route.id }));
+        } else if (route.page === 'chat' && route.brief) {
+          window.dispatchEvent(new CustomEvent(OPEN_BRIEF, { detail: route.id }));
         } else {
           window.dispatchEvent(new Event('relay:refresh-chat'));
         }
@@ -577,6 +586,8 @@ export interface PageAlertDeps {
   viewing(): string | undefined;
   /** The project board shown now, if any. */
   viewingProject?(): string | undefined;
+  /** The discovery conversation whose `ProjectBriefDialog` is open right now, if any. */
+  viewingBrief?(): string | undefined;
   /** A conversation in full, for who replied and what they said. */
   conversation(id: string): Promise<Conversation>;
   messages(): Messages['notifications'];
@@ -610,6 +621,8 @@ export class PageAlerts {
   private suggestion?: { newest?: string };
   /** Project adjustment notification IDs already seen (`heardProjectAdjustments` starts from its first call). */
   private adjustments?: Set<string>;
+  /** Background project brief notification IDs already seen (`heardProjectBriefs` starts from its first call). */
+  private briefs?: Set<string>;
   private readonly env: PageEnv;
   /** This page's id (its tab's claims; `?page=` for the server). */
   readonly id = pageId();
@@ -729,6 +742,52 @@ export class PageAlerts {
       const body = item.text ? `${line}\n${item.text}` : line;
       void this.env
         .show(item.title || 'Harness Relay', body, projectAdjustmentTag(item.groupId), projectAdjustmentUrl(item.groupId))
+        .catch((err: unknown) => console.warn('[alerts] could not show a notification:', err));
+    }
+  }
+
+  /**
+   * Unread background project brief synthesis notifications (`InboxSummary.projectBriefs`): a newly seen one
+   * alerts unless the user already has that chat's `ProjectBriefDialog` open with focus, deep-linking straight
+   * back to `#/c/<conversationId>/brief`. The first call sets the baseline; called before `heard`.
+   */
+  heardProjectBriefs(list: readonly InboxProjectBrief[] | undefined): void {
+    const items = list ?? [];
+    if (!this.briefs) {
+      this.briefs = new Set(items.map((item) => item.id));
+      return;
+    }
+    const added = items.filter((item) => !this.briefs!.has(item.id));
+    for (const item of added) this.briefs.add(item.id);
+    if (!added.length || this.rebase) return;
+    for (const item of added) {
+      if (!wanted(item.kind, this.env.prefs())) continue;
+      const tell = () => this.handleProjectBrief(item);
+      if (this.env.visible()) tell();
+      else this.env.later(tell, BACKGROUND_DELAY_MS);
+    }
+  }
+
+  private handleProjectBrief(item: InboxProjectBrief): void {
+    const p = this.env.prefs();
+    const visible = this.env.visible();
+    const act = alertActions(
+      { notify: p.notify && this.env.allowed(), sound: p.sound },
+      {
+        visible,
+        focused: this.env.focused(),
+        viewing: this.deps.viewingBrief?.() === item.conversationId,
+        pushActive: this.env.pushActive(),
+      },
+    );
+    if (!visible && !act.sound && !act.notify) return;
+    if (!claimAlert(this.env.storage, `project-brief:${item.id}`, this.id, this.env.now())) return;
+    if (act.sound) this.env.play(item.kind);
+    if (act.notify) {
+      const line = this.deps.messages().alert[item.kind]();
+      const body = item.text ? `${line}\n${item.text}` : line;
+      void this.env
+        .show(item.title || 'Harness Relay', body, projectBriefTag(item.conversationId), projectBriefUrl(item.conversationId))
         .catch((err: unknown) => console.warn('[alerts] could not show a notification:', err));
     }
   }

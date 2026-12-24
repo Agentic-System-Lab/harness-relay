@@ -2,9 +2,9 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DurableRunStore } from './durableRuns';
 import { HttpError } from './errors';
 import { projectTitleKey, THREAD_EXCERPT_LIMITS, threadExcerpt, type ThreadExcerptMessage } from './projectPlan';
-import { keptDepends } from '../shared/taskDepends';
+import { closesLoop, keptDepends } from '../shared/taskDepends';
 import { emptyBudgetUsage, normalizeBudgetLimit, roundUsd } from '../shared/budget';
-import { adjustmentTarget, ADJUSTMENT_MESSAGES, type AdjustmentBoard } from './projectAdjustments';
+import { adjustmentTarget, ADJUSTMENT_MESSAGES, canTargetAdjustmentMessage, type AdjustmentBoard } from './projectAdjustments';
 import type { AttachmentData, AttachmentPart, FolderFileData } from './attachments';
 import type {
   AgentConfig,
@@ -22,8 +22,10 @@ import type {
   ConversationSchedule,
   ConversationSummary,
   AlertKind,
+  ActiveBriefSynthesis,
   InboxItem,
   InboxProjectAdjustment,
+  InboxProjectBrief,
   InboxReadRequest,
   InboxSummary,
   Lang,
@@ -39,6 +41,7 @@ import type {
   Permission,
   PermissionLevel,
   ProgressStatus,
+  ProjectBriefSynthesis,
   ProjectPlan,
   PlannedThread,
   ProjectAdjustmentPlan,
@@ -87,6 +90,7 @@ import type {
   TaskPartAction,
   TaskScheduleProposal,
   TaskThread,
+  TaskThreadRole,
   EventSource,
   JobMetric,
   JobPart,
@@ -109,6 +113,8 @@ import {
   PERMISSION_LEVELS,
   PERMISSION_ORDER,
   permissionAbove,
+  PROJECT_BRIEF_FILENAME,
+  PROJECT_BRIEF_LIMITS,
   PROJECT_STARTS,
   type ProjectStart,
   type TaskReview,
@@ -243,6 +249,7 @@ interface ConversationRow {
   held_by_stop: number;
   branch: string | null;
   budget: string | null;
+  task_role: string | null;
 }
 
 interface AgentRow {
@@ -256,6 +263,7 @@ interface AgentRow {
   account: string | null;
   limits: string | null;
   permission: string | null;
+  follows_lead?: number | null;
 }
 
 interface MessageRow {
@@ -292,6 +300,7 @@ interface MessageRow {
   interrupted: number | null;
   scheduled: number | null;
   schedule_id: string | null;
+  autonomous: number | null;
   tracked: string | null;
   event: string | null;
   event_source: string | null;
@@ -324,6 +333,8 @@ interface ScheduleRow {
   skills: string | null;
   made_id: string | null;
   budget: string | null;
+  consecutive_failures: number | null;
+  idle_runs: number | null;
 }
 
 interface ChangeRow {
@@ -385,17 +396,14 @@ interface GroupRow {
   task_goal: string | null;
   task_root: string | null;
   task_permission: string | null;
+  task_lead_review: number | null;
   task_review: string | null;
   task_start: string | null;
   task_budget: string | null;
-  cards_total: number;
-  cards_done: number;
 }
 
-/** The columns a group is read with: its own, and how many cards its board has, done and in all. */
-const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_review, g.task_start, g.task_budget,
-  (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id) AS cards_total,
-  (SELECT COUNT(*) FROM task_cards c WHERE c.group_id = g.id AND c.status = 'done') AS cards_done`;
+/** The columns a group is read with (`Orchestrator.listGroups()` adds live execution-task progress for projects). */
+const GROUP_COLUMNS = `g.id, g.name, g.task_since, g.task_updated_at, g.task_goal, g.task_root, g.task_permission, g.task_lead_review, g.task_review, g.task_start, g.task_budget`;
 
 function parsePermissionLevel(value: string | null): PermissionLevel | undefined {
   return PERMISSION_LEVELS.find((p) => p === value);
@@ -410,6 +418,10 @@ function parseProjectStart(value: string | null): ProjectStart | undefined {
   return PROJECT_STARTS.find((s) => s === value);
 }
 
+function parseTaskRole(value: string | null | undefined): TaskThreadRole | undefined {
+  return value === 'discovery' ? 'discovery' : undefined;
+}
+
 function parseBudget(value: string | null | undefined): BudgetLimit | undefined {
   if (!value) return undefined;
   return normalizeBudgetLimit(parseJson<unknown>(value, null));
@@ -417,9 +429,9 @@ function parseBudget(value: string | null | undefined): BudgetLimit | undefined 
 
 function groupOfRow(r: GroupRow): ConversationGroup {
   const permission = parsePermissionLevel(r.task_permission);
+  const leadReview = Boolean(r.task_lead_review);
   const budget = parseBudget(r.task_budget);
   if (r.task_since !== null) {
-    const progress = r.cards_total ? { progress: { done: r.cards_done, total: r.cards_total } } : {};
     const root = r.task_root ? { root: r.task_root } : {};
     const start = parseProjectStart(r.task_start);
     return {
@@ -428,9 +440,9 @@ function groupOfRow(r: GroupRow): ConversationGroup {
       task: {
         goal: r.task_goal ?? '',
         since: r.task_since,
-        ...progress,
         ...root,
         ...(permission ? { permission } : {}),
+        ...(leadReview ? { leadReview: true } : {}),
         ...(parseTaskReview(r.task_review) === 'manual' ? { review: 'manual' as const } : {}),
         ...(start ? { start } : {}),
         ...(budget ? { budget } : {}),
@@ -443,12 +455,14 @@ function groupOfRow(r: GroupRow): ConversationGroup {
     ...(r.task_goal ? { keptGoal: r.task_goal } : {}),
     ...(r.task_root ? { keptRoot: r.task_root } : {}),
     ...(permission ? { keptPermission: permission } : {}),
+    ...(leadReview ? { keptLeadReview: true } : {}),
     ...(budget ? { keptBudget: budget } : {}),
   };
 }
 
 /** What a conversation that is no longer a thread of a task leaves behind (an SQL `SET` list). */
-const LEFT_TASK = 'task_purpose = NULL, task_purpose_by = NULL, task_read_seq = NULL, task_joined_seq = NULL, task_unshared = NULL';
+const LEFT_TASK =
+  'task_purpose = NULL, task_purpose_by = NULL, task_role = NULL, task_read_seq = NULL, task_joined_seq = NULL, task_unshared = NULL';
 
 interface TaskCardRow {
   id: string;
@@ -555,12 +569,17 @@ interface TaskMessageRow {
   from_title: string | null;
   from_name: string | null;
   from_permission: string | null;
+  from_unattended: string | null;
+  from_refuse_approvals: number;
   to_user: number;
   handled_at: number | null;
   to_conversation_id: string | null;
   to_title: string | null;
   text: string;
   handoff: string | null;
+  expect_reply: number;
+  reply_cycle: number;
+  reply_resolved_at: number | null;
   created_at: number;
 }
 
@@ -572,11 +591,15 @@ function messageOfRow(r: TaskMessageRow): TaskMessage {
     seq: r.seq,
     ...(r.from_conversation_id ? { from: { threadId: r.from_conversation_id, title: r.from_title ?? '', name: r.from_name ?? '' } } : {}),
     ...(r.from_conversation_id && fromPermission ? { fromPermission } : {}),
+    ...(r.from_conversation_id && r.from_unattended ? { fromUnattended: r.from_unattended } : {}),
+    ...(r.from_conversation_id && r.from_refuse_approvals ? { fromRefuseApprovals: true } : {}),
     ...(r.to_user ? { toUser: true as const } : {}),
     ...(r.handled_at !== null ? { handledAt: r.handled_at } : {}),
     ...(r.to_conversation_id ? { to: { threadId: r.to_conversation_id, title: r.to_title ?? '' } } : {}),
     text: r.text,
     ...(handoff ? { handoff } : {}),
+    ...(r.expect_reply ? { expectReply: true as const } : {}),
+    ...(r.reply_cycle ? { replyCycle: true as const } : {}),
     createdAt: r.created_at,
     // Waiting for the user's review; one waiting for its reply to be done is shown as any (it goes out in moments).
     ...(r.held === HELD_REVIEW ? { held: true as const } : {}),
@@ -599,6 +622,8 @@ function toAgent(r: AgentRow): AgentConfig {
   if (limits) agent.limits = limits;
   const permission = PERMISSION_ORDER.find((p) => p === r.permission);
   if (permission) agent.permission = permission;
+  if (r.follows_lead === 1) agent.followsLead = true;
+  else if (r.follows_lead === 0) agent.followsLead = false;
   return agent;
 }
 
@@ -1058,6 +1083,7 @@ function toMessage(r: MessageRow, parts: MessagePart[], files: FileChange[]): Ch
     ...(r.interrupted ? { interrupted: true } : {}),
     scheduled: r.scheduled ? true : undefined,
     ...(r.schedule_id ? { scheduleId: r.schedule_id } : {}),
+    ...(r.autonomous ? { autonomous: true as const } : {}),
     ...(r.event ? { event: r.event } : {}),
     ...(r.event && isEventSource(r.event_source) ? { eventSource: r.event_source } : {}),
     ...trackedOf(r.tracked),
@@ -1095,6 +1121,8 @@ function toSchedule(r: ScheduleRow): ConversationSchedule | undefined {
     ...(r.command ? { command: r.command, ...(r.command_only ? { commandOnly: true } : {}) } : {}),
     ...withSkills(r.command_only ? null : r.skills),
     ...(parseBudget(r.budget) ? { budget: parseBudget(r.budget) } : {}),
+    ...(r.consecutive_failures ? { consecutiveFailures: r.consecutive_failures } : {}),
+    ...(r.idle_runs ? { idleRuns: r.idle_runs } : {}),
   };
 }
 
@@ -1406,9 +1434,9 @@ function checkListOf(json: string | null): Pick<ConversationSettings, 'checks'> 
 const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_kind, agent_id, agent_name, provider, created_at,
                        status, passed, error, round, duration_ms, cost_usd, input_tokens, output_tokens,
                        change_root, change_base, change_head, change_isolated, change_branch, more_changes, plan, review, queued,
-                       asked, scheduled, schedule_id, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, decisions,
+                       asked, scheduled, schedule_id, autonomous, event, tracked, event_source, checks, steered, auto_fix, task_wake, usage_question_id, suggested, ui_reply, decisions,
                        interrupted)
- VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET
    seq = excluded.seq, status = excluded.status, passed = excluded.passed, error = excluded.error,
    round = excluded.round, duration_ms = excluded.duration_ms, cost_usd = excluded.cost_usd,
@@ -1416,7 +1444,8 @@ const UPSERT_MESSAGE = `INSERT INTO messages (id, conversation_id, seq, author_k
    change_root = excluded.change_root, change_base = excluded.change_base, change_head = excluded.change_head,
    change_isolated = excluded.change_isolated, change_branch = excluded.change_branch,
    more_changes = excluded.more_changes, plan = excluded.plan, review = excluded.review,
-   queued = excluded.queued, asked = excluded.asked, scheduled = excluded.scheduled, schedule_id = excluded.schedule_id, event = excluded.event,
+   queued = excluded.queued, asked = excluded.asked, scheduled = excluded.scheduled, schedule_id = excluded.schedule_id,
+   autonomous = excluded.autonomous, event = excluded.event,
    tracked = excluded.tracked, event_source = excluded.event_source, checks = excluded.checks, steered = excluded.steered,
    auto_fix = excluded.auto_fix, task_wake = excluded.task_wake, usage_question_id = excluded.usage_question_id, suggested = excluded.suggested,
    ui_reply = excluded.ui_reply, decisions = excluded.decisions, interrupted = excluded.interrupted`;
@@ -1664,6 +1693,7 @@ export class Store {
       .prepare(
         `SELECT c.id, c.title, c.created_at, c.updated_at, c.group_id, c.pinned_at, c.branch, c.pause IS NOT NULL AS asking, c.queue IS NOT NULL AS queued,
                 CASE WHEN g.task_since IS NOT NULL THEN c.task_purpose END AS task_purpose,
+                CASE WHEN g.task_since IS NOT NULL THEN c.task_role END AS task_role,
                 EXISTS (SELECT 1 FROM meetings m WHERE m.conversation_id = c.id) AS has_meeting
          FROM conversations c LEFT JOIN conversation_groups g ON g.id = c.group_id ORDER BY c.updated_at DESC`,
       )
@@ -1673,6 +1703,7 @@ export class Store {
       asking: number;
       queued: number;
       task_purpose: string | null;
+      task_role: string | null;
       has_meeting: number;
     })[];
     const agents = this.db
@@ -1697,10 +1728,11 @@ export class Store {
     // Chats Harness Relay handed back to the user at one of its limits: a note of its own that says so, with a
     // reason this server knows (as `handBackOf()` reads it), after the latest message or reply (`handBackNote()`).
     // Ordered so the latest hand-back note and its first valid part win, matching `handBackReason()`.
-    const handedBackReasons = new Map<string, { reason: HandBackReason; undone: unknown }>();
+    const handedBackReasons = new Map<string, { reason: HandBackReason; undone: unknown; unshared: unknown }>();
     for (const r of this.db
       .prepare(
-        `SELECT m.conversation_id, json_extract(p.data, '$.handBack') AS reason, json_extract(p.data, '$.undone') AS undone
+        `SELECT m.conversation_id, json_extract(p.data, '$.handBack') AS reason, json_extract(p.data, '$.undone') AS undone,
+                json_extract(p.data, '$.unshared') AS unshared
          FROM (SELECT conversation_id, MAX(CASE WHEN author_kind <> 'system' THEN seq END) AS l, MAX(seq) AS s
                FROM messages GROUP BY conversation_id) c
          JOIN messages m ON m.conversation_id = c.conversation_id AND m.seq > COALESCE(c.l, -1)
@@ -1710,8 +1742,13 @@ export class Store {
            AND json_valid(p.data) AND json_extract(p.data, '$.handBack') IN (SELECT value FROM json_each(?))
          ORDER BY m.seq ASC, p.idx DESC`,
       )
-      .all(JSON.stringify(HAND_BACK_REASONS)) as { conversation_id: string; reason: HandBackReason; undone: unknown }[]) {
-      handedBackReasons.set(r.conversation_id, { reason: r.reason, undone: r.undone });
+      .all(JSON.stringify(HAND_BACK_REASONS)) as {
+      conversation_id: string;
+      reason: HandBackReason;
+      undone: unknown;
+      unshared: unknown;
+    }[]) {
+      handedBackReasons.set(r.conversation_id, { reason: r.reason, undone: r.undone, unshared: r.unshared });
     }
     // Team designs waiting for the user's confirmation (JSON.stringify writes the flag this way).
     const confirming = new Set(
@@ -1754,11 +1791,13 @@ export class Store {
         const branch = live ? live.branch : branchOf(r.branch).branch;
         const backReason = live ? handBackReason(live.messages) : handedBackReasons.get(r.id)?.reason;
         // What a task waiting for review did not pass on, as its note says (`outstandingBlocks()`).
-        const backUndone = live
+        const backPart = live
           ? handBackNote(live.messages)?.parts.find((p) => p.type === 'text' && p.handBack)
-          : { undone: handedBackReasons.get(r.id)?.undone };
+          : { undone: handedBackReasons.get(r.id)?.undone, unshared: handedBackReasons.get(r.id)?.unshared };
         const reviewUndone =
-          backReason === 'task-review' && backUndone && 'undone' in backUndone && isCount(backUndone.undone) ? backUndone.undone : 0;
+          backReason === 'task-review' && backPart && 'undone' in backPart && isCount(backPart.undone) ? backPart.undone : 0;
+        const reviewUnshared =
+          backReason === 'task-review' && backPart && 'unshared' in backPart && (backPart.unshared === true || backPart.unshared === 1);
         return {
           id: r.id,
           title: live?.title ?? r.title,
@@ -1772,9 +1811,11 @@ export class Store {
           ...((live ? live.pause : r.asking) ? { asking: true } : {}),
           ...(backReason ? { handedBack: true, handBackReason: backReason } : {}),
           ...(reviewUndone ? { reviewUndone } : {}),
+          ...(reviewUnshared ? { reviewUnshared: true } : {}),
           ...statusOf(live, lastStatus.get(r.id)),
           ...(r.group_id ? { groupId: r.group_id } : {}),
           ...(r.task_purpose ? { taskPurpose: r.task_purpose } : {}),
+          ...(parseTaskRole(r.task_role) ? { taskRole: parseTaskRole(r.task_role) } : {}),
           ...(r.pinned_at !== null ? { pinnedAt: r.pinned_at } : {}),
           ...(r.has_meeting ? { hasMeeting: true } : {}),
           ...(sorting(r.id) ? { sorting: true } : {}),
@@ -1809,7 +1850,7 @@ export class Store {
     const agents = (
       this.db
         .prepare(
-          'SELECT agent_id, name, provider, role, model, effort, tools, account, limits, permission FROM conversation_agents WHERE conversation_id = ? ORDER BY position',
+          'SELECT agent_id, name, provider, role, model, effort, tools, account, limits, permission, follows_lead FROM conversation_agents WHERE conversation_id = ? ORDER BY position',
         )
         .all(id) as unknown as AgentRow[]
     ).map(toAgent);
@@ -1936,6 +1977,7 @@ export class Store {
       ...(c.held_by_stop ? { heldByStop: true as const } : {}),
       ...(schedule ? { schedule } : {}),
       ...(parseBudget(c.budget) ? { budget: parseBudget(c.budget) } : {}),
+      ...(parseTaskRole(c.task_role) ? { taskRole: parseTaskRole(c.task_role) } : {}),
       ...branchOf(c.branch),
       ...(sideFollowUps.length ? { sideFollowUps } : {}),
     };
@@ -2119,6 +2161,67 @@ export class Store {
     });
   }
 
+  /**
+   * Truncates a side follow-up thread from `fromIndex` (inclusive), clears its CLI session id (since CLI
+   * sessions cannot be rewound), and inserts the edited user question and fresh streaming agent placeholder
+   * atomically. Returns `false` if the thread no longer exists.
+   */
+  replaceSideFollowUpFrom(
+    convId: string,
+    threadId: string,
+    fromIndex: number,
+    userMsg: SideFollowUpMessage,
+    agentMsg: SideFollowUpMessage,
+    agentName: string,
+    provider: Provider,
+    updatedAt: number,
+  ): boolean {
+    if (this.deleted.has(convId)) return false;
+    let saved = false;
+    transaction(this.db, () => {
+      if (!this.db.prepare('SELECT 1 FROM side_follow_up_threads WHERE id = ? AND conversation_id = ?').get(threadId, convId)) {
+        return;
+      }
+      this.db
+        .prepare('DELETE FROM side_follow_up_messages WHERE conversation_id = ? AND thread_id = ? AND seq >= ?')
+        .run(convId, threadId, fromIndex);
+      this.db
+        .prepare(
+          'UPDATE side_follow_up_threads SET agent_name = ?, provider = ?, session_id = NULL, updated_at = MAX(updated_at, ?) WHERE conversation_id = ? AND id = ?',
+        )
+        .run(agentName, provider, updatedAt, convId, threadId);
+      const insert = this.db.prepare(
+        `INSERT INTO side_follow_up_messages (
+           id, thread_id, conversation_id, seq, role, text, attachments_json, status, error, created_at, duration_ms, cost_usd, input_tokens, output_tokens
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const [offset, msg] of [
+        [0, userMsg],
+        [1, agentMsg],
+      ] as const) {
+        const m = msg.meta;
+        insert.run(
+          msg.id,
+          msg.threadId,
+          convId,
+          fromIndex + offset,
+          msg.role,
+          msg.text,
+          msg.attachments?.length ? JSON.stringify(msg.attachments) : null,
+          msg.status,
+          nul(msg.error),
+          msg.createdAt,
+          nul(m?.durationMs),
+          nul(m?.costUsd),
+          nul(m?.inputTokens),
+          nul(m?.outputTokens),
+        );
+      }
+      saved = true;
+    });
+    return saved;
+  }
+
   taskReceipt(request: TaskRequest) {
     return this.db
       .prepare('SELECT conversation_id AS conversationId, digest, queued FROM task_requests WHERE scope = ? AND request_id = ?')
@@ -2147,8 +2250,8 @@ export class Store {
     this.db
       .prepare(
         `INSERT INTO conversations (id, title, created_at, updated_at, mode, rounds, max_hops, permission, cwd, extra_cwds,
-                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, budget)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                   auto_team, auto_confirm, lead_review, approvals, allow_rules, pause, branch, checks, steer, budget, task_role)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         conv.id,
@@ -2171,6 +2274,7 @@ export class Store {
         s.checks ? JSON.stringify(s.checks) : null,
         s.steer ? 1 : 0,
         conv.budget ? JSON.stringify(conv.budget) : null,
+        nul(conv.taskRole),
       );
     if (request) this.recordTask(request, conv.id, null);
     this.writeAgents(conv);
@@ -2217,8 +2321,8 @@ export class Store {
   private writeAgents(conv: Conversation): void {
     this.db.prepare('DELETE FROM conversation_agents WHERE conversation_id = ?').run(conv.id);
     const insert = this.db.prepare(
-      `INSERT INTO conversation_agents (conversation_id, agent_id, position, name, provider, role, model, effort, tools, account, limits, permission)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO conversation_agents (conversation_id, agent_id, position, name, provider, role, model, effort, tools, account, limits, permission, follows_lead)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     conv.agents.forEach((a, i) =>
       insert.run(
@@ -2234,6 +2338,7 @@ export class Store {
         a.account || null,
         limitsJson(a),
         nul(a.permission),
+        a.followsLead === undefined ? null : a.followsLead ? 1 : 0,
       ),
     );
   }
@@ -2391,6 +2496,18 @@ export class Store {
     return Boolean(this.db.prepare('SELECT 1 FROM project_attachments WHERE group_id = ? LIMIT 1').get(id));
   }
 
+  /** Reads the saved lossless requirements brief (`project-brief.md`) from a project's goal attachments, when present. */
+  projectBriefText(groupId: string): string | undefined {
+    const row = this.db
+      .prepare(
+        'SELECT data FROM project_attachments WHERE group_id = ? AND folder IS NULL AND name = ? AND mime_type != ? ORDER BY rowid DESC LIMIT 1',
+      )
+      .get(groupId, PROJECT_BRIEF_FILENAME, FOLDER_MIME_TYPE) as { data: Uint8Array } | undefined;
+    if (!row?.data) return undefined;
+    const text = Buffer.from(row.data).toString('utf8').trim();
+    return text || undefined;
+  }
+
   scheduleFileData(id: string): Iterable<AttachmentData> {
     return this.storedFileData('schedule', id);
   }
@@ -2459,8 +2576,8 @@ export class Store {
       .prepare(
         `INSERT INTO schedules (conversation_id, text, repeat, time_zone, lang, enabled, approvals, missed, new_chat, updated_at,
                                 next_run_at, last_run_at, last_result, last_error, last_chat_id, goal, tracking, hook, watch, command,
-                                command_only, skills, made_id, budget)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                command_only, skills, made_id, budget, consecutive_failures, idle_runs)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(conversation_id) DO UPDATE SET text = excluded.text, repeat = excluded.repeat,
            time_zone = excluded.time_zone, lang = excluded.lang, enabled = excluded.enabled, approvals = excluded.approvals,
            missed = excluded.missed, new_chat = excluded.new_chat, updated_at = excluded.updated_at,
@@ -2468,6 +2585,7 @@ export class Store {
            last_error = excluded.last_error, last_chat_id = excluded.last_chat_id, goal = excluded.goal,
            tracking = excluded.tracking, hook = excluded.hook, watch = excluded.watch, command = excluded.command,
            command_only = excluded.command_only, skills = excluded.skills, budget = excluded.budget,
+           consecutive_failures = excluded.consecutive_failures, idle_runs = excluded.idle_runs,
            held_event = CASE WHEN schedules.command IS excluded.command AND excluded.command_only = 0
                              THEN schedules.held_event END,
            made_id = COALESCE(schedules.made_id, excluded.made_id)
@@ -2498,6 +2616,8 @@ export class Store {
         s.skills?.length && !(s.command && s.commandOnly) ? JSON.stringify(s.skills) : null,
         s.id ?? randomUUID(),
         s.budget ? JSON.stringify(s.budget) : null,
+        Math.max(0, Math.floor(s.consecutiveFailures ?? 0)),
+        Math.max(0, Math.floor(s.idleRuns ?? 0)),
       ) as { made_id: string };
     s.id = saved.made_id;
     // A schedule without a webhook has no token either.
@@ -2712,6 +2832,7 @@ export class Store {
         m.asked ? 1 : null,
         m.scheduled ? 1 : null,
         nul(m.scheduleId),
+        m.autonomous ? 1 : 0,
         nul(m.event),
         m.tracked ? JSON.stringify(m.tracked) : null,
         m.event !== undefined ? nul(m.eventSource) : null,
@@ -2886,7 +3007,12 @@ export class Store {
    */
   deleteGroup(id: string): void {
     transaction(this.db, () => {
+      const memberIds = (this.db.prepare('SELECT id FROM conversations WHERE group_id = ?').all(id) as { id: string }[]).map((r) => r.id);
       this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
+      for (const cid of memberIds) {
+        const cached = this.cache.get(cid);
+        if (cached) delete cached.taskRole;
+      }
       this.db.prepare('DELETE FROM conversation_groups WHERE id = ?').run(id);
     });
   }
@@ -3033,6 +3159,7 @@ export class Store {
     // What it held for the user's review never goes out, and a first message it waited with is not sent.
     const dropHeld = this.db.prepare(`DELETE FROM task_messages WHERE group_id = ? AND from_conversation_id = ? AND held = ${HELD_REVIEW}`);
     const dropOpening = this.db.prepare('DELETE FROM task_openings WHERE conversation_id = ?');
+    const dropBriefSynthesis = this.db.prepare('DELETE FROM project_brief_syntheses WHERE conversation_id = ?');
     const intoTask = groupId !== null && this.getGroup(groupId)?.task !== undefined;
     const joined = this.db.prepare('UPDATE conversations SET task_joined_seq = ?, task_read_seq = ? WHERE id = ?');
     const newest = groupId !== null ? this.newestTaskSeq(groupId) : 0;
@@ -3050,7 +3177,10 @@ export class Store {
         dropDepends.run(was.group_id, id, id);
         dropHeld.run(was.group_id, id);
         dropOpening.run(id);
+        dropBriefSynthesis.run(id);
         left.run(id);
+        const cached = this.cache.get(id);
+        if (cached) delete cached.taskRole;
       }
       update.run(groupId, id);
       if (intoTask) joined.run(newest, newest, id);
@@ -3171,11 +3301,12 @@ export class Store {
   /**
    * Makes a group a task group (`on`), keeping when it first became one, or a plain group again, which
    * deletes its cards and messages and takes its conversations out of the task (their purposes cleared);
-   * its goal and default permission are kept (`keptGoal`, `keptPermission`). Its conversations, as threads
-   * of the task, get only the messages sent from now on. `goal`: a new goal; none given keeps the one it
-   * had (the route refuses a task group without one). `options.permission`: default file permission for new
-   * tasks; `options.review`: how its tasks go on once one finishes; `options.start`: how it was set to start; each
-   * omitted keeps the one it had. Returns whether there was such a group.
+   * its goal, default permission and default lead review are kept (`keptGoal`, `keptPermission`,
+   * `keptLeadReview`). Its conversations, as threads of the task, get only the messages sent from now on.
+   * `goal`: a new goal; none given keeps the one it had (the route refuses a task group without one).
+   * `options.permission`: default file permission for new tasks; `options.leadReview`: default lead review
+   * for new tasks; `options.review`: how its tasks go on once one finishes; `options.start`: how it was set
+   * to start; each omitted keeps the one it had. Returns whether there was such a group.
    */
   setTaskGroup(
     id: string,
@@ -3185,10 +3316,15 @@ export class Store {
     options: {
       root?: string;
       permission?: PermissionLevel;
+      leadReview?: boolean;
       review?: TaskReview;
       start?: ProjectStart;
       budget?: BudgetLimit | null;
       attachments?: AttachmentData[];
+      /** Optional lossless requirements brief (`project-brief.md`); non-empty upserts it, empty string removes it, preserving other attachments. */
+      brief?: string;
+      /** When true, clears any `project_goal_review` trigger flag atomically because the caller handles post-save planning or explicitly skipped review. */
+      skipAdjustmentReview?: boolean;
     } = {},
   ): boolean {
     return transaction(this.db, () => {
@@ -3200,12 +3336,18 @@ export class Store {
         // (what each handled cleared), as when it is deleted; its goal is kept, for the dialog to offer.
         this.db.prepare('DELETE FROM project_attachments WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM project_adjustments WHERE group_id = ?').run(id);
+        this.db.prepare('DELETE FROM project_brief_syntheses WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM notifications WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_cards WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_messages WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_dependencies WHERE group_id = ?').run(id);
         this.db.prepare('DELETE FROM task_openings WHERE group_id = ?').run(id);
+        const memberIds = (this.db.prepare('SELECT id FROM conversations WHERE group_id = ?').all(id) as { id: string }[]).map((r) => r.id);
         this.db.prepare(`UPDATE conversations SET ${LEFT_TASK} WHERE group_id = ?`).run(id);
+        for (const cid of memberIds) {
+          const cached = this.cache.get(cid);
+          if (cached) delete cached.taskRole;
+        }
         this.db.prepare('UPDATE conversation_groups SET task_since = NULL, task_updated_at = NULL, task_plan = NULL WHERE id = ?').run(id);
         return true;
       }
@@ -3214,6 +3356,9 @@ export class Store {
           'UPDATE conversation_groups SET task_since = COALESCE(task_since, ?), task_updated_at = COALESCE(task_updated_at, ?), task_goal = COALESCE(?, task_goal) WHERE id = ?',
         )
         .run(now, now, nul(goal), id);
+      if (options.skipAdjustmentReview) {
+        this.db.prepare('UPDATE project_adjustments SET review_goal = 0 WHERE group_id = ?').run(id);
+      }
       if (options.attachments !== undefined) {
         const files = identifiedFiles(id, options.attachments);
         const saved = this.storedFileList('project', id);
@@ -3224,9 +3369,15 @@ export class Store {
           this.db.prepare('UPDATE conversation_groups SET task_updated_at = MAX(task_updated_at, ?) WHERE id = ?').run(now, id);
         }
       }
+      if (options.brief !== undefined) {
+        this.writeProjectBrief(id, options.brief, now);
+      }
       if (options.root) this.setTaskRoot(id, options.root);
       if (options.permission !== undefined) {
         this.db.prepare('UPDATE conversation_groups SET task_permission = ? WHERE id = ?').run(options.permission, id);
+      }
+      if (options.leadReview !== undefined) {
+        this.db.prepare('UPDATE conversation_groups SET task_lead_review = ? WHERE id = ?').run(options.leadReview ? 1 : 0, id);
       }
       if (options.review !== undefined) {
         this.db.prepare('UPDATE conversation_groups SET task_review = ? WHERE id = ?').run(options.review, id);
@@ -3245,6 +3396,29 @@ export class Store {
       }
       return true;
     });
+  }
+
+  /** Upserts or removes the saved requirements brief (`project-brief.md`), preserving other goal attachments. */
+  private writeProjectBrief(id: string, brief: string, now: number): void {
+    const trimmedBrief = brief.trim();
+    this.db
+      .prepare('DELETE FROM project_attachments WHERE group_id = ? AND folder IS NULL AND name = ? AND mime_type != ?')
+      .run(id, PROJECT_BRIEF_FILENAME, FOLDER_MIME_TYPE);
+    if (trimmedBrief) {
+      const briefFile: AttachmentData = {
+        name: PROJECT_BRIEF_FILENAME,
+        mimeType: 'text/markdown',
+        bytes: Buffer.from(trimmedBrief + '\n', 'utf8'),
+      };
+      this.addStoredFiles('project', id, identifiedFiles(id, [briefFile]));
+      const files = this.storedFileList('project', id);
+      const userFiles = files.filter((f) => !(f.name === PROJECT_BRIEF_FILENAME && f.mimeType !== FOLDER_MIME_TYPE));
+      if (userFiles.length > ATTACHMENT_LIMITS.maxFiles) throw new HttpError(400, t().tooManyAttachments(ATTACHMENT_LIMITS.maxFiles));
+      if (files.reduce((n, f) => n + f.size, 0) > ATTACHMENT_LIMITS.maxTotalBytes) {
+        throw new HttpError(413, t().attachmentsTooLarge(ATTACHMENT_LIMITS.maxTotalBytes));
+      }
+    }
+    this.db.prepare('UPDATE conversation_groups SET task_updated_at = MAX(task_updated_at, ?) WHERE id = ?').run(now, id);
   }
 
   /** A project's folder, set once (docs/architecture.md, "Project folders"). */
@@ -3272,9 +3446,14 @@ export class Store {
       const purpose = threads[index]!.purpose;
       if (purpose) this.setTaskPurpose(chat.id, purpose, 'agent');
     }
-    // What each new chat depends on, by title: the other new ones first, then the project's tasks. The new chats
+    // What each new chat depends on, by title: the other new ones first, then the project's execution tasks
+    // (never discovery chats, which never enter task-review or release downstream openings). The new chats
     // depend on others, and nothing yet on them, so only a loop among them could form: `keptDepends()` breaks it.
-    const byTitle = new Map(this.taskThreads(groupId).map((thread) => [projectTitleKey(thread.title), thread.id]));
+    const byTitle = new Map(
+      this.taskThreads(groupId)
+        .filter((thread) => thread.role !== 'discovery')
+        .map((thread) => [projectTitleKey(thread.title), thread.id]),
+    );
     for (const chat of chats) byTitle.set(projectTitleKey(chat.title), chat.id);
     const kept = keptDepends(
       chats.map((chat, index) => ({ key: chat.id, dependsOn: threads[index]!.dependsOn ?? [] })),
@@ -3319,18 +3498,65 @@ export class Store {
     return out;
   }
 
+  /** Highest unread named incoming agent message `seq` per target thread in `groupId`. */
+  unreadAgentWakeSeqByThread(groupId: string): Record<string, number> {
+    const rows = this.db
+      .prepare(
+        `SELECT m.to_conversation_id AS id, MAX(m.seq) AS maxSeq
+         FROM task_messages m
+         JOIN conversations c ON c.id = m.to_conversation_id AND c.group_id = m.group_id
+         WHERE m.group_id = ?
+           AND m.to_user = 0
+           AND m.held IS NULL
+           AND m.from_conversation_id IS NOT NULL
+           AND m.seq > COALESCE(c.task_read_seq, 0)
+         GROUP BY m.to_conversation_id`,
+      )
+      .all(groupId) as { id: string; maxSeq: number }[];
+    return Object.fromEntries(rows.filter((r) => !this.deleted.has(r.id)).map((r) => [r.id, r.maxSeq]));
+  }
+
+  /** Whether `groupId` has any unhandled user-directed project messages (`to_user = 1 AND handled_at IS NULL`). */
+  hasPendingUserMessages(groupId: string): boolean {
+    return Boolean(
+      this.db.prepare('SELECT 1 FROM task_messages WHERE group_id = ? AND to_user = 1 AND handled_at IS NULL LIMIT 1').get(groupId),
+    );
+  }
+
+  /** Whether any thread in `threads` has a pending schedule proposal waiting for the user on the board. */
+  hasPendingScheduleProposals(threads: readonly TaskThread[]): boolean {
+    return this.taskScheduleProposals(threads).length > 0;
+  }
+
   /** The lead reviews recent board activity without loading the full user inbox, goal files or chat histories. */
   adjustmentBoard(id: string): AdjustmentBoard | undefined {
     const group = this.getGroup(id);
     if (!group?.task) return undefined;
+    const threads = this.taskThreads(id);
+    const openReplyWaits: { from: string; to: string }[] = [];
+    for (const [from, targets] of this.openReplyWaitGraph(id, false)) {
+      for (const to of targets) openReplyWaits.push({ from, to });
+    }
+    const handedBackThreads: string[] = [];
+    for (const th of threads) {
+      const conv = this.get(th.id);
+      if (conv && handBackReason(conv.messages)) handedBackThreads.push(th.id);
+    }
+    const unreadAgentWakeSeq = this.unreadAgentWakeSeqByThread(id);
+    const brief = this.projectBriefText(id);
     return {
       groupId: id,
       name: group.name,
       goal: group.task.goal,
+      ...(brief ? { brief } : {}),
       since: group.task.since,
       cards: this.taskCards(id),
-      threads: this.taskThreads(id),
+      threads,
       messages: this.taskMessages(id, ADJUSTMENT_MESSAGES),
+      links: this.taskLinks(id, threads),
+      ...(openReplyWaits.length ? { openReplyWaits } : {}),
+      ...(handedBackThreads.length ? { handedBackThreads } : {}),
+      ...(Object.keys(unreadAgentWakeSeq).length ? { unreadAgentWakeSeq } : {}),
     };
   }
 
@@ -3399,7 +3625,20 @@ export class Store {
       if (stale) throw new HttpError(409, t().projectAdjustmentTargetChanged(stale.title), 'adjustment-target-changed');
       const additions = items.filter((item) => item.kind === 'add');
       if (additions.length !== chats.length) throw changed();
+      const now = Date.now();
+      let appliedGoal = false;
       for (const item of items) {
+        if (item.kind === 'goal') {
+          const nextGoal = item.goal.trim();
+          if (!nextGoal || nextGoal.length > TASK_LIMITS.goalChars) throw changed();
+          this.setTaskGoal(id, nextGoal);
+          appliedGoal = true;
+        }
+        if (item.kind === 'brief') {
+          const nextBrief = item.brief.trim();
+          if (!nextBrief || nextBrief.length > PROJECT_BRIEF_LIMITS.briefChars) throw changed();
+          this.writeProjectBrief(id, nextBrief, now);
+        }
         if (item.kind === 'purpose') this.setTaskPurpose(item.threadId, item.purpose, 'user');
         if (item.kind === 'reopen') {
           const result = this.db
@@ -3408,8 +3647,21 @@ export class Store {
             position = (SELECT COALESCE(MAX(position), -1) + 1 FROM task_cards WHERE group_id = ?)
             WHERE group_id = ? AND id = ? AND status = 'done'`,
             )
-            .run(Date.now(), id, id, item.cardId);
+            .run(now, id, id, item.cardId);
           if (!result.changes) throw changed();
+        }
+        if (item.kind === 'message') {
+          const target = board.threads.find((th) => th.id === item.threadId);
+          const isHandedBack = Boolean(board.handedBackThreads?.includes(item.threadId));
+          const hasUnreadAgentWake = Boolean(board.unreadAgentWakeSeq?.[item.threadId]);
+          if (
+            !target ||
+            !canTargetAdjustmentMessage(true, target.role === 'discovery', Boolean(target.held), isHandedBack, hasUnreadAgentWake)
+          ) {
+            throw changed();
+          }
+          // User explicitly selected and applied this nudge: recorded as a user-originated named board message.
+          this.insertTaskMessageRow(id, { to: { threadId: target.id, title: target.title }, text: item.message }, now);
         }
       }
       this.insertPlannedChats(id, chats, additions);
@@ -3419,7 +3671,8 @@ export class Store {
         error: undefined,
         launch: { selected: items.map((i) => i.id), ids: chats.map((c) => c.id) },
       };
-      this.setAdjustments(id, next);
+      // Consume any `review_goal` flag fired by our own approved `goal` update in this transaction.
+      this.setAdjustments(id, next, appliedGoal);
       return next;
     });
     for (const chat of chats) this.cache.set(chat.id, chat);
@@ -3449,6 +3702,78 @@ export class Store {
     return launch && plan.state === 'proposed' ? { ...plan, retryStart: true } : plan;
   }
 
+  /** Persisted background project brief synthesis for a discovery chat, when present. */
+  briefSynthesis(convId: string): ProjectBriefSynthesis | undefined {
+    const row = this.db.prepare('SELECT data FROM project_brief_syntheses WHERE conversation_id = ?').get(convId) as
+      { data: string } | undefined;
+    if (!row?.data) return undefined;
+    try {
+      return JSON.parse(row.data) as ProjectBriefSynthesis;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Persists or clears (`null`) a discovery chat's background project brief synthesis. */
+  setBriefSynthesis(convId: string, synthesis: ProjectBriefSynthesis | null): void {
+    if (!synthesis) {
+      this.db.prepare('DELETE FROM project_brief_syntheses WHERE conversation_id = ?').run(convId);
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO project_brief_syntheses (conversation_id, group_id, data) VALUES (?, ?, ?)
+         ON CONFLICT(conversation_id) DO UPDATE SET group_id = excluded.group_id, data = excluded.data`,
+      )
+      .run(convId, synthesis.groupId, JSON.stringify(synthesis));
+  }
+
+  /**
+   * Clears stored brief syntheses for `groupId` (`includeRunning: false` preserves active `'synthesizing'`
+   * runs while clearing completed/failed drafts after a user save). Returns the cleared conversation IDs.
+   */
+  clearProjectBriefSyntheses(groupId: string, opts: { includeRunning?: boolean } = {}): string[] {
+    const rows = this.db.prepare('SELECT conversation_id, data FROM project_brief_syntheses WHERE group_id = ?').all(groupId) as {
+      conversation_id: string;
+      data: string;
+    }[];
+    const cleared: string[] = [];
+    for (const row of rows) {
+      const parsed = parseJson<ProjectBriefSynthesis | undefined>(row.data, undefined);
+      if (!opts.includeRunning && parsed?.state === 'synthesizing') continue;
+      this.db.prepare('DELETE FROM project_brief_syntheses WHERE conversation_id = ?').run(row.conversation_id);
+      cleared.push(row.conversation_id);
+    }
+    return cleared;
+  }
+
+  /** In-progress (`state === 'synthesizing'`) background brief syntheses across active projects, newest first. */
+  activeBriefSyntheses(): ActiveBriefSynthesis[] {
+    const rows = this.db
+      .prepare(
+        `SELECT s.conversation_id, s.group_id, s.data, g.name AS group_name, c.title AS conv_title
+         FROM project_brief_syntheses s
+         JOIN conversations c ON c.id = s.conversation_id
+         JOIN conversation_groups g ON g.id = s.group_id
+         WHERE g.task_since IS NOT NULL`,
+      )
+      .all() as { conversation_id: string; group_id: string; data: string; group_name: string; conv_title: string }[];
+    const active: (ActiveBriefSynthesis & { at: number })[] = [];
+    for (const row of rows) {
+      const parsed = parseJson<ProjectBriefSynthesis | undefined>(row.data, undefined);
+      if (!parsed || parsed.state !== 'synthesizing') continue;
+      active.push({
+        version: parsed.version,
+        conversationId: row.conversation_id,
+        groupId: row.group_id,
+        title: row.group_name || row.conv_title,
+        at: parsed.at,
+      });
+    }
+    active.sort((a, b) => b.at - a.at);
+    return active.map(({ at: _at, ...item }) => item);
+  }
+
   /** The previous process cannot still be planning or starting chats. Leave interruptions actionable on the board. */
   recoverTaskPlans(): void {
     for (const row of this.db.prepare('SELECT group_id FROM project_adjustments WHERE plan IS NOT NULL').all()) {
@@ -3463,6 +3788,20 @@ export class Store {
       const plan = this.storedTaskPlan(id);
       if (plan?.launch?.complete || (plan?.state !== 'planning' && plan?.state !== 'starting')) continue;
       this.setTaskPlan(id, { ...plan, state: plan.launch ? 'proposed' : 'failed', error: t().projectPlanInterrupted });
+    }
+    const briefs = this.db.prepare('SELECT conversation_id, data FROM project_brief_syntheses').all() as {
+      conversation_id: string;
+      data: string;
+    }[];
+    for (const row of briefs) {
+      const synth = parseJson<ProjectBriefSynthesis | undefined>(row.data, undefined);
+      if (synth?.state !== 'synthesizing') continue;
+      this.setBriefSynthesis(row.conversation_id, {
+        ...synth,
+        state: 'failed',
+        error: t().projectBriefInterrupted,
+        at: Date.now(),
+      });
     }
   }
 
@@ -3482,9 +3821,11 @@ export class Store {
   taskThreads(groupId: string): TaskThread[] {
     const rows = this.db
       .prepare(
-        `SELECT c.id, c.title, c.cwd, c.task_purpose, c.task_purpose_by, c.task_unshared,
-                EXISTS (SELECT 1 FROM task_openings o WHERE o.conversation_id = c.id) AS held
-         FROM conversations c WHERE c.group_id = ? ORDER BY c.created_at, c.id`,
+        `SELECT c.id, c.title, c.cwd, c.task_purpose, c.task_purpose_by, c.task_role, c.task_unshared,
+                o.conversation_id IS NOT NULL AS held, o.last_error AS opening_error
+         FROM conversations c
+         LEFT JOIN task_openings o ON o.conversation_id = c.id
+         WHERE c.group_id = ? ORDER BY c.created_at, c.id`,
       )
       .all(groupId) as {
       id: string;
@@ -3492,8 +3833,10 @@ export class Store {
       cwd: string;
       task_purpose: string | null;
       task_purpose_by: string | null;
+      task_role: string | null;
       task_unshared: number | null;
       held: number;
+      opening_error: string | null;
     }[];
     // Those working in the project's folder (docs/architecture.md, "Project folders"), which can share it.
     const root = (
@@ -3510,12 +3853,36 @@ export class Store {
       ...(r.task_purpose
         ? { purpose: r.task_purpose, purposeBy: r.task_purpose_by === 'agent' ? ('agent' as const) : ('user' as const) }
         : {}),
+      ...(parseTaskRole(r.task_role) ? { role: parseTaskRole(r.task_role) } : {}),
       ...(root && (this.cache.get(r.id)?.settings.cwd ?? r.cwd) === root
         ? { folder: true, ...(r.task_unshared === null ? {} : { unshared: r.task_unshared === 1 }) }
         : {}),
       ...(depends.get(r.id)?.length ? { dependsOn: depends.get(r.id) } : {}),
-      ...(r.held ? { held: true as const } : {}),
+      ...(r.held ? { held: true as const, ...(r.opening_error ? { openingError: r.opening_error } : {}) } : {}),
     }));
+  }
+
+  /** Sets or clears a conversation's special project role (`'discovery'` or `null`). */
+  setTaskRole(convId: string, role: TaskThreadRole | null): void {
+    this.db.prepare('UPDATE conversations SET task_role = ? WHERE id = ?').run(role, convId);
+    const cached = this.cache.get(convId);
+    if (cached) {
+      if (role) cached.taskRole = role;
+      else delete cached.taskRole;
+    }
+  }
+
+  /** Conversation ids currently acting as project requirements-clarification (`discovery`) threads. */
+  discoveryIds(): string[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT c.id FROM conversations c
+           JOIN conversation_groups g ON g.id = c.group_id
+           WHERE g.task_since IS NOT NULL AND c.task_role = 'discovery'`,
+        )
+        .all() as { id: string }[]
+    ).map((r) => r.id);
   }
 
   /** What each of a project's tasks depends on: tasks of `ids` (the project's, in its order), in that order. */
@@ -3796,7 +4163,9 @@ export class Store {
     this.db
       .prepare(
         `DELETE FROM task_messages WHERE seq IN (
-           SELECT seq FROM task_messages WHERE group_id = ? AND history_order IS NOT NULL
+           SELECT seq FROM task_messages
+           WHERE group_id = ? AND history_order IS NOT NULL
+             AND NOT (expect_reply = 1 AND reply_resolved_at IS NULL)
            ORDER BY history_order DESC LIMIT -1 OFFSET ?)`,
       )
       .run(groupId, TASK_LIMITS.messagesKept);
@@ -3810,7 +4179,42 @@ export class Store {
    */
   addTaskMessage(
     groupId: string,
-    m: Pick<TaskMessage, 'from' | 'fromPermission' | 'to' | 'toUser' | 'text' | 'handoff' | 'held'>,
+    m: Pick<
+      TaskMessage,
+      | 'from'
+      | 'fromPermission'
+      | 'fromUnattended'
+      | 'fromRefuseApprovals'
+      | 'to'
+      | 'toUser'
+      | 'text'
+      | 'handoff'
+      | 'expectReply'
+      | 'replyCycle'
+      | 'held'
+    >,
+    now = Date.now(),
+  ): TaskMessage {
+    return transaction(this.db, () => this.insertTaskMessageRow(groupId, m, now));
+  }
+
+  /** Inserts a single `task_messages` row inside the caller's active transaction (must not nest `transaction()`). */
+  private insertTaskMessageRow(
+    groupId: string,
+    m: Pick<
+      TaskMessage,
+      | 'from'
+      | 'fromPermission'
+      | 'fromUnattended'
+      | 'fromRefuseApprovals'
+      | 'to'
+      | 'toUser'
+      | 'text'
+      | 'handoff'
+      | 'expectReply'
+      | 'replyCycle'
+      | 'held'
+    >,
     now = Date.now(),
   ): TaskMessage {
     const id = randomUUID();
@@ -3822,33 +4226,43 @@ export class Store {
     const fromPermission: Permission | undefined = m.from
       ? (m.fromPermission ?? this.get(m.from.threadId)?.settings.permission ?? 'read-only')
       : undefined;
-    return transaction(this.db, () => {
-      this.db
-        .prepare(
-          `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, to_conversation_id, to_title, to_user, text, handoff, created_at, history_order, held)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          id,
-          groupId,
-          nul(m.from?.threadId),
-          nul(m.from?.title),
-          nul(m.from?.name),
-          nul(fromPermission),
-          nul(m.to?.threadId),
-          nul(m.to?.title),
-          m.toUser ? 1 : 0,
-          m.text,
-          handoffJson,
-          now,
-          // Held: out of the history (and its cap) until it goes out (`releaseTaskMessages()`), as requests until handled.
-          m.toUser || held ? null : this.nextTaskHistoryOrder(groupId),
-          hold,
-        );
-      const sent = messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
-      if (!m.toUser && !held) this.trimTaskHistory(groupId);
-      return sent;
-    });
+    const fromUnattended = m.from ? m.fromUnattended : undefined;
+    const fromRefuseApprovals = m.from && m.fromRefuseApprovals ? 1 : 0;
+    const expectReply = m.from && m.to && !m.toUser && m.expectReply && !m.replyCycle ? 1 : 0;
+    const replyCycle = m.from && m.to && !m.toUser && m.replyCycle ? 1 : 0;
+    this.db
+      .prepare(
+        `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, text, handoff, expect_reply, reply_cycle, reply_resolved_at, created_at, history_order, held)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        groupId,
+        nul(m.from?.threadId),
+        nul(m.from?.title),
+        nul(m.from?.name),
+        nul(fromPermission),
+        nul(fromUnattended),
+        fromRefuseApprovals,
+        nul(m.to?.threadId),
+        nul(m.to?.title),
+        m.toUser ? 1 : 0,
+        m.text,
+        handoffJson,
+        expectReply,
+        replyCycle,
+        now,
+        // Held: out of the history (and its cap) until it goes out (`releaseTaskMessages()`), as requests until handled.
+        m.toUser || held ? null : this.nextTaskHistoryOrder(groupId),
+        hold,
+      );
+    // Delivering a named-thread message from `from` to `to` answers any open `expect-reply` request `to` sent `from`.
+    if (!m.toUser && !held && m.from && m.to) {
+      this.markExpectRepliesResolved(groupId, m.to.threadId, m.from.threadId, now);
+    }
+    const sent = messageOfRow(this.db.prepare('SELECT * FROM task_messages WHERE id = ?').get(id) as unknown as TaskMessageRow);
+    if (!m.toUser && !held) this.trimTaskHistory(groupId);
+    return sent;
   }
 
   /**
@@ -3915,13 +4329,23 @@ export class Store {
   private sendOut(rows: readonly (TaskMessageRow & { created_at: number })[], now: number): string[] {
     const remove = this.db.prepare('DELETE FROM task_messages WHERE seq = ?');
     const insert = this.db.prepare(
-      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, to_conversation_id, to_title, to_user, text, handoff, created_at, history_order, held)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+      `INSERT INTO task_messages (id, group_id, from_conversation_id, from_title, from_name, from_permission, from_unattended, from_refuse_approvals, to_conversation_id, to_title, to_user, text, handoff, expect_reply, reply_cycle, reply_resolved_at, created_at, history_order, held)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const groups = new Set<string>();
     const named = new Set<string>();
     for (const r of rows) {
       const hold = r.from_conversation_id && this.sending.has(r.from_conversation_id) ? HELD_SENDING : null;
+      // Re-validate `expect_reply` against the live wait-for graph when releasing held messages (e.g. `HELD_REVIEW`
+      // approved in manual review mode) so releasing multiple held expectations can never create a live wait-for cycle.
+      let expectReply = r.expect_reply ?? 0;
+      let replyCycle = r.reply_cycle ?? 0;
+      if (hold === null && expectReply === 1 && r.reply_resolved_at === null && r.from_conversation_id && r.to_conversation_id) {
+        if (closesLoop(this.openReplyWaitGraph(r.group_id, true), r.from_conversation_id, r.to_conversation_id)) {
+          expectReply = 0;
+          replyCycle = 1;
+        }
+      }
       remove.run(r.seq);
       insert.run(
         r.id,
@@ -3930,20 +4354,122 @@ export class Store {
         r.from_title,
         r.from_name,
         r.from_permission,
+        r.from_unattended,
+        r.from_refuse_approvals ?? 0,
         r.to_conversation_id,
         r.to_title,
         r.text,
         r.handoff,
+        expectReply,
+        replyCycle,
+        r.reply_resolved_at ?? null,
         now,
         hold === null ? this.nextTaskHistoryOrder(r.group_id) : null,
         hold,
       );
       if (hold !== null) continue;
+      if (r.from_conversation_id && r.to_conversation_id) {
+        this.markExpectRepliesResolved(r.group_id, r.to_conversation_id, r.from_conversation_id, now);
+      }
       groups.add(r.group_id);
       if (r.to_conversation_id) named.add(r.to_conversation_id);
     }
     for (const groupId of groups) this.trimTaskHistory(groupId);
     return [...named];
+  }
+
+  /** Marks open `expect-reply` requests sent from `fromConvId` to `toConvId` as answered/resolved. */
+  private markExpectRepliesResolved(groupId: string, fromConvId: string, toConvId: string, now = Date.now()): void {
+    this.db
+      .prepare(
+        `UPDATE task_messages
+         SET reply_resolved_at = ?
+         WHERE group_id = ?
+           AND from_conversation_id = ?
+           AND to_conversation_id = ?
+           AND expect_reply = 1
+           AND reply_resolved_at IS NULL
+           AND held IS NULL`,
+      )
+      .run(now, groupId, fromConvId, toConvId);
+  }
+
+  /** Explicitly resolves open `expect-reply` requests from `fromConvId` to `toConvId` (e.g. `[PASS]` on repair). */
+  resolveExpectReplies(groupId: string, fromConvId: string, toConvId: string, now = Date.now()): void {
+    this.markExpectRepliesResolved(groupId, fromConvId, toConvId, now);
+  }
+
+  /** Resolves all open, already-released outgoing `expect-reply` requests from `convId` in `groupId` (when the user steps in). */
+  resolveExpectRepliesFrom(groupId: string, convId: string, now = Date.now()): void {
+    this.db
+      .prepare(
+        `UPDATE task_messages
+         SET reply_resolved_at = ?
+         WHERE group_id = ?
+           AND from_conversation_id = ?
+           AND expect_reply = 1
+           AND reply_resolved_at IS NULL
+           AND held IS NULL`,
+      )
+      .run(now, groupId, convId);
+  }
+
+  /** Whether a reply from `fromConvId` to `toConvId` is currently buffered in `HELD_SENDING` (e.g. parallel teammate). */
+  hasSendingReply(groupId: string, fromConvId: string, toConvId: string): boolean {
+    return Boolean(
+      this.db
+        .prepare(
+          `SELECT 1 FROM task_messages
+           WHERE group_id = ? AND from_conversation_id = ? AND to_conversation_id = ? AND to_user = 0 AND held = ${HELD_SENDING}
+           LIMIT 1`,
+        )
+        .get(groupId, fromConvId, toConvId),
+    );
+  }
+
+  /**
+   * Open `expect-reply` wait-for graph for `groupId`: maps each waiting sender thread id to the active project
+   * thread ids it awaits a reply from. `includeSending` also includes messages buffered in `HELD_SENDING` so
+   * multi-block replies in the same turn cannot introduce a wait-for cycle.
+   */
+  openReplyWaitGraph(groupId: string, includeSending = false): Map<string, string[]> {
+    const heldClause = includeSending ? `(m.held IS NULL OR m.held = ${HELD_SENDING})` : 'm.held IS NULL';
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT m.from_conversation_id AS sender, m.to_conversation_id AS target
+         FROM task_messages m
+         JOIN conversations f ON f.id = m.from_conversation_id AND f.group_id = m.group_id
+         JOIN conversations t ON t.id = m.to_conversation_id AND t.group_id = m.group_id
+         WHERE m.group_id = ?
+           AND m.to_user = 0
+           AND m.expect_reply = 1
+           AND m.reply_resolved_at IS NULL
+           AND m.seq > COALESCE(f.task_joined_seq, 0)
+           AND m.seq > COALESCE(t.task_joined_seq, 0)
+           AND ${heldClause}`,
+      )
+      .all(groupId) as { sender: string; target: string }[];
+    const graph = new Map<string, string[]>();
+    for (const r of rows) {
+      if (this.deleted.has(r.sender) || this.deleted.has(r.target) || r.sender === r.target) continue;
+      const list = graph.get(r.sender) ?? [];
+      list.push(r.target);
+      graph.set(r.sender, list);
+    }
+    return graph;
+  }
+
+  /** Reverse of `openReplyWaitGraph()`: maps each target thread id to the active project thread ids awaiting its reply. */
+  openReplyExpectationsFor(groupId: string): Map<string, string[]> {
+    const rev = new Map<string, string[]>();
+    for (const [sender, targets] of this.openReplyWaitGraph(groupId, false)) {
+      for (const target of targets) {
+        const list = rev.get(target) ?? [];
+        list.push(sender);
+        rev.set(target, list);
+      }
+    }
+    return rev;
   }
 
   /** How many messages a task holds for the user's review (`TaskMessage.held`). */
@@ -3955,16 +4481,34 @@ export class Store {
   }
 
   /**
-   * The first message of a lead-planned chat that waits for the tasks it depends on (`TaskThread.held`), kept until it
-   * is sent (`dropTaskOpening()`).
+   * The first message of a lead-planned (or user-deferred) chat that waits for the tasks it depends on (`TaskThread.held`),
+   * kept until it is sent or discarded (`dropTaskOpening()`).
    */
   holdTaskOpening(groupId: string, convId: string, message: string, suggested: boolean, lang?: Lang, now = Date.now()): void {
     this.db
       .prepare(
-        `INSERT INTO task_openings (conversation_id, group_id, message, suggested, lang, created_at) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(conversation_id) DO UPDATE SET message = excluded.message, suggested = excluded.suggested, lang = excluded.lang`,
+        `INSERT INTO task_openings (conversation_id, group_id, message, suggested, lang, created_at, last_error, failed_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)
+         ON CONFLICT(conversation_id) DO UPDATE SET
+           message = excluded.message,
+           suggested = excluded.suggested,
+           lang = excluded.lang,
+           last_error = NULL,
+           failed_at = NULL`,
       )
       .run(convId, groupId, message, suggested ? 1 : 0, nul(lang), now);
+  }
+
+  /** Records why delivering a held opening failed, so the board and For me to handle surface it for retry. */
+  recordTaskOpeningError(convId: string, error: string, now = Date.now()): void {
+    this.db
+      .prepare('UPDATE task_openings SET last_error = ?, failed_at = ? WHERE conversation_id = ?')
+      .run(error.slice(0, 500), now, convId);
+  }
+
+  /** Clears a previous delivery error before retrying a held opening. */
+  clearTaskOpeningError(convId: string): void {
+    this.db.prepare('UPDATE task_openings SET last_error = NULL, failed_at = NULL WHERE conversation_id = ?').run(convId);
   }
 
   /** The projects with a chat whose first message waits (`holdTaskOpening()`). */
@@ -3973,15 +4517,51 @@ export class Store {
   }
 
   /**
+   * Durably taints any pending `task_openings` rows in `groupId` that depend on `depConvId` with
+   * unattended provenance, preserving the earliest `unattended_source` and OR-ing `refuse_approvals`.
+   */
+  taintTaskOpeningsDependingOn(groupId: string, depConvId: string, taint: { unattended: string; refuseApprovals?: boolean }): void {
+    this.db
+      .prepare(
+        `UPDATE task_openings
+            SET unattended_source = COALESCE(unattended_source, ?),
+                refuse_approvals = MAX(refuse_approvals, ?)
+          WHERE group_id = ?
+            AND conversation_id IN (
+              SELECT conversation_id FROM task_dependencies WHERE group_id = ? AND depends_on = ?
+            )`,
+      )
+      .run(taint.unattended, taint.refuseApprovals ? 1 : 0, groupId, groupId, depConvId);
+  }
+
+  /**
    * The first messages a project's chats wait with, the oldest first (`holdTaskOpening()`), each with the language it
    * was planned in (`lang`, when known), which its sending speaks whatever started it.
    */
-  taskOpenings(groupId: string): { convId: string; message: string; suggested: boolean; lang?: Lang }[] {
+  taskOpenings(groupId: string): {
+    convId: string;
+    message: string;
+    suggested: boolean;
+    lang?: Lang;
+    lastError?: string;
+    failedAt?: number;
+    unattended?: string;
+    refuseApprovals?: boolean;
+  }[] {
     const rows = this.db
       .prepare(
-        'SELECT conversation_id, message, suggested, lang FROM task_openings WHERE group_id = ? ORDER BY created_at, conversation_id',
+        'SELECT conversation_id, message, suggested, lang, last_error, failed_at, unattended_source, refuse_approvals FROM task_openings WHERE group_id = ? ORDER BY created_at, conversation_id',
       )
-      .all(groupId) as { conversation_id: string; message: string; suggested: number; lang: string | null }[];
+      .all(groupId) as {
+      conversation_id: string;
+      message: string;
+      suggested: number;
+      lang: string | null;
+      last_error: string | null;
+      failed_at: number | null;
+      unattended_source: string | null;
+      refuse_approvals: number;
+    }[];
     return rows
       .filter((r) => !this.deleted.has(r.conversation_id))
       .map((r) => ({
@@ -3989,7 +4569,57 @@ export class Store {
         message: r.message,
         suggested: r.suggested === 1,
         ...(r.lang === 'en' || r.lang === 'zh-TW' ? { lang: r.lang } : {}),
+        ...(r.last_error ? { lastError: r.last_error } : {}),
+        ...(r.failed_at !== null ? { failedAt: r.failed_at } : {}),
+        ...(r.unattended_source ? { unattended: r.unattended_source } : {}),
+        ...(r.refuse_approvals ? { refuseApprovals: true } : {}),
       }));
+  }
+
+  /** A single chat's pending held opening, if any. */
+  taskOpening(convId: string):
+    | {
+        groupId: string;
+        convId: string;
+        message: string;
+        suggested: boolean;
+        lang?: Lang;
+        lastError?: string;
+        failedAt?: number;
+        unattended?: string;
+        refuseApprovals?: boolean;
+      }
+    | undefined {
+    if (this.deleted.has(convId)) return undefined;
+    const r = this.db
+      .prepare(
+        'SELECT group_id, conversation_id, message, suggested, lang, last_error, failed_at, unattended_source, refuse_approvals FROM task_openings WHERE conversation_id = ?',
+      )
+      .get(convId) as
+      | {
+          group_id: string;
+          conversation_id: string;
+          message: string;
+          suggested: number;
+          lang: string | null;
+          last_error: string | null;
+          failed_at: number | null;
+          unattended_source: string | null;
+          refuse_approvals: number;
+        }
+      | undefined;
+    if (!r) return undefined;
+    return {
+      groupId: r.group_id,
+      convId: r.conversation_id,
+      message: r.message,
+      suggested: r.suggested === 1,
+      ...(r.lang === 'en' || r.lang === 'zh-TW' ? { lang: r.lang } : {}),
+      ...(r.last_error ? { lastError: r.last_error } : {}),
+      ...(r.failed_at !== null ? { failedAt: r.failed_at } : {}),
+      ...(r.unattended_source ? { unattended: r.unattended_source } : {}),
+      ...(r.refuse_approvals ? { refuseApprovals: true } : {}),
+    };
   }
 
   /** The first message a chat waited with is sent (or the chat is gone): it waits no more. Whether it waited. */
@@ -4094,19 +4724,33 @@ export class Store {
         senderPermissions: Permission[];
         newerAgentPermissions: Permission[];
         lowestSenderPermission?: Permission;
+        unattended?: string;
+        refuseApprovals: boolean;
+        replyCycle: boolean;
+        newerAgentReplyCycle: boolean;
       }
     | undefined {
     // The newest unread named user send authorizes one uncapped wake for messages at or before its seq.
     // Its receipt is saved in the same transaction as Relay's opening message, even if the subsequent CLI run fails.
     const rows = this.db
       .prepare(
-        `SELECT m.id, m.seq, m.from_conversation_id AS fromId, m.from_permission AS fromPerm
+        `SELECT m.id, m.seq, m.from_conversation_id AS fromId, m.from_permission AS fromPerm,
+                m.from_unattended AS fromUnattended, m.from_refuse_approvals AS fromRefuseApprovals,
+                m.reply_cycle AS replyCycle
        FROM task_messages m
        JOIN conversations c ON c.id = ? AND m.group_id = c.group_id
        WHERE m.to_conversation_id = c.id AND m.held IS NULL AND m.seq > COALESCE(c.task_read_seq, 0)
        ORDER BY (m.from_conversation_id IS NULL) DESC, m.seq DESC`,
       )
-      .all(convId) as { id: string; seq: number; fromId: string | null; fromPerm: string | null }[];
+      .all(convId) as {
+      id: string;
+      seq: number;
+      fromId: string | null;
+      fromPerm: string | null;
+      fromUnattended: string | null;
+      fromRefuseApprovals: number;
+      replyCycle: number;
+    }[];
     if (!rows.length) return undefined;
     const userRow = rows.find((r) => r.fromId === null);
     const req = userRow ? { scope: 'project-wake', id: userRow.id, digest: userRow.id } : undefined;
@@ -4114,19 +4758,41 @@ export class Store {
     const senderPermissions: Permission[] = [];
     const newerAgentPermissions: Permission[] = [];
     let lowestSenderPermission: Permission | undefined;
+    let unattended: string | undefined;
+    let refuseApprovals = false;
+    let replyCycle = false;
+    let newerAgentReplyCycle = false;
     for (const r of rows) {
       if (r.fromId === null) continue;
       // Fail-closed: pre-migration rows (`from_permission IS NULL`) or unknown values are treated as `read-only`.
       const perm: Permission = isPermission(r.fromPerm) ? r.fromPerm : 'read-only';
       senderPermissions.push(perm);
-      if (request && userRow && r.seq > userRow.seq) newerAgentPermissions.push(perm);
+      const newerThanUser = Boolean(request && userRow && r.seq > userRow.seq);
+      if (newerThanUser) newerAgentPermissions.push(perm);
+      if (r.replyCycle) {
+        replyCycle = true;
+        if (newerThanUser) newerAgentReplyCycle = true;
+      }
       if (lowestSenderPermission === undefined || permissionAbove(lowestSenderPermission, perm)) lowestSenderPermission = perm;
+      // Propagate unattended provenance for agent-originated wakes, and for any unread agent message sent AFTER
+      // the newest unreceipted user board message so unattended runs cannot escape via cross-thread wakes.
+      if (!request || newerThanUser) {
+        if (r.fromUnattended && !unattended) unattended = r.fromUnattended;
+        if (r.fromRefuseApprovals) {
+          refuseApprovals = true;
+          if (!unattended) unattended = r.fromId;
+        }
+      }
     }
     return {
       ...(request ? { request } : {}),
       senderPermissions,
       newerAgentPermissions,
       ...(lowestSenderPermission ? { lowestSenderPermission } : {}),
+      ...(unattended ? { unattended } : {}),
+      refuseApprovals,
+      replyCycle,
+      newerAgentReplyCycle,
     };
   }
 
@@ -4180,6 +4846,7 @@ export class Store {
       ...(adjustmentPlan ? { adjustmentPlan } : {}),
       ...(group.task_root ? { root: group.task_root } : {}),
       ...(parsePermissionLevel(group.task_permission) ? { permission: parsePermissionLevel(group.task_permission) } : {}),
+      ...(group.task_lead_review ? { leadReview: true } : {}),
       ...(parseTaskReview(group.task_review) === 'manual' ? { review: 'manual' as const } : {}),
       ...(parseProjectStart(group.task_start) ? { start: parseProjectStart(group.task_start) } : {}),
       ...(parseBudget(group.task_budget) ? { budget: parseBudget(group.task_budget) } : {}),
@@ -4190,7 +4857,15 @@ export class Store {
   // Cumulative budget usage queries ---------------------------------------------------------
 
   private usageRowToBudgetUsage(
-    row: { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined,
+    row:
+      | {
+          cost_usd: number | null;
+          total_tokens: number | null;
+          reported: number | null;
+          unreported: number | null;
+          unmetered?: number | null;
+        }
+      | undefined,
   ): BudgetUsage {
     if (!row) return emptyBudgetUsage();
     return {
@@ -4198,34 +4873,54 @@ export class Store {
       totalTokens: Math.max(0, Math.floor(Number(row.total_tokens ?? 0))),
       costReportedReplies: Math.max(0, Math.floor(Number(row.reported ?? 0))),
       costUnreportedReplies: Math.max(0, Math.floor(Number(row.unreported ?? 0))),
+      unmeteredReplies: Math.max(0, Math.floor(Number(row.unmetered ?? 0))),
     };
   }
 
-  /** Cumulative recorded agent usage for one conversation (flushes any dirty message writes first). */
+  /**
+   * Cumulative recorded agent usage for one conversation, including messages in `newChat`
+   * conversations spawned by its own schedule (`schedules.made_id`) without double counting
+   * in-chat scheduled messages.
+   */
   conversationUsage(convId: string): BudgetUsage {
-    this.flush(convId);
+    if (this.dirty.size) this.flushAll();
     const row = this.db
       .prepare(
         `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
                 COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
                 SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported
+                SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+                SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
          FROM (
-           SELECT cost_usd, input_tokens, output_tokens
+           SELECT cost_usd, input_tokens, output_tokens, status
            FROM messages
-           WHERE conversation_id = ? AND author_kind = 'agent'
+           WHERE author_kind = 'agent'
+             AND (
+               conversation_id = ?
+               OR schedule_id IN (SELECT made_id FROM schedules WHERE conversation_id = ? AND made_id IS NOT NULL)
+             )
            UNION ALL
-           SELECT cost_usd, input_tokens, output_tokens
+           SELECT cost_usd, input_tokens, output_tokens, status
            FROM side_follow_up_messages
            WHERE conversation_id = ? AND role = 'agent'
          )`,
       )
-      .get(convId, convId) as
-      { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
+      .get(convId, convId, convId) as
+      | {
+          cost_usd: number | null;
+          total_tokens: number | null;
+          reported: number | null;
+          unreported: number | null;
+          unmetered: number | null;
+        }
+      | undefined;
     return this.usageRowToBudgetUsage(row);
   }
 
-  /** Cumulative recorded agent usage across all threads in a project (`groupId`). */
+  /**
+   * Cumulative recorded agent usage across all threads in a project (`groupId`), including
+   * `newChat` conversations spawned by schedules owned by threads in that project.
+   */
   projectUsage(groupId: string): BudgetUsage {
     if (this.dirty.size) this.flushAll();
     const row = this.db
@@ -4233,21 +4928,38 @@ export class Store {
         `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
                 COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
                 SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported
+                SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+                SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
          FROM (
-           SELECT m.cost_usd, m.input_tokens, m.output_tokens
+           SELECT m.cost_usd, m.input_tokens, m.output_tokens, m.status
            FROM messages m
            JOIN conversations c ON c.id = m.conversation_id
-           WHERE c.group_id = ? AND m.author_kind = 'agent'
+           WHERE m.author_kind = 'agent'
+             AND (
+               c.group_id = ?
+               OR m.schedule_id IN (
+                 SELECT s.made_id
+                 FROM schedules s
+                 JOIN conversations sc ON sc.id = s.conversation_id
+                 WHERE sc.group_id = ? AND s.made_id IS NOT NULL
+               )
+             )
            UNION ALL
-           SELECT s.cost_usd, s.input_tokens, s.output_tokens
+           SELECT s.cost_usd, s.input_tokens, s.output_tokens, s.status
            FROM side_follow_up_messages s
            JOIN conversations c ON c.id = s.conversation_id
            WHERE c.group_id = ? AND s.role = 'agent'
          )`,
       )
-      .get(groupId, groupId) as
-      { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
+      .get(groupId, groupId, groupId) as
+      | {
+          cost_usd: number | null;
+          total_tokens: number | null;
+          reported: number | null;
+          unreported: number | null;
+          unmetered: number | null;
+        }
+      | undefined;
     return this.usageRowToBudgetUsage(row);
   }
 
@@ -4259,12 +4971,71 @@ export class Store {
         `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
                 COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
                 SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
-                SUM(CASE WHEN cost_usd IS NULL THEN 1 ELSE 0 END) AS unreported
+                SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+                SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
          FROM messages
          WHERE schedule_id = ? AND author_kind = 'agent'`,
       )
       .get(scheduleId) as
-      { cost_usd: number | null; total_tokens: number | null; reported: number | null; unreported: number | null } | undefined;
+      | {
+          cost_usd: number | null;
+          total_tokens: number | null;
+          reported: number | null;
+          unreported: number | null;
+          unmetered: number | null;
+        }
+      | undefined;
+    return this.usageRowToBudgetUsage(row);
+  }
+
+  /**
+   * Rolling-window recorded usage for the autonomous safety net (`AUTONOMOUS_BUDGET_WINDOW_MS`, 24h):
+   * - When `scheduleId` is provided: counts only agent replies produced by that automation (`schedule_id = ?`)
+   *   since `sinceMs`, so long-running daily health briefs never freeze from lifetime accumulation.
+   * - Otherwise (non-scheduled autonomous runs: project wakes, auto-explore, auto-fix, job wakes): counts only
+   *   autonomous agent replies (`autonomous = 1`) in `convId` since `sinceMs`, excluding human interactive spend.
+   */
+  autonomousUsage(convId: string, sinceMs: number, scheduleId?: string): BudgetUsage {
+    if (this.dirty.size) this.flushAll();
+    const row = scheduleId
+      ? (this.db
+          .prepare(
+            `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
+                    COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
+                    SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
+                    SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+                    SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
+             FROM messages
+             WHERE schedule_id = ? AND author_kind = 'agent' AND created_at >= ?`,
+          )
+          .get(scheduleId, sinceMs) as
+          | {
+              cost_usd: number | null;
+              total_tokens: number | null;
+              reported: number | null;
+              unreported: number | null;
+              unmetered: number | null;
+            }
+          | undefined)
+      : (this.db
+          .prepare(
+            `SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,
+                    COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total_tokens,
+                    SUM(CASE WHEN cost_usd IS NOT NULL THEN 1 ELSE 0 END) AS reported,
+                    SUM(CASE WHEN cost_usd IS NULL AND status != 'streaming' THEN 1 ELSE 0 END) AS unreported,
+                    SUM(CASE WHEN status != 'streaming' AND COALESCE(cost_usd, 0) <= 0 AND (COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) <= 0 THEN 1 ELSE 0 END) AS unmetered
+             FROM messages
+             WHERE conversation_id = ? AND author_kind = 'agent' AND autonomous = 1 AND created_at >= ?`,
+          )
+          .get(convId, sinceMs) as
+          | {
+              cost_usd: number | null;
+              total_tokens: number | null;
+              reported: number | null;
+              unreported: number | null;
+              unmetered: number | null;
+            }
+          | undefined);
     return this.usageRowToBudgetUsage(row);
   }
 
@@ -4628,47 +5399,54 @@ export class Store {
   notifications(): InboxItem[] {
     const rows = this.db
       .prepare(
-        `SELECT n.id, n.conversation_id, n.group_id, COALESCE(c.title, g.name) AS title, n.kind, n.agent, n.text, n.created_at, n.read_at
+        `SELECT n.id, n.conversation_id, n.group_id, COALESCE(c.title, g.name) AS title,
+                cg.name AS project_name, n.kind, n.agent, n.text, n.created_at, n.read_at
          FROM notifications n
          LEFT JOIN conversations c ON c.id = n.conversation_id
          LEFT JOIN conversation_groups g ON g.id = n.group_id
+         LEFT JOIN conversation_groups cg ON cg.id = c.group_id AND cg.task_since IS NOT NULL
          WHERE c.id IS NOT NULL OR (g.id IS NOT NULL AND g.task_since IS NOT NULL)
          ORDER BY n.created_at DESC, n.rowid DESC`,
       )
-      .all() as unknown as NotificationRow[];
+      .all() as unknown as (NotificationRow & { project_name: string | null })[];
     return rows
       .filter((r) => (ALERT_KINDS as readonly string[]).includes(r.kind))
-      .map((r) => ({
-        id: r.id,
-        ...(r.conversation_id !== null ? { conversationId: r.conversation_id } : {}),
-        ...(r.group_id !== null ? { groupId: r.group_id } : {}),
-        title: r.conversation_id !== null ? (this.cache.get(r.conversation_id)?.title ?? r.title) : r.title,
-        kind: r.kind as AlertKind,
-        ...(r.agent ? { agent: r.agent } : {}),
-        ...(r.text ? { text: r.text } : {}),
-        createdAt: r.created_at,
-        read: r.read_at !== null,
-      }));
+      .map((r) => {
+        const convTitle = r.conversation_id !== null ? (this.cache.get(r.conversation_id)?.title ?? r.title) : r.title;
+        const title = (r.kind === 'brief' || r.kind === 'briefError') && r.project_name ? r.project_name : convTitle;
+        return {
+          id: r.id,
+          ...(r.conversation_id !== null ? { conversationId: r.conversation_id } : {}),
+          ...(r.group_id !== null ? { groupId: r.group_id } : {}),
+          title,
+          kind: r.kind as AlertKind,
+          ...(r.agent ? { agent: r.agent } : {}),
+          ...(r.text ? { text: r.text } : {}),
+          createdAt: r.created_at,
+          read: r.read_at !== null,
+        };
+      });
   }
 
   /** How many are unread, in which conversations and projects, and the newest one's id. */
   notificationSummary(): InboxSummary {
+    const kindPlaceholders = ALERT_KINDS.map(() => '?').join(', ');
     const unreadConv = this.db
       .prepare(
         `SELECT n.conversation_id, COUNT(*) AS n
          FROM notifications n JOIN conversations c ON c.id = n.conversation_id
-         WHERE n.read_at IS NULL
+         WHERE n.read_at IS NULL AND n.kind IN (${kindPlaceholders})
          GROUP BY n.conversation_id ORDER BY MAX(n.created_at) DESC`,
       )
-      .all() as { conversation_id: string; n: number }[];
+      .all(...ALERT_KINDS) as { conversation_id: string; n: number }[];
     const unreadProj = this.db
       .prepare(
         `SELECT n.group_id, COUNT(*) AS n
          FROM notifications n JOIN conversation_groups g ON g.id = n.group_id
-         WHERE n.read_at IS NULL AND g.task_since IS NOT NULL
+         WHERE n.read_at IS NULL AND n.kind IN (${kindPlaceholders}) AND g.task_since IS NOT NULL
          GROUP BY n.group_id ORDER BY MAX(n.created_at) DESC`,
       )
-      .all() as { group_id: string; n: number }[];
+      .all(...ALERT_KINDS) as { group_id: string; n: number }[];
     const adjustments = this.db
       .prepare(
         `SELECT n.id, n.group_id, g.name AS title, n.text
@@ -4677,27 +5455,55 @@ export class Store {
          ORDER BY n.created_at DESC, n.rowid DESC`,
       )
       .all() as { id: string; group_id: string; title: string; text: string | null }[];
+    const briefs = this.db
+      .prepare(
+        `SELECT n.id, n.conversation_id, c.group_id, COALESCE(g.name, c.title) AS title, n.kind, n.text
+         FROM notifications n
+         JOIN conversations c ON c.id = n.conversation_id
+         JOIN conversation_groups g ON g.id = c.group_id
+         WHERE n.read_at IS NULL AND n.kind IN ('brief', 'briefError') AND g.task_since IS NOT NULL
+         ORDER BY n.created_at DESC, n.rowid DESC`,
+      )
+      .all() as {
+      id: string;
+      conversation_id: string;
+      group_id: string;
+      title: string;
+      kind: 'brief' | 'briefError';
+      text: string | null;
+    }[];
     const newest = this.db
       .prepare(
         `SELECT n.id FROM notifications n
          LEFT JOIN conversations c ON c.id = n.conversation_id
          LEFT JOIN conversation_groups g ON g.id = n.group_id
-         WHERE c.id IS NOT NULL OR (g.id IS NOT NULL AND g.task_since IS NOT NULL)
+         WHERE n.kind IN (${kindPlaceholders}) AND (c.id IS NOT NULL OR (g.id IS NOT NULL AND g.task_since IS NOT NULL))
          ORDER BY n.created_at DESC, n.rowid DESC LIMIT 1`,
       )
-      .get() as { id: string } | undefined;
+      .get(...ALERT_KINDS) as { id: string } | undefined;
     const projectAdjustments: InboxProjectAdjustment[] = adjustments.map((a) => ({
       id: a.id,
       groupId: a.group_id,
       title: a.title,
       ...(a.text ? { text: a.text } : {}),
     }));
+    const projectBriefs: InboxProjectBrief[] = briefs.map((b) => ({
+      id: b.id,
+      conversationId: b.conversation_id,
+      groupId: b.group_id,
+      title: b.title,
+      kind: b.kind,
+      ...(b.text ? { text: b.text } : {}),
+    }));
+    const briefSynthesizing = this.activeBriefSyntheses();
     return {
       unread: unreadConv.reduce((sum, r) => sum + r.n, 0) + unreadProj.reduce((sum, r) => sum + r.n, 0),
       unreadIn: unreadConv.map((r) => r.conversation_id),
       ...(unreadProj.length ? { unreadProjects: unreadProj.map((r) => r.group_id) } : {}),
       ...(newest ? { newest: newest.id } : {}),
       ...(projectAdjustments.length ? { projectAdjustments } : {}),
+      ...(projectBriefs.length ? { projectBriefs } : {}),
+      ...(briefSynthesizing.length ? { briefSynthesizing } : {}),
     };
   }
 
@@ -4719,6 +5525,15 @@ export class Store {
       const mark = this.db.prepare('UPDATE notifications SET read_at = ? WHERE read_at IS NULL AND id = ?');
       return which.ids.reduce((n, id) => n + Number(mark.run(now, id).changes), 0);
     });
+  }
+
+  /** Marks only background project brief synthesis notifications (`brief`, `briefError`) for `convId` read. */
+  readBriefNotifications(convId: string, now = Date.now()): number {
+    return Number(
+      this.db
+        .prepare("UPDATE notifications SET read_at = ? WHERE read_at IS NULL AND conversation_id = ? AND kind IN ('brief', 'briefError')")
+        .run(now, convId).changes,
+    );
   }
 
   /** Removes every notification. */

@@ -27,14 +27,18 @@ describe('the portable GitHub CLI', () => {
       ['win32', 'arm64', 'windows_arm64.zip'],
       ['win32', 'ia32', 'windows_386.zip'],
     ] as const;
+    const sums = new Set<string>();
     for (const [platform, arch, asset] of targets) {
-      expect(githubCliBuild(platform, arch)).toEqual({
-        url: 'https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_' + asset,
+      const build = githubCliBuild(platform, arch);
+      expect(build).toEqual({
+        url: 'https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_' + asset,
         sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
         exe: platform === 'win32' ? 'bin/gh.exe' : 'bin/gh',
         stripDirectory: platform !== 'win32',
       });
+      sums.add(build!.sha256);
     }
+    expect(sums.size).toBe(targets.length);
     const tool = (name: string) => '/system/' + name;
     expect(canInstallGithubCli('win32', 'arm64', tool)).toBe(true);
     expect(canInstallGithubCli('linux', 'ppc64', tool)).toBe(false);
@@ -67,6 +71,10 @@ describe('the portable GitHub CLI', () => {
       LANG: 'C',
       PATH: system,
       PATHEXT: '.EXE',
+      DO_NOT_TRACK: '1',
+      OTEL_SDK_DISABLED: 'true',
+      POWERSHELL_TELEMETRY_OPTOUT: '1',
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1',
     });
   });
 

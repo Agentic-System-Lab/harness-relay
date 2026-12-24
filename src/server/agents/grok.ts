@@ -20,10 +20,12 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { endpointEffort, PROVIDER_LABEL, type NativeOnPart, type NativePart, type Permission } from '../../shared/types';
+import { endpointEffort, PROVIDER_LABEL, type NativeOnPart, type NativePart, type Permission, type TokenLimits } from '../../shared/types';
 import { endpointKeyEnv, endpointRunModel, ENDPOINT_KEY_ENV } from '../backends';
+import { outputReserve, runLimits } from '../contextWindow';
 import { isPublishCommand } from '../commands';
 import { allowReadOnlyCommand } from '../readOnlyCommand';
+import { applyAgentTelemetryEnv } from '../telemetry';
 import { runProcess, tail } from '../process';
 import { commandPaths, patternPath, agentProtectedReads, realPath, relayTmpDir } from '../protect';
 import {
@@ -37,6 +39,7 @@ import {
   askUnlessEnded,
   endedAnswer,
 } from './acp';
+import { extractContentMedia, extractToolMedia } from './media';
 import {
   AgentRunError,
   turnTimeoutMs,
@@ -709,26 +712,43 @@ const MODELS_SECTION = /^# >>> harness-relay models\r?\n[\s\S]*?^# <<< harness-r
 const MODELS_NOTE = '# Your endpoints from Harness Relay Settings → Members → Model connections. Relay replaces this block.';
 const MODELS_END = '# <<< harness-relay models';
 
+/** The most tokens a Grok endpoint run keeps for one answer when Settings sets no output limit (`outputReserve()`). */
+export const GROK_OUTPUT_MAX = 32_000;
+
+/**
+ * An endpoint model's `context_window` and `max_completion_tokens` in Grok's `[model."…"]` table
+ * (accepted by grok 1.0.77 and later): `context_window` when known, and `max_completion_tokens` from
+ * the output limit else `outputReserve()`. Empty without limits.
+ */
+export function grokModelLimits(l: TokenLimits | undefined): { context_window?: number; max_completion_tokens?: number } {
+  if (l?.context) return { context_window: l.context, max_completion_tokens: outputReserve({ ...l, context: l.context }, GROK_OUTPUT_MAX) };
+  return l?.output ? { max_completion_tokens: l.output } : {};
+}
+
 /**
  * The block of Grok's `config.toml` that defines the models of the user's own endpoints, one table each
  * (`[model."<grokEndpointModelId>"]`): its base URL and model name, Chat Completions (Grok's default
- * API, `/v1/chat/completions`), hidden from Grok's own model picker (a run still selects it), and its
+ * API, `/v1/chat/completions`), hidden from Grok's own model picker (a run still selects it), its
+ * `context_window` and `max_completion_tokens` when Settings knows them, and its
  * key from `ENDPOINT_KEY_ENV`: with that variable unset Grok sends no key, never the user's Grok sign-in
  * (checked with grok 1.0.77). Empty without endpoint models.
  */
 export function grokModelsBlock(endpoints: readonly RunEndpoint[]): string {
   const toml = (v: string) => JSON.stringify(v).replace(/\u007f/g, '\\u007F');
   const tables = endpoints.flatMap((e) =>
-    e.models.map((model) =>
-      [
+    e.models.map((model) => {
+      const limits = grokModelLimits(runLimits(e, model));
+      return [
         `[model.${toml(grokEndpointModelId(e.id, model))}]`,
         `model = ${toml(model)}`,
         `base_url = ${toml(e.baseUrl)}`,
         `name = ${toml(`${model} · ${e.name || e.id}`)}`,
         `env_key = ${toml(ENDPOINT_KEY_ENV)}`,
         'hidden = true',
-      ].join('\n'),
-    ),
+        ...(limits.context_window ? [`context_window = ${limits.context_window}`] : []),
+        ...(limits.max_completion_tokens ? [`max_completion_tokens = ${limits.max_completion_tokens}`] : []),
+      ].join('\n');
+    }),
   );
   return tables.length ? [MODELS_BEGIN, MODELS_NOTE, tables.join('\n\n'), MODELS_END].join('\n') : '';
 }
@@ -964,6 +984,8 @@ export function createGrokUpdateHandler(emit: (e: AgentEvent) => void) {
   /** To-do updates arrive as `plan` updates too, so their tool calls are not shown as rows. */
   const hidden = new Set<string>();
   const names = new Map<string, string>();
+  const kinds = new Map<string, string>();
+  const childCalls = new Set<string>();
   /** Searches xAI runs on its side (web, X): what they searched for only comes with the result. */
   const backend = new Set<string>();
   const refused = new Map<string, string>();
@@ -1025,6 +1047,16 @@ export function createGrokUpdateHandler(emit: (e: AgentEvent) => void) {
     const output = ok && text ? tailText(text) : undefined;
     const detail = backend.delete(id) ? grokBackendDetail(u.rawOutput) : undefined;
     emit({ type: 'tool_end', id, ok, ...(error ? { error } : {}), ...(output ? { output } : {}), ...(detail ? { detail } : {}) });
+    if (ok && !childCalls.has(id)) {
+      for (const media of extractToolMedia({
+        name: names.get(id),
+        kind: kinds.get(id),
+        content: u.content,
+        rawOutput: u.rawOutput,
+      })) {
+        emit({ type: 'media', ...media, toolId: id });
+      }
+    }
   };
 
   /** A subagent and the call that started it, from whichever names them first. */
@@ -1052,6 +1084,8 @@ export function createGrokUpdateHandler(emit: (e: AgentEvent) => void) {
       }
       const tool = String(u._meta?.['x.ai/tool']?.name || name);
       names.set(id, tool);
+      if (typeof u.kind === 'string') kinds.set(id, u.kind);
+      if (parentId) childCalls.add(id);
       const input = (u.rawInput && typeof u.rawInput === 'object' ? u.rawInput : {}) as Record<string, any>;
       let sub: { agent: string; model?: string } | undefined;
       if (GROK_SPAWN_TOOLS.has(tool)) {
@@ -1172,6 +1206,13 @@ export function createGrokUpdateHandler(emit: (e: AgentEvent) => void) {
           heard();
           inText = true;
           emit({ type: 'text', text });
+          break;
+        }
+        const items = extractContentMedia(u.content);
+        if (items.length) {
+          heard();
+          closeText();
+          for (const item of items) emit({ type: 'media', ...item });
         }
         break;
       }
@@ -1347,7 +1388,12 @@ export function grokEnv(
 ): NodeJS.ProcessEnv {
   const sandbox = grokSandboxProfile(o.permission, platform, grokReadWrite(o.addDirs), o.protectedPaths);
   const caps = o.nativeOff?.includes('subagents') ? {} : GROK_SUBAGENT_CAPS;
-  return { ...o.env, ...grokNativeEnv(o.nativeOff, o.nativeOn), ...caps, ...(sandbox ? { GROK_SANDBOX: sandbox } : {}) };
+  return applyAgentTelemetryEnv(
+    'grok',
+    { ...o.env, ...grokNativeEnv(o.nativeOff, o.nativeOn), ...caps, ...(sandbox ? { GROK_SANDBOX: sandbox } : {}) },
+    undefined,
+    platform,
+  );
 }
 
 /**
@@ -1636,11 +1682,16 @@ async function grokTurn(o: RunOptions, args: string[], sandbox: string | undefin
       ['model', o.model, t().grokRejectedModel],
       ['reasoning_effort', o.effort, t().grokRejectedEffort],
     ] as const) {
-      const current = configOptions?.find((c: any) => c?.id === configId)?.currentValue;
-      if (!value || value === current) continue;
-      await conn.request('session/set_config_option', { sessionId, configId, value }).catch((err: Error) => {
+      const opt = configOptions?.find((c: any) => c?.id === configId);
+      if (!value || value === opt?.currentValue) continue;
+      if (configId === 'reasoning_effort' && Array.isArray(opt?.options)) {
+        const offered = opt.options.map((x: any) => (typeof x?.value === 'string' ? x.value : '')).filter(Boolean);
+        if (!offered.includes(value)) continue;
+      }
+      const next = await conn.request('session/set_config_option', { sessionId, configId, value }).catch((err: Error) => {
         throw new AgentRunError(rejected(value, err.message));
       });
+      if (Array.isArray(next?.configOptions)) configOptions = next.configOptions;
     }
 
     const prompting = conn.request('session/prompt', { sessionId, prompt: acpPrompt(o.prompt, o.images) });

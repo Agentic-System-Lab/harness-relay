@@ -345,7 +345,7 @@ describe('search modal quick-switch thread sections', () => {
     expect(searchThreadBucket(conv({}), 0)).toBeUndefined();
   });
 
-  it('groups conversations into Needs your reply, New replies and In progress, omitting empty sections and sorting each', () => {
+  it('groups conversations into In progress, Needs your reply and New replies, omitting empty sections and sorting each', () => {
     const list = [
       conv({ id: 'idle', updatedAt: 900, lastStatus: 'done' }),
       conv({ id: 'run-old', updatedAt: 100, running: true }),
@@ -362,13 +362,28 @@ describe('search modal quick-switch thread sections', () => {
     ];
     const sections = searchThreadSections(list, { idle: 900, 'unread-err-old': 50, 'unread-new': 50 });
     expect(sections.map((s) => [s.key, s.items.map((i) => `${i.conv.id}:${i.status}`)])).toEqual([
+      ['running', ['run-tie-a:running', 'run-tie-b:running', 'run-old:running']],
       [
         'needsReply',
         ['waiting-new:waiting', 'waiting-old:waiting', 'confirm:confirm', 'answer:answer', 'blocked:blocked', 'handback:handback'],
       ],
       ['unread', ['unread-new:unread', 'unread-err-old:error']],
-      ['running', ['run-tie-a:running', 'run-tie-b:running', 'run-old:running']],
     ]);
+    // Running always precedes Needs your reply and New replies regardless of which subset is present.
+    expect(searchThreadSections([conv({ id: 'a', asking: true }), conv({ id: 'r', running: true })], {}).map((s) => s.key)).toEqual([
+      'running',
+      'needsReply',
+    ]);
+    expect(
+      searchThreadSections([conv({ id: 'u', updatedAt: 200, lastStatus: 'done' }), conv({ id: 'r', running: true })], { u: 50 }).map(
+        (s) => s.key,
+      ),
+    ).toEqual(['running', 'unread']);
+    expect(
+      searchThreadSections([conv({ id: 'u', updatedAt: 200, lastStatus: 'done' }), conv({ id: 'a', asking: true })], { u: 50 }).map(
+        (s) => s.key,
+      ),
+    ).toEqual(['needsReply', 'unread']);
     // Empty sections are omitted; all-idle returns empty array.
     expect(searchThreadSections([conv({ id: 'r', running: true })], {}).map((s) => s.key)).toEqual(['running']);
     expect(searchThreadSections([conv({ id: 'seen', updatedAt: 100, lastStatus: 'done' })], { seen: 100 })).toEqual([]);

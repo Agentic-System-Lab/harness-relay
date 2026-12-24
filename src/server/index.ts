@@ -8,7 +8,7 @@ import { cleanupPreviewRuntimes, startPreviewRuntime } from './previewRuntime';
 import { serve } from '@hono/node-server';
 import { AgentsViewSync } from './agentsview';
 import { AlertWatcher, authAccountDisplay } from './alerts';
-import { suggestedAdjustments } from '../shared/notify';
+import { briefHeldPushValid, suggestedAdjustments } from '../shared/notify';
 import { Inbox } from './inbox';
 import { createApp } from './app';
 import { AuthStore, CODE_TTL_MS } from './auth';
@@ -37,7 +37,7 @@ import { browserTools } from './browser/tools';
 import { handoverWindowAt, macGuiSession } from './browser/handover';
 import { messagingTools } from './connectors/messaging';
 import { TeamsGraph } from './connectors/teams';
-import { appTools } from './connectors/apps';
+import { appTools, githubStatus } from './connectors/apps';
 import { connectorTools } from './connectors/tools';
 import { Outbox } from './outbox';
 import { clearShareTmp } from './share';
@@ -86,8 +86,10 @@ import { Store } from './store';
 import { MeetingService, meetingTranscriptTool } from './meetings';
 import { VoiceService } from './voice';
 import { DecisionModelManager } from './decisionSetup';
+import { OllamaManager } from './ollama';
 import { CliInstaller } from './cliInstall';
 import { SandboxSetup } from './sandboxSetup';
+import { DesktopWsl } from './desktopWsl';
 import { commonAppDependencies } from './appDependencies';
 import { linuxRuntime, removeCuaRuntime } from './computer/cua';
 import { cuaProcesses } from './computer/launch';
@@ -147,19 +149,22 @@ const providers = new ProviderService(settings);
 const native = new NativeSetupService(settings);
 const voice = new VoiceService(settings);
 const decisionManager = new DecisionModelManager(DATA_DIR);
+const ollama = new OllamaManager(DATA_DIR);
 const meetings = new MeetingService(db, voice, hub);
 // Sends each conversation to AgentsView, when its address is set.
 const agentsView = new AgentsViewSync(() => settings.agentsViewUrl);
+const teams = new TeamsGraph();
 const orchestrator = new Orchestrator(
   store,
   hub,
   settings,
   {
     // What the lead agent may choose from when it designs a team.
-    context(cwd, addDirs, checkUsage) {
+    context(cwd, addDirs, checkUsage, permission) {
       return plannerContext(
         {
           statuses: () => providers.statusAll(),
+          refusedBelowFullAccess: (statuses) => providers.refusedBelowFullAccess(statuses),
           catalog: () => providers.modelsAll(),
           ...(checkUsage
             ? {
@@ -172,12 +177,28 @@ const orchestrator = new Orchestrator(
             : {}),
           presets: () => store.listPresets(),
           library: () => settings.tools.view(),
+          async recommendations() {
+            const [gh, tm] = await Promise.all([
+              githubStatus().catch(() => ({ status: 'missing' as const })),
+              teams.status().catch(() => ({ status: 'signed-out' as const })),
+            ]);
+            // recommendationsForLead() omits kind === 'cli' items, so skip PATH probes for CLIs here.
+            return settings.tools.recommendationsView(
+              settings.relayConnectionReady({
+                github: gh.status === 'connected',
+                ...(tm.status === 'connected' ? { teams: true } : {}),
+              }),
+              undefined,
+              () => ({ installed: false, managed: false, canInstall: false }),
+            );
+          },
           native: (p, dir, account, dirs) => native.recent(p, dir, account || undefined, dirs),
           limits: () => settings.limits(),
         },
         cwd,
         undefined,
         addDirs,
+        permission,
       );
     },
     // What an open agent with no model of its own runs on: what its model picker shows as the default.
@@ -211,7 +232,6 @@ const orchestrator = new Orchestrator(
 
 // Harness Relay's own tools (browser, mail, calendar), which agents reach through one MCP server of
 // Harness Relay's (the gateway), and the outbox of what they asked to send.
-const teams = new TeamsGraph();
 const outbox = new Outbox(db);
 const gateway = new ToolGateway(DATA_DIR, relayTmpDir(), () => gatewayNode());
 const browser = new BrowserService({
@@ -256,7 +276,7 @@ gateway.register([
   outboxTool((id) => outbox.list(id)),
   guideTool(),
   meetingTranscriptTool(meetings),
-  // Background jobs (Settings → Advanced → Tool library): granted only to turns of chats that may edit files while they are on.
+  // Background jobs (Settings → Tools → Tool library): granted only to turns of chats that may edit files while they are on.
   ...jobTools(() => settings.limits().jobMaxHours),
   ...browserTools(browser),
   ...computerTools(computer, () => relayTmpDir()),
@@ -348,6 +368,7 @@ const alerts = new AlertWatcher({
     const plan = store.adjustmentPlan(groupId);
     return plan?.version === version && suggestedAdjustments(plan).length > 0;
   },
+  hasBriefSynthesis: (convId, version, kind) => briefHeldPushValid(store.briefSynthesis(convId), version, kind),
   isAuthExpired: (provider, account) => Boolean(providers.runtimeExpiredInfo(provider, account)),
 });
 // The notification inbox (the sidebar's bell): every alert the team gives, kept whether or not a browser is open.
@@ -370,6 +391,8 @@ store.pruneCliSessions(Date.now() - 365 * 86_400_000);
 orchestrator.onSuggestions = (made) => void alerts.announce(made).catch((err) => console.warn('[alerts] could not push suggestions:', err));
 orchestrator.onProjectAdjustments = (proposed) =>
   void alerts.announceProjectAdjustments(proposed).catch((err) => console.warn('[alerts] could not push project adjustments:', err));
+orchestrator.onProjectBrief = (ev) =>
+  void alerts.announceProjectBrief(ev).catch((err) => console.warn('[alerts] could not push project brief synthesis:', err));
 // An automation that still waits for the user's answer a while after it asked: reminded as its question was.
 orchestrator.onReminder = (convId) => {
   try {
@@ -390,6 +413,14 @@ orchestrator.onAuthExpired = (ev) => {
   void alerts.announceAuthExpired(ev).catch((err) => console.warn('[alerts] could not push auth expiry:', err));
 };
 orchestrator.onAuthRecovered = ({ provider, account }) => providers.clearAuthExpired(provider, account);
+orchestrator.onCommandOnly = (ev) => {
+  try {
+    inbox.recordCommandOnly(ev);
+  } catch (err) {
+    console.warn('[inbox] could not record command-only schedule alert:', err);
+  }
+  void alerts.announceCommandOnly(ev).catch((err) => console.warn('[alerts] could not push command-only alert:', err));
+};
 providers.onAuthCleared = (provider, account) => orchestrator.clearAuthExpired(provider, account, 'signed_in');
 orchestrator.suggestions.start();
 // A conversation's event (a run starting or ending, a message): the watcher and the inbox read the states again.
@@ -408,6 +439,7 @@ const extraHosts = (process.env.RELAY_ALLOWED_HOSTS ?? '')
   .filter(Boolean);
 // What the desktop app says of its updates, for the chat to show (only the version otherwise).
 const updates = new Updates(parent, relayVersion);
+const desktopWsl = new DesktopWsl(parent);
 const clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() });
 // On Windows: the user's PATH put back, as it was before an install this server's last run did not see end.
 void clis.recover();
@@ -467,6 +499,7 @@ const app = createApp({
   providers,
   voice,
   decisionManager,
+  ollama,
   meetings,
   clis,
   sandboxSetup,
@@ -485,6 +518,7 @@ const app = createApp({
     return undefined;
   },
   updates,
+  desktopWsl,
   desktopLang,
   desktopVoiceShortcut,
   push,
@@ -540,7 +574,10 @@ try {
 // What open agents' runs a stopped server was running left: their temp folders, and the state folders of
 // runs without a key.
 clearOpenRunLeftovers(
-  OPEN_PROVIDERS.flatMap((p) => settings.openAgentHomes(p)),
+  [
+    ...OPEN_PROVIDERS.flatMap((p) => settings.openAgentHomes(p)),
+    ...settings.customAcp.list().flatMap((h) => settings.openAgentHomes(h.provider)),
+  ],
   undefined,
   { restore: swept },
 );
@@ -589,6 +626,8 @@ const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
   inbox.start();
   // Reconnect a previously configured managed ollaya decision model in the background.
   void decisionManager.restore(settings);
+  // Reconnect or restart a managed local Ollama daemon if local Ollama models were connected.
+  void ollama.restore(settings, () => providers.backendsChanged());
 });
 // A preview app's WebSockets (see `AppPreviews.upgrade`); no other route of this server upgrades.
 (server as import('node:http').Server).on('upgrade', (request, socket, head) => {
@@ -632,6 +671,7 @@ async function shutdown(code = 0): Promise<void> {
   meetings.shutdown();
   voice.shutdown();
   decisionManager.stop();
+  ollama.stop();
   // Installs under way stop; each cleans up after itself (on Windows, the user's PATH put back).
   const installsStopped = Promise.all([
     previews.close(),
@@ -669,5 +709,6 @@ parent?.onBusy(
     appDependencies.running() +
     computer.busy() +
     teams.running() +
-    publisher.busy(),
+    publisher.busy() +
+    ollama.running(),
 );

@@ -344,6 +344,9 @@ describe('its home and the config written for each run', () => {
     expect(clineArgs({ permission: 'edit' })).toEqual(['--acp']);
     expect(clineArgs({ permission: 'read-only', effort: 'turbo' })).toEqual(['--acp']);
     expect(clineArgs({ permission: 'read-only', effort: 'none' })).toEqual(['--acp', '--thinking', 'none']);
+    expect(clineArgs({ permission: 'read-only', effort: 'xhigh' }, false)).toEqual(['--acp', '--thinking', 'xhigh']);
+    expect(clineArgs({ permission: 'read-only', effort: 'xhigh' }, true)).toEqual(['--acp']);
+    expect(clineArgs({ permission: 'read-only', effort: 'high' }, true)).toEqual(['--acp', '--thinking', 'high']);
     expect(clineAgent.efforts).toEqual(CLINE_EFFORTS);
   });
 
@@ -1290,7 +1293,10 @@ describe('its catalog and what it loads by itself', () => {
       expect(
         starts.every(
           (x) =>
-            x.env.OPENAI_API_KEY === undefined && x.env.CLINE_SESSION_BACKEND_MODE === 'local' && x.env.CLINE_DIR === join(home, 'config'),
+            x.env.OPENAI_API_KEY === undefined &&
+            x.env.CLINE_SESSION_BACKEND_MODE === 'local' &&
+            x.env.CLINE_DIR === join(home, 'config') &&
+            x.env.CLINE_TRUST_WORKSPACE === '1',
         ),
       ).toBe(true);
       expect(probe.memory).toHaveLength(3);
@@ -1377,14 +1383,17 @@ describe('its catalog and what it loads by itself', () => {
       ANTHROPIC_API_KEY: 'k',
       XAI_API_KEY: 'k',
       CLINE_HUB_PORT: '25463',
+      CLINE_TRUST_WORKSPACE: '1',
       CLINE_DIR: '/h/config',
       CLINE_NPM_COMMAND: 'evil',
       PATH: '/bin',
     });
     expect(env.OPENAI_API_KEY).toBeUndefined();
     expect(env.CLINE_HUB_PORT).toBe('');
+    expect(env.CLINE_TRUST_WORKSPACE).toBe('');
     expect(env.CLINE_DIR).toBe('/h/config');
     expect(env.CLINE_NPM_COMMAND).toBeUndefined();
+    expect(CLINE_EMPTY_ENV).toContain('CLINE_TRUST_WORKSPACE');
     expect(CLINE_EMPTY_ENV.every((k) => env[k] === '')).toBe(true);
   });
 });

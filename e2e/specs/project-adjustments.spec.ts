@@ -347,14 +347,19 @@ test('converting a group supports manual start (empty or non-empty) and preserve
   page,
   relay,
 }) => {
-  // 1. Converting an empty group offers all three start options; choosing manual opens #/task/<id> without planning.
+  // 1. Converting an empty group defaults to clarify and offers all four start options; choosing manual opens #/task/<id> without planning.
   const emptyGroup = await newGroup(page, 'Empty Group');
   const emptyId = (await relay.api<ConversationGroup[]>('/api/groups')).find((g) => g.name === 'Empty Group')!.id;
   await (await rowMenu(page, emptyGroup)).getByRole('menuitem', { name: en.taskGroup.make }).click();
   const emptyDialog = page.getByRole('dialog', { name: en.taskGroup.makeTitle('Empty Group') });
+  // Untouched empty-group dialog is not dirty: Escape closes it directly without a discard confirmation.
+  await page.keyboard.press('Escape');
+  await expect(emptyDialog).toHaveCount(0);
+  await (await rowMenu(page, emptyGroup)).getByRole('menuitem', { name: en.taskGroup.make }).click();
   // No chats in it: nothing to warn about.
   await expect(emptyDialog.getByRole('note')).toHaveCount(0);
-  await expect(emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.review.label) })).toBeChecked();
+  await expect(emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.clarify.label) })).toBeChecked();
+  await expect(emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.review.label) })).toBeVisible();
   await expect(emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.auto.label) })).toBeVisible();
   await emptyDialog.getByRole('radio', { name: new RegExp(en.taskGroup.start.manual.label) }).check();
   await emptyDialog.getByRole('textbox', { name: en.taskGroup.goalLabel }).fill('Empty group manual start.');
@@ -401,4 +406,374 @@ test('converting a group supports manual start (empty or non-empty) and preserve
   const retryReq = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith(`/api/groups/${retryId}/task/adjustments`));
   await review.getByRole('button', { name: en.dialogs.retry }).click();
   expect((await retryReq).postDataJSON()).toMatchObject({ initial: true });
+});
+
+test('edits proposed add, purpose, and message adjustments by hand before applying', async ({ page, relay }) => {
+  const summary = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Write the summary');
+  const peer = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Collect slides');
+  const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Editable adjustments' } });
+  const base = `/api/groups/${group.id}/task`;
+  await relay.api(base, { method: 'PUT', body: { task: true, goal: 'Publish weekly release summary.' } });
+  await relay.api(`/api/conversations/${summary}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+  await relay.api(`/api/conversations/${peer}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+  await relay.api(`/api/conversations/${summary}/task-purpose`, { method: 'PUT', body: { purpose: 'Initial draft.' } });
+  await relay.api(`${base}/cards`, { body: { title: 'Collect the notes', status: 'done' } });
+
+  await page.goto(`${relay.base}/#/task/${group.id}`);
+  const review = page.getByRole('region', { name: k.title });
+  await page.getByRole('button', { name: k.toggle, exact: true }).click();
+  await review.getByRole('textbox', { name: k.context }).fill('Need full adjustment set. e2e:adjustments=all');
+  await review.getByRole('button', { name: k.ask }).click();
+
+  const choices = review.getByRole('checkbox');
+  await expect(choices).toHaveCount(4);
+
+  // `reopen` has no edit pencil; `add`, `purpose`, and `message` each have one.
+  await expect(review.getByRole('button', { name: k.edit('Collect the notes') })).toHaveCount(0);
+  const addPencil = review.getByRole('button', { name: k.edit('Verify decision owners') });
+  await expect(addPencil).toBeVisible();
+
+  // Check items first: editing must preserve the checked selection across save and reload.
+  await choices.nth(0).check();
+  await choices.nth(1).check();
+  await choices.nth(2).check();
+
+  // Open editor on `add`, verify Apply is disabled with finishEditing note, Escape cancels and restores focus to pencil.
+  await addPencil.click();
+  const addForm = review.getByRole('form', { name: k.edit('Verify decision owners') });
+  await expect(addForm).toBeVisible();
+  await expect(review).toContainText(k.finishEditing);
+  await expect(review.getByRole('button', { name: k.apply(3) })).toBeDisabled();
+  await addForm.getByRole('textbox', { name: k.titleLabel }).press('Escape');
+  await expect(addForm).toHaveCount(0);
+  await expect(addPencil).toBeFocused();
+
+  // Re-open `add` editor, test duplicate existing title validation, then save edited title, purpose, first message, and dependency.
+  await addPencil.click();
+  const titleInput = addForm.getByRole('textbox', { name: k.titleLabel });
+  await titleInput.fill('Collect slides');
+  await expect(addForm).toContainText(k.titleInProject('Collect slides'));
+  await expect(addForm.getByRole('button', { name: en.common.save })).toBeDisabled();
+  await titleInput.fill('Publish release checklist');
+  await addForm.getByRole('textbox', { name: en.taskGroup.plan.purposeLabel }).fill('Own final sign-off checklist.');
+  await addForm
+    .getByRole('textbox', { name: en.taskGroup.plan.firstMessage })
+    .fill('Prepare the final release checklist and confirm owners.');
+  // Switch dependency from Write the summary to Collect slides.
+  await addForm.getByRole('checkbox', { name: 'Write the summary' }).uncheck();
+  await addForm.getByRole('checkbox', { name: 'Collect slides' }).check();
+  await addForm.getByRole('button', { name: en.common.save }).click();
+  await expect(addForm).toHaveCount(0);
+  await expect(review).toContainText('Publish release checklist');
+  await expect(review).toContainText('Own final sign-off checklist.');
+  await expect(review).toContainText(en.taskGroup.depends.line(['Collect slides']));
+  // Checked state stays preserved after version rotation.
+  await expect(choices.nth(0)).toBeChecked();
+  await expect(choices.nth(1)).toBeChecked();
+  await expect(choices.nth(2)).toBeChecked();
+
+  // Edit the `purpose` and `message` suggestions too (both share title 'Write the summary', distinguished by order).
+  const summaryPencils = review.getByRole('button', { name: k.edit('Write the summary') });
+  await expect(summaryPencils).toHaveCount(2);
+  await summaryPencils.nth(0).click();
+  const purposeForm = review.getByRole('form', { name: k.edit('Write the summary') });
+  await purposeForm.getByRole('textbox', { name: k.purposeLabel }).fill('Write executive summary with confirmed owners.');
+  await purposeForm.getByRole('button', { name: en.common.save }).click();
+  await expect(purposeForm).toHaveCount(0);
+  await expect(review).toContainText('Write executive summary with confirmed owners.');
+
+  await summaryPencils.nth(1).click();
+  const msgForm = review.getByRole('form', { name: k.edit('Write the summary') });
+  await msgForm.getByRole('textbox', { name: k.messageLabel }).fill('Please include Publish release checklist highlights in the summary.');
+  await msgForm.getByRole('button', { name: en.common.save }).click();
+  await expect(msgForm).toHaveCount(0);
+  await expect(review).toContainText('Please include Publish release checklist highlights in the summary.');
+
+  // Rename `add` item again and verify the renameMentions checkbox updates the mentioning `message` suggestion.
+  await review.getByRole('button', { name: k.edit('Publish release checklist') }).click();
+  const renameForm = review.getByRole('form', { name: k.edit('Publish release checklist') });
+  await renameForm.getByRole('textbox', { name: k.titleLabel }).fill('Final launch checklist');
+  const renameBox = renameForm.getByRole('checkbox', { name: k.renameMentions(1, 'Publish release checklist') });
+  await expect(renameBox).toBeChecked();
+  await renameForm.getByRole('button', { name: en.common.save }).click();
+  await expect(renameForm).toHaveCount(0);
+  await expect(review).toContainText('Final launch checklist');
+  await expect(review).toContainText('Please include Final launch checklist highlights in the summary.');
+
+  // Verify layout on 320px, 390px, 768px, and 1280px (no horizontal overflow, plus >= 44px touch targets on narrow widths).
+  await review.getByRole('button', { name: k.edit('Final launch checklist') }).click();
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await review.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    if (width <= 390) {
+      const saveBox = await review.getByRole('button', { name: en.common.save }).boundingBox();
+      const pencilBox = await review
+        .getByRole('button', { name: k.edit('Write the summary') })
+        .first()
+        .boundingBox();
+      expect(saveBox!.height).toBeGreaterThanOrEqual(44);
+      expect(pencilBox!.height).toBeGreaterThanOrEqual(44);
+      expect(pencilBox!.width).toBeGreaterThanOrEqual(44);
+    }
+  }
+  await review.getByRole('button', { name: en.common.cancel }).click();
+
+  // Reloading preserves both edited content and checked selections.
+  await page.reload();
+  await page.getByRole('button', { name: k.count(4) }).click();
+  await expect(review).toContainText('Final launch checklist');
+  await expect(review).toContainText('Write executive summary with confirmed owners.');
+  await expect(review).toContainText('Please include Final launch checklist highlights in the summary.');
+  await expect(choices.nth(0)).toBeChecked();
+  await expect(choices.nth(1)).toBeChecked();
+  await expect(choices.nth(2)).toBeChecked();
+
+  // Apply all three edited suggestions and verify the server received our manual edits.
+  await review.getByRole('button', { name: k.apply(3) }).click();
+  await expect(review.getByRole('status')).toHaveText(k.applied(3));
+  const after = await relay.api<TaskBoard>(base);
+  const added = after.threads.find((th) => th.title === 'Final launch checklist');
+  expect(added).toMatchObject({ purpose: 'Own final sign-off checklist.', dependsOn: [peer] });
+  expect(after.threads.find((th) => th.id === summary)?.purpose).toBe('Write executive summary with confirmed owners.');
+  expect(after.messages.some((m) => m.text === 'Please include Final launch checklist highlights in the summary.')).toBe(true);
+});
+
+test('adjusts project goal and requirements brief alongside tasks, supports inline editing and one-click select all', async ({
+  page,
+  relay,
+}) => {
+  const summary = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Write the summary');
+  const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: 'Scope alignment' } });
+  const base = `/api/groups/${group.id}/task`;
+  await relay.api(base, {
+    method: 'PUT',
+    body: {
+      task: true,
+      goal: 'Publish the weekly meeting summary.',
+      brief: '## Scope\n- Weekly meeting summary only',
+      skipAdjustmentReview: true,
+    },
+  });
+  await relay.api(`/api/conversations/${summary}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+  await relay.api(`/api/conversations/${summary}/task-purpose`, { method: 'PUT', body: { purpose: 'Draft weekly summary.' } });
+  await relay.api(`${base}/cards`, { body: { title: 'Collect the notes', status: 'done' } });
+
+  await page.goto(`${relay.base}/#/task/${group.id}`);
+  const review = page.getByRole('region', { name: k.title });
+  await page.getByRole('button', { name: k.toggle, exact: true }).click();
+  await review.getByRole('textbox', { name: k.context }).fill('Include decision owners and follow-up metrics. e2e:adjustments=scope');
+  await review.getByRole('button', { name: k.ask }).click();
+
+  // 6 suggestions: add, purpose, message, goal, brief, reopen.
+  const choices = review.getByRole('checkbox');
+  await expect(choices).toHaveCount(6);
+  await expect(review).toContainText(k.action.goal);
+  await expect(review).toContainText(k.action.brief);
+  // Brief preview renders formatted headings/lists rather than raw Markdown syntax.
+  const briefPreview = review.getByRole('region', { name: k.brief });
+  await expect(briefPreview).toBeVisible();
+  await expect(briefPreview.getByRole('heading', { name: 'Scope' })).toBeVisible();
+  await expect(briefPreview).not.toContainText('## Scope');
+
+  // Inline edit goal and brief (switching brief editor to Preview and back to Edit).
+  await review.getByRole('button', { name: k.editGoal }).click();
+  const goalForm = review.getByRole('form', { name: k.editGoal });
+  await goalForm
+    .getByRole('textbox', { name: k.goalLabel })
+    .fill('Publish the weekly summary with confirmed decision owners and KPI metrics.');
+  await goalForm.getByRole('button', { name: en.common.save }).click();
+  await expect(goalForm).toHaveCount(0);
+  await expect(review).toContainText('Publish the weekly summary with confirmed decision owners and KPI metrics.');
+
+  await review.getByRole('button', { name: k.editBrief }).click();
+  const briefForm = review.getByRole('form', { name: k.editBrief });
+  await briefForm.getByRole('textbox', { name: k.briefLabel }).fill('## Scope\n- Weekly summary\n- Confirmed owners\n- KPI metrics');
+  await briefForm.getByRole('button', { name: en.taskGroup.discovery.briefPreview }).click();
+  await expect(briefForm.getByRole('region', { name: k.briefLabel }).getByRole('heading', { name: 'Scope' })).toBeVisible();
+  await briefForm.getByRole('button', { name: en.common.save }).click();
+  await expect(briefForm).toHaveCount(0);
+  await expect(briefPreview).toContainText('KPI metrics');
+
+  // One-click Select all checks every item, switches to Deselect all, survives reload, and toggles off cleanly.
+  const selectAllBtn = review.getByRole('button', { name: k.selectAll });
+  await expect(selectAllBtn).toBeVisible();
+  await selectAllBtn.click();
+  for (let i = 0; i < 6; i++) await expect(choices.nth(i)).toBeChecked();
+  const deselectAllBtn = review.getByRole('button', { name: k.deselectAll });
+  await expect(deselectAllBtn).toBeVisible();
+  await expect(review.getByRole('button', { name: k.apply(6) })).toBeEnabled();
+
+  // Check responsive layout across 320px, 390px, 768px, and 1280px with zero overflow and >= 44px touch targets on narrow widths.
+  for (const width of [320, 390, 768, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await review.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    if (width <= 390) {
+      const btnBox = await deselectAllBtn.boundingBox();
+      expect(btnBox!.height).toBeGreaterThanOrEqual(44);
+    }
+  }
+
+  // Reloading keeps all 6 items checked and Deselect all active.
+  await page.reload();
+  await page.getByRole('button', { name: k.count(6) }).click();
+  for (let i = 0; i < 6; i++) await expect(choices.nth(i)).toBeChecked();
+  await review.getByRole('button', { name: k.deselectAll }).click();
+  for (let i = 0; i < 6; i++) await expect(choices.nth(i)).not.toBeChecked();
+  await expect(review.getByRole('button', { name: k.apply(0) })).toBeDisabled();
+
+  // Re-select all in one click and apply all 6 changes.
+  await review.getByRole('button', { name: k.selectAll }).click();
+  await review.getByRole('button', { name: k.apply(6) }).click();
+  await expect(review.getByRole('status')).toHaveText(k.applied(6));
+
+  // Verify the board's visible goal, saved requirements brief, and task updates all applied without re-triggering review.
+  await expect(page.locator('.task-goal')).toContainText('Publish the weekly summary with confirmed decision owners and KPI metrics.');
+  const after = await relay.api<TaskBoard>(base);
+  expect(after.goal).toBe('Publish the weekly summary with confirmed decision owners and KPI metrics.');
+  expect(after.adjustmentPlan).toBeUndefined();
+  expect((await relay.api<{ brief: string }>(`${base}/brief`)).brief).toBe('## Scope\n- Weekly summary\n- Confirmed owners\n- KPI metrics');
+  expect(after.threads.some((th) => th.title === 'Verify decision owners')).toBe(true);
+  expect(after.cards[0]?.status).toBe('doing');
+});
+
+test('project adjustments with long names, paths, tables, and code blocks never overflow across 320px to 1280px', async ({
+  page,
+  relay,
+}) => {
+  const thread = await openTeamChat(page, relay, [{ name: 'Claude', provider: 'claude' }], {}, 'Write the summary');
+  const projectName = 'X-threads-LinkedIn-posts-reply-drafts';
+  const group = await relay.api<ConversationGroup>('/api/groups', { body: { name: projectName } });
+  const base = `/api/groups/${group.id}/task`;
+  const richBrief = [
+    `# Requirements Brief: ${projectName}`,
+    '',
+    '## 1. Environment & Paths',
+    '- Project directory: `/home/example/workspace/X-threads-LinkedIn-posts-reply-drafts/subpath/very_long_directory_name_without_spaces`',
+    '- Docs URL: `https://harnessrelay.app/docs/projects/extremely-long-path-segment-that-must-wrap-cleanly`',
+    '',
+    '## 2. Persistence Matrix',
+    '| Module | Storage Path | Permissions | Notes |',
+    '| --- | --- | --- | --- |',
+    '| Persistent profile | `$XTL_HOME/profiles/chromium-persistent-session-profile` | `0700` | Must persist across restarts without exporting cookies |',
+    '| Tone cache | `/home/example/X-threads-LinkedIn-posts-reply-drafts/data/tone-model.json` | `0600` | Stores only public summaries and tone statistics |',
+    '',
+    '```bash',
+    'XTL_HOME=/home/example/.local/state/x-threads-linkedin-posts-reply-drafts npm run crawl -- --platforms=x,threads,linkedin --mode=readonly',
+    '```',
+  ].join('\n');
+
+  await relay.api(base, {
+    method: 'PUT',
+    body: {
+      task: true,
+      goal: 'Publish the weekly summary with local-only persistence.',
+      brief: richBrief,
+      skipAdjustmentReview: true,
+    },
+  });
+  await relay.api(`/api/conversations/${thread}/group`, { method: 'PUT', body: { groupId: group.id, confirmTask: true } });
+  await relay.api(`/api/conversations/${thread}/task-purpose`, { method: 'PUT', body: { purpose: 'Draft weekly summary.' } });
+  await relay.api(`${base}/cards`, { body: { title: 'Collect the notes', status: 'done' } });
+
+  await relay.api(`${base}/adjustments`, {
+    body: { version: null, request: 'Align brief and tasks. e2e:adjustments=scope' },
+  });
+  await expect.poll(async () => (await relay.api<TaskBoard>(base)).adjustmentPlan?.state, { timeout: 15_000 }).toBe('proposed');
+  const proposed = (await relay.api<TaskBoard>(base)).adjustmentPlan!;
+  const briefItem = proposed.items!.find((i) => i.kind === 'brief')!;
+  await relay.api(`${base}/adjustments/${briefItem.id}`, {
+    method: 'PUT',
+    body: { version: proposed.version, brief: richBrief },
+  });
+
+  await page.goto(`${relay.base}/#/task/${group.id}/adjustments`);
+  const review = page.getByRole('region', { name: k.title });
+  await expect(review).toBeVisible();
+  const proposedBrief = review.getByRole('region', { name: k.brief });
+  await expect(proposedBrief.locator('table')).toBeVisible();
+  await expect(proposedBrief.locator('pre')).toBeVisible();
+
+  // Also expand the previous brief so both previews are measured simultaneously.
+  await review.getByText(k.previousBrief, { exact: true }).click();
+  await expect(review.getByRole('region', { name: k.previousBrief }).locator('table')).toBeVisible();
+
+  async function assertContained(label: string) {
+    const check = await page.evaluate(() => {
+      const vw = window.innerWidth;
+      const bad: string[] = [];
+      if (document.documentElement.scrollWidth > vw + 1) bad.push(`documentElement sw=${document.documentElement.scrollWidth} vw=${vw}`);
+      const selectors = [
+        '.task-page',
+        '.task-board',
+        '.task-section',
+        '.project-adjustments',
+        '.project-adjustment-list',
+        '.project-adjustment-head',
+        '.project-adjustment-detail',
+        '.project-adjustment-detail details[open] .project-brief-preview',
+      ];
+      for (const sel of selectors) {
+        for (const el of document.querySelectorAll<HTMLElement>(sel)) {
+          if (!el.offsetParent && el !== document.querySelector('.task-page')) continue;
+          const r = el.getBoundingClientRect();
+          if (r.left < -1 || r.right > vw + 1) bad.push(`${sel} rect=[${Math.round(r.left)},${Math.round(r.right)}] vw=${vw}`);
+          if (el.scrollWidth > el.clientWidth + 1) bad.push(`${sel} sw=${el.scrollWidth} cw=${el.clientWidth}`);
+        }
+      }
+      for (const btn of document.querySelectorAll<HTMLElement>('.project-adjustment-tools button')) {
+        const r = btn.getBoundingClientRect();
+        if (r.right > vw + 1) bad.push(`edit-btn right=${Math.round(r.right)} vw=${vw}`);
+      }
+      for (const preview of document.querySelectorAll<HTMLElement>('.project-brief-preview')) {
+        if (!preview.offsetParent) continue;
+        const pr = preview.getBoundingClientRect();
+        for (const inner of preview.querySelectorAll<HTMLElement>('table, pre')) {
+          const ir = inner.getBoundingClientRect();
+          if (ir.right > pr.right + 1) bad.push(`${inner.tagName} right=${Math.round(ir.right)} previewRight=${Math.round(pr.right)}`);
+        }
+      }
+      return bad;
+    });
+    expect(check, label).toEqual([]);
+  }
+
+  for (const width of [320, 390, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await assertContained(`proposed view at ${width}px`);
+  }
+
+  // Open the inline brief editor in Preview mode and check every viewport width as well.
+  await review.getByRole('button', { name: k.editBrief }).click();
+  const briefForm = review.getByRole('form', { name: k.editBrief });
+  await briefForm.getByRole('button', { name: en.taskGroup.discovery.briefPreview }).click();
+  await expect(briefForm.getByRole('region', { name: k.briefLabel }).locator('table')).toBeVisible();
+  for (const width of [320, 390, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    await assertContained(`editor preview at ${width}px`);
+  }
+  await briefForm.getByRole('button', { name: en.common.cancel }).click();
+
+  // Open the Requirements brief viewer dialog from the project header and confirm no overflow at 320px and 1280px.
+  const briefChip = page.locator('.task-goal-files').getByRole('button', { name: en.taskGroup.discovery.briefViewAction });
+  await briefChip.click();
+  const viewer = page.getByRole('dialog');
+  await expect(viewer.locator('table')).toBeVisible();
+  for (const width of [320, 390, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const dialogBad = await viewer.evaluate((el) => {
+      const vw = window.innerWidth;
+      const r = el.getBoundingClientRect();
+      const preview = el.querySelector<HTMLElement>('.project-brief-preview');
+      const bad: string[] = [];
+      if (r.right > vw + 1 || r.left < -1) bad.push(`dialog rect=[${Math.round(r.left)},${Math.round(r.right)}] vw=${vw}`);
+      if (preview && (preview.scrollWidth > preview.clientWidth + 1 || preview.getBoundingClientRect().right > vw + 1)) {
+        bad.push(`viewer preview sw=${preview.scrollWidth} cw=${preview.clientWidth}`);
+      }
+      return bad;
+    });
+    expect(dialogBad, `brief viewer dialog at ${width}px`).toEqual([]);
+  }
+  await viewer.getByRole('button', { name: en.common.close }).first().click();
 });

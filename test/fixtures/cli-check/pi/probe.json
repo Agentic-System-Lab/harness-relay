@@ -1,6 +1,6 @@
 {
   "provider": "pi",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "shapes": {
     "probe": {
       "kinds": {
@@ -48,13 +48,10 @@
           "data.models[].name:string",
           "data.models[].name=GPT-4.1",
           "data.models[].name=GPT-4o",
-          "data.models[].name=GPT-5",
           "data.models[].name=GPT-5.1",
           "data.models[].name=GPT-5.2",
           "data.models[].name=GPT-5.4",
           "data.models[].name=GPT-5.5",
-          "data.models[].name=o3",
-          "data.models[].name=o3-pro",
           "data.models[].promptCache.long:number",
           "data.models[].promptCache.short:number",
           "data.models[].provider:string",
@@ -64,10 +61,8 @@
           "data.models[].thinkingLevelMap.low:string",
           "data.models[].thinkingLevelMap.max:null",
           "data.models[].thinkingLevelMap.max:string",
-          "data.models[].thinkingLevelMap.medium:null",
           "data.models[].thinkingLevelMap.medium:string",
           "data.models[].thinkingLevelMap.minimal:null",
-          "data.models[].thinkingLevelMap.minimal:string",
           "data.models[].thinkingLevelMap.off:null",
           "data.models[].thinkingLevelMap.off:string",
           "data.models[].thinkingLevelMap.xhigh:null",

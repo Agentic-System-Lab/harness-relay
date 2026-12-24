@@ -22,7 +22,7 @@
       content="在 Harness Relay 掌握成員做的每件事：選擇唯讀、允許修改檔案、替我核准或完全存取，回應需要你決定的卡片，由你親自送出待送出匣裡的東西，用卡片提供密鑰給 Harness Relay 自己執行的腳本，並在保留之前檢視每則回覆的修改。"
     />
     <meta property="og:url" content="https://harnessrelay.app/zh-TW/docs/permissions/" />
-    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=958f0c0958" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=a9b8ad2eaa" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="zh_TW" />
@@ -141,16 +141,6 @@
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
           <span>Harness Relay</span>
         </a>
-        <nav class="site-nav" aria-label="頁面段落">
-          <a href="../../use-cases/">使用情境</a>
-          <a href="../../#agents">成員</a>
-          <a href="../../#teams">團隊</a>
-          <a href="../../#more">功能</a>
-          <a href="../../#safety">安全</a>
-          <a href="../../#faq">常見問題</a>
-          <a href="../../#start">快速開始</a>
-          <a href="../" aria-current="true">文件</a>
-        </nav>
         <div class="header-tools">
           <details class="explore">
             <summary>探索</summary>
@@ -162,7 +152,8 @@
               <a href="../../#safety">安全</a>
               <a href="../../#faq">常見問題</a>
               <a href="../../#start">快速開始</a>
-              <a href="../" aria-current="true">文件</a>
+              <a href="../" aria-current="true">教學文件</a>
+              <a href="https://harnessrelay.substack.com/">部落格</a>
             </nav>
           </details>
           <nav class="lang" aria-label="語言">
@@ -319,7 +310,7 @@
               </tr>
             </tbody>
           </table>
-          <p>確切哪些事不必問，各位成員稍有不同：在完全存取以下（<b>唯讀</b>、<b>允許修改檔案</b>與<b>替我核准</b>），純讀檔的 shell 指令（例如 <code>cat</code>、<code>ls</code>、<code>rg</code>、<code>head</code>、<code>tail</code>、<code>find</code>、<code>sed -n '…p'</code>）都不會再詢問——沒有沙箱的成員會限縮在對話資料夾內並避開受保護路徑；其餘指令（對沒有沙箱的成員包含測試與建置）則照常詢問。你也可以在<b>團隊設定</b>中調低個別成員的檔案權限（例如在<b>允許修改檔案</b>或<b>完全存取</b>的對話中，讓審查者或評測者保持<b>唯讀</b>）；成員的實際權限絕不會超過對話權限，唯讀評測者仍可檢視隊友的差異並透過 <code>preview_observe</code> 唯讀觀察執行中的應用程式預覽，而不具寫入權限。</p>
+          <p>確切哪些事不必問，各位成員稍有不同：在完全存取以下（<b>唯讀</b>、<b>允許修改檔案</b>與<b>替我核准</b>），純讀檔的 shell 指令（例如 <code>cat</code>、<code>ls</code>、<code>rg</code>、<code>head</code>、<code>tail</code>、<code>find</code>、<code>tr</code>、單一輸入的 <code>uniq</code>、<code>sed -n '…p'</code>、限於工作目錄內的 <code>cd</code>，以及無害的 <code>2&gt;/dev/null</code>／<code>2&gt;&amp;1</code>）都不會再詢問——沒有沙箱的成員會限縮在對話資料夾內並避開受保護路徑；其餘指令（對沒有沙箱的成員包含測試與建置）則照常詢問。你也可以在<b>團隊設定</b>中調低個別成員的檔案權限（例如讓審查者或評測者保持<b>唯讀</b>；將對話切為<b>完全存取</b>時會自動清除既有的成員上限，讓全員都以完全存取執行，事後仍可手動替個別成員設回上限）；成員的實際權限絕不會超過對話權限，唯讀評測者仍可檢視隊友的差異並透過 <code>preview_observe</code> 唯讀觀察執行中的應用程式預覽，而不具寫入權限。</p>
           <div class="doc-note is-warn">
             <svg aria-hidden="true"><use href="#i-shield" /></svg>
             <div>
@@ -356,7 +347,7 @@
               loading="lazy"
             />
             <figcaption>
-              成員執行指令前先問你，取自使用情境「<a href="../../use-cases/#fix-a-bug">一個 bug 三種修法，留下最好的</a>」。
+              成員執行超出權限的指令前會先問你。可參考平行 worktree 實錄「<a href="../../use-cases/#tune-a-game">三種方案實作並調校可玩的小遊戲</a>」。
             </figcaption>
           </figure>
           <ul>
@@ -372,10 +363,13 @@
             卡片等待時，輸入框上方會有一列提示指向它，側邊欄把對話標為<b>需要你決定</b>，瀏覽器分頁標題也會顯示有幾個對話在等你。按<b>停止</b>會拒絕所有還在等待的請求。
           </p>
           <p>
-            選<b>替我核准</b>時，每張卡片會先交給首席成員審查，它把你在對話中寫的訊息當成你要的事（探索提議、或專案規劃與檢視開始的對話的第一則訊息除外，那是首席成員寫的，不是你），專案裡的對話也把專案目標當成你要的事，因為只有你會寫它；審查期間卡片是一般樣式、logo 在轉，不是等你決定的彩色卡片，並顯示<b>首席成員審查中…</b>；這時你也可以按<b>不等審查，直接允許</b>或<b>拒絕</b>自己決定。它核准的動作會直接執行，卡片顯示<b>首席成員已替你核准</b>與理由；它認為可能不安全或無法審查的，會附上原因等你決定；它認為可能不安全的，你只能允許這一次，不能永遠允許。推送與發佈一律等你決定。每次審查會花幾秒鐘，用的是首席成員的模型。
+            選<b>替我核准</b>時，每張卡片會先交給首席成員審查，它把你在對話中寫的訊息當成你要的事（探索提議、或專案規劃與檢視開始的對話的第一則訊息除外，那是首席成員寫的，不是你），專案裡的對話也把專案目標當成你要的事，因為只有你會寫它；審查期間卡片是一般樣式、logo 在轉，不是等你決定的彩色卡片，並顯示<b>首席成員審查中…</b>；這時你也可以按<b>不等審查，直接允許</b>或<b>拒絕</b>自己決定。它核准的動作會直接執行，卡片顯示<b>首席成員已替你核准</b>與理由；它認為可能不安全或無法審查的，會附上原因等你決定；它認為可能不安全的，你只能允許這一次，不能永遠允許。推送與發佈一律等你決定，且<b>替我核准</b>不會在無人值守的自動任務執行期間自動放行。每次審查會花幾秒鐘，用的是首席成員的模型。
           </p>
           <p>
             成員的程式有時會不再等你回答就繼續（例如它自己的規則或 hook 先做了決定）：這時卡片會立刻顯示<b>已撤回</b>，你的回答也不會再送到它那裡。
+          </p>
+          <p>
+            已處理完成的請求——不論是你手動允許、依先前「本對話都允許」自動允許、在<b>替我核准</b>下由首席成員核准，或是被拒絕——同一動作與結果重複出現時會合併成一列並標示次數（<code>×N</code>），同一段工作中有多筆不同請求時則收合成一列可展開的摘要，不再重複洗版或把工具動作拆成一個個單項。仍在等你決定或審查中的卡片一律保持展開。
           </p>
         </section>
 
@@ -436,7 +430,7 @@
               loading="lazy"
             />
             <figcaption>
-              一位成員的結果，可以套用了，取自使用情境「<a href="../../use-cases/#fix-a-bug">一個 bug 三種修法，留下最好的</a>」。
+              一位成員在平行 worktree 的結果，可以套用了。可參考「<a href="../../use-cases/#tune-a-game">三種方案實作並調校可玩的小遊戲</a>」。
             </figcaption>
           </figure>
           <p>
@@ -481,15 +475,15 @@
               Harness Relay 自己的資料庫，以及它替成員其他帳號保管的資料夾。依成員不同，沙箱也會讓指令連不上網路，或在連到新主機前先問你。
             </p>
             <ul>
-              <li>開源成員在 Harness Relay 自己的沙箱裡執行。</li>
+              <li>開源成員與使用者自行連接的自訂 ACP 成員在 Harness Relay 自己的沙箱裡執行。</li>
               <li>沒有沙箱的成員，只會在不詢問下執行限於對話資料夾內的純讀檔指令，其餘每個指令執行前都先問你。</li>
               <li>
                 沙箱缺少需要的元件時，指令會失敗，絕不會改到沙箱外執行。Harness Relay 可以幫你安裝缺少的元件：見<a href="../install/">安裝</a>。
               </li>
             </ul>
             <p>
-              每個沙箱涵蓋的範圍依成員與作業系統而不同。在原生 Windows 上，只有 Codex 與 Copilot 的沙箱能用，Claude Code
-              在那裡執行指令時沒有沙箱；Windows 上的桌面 app 預設讓 Harness Relay 在 WSL2 中執行，在那裡成員和在 Linux 上一樣有它們的 Linux 沙箱（Cursor 與 Antigravity 在哪裡都沒有，OpenCode 在那裡要用完全存取，Grok 的還沒在那裡試過）。技術文件逐一列出各位成員的情況。
+              每個沙箱涵蓋的範圍依成員與作業系統而不同。在原生 Windows 上，只有 Codex 與 Copilot 的沙箱能用，Claude Code 與 Antigravity
+              在那裡執行指令時沒有沙箱；Windows 上的桌面 app 預設讓 Harness Relay 在 WSL2 中執行，在那裡成員和在 Linux 上一樣有它們的 Linux 沙箱（Antigravity 1.6.2 起在 macOS 與支援非特權 user namespace 的 Linux 上會啟用它的沙箱，OpenCode 在那裡要用完全存取，Grok 的還沒在那裡試過）。技術文件逐一列出各位成員的情況。
             </p>
             <p>
               Claude Code 2.1.341 起，它的沙箱也不讓指令讀取你已存的 SSH、雲端與類似的登入資料，所以透過 SSH 的 <code>git</code>、<code>aws</code>
@@ -497,7 +491,7 @@
               都會先問你，不能問你的回合會被拒絕。
             </p>
             <p>
-              你在<a href="../teams/#checks">團隊檢查</a>列為受保護路徑的檔案也會被擋：Claude Code、Codex、Cursor、Copilot、Antigravity
+              你在<a href="../teams/#checks">團隊檢查</a>列為受保護路徑的檔案也會被擋：Claude Code、Codex、Copilot、Antigravity
               和開源成員會在寫入前就拒絕，各自擋得到的範圍不同（完全存取時較少；Linux 上一輪中途才建立的檔案不一定擋得到）。讀取仍然可以。Grok 和 Muse Code
               還不會拒絕；沒擋下的，團隊回答後仍會找到。
             </p>
@@ -524,7 +518,7 @@
               後面又提議同一個名稱時，會取代你還沒儲存的卡片。
               回覆提到卡片卻漏掉時（成員寫了讀取密鑰的腳本，卻沒有執行它的指令），Harness Relay 會再問那位成員一次，卡片會出現在同一則回覆裡。
               <b>設定 → 進階 → 密鑰與固定指令</b>會依資料夾列出密鑰（只列名稱，可以<b>取代</b>或<b>刪除</b>）和固定指令（附上次執行的結果）。
-              原生 Windows 上還不能執行固定指令。你允許在沙箱外執行的指令，以及完全存取時的每位成員，都以你的權限執行。<a href="../automations/">自動任務</a>
+              原生 Windows 上還不能執行固定指令。你允許在沙箱外執行的指令，以及手動互動中完全存取的每位成員，都以你的權限執行（無人值守執行會將完全存取降載至沙箱限制內）。<a href="../automations/">自動任務</a>
             </p>
           </section>
 
@@ -549,19 +543,6 @@
           </section>
         </details>
 
-        <aside class="doc-more" aria-label="技術細節">
-          <svg aria-hidden="true"><use href="#i-github" /></svg>
-          <div>
-            <p>每位成員的沙箱在各系統上允許什麼，以及核准的每條規則，都在 GitHub 上的文件裡：</p>
-            <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#對話規則">對話規則</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#核准">核准</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.zh-TW.md#檢視與套用修改">檢視與套用修改</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/sandboxing.zh-TW.md">各平台的 OS 沙箱</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/sandboxing.zh-TW.md#團隊的受保護路徑">團隊的受保護路徑，逐一列出各成員</a></li>
-            </ul>
-          </div>
-        </aside>
 
         <nav class="doc-pager" aria-label="頁面">
           <a href="../teams/" rel="prev"><span>上一頁</span><b>團隊與對話模式</b></a>

@@ -582,7 +582,8 @@ describe('a project that goes on by itself', () => {
     await orchestrator.stop(api.id);
     await finish(api.id);
     fake.gates = {};
-    expect(store.taskOpenings(g).map((o) => o.convId)).toEqual([api.id]);
+    // Writing directly into a held task drops its deferred opening immediately (`postUserMessage()`).
+    expect(store.taskOpenings(g)).toEqual([]);
     store.addTaskMessage(g, { from: from(schema), to: to(api), text: 'The users table has an email column.' });
     calls.length = 0;
     await orchestrator.readTaskMessages(g, api.id);
@@ -844,5 +845,150 @@ describe('the store’s held messages and waiting first messages', () => {
     store.holdTaskOpening(g, a.id, 'Start', true);
     store.setTaskGroup(g, false);
     expect(store.taskOpenings(g)).toEqual([]);
+  });
+
+  it('gates auto-mode dependent releases when an upstream task in the project folder has unshared worktree changes, and releases once shared', async () => {
+    await withLang('en', async () => {
+      const g = project_('auto');
+      // Attach project root matching the tasks' cwd so `projectFolderOf()` treats them as in the project folder.
+      const [schema, api] = twoTasks(g);
+      store.setTaskRoot(g, schema.settings.cwd);
+      store.setTaskDepends(api.id, g, [schema.id]);
+      store.holdTaskOpening(g, api.id, 'Build API from schema', false);
+      // Mark Schema as holding unshared worktree changes before its run settles.
+      store.setTaskUnshared(schema.id, true);
+      await orchestrator.send(schema.id, '@Alice write schema files');
+      await finish(schema.id);
+      // Share gate: Schema is handed back (`task-unshared`), and API does NOT launch onto stale files.
+      expect(handBackReason(store.get(schema.id)!.messages)).toBe('task-unshared');
+      expect(userMessages(api.id)).toHaveLength(0);
+      expect(store.taskOpening(api.id)).toBeDefined();
+
+      // Once unshared changes are cleared (e.g. share succeeds with nothing left or files applied), task-unshared settles and API starts.
+      const shareSpy = vi
+        .spyOn(orchestrator as unknown as { shareInProject: (...args: unknown[]) => Promise<unknown> }, 'shareInProject')
+        .mockResolvedValue({
+          kind: 'share',
+          status: 'shared',
+          files: ['schema.sql'],
+          summary: 'shared',
+        });
+      try {
+        await orchestrator.shareWork(schema.id, 'shared');
+      } finally {
+        shareSpy.mockRestore();
+      }
+      expect(handedBack(store.get(schema.id)!.messages)).toBe(false);
+      await vi.waitFor(() => expect(userMessages(api.id).map((m) => textOf(m))).toEqual(['Build API from schema']));
+      await finish(api.id);
+    });
+  });
+
+  it('flags reviewUnshared on a manual task-review hand-back when the task has unshared worktree changes', async () => {
+    await withLang('en', async () => {
+      const g = project_('manual');
+      const [schema] = twoTasks(g);
+      store.setTaskRoot(g, schema.settings.cwd);
+      store.setTaskUnshared(schema.id, true);
+      await orchestrator.send(schema.id, '@Alice write schema files');
+      await finish(schema.id);
+      expect(handBackReason(store.get(schema.id)!.messages)).toBe('task-review');
+      const listed = store.list(
+        () => false,
+        () => false,
+      );
+      expect(listed.find((c) => c.id === schema.id)?.reviewUnshared).toBe(true);
+      expect(textOf(store.get(schema.id)!.messages.at(-1)!)).toContain('unshared worktree changes');
+
+      // Sharing clears both `reviewUnshared` and the unshared warning prose from the active `task-review` note.
+      const shareSpy = vi
+        .spyOn(orchestrator as unknown as { shareInProject: (...args: unknown[]) => Promise<unknown> }, 'shareInProject')
+        .mockResolvedValue({
+          kind: 'share',
+          status: 'shared',
+          files: ['schema.sql'],
+          summary: 'shared',
+        });
+      try {
+        await orchestrator.shareWork(schema.id, 'shared');
+      } finally {
+        shareSpy.mockRestore();
+      }
+      const afterShare = store.list(
+        () => false,
+        () => false,
+      );
+      expect(afterShare.find((c) => c.id === schema.id)?.reviewUnshared).toBeUndefined();
+      expect(textOf(store.get(schema.id)!.messages.at(-1)!)).not.toContain('unshared worktree changes');
+    });
+  });
+
+  it('settles task-unshared automatically when downstream is started manually, discarded, or overwritten by a user message', async () => {
+    await withLang('en', async () => {
+      const g = project_('auto');
+      const [schema, api] = twoTasks(g);
+      store.setTaskRoot(g, schema.settings.cwd);
+      store.setTaskDepends(api.id, g, [schema.id]);
+      store.holdTaskOpening(g, api.id, 'Build API from schema', false);
+      store.setTaskUnshared(schema.id, true);
+      await orchestrator.send(schema.id, '@Alice write schema files');
+      await finish(schema.id);
+      expect(handBackReason(store.get(schema.id)!.messages)).toBe('task-unshared');
+
+      // Discarding the downstream held opening settles the upstream `task-unshared` gate (no dependents remain).
+      orchestrator.discardTaskOpening(api.id);
+      expect(handedBack(store.get(schema.id)!.messages)).toBe(false);
+
+      // Re-trigger the gate, then overwrite downstream with a custom user message: drops opening, emits SSE, settles gate.
+      store.holdTaskOpening(g, api.id, 'Build API v2', false);
+      await orchestrator.send(schema.id, '@Alice update schema');
+      await finish(schema.id);
+      expect(handBackReason(store.get(schema.id)!.messages)).toBe('task-unshared');
+      const emitSpy = vi.spyOn(
+        (orchestrator as unknown as { hub: { emit: (id: string, ev: { type: string; heldOpening?: unknown }) => void } }).hub,
+        'emit',
+      );
+      try {
+        await orchestrator.send(api.id, '@Alice custom user message');
+        await finish(api.id);
+        expect(emitSpy.mock.calls.some(([id, ev]) => id === api.id && ev.type === 'conversation' && ev.heldOpening === undefined)).toBe(
+          true,
+        );
+      } finally {
+        emitSpy.mockRestore();
+      }
+      expect(store.taskOpening(api.id)).toBeUndefined();
+      expect(handedBack(store.get(schema.id)!.messages)).toBe(false);
+    });
+  });
+
+  it('settles a project task and releases waiting dependents when its last silent background job finishes', async () => {
+    await withLang('en', async () => {
+      const g = project_('auto');
+      const [schema, api] = twoTasks(g);
+      store.setTaskDepends(api.id, g, [schema.id]);
+      store.holdTaskOpening(g, api.id, 'Build API after job', false);
+      // Simulate Schema already finished its reply while a silent background job (`wake: false`) was still running.
+      const reply: ChatMessage = {
+        id: 'job-r1',
+        author: { kind: 'agent', agentId: 'a' },
+        agentName: 'Alice',
+        createdAt: Date.now(),
+        status: 'done',
+        parts: [{ type: 'text', text: 'Started silent job.' }],
+      };
+      schema.messages.push(reply);
+      store.saveMessage(schema.id, reply, true);
+      // Trigger `jobEnded` directly as JobManager does once the silent job finishes (`running` is already 0).
+      (orchestrator as unknown as { jobEnded: (job: unknown) => void }).jobEnded({
+        convId: schema.id,
+        messageId: reply.id,
+        agentId: 'a',
+        agentName: 'Alice',
+        part: { id: 'j1', name: 'build', command: 'echo ok', status: 'done', wake: false, startedAt: Date.now() },
+      });
+      await vi.waitFor(() => expect(userMessages(api.id).map((m) => textOf(m))).toEqual(['Build API after job']));
+      await finish(api.id);
+    });
   });
 });

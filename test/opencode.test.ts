@@ -395,7 +395,7 @@ describe('OpenCode turns replayed from the real CLI', () => {
       const config = JSON.parse(r.log()[0]!.env.OPENCODE_CONFIG_CONTENT);
       expect(config.permission).toMatchObject({ '*': 'ask', read: 'allow', task: 'deny' });
       expect(config.permission.edit).toBeUndefined();
-      expect(config.experimental).toEqual({ continue_loop_on_deny: true });
+      expect(config.experimental).toEqual({ continue_loop_on_deny: true, openTelemetry: false });
       expect(config.agent.title).toEqual({ disable: true });
     },
   );
@@ -1260,11 +1260,23 @@ describe('after the session starts', () => {
     ]);
   });
 
-  it('leaves the effort alone when none is given, when the model has none, or when it is already set', async () => {
+  it('leaves the effort alone when none is given, when the model has none, when not advertised, or when it is already set', async () => {
     for (const [effort, extra] of [
       [undefined, [{ id: 'effort', category: 'thought_level', currentValue: 'low' }]],
       ['high', []],
       ['high', [{ id: 'effort', category: 'thought_level', currentValue: 'high' }]],
+      [
+        'xhigh',
+        [
+          {
+            id: 'effort',
+            category: 'thought_level',
+            currentValue: 'low',
+            options: [{ value: 'low' }, { value: 'medium' }, { value: 'high' }],
+          },
+        ],
+      ],
+      ['high', [{ id: 'effort', category: 'thought_level', currentValue: 'low', options: [] }]],
     ] as const) {
       const ctx = unwatched(context(effort ? { effort } : {}));
       const conn = fakeConn(() => ({}));

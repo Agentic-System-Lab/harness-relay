@@ -22,7 +22,7 @@
       content="Install your members’ programs, sign them in and use Model connections to give members API keys or your own endpoint. Add accounts, check plan usage and choose the lead member, which also keeps long-term memory and suggests topics to explore."
     />
     <meta property="og:url" content="https://harnessrelay.app/docs/agents/" />
-    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=c489e6c624" />
+    <meta property="og:image" content="https://harnessrelay.app/assets/media/og-en.png?v=7636bce607" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:locale" content="en_US" />
@@ -144,16 +144,6 @@
           <svg aria-hidden="true"><use href="#i-mark" /></svg>
           <span>Harness Relay</span>
         </a>
-        <nav class="site-nav" aria-label="Sections">
-          <a href="../../use-cases/">Use cases</a>
-          <a href="../../#agents">Members</a>
-          <a href="../../#teams">Teams</a>
-          <a href="../../#more">Features</a>
-          <a href="../../#safety">Safety</a>
-          <a href="../../#faq">FAQ</a>
-          <a href="../../#start">Quick start</a>
-          <a href="../" aria-current="true">Docs</a>
-        </nav>
         <div class="header-tools">
           <details class="explore">
             <summary>Explore</summary>
@@ -166,6 +156,7 @@
               <a href="../../#faq">FAQ</a>
               <a href="../../#start">Quick start</a>
               <a href="../" aria-current="true">Docs</a>
+              <a href="https://harnessrelay.substack.com/">Blog</a>
             </nav>
           </details>
           <nav class="lang" aria-label="Language">
@@ -255,6 +246,7 @@
         <p class="doc-toc-title">On this page</p>
         <ol>
           <li><a href="#settings">Members in Settings</a></li>
+          <li><a href="#character-avatars">Member characters &amp; role outfits</a></li>
           <li><a href="#sign-in">Sign in to a member</a></li>
           <li>
             <details>
@@ -296,6 +288,7 @@
                   </details>
                 </li>
                 <li><a href="#subagents">Subagents and workflows</a></li>
+                <li><a href="#custom-acp">Custom ACP harnesses</a></li>
               </ol>
             </details>
           </li>
@@ -351,6 +344,21 @@
           </p>
         </section>
 
+        <section id="character-avatars" aria-labelledby="character-avatars-title">
+          <h2 id="character-avatars-title">Member characters &amp; role outfits</h2>
+          <p>
+            Every member CLI has its own original illustrated cartoon character in its brand colour. In each conversation,
+            Harness Relay dresses the character with a fitted outfit and pose matched to that member’s current role name and
+            identity description (architect, builder, reviewer, security, designer, researcher, writer, or lead). Built-in
+            team templates and Auto Team also name roles in the language of the UI.
+          </p>
+          <p>
+            Click any member’s avatar or role name in a chat to open its character profile dialog with an animated portrait
+            and its full role description. This is on by default; turn off <b>Show member character avatars &amp; role outfits</b>
+            at the top of <b>Settings → Members → Available members</b> to switch back to plain letter circles.
+          </p>
+        </section>
+
         <section id="sign-in" aria-labelledby="sign-in-title">
           <h2 id="sign-in-title">Sign in to a member</h2>
           <p>
@@ -376,10 +384,6 @@
               <tr>
                 <th scope="row">Grok</th>
                 <td>With xAI, by a device code or in the browser: open the link and confirm the code.</td>
-              </tr>
-              <tr>
-                <th scope="row">Cursor</th>
-                <td>With your Cursor account: open the link in a browser on any device, sign in to Cursor and allow it.</td>
               </tr>
               <tr>
                 <th scope="row">Antigravity</th>
@@ -448,8 +452,8 @@
             usual folder, such as <code>~/.claude</code>).
           </p>
           <p>
-            Cursor, Antigravity and Muse Code keep their sign-in in one place for your whole computer user, so their extra
-            accounts take an API key instead (a Cursor API key, a Gemini API key, a Meta API key).
+            Antigravity and Muse Code keep their sign-in in one place for your whole computer user, so their extra
+            accounts take an API key instead (a Gemini API key, a Meta API key).
           </p>
           <h3 id="plan-usage">Plan usage</h3>
           <p>
@@ -458,8 +462,7 @@
             premium requests this month). Harness Relay asks without sending a prompt, so checking uses nothing up.
             <b>Check again</b> asks anew. An account on an API key (Claude Code, Codex, Grok, Antigravity, Muse Code) has no plan
             limits: its provider bills the key by use, so see the balance in the provider's console. Copilot on a GitHub
-            token shows that GitHub account's plan. For Cursor, the box names the plan only, and nothing for an account on a
-            Cursor API key. A limit used up that the member keeps running past, billed (credits, Claude Code's usage credits,
+            token shows that GitHub account's plan. A limit used up that the member keeps running past, billed (credits, Claude Code's usage credits,
             Copilot's additional paid usage, Grok's pay-as-you-go, Antigravity's AI credits once Use AI Credits is on), says
             <b>Plan limit reached</b> and what it uses instead; the lead member still staffs that account, but prefers others
             that fit as well, since each turn costs money.
@@ -472,7 +475,9 @@
           <p>
             Each account's box has <b>Default model and reasoning effort</b>: what its members use when their own model is left
             on <i>Default</i>. Left on <b>CLI default</b>, the member uses its own settings, as in a terminal. You can always
-            give a single member another model in the team.
+            give a single member another model in the team; if a model does not support the chosen or inherited reasoning effort
+            (such as <code>xhigh</code> on a custom-endpoint model), Harness Relay uses the model's supported fallback or leaves
+            it to the CLI's default instead of failing the turn.
           </p>
           <h3 id="lead-agent">Choose the lead member</h3>
           <p>
@@ -554,12 +559,12 @@
             <li><b>Not interested</b> takes a reason if you like. Later suggestions are told what you explored and what you
               declined, so they fit you better. The same topic is not suggested again while its suggestion is kept, though one in other words may be.</li>
             <li><b>Explore without asking, and tell me when it's done</b>, off until you tick it, starts each new suggestion's
-              chat at once on <b>Approve for me</b>, its team in a worktree of its own: what it changes reaches the folder only
-              when you click <b>Apply to folder</b>, and the lead member reviews anything beyond that, asking you only about
-              what may not be safe. A suggestion with no folder of its own (one from a session outside Harness Relay), or one
+              chat at once in unattended mode, its team in a worktree of its own: what it changes reaches the folder only
+              when you click <b>Apply to folder</b>, and anything beyond its permission is refused automatically without
+              <b>Approve for me</b>. A suggestion with no folder of its own (one from a session outside Harness Relay), or one
               whose folder may not be changed (Harness Relay's own, say), is explored read-only instead, refusing anything that
               would need your approval. It tells you when its reply is done.</li>
-            <li><b>Also read my own sessions with these programs outside Harness Relay</b>, on until you untick it, adds what you
+            <li><b>Also read my own sessions with these programs outside Harness Relay</b>, off until you tick it, adds what you
               typed yourself in Claude Code, Codex and the other programs members run on, when you used them on their own: never
               their replies, the commands they ran or your files. Sessions Harness Relay ran are left out, by the ids its runs
               report and the programs' own marks. Anything that looks like a key, token or password is blanked first.</li>
@@ -584,7 +589,7 @@
           <section id="api-keys" aria-labelledby="api-keys-title">
             <h2 id="api-keys-title">Or use an API key</h2>
             <p>
-              Instead of signing in, each of the seven takes a key under <b>API key</b> in its account's box. Claude Code's, Codex's,
+              Instead of signing in, each of the six takes a key under <b>API key</b> in its account's box. Claude Code's, Codex's,
               Grok's, Antigravity's and Muse Code's are billed by use, by the member's maker, rather than counted against a
               subscription:
             </p>
@@ -592,7 +597,6 @@
               <li><b>Claude Code</b>: an Anthropic API key. It takes precedence over your Claude subscription.</li>
               <li><b>Codex</b>: an OpenAI API key. Codex keeps it, and it replaces your ChatGPT sign-in.</li>
               <li><b>Grok</b>: an xAI API key.</li>
-              <li><b>Cursor</b>: a Cursor API key, for Harness Relay's runs only; your own Cursor sign-in stays as it was.</li>
               <li><b>Antigravity</b>: a Gemini API key. Antigravity then runs on the Gemini API instead of your Google sign-in.</li>
               <li><b>Copilot</b>: a fine-grained GitHub token with the “Copilot Requests” permission (classic tokens don't work). It uses that GitHub account's plan.</li>
               <li><b>Muse Code</b>: a Meta API key.</li>
@@ -609,6 +613,9 @@
               lists the keys it is not given (shared across all accounts of that member CLI). Members whose CLI supports a turn or session cap (such as Claude Code's <b>Cost limit per
               turn (US$)</b>) can also set a per-account default limit directly in their card; it applies whenever a team member leaves its own limit blank, is overridden by an explicit limit in <b>Team settings</b>, and for Claude Code is further tightened by any active conversation, project or automation USD <b>Soft budget limit</b>.
             </p>
+            <p>
+              <b>Telemetry is disabled by default</b> for every official coding agent, custom ACP harness, and third-party tool or browser Harness Relay starts (using each CLI's supported opt-out flags, per-run settings, and standard variables such as <code>DO_NOT_TRACK=1</code> and <code>OTEL_SDK_DISABLED=true</code>). Start Harness Relay with <code>RELAY_TELEMETRY=on</code> to leave telemetry to each tool's own defaults.
+            </p>
           </section>
 
           <section id="open-agents" aria-labelledby="open-agents-title">
@@ -622,6 +629,9 @@
                 Expand <b>API keys for open-source members</b> to give these five members an <b>OpenAI</b>, <b>Anthropic</b> or <b>xAI</b> key. Paste the key and click <b>Save</b>.
                 Your Claude subscription and Grok sign-in cannot be used here: Anthropic does not allow its subscription in other
                 apps.
+              </li>
+              <li>
+                <b>Ollama (local)</b> lets you install a checksum-verified copy of Ollama into Harness Relay’s own folder in one click (<b>Install Ollama</b>) and remove it anytime (<b>Remove Ollama</b>; a system-installed Ollama is never deleted), or reuse an existing local Ollama server. Expand it to see your computer’s available memory for models and quick-connect multiple local models for OpenCode, Goose, Cline, OpenHands, Pi, Claude Code, Codex, Grok and GitHub Copilot. Before adding a model as <code>ollama/…</code>, Relay checks available memory and warms up the model to confirm it is ready. Only one model preparation runs at a time, and connected models can be disconnected individually.
               </li>
               <li>
                 <b>Custom endpoints</b> lists its supported members even when collapsed. The five open-source members, plus Claude Code, Codex, Grok and GitHub Copilot, can use your own server. Expand this section to connect vLLM, Ollama, LM Studio or another OpenAI-compatible server such as llama.cpp.
@@ -666,15 +676,16 @@
               Claude Code, Codex, Grok and Copilot can run on your custom endpoints too: their model menus list your endpoints'
               models after their own. Give a member one of them, and that member works on your server instead of its maker's
               service. Your server must speak the API that member uses; vLLM, Ollama, LM Studio and llama.cpp serve them all.
-              Claude Code, Codex and Copilot then need no sign-in; Grok still needs its own. Cursor, Antigravity and Muse Code
+              Claude Code, Codex and Copilot then need no sign-in; Grok still needs its own. Antigravity and Muse Code
               run on their own services only.
             </p>
             <h3 id="context-windows">Context windows of your own models</h3>
             <p>
               Under <b>Context windows and output limits</b>, each model you chose on an endpoint has the most tokens it can hold
               at once and the most one answer may have. <b>Save</b> reads the context window from the server where it reports
-              one (vLLM and llama.cpp do); a number you type wins. The open-source members then compact their conversation before
-              a small model's window is full, and keep long tool results within it.
+              one (vLLM and llama.cpp do); a number you type wins. OpenCode, Goose, Pi, OpenHands, Claude Code, Codex, Grok and
+              GitHub Copilot then keep within that window and compact before it fills; Cline cannot compact over ACP and does
+              not use this setting, and the model menu notes this when you pick an endpoint model for it.
             </p>
             <figure class="doc-figure">
               <img
@@ -699,7 +710,7 @@
             </p>
             <p>
               Below full access Harness Relay always turns off the subagents of Codex, Grok, OpenCode, OpenHands and Cline,
-              which could otherwise act without asking or outside the protections of the chat. Cursor, Antigravity, Copilot
+              which could otherwise act without asking or outside the protections of the chat. Antigravity, Copilot
               and Muse Code have no switch for them, and the box says so.
             </p>
             <figure class="doc-figure">
@@ -713,23 +724,39 @@
               <figcaption>The switches apply to Harness Relay's runs only; the member's own settings stay as they are.</figcaption>
             </figure>
           </section>
+
+          <section id="custom-acp" aria-labelledby="custom-acp-title">
+            <h2 id="custom-acp-title">Custom ACP harnesses</h2>
+            <p>
+              In <b>Settings → Members → Custom ACP harnesses</b>, you can connect any Agent Client Protocol (ACP)
+              stdio program as a team member. Choose whether it uses its own credentials and models or Harness Relay’s
+              <b>Model connections</b>, then click <b>Run compatibility check</b>.
+            </p>
+            <p>Harness Relay automatically checks the program before adding it:</p>
+            <ul>
+              <li>
+                <b>Blocked (not ACP-compatible):</b> if the program cannot be launched directly, does not speak clean
+                JSON-RPC 2.0 on stdio, fails <code>initialize</code> or <code>session/new</code>, or crashes when
+                Harness Relay refuses host <code>fs/*</code> / <code>terminal/*</code> callbacks, it cannot be added.
+                Settings lists each failed requirement with the exact reason, detailed fix suggestions, and a one-click
+                <b>Email us this report</b> button (no API keys or local files included).
+              </li>
+              <li>
+                <b>Warnings (ACP-compatible with design or safety differences):</b> if the program speaks ACP but
+                differs from Harness Relay’s security or design expectations—such as failing the OS sandbox check, not
+                advertising permission modes, using ambient credentials, lacking session resume or model selection, or
+                not exiting cleanly on stdin EOF—Settings explains each difference and why it matters. Once you
+                acknowledge the warnings, you can still add and use the member.
+              </li>
+            </ul>
+            <p>
+              Below full access, custom ACP harnesses always run inside Harness Relay’s OS sandbox (fail-closed) and
+              never receive host <code>fs/*</code> / <code>terminal/*</code> access or permanent
+              <code>allow_always</code> rules.
+            </p>
+          </section>
         </details>
 
-        <aside class="doc-more" aria-label="Technical details">
-          <svg aria-hidden="true"><use href="#i-github" /></svg>
-          <div>
-            <p>The user guide has the details: each member's sign-in and its quirks, which APIs each member needs from your server, what each account keeps apart, what each member loads by itself, and what the lead member's long-term memory and suggestions read and keep.</p>
-            <ul>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#2-sign-in-to-each-agent--settings">Sign in to each member</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#model-connections">Model connections</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#more-than-one-account">More than one account</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#subagents-and-workflows">Subagents and workflows</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#long-term-memory">Long-term memory</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/user-guide.md#suggestions-to-explore">Suggestions to explore</a></li>
-              <li><a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/open-agents.md">Open-source members</a></li>
-            </ul>
-          </div>
-        </aside>
 
         <nav class="doc-pager" aria-label="Pages">
           <a href="../install/" rel="prev"><span>Previous</span><b>Install</b></a>

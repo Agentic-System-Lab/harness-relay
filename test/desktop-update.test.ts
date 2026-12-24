@@ -31,6 +31,7 @@ import {
   LimitWait,
   macAppOf,
   macStaging,
+  macTeamIdentifier,
   mirrorAsset,
   MIN_PART_BYTES,
   mayAskGitHub,
@@ -2906,6 +2907,12 @@ describe('putting the new version in place', () => {
     expect(existsSync(macStaging(app).old)).toBe(false);
   });
 
+  it('parses the Apple TeamIdentifier from codesign -dvv output, ignoring ad-hoc signatures', () => {
+    expect(macTeamIdentifier('Authority=Developer ID Application: Alice (ABCDE12345)\nTeamIdentifier=ABCDE12345\n')).toBe('ABCDE12345');
+    expect(macTeamIdentifier('Signature=adhoc\nTeamIdentifier=not set\n')).toBeUndefined();
+    expect(macTeamIdentifier('code object is not signed at all\n')).toBeUndefined();
+  });
+
   macIt(
     'copies the app out of a disk image and checks its signature, identity and version (macOS)',
     async () => {
@@ -2923,7 +2930,8 @@ describe('putting the new version in place', () => {
       execFileSync('/usr/bin/hdiutil', ['create', '-quiet', '-srcfolder', src, '-format', 'UDZO', '-volname', 'Harness Relay', dmg]);
 
       const app = join(dir, 'Apps', 'Harness Relay.app');
-      mkdirSync(app, { recursive: true });
+      mkdirSync(join(dir, 'Apps'), { recursive: true });
+      execFileSync('/usr/bin/ditto', [bundle, app]);
       const staged = await stageMacApp({
         dmg,
         app,
@@ -2934,12 +2942,33 @@ describe('putting the new version in place', () => {
       expect(staged).toBe(macStaging(app).staged);
       expect(existsSync(join(staged, 'Contents', 'MacOS', 'Harness Relay'))).toBe(true);
 
-      // Another app, or another version, is not put in place.
-      for (const [bundleId, semver] of [
-        ['com.example.other', '2026.1112.0'],
-        ['io.github.agentic-system-lab.harness-relay', '2026.1113.0'],
-      ]) {
-        const err = await stageMacApp({ dmg, app, bundleId: bundleId!, semver: semver!, env: process.env }).catch((e: unknown) => e);
+      // An unsigned or unreadable running app fails closed instead of skipping the Team ID check.
+      const unsignedApp = join(dir, 'Apps', 'Unsigned.app');
+      mkdirSync(unsignedApp, { recursive: true });
+      const unsignedErr = await stageMacApp({
+        dmg,
+        app: unsignedApp,
+        bundleId: 'io.github.agentic-system-lab.harness-relay',
+        semver: '2026.1112.0',
+        env: process.env,
+      }).catch((e: unknown) => e);
+      expect((unsignedErr as UpdateError).failure).toBe('verify');
+      expect(existsSync(macStaging(unsignedApp).staged)).toBe(false);
+
+      // Another app, another version, or a mismatched / missing Apple Team ID is not put in place.
+      for (const [bundleId, semver, expectedTeamId] of [
+        ['com.example.other', '2026.1112.0', undefined],
+        ['io.github.agentic-system-lab.harness-relay', '2026.1113.0', undefined],
+        ['io.github.agentic-system-lab.harness-relay', '2026.1112.0', 'ABCDE12345'],
+      ] as const) {
+        const err = await stageMacApp({
+          dmg,
+          app,
+          bundleId,
+          semver,
+          env: process.env,
+          ...(expectedTeamId ? { expectedTeamId } : {}),
+        }).catch((e: unknown) => e);
         expect((err as UpdateError).failure).toBe('verify');
         expect(existsSync(macStaging(app).staged)).toBe(false);
       }
