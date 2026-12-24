@@ -2520,6 +2520,13 @@ law approval_withdrawn_always_notable:
   for always: Bool
   {Focus.approval_outcome_notable(Focus.approval_outcome(Focus.StatusWithdrawn{}, live, auto, rev, always)) == True{} : Bool}
 
+law approval_expired_always_notable:
+  for live: Bool
+  for auto: Bool
+  for rev: Bool
+  for always: Bool
+  {Focus.approval_outcome_notable(Focus.approval_outcome(Focus.StatusExpired{}, live, auto, rev, always)) == True{} : Bool}
+
 law approval_dead_pending_expires_notable:
   for auto: Bool
   for rev: Bool

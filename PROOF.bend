@@ -3022,6 +3022,9 @@ def Laws.approval_denied_always_notable(live, auto, rev, always):
 def Laws.approval_withdrawn_always_notable(live, auto, rev, always):
   {==}
 
+def Laws.approval_expired_always_notable(live, auto, rev, always):
+  {==}
+
 def Laws.approval_dead_pending_expires_notable(auto, rev, always):
   {==}
 

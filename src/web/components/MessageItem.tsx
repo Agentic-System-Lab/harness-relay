@@ -1805,7 +1805,7 @@ function PlanCardLayout({
 
 function PlanActivity({ msg }: { msg: ChatMessage }) {
   const t = useT();
-  const groups = segments(msg.parts);
+  const groups = segments(msg.parts, msg.status === 'streaming');
   const items = groups.flatMap((segment) => (segment.kind === 'activity' ? segment.items : []));
   const todo = groups.find((segment) => segment.kind === 'todo');
   return items.length ? (
