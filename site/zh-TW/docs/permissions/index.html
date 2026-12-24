@@ -472,15 +472,15 @@
               Harness Relay 自己的資料庫，以及它替成員其他帳號保管的資料夾。依成員不同，沙箱也會讓指令連不上網路，或在連到新主機前先問你。
             </p>
             <ul>
-              <li>開源成員在 Harness Relay 自己的沙箱裡執行。</li>
+              <li>開源成員與使用者自行連接的自訂 ACP 成員在 Harness Relay 自己的沙箱裡執行。</li>
               <li>沒有沙箱的成員，只會在不詢問下執行限於對話資料夾內的純讀檔指令，其餘每個指令執行前都先問你。</li>
               <li>
                 沙箱缺少需要的元件時，指令會失敗，絕不會改到沙箱外執行。Harness Relay 可以幫你安裝缺少的元件：見<a href="../install/">安裝</a>。
               </li>
             </ul>
             <p>
-              每個沙箱涵蓋的範圍依成員與作業系統而不同。在原生 Windows 上，只有 Codex 與 Copilot 的沙箱能用，Claude Code
-              在那裡執行指令時沒有沙箱；Windows 上的桌面 app 預設讓 Harness Relay 在 WSL2 中執行，在那裡成員和在 Linux 上一樣有它們的 Linux 沙箱（Cursor 與 Antigravity 在哪裡都沒有，OpenCode 在那裡要用完全存取，Grok 的還沒在那裡試過）。技術文件逐一列出各位成員的情況。
+              每個沙箱涵蓋的範圍依成員與作業系統而不同。在原生 Windows 上，只有 Codex 與 Copilot 的沙箱能用，Claude Code 與 Antigravity
+              在那裡執行指令時沒有沙箱；Windows 上的桌面 app 預設讓 Harness Relay 在 WSL2 中執行，在那裡成員和在 Linux 上一樣有它們的 Linux 沙箱（Antigravity 1.6.2 起在 macOS 與支援非特權 user namespace 的 Linux 上會啟用它的沙箱，OpenCode 在那裡要用完全存取，Grok 的還沒在那裡試過）。技術文件逐一列出各位成員的情況。
             </p>
             <p>
               Claude Code 2.1.341 起，它的沙箱也不讓指令讀取你已存的 SSH、雲端與類似的登入資料，所以透過 SSH 的 <code>git</code>、<code>aws</code>
@@ -488,7 +488,7 @@
               都會先問你，不能問你的回合會被拒絕。
             </p>
             <p>
-              你在<a href="../teams/#checks">團隊檢查</a>列為受保護路徑的檔案也會被擋：Claude Code、Codex、Cursor、Copilot、Antigravity
+              你在<a href="../teams/#checks">團隊檢查</a>列為受保護路徑的檔案也會被擋：Claude Code、Codex、Copilot、Antigravity
               和開源成員會在寫入前就拒絕，各自擋得到的範圍不同（完全存取時較少；Linux 上一輪中途才建立的檔案不一定擋得到）。讀取仍然可以。Grok 和 Muse Code
               還不會拒絕；沒擋下的，團隊回答後仍會找到。
             </p>

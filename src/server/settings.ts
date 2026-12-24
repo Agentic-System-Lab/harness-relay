@@ -24,8 +24,12 @@ import {
   SERVER_LIMIT_SPECS,
   type ServerLimitKey,
   type ServerLimits,
+  customAcpSlug,
+  isBuiltinProvider,
+  isCustomAcpProvider,
   isEndpointCli,
   isOpenProvider,
+  type BuiltinProvider,
   leadNativeFor,
   nativeItemsFor,
   nativeOffFor,
@@ -65,6 +69,7 @@ import {
 import type { RunBackends } from './agents/types';
 import { claudeProviderSwitch, codexHomeFor, codexHomeKeys, envSignIn, passEnvList, withheldEnv } from './agentEnv';
 import { INHERITED_BACKEND_VARS, ModelBackendStore, backendEnv } from './backends';
+import { CustomAcpStore } from './customAcpStore';
 import { CONFIG, ENV_LIMITS, limitsOf, type ServerConfig } from './config';
 import { transaction, type Database } from './db';
 import { onWindowsDrive, wslDrives } from './executable';
@@ -135,7 +140,6 @@ function applyRun(p: Provider, run: AccountRunSettings, u: ProviderAccountUpdate
 export const API_KEY_ENV: Partial<Record<Provider, string>> = {
   claude: 'ANTHROPIC_API_KEY',
   grok: 'XAI_API_KEY',
-  cursor: 'CURSOR_API_KEY',
   antigravity: 'GEMINI_API_KEY',
   copilot: 'COPILOT_GITHUB_TOKEN',
   muse: 'META_API_KEY',
@@ -153,11 +157,10 @@ export const API_KEY_ENV: Partial<Record<Provider, string>> = {
  * environment (only its own key), or every such account would run as whoever they sign in. The open
  * agents have no sign-in, nor accounts: their keys are the model backends' (`INHERITED_BACKEND_VARS`).
  */
-export const CREDENTIAL_ENV: Record<Provider, readonly string[]> = {
+export const CREDENTIAL_ENV: Record<BuiltinProvider, readonly string[]> = {
   claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_PROFILE', 'ANTHROPIC_FEDERATION_RULE_ID'],
   codex: ['CODEX_API_KEY', 'OPENAI_API_KEY'],
   grok: ['XAI_API_KEY'],
-  cursor: ['CURSOR_API_KEY', 'CURSOR_AUTH_TOKEN'],
   antigravity: ['GEMINI_API_KEY'],
   copilot: ['COPILOT_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN'],
   muse: ['META_API_KEY'],
@@ -216,11 +219,10 @@ function hasVar(env: NodeJS.ProcessEnv, name: string, blank = false): boolean {
 }
 
 /** The program each CLI is started as when Settings names no executable path: its name on the PATH. */
-export const DEFAULT_BIN: Record<Provider, string> = {
+export const DEFAULT_BIN: Record<BuiltinProvider, string> = {
   claude: 'claude',
   codex: 'codex',
   grok: 'grok',
-  cursor: 'cursor-agent',
   antigravity: 'agy',
   copilot: 'copilot',
   muse: 'muse',
@@ -301,11 +303,10 @@ export const MUSE_KEY_ONLY_ENV = 'HARNESS_RELAY_MUSE_KEY_ONLY';
  * (`ANTIGRAVITY_HOME_ENV`), and its Google sign-in stays in the system keyring, the default account's;
  * so is Muse Code's (`MUSE_HOME_ENV`).
  */
-export const AGENT_HOME_ENV: Record<Provider, string> = {
+export const AGENT_HOME_ENV: Record<BuiltinProvider, string> = {
   claude: 'CLAUDE_CONFIG_DIR',
   codex: 'CODEX_HOME',
   grok: 'GROK_HOME',
-  cursor: 'CURSOR_CONFIG_DIR',
   antigravity: ANTIGRAVITY_HOME_ENV,
   copilot: 'COPILOT_HOME',
   muse: MUSE_HOME_ENV,
@@ -318,16 +319,6 @@ export const AGENT_HOME_ENV: Record<Provider, string> = {
 
 /** Where the open agents' homes are when no agent-home folder is set: in Harness Relay's data folder. */
 export const OPEN_HOMES_DIR = join(DATA_DIR, 'agent-homes');
-
-/**
- * Cursor keeps its sign-in once per computer user, under fixed names (macOS: the login keychain;
- * Linux and Windows: an `auth.json` its config folder does not move), and saves an API key it is given
- * there too, over that sign-in. So Cursor gets `AGENT_CLI_CREDENTIAL_STORE=memory`, which keeps what it
- * signs in with to the one run, whenever it runs with a key, and always as an account besides the
- * default one: such an account signs in with its API key only, and never reads or replaces the
- * shared sign-in (`ProviderService.startLogin` refuses it a browser sign-in).
- */
-export const CURSOR_SHARED_SIGN_IN = 'AGENT_CLI_CREDENTIAL_STORE';
 
 /**
  * Variables Claude Code sets for its own child processes. If Harness Relay is started from inside
@@ -449,7 +440,7 @@ function folderIdentity(st: BigIntStats): string {
  * are; a key found there while there is one is moved into it.
  */
 export class SettingsStore {
-  private providers: Record<Provider, ProviderSettings>;
+  private providers: Record<BuiltinProvider, ProviderSettings>;
   private cwd: string;
   /** The default's other working directories, after `cwd`. */
   private extraCwds: string[];
@@ -476,7 +467,7 @@ export class SettingsStore {
   /** With a keyring: accounts (`slot`) whose key is still in the database because moving it failed. */
   private keysLeftInDb = new Set<string>();
   /** Each CLI's accounts besides its default one, in the order they were added. */
-  private accountList: Record<Provider, AccountSettings[]>;
+  private accountList: Record<BuiltinProvider, AccountSettings[]>;
   /** The other providers' keys the user passes on to each CLI's runs all the same (`passEnv()`). */
   private passEnvLists: Partial<Record<Provider, string[]>> = {};
   /** MCP servers, skills and memory for the agents. */
@@ -494,6 +485,8 @@ export class SettingsStore {
   readonly mcpOAuth: McpOAuth;
   /** The open agents' model backends (API keys and the user's own endpoints). */
   readonly backends: ModelBackendStore;
+  /** User-connected custom ACP-compatible harnesses. */
+  readonly customAcp: CustomAcpStore;
 
   constructor(
     private db: Database,
@@ -513,13 +506,13 @@ export class SettingsStore {
       nativeOn: [],
       sandboxTerminal: false,
     });
-    this.providers = Object.fromEntries(PROVIDERS.map((p) => [p, empty()])) as Record<Provider, ProviderSettings>;
+    this.providers = Object.fromEntries(PROVIDERS.map((p) => [p, empty()])) as Record<BuiltinProvider, ProviderSettings>;
     const rows = db
       .prepare(
         'SELECT provider, bin, api_key, account_label, default_model, default_effort, default_limits, native_off, native_items, native_on, sandbox_terminal FROM provider_settings',
       )
       .all() as {
-      provider: Provider;
+      provider: BuiltinProvider;
       bin: string;
       api_key: string;
       account_label: string;
@@ -532,7 +525,7 @@ export class SettingsStore {
       sandbox_terminal: number;
     }[];
     for (const r of rows) {
-      if (!PROVIDERS.includes(r.provider)) continue;
+      if (!isBuiltinProvider(r.provider)) continue;
       const defaultLimits = r.default_limits ? agentLimitsFor(r.provider, parseJson(r.default_limits)) : undefined;
       this.providers[r.provider] = {
         bin: r.bin,
@@ -548,8 +541,8 @@ export class SettingsStore {
       };
     }
     // The open agents have no sign-in, so no accounts: none is ever added for them.
-    this.accountList = Object.fromEntries(PROVIDERS.map((p): [Provider, AccountSettings[]] => [p, []])) as Record<
-      Provider,
+    this.accountList = Object.fromEntries(PROVIDERS.map((p): [BuiltinProvider, AccountSettings[]] => [p, []])) as Record<
+      BuiltinProvider,
       AccountSettings[]
     >;
     const accounts = db
@@ -570,7 +563,7 @@ export class SettingsStore {
       native_on: string;
     }[];
     for (const a of accounts) {
-      if (PROVIDERS.includes(a.provider) && !isOpenProvider(a.provider) && ACCOUNT_ID_RE.test(a.id)) {
+      if (isBuiltinProvider(a.provider) && !isOpenProvider(a.provider) && ACCOUNT_ID_RE.test(a.id)) {
         const defaultLimits = a.default_limits ? agentLimitsFor(a.provider, parseJson(a.default_limits)) : undefined;
         this.accountList[a.provider].push({
           id: a.id,
@@ -594,12 +587,15 @@ export class SettingsStore {
     this.rememberOpenAgentRoot();
     this.agentsView = this.appSetting('agentsview_url') ?? '';
     this.agentsViewLinkValue = this.appSetting('agentsview_link') ?? '';
+    this.customAcp = new CustomAcpStore(db);
     const lead = db.prepare("SELECT value FROM app_settings WHERE key = 'lead_agent'").get() as { value: string } | undefined;
     if (lead) {
       try {
         const v = JSON.parse(lead.value) as LeadAgentSettings;
-        if (PROVIDERS.includes(v.provider)) {
-          const native = leadNativeFor(v.provider, v.native);
+        const validLead =
+          isBuiltinProvider(v.provider) || (isCustomAcpProvider(v.provider) && this.customAcp.has(customAcpSlug(v.provider)));
+        if (validLead) {
+          const native = isBuiltinProvider(v.provider) ? leadNativeFor(v.provider, v.native) : undefined;
           this.leadAgent = {
             provider: v.provider,
             model: v.model || undefined,
@@ -637,6 +633,15 @@ export class SettingsStore {
     this.oauth = new OAuthService(new OAuthStore(db, keyring), this.connectors);
     this.mcpOAuth = new McpOAuth(this.tools, this.oauth.signIns);
     this.backends = new ModelBackendStore(db, keyring);
+  }
+
+  /** Resets the saved Lead member if it pointed to a custom ACP harness that is being removed. */
+  resetLeadIfProvider(provider: Provider): boolean {
+    if (this.leadAgent.provider !== provider) return false;
+    this.leadAgent = { provider: 'claude' };
+    this.leadSaved = false;
+    this.db.prepare("DELETE FROM app_settings WHERE key = 'lead_agent'").run();
+    return true;
   }
 
   /** Fast local readiness check for built-in Relay app groups (used by recommendations and Auto Team). */
@@ -832,34 +837,43 @@ export class SettingsStore {
     return [...new Set([this.openAgentRoot(), OPEN_HOMES_DIR, ...this.agentRootsUsed()])];
   }
 
-  /** An open agent's home in each folder it has been in (`openAgentRoots`), the one now first. */
+  /** An open agent's (or custom ACP harness's) home in each folder it has been in (`openAgentRoots`), the one now first. */
   openAgentHomes(p: Provider): string[] {
+    if (isCustomAcpProvider(p)) {
+      const slug = customAcpSlug(p);
+      return this.openAgentRoots().map((root) => join(root, 'acp', slug));
+    }
     return this.openAgentRoots().map((root) => join(root, p));
   }
 
   /** The home a CLI's default account uses under Harness Relay, or undefined when it uses its usual one. */
   agentHomeFor(p: Provider): string | undefined {
+    if (isCustomAcpProvider(p)) return this.agentHomeDir ? join(this.agentHomeDir, 'acp', customAcpSlug(p)) : undefined;
     return this.agentHomeDir ? join(this.agentHomeDir, p) : undefined;
   }
 
   /**
-   * An open agent's home: in the agent-home folder when one is set, else in Harness Relay's data
+   * An open agent's (or custom ACP harness's) home: in the agent-home folder when one is set, else in Harness Relay's data
    * folder (`OPEN_HOMES_DIR`). Never the user's own: Harness Relay writes its config before each run.
    * Created (owner-only) by the adapter before the CLI starts (`openAgentHome()` in agents/open.ts).
    */
   openAgentHome(p: Provider): string {
+    if (isCustomAcpProvider(p)) return this.agentHomeFor(p) ?? join(OPEN_HOMES_DIR, 'acp', customAcpSlug(p));
     return this.agentHomeFor(p) ?? join(OPEN_HOMES_DIR, p);
   }
 
   /**
-   * The model backends with their keys, for one run: all of them for an open agent; for Claude Code,
-   * Codex and Grok the user's own endpoints only (a member's model `<endpoint id>/<model>`), never the
-   * API backends' keys, which are the open agents'; for Cursor and Antigravity none, since each runs on
-   * its own service's models only.
+   * The model backends with their keys, for one run: all of them for an open agent (or a custom ACP
+   * harness configured with `authMode: 'backend'`); for Claude Code, Codex, Grok and Copilot the user's
+   * own endpoints only; for Antigravity, Muse Code, and own-credential custom ACP harnesses none.
    */
   backendsFor(p: Provider): RunBackends {
     const all = this.backends.forRun();
     if (isOpenProvider(p)) return all;
+    if (isCustomAcpProvider(p)) {
+      const h = this.customAcp.get(customAcpSlug(p));
+      return h?.authMode === 'backend' ? all : { apis: {}, endpoints: [] };
+    }
     if (!isEndpointCli(p)) return { apis: {}, endpoints: [] };
     // The deleted endpoints too, so that a model of one fails rather than reach the CLI's own service.
     return { apis: {}, endpoints: all.endpoints, ...(all.deletedEndpoints ? { deletedEndpoints: all.deletedEndpoints } : {}) };
@@ -874,11 +888,13 @@ export class SettingsStore {
 
   /** The ids of a CLI's accounts besides its default one, in order. */
   accountIds(p: Provider): string[] {
+    if (!isBuiltinProvider(p)) return [];
     return this.accountList[p].map((a) => a.id);
   }
 
   /** Whether `account` is one of the CLI's accounts (empty: the default account, always). */
   hasAccount(p: Provider, account: string | undefined): boolean {
+    if (!isBuiltinProvider(p)) return !account;
     return !account || this.accountList[p].some((a) => a.id === account);
   }
 
@@ -889,6 +905,7 @@ export class SettingsStore {
 
   /** The name the user gave the account; empty = none. */
   accountLabel(p: Provider, account = ''): string {
+    if (!isBuiltinProvider(p)) return '';
     if (!account) return this.providers[p].accountLabel;
     return this.accountList[p].find((a) => a.id === account)?.label ?? '';
   }
@@ -1032,7 +1049,7 @@ export class SettingsStore {
     }
   }
 
-  private saveAccount(p: Provider, a: AccountSettings): void {
+  private saveAccount(p: BuiltinProvider, a: AccountSettings): void {
     const position = this.accountList[p].indexOf(a);
     const limits = agentLimitsFor(p, a.defaultLimits);
     this.db
@@ -1063,7 +1080,7 @@ export class SettingsStore {
    * Adds an account to a CLI, signed out and with no key; returns its id. The caller checks the
    * account limit (`RELAY_MAX_ACCOUNTS`, else 10). Its home starts empty, so it runs with the CLI's own defaults and leaves nothing out.
    */
-  addAccount(p: Provider, label: string): string {
+  addAccount(p: BuiltinProvider, label: string): string {
     let id: string;
     do id = randomBytes(4).toString('hex');
     while (PROVIDERS.some((q) => this.accountList[q].some((a) => a.id === id)));
@@ -1079,7 +1096,7 @@ export class SettingsStore {
    * Renames an account, sets or removes its key, or changes its defaults or what its runs leave out
    * (empty `account`: the default one).
    */
-  updateAccount(p: Provider, account: string, u: ProviderAccountUpdate): void {
+  updateAccount(p: BuiltinProvider, account: string, u: ProviderAccountUpdate): void {
     if (!account) {
       const s = this.providers[p];
       if (u.label !== undefined) s.accountLabel = u.label.trim().slice(0, MAX_ACCOUNT_LABEL);
@@ -1100,7 +1117,7 @@ export class SettingsStore {
    * Forgets an account other than the default one, with its key; returns its home, which the caller
    * deletes (its sign-in and the CLI's sessions are in it). Agents that named it use the default account.
    */
-  removeAccount(p: Provider, account: string): string | undefined {
+  removeAccount(p: BuiltinProvider, account: string): string | undefined {
     const a = this.accountList[p].find((x) => x.id === account);
     if (!a) return undefined;
     const home = this.accountHome(p, account);
@@ -1583,7 +1600,7 @@ export class SettingsStore {
       .run(JSON.stringify(next));
   }
 
-  private saveProvider(p: Provider): void {
+  private saveProvider(p: BuiltinProvider): void {
     const s = this.providers[p];
     const limits = agentLimitsFor(p, s.defaultLimits);
     this.db
@@ -1612,11 +1629,13 @@ export class SettingsStore {
   }
 
   bin(p: Provider): string {
+    if (isCustomAcpProvider(p)) return this.customAcp.get(customAcpSlug(p))?.bin ?? '';
     return this.providers[p].bin.trim() || DEFAULT_BIN[p];
   }
 
   /** The executable path set for the CLI (by the user, or by an install from Settings); empty = none, its name on the PATH. */
   customBin(p: Provider): string {
+    if (isCustomAcpProvider(p)) return this.customAcp.get(customAcpSlug(p))?.bin ?? '';
     return this.providers[p].bin.trim();
   }
 
@@ -1624,7 +1643,7 @@ export class SettingsStore {
    * How a run as `account` goes (empty or one the CLI does not have, such as one removed since: the
    * default account, as `env()` does).
    */
-  private run(p: Provider, account?: string): AccountRunSettings {
+  private run(p: BuiltinProvider, account?: string): AccountRunSettings {
     const id = this.resolveAccount(p, account);
     return (id && this.accountList[p].find((a) => a.id === id)) || this.providers[p];
   }
@@ -1635,27 +1654,32 @@ export class SettingsStore {
    * maker's model (one a Google AI plan listed before that rule) is left for agy's own default.
    */
   defaultModel(p: Provider, account?: string): string {
+    if (isCustomAcpProvider(p)) return this.customAcp.get(customAcpSlug(p))?.defaultModel?.trim() ?? '';
     const model = this.run(p, account).defaultModel.trim();
     return p === 'antigravity' && model && !googleOwnModel(model) ? '' : model;
   }
 
   /** The effort an agent of this account runs with when it names none; empty = the CLI's own default. */
   defaultEffort(p: Provider, account?: string): string {
+    if (isCustomAcpProvider(p)) return this.customAcp.get(customAcpSlug(p))?.defaultEffort?.trim() ?? '';
     return this.run(p, account).defaultEffort.trim();
   }
 
   /** Default per-member limit (`AGENT_LIMITS`) for this account when a member sets none of its own; undefined = none. */
   defaultLimits(p: Provider, account?: string): AgentLimits | undefined {
+    if (!isBuiltinProvider(p)) return undefined;
     return agentLimitsFor(p, this.run(p, account).defaultLimits);
   }
 
   /** What this CLI loads by itself in the account's home that Harness Relay's runs leave out. */
   nativeOff(p: Provider, account?: string): NativePart[] {
+    if (!isBuiltinProvider(p)) return [];
     return [...this.run(p, account).nativeOff];
   }
 
   /** Single items of what this CLI loads by itself in the account's home that Harness Relay's runs leave out. */
   nativeItems(p: Provider, account?: string): NativeItemsOff {
+    if (!isBuiltinProvider(p)) return {};
     return Object.fromEntries(Object.entries(this.run(p, account).nativeItems).map(([kind, ids]) => [kind, [...(ids ?? [])]]));
   }
 
@@ -1717,20 +1741,23 @@ export class SettingsStore {
 
   /** What Harness Relay's runs of this CLI as the account turn on that they otherwise leave off (`NATIVE_ON_SUPPORT`). */
   nativeOn(p: Provider, account?: string): NativeOnPart[] {
+    if (!isBuiltinProvider(p)) return [];
     return [...this.run(p, account).nativeOn];
   }
 
   /** Whether the user lets this CLI's commands use a terminal in the relay sandbox (`ProviderSettingsView.sandboxTerminal`). */
   sandboxTerminal(p: Provider): boolean {
+    if (!isBuiltinProvider(p)) return false;
     return this.providers[p].sandboxTerminal;
   }
 
   /** Whether Harness Relay keeps an API key for the account (empty: the default one) and gives it to the CLI. */
   hasStoredApiKey(p: Provider, account = ''): boolean {
+    if (!isBuiltinProvider(p)) return false;
     return Boolean(API_KEY_ENV[p] && this.apiKey(p, account));
   }
 
-  private apiKey(p: Provider, account: string): string {
+  private apiKey(p: BuiltinProvider, account: string): string {
     const id = this.resolveAccount(p, account);
     return id ? (this.accountList[p].find((a) => a.id === id)?.apiKey ?? '') : this.providers[p].apiKey;
   }
@@ -1757,7 +1784,7 @@ export class SettingsStore {
   }
 
   /** What a CLI has once for all its accounts (and the default account's key); the rest is `updateAccount`. */
-  update(p: Provider, u: ProviderSettingsUpdate): void {
+  update(p: BuiltinProvider, u: ProviderSettingsUpdate): void {
     const s = this.providers[p];
     if (u.apiKey !== undefined && API_KEY_ENV[p]) s.apiKey = this.storeKey(p, '', u.apiKey);
     if (u.bin !== undefined) s.bin = u.bin.trim();
@@ -1779,6 +1806,7 @@ export class SettingsStore {
       chatTitles: this.chatTitles,
       focusReading: this.focusReading,
       ...(this.checksDefault ? { checksDefault: this.checksDefault } : {}),
+      customAcp: this.customAcp.list(),
       providers: PROVIDERS.map((p) => {
         const accounts = this.accountViews(p);
         const environment = this.envView(p);
@@ -1796,7 +1824,7 @@ export class SettingsStore {
   }
 
   /** A CLI's accounts as Settings shows them, the default one first. */
-  private accountViews(p: Provider): ProviderAccountView[] {
+  private accountViews(p: BuiltinProvider): ProviderAccountView[] {
     return ['', ...this.accountIds(p)].map((id) => {
       const home = this.accountHome(p, id);
       const run = this.run(p, id);
@@ -1837,6 +1865,19 @@ export class SettingsStore {
     addRecommendedClisToPath(env);
     const outside = new Set<string>([...NESTED_AGENT_VARS, ...devRunVars()]);
     dropVars(env, (k) => outside.has(k));
+    if (isCustomAcpProvider(p)) {
+      const h = this.customAcp.get(customAcpSlug(p));
+      if (h?.authMode === 'backend') {
+        const inherited = new Set<string>(INHERITED_BACKEND_VARS);
+        dropVars(env, (k) => inherited.has(k));
+        Object.assign(env, backendEnv(this.backends.forRun()));
+      }
+      Object.assign(env, {
+        [OPEN_AGENT_HOME_ENV]: this.openAgentHome(p),
+        [OPEN_AGENT_ROOTS_ENV]: JSON.stringify(this.openAgentRoots().slice(1)),
+      });
+      return env;
+    }
     if (isOpenProvider(p)) {
       // Only the backends set up in Settings: not a key or an address the server inherited.
       const inherited = new Set<string>(INHERITED_BACKEND_VARS);
@@ -1862,8 +1903,6 @@ export class SettingsStore {
       dropVars(env, (k) => dropped.has(k) || (p === 'claude' && claudeProviderSwitch(k)));
     }
     if (keyVar && key) env[keyVar] = key;
-    // Even a key of spaces: whatever Cursor makes of it, it never goes over the computer user's one sign-in.
-    if (p === 'cursor' && (id || CREDENTIAL_ENV.cursor.some((k) => hasVar(env, k, true)))) env[CURSOR_SHARED_SIGN_IN] = 'memory';
     if (p === 'antigravity') for (const k of Object.keys(env)) if (antigravityOtherSignIn(k)) delete env[k];
     if (p === 'antigravity' && id) env[ANTIGRAVITY_KEY_ONLY_ENV] = '1';
     if (p === 'muse' && id) env[MUSE_KEY_ONLY_ENV] = '1';

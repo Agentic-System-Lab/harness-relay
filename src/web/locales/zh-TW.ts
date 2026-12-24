@@ -632,7 +632,6 @@ export const zhTW = {
       cliTooOld: (cli: string) => `${cli} 版本太舊，所以沒有向它查詢用量：請先更新。`,
     },
     notReported: {
-      cursor: 'Cursor 的 CLI 只在它自己的終端畫面（/usage）顯示用量，沒有其他程式能查詢的方式：請到 Cursor 網站的 Dashboard 查看。',
       other: '這個 CLI 不回報方案用量。',
     },
   },
@@ -1118,7 +1117,7 @@ export const zhTW = {
       needsRetry: '第一則訊息待重送',
       state: { planning: '調整任務中…', applying: '套用變更中…', failed: '調整失敗' },
       title: '專案調整建議',
-      help: '任務回報進度或全體閒置仍有未完成卡片時，首席成員可能會建議新增任務、調整分工、重開已完成的卡片，或傳訊請某個任務繼續推進。你可以逐項決定要不要套用。',
+      help: '任務回報進度或全體閒置仍有未完成卡片時，首席成員可能會建議新增任務、調整分工、重開已完成的卡片、傳訊請某個任務繼續推進，或同步調整專案目標與需求規格，避免與任務內容矛盾。你可以逐項決定要不要套用。',
       ask: '請首席成員調整任務',
       again: '重新調整任務',
       context: '有什麼改變，或哪裡卡住了？（選填）',
@@ -1126,10 +1125,23 @@ export const zhTW = {
       applying: '正在套用你選的變更…',
       none: '首席成員這次沒有提出調整建議。',
       choose: '選擇你想採用的建議，再按「套用」確認。其餘建議會略過。',
-      action: { add: '開啟新任務', purpose: '調整任務分工', reopen: '將卡片移回進行中', message: '傳訊推進任務' },
+      selectAll: '全選',
+      deselectAll: '取消全選',
+      action: {
+        add: '開啟新任務',
+        purpose: '調整任務分工',
+        reopen: '將卡片移回進行中',
+        message: '傳訊推進任務',
+        goal: '調整專案目標',
+        brief: '調整需求規格',
+      },
       reason: '建議原因',
       previous: '目前分工',
       purpose: '建議分工',
+      previousGoal: '目前目標',
+      goal: '建議目標',
+      previousBrief: '目前需求規格',
+      brief: '建議需求規格',
       message: '建議傳送的訊息',
       apply: (count: number) => `套用 ${count} 項變更`,
       applied: (count: number) => `已套用 ${count} 項變更。`,
@@ -1142,9 +1154,13 @@ export const zhTW = {
       pendingSummary: (count: number) => `首席成員提出 ${count} 項調整建議，等你決定是否套用。`,
       pendingItem: (action: string, title: string) => `${action}「${title}」`,
       edit: (title: string) => `編輯「${title}」`,
+      editGoal: '編輯建議的專案目標',
+      editBrief: '編輯建議的需求規格',
       titleLabel: '標題',
       purposeLabel: '建議分工',
       messageLabel: '建議傳送的訊息',
+      goalLabel: '建議的專案目標',
+      briefLabel: '建議的需求規格',
       titleInPlan: (title: string) => `這次調整建議裡已經有另一個新任務叫「${title}」。請換一個標題。`,
       titleInProject: (title: string) => `專案中已經有「${title}」。請換一個標題。`,
       renameMentions: (count: number, oldTitle: string) => `其他 ${count} 項建議的內容提到「${oldTitle}」，一併改成新標題`,
@@ -2708,7 +2724,7 @@ export const zhTW = {
     protectedPaths: '受保護路徑',
     protectedPathsHint: '一行一條，寫法同 .gitignore，例如 .env、*.pem、secrets/、config/prod.yml。被 git 忽略的檔案也會檢查。',
     protectedPathsBefore:
-      'Claude Code、Codex、Cursor、Copilot、Antigravity 和開源成員也會在寫入前就拒絕，各自擋得到的範圍不同（見使用說明）；Grok 和 Muse Code 則在團隊回答後才會找到。',
+      'Claude Code、Codex、Copilot、Antigravity 和開源成員也會在寫入前就拒絕，各自擋得到的範圍不同（見使用說明）；Grok 和 Muse Code 則在團隊回答後才會找到。',
     commitPattern: 'commit 格式（正規表示式）',
     commitPatternHint: '團隊每個 commit 的標題都要符合。只在圓桌和接力模式檢查。',
     conventional: '填入 Conventional Commits',
@@ -3642,7 +3658,7 @@ export const zhTW = {
     },
     /** Text on the shared page itself. */
     page: {
-      tagline: '讓真正的 Claude Code、Codex、Grok、Cursor、Antigravity、Copilot、Muse Code CLI 與開源 coding agent 一起工作的本機任務助理',
+      tagline: '讓真正的 Claude Code、Codex、Grok、Antigravity、Copilot、Muse Code CLI 與開源 coding agent 一起工作的本機任務助理',
       note: (date: string) => `分享於 ${date}`,
       /** The bar at the top of a shared page: the day it was shared, and that it is a copy. */
       sharedOn: (date: string) => `分享於 ${date}`,
@@ -5123,20 +5139,6 @@ export const zhTW = {
         subagents:
           'GROK_SUBAGENTS=0；完全存取以外一律關閉：它們在背景執行，完成後會喚醒 Grok，而那一輪是否會送到 Harness Relay 還需要實際確認',
       },
-      cursor: {
-        skills:
-          'Cursor 沒有能單次略過 skill 的設定（它從資料夾與家目錄的 .cursor、.claude、.codex、.grok、.agents 底下的 skills 資料夾載入）',
-        mcp: 'Cursor 沒有能單次略過 MCP 伺服器的設定：~/.cursor/mcp.json 的照常載入；專案 .cursor/mcp.json 的要先在 Cursor 裡核准，Harness Relay 的執行不會詢問，所以不會載入',
-        tools: 'Cursor 不回報它的內建工具',
-        instructions:
-          'Cursor 沒有能單次略過指示檔的設定（資料夾與它上層每個資料夾的 AGENTS.md、CLAUDE.md、CLAUDE.local.md 與 .cursor/rules）',
-        memory: 'Cursor 沒有自己的記憶檔',
-        hooks:
-          'Cursor 沒有能單次略過 hook 的設定：~/.cursor/hooks.json、組織的 hook，以及 ~/.claude/settings.json 裡 Claude Code 的 hook（Cursor 也會載入，不論你讓 Claude Code 的執行不載入哪些）也會在 Harness Relay 的執行中執行',
-        agents: 'Cursor 沒有能單次略過 subagent 的設定',
-        plugins: 'Cursor 在 ACP 模式下不載入 plugin',
-        subagents: 'Cursor 在 ACP 下沒有關閉 subagent 的開關：它們保持開啟',
-      },
       antigravity: {
         skills:
           'Antigravity 沒有能單次略過 skill 的設定（它載入內建的、~/.gemini/config/skills 的，以及資料夾到 repository 根目錄之間 .agents/skills 的）',
@@ -5486,6 +5488,11 @@ export const zhTW = {
     notebookUnreadable: '無法預覽這份筆記本，以下顯示原始內容。',
     notebookImage: '儲存格輸出的圖片',
     unsupportedOutput: '這個輸出格式無法預覽，可切換到「原始內容」查看。',
+    tableShape: (rows: number, cols: number, truncated = false) =>
+      `${rows.toLocaleString('zh-TW')}${truncated ? '+' : ''} 列 · ${cols.toLocaleString('zh-TW')} 欄`,
+    moreRows: (n: number) => `再顯示 ${n} 列`,
+    tableColumn: (n: number) => `第 ${n} 欄`,
+    tableUnreadable: '無法預覽這份表格，以下顯示原始內容。',
     truncatedText: (size: string) => `檔案較大，只顯示開頭 ${size}。`,
     rendered: '預覽',
     source: '原始內容',
@@ -5596,6 +5603,7 @@ export const zhTW = {
       installing: '安裝中…',
       updating: '更新中…',
       unknown: '確認連線狀態',
+      customAcp: '連接任何支援 ACP 的自訂 CLI',
     },
     version: {
       title: '版本',
@@ -5707,6 +5715,7 @@ export const zhTW = {
         memberLimit: '費用上限, 每一輪的費用上限, 單輪上限, 步數上限, 預算, 上限, cost limit, per-turn limit, steps',
         backends:
           '模型連線, 端點, 金鑰, API 金鑰, API key, OpenAI, Anthropic, xAI, Ollama, 本機 Ollama, 一鍵安裝, 移除, 預熱, 記憶體檢查, vLLM, llama.cpp, OpenAI 相容, 本機模型, 上下文長度, context window, endpoint',
+        customAcp: '自訂 ACP, ACP harness, 自行接入, 外部成員, Agent Client Protocol, stdio, 相容性檢查, 安全性警告, custom ACP',
         templates: '團隊範本, 管理團隊範本, 團隊, 範本, 預設團隊, 新增範本, 內建範本, team, teams, template, templates, preset, presets',
         apps: '常用 App, 應用程式, 連線, 整合, 服務, 連接, connector, integration',
         recommended:
@@ -5762,16 +5771,16 @@ export const zhTW = {
     cwdCreated: (dirs: string) => `已建立 ${dirs} 並設為預設資料夾`,
     sessions: '成員的工作紀錄',
     sessionsHint:
-      'Harness Relay 啟動 claude、codex、grok、cursor-agent、agy、copilot、muse 時，它們把登入、設定與 session 紀錄放在哪裡，以及是否在 AgentsView 中檢視每個對話。',
+      'Harness Relay 啟動 claude、codex、grok、agy、copilot、muse 時，它們把登入、設定與 session 紀錄放在哪裡，以及是否在 AgentsView 中檢視每個對話。',
     agentHome: '各 CLI 自己的資料夾',
     agentHomeHint:
-      '設定後，Harness Relay 讓 claude、codex、grok、cursor-agent、agy、copilot、muse 分別用這個資料夾下的 claude、codex、grok、cursor、antigravity、copilot、muse 子資料夾當家目錄：登入、設定和 session 紀錄都放在那裡，和你平常直接使用 CLI 時分開。之後要在上方的各 CLI 重新登入一次（或設定 API key）；它們放在平常家目錄裡的內容不再載入，但有些仍會自己讀你家目錄的部分內容：其他 CLI 的 skill（Codex、Grok、Muse Code 與 Cursor；例如 ~/.agents/skills 的）、MCP 與 hook（Grok 讀 Claude Code 的 plugin，以及 ~/.claude.json 與 ~/.cursor/mcp.json 的伺服器；Cursor 讀 ~/.cursor 裡它自己的，以及 Claude Code 的 hook；專案在家目錄底下時，Claude Code 讀 ~/.mcp.json 的），以及指示檔（Grok 讀 ~/.claude/CLAUDE.md，Muse Code 沒有自己的規則時也讀；專案在家目錄底下時，Claude Code 與 Cursor 讀家目錄裡的）。Cursor 的登入仍留在 Cursor 為你的使用者保存的地方，只有它的設定與 session 紀錄會放到那裡。各 CLI 會讀什麼見使用者說明；上方各 CLI 的卡片列出它會載入的 skill、MCP 與 hook。Harness Relay 工具庫裡的照常提供。Antigravity 的 .gemini 資料夾（設定、skill、MCP、hook 與對話紀錄）會放到那裡，它的 Google 登入則留在系統的 keyring。Muse Code 的設定與資料資料夾（設定、登入與 session）也會放到那裡。留空則使用各 CLI 平常的家目錄。',
+      '設定後，Harness Relay 讓 claude、codex、grok、agy、copilot、muse 分別用這個資料夾下的 claude、codex、grok、antigravity、copilot、muse 子資料夾當家目錄：登入、設定和 session 紀錄都放在那裡，和你平常直接使用 CLI 時分開。之後要在上方的各 CLI 重新登入一次（或設定 API key）；它們放在平常家目錄裡的內容不再載入，但有些仍會自己讀你家目錄的部分內容：其他 CLI 的 skill（Codex、Grok 與 Muse Code；例如 ~/.agents/skills 的）、MCP 與 hook（Grok 讀 Claude Code 的 plugin，以及 ~/.claude.json 與 ~/.cursor/mcp.json 的伺服器；專案在家目錄底下時，Claude Code 讀 ~/.mcp.json 的），以及指示檔（Grok 讀 ~/.claude/CLAUDE.md，Muse Code 沒有自己的規則時也讀；專案在家目錄底下時，Claude Code 讀家目錄裡的）。各 CLI 會讀什麼見使用者說明；上方各 CLI 的卡片列出它會載入的 skill、MCP 與 hook。Harness Relay 工具庫裡的照常提供。Antigravity 的 .gemini 資料夾（設定、skill、MCP、hook 與對話紀錄）會放到那裡，它的 Google 登入則留在系統的 keyring。Muse Code 的設定與資料資料夾（設定、登入與 session）也會放到那裡。留空則使用各 CLI 平常的家目錄。',
     agentHomeUse: (dir: string) => `使用 ${dir}`,
     agentHomeSaved: (dir: string) => `各 CLI 現在使用 ${dir} 下的資料夾，請在上方重新登入`,
     agentHomeOff: '各 CLI 已改回使用平常的家目錄',
     agentsView: 'AgentsView',
     agentsViewHint:
-      'AgentsView 是在這台電腦上檢視成員 session 的工具。填入它的網址後，每個回合結束時，Harness Relay 會把對話送過去：一個對話在 AgentsView 中是一個 thread，底下是各成員自己的 session，包含工具呼叫、token 與成本。Cursor 與開源成員自己的 session AgentsView 讀不到，Harness Relay 改送它記下的 session。只接受這台電腦上的網址。',
+      'AgentsView 是在這台電腦上檢視成員 session 的工具。填入它的網址後，每個回合結束時，Harness Relay 會把對話送過去：一個對話在 AgentsView 中是一個 thread，底下是各成員自己的 session，包含工具呼叫、token 與成本。開源成員自己的 session AgentsView 讀不到，Harness Relay 改送它記下的 session。只接受這台電腦上的網址。',
     agentsViewOpen: '開啟 AgentsView ↗',
     agentsViewLink: '開啟用的網址（選用）',
     agentsViewLinkHint:
@@ -5820,6 +5829,109 @@ export const zhTW = {
           'OpenHands 每次執行都用 Harness Relay 寫的一份設定（模型、推理強度、角色說明），不讀你的 ~/.openhands；它從 GitHub 抓公開 skill 與 LiteLLM 價格表的動作都關掉。完全存取以外，它每個動作都會先問，也不提供會不經詢問執行指令的 subagent（task 工具）。專案裡的 AGENTS.md、.agents/skills 與 .openhands/hooks.json 一定會載入，無法關閉。',
         pi: 'Pi 自己不會詢問權限：完全存取以外，Harness Relay 的 gate 擴充功能會在它的每個工具呼叫（包括 MCP 工具）執行前詢問，拒絕的原因與你的留言會交給模型。唯讀時它只有讀取的工具（再加上工具庫的 MCP 工具）。它會載入資料夾往上每一層的 AGENTS.md / CLAUDE.md；它自己的 skill、擴充功能與專案的 .pi 資料夾都不會載入。',
       } as Record<OpenProvider, string>,
+    },
+    /** 設定 → 成員 → 自訂 ACP 成員。 */
+    customAcp: {
+      title: '自訂 ACP 成員',
+      hint: '把任何支援 Agent Client Protocol（ACP）stdio 的程式接進團隊。新增前會自動檢查協定相容性與安全設計。',
+      empty: '還沒有接上自訂 ACP 程式。填好程式與參數，Harness Relay 會自動幫你驗證是否相容。',
+      addButton: '新增 ACP 成員',
+      addFirstButton: '接上自訂 ACP 成員',
+      connectedList: '已接上的自訂 ACP 成員',
+      addTitle: '接上自訂 ACP 成員',
+      editTitle: (name: string) => `編輯 ${name}`,
+      nameLabel: '顯示名稱',
+      namePlaceholder: '例如：My ACP Agent',
+      binLabel: '執行檔名稱或路徑',
+      binPlaceholder: '例如：my-agent 或 /usr/local/bin/my-agent',
+      argsLabel: '啟動參數（進入 ACP stdio 模式）',
+      argsPlaceholder: '例如：acp 或 --acp',
+      authLabel: '憑證與模型來源',
+      authModes: {
+        own: {
+          label: '使用程式自己的登入與模型',
+          hint: '由該程式沿用自己的環境與登入；若它透過 ACP 回報模型清單，團隊設定會直接列出。',
+        },
+        backend: {
+          label: '使用模型連線',
+          hint: '使用下方「模型連線」的 API 金鑰或自訂端點，每次執行只帶該端點金鑰並隔離家目錄。',
+        },
+      },
+      authBadge: {
+        own: '自有憑證',
+        backend: '模型連線',
+      },
+      capBadge: {
+        sandbox: 'OS 沙箱通過',
+        resume: '工作階段延續',
+        models: 'ACP 選模型',
+        mcpHttp: 'HTTP MCP',
+        images: '支援圖片',
+      },
+      statusReady: '已就緒',
+      statusWarnings: (n: number) => `${n} 項警告`,
+      viewWarnings: (n: number) => `查看 ${n} 項安全與設計警告`,
+      recheck: '重新檢查',
+      editButton: '編輯',
+      testButton: '執行自動檢查',
+      retestButton: '重新執行檢查',
+      staleProbeHint: '執行檔、參數或憑證來源已修改，儲存前請先重新執行自動檢查。',
+      checkFirst: '請先執行自動相容性檢查再新增。',
+      ackRequired: '請先勾選確認安全與設計警告再新增。',
+      blockedSummary: '這個程式未通過 Harness Relay 所需的 ACP 檢查，無法新增。',
+      verdictBlockedTitle: '不符合 ACP 必要條件，暫時無法新增',
+      verdictBlockedBody: '以下必要項目未通過檢查，請先依修改建議調整後再重新檢查，或直接一鍵寄信將診斷報告通知我們。',
+      verdictWarningsTitle: (n: number) => `符合 ACP，但有 ${n} 項安全或設計提醒`,
+      verdictWarningsBody: '這個程式通過所有必要的 ACP 協定檢查，可以新增進團隊，但在以下安全或設計細節上與 Harness Relay 目前的規範不同。',
+      verdictPassTitle: '所有 ACP 相容性與設計檢查皆已通過',
+      verdictPassBody: '這個程式完整支援 Harness Relay 需要的 ACP 能力，也符合沙箱與設計規範。',
+      blockersHeading: (n: number) => `未通過的必要 ACP 檢查（${n}）`,
+      warningsHeading: (n: number) => `安全與設計警告（${n}）`,
+      passedSummary: (n: number) => `已通過 ${n} 項檢查`,
+      reasonLabel: '原因：',
+      whyDesignDiffersLabel: '與現有設計不同的地方與原因：',
+      suggestionLabel: '修改建議：',
+      acknowledgeLabel: '我已了解這些安全與設計差異，仍要新增這個成員。',
+      confirmAddButton: '新增成員',
+      addWithWarningsButton: '了解警告並新增',
+      emailBlockedPrompt: '希望我們協助排錯或評估支援這個程式嗎？按一下即可開啟填好的診斷信件（不含金鑰或你的檔案）。',
+      emailWarningsPrompt: '想把這些相容性與設計差異回報給我們嗎？按一下即可開啟填好的信件。',
+      emailButton: '一鍵寄信通知我們',
+      added: (name: string) => `已新增自訂 ACP 成員「${name}」。`,
+      updated: (name: string) => `已更新「${name}」。`,
+      removed: (name: string) => `已移除「${name}」。`,
+      rechecked: (name: string) => `已重新檢查「${name}」。`,
+      recheckBlocked: (name: string) => `「${name}」重新檢查未通過必要 ACP 條件，請查看下方詳情。`,
+      removeLabel: (name: string) => `移除「${name}」`,
+      removeTitle: (name: string) => `要移除 ${name} 嗎？`,
+      removeBody: (name: string) => `會移除「${name}」與它在 Harness Relay 內的隔離工作資料夾，不會刪掉你電腦上的程式檔。`,
+      removeConfirm: '移除',
+      teamWarningHint: (name: string, n: number) => `${name} 在新增時有 ${n} 項安全或設計警告。`,
+      validation: {
+        needName: '請輸入顯示名稱。',
+        nameTooLong: (max: number) => `名稱最多 ${max} 字。`,
+        needBin: '請輸入執行檔名稱或完整路徑。',
+        binTooLong: (max: number) => `執行檔路徑最多 ${max} 字。`,
+        binInvalid: '執行檔路徑不能包含換行或無效字元。',
+        tooManyArgs: (max: number) => `參數最多 ${max} 個。`,
+        argInvalid: '參數格式不正確或過長。',
+      },
+      email: {
+        subject: (name: string, verdict: string) => `[Harness Relay] 自訂 ACP 成員檢查回報：${name}（${verdict}）`,
+        intro: '以下是 Harness Relay 自動執行的 ACP 相容性檢查報告：',
+        harnessName: '成員名稱',
+        command: '指令',
+        authMode: '憑證模式',
+        verdict: '檢查結果',
+        agentInfo: '程式回報資訊',
+        blockersHeading: '阻擋新增的 ACP 問題',
+        warningsHeading: '安全與設計警告',
+        passedHeading: '已通過項目',
+        reason: '原因',
+        suggestion: '修改建議',
+        detail: '細節',
+        stderr: 'stderr 結尾',
+      },
     },
     /** Settings → Members → Model connections. */
     backends: {
@@ -5951,8 +6063,6 @@ export const zhTW = {
       claude: '儲存後，Harness Relay 啟動 Claude Code 時會帶入 ANTHROPIC_API_KEY（改用 API 計費，優先於訂閱登入）。',
       codex: '會執行 codex login --with-api-key，金鑰由 Codex 自己保存（取代目前的 ChatGPT 登入）。',
       grok: '儲存後，Harness Relay 啟動 Grok 時會帶入 XAI_API_KEY。',
-      cursor:
-        '儲存後，Harness Relay 啟動 Cursor 時會帶入 CURSOR_API_KEY，並讓 Cursor 只在那次執行中使用它，不會存進 Cursor 的登入（也就不會取代你自己的 Cursor 登入）。',
       antigravity:
         '儲存後，Harness Relay 啟動 Antigravity 時會帶入 GEMINI_API_KEY，並在那次執行自己的設定中加上 modelProvider: "gemini"，讓它改用 Gemini API（依用量計費）而不是 Google 登入；你自己的設定檔不會被改動。',
       copilot:
@@ -6015,8 +6125,6 @@ export const zhTW = {
     confirmCodexRelogin: '開始新的 Codex 登入會先登出目前的帳號，確定要繼續？',
     confirmLogout: (p: string) => `登出 ${p}？這會影響這台電腦上所有使用此 CLI 的地方。`,
     loggedOut: '已登出',
-    keyOnlyAccount:
-      'Cursor 在每個電腦使用者只保留一個登入（macOS 上存在鑰匙圈裡，不論它的資料夾在哪），所以這個額外帳號只能用 API key：請在下方設定。Cursor 自己的登入只屬於預設帳號。',
     keyOnlyAntigravity:
       'Antigravity 把 Google 登入存在系統的 keyring 裡，Harness Relay 無法確定另一個帳號的登入不會取代預設帳號的，所以這個額外帳號只能用 Gemini API key：請在下方設定。Google 登入只屬於預設帳號。',
     keyOnlyMuse:
@@ -6155,10 +6263,52 @@ export const zhTW = {
     dialog: {
       title: '強烈建議安裝沙箱需要的元件',
       body: '這台電腦上，成員的沙箱還缺少下面這些東西。少了它們，有些成員在完全存取以外無法執行任何指令（Harness Relay 不會讓指令在沙箱外執行），所以強烈建議現在就安裝。',
+      wslTitle: '建議在 WSL2 中執行以啟用完整沙箱',
+      wslBody:
+        '在原生 Windows 上只有 Codex 與 Copilot 有沙箱，其他成員在完全存取以外無法在沙箱內執行指令。讓 Harness Relay 在 WSL2 中執行，就能享有和 Linux 相同的沙箱保護。',
       later: '先不要',
       install: '安裝（強烈建議）',
       close: '關閉',
       laterHint: '之後隨時可以到「設定 → 進階 → 沙箱」安裝。',
+    },
+    wsl: {
+      runningInWsl: '目前已在 WSL2 中執行：完全存取以外的成員指令都會在 Linux 沙箱裡執行。',
+      nativeHint: '目前在原生 Windows 上執行，只有 Codex 與 Copilot 有沙箱。啟用 WSL2 後，Harness Relay 會自動建立專用的 Linux 沙箱環境。',
+      problem: {
+        'not-installed':
+          '這台電腦尚未安裝 WSL。按下按鈕後，Harness Relay 會自動請求系統管理員核准並安裝 WSL，重新開機後便會自動套用 WSL2。',
+        'not-enabled':
+          '尚未開啟 Windows 的「虛擬機器平台」功能。按下按鈕後，Harness Relay 會請求系統管理員核准並啟用 WSL，重新開機後便會自動套用 WSL2。',
+        old: '這台電腦的 WSL 版本過舊（需要 2.4.4 以上）。按下按鈕後，Harness Relay 會請求系統管理員核准更新 WSL，完成後立即自動套用 WSL2。',
+        wsl1: 'Harness Relay 的 WSL 發行版目前以 WSL1 執行。按下按鈕即可升級為 WSL2 並重新啟動伺服器。',
+        virtualization:
+          '這台電腦無法啟動 WSL2 的虛擬機：韌體裡的虛擬化沒有打開，或這是沒有巢狀虛擬化的虛擬機。成員照常可用，但原生 Windows 上只有 Codex 與 Copilot 有沙箱。',
+        failed: '上次準備 WSL2 沒有成功。你可以再試一次，或查看錯誤細節。',
+      },
+      adminHint: '按下後 Windows 會跳出系統管理員權限（UAC）確認視窗。',
+      rebootHint: '安裝完成後需要重新啟動電腦；重開機後再次打開 Harness Relay，就會自動準備並切換到 WSL2。',
+      migrateLabel: '一併複製目前在 Windows 上的對話、設定與金鑰到 WSL2',
+      migrateHint:
+        '你的資料夾路徑會自動轉成 /mnt/…，Windows 上原本的資料會原封不動保留；成員的程式與登入仍需在切換後到設定頁重新安裝與登入。',
+      worktreeWarn: (count: number) =>
+        `注意：目前在 Windows 上有 ${count} 個未合併的平行或專案工作樹不會被複製；如有未套用或未分享的變更，請先在 Windows 上處理。`,
+      action: {
+        install: '安裝 WSL 並套用 WSL2',
+        update: '更新 WSL 並套用 WSL2',
+        'upgrade-version': '升級為 WSL2',
+        switch: '在 WSL2 中執行',
+      },
+      phase: {
+        elevating: '正在等待 Windows 系統管理員核准並安裝／更新 WSL…',
+        preparing: '正在為 Harness Relay 準備 WSL2（第一次會下載 Ubuntu 與 Node.js，需要幾分鐘）…',
+        migrating: '正在複製 Windows 上的對話、設定與金鑰到 WSL2…',
+        rebootRequired: 'WSL 已安裝完成，請重新啟動電腦。重開機後打開 Harness Relay，就會自動套用 WSL2。',
+        rebootWithMigrate: '已排定在重開機後同時複製你原本在 Windows 上的對話、設定與金鑰。',
+      },
+      failed: 'WSL2 設定失敗',
+      retryAfterReboot: '已重新開機？立即檢查並套用 WSL2',
+      manualCommand: '如果要自己動手，請用系統管理員身分在終端機執行：',
+      manualCommandPlain: '如果要自己動手，請在終端機執行：',
     },
   },
   agentEnv: {
@@ -6391,7 +6541,7 @@ export const zhTW = {
       },
       {
         title: '準備一位成員',
-        body: '在「設定」加入任一位成員就能開始；開源成員到「模型連線」填金鑰、自訂端點，或一鍵安裝本機 Ollama 並快速連線多個模型（自動檢查記憶體並完成預熱）。首席成員保存長期記憶、主動提議探索，也能只替自己自訂代理設定。要找設定，在上方「搜尋設定」輸入名稱即可。',
+        body: '在「設定」加入成員，或接上自訂 ACP 程式（自動檢查相容性與安全）；開源成員可用金鑰、端點或一鍵本機 Ollama。首席成員保存長期記憶、主動提議探索，也能自訂代理設定；上方「搜尋設定」可快速找到。',
         action: '開啟設定',
       },
       {
@@ -6623,6 +6773,10 @@ export const zhTW = {
     memberUnavailable: '這位成員已不在團隊中，僅可查看過往追問紀錄。',
     shareBadge: '私下追問',
     shareClose: '關閉私下追問',
+    stepsIncluded: (thoughts: number, actions: number) => {
+      const parts = [thoughts > 0 ? `${thoughts} 段思考` : '', actions > 0 ? `${actions} 個步驟` : ''].filter(Boolean);
+      return `已帶入這則回覆的思考過程（${parts.join(' · ')}）`;
+    },
   },
 };
 

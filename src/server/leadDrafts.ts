@@ -23,7 +23,7 @@ import {
   type TemplateDraftRequest,
   type TemplateRevision,
 } from '../shared/types';
-import { runners } from './agents';
+import { AgentRunError, runnerFor } from './agents';
 import { stateKeys, type OutputSchema } from './agents/types';
 import { CHECKS_BRIEFING, CHECKS_SCHEMA, buildChecksPrompt, decideChecks, type ChecksPlace, type ChecksVariant } from './checksDraft';
 import { questionDir } from './cliSubModel';
@@ -335,18 +335,19 @@ export class LeadDrafts {
 
   async adjustments(board: AdjustmentBoard, request: string, signal: AbortSignal, initial = false) {
     const excerpts = board.threads.length ? this.store.threadExcerpts(board.threads.map((th) => th.id)) : {};
-    const brief = this.store.projectBriefText(board.groupId);
+    const brief = board.brief ?? this.store.projectBriefText(board.groupId);
+    const snapshot = brief && board.brief === undefined ? { ...board, brief } : board;
     const answer = await this.run({
       key: `adjustments.${board.groupId}`,
       projectGroup: board.groupId,
       filesSystemPrompt: ADJUSTMENT_FILES_BRIEFING,
       dataOnly: true,
-      prompt: adjustmentPrompt(adjustmentContext(board, excerpts, brief), request, initial),
+      prompt: adjustmentPrompt(adjustmentContext(snapshot, excerpts, brief), request, initial),
       systemPrompt: ADJUSTMENT_BRIEFING,
       outputSchema: ADJUSTMENT_SCHEMA,
       signal,
     });
-    return this.decide(() => decideAdjustments(answer.raw, board));
+    return this.decide(() => decideAdjustments(answer.raw, snapshot));
   }
 
   /** The editor's answer from the lead's, or the reason it could not be made, for the user. */
@@ -430,7 +431,9 @@ export class LeadDrafts {
       const effort = this.effortFor
         ? await this.effortFor(lead.provider, model, lead.effort, lead.account)
         : resolveRunEffort(undefined, model, lead.effort, this.settings.defaultEffort(lead.provider, lead.account), lead.provider);
-      const result = await runners[lead.provider].run({
+      const runner = runnerFor(lead.provider, this.settings.customAcp);
+      if (!runner) throw new AgentRunError(t().unknownProvider(lead.provider));
+      const result = await runner.run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),

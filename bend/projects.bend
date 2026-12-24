@@ -216,8 +216,8 @@ def edits_plan(current_version: Bool, proposed: Bool, reserved: Bool) -> Bool:
 
 # The user edits a proposed project adjustment by hand only on the version the page shows,
 # while the adjustment plan is proposed, none of its items is reserved (applying/retrying),
-# the item's kind is editable (`add`/`purpose`/`message`, never `reopen`), and its target
-# still matches the reviewed board snapshot (so editing can never launder a stale proposal).
+# the item's kind is editable (`add`/`purpose`/`message`/`goal`/`brief`, never `reopen`), and its
+# target still matches the reviewed board snapshot (so editing can never launder a stale proposal).
 def edits_adjustment(
   current_version: Bool,
   proposed: Bool,
@@ -294,14 +294,17 @@ def write_owned_field(current: Owner, actor: Actor) -> WriteOutcome:
 def project_writes_in_root(in_project_folder: Bool) -> Bool:
   Bool.not(in_project_folder)
 
-# Who writes a project's goal (and its lossless brief `project-brief.md`): the user only (New project, Make it a
-# project, the board's goal, and saving from the discovery brief dialog: the route `PUT /api/groups/:id/task`).
-# The lead member's plan and reviews, an agent's reply, and discovery synthesis (`POST .../task/clarify/synthesize`,
-# which returns a read-only draft for user confirmation) NEVER do (`applyTaskOps()` has no goal op, and nothing else
-# writes `task_goal` or `project-brief.md`), so the Approve-for-me reviewer may read the goal as the user's words
-# (`Perm.is_user_words_for_approval`).
+# Who writes a project's goal (and its lossless brief `project-brief.md`): the user directly (New project, Make it a
+# project, the board's goal, and saving from the discovery brief dialog: `PUT /api/groups/:id/task`), OR an explicit
+# user-approved project adjustment apply (`POST /api/groups/:id/task/adjustments/apply` with `current_version`,
+# `selected`, and `targets_current` all true: `applies_adjustment`).
+# The lead member's plan and reviews (proposals alone), an agent's reply, and discovery synthesis
+# (`POST .../task/clarify/synthesize`, which returns a read-only draft for user confirmation) NEVER do (`applyTaskOps()`
+# has no goal op, and nothing else writes `task_goal` or `project-brief.md`), so the Approve-for-me reviewer may read
+# the goal as the user's words (`Perm.is_user_words_for_approval`).
 type GoalWriter is Data:
   GoalByUser{}
+  GoalByAdjustmentApply{current_version: Bool, selected: Bool, targets_current: Bool}
   GoalByLead{}
   GoalByAgentReply{}
   GoalByDiscoverySynthesis{}
@@ -310,7 +313,13 @@ def may_write_project_goal(writer: GoalWriter) -> Bool:
   match writer:
     case GoalByUser{}:
       True{}
-    case _:
+    case GoalByAdjustmentApply{current_version, selected, targets_current}:
+      applies_adjustment(current_version, selected, targets_current)
+    case GoalByLead{}:
+      False{}
+    case GoalByAgentReply{}:
+      False{}
+    case GoalByDiscoverySynthesis{}:
       False{}
 
 # A project chat's member may read the project's folder below full access without asking (`projectReadDirs()`) only

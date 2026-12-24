@@ -583,23 +583,6 @@ const zhTW = {
     '沙箱中的程式想連到這個主機。允許後，這次執行就能連到它（之後的執行也會，若你選了一律允許）；就算那個程式等不及、已經放棄這次連線，它之後再試也會連上。',
   grokRejectedModel: (value: string, err: string) => `Grok 不接受模型「${value}」：${err}`,
   grokRejectedEffort: (value: string, err: string) => `Grok 不接受推理強度「${value}」：${err}`,
-  cursorRefused: '超出這個對話的權限，已拒絕',
-  cursorReadOnlyWrite: '唯讀模式不允許寫入，Cursor 沒有寫入這個檔案',
-  cursorProtectedWrite:
-    'Cursor 對這類檔案會先詢問：改動這裡可能讓程式碼之後在沙箱外執行（例如 git hook、編輯器的工作設定），或改變成員的設定。',
-  cursorOutsideWrite: '這個檔案在對話的資料夾外：Cursor 寫入資料夾外的檔案前會先詢問。',
-  cursorOtherCwdWrite: '這個檔案在這個對話的另一個資料夾裡：Cursor 只在第一個資料夾裡工作，寫入其他資料夾前會先詢問。',
-  cursorCancelled: 'Cursor 自行中止了這一輪（stopReason: cancelled），沒有給出原因。',
-  cursorNoSession: 'cursor-agent 沒有回傳 session id',
-  cursorRejectedModel: (value: string, err: string) => `Cursor 不接受模型「${value}」：${err}`,
-  cursorRejectedEffort: (value: string, err: string) => `Cursor 不接受推理強度「${value}」：${err}`,
-  cursorRejectedMode: (err: string) => `Cursor 無法切換到 Agent 模式：${err}`,
-  cursorExitCode: (code: number) => `結束代碼 ${code}`,
-  cursorService: (error: string) => `Cursor 的服務回報錯誤：${error}`,
-  cursorSignIn: (err: string) => `Cursor 尚未登入（${err}）。請到「設定」的 Cursor 登入，或設定 API key。`,
-  cursorConfigFailed: (err: string) => `無法替這一輪準備 Cursor 的設定資料夾：${err}`,
-  cursorAccountLogin:
-    'Cursor 在每個電腦使用者只保留一個登入（macOS 上存在鑰匙圈裡），所以額外的 Cursor 帳號不能用瀏覽器登入：請替它設定 API key。預設帳號才用 Cursor 自己的登入。',
   guardRefused: '這是團隊檢查的受保護路徑，已在寫入前拒絕',
   antigravityRefused: '超出這個對話的權限，已拒絕',
   antigravityProtected: '這是受保護的路徑（瀏覽器資料、Harness Relay 的資料庫等），低於完整權限時不能讀寫，已拒絕',
@@ -987,6 +970,10 @@ const zhTW = {
   reportShotsNone: '沒有要上傳的截圖。',
   updateNone: '目前沒有可以更新的新版本。',
   updateUnderWay: '更新已經在進行中。',
+  wslSetupUnavailable: '目前不是在 Windows 桌面版執行，無法從這裡設定 WSL2。',
+  wslSetupAlreadyWsl: 'Harness Relay 已經在 WSL2 中執行。',
+  wslSetupBusy: 'WSL2 設定已經在進行中。',
+  wslSetupNoAction: '這台電腦目前無法自動啟用 WSL2（請先確認韌體或虛擬機已開啟虛擬化）。',
   reportShotsTooMany: (max: number) => `一次最多只能上傳 ${max} 張截圖。`,
   reportShotTooLarge: (n: number, mb: number) => `第 ${n} 張截圖超過 ${mb} MB 的上限。`,
   reportShotNotImage: (n: number) => `第 ${n} 張截圖不是 PNG、JPEG 或 WebP 圖片。`,
@@ -2042,7 +2029,6 @@ const zhTW = {
   codexLoginFailed: (code: number | null) => `codex login 失敗（exit ${code}）`,
   codexModelsFailed: 'codex debug models 失敗',
   grokModelsEmpty: 'grok models 沒有回傳模型',
-  cursorModelsFailed: 'cursor-agent 沒有回傳模型清單',
   antigravityModelsFailed: 'agy models 沒有回傳模型',
   antigravityModelsNoGoogle: 'agy models 沒有列出 Google 自己的 Gemini 模型（Harness Relay 只用這些模型執行 Antigravity）',
   copilotModelsFailed: 'Copilot 沒有回傳模型',
@@ -2141,6 +2127,118 @@ const zhTW = {
   voiceModelBusy: '這個模型正在下載，不能刪除。',
   voiceNoSpace: (need: string, free: string) => `硬碟空間不足：需要約 ${need}，目前只剩 ${free}。`,
   voiceCancelled: '已取消安裝',
+  customAcp: {
+    notFound: (id: string) => `找不到自訂 ACP 成員「${id}」。`,
+    duplicateId: (id: string) => `已經有名為「${id}」的自訂 ACP 成員，請換一個名稱或識別碼。`,
+    invalidId: '識別碼只能包含小寫英文字母、數字與連字號（2 至 40 字），且不能與內建成員同名。',
+    tooMany: (max: number) => `最多只能新增 ${max} 個自訂 ACP 成員。`,
+    busy: '目前有成員正在工作中，無法移除或修改這個自訂 ACP 成員。',
+    invalidInput: {
+      needName: '請輸入這個自訂 ACP 成員的名稱。',
+      nameTooLong: (max: number) => `名稱最多 ${max} 個字元。`,
+      needBin: '請輸入要執行的程式名稱或完整路徑。',
+      binTooLong: (max: number) => `程式路徑最多 ${max} 個字元。`,
+      binInvalid: '程式路徑不能包含換行或無效字元。',
+      tooManyArgs: (max: number) => `參數最多 ${max} 個。`,
+      argInvalid: '參數格式不正確或過長。',
+    },
+    blockedSave: '這個程式尚未通過 Harness Relay 所需的 ACP 相容性檢查，因此無法新增。請先依下方建議修正後再試，或一鍵寄信通知我們。',
+    warningsNeedAck: '這個程式符合 ACP，但有與 Harness Relay 安全或設計不同的地方。請確認警告後再新增。',
+    noAuthBackend: (name: string) => `${name} 設定為使用模型連線，請先到「設定 → 成員 → 模型連線」新增 API Key 或自訂端點並選擇模型。`,
+    noWindowsSandbox: (name: string) =>
+      `${name} 在非完全存取權限下必須執行於 Harness Relay 沙箱，但原生 Windows 尚未支援此沙箱；請切換至完全存取，或於 WSL2 / macOS / Linux 上執行。`,
+    sandboxUnavailable: (name: string, why: string) => `${name} 在非完全存取權限下需要 Harness Relay 沙箱，但沙箱無法啟動：${why}。`,
+    checks: {
+      'binary-found': {
+        title: '可找到並直接啟動執行檔',
+        failReason: (bin: string, err: string) =>
+          `找不到或無法直接啟動「${bin}」（${err}）。Harness Relay 會直接啟動程式，不會透過 Shell 執行。`,
+        failSuggestion:
+          '請確認程式已安裝、位於 PATH 中或填寫完整絕對路徑，並具執行權限（macOS/Linux 請執行 chmod +x）。不要填寫包含管線或 Shell 語法的指令列。',
+      },
+      'jsonrpc-stdio': {
+        title: '透過標準輸入／輸出使用純淨的 JSON-RPC 2.0',
+        failReason: (detail: string) => `程式未能在 stdin/stdout 上正常溝通 JSON-RPC 2.0（${detail}）。`,
+        failSuggestion:
+          '請確認啟動參數有進入無介面 ACP stdio 模式（例如 acp 或 --acp），將所有日誌與提示輸出改寫到 stderr，並確保 stdout 只輸出每行一筆的換行分隔 JSON-RPC 2.0 訊息（NDJSON）。',
+      },
+      'acp-initialize': {
+        title: '回應 ACP initialize 握手並宣告相容版本',
+        failReason: (detail: string) => `呼叫 ACP initialize 失敗或回傳不支援的協定版本（${detail}）。`,
+        failSuggestion:
+          '請實作 JSON-RPC 方法 "initialize"，接受 { protocolVersion: 1, clientCapabilities, clientInfo }，並回傳包含數字 protocolVersion: 1 與 agentCapabilities 物件的結果。',
+      },
+      'acp-session-new': {
+        title: '支援 ACP session/new 並回傳 sessionId',
+        failReason: (detail: string) => `呼叫 ACP session/new 失敗或未回傳有效的 sessionId（${detail}）。`,
+        failSuggestion:
+          '請實作 JSON-RPC 方法 "session/new"，接受 { cwd, mcpServers } 並回傳 { sessionId: "<非空字串>" }。若因尚未登入而失敗，請先在終端機完成該 CLI 登入，或將驗證方式改為「使用模型連線」。',
+      },
+      'acp-no-host-fs-terminal': {
+        title: '不強依賴主機端 fs/* 或 terminal/* 回呼',
+        failReason: (methods: string) =>
+          `Harness Relay 已在 initialize 宣告 clientCapabilities.fs = false 與 terminal = false，但程式在拒絕主機回呼（${methods}）後失敗。`,
+        failSuggestion:
+          '為了讓工具呼叫留在沙箱內執行，Harness Relay 不提供主機端 fs/* 與 terminal/* RPC。請尊重 initialize 的 clientCapabilities，改在 harness 自己的程序內執行檔案讀寫與指令工具。',
+      },
+      'safety-sandbox': {
+        title: '相容於 Harness Relay OS 沙箱',
+        warnReason: (why: string) =>
+          `在 Harness Relay 自己的 OS 沙箱中啟動測試失敗（${why}）。非完全存取權限（唯讀／允許修改檔案）一律會在沙箱內執行，因此這個成員目前可能只能在「完全存取」下運作，或在沙箱內啟動失敗。`,
+        warnSuggestion:
+          '讓程式在啟動與握手階段只寫入 TMPDIR / XDG 資料夾、不要求未授權的本機連線或系統憑證，即可在唯讀與編輯模式的沙箱中安全運作。',
+      },
+      'safety-permission-modes': {
+        title: '宣告權限／執行模式（modes）',
+        warnReason:
+          'session/new 未宣告任何 modes（例如唯讀、詢問或編輯模式）。Harness Relay 無法透過 session/set_mode 把它切到唯讀或先問再做的模式，只能靠 OS 沙箱與 session/request_permission 防護；若它在未詢問下直接動手，完全存取模式就沒有額外保護。',
+        warnSuggestion:
+          '建議在 session/new 回傳 modes.availableModes（例如 read-only / ask / edit），並對會修改檔案或執行指令的工具呼叫一律先發送 session/request_permission。',
+      },
+      'safety-own-credentials': {
+        title: '使用隔離的模型連線憑證',
+        warnReason:
+          '這個成員設定為使用它自己的環境與登入憑證，而非 Harness Relay 隔離的「模型連線」。這與我們讓開源成員不接觸環境變數中其他供應商金鑰、且各自隔離家目錄的設計不同。',
+        warnSuggestion:
+          '若這個 harness 支援透過標準環境變數（OPENAI_API_KEY / ANTHROPIC_API_KEY / XAI_API_KEY）運作，可改選「使用 Harness Relay 模型連線」以獲得完整金鑰隔離。',
+      },
+      'safety-host-callback-attempted': {
+        title: '遵守 clientCapabilities，不發送主機 fs/* 或 terminal/* 請求',
+        warnReason: (methods: string) =>
+          `儘管 Harness Relay 宣告不支援主機 fs/terminal，程式在握手期間仍嘗試呼叫 ${methods}。Harness Relay 一律拒絕這類請求，以防繞過 OS 沙箱。`,
+        warnSuggestion: '請在呼叫 fs/* 或 terminal/* 前先檢查 initialize 收到的 clientCapabilities。',
+      },
+      'design-no-session-resume': {
+        title: '支援工作階段延續（session/resume 或 session/load）',
+        warnReason:
+          'agentCapabilities 未宣告 sessionCapabilities.resume 或 loadSession。多輪對話中每回合都必須重新開新工作階段，由 Harness Relay 重新整理對話紀錄交給它。',
+        warnSuggestion: '建議實作 session/resume（不重播歷史）或 session/load，並在 initialize 的 agentCapabilities 宣告。',
+      },
+      'design-no-model-selection': {
+        title: '支援透過 ACP 選擇模型',
+        warnReason:
+          'session/new 未宣告 models.availableModels 或 category 為 "model" 的 configOptions。無法在團隊設定中為不同成員切換這個 harness 的模型，只能使用它自己的預設模型。',
+        warnSuggestion:
+          '建議在 session/new 回傳 models.availableModels（搭配 session/set_model）或 category: "model" 的 configOptions（搭配 session/set_config_option）。',
+      },
+      'design-no-mcp-http': {
+        title: '支援 HTTP MCP 伺服器（mcpCapabilities.http）',
+        warnReason:
+          'agentCapabilities 未宣告 mcpCapabilities.http: true。工具庫中的 HTTP MCP 伺服器不會傳給它，而 Harness Relay 內建工具也僅能在「完全存取」下透過 stdio 使用。',
+        warnSuggestion: '建議支援 ACP 的 HTTP MCP 傳輸並在 agentCapabilities.mcpCapabilities.http 回報 true。',
+      },
+      'design-no-image-input': {
+        title: '支援圖片附件（promptCapabilities.image）',
+        warnReason: 'agentCapabilities 未宣告 promptCapabilities.image: true，因此對話中附上的圖片不會傳給這個成員。',
+        warnSuggestion: '若模型支援視覺輸入，建議支援 ACP image content block 並宣告 promptCapabilities.image: true。',
+      },
+      'design-unclean-exit': {
+        title: '標準輸入關閉後自動正常結束',
+        warnReason: (detail: string) => `關閉 stdin 後程式沒有在 3 秒內正常結束（${detail}）。每回合結束後 Harness Relay 會強制終止它。`,
+        warnSuggestion: '請在偵測到 stdin EOF 時結束事件迴圈並以結束碼 0 退出。',
+      },
+    },
+  },
   login: {
     claudeSubscription: ['Claude 訂閱帳號', '用 Claude Pro / Max 帳號登入。開啟連結授權後，把頁面顯示的授權碼貼回來。'],
     claudeConsole: ['Anthropic Console', '用 Console 帳號登入（依 API 用量計費）。'],
@@ -2148,7 +2246,6 @@ const zhTW = {
     codexBrowser: ['ChatGPT 瀏覽器登入', '在這台電腦開啟瀏覽器完成登入（需要本機 localhost 回呼）。'],
     grokDevice: ['xAI 裝置碼', '開啟連結並確認下方代碼。'],
     grokBrowser: ['xAI 瀏覽器登入', '在這台電腦開啟瀏覽器完成 OAuth 登入。'],
-    cursorBrowser: ['Cursor 帳號', '開啟下方連結，在任何一台裝置的瀏覽器登入 Cursor 並允許 CLI。'],
     antigravityGoogle: [
       'Google 帳號',
       '開啟下方連結，在任何一台裝置的瀏覽器登入 Google，再把頁面顯示的授權碼（或整個網址）貼回來。之後 Harness Relay 只用你方案內的 Gemini 模型執行它，不用 Claude、GPT 等其他廠商的模型。Google 只允許由一個人親自操作，不允許其他 agent 或自動任務驅動它：團隊、自動任務與排程請改用 Gemini API key（見使用者說明）。',
@@ -2574,24 +2671,6 @@ const en: ServerMessages = {
     'A program in the sandbox wants to connect to this host. Allowing it lets this run reach it (and later runs too, if you allow it always): even if that program gave up on this connection meanwhile, its next try gets through.',
   grokRejectedModel: (value, err) => `Grok does not accept the model "${value}": ${err}`,
   grokRejectedEffort: (value, err) => `Grok does not accept the reasoning effort "${value}": ${err}`,
-  cursorRefused: "Refused: not covered by this conversation's permission",
-  cursorReadOnlyWrite: 'Not written: Cursor may not write in read-only mode',
-  cursorProtectedWrite:
-    "Cursor asks before changing files like this one: a change here could make code run later, outside any sandbox (a git hook, an editor task), or change a member's settings.",
-  cursorOutsideWrite: "This file is outside the conversation's folder: Cursor asks before writing outside it.",
-  cursorOtherCwdWrite:
-    "This file is in another of the chat's folders: Cursor works in the first one, and asks before writing in the others.",
-  cursorCancelled: 'Cursor ended the turn by itself (stopReason: cancelled) without giving a reason.',
-  cursorNoSession: 'cursor-agent returned no session id',
-  cursorRejectedModel: (value, err) => `Cursor does not accept the model "${value}": ${err}`,
-  cursorRejectedEffort: (value, err) => `Cursor does not accept the reasoning effort "${value}": ${err}`,
-  cursorRejectedMode: (err) => `Cursor could not switch to Agent mode: ${err}`,
-  cursorExitCode: (code) => `exit code ${code}`,
-  cursorService: (error) => `Cursor's service reported an error: ${error}`,
-  cursorSignIn: (err) => `Cursor is not signed in (${err}). Sign in under Cursor in Settings, or set an API key.`,
-  cursorConfigFailed: (err) => `Could not prepare Cursor's config folder for this turn: ${err}`,
-  cursorAccountLogin:
-    "Cursor keeps one sign-in per computer user (on macOS, in the keychain), so an extra Cursor account cannot sign in with a browser: give it an API key. Only the default account uses Cursor's own sign-in.",
   guardRefused: "Refused before writing: one of the team checks' protected paths",
   antigravityRefused: "Refused: not covered by this conversation's permission",
   antigravityProtected:
@@ -2995,6 +3074,10 @@ const en: ServerMessages = {
   reportShotsNone: 'No screenshots to upload.',
   updateNone: 'There is no newer version to update to.',
   updateUnderWay: 'An update is already under way.',
+  wslSetupUnavailable: 'WSL2 setup is only available from the Windows desktop app.',
+  wslSetupAlreadyWsl: 'Harness Relay is already running in WSL2.',
+  wslSetupBusy: 'WSL2 setup is already under way.',
+  wslSetupNoAction: 'WSL2 cannot be enabled automatically on this computer (enable virtualization in firmware or VM settings first).',
   reportShotsTooMany: (max) => `At most ${max} screenshots can be uploaded.`,
   reportShotTooLarge: (n, mb) => `Screenshot ${n} is over the ${mb} MB limit.`,
   reportShotNotImage: (n) => `Screenshot ${n} is not a PNG, JPEG or WebP image.`,
@@ -4106,7 +4189,6 @@ const en: ServerMessages = {
   codexLoginFailed: (code) => `codex login failed (exit ${code})`,
   codexModelsFailed: 'codex debug models failed',
   grokModelsEmpty: 'grok models returned no models',
-  cursorModelsFailed: 'cursor-agent returned no model list',
   antigravityModelsFailed: 'agy models returned no models',
   antigravityModelsNoGoogle: "agy models listed none of Google's own Gemini models (Harness Relay runs Antigravity on those only)",
   copilotModelsFailed: 'Copilot returned no models',
@@ -4210,6 +4292,123 @@ const en: ServerMessages = {
   voiceModelBusy: 'This model is being downloaded and cannot be deleted.',
   voiceNoSpace: (need, free) => `Not enough disk space: about ${need} is needed, ${free} is free.`,
   voiceCancelled: 'Install cancelled',
+  customAcp: {
+    notFound: (id: string) => `Custom ACP harness "${id}" was not found.`,
+    duplicateId: (id: string) => `A custom ACP harness with id "${id}" already exists. Choose a different name or id.`,
+    invalidId: 'Harness id must be 2–40 lowercase ASCII letters, digits, or hyphens, and cannot collide with a built-in CLI.',
+    tooMany: (max: number) => `At most ${max} custom ACP harnesses can be added.`,
+    busy: 'A team run is active. Wait for it to finish before modifying or removing this custom ACP harness.',
+    invalidInput: {
+      needName: 'Enter a name for this custom ACP harness.',
+      nameTooLong: (max: number) => `Name must be at most ${max} characters.`,
+      needBin: 'Enter the executable name or full path to run.',
+      binTooLong: (max: number) => `Executable path must be at most ${max} characters.`,
+      binInvalid: 'Executable path cannot contain line breaks or control characters.',
+      tooManyArgs: (max: number) => `At most ${max} arguments are allowed.`,
+      argInvalid: 'One of the arguments is invalid or too long.',
+    },
+    blockedSave:
+      'This harness did not pass the required ACP compatibility checks, so it cannot be added yet. Review the reasons and fix suggestions below, or email us the report in one click.',
+    warningsNeedAck: 'This harness is ACP-compatible but has design or safety warnings. Review and acknowledge them before adding.',
+    noAuthBackend: (name: string) =>
+      `${name} is set to use Model connections. Add an API key or custom endpoint under Settings → Members → Model connections and choose a model.`,
+    noWindowsSandbox: (name: string) =>
+      `${name} requires Harness Relay's OS sandbox below Full access, which is not available on native Windows yet. Switch to Full access, or run on WSL2, macOS, or Linux.`,
+    sandboxUnavailable: (name: string, why: string) =>
+      `${name} requires Harness Relay's OS sandbox below Full access, but the sandbox could not start: ${why}.`,
+    checks: {
+      'binary-found': {
+        title: 'Executable found and launchable directly',
+        failReason: (bin: string, err: string) =>
+          `Could not find or directly launch "${bin}" (${err}). Harness Relay starts programs directly, never through a shell.`,
+        failSuggestion:
+          'Install the CLI, put it on PATH or enter its full absolute path, and make sure it is executable (chmod +x on macOS/Linux). Do not pass shell syntax or pipes in the command field.',
+      },
+      'jsonrpc-stdio': {
+        title: 'Clean JSON-RPC 2.0 over stdio',
+        failReason: (detail: string) => `The program did not speak valid newline-delimited JSON-RPC 2.0 on stdin/stdout (${detail}).`,
+        failSuggestion:
+          'Ensure the arguments start the CLI in headless ACP stdio mode (such as "acp" or "--acp"), send all banners and logs to stderr only, and write newline-delimited JSON-RPC 2.0 messages (NDJSON) to stdout.',
+      },
+      'acp-initialize': {
+        title: 'ACP initialize handshake and protocol version',
+        failReason: (detail: string) => `ACP "initialize" failed or returned an unsupported protocolVersion (${detail}).`,
+        failSuggestion:
+          'Implement JSON-RPC method "initialize" accepting { protocolVersion: 1, clientCapabilities, clientInfo } and returning { protocolVersion: 1, agentCapabilities: { ... }, agentInfo?: { ... } }.',
+      },
+      'acp-session-new': {
+        title: 'ACP session/new returns a valid sessionId',
+        failReason: (detail: string) => `ACP "session/new" failed or did not return a non-empty string sessionId (${detail}).`,
+        failSuggestion:
+          'Implement JSON-RPC method "session/new" accepting { cwd, mcpServers } and returning { sessionId: "<non-empty-string>" }. If it failed due to missing sign-in, sign in to the CLI first or switch Auth mode to "Use Model connections".',
+      },
+      'acp-no-host-fs-terminal': {
+        title: 'Does not require host fs/* or terminal/* callbacks',
+        failReason: (methods: string) =>
+          `Harness Relay declared clientCapabilities.fs = false and terminal = false in initialize, but the harness failed when host callback (${methods}) was refused.`,
+        failSuggestion:
+          'To keep tool execution inside the OS sandbox, Harness Relay never exposes host fs/* or terminal/* RPCs. Respect clientCapabilities from initialize and run file/shell tools inside the harness process.',
+      },
+      'safety-sandbox': {
+        title: 'Runs inside Harness Relay OS sandbox',
+        warnReason: (why: string) =>
+          `Failed to initialize inside Harness Relay's own OS sandbox (${why}). Below Full access (Read-only and Edit), Harness Relay always enforces the OS sandbox, so this harness may fail below Full access and only work in Full access mode.`,
+        warnSuggestion:
+          'Keep startup writes inside TMPDIR / XDG directories and avoid network or restricted host access during initialize so the harness can run safely inside the OS sandbox.',
+      },
+      'safety-permission-modes': {
+        title: 'Advertises session permission modes',
+        warnReason:
+          'session/new did not advertise any modes (such as read-only, ask, or edit). Harness Relay cannot switch this harness into a read-only or ask-before-acting mode via session/set_mode and relies on the OS sandbox and session/request_permission; in Full access there is no sandbox.',
+        warnSuggestion:
+          'Return modes.availableModes (e.g. read-only / ask / edit) from session/new, and always send session/request_permission before file edits or shell commands.',
+      },
+      'safety-own-credentials': {
+        title: 'Uses isolated Model connections',
+        warnReason:
+          "This harness is configured to use its own ambient environment and sign-in instead of Harness Relay's isolated Model connections. That differs from our open-agent design, where each run receives only one backend's key and an isolated home.",
+        warnSuggestion:
+          'If this harness accepts standard API key env vars (OPENAI_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY), switch to "Use Harness Relay Model connections" for per-run key isolation.',
+      },
+      'safety-host-callback-attempted': {
+        title: 'Respects clientCapabilities (no host fs/* or terminal/* calls)',
+        warnReason: (methods: string) =>
+          `Even though Harness Relay set clientCapabilities.fs = false and terminal = false, the harness still called ${methods} during the probe. Harness Relay always refuses these requests to prevent sandbox escape.`,
+        warnSuggestion: 'Check clientCapabilities returned in initialize before sending fs/* or terminal/* client requests.',
+      },
+      'design-no-session-resume': {
+        title: 'Supports session continuity (session/resume or session/load)',
+        warnReason:
+          "agentCapabilities advertised neither sessionCapabilities.resume nor loadSession. Every turn in a multi-turn chat will start a fresh session using Harness Relay's transcript instead of resuming native state.",
+        warnSuggestion: 'Implement session/resume (preferred, no replay) or session/load and advertise it in initialize.agentCapabilities.',
+      },
+      'design-no-model-selection': {
+        title: 'Supports ACP model selection',
+        warnReason:
+          'session/new advertised neither models.availableModels nor a configOption with category "model". Harness Relay cannot pick a model per member — the harness will always use its own default model.',
+        warnSuggestion:
+          'Return models.availableModels (with session/set_model) or a category: "model" configOption (with session/set_config_option) in session/new.',
+      },
+      'design-no-mcp-http': {
+        title: 'Supports HTTP MCP servers (mcpCapabilities.http)',
+        warnReason:
+          "agentCapabilities did not advertise mcpCapabilities.http: true. HTTP MCP servers from the Tool library will be omitted, and Harness Relay's own gateway tools will only be offered over stdio in Full access mode.",
+        warnSuggestion: 'Support ACP HTTP MCP transport and set agentCapabilities.mcpCapabilities.http = true.',
+      },
+      'design-no-image-input': {
+        title: 'Supports image attachments (promptCapabilities.image)',
+        warnReason:
+          'agentCapabilities did not advertise promptCapabilities.image: true, so images attached to chat messages will not be sent to this harness.',
+        warnSuggestion: 'If your model supports vision, accept ACP image content blocks and advertise promptCapabilities.image: true.',
+      },
+      'design-unclean-exit': {
+        title: 'Exits cleanly when stdin closes',
+        warnReason: (detail: string) =>
+          `The process did not exit cleanly within 3 seconds after stdin closed (${detail}). Harness Relay will terminate it after each turn.`,
+        warnSuggestion: 'Handle stdin EOF by shutting down cleanly and exiting with status code 0.',
+      },
+    },
+  },
   login: {
     claudeSubscription: [
       'Claude subscription',
@@ -4220,7 +4419,6 @@ const en: ServerMessages = {
     codexBrowser: ['ChatGPT browser sign-in', 'Opens a browser on this computer to sign in (needs a localhost callback).'],
     grokDevice: ['xAI device code', 'Open the link and confirm the code below.'],
     grokBrowser: ['xAI browser sign-in', 'Opens a browser on this computer to finish the OAuth sign-in.'],
-    cursorBrowser: ['Cursor account', 'Open the link below in a browser on any device, sign in to Cursor and allow the CLI.'],
     antigravityGoogle: [
       'Google account',
       "Open the link below in a browser on any device, sign in to Google, then paste back the code the page shows (or its whole address). Harness Relay then runs it on your plan's Gemini models only, never another maker's such as Claude or GPT. Google allows this only with one person driving it, not another agent or an automation: for teams, automations and schedules, use a Gemini API key (see the user guide).",

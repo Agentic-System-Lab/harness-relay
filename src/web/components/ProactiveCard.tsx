@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { PROVIDER_LABEL, type ProactiveFeedbackType, type ProactiveItem } from '../../shared/types';
+import { providerLabel, type ProactiveFeedbackType, type ProactiveItem } from '../../shared/types';
 import { useT } from '../i18n';
 import { hashFor } from '../route';
 import { relativeTime } from '../util';
@@ -43,7 +43,7 @@ export function ProactiveCard({ item, busy, onDelegate, onFeedback, onOpened }: 
   };
 
   const routeLabel = item.route
-    ? `${item.route.strategy === 'single' && item.route.provider ? PROVIDER_LABEL[item.route.provider] : p.routeAutoTeam} · ${
+    ? `${item.route.strategy === 'single' && item.route.provider ? providerLabel(item.route.provider) : p.routeAutoTeam} · ${
         item.route.permission === 'worktree-ask' ? p.routeWorktree : p.routeReadOnly
       }`
     : undefined;

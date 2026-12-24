@@ -13,6 +13,8 @@ import ./bend/budget_auth.bend as BudAuth
 import ./bend/ollama.bend as Oll
 import ./bend/role_guides.bend as RG
 import ./bend/install_lifecycle.bend as Inst
+import ./bend/wsl_setup.bend as Wsl
+import ./bend/custom_acp.bend as CustomAcp
 import ./bend/proactive.bend as Proact
 
 # ============================================================================
@@ -689,6 +691,23 @@ law agent_reply_never_writes_project_goal:
 
 law discovery_synthesis_never_writes_project_goal:
   {Proj.may_write_project_goal(Proj.GoalByDiscoverySynthesis{}) == False{} : Bool}
+
+law stale_version_adjustment_never_writes_project_goal:
+  for selected: Bool
+  for targets_current: Bool
+  {Proj.may_write_project_goal(Proj.GoalByAdjustmentApply{False{}, selected, targets_current}) == False{} : Bool}
+
+law unselected_adjustment_never_writes_project_goal:
+  for current_version: Bool
+  for targets_current: Bool
+  {Proj.may_write_project_goal(Proj.GoalByAdjustmentApply{current_version, False{}, targets_current}) == False{} : Bool}
+
+law stale_target_adjustment_never_writes_project_goal:
+  for selected: Bool
+  {Proj.may_write_project_goal(Proj.GoalByAdjustmentApply{True{}, selected, False{}}) == False{} : Bool}
+
+law approved_current_adjustment_writes_project_goal:
+  {Proj.may_write_project_goal(Proj.GoalByAdjustmentApply{True{}, True{}, True{}}) == True{} : Bool}
 
 law project_folder_unreadable_unprotected:
   for r: Bool
@@ -3970,6 +3989,84 @@ law side_follow_up_share_excludes_empty:
   for ir: Bool
   {Feat.side_follow_up_share_included(ir, False{}) == False{} : Bool}
 
+law side_follow_up_media_refuses_other_conv:
+  for st: Bool
+  for am: Bool
+  for ma: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(False{}, st, am, ma, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_other_thread:
+  for sc: Bool
+  for am: Bool
+  for ma: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, False{}, am, ma, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_user_msg:
+  for sc: Bool
+  for st: Bool
+  for ma: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, False{}, ma, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_main_attachments:
+  for sc: Bool
+  for st: Bool
+  for am: Bool
+  for ot: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, am, True{}, ot, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_other_thread_dir:
+  for sc: Bool
+  for st: Bool
+  for am: Bool
+  for ma: Bool
+  for pa: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, am, ma, True{}, pa) == False{} : Bool}
+
+law side_follow_up_media_refuses_disallowed_path:
+  for sc: Bool
+  for st: Bool
+  for am: Bool
+  for ma: Bool
+  for ot: Bool
+  {Feat.side_follow_up_media_allowed(sc, st, am, ma, ot, False{}) == False{} : Bool}
+
+law side_follow_up_media_allows_valid:
+  {Feat.side_follow_up_media_allowed(True{}, True{}, True{}, False{}, False{}, True{}) == True{} : Bool}
+
+law side_follow_up_steps_never_in_main_chat:
+  for sa: Bool
+  for tr: Bool
+  for fr: Bool
+  {Feat.side_follow_up_steps_allowed(False{}, sa, tr, fr) == False{} : Bool}
+
+law side_follow_up_steps_refuses_other_author:
+  for sf: Bool
+  for tr: Bool
+  for fr: Bool
+  {Feat.side_follow_up_steps_allowed(sf, False{}, tr, fr) == False{} : Bool}
+
+law side_follow_up_steps_refuses_non_target_msg:
+  for sf: Bool
+  for sa: Bool
+  for fr: Bool
+  {Feat.side_follow_up_steps_allowed(sf, sa, False{}, fr) == False{} : Bool}
+
+law side_follow_up_steps_refuses_resumed_session:
+  for sf: Bool
+  for sa: Bool
+  for tr: Bool
+  {Feat.side_follow_up_steps_allowed(sf, sa, tr, False{}) == False{} : Bool}
+
+law side_follow_up_steps_allows_fresh_same_author_target:
+  {Feat.side_follow_up_steps_allowed(True{}, True{}, True{}, True{}) == True{} : Bool}
+
 # --- 21. CLI Installer npm Script Policy & Endpoint Context Window -----------
 
 law npm_cli_never_allows_unlisted_scripts:
@@ -5030,6 +5127,548 @@ law effort_none_when_unset:
   for a: Bool
   for fb: Bool
   {Perm.resolve_run_effort(False{}, k, a, fb) == Perm.EffNone{} : Perm.EffortOutcome}
+
+# --- Antigravity Terminal Sandbox -------------------------------------------
+
+# Full access NEVER enables Antigravity's terminal sandbox.
+law antigravity_full_never_sandboxes:
+  for v: Bool
+  for h: Bool
+  for ps: Bool
+  {Perm.antigravity_sandbox_active(Perm.Full{}, v, h, ps) == False{} : Bool}
+
+# Antigravity's terminal sandbox is NEVER active when the CLI version is too old, the host lacks OS sandbox support, or any protected/workspace path cannot be safely encoded in agy's rule syntax.
+law antigravity_sandbox_requires_version:
+  for p: Perm.Permission
+  for h: Bool
+  for ps: Bool
+  {Perm.antigravity_sandbox_active(p, False{}, h, ps) == False{} : Bool}
+
+law antigravity_sandbox_requires_host:
+  for p: Perm.Permission
+  for v: Bool
+  for ps: Bool
+  {Perm.antigravity_sandbox_active(p, v, False{}, ps) == False{} : Bool}
+
+law antigravity_sandbox_requires_safe_paths:
+  for p: Perm.Permission
+  for v: Bool
+  for h: Bool
+  {Perm.antigravity_sandbox_active(p, v, h, False{}) == False{} : Bool}
+
+# Below full access, a command requesting `BypassSandbox: true` is NEVER auto-allowed.
+law antigravity_bypass_never_auto_allowed_in_readonly:
+  for sbx: Bool
+  for pub: Bool
+  for ro: Bool
+  {Perm.antigravity_cmd_auto_allow(Perm.ReadOnly{}, sbx, True{}, pub, ro) == False{} : Bool}
+
+law antigravity_bypass_never_auto_allowed_in_edit:
+  for sbx: Bool
+  for pub: Bool
+  for ro: Bool
+  {Perm.antigravity_cmd_auto_allow(Perm.Edit{}, sbx, True{}, pub, ro) == False{} : Bool}
+
+# Publish/push commands are NEVER auto-allowed in sandboxed Edit mode.
+law antigravity_publish_never_auto_allowed_in_edit:
+  for ro: Bool
+  {Perm.antigravity_cmd_auto_allow(Perm.Edit{}, True{}, False{}, True{}, ro) == False{} : Bool}
+
+# An approval card ALWAYS marks `outsideSandbox: true` when the sandbox is inactive or bypassed.
+law antigravity_bypass_marks_outside_sandbox:
+  for sbx: Bool
+  {Perm.antigravity_cmd_outside_sandbox(sbx, True{}) == True{} : Bool}
+
+law antigravity_unsandboxed_marks_outside_sandbox:
+  for byp: Bool
+  {Perm.antigravity_cmd_outside_sandbox(False{}, byp) == True{} : Bool}
+
+law antigravity_sandboxed_non_bypass_not_outside:
+  {Perm.antigravity_cmd_outside_sandbox(True{}, False{}) == False{} : Bool}
+
+# --- 17. Windows WSL2 guided setup, UAC boundary & native data migration ----
+
+# Virtualization disabled in firmware/VM NEVER offers an executable setup action or UAC prompt.
+law wsl_virtualization_never_actionable:
+  {Wsl.wsl_action_for(Wsl.ProbVirtualization{}) == Wsl.ActNone{} : Wsl.WslActionKind}
+
+law wsl_none_action_never_elevates:
+  {Wsl.wsl_action_needs_admin(Wsl.ActNone{}) == False{} : Bool}
+
+# Missing WSL / Virtual Machine Platform requires admin elevation and reboot.
+law wsl_not_installed_elevates_and_reboots:
+  {Bool.and(Wsl.wsl_action_needs_admin(Wsl.wsl_action_for(Wsl.ProbNotInstalled{})), Wsl.wsl_action_needs_reboot(Wsl.wsl_action_for(Wsl.ProbNotInstalled{}))) == True{} : Bool}
+
+law wsl_not_enabled_elevates_and_reboots:
+  {Bool.and(Wsl.wsl_action_needs_admin(Wsl.wsl_action_for(Wsl.ProbNotEnabled{})), Wsl.wsl_action_needs_reboot(Wsl.wsl_action_for(Wsl.ProbNotEnabled{}))) == True{} : Bool}
+
+# Outdated WSL elevates for `wsl --update` without requiring a reboot.
+law wsl_old_elevates_without_reboot:
+  {Bool.and(Wsl.wsl_action_needs_admin(Wsl.wsl_action_for(Wsl.ProbOld{})), Bool.not(Wsl.wsl_action_needs_reboot(Wsl.wsl_action_for(Wsl.ProbOld{})))) == True{} : Bool}
+
+# WSL1 upgrade and ready switch NEVER request administrator privileges.
+law wsl_wsl1_never_elevates:
+  {Wsl.wsl_action_needs_admin(Wsl.wsl_action_for(Wsl.ProbWsl1{})) == False{} : Bool}
+
+law wsl_ready_switch_never_elevates:
+  {Wsl.wsl_action_needs_admin(Wsl.wsl_action_for(Wsl.ProbNone{})) == False{} : Bool}
+
+# Native Windows → WSL2 migration NEVER overwrites an existing WSL2 database.
+law wsl_migration_never_overwrites_target:
+  for req: Bool
+  for src: Bool
+  for busy: Bool
+  {Wsl.is_migration_allowed(Wsl.wsl_migration_gate(req, src, True{}, busy)) == False{} : Bool}
+
+# Migration NEVER runs without explicit user opt-in.
+law wsl_migration_requires_user_request:
+  for src: Bool
+  for tgt: Bool
+  for busy: Bool
+  {Wsl.is_migration_allowed(Wsl.wsl_migration_gate(False{}, src, tgt, busy)) == False{} : Bool}
+
+# Migration NEVER runs while the native Windows server is still running.
+law wsl_migration_refuses_running_native_server:
+  for req: Bool
+  for src: Bool
+  for tgt: Bool
+  {Wsl.is_migration_allowed(Wsl.wsl_migration_gate(req, src, tgt, True{})) == False{} : Bool}
+
+# Migration NEVER runs when there is no native database to copy.
+law wsl_migration_requires_source_db:
+  for req: Bool
+  for tgt: Bool
+  for busy: Bool
+  {Wsl.is_migration_allowed(Wsl.wsl_migration_gate(req, False{}, tgt, busy)) == False{} : Bool}
+
+# Migration succeeds when explicitly requested, source exists, target is empty, and native server is stopped.
+law wsl_migration_allows_clean_first_copy:
+  {Wsl.wsl_migration_gate(True{}, True{}, False{}, False{}) == Wsl.MigAllow{} : Wsl.MigrationGate}
+
+# Failed or UAC-cancelled setup NEVER mutates persisted runtime or pending flags.
+law wsl_failed_setup_never_forces_runtime:
+  for act: Wsl.WslActionKind
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Wsl.trans_set_runtime_wsl(Wsl.wsl_post_install_transition(act, False{}, reb, mig, src, tgt)) == False{} : Bool}
+
+law wsl_failed_setup_never_sets_reboot_or_migrate:
+  for act: Wsl.WslActionKind
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Bool.or(Wsl.trans_reboot_pending(Wsl.wsl_post_install_transition(act, False{}, reb, mig, src, tgt)), Wsl.trans_migrate_pending(Wsl.wsl_post_install_transition(act, False{}, reb, mig, src, tgt))) == False{} : Bool}
+
+# ActNone{} NEVER mutates runtime or pending flags even if succeeded is passed as True.
+law wsl_none_action_never_mutates:
+  for suc: Bool
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Wsl.wsl_post_install_transition(Wsl.ActNone{}, suc, reb, mig, src, tgt) == Wsl.WslTrans{False{}, False{}, False{}, False{}} : Wsl.WslTransition}
+
+# Successful runnable setup ALWAYS marks runtime=WSL (and ActNone{} never does), never queues
+# migration when WSL2 already has data, and either waits for reboot or switches immediately.
+law wsl_succeeded_setup_sets_runtime_wsl:
+  for act: Wsl.WslActionKind
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Wsl.trans_set_runtime_wsl(Wsl.wsl_post_install_transition(act, True{}, reb, mig, src, tgt)) == Wsl.is_runnable_action(act) : Bool}
+
+law wsl_succeeded_setup_never_queues_migrate_when_target_exists:
+  for act: Wsl.WslActionKind
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  {Wsl.trans_migrate_pending(Wsl.wsl_post_install_transition(act, True{}, reb, mig, src, True{})) == False{} : Bool}
+
+law wsl_succeeded_install_with_reboot_defers_switch:
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Bool.and(Wsl.trans_reboot_pending(Wsl.wsl_post_install_transition(Wsl.ActInstall{}, True{}, True{}, mig, src, tgt)), Bool.not(Wsl.trans_switch_now(Wsl.wsl_post_install_transition(Wsl.ActInstall{}, True{}, True{}, mig, src, tgt)))) == True{} : Bool}
+
+law wsl_succeeded_update_switches_immediately:
+  for reb: Bool
+  for mig: Bool
+  for src: Bool
+  for tgt: Bool
+  {Bool.and(Wsl.trans_switch_now(Wsl.wsl_post_install_transition(Wsl.ActUpdate{}, True{}, reb, mig, src, tgt)), Bool.not(Wsl.trans_reboot_pending(Wsl.wsl_post_install_transition(Wsl.ActUpdate{}, True{}, reb, mig, src, tgt)))) == True{} : Bool}
+
+# Server runtime resolution invariants: non-Windows is always Native; explicit Wsl choice overrides native_data;
+# existing native_data without choice stays Native (never silently hiding user's Windows conversations).
+law wsl_non_windows_always_native:
+  for choice: Wsl.RuntimeChoice
+  for ran: Bool
+  for retries: Bool
+  for nd: Bool
+  {Wsl.wsl_server_runtime(False{}, choice, ran, retries, nd) == Wsl.RunNative{} : Wsl.ResolvedRuntime}
+
+law wsl_explicit_choice_overrides_native_data:
+  for ran: Bool
+  for retries: Bool
+  for nd: Bool
+  {Wsl.wsl_server_runtime(True{}, Wsl.ChoiceWsl{}, ran, retries, nd) == Wsl.RunWsl{} : Wsl.ResolvedRuntime}
+
+law wsl_existing_native_without_choice_stays_native:
+  {Wsl.wsl_server_runtime(True{}, Wsl.ChoiceNone{}, False{}, False{}, True{}) == Wsl.RunNative{} : Wsl.ResolvedRuntime}
+
+law wsl_fresh_windows_install_defaults_to_wsl:
+  for retries: Bool
+  {Wsl.wsl_server_runtime(True{}, Wsl.ChoiceNone{}, False{}, retries, False{}) == Wsl.RunWsl{} : Wsl.ResolvedRuntime}
+
+# Reboot failure handling invariants:
+# - Without a pending reboot, errors are never suppressed into a reboot prompt.
+# - Once Windows has actually rebooted, any non-reboot failure (including firmware virtualization
+#   disabled or missing WSL) ALWAYS clears the pending reboot flag and reports the real error.
+# - Before the reboot happens, missing WSL / VMP / unstarted hypervisor stay pending while unrelated
+#   problems (outdated WSL, WSL1) report immediately.
+law wsl_no_pending_reboot_always_reports:
+  for has_reb: Bool
+  for exp_reb: Bool
+  for prob: Wsl.WslProblemKind
+  {Wsl.wsl_reboot_failure_outcome(False{}, has_reb, exp_reb, prob) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_after_reboot_never_hides_non_reboot_failure:
+  for reb_pend: Bool
+  for prob: Wsl.WslProblemKind
+  {Wsl.wsl_reboot_failure_outcome(reb_pend, True{}, False{}, prob) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_after_reboot_virtualization_always_reports:
+  {Wsl.wsl_reboot_failure_outcome(True{}, True{}, False{}, Wsl.ProbVirtualization{}) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_hypervisor_stays_pending:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbVirtualization{}) == Wsl.KeepRebootRequired{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_not_installed_stays_pending:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbNotInstalled{}) == Wsl.KeepRebootRequired{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_not_enabled_stays_pending:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbNotEnabled{}) == Wsl.KeepRebootRequired{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_old_wsl_reports_immediately:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbOld{}) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_wsl1_reports_immediately:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbWsl1{}) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_before_reboot_failed_reports_immediately:
+  {Wsl.wsl_reboot_failure_outcome(True{}, False{}, False{}, Wsl.ProbFailed{}) == Wsl.ClearAndReport{} : Wsl.RebootFailureOutcome}
+
+law wsl_explicit_reboot_text_stays_pending:
+  for has_reb: Bool
+  for prob: Wsl.WslProblemKind
+  {Wsl.wsl_reboot_failure_outcome(True{}, has_reb, True{}, prob) == Wsl.KeepRebootRequired{} : Wsl.RebootFailureOutcome}
+
+# --- 16. Custom ACP Harnesses: Automated Probe, Admission & Safety ----------
+
+# Any failing required ACP check ALWAYS yields VerdictBlocked, regardless of design/safety checks.
+law custom_acp_missing_binary_blocked:
+  for j: Bool
+  for i: Bool
+  for s: Bool
+  for h: Bool
+  for d: Bool
+  {CustomAcp.evaluate_custom_acp_verdict(False{}, j, i, s, h, d) == CustomAcp.VerdictBlocked{} : CustomAcp.AcpVerdict}
+
+law custom_acp_bad_jsonrpc_blocked:
+  for b: Bool
+  for i: Bool
+  for s: Bool
+  for h: Bool
+  for d: Bool
+  {CustomAcp.evaluate_custom_acp_verdict(b, False{}, i, s, h, d) == CustomAcp.VerdictBlocked{} : CustomAcp.AcpVerdict}
+
+law custom_acp_failed_initialize_blocked:
+  for b: Bool
+  for j: Bool
+  for s: Bool
+  for h: Bool
+  for d: Bool
+  {CustomAcp.evaluate_custom_acp_verdict(b, j, False{}, s, h, d) == CustomAcp.VerdictBlocked{} : CustomAcp.AcpVerdict}
+
+law custom_acp_failed_session_new_blocked:
+  for b: Bool
+  for j: Bool
+  for i: Bool
+  for h: Bool
+  for d: Bool
+  {CustomAcp.evaluate_custom_acp_verdict(b, j, i, False{}, h, d) == CustomAcp.VerdictBlocked{} : CustomAcp.AcpVerdict}
+
+law custom_acp_host_callback_crash_blocked:
+  for b: Bool
+  for j: Bool
+  for i: Bool
+  for s: Bool
+  for d: Bool
+  {CustomAcp.evaluate_custom_acp_verdict(b, j, i, s, False{}, d) == CustomAcp.VerdictBlocked{} : CustomAcp.AcpVerdict}
+
+law custom_acp_all_blockers_with_design_gaps_warns:
+  {CustomAcp.evaluate_custom_acp_verdict(True{}, True{}, True{}, True{}, True{}, False{}) == CustomAcp.VerdictWarnings{} : CustomAcp.AcpVerdict}
+
+law custom_acp_all_checks_pass:
+  {CustomAcp.evaluate_custom_acp_verdict(True{}, True{}, True{}, True{}, True{}, True{}) == CustomAcp.VerdictPass{} : CustomAcp.AcpVerdict}
+
+# Admission gate: never admits unverified payloads or blocked harnesses; warnings require explicit acknowledgement.
+law custom_acp_unverified_never_admitted:
+  for v: CustomAcp.AcpVerdict
+  for ack: Bool
+  {CustomAcp.is_admitted(CustomAcp.custom_acp_admission(v, ack, False{})) == False{} : Bool}
+
+law custom_acp_blocked_never_admitted:
+  for ack: Bool
+  for verified: Bool
+  {CustomAcp.is_admitted(CustomAcp.custom_acp_admission(CustomAcp.VerdictBlocked{}, ack, verified)) == False{} : Bool}
+
+law custom_acp_warnings_require_ack:
+  {CustomAcp.custom_acp_admission(CustomAcp.VerdictWarnings{}, False{}, True{}) == CustomAcp.BlockedUnacknowledgedWarnings{} : CustomAcp.AdmissionOutcome}
+
+law custom_acp_warnings_admitted_when_acked:
+  {CustomAcp.custom_acp_admission(CustomAcp.VerdictWarnings{}, True{}, True{}) == CustomAcp.Admitted{} : CustomAcp.AdmissionOutcome}
+
+law custom_acp_pass_admitted_when_verified:
+  for ack: Bool
+  {CustomAcp.custom_acp_admission(CustomAcp.VerdictPass{}, ack, True{}) == CustomAcp.Admitted{} : CustomAcp.AdmissionOutcome}
+
+# Runtime safety: OS sandbox is ALWAYS required below Full access regardless of probe_sandbox_ok.
+law custom_acp_sandbox_required_readonly:
+  for ok: Bool
+  {CustomAcp.custom_acp_sandbox_required(CustomAcp.PermReadOnly{}, ok) == True{} : Bool}
+
+law custom_acp_sandbox_required_edit:
+  for ok: Bool
+  {CustomAcp.custom_acp_sandbox_required(CustomAcp.PermEdit{}, ok) == True{} : Bool}
+
+# Host fs/* and terminal/* callbacks are ALWAYS refused.
+law custom_acp_refuses_host_fs_read:
+  {CustomAcp.custom_acp_host_request_allowed(CustomAcp.ReqFsRead{}) == False{} : Bool}
+
+law custom_acp_refuses_host_fs_write:
+  {CustomAcp.custom_acp_host_request_allowed(CustomAcp.ReqFsWrite{}) == False{} : Bool}
+
+law custom_acp_refuses_host_terminal:
+  {CustomAcp.custom_acp_host_request_allowed(CustomAcp.ReqTerminal{}) == False{} : Bool}
+
+# Persistent *_always permission options are NEVER selected.
+law custom_acp_never_selects_allow_always:
+  {CustomAcp.custom_acp_permission_option_safe(CustomAcp.OptAllowAlways{}) == False{} : Bool}
+
+law custom_acp_never_selects_reject_always:
+  {CustomAcp.custom_acp_permission_option_safe(CustomAcp.OptRejectAlways{}) == False{} : Bool}
+
+# --- Delimited (CSV / TSV) file preview & Project-board HTML/App preview ----
+
+# Editing ALWAYS takes precedence over CSV/TSV table or source view, and hides the Preview/Source toggle.
+law delimited_editing_always_wins:
+  for d: Bool
+  for tx: Bool
+  for em: Bool
+  for p: Bool
+  for s: Bool
+  {Feat.delimited_view_mode(True{}, d, tx, em, p, s) == Feat.ViewEditor{} : Feat.DelimitedView}
+
+law delimited_editing_hides_toggle:
+  for d: Bool
+  for tx: Bool
+  for em: Bool
+  for p: Bool
+  for s: Bool
+  {Feat.delimited_shows_source_toggle(True{}, d, tx, em, p, s) == False{} : Bool}
+
+# Empty or non-delimited or non-text files NEVER render as a table or show the CSV/TSV toggle.
+law delimited_empty_never_shows_table:
+  for d: Bool
+  for tx: Bool
+  for p: Bool
+  for s: Bool
+  {Feat.delimited_view_mode(False{}, d, tx, True{}, p, s) == Feat.ViewOther{} : Feat.DelimitedView}
+
+law delimited_empty_hides_toggle:
+  for d: Bool
+  for tx: Bool
+  for p: Bool
+  for s: Bool
+  {Feat.delimited_shows_source_toggle(False{}, d, tx, True{}, p, s) == False{} : Bool}
+
+# Unreadable CSV/TSV always falls back to unreadable source and hides the toggle.
+law delimited_unreadable_falls_back:
+  for s: Bool
+  {Feat.delimited_view_mode(False{}, True{}, True{}, False{}, False{}, s) == Feat.ViewUnreadable{} : Feat.DelimitedView}
+
+law delimited_unreadable_hides_toggle:
+  for s: Bool
+  {Feat.delimited_shows_source_toggle(False{}, True{}, True{}, False{}, False{}, s) == False{} : Bool}
+
+# Valid parsed CSV/TSV defaults to table view and toggles to source, showing the toggle in both.
+law delimited_valid_defaults_to_table:
+  {Feat.delimited_view_mode(False{}, True{}, True{}, False{}, True{}, False{}) == Feat.ViewTable{} : Feat.DelimitedView}
+
+law delimited_valid_switches_to_source:
+  {Feat.delimited_view_mode(False{}, True{}, True{}, False{}, True{}, True{}) == Feat.ViewSource{} : Feat.DelimitedView}
+
+law delimited_valid_shows_toggle:
+  for s: Bool
+  {Feat.delimited_shows_source_toggle(False{}, True{}, True{}, False{}, True{}, s) == True{} : Bool}
+
+# A truncated preview (> 512 KB) NEVER emits an unterminated trailing row, and NEVER offers Copy contents.
+law delimited_truncated_drops_unterminated_row:
+  {Feat.delimited_record_emitted(False{}, True{}) == False{} : Bool}
+
+law delimited_terminated_row_always_emitted:
+  for tr: Bool
+  {Feat.delimited_record_emitted(True{}, tr) == True{} : Bool}
+
+law delimited_copy_refused_when_truncated:
+  for ed: Bool
+  for f: Bool
+  for tx: Bool
+  for em: Bool
+  for w: Bool
+  {Feat.delimited_copy_allowed(ed, f, tx, em, True{}, w) == False{} : Bool}
+
+law delimited_copy_allowed_when_whole_text:
+  {Feat.delimited_copy_allowed(False{}, False{}, True{}, False{}, False{}, True{}) == True{} : Bool}
+
+# Project-board preview requires a project folder, refuses chat messageId, and allows only root='cwd'.
+law project_preview_requires_root:
+  for m: Bool
+  for c: Bool
+  {Sec.project_preview_allowed(False{}, m, c) == False{} : Bool}
+
+law project_preview_refuses_message_id:
+  for r: Bool
+  for c: Bool
+  {Sec.project_preview_allowed(r, True{}, c) == False{} : Bool}
+
+law project_preview_refuses_non_cwd_root:
+  for r: Bool
+  for m: Bool
+  {Sec.project_preview_allowed(r, m, False{}) == False{} : Bool}
+
+law project_preview_allows_project_cwd:
+  {Sec.project_preview_allowed(True{}, False{}, True{}) == True{} : Bool}
+
+# Without a chat (project board), AppPreview NEVER accepts region-selection postMessages and NEVER
+# renders an empty problems bar when there are no console problems.
+law preview_select_refused_without_chat:
+  for a: Bool
+  {Sec.preview_accepts_select_message(False{}, a) == False{} : Bool}
+
+law preview_select_refused_when_not_annotating:
+  for c: Bool
+  {Sec.preview_accepts_select_message(c, False{}) == False{} : Bool}
+
+law preview_problems_bar_hidden_without_chat_and_problems:
+  for i: Bool
+  {Sec.preview_shows_problems_bar(False{}, False{}, i) == False{} : Bool}
+
+law preview_edit_tab_hidden_without_chat:
+  for f: Bool
+  {Sec.preview_shows_edit_tab(False{}, f) == False{} : Bool}
+
+law preview_edit_tab_requires_folder:
+  for c: Bool
+  {Sec.preview_shows_edit_tab(c, False{}) == False{} : Bool}
+
+# --- 17. Native Agent-Generated Media (Image/Audio/Video): Gate & Tool Filter -
+
+law generated_media_over_count_cap_refused:
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(False{}, sz, mag, mime, km, src, p) == False{} : Bool}
+
+law generated_media_over_size_cap_refused:
+  for cnt: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(cnt, False{}, mag, mime, km, src, p) == False{} : Bool}
+
+law generated_media_invalid_magic_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mime: Bool
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(cnt, sz, False{}, mime, km, src, p) == False{} : Bool}
+
+law generated_media_disallowed_mime_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for km: Bool
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, False{}, km, src, p) == False{} : Bool}
+
+law generated_media_kind_mismatch_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for src: Sec.GeneratedMediaSource
+  for p: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, False{}, src, p) == False{} : Bool}
+
+law generated_media_file_outside_root_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, km, Sec.MediaFile{}, False{}) == False{} : Bool}
+
+law generated_media_file_in_dot_git_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
+  for nul: Bool
+  for inside: Bool
+  for withheld: Bool
+  for reg: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, km, Sec.MediaFile{}, Sec.path_allowed_in_root(nul, inside, True{}, withheld, reg)) == False{} : Bool}
+
+law generated_media_file_withheld_refused:
+  for cnt: Bool
+  for sz: Bool
+  for mag: Bool
+  for mime: Bool
+  for km: Bool
+  for nul: Bool
+  for inside: Bool
+  for git: Bool
+  for reg: Bool
+  {Sec.generated_media_allowed(cnt, sz, mag, mime, km, Sec.MediaFile{}, Sec.path_allowed_in_root(nul, inside, git, True{}, reg)) == False{} : Bool}
+
+law generated_media_valid_inline_allowed:
+  for p: Bool
+  {Sec.generated_media_allowed(True{}, True{}, True{}, True{}, True{}, Sec.MediaInline{}, p) == True{} : Bool}
+
+law generated_media_valid_file_allowed:
+  {Sec.generated_media_allowed(True{}, True{}, True{}, True{}, True{}, Sec.MediaFile{}, True{}) == True{} : Bool}
+
+law tool_media_read_only_never_emitted:
+  for gw: Bool
+  {Sec.tool_media_emit_allowed(True{}, gw) == False{} : Bool}
+
+law tool_media_gateway_never_emitted:
+  for ro: Bool
+  {Sec.tool_media_emit_allowed(ro, True{}) == False{} : Bool}
 
 # --- Labs Proactive assistant (`bend/proactive.bend`) -----------------------
 

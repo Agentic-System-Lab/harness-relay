@@ -1814,7 +1814,7 @@ a.task-badge span {
   color: var(--muted);
 }
 
-.task-plan-message p {
+.task-plan-message > p {
   margin-top: 6px;
   white-space: pre-wrap;
 }
@@ -2230,6 +2230,14 @@ a.task-badge span {
   justify-self: end;
 }
 
+.project-adjustment-select-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
 .project-adjustment-actions {
   justify-content: flex-end;
 }
@@ -2240,11 +2248,11 @@ a.task-badge span {
   border-block: 1px solid var(--border);
 }
 
-.project-adjustment-list li {
+.project-adjustment-list > li {
   padding-block: 10px;
 }
 
-.project-adjustment-list li + li {
+.project-adjustment-list > li + li {
   border-top: 1px solid var(--border);
 }
 
@@ -2303,8 +2311,44 @@ a.task-badge span {
   white-space: pre-wrap;
 }
 
-.project-adjustment-detail p span {
+.project-adjustment-detail > p > span {
   margin-inline-end: 4px;
+}
+
+.project-adjustment-detail .project-brief-preview,
+.project-adjustment-form .project-brief-preview {
+  white-space: normal;
+  max-height: 36vh;
+}
+
+.project-adjustment-detail .project-brief-preview ul,
+.project-adjustment-form .project-brief-preview ul {
+  list-style: disc;
+}
+
+.project-adjustment-detail .project-brief-preview ol,
+.project-adjustment-form .project-brief-preview ol {
+  list-style: decimal;
+}
+
+.project-adjustment-detail .project-brief-preview p,
+.project-adjustment-form .project-brief-preview p {
+  white-space: normal;
+  margin: 0.6em 0;
+}
+
+.project-adjustment-detail .project-brief-preview > :first-child,
+.project-adjustment-form .project-brief-preview > :first-child {
+  margin-top: 0;
+}
+
+.project-adjustment-detail .project-brief-preview > :last-child,
+.project-adjustment-form .project-brief-preview > :last-child {
+  margin-bottom: 0;
+}
+
+.project-adjustment-detail .project-brief-preview {
+  margin-top: 6px;
 }
 
 .project-adjustment-editor-head {

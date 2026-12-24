@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { PROVIDERS } from '../../src/shared/types';
 import { expect, test } from '../fixtures';
 import { en } from '../../src/web/locales/en';
 import {
@@ -235,7 +236,7 @@ test.describe('templates', () => {
     // Add a member lists every program, and opens the new member's settings.
     await editor.getByRole('button', { name: '＋ Add a member' }).click();
     const list = editor.getByRole('group', { name: 'Add member' });
-    await expect(list.getByRole('button')).toHaveCount(12);
+    await expect(list.getByRole('button')).toHaveCount(PROVIDERS.length);
     await list.getByRole('button', { name: '＋ Codex' }).click();
     expect(await names()).toHaveLength(4);
     await expect(editor.getByRole('textbox', { name: 'Member name' })).toHaveCount(2);

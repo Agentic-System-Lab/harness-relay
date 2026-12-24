@@ -19,7 +19,7 @@
     <meta property="og:title" content="Harness Relay：專為 AI-native user 打造的 AI 團隊工作區" />
     <meta
       property="og:description"
-      content="Harness Relay 是專為 AI-native user 打造的本機工作區，無論你平常拿 AI 寫程式、做產品、做研究還是管日常營運，都能把手上的程式搭成自己的 AI 團隊：Claude Code、Codex、Grok、Cursor、Antigravity、Copilot、Muse Code，以及用你的 API key 或自己的模型執行的五個開源成員。一種就能組隊。誰加入、怎麼輪流、能做什麼、守哪些規則都由你決定；可以追問一位成員，也能查看每個問題回報的 token 數與費用。團隊在你的電腦上做事，超出你允許的範圍會先問你。"
+      content="Harness Relay 是專為 AI-native user 打造的本機工作區，無論你平常拿 AI 寫程式、做產品、做研究還是管日常營運，都能把手上的程式搭成自己的 AI 團隊：Claude Code、Codex、Grok、Antigravity、Copilot、Muse Code，以及用你的 API key 或自己的模型執行的五個開源成員。一種就能組隊。誰加入、怎麼輪流、能做什麼、守哪些規則都由你決定；可以追問一位成員，也能查看每個問題回報的 token 數與費用。團隊在你的電腦上做事，超出你允許的範圍會先問你。"
     />
     <meta property="og:url" content="https://harnessrelay.app/zh-TW/" />
     <meta property="og:image" content="https://harnessrelay.app/assets/media/og-zh-TW.png?v=a9b8ad2eaa" />
@@ -84,7 +84,7 @@
             "@type": "SoftwareApplication",
             "@id": "https://harnessrelay.app/#app",
             "name": "Harness Relay",
-            "description": "Harness Relay 是專為 AI-native user 打造的本機工作區，無論你平常拿 AI 寫程式、做產品、做研究還是管日常營運，都能把手上的程式搭成自己的 AI 團隊：Claude Code、Codex、Grok、Cursor、Antigravity、Copilot、Muse Code，以及用你的 API key 或自己的模型執行的五個開源成員。一種就能組隊。誰加入、怎麼輪流、能做什麼、守哪些規則都由你決定；可以追問一位成員，也能查看每個問題回報的 token 數與費用。團隊在你的電腦上做事，超出你允許的範圍會先問你。",
+            "description": "Harness Relay 是專為 AI-native user 打造的本機工作區，無論你平常拿 AI 寫程式、做產品、做研究還是管日常營運，都能把手上的程式搭成自己的 AI 團隊：Claude Code、Codex、Grok、Antigravity、Copilot、Muse Code，以及用你的 API key 或自己的模型執行的五個開源成員。一種就能組隊。誰加入、怎麼輪流、能做什麼、守哪些規則都由你決定；可以追問一位成員，也能查看每個問題回報的 token 數與費用。團隊在你的電腦上做事，超出你允許的範圍會先問你。",
             "url": "https://harnessrelay.app/",
             "applicationCategory": "DeveloperApplication",
             "operatingSystem": "macOS, Windows, Linux",
@@ -2678,9 +2678,9 @@
         <div class="wrap agents-grid">
           <div>
             <div class="section-head">
-              <h2 id="agents-title">十二位成員，<span class="keep">用你的帳號或自有模型</span></h2>
+              <h2 id="agents-title">十一位成員，<span class="keep">用你的帳號或自有模型</span></h2>
               <p class="lead">
-                在同一個地方跑你平常就在用的 CLI。先裝一個就能開始，也可以把登入帳號的成員和接自有模型的開源成員混在一起用。
+                在同一個地方跑你平常就在用的 CLI。先裝一個就能開始，也可以把登入帳號的成員、接自有模型的開源成員，以及任何支援 ACP（Agent Client Protocol）的自訂 agent CLI 混在一起用。
               </p>
             </div>
             <div class="agent-groups">
@@ -2690,7 +2690,6 @@
                   <li class="agent-chip t-claude">Claude Code</li>
                   <li class="agent-chip t-codex">Codex</li>
                   <li class="agent-chip t-grok">Grok</li>
-                  <li class="agent-chip t-cursor">Cursor</li>
                   <li class="agent-chip t-antigravity">Antigravity</li>
                   <li class="agent-chip t-copilot">Copilot</li>
                   <li class="agent-chip t-muse">Muse Code</li>
@@ -2707,6 +2706,15 @@
                 </ul>
                 <p class="agent-group-note">
                   可接 OpenAI、Anthropic 或 xAI 金鑰、一鍵安裝本機 Ollama（自動檢查記憶體並完成預熱），或自己架的 vLLM、LM Studio 與 llama.cpp，跑在 Harness Relay 的沙箱裡。
+                </p>
+              </div>
+              <div class="agent-group" id="custom-acp">
+                <h3 class="agent-group-label">自訂 agent CLI，支援 ACP</h3>
+                <ul class="agent-chips">
+                  <li class="agent-chip t-acp">自訂 ACP CLI</li>
+                </ul>
+                <p class="agent-group-note">
+                  只要支援 ACP（Agent Client Protocol），就能連上你自己的客製化 agent CLI。新增前自動檢查協定相容性與安全性，完全存取以下同樣跑在 Harness Relay 的沙箱裡。
                 </p>
               </div>
             </div>
@@ -3140,14 +3148,14 @@
                     <span class="more-group-count">12 項</span>
                   </summary>
                   <ul class="more">
-                    <li><b><a href="docs/tools/#interactive-replies">互動式回覆與互動畫面</a></b>所有十二種程式的成員都能回傳原生圖表、方案比較矩陣、可排序表格、零腳本即時試算器、決策卡，以及可在對話旁側邊面板檢視的零連網視覺畫布、SVG 與 Mermaid 圖表，支援版本歷史、即時編輯、圈選提問標記成員與自動同步；在工具庫中預設開啟。</li>
+                    <li><b><a href="docs/tools/#interactive-replies">互動式回覆與互動畫面</a></b>所有十一種程式的成員都能回傳原生圖表、方案比較矩陣、可排序表格、零腳本即時試算器、決策卡，以及可在對話旁側邊面板檢視的零連網視覺畫布、SVG 與 Mermaid 圖表，支援版本歷史、即時編輯、圈選提問標記成員與自動同步；在工具庫中預設開啟。</li>
                     <li><b><a href="docs/first-chat/#follow-up">追問一位成員</a></b>點回覆下方的追問圖示，或選取回覆中的一段文字，就能在右側面板私下追問該成員，不會進入主對話也不會讓其他成員看到；問過的按鈕會顯示次數，選取過的文字會有底色標記，點開就能看歷史（分享頁也看得到）。也可以在主輸入框直接追問上一題提到的線索。</li>
                     <li><b><a href="docs/first-chat/#pick-skill">用 / 挑技能</a></b>打 / 列出成員的技能，選一個就直接交給該成員、不經首席成員組隊，選多個則由首席成員組隊、分配給成員；新對話、新自動任務與新專案也有這份清單。內建的 harness-relay-doctor 會帶你拿掉各程式不必要載入的設定，讓每回合用更少 token。</li>
                     <li><b>複製、編輯與重試</b>把一則訊息或整段對話複製成 Markdown；編輯自己的訊息或重試某則回覆，團隊就從那裡重新回答。</li>
                     <li><b><a href="docs/first-chat/#question-usage">問題用量明細</a></b>在問題下方展開明細，就能比較組隊規劃、模型檢查、成員回覆與首席審閱各自回報的 token 數和費用。</li>
                     <li><b>附加檔案</b>貼上截圖或拖曳檔案，每位成員都拿得到路徑；能看圖的成員直接看到圖。</li>
                     <li><b>看見思考與動作</b>推理過程、計畫與每個工具傳回的內容即時顯示；Mermaid 程式碼區塊會畫成圖表，LaTeX 數學式會排版顯示。</li>
-                    <li><b>對話裡的圖片、影片與音檔</b>成員存在資料夾裡的圖片、影片與音檔，會直接顯示在對話中；連到影片或音檔的連結，在連結下方就能播放。</li>
+                    <li><b>對話裡的圖片、影片與音檔</b>成員存在資料夾裡的圖片、影片與音檔，以及 Codex、Antigravity 與其他成員原生生成的圖片、音訊與影片，即使在唯讀模式也會直接顯示或播放於對話中；連到影片或音檔的連結，在連結下方就能播放。</li>
                     <li><b><a href="docs/meetings/">對話旁的會議筆記</a></b>從「新對話」選單建立會議筆記開啟右側面板，擷取會議或影片聲音與麥克風、即時記速記與擷取畫面給團隊討論，會後一鍵產出附可點擊時間戳引用的摘要與待辦。</li>
                     <li><b><a href="docs/meetings/#learn-from-video">邊看影片邊學習</a></b>看 YouTube 或線上課程時留下即時逐字稿，看到不懂的投影片或圖表就截圖問團隊，看完整理成附時間戳的學習筆記；不保存影片檔。</li>
                     <li><b><a href="docs/tools/#voice-setup">語音輸入，本機或雲端皆可</a></b>預設在本機用 whisper.cpp 轉寫（需要時才安裝），也可一鍵切換成模型連線裡的雲端語音模型（OpenAI、Groq、Google AI Studio / Gemini、OpenRouter 或自架 Whisper）。</li>
@@ -3205,7 +3213,7 @@
                     <li><b>會記住的首席成員</b>成員把之後的對話用得到的事記成記憶，你可以修改、釘選或擱置；首席成員也會從你的對話（以及你在 Harness Relay 以外自己使用寫程式 agent CLI 的對話，除非你取消勾選）主動提議值得探索的主題，先問過你，也記得你說沒興趣的。兩者預設開啟，都可以調整或關閉。首席成員也能有自己的代理設定，選擇它的 CLI 載入哪些項目（MCP 伺服器、skill、hook、工具、指示與記憶），不影響團隊成員：<a href="docs/agents/#lead-agent-config">自訂代理設定</a> · <a href="docs/agents/#long-term-memory">長期記憶</a> · <a href="docs/agents/#suggestions-to-explore">主動提議探索</a></li>
                     <li><b>它們自己的 subagent，由你決定</b>subagent 的步驟會收在啟動它的那一步底下。成員的程式有開關時，每個帳號都能關掉它自己的 subagent，或打開 Claude Code 與 Grok 的 workflow：<a href="docs/agents/#subagents">Subagent 與 workflow</a>。</li>
                     <li><b><a href="docs/tools/#runtime-limits">即時客製化執行上限</a></b>直接在「設定 → 進階」調整團隊人數上限、首席成員自動組隊上限、單回合安全逾時、團隊檢查自動修正次數、CLI 帳號上限與背景工作上限，儲存後立即生效，不必重新啟動伺服器。</li>
-                    <li><b>在 app 裡登入</b>Claude Code、Codex、Grok、Cursor、Antigravity、Copilot 和 Muse Code 都能在 app 裡登入，開源成員則設定模型來源；成員自己載入的工具與設定，它允許時也能關掉。</li>
+                    <li><b>在 app 裡登入</b>Claude Code、Codex、Grok、Antigravity、Copilot 和 Muse Code 都能在 app 裡登入，開源成員則設定模型來源；成員自己載入的工具與設定，它允許時也能關掉。</li>
                     <li><b>在 AgentsView 中看每個 session</b>可選擇在 <a href="https://www.agentsview.io">AgentsView</a> 中把每個對話看成一個 thread，底下是每位成員自己的 session：工具呼叫、token 與成本。</li>
                     <li><b>English 與繁體中文</b>介面跟著瀏覽器的語言，第一次開啟時有使用導覽。</li>
                   </ul>
@@ -3223,7 +3231,7 @@
             <p>沒有雲端代管。伺服器只在你的電腦上監聽，成員回覆也無法讓瀏覽器載入遠端內容。</p>
             <ul class="facts">
               <li><svg aria-hidden="true"><use href="#i-lock" /></svg><span>只綁定 <code>127.0.0.1</code>，只接受已登入瀏覽器，拒絕跨站請求。</span></li>
-              <li><svg aria-hidden="true"><use href="#i-shield" /></svg><span>完全存取以外，Claude Code、Codex、Grok、Copilot 與 Muse Code 在各自 OS 沙箱執行；Cursor 與 Antigravity 每個指令先詢問。</span></li>
+              <li><svg aria-hidden="true"><use href="#i-shield" /></svg><span>完全存取以外，Claude Code、Codex、Grok、Antigravity（macOS 與 Linux 上為 <code>agy</code> ≥ 1.6.2）、Copilot 與 Muse Code 在各自 OS 沙箱執行；其他環境的 Antigravity 每個指令先詢問。</span></li>
               <li><svg aria-hidden="true"><use href="#i-box" /></svg><span>五位開源成員在 Harness Relay 自己的沙箱執行（macOS Seatbelt、Linux bubblewrap 與網路過濾 proxy）；在原生 Windows 上只能以完全存取執行，Linux 上的 OpenCode 也是。</span></li>
               <li><svg aria-hidden="true"><use href="#i-branch" /></svg><span>每次改檔自動留 git 快照；平行模式在各自獨立的 worktree 工作。</span></li>
               <li><svg aria-hidden="true"><use href="#i-key" /></svg><span>API key 與 OAuth 權杖一律存在作業系統憑證儲存區（無憑證區時加密存於資料庫）。</span></li>
@@ -3281,7 +3289,7 @@
             <div>
               <h3>可以搭配哪些 agent？</h3>
               <p>
-                十二種：Claude Code、Codex、Grok、Cursor、Antigravity、GitHub Copilot、Muse Code 用你自己的帳號，加上五個開源的 OpenCode、Goose、Cline、OpenHands、Pi。可以在一支團隊裡混搭，一種也能開始。<a href="docs/agents/">加入成員</a>
+                十一種：Claude Code、Codex、Grok、Antigravity、GitHub Copilot、Muse Code 用你自己的帳號，加上五個開源的 OpenCode、Goose、Cline、OpenHands、Pi。可以在一支團隊裡混搭，一種也能開始。<a href="docs/agents/">加入成員</a>
               </p>
             </div>
             <div>
@@ -3369,13 +3377,12 @@
                     <li>
                       任一個：<a href="https://docs.claude.com/en/docs/claude-code">Claude Code</a>（<code>claude</code>）、
                       <a href="https://github.com/openai/codex">Codex CLI</a>（<code>codex</code>）、<a href="https://github.com/xai-org/grok-build">Grok CLI</a>（<code>grok</code>）、
-                      <a href="https://cursor.com/cli">Cursor CLI</a>（<code>cursor-agent</code>）、
                       <a href="https://antigravity.google/download">Antigravity CLI</a>（<code>agy</code>）、
                       <a href="https://github.com/features/copilot/cli">GitHub Copilot CLI</a>（<code>copilot</code>）、
                       <a href="https://dev.meta.ai/products/muse-code/">Muse Code</a>（<code>muse</code>）
                     </li>
                     <li>
-                      或開源的那幾個（測試過的版本）：<a href="https://www.npmjs.com/package/opencode-ai">OpenCode</a>（<code>opencode-ai</code> 1.19.6）、<a href="https://formulae.brew.sh/formula/block-goose-cli">Goose</a>（<code>block-goose-cli</code> 1.64.0）、<a href="https://www.npmjs.com/package/cline">Cline</a>（<code>cline</code> 3.0.77）、<a href="https://pypi.org/project/openhands/">OpenHands</a>（<code>openhands</code> 1.16.0）、<a href="https://www.npmjs.com/package/@earendil-works/pi-coding-agent">Pi</a>（<code>@earendil-works/pi-coding-agent</code> 1.10.0，需要 Node.js 22.19 以上），加上 OpenAI、Anthropic 或 xAI 的 API key，或你自己的端點。完全存取以外，它們在需要 Node.js 22.12 以上的沙箱中執行；在 Linux 上，這個沙箱還需要 <code>bubblewrap</code>、<code>socat</code> 與 <code>ripgrep</code>。
+                      或開源的那幾個（測試過的版本）：<a href="https://www.npmjs.com/package/opencode-ai">OpenCode</a>（<code>opencode-ai</code> 1.19.6）、<a href="https://formulae.brew.sh/formula/block-goose-cli">Goose</a>（<code>block-goose-cli</code> 1.64.0）、<a href="https://www.npmjs.com/package/cline">Cline</a>（<code>cline</code> 3.0.77）、<a href="https://pypi.org/project/openhands/">OpenHands</a>（<code>openhands</code> 1.16.0）、<a href="https://www.npmjs.com/package/@earendil-works/pi-coding-agent">Pi</a>（<code>@earendil-works/pi-coding-agent</code> 1.11.0，需要 Node.js 22.19 以上），加上 OpenAI、Anthropic 或 xAI 的 API key，或你自己的端點。完全存取以外，它們在需要 Node.js 22.12 以上的沙箱中執行；在 Linux 上，這個沙箱還需要 <code>bubblewrap</code>、<code>socat</code> 與 <code>ripgrep</code>。
                     </li>
                     <li><a href="https://git-scm.com/downloads">Git</a>，編輯與平行模式需要。其他都不用裝：app 自己帶著執行所需的一切</li>
                   </ul>
@@ -3429,7 +3436,7 @@
             <svg aria-hidden="true"><use href="#i-close" /></svg>
           </button>
         </div>
-        <p class="cs-lead">GitHub 雲端上一台屬於你的 Linux 機器。它會安裝七位非開源的成員（Claude Code、Codex、Copilot、Grok、Cursor、Antigravity 和 Muse Code），並啟動 Harness Relay。你的電腦上不會安裝任何東西。</p>
+        <p class="cs-lead">GitHub 雲端上一台屬於你的 Linux 機器。它會安裝六位非開源的成員（Claude Code、Codex、Copilot、Grok、Antigravity 和 Muse Code），並啟動 Harness Relay。你的電腦上不會安裝任何東西。</p>
         <ul class="cs-facts">
           <li><b>算在你的 GitHub 帳號上。</b>免費的個人帳號每月含 120 core-hours，這台 2 核機器大約能用 60 小時。閒置 30 分鐘會自動停下；用完請到 github.com/codespaces 刪除。</li>
           <li><b>你還是需要登入一位成員。</b>在「設定」登入你有帳號的那些。如果你的 GitHub 帳號有 Copilot（Copilot Free 也算），Copilot 會用它登入。</li>

@@ -158,10 +158,12 @@ describe('guided tour', () => {
     expect(en.tour.steps[agents]!.body).toContain('Search settings');
     expect(en.tour.steps[agents]!.body).toContain('agent config');
     expect(en.tour.steps[agents]!.body).toContain('Ollama');
+    expect(en.tour.steps[agents]!.body).toContain('ACP');
     expect(zhTW.tour.steps[agents]!.body).toContain('搜尋設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('代理設定');
     expect(zhTW.tour.steps[agents]!.body).toContain('Ollama');
-    expect(unread(parseGuide('20', guide({ seen: { agents: 71, chat: 64 } })))).toEqual([
+    expect(zhTW.tour.steps[agents]!.body).toContain('ACP');
+    expect(unread(parseGuide('20', guide({ seen: { agents: 72, chat: 64 } })))).toEqual([
       'apps',
       'team',
       'replies',
@@ -186,8 +188,8 @@ describe('guided tour', () => {
     expect(en.tour.steps[team]!.body).toContain('Search');
     expect(zhTW.tour.steps[team]!.body).toContain('耗時的指令會交給背景工作，跑完再叫醒成員。');
     expect(zhTW.tour.steps[team]!.body).toContain('搜尋');
-    // Labs moved on in 72 (Proactive assistant), so a browser that read it in 60 is asked again.
-    expect(changed(parseGuide(null, guide({ seen: { labs: 72 } })), 'labs')).toBe(false);
+    // Labs moved on in 73 (Proactive assistant), so a browser that read it in 60 is asked again.
+    expect(changed(parseGuide(null, guide({ seen: { labs: 73 } })), 'labs')).toBe(false);
     expect(changed(parseGuide(null, guide({ seen: { labs: 60 } })), 'labs')).toBe(true);
     const labs = TOUR_STEPS.findIndex((s) => s.id === 'labs');
     expect(en.tour.steps[labs]!.body).not.toContain('background jobs');
@@ -309,7 +311,7 @@ describe('guided tour', () => {
     // The topics changed? Raise TOUR_VERSION in src/web/tour.ts and give it to each topic changed, so
     // that browsers which read them are asked about them again, then update both values here. For a
     // change not worth asking about again (a typo), update only the fingerprint.
-    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 72, fingerprint: '30361e2878d9' });
+    expect({ version: TOUR_VERSION, fingerprint }).toEqual({ version: 73, fingerprint: '7ca6656c80c6' });
   });
 
   it('offers the first-run scenario kit setup only until completed, skipped, onboarded, or a chat exists', () => {

@@ -1,6 +1,6 @@
 {
   "provider": "codex",
-  "version": "0.179.0",
+  "version": "0.180.0",
   "shapes": {
     "probe": {
       "kinds": {
@@ -259,6 +259,7 @@
         "--disable",
         "--enable",
         "--env",
+        "--forced-login-method",
         "--help",
         "--image",
         "--last",

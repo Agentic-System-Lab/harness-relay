@@ -15,7 +15,7 @@ import {
 import { lineCount } from '../files';
 import { useT } from '../i18n';
 import { useDarkTheme } from '../theme';
-import { PROVIDER_COLOR } from '../util';
+import { providerColor } from '../util';
 import {
   artifactAnnotationDraft,
   artifactEditDraft,
@@ -341,7 +341,7 @@ export function MemberTagPicker({
               aria-pressed={on}
               onClick={() => onToggle(a.name)}
             >
-              <span className="ui-member-dot" style={{ background: PROVIDER_COLOR[a.provider] }} aria-hidden="true" />@{a.name}
+              <span className="ui-member-dot" style={{ background: providerColor(a.provider) }} aria-hidden="true" />@{a.name}
             </button>
           );
         })}

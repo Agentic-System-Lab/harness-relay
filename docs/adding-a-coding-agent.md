@@ -12,6 +12,7 @@ Open a **Feature request** issue before writing code: a new agent CLI is a large
 
 - **A native adapter**, for a CLI with a sign-in of its own (Claude Code, Codex, Grok, Cursor, Antigravity, Copilot, Muse Code). It runs in its own home and account, and below full access in its own OS sandbox, or, without one that works, asks about every command (Cursor, Antigravity).
 - **An open agent**, for an open-source CLI that runs on the model backends of Settings, in a home of Harness Relay's own and, below full access, in Harness Relay's own sandbox ([Open agents](open-agents.md)).
+- **User-connected custom ACP harness (no code required):** any CLI that speaks ACP over stdio can already be connected directly by users under **Settings → Members → Custom ACP harnesses** (`acp:<slug>`), with automated compatibility and safety checks (blocking incompatible CLIs with fix suggestions and a one-click email report, and warning on design/safety deviations while still allowing compatible ones). Build a built-in adapter only when a CLI needs tailored config, native-item probing, usage reporting, or custom sandbox opt-ins.
 
 Work in a branch from `main`, in a worktree of your own inside the repository ([AGENTS.md → Worktrees](../AGENTS.md#worktrees)), with `npm install` in it and a short `RELAY_DATA_DIR` (the relay sandbox's sockets need one).
 

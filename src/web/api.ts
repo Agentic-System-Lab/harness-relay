@@ -26,6 +26,11 @@ import type {
   BudgetLimit,
   BudgetStatus,
   BudgetUsage,
+  CustomAcpCreateRequest,
+  CustomAcpHarnessView,
+  CustomAcpProbeRequest,
+  CustomAcpProbeResponse,
+  CustomAcpUpdateRequest,
   ModelBackendsView,
   OllamaStatusView,
   DecisionPresetId,
@@ -222,9 +227,11 @@ export class ApiError extends Error {
 /** The id the Files panel shows a project's folder under, on its board: its reads go to the project's routes. */
 export const projectFilesId = (groupId: string): string => `project:${groupId}`;
 
-/** Where the Files panel's reads go: a conversation's, or (`projectFilesId()`) a project's board's. */
+/** Where the Files and App Preview routes go: a conversation's, or (`projectFilesId()`) a project's board's. */
 function filesBase(id: string): string {
-  return id.startsWith('project:') ? `/api/groups/${encodeURIComponent(id.slice('project:'.length))}` : `/api/conversations/${id}`;
+  return id.startsWith('project:')
+    ? `/api/groups/${encodeURIComponent(id.slice('project:'.length))}`
+    : `/api/conversations/${encodeURIComponent(id)}`;
 }
 
 export async function orCreateCwd<T>(call: (createCwd: boolean) => Promise<T>, ask: (missing: string) => boolean): Promise<T> {
@@ -672,12 +679,20 @@ export const api = {
     }),
   applyProjectAdjustments: (id: string, version: string, ids: string[]) =>
     request<{ ids: string[] }>('POST', `/api/groups/${encodeURIComponent(id)}/task/adjustments/apply`, { version, ids }),
-  /** Edits one proposed project adjustment (`add`, `purpose`, or `message`) on the `version` the page shows. */
+  /** Edits one proposed project adjustment (`add`, `purpose`, `message`, `goal`, or `brief`) on the `version` the page shows. */
   editProjectAdjustment: (
     id: string,
     itemId: string,
     version: string,
-    edit: { title?: string; purpose?: string; message?: string; dependsOn?: string[]; renameMentions?: boolean },
+    edit: {
+      title?: string;
+      purpose?: string;
+      message?: string;
+      goal?: string;
+      brief?: string;
+      dependsOn?: string[];
+      renameMentions?: boolean;
+    },
   ) =>
     request<TaskBoard>('PUT', `/api/groups/${encodeURIComponent(id)}/task/adjustments/${encodeURIComponent(itemId)}`, {
       version,
@@ -744,6 +759,9 @@ export const api = {
   attachmentUrl: (convId: string, attachmentId: string) => `/api/conversations/${convId}/attachments/${attachmentId}`,
   /** Serves the images, videos and audio a message embeds or plays; add `?path=`. */
   mediaBase: (convId: string, messageId: string) => `/api/conversations/${convId}/messages/${messageId}/media`,
+  /** Serves the images, videos and audio a private side follow-up reply embeds or plays; add `?path=`. */
+  sideFollowUpMediaBase: (convId: string, threadId: string, sideMessageId: string) =>
+    `/api/conversations/${encodeURIComponent(convId)}/side-follow-ups/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(sideMessageId)}/media`,
   /** Downloads the files a message links to; add `?path=`. */
   downloadBase: (convId: string, messageId: string) => `/api/conversations/${convId}/messages/${messageId}/download`,
   resend: (id: string, messageId: string, text: string) =>
@@ -1143,12 +1161,7 @@ export const api = {
     request<{ path: string; skills: SkillCandidate[] }>('GET', `/api/tools/skills/scan?path=${encodeURIComponent(path)}`),
 
   appPreviewTarget: (id: string, target: AppPreviewRequest, signal?: AbortSignal) =>
-    request<{ folder: string; mode: AppPreviewRequest['mode']; entry: string }>(
-      'POST',
-      `/api/conversations/${encodeURIComponent(id)}/preview/target`,
-      target,
-      signal,
-    ),
+    request<{ folder: string; mode: AppPreviewRequest['mode']; entry: string }>('POST', `${filesBase(id)}/preview/target`, target, signal),
   /** The app a finished turn made, from the files it added or changed (404: none that runs). */
   appPreviewChanged: (id: string, messageId: string, signal?: AbortSignal) =>
     request<{ folder: string; mode: AppPreviewRequest['mode']; entry: string; shown: string }>(
@@ -1159,15 +1172,15 @@ export const api = {
     ),
   /** A single-use address that opens a running preview's page in a tab of its own. */
   appPreviewTab: (id: string, session: string) =>
-    request<{ url: string }>('POST', `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/tab`, {}),
+    request<{ url: string }>('POST', `${filesBase(id)}/preview/${encodeURIComponent(session)}/tab`, {}),
   startAppPreview: (id: string, target: AppPreviewRequest, signal: AbortSignal) =>
-    request<AppPreviewSession>('POST', `/api/conversations/${encodeURIComponent(id)}/preview`, target, signal),
+    request<AppPreviewSession>('POST', `${filesBase(id)}/preview`, target, signal),
   /**
    * A container preview's terminal, as the server streams it (SSE). Read with fetch, not EventSource,
    * so that the key goes in its header like every other request's.
    */
   appPreviewTerminal: async (id: string, session: string, signal: AbortSignal): Promise<Response> => {
-    const res = await fetch(`/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/terminal`, {
+    const res = await fetch(`${filesBase(id)}/preview/${encodeURIComponent(session)}/terminal`, {
       headers: headers(false, readKey()),
       signal,
     });
@@ -1179,17 +1192,13 @@ export const api = {
   },
   /** Keystrokes for a container preview's terminal, or its new size. */
   appPreviewTerminalSend: (id: string, session: string, body: { input?: string; cols?: number; rows?: number }) =>
-    request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/terminal`, body),
+    request<{ ok: true }>('POST', `${filesBase(id)}/preview/${encodeURIComponent(session)}/terminal`, body),
   /** Runs a container preview's app again: with its own command, or with the command line given. */
   appPreviewRun: (id: string, session: string, command?: string) =>
-    request<{ ok: true }>(
-      'POST',
-      `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/run`,
-      command === undefined ? {} : { command },
-    ),
+    request<{ ok: true }>('POST', `${filesBase(id)}/preview/${encodeURIComponent(session)}/run`, command === undefined ? {} : { command }),
   /** Reports a preview iframe runtime/console error so read-only agent preview observation can inspect it. */
   appPreviewConsoleError: (id: string, session: string, message: string) =>
-    request<{ ok: true }>('POST', `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}/console`, {
+    request<{ ok: true }>('POST', `${filesBase(id)}/preview/${encodeURIComponent(session)}/console`, {
       message,
     }),
   /** What publishing a running preview would do (Render, Neon), for the dialog. */
@@ -1212,13 +1221,7 @@ export const api = {
       `/api/publish/apps/${encodeURIComponent(appId)}${forget ? '?forget=1' : database ? '?database=1' : ''}`,
     ),
   stopAppPreview: (id: string, session: string) =>
-    request<{ ok: true }>(
-      'DELETE',
-      `/api/conversations/${encodeURIComponent(id)}/preview/${encodeURIComponent(session)}`,
-      undefined,
-      undefined,
-      { keepalive: true },
-    ),
+    request<{ ok: true }>('DELETE', `${filesBase(id)}/preview/${encodeURIComponent(session)}`, undefined, undefined, { keepalive: true }),
 
   // Files of a conversation's working directory (root: 'cwd' or an agent id)
   listFiles: (id: string, root: string, path: string) => request<FileListing>('GET', `${filesBase(id)}/files?${fileQuery(root, path)}`),
@@ -1303,6 +1306,14 @@ export const api = {
   disconnectOllamaModel: (model: string) =>
     request<{ ollama: OllamaStatusView; backends: ModelBackendsView }>('DELETE', '/api/backends/ollama/models', { model }),
   cancelOllama: () => request<OllamaStatusView>('POST', '/api/backends/ollama/cancel', {}),
+  // Settings → Members → Custom ACP harnesses
+  customAcpList: () => request<{ harnesses: CustomAcpHarnessView[] }>('GET', '/api/custom-acp'),
+  customAcpProbe: (b: CustomAcpProbeRequest) => request<CustomAcpProbeResponse>('POST', '/api/custom-acp/probe', b),
+  customAcpCreate: (b: CustomAcpCreateRequest) =>
+    request<{ harness: CustomAcpHarnessView; harnesses: CustomAcpHarnessView[] }>('POST', '/api/custom-acp', b),
+  customAcpUpdate: (id: string, b: CustomAcpUpdateRequest) =>
+    request<{ harness: CustomAcpHarnessView; harnesses: CustomAcpHarnessView[] }>('PUT', `/api/custom-acp/${encodeURIComponent(id)}`, b),
+  customAcpDelete: (id: string) => request<{ harnesses: CustomAcpHarnessView[] }>('DELETE', `/api/custom-acp/${encodeURIComponent(id)}`),
   // The options as booleans: the server merges the patch into the default, so `false` turns one off.
   updateCheckDefaults: (patch: Omit<CheckList, 'fromDefault' | 'previewApp' | 'autoFix'> & { previewApp?: boolean; autoFix?: boolean }) =>
     request<CheckList>('PATCH', '/api/settings/checks-default', patch),
@@ -1407,6 +1418,7 @@ export const api = {
   sandboxSetup: () => request<SandboxSetupView>('GET', '/api/sandbox-setup'),
   installSandboxSetup: () => request<SandboxSetupView>('POST', '/api/sandbox-setup/install'),
   cancelSandboxSetup: () => request<SandboxSetupView>('DELETE', '/api/sandbox-setup/install'),
+  setupWsl: (migrateData: boolean) => request<SandboxSetupView>('POST', '/api/sandbox-setup/wsl', { migrateData }),
   // voice input
   voice: () => request<VoiceStatus>('GET', '/api/voice'),
   updateVoice: (b: VoiceSettingsUpdate) => request<VoiceStatus>('PUT', '/api/voice/settings', b),

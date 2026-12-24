@@ -13,6 +13,8 @@ import ./bend/budget_auth.bend as BudAuth
 import ./bend/ollama.bend as Oll
 import ./bend/role_guides.bend as RG
 import ./bend/install_lifecycle.bend as Inst
+import ./bend/wsl_setup.bend as Wsl
+import ./bend/custom_acp.bend as CustomAcp
 import ./bend/proactive.bend as Proact
 import ./LAWS.bend as Laws
 
@@ -193,10 +195,10 @@ def Laws.plan_retry_never_sends_outside_project(received):
 def Laws.project_opening_does_not_force_exploration_worktree():
   {==}
 
-def Laws.exploration_opening_keeps_its_worktree():
+def Laws.proactive_opening_keeps_its_worktree():
   {==}
 
-def Laws.proactive_opening_keeps_its_worktree():
+def Laws.exploration_opening_keeps_its_worktree():
   {==}
 
 def Laws.stale_adjustment_version_changes_nothing(chosen, current):
@@ -877,6 +879,26 @@ def Laws.agent_reply_never_writes_project_goal():
   {==}
 
 def Laws.discovery_synthesis_never_writes_project_goal():
+  {==}
+
+def Laws.stale_version_adjustment_never_writes_project_goal(selected, targets_current):
+  {==}
+
+def Laws.unselected_adjustment_never_writes_project_goal(current_version, targets_current):
+  match current_version:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.stale_target_adjustment_never_writes_project_goal(selected):
+  match selected:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.approved_current_adjustment_writes_project_goal():
   {==}
 
 def Laws.project_folder_unreadable_unprotected(r, s, w):
@@ -5238,6 +5260,126 @@ def Laws.side_follow_up_share_excludes_empty(ir):
     case True{}:
       {==}
 
+def Laws.side_follow_up_media_refuses_other_conv(st, am, ma, ot, pa):
+  {==}
+
+def Laws.side_follow_up_media_refuses_other_thread(sc, am, ma, ot, pa):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.side_follow_up_media_refuses_user_msg(sc, st, ma, ot, pa):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      match st:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.side_follow_up_media_refuses_main_attachments(sc, st, am, ot, pa):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      match st:
+        case False{}:
+          {==}
+        case True{}:
+          match am:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+
+def Laws.side_follow_up_media_refuses_other_thread_dir(sc, st, am, ma, pa):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      match st:
+        case False{}:
+          {==}
+        case True{}:
+          match am:
+            case False{}:
+              {==}
+            case True{}:
+              match ma:
+                case True{}:
+                  {==}
+                case False{}:
+                  {==}
+
+def Laws.side_follow_up_media_refuses_disallowed_path(sc, st, am, ma, ot):
+  match sc:
+    case False{}:
+      {==}
+    case True{}:
+      match st:
+        case False{}:
+          {==}
+        case True{}:
+          match am:
+            case False{}:
+              {==}
+            case True{}:
+              match ma:
+                case True{}:
+                  {==}
+                case False{}:
+                  match ot:
+                    case True{}:
+                      {==}
+                    case False{}:
+                      {==}
+
+def Laws.side_follow_up_media_allows_valid():
+  {==}
+
+def Laws.side_follow_up_steps_never_in_main_chat(sa, tr, fr):
+  {==}
+
+def Laws.side_follow_up_steps_refuses_other_author(sf, tr, fr):
+  match sf:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.side_follow_up_steps_refuses_non_target_msg(sf, sa, fr):
+  match sf:
+    case False{}:
+      {==}
+    case True{}:
+      match sa:
+        case False{}:
+          {==}
+        case True{}:
+          {==}
+
+def Laws.side_follow_up_steps_refuses_resumed_session(sf, sa, tr):
+  match sf:
+    case False{}:
+      {==}
+    case True{}:
+      match sa:
+        case False{}:
+          {==}
+        case True{}:
+          match tr:
+            case False{}:
+              {==}
+            case True{}:
+              {==}
+
+def Laws.side_follow_up_steps_allows_fresh_same_author_target():
+  {==}
+
 # --- 21. CLI Installer npm Script Policy & Endpoint Context Window -----------
 
 def Laws.npm_cli_never_allows_unlisted_scripts(has_allow):
@@ -6642,6 +6784,612 @@ def Laws.effort_keeps_when_unknown(a, fb):
 
 def Laws.effort_none_when_unset(k, a, fb):
   {==}
+
+def Laws.antigravity_full_never_sandboxes(v, h, ps):
+  {==}
+
+def Laws.antigravity_sandbox_requires_version(p, h, ps):
+  match p:
+    case Perm.ReadOnly{}:
+      {==}
+    case Perm.Edit{}:
+      {==}
+    case Perm.Full{}:
+      {==}
+
+def Laws.antigravity_sandbox_requires_host(p, v, ps):
+  match p v:
+    case Perm.ReadOnly{} False{}:
+      {==}
+    case Perm.ReadOnly{} True{}:
+      {==}
+    case Perm.Edit{} False{}:
+      {==}
+    case Perm.Edit{} True{}:
+      {==}
+    case Perm.Full{} _:
+      {==}
+
+def Laws.antigravity_sandbox_requires_safe_paths(p, v, h):
+  match p v h:
+    case Perm.ReadOnly{} False{} _:
+      {==}
+    case Perm.ReadOnly{} True{} False{}:
+      {==}
+    case Perm.ReadOnly{} True{} True{}:
+      {==}
+    case Perm.Edit{} False{} _:
+      {==}
+    case Perm.Edit{} True{} False{}:
+      {==}
+    case Perm.Edit{} True{} True{}:
+      {==}
+    case Perm.Full{} _ _:
+      {==}
+
+def Laws.antigravity_bypass_never_auto_allowed_in_readonly(sbx, pub, ro):
+  {==}
+
+def Laws.antigravity_bypass_never_auto_allowed_in_edit(sbx, pub, ro):
+  match sbx:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.antigravity_publish_never_auto_allowed_in_edit(ro):
+  {==}
+
+def Laws.antigravity_bypass_marks_outside_sandbox(sbx):
+  match sbx:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.antigravity_unsandboxed_marks_outside_sandbox(byp):
+  {==}
+
+def Laws.antigravity_sandboxed_non_bypass_not_outside():
+  {==}
+
+# --- 17. Windows WSL2 guided setup, UAC boundary & native data migration ----
+
+def Laws.wsl_virtualization_never_actionable():
+  {==}
+
+def Laws.wsl_none_action_never_elevates():
+  {==}
+
+def Laws.wsl_not_installed_elevates_and_reboots():
+  {==}
+
+def Laws.wsl_not_enabled_elevates_and_reboots():
+  {==}
+
+def Laws.wsl_old_elevates_without_reboot():
+  {==}
+
+def Laws.wsl_wsl1_never_elevates():
+  {==}
+
+def Laws.wsl_ready_switch_never_elevates():
+  {==}
+
+def Laws.wsl_migration_never_overwrites_target(req, src, busy):
+  match req src:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.wsl_migration_requires_user_request(src, tgt, busy):
+  {==}
+
+def Laws.wsl_migration_refuses_running_native_server(req, src, tgt):
+  match req src tgt:
+    case False{} _ _:
+      {==}
+    case True{} False{} _:
+      {==}
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+
+def Laws.wsl_migration_requires_source_db(req, tgt, busy):
+  match req:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.wsl_migration_allows_clean_first_copy():
+  {==}
+
+def Laws.wsl_failed_setup_never_forces_runtime(act, reb, mig, src, tgt):
+  match act:
+    case Wsl.ActNone{}:
+      {==}
+    case Wsl.ActInstall{}:
+      {==}
+    case Wsl.ActUpdate{}:
+      {==}
+    case Wsl.ActUpgradeVersion{}:
+      {==}
+    case Wsl.ActSwitch{}:
+      {==}
+
+def Laws.wsl_failed_setup_never_sets_reboot_or_migrate(act, reb, mig, src, tgt):
+  match act:
+    case Wsl.ActNone{}:
+      {==}
+    case Wsl.ActInstall{}:
+      {==}
+    case Wsl.ActUpdate{}:
+      {==}
+    case Wsl.ActUpgradeVersion{}:
+      {==}
+    case Wsl.ActSwitch{}:
+      {==}
+
+def Laws.wsl_none_action_never_mutates(suc, reb, mig, src, tgt):
+  match suc reb:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.wsl_succeeded_setup_sets_runtime_wsl(act, reb, mig, src, tgt):
+  match act reb:
+    case Wsl.ActInstall{} True{}:
+      {==}
+    case Wsl.ActInstall{} False{}:
+      {==}
+    case Wsl.ActNone{} _:
+      {==}
+    case Wsl.ActUpdate{} _:
+      {==}
+    case Wsl.ActUpgradeVersion{} _:
+      {==}
+    case Wsl.ActSwitch{} _:
+      {==}
+
+def Laws.wsl_succeeded_setup_never_queues_migrate_when_target_exists(act, reb, mig, src):
+  match act reb mig src:
+    case Wsl.ActInstall{} True{} False{} _:
+      {==}
+    case Wsl.ActInstall{} True{} True{} False{}:
+      {==}
+    case Wsl.ActInstall{} True{} True{} True{}:
+      {==}
+    case Wsl.ActInstall{} False{} False{} _:
+      {==}
+    case Wsl.ActInstall{} False{} True{} False{}:
+      {==}
+    case Wsl.ActInstall{} False{} True{} True{}:
+      {==}
+    case Wsl.ActNone{} _ _ _:
+      {==}
+    case Wsl.ActUpdate{} _ False{} _:
+      {==}
+    case Wsl.ActUpdate{} _ True{} False{}:
+      {==}
+    case Wsl.ActUpdate{} _ True{} True{}:
+      {==}
+    case Wsl.ActUpgradeVersion{} _ False{} _:
+      {==}
+    case Wsl.ActUpgradeVersion{} _ True{} False{}:
+      {==}
+    case Wsl.ActUpgradeVersion{} _ True{} True{}:
+      {==}
+    case Wsl.ActSwitch{} _ False{} _:
+      {==}
+    case Wsl.ActSwitch{} _ True{} False{}:
+      {==}
+    case Wsl.ActSwitch{} _ True{} True{}:
+      {==}
+
+def Laws.wsl_succeeded_install_with_reboot_defers_switch(mig, src, tgt):
+  {==}
+
+def Laws.wsl_succeeded_update_switches_immediately(reb, mig, src, tgt):
+  {==}
+
+def Laws.wsl_non_windows_always_native(choice, ran, retries, nd):
+  {==}
+
+def Laws.wsl_explicit_choice_overrides_native_data(ran, retries, nd):
+  {==}
+
+def Laws.wsl_existing_native_without_choice_stays_native():
+  {==}
+
+def Laws.wsl_fresh_windows_install_defaults_to_wsl(retries):
+  match retries:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.wsl_no_pending_reboot_always_reports(has_reb, exp_reb, prob):
+  {==}
+
+def Laws.wsl_after_reboot_never_hides_non_reboot_failure(reb_pend, prob):
+  match reb_pend:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.wsl_after_reboot_virtualization_always_reports():
+  {==}
+
+def Laws.wsl_before_reboot_hypervisor_stays_pending():
+  {==}
+
+def Laws.wsl_before_reboot_not_installed_stays_pending():
+  {==}
+
+def Laws.wsl_before_reboot_not_enabled_stays_pending():
+  {==}
+
+def Laws.wsl_before_reboot_old_wsl_reports_immediately():
+  {==}
+
+def Laws.wsl_before_reboot_wsl1_reports_immediately():
+  {==}
+
+def Laws.wsl_before_reboot_failed_reports_immediately():
+  {==}
+
+def Laws.wsl_explicit_reboot_text_stays_pending(has_reb, prob):
+  match has_reb:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+# --- 16. Custom ACP Harnesses: Automated Probe, Admission & Safety ----------
+
+def Laws.custom_acp_missing_binary_blocked(j, i, s, h, d):
+  {==}
+
+def Laws.custom_acp_bad_jsonrpc_blocked(b, i, s, h, d):
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.custom_acp_failed_initialize_blocked(b, j, s, h, d):
+  match b j:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.custom_acp_failed_session_new_blocked(b, j, i, h, d):
+  match b j i:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.custom_acp_host_callback_crash_blocked(b, j, i, s, d):
+  match b j i s:
+    case True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.custom_acp_all_blockers_with_design_gaps_warns():
+  {==}
+
+def Laws.custom_acp_all_checks_pass():
+  {==}
+
+def Laws.custom_acp_unverified_never_admitted(v, ack):
+  match v ack:
+    case CustomAcp.VerdictPass{} True{}:
+      {==}
+    case CustomAcp.VerdictPass{} False{}:
+      {==}
+    case CustomAcp.VerdictWarnings{} True{}:
+      {==}
+    case CustomAcp.VerdictWarnings{} False{}:
+      {==}
+    case CustomAcp.VerdictBlocked{} True{}:
+      {==}
+    case CustomAcp.VerdictBlocked{} False{}:
+      {==}
+
+def Laws.custom_acp_blocked_never_admitted(ack, verified):
+  match ack verified:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.custom_acp_warnings_require_ack():
+  {==}
+
+def Laws.custom_acp_warnings_admitted_when_acked():
+  {==}
+
+def Laws.custom_acp_pass_admitted_when_verified(ack):
+  match ack:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.custom_acp_sandbox_required_readonly(ok):
+  {==}
+
+def Laws.custom_acp_sandbox_required_edit(ok):
+  {==}
+
+def Laws.custom_acp_refuses_host_fs_read():
+  {==}
+
+def Laws.custom_acp_refuses_host_fs_write():
+  {==}
+
+def Laws.custom_acp_refuses_host_terminal():
+  {==}
+
+def Laws.custom_acp_never_selects_allow_always():
+  {==}
+
+def Laws.custom_acp_never_selects_reject_always():
+  {==}
+
+def Laws.delimited_editing_always_wins(d, tx, em, p, s):
+  {==}
+
+def Laws.delimited_editing_hides_toggle(d, tx, em, p, s):
+  {==}
+
+def Laws.delimited_empty_never_shows_table(d, tx, p, s):
+  match d tx:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.delimited_empty_hides_toggle(d, tx, p, s):
+  match d tx:
+    case False{} _:
+      {==}
+    case True{} False{}:
+      {==}
+    case True{} True{}:
+      {==}
+
+def Laws.delimited_unreadable_falls_back(s):
+  {==}
+
+def Laws.delimited_unreadable_hides_toggle(s):
+  {==}
+
+def Laws.delimited_valid_defaults_to_table():
+  {==}
+
+def Laws.delimited_valid_switches_to_source():
+  {==}
+
+def Laws.delimited_valid_shows_toggle(s):
+  match s:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.delimited_truncated_drops_unterminated_row():
+  {==}
+
+def Laws.delimited_terminated_row_always_emitted(tr):
+  {==}
+
+def Laws.delimited_copy_refused_when_truncated(ed, f, tx, em, w):
+  match ed f tx em:
+    case True{} _ _ _:
+      {==}
+    case False{} True{} _ _:
+      {==}
+    case False{} False{} False{} _:
+      {==}
+    case False{} False{} True{} True{}:
+      {==}
+    case False{} False{} True{} False{}:
+      {==}
+
+def Laws.delimited_copy_allowed_when_whole_text():
+  {==}
+
+def Laws.project_preview_requires_root(m, c):
+  {==}
+
+def Laws.project_preview_refuses_message_id(r, c):
+  match r:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def Laws.project_preview_refuses_non_cwd_root(r, m):
+  match r m:
+    case False{} _:
+      {==}
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+
+def Laws.project_preview_allows_project_cwd():
+  {==}
+
+def Laws.preview_select_refused_without_chat(a):
+  {==}
+
+def Laws.preview_select_refused_when_not_annotating(c):
+  match c:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.preview_problems_bar_hidden_without_chat_and_problems(i):
+  {==}
+
+def Laws.preview_edit_tab_hidden_without_chat(f):
+  {==}
+
+def Laws.preview_edit_tab_requires_folder(c):
+  match c:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+# --- 17. Native Agent-Generated Media (Image/Audio/Video): Gate & Tool Filter -
+
+def Laws.generated_media_over_count_cap_refused(sz, mag, mime, km, src, p):
+  {==}
+
+def Laws.generated_media_over_size_cap_refused(cnt, mag, mime, km, src, p):
+  match cnt:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.generated_media_invalid_magic_refused(cnt, sz, mime, km, src, p):
+  match cnt sz:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.generated_media_disallowed_mime_refused(cnt, sz, mag, km, src, p):
+  match cnt sz mag:
+    case True{} True{} True{}:
+      {==}
+    case True{} True{} False{}:
+      {==}
+    case True{} False{} _:
+      {==}
+    case False{} _ _:
+      {==}
+
+def Laws.generated_media_kind_mismatch_refused(cnt, sz, mag, mime, src, p):
+  match cnt sz mag mime:
+    case True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} False{}:
+      {==}
+    case True{} True{} False{} _:
+      {==}
+    case True{} False{} _ _:
+      {==}
+    case False{} _ _ _:
+      {==}
+
+def Laws.generated_media_file_outside_root_refused(cnt, sz, mag, mime, km):
+  match cnt sz mag mime km:
+    case True{} True{} True{} True{} True{}:
+      {==}
+    case True{} True{} True{} True{} False{}:
+      {==}
+    case True{} True{} True{} False{} _:
+      {==}
+    case True{} True{} False{} _ _:
+      {==}
+    case True{} False{} _ _ _:
+      {==}
+    case False{} _ _ _ _:
+      {==}
+
+def Laws.generated_media_file_in_dot_git_refused(cnt, sz, mag, mime, km, nul, inside, withheld, reg):
+  match cnt sz mag mime km nul inside:
+    case True{} True{} True{} True{} True{} False{} True{}:
+      {==}
+    case True{} True{} True{} True{} True{} False{} False{}:
+      {==}
+    case True{} True{} True{} True{} True{} True{} _:
+      {==}
+    case True{} True{} True{} True{} False{} _ _:
+      {==}
+    case True{} True{} True{} False{} _ _ _:
+      {==}
+    case True{} True{} False{} _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _ _:
+      {==}
+    case False{} _ _ _ _ _ _:
+      {==}
+
+def Laws.generated_media_file_withheld_refused(cnt, sz, mag, mime, km, nul, inside, git, reg):
+  match cnt sz mag mime km nul inside git:
+    case True{} True{} True{} True{} True{} False{} True{} False{}:
+      {==}
+    case True{} True{} True{} True{} True{} False{} True{} True{}:
+      {==}
+    case True{} True{} True{} True{} True{} False{} False{} _:
+      {==}
+    case True{} True{} True{} True{} True{} True{} _ _:
+      {==}
+    case True{} True{} True{} True{} False{} _ _ _:
+      {==}
+    case True{} True{} True{} False{} _ _ _ _:
+      {==}
+    case True{} True{} False{} _ _ _ _ _:
+      {==}
+    case True{} False{} _ _ _ _ _ _:
+      {==}
+    case False{} _ _ _ _ _ _ _:
+      {==}
+
+def Laws.generated_media_valid_inline_allowed(p):
+  {==}
+
+def Laws.generated_media_valid_file_allowed():
+  {==}
+
+def Laws.tool_media_read_only_never_emitted(gw):
+  {==}
+
+def Laws.tool_media_gateway_never_emitted(ro):
+  match ro:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
 
 # --- Labs Proactive assistant proofs ----------------------------------------
 

@@ -4,8 +4,11 @@ import {
   PROVIDERS,
   PROVIDER_LABEL,
   accountUsable,
+  isCustomAcpProvider,
   isOpenProvider,
+  providerLabel,
   type ConversationGroup,
+  type Provider,
   type ConversationSummary,
   type InboxSummary,
   type ProviderStatus,
@@ -246,12 +249,23 @@ export function Sidebar({
       <div className="sidebar-bottom">
         {(() => {
           // The open agents only once installed (or found too old): most people have only some of them.
-          const shown = PROVIDERS.filter(
-            (id) => !isOpenProvider(id) || providers.some((x) => x.provider === id && (x.installed || x.tooOld)),
-          ).map((id) => {
-            const p = providers.find((x) => x.provider === id);
-            return { id, p, state: providerState(p) };
-          });
+          // Connected custom ACP harnesses appear after them (omitted completely when none are configured).
+          const customShown = providers.filter((x) => isCustomAcpProvider(x.provider));
+          const shown = [
+            ...PROVIDERS.filter((id) => !isOpenProvider(id) || providers.some((x) => x.provider === id && (x.installed || x.tooOld))).map(
+              (id) => {
+                const p = providers.find((x) => x.provider === id);
+                return { id: id as Provider, label: PROVIDER_LABEL[id], href: settingsHref(id), p, state: providerState(p) };
+              },
+            ),
+            ...customShown.map((p) => ({
+              id: p.provider,
+              label: providerLabel(p.provider, providers),
+              href: settingsHref('custom-acp'),
+              p,
+              state: providerState(p),
+            })),
+          ];
           const { ready, total } = readyCount(shown.map((x) => x.state));
           const toggle = () => {
             writeHealthNames(!healthNames);
@@ -261,10 +275,10 @@ export function Sidebar({
             // Dots alone on one line by default (each still names its CLI on hover and to a screen
             // reader), with how many are ready; the names beside them when asked for.
             <div className={`provider-health ${healthNames ? '' : 'compact'}`}>
-              {shown.map(({ id, p, state }) => (
-                <a key={id} href={settingsHref(id)} className={`health ${state}`} title={`${PROVIDER_LABEL[id]} · ${healthTitle(p, t)}`}>
+              {shown.map(({ id, label, href, p, state }) => (
+                <a key={id} href={href} className={`health ${state}`} title={`${label} · ${healthTitle(p, t)}`}>
                   <i aria-hidden />
-                  <span className="health-name">{PROVIDER_LABEL[id]}</span>
+                  <span className="health-name">{label}</span>
                 </a>
               ))}
               {/* Settings' list of members, with those that can still be added. */}

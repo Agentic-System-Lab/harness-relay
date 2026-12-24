@@ -32,7 +32,6 @@
   --claude: #d97757;
   --codex: #10a37f;
   --grok: #7c5cff;
-  --cursor: #d6409f;
   --antigravity: #65a30d;
   --copilot: #0f766e;
   --muse: #e11d48;
@@ -41,6 +40,7 @@
   --cline: #2e7d32;
   --openhands: #0891b2;
   --pi: #64748b;
+  --acp: #0284c7;
 
   --radius: 14px;
   --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
@@ -10566,13 +10566,83 @@ mark.side-follow-up-mark.flash {
 }
 
 .preview-markdown,
-.notebook-preview {
+.notebook-preview,
+.table-preview {
   flex: 1;
   min-height: 0;
   overflow: hidden auto;
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 16px 20px;
+}
+
+.table-preview table {
+  border-collapse: collapse;
+  width: 100%;
+  display: table;
+  overflow: visible;
+  font-size: 14px;
+}
+
+.table-preview :is(th, td) {
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.table-preview th {
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.table-preview table.stacked,
+.table-preview table.stacked :is(tbody, tr, th, td),
+.table-preview table.stacked thead {
+  display: block;
+}
+
+/* Its header row shows as each cell's name instead, except in a header-only table. */
+.table-preview table.stacked:has(tbody) thead {
+  display: none;
+}
+
+.table-preview table.stacked tr {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 0;
+}
+
+.table-preview table.stacked tr + tr {
+  margin-top: 8px;
+}
+
+.table-preview table.stacked :is(th, td) {
+  border: none;
+  padding: 6px 12px;
+  background: none;
+  overflow-wrap: anywhere;
+}
+
+.table-preview table.stacked [data-label]::before {
+  content: attr(data-label);
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.table-more {
+  margin-top: 16px;
+}
+
+@media (pointer: coarse) {
+  .table-more {
+    min-height: 44px;
+  }
 }
 
 /* In Files nothing scrolls sideways (design language 10.3), where a reply's code block or table would in its own
@@ -10786,6 +10856,7 @@ mark.side-follow-up-mark.flash {
 
   .preview.reads-as-page > .preview-markdown,
   .preview.reads-as-page > .notebook-preview,
+  .preview.reads-as-page > .table-preview,
   .preview.reads-as-page > .pdf-preview {
     flex: none;
     overflow: visible;
@@ -10794,7 +10865,8 @@ mark.side-follow-up-mark.flash {
   /* A document's text runs from edge to edge of the panel, under a line: a frame of its own, there to
      hold what scrolled inside it, would be cut open at the top as the pane scrolls. */
   .preview.reads-as-page > .preview-markdown,
-  .preview.reads-as-page > .notebook-preview {
+  .preview.reads-as-page > .notebook-preview,
+  .preview.reads-as-page > .table-preview {
     border: none;
     border-top: 1px solid var(--border);
     border-radius: 0;
@@ -12640,6 +12712,88 @@ a.share-row-title:focus-visible .inline-link-icon {
   justify-content: flex-end;
 }
 
+.sandbox-wsl {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.sandbox-wsl-migrate-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft, var(--surface));
+}
+
+.sandbox-wsl-migrate {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-block: 6px;
+  cursor: pointer;
+}
+
+.sandbox-wsl-migrate span {
+  line-height: 1.5;
+}
+
+.sandbox-wsl-migrate input[type='checkbox'] {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.sandbox-wsl-migrate-hint {
+  padding-left: 26px;
+}
+
+.sandbox-wsl-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--info, var(--accent));
+  border-radius: var(--radius-sm);
+  background: var(--bg-soft, var(--surface));
+}
+
+.sandbox-wsl-manual summary {
+  cursor: pointer;
+  padding-block: 6px;
+  line-height: 1.5;
+}
+
+.sandbox-wsl-manual .sandbox-by-hand {
+  margin-top: 6px;
+}
+
+.sandbox-wsl-action {
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  border-radius: 18px;
+  text-align: center;
+}
+
+@media (pointer: coarse) {
+  .sandbox-wsl-migrate,
+  .sandbox-wsl-manual summary {
+    padding-block: 11px;
+    min-height: 44px;
+  }
+
+  .sandbox-wsl-action {
+    min-height: 44px;
+  }
+}
+
 /* A new version of the desktop app, offered once (the tray menu offers it too) */
 .modal.update-dialog {
   width: min(460px, 100%);
@@ -13341,13 +13495,14 @@ a.share-row-title:focus-visible .inline-link-icon {
 }
 
 /* The preview panel's width: the default one, or the one its divider was dragged to on this
-   browser (--preview-width, see ChatView), always leaving the chat 360 pixels. Percentages are of
-   .main's width, for the chat's margin and the panel (positioned in .main) alike. */
-.chat {
+   browser (--preview-width, see ChatView / TaskBoard), always leaving the main pane 360 pixels. Percentages are of
+   .main's width, for the main pane's margin and the panel (positioned in .main) alike. */
+.chat,
+.task-page {
   --preview-w: min(var(--preview-width, min(43%, 760px)), calc(100% - 360px));
 }
 
-.chat.previewing {
+:is(.chat, .task-page).previewing {
   margin-inline-end: var(--preview-w);
 }
 
@@ -13685,7 +13840,7 @@ a.share-row-title:focus-visible .inline-link-icon {
 }
 
 @media (max-width: 1100px) {
-  .chat.previewing {
+  :is(.chat, .task-page).previewing {
     margin-inline-end: 0;
   }
   .app-preview {
@@ -15639,6 +15794,30 @@ mark.side-follow-up-mark:focus-visible {
   min-width: 0;
 }
 
+.side-follow-up-msg.agent .markdown {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.side-follow-up-msg.agent .chat-media {
+  max-height: 280px;
+}
+
+.side-follow-up-msg.agent video.chat-media {
+  max-width: min(100%, 560px);
+}
+
+.side-follow-up-msg.agent .chat-audio {
+  max-width: min(100%, 420px);
+}
+
+.side-follow-up-steps-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
 .side-follow-up-msg-foot {
   display: flex;
   align-items: center;
@@ -15672,6 +15851,9 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 .side-follow-up-input-box {
+  /* Height of every control in the input row and of its single-line textarea (design language,
+     section 3: vertical centring): 44px on touch screens. */
+  --side-control: 34px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
@@ -15706,8 +15888,17 @@ mark.side-follow-up-mark:focus-visible {
   font: inherit;
   font-size: 14.5px;
   line-height: 1.5;
-  padding: 5px 4px;
+  /* One line as tall as the adjacent buttons, keeping text and placeholder vertically centered. */
+  min-height: var(--side-control);
+  padding: calc((var(--side-control) - 1.5em) / 2) 4px;
   max-height: 144px;
+}
+
+/* One line with ellipsis so narrow phones never wrap the placeholder onto multiple lines. */
+.side-follow-up-input-row textarea::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .side-follow-up-input-row textarea:focus {
@@ -15723,8 +15914,8 @@ mark.side-follow-up-mark:focus-visible {
 
 .side-follow-up-input-row .attach-button,
 .side-follow-up-input-row .mic-button {
-  width: 34px;
-  height: 34px;
+  width: var(--side-control);
+  height: var(--side-control);
   border-radius: 50%;
   flex: none;
 }
@@ -15734,8 +15925,8 @@ mark.side-follow-up-mark:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: var(--side-control);
+  height: var(--side-control);
   padding: 0;
   border-radius: 9px;
 }
@@ -15749,11 +15940,8 @@ mark.side-follow-up-mark:focus-visible {
 }
 
 @media (pointer: coarse) {
-  .side-follow-up-input-row .attach-button,
-  .side-follow-up-input-row .mic-button,
-  .side-follow-up-send {
-    width: 44px;
-    height: 44px;
+  .side-follow-up-input-box {
+    --side-control: 44px;
   }
   .side-follow-up-jump {
     min-height: 44px;
@@ -16291,5 +16479,291 @@ mark.side-follow-up-mark:focus-visible {
 @media (max-width: 520px) {
   .proactive-num-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Settings → Members → Custom ACP harnesses */
+.custom-acp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.custom-acp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.custom-acp-head h3 {
+  margin-bottom: 4px;
+}
+.custom-acp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.custom-acp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.custom-acp-item {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.custom-acp-item-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.custom-acp-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.custom-acp-item-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.custom-acp-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--acp);
+  flex: none;
+}
+.custom-acp-cmd {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--muted);
+  word-break: break-all;
+}
+.custom-acp-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.custom-acp-caps .tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.custom-acp-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.custom-acp-saved-warnings {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.custom-acp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.custom-acp-form h4 {
+  margin: 0;
+  font-size: 15px;
+}
+.custom-acp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.custom-acp-auth-field {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.custom-acp-auth-field legend {
+  font-size: 13px;
+  font-weight: 500;
+  margin-bottom: 6px;
+  padding: 0;
+}
+.custom-acp-probe-actions,
+.custom-acp-save-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.custom-acp-result {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.custom-acp-result.blocked {
+  border-color: var(--danger);
+  border-left-width: 4px;
+}
+.custom-acp-result.warnings {
+  border-color: var(--warn);
+  border-left-width: 4px;
+}
+.custom-acp-result.pass {
+  border-color: var(--ok);
+  border-left-width: 4px;
+}
+.custom-acp-result-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.custom-acp-result-head p {
+  margin: 0;
+}
+.custom-acp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.custom-acp-section h5 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.custom-acp-check-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.custom-acp-check {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.custom-acp-check.fail {
+  border-left: 3px solid var(--danger);
+}
+.custom-acp-check.warn {
+  border-left: 3px solid var(--warn);
+}
+.custom-acp-check p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.custom-acp-check-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.custom-acp-check-id {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.custom-acp-field-label {
+  font-weight: 600;
+}
+.custom-acp-suggestion {
+  color: var(--text);
+}
+.custom-acp-detail {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--bg);
+  padding: 6px 8px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.custom-acp-passed-list {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+}
+.custom-acp-email-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.custom-acp-email-box p {
+  margin: 0;
+}
+.custom-acp-email-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.custom-acp-email-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.custom-acp-ack {
+  padding-top: 6px;
+  min-height: 38px;
+}
+@media (max-width: 600px) {
+  .custom-acp-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .custom-acp-item-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+@media (max-width: 600px), (pointer: coarse) {
+  .custom-acp-card button,
+  .custom-acp-ack {
+    min-height: 44px;
+  }
+  .custom-acp-card .icon-button {
+    min-width: 44px;
+    min-height: 44px;
   }
 }

@@ -164,7 +164,7 @@ import {
 } from '../scripts/cli-check/versions';
 import { CLI_RECIPES } from '../src/server/cliInstall';
 import { CHECKED_VERSIONS } from '../src/shared/cliVersions';
-import { PROVIDERS, isOpenProvider, type Provider } from '../src/shared/types';
+import { PROVIDERS, isOpenProvider, type BuiltinProvider as Provider } from '../src/shared/types';
 
 const root = join(import.meta.dirname, '..');
 const read = (p: string) => readFileSync(join(root, p), 'utf8');
@@ -205,7 +205,6 @@ describe('the versions checked (src/shared/cliVersions.ts)', () => {
       claude: 'claude',
       codex: 'codex',
       grok: 'grok',
-      cursor: 'cursor-agent',
       antigravity: 'agy',
       copilot: 'copilot',
       muse: 'muse',
@@ -265,8 +264,6 @@ describe('layer 1: the newest versions', () => {
     expect(latestFrom(VERSION_SOURCES.goose, JSON.stringify({ tag_name: 'v1.60.1', prerelease: false }))).toBe('1.60.1');
     expect(latestFrom(VERSION_SOURCES.goose, JSON.stringify({ tag_name: 'v1.61.0', prerelease: true }))).toBeUndefined();
     expect(latestFrom(VERSION_SOURCES.grok, '1.0.88\n')).toBe('1.0.88');
-    const cursorScript = 'DOWNLOAD_URL="https://downloads.cursor.com/lab/2026.11.17-f532c45/${OS}/${ARCH}/agent-cli-package.tar.gz"';
-    expect(latestFrom(VERSION_SOURCES.cursor, cursorScript)).toBe('2026.11.17-f532c45');
     expect(latestFrom(VERSION_SOURCES.antigravity, JSON.stringify({ version: '1.5.10', url: 'https://x', sha512: 'f1' }))).toBe('1.5.10');
     expect(latestFrom(VERSION_SOURCES.muse, JSON.stringify({ channel: 'muse-stable', version: '1.4.23-R8977.1' }))).toBe('1.4.23-R8977.1');
     expect(latestFrom(VERSION_SOURCES.claude, 'not json')).toBeUndefined();
@@ -293,7 +290,7 @@ describe('layer 1: the newest versions', () => {
   it("writes versions as Harness Relay does: no leading v, Muse Code's without its build", () => {
     expect(normalizeVersion('goose', 'v1.60.1')).toBe('1.60.1');
     expect(normalizeVersion('muse', '1.4.23-R8977.1')).toBe('1.4.23');
-    expect(normalizeVersion('cursor', '2026.11.17-f532c45')).toBe('2026.11.17-f532c45');
+    expect(normalizeVersion('grok', '1.0.88')).toBe('1.0.88');
   });
 
   it('compares versions part by part, as numbers', () => {
@@ -309,12 +306,12 @@ describe('layer 1: the newest versions', () => {
     expect(versionStatus('claude', '2.1.332', '2.1.332')).toBe('current');
     expect(versionStatus('muse', '1.4.18', '1.4.18-R8587.1')).toBe('current');
     expect(versionStatus('claude', '2.1.340', '2.1.337')).toBe('ahead');
-    // Another build of the same day: neither is known to be newer, so it is checked.
-    expect(versionStatus('cursor', '2026.11.11-043ef28', '2026.11.11-ffffff0')).toBe('behind');
+    // Another build of the same numbers: neither is known to be newer, so it is checked.
+    expect(versionStatus('grok', '2026.11.11-043ef28', '2026.11.11-ffffff0')).toBe('behind');
     // Whatever the hashes' letters or digits: one that sorts before, or is all digits, is not "ahead".
-    expect(versionStatus('cursor', '2026.11.11-ffffff0', '2026.11.11-043ef28')).toBe('behind');
-    expect(versionStatus('cursor', '2026.11.11-043ef28', '2026.11.11-0412345')).toBe('behind');
-    expect(versionStatus('cursor', '2026.11.17-f532c45', '2026.11.11-043ef28')).toBe('ahead');
+    expect(versionStatus('grok', '2026.11.11-ffffff0', '2026.11.11-043ef28')).toBe('behind');
+    expect(versionStatus('grok', '2026.11.11-043ef28', '2026.11.11-0412345')).toBe('behind');
+    expect(versionStatus('grok', '2026.11.17-f532c45', '2026.11.11-043ef28')).toBe('ahead');
     expect(versionStatus('claude', '2.1.332', undefined)).toBe('unknown');
     expect(versionCore('2026.11.17-f532c45')).toBe('2026.11.17');
   });
@@ -400,11 +397,11 @@ describe("layer 1: the CLI versions workflow's issues", () => {
 
   it('changes nothing when a source names an older version again than the issue told of (a CDN still serving the one before)', () => {
     // Older than the issue's, still newer than the version checked: no update to the older one.
-    expect(planIssues([behind('cursor', '2026.11.15-aaaaaaa')], [issue(5, 'cursor', '2026.11.17-f532c45')])).toEqual([]);
+    expect(planIssues([behind('grok', '999.0.1')], [issue(5, 'grok', '999.0.2')])).toEqual([]);
     // Back to the version checked: not closed, since the version checked has not caught up with the issue's.
-    const current = row('cursor', CHECKED_VERSIONS.cursor);
+    const current = row('grok', CHECKED_VERSIONS.grok);
     expect(current.status).toBe('current');
-    expect(planIssues([current], [issue(5, 'cursor', '2026.11.17-f532c45')])).toEqual([]);
+    expect(planIssues([current], [issue(5, 'grok', '999.0.2')])).toEqual([]);
   });
 
   it('closes it once the version checked caught up with the one it told of, or went past it', () => {
@@ -1201,8 +1198,8 @@ describe("the report's last line", () => {
     expect(same).toContain(`found nothing new against ${checked}, run on this system`);
     expect(same).toContain('nothing to move forward');
     expect(same).not.toContain('cliVersions.ts');
-    // Another build of the same numbers (Cursor's hash after its date) is checked as a new one, as layer 1 says.
-    expect(verdict('cursor', 0, `${CHECKED_VERSIONS.cursor.split('-')[0]}-0000000`)).toContain('move it forward to');
+    // Another build of the same numbers (with a suffix) is checked as a new one, as layer 1 says.
+    expect(verdict('grok', 0, `${CHECKED_VERSIONS.grok}-0000000`)).toContain('move it forward to');
     // A newer one is moved forward once its release notes are read and the live tests run.
     const newer = verdict('openhands', 0, '999.0.0');
     expect(newer).toContain(`found nothing new against ${checked}.`);
@@ -1216,7 +1213,7 @@ describe("the report's last line", () => {
 describe('layers 2 and 3: what they run', () => {
   it('asks every CLI for its help, and runs the scenarios on every CLI that can be put on a model of its own', () => {
     expect(Object.keys(HELP_ARGS).sort()).toEqual([...PROVIDERS].sort());
-    expect(Object.keys(NO_RUN).sort()).toEqual(['cursor', 'grok']);
+    expect(Object.keys(NO_RUN).sort()).toEqual(['grok']);
     expect(SCENARIOS.map((s) => s.name)).toEqual([
       'reply',
       'command',
@@ -1248,9 +1245,9 @@ describe('layers 2 and 3: what they run', () => {
     expect(toolless).toMatchObject({ only: ['claude', 'copilot', 'muse'], noShape: true, permission: 'read-only' });
   });
 
-  it('tells only Antigravity it is over SSH (Cursor refuses to start so where the keychain is out of reach)', () => {
+  it('tells only Antigravity it is over SSH', () => {
     expect(cliEnv('antigravity', {}).SSH_CONNECTION).toBeTruthy();
-    expect(cliEnv('cursor', {}).SSH_CONNECTION).toBeUndefined();
+    expect(cliEnv('grok', {}).SSH_CONNECTION).toBeUndefined();
   });
 
   it("names the live tests' commands, with the cloud ones for the CLIs that have models of their own", () => {
@@ -1805,7 +1802,7 @@ describe('layer 4 and 5: where their answers come from', () => {
       JSON.parse(`[${new RegExp(`export const ${name} = \\[([^\\]]*)\\]`).exec(live)![1]!.replace(/'/g, '"')}]`);
     expect([...LIVE_ENDPOINT_CLIS].sort()).toEqual([...list('ENDPOINT_CLIS'), ...list('OPEN')].sort());
     expect([...LIVE_CLOUD_CLIS].sort()).toEqual([...list('CLOUD_CLIS')].sort());
-    expect(liveCommands('cursor')).toEqual([expect.stringContaining('E2E_LIVE_CLOUD=1')]);
+    expect(liveCommands('antigravity')).toEqual([expect.stringContaining('E2E_LIVE_CLOUD=1')]);
     expect(liveCommands('opencode')).toEqual([expect.stringContaining('E2E_LIVE_OLLAMA')]);
   });
 });
@@ -1902,10 +1899,6 @@ describe('getting a version apart (scripts/cli-check/obtain.ts)', () => {
       format: 'gz',
     });
     expect(artifactFor('grok', '1.0.89', 'darwin', 'arm64')).toMatchObject({ url: 'https://x.ai/cli/grok-1.0.89-macos-aarch64.gz' });
-    expect(artifactFor('cursor', '2026.11.17-f532c45', 'linux', 'x64')).toMatchObject({
-      url: 'https://downloads.cursor.com/lab/2026.11.17-f532c45/linux/x64/agent-cli-package.tar.gz',
-      strip: 1,
-    });
     expect(artifactFor('muse', '1.4.18', 'linux', 'x64')).toEqual({ kind: 'manifest', provider: 'muse', version: '1.4.18' });
     for (const p of PROVIDERS) expect(() => artifactFor(p, CHECKED_VERSIONS[p], 'linux', 'x64')).not.toThrow();
   });
@@ -2020,8 +2013,8 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     // is not checked. Another build of the same numbers still is.
     expect(ciMatrix([row('copilot', copilotOld)], [], [{ cli: 'copilot', version: copilotNew }])).toEqual([]);
     expect(ciMatrix([row('copilot', copilotOld)], [withComments(137, 'copilot', copilotNew)])).toEqual([]);
-    expect(ciMatrix([row('cursor', '2026.11.19-bbbb')], [], [{ cli: 'cursor', version: '2026.11.19-aaaa' }])).toEqual([
-      { cli: 'cursor', version: '2026.11.19-bbbb' },
+    expect(ciMatrix([row('grok', '999.0.1-bbbb')], [], [{ cli: 'grok', version: '999.0.1-aaaa' }])).toEqual([
+      { cli: 'grok', version: '999.0.1-bbbb' },
     ]);
     // On a pull request: every CLI's newest, behind or not.
     expect(
@@ -2138,11 +2131,11 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
       return '';
     };
     const removed = report({
-      cli: 'cursor',
-      version: '2026.11.20-aaaa',
-      checked: '2026.11.11-043ef28',
+      cli: 'muse',
+      version: '1.4.30',
+      checked: '1.4.28',
       exit: 1,
-      text: '== 2. Cursor\n      - flag --plain-diff (its help no longer lists it)\n== 4. Cursor\n  ! - Removed the sandbox @someone\n',
+      text: '== 2. Muse Code\n      - flag --plain-diff (its help no longer lists it)\n== 4. Muse Code\n  ! - Removed the sandbox @someone\n',
     });
     const { lines, seen } = await postReports(
       [
@@ -2161,7 +2154,7 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
       'Claude Code 2.1.337: already reported in #7',
       'Pi 1.5.2: opened #142',
       'Muse Code 1.4.29: no issue opened',
-      'Cursor 2026.11.20-aaaa: opened #143',
+      'Muse Code 1.4.30: opened #143',
     ]);
     expect(calls.map((c) => c.args.slice(0, 3).join(' '))).toEqual([
       'issue list --label',
@@ -2176,15 +2169,14 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(calls[2]!.args).toEqual(['issue', 'close', '8', '--comment', cleanClose]);
     expect(calls[3]!.stdin).toContain('opens this issue for each new version of a CLI with readable release notes');
     expect(calls[4]!.stdin).toContain(reportMarker('pi', '1.5.2'));
-    expect(calls[6]!.stdin).toContain(reportMarker('cursor', '2026.11.20-aaaa'));
+    expect(calls[6]!.stdin).toContain(reportMarker('muse', '1.4.30'));
     expect(calls[6]!.stdin).toContain('found something removed');
     expect(calls[6]!.stdin!.split('@someone').length - 1).toBe(1);
     expect(seen).toEqual([
       { cli: 'claude', version: '2.1.337' },
       { cli: 'codex', version: '0.170.0' },
       { cli: 'grok', version: '1.0.80' },
-      { cli: 'cursor', version: '2026.11.20-aaaa' },
-      { cli: 'muse', version: '1.4.29' },
+      { cli: 'muse', version: '1.4.30' },
       { cli: 'pi', version: '1.5.2' },
     ]);
     await expect(postReports([removed], async (args) => (args[1] === 'list' ? '[]' : ''))).rejects.toThrow('did not print an issue number');
@@ -2250,9 +2242,9 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
       ),
       old(
         137,
-        'cursor',
-        '2026.11.20-aaaa',
-        '== 2. Cursor\n      - flag --plain-diff (its help no longer lists it)\n',
+        'grok',
+        '1.0.90',
+        '== 2. Grok\n      - flag --plain-diff (its help no longer lists it)\n',
         'It found something to look at: the report says what, layer by layer.',
       ),
     ];
@@ -2275,7 +2267,7 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(calls[1]).toEqual(['issue', 'close', '135', '--comment', cleanClose]);
     expect(seen).toEqual([
       { cli: 'claude', version: '2.1.338' },
-      { cli: 'cursor', version: '2026.11.20-aaaa' },
+      { cli: 'grok', version: '1.0.90' },
       { cli: 'muse', version: '1.4.29' },
       { cli: 'pi', version: '1.5.2' },
     ]);
@@ -2306,17 +2298,17 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     expect(calls.map((c) => c[1])).toEqual(['list']);
     expect(seen).toEqual([{ cli: 'muse', version: '1.4.31' }]);
     // The same numbers with another build replace the one remembered.
-    const cursor = report({
-      cli: 'cursor',
-      version: '2026.11.19-bbbb',
-      checked: '2026.11.14-aaaa',
+    const grokBuild = report({
+      cli: 'grok',
+      version: '1.0.91-bbbb',
+      checked: '1.0.90-aaaa',
       exit: 0,
-      text: '== 2. Cursor\n  same shape\n',
+      text: '== 2. Grok\n  same shape\n',
     });
-    const replaced = await postReports([cursor], async (args) => (args[1] === 'list' ? '[]' : ''), [
-      { cli: 'cursor', version: '2026.11.19-aaaa' },
+    const replaced = await postReports([grokBuild], async (args) => (args[1] === 'list' ? '[]' : ''), [
+      { cli: 'grok', version: '1.0.91-aaaa' },
     ]);
-    expect(replaced.seen).toEqual([{ cli: 'cursor', version: '2026.11.19-bbbb' }]);
+    expect(replaced.seen).toEqual([{ cli: 'grok', version: '1.0.91-bbbb' }]);
     // No report this call: an older not-worthy comment does not close an issue that tells of a newer version.
     const settled = await postReports([], gh);
     expect(settled.lines).toEqual([]);
@@ -2337,21 +2329,20 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
   });
 
   it('classifies report worthiness and reads settled versions across policy changes', () => {
-    expect(PROVIDERS.filter((p) => !hasReadableNotes(p))).toEqual(['grok', 'cursor', 'muse']);
+    expect(PROVIDERS.filter((p) => !hasReadableNotes(p))).toEqual(['grok', 'muse']);
     expect(hasReadableNotes('claude')).toBe(true);
     expect(hasReadableNotes('codex')).toBe(true);
     expect(hasReadableNotes('antigravity')).toBe(true);
     expect(hasReadableNotes('grok')).toBe(false);
-    expect(hasReadableNotes('cursor')).toBe(false);
     expect(hasReadableNotes('muse')).toBe(false);
     // Readable release notes: every new version is worthy even when layers 2 and 3 are clean.
     expect(reportIsWorthy(report({ cli: 'codex', exit: 0 }))).toBe(true);
     expect(reportIsWorthy(report({ cli: 'pi', exit: 1, text: '== 2. x\n      + config.a:boolean\n  7 of 7 scenarios passed\n' }))).toBe(
       true,
     );
-    // No readable release notes (grok, cursor, muse): only failures, removals or errors are worthy.
+    // No readable release notes (grok, muse): only failures, removals or errors are worthy.
     expect(reportIsWorthy(report({ cli: 'grok', exit: 0 }))).toBe(false);
-    expect(reportIsWorthy(report({ cli: 'cursor', exit: 1, text: '== 2. x\n      + config.a:boolean\n  7 of 7 scenarios passed\n' }))).toBe(
+    expect(reportIsWorthy(report({ cli: 'grok', exit: 1, text: '== 2. x\n      + config.a:boolean\n  7 of 7 scenarios passed\n' }))).toBe(
       false,
     );
     expect(reportIsWorthy(report({ cli: 'muse', exit: 1, text: '== 2. x\n    probe: none saved\n  7 of 7 scenarios passed\n' }))).toBe(
@@ -2359,8 +2350,8 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     );
     expect(reportIsWorthy(report({ cli: 'grok', exit: 1, text: '== 2. x\n      - flag --plain-diff\n' }))).toBe(true);
     expect(reportIsWorthy(report({ cli: 'muse', exit: 1, text: '== 3. x\n  FAIL read-only-write\n' }))).toBe(true);
-    expect(reportIsWorthy(report({ cli: 'cursor', error: 'HTTP 404', exit: undefined, text: '' }))).toBe(true);
-    expect(reportIsWorthy(report({ cli: 'cursor', exit: undefined, text: '' }))).toBe(true);
+    expect(reportIsWorthy(report({ cli: 'grok', error: 'HTTP 404', exit: undefined, text: '' }))).toBe(true);
+    expect(reportIsWorthy(report({ cli: 'muse', exit: undefined, text: '' }))).toBe(true);
     const dir = mkdtempSync(join(tmpdir(), 'cli-check-seen-'));
     try {
       expect(readSeen(undefined)).toEqual([]);
@@ -2387,14 +2378,14 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
           seen: [
             { cli: 'claude', version: '2.1.348' },
             { cli: 'grok', version: '1.0.80' },
-            { cli: 'cursor', version: '2026.12.14-b001b4d' },
+            { cli: 'muse', version: '1.4.29' },
             { cli: 'pi', version: '1.10.0' },
           ],
         }),
       );
       expect(readSeen(join(dir, 'legacy.json'))).toEqual([
         { cli: 'grok', version: '1.0.80' },
-        { cli: 'cursor', version: '2026.12.14-b001b4d' },
+        { cli: 'muse', version: '1.4.29' },
       ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -2611,7 +2602,7 @@ describe("the workflow's checks (scripts/cli-check/ci.ts)", () => {
     // macosMatrix filters to high-risk CLIs only
     const mac = macosMatrix([
       { cli: 'claude', version: '2.1.400' },
-      { cli: 'cursor', version: '2026.12.20-abc' },
+      { cli: 'grok', version: '1.0.99' },
       { cli: 'codex', version: '0.170.0' },
     ]);
     expect(mac).toEqual([

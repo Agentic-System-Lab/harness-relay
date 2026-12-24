@@ -1,10 +1,10 @@
 import { devices } from '@playwright/test';
 import { expect, test } from '../fixtures';
-import { chooseChatAction, finishedReply, openTeamChat, replies, send, settled } from '../support/app';
+import { chooseChatAction, composerRowOffset, finishedReply, openTeamChat, replies, send, settled } from '../support/app';
 import { withClis } from '../support/clis';
 import { fakeGithub, openShared } from '../support/share';
 
-withClis('codex');
+withClis('codex', 'grok');
 
 /** Selects the first occurrence of `needle` inside `container` using the browser Selection API. */
 async function selectTextIn(locator: ReturnType<import('@playwright/test').Page['locator']>, needle: string) {
@@ -350,6 +350,123 @@ test.describe('private side follow-ups', () => {
       await openPanel.getByRole('button', { name: 'Close' }).click();
       await expect(openPanel).toBeHidden();
     }
+  });
+
+  test('renders native generated image, audio, and video inline, carries over target reply thinking steps, fits 320px without overflow, and inlines images on share pages', async ({
+    page,
+    context,
+    relay,
+  }) => {
+    const id = await openTeamChat(
+      page,
+      relay,
+      [
+        { name: 'Grok', provider: 'grok' },
+        { name: 'Codex', provider: 'codex' },
+      ],
+      { mode: 'roundtable' },
+      'Side media and thinking',
+    );
+    await send(page, 'Analyze the layout e2e:think e2e:tool');
+    await finishedReply(page, 'Grok');
+    await finishedReply(page, 'Codex');
+    await settled(relay, id);
+
+    // 1. Open private side follow-up on Grok's reply (which has thinking + tool steps).
+    const grokReply = replies(page, 'Grok').first();
+    await grokReply.getByRole('button', { name: 'Ask @Grok a follow-up question', exact: true }).click();
+    const grokPanel = page.getByRole('region', { name: 'Follow up with @Grok' });
+    await expect(grokPanel).toBeVisible();
+    await expect(grokPanel.locator('.side-follow-up-steps-note')).toContainText(/Includes this reply’s thinking process/);
+    expect(await composerRowOffset(page, '.side-follow-up-input-row')).toBeLessThanOrEqual(1);
+    await grokPanel.locator('textarea').fill('Single line');
+    expect(await composerRowOffset(page, '.side-follow-up-input-row')).toBeLessThanOrEqual(1);
+
+    const logBefore = relay.fakeLog().length;
+    await grokPanel.locator('textarea').fill('Show private assets e2e:imagegen e2e:audiogen e2e:videogen');
+    await grokPanel.locator('textarea').press('Enter');
+
+    const agentMsg = grokPanel.locator('.side-follow-up-msg.agent').first();
+    await expect(agentMsg).toBeVisible();
+    await expect(agentMsg.locator('.typing')).toHaveCount(0);
+
+    // Thinking + tool steps from the target reply were carried into Grok's side follow-up prompt.
+    const sideEntries = relay.fakeLog().slice(logBefore);
+    expect(sideEntries.some((entry) => JSON.stringify(entry).includes('<target_reply_steps>'))).toBe(true);
+
+    // Generated image renders inline via the isolated side follow-up /media route.
+    const img = agentMsg.locator('img.chat-media').first();
+    await expect(img).toBeVisible();
+    await img.scrollIntoViewIfNeeded();
+    const imgSrc = await img.getAttribute('src');
+    expect(imgSrc).toMatch(
+      /\/api\/conversations\/[^/]+\/side-follow-ups\/[^/]+\/messages\/[^/]+\/media\?path=generated-[a-f0-9]{16}\.png$/,
+    );
+    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+
+    // Generated WAV audio renders with inline controls and 200 audio/wav response.
+    const audio = agentMsg.locator('audio.chat-audio').first();
+    await expect(audio).toBeVisible();
+    const audioSrc = await audio.getAttribute('src');
+    expect(audioSrc).toMatch(/\/side-follow-ups\/[^/]+\/messages\/[^/]+\/media\?path=generated-[a-f0-9]{16}\.wav$/);
+    const audioRes = await page.request.get(new URL(audioSrc!, page.url()).href);
+    expect(audioRes.status()).toBe(200);
+    expect(audioRes.headers()['content-type']).toBe('audio/wav');
+
+    // Generated WebM video renders playable inline with videoWidth > 0 and byte-range support.
+    const video = agentMsg.locator('video.chat-media').first();
+    await expect(video).toBeVisible();
+    await video.scrollIntoViewIfNeeded();
+    const videoSrc = await video.getAttribute('src');
+    expect(videoSrc).toMatch(/\/side-follow-ups\/[^/]+\/messages\/[^/]+\/media\?path=generated-[a-f0-9]{16}\.webm$/);
+    const videoRes = await page.request.get(new URL(videoSrc!, page.url()).href);
+    expect(videoRes.status()).toBe(200);
+    expect(videoRes.headers()['content-type']).toBe('video/webm');
+    expect(videoRes.headers()['accept-ranges']).toBe('bytes');
+    await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.videoWidth)).toBeGreaterThan(0);
+
+    // Desktop 1280px has zero horizontal overflow.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    // Narrow 320px phone viewport also fits with zero horizontal overflow inside the full-screen side dialog.
+    await page.setViewportSize({ width: 320, height: 568 });
+    const narrowDialog = page.getByRole('dialog', { name: 'Follow up with @Grok' });
+    await expect(narrowDialog).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(await narrowDialog.locator('.side-follow-up-messages').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+
+    // Restore desktop viewport and also verify Codex native ImageGeneration inside a side follow-up.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await grokPanel.getByRole('button', { name: 'Close' }).click();
+    await expect(grokPanel).toBeHidden();
+
+    const codexReply = replies(page, 'Codex').first();
+    await codexReply.getByRole('button', { name: 'Ask @Codex a follow-up question', exact: true }).click();
+    const codexPanel = page.getByRole('region', { name: 'Follow up with @Codex' });
+    await expect(codexPanel).toBeVisible();
+    await codexPanel.locator('textarea').fill('Generate a diagram e2e:imagegen');
+    await codexPanel.locator('textarea').press('Enter');
+    const codexImg = codexPanel.locator('.side-follow-up-msg.agent img.chat-media').first();
+    await expect(codexImg).toBeVisible();
+    await expect.poll(() => codexImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)).toBe(true);
+    await codexPanel.getByRole('button', { name: 'Close' }).click();
+
+    // Shared page inlines the side follow-up generated image as a data URL and shows audio/video placeholders.
+    await chooseChatAction(page, 'Share');
+    const dialog = page.getByRole('dialog', { name: 'Share this conversation' });
+    await dialog.getByRole('button', { name: 'Create share link' }).click();
+    const link = await dialog.locator('.share-link-row input').inputValue();
+    await dialog.getByRole('button', { name: 'Close' }).click();
+
+    const { page: shareTab, frame } = await openShared(context, fakeGithub(relay), link);
+    await frame.getByRole('link', { name: 'View follow-up history with @Grok (1)' }).click();
+    const sharedPanel = frame.locator('.share-side-follow-up:target');
+    await expect(sharedPanel).toBeVisible();
+    const sharedImg = sharedPanel.locator('img.chat-media').first();
+    await expect(sharedImg).toBeVisible();
+    expect(await sharedImg.getAttribute('src')).toMatch(/^data:image\/(webp|jpeg);base64,/);
+    expect(await sharedPanel.locator('.media-missing').count()).toBeGreaterThanOrEqual(2);
+    await shareTab.close();
   });
 });
 

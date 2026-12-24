@@ -49,9 +49,10 @@ function reopen(): Database {
   return db;
 }
 
-/** What a rewind to before schema 86 takes away: its columns, which cannot be added twice. */
-const UNDO_SCHEMA_87 =
-  'DROP INDEX IF EXISTS task_messages_open_reply; ALTER TABLE task_messages DROP COLUMN expect_reply; ALTER TABLE task_messages DROP COLUMN reply_cycle; ALTER TABLE task_messages DROP COLUMN reply_resolved_at;';
+/** What a rewind to before schema 88 takes away: its table, which can be recreated when replayed. */
+const UNDO_SCHEMA_88 = 'DROP TABLE IF EXISTS custom_acp_harnesses;';
+/** What a rewind to before schema 87 takes away: its columns, and what came after (88). */
+const UNDO_SCHEMA_87 = `${UNDO_SCHEMA_88} DROP INDEX IF EXISTS task_messages_open_reply; ALTER TABLE task_messages DROP COLUMN expect_reply; ALTER TABLE task_messages DROP COLUMN reply_cycle; ALTER TABLE task_messages DROP COLUMN reply_resolved_at;`;
 const UNDO_SCHEMA_86 = `${UNDO_SCHEMA_87} ALTER TABLE task_openings DROP COLUMN unattended_source; ALTER TABLE task_openings DROP COLUMN refuse_approvals;`;
 /** What a rewind to before schema 85 takes away: its columns, and what came after (86), which cannot be added twice. */
 const UNDO_SCHEMA_85 = `${UNDO_SCHEMA_86} ALTER TABLE task_openings DROP COLUMN last_error; ALTER TABLE task_openings DROP COLUMN failed_at;`;
@@ -2794,8 +2795,8 @@ describe('SettingsStore (SQLite)', () => {
     expect(s.defaultModel('antigravity')).toBe('');
     expect(s.defaultModel('antigravity', work)).toBe('gemini-3.8-flash');
     // Other CLIs keep theirs, whoever made the model.
-    s.updateAccount('cursor', '', { defaultModel: 'claude-opus-5-5' });
-    expect(s.defaultModel('cursor')).toBe('claude-opus-5-5');
+    s.updateAccount('copilot', '', { defaultModel: 'claude-opus-5-5' });
+    expect(s.defaultModel('copilot')).toBe('claude-opus-5-5');
   });
 
   it('persists provider settings and keeps the database private', () => {
@@ -2832,7 +2833,6 @@ describe('SettingsStore (SQLite)', () => {
       expect(again.env('claude').CLAUDE_CONFIG_DIR).toBe(join(home, 'claude'));
       expect(again.env('codex').CODEX_HOME).toBe(join(home, 'codex'));
       expect(again.env('grok').GROK_HOME).toBe(join(home, 'grok'));
-      expect(again.env('cursor').CURSOR_CONFIG_DIR).toBe(join(home, 'cursor'));
       // Only its own variable: Claude Code does not get Codex's home.
       expect(again.env('claude').CODEX_HOME).toBe('');
       // Created, since Codex refuses a CODEX_HOME that does not exist.
@@ -2960,7 +2960,6 @@ describe('SettingsStore (SQLite)', () => {
       claude: 'keychain',
       codex: undefined,
       grok: 'keychain',
-      cursor: 'keychain',
       antigravity: 'keychain',
       copilot: 'keychain',
       muse: 'keychain',
@@ -3072,11 +3071,11 @@ describe('SettingsStore accounts', () => {
     for (const d of others) expect(s.signInHomes(), d).not.toContain(join(home, d));
     expect(s.isAccountFolder(project)).toBe(false);
     // As the server starts: one of the folders it makes, replaced by a link (to a project), is not recorded through it.
-    rmSync(join(moved, 'cursor'), { recursive: true, force: true });
+    rmSync(join(moved, 'copilot'), { recursive: true, force: true });
     if (process.platform !== 'win32') {
-      symlinkSync(project, join(moved, 'cursor'));
+      symlinkSync(project, join(moved, 'copilot'));
       new SettingsStore(db).makeSignInHomes();
-      expect(new SettingsStore(db).signInHomes()).not.toContain(join(moved, 'cursor'));
+      expect(new SettingsStore(db).signInHomes()).not.toContain(join(moved, 'copilot'));
     }
     // A folder gone while the server runs, made again (by the CLI, or now): recorded as it is now, as its account runs,
     // a default account's in the CLIs' own folder alike.
@@ -3100,7 +3099,7 @@ describe('SettingsStore accounts', () => {
     const upgraded = new SettingsStore(upgradedDb);
     const [inRoot, inData, gone, inLeft] = [
       join(earlier, 'grok-1a1a1a1a'),
-      join(ACCOUNTS_DIR, 'cursor-2b2b2b2b'),
+      join(ACCOUNTS_DIR, 'copilot-2b2b2b2b'),
       join(earlier, 'codex-4d4d4d4d'),
       join(left, 'codex-8e8e8e8e'),
     ];
@@ -3379,43 +3378,6 @@ describe('SettingsStore accounts', () => {
       // Claude Code's nesting variables, and an open agent's inherited keys, alike.
       expect(names(s.env('claude'))).not.toContain('CLAUDECODE');
       expect(names(s.env('opencode'))).not.toContain('ANTHROPIC_API_KEY');
-      // Cursor's key, however it is spelled, keeps its sign-in to the run.
-      vi.stubEnv('Cursor_Api_Key', 'key_shell');
-      expect(s.env('cursor').AGENT_CLI_CREDENTIAL_STORE).toBe('memory');
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
-  it("keeps Cursor's one sign-in to its default account: a key or another account signs in for the run only", () => {
-    vi.stubEnv('CURSOR_API_KEY', '');
-    vi.stubEnv('CURSOR_AUTH_TOKEN', '');
-    vi.stubEnv('AGENT_CLI_CREDENTIAL_STORE', '');
-    try {
-      const s = new SettingsStore(db);
-      const team = s.addAccount('cursor', 'Team');
-      const store = (account?: string) => s.env('cursor', account).AGENT_CLI_CREDENTIAL_STORE;
-      // The default account uses the sign-in Cursor keeps for this computer user.
-      expect(store()).toBe('');
-      // Another account never reads or replaces it, key or no key.
-      expect(store(team)).toBe('memory');
-      s.updateAccount('cursor', team, { apiKey: 'key_team' });
-      expect(s.env('cursor', team)).toMatchObject({ CURSOR_API_KEY: 'key_team', AGENT_CLI_CREDENTIAL_STORE: 'memory' });
-      // A key of the default account's (or the server's own) is not saved over the sign-in either.
-      s.updateAccount('cursor', '', { apiKey: 'key_default' });
-      expect(s.env('cursor')).toMatchObject({ CURSOR_API_KEY: 'key_default', AGENT_CLI_CREDENTIAL_STORE: 'memory' });
-      s.updateAccount('cursor', '', { apiKey: null });
-      // Even a key of spaces, whatever Cursor makes of it.
-      vi.stubEnv('CURSOR_API_KEY', '  ');
-      expect(store()).toBe('memory');
-      vi.stubEnv('CURSOR_API_KEY', '');
-      vi.stubEnv('CURSOR_AUTH_TOKEN', 'shell-token');
-      expect(store()).toBe('memory');
-      // The server's own credentials are the default account's only.
-      const other = s.addAccount('cursor', 'Other');
-      expect([s.env('cursor', other).CURSOR_AUTH_TOKEN, s.env('cursor').CURSOR_AUTH_TOKEN]).toEqual([undefined, 'shell-token']);
-      // Other CLIs are left alone.
-      expect(s.env('claude', s.addAccount('claude', 'Work')).AGENT_CLI_CREDENTIAL_STORE).toBe('');
     } finally {
       vi.unstubAllEnvs();
     }
@@ -4836,4 +4798,91 @@ describe('Store schedules', () => {
     }
     expect(s2.openReplyWaitGraph('g87').get(a.id)).toEqual([b.id]);
   });
+
+  it('migrates schema 87 to 88 and creates custom_acp_harnesses', () => {
+    const conv = sampleConversation();
+    new Store(db).create(conv);
+
+    db.exec(`${UNDO_SCHEMA_88} PRAGMA user_version = 87;`);
+    expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'custom_acp_harnesses'").get()).toBeUndefined();
+
+    const reopened = reopen();
+    expect(Number((reopened.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBeGreaterThanOrEqual(88);
+    expect(reopened.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'custom_acp_harnesses'").get()).toBeDefined();
+
+    const settings = new SettingsStore(reopened);
+    expect(settings.customAcp.list()).toEqual([]);
+    expect(new Store(reopened).get(conv.id)?.title).toBe(conv.title);
+  });
+
+  it.each([0, 1])(
+    'repairs missing custom_acp_harnesses when user_version is already latest+%i from an unreleased branch collision',
+    (offset) => {
+      const conv = sampleConversation();
+      new Store(db).create(conv);
+      const latestVersion = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
+      const version = latestVersion + offset;
+      const expectedColumns = db.prepare("PRAGMA table_info('custom_acp_harnesses')").all();
+
+      // Simulate an unreleased branch (e.g. labs-proactive) that bumped user_version to 88+ with its own tables
+      // before PR #385 merged custom_acp_harnesses at schema version 88, plus a saved `acp:*` lead_agent that
+      // triggers `this.customAcp.has(...)` during `SettingsStore` construction.
+      db.exec(`
+        DROP TABLE custom_acp_harnesses;
+        CREATE TABLE unreleased_branch_items (id TEXT PRIMARY KEY, title TEXT NOT NULL);
+        INSERT INTO unreleased_branch_items (id, title) VALUES ('pi-1', 'Keep me');
+        INSERT OR REPLACE INTO app_settings (key, value) VALUES ('lead_agent', '{"provider":"acp:missing"}');
+        PRAGMA user_version = ${version};
+      `);
+      expect(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'custom_acp_harnesses'").get()).toBeUndefined();
+
+      const reopened = reopen();
+      expect(Number((reopened.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(version);
+      expect(reopened.prepare("PRAGMA table_info('custom_acp_harnesses')").all()).toEqual(expectedColumns);
+      expect(reopened.prepare('SELECT id, title FROM unreleased_branch_items').all()).toEqual([{ id: 'pi-1', title: 'Keep me' }]);
+      expect(new Store(reopened).get(conv.id)?.title).toBe(conv.title);
+
+      // Startup callers (`new SettingsStore(db)` checking lead_agent and `settings.customAcp.list()`) and full CRUD work without ERR_SQLITE_ERROR.
+      const settings = new SettingsStore(reopened);
+      expect(settings.customAcp.list()).toEqual([]);
+      expect(settings.customAcp.has('missing')).toBe(false);
+      const saved = settings.customAcp.save({
+        id: 'acme-acp',
+        name: 'Acme ACP',
+        bin: '/usr/local/bin/acme',
+        args: ['--acp'],
+        authMode: 'own',
+        probe: {
+          verdict: 'pass',
+          checkedAt: 1000,
+          checks: [],
+          capabilities: {
+            modes: [],
+            models: [],
+            efforts: [],
+            sessionResume: false,
+            loadSession: false,
+            mcpHttp: false,
+            imagePrompt: false,
+            sandboxOk: true,
+            modelVia: 'none',
+          },
+        },
+        warningsAcknowledged: false,
+        createdAt: 1000,
+        updatedAt: 1000,
+      });
+      expect(saved.provider).toBe('acp:acme-acp');
+
+      // Reopening a second time is idempotent and retains both custom_acp_harnesses and branch tables.
+      const reopenedAgain = reopen();
+      expect(Number((reopenedAgain.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(version);
+      const settingsAgain = new SettingsStore(reopenedAgain);
+      expect(settingsAgain.customAcp.list().map((h) => h.id)).toEqual(['acme-acp']);
+      expect(settingsAgain.customAcp.get('acme-acp')?.name).toBe('Acme ACP');
+      expect(settingsAgain.customAcp.remove('acme-acp')).toBe(true);
+      expect(settingsAgain.customAcp.list()).toEqual([]);
+      expect(reopenedAgain.prepare('SELECT id, title FROM unreleased_branch_items').all()).toEqual([{ id: 'pi-1', title: 'Keep me' }]);
+    },
+  );
 });

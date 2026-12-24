@@ -358,6 +358,20 @@ async function codexTurn(peer, threadId, turnId, t, steps) {
       await sleep(20);
       note('item/completed', { item: { ...base, status: 'completed', aggregatedOutput: step.output, exitCode: 0, durationMs: 5 } });
     }
+    if (step.type === 'imagegen') {
+      const id = `ig_${++n}`;
+      note('item/started', { item: { type: 'imageGeneration', id, status: 'in_progress' } });
+      await sleep(20);
+      note('item/completed', {
+        item: {
+          type: 'imageGeneration',
+          id,
+          status: 'completed',
+          revisedPrompt: step.alt,
+          result: step.data,
+        },
+      });
+    }
     if (step.type === 'approve') {
       const id = `call_${++n}`;
       const base = { type: 'commandExecution', id, command: step.command, cwd: t.cwd, processId: null, commandActions: [] };

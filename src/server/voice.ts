@@ -121,7 +121,7 @@ export function modelUrl(id: VoiceModelId, base?: string): string {
   return m.downloadUrl ?? `${base ?? MODEL_BASE_URL}/${m.file}`;
 }
 
-/** The prebuilt engines of one whisper.cpp release (v1.9.5), per `<platform>-<arch>`. */
+/** The prebuilt engines of one whisper.cpp release (prebuilt build b5907 for v1.9.6), per `<platform>-<arch>`. */
 export const ENGINE_TAG = WHISPER_ENGINE_TAG;
 /** Where macOS prebuilt engines built by `.github/workflows/whisper-macos.yml` are hosted unless `RELAY_VOICE_ENGINE_BASE_URL` overrides it. */
 export const MACOS_ENGINE_BASE_URL = `https://github.com/Agentic-System-Lab/harness-relay/releases/download/whisper-${ENGINE_TAG}`;
@@ -139,34 +139,34 @@ export interface EngineBuild {
 export const ENGINE_BUILDS: Record<string, EngineBuild> = {
   'darwin-arm64': {
     asset: 'whisper-bin-macos-arm64.tar.gz',
-    size: 2_092_061,
-    sha256: 'cbff2a8c6ff59ede1559fed52df3d1bb9d612e672a692ea6adfabfd3cd61d106',
+    size: 2_126_444,
+    sha256: '49d3ad48008a6852fbd2e9e63169eeb13965491f612cc545d4348cc76b38d4ce',
     server: 'whisper-bin-macos-arm64/whisper-server',
     downloadUrl: `${MACOS_ENGINE_BASE_URL}/whisper-bin-macos-arm64.tar.gz`,
     accel: 'metal',
   },
   'linux-x64': {
     asset: 'whisper-bin-ubuntu-x64.tar.gz',
-    size: 10_364_195,
-    sha256: 'a72becf15d7917f990f6313867a52638b82b7f9ef237fb0c980dac56a135781c',
+    size: 10_413_708,
+    sha256: 'a6199027fe5b4239c84171d2bca4c0ff44ec86a515494d5a39b237b212d429bd',
     server: 'whisper-bin-ubuntu-x64/whisper-server',
   },
   'linux-arm64': {
     asset: 'whisper-bin-ubuntu-arm64.tar.gz',
-    size: 4_608_377,
-    sha256: '6b95ebfc60447df48e70ef00a73bdc3f41679ed2d01ef465827206a2ff325149',
+    size: 4_623_550,
+    sha256: 'da2e86ac058e1db0281167355428665b82c0d92e4506d186a3894bec55ceefef',
     server: 'whisper-bin-ubuntu-arm64/whisper-server',
   },
   'win32-x64': {
     asset: 'whisper-bin-x64.zip',
-    size: 8_928_640,
-    sha256: '6ba69e3482d7826214f90a6a9c84ca07782aec1e1d0c6a7c30c994fd5d816ccb',
+    size: 9_168_428,
+    sha256: 'ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b',
     server: 'Release/whisper-server.exe',
   },
   'win32-arm64': {
     asset: 'whisper-bin-win-cpu-arm64.zip',
-    size: 4_371_193,
-    sha256: '28c37e7b598c3d9bbfef94f3bd67f2ee6f12b7c86f3da5edcf5e4308d615ff6d',
+    size: 4_379_517,
+    sha256: '4e522946827dcbc517d3cd7ee8d6cfe760e8143076924ac8513622694aa3ccfd',
     server: 'Release/whisper-server.exe',
   },
 };

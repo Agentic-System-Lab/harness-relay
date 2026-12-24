@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
-import type { Provider } from '../../src/shared/types';
+import type { BuiltinProvider as Provider } from '../../src/shared/types';
 import { normalizeVersion, type Fetch } from './versions';
 
 export type Os = 'linux' | 'darwin';
@@ -70,14 +70,6 @@ export function artifactFor(p: Provider, v: string, os: Os, arch: Arch): Artifac
         url: `https://x.ai/cli/grok-${v}-${os === 'linux' ? 'linux' : 'macos'}-${x86}.gz`,
         format: 'gz',
         bin: 'grok',
-      };
-    case 'cursor':
-      return {
-        kind: 'download',
-        url: `https://downloads.cursor.com/lab/${v}/${os}/${arch}/agent-cli-package.tar.gz`,
-        format: 'tar.gz',
-        bin: 'cursor-agent',
-        strip: 1,
       };
     case 'antigravity':
     case 'muse':

@@ -110,41 +110,6 @@ describe('starting a CLI on Windows', () => {
     });
   });
 
-  it("starts Cursor's newest version as its launcher does, saying how it was invoked", () => {
-    const home = 'C:\\Users\\me\\AppData\\Local\\cursor-agent';
-    const version = (name: string) => ({ [`${home}\\versions\\${name}\\node.exe`]: '', [`${home}\\versions\\${name}\\index.js`]: '' });
-    const fs = disk({
-      [`${home}\\cursor-agent.cmd`]:
-        '@echo off\r\nset "CURSOR_INVOKED_AS=%~nx0"\r\n%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%\\cursor-agent.ps1" %*\r\n',
-      [`${home}\\versions\\promote-staged.cmd`]: '',
-      ...version('2026.9.30-aaaa111'),
-      ...version('2026.11.2-bbbb222'),
-      ...version('2026.11.11-b912975'),
-      ...version('2026.11.11-10-00-00-c0ffee1'),
-      [`${home}\\versions\\not-a-version\\node.exe`]: '',
-    });
-    const newest = `${home}\\versions\\2026.11.11-b912975`;
-    expect(windowsLaunch('cursor-agent', ['acp'], env(home, { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' }), fs)).toEqual({
-      file: `${newest.replace('b912975', '10-00-00-c0ffee1')}\\node.exe`,
-      args: [`${newest.replace('b912975', '10-00-00-c0ffee1')}\\index.js`, 'acp'],
-      env: { CURSOR_INVOKED_AS: 'cursor-agent.cmd', NODE_COMPILE_CACHE: 'C:\\Users\\me\\AppData\\Local\\cursor-compile-cache' },
-    });
-    // A compile cache of the user's own is kept.
-    expect(windowsLaunch('cursor-agent', [], env(home, { NODE_COMPILE_CACHE: 'D:\\cache' }), fs).env).toEqual({
-      CURSOR_INVOKED_AS: 'cursor-agent.cmd',
-    });
-    // The newest folder without its files (an update cut short): the newest whole one.
-    const cut = disk({
-      [`${home}\\cursor-agent.cmd`]: fs.read(`${home}\\cursor-agent.cmd`)!,
-      ...version('2026.11.2-bbbb222'),
-      [`${home}\\versions\\2026.11.11-b912975\\node.exe`]: '',
-    });
-    expect(windowsLaunch('cursor-agent', [], env(home), cut).file).toBe(`${home}\\versions\\2026.11.2-bbbb222\\node.exe`);
-    // Another script beside such folders is not taken for Cursor's launcher.
-    const other = disk({ [`${home}\\mine.cmd`]: '@echo off\r\nmine.exe %*\r\n', ...version('2026.11.2-bbbb222') });
-    expect(() => windowsLaunch('mine', [], env(home), other)).toThrow(WindowsScriptError);
-  });
-
   it("starts Muse Code's active binary as its launcher does, the one its .muse-version names", () => {
     const home = 'C:\\Users\\me\\AppData\\Local\\Programs\\muse';
     // `muse.cmd` as Muse's install.ps1 writes it.

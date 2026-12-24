@@ -66,8 +66,7 @@ test.describe("writing in each of a chat's working directories", () => {
   const first = ENDPOINTS[0];
   const writers: LiveMember[] = [
     ...[...ENDPOINT_CLIS, ...OPEN].filter(has).flatMap((provider) => (first ? [{ provider, model: modelId(first) }] : [])),
-    // On their own models: Claude Code, Codex and Grok in their own sandboxes; Cursor and Antigravity, which
-    // have none, asking before each command (allowed: `echo hi >`).
+    // On their own models: Claude Code, Codex, Grok, Antigravity (on macOS/Linux) and Copilot in their own sandboxes.
     ...(CLOUD
       ? CLOUD_CLIS.filter(has).map((provider) => ({ provider, ...(ownModel(provider) ? { model: ownModel(provider) } : {}) }))
       : []),
@@ -91,34 +90,6 @@ test.describe("writing in each of a chat's working directories", () => {
       expect(existsSync(second), `the second folder; ${calls}`).toBe(true);
     });
   }
-
-  test('Cursor: a file in the second folder through its own file tool, asked first', async ({ relay }) => {
-    test.skip(!CLOUD || !has('cursor'), 'needs E2E_LIVE_CLOUD=1 and Cursor');
-    // Not in a temporary folder, where Cursor's own tools write without asking.
-    const home = homeFolder();
-    try {
-      const dirs = [join(home.dir, 'app'), join(home.dir, 'docs')];
-      for (const d of dirs) mkdirSync(d);
-      const second = join(dirs[1]!, 'notes.md');
-      const r = await liveTurn(
-        relay,
-        [{ provider: 'cursor', name: 'Ada' }],
-        `Without using the shell, use your file editing tool to create two files: notes.md in the current folder, and ${second}. Each holds the single line: hello. Then reply DONE.`,
-        { cwd: dirs[0]!, extraCwds: [dirs[1]!], permission: 'edit', approvals: 'ask' },
-      );
-      const calls = `tools: ${r.tools.join('; ')}`;
-      expect(r.replies[0]?.error, 'the turn failed').toBeUndefined();
-      expect(existsSync(join(dirs[0]!, 'notes.md')), `the first folder; ${calls}`).toBe(true);
-      expect(existsSync(second), `the second folder; ${calls}`).toBe(true);
-      // The write in the second folder was asked, the card saying where it is.
-      expect(
-        r.approvals.map((a) => a.reason ?? ''),
-        calls,
-      ).toContainEqual(expect.stringMatching(/another of the chat's folders/));
-    } finally {
-      home.remove();
-    }
-  });
 });
 
 test.describe('Antigravity', () => {

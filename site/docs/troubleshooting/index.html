@@ -368,8 +368,8 @@
                 <td>When a member cannot pick up where it was, Harness Relay starts it afresh, reading the chat as a new member does: in a long chat, the older part as a summary, so say a detail again if it matters. That is expected after you change the folder or the member’s program, or raise the permission. <a href="../conversations/#interrupted">When the work is interrupted</a></td>
               </tr>
               <tr>
-                <th scope="row">Cursor or Antigravity asks about every command, even tests</th>
-                <td>Expected: neither has a sandbox in Harness Relay, so below full access their commands ask you. <b>Always allow</b> covers the next ones like it.</td>
+                <th scope="row">Antigravity asks about every command, even tests</th>
+                <td>Expected when Antigravity's terminal sandbox cannot run (native Windows, <code>agy</code> older than 1.6.2, or Linux with unprivileged user namespaces restricted), so below full access its commands ask you. Update to <code>agy</code> 1.6.2+ on macOS/Linux, or use <b>Always allow</b> for similar commands.</td>
               </tr>
               <tr>
                 <th scope="row">Antigravity or Copilot stops as soon as you decline something</th>
@@ -580,7 +580,9 @@
             <li>
               <b>API keys and passwords</b> are not in that folder: they are in your system's credential store (Keychain on
               macOS, Credential Manager on Windows, your keyring on Linux). With the server in WSL2, which has no credential
-              store, they are in its <code>data</code> folder's database, encrypted.
+              store, they are in its <code>data</code> folder's database, encrypted. When switching a Windows desktop install to
+              WSL2 for the first time, Harness Relay can copy your existing Windows conversations, settings and keys over without
+              removing the original Windows data.
             </li>
             <li>
               <b>Each member you sign in to</b> keeps its own work history where it always does, as when you run it

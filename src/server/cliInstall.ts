@@ -19,6 +19,8 @@ import {
   PROVIDERS,
   PROVIDER_LABEL,
   isOpenProvider,
+  providerLabel,
+  type BuiltinProvider,
   type CliInstallBlock,
   type CliInstallJobView,
   type CliInstallMethod,
@@ -196,7 +198,7 @@ export const UV_INSTALLERS: Record<'posix' | 'windows', ScriptInstaller> = {
 };
 
 /** How each CLI is installed (see the top of this file). */
-export const CLI_RECIPES: Record<Provider, CliRecipe> = {
+export const CLI_RECIPES: Record<BuiltinProvider, CliRecipe> = {
   claude: {
     method: 'npm',
     package: `@anthropic-ai/claude-code@${CHECKED_VERSIONS.claude}`,
@@ -215,17 +217,6 @@ export const CLI_RECIPES: Record<Provider, CliRecipe> = {
       shell: 'powershell',
       bin: ['bin', 'grok.exe'],
       env: (dir) => ({ GROK_BIN_DIR: join(dir, 'bin') }),
-    },
-  },
-  // No setting of its own: its versions in ~/.local/share/cursor-agent linked from ~/.local/bin; on
-  // Windows in %LOCALAPPDATA%\cursor-agent, with its launcher (`winLaunch.ts` starts it).
-  cursor: {
-    method: 'script',
-    posix: { url: 'https://cursor.com/install', shell: 'bash', bin: ['home', '.local', 'bin', 'cursor-agent'] },
-    windows: {
-      url: 'https://cursor.com/install?win32=true',
-      shell: 'powershell',
-      bin: ['home', 'AppData', 'Local', 'cursor-agent', 'cursor-agent.cmd'],
     },
   },
   antigravity: {
@@ -316,7 +307,7 @@ export const INSTALLS_CHECKED: ReadonlySet<Provider> = new Set<Provider>([
 ]);
 
 /** The version an install of the CLI puts in, when it is the one checked (`INSTALLS_CHECKED`); undefined when it is the maker's newest. */
-export function installsVersion(p: Provider): string | undefined {
+export function installsVersion(p: BuiltinProvider): string | undefined {
   return INSTALLS_CHECKED.has(p) ? CHECKED_VERSIONS[p] : undefined;
 }
 
@@ -774,7 +765,7 @@ function inside(path: string, dir: string): boolean {
 
 /** What `INSTALL_NOTE` records. */
 interface InstallNote {
-  provider: Provider;
+  provider: BuiltinProvider;
   method: CliInstallMethod;
   /** The package or the script's address. */
   source: string;
@@ -987,7 +978,7 @@ export class CliInstaller {
     private settings: SettingsStore,
     private hooks: {
       /** A CLI was installed or removed (or an install of it ended): its status is asked again. */
-      changed?: (p: Provider) => void;
+      changed?: (p: BuiltinProvider) => void;
       /** Whether agents are at work, which a removal waits for. */
       busy?: () => boolean;
     } = {},
@@ -1025,7 +1016,7 @@ export class CliInstaller {
     return PROVIDERS.map((p) => this.view(p));
   }
 
-  view(p: Provider): CliInstallView {
+  view(p: BuiltinProvider): CliInstallView {
     const recipe = CLI_RECIPES[p];
     const job = this.jobs.get(p);
     const blocked = this.blocked(p);
@@ -1056,7 +1047,7 @@ export class CliInstaller {
   }
 
   /** Why the CLI cannot be installed here, or undefined. */
-  private blocked(p: Provider): CliInstallBlock | undefined {
+  private blocked(p: BuiltinProvider): CliInstallBlock | undefined {
     const recipe = CLI_RECIPES[p];
     const { env, platform, isFile } = this.host;
     if (recipe.method === 'npm') {
@@ -1119,7 +1110,7 @@ export class CliInstaller {
   }
 
   /** What Harness Relay installed of the CLI, when its note is there and its program too. */
-  private installed(p: Provider): InstallNote | undefined {
+  private installed(p: BuiltinProvider): InstallNote | undefined {
     const note = this.note(p);
     return note && this.host.isFile(note.bin) ? note : undefined;
   }
@@ -1128,7 +1119,7 @@ export class CliInstaller {
    * The install's note in the CLI's folder (or in `from`, where that folder is moved), when it is one
    * Harness Relay wrote for this CLI: its program is named where it is in the CLI's folder.
    */
-  private note(p: Provider, from = this.folder(p)): InstallNote | undefined {
+  private note(p: BuiltinProvider, from = this.folder(p)): InstallNote | undefined {
     let raw: unknown;
     try {
       raw = JSON.parse(readFileSync(join(from, INSTALL_NOTE), 'utf8'));
@@ -1153,7 +1144,7 @@ export class CliInstaller {
    * there: its program as its note names it, where it is in the CLI's folder (so it is looked for in
    * the copy kept, and a link there counts, which may lead into the folder until it is moved back).
    */
-  private previousCopy(p: Provider): InstallNote | undefined {
+  private previousCopy(p: BuiltinProvider): InstallNote | undefined {
     const kept = this.previous(p);
     const note = this.note(p, kept);
     if (!note) return undefined;
@@ -1180,8 +1171,8 @@ export class CliInstaller {
   }
 
   /** Starts installing the CLI in the background; its view says how it goes. */
-  install(p: Provider): CliInstallView {
-    const label = PROVIDER_LABEL[p];
+  install(p: BuiltinProvider): CliInstallView {
+    const label = providerLabel(p);
     this.notBusy(p, label);
     // A copy an update or a rollback left, put back just now: that is what the card should show.
     if (this.settle(p) && this.installed(p)) return this.view(p);
@@ -1204,8 +1195,8 @@ export class CliInstaller {
    * new one runs, and put back when it does not (see the top of this file). Not while agents are at
    * work, as for a removal: a turn of the CLI would lose its program under it.
    */
-  update(p: Provider): CliInstallView {
-    const label = PROVIDER_LABEL[p];
+  update(p: BuiltinProvider): CliInstallView {
+    const label = providerLabel(p);
     const opBusy = this.isOpBusy(p);
     if (opBusy) this.notBusy(p, label);
     const settled = this.settle(p);
@@ -1233,8 +1224,8 @@ export class CliInstaller {
    * (`ROLLED_BACK`), and back when the kept one cannot go in: nothing changed then. Nothing is downloaded
    * or run. Not while agents are at work: a turn of the CLI would lose its program under it.
    */
-  async rollBack(p: Provider): Promise<CliInstallView> {
-    const label = PROVIDER_LABEL[p];
+  async rollBack(p: BuiltinProvider): Promise<CliInstallView> {
+    const label = providerLabel(p);
     const opBusy = this.isOpBusy(p);
     if (opBusy) this.notBusy(p, label);
     const settled = this.settle(p);
@@ -1318,7 +1309,7 @@ export class CliInstaller {
    * is deleted. Never while an install, a removal or a rollback of the CLI runs. Whether a copy went back
    * in place of what the folder held.
    */
-  private settle(p: Provider): boolean {
+  private settle(p: BuiltinProvider): boolean {
     const busy = this.isOpBusy(p);
     if (busy) return false;
     const dir = this.folder(p);
@@ -1369,9 +1360,9 @@ export class CliInstaller {
   }
 
   /** Stops the CLI's install under way; what it left is removed. */
-  cancel(p: Provider): CliInstallView {
+  cancel(p: BuiltinProvider): CliInstallView {
     const job = this.jobs.get(p);
-    if (job?.state !== 'running') throw new HttpError(409, t().cliInstallNone(PROVIDER_LABEL[p]));
+    if (job?.state !== 'running') throw new HttpError(409, t().cliInstallNone(providerLabel(p)));
     job.abort.abort();
     return this.view(p);
   }
@@ -1381,8 +1372,8 @@ export class CliInstaller {
    * what it was before the install when it still names the program removed. Not while agents are at
    * work: a turn of the CLI would lose its program under it.
    */
-  async remove(p: Provider): Promise<CliInstallView> {
-    const label = PROVIDER_LABEL[p];
+  async remove(p: BuiltinProvider): Promise<CliInstallView> {
+    const label = providerLabel(p);
     this.notBusy(p, label);
     this.settle(p);
     const note = this.note(p);
@@ -1434,7 +1425,7 @@ export class CliInstaller {
     }
   }
 
-  private async runJob(p: Provider, job: InstallJob): Promise<void> {
+  private async runJob(p: BuiltinProvider, job: InstallJob): Promise<void> {
     const dir = this.folder(p);
     const aside = this.moving(p);
     const recipe = CLI_RECIPES[p];
@@ -1563,7 +1554,7 @@ export class CliInstaller {
   /** Runs the recipe's installer into `dir`, its output into the job's log. */
   private async runInstaller(p: Provider, recipe: CliRecipe, dir: string, job: InstallJob): Promise<void> {
     const base = installerEnv(this.host.env);
-    const label = PROVIDER_LABEL[p];
+    const label = providerLabel(p);
     if (recipe.method === 'npm') {
       let npm = npmLaunch(this.host.env, this.host.platform, this.host.isFile);
       // The folder of the Node npm runs on: the PATH's (the system's paths), or the one in the CLI's own folder (this computer's).

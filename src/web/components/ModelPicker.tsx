@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { effortsFor, isEffortAllowed, PROVIDER_LABEL, type ProviderModels } from '../../shared/types';
+import { effortsFor, isEffortAllowed, providerLabel, type ProviderModels } from '../../shared/types';
 import { showsEndpointContextWarning } from '../backends';
 import { useT } from '../i18n';
 
@@ -86,7 +86,7 @@ export function ModelPicker({ catalog, model, effort, onChange, inheritModelLabe
       </label>
       {endpointContextWarning && catalog && (
         <p className="warn-line model-picker-note" role="note">
-          {t.models.endpointContextIgnored(PROVIDER_LABEL[catalog.provider])}
+          {t.models.endpointContextIgnored(providerLabel(catalog.provider))}
         </p>
       )}
     </div>

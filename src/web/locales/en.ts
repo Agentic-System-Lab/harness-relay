@@ -562,8 +562,6 @@ export const en: Messages = {
       cliTooOld: (cli) => `${cli} is too old, so its usage was not asked: update it first.`,
     },
     notReported: {
-      cursor:
-        "Cursor's CLI shows usage only in its own terminal UI (/usage), with no way for another program to ask: see the dashboard on Cursor's website.",
       other: 'This CLI does not report plan usage.',
     },
   },
@@ -1057,7 +1055,7 @@ export const en: Messages = {
       needsRetry: 'Retry first messages',
       state: { planning: 'Reviewing tasks…', applying: 'Applying changes…', failed: 'Review failed' },
       title: 'Project adjustments',
-      help: 'As tasks report progress (or settle idle with unfinished cards), the lead member may suggest starting a task, changing what it covers, reopening a completed card, or messaging a task to continue. You choose which changes to apply.',
+      help: 'As tasks report progress (or settle idle with unfinished cards), the lead member may suggest starting a task, changing what it covers, reopening a completed card, messaging a task to continue, or updating the project goal and requirements brief so everything stays aligned. You choose which changes to apply.',
       ask: 'Ask the lead to review',
       again: 'Request a new review',
       context: 'What changed, or where is work stuck? (optional)',
@@ -1065,15 +1063,23 @@ export const en: Messages = {
       applying: 'Applying your changes…',
       none: 'The lead member has no changes to suggest from this review.',
       choose: 'Choose the suggestions you want to use, then apply them. The rest will be skipped.',
+      selectAll: 'Select all',
+      deselectAll: 'Deselect all',
       action: {
         add: 'Start a new task',
         purpose: 'Change task purpose',
         reopen: 'Move card back to In progress',
         message: 'Send message to task',
+        goal: 'Update project goal',
+        brief: 'Update requirements brief',
       },
       reason: 'Reason',
       previous: 'Current purpose',
       purpose: 'Proposed purpose',
+      previousGoal: 'Current goal',
+      goal: 'Proposed goal',
+      previousBrief: 'Current requirements brief',
+      brief: 'Proposed requirements brief',
       message: 'Message to send',
       apply: (count) => (count === 1 ? 'Apply 1 change' : `Apply ${count} changes`),
       applied: (count) => (count === 1 ? 'Applied 1 change.' : `Applied ${count} changes.`),
@@ -1089,9 +1095,13 @@ export const en: Messages = {
           : `The lead member suggested ${count} task adjustments for your review.`,
       pendingItem: (action, title) => `${action} “${title}”`,
       edit: (title) => `Edit “${title}”`,
+      editGoal: 'Edit proposed project goal',
+      editBrief: 'Edit proposed requirements brief',
       titleLabel: 'Title',
       purposeLabel: 'Proposed purpose',
       messageLabel: 'Message to send',
+      goalLabel: 'Proposed project goal',
+      briefLabel: 'Proposed requirements brief',
       titleInPlan: (title) => `Another suggested task is already called “${title}”. Choose another title.`,
       titleInProject: (title) => `A task called “${title}” already exists in the project. Choose another title.`,
       renameMentions: (count, oldTitle) =>
@@ -2674,7 +2684,7 @@ export const en: Messages = {
     protectedPathsHint:
       'One per line, written as in .gitignore: .env, *.pem, secrets/, config/prod.yml. Files git ignores are checked too.',
     protectedPathsBefore:
-      'Claude Code, Codex, Cursor, Copilot, Antigravity and the open-source members also refuse writing them before it happens, each as far as it can (see the user guide); with Grok and Muse Code they are found once the team has answered.',
+      'Claude Code, Codex, Copilot, Antigravity and the open-source members also refuse writing them before it happens, each as far as it can (see the user guide); with Grok and Muse Code they are found once the team has answered.',
     commitPattern: 'Commit format (regular expression)',
     commitPatternHint: "Every commit's subject the team makes must match it. Checked in roundtable and relay mode only.",
     conventional: 'Use Conventional Commits',
@@ -3608,7 +3618,7 @@ export const en: Messages = {
     },
     page: {
       tagline:
-        'A local task assistant in which the real Claude Code, Codex, Grok, Cursor, Antigravity, Copilot and Muse Code CLIs and open-source coding agents work together',
+        'A local task assistant in which the real Claude Code, Codex, Grok, Antigravity, Copilot and Muse Code CLIs and open-source coding agents work together',
       note: (date) => `Shared ${date}`,
       sharedOn: (date) => `Shared on ${date}`,
       copy: 'This is a shared copy',
@@ -5220,20 +5230,6 @@ export const en: Messages = {
         subagents:
           'GROK_SUBAGENTS=0; always off below full access: they run in the background and wake Grok once done, and whether that turn reaches Harness Relay still needs a live check',
       },
-      cursor: {
-        skills:
-          'Cursor has no setting to skip skills for one run (it loads the skills folders of .cursor, .claude, .codex, .grok and .agents in the folder and in your home folder)',
-        mcp: "Cursor has no setting to skip MCP servers for one run: those in ~/.cursor/mcp.json load; a project's .cursor/mcp.json servers must be approved in Cursor first, which Harness Relay's runs never ask, so they do not load",
-        tools: 'Cursor does not report its built-in tools',
-        instructions:
-          'Cursor has no setting to skip instruction files for one run (AGENTS.md, CLAUDE.md, CLAUDE.local.md and .cursor/rules in the folder and every folder above it)',
-        memory: 'Cursor keeps no memory files of its own',
-        hooks:
-          "Cursor has no setting to skip hooks for one run: ~/.cursor/hooks.json, your organisation's hooks and Claude Code's in ~/.claude/settings.json (which Cursor loads too, whatever you leave out of Claude Code's runs) also run in Harness Relay's runs",
-        agents: 'Cursor has no setting to skip subagents for one run',
-        plugins: 'Cursor loads no plugins in ACP mode',
-        subagents: 'Cursor has no switch for its subagents over ACP: they stay on',
-      },
       antigravity: {
         skills:
           'Antigravity has no setting to skip skills for one run (it loads its built-in ones, those in ~/.gemini/config/skills, and those in .agents/skills from the folder up to the repository root)',
@@ -5601,6 +5597,11 @@ export const en: Messages = {
     notebookUnreadable: 'Could not preview this notebook. Showing its source.',
     notebookImage: 'Cell output image',
     unsupportedOutput: 'Open Source to see this output format.',
+    tableShape: (rows, cols, truncated = false) =>
+      `${rows.toLocaleString('en')}${truncated ? '+' : ''} ${rows === 1 && !truncated ? 'row' : 'rows'} · ${cols.toLocaleString('en')} ${cols === 1 ? 'column' : 'columns'}`,
+    moreRows: (n) => (n === 1 ? 'Show 1 more row' : `Show ${n} more rows`),
+    tableColumn: (n) => `Column ${n}`,
+    tableUnreadable: 'Could not preview this table. Showing its source.',
     truncatedText: (size) => `Large file: only the first ${size} are shown.`,
     rendered: 'Preview',
     source: 'Source',
@@ -5711,6 +5712,7 @@ export const en: Messages = {
       installing: 'Installing…',
       updating: 'Updating…',
       unknown: 'Check connection status',
+      customAcp: 'Connect any ACP-compatible CLI',
     },
     version: {
       title: 'Version',
@@ -5829,6 +5831,8 @@ export const en: Messages = {
         memberLimit: 'cost limit, per-turn limit, session limit, USD, steps, cap, budget',
         backends:
           'model connections, endpoint, API key, provider, OpenAI, Anthropic, xAI, Ollama, local Ollama, install, remove, warm up, memory check, vLLM, llama.cpp, OpenAI-compatible, local model, context window',
+        customAcp:
+          'custom ACP, ACP harness, bring your own agent, connect harness, Agent Client Protocol, stdio, compatibility check, safety warnings, custom CLI',
         templates: 'team templates, manage team templates, team, teams, templates, preset, presets, new template, built-in',
         apps: 'common apps, connect, integrations, services, connectors',
         recommended:
@@ -5884,16 +5888,16 @@ export const en: Messages = {
     cwdCreated: (dirs: string) => `Created ${dirs}; the default folders are saved`,
     sessions: "Members' work history",
     sessionsHint:
-      'Where claude, codex, grok, cursor-agent, agy, copilot and muse keep their sign-in, settings and session records when Harness Relay runs them, and whether to view each conversation in AgentsView.',
+      'Where claude, codex, grok, agy, copilot and muse keep their sign-in, settings and session records when Harness Relay runs them, and whether to view each conversation in AgentsView.',
     agentHome: "The CLIs' own folder",
     agentHomeHint:
-      "When set, Harness Relay has claude, codex, grok, cursor-agent, agy, copilot and muse use its claude, codex, grok, cursor, antigravity, copilot and muse subfolders as their homes: their sign-in, settings and session records go there, apart from your own use of the CLIs. Sign in to each CLI again above (or set an API key). What they keep in their usual homes no longer loads, but some still read parts of your home folder by themselves: other CLIs' skills (Codex, Grok, Muse Code and Cursor; those in ~/.agents/skills, for one), MCP servers and hooks (Grok loads Claude Code's plugins and the servers in ~/.claude.json and ~/.cursor/mcp.json; Cursor its own in ~/.cursor, and Claude Code's hooks; Claude Code those in ~/.mcp.json for a project inside your home folder), and instructions (Grok reads ~/.claude/CLAUDE.md, and Muse Code too without rules of its own; Claude Code and Cursor those in your home folder for a project inside it). Cursor's sign-in stays where Cursor keeps it for your user: only its settings and session records move there. The user guide lists what each CLI reads; each CLI's card above lists the skills, MCP servers and hooks it loads. Those in Harness Relay's tool library are still given. Antigravity's .gemini folder (its settings, skills, MCP servers, hooks and conversations) moves there, while its Google sign-in stays in the system keyring. Muse Code's config and data folders (its settings, sign-in and sessions) move there too. Leave it empty to use each CLI's usual home.",
+      "When set, Harness Relay has claude, codex, grok, agy, copilot and muse use its claude, codex, grok, antigravity, copilot and muse subfolders as their homes: their sign-in, settings and session records go there, apart from your own use of the CLIs. Sign in to each CLI again above (or set an API key). What they keep in their usual homes no longer loads, but some still read parts of your home folder by themselves: other CLIs' skills (Codex, Grok and Muse Code; those in ~/.agents/skills, for one), MCP servers and hooks (Grok loads Claude Code's plugins and the servers in ~/.claude.json and ~/.cursor/mcp.json; Claude Code those in ~/.mcp.json for a project inside your home folder), and instructions (Grok reads ~/.claude/CLAUDE.md, and Muse Code too without rules of its own; Claude Code those in your home folder for a project inside it). The user guide lists what each CLI reads; each CLI's card above lists the skills, MCP servers and hooks it loads. Those in Harness Relay's tool library are still given. Antigravity's .gemini folder (its settings, skills, MCP servers, hooks and conversations) moves there, while its Google sign-in stays in the system keyring. Muse Code's config and data folders (its settings, sign-in and sessions) move there too. Leave it empty to use each CLI's usual home.",
     agentHomeUse: (dir: string) => `Use ${dir}`,
     agentHomeSaved: (dir: string) => `The CLIs now use the folders in ${dir}. Sign in to them again above.`,
     agentHomeOff: 'The CLIs use their usual homes again',
     agentsView: 'AgentsView',
     agentsViewHint:
-      "AgentsView is a tool for viewing member sessions on this computer. With its address set, Harness Relay sends the conversation after every turn: each conversation is one thread in AgentsView, with each member's own session under it, including tool calls, tokens and cost. For Cursor and the open-source members, whose own sessions AgentsView cannot read, Harness Relay sends the session it recorded. Only addresses on this computer are accepted.",
+      "AgentsView is a tool for viewing member sessions on this computer. With its address set, Harness Relay sends the conversation after every turn: each conversation is one thread in AgentsView, with each member's own session under it, including tool calls, tokens and cost. For the open-source members, whose own sessions AgentsView cannot read, Harness Relay sends the session it recorded. Only addresses on this computer are accepted.",
     agentsViewOpen: 'Open AgentsView ↗',
     agentsViewLink: 'Address to open it (optional)',
     agentsViewLinkHint:
@@ -5938,6 +5942,111 @@ export const en: Messages = {
         openhands:
           "Each OpenHands run gets settings of its own from Harness Relay (model, effort, role briefing) and never reads your ~/.openhands; its downloads of public skills from GitHub and of LiteLLM's price list are turned off. Below full access it asks about every action, and its subagents (the task tool), which run commands without asking, are not offered. The project's AGENTS.md, .agents/skills and .openhands/hooks.json always load and cannot be turned off.",
         pi: "Pi does not ask about permissions by itself: below full access, Harness Relay's gate extension asks before each of its tool calls (MCP tools too), and a refusal's reason, with your note, goes to the model. In read-only it has only reading tools (and the tool library's MCP tools). It loads every AGENTS.md / CLAUDE.md from the folder up; its own skills, extensions and a project's .pi folder are never loaded.",
+      },
+    },
+    customAcp: {
+      title: 'Custom ACP harnesses',
+      hint: 'Connect your own Agent Client Protocol (ACP) CLI over stdio. Harness Relay runs automated compatibility and safety checks before adding it.',
+      empty: 'No custom ACP harnesses connected yet. Add any ACP-compatible CLI and Harness Relay will verify it automatically.',
+      addButton: 'Add ACP harness',
+      addFirstButton: 'Connect an ACP harness',
+      connectedList: 'Connected custom ACP harnesses',
+      addTitle: 'Connect a custom ACP harness',
+      editTitle: (name: string) => `Edit ${name}`,
+      nameLabel: 'Display name',
+      namePlaceholder: 'e.g. My ACP Agent',
+      binLabel: 'Executable or path',
+      binPlaceholder: 'e.g. my-agent or /usr/local/bin/my-agent',
+      argsLabel: 'Arguments (ACP stdio mode)',
+      argsPlaceholder: 'e.g. acp or --acp',
+      authLabel: 'Credentials & models',
+      authModes: {
+        own: {
+          label: 'Own credentials & models',
+          hint: 'The harness uses its own sign-in and environment. Models advertised via ACP appear in the model picker.',
+        },
+        backend: {
+          label: 'Use Model connections',
+          hint: 'Uses API keys or custom endpoints from Model connections below, with per-run key isolation and an isolated home.',
+        },
+      },
+      authBadge: {
+        own: 'Own credentials',
+        backend: 'Model connections',
+      },
+      capBadge: {
+        sandbox: 'OS sandbox OK',
+        resume: 'Session resume',
+        models: 'ACP models',
+        mcpHttp: 'HTTP MCP',
+        images: 'Images',
+      },
+      statusReady: 'Ready',
+      statusWarnings: (n: number) => `${n} ${n === 1 ? 'warning' : 'warnings'}`,
+      viewWarnings: (n: number) => `View ${n} design / safety ${n === 1 ? 'warning' : 'warnings'}`,
+      recheck: 'Re-check',
+      editButton: 'Edit',
+      testButton: 'Run compatibility check',
+      retestButton: 'Re-run check',
+      staleProbeHint: 'Command, arguments, or credentials mode changed. Re-run the compatibility check before saving.',
+      checkFirst: 'Run the automated compatibility check before adding this harness.',
+      ackRequired: 'Acknowledge the design and safety warnings before adding.',
+      blockedSummary: 'This harness failed required ACP compatibility checks and cannot be added.',
+      verdictBlockedTitle: 'Not ACP-compatible — cannot be added yet',
+      verdictBlockedBody:
+        'One or more ACP requirements Harness Relay relies on failed. Fix the issues below and check again, or email us the diagnostic report in one click.',
+      verdictWarningsTitle: (n: number) => `ACP-compatible, with ${n} design or safety ${n === 1 ? 'warning' : 'warnings'}`,
+      verdictWarningsBody:
+        'This harness speaks ACP and can be added, but differs from Harness Relay’s security or design expectations in the areas below.',
+      verdictPassTitle: 'All ACP and design checks passed',
+      verdictPassBody: 'This harness passed every required ACP protocol check and matches Harness Relay’s design and sandbox expectations.',
+      blockersHeading: (n: number) => `Required ACP checks failed (${n})`,
+      warningsHeading: (n: number) => `Design & safety warnings (${n})`,
+      passedSummary: (n: number) => `${n} checks passed`,
+      reasonLabel: 'Reason:',
+      whyDesignDiffersLabel: 'Why this differs:',
+      suggestionLabel: 'How to fix:',
+      acknowledgeLabel: 'I understand these design and safety differences and still want to add this harness.',
+      confirmAddButton: 'Add harness',
+      addWithWarningsButton: 'Add anyway',
+      emailBlockedPrompt:
+        'Want help or official support for this harness? Send us the check report in one click (no API keys or local files included).',
+      emailWarningsPrompt: 'Want to share these compatibility findings with us? Send the check report in one click.',
+      emailButton: 'Email us this report',
+      added: (name: string) => `Added custom ACP harness "${name}".`,
+      updated: (name: string) => `Updated "${name}".`,
+      removed: (name: string) => `Removed "${name}".`,
+      rechecked: (name: string) => `Re-checked "${name}".`,
+      recheckBlocked: (name: string) => `"${name}" no longer passes required ACP checks. Review the details below.`,
+      removeLabel: (name: string) => `Remove "${name}"`,
+      removeTitle: (name: string) => `Remove ${name}?`,
+      removeBody: (name: string) => `Removes "${name}" and its isolated Harness Relay session folder. Your CLI binary is not touched.`,
+      removeConfirm: 'Remove',
+      teamWarningHint: (name: string, n: number) => `${name} was added with ${n} design/safety ${n === 1 ? 'warning' : 'warnings'}.`,
+      validation: {
+        needName: 'Enter a display name for this harness.',
+        nameTooLong: (max: number) => `Name must be at most ${max} characters.`,
+        needBin: 'Enter the executable name or path.',
+        binTooLong: (max: number) => `Executable path must be at most ${max} characters.`,
+        binInvalid: 'Executable path cannot contain line breaks or control characters.',
+        tooManyArgs: (max: number) => `At most ${max} arguments are allowed.`,
+        argInvalid: 'One of the arguments is invalid or too long.',
+      },
+      email: {
+        subject: (name: string, verdict: string) => `[Harness Relay] Custom ACP harness report: ${name} (${verdict})`,
+        intro: 'Automated ACP compatibility check report from Harness Relay:',
+        harnessName: 'Harness',
+        command: 'Command',
+        authMode: 'Auth mode',
+        verdict: 'Verdict',
+        agentInfo: 'Agent info',
+        blockersHeading: 'Blocking ACP issues',
+        warningsHeading: 'Design & safety warnings',
+        passedHeading: 'Passed checks',
+        reason: 'Reason',
+        suggestion: 'Suggested fix',
+        detail: 'Detail',
+        stderr: 'Stderr tail',
       },
     },
     backends: {
@@ -6074,8 +6183,6 @@ export const en: Messages = {
         'Once saved, Harness Relay passes ANTHROPIC_API_KEY when it starts Claude Code (API billing, which takes precedence over a subscription sign-in).',
       codex: 'Runs codex login --with-api-key; Codex keeps the key itself (replacing the current ChatGPT sign-in).',
       grok: 'Once saved, Harness Relay passes XAI_API_KEY when it starts Grok.',
-      cursor:
-        "Once saved, Harness Relay passes CURSOR_API_KEY when it starts Cursor, and has Cursor use it for that run only: it is not saved into Cursor's sign-in (so it does not replace your own Cursor sign-in).",
       antigravity:
         'Once saved, Harness Relay passes GEMINI_API_KEY when it starts Antigravity, and adds modelProvider: "gemini" to that run\'s own settings, so it runs on the Gemini API (billed by usage) instead of your Google sign-in; your own settings file is not changed.',
       copilot:
@@ -6140,8 +6247,6 @@ export const en: Messages = {
     confirmCodexRelogin: 'Starting a new Codex sign-in signs out the current account first. Continue?',
     confirmLogout: (p) => `Sign out of ${p}? This affects everything on this computer that uses this CLI.`,
     loggedOut: 'Signed out',
-    keyOnlyAccount:
-      "Cursor keeps one sign-in per computer user (on macOS in the keychain, wherever its folder is), so this extra account can only use an API key: set one below. Cursor's own sign-in belongs to the default account.",
     keyOnlyAntigravity:
       "Antigravity keeps its Google sign-in in the system keyring, and Harness Relay cannot be sure that another account's sign-in would not replace the default one's, so this extra account can only use a Gemini API key: set one below. The Google sign-in belongs to the default account.",
     keyOnlyMuse:
@@ -6277,10 +6382,55 @@ export const en: Messages = {
     dialog: {
       title: 'Installing what the sandboxes need is strongly recommended',
       body: "On this computer, the members' sandboxes still lack what is listed below. Without it, some members cannot run any command below full access (Harness Relay does not let commands run outside the sandbox), so installing it now is strongly recommended.",
+      wslTitle: 'Run in WSL2 for full sandbox protection',
+      wslBody:
+        'On native Windows, only Codex and Copilot have a sandbox; other members cannot run commands in a sandbox below full access. Switching Harness Relay to WSL2 gives members the same Linux sandboxes.',
       later: 'Not now',
       install: 'Install (strongly recommended)',
       close: 'Close',
       laterHint: 'You can install it any time in Settings → Advanced → Sandboxes.',
+    },
+    wsl: {
+      runningInWsl: 'Running in WSL2: member commands below full access run inside Linux sandboxes.',
+      nativeHint:
+        'Currently running on native Windows, where only Codex and Copilot have a sandbox. Turning on WSL2 lets Harness Relay set up its own Linux sandbox environment automatically.',
+      problem: {
+        'not-installed':
+          'WSL is not installed on this computer. Click the button to let Harness Relay request administrator approval and install WSL — after restarting Windows, Harness Relay will switch to WSL2 automatically.',
+        'not-enabled':
+          'Windows Virtual Machine Platform is turned off. Click the button to let Harness Relay request administrator approval and enable WSL — after restarting Windows, Harness Relay will switch to WSL2 automatically.',
+        old: 'This computer’s WSL is older than 2.4.4. Click the button to let Harness Relay request administrator approval to update WSL and switch to WSL2 right away.',
+        wsl1: 'Harness Relay’s WSL distribution is running as WSL1. Click the button to upgrade it to WSL2 and restart the server.',
+        virtualization:
+          'WSL2’s virtual machine cannot start here because virtualization is turned off in firmware or this VM lacks nested virtualization. Members still work, but on native Windows only Codex and Copilot have a sandbox.',
+        failed: 'The last WSL2 setup did not succeed. You can try again or review the error details below.',
+      },
+      adminHint: 'Windows will show an administrator permission (UAC) prompt.',
+      rebootHint:
+        'Windows needs a restart after installing WSL; open Harness Relay after restarting and it will finish switching to WSL2 automatically.',
+      migrateLabel: 'Also copy my current Windows conversations, settings, and keys to WSL2',
+      migrateHint:
+        'Folder paths are converted to /mnt/… automatically and your original Windows data stays untouched. Member programs and account sign-ins still need to be installed and signed in again in Settings.',
+      worktreeWarn: (count) =>
+        `Note: ${count} active parallel or project worktree${count === 1 ? '' : 's'} on Windows will not be copied. Apply or share any uncommitted changes on Windows first if needed.`,
+      action: {
+        install: 'Install WSL and use WSL2',
+        update: 'Update WSL and use WSL2',
+        'upgrade-version': 'Upgrade to WSL2',
+        switch: 'Run in WSL2',
+      },
+      phase: {
+        elevating: 'Waiting for Windows administrator approval to install or update WSL…',
+        preparing: 'Getting WSL2 ready for Harness Relay (downloading Ubuntu and Node.js the first time — a few minutes)…',
+        migrating: 'Copying your Windows conversations, settings, and keys into WSL2…',
+        rebootRequired:
+          'WSL is installed — restart Windows to finish enabling it. Open Harness Relay after restarting and it will switch to WSL2 automatically.',
+        rebootWithMigrate: 'Copying your Windows conversations, settings, and keys is also queued for after the restart.',
+      },
+      failed: 'WSL2 setup failed',
+      retryAfterReboot: 'Already restarted? Check and apply WSL2 now',
+      manualCommand: 'To run it yourself, open a terminal as administrator and run:',
+      manualCommandPlain: 'To run it yourself, open a terminal and run:',
     },
   },
   agentEnv: {
@@ -6514,7 +6664,7 @@ export const en: Messages = {
       },
       {
         title: 'Get a member ready',
-        body: 'Add any member in Settings; open-source ones use keys, endpoints, or one-click Ollama. Lead keeps memory, suggests topics and has its own agent config. Search settings finds it.',
+        body: 'Add members in Settings—keys, endpoints, Ollama, or custom ACP harnesses (checked automatically). Lead keeps memory, suggests topics & has agent config. Search settings finds it.',
         action: 'Open Settings',
       },
       {
@@ -6759,5 +6909,12 @@ export const en: Messages = {
     memberUnavailable: 'This member is no longer in the team, so past follow-ups are read-only.',
     shareBadge: 'Side follow-up',
     shareClose: 'Close side follow-up',
+    stepsIncluded: (thoughts: number, actions: number) => {
+      const parts = [
+        thoughts > 0 ? `${thoughts} ${thoughts === 1 ? 'thought' : 'thoughts'}` : '',
+        actions > 0 ? `${actions} ${actions === 1 ? 'step' : 'steps'}` : '',
+      ].filter(Boolean);
+      return `Includes this reply’s thinking process (${parts.join(' · ')})`;
+    },
   },
 };

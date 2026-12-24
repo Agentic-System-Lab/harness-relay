@@ -9,7 +9,9 @@ import {
   SHARE_FILE_URL_MAX,
   SHARE_MAX_BYTES,
   type ChatMessage,
+  type Provider,
   type ShareFileInfo,
+  type SideFollowUpThread,
 } from '../src/shared/types';
 import { fileLinkCount, fileLinksIn, megabytesOver, replaceFileLinks, shareFileHref, shareSize } from '../src/shared/share';
 import {
@@ -52,6 +54,7 @@ import {
   shareQuotes,
   shareReviewLinks,
   shareScope,
+  shareSideFollowUpPanel,
   shareAgents,
   shareSummary,
   clip,
@@ -746,7 +749,7 @@ describe("a shared page's description", () => {
       reply('claude'),
       reply('codex'),
       reply('grok', { passed: true }),
-      reply('cursor', { status: 'error' }),
+      reply('antigravity', { status: 'error' }),
       { ...reply('muse'), author: { kind: 'system' } } as ChatMessage,
     ];
     expect(shareAgents(messages)).toEqual(['codex', 'claude']);
@@ -766,6 +769,34 @@ describe("a shared page's description", () => {
     expect(shareSummary([reply('claude')], en.share.page)).toBe('A conversation with Claude Code');
     expect(shareSummary([reply('claude')], zhTW.share.page)).toBe('與 Claude Code 的對話');
     expect(shareSummary([], en.share.page)).toBe('');
+  });
+
+  it('handles legacy removed provider ids (e.g. cursor) without crashing in summaries and side follow-up panels', () => {
+    const legacyProvider = 'cursor' as Provider;
+    expect(shareSummary([user('Hi'), reply(legacyProvider)], en.share.page)).toBe('cursor answered: Hi');
+    const thread: SideFollowUpThread = {
+      id: 'sf-1',
+      conversationId: 'c-1',
+      messageId: 'm-1',
+      agentId: 'a-1',
+      agentName: 'Legacy',
+      provider: legacyProvider,
+      kind: 'message',
+      messages: [],
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    const html = shareSideFollowUpPanel({
+      thread,
+      messagesHtml: [],
+      badge: 'Private',
+      selectedTextLabel: 'Selected text',
+      closeLabel: 'Close',
+      copyNote: 'Copy',
+      stoppedNote: 'Stopped',
+    });
+    expect(html).toContain('--accent: #64748b');
+    expect(html).toContain('<span class="provider-tag">cursor</span>');
   });
 
   it('quotes the start of the first message alone, on one line, without Markdown’s marks, cut where a reader counts', () => {

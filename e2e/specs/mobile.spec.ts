@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { devices, type Locator, type Page } from '@playwright/test';
-import { SCHEDULE_KINDS } from '../../src/shared/types';
+import { PROVIDERS, SCHEDULE_KINDS } from '../../src/shared/types';
 import { en } from '../../src/web/locales/en';
 import { zhTW } from '../../src/web/locales/zh-TW';
 import { expect, test } from '../fixtures';
@@ -351,12 +351,39 @@ test.describe('on a phone', () => {
           await page.locator('.composer .send').tap();
         };
         await sendNow('Hi');
-        await finishedReply(page, 'Claude');
+        const reply = await finishedReply(page, 'Claude');
         await expect(page.locator('.composer .mic-button')).toHaveCSS('height', '44px');
         expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
         await composer(page).fill(lang === 'en' ? 'A follow-up question' : '想接著問的問題');
         expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
         await composer(page).fill('');
+
+        // The private side follow-up input row must also center its text against its 44px touch buttons
+        // on both phone and tablet viewports, empty (placeholder) and with one line typed.
+        const copy = lang === 'en' ? en : zhTW;
+        await reply.getByRole('button', { name: copy.message.followUp('Claude'), exact: true }).tap();
+        const sidePanel = page.locator('.side-follow-up-panel');
+        await expect(sidePanel).toBeVisible();
+        const sideInput = sidePanel.locator('.side-follow-up-input-row textarea');
+        const initialViewport = page.viewportSize()!;
+        for (const [width, height] of [
+          [320, 568],
+          [390, 844],
+          [768, 1024],
+          [1024, 768],
+        ] as const) {
+          await page.setViewportSize({ width, height });
+          await expect(sidePanel.locator('.side-follow-up-send')).toHaveCSS('height', '44px');
+          expect(await composerRowOffset(page, '.side-follow-up-input-row'), `${lang} empty @ ${width}x${height}`).toBeLessThanOrEqual(1);
+          const sample = width <= 320 ? (lang === 'en' ? 'Why?' : '為什麼？') : lang === 'en' ? 'Why this approach?' : '為什麼用這個做法？';
+          await sideInput.fill(sample);
+          expect(await composerRowOffset(page, '.side-follow-up-input-row'), `${lang} typed @ ${width}x${height}`).toBeLessThanOrEqual(1);
+          await sideInput.fill('');
+        }
+        await page.setViewportSize(initialViewport);
+        await sidePanel.locator('.side-follow-up-head > button').tap();
+        await expect(sidePanel).toBeHidden();
+
         await sendNow('Go slowly e2e:slow=8');
         await expect(page.locator('.composer .stop')).toBeVisible();
         expect(await composerRowOffset(page)).toBeLessThanOrEqual(1);
@@ -1771,8 +1798,8 @@ test.describe('on a phone', () => {
         await page.route('**/api/computer', (route) =>
           route.fulfill({
             json: {
-              cua: { version: '0.33.0', own: true, path: '/x/cua' },
-              installs: '0.33.0',
+              cua: { version: '0.33.7', own: true, path: '/x/cua' },
+              installs: '0.33.7',
               image: { downloadedAt: Date.now() },
               computers: [
                 { name: 'a', folder: '/home/someone/chats', chats: ['c1'], status: 'off' },
@@ -2021,16 +2048,22 @@ test.describe('on a phone', () => {
     await uploadBtn.tap();
     await expect(uploadMenu).toHaveCount(0);
     await panel.getByTitle('queue.csv', { exact: true }).tap();
+    // CSV opens as a table preview without sideways scroll on a phone.
+    await expect(panel.locator('.table-preview')).toBeVisible();
+    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(await sideways()).toBeLessThanOrEqual(1);
+    expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await panel.getByRole('button', { name: 'Edit', exact: true }).tap();
     const box = panel.getByRole('textbox', { name: 'Contents of queue.csv' });
     await box.fill(
       'date,text,approved\n2026-11-23,A post that is long enough to go past the edge of a phone,yes\n2026-11-24,Added on the go,no\n',
     );
-    const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(await sideways()).toBeLessThanOrEqual(1);
     expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
     await panel.getByRole('button', { name: 'Save', exact: true }).tap();
     await expect(box).toHaveCount(0);
+    await expect(panel.locator('.table-preview')).toContainText('Added on the go');
+    expect(await sideways()).toBeLessThanOrEqual(1);
     expect(readFileSync(join(relay.workDir, 'queue.csv'), 'utf8')).toContain('2026-11-24,Added on the go,no\n');
     await panel.getByRole('button', { name: 'Back to the list' }).tap();
     await expect(panel.getByTitle('queue.csv', { exact: true })).toBeVisible();
@@ -2223,7 +2256,7 @@ test.describe('on a phone', () => {
     await openFlowMore(editor);
     await expect(editor.getByText('hand-offs / message')).toBeAttached();
     await editor.getByRole('button', { name: '＋ Add a member' }).tap();
-    await expect(editor.getByRole('group', { name: 'Add member' }).getByRole('button')).toHaveCount(12);
+    await expect(editor.getByRole('group', { name: 'Add member' }).getByRole('button')).toHaveCount(PROVIDERS.length);
     for (const width of widths) {
       await page.setViewportSize({ width, height: 640 });
       expect(await sideways('.template-editor-body')).toBeLessThanOrEqual(1);

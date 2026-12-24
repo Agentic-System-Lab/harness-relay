@@ -691,6 +691,63 @@ def side_follow_up_may_start(
 def side_follow_up_share_included(reply_in_range: Bool, has_messages: Bool) -> Bool:
   Bool.and(reply_in_range, has_messages)
 
+# A side follow-up's `/media` endpoint serves a file ONLY when conversation and thread match,
+# the message is an agent reply in that thread, the file does NOT come from main-chat attachments
+# or another side thread's folder, and the path passes media containment (`sideFollowUpMediaAllowed()`).
+def side_follow_up_media_allowed(
+  same_conv: Bool,
+  same_thread: Bool,
+  is_agent_msg: Bool,
+  is_main_attachments: Bool,
+  is_other_thread_dir: Bool,
+  path_allowed: Bool
+) -> Bool:
+  match same_conv:
+    case False{}:
+      False{}
+    case True{}:
+      match same_thread:
+        case False{}:
+          False{}
+        case True{}:
+          match is_agent_msg:
+            case False{}:
+              False{}
+            case True{}:
+              match is_main_attachments:
+                case True{}:
+                  False{}
+                case False{}:
+                  match is_other_thread_dir:
+                    case True{}:
+                      False{}
+                    case False{}:
+                      path_allowed
+
+# Carrying over a target reply's private thinking/tool steps (`<target_reply_steps>`) is allowed
+# ONLY for a fresh private side follow-up directed to the exact same author of the target reply
+# (`sideFollowUpStepsAllowed()`): never in main chat, never to teammates, never for earlier
+# `<chat_context>` messages, and never duplicated on resumed turns.
+def side_follow_up_steps_allowed(
+  is_side_follow_up: Bool,
+  same_author: Bool,
+  is_target_reply: Bool,
+  is_fresh_session: Bool
+) -> Bool:
+  match is_side_follow_up:
+    case False{}:
+      False{}
+    case True{}:
+      match same_author:
+        case False{}:
+          False{}
+        case True{}:
+          match is_target_reply:
+            case False{}:
+              False{}
+            case True{}:
+              is_fresh_session
+
 # --- Curated Tool Recommendations & On-Demand Auto-Attach (`src/shared/recommendedTools.ts`) ---
 
 # Lead agent may propose a catalog item only when it is in the static catalog, not yet applied,
@@ -892,6 +949,111 @@ def rec_can_remove_cli(
               False{}
             case True{}:
               user_clicked
+
+# --- Delimited (CSV / TSV) file preview state machine (`src/web/delimited.ts`, `src/web/files.ts`) ---
+
+type DelimitedView is Data:
+  ViewTable{}
+  ViewSource{}
+  ViewUnreadable{}
+  ViewEditor{}
+  ViewOther{}
+
+# Which view the Files panel shows for a file (`delimitedViewMode()`).
+def delimited_view_mode(
+  editing: Bool,
+  is_delimited: Bool,
+  is_text: Bool,
+  is_empty: Bool,
+  parsed: Bool,
+  show_source: Bool
+) -> DelimitedView:
+  match editing:
+    case True{}:
+      ViewEditor{}
+    case False{}:
+      match is_delimited:
+        case False{}:
+          ViewOther{}
+        case True{}:
+          match is_text:
+            case False{}:
+              ViewOther{}
+            case True{}:
+              match is_empty:
+                case True{}:
+                  ViewOther{}
+                case False{}:
+                  match parsed:
+                    case False{}:
+                      ViewUnreadable{}
+                    case True{}:
+                      match show_source:
+                        case True{}:
+                          ViewSource{}
+                        case False{}:
+                          ViewTable{}
+
+def view_has_toggle(v: DelimitedView) -> Bool:
+  match v:
+    case ViewTable{}:
+      True{}
+    case ViewSource{}:
+      True{}
+    case _:
+      False{}
+
+# Whether the Preview / Source toggle appears for a CSV/TSV file (`delimitedShowsSourceToggle()`).
+def delimited_shows_source_toggle(
+  editing: Bool,
+  is_delimited: Bool,
+  is_text: Bool,
+  is_empty: Bool,
+  parsed: Bool,
+  show_source: Bool
+) -> Bool:
+  view_has_toggle(delimited_view_mode(editing, is_delimited, is_text, is_empty, parsed, show_source))
+
+# Whether an EOF record may be emitted (`delimitedRecordEmitted()`): a truncated preview (> 512 KB)
+# never emits an unterminated trailing row cut mid-field.
+def delimited_record_emitted(terminated: Bool, truncated: Bool) -> Bool:
+  match terminated:
+    case True{}:
+      True{}
+    case False{}:
+      Bool.not(truncated)
+
+# Whether Copy contents is offered (`copyableText()` in src/web/files.ts): allowed for a whole,
+# non-empty UTF-8 CSV/TSV even when rendered as a table, and never when truncated, editing, or failed.
+def delimited_copy_allowed(
+  editing: Bool,
+  failed: Bool,
+  is_text: Bool,
+  is_empty: Bool,
+  truncated: Bool,
+  whole: Bool
+) -> Bool:
+  match editing:
+    case True{}:
+      False{}
+    case False{}:
+      match failed:
+        case True{}:
+          False{}
+        case False{}:
+          match is_text:
+            case False{}:
+              False{}
+            case True{}:
+              match is_empty:
+                case True{}:
+                  False{}
+                case False{}:
+                  match truncated:
+                    case True{}:
+                      False{}
+                    case False{}:
+                      whole
 
 
 

@@ -5,6 +5,7 @@ import {
   ENDPOINT_CLI,
   OPEN_ENDPOINT_EFFORTS,
   backendModelId,
+  isBuiltinProvider,
   isEndpointCli,
   isOpenProvider,
   parseBackendModel,
@@ -30,7 +31,6 @@ export type DiscoveredModels = Omit<ProviderModels, 'defaultModel' | 'defaultEff
 const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const GROK_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 const CODEX_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh'];
-const CURSOR_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const ANTIGRAVITY_EFFORTS = ['low', 'medium', 'high'];
 /** Copilot's reasoning efforts (`--reasoning-effort`); each model takes some of them. */
 const COPILOT_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -153,114 +153,6 @@ async function discoverGrok(bin: string, env: NodeJS.ProcessEnv): Promise<Discov
     cliDefaultModel,
     source: models.length ? 'cli' : 'builtin',
     error: models.length ? undefined : tail(out, 200) || t().grokModelsEmpty,
-  };
-}
-
-/** A name as Cursor shows it, without the zero-width spaces and doubled spaces some have. */
-const cleanName = (name: unknown) =>
-  typeof name === 'string'
-    ? name
-        .replace(/\u200b/g, '')
-        .replace(/\s+/g, ' ')
-        .trim()
-    : '';
-
-/** An option's values. */
-export const cursorOptionValues = (option: any): string[] =>
-  Array.isArray(option?.options) ? option.options.map((o: any) => (typeof o?.value === 'string' ? o.value : '')).filter(Boolean) : [];
-
-/**
- * A Cursor model's reasoning effort: its option of category `thought_level`, unless that is only a
- * thinking switch (`true` / `false`), which is no level to pick (such a model runs at its own).
- */
-export function cursorEffortOption(options: unknown): any {
-  const option = Array.isArray(options) ? options.find((c: any) => c?.category === 'thought_level') : undefined;
-  const values = cursorOptionValues(option);
-  return values.length && !values.every((v) => v === 'true' || v === 'false') ? option : undefined;
-}
-
-/**
- * Cursor's models from its `cursor/list_available_models` answer (with the parameterized model picker):
- * each model by its base name, with the reasoning efforts of its option of category `thought_level`
- * (named `effort`, `reasoning_effort`, `reasoning`… per model, `cursorEffortOption`) and that option's
- * default. `default` is
- * Auto, which picks a model by itself.
- */
-export function parseCursorModels(result: unknown): ModelOption[] {
-  const list = (result as { models?: unknown } | undefined)?.models;
-  if (!Array.isArray(list)) return [];
-  const models: ModelOption[] = [];
-  for (const m of list) {
-    const id = typeof m?.value === 'string' ? m.value : '';
-    if (!id || models.some((x) => x.id === id)) continue;
-    const effort = cursorEffortOption(m.configOptions);
-    const efforts = effort ? cursorOptionValues(effort) : undefined;
-    const label = cleanName(m.name);
-    models.push({
-      id,
-      ...(label && label !== id ? { label } : {}),
-      ...(efforts?.length ? { efforts } : { efforts: [] }),
-      ...(efforts?.length && typeof effort.currentValue === 'string' ? { defaultEffort: effort.currentValue } : {}),
-    });
-  }
-  return models;
-}
-
-/**
- * Asks Cursor for its models over ACP, the way Harness Relay runs it, without a session or a prompt:
- * `initialize`, `authenticate` (not with an API key, which signs it in already), then
- * `cursor/list_available_models`.
- */
-async function discoverCursor(bin: string, env: NodeJS.ProcessEnv): Promise<DiscoveredModels> {
-  const keyed = Boolean(env.CURSOR_API_KEY || env.CURSOR_AUTH_TOKEN);
-  let answer: unknown;
-  let error: string | undefined;
-  const failed = (msg: Record<string, any>) => String(msg.error?.data?.message ?? msg.error?.message ?? 'error');
-  const res = await converse({
-    bin,
-    args: ['--disable-project-configs', 'acp'],
-    cwd: homedir(),
-    env: { ...env, NO_OPEN_BROWSER: '1' },
-    timeoutMs: 30_000,
-    open: (write) =>
-      write({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'initialize',
-        params: {
-          protocolVersion: 1,
-          clientCapabilities: {
-            fs: { readTextFile: false, writeTextFile: false },
-            terminal: false,
-            _meta: { parameterizedModelPicker: true },
-          },
-        },
-      }),
-    onMessage: (msg, write, finish) => {
-      const list = () => write({ jsonrpc: '2.0', id: 3, method: 'cursor/list_available_models', params: {} });
-      if (msg.method !== undefined) return;
-      if (msg.error) {
-        error = failed(msg);
-        finish();
-      } else if (msg.id === 1) {
-        const login = Array.isArray(msg.result?.authMethods) && msg.result.authMethods.some((m: any) => m?.id === 'cursor_login');
-        if (keyed || !login) list();
-        else write({ jsonrpc: '2.0', id: 2, method: 'authenticate', params: { methodId: 'cursor_login' } });
-      } else if (msg.id === 2) list();
-      else if (msg.id === 3) {
-        answer = msg.result;
-        finish();
-      }
-    },
-  });
-  const models = parseCursorModels(answer);
-  const efforts = [...new Set(models.flatMap((m) => m.efforts ?? []))];
-  return {
-    provider: 'cursor',
-    models,
-    efforts: efforts.length ? efforts : CURSOR_EFFORTS,
-    source: models.length ? 'cli' : 'builtin',
-    error: models.length ? undefined : error || (res.timedOut ? t().timedOut : tail(res.stderr, 200)) || t().cursorModelsFailed,
   };
 }
 
@@ -485,6 +377,9 @@ export async function discoverModels(
   env: NodeJS.ProcessEnv,
   backends: ConfiguredBackends = { configured: [], endpoints: [] },
 ): Promise<DiscoveredModels> {
+  if (!isBuiltinProvider(p)) {
+    return { provider: p, models: [], efforts: [], source: 'builtin' };
+  }
   // Older than Harness Relay supports: not asked (it might take the question for a prompt), and the
   // models it would offer are its built-in ones, with why (also when it is killed as it starts).
   const refuseOld = async () => {
@@ -504,7 +399,6 @@ export async function discoverModels(
     await refuseOld();
     if (p === 'claude') own = discoverClaude(env);
     else if (p === 'codex') own = await discoverCodex(bin, env);
-    else if (p === 'cursor') own = await discoverCursor(bin, env);
     else if (p === 'antigravity') own = await discoverAntigravity(bin, env);
     else if (p === 'copilot') own = await discoverCopilot(bin, env);
     else if (p === 'muse') own = discoverMuse(env);
@@ -514,7 +408,6 @@ export async function discoverModels(
       claude: CLAUDE_EFFORTS,
       codex: CODEX_EFFORTS,
       grok: GROK_EFFORTS,
-      cursor: CURSOR_EFFORTS,
       antigravity: ANTIGRAVITY_EFFORTS,
       copilot: COPILOT_EFFORTS,
       muse: MUSE_EFFORT_LIST,
@@ -527,6 +420,6 @@ export async function discoverModels(
       error: (err as Error).message,
     };
   }
-  // Cursor's, Antigravity's and Muse Code's models run only through their own services, so the endpoints' models are not theirs.
+  // Antigravity's and Muse Code's models run only through their own services, so the endpoints' models are not theirs.
   return isEndpointCli(p) ? withEndpointModels(p, own, backends.endpoints) : own;
 }

@@ -455,7 +455,7 @@
               </tr>
               <tr>
                 <th scope="row">Run in WSL2 (recommended)</th>
-                <td>Windows only: runs Harness Relay in WSL2, where, below full access, the members run their commands in Linux's sandboxes, as on Linux (Cursor and Antigravity have none anywhere, OpenCode needs full access there, and Grok's was not tried there yet). On for a new install; see <a href="#sandbox-requirements">What the sandboxes need</a>.</td>
+                <td>Windows only: runs Harness Relay in WSL2, where, below full access, the members run their commands in Linux's sandboxes, as on Linux (Antigravity uses its sandbox from 1.6.2 on Linux with unprivileged user namespaces, OpenCode needs full access there, and Grok's was not tried there yet). On for a new install; if you have existing Windows conversations, switching to WSL2 the first time offers to copy them and your keys over. See <a href="#sandbox-requirements">What the sandboxes need</a>.</td>
               </tr>
               <tr>
                 <th scope="row">Update to …</th>
@@ -479,8 +479,8 @@
           <h2 id="what-else-title">What else you need</h2>
           <h3 id="install-an-agent">At least one member</h3>
           <p>
-            Your members are programs you already have: any of the seven you sign in to (Claude Code, Codex, Grok,
-            Cursor, Antigravity, Copilot and Muse Code) or the five open-source ones (OpenCode, Goose, Cline, OpenHands and
+            Your members are programs you already have: any of the six you sign in to (Claude Code, Codex, Grok,
+            Antigravity, Copilot and Muse Code) or the five open-source ones (OpenCode, Goose, Cline, OpenHands and
             Pi), in any mix. One is enough to start. <a href="../agents/">Add members</a> shows how to sign each one
             in.
           </p>
@@ -489,7 +489,7 @@
             <b>Settings → Members</b>, shows a button to install it. One click installs it in a folder of its own, for
             Harness Relay alone, shows the installer's output as it goes, and checks that it runs; <b>Remove</b> takes it away
             again. Claude Code, Codex and Copilot install this way even without Node.js on your computer. Each installs the
-            version Harness Relay was checked with (Grok, Cursor, Antigravity and Muse Code: their newest, as their installers take no version); after a newer Harness Relay was checked with a newer one, the card offers <b>Update to …</b>, which
+            version Harness Relay was checked with (Grok, Antigravity and Muse Code: their newest, as their installers take no version); after a newer Harness Relay was checked with a newer one, the card offers <b>Update to …</b>, which
             keeps the copy you had if the new one does not install, and keeps it beside the new one afterwards: if the new version
             has a problem, <b>Roll back to …</b> asks first, then puts it back at once and deletes the new one, which <b>Update</b> installs again. If you install a
             member's program yourself in a terminal while the app is open, choose <b>Restart server…</b> in its menu so that it finds
@@ -574,7 +574,7 @@
           <section id="use-codespaces" aria-labelledby="use-codespaces-title">
             <h2 id="use-codespaces-title">No computer to install it on?</h2>
             <p>
-              Try it in GitHub Codespaces: a Linux machine of your own in GitHub's cloud, in your browser, with the seven
+              Try it in GitHub Codespaces: a Linux machine of your own in GitHub's cloud, in your browser, with the six
               members that are not open source installed and Harness Relay started. It runs on your GitHub account: a free
               personal account includes about 60 hours of it a month. Start from the <a href="../../#start">quick start on the home page</a>, which says what
               to expect first, or read <a href="https://github.com/Agentic-System-Lab/harness-relay/blob/main/docs/codespaces.md">Try it in GitHub Codespaces</a>.
@@ -696,9 +696,14 @@ EOF
               (or gives you the command to run in a terminal), then installs the packages; <b>Not now</b> closes it. The same list, with <b>Install</b>, is always under
               <b>Settings → Advanced → Sandboxes</b>. On Windows the app runs Harness Relay in WSL2 for a new install, and sets the
               sandboxes up there itself the first time (a few minutes: it downloads Ubuntu and Node.js); install the members and sign in
-              to them there from Settings, as on another computer. Where WSL2 cannot run (no virtualization, or WSL not installed), it runs
-              on Windows and says why: there only Codex and Copilot have a sandbox, and they need nothing. <b>Run in WSL2</b> in the menu
-              moves it either way.
+              to them there from Settings, as on another computer. Where WSL2 is missing, turned off, or too old, Harness Relay runs
+              on Windows (where only Codex and Copilot have a sandbox, and they need nothing) and shows a guided button in
+              <b>Settings → Advanced → Sandboxes</b> and the <b>New chat</b> dialog to ask Windows for administrator permission, run
+              <code>wsl --install --no-distribution</code> or <code>wsl --update</code>, and switch to WSL2 automatically (right away
+              when no restart is needed, or on the next launch after you restart Windows; Settings also offers a button to check and
+              apply WSL2 immediately if you already restarted). If you already have conversations on native
+              Windows, switching to WSL2 for the first time offers to copy your conversations, settings and keys over without touching
+              your original Windows data. <b>Run in WSL2</b> in the menu moves it either way.
             </p>
             <div class="doc-note is-warn">
               <svg aria-hidden="true"><use href="#i-shield" /></svg>

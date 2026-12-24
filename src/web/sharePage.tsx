@@ -8,7 +8,8 @@ import { createRoot } from 'react-dom/client';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
-  PROVIDER_LABEL,
+  isBuiltinProvider,
+  providerLabel,
   SHARE_MAX_BYTES,
   isFolderAttachment,
   isInlineImage,
@@ -21,11 +22,12 @@ import {
 import { api } from './api';
 import { formatSideFollowUpMeta, hasSideFollowUpMeta } from './sideFollowUp';
 import { formatBytes } from './util';
+import { fileName, isAudio, isVideo } from '../shared/media';
 import { remarkMath } from '../shared/math';
 import { sideFollowUpElementId, sideFollowUpShareThreads } from '../shared/sideFollowUp';
 import { Logo } from './components/Logo';
 import { LinkIcon } from './components/icons';
-import { rehypePlugins, remarkRelay } from './markdownPlugins';
+import { rehypePlugins, remarkRelay, type HtmlNode } from './markdownPlugins';
 import type { Messages } from './i18n';
 import { markdownSettled } from './markdownGate';
 import { formulaOf, quoteFinder, replyElementId, reviewElementId } from './review';
@@ -425,7 +427,7 @@ function linkReviewPoints(page: HTMLElement, messages: ChatMessage[], marked: Se
 }
 
 /** Renders one side follow-up message's Markdown to static HTML (synchronous, no buttons/scripts, links sanitized via `anchorPlan`) for a shared page. */
-function renderStaticMarkdown(text: string, breaks: boolean, convId: string): string {
+function renderStaticMarkdown(text: string, breaks: boolean, convId: string, media?: { mediaBase: string; t: Messages }): string {
   if (!text.trim()) return '';
   const box = document.createElement('div');
   const root = createRoot(box);
@@ -433,7 +435,7 @@ function renderStaticMarkdown(text: string, breaks: boolean, convId: string): st
     root.render(
       <div className="markdown">
         <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkMath, [remarkRelay, { mentions: [], breaks }]]}
+          remarkPlugins={[remarkGfm, remarkMath, [remarkRelay, { mentions: [], breaks, media: Boolean(media) }]]}
           rehypePlugins={rehypePlugins}
           components={{
             a: ({ href, children, className }) => (
@@ -441,6 +443,14 @@ function renderStaticMarkdown(text: string, breaks: boolean, convId: string): st
                 {children}
               </a>
             ),
+            img: ({ node, alt }) => {
+              const path = (node as HtmlNode | undefined)?.properties?.dataMedia;
+              if (typeof path !== 'string' || !media) return null;
+              const name = fileName(path);
+              if (isVideo(path)) return <span className="media-missing">{media.t.share.page.video(alt || name)}</span>;
+              if (isAudio(path)) return <span className="media-missing">{media.t.share.page.audio(alt || name)}</span>;
+              return <img className="chat-media" src={`${media.mediaBase}?path=${encodeURIComponent(path)}`} alt={alt || name} />;
+            },
           }}
         >
           {text}
@@ -553,7 +563,14 @@ function attachSideFollowUps(page: HTMLElement, convId: string | undefined, thre
     const resolvedConvId = convId ?? thread.conversationId;
     const messagesHtml = thread.messages.map((m) => ({
       role: m.role,
-      html: m.text ? renderStaticMarkdown(m.text, m.role === 'user', resolvedConvId) : '',
+      html: m.text
+        ? renderStaticMarkdown(
+            m.text,
+            m.role === 'user',
+            resolvedConvId,
+            m.role === 'agent' ? { mediaBase: api.sideFollowUpMediaBase(resolvedConvId, thread.id, m.id), t } : undefined,
+          )
+        : '',
       attachmentsHtml: m.role === 'user' ? renderStaticSideAttachments(resolvedConvId, m.attachments, t) : undefined,
       metaText: m.role === 'agent' && hasSideFollowUpMeta(m.meta) ? formatSideFollowUpMeta(m.meta, t.message) : undefined,
       status: m.status,
@@ -717,7 +734,10 @@ export async function sharePage(o: {
     title: o.title,
     label: t.share.page.card,
     shared: sharedOn,
-    agents: shareAgents(range).map((p) => ({ name: PROVIDER_LABEL[p], color: colours.getPropertyValue(`--${p}`).trim() || '#71717a' })),
+    agents: shareAgents(range).map((p) => ({
+      name: providerLabel(p),
+      color: colours.getPropertyValue(isBuiltinProvider(p) ? `--${p}` : '--acp').trim() || '#71717a',
+    })),
     lang: o.lang,
     font: getComputedStyle(document.body).fontFamily || 'sans-serif',
   });

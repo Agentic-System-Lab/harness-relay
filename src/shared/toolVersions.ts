@@ -12,7 +12,7 @@
 export const OLLAMA_PINNED_VERSION = '0.40.25';
 
 /** Pinned `ggml-org/whisper.cpp` release tag for `whisper-server` (`src/server/voice.ts`). */
-export const WHISPER_ENGINE_TAG = 'b5454';
+export const WHISPER_ENGINE_TAG = 'b5907';
 
 /** Pinned `k2-fsa/sherpa-onnx` release tag for offline speaker diarization (`src/server/diarization.ts`). */
 export const SHERPA_RELEASE_TAG = 'v2.0.3';
@@ -21,7 +21,7 @@ export const SHERPA_RELEASE_TAG = 'v2.0.3';
 export const OLLAYA_PINNED_TAG = 'v0.18.0';
 
 /** Pinned `cli/cli` (GitHub CLI) version (`src/server/githubInstall.ts`). */
-export const GITHUB_CLI_VERSION = '2.105.0';
+export const GITHUB_CLI_VERSION = '2.108.0';
 
-/** Pinned `PowerShell/PowerShell` LTS version for Teams connector (`src/server/connectors/teamsRuntime.ts`). */
-export const POWERSHELL_VERSION = '7.6.10';
+/** Pinned `PowerShell/PowerShell` version for Teams connector (`src/server/connectors/teamsRuntime.ts`). */
+export const POWERSHELL_VERSION = '7.7.1';

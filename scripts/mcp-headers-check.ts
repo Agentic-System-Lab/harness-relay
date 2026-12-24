@@ -30,11 +30,10 @@ const ACP_ARGS: Record<string, string[]> = {
   openhands: ['acp'],
   grok: ['agent', '--no-leader', 'stdio'],
   copilot: ['--acp'],
-  cursor: ['acp'],
   antigravity: ['acp'],
   muse: ['acp'],
 };
-const BINS: Record<string, string> = { cursor: 'cursor-agent', antigravity: 'agy', codex: 'codex' };
+const BINS: Record<string, string> = { antigravity: 'agy', codex: 'codex' };
 
 const argv = process.argv.slice(2);
 const provider = argv[0];

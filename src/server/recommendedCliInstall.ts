@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { dirname, posix, resolve, sep, win32 } from 'node:path';
+import { GITHUB_CLI_VERSION } from '../shared/toolVersions';
 import type { InstallJob } from './cliInstall';
 import { BREW_DIRS, findOnPath, isProgram } from './executable';
 import { canInstallGithubCli, findGithubCli, githubCliBuild, installGithubCli } from './githubInstall';
@@ -22,7 +23,7 @@ import { cliFolder } from './protect';
  * - NEVER auto-installed during kit apply or Auto Team (`canAutoInstallCli` is always false).
  * - Only runs on an explicit per-CLI user click (`POST /api/tools/recommendations/cli/install`).
  * - Every install goes into its own private folder under `cliFolder()`:
- *     - `gh` → `<cliFolder>/github-cli` (reusing `githubInstall.ts` pinned v2.105.0 + SHA-256)
+ *     - `gh` → `<cliFolder>/github-cli` (reusing `githubInstall.ts` pinned `GITHUB_CLI_VERSION` + SHA-256)
  *     - `duckdb`, `pandoc`, `uv`, `metabase`, `eas`, `firebase` → `<cliFolder>/recommended/<slug>`
  * - Never writes to `/usr/local/bin`, global npm, or the user's system PATH.
  * - Portable binary archives verify exact pinned SHA-256 digests (`installPortableArchive`).
@@ -32,7 +33,7 @@ import { cliFolder } from './protect';
  *   private folder (with symlink containment checks) and NEVER touches a system-installed CLI.
  */
 
-const GH_VERSION = '2.105.0';
+const GH_VERSION = GITHUB_CLI_VERSION;
 
 const DUCKDB_VERSION = '2.0.1';
 // https://github.com/duckdb/duckdb/releases/tag/v2.0.1

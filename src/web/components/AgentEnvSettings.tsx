@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { MAX_PASS_ENV } from '../../shared/agentEnv';
-import { PROVIDER_LABEL, type Provider, type ProviderEnvView, type SettingsView } from '../../shared/types';
+import { providerLabel, type Provider, type ProviderEnvView, type SettingsView } from '../../shared/types';
 import { addPassName, removePassName } from '../agentEnv';
 import { api } from '../api';
 import { useT } from '../i18n';
@@ -26,7 +26,7 @@ export function AgentEnvSettings({
 }) {
   const t = useT();
   const e = t.agentEnv;
-  const cli = PROVIDER_LABEL[provider];
+  const cli = providerLabel(provider);
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);

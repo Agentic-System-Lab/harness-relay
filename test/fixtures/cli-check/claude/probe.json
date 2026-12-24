@@ -1,6 +1,6 @@
 {
   "provider": "claude",
-  "version": "2.1.353",
+  "version": "2.1.357",
   "shapes": {
     "probe": {
       "kinds": {

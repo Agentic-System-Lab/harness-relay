@@ -23,6 +23,18 @@ export interface PreviewTarget {
   npmRoot?: string;
 }
 
+/** Owner key in `AppPreviews` for a project board's preview (disjoint from conversation IDs). */
+export const projectPreviewOwner = (groupId: string): string => `project:${groupId}`;
+
+/**
+ * Gate for `/api/groups/:id/preview*` requests (`bend/security.bend`: `project_preview_allowed`).
+ * A project board previews only from its own project folder (`root` absent or `'cwd'`),
+ * never a chat reply (`messageId`) or an agent worktree, and only when the project has a folder.
+ */
+export function projectPreviewRequestAllowed(hasRoot: boolean, input: Pick<Partial<AppPreviewRequest>, 'root' | 'messageId'>): boolean {
+  return hasRoot && input.messageId === undefined && (input.root === undefined || input.root === 'cwd');
+}
+
 type PreviewLocation = Pick<PreviewTarget, 'root' | 'folder'> & { isPrivate: (path: string) => boolean };
 /** What a container preview starts from, in the order a folder is looked at: compose first, then a Dockerfile. */
 export const CONTAINER_ENTRIES: readonly string[] = PREVIEW_RECIPES;

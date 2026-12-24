@@ -9,7 +9,7 @@ import {
   SHARE_FILE_LINKS_MAX,
   SHARE_FILE_URL_MAX,
   SHARE_MAX_BYTES,
-  PROVIDER_LABEL,
+  providerLabel,
   LEAD_SKILL_AGENT_ID,
   type ChatMessage,
   type Provider,
@@ -20,7 +20,7 @@ import {
   type SideFollowUpThread,
 } from '../shared/types';
 import { sideFollowUpElementId } from '../shared/sideFollowUp';
-import { PROVIDER_COLOR, initials } from './util';
+import { providerColor, initials } from './util';
 import { looksSecret, shareFileHref } from '../shared/share';
 export { looksSecret } from '../shared/share';
 import { messageText } from './copy';
@@ -159,7 +159,7 @@ export function shareAgents(messages: readonly ChatMessage[]): Provider[] {
  * user's), in the page's language. Empty when it has neither.
  */
 export function shareSummary(messages: readonly ChatMessage[], words: Messages['share']['page']): string {
-  const agents = shareAgents(messages).map((p) => PROVIDER_LABEL[p]);
+  const agents = shareAgents(messages).map((p) => providerLabel(p));
   const first = messages.find((m) => m.author.kind === 'user');
   const opening = first ? clip(plainLine(messageText(first)), SHARE_OPENING_CHARS) : '';
   if (!agents.length) return opening;
@@ -460,14 +460,14 @@ export function shareSideFollowUpPanel(o: {
   return (
     `<aside id="${escapeHtml(sideFollowUpElementId(thread.id))}" class="share-side-follow-up" aria-label="${escapeHtml(displayName)} · ${escapeHtml(o.badge)}">` +
     `<a class="share-side-scrim" href="${escapeHtml(closeHref)}" aria-label="${escapeHtml(o.closeLabel)}"></a>` +
-    `<div class="share-side-drawer" style="--accent: ${PROVIDER_COLOR[thread.provider]}">` +
+    `<div class="share-side-drawer" style="--accent: ${providerColor(thread.provider)}">` +
     '<header class="side-follow-up-head">' +
     '<div class="side-follow-up-identity">' +
     `<span class="avatar side-follow-up-avatar" aria-hidden="true">${escapeHtml(initials(thread.agentName))}</span>` +
     '<div class="side-follow-up-titles">' +
     '<div class="side-follow-up-title-row">' +
     `<strong class="ellipsis">${escapeHtml(displayName)}</strong>` +
-    `<span class="provider-tag">${escapeHtml(PROVIDER_LABEL[thread.provider])}</span>` +
+    `<span class="provider-tag">${escapeHtml(providerLabel(thread.provider))}</span>` +
     '</div>' +
     `<span class="side-follow-up-privacy">${escapeHtml(o.badge)}</span>` +
     '</div>' +

@@ -1,6 +1,11 @@
 // Types shared by the server and the web client.
 
-export type Provider = 'claude' | 'codex' | 'grok' | 'cursor' | 'antigravity' | 'copilot' | 'muse' | OpenProvider;
+export type BuiltinProvider = 'claude' | 'codex' | 'grok' | 'antigravity' | 'copilot' | 'muse' | OpenProvider;
+
+/** A user-connected custom ACP-compatible harness (`acp:<slug>`). */
+export type CustomAcpProvider = `acp:${string}`;
+
+export type Provider = BuiltinProvider | CustomAcpProvider;
 
 /**
  * The open-source coding agents ("open agents"): they use the model backends set up in Settings
@@ -10,10 +15,37 @@ export type Provider = 'claude' | 'codex' | 'grok' | 'cursor' | 'antigravity' | 
 export type OpenProvider = 'opencode' | 'goose' | 'cline' | 'openhands' | 'pi';
 export const OPEN_PROVIDERS: OpenProvider[] = ['opencode', 'goose', 'cline', 'openhands', 'pi'];
 
-export const PROVIDERS: Provider[] = ['claude', 'codex', 'grok', 'cursor', 'antigravity', 'copilot', 'muse', ...OPEN_PROVIDERS];
+export const PROVIDERS: BuiltinProvider[] = ['claude', 'codex', 'grok', 'antigravity', 'copilot', 'muse', ...OPEN_PROVIDERS];
+
+/** Valid slug for a user-added custom ACP harness (lowercase ASCII letters, digits, hyphens; 2–40 chars). */
+export const CUSTOM_ACP_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+
+export const CUSTOM_ACP_LIMITS = {
+  maxHarnesses: 20,
+  maxNameLength: 60,
+  maxBinLength: 512,
+  maxArgs: 32,
+  maxArgLength: 256,
+} as const;
+
+export function isBuiltinProvider(p: string): p is BuiltinProvider {
+  return (PROVIDERS as readonly string[]).includes(p);
+}
+
+export function isCustomAcpProvider(p: string): p is CustomAcpProvider {
+  return p.startsWith('acp:') && CUSTOM_ACP_ID_RE.test(p.slice(4));
+}
+
+export function customAcpSlug(p: CustomAcpProvider): string {
+  return p.slice(4);
+}
+
+export function customAcpProvider(id: string): CustomAcpProvider {
+  return `acp:${id}`;
+}
 
 export function isOpenProvider(p: Provider): p is OpenProvider {
-  return (OPEN_PROVIDERS as Provider[]).includes(p);
+  return (OPEN_PROVIDERS as readonly string[]).includes(p);
 }
 
 /**
@@ -132,11 +164,10 @@ export const GH_SIGNED_OUT = 'gh-signed-out';
 /** The oldest GitHub CLI that shares work with: `gh gist delete --yes` came in 2.66.0. */
 export const GH_MIN_VERSION = '2.66.0';
 
-export const PROVIDER_LABEL: Record<Provider, string> = {
+export const PROVIDER_LABEL: Record<BuiltinProvider, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
   grok: 'Grok',
-  cursor: 'Cursor',
   antigravity: 'Antigravity',
   copilot: 'Copilot',
   muse: 'Muse Code',
@@ -146,6 +177,22 @@ export const PROVIDER_LABEL: Record<Provider, string> = {
   openhands: 'OpenHands',
   pi: 'Pi',
 };
+
+/** Display name for any provider: built-in CLI label, or the custom ACP harness's saved name (falling back to its slug). */
+export function providerLabel(p: Provider, custom?: readonly { id: string; name: string }[] | readonly ProviderStatus[]): string {
+  if (isBuiltinProvider(p)) return PROVIDER_LABEL[p];
+  if (isCustomAcpProvider(p)) {
+    const slug = customAcpSlug(p);
+    if (custom) {
+      for (const item of custom) {
+        if ('provider' in item && item.provider === p && item.customAcp?.name) return item.customAcp.name;
+        if ('id' in item && item.id === slug) return item.name;
+      }
+    }
+    return slug;
+  }
+  return p;
+}
 
 /** UI languages. The server localizes its messages from the `X-Relay-Lang` request header. */
 export type Lang = 'zh-TW' | 'en';
@@ -778,7 +825,7 @@ export function agentHasTool(agent: Pick<AgentConfig, 'tools'>, key: string, def
 }
 
 /** The shared memory has a part for everyone and a part for each CLI's agents. */
-export type MemoryScope = 'all' | Provider;
+export type MemoryScope = 'all' | BuiltinProvider;
 export const MEMORY_SCOPES: MemoryScope[] = ['all', ...PROVIDERS];
 
 /** MCP server names: they become part of tool names (`mcp__<name>__…`) and config keys. */
@@ -1393,14 +1440,13 @@ export type NativePart = (typeof NATIVE_PARTS)[number];
  * Claude Code lists its
  * built-in tools.
  */
-export const NATIVE_OFF_SUPPORT: Record<Provider, readonly NativePart[]> = {
+export const NATIVE_OFF_SUPPORT: Record<BuiltinProvider, readonly NativePart[]> = {
   // Claude Code: `subagents` denies its `Agent` tool (every subagent, built-in ones too).
   claude: ['skills', 'mcp', 'tools', 'instructions', 'memory', 'hooks', 'agents', 'plugins', 'subagents'],
   // Codex: `subagents` is `agents.enabled=false` with both multi-agent features off.
   codex: ['skills', 'mcp', 'instructions', 'memory', 'hooks', 'plugins', 'subagents'],
   // Grok: `subagents` is `GROK_SUBAGENTS=0`.
   grok: ['skills', 'mcp', 'memory', 'hooks', 'subagents'],
-  cursor: [],
   antigravity: [],
   copilot: ['skills', 'mcp', 'memory', 'hooks', 'plugins'],
   // Muse Code: its MCP servers and hooks are its settings', and each run has settings of its own.
@@ -1424,6 +1470,7 @@ export const NATIVE_OFF_SUPPORT: Record<Provider, readonly NativePart[]> = {
 
 /** The parts in `parts` that `provider` can leave out, once each, in NATIVE_PARTS order. */
 export function nativeOffFor(provider: Provider, parts: readonly string[]): NativePart[] {
+  if (!isBuiltinProvider(provider)) return [];
   return NATIVE_PARTS.filter((p) => NATIVE_OFF_SUPPORT[provider].includes(p) && parts.includes(p));
 }
 
@@ -1455,12 +1502,11 @@ export const NATIVE_ON_PARTS = ['workflows', 'ultracode'] as const;
 export type NativeOnPart = (typeof NATIVE_ON_PARTS)[number];
 
 /** Which of them each CLI has a switch for. A CLI without one runs as its own default (docs/architecture.md). */
-export const NATIVE_ON_SUPPORT: Record<Provider, readonly NativeOnPart[]> = {
+export const NATIVE_ON_SUPPORT: Record<BuiltinProvider, readonly NativeOnPart[]> = {
   claude: ['workflows', 'ultracode'],
   codex: [],
   // Grok: its background workflows and deep research (`GROK_WORKFLOWS`, Grok 1.0.92's docs).
   grok: ['workflows'],
-  cursor: [],
   antigravity: [],
   copilot: [],
   muse: [],
@@ -1483,6 +1529,7 @@ export function runNativeOn(provider: Provider, permission: Permission, on: read
 
 /** The parts in `parts` that `provider` can turn on, once each, in NATIVE_ON_PARTS order; `ultracode` only with `workflows`. */
 export function nativeOnFor(provider: Provider, parts: readonly string[]): NativeOnPart[] {
+  if (!isBuiltinProvider(provider)) return [];
   const on = NATIVE_ON_PARTS.filter((p) => NATIVE_ON_SUPPORT[provider].includes(p) && parts.includes(p));
   return on.includes('workflows') ? on : on.filter((p) => p !== 'ultracode');
 }
@@ -1510,11 +1557,10 @@ export type NativeItemsOff = Partial<Record<NativeItemKind, string[]>>;
  * run's own settings). Grok, Cursor
  * and Antigravity have no such setting for a single run.
  */
-export const NATIVE_ITEM_SUPPORT: Record<Provider, readonly NativeItemKind[]> = {
+export const NATIVE_ITEM_SUPPORT: Record<BuiltinProvider, readonly NativeItemKind[]> = {
   claude: ['skills', 'mcp', 'mcpTools', 'tools', 'instructions', 'agents', 'plugins'],
   codex: ['skills', 'mcp', 'mcpTools', 'hooks', 'plugins'],
   grok: [],
-  cursor: [],
   antigravity: [],
   copilot: ['skills', 'mcp'],
   // Muse Code: an MCP server of its settings by name.
@@ -1555,7 +1601,7 @@ export const MAX_NATIVE_ITEM_ID = 4096;
  */
 export function nativeItemsFor(provider: Provider, items: unknown): NativeItemsOff {
   const out: NativeItemsOff = {};
-  if (!items || typeof items !== 'object' || Array.isArray(items)) return out;
+  if (!isBuiltinProvider(provider) || !items || typeof items !== 'object' || Array.isArray(items)) return out;
   for (const kind of NATIVE_ITEM_KINDS) {
     const list = (items as Record<string, unknown>)[kind];
     if (!NATIVE_ITEM_SUPPORT[provider].includes(kind) || !Array.isArray(list)) continue;
@@ -2943,7 +2989,8 @@ export function resolveLeadNative(
   leadNative: LeadNativeConfig | undefined,
   forcedOffAll = false,
 ): LeadNativeConfig {
-  if (forcedOffAll) return { nativeOff: [...NATIVE_OFF_SUPPORT[provider]], nativeItems: {}, nativeOn: [] };
+  if (forcedOffAll)
+    return { nativeOff: isBuiltinProvider(provider) ? [...NATIVE_OFF_SUPPORT[provider]] : [], nativeItems: {}, nativeOn: [] };
   const base = leadNative ?? accountNative;
   return {
     nativeOff: runNativeOff(provider, permission, base.nativeOff),
@@ -5592,6 +5639,8 @@ export type ProjectAdjustment = { id: string; reason: string } & (
   | { kind: 'purpose'; threadId: string; title: string; previous: string; purpose: string }
   | { kind: 'reopen'; cardId: string; title: string }
   | { kind: 'message'; threadId: string; title: string; message: string }
+  | { kind: 'goal'; title: string; previous: string; goal: string }
+  | { kind: 'brief'; title: string; previous: string; brief: string }
 );
 
 export interface ProjectAdjustmentPlan {
@@ -5936,6 +5985,8 @@ export interface ProviderStatus {
    * each CLI, the status checked last (`newerStatuses()`).
    */
   checkedAt?: number;
+  /** Present when `provider` is a user-connected custom ACP harness (`acp:<slug>`). */
+  customAcp?: CustomAcpHarnessView;
 }
 
 /** One account of a CLI and its sign-in. */
@@ -6059,6 +6110,60 @@ export interface SandboxNeedView {
   blocked?: SandboxSetupBlock;
 }
 
+/** What keeps the Windows desktop app's server from running in WSL2, for the app and UI to say. */
+export type WslProblem =
+  /** No WSL of the Store's kind (`wsl --version` does not answer). */
+  | 'not-installed'
+  /** Older than `WSL_MIN_VERSION`. */
+  | 'old'
+  /** WSL2's virtual machine cannot start: virtualization is off, or this is a virtual machine without nested virtualization. */
+  | 'virtualization'
+  /** The Virtual Machine Platform feature is not turned on. */
+  | 'not-enabled'
+  /** The app's distribution runs as WSL1 (the user's default version), which has no user namespaces for the sandboxes. */
+  | 'wsl1'
+  /** Anything else: the output says what. */
+  | 'failed';
+
+/** Guided action the Windows desktop app can run to enable or switch to WSL2. */
+export type WslSetupAction = 'install' | 'update' | 'upgrade-version' | 'switch';
+
+/** Live progress of a WSL2 setup, switch or data copy run by the Windows desktop app. */
+export type WslSetupPhase = 'idle' | 'elevating' | 'preparing' | 'migrating' | 'reboot-required' | 'failed';
+
+/**
+ * Windows desktop app's WSL2 status, as the chat shows it (Settings → Advanced → Sandboxes and New
+ * chat's dialog). Present only when the Windows desktop app runs the server.
+ */
+export interface DesktopWslStatus {
+  /** Where the desktop app currently runs the server. */
+  runtime: 'wsl' | 'native';
+  /** What kept WSL2 from starting or being ready, when `runtime === 'native'`. */
+  problem?: WslProblem;
+  /** Guided action the app can run right now (absent for `virtualization` or when already in WSL2). */
+  action?: WslSetupAction;
+  /** Whether running `action` asks Windows for administrator approval (UAC). */
+  needsAdmin?: boolean;
+  /** Whether running `action` requires restarting Windows before Harness Relay automatically finishes switching to WSL2. */
+  needsReboot?: boolean;
+  /** Terminal command to run by hand if the user prefers or if automatic setup failed. */
+  command?: string;
+  /** Live state of a WSL2 setup/switch started from the app or tray menu. */
+  phase: WslSetupPhase;
+  /** Last failure detail when `phase === 'failed'`. */
+  error?: string;
+  /** Whether native Windows has existing Harness Relay data (`relay.db`) eligible to copy on first switch. */
+  hasNativeData: boolean;
+  /** Whether the `HarnessRelay` WSL2 distribution already has a `relay.db` (if true, never overwritten). */
+  hasWslData: boolean;
+  /** Number of active native Windows git worktrees (warned before copying, since worktrees are not copied). */
+  nativeWorktrees: number;
+  /** Whether Harness Relay is already queued to switch into WSL2 automatically on next start (e.g., after reboot). */
+  autoApplyPending?: boolean;
+  /** Whether copying native Windows data is queued along with the pending switch. */
+  migratePending?: boolean;
+}
+
 export interface SandboxSetupView {
   /** The server's system (`process.platform`): on Windows nothing is ever missing, as nothing Harness Relay installs helps there. */
   platform: string;
@@ -6070,6 +6175,8 @@ export interface SandboxSetupView {
   job?: CliInstallJobView;
   /** While it runs: whether it can be stopped (not once the system's package manager runs as administrator). */
   cancellable?: boolean;
+  /** Windows desktop app's WSL2 status and guided setup (present only when run by the Windows desktop app). */
+  wsl?: DesktopWslStatus;
 }
 
 /** How long one of a plan's limits runs before it starts over, when it is one of the usual spans. */
@@ -6163,7 +6270,7 @@ export interface AccountUsage {
  * another account's sign-in could replace the default one's.
  */
 export function keyOnlyAccount(p: Provider, account: string | undefined): boolean {
-  return (p === 'cursor' || p === 'antigravity' || p === 'muse') && Boolean(account);
+  return (p === 'antigravity' || p === 'muse') && Boolean(account);
 }
 
 /**
@@ -6773,6 +6880,140 @@ export interface SettingsView {
    * remove; absent: none. Chats and automations made before keep their own.
    */
   checksDefault?: CheckList;
+  /** User-connected custom ACP-compatible harnesses. */
+  customAcp?: CustomAcpHarnessView[];
+}
+
+// --- Custom ACP harnesses (src/server/customAcpProbe.ts, src/server/customAcpStore.ts) ---------
+
+/** How a custom ACP harness authenticates and picks models: its own setup, or Harness Relay's Model connections. */
+export type CustomAcpAuthMode = 'own' | 'backend';
+
+/** Severity of an automated compatibility / design check on a custom ACP harness. */
+export type CustomAcpCheckSeverity = 'blocker' | 'warning';
+
+export type CustomAcpCheckStatus = 'pass' | 'fail' | 'warn' | 'skip';
+
+export type CustomAcpCheckCategory = 'protocol' | 'lifecycle' | 'session' | 'safety' | 'design';
+
+export type CustomAcpBlockerId = 'binary-found' | 'jsonrpc-stdio' | 'acp-initialize' | 'acp-session-new' | 'acp-no-host-fs-terminal';
+
+export type CustomAcpWarningId =
+  | 'safety-sandbox'
+  | 'safety-permission-modes'
+  | 'safety-own-credentials'
+  | 'safety-host-callback-attempted'
+  | 'design-no-session-resume'
+  | 'design-no-model-selection'
+  | 'design-no-mcp-http'
+  | 'design-no-image-input'
+  | 'design-unclean-exit';
+
+export type CustomAcpCheckId = CustomAcpBlockerId | CustomAcpWarningId;
+
+/** Overall outcome of automated ACP compatibility + design/safety checks. */
+export type CustomAcpVerdict = 'pass' | 'warnings' | 'blocked';
+
+/** Admission gate decision mirrored by `bend/custom_acp.bend`. */
+export type CustomAcpAdmissionOutcome = 'admitted' | 'blocked_incompatible' | 'blocked_unverified' | 'blocked_unacknowledged_warnings';
+
+export interface CustomAcpCheck {
+  id: CustomAcpCheckId;
+  category: CustomAcpCheckCategory;
+  severity: CustomAcpCheckSeverity;
+  status: CustomAcpCheckStatus;
+  title: string;
+  /** Concrete reason for failure or design/safety warning (empty on pass). */
+  reason?: string;
+  /** Actionable modification suggestion for the harness author / user. */
+  suggestion?: string;
+  /** Raw diagnostic snippet (e.g. exit code, stderr tail, RPC error) when helpful for debugging or reporting. */
+  detail?: string;
+}
+
+export interface CustomAcpCapabilitiesSummary {
+  protocolVersion?: number;
+  agentName?: string;
+  agentVersion?: string;
+  sessionResume: boolean;
+  loadSession: boolean;
+  mcpHttp: boolean;
+  imagePrompt: boolean;
+  sandboxOk: boolean;
+  modes: { id: string; name?: string }[];
+  models: ModelOption[];
+  efforts: string[];
+  modelVia: 'set_model' | 'config_option' | 'none';
+  modelConfigId?: string;
+  effortConfigId?: string;
+  defaultModel?: string;
+  defaultEffort?: string;
+}
+
+export interface CustomAcpProbeReport {
+  verdict: CustomAcpVerdict;
+  checkedAt: number;
+  /** Observed checks in deterministic order (blockers first, then safety/design warnings). */
+  checks: CustomAcpCheck[];
+  capabilities: CustomAcpCapabilitiesSummary;
+  /** Non-secret diagnostic summary for one-click email reports. */
+  diagnostics?: {
+    platform: string;
+    exitCode?: number | null;
+    stdoutPollution?: boolean;
+    stderrTail?: string;
+  };
+}
+
+export interface CustomAcpProbeRequest {
+  name?: string;
+  bin: string;
+  args?: string[];
+  authMode?: CustomAcpAuthMode;
+}
+
+export interface CustomAcpProbeResponse {
+  /** Short-lived server-issued token bound to `(bin, args, authMode)` so save never trusts client verdicts. */
+  probeId: string;
+  report: CustomAcpProbeReport;
+}
+
+export interface CustomAcpCreateRequest {
+  id?: string;
+  name: string;
+  bin: string;
+  args: string[];
+  authMode: CustomAcpAuthMode;
+  defaultModel?: string;
+  defaultEffort?: string;
+  probeId?: string;
+  acknowledgeWarnings?: boolean;
+}
+
+export interface CustomAcpUpdateRequest {
+  name?: string;
+  bin?: string;
+  args?: string[];
+  authMode?: CustomAcpAuthMode;
+  defaultModel?: string;
+  defaultEffort?: string;
+  probeId?: string;
+  acknowledgeWarnings?: boolean;
+}
+
+export interface CustomAcpHarnessView {
+  id: string;
+  provider: CustomAcpProvider;
+  name: string;
+  bin: string;
+  args: string[];
+  authMode: CustomAcpAuthMode;
+  defaultModel?: string;
+  defaultEffort?: string;
+  probe: CustomAcpProbeReport;
+  warningsAcknowledged: boolean;
+  createdAt: number;
+  updatedAt: number;
 }
 
 /** `PUT /api/settings`: only the fields given change. */
@@ -7833,6 +8074,8 @@ export type DesktopToServer =
   | { type: 'busy' }
   /** Its updates, each time that changes, and once the server listens. */
   | { type: 'update'; update: DesktopUpdate }
+  /** Windows: its WSL2 runtime/setup status, each time that changes and once the server listens. */
+  | { type: 'wsl'; wsl: DesktopWslStatus }
   /** The folders the user chose in the dialog `pick-folder` asked for (by its id), as paths the server reads; none when cancelled. */
   | { type: 'picked-folder'; id: number; folders: string[] }
   /** Ephemeral screen capture frame from the desktop host (memory-only, capped base64 JPEG). */
@@ -7878,6 +8121,11 @@ export type ServerToDesktop =
   | { type: 'update-check'; id: number }
   /** The user asks from the chat: update to the newer release (the app asks first, as from its menu). */
   | { type: 'update-install' }
+  /**
+   * Windows: the user asks from the chat (Settings → Advanced → Sandboxes or New chat's dialog) to
+   * install/update/enable WSL2 and switch to it, optionally copying native Windows data on first switch.
+   */
+  | { type: 'wsl-setup'; migrateData: boolean }
   /**
    * The language the chat in the app's own window shows, as it opens and when the user picks another
    * there: the app's menus and dialogs follow it.

@@ -50,6 +50,7 @@ import {
   type AcpToolCall,
   type AcpTurnDeps,
 } from './acpTurn';
+import { extractContentMedia, extractMediaPathFromRawOutput } from './media';
 import type { OpenAgentDefinition, OpenCatalog, OpenHomeLayout, OpenRunContext, OpenSandboxNeeds } from './open';
 import { AgentRunError, type AgentRunner, type McpServerSpec, type RunOptions, type RunResult } from './types';
 
@@ -1142,12 +1143,28 @@ export function openhandsToolResult(
 ): Record<string, any> {
   const { rawOutput, ...rest } = u;
   const obs = rawOutput?.observation;
+  const toAcpMediaBlock = (m: { kind: 'image' | 'audio' | 'video'; data?: string; mimeType?: string; alt?: string }) => ({
+    type: 'content',
+    content: {
+      type: m.kind,
+      ...(m.data ? { data: m.data } : {}),
+      ...(m.mimeType ? { mimeType: m.mimeType } : {}),
+      ...(m.alt ? { alt: m.alt } : {}),
+    },
+  });
   if (u.status === 'completed' && obs && typeof obs === 'object') {
     let text = withoutEcho(observationText(obs), command ?? (typeof obs.command === 'string' ? obs.command : undefined));
     const code = typeof obs.exit_code === 'number' ? obs.exit_code : undefined;
     const failed = obs.is_error === true || (code !== undefined && code > 0) || obs.timeout === true;
     if (failed && code !== undefined && code > 0) text = `${text}${text ? '\n' : ''}(exit code ${code})`;
-    return { ...rest, status: failed ? 'failed' : 'completed', content: block(failed ? sandboxed(text, sandbox, isProtected) : text) };
+    const media = failed ? [] : [...extractContentMedia(obs.content), ...extractContentMedia(u.content)].map(toAcpMediaBlock);
+    const saved = !failed && !media.length ? (extractMediaPathFromRawOutput(obs) ?? extractMediaPathFromRawOutput(rawOutput)) : undefined;
+    return {
+      ...rest,
+      status: failed ? 'failed' : 'completed',
+      content: [...block(failed ? sandboxed(text, sandbox, isProtected) : text), ...media],
+      ...(saved ? { rawOutput: { path: saved.path } } : {}),
+    };
   }
   if (u.status === 'failed') {
     const raw = Array.isArray(u.content) ? u.content.map((c: any) => c?.content?.text ?? '').join('\n') : '';
@@ -1156,6 +1173,19 @@ export function openhandsToolResult(
       .replace(/^(Rejection Reason|Error Details):\n/, '')
       .trim();
     return { ...rest, content: block(sandboxed(text, sandbox, isProtected)) };
+  }
+  if (u.status === 'completed' && rawOutput !== undefined && rawOutput !== null) {
+    const rawMedia =
+      typeof rawOutput === 'object' ? extractContentMedia((rawOutput as Record<string, unknown>).content).map(toAcpMediaBlock) : [];
+    const saved = !rawMedia.length ? extractMediaPathFromRawOutput(rawOutput) : undefined;
+    if (rawMedia.length || saved) {
+      const existing = Array.isArray(rest.content) ? rest.content : rest.content ? [rest.content] : [];
+      return {
+        ...rest,
+        ...(rawMedia.length ? { content: [...existing, ...rawMedia] } : {}),
+        ...(saved ? { rawOutput: { path: saved.path } } : {}),
+      };
+    }
   }
   return rest;
 }

@@ -204,7 +204,9 @@ describe("a conversation member's own state", () => {
     const data = join(root, 'data2');
     const roots = privateRoots(home, [join(data, 'relay-sandbox'), join(data, 'run-tmp')]);
     expect(roots[0]).toBe(join(home, PRIVATE_DIR));
-    expect(new Set(roots)).toEqual(new Set(OPEN_PROVIDERS.map((p) => join(root, 'homes2', p, PRIVATE_DIR))));
+    expect(new Set(roots)).toEqual(
+      new Set([join(root, 'homes2', 'acp'), ...OPEN_PROVIDERS.map((p) => join(root, 'homes2', p, PRIVATE_DIR))]),
+    );
     for (const r of roots) expect(existsSync(r)).toBe(true);
     mkdirSync(join(data, 'run-tmp'), { recursive: true });
     expect(privateRoots(home, [join(data, 'relay-sandbox'), join(data, 'run-tmp')])).toContain(join(data, 'run-tmp'));

@@ -1395,4 +1395,241 @@ describe('adjusting an ongoing project', () => {
       spy.mockRestore();
     }
   });
+
+  it('proposes, validates, edits, and applies project goal and requirements brief adjustments consistently', async () => {
+    const { chat } = setup();
+    store.setTaskGroup('g', true, 'Ship weekly report', 1, {
+      attachments: [{ name: 'notes.txt', mimeType: 'text/plain', bytes: Buffer.from('Keep me') }],
+      brief: '## Scope\n- Weekly summary only',
+      skipAdjustmentReview: true,
+    });
+    const board = store.adjustmentBoard('g')!;
+    expect(board.brief).toBe('## Scope\n- Weekly summary only');
+
+    // Prompt mentions both goal and brief forms and includes current saved brief in project_data.
+    const prompt = adjustmentPrompt(adjustmentContext(board), 'Expand scope to include quarterly metrics');
+    expect(prompt).toContain('{"kind":"goal","goal":"...","reason":"..."}');
+    expect(prompt).toContain('{"kind":"brief","brief":"...","reason":"..."}');
+    expect(prompt).toContain('Weekly summary only');
+    const initialPrompt = adjustmentPrompt(adjustmentContext(board), '', true);
+    expect(initialPrompt).toContain('"goal"');
+    expect(initialPrompt).toContain('"brief"');
+
+    // decideAdjustments validates goal and brief against Relay's own board snapshot.
+    const decided = decideAdjustments(
+      {
+        items: [
+          { kind: 'goal', goal: 'Ship weekly report with quarterly metrics', reason: 'Align goal with expanded scope' },
+          { kind: 'brief', brief: '## Scope\n- Weekly summary\n- Quarterly metrics', reason: 'Keep spec consistent with tasks' },
+          {
+            kind: 'add',
+            title: 'Quarterly metrics',
+            purpose: 'Compile quarterly metrics',
+            message: 'Gather Q1 metrics.',
+            dependsOn: [],
+            reason: 'New workstream',
+          },
+        ],
+      },
+      board,
+    );
+    expect(decided[0]).toMatchObject({
+      kind: 'goal',
+      title: 'Launch',
+      previous: 'Ship weekly report',
+      goal: 'Ship weekly report with quarterly metrics',
+    });
+    expect(decided[1]).toMatchObject({
+      kind: 'brief',
+      title: 'Launch',
+      previous: '## Scope\n- Weekly summary only',
+      brief: '## Scope\n- Weekly summary\n- Quarterly metrics',
+    });
+
+    // Rejects unchanged, duplicate, empty, or over-limit goal/brief proposals.
+    expect(() => decideAdjustments({ items: [{ kind: 'goal', goal: 'Ship weekly report', reason: 'No change' }] }, board)).toThrow();
+    expect(() =>
+      decideAdjustments({ items: [{ kind: 'brief', brief: '## Scope\n- Weekly summary only', reason: 'No change' }] }, board),
+    ).toThrow();
+    expect(() =>
+      decideAdjustments(
+        {
+          items: [
+            { kind: 'goal', goal: 'Goal A', reason: 'First' },
+            { kind: 'goal', goal: 'Goal B', reason: 'Duplicate' },
+          ],
+        },
+        board,
+      ),
+    ).toThrow();
+    expect(() =>
+      decideAdjustments(
+        {
+          items: [
+            { kind: 'brief', brief: '## A', reason: 'First' },
+            { kind: 'brief', brief: '## B', reason: 'Duplicate' },
+          ],
+        },
+        board,
+      ),
+    ).toThrow();
+    expect(() => decideAdjustments({ items: [{ kind: 'goal', goal: '🚀'.repeat(1001), reason: 'Too long UTF-16' }] }, board)).toThrow();
+    expect(() => decideAdjustments({ items: [{ kind: 'brief', brief: 'x'.repeat(24_001), reason: 'Too long' }] }, board)).toThrow();
+
+    // Changing the saved brief invalidates adjustmentTarget across items (like changing the goal).
+    const beforeTarget = adjustmentTarget(board, decided[2]!);
+    const afterBriefChange = adjustmentTarget({ ...board, brief: '## Scope\n- Completely different' }, decided[2]!);
+    expect(afterBriefChange).not.toBe(beforeTarget);
+
+    // Run a review returning goal + brief + add + purpose, edit goal & brief inline, and propagate add rename into both.
+    const plan = await review([
+      { kind: 'goal', goal: 'Ship weekly report with Quarterly metrics', reason: 'Align goal' },
+      { kind: 'brief', brief: '## Scope\n- Weekly summary\n- Quarterly metrics', reason: 'Align spec' },
+      {
+        kind: 'add',
+        title: 'Quarterly metrics',
+        purpose: 'Compile quarterly metrics',
+        message: 'Gather Q1 metrics.',
+        dependsOn: [],
+        reason: 'New workstream',
+      },
+      { kind: 'purpose', threadId: chat.id, purpose: 'Coordinate weekly summary and Quarterly metrics', reason: 'Clarify remit' },
+    ]);
+    const [goalItem, briefItem, addItem] = plan.items!;
+    // Proposal alone never writes goal or brief.
+    expect(store.getGroup('g')!.task!.goal).toBe('Ship weekly report');
+    expect(store.projectBriefText('g')).toBe('## Scope\n- Weekly summary only');
+
+    // Inline edit goal and brief.
+    orchestrator.adjustments.edit('g', plan.version, goalItem!.id, { goal: 'Ship weekly report with Quarterly metrics and KPIs' });
+    const afterGoalEdit = store.taskBoard('g')!.adjustmentPlan!;
+    orchestrator.adjustments.edit('g', afterGoalEdit.version, briefItem!.id, {
+      brief: '## Scope\n- Weekly summary\n- Quarterly metrics\n- KPIs',
+    });
+    const afterBriefEdit = store.taskBoard('g')!.adjustmentPlan!;
+    // Renaming `add` with `renameMentions: true` updates mentions inside goal, brief, and purpose too.
+    orchestrator.adjustments.edit('g', afterBriefEdit.version, addItem!.id, {
+      title: 'Q1 KPI tracker',
+      purpose: 'Compile Q1 KPIs',
+      message: 'Gather Q1 KPIs.',
+      dependsOn: [],
+      renameMentions: true,
+    });
+    const afterRename = store.taskBoard('g')!.adjustmentPlan!;
+    expect(afterRename.items![0]).toMatchObject({ goal: 'Ship weekly report with Q1 KPI tracker and KPIs' });
+    expect(afterRename.items![1]).toMatchObject({ brief: '## Scope\n- Weekly summary\n- Q1 KPI tracker\n- KPIs' });
+    expect(afterRename.items![3]).toMatchObject({ purpose: 'Coordinate weekly summary and Q1 KPI tracker' });
+
+    // Apply all four suggestions at once.
+    const created = await orchestrator.adjustments.apply(
+      'g',
+      afterRename.version,
+      afterRename.items!.map((i) => i.id),
+    );
+    expect(created).toHaveLength(1);
+    expect(store.getGroup('g')!.task!.goal).toBe('Ship weekly report with Q1 KPI tracker and KPIs');
+    expect(store.projectBriefText('g')).toBe('## Scope\n- Weekly summary\n- Q1 KPI tracker\n- KPIs');
+    // Unrelated user goal attachment (`notes.txt`) is preserved alongside updated `project-brief.md`.
+    const attachmentNames = store
+      .taskBoard('g')!
+      .goalAttachments?.map((a) => a.name)
+      .sort();
+    expect(attachmentNames).toEqual(['notes.txt', 'project-brief.md']);
+    // Applying the approved goal adjustment must NOT trigger a recursive automatic review.
+    expect(store.goalReviewPending('g')).toBe(false);
+    expect(store.taskBoard('g')!.adjustmentPlan).toBeUndefined();
+    expect(store.taskThreads('g').find((th) => th.id === chat.id)?.purpose).toBe('Coordinate weekly summary and Q1 KPI tracker');
+    await finish(created[0]!);
+  });
+
+  it('creates project-brief.md when none existed and rejects stale brief targets on apply', async () => {
+    setup();
+    expect(store.projectBriefText('g')).toBeUndefined();
+    const plan = await review([{ kind: 'brief', brief: '## Scope\n- New requirements spec', reason: 'Document confirmed scope' }]);
+    const [briefItem] = plan.items!;
+    expect(briefItem).toMatchObject({ kind: 'brief', previous: '', brief: '## Scope\n- New requirements spec' });
+
+    // External brief update invalidates the proposed brief item.
+    store.setTaskGroup('g', true, 'Ship weekly report', 2, { brief: '## Scope\n- User wrote this first', skipAdjustmentReview: true });
+    await expect(orchestrator.adjustments.apply('g', plan.version, [briefItem!.id])).rejects.toMatchObject({
+      status: 409,
+      code: 'adjustment-target-changed',
+    });
+    expect(store.projectBriefText('g')).toBe('## Scope\n- User wrote this first');
+  });
+
+  it('flags briefTruncated when the saved brief exceeds promptBriefChars, rolls back atomically on 413 attachment overflow, and keeps retry idempotent', async () => {
+    const { chat } = setup();
+    // 1. briefTruncated flag + prompt warning when brief exceeds promptBriefChars.
+    const longBrief = 'a'.repeat(16_500);
+    store.setTaskGroup('g', true, 'Ship weekly report', 1, { brief: longBrief, skipAdjustmentReview: true });
+    const truncCtx = adjustmentContext(store.adjustmentBoard('g')!);
+    expect(truncCtx.briefTruncated).toBe(true);
+    expect([...(truncCtx.brief ?? '')].length).toBe(16_000);
+    expect(adjustmentPrompt(truncCtx, '')).toContain('briefTruncated');
+
+    // 2. Atomic rollback on 413 when applying goal + purpose + brief exceeds ATTACHMENT_LIMITS.maxTotalBytes.
+    store.setTaskGroup('g', true, 'Ship weekly report', 2, { attachments: [], brief: '', skipAdjustmentReview: true });
+    const overPlan = await review([
+      { kind: 'goal', goal: 'Should roll back', reason: 'Update goal' },
+      { kind: 'purpose', threadId: chat.id, purpose: 'Should also roll back', reason: 'Update purpose' },
+      { kind: 'brief', brief: '## Big brief\n- Pushes over total attachment limit', reason: 'Update brief' },
+    ]);
+    const listSpy = vi
+      .spyOn(
+        store as unknown as { storedFileList: (...args: unknown[]) => { name: string; mimeType: string; size: number }[] },
+        'storedFileList',
+      )
+      .mockReturnValueOnce([{ name: 'existing.bin', mimeType: 'application/octet-stream', size: 200 * 1024 * 1024 + 1 }]);
+    try {
+      await expect(
+        orchestrator.adjustments.apply(
+          'g',
+          overPlan.version,
+          overPlan.items!.map((i) => i.id),
+        ),
+      ).rejects.toMatchObject({ status: 413 });
+    } finally {
+      listSpy.mockRestore();
+    }
+    expect(store.getGroup('g')!.task!.goal).toBe('Ship weekly report');
+    expect(store.taskThreads('g').find((th) => th.id === chat.id)?.purpose).toBe('Review compatibility');
+    expect(store.projectBriefText('g')).toBeUndefined();
+    expect(store.taskBoard('g')!.adjustmentPlan?.state).toBe('proposed');
+
+    // 3. Retry after opening failure does not re-apply goal/brief and preserves later user goal edits (`review_goal = 1`).
+    store.setTaskGroup('g', true, 'Ship weekly report', 3, { attachments: [], brief: '## Initial', skipAdjustmentReview: true });
+    const mixedPlan = await review([
+      { kind: 'goal', goal: 'Approved goal v2', reason: 'Align goal' },
+      { kind: 'brief', brief: '## Approved brief v2', reason: 'Align brief' },
+      { kind: 'add', title: 'Retryable task', purpose: 'Handle retry', message: 'Run retryable task.', dependsOn: [], reason: 'Add task' },
+    ]);
+    const selectedIds = mixedPlan.items!.map((i) => i.id);
+    const sendSpy = vi.spyOn(orchestrator, 'send').mockRejectedValueOnce(new Error('temporary opening failure'));
+    try {
+      await expect(orchestrator.adjustments.apply('g', mixedPlan.version, selectedIds)).rejects.toThrow('temporary opening failure');
+    } finally {
+      sendSpy.mockRestore();
+    }
+    // Goal and brief were committed once on reserve, and review_goal stayed 0.
+    expect(store.getGroup('g')!.task!.goal).toBe('Approved goal v2');
+    expect(store.projectBriefText('g')).toBe('## Approved brief v2');
+    expect(store.goalReviewPending('g')).toBe(false);
+
+    // User manually edits goal & brief before retrying the failed opening.
+    store.setTaskGroup('g', true, 'User edited goal v3', 4, { brief: '## User edited brief v3' });
+    expect(store.goalReviewPending('g')).toBe(true);
+
+    // Retry only delivers the outstanding opening; it must NOT overwrite v3 with v2, and triggers changedGoal after finishing.
+    const drafterBefore = calls.filter((c) => c.name === 'drafter').length;
+    fake.draftReply = '{"items":[]}';
+    const retriedIds = await orchestrator.adjustments.apply('g', mixedPlan.version, selectedIds);
+    expect(retriedIds).toHaveLength(1);
+    expect(store.getGroup('g')!.task!.goal).toBe('User edited goal v3');
+    expect(store.projectBriefText('g')).toBe('## User edited brief v3');
+    await orchestrator.adjustments.settled();
+    expect(calls.filter((c) => c.name === 'drafter').length).toBe(drafterBefore + 1);
+    expect(store.goalReviewPending('g')).toBe(false);
+    await finish(retriedIds[0]!);
+  });
 });

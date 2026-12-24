@@ -110,6 +110,7 @@ import {
   normalizePlannedMemberPermission,
   projectOpeningUnattended,
   resolveRunEffort,
+  PROVIDERS,
   SCHEDULE_LIMITS,
 } from '../shared/types';
 import type { SkillInvocation, SkillMenu, SkillMenuGroup, SkillRequest, SkillUse } from '../shared/types';
@@ -168,12 +169,14 @@ import {
   STEER_PROVIDERS,
   currentPlan,
   cwdsOf,
+  isCustomAcpProvider,
   isEndpointCli,
   isOpenProvider,
   parseBackendModel,
   pendingPlan,
   permissionAbove,
   planSavable,
+  providerLabel,
 } from '../shared/types';
 import {
   addressedFollowUp,
@@ -192,7 +195,7 @@ import {
   sideFollowUpSettings,
   sideFollowUpTarget,
 } from '../shared/sideFollowUp';
-import { AgentRunError, providerPromptLimit, runners, type AgentEvent, type RunResult } from './agents';
+import { AgentRunError, providerPromptLimit, runnerFor, runners, type AgentEvent, type RunResult } from './agents';
 import { promptByteLength, promptContentByteLength } from './promptFit';
 import { appProblems } from './previewTarget';
 import { withSubModelTokens, type SubModelTokens } from './runCode';
@@ -293,8 +296,8 @@ import {
   planFollowsTeam,
   leadReply,
   skillsForPlan,
-  PLAN_SCHEMA,
-  REVISION_SCHEMA,
+  planSchema,
+  revisionSchema,
   teamSettings,
   type PlanConversation,
   type PlanProject,
@@ -311,6 +314,7 @@ import {
   imageInputs,
   removeAttachments,
   removeSideAttachments,
+  removeSideGeneratedMedia,
   saveAttachments,
   sideAttachmentsDir,
   sideAttachmentsRoot,
@@ -320,6 +324,15 @@ import {
   type AttachmentPart,
   type AttachmentUpload,
 } from './attachments';
+import {
+  GENERATED_MEDIA_FILE_RE,
+  allowedGeneratedMediaRoots,
+  finalizeGeneratedMedia,
+  finalizeGeneratedMediaText,
+  persistGeneratedMedia,
+  type SavedGeneratedMedia,
+} from './generatedMedia';
+import { mediaRoots, sideFollowUpMediaRoots } from './media';
 import {
   buildBriefing,
   buildSideFollowUpBriefing,
@@ -2272,7 +2285,10 @@ export class Orchestrator {
         // What each open agent kept for its members, its lead agent and its group sorter.
         const members = new Set([...conv.agents.map((a) => a.id), ...Object.keys(conv.agentState)]);
         removeConversationState(
-          OPEN_PROVIDERS.flatMap((p) => this.settings.openAgentHomes(p)),
+          [
+            ...OPEN_PROVIDERS.flatMap((p) => this.settings.openAgentHomes(p)),
+            ...this.settings.customAcp.list().flatMap((h) => this.settings.openAgentHomes(h.provider)),
+          ],
           convId,
           [...members],
           (conv.sideFollowUps ?? []).map((th) => th.id),
@@ -4247,7 +4263,9 @@ export class Orchestrator {
       let reply = '';
       const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
       const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
-      const result = await runners[lead.provider].run({
+      const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
+      if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
+      const result = await leadRunner.run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
@@ -7339,7 +7357,7 @@ export class Orchestrator {
     const lead = this.settings.lead;
     return {
       id: randomUUID(),
-      name: PROVIDER_LABEL[lead.provider].split(' ')[0]!,
+      name: providerLabel(lead.provider, this.settings.customAcp.list()).split(' ')[0]!,
       provider: lead.provider,
       role: t().leadAloneRole,
       ...(lead.model ? { model: lead.model } : {}),
@@ -7359,7 +7377,7 @@ export class Orchestrator {
     }
     return {
       id: randomUUID(),
-      name: PROVIDER_LABEL[lead.provider].split(' ')[0]!,
+      name: providerLabel(lead.provider, this.settings.customAcp.list()).split(' ')[0]!,
       provider: lead.provider,
       role: t().leadAloneRole,
       ...(lead.model ? { model: lead.model } : {}),
@@ -7482,7 +7500,7 @@ export class Orchestrator {
         const member = this.newMemberOn(ctx, p);
         const group = await this.memberSkills(settings, member, p === lead);
         const { agentId: _none, ...rest } = group;
-        return { ...rest, name: PROVIDER_LABEL[p] };
+        return { ...rest, name: providerLabel(p, this.settings.customAcp.list()) };
       }),
     );
     return { groups };
@@ -7613,7 +7631,7 @@ export class Orchestrator {
     this.hub.emit(conv.id, { type: 'message', message: asked });
     const unused = next.filter((u, i) => u.unused && !before[i]?.unused);
     if (unused.length) {
-      const clis = [...new Set(unused.map((u) => PROVIDER_LABEL[u.provider]))].join(', ');
+      const clis = [...new Set(unused.map((u) => providerLabel(u.provider, this.settings.customAcp.list())))].join(', ');
       this.systemNote(conv, t().skillsUnused(unused.map((u) => `/${u.name}`).join(', '), clis));
     }
   }
@@ -7678,7 +7696,7 @@ export class Orchestrator {
     const account = own ? lead.account : ctx.accounts?.[p]?.[0] || undefined;
     return {
       id: randomUUID(),
-      name: PROVIDER_LABEL[p].split(' ')[0]!,
+      name: providerLabel(p, this.settings.customAcp.list()).split(' ')[0]!,
       provider: p,
       role: t().skillAloneRole,
       ...(own && lead.model ? { model: lead.model } : {}),
@@ -9561,14 +9579,16 @@ export class Orchestrator {
     let failed: AgentConfig[] = [];
     const verify = async (a: AgentConfig): Promise<boolean> => {
       const id = randomUUID();
-      const label = `${PROVIDER_LABEL[a.provider]} · ${assignmentModel(ctx, a) || t().planModelDefault}`;
+      const label = `${providerLabel(a.provider, this.settings.customAcp.list())} · ${assignmentModel(ctx, a) || t().planModelDefault}`;
       this.activity(conv.id, msg, { type: 'tool_start', id, name: t().planCheckModel, detail: label });
       const entry: PlanUsage = { kind: 'modelCheck', provider: a.provider, model: assignmentModel(ctx, a) };
       usage.push(entry);
       let ok = false;
       try {
+        const runner = runnerFor(a.provider, this.settings.customAcp);
+        if (!runner) throw new AgentRunError(t().unknownProvider(a.provider));
         const account = this.settings.resolveAccount(a.provider, a.account);
-        const result = await checkModel(runners[a.provider], {
+        const result = await checkModel(runner, {
           bin: this.settings.bin(a.provider),
           env: this.settings.env(a.provider, account),
           backends: this.settings.backendsFor(a.provider),
@@ -9621,7 +9641,11 @@ export class Orchestrator {
       }
     }
     throw new PlanUnavailableError(
-      t().planModelChecksFailed(failed.map((a) => `@${a.name} (${assignmentModel(ctx, a) ?? PROVIDER_LABEL[a.provider]})`).join(', ')),
+      t().planModelChecksFailed(
+        failed
+          .map((a) => `@${a.name} (${assignmentModel(ctx, a) ?? providerLabel(a.provider, this.settings.customAcp.list())})`)
+          .join(', '),
+      ),
     );
   }
 
@@ -9702,7 +9726,9 @@ export class Orchestrator {
       const budgets = this.budgetStatusesFor(conv);
       const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
       const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
-      const leadRun = runners[lead.provider].run({
+      const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
+      if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
+      const leadRun = leadRunner.run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
@@ -9717,7 +9743,7 @@ export class Orchestrator {
           ...(budgets.length ? { budgets } : {}),
         }),
         systemPrompt: PLANNER_BRIEFING,
-        outputSchema: PLAN_SCHEMA,
+        outputSchema: planSchema(ctx.available),
         cwd: conv.settings.cwd,
         permission: 'read-only',
         timeoutMs: liveLimits.turnTimeoutMinutes * 60_000,
@@ -9906,7 +9932,9 @@ export class Orchestrator {
           let reply = '';
           const reviewModel = await this.modelFor(lead.provider, lead.model, lead.account);
           const reviewEffort = await this.effortFor(lead.provider, reviewModel, lead.effort, lead.account);
-          const result = await runners[lead.provider].run({
+          const reviewRunner = runnerFor(lead.provider, this.settings.customAcp);
+          if (!reviewRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
+          const result = await reviewRunner.run({
             bin: this.settings.bin(lead.provider),
             env: this.settings.env(lead.provider, lead.account),
             backends: this.settings.backendsFor(lead.provider),
@@ -10207,7 +10235,7 @@ export class Orchestrator {
     const memberPerm = permission ?? effectiveMemberPermission(conv.settings.permission, agent.permission);
     if (!list?.length || memberPerm === 'read-only' || this.checkCommandDeps.platform === 'win32') return undefined;
     if (!HOOK_PROVIDERS.includes(agent.provider)) {
-      notice(t().hooksUnsupported(PROVIDER_LABEL[agent.provider]));
+      notice(t().hooksUnsupported(providerLabel(agent.provider, this.settings.customAcp.list())));
       return undefined;
     }
     const place = { ...this.commandPlace(conv, signal, memberPerm), cwds };
@@ -11929,7 +11957,9 @@ export class Orchestrator {
       const budgets = this.budgetStatusesFor(conv);
       const leadModel = await this.modelFor(lead.provider, lead.model, lead.account);
       const leadEffort = await this.effortFor(lead.provider, leadModel, lead.effort, lead.account);
-      result = await runners[lead.provider].run({
+      const leadRunner = runnerFor(lead.provider, this.settings.customAcp);
+      if (!leadRunner) throw new AgentRunError(t().unknownProvider(lead.provider));
+      result = await leadRunner.run({
         bin: this.settings.bin(lead.provider),
         env: this.settings.env(lead.provider, lead.account),
         backends: this.settings.backendsFor(lead.provider),
@@ -11948,7 +11978,7 @@ export class Orchestrator {
           ...(budgets.length ? { budgets } : {}),
         }),
         systemPrompt: REVISER_BRIEFING,
-        outputSchema: REVISION_SCHEMA,
+        outputSchema: revisionSchema(ctx.available),
         cwd: conv.settings.cwd,
         stateKey: stateKeys.revise(conv.id),
         permission: 'read-only',
@@ -13403,6 +13433,24 @@ export class Orchestrator {
     if (run.cutOff?.delete(agent.id)) info.cutOff = true;
     // A turn of its put off until its plan's usage limit resets is moot now that it takes one (`makeUpTurn()`).
     this.dropLimitRetry(conv, agent.id);
+    const agentRunner = runnerFor(agent.provider, this.settings.customAcp);
+    if (!agentRunner) {
+      const msg: ChatMessage = {
+        id: randomUUID(),
+        author: { kind: 'agent', agentId: agent.id },
+        agentName: agent.name,
+        provider: agent.provider,
+        parts: [],
+        createdAt: this.clock(),
+        status: 'error',
+        error: t().unknownProvider(agent.provider),
+      };
+      conv.messages.push(msg);
+      this.store.saveMessage(conv.id, msg, true);
+      this.hub.emit(conv.id, { type: 'message', message: msg });
+      this.emitStatus(conv.id);
+      return msg;
+    }
     const state: AgentSessionState = (conv.agentState[agent.id] ??= { seen: [] });
     const lastProvider = state.provider;
     // The account it runs as: one that was removed is the default account. A session is kept in its
@@ -13455,7 +13503,8 @@ export class Orchestrator {
       relayFolderRefusal({ ...conv.settings, permission: 'edit' }, agentFolderOptions(this.settings)) === undefined;
     const permission = effectiveTurnPermission(basePermission, unattendedRun, editAllowed, Boolean(run.forcedReadOnly));
     const memberApprovals = effectiveMemberApprovals(permission, conv.settings.approvals, undefined);
-    const home = isOpenProvider(agent.provider) ? this.settings.openAgentHome(agent.provider) : undefined;
+    const isolatedState = isOpenProvider(agent.provider) || isCustomAcpProvider(agent.provider);
+    const home = isolatedState ? this.settings.openAgentHome(agent.provider) : undefined;
     // Saved before the record per CLI: the latest run's permission, when it was on this CLI.
     const lastRun = state.byCli
       ? state.byCli[agent.provider]
@@ -13469,7 +13518,7 @@ export class Orchestrator {
       state.sessionId = undefined;
       state.seen = [];
     }
-    const mustEmpty = isOpenProvider(agent.provider) && (raised || lastRun?.mustEmpty === true);
+    const mustEmpty = isolatedState && (raised || lastRun?.mustEmpty === true);
     const ran = { permission, ...(home ? { home } : {}) };
     state.permission = permission;
     state.byCli = { ...state.byCli, [agent.provider]: { ...ran, ...(mustEmpty ? { mustEmpty: true } : {}) } };
@@ -13482,7 +13531,9 @@ export class Orchestrator {
         state.byCli[agent.provider] = ran;
         this.store.saveAgentState(conv.id, agent.id, state);
       } catch (err) {
-        notEmptied = new AgentRunError(t().openStateNotEmptied(PROVIDER_LABEL[agent.provider], (err as Error).message));
+        notEmptied = new AgentRunError(
+          t().openStateNotEmptied(providerLabel(agent.provider, this.settings.customAcp.list()), (err as Error).message),
+        );
       }
     }
     /** The run is told its state is fresh on the first attempt only (a fresh retry runs at the same permission). */
@@ -13744,6 +13795,13 @@ export class Orchestrator {
     };
     /** The attempt's inactivity watchdog (`TurnHeartbeat`): every event of the CLI's counts, a tool call holds it. */
     let activeHeartbeat: TurnHeartbeat | undefined;
+    /** Generated media (images, audio, video) persisted during this turn (reset on fresh retry), reconciled into `msg.parts` when the turn settles. */
+    const generatedMedia: SavedGeneratedMedia[] = [];
+    /** Active attempt's working directories and environment, for validating file-backed generated media (`savedPath`). */
+    let activeMediaContext: { cwd: string; addDirs?: readonly string[]; env?: NodeJS.ProcessEnv } = {
+      cwd: conv.settings.cwd,
+      addDirs: conv.settings.extraCwds,
+    };
     const takeEvent = (e: AgentEvent) => {
       activeHeartbeat?.beat(e.type === 'tool_start' ? { start: e.id } : e.type === 'tool_end' ? { end: e.id } : undefined);
       switch (e.type) {
@@ -13790,6 +13848,26 @@ export class Orchestrator {
         case 'tool_end':
           this.activity(conv.id, msg, e);
           return;
+        case 'media': {
+          const saved = persistGeneratedMedia(e, {
+            dir: attachmentsDir(conv.id),
+            allowedPathRoots: allowedGeneratedMediaRoots({
+              provider: agent.provider,
+              cwd: activeMediaContext.cwd,
+              addDirs: activeMediaContext.addDirs,
+              env: activeMediaContext.env,
+              sessionId: state.sessionId,
+            }),
+            alreadySavedCount: generatedMedia.length,
+          });
+          if (!saved) return;
+          // Always defer Markdown embedding to `finalizeGeneratedMedia()` (run after `[ASK_USER]`,
+          // `<steps>`, `<progress>`, and handoff markers are parsed in both normal and aborted paths)
+          // so trailing inline media (e.g. Pi `message_end`, streamed Claude `assistant`, or ACP chunks)
+          // never hides reply markers or duplicates an embed the agent writes itself.
+          generatedMedia.push(saved);
+          return;
+        }
       }
       saveReply();
     };
@@ -14010,6 +14088,14 @@ export class Orchestrator {
         state.sessionId = undefined;
         state.seen = [];
         msg.parts = [...recoveryNotes];
+        for (const item of generatedMedia) {
+          try {
+            rmSync(join(attachmentsDir(conv.id), item.filename), { force: true });
+          } catch {
+            /* best effort */
+          }
+        }
+        generatedMedia.length = 0;
         textOpen = false;
         this.hub.emit(conv.id, { type: 'message', message: msg });
       }
@@ -14380,13 +14466,15 @@ export class Orchestrator {
         if (compactedEvent) this.store.durable.appendEvent(conv.id, run.durableRunId, 'history_compacted', compactedEvent);
         const heartbeat = activeHeartbeat;
         const effort = await this.effortFor(agent.provider, model, effortChoice, account);
+        const attemptEnv = this.settings.env(agent.provider, account);
+        activeMediaContext = { cwd, addDirs, env: attemptEnv };
         // Any output of the CLI's process (and of what it starts) is a sign of life for the watchdog, events or not.
         const result = await withOutputActivity(
           () => heartbeat.alive(),
           () =>
-            runners[agent.provider].run({
+            agentRunner.run({
               bin: this.settings.bin(agent.provider),
-              env: this.settings.env(agent.provider, account),
+              env: attemptEnv,
               backends: this.settings.backendsFor(agent.provider),
               nativeOff,
               nativeItems,
@@ -14921,6 +15009,12 @@ export class Orchestrator {
       owed = { wake: false, undone: [], from: msg.parts.length };
       if (this.fillGaps(conv, msg, agent, gaps)) asks = true;
       if (asks) msg.asked = true;
+      finalizeGeneratedMedia(msg, generatedMedia, [
+        ...new Set([
+          ...(activeMediaContext ? [activeMediaContext.cwd, ...(activeMediaContext.addDirs ?? [])] : []),
+          ...mediaRoots(conv, msg, (id) => this.store.get(id)),
+        ]),
+      ]);
       const text = textOf(msg);
       // A reply that only reported on the goal, only asked to send something, only gave steps or only wrote to its
       // task group said something.
@@ -15002,6 +15096,12 @@ export class Orchestrator {
         if (text.trim()) part.text = text;
         else msg.parts.splice(i, 1);
       }
+      finalizeGeneratedMedia(msg, generatedMedia, [
+        ...new Set([
+          ...(activeMediaContext ? [activeMediaContext.cwd, ...(activeMediaContext.addDirs ?? [])] : []),
+          ...mediaRoots(conv, msg, (id) => this.store.get(id)),
+        ]),
+      ]);
       for (const p of msg.parts) if (p.type === 'tool' && p.status === 'running') p.status = 'error';
     } finally {
       // Never left sending, however the turn ended: what it held goes out (`doneSending()`).
@@ -15606,6 +15706,19 @@ export class Orchestrator {
     const keptIds = new Set(keptFiles.map((f) => f.id));
     const dropFiles = dropped.flatMap((m) => (m.attachments ?? []).filter((f) => !keptIds.has(f.id)));
     if (dropFiles.length) removeSideAttachments(conv.id, thread.id, dropFiles);
+    const keptGenerated = new Set<string>();
+    for (const m of thread.messages) {
+      if (m.role !== 'agent' || !m.text) continue;
+      for (const hit of m.text.matchAll(new RegExp(GENERATED_MEDIA_FILE_RE.source, 'g'))) keptGenerated.add(hit[0]);
+    }
+    const dropGenerated = new Set<string>();
+    for (const m of dropped) {
+      if (m.role !== 'agent' || !m.text) continue;
+      for (const hit of m.text.matchAll(new RegExp(GENERATED_MEDIA_FILE_RE.source, 'g'))) {
+        if (!keptGenerated.has(hit[0])) dropGenerated.add(hit[0]);
+      }
+    }
+    if (dropGenerated.size) removeSideGeneratedMedia(conv.id, thread.id, dropGenerated);
 
     this.hub.emit(conv.id, { type: 'side_follow_up_thread', thread: { ...thread, messages: [...thread.messages] } });
     if (this.budgetStatusesFor(conv).length) this.emitConversation(conv);
@@ -15668,6 +15781,16 @@ export class Orchestrator {
   }): Promise<void> {
     const started = this.clock();
     const threadAlive = () => !this.deleting.has(conv.id) && Boolean(conv.sideFollowUps?.some((th) => th.id === thread.id));
+    const sideRunner = runnerFor(agent.provider, this.settings.customAcp);
+    if (!sideRunner) {
+      agentMsg.status = 'error';
+      agentMsg.error = t().unknownProvider(agent.provider);
+      agentMsg.meta = { durationMs: this.clock() - started };
+      thread.updatedAt = this.clock();
+      this.store.saveSideFollowUpMessage(conv.id, agentMsg, agentSeq);
+      this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
+      return;
+    }
     const { permission } = sideFollowUpSettings(conv.settings.permission, agent.permission);
     const account = agent.account ?? '';
     const model = await this.modelFor(agent.provider, agent.model, account);
@@ -15685,14 +15808,43 @@ export class Orchestrator {
     const prevSessionId = this.store.getSideFollowUpSession(conv.id, thread.id);
     const systemPrompt = buildSideFollowUpBriefing(agent);
     const denial = process.platform === 'win32' ? undefined : await this.projectDenials(conv, isOpenProvider(agent.provider));
-    const protectedPaths = [...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)(), ...(denial?.paths ?? [])];
+    const siblingSideDirs: string[] = [];
+    if (process.platform !== 'win32') {
+      const sideRoot = sideAttachmentsRoot(conv.id);
+      try {
+        for (const entry of readdirSync(sideRoot)) {
+          if (entry === thread.id) continue;
+          siblingSideDirs.push(join(sideRoot, entry));
+        }
+      } catch {
+        /* no side attachments root on disk yet */
+      }
+    }
+    const protectedPaths = [
+      ...(isOpenProvider(agent.provider) ? protectedReads : agentProtectedReads)(),
+      ...(denial?.paths ?? []),
+      ...siblingSideDirs,
+    ];
     const heartbeatMin = this.settings.limits().turnHeartbeatMinutes;
     const timeoutMs = this.settings.limits().turnTimeoutMinutes * 60_000;
     const stateKey = stateKeys.sideFollowUp(conv.id, thread.id);
+    const sideDir = sideAttachmentsDir(conv.id, thread.id);
+    const generatedMedia: SavedGeneratedMedia[] = [];
+    const cleanupGeneratedMedia = () => {
+      if (!generatedMedia.length) return;
+      removeSideGeneratedMedia(
+        conv.id,
+        thread.id,
+        generatedMedia.map((item) => item.filename),
+      );
+      generatedMedia.length = 0;
+    };
 
     const invoke = async (sessionId: string | undefined): Promise<RunResult> => {
       const heartbeat = new TurnHeartbeat({ heartbeatMs: heartbeatMin * 60_000, now: this.clock });
       const attemptSignal = AbortSignal.any([abort.signal, heartbeat.signal]);
+      const attemptEnv = this.settings.env(agent.provider, account);
+      let activeSessionId = sessionId;
       const prompt = buildSideFollowUpPrompt({
         conv,
         reply,
@@ -15708,19 +15860,33 @@ export class Orchestrator {
         heartbeat.alive();
         if (!threadAlive()) return;
         if (e.type === 'session' && e.sessionId) {
+          activeSessionId = e.sessionId;
           this.store.saveSideFollowUpSession(conv.id, thread.id, e.sessionId);
         } else if (e.type === 'text' && e.text) {
           agentMsg.text += e.text;
           this.hub.emit(conv.id, { type: 'side_follow_up_delta', threadId: thread.id, messageId: agentMsg.id, text: e.text });
+        } else if (e.type === 'media') {
+          const saved = persistGeneratedMedia(e, {
+            dir: sideDir,
+            allowedPathRoots: allowedGeneratedMediaRoots({
+              provider: agent.provider,
+              cwd: conv.settings.cwd,
+              addDirs: conv.settings.extraCwds,
+              env: attemptEnv,
+              sessionId: activeSessionId,
+            }),
+            alreadySavedCount: generatedMedia.length,
+          });
+          if (saved) generatedMedia.push(saved);
         }
       };
       try {
         return await withOutputActivity(
           () => heartbeat.alive(),
           () =>
-            runners[agent.provider].run({
+            sideRunner.run({
               bin: this.settings.bin(agent.provider),
-              env: this.settings.env(agent.provider, account),
+              env: attemptEnv,
               backends: this.settings.backendsFor(agent.provider),
               nativeOff,
               nativeItems,
@@ -15739,7 +15905,7 @@ export class Orchestrator {
               signal: attemptSignal,
               onEvent,
               ...(userImages.length ? { images: userImages } : {}),
-              ...(hasSideAttachments ? { attachmentsDir: sideAttachmentsDir(conv.id, thread.id) } : {}),
+              ...(hasSideAttachments ? { attachmentsDir: sideDir } : {}),
               protectedPaths,
             }),
         );
@@ -15754,15 +15920,20 @@ export class Orchestrator {
         result = await invoke(prevSessionId);
       } catch (err) {
         // Stale side-thread session: retry once fresh with full side-thread history if nothing streamed yet.
-        if (prevSessionId && !abort.signal.aborted && !agentMsg.text && threadAlive()) {
+        if (prevSessionId && !abort.signal.aborted && !agentMsg.text && !generatedMedia.length && threadAlive()) {
+          cleanupGeneratedMedia();
           this.store.saveSideFollowUpSession(conv.id, thread.id, undefined);
           result = await invoke(undefined);
         } else {
           throw err;
         }
       }
-      if (!threadAlive()) return;
+      if (!threadAlive()) {
+        cleanupGeneratedMedia();
+        return;
+      }
       if (result.sessionId) this.store.saveSideFollowUpSession(conv.id, thread.id, result.sessionId);
+      agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
       agentMsg.status = 'done';
       agentMsg.meta = {
         durationMs: this.clock() - started,
@@ -15775,7 +15946,11 @@ export class Orchestrator {
       this.hub.emit(conv.id, { type: 'side_follow_up_message', threadId: thread.id, message: { ...agentMsg } });
       if (this.budgetStatusesFor(conv).length) this.emitConversation(conv);
     } catch (err) {
-      if (!threadAlive()) return;
+      if (!threadAlive()) {
+        cleanupGeneratedMedia();
+        return;
+      }
+      agentMsg.text = finalizeGeneratedMediaText(agentMsg.text, generatedMedia, sideFollowUpMediaRoots(conv, thread));
       if (abort.signal.aborted) {
         agentMsg.status = 'aborted';
       } else {

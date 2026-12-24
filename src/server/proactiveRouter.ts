@@ -14,9 +14,9 @@ import { existsSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
 import { proactiveDelegatePermission } from '../shared/proactive';
 import {
-  PROVIDER_LABEL,
   accountUsable,
   isOpenProvider,
+  providerLabel,
   type AccountUsage,
   type AgentConfig,
   type ProactiveIntent,
@@ -149,7 +149,7 @@ export class ProactiveRouter {
         permission,
         ...(top?.matchedTools.length ? { matchedTools: top.matchedTools } : {}),
         reason: top
-          ? `Auto-team (${PROVIDER_LABEL[top.provider]} available, quota ${Math.round(top.quotaPct)}%)`
+          ? `Auto-team (${providerLabel(top.provider, statuses)} available, quota ${Math.round(top.quotaPct)}%)`
           : 'Auto-team planned from available signed-in CLIs',
       };
     }
@@ -162,7 +162,7 @@ export class ProactiveRouter {
         ...(cwd ? { cwd } : {}),
         permission,
         ...(top.matchedTools.length ? { matchedTools: top.matchedTools } : {}),
-        reason: top.reasonParts.join(' · ') || `${PROVIDER_LABEL[top.provider]} ready`,
+        reason: top.reasonParts.join(' · ') || `${providerLabel(top.provider, statuses)} ready`,
       };
     }
 

@@ -27,6 +27,21 @@ export function filePreviewTarget(path: string): AppPreviewRequest | undefined {
   return { mode: container ? 'container' : entry === 'package.json' ? 'build' : 'static', folder, entry };
 }
 
+/** Whether `AppPreview` accepts `relay-preview-select` postMessages (`bend/security.bend`: `preview_accepts_select_message`). */
+export function previewAcceptsSelectMessage(hasChat: boolean, annotating: boolean): boolean {
+  return hasChat && annotating;
+}
+
+/** Whether `AppPreview` renders the `.app-preview-problems` footer (`bend/security.bend`: `preview_shows_problems_bar`). */
+export function previewShowsProblemsBar(hasChat: boolean, hasProblems: boolean, hasIssues: boolean): boolean {
+  return hasProblems || (hasChat && hasIssues);
+}
+
+/** Whether `AppPreview` offers the Edit tab (`bend/security.bend`: `preview_shows_edit_tab`): never on a read-only project board. */
+export function previewShowsEditTab(hasChat: boolean, hasFolder: boolean): boolean {
+  return hasChat && hasFolder;
+}
+
 /** Complete SSE messages' data in what was read so far, and what is left for the next read. */
 export function sseMessages(buffer: string): { messages: string[]; rest: string } {
   const parts = buffer.replace(/\r\n/g, '\n').split('\n\n');

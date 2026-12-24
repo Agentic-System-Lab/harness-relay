@@ -61,6 +61,7 @@
   --cline: #2e7d32;
   --openhands: #0891b2;
   --pi: #64748b;
+  --acp: #0284c7;
 
   /* The dark panels around the use-case recordings. */
   --band: #111113;
@@ -423,6 +424,10 @@ p {
 
 .t-pi {
   --agent: var(--pi);
+}
+
+.t-acp {
+  --agent: var(--acp);
 }
 
 /* The app's avatar: a coloured disc with the member's initial. */

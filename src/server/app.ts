@@ -12,18 +12,36 @@ import { streamSSE } from 'hono/streaming';
 import { AUTH_KEY_HEADER, RELAY_FOLDER, SIGNED_OUT, browserLabel, mobileBrowserLabel } from '../shared/auth';
 import { CODE_TTL_MS, SESSION_COOKIE, SESSION_MAX_AGE_S, type AuthStore } from './auth';
 import { AppPreviews, isPreviewHost } from './appPreviews';
-import { appProblems, changedPreviewTarget, detectPreviewTarget, previewAddress, previewParent, previewTarget } from './previewTarget';
+import {
+  appProblems,
+  changedPreviewTarget,
+  detectPreviewTarget,
+  previewAddress,
+  previewParent,
+  previewTarget,
+  projectPreviewOwner,
+  projectPreviewRequestAllowed,
+} from './previewTarget';
 import { AppPublisher } from './publish';
 import type { AppPreviewRequest, CommandProposal, PreviewTerminalEvent, PublishRequest, SkillRequest } from '../shared/types';
+import { canAdmitCustomAcp, customAcpFingerprint } from '../shared/customAcp';
 import {
+  CUSTOM_ACP_LIMITS,
   HANDOFF_LIMITS,
   LEAD_SKILL_AGENT_ID,
   SKILL_MENU_LIMITS,
   STOP_HELD,
   applyConvPermissionToAgents,
+  customAcpSlug,
+  isBuiltinProvider,
+  isCustomAcpProvider,
   nativeItemsFor,
   nativeOffFor,
+  providerLabel,
+  type BuiltinProvider,
+  type CustomAcpProbeReport,
 } from '../shared/types';
+import { probeCustomAcpHarness } from './customAcpProbe';
 import { commandFiles, dropPin, takePin } from './fixedCommands';
 import { RECOMMENDED_SCRIPT_CONTENTS, materializeRecommendedScript } from './recommendedScripts';
 import { createRecommendedCliManager, isManagedCliSlug, type RecommendedCliManager } from './recommendedCliInstall';
@@ -159,7 +177,7 @@ import { zipStream } from './zip';
 import { copyGrokTrust, restoreGrokTrustAll, trustGrokFolderAll } from './grokTrust';
 import { NativeSetupService, listedFile, nativeForClient } from './native';
 import type { Hub } from './hub';
-import { byteRange, contentDisposition, mediaRoots, mediaType, resolveDownload, resolveMedia } from './media';
+import { byteRange, contentDisposition, mediaRoots, mediaType, resolveDownload, resolveMedia, resolveSideFollowUpMedia } from './media';
 import { titleFrom } from '../shared/conversationTitle';
 import { HttpError, forClient, scheduleForClient, type Orchestrator, type ScheduledSend } from './orchestrator';
 import { KeyOnlyAccountError, type ProviderService } from './providers';
@@ -181,6 +199,7 @@ import {
 } from './share';
 import { parseScreenshots, uploadScreenshots } from './screenshots';
 import { Updates } from './updates';
+import { DesktopWsl } from './desktopWsl';
 import { listEndpointModels, verifyEndpointModels } from './endpointModels';
 import type { ProactiveService } from './proactive';
 import type { Store, TaskRequest } from './store';
@@ -203,6 +222,9 @@ import {
   validVoiceModel,
   validateAccountUpdate,
   validateAgents,
+  validateCustomAcpCreate,
+  validateCustomAcpProbe,
+  validateCustomAcpUpdate,
   validateLead,
   validateNativeItems,
   validateNativeOff,
@@ -275,6 +297,8 @@ export interface AppDeps {
   decisionManager?: DecisionModelManager;
   /** Local Ollama one-click installer/uninstaller and quick-connect model manager; created on demand when not given. */
   ollama?: OllamaManager;
+  /** Automated compatibility & design/safety probe for user-connected custom ACP harnesses (swappable in tests). */
+  probeCustomAcp?: typeof probeCustomAcpHarness;
   /** Local meeting notes; created on demand when not given. */
   meetings?: MeetingService;
   /** Installs and removes the CLIs from Settings; created when not given (it does nothing until asked). */
@@ -313,6 +337,8 @@ export interface AppDeps {
   };
   /** The desktop app's updates (`updates.ts`); none when it is not given. */
   updates?: Updates;
+  /** The Windows desktop app's WSL2 status and guided setup (`desktopWsl.ts`); none when not given. */
+  desktopWsl?: DesktopWsl;
   /**
    * Tells the desktop app that started the server the language the chat in its window shows (its tray
    * menu, menu bar and dialogs follow it); none for `npm start` and `npm run dev`.
@@ -469,6 +495,7 @@ export function createApp({
   voice = new VoiceService(settings),
   decisionManager = new DecisionModelManager(),
   ollama = new OllamaManager(DATA_DIR),
+  probeCustomAcp = probeCustomAcpHarness,
   meetings = new MeetingService(store.database, voice, hub),
   clis = new CliInstaller(settings, { changed: (p) => providers.invalidate(p), busy: () => orchestrator.anyRunning() }),
   recommendedCli = createRecommendedCliManager(),
@@ -490,6 +517,7 @@ export function createApp({
   ghLogin = new GhLogin(),
   teams = new TeamsGraph(),
   updates = new Updates(undefined, version),
+  desktopWsl = new DesktopWsl(undefined),
   desktopLang,
   limits,
   envLimits,
@@ -632,7 +660,7 @@ export function createApp({
   }
   // (A project's files, on its board, load the same way: `/api/groups/:id/files/…`.)
   const BROWSER_LOADS =
-    /^\/api\/(conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|files\/(raw|download|zip))|groups\/[^/]+\/files\/(raw|download|zip))$/;
+    /^\/api\/(conversations\/[^/]+\/(attachments\/[^/]+|messages\/[^/]+\/(media|download)|side-follow-ups\/[^/]+\/messages\/[^/]+\/media|files\/(raw|download|zip))|groups\/[^/]+\/files\/(raw|download|zip))$/;
 
   // --- Signing in ---------------------------------------------------------------------
 
@@ -742,10 +770,19 @@ export function createApp({
     return conv;
   }
 
-  function provider(c: Context): Provider {
-    const p = c.req.param('provider') as Provider;
-    if (!PROVIDERS.includes(p)) throw new HttpError(404, t().unknownProvider(p));
+  function provider(c: Context): BuiltinProvider {
+    const p = c.req.param('provider') as string;
+    if (!isBuiltinProvider(p)) throw new HttpError(404, t().unknownProvider(p));
     return p;
+  }
+
+  /** Ensures every custom ACP provider referenced by a team or lead exists in `settings.customAcp`. */
+  function assertKnownProviders(list: readonly Provider[]): void {
+    for (const p of list) {
+      if (isCustomAcpProvider(p) && !settings.customAcp.has(customAcpSlug(p))) {
+        throw new HttpError(400, t().customAcp.notFound(customAcpSlug(p)));
+      }
+    }
   }
 
   /**
@@ -755,7 +792,7 @@ export function createApp({
   function account(c: Context, p: Provider): string {
     const raw = c.req.param('account') ?? c.req.query('account') ?? '';
     const id = raw === DEFAULT_ACCOUNT ? '' : raw;
-    if (!settings.hasAccount(p, id)) throw new HttpError(404, t().unknownAccount(PROVIDER_LABEL[p], raw));
+    if (!settings.hasAccount(p, id)) throw new HttpError(404, t().unknownAccount(providerLabel(p), raw));
     return id;
   }
 
@@ -801,6 +838,7 @@ export function createApp({
     if (b.focusReading !== undefined && typeof b.focusReading !== 'boolean') throw new HttpError(400, t().invalidField('focusReading'));
     // Validate everything before saving anything; the folders last, since creating them is a side effect.
     const lead = b.lead !== undefined ? validateLead(b.lead) : undefined;
+    if (lead) assertKnownProviders([lead.provider]);
     // The team checks new chats start with: `null`, or a list without rules, for none.
     let checksDefault: CheckList | null | undefined;
     if (b.checksDefault === null) checksDefault = null;
@@ -1126,6 +1164,144 @@ export function createApp({
   });
 
   app.post('/api/backends/ollama/cancel', async (c) => c.json(await ollama.cancel(settings)));
+
+  // --- Custom ACP harnesses: user-connected ACP-compatible CLIs with automated compatibility checks ---
+
+  app.get('/api/custom-acp', (c) => c.json({ harnesses: settings.customAcp.list() }));
+
+  app.post('/api/custom-acp/probe', async (c) => {
+    const input = validateCustomAcpProbe(await body<unknown>(c));
+    const report = await probeCustomAcp({ bin: input.bin, args: input.args, authMode: input.authMode });
+    const probeId = settings.customAcp.recordProbe(input.bin, input.args, input.authMode, report);
+    return c.json({ probeId, report });
+  });
+
+  app.post('/api/custom-acp', async (c) => {
+    const input = validateCustomAcpCreate(await body<unknown>(c));
+    if (settings.customAcp.count() >= CUSTOM_ACP_LIMITS.maxHarnesses) {
+      throw new HttpError(409, t().customAcp.tooMany(CUSTOM_ACP_LIMITS.maxHarnesses));
+    }
+    const id = settings.customAcp.allocateId(input.id, input.name);
+    if (!id) throw new HttpError(400, t().customAcp.invalidId);
+    if (settings.customAcp.has(id)) throw new HttpError(409, t().customAcp.duplicateId(id));
+
+    // Server-side enforcement: reuse only a fresh server-verified probe matching the exact (bin, args, authMode),
+    // otherwise run the automated compatibility probe right here. Client-supplied verdicts are never trusted.
+    let probeId = input.probeId;
+    let report: CustomAcpProbeReport | undefined = settings.customAcp.takeVerifiedProbe(
+      input.probeId,
+      input.bin,
+      input.args,
+      input.authMode,
+    );
+    if (!report) {
+      report = await probeCustomAcp({ bin: input.bin, args: input.args, authMode: input.authMode });
+      probeId = settings.customAcp.recordProbe(input.bin, input.args, input.authMode, report);
+    }
+
+    const admission = canAdmitCustomAcp(report.verdict, Boolean(input.acknowledgeWarnings), true);
+    if (admission === 'blocked_incompatible') {
+      return c.json({ error: t().customAcp.blockedSave, probeId, report }, 422);
+    }
+    if (admission === 'blocked_unacknowledged_warnings') {
+      return c.json({ error: t().customAcp.warningsNeedAck, probeId, report }, 409);
+    }
+
+    const now = Date.now();
+    const harness = settings.customAcp.save({
+      id,
+      name: input.name,
+      bin: input.bin,
+      args: input.args,
+      authMode: input.authMode,
+      ...(input.defaultModel ? { defaultModel: input.defaultModel } : {}),
+      ...(input.defaultEffort ? { defaultEffort: input.defaultEffort } : {}),
+      probe: report,
+      warningsAcknowledged: report.verdict === 'warnings' && Boolean(input.acknowledgeWarnings),
+      createdAt: now,
+      updatedAt: now,
+    });
+    providers.invalidate();
+    return c.json({ harness, harnesses: settings.customAcp.list() }, 201);
+  });
+
+  app.put('/api/custom-acp/:id', async (c) => {
+    const id = c.req.param('id').trim().toLowerCase();
+    const existing = settings.customAcp.get(id);
+    if (!existing) throw new HttpError(404, t().customAcp.notFound(id));
+    const patch = validateCustomAcpUpdate(await body<unknown>(c));
+    const nextName = patch.name ?? existing.name;
+    const nextBin = patch.bin ?? existing.bin;
+    const nextArgs = patch.args ?? existing.args;
+    const nextAuth = patch.authMode ?? existing.authMode;
+    const commandChanged =
+      customAcpFingerprint(nextBin, nextArgs, nextAuth) !== customAcpFingerprint(existing.bin, existing.args, existing.authMode);
+
+    let report = existing.probe;
+    let probeId = patch.probeId;
+    let warningsAck = existing.warningsAcknowledged;
+
+    if (commandChanged || patch.probeId) {
+      if (commandChanged && orchestrator.anyRunning()) throw new HttpError(409, t().customAcp.busy);
+      const cached = settings.customAcp.takeVerifiedProbe(patch.probeId, nextBin, nextArgs, nextAuth);
+      if (cached) {
+        report = cached;
+      } else {
+        report = await probeCustomAcp({ bin: nextBin, args: nextArgs, authMode: nextAuth });
+        probeId = settings.customAcp.recordProbe(nextBin, nextArgs, nextAuth, report);
+      }
+      const admission = canAdmitCustomAcp(report.verdict, Boolean(patch.acknowledgeWarnings), true);
+      if (admission === 'blocked_incompatible') {
+        return c.json({ error: t().customAcp.blockedSave, probeId, report }, 422);
+      }
+      if (admission === 'blocked_unacknowledged_warnings') {
+        return c.json({ error: t().customAcp.warningsNeedAck, probeId, report }, 409);
+      }
+      warningsAck = report.verdict === 'warnings' && Boolean(patch.acknowledgeWarnings);
+    }
+
+    const harness = settings.customAcp.save({
+      id,
+      name: nextName,
+      bin: nextBin,
+      args: nextArgs,
+      authMode: nextAuth,
+      ...(patch.defaultModel !== undefined
+        ? patch.defaultModel
+          ? { defaultModel: patch.defaultModel }
+          : {}
+        : existing.defaultModel
+          ? { defaultModel: existing.defaultModel }
+          : {}),
+      ...(patch.defaultEffort !== undefined
+        ? patch.defaultEffort
+          ? { defaultEffort: patch.defaultEffort }
+          : {}
+        : existing.defaultEffort
+          ? { defaultEffort: existing.defaultEffort }
+          : {}),
+      probe: report,
+      warningsAcknowledged: warningsAck,
+      createdAt: existing.createdAt,
+      updatedAt: Date.now(),
+    });
+    providers.invalidate();
+    return c.json({ harness, harnesses: settings.customAcp.list() });
+  });
+
+  app.delete('/api/custom-acp/:id', async (c) => {
+    const id = c.req.param('id').trim().toLowerCase();
+    const existing = settings.customAcp.get(id);
+    if (!existing) throw new HttpError(404, t().customAcp.notFound(id));
+    if (orchestrator.anyRunning()) throw new HttpError(409, t().customAcp.busy);
+    settings.customAcp.remove(id);
+    settings.resetLeadIfProvider(existing.provider);
+    for (const dir of settings.openAgentHomes(existing.provider)) {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+    providers.invalidate();
+    return c.json({ harnesses: settings.customAcp.list() });
+  });
 
   // --- Tool library: MCP servers, skills and memory for the agents --------------
 
@@ -1907,15 +2083,34 @@ export function createApp({
 
   // --- What the sandboxes need ---------------------------------------------------------
 
+  const withDesktopWsl = <T extends object>(view: T) => {
+    const wsl = desktopWsl.status();
+    return wsl ? { ...view, wsl } : view;
+  };
+
   // What the agents' OS sandboxes need that is missing here, how each is installed, and the install
   // under way or the last one (`sandboxSetup.ts`); Settings and New chat's dialog poll it while one runs.
-  app.get('/api/sandbox-setup', (c) => c.json(sandboxSetup.view()));
+  app.get('/api/sandbox-setup', (c) => c.json(withDesktopWsl(sandboxSetup.view())));
 
   // Install everything missing that can be installed here, in the background (one password prompt at most).
-  app.post('/api/sandbox-setup/install', (c) => c.json(sandboxSetup.install()));
+  app.post('/api/sandbox-setup/install', (c) => c.json(withDesktopWsl(sandboxSetup.install())));
 
   // Stop the install under way.
-  app.delete('/api/sandbox-setup/install', (c) => c.json(sandboxSetup.cancel()));
+  app.delete('/api/sandbox-setup/install', (c) => c.json(withDesktopWsl(sandboxSetup.cancel())));
+
+  // Windows desktop app: trigger guided WSL2 install/update/switch (and optional first-time data copy).
+  app.post('/api/sandbox-setup/wsl', async (c) => {
+    const raw = await body<{ migrateData?: unknown }>(c);
+    if (raw.migrateData !== undefined && typeof raw.migrateData !== 'boolean') {
+      throw new HttpError(400, t().invalidField('migrateData'));
+    }
+    const outcome = desktopWsl.setup(Boolean(raw.migrateData));
+    if (outcome === 'unavailable') throw new HttpError(409, t().wslSetupUnavailable);
+    if (outcome === 'already-wsl') throw new HttpError(409, t().wslSetupAlreadyWsl);
+    if (outcome === 'busy') throw new HttpError(409, t().wslSetupBusy);
+    if (outcome === 'no-action') throw new HttpError(409, t().wslSetupNoAction);
+    return c.json(withDesktopWsl(sandboxSetup.view()));
+  });
 
   for (const name of ['github', 'browser', 'cua'] as const) {
     const path = '/api/apps/' + name + '/install';
@@ -2151,7 +2346,11 @@ export function createApp({
         String(b.description ?? '')
           .trim()
           .slice(0, 2000) || undefined,
-      agents: validateAgents(b.agents, getLimits().maxTeamAgents),
+      agents: (() => {
+        const list = validateAgents(b.agents, getLimits().maxTeamAgents);
+        assertKnownProviders(list.map((a) => a.provider));
+        return list;
+      })(),
       // A template's own list: never marked as Settings' default (`fromDefault`), which it would replace.
       settings: { mode: s.mode, rounds: s.rounds, maxHops: s.maxHops, permission: s.permission, ...ownChecks(s.checks) },
     };
@@ -2239,6 +2438,7 @@ export function createApp({
             }),
         );
       }
+      await previews.stop(projectPreviewOwner(id));
       store.deleteGroup(id);
     });
     // The chats it kept: a review they waited for is settled.
@@ -2387,8 +2587,11 @@ export function createApp({
         }
       }
     }
-    // A plain group again: a review its chats waited for is settled.
-    if (!b.task) orchestrator.leftProject(group.id, threads);
+    // A plain group again: a review its chats waited for is settled, and any board preview stops.
+    if (!b.task) {
+      await previews.stop(projectPreviewOwner(group.id));
+      orchestrator.leftProject(group.id, threads);
+    }
     if (b.task && goal !== undefined && b.skipAdjustmentReview !== true) orchestrator.adjustments.changedGoal(group.id);
     // Its tasks no longer wait for the user's review: what waited goes on.
     if (b.task && review !== undefined && review !== reviewBefore) orchestrator.taskReviewChanged(group.id);
@@ -2554,6 +2757,8 @@ export function createApp({
       title?: unknown;
       purpose?: unknown;
       message?: unknown;
+      goal?: unknown;
+      brief?: unknown;
       dependsOn?: unknown;
       renameMentions?: unknown;
     }>(c);
@@ -2575,6 +2780,8 @@ export function createApp({
     const title = b.title === undefined ? undefined : taskText(b.title, 'title', Infinity);
     const purpose = b.purpose === undefined ? undefined : taskText(b.purpose, 'purpose', Infinity);
     const message = b.message === undefined ? undefined : taskText(b.message, 'message', Infinity);
+    const goal = b.goal === undefined ? undefined : taskText(b.goal, 'goal', TASK_LIMITS.goalChars);
+    const brief = b.brief === undefined ? undefined : taskText(b.brief, 'brief', PROJECT_BRIEF_LIMITS.briefChars);
     if (title !== undefined && [...title].length > PROJECT_PLAN_LIMITS.title) {
       throw new HttpError(400, t().taskTooLong(PROJECT_PLAN_LIMITS.title));
     }
@@ -2589,6 +2796,8 @@ export function createApp({
       ...(title !== undefined ? { title } : {}),
       ...(purpose !== undefined ? { purpose } : {}),
       ...(message !== undefined ? { message } : {}),
+      ...(goal !== undefined ? { goal } : {}),
+      ...(brief !== undefined ? { brief } : {}),
       ...(dependsOn !== undefined ? { dependsOn } : {}),
       ...(b.renameMentions !== undefined ? { renameMentions: b.renameMentions } : {}),
     });
@@ -3032,6 +3241,7 @@ export function createApp({
       // Auto team: the lead agent designs the team for each question, starting with the first.
       // The agents first: creating a missing working directory is a side effect.
       const agents = b.settings?.autoTeam === true ? [] : validateAgents(b.agents, getLimits().maxTeamAgents);
+      assertKnownProviders(agents.map((a) => a.provider));
       // In a project with a folder: that folder alone, whatever folders were sent (its team works in its own worktree of it).
       const root = groupId ? store.getGroup(groupId)?.task?.root : undefined;
       const asked = root ? { ...(b.settings ?? {}), cwd: root, extraCwds: undefined } : b.settings;
@@ -3217,6 +3427,7 @@ export function createApp({
       t().busySettings,
       async () => {
         const agents = b.agents ? applyDiscoveryLeadEdit(conv, validateAgents(b.agents, getLimits().maxTeamAgents)) : conv.agents;
+        assertKnownProviders(agents.map((a) => a.provider));
         // After the agents: creating a missing working directory is a side effect.
         if (b.settings) refuseRelayFolderFirst(b.settings, conv.settings);
         const next = b.settings ? validateSettings(b.settings, conv.settings, b.createCwd === true) : { ...conv.settings };
@@ -4036,6 +4247,18 @@ export function createApp({
     return sendFile(c, file);
   });
 
+  // An image, video or audio file a private side follow-up agent reply embeds or plays: strictly
+  // scoped to the conversation's working directories and THIS side thread's isolated folder
+  // (never main-chat attachments and never another side thread's folder).
+  app.get('/api/conversations/:id/side-follow-ups/:threadId/messages/:sideMessageId/media', async (c) => {
+    const conv = getConv(c.req.param('id'));
+    const thread = conv.sideFollowUps?.find((th) => th.id === c.req.param('threadId'));
+    const sideMsg = thread?.messages.find((m) => m.id === c.req.param('sideMessageId'));
+    const file = resolveSideFollowUpMedia(conv, thread, sideMsg, c.req.query('path') ?? '');
+    if (!file) throw new HttpError(404, t().mediaNotFound);
+    return sendFile(c, file);
+  });
+
   // Local HTML file embedded as a sandboxed interactive widget (`![Title](out/sim.html)`): read safely
   // through the same containment rules as downloads, capped at UI_LIMITS.htmlFileBytes, returned as JSON
   // so it is never served directly as an executable document on the app origin.
@@ -4085,11 +4308,50 @@ export function createApp({
     return sendFile(c, file, true);
   });
 
-  // App previews use the same working directories and reply worktrees as Files and media.
-  app.post('/api/conversations/:id/preview/target', async (c) => {
+  // App previews use the same working directories and reply worktrees as Files and media;
+  // on a project's board (`/api/groups/:id/preview*`) they use the project's folder alone.
+  const previewScope = (c: Context, input?: Partial<AppPreviewRequest>) => {
+    const id = c.req.param('id') ?? '';
+    if (c.req.path.startsWith('/api/groups/')) {
+      const group = getTaskGroup(id);
+      const root = group.task?.root;
+      if (!root) throw new HttpError(404, t().fileRootNotFound);
+      if (input && !projectPreviewRequestAllowed(true, input)) throw new HttpError(400, t().previewTarget);
+      const ownerId = projectPreviewOwner(group.id);
+      const conv: Conversation = {
+        id: ownerId,
+        title: group.name,
+        createdAt: 0,
+        updatedAt: 0,
+        agents: [],
+        settings: { mode: 'relay', rounds: 1, maxHops: 1, permission: 'read-only', cwd: root },
+        messages: [],
+        agentState: {},
+        worktrees: {},
+      };
+      return { ownerId, conv, alive: () => Boolean(store.getGroup(group.id)?.task?.root) };
+    }
+    const conv = getConv(id);
+    return { ownerId: conv.id, conv, alive: () => Boolean(store.get(conv.id)) };
+  };
+  const previewPost = (suffix: string, handler: (c: Context) => Response | Promise<Response>) => {
+    app.post(`/api/conversations/:id${suffix}`, handler);
+    app.post(`/api/groups/:id${suffix}`, handler);
+  };
+  const previewGet = (suffix: string, handler: (c: Context) => Response | Promise<Response>) => {
+    app.get(`/api/conversations/:id${suffix}`, handler);
+    app.get(`/api/groups/:id${suffix}`, handler);
+  };
+  const previewDelete = (suffix: string, handler: (c: Context) => Response | Promise<Response>) => {
+    app.delete(`/api/conversations/:id${suffix}`, handler);
+    app.delete(`/api/groups/:id${suffix}`, handler);
+  };
+
+  previewPost('/preview/target', async (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
     const input = await body<Partial<AppPreviewRequest>>(c);
-    return c.json(detectPreviewTarget(getConv(c.req.param('id')), input, (id) => store.get(id), settings));
+    const { conv } = previewScope(c, input);
+    return c.json(detectPreviewTarget(conv, input, (id) => store.get(id), settings));
   });
   // The app a finished turn made, from the files it added or changed (the card, the header's button and the panel opening by itself).
   app.post('/api/conversations/:id/preview/changed', async (c) => {
@@ -4107,11 +4369,11 @@ export function createApp({
       throw error;
     }
   });
-  app.post('/api/conversations/:id/preview', async (c) => {
+  previewPost('/preview', async (c) => {
     const parent = previewParent(c.req.header('host') ?? '', c.req.header('origin'));
     const address = previewAddress(parent, servingPort(), CONFIG.previewDomain);
     const input = await body<Partial<AppPreviewRequest>>(c);
-    const conv = getConv(c.req.param('id'));
+    const { ownerId, conv, alive } = previewScope(c, input);
     const target = previewTarget(conv, input, (id) => store.get(id), settings);
     if (
       input.expectedFolder !== undefined &&
@@ -4124,18 +4386,16 @@ export function createApp({
     const browser = sessions.get(c.req.raw);
     const live = browser && auth ? () => auth.hasSession(browser) : undefined;
     c.header('cache-control', 'no-store');
-    return c.json(
-      await previews.start(conv.id, target, address, parent.origin, c.req.raw.signal, live, () => Boolean(store.get(conv.id)), browser),
-    );
+    return c.json(await previews.start(ownerId, target, address, parent.origin, c.req.raw.signal, live, alive, browser));
   });
   // A container preview's terminal: what it shows, as SSE, for the browser that started it.
   const PREVIEW_STREAM_QUEUE = 2 * 1024 * 1024;
-  app.get('/api/conversations/:id/preview/:previewId/terminal', (c) => {
+  previewGet('/preview/:previewId/terminal', (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const conv = getConv(c.req.param('id'));
-    const previewId = c.req.param('previewId');
+    const { ownerId } = previewScope(c);
+    const previewId = c.req.param('previewId') ?? '';
     const browser = sessions.get(c.req.raw);
-    const terminal = previews.terminal(conv.id, previewId, browser);
+    const terminal = previews.terminal(ownerId, previewId, browser);
     c.header('cache-control', 'no-store');
     return streamSSE(c, async (stream) => {
       let closed = false;
@@ -4178,7 +4438,7 @@ export function createApp({
           ping = Date.now();
           // Still this browser's, still running: that also keeps it from expiring as idle.
           try {
-            previews.terminal(conv.id, previewId, browser);
+            previews.terminal(ownerId, previewId, browser);
           } catch {
             break;
           }
@@ -4188,11 +4448,11 @@ export function createApp({
       unsubscribe();
     });
   });
-  app.post('/api/conversations/:id/preview/:previewId/terminal', async (c) => {
+  previewPost('/preview/:previewId/terminal', async (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const conv = getConv(c.req.param('id'));
+    const { ownerId } = previewScope(c);
     const b = await body<{ input?: unknown; cols?: unknown; rows?: unknown }>(c);
-    const terminal = previews.terminal(conv.id, c.req.param('previewId'), sessions.get(c.req.raw));
+    const terminal = previews.terminal(ownerId, c.req.param('previewId') ?? '', sessions.get(c.req.raw));
     if (b.input !== undefined) {
       if (typeof b.input !== 'string' || b.input.length > 65536) throw new HttpError(400, t().invalidField('input'));
       if (!terminal.input(b.input)) throw new HttpError(409, t().previewDocker.notRunning);
@@ -4207,38 +4467,39 @@ export function createApp({
     return c.json({ ok: true });
   });
   // A single-use address that opens the preview's page in a tab of its own, for the browser that started it.
-  app.post('/api/conversations/:id/preview/:previewId/tab', (c) => {
+  previewPost('/preview/:previewId/tab', (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const conv = getConv(c.req.param('id'));
-    return c.json({ url: previews.tab(conv.id, c.req.param('previewId'), sessions.get(c.req.raw)) });
+    const { ownerId } = previewScope(c);
+    return c.json({ url: previews.tab(ownerId, c.req.param('previewId') ?? '', sessions.get(c.req.raw)) });
   });
   // Runs the main service again: with its own command, or with the command line given.
-  app.post('/api/conversations/:id/preview/:previewId/run', async (c) => {
+  previewPost('/preview/:previewId/run', async (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const conv = getConv(c.req.param('id'));
+    const { ownerId } = previewScope(c);
     const b = await body<{ command?: unknown }>(c);
     if (
       b.command !== undefined &&
       (typeof b.command !== 'string' || !b.command.trim() || b.command.length > 4096 || /[\0\r\n]/.test(b.command))
     )
       throw new HttpError(400, t().invalidField('command'));
-    const terminal = previews.terminal(conv.id, c.req.param('previewId'), sessions.get(c.req.raw));
+    const terminal = previews.terminal(ownerId, c.req.param('previewId') ?? '', sessions.get(c.req.raw));
     await terminal.run(b.command as string | undefined);
     return c.json({ ok: true });
   });
   // Browser-captured console/runtime errors from the preview iframe, stored for read-only agent observation.
-  app.post('/api/conversations/:id/preview/:previewId/console', async (c) => {
+  previewPost('/preview/:previewId/console', async (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    const conv = getConv(c.req.param('id'));
+    const { ownerId } = previewScope(c);
     const b = await body<{ message?: unknown }>(c);
     if (typeof b.message !== 'string' || !b.message.trim() || b.message.length > 4096)
       throw new HttpError(400, t().invalidField('message'));
-    previews.recordConsoleError(conv.id, c.req.param('previewId'), b.message, sessions.get(c.req.raw));
+    previews.recordConsoleError(ownerId, c.req.param('previewId') ?? '', b.message, sessions.get(c.req.raw));
     return c.json({ ok: true });
   });
-  app.delete('/api/conversations/:id/preview/:previewId', async (c) => {
+  previewDelete('/preview/:previewId', async (c) => {
     previewParent(c.req.header('host') ?? '', c.req.header('origin'));
-    await previews.stop(getConv(c.req.param('id')).id, c.req.param('previewId'));
+    const { ownerId } = previewScope(c);
+    await previews.stop(ownerId, c.req.param('previewId'));
     return c.json({ ok: true });
   });
 

@@ -738,13 +738,17 @@ describe('Claude Code, Codex and Grok on the user’s own endpoints', () => {
     expect(inheritedEffort(pm('xhigh'), 'gpt-6.1-sol')).toBe('xhigh');
   });
 
-  it('leaves Cursor out: its models run only through Cursor’s own service', async () => {
-    expect(['claude', 'codex', 'grok', 'cursor', 'goose'].filter((p) => isEndpointCli(p as never))).toEqual(['claude', 'codex', 'grok']);
+  it('leaves Antigravity out: its models run only through Antigravity’s own service', async () => {
+    expect(['claude', 'codex', 'grok', 'antigravity', 'goose'].filter((p) => isEndpointCli(p as never))).toEqual([
+      'claude',
+      'codex',
+      'grok',
+    ]);
     const view = backends.endpoints.map(({ apiKey: _, ...e }) => ({ ...e, keyMasked: '', keyStorage: 'keychain' as const }));
     // Not installed: no CLI runs, and its menu has none of the endpoints' models.
-    const cursor = await discoverModels('cursor', join(root, 'no-such-cursor'), { PATH: '' }, { configured: [], endpoints: view });
-    expect(cursor.provider).toBe('cursor');
-    expect(cursor.models.filter((m) => m.endpoint || m.id.startsWith('homelab/') || m.id.startsWith('studio/'))).toEqual([]);
+    const agy = await discoverModels('antigravity', join(root, 'no-such-agy'), { PATH: '' }, { configured: [], endpoints: view });
+    expect(agy.provider).toBe('antigravity');
+    expect(agy.models.filter((m) => m.endpoint || m.id.startsWith('homelab/') || m.id.startsWith('studio/'))).toEqual([]);
   });
 });
 
@@ -762,9 +766,8 @@ describe('an open agent’s environment', () => {
       expect(env.OPENAI_BASE_URL).toBeUndefined();
       expect(env.ANTHROPIC_API_KEY).toBe('sk-ant-settings');
       expect(env[OPEN_AGENT_HOME_ENV]).toBe(join(OPEN_HOMES_DIR, 'goose'));
-      // Nor Cursor's sign-in by key, which is Cursor's own.
+      // Nor Cursor's sign-in by key (still scrubbed from open agents).
       expect(env.CURSOR_API_KEY).toBeUndefined();
-      expect(s.env('cursor').CURSOR_API_KEY).toBe('key_from-the-shell');
       expect(s.backendsFor('goose')).toEqual({ apis: { anthropic: 'sk-ant-settings' }, endpoints: [] });
       // The other CLIs keep theirs, and get the user's own endpoints only, never the API backends' keys.
       expect(s.env('claude').ANTHROPIC_API_KEY).toBe('sk-ant-from-the-shell');
@@ -780,13 +783,13 @@ describe('an open agent’s environment', () => {
         apis: {},
         endpoints: [{ id: 'homelab', name: 'Homelab', baseUrl: 'http://10.0.0.5:11434/v1', models: ['gemma4:e4b'], apiKey: 'lab-key' }],
       });
-      // Cursor runs only on Cursor's own models: no endpoint, and no key, reaches its runs.
-      expect(s.backendsFor('cursor')).toEqual({ apis: {}, endpoints: [] });
+      // Antigravity runs only on its own service: no endpoint, and no key, reaches its runs.
+      expect(s.backendsFor('antigravity')).toEqual({ apis: {}, endpoints: [] });
       // The endpoints deleted in Settings reach Claude Code's, Codex's and Grok's runs, to fail a model of one.
       s.backends.putEndpoint('oldlab', { name: 'Old lab', baseUrl: 'http://10.0.0.7:8000/v1', models: ['x'] });
       s.backends.deleteEndpoint('oldlab');
       for (const p of ['claude', 'codex', 'grok'] as const) expect(s.backendsFor(p).deletedEndpoints, p).toEqual(['oldlab']);
-      expect(s.backendsFor('cursor')).toEqual({ apis: {}, endpoints: [] });
+      expect(s.backendsFor('antigravity')).toEqual({ apis: {}, endpoints: [] });
       // With an agent-home folder, the open agents' homes are in it too.
       s.setAgentHome(join(root, 'homes'));
       expect(s.env('pi')[OPEN_AGENT_HOME_ENV]).toBe(join(root, 'homes', 'pi'));

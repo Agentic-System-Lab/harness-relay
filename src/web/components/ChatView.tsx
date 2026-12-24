@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type MouseEvent } from 'react';
 import {
   LEAD_SKILL_AGENT_ID,
-  PROVIDER_LABEL,
+  providerLabel,
   TEAM_WORKTREE,
   cwdsOf,
   effectiveMemberPermission,
@@ -112,7 +112,7 @@ import {
   scheduleTrouble,
   type ScheduleDraft,
 } from '../schedule';
-import { PROVIDER_COLOR, initials, leadLabel, modelSummary } from '../util';
+import { providerColor, initials, leadLabel, modelSummary } from '../util';
 import { DiffView } from './ChangesCard';
 import { Composer } from './Composer';
 import { Deferred, lazyPart } from './Deferred';
@@ -446,7 +446,7 @@ function TeamStatus({
   return (
     <ul ref={row} className="team-status" aria-label={t.chat.teamStatus}>
       {states.map(({ agent, state, messageId }) => (
-        <li key={agent.id} className={`member-state ${state}`} style={{ ['--accent' as string]: PROVIDER_COLOR[agent.provider] }}>
+        <li key={agent.id} className={`member-state ${state}`} style={{ ['--accent' as string]: providerColor(agent.provider) }}>
           <span className="avatar xs" aria-hidden>
             {initials(agent.name)}
           </span>
@@ -2057,8 +2057,8 @@ export function ChatView({
                 <span
                   key={a.id}
                   className={`team-chip ${active.includes(a.id) ? 'speaking' : ''}`}
-                  style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}
-                  title={`${PROVIDER_LABEL[a.provider]}${modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}${capped ? ` · ${t.permissions[mPerm].label}` : ''}\n${a.role}`}
+                  style={{ ['--accent' as string]: providerColor(a.provider) }}
+                  title={`${providerLabel(a.provider, providers)}${modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}${capped ? ` · ${t.permissions[mPerm].label}` : ''}\n${a.role}`}
                 >
                   <span className="avatar sm">{initials(a.name)}</span>@{a.name}
                   {capped && <span className="muted small"> · {t.permissions[mPerm].label}</span>}
@@ -2843,13 +2843,13 @@ function TeamIntro({ conv }: { conv: Conversation }) {
       <p className="muted">{t.modes[conv.settings.mode].hint}</p>
       <div className="intro-grid">
         {conv.agents.map((a, i) => (
-          <div key={a.id} className="intro-card" style={{ ['--accent' as string]: PROVIDER_COLOR[a.provider] }}>
+          <div key={a.id} className="intro-card" style={{ ['--accent' as string]: providerColor(a.provider) }}>
             <div className="intro-head">
               <span className="avatar">{initials(a.name)}</span>
               <div>
                 <strong>@{a.name}</strong>
                 <div className="muted small">
-                  {PROVIDER_LABEL[a.provider]}
+                  {providerLabel(a.provider)}
                   {modelSummary(a, t) ? ` · ${modelSummary(a, t)}` : ''}
                   {conv.settings.mode === 'relay' && i === 0 ? ` · ${t.chat.leader}` : ''}
                 </div>

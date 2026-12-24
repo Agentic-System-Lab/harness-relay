@@ -25,9 +25,28 @@ export function writeAsked(): void {
   }
 }
 
-/** Whether New chat opens the dialog: something is missing, no install of it runs, and this browser was not asked yet. */
+/** Whether a Windows desktop WSL2 setup/switch/migration is currently running. */
+export const wslRunning = (view: SandboxSetupView | undefined): boolean => {
+  const phase = view?.wsl?.phase;
+  return phase === 'elevating' || phase === 'preparing' || phase === 'migrating';
+};
+
+/** Whether the Windows desktop app can run a guided WSL2 action right now (install, update, upgrade-version, switch). */
+export const wslActionable = (view: SandboxSetupView | undefined): boolean =>
+  Boolean(view?.wsl && view.wsl.runtime === 'native' && view.wsl.action && !wslRunning(view) && view.wsl.phase !== 'reboot-required');
+
+/** Whether Settings should offer a manual "check & apply WSL2 now" retry while waiting for a Windows reboot. */
+export const wslCanRetryReboot = (view: SandboxSetupView | undefined): boolean =>
+  Boolean(view?.wsl && view.wsl.runtime === 'native' && view.wsl.phase === 'reboot-required');
+
+/** Whether the user can opt to copy native Windows data into WSL2 on first switch. */
+export const wslCanMigrate = (view: SandboxSetupView | undefined): boolean =>
+  Boolean(view?.wsl && view.wsl.runtime === 'native' && view.wsl.hasNativeData && !view.wsl.hasWslData && view.wsl.action);
+
+/** Whether New chat opens the dialog: something is missing (or Windows desktop WSL2 can be enabled), nothing runs, and this browser was not asked yet. */
 export function askOnNewChat(view: SandboxSetupView | undefined, asked: boolean): boolean {
-  return Boolean(view && view.needs.length && view.job?.state !== 'running' && !asked);
+  if (!view || asked || setupRunning(view)) return false;
+  return Boolean(view.needs.length || wslActionable(view));
 }
 
 /** Whether Install does anything here: some need is not blocked, and no install runs. */
@@ -36,7 +55,7 @@ export function canInstall(view: SandboxSetupView | undefined): boolean {
 }
 
 /** Whether the setup is under way (the view is asked again every second while it is). */
-export const setupRunning = (view: SandboxSetupView | undefined) => view?.job?.state === 'running';
+export const setupRunning = (view: SandboxSetupView | undefined) => view?.job?.state === 'running' || wslRunning(view);
 
 /** The needs Harness Relay cannot install here, with what to run by hand. */
 export const byHand = (view: SandboxSetupView | undefined) => (view?.needs ?? []).filter((n) => n.blocked && n.command);

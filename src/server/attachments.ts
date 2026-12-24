@@ -6,6 +6,7 @@ import { cutName, isWindowsDevice, pathClash } from '../shared/fileNames';
 import type { ChatMessage, MessagePart } from '../shared/types';
 import { ATTACHMENT_LIMITS, FOLDER_MIME_TYPE, isFolderAttachment, isInlineImage } from '../shared/types';
 import { HttpError } from './errors';
+import { GENERATED_MEDIA_FILE_RE, GENERATED_MEDIA_SINGLE_RE } from './generatedMedia';
 import { t } from './i18n';
 import { DATA_DIR } from './settings';
 
@@ -306,11 +307,11 @@ export async function copyAttachments(fromConvId: string, toConvId: string, part
 }
 
 /**
- * The files of one conversation's folder its copied replies show by their path there (the browser's
- * screenshots, `browser-<time>.png`, which no attachment part names), copied to the branch's folder; the
- * copied replies' text then names the branch's folder, where its attached files are too
- * (`copyAttachments`), so the branch shows them as the conversation did, and keeps them if that one is
- * deleted.
+ * The files of one conversation's folder its copied replies show by their path or bare name there
+ * (the browser's screenshots, `browser-<time>.png`, and persisted agent-generated media,
+ * `generated-<16 hex>.<ext>`, which no attachment part names), copied to the branch's folder; any
+ * absolute path to the source folder is updated to the branch's folder so the branch shows them as
+ * the conversation did, and keeps them if the original conversation is deleted.
  */
 export async function copyShownFiles(fromConvId: string, toConvId: string, messages: ChatMessage[]): Promise<void> {
   const from = attachmentsDir(fromConvId) + sep;
@@ -321,6 +322,9 @@ export async function copyShownFiles(fromConvId: string, toConvId: string, messa
     for (let i = p.text.indexOf(from); i >= 0; i = p.text.indexOf(from, i + from.length)) {
       const name = /^browser-[A-Za-z0-9-]+\.png/.exec(p.text.slice(i + from.length))?.[0];
       if (name) names.add(name);
+    }
+    for (const m of p.text.matchAll(new RegExp(GENERATED_MEDIA_FILE_RE.source, 'g'))) {
+      names.add(m[0]);
     }
   }
   if (names.size) await mkdir(to, { recursive: true, mode: 0o700 });
@@ -351,6 +355,19 @@ export function removeSideAttachments(convId: string, threadId?: string, parts?:
     return;
   }
   rmSync(threadId ? sideAttachmentsDir(convId, threadId) : sideAttachmentsRoot(convId), { recursive: true, force: true });
+}
+
+/** Removes specific server-generated media files (`generated-<16 hex>.<ext>`) from one side follow-up thread's folder. */
+export function removeSideGeneratedMedia(convId: string, threadId: string, filenames: Iterable<string>): void {
+  const dir = sideAttachmentsDir(convId, threadId);
+  for (const name of filenames) {
+    if (!GENERATED_MEDIA_SINGLE_RE.test(name)) continue;
+    try {
+      rmSync(join(dir, name), { force: true });
+    } catch {
+      /* best effort */
+    }
+  }
 }
 
 /** Images an agent can be shown directly (in the formats every CLI accepts). */

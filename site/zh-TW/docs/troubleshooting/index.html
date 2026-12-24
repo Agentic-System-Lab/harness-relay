@@ -365,8 +365,8 @@
                 <td>成員無法接著原本的進度時，Harness Relay 會讓它重新開始，像新加入的成員一樣讀取對話：長對話裡較舊的部分是一段摘要，重要的細節請再說一次。更換資料夾或成員用的程式，或提高權限之後，這是正常的。<a href="../conversations/#interrupted">工作被打斷時</a></td>
               </tr>
               <tr>
-                <th scope="row">Cursor 或 Antigravity 每個指令都要問，連測試也是</th>
-                <td>正常現象：兩者在 Harness Relay 裡都沒有沙箱，所以在完全存取以外的權限，它們的指令都會問你。選<b>本對話都允許</b>可以涵蓋之後類似的指令。</td>
+                <th scope="row">Antigravity 每個指令都要問，連測試也是</th>
+                <td>當環境無法啟用 Antigravity 的終端機沙箱時（原生 Windows、<code>agy</code> 版本低於 1.6.2，或 Linux 限制了非特權 user namespace），這是正常現象：完全存取以外的指令都會先問你。在 macOS/Linux 更新至 <code>agy</code> 1.6.2 以上，或選<b>本對話都允許</b>涵蓋之後類似的指令。</td>
               </tr>
               <tr>
                 <th scope="row">一拒絕某件事，Antigravity 或 Copilot 就停了</th>
@@ -570,7 +570,8 @@
           <ul>
             <li>
               <b>API key 與密碼</b>不在那個資料夾裡：它們在系統的金鑰儲存區（macOS 的鑰匙圈、Windows 的認證管理員、Linux 的 keyring）。伺服器在 WSL2
-              中執行時，因為 WSL 沒有金鑰儲存區，它們加密後存在 <code>data</code> 資料夾的資料庫裡。
+              中執行時，因為 WSL 沒有金鑰儲存區，它們加密後存在 <code>data</code> 資料夾的資料庫裡。在 Windows 桌面 app 第一次切換到 WSL2
+              時，Harness Relay 可以把原本 Windows 的對話、設定與金鑰一併複製過去，原本的 Windows 資料會保留不動。
             </li>
             <li>
               <b>需要登入的成員</b>照樣把自己的工作紀錄放在它平常放的地方，就像你自己執行它時一樣；多出來的帳號與開源成員則放在 <code>data</code> 資料夾裡。伺服器在 WSL2 中執行時，在那裡登入的成員把紀錄放在 App 的 WSL 發行版裡（<code>/home/relay</code> 底下）。

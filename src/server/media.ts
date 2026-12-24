@@ -1,9 +1,19 @@
 import { realpathSync, statSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
-import { TEAM_WORKTREE, cwdsOf, type AgentWorktree, type ChatMessage, type Conversation } from '../shared/types';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import {
+  TEAM_WORKTREE,
+  cwdsOf,
+  type AgentWorktree,
+  type ChatMessage,
+  type Conversation,
+  type SideFollowUpMessage,
+  type SideFollowUpThread,
+} from '../shared/types';
 import { mediaType } from '../shared/media';
-import { attachmentsDir } from './attachments';
+import { sideFollowUpMediaAllowed } from '../shared/sideFollowUp';
+import { attachmentsDir, sideAttachmentsDir, sideAttachmentsRoot } from './attachments';
 import { fileKey, withheldFileKeys } from './db';
+import { DATA_DIR } from './settings';
 import { worktreeDir } from './workspace';
 
 export { mediaType };
@@ -11,6 +21,15 @@ export { mediaType };
 function inside(path: string, root: string): boolean {
   const rel = relative(root, path);
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/** Whether `realFile` lies inside `dir` when `dir` exists on disk (returns false if `dir` does not exist). */
+function insideExistingDir(realFile: string, dir: string): boolean {
+  try {
+    return inside(realFile, realpathSync(dir));
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -74,6 +93,55 @@ export function mediaRoots(conv: Conversation, msg: ChatMessage, lookup?: (id: s
   const isolated = Boolean(msg.changes?.some((c) => c.isolated));
   const roots = own.length && isolated ? [...own, ...cwds] : [...cwds, ...own];
   return [...new Set(roots), attachmentsDir(conv.id)];
+}
+
+/**
+ * The directories a private side follow-up reply's images, videos and audio may come from:
+ * strictly the conversation's working directories (side follow-ups are always read-only) plus THIS
+ * side thread's own isolated folder (`sideAttachmentsDir(conv.id, thread.id)`) — never the main
+ * conversation's attachments folder and never another side follow-up thread's folder.
+ */
+export function sideFollowUpMediaRoots(conv: Conversation, thread: Pick<SideFollowUpThread, 'id'>): string[] {
+  return [...new Set(cwdsOf(conv.settings)), sideAttachmentsDir(conv.id, thread.id)];
+}
+
+/**
+ * Resolves a media reference for a private side follow-up agent reply and enforces the Bend-verified
+ * `sideFollowUpMediaAllowed()` isolation gate against the real resolved path: even when `conv.settings.cwd`
+ * is an ancestor of `DATA_DIR` (e.g. running read-only on `$HOME` or the repo root), files inside
+ * main `attachmentsDir(conv.id)`, sibling side threads (`sideAttachmentsRoot(conv.id)`), or other
+ * conversations' attachment folders (`DATA_DIR/attachments/*`) are always refused.
+ */
+export function resolveSideFollowUpMedia(
+  conv: Conversation,
+  thread: Pick<SideFollowUpThread, 'id' | 'conversationId'> | undefined,
+  sideMsg: Pick<SideFollowUpMessage, 'threadId' | 'role'> | undefined,
+  ref: string,
+): string | undefined {
+  const sameThread = Boolean(thread && sideMsg && sideMsg.threadId === thread.id);
+  const isAgentMsg = sideMsg?.role === 'agent';
+  const file =
+    sameThread && isAgentMsg && thread && thread.conversationId === conv.id
+      ? resolveMedia(ref, sideFollowUpMediaRoots(conv, thread))
+      : undefined;
+  const ownSideDir = thread ? sideAttachmentsDir(conv.id, thread.id) : undefined;
+  const inOwnSideDir = Boolean(file && ownSideDir && insideExistingDir(file, ownSideDir));
+  const isMainAttachments = Boolean(file && insideExistingDir(file, attachmentsDir(conv.id)));
+  const isOtherThreadDir = Boolean(file && insideExistingDir(file, sideAttachmentsRoot(conv.id)) && !inOwnSideDir);
+  const inOtherConvAttachments = Boolean(
+    file && insideExistingDir(file, join(DATA_DIR, 'attachments')) && !inOwnSideDir && !isMainAttachments && !isOtherThreadDir,
+  );
+  const sameConv = Boolean(thread && thread.conversationId === conv.id && !inOtherConvAttachments);
+  return sideFollowUpMediaAllowed({
+    sameConv,
+    sameThread,
+    isAgentMsg,
+    isMainAttachments,
+    isOtherThreadDir,
+    pathAllowed: Boolean(file),
+  }) && file
+    ? file
+    : undefined;
 }
 
 /** `cwd` is in the repository at `root` (it is the root or inside it, links resolved on both). */

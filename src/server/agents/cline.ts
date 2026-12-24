@@ -23,6 +23,7 @@ import type { NativeProbe } from '../native';
 import { converse, runProcess, runShellScript } from '../process';
 import { RpcError, type JsonRpcConnection } from './acp';
 import { acpBriefing, acpRunner, type AcpAgentSpec, type AcpCallInfo, type AcpToolCall } from './acpTurn';
+import { extractContentMedia, extractMediaPathFromRawOutput } from './media';
 import { openAgentHome, type OpenAgentDefinition, type OpenCatalog, type OpenRunContext, type OpenSandboxNeeds } from './open';
 import { AgentRunError, webSearchDetail, type McpServerSpec, type RunOptions, type RunResult } from './types';
 
@@ -486,7 +487,30 @@ export function clineUpdate(update: Record<string, any>): Record<string, any> {
   }
   if ('rawOutput' in update && (update.status === 'completed' || update.status === 'failed')) {
     const res = clineOutput(update.rawOutput);
-    if (res.text) out.content = [{ type: 'content', content: { type: 'text', text: res.text } }];
+    const mediaBlocks = res.failed
+      ? []
+      : [
+          ...extractContentMedia(update.content),
+          ...extractContentMedia(
+            update.rawOutput && typeof update.rawOutput === 'object' && !Array.isArray(update.rawOutput)
+              ? (update.rawOutput as Record<string, unknown>).content
+              : undefined,
+          ),
+        ].map((m) => ({
+          type: 'content',
+          content: {
+            type: m.kind,
+            ...(m.data ? { data: m.data } : {}),
+            ...(m.mimeType ? { mimeType: m.mimeType } : {}),
+            ...(m.alt ? { alt: m.alt } : {}),
+          },
+        }));
+    const blocks = [...(res.text ? [{ type: 'content', content: { type: 'text', text: res.text } }] : []), ...mediaBlocks];
+    if (blocks.length) out.content = blocks;
+    if (!res.failed && !mediaBlocks.length) {
+      const saved = extractMediaPathFromRawOutput(update.rawOutput);
+      if (saved) out.rawOutput = { path: saved.path };
+    }
     if (res.failed) out.status = 'failed';
     // A provider's web search says what it looked for only with its result.
     if (res.detail) out.rawInput = { ...out.rawInput, query: res.detail };

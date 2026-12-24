@@ -61,6 +61,7 @@ export type ServerRequest = Extract<
     type:
       | 'update-check'
       | 'update-install'
+      | 'wsl-setup'
       | 'lang'
       | 'pick-folder'
       | 'proactive-config'
@@ -73,6 +74,7 @@ export type ServerRequest = Extract<
 const REQUESTS: ServerRequest['type'][] = [
   'update-check',
   'update-install',
+  'wsl-setup',
   'lang',
   'pick-folder',
   'proactive-config',
@@ -240,7 +242,7 @@ export class Supervisor extends EventEmitter<{ state: [ServerState]; output: [st
   tell(
     message: Extract<
       DesktopToServer,
-      { type: 'update' | 'picked-folder' | 'proactive-frame' | 'proactive-host-state' | 'proactive-user-action' }
+      { type: 'update' | 'wsl' | 'picked-folder' | 'proactive-frame' | 'proactive-host-state' | 'proactive-user-action' }
     >,
   ): boolean {
     if (this.child && this.state.kind === 'running') {

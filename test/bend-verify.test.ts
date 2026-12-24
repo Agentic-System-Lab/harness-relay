@@ -1,4 +1,15 @@
-import { existsSync, readFileSync, readdirSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -7,8 +18,7 @@ import { StartClaims } from '../src/server/durableRuns';
 import { projectInputsRoot, protectedReads, agentProtectedReads, realPath, signInFolders } from '../src/server/protect';
 import { CLAUDE_PROVIDER_SWITCHES, MODEL_KEY_VARS, ownKeyVars, type SignInProvider } from '../src/server/agentEnv';
 import { claudeAutoAllowsReadOnly, claudeEndpointEnv, claudeEndpointProcessEnv, claudeSandboxSettings } from '../src/server/agents/claude';
-import { antigravityPermissionDecision } from '../src/server/agents/antigravity';
-import { cursorPermissionDecision } from '../src/server/agents/cursor';
+import { antigravityApprovalRequest, antigravityPermissionDecision, antigravitySandboxEnabled } from '../src/server/agents/antigravity';
 import { grokPermissionDecision } from '../src/server/agents/grok';
 import { musePermissionDecision } from '../src/server/agents/muse';
 import { acpPermissionDecision } from '../src/server/agents/acpTurn';
@@ -71,6 +81,27 @@ import { cuaOutdated, cuaPreviousFolder, findCua, previousCua } from '../src/ser
 import { ComputerService } from '../src/server/computer/session';
 import { Handovers } from '../src/server/browser/handover';
 import { installPortableArchive, publishPortableDirectory } from '../src/server/portableInstall';
+import { afterWslSetupCommand, migrationGate, rebootFailureOutcome, serverRuntime, wslActionFor, WSL_TRIES } from '../desktop/src/wsl';
+import {
+  canAdmitCustomAcp,
+  customAcpClientRequestAllowed,
+  customAcpPermissionOptionSafe,
+  customAcpSandboxRequired,
+  evaluateCustomAcpVerdict,
+  type CustomAcpProbeFacts,
+} from '../src/shared/customAcp';
+import { answerCustomAcpPermission } from '../src/server/agents/customAcp';
+import {
+  delimitedRecordEmitted,
+  delimitedShowsSourceToggle,
+  delimitedViewMode,
+  readDelimited,
+  type DelimitedView,
+} from '../src/web/delimited';
+import { copyableText } from '../src/web/files';
+import { previewAcceptsSelectMessage, previewShowsEditTab, previewShowsProblemsBar } from '../src/web/appPreview';
+import { projectPreviewOwner, projectPreviewRequestAllowed } from '../src/server/previewTarget';
+import type { CustomAcpAdmissionOutcome, CustomAcpVerdict, WslProblem, WslSetupAction } from '../src/shared/types';
 import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest';
 import { checkBendProofs, compileBendModules, findBendBinary } from '../scripts/bend-check';
 import { mayReviewAgain } from '../src/shared/review';
@@ -97,6 +128,7 @@ import {
   NATIVE_ON_SUPPORT,
   PROVIDERS,
   SUBAGENTS_FULL_ACCESS_ONLY,
+  isBuiltinProvider,
   isOpenProvider,
   TASK_LIMITS,
   allowRuleApplies,
@@ -205,15 +237,22 @@ import { OllamaManager } from '../src/server/ollama';
 import { jobWakesInARow } from '../src/server/jobs';
 import {
   sideFollowUpMayStart,
+  sideFollowUpMediaAllowed,
   sideFollowUpSettings,
   sideFollowUpShareIncluded,
   sideFollowUpShareThreads,
+  sideFollowUpStepsAllowed,
   sideFollowUpVisibleInMain,
 } from '../src/shared/sideFollowUp';
 
 import { decidePlan, decideRevision, type PlannerContext } from '../src/server/planner';
 import { checkReorganize } from '../src/server/grouping';
-import { decodeAttachments } from '../src/server/attachments';
+import { attachmentsDir, decodeAttachments, removeAttachments, sideAttachmentsDir } from '../src/server/attachments';
+import { resolveMedia, resolveSideFollowUpMedia, sideFollowUpMediaRoots } from '../src/server/media';
+import { DATA_DIR } from '../src/server/settings';
+import { buildSideFollowUpPrompt } from '../src/server/prompt';
+import { generatedMediaAllowed, persistGeneratedMedia } from '../src/server/generatedMedia';
+import { isGatewayToolName, isReadOnlyMediaTool, shouldEmitToolMedia } from '../src/server/agents/media';
 import { notesKept, Store } from '../src/server/store';
 import { openDatabase } from '../src/server/db';
 import { importChatFiles, projectReadDirs } from '../src/server/projectFolders';
@@ -704,11 +743,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       for (const currentVersion of [true, false]) {
         for (const state of ['proposed', 'planning', 'applying', 'failed'] as const) {
           for (const reserved of [false, true]) {
-            for (const kind of ['add', 'purpose', 'message', 'reopen'] as const) {
+            for (const kind of ['add', 'purpose', 'message', 'goal', 'brief', 'reopen'] as const) {
               for (const targetCurrent of [true, false]) {
                 const group = ['adj', currentVersion, state, reserved, kind, targetCurrent].join('-');
                 store.createGroup({ id: group, name: group });
-                store.setTaskGroup(group, true, 'Deliver report', 1);
+                store.setTaskGroup(group, true, 'Deliver report', 1, { brief: '## Scope\n- Report only' });
                 const conv = {
                   id: `${group}-chat`,
                   title: 'Summary',
@@ -751,7 +790,25 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                             message: 'Please continue',
                             reason: 'Stalled',
                           }
-                        : { id: 'i1', kind: 'reopen' as const, cardId: card.id, title: card.title, reason: 'Reopen' };
+                        : kind === 'goal'
+                          ? {
+                              id: 'i1',
+                              kind: 'goal' as const,
+                              title: group,
+                              previous: 'Deliver report',
+                              goal: 'Deliver report and executive slides',
+                              reason: 'Scope expanded',
+                            }
+                          : kind === 'brief'
+                            ? {
+                                id: 'i1',
+                                kind: 'brief' as const,
+                                title: group,
+                                previous: '## Scope\n- Report only',
+                                brief: '## Scope\n- Report and slides',
+                                reason: 'Align spec with scope',
+                              }
+                            : { id: 'i1', kind: 'reopen' as const, cardId: card.id, title: card.title, reason: 'Reopen' };
                 const board = store.adjustmentBoard(group)!;
                 const targets = targetCurrent
                   ? { [item.id]: adjustmentTarget(board, item) }
@@ -778,7 +835,11 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                       ? { purpose: 'Edited remit' }
                       : kind === 'message'
                         ? { message: 'Edited nudge' }
-                        : { title: 'Nope' };
+                        : kind === 'goal'
+                          ? { goal: 'Edited goal' }
+                          : kind === 'brief'
+                            ? { brief: '## Scope\n- Edited spec' }
+                            : { title: 'Nope' };
                 const runEdit = () => orchestrator.adjustments.edit(group, version, item.id, payload);
                 if (expected) runEdit();
                 else expect(runEdit).toThrow();
@@ -789,6 +850,8 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
                   if (kind === 'add') expect(kept.items![0]).toMatchObject({ title: 'Edited task', message: 'Edited start' });
                   if (kind === 'purpose') expect(kept.items![0]).toMatchObject({ purpose: 'Edited remit' });
                   if (kind === 'message') expect(kept.items![0]).toMatchObject({ message: 'Edited nudge' });
+                  if (kind === 'goal') expect(kept.items![0]).toMatchObject({ goal: 'Edited goal' });
+                  if (kind === 'brief') expect(kept.items![0]).toMatchObject({ brief: '## Scope\n- Edited spec' });
                 } else {
                   expect(kept.items![0]).toEqual(item);
                 }
@@ -1759,7 +1822,12 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     };
     const columns: string[] = [];
     const briefWrites: string[] = [];
-    // Who calls them in the server (the page's own `api.setTaskGroup` reaches that route alone).
+    const storeGoalCallers: string[] = [];
+    const storeBriefCallers: string[] = [];
+    const reserveCallers: string[] = [];
+    const applyCallers: string[] = [];
+    const internalApplyCallers: string[] = [];
+    // Who calls them in the server (the page's own `api.setTaskGroup` and `api.applyProjectAdjustments`).
     const callers: string[] = [];
     for (const file of sources(join(process.cwd(), 'src'))) {
       const lines = readFileSync(file, 'utf8').split('\n');
@@ -1786,18 +1854,40 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         ) {
           callers.push(`${name(file)} ${name(file) === 'src/server/app.ts' ? routeOf(lines, i) : `line ${i + 1}`}`);
         }
+        if (name(file) === 'src/server/store.ts' && /\bthis\.setTaskGoal\(/.test(line)) {
+          storeGoalCallers.push(methodOf(lines, i) ?? `line ${i + 1}`);
+        }
+        if (name(file) === 'src/server/store.ts' && /\bthis\.writeProjectBrief\(/.test(line)) {
+          storeBriefCallers.push(methodOf(lines, i) ?? `line ${i + 1}`);
+        }
+        if (/\.reserveAdjustments\(/.test(line) && name(file).startsWith('src/server/') && name(file) !== 'src/server/store.ts') {
+          reserveCallers.push(`${name(file)} ${methodOf(lines, i) ?? `line ${i + 1}`}`);
+        }
+        if (/\.adjustments\.apply\(/.test(line) && name(file).startsWith('src/server/')) {
+          applyCallers.push(`${name(file)} ${name(file) === 'src/server/app.ts' ? routeOf(lines, i) : `line ${i + 1}`}`);
+        }
+        if (name(file) === 'src/server/adjustmentReviews.ts' && /\bthis\.apply\(/.test(line)) {
+          internalApplyCallers.push(methodOf(lines, i) ?? `line ${i + 1}`);
+        }
       });
     }
     expect(columns.sort()).toEqual(['src/server/store.ts setTaskGoal', 'src/server/store.ts setTaskGroup']);
-    expect([...new Set(briefWrites)].sort()).toEqual(['src/server/store.ts setTaskGroup']);
+    expect([...new Set(briefWrites)].sort()).toEqual(['src/server/store.ts setTaskGroup', 'src/server/store.ts writeProjectBrief']);
+    expect(storeGoalCallers.sort()).toEqual(['reserveAdjustments']);
+    expect(storeBriefCallers.sort()).toEqual(['reserveAdjustments', 'setTaskGroup']);
     expect(callers).toEqual(["src/server/app.ts app.put('/api/groups/:id/task')"]);
+    expect(reserveCallers).toEqual(['src/server/adjustmentReviews.ts apply']);
+    expect(applyCallers).toEqual(["src/server/app.ts app.post('/api/groups/:id/task/adjustments/apply')"]);
+    expect(internalApplyCallers).toEqual([]);
     expect(model.may_write_project_goal!({ $: 'GoalByUser' })).toBe(true);
     expect(model.may_write_project_goal!({ $: 'GoalByLead' })).toBe(false);
     expect(model.may_write_project_goal!({ $: 'GoalByAgentReply' })).toBe(false);
     expect(model.may_write_project_goal!({ $: 'GoalByDiscoverySynthesis' })).toBe(false);
 
     // Runtime HTTP cross-check: POST /api/groups/:id/task/clarify/synthesize is strictly read-only
-    // (GoalByDiscoverySynthesis -> False); only user PUT /api/groups/:id/task (GoalByUser -> True) writes goal & brief.
+    // (GoalByDiscoverySynthesis -> False); only user PUT /api/groups/:id/task (GoalByUser -> True) or
+    // explicit user-approved POST /api/groups/:id/task/adjustments/apply (GoalByAdjustmentApply -> applies_adjustment)
+    // writes goal & brief.
     const synthDb = openDatabase(':memory:');
     const synthDir = mkdtempSync(join(tmpdir(), 'relay-bend-synth-'));
     try {
@@ -1853,6 +1943,68 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(putRes.status).toBe(200);
       expect(store.getGroup('g-synth')!.task!.goal).toBe('Synthesized goal');
       expect(store.projectBriefText('g-synth')).toBe('## Scope\n- CLI only');
+
+      // Exhaustively cross-check GoalByAdjustmentApply across all 2^3 = 8 combinations of
+      // (currentVersion, selected, targetsCurrent) for both goal and brief adjustments.
+      for (const currentVersion of [true, false]) {
+        for (const selected of [true, false]) {
+          for (const targetsCurrent of [true, false]) {
+            const gid = `g-adj-goal-${currentVersion}-${selected}-${targetsCurrent}`;
+            store.createGroup({ id: gid, name: 'Adj Goal Check' });
+            store.setTaskGroup(gid, true, 'Original goal', 1, { brief: '## Original' });
+            const card = store.addTaskCard(gid, { title: 'Other card', status: 'done', author: { kind: 'user' } })!;
+            const goalItem = {
+              id: 'ig',
+              kind: 'goal' as const,
+              title: 'Adj Goal Check',
+              previous: 'Original goal',
+              goal: 'Updated goal',
+              reason: 'Align goal',
+            };
+            const briefItem = {
+              id: 'ib',
+              kind: 'brief' as const,
+              title: 'Adj Goal Check',
+              previous: '## Original',
+              brief: '## Updated',
+              reason: 'Align brief',
+            };
+            const otherItem = { id: 'ir', kind: 'reopen' as const, cardId: card.id, title: card.title, reason: 'Reopen' };
+            const board = store.adjustmentBoard(gid)!;
+            store.setAdjustments(gid, {
+              version: 'v1',
+              state: 'proposed',
+              at: 1,
+              items: [goalItem, briefItem, otherItem],
+              targets: {
+                ig: adjustmentTarget(board, goalItem),
+                ib: adjustmentTarget(board, briefItem),
+                ir: adjustmentTarget(board, otherItem),
+              },
+            });
+            if (!targetsCurrent) {
+              store.setTaskGroup(gid, true, 'Original goal', 2, { brief: '## Edited externally', skipAdjustmentReview: true });
+            }
+            const applyRes = await app.request(`/api/groups/${gid}/task/adjustments/apply`, {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({ version: currentVersion ? 'v1' : 'stale', ids: selected ? ['ig', 'ib'] : ['ir'] }),
+            });
+            const expected = model.may_write_project_goal!({
+              $: 'GoalByAdjustmentApply',
+              current_version: currentVersion,
+              selected,
+              targets_current: targetsCurrent,
+            });
+            expect(store.getGroup(gid)!.task!.goal === 'Updated goal').toBe(expected);
+            expect(store.projectBriefText(gid) === '## Updated').toBe(expected);
+            if (expected) {
+              expect(applyRes.status).toBe(200);
+              expect(store.goalReviewPending(gid)).toBe(false);
+            }
+          }
+        }
+      }
     } finally {
       synthDb.close();
       rmSync(synthDir, { recursive: true, force: true });
@@ -4389,7 +4541,7 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         const providers = ['claude', 'codex', 'copilot'] as const;
         const accounts = providers.map((p) => ({ p, ids: ['', settings.addAccount(p, 'Other')] }));
         signInFolders.homes = () => settings.signInHomes();
-        signInFolders.homeVar = (p) => AGENT_HOME_ENV[p];
+        signInFolders.homeVar = (p) => (isBuiltinProvider(p) ? AGENT_HOME_ENV[p] : undefined);
         const homes = accounts.flatMap(({ p, ids }) => ids.map((id) => ({ p, id, home: settings.accountHome(p, id)! })));
         const same = (a: string, b: string) => realPath(a) === realPath(b);
         const readable = (paths: string[], folder: string) => !paths.some((x) => same(x, folder));
@@ -5238,6 +5390,174 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
         expect(kept.length === 1).toBe(feat.side_follow_up_share_included!(inRange, hasMessages));
       }
     }
+
+    // Exhaustive cross-check over all 2^6 = 64 combinations of side_follow_up_media_allowed.
+    for (let mask = 0; mask < 1 << 6; mask++) {
+      const b = (i: number) => Boolean((mask >> i) & 1);
+      const args = [b(0), b(1), b(2), b(3), b(4), b(5)] as const;
+      const ts = sideFollowUpMediaAllowed({
+        sameConv: args[0],
+        sameThread: args[1],
+        isAgentMsg: args[2],
+        isMainAttachments: args[3],
+        isOtherThreadDir: args[4],
+        pathAllowed: args[5],
+      });
+      expect(ts).toBe(feat.side_follow_up_media_allowed!(...args));
+    }
+
+    // Drive real sideFollowUpMediaRoots() + resolveSideFollowUpMedia() against side_follow_up_media_allowed,
+    // including when cwd is an ancestor of DATA_DIR (e.g. DATA_DIR itself): own sideAttachmentsDir is served;
+    // main attachmentsDir, sibling thread dir, other conversation's dir, user messages, and .git are all refused.
+    const mediaRoot = realpathSync(mkdtempSync(join(tmpdir(), 'relay-bend-sidemedia-')));
+    const convId = `bend-side-media-${Date.now()}`;
+    const otherConvId = `bend-side-other-${Date.now()}`;
+    try {
+      const cwd = join(mediaRoot, 'work');
+      mkdirSync(join(cwd, '.git'), { recursive: true });
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
+      writeFileSync(join(cwd, '.git', 'leak.png'), png);
+      mkdirSync(attachmentsDir(convId), { recursive: true });
+      writeFileSync(join(attachmentsDir(convId), 'generated-0000000000000001.png'), png);
+      mkdirSync(sideAttachmentsDir(convId, 'th-a'), { recursive: true });
+      writeFileSync(join(sideAttachmentsDir(convId, 'th-a'), 'generated-0000000000000002.png'), png);
+      mkdirSync(sideAttachmentsDir(convId, 'th-b'), { recursive: true });
+      writeFileSync(join(sideAttachmentsDir(convId, 'th-b'), 'generated-0000000000000003.png'), png);
+      mkdirSync(attachmentsDir(otherConvId), { recursive: true });
+      writeFileSync(join(attachmentsDir(otherConvId), 'generated-0000000000000004.png'), png);
+
+      const dummyConv = {
+        id: convId,
+        title: 't',
+        createdAt: 1,
+        updatedAt: 1,
+        settings: { cwd, mode: 'free', permission: 'read-only' },
+        agents: [],
+        messages: [],
+        worktrees: {},
+        sessions: {},
+      } as unknown as Parameters<typeof sideFollowUpMediaRoots>[0];
+      const rootsA = sideFollowUpMediaRoots(dummyConv, { id: 'th-a' });
+      expect(Boolean(resolveMedia('generated-0000000000000002.png', rootsA))).toBe(
+        feat.side_follow_up_media_allowed!(true, true, true, false, false, true),
+      );
+      expect(Boolean(resolveMedia('generated-0000000000000001.png', rootsA))).toBe(
+        feat.side_follow_up_media_allowed!(true, true, true, true, false, true),
+      );
+      expect(Boolean(resolveMedia('generated-0000000000000003.png', rootsA))).toBe(
+        feat.side_follow_up_media_allowed!(true, true, true, false, true, true),
+      );
+      expect(Boolean(resolveMedia('.git/leak.png', rootsA))).toBe(
+        feat.side_follow_up_media_allowed!(true, true, true, false, false, false),
+      );
+
+      // Even when cwd === DATA_DIR (ancestor of all attachment directories), resolveSideFollowUpMedia() enforces strict isolation.
+      const ancestorConv = { ...dummyConv, settings: { ...dummyConv.settings, cwd: DATA_DIR } };
+      const thA = { id: 'th-a', conversationId: convId };
+      const agentMsgA = { threadId: 'th-a', role: 'agent' as const };
+      const userMsgA = { threadId: 'th-a', role: 'user' as const };
+      expect(Boolean(resolveSideFollowUpMedia(ancestorConv, thA, agentMsgA, 'generated-0000000000000002.png'))).toBe(
+        feat.side_follow_up_media_allowed!(true, true, true, false, false, true),
+      );
+      expect(Boolean(resolveSideFollowUpMedia(ancestorConv, thA, userMsgA, 'generated-0000000000000002.png'))).toBe(
+        feat.side_follow_up_media_allowed!(true, true, false, false, false, true),
+      );
+      expect(Boolean(resolveSideFollowUpMedia(ancestorConv, thA, agentMsgA, `attachments/${convId}/generated-0000000000000001.png`))).toBe(
+        feat.side_follow_up_media_allowed!(true, true, true, true, false, true),
+      );
+      expect(
+        Boolean(resolveSideFollowUpMedia(ancestorConv, thA, agentMsgA, `attachments/${convId}.side/th-b/generated-0000000000000003.png`)),
+      ).toBe(feat.side_follow_up_media_allowed!(true, true, true, false, true, true));
+      expect(
+        Boolean(resolveSideFollowUpMedia(ancestorConv, thA, agentMsgA, `attachments/${otherConvId}/generated-0000000000000004.png`)),
+      ).toBe(feat.side_follow_up_media_allowed!(false, true, true, false, false, true));
+    } finally {
+      removeAttachments(convId);
+      removeAttachments(otherConvId);
+      rmSync(mediaRoot, { recursive: true, force: true });
+    }
+
+    // Exhaustive cross-check over all 2^4 = 16 combinations of side_follow_up_steps_allowed.
+    for (let mask = 0; mask < 1 << 4; mask++) {
+      const b = (i: number) => Boolean((mask >> i) & 1);
+      const args = [b(0), b(1), b(2), b(3)] as const;
+      const ts = sideFollowUpStepsAllowed({
+        isSideFollowUp: args[0],
+        sameAuthor: args[1],
+        isTargetReply: args[2],
+        isFreshSession: args[3],
+      });
+      expect(ts).toBe(feat.side_follow_up_steps_allowed!(...args));
+    }
+
+    // Drive real buildSideFollowUpPrompt() against side_follow_up_steps_allowed.
+    const stepsConv = {
+      id: 'c-steps',
+      title: 'Steps check',
+      createdAt: 1,
+      updatedAt: 1,
+      settings: { cwd: tmpdir(), mode: 'free', permission: 'read-only' },
+      agents: [
+        { id: 'a1', name: 'Alice', provider: 'claude', role: '' },
+        { id: 'a2', name: 'Bob', provider: 'codex', role: '' },
+      ],
+      messages: [
+        {
+          id: 'm0',
+          author: { kind: 'agent', agentId: 'a2' },
+          createdAt: 1,
+          status: 'done',
+          parts: [
+            { type: 'thinking', text: 'BOB_PRIVATE_THOUGHT_MUST_NOT_LEAK' },
+            { type: 'text', text: 'Bob earlier reply' },
+          ],
+        },
+        {
+          id: 'm1',
+          author: { kind: 'agent', agentId: 'a1' },
+          createdAt: 2,
+          status: 'done',
+          parts: [
+            { type: 'thinking', text: 'ALICE_PRIVATE_REASONING_TRACE' },
+            { type: 'tool', id: 't1', name: 'Read', detail: 'src/auth.ts', status: 'done', output: 'timeout = 30s' },
+            { type: 'text', text: 'Alice target reply' },
+          ],
+        },
+      ],
+      worktrees: {},
+      sessions: {},
+    } as unknown as Parameters<typeof buildSideFollowUpPrompt>[0]['conv'];
+    const targetReply = stepsConv.messages[1]!;
+    for (const sameAuthor of bools) {
+      for (const fresh of bools) {
+        const prompt = buildSideFollowUpPrompt({
+          conv: stepsConv,
+          reply: targetReply,
+          thread: {
+            id: 'th-steps',
+            conversationId: 'c-steps',
+            messageId: 'm1',
+            agentId: sameAuthor ? 'a1' : 'a2',
+            agentName: sameAuthor ? 'Alice' : 'Bob',
+            provider: sameAuthor ? 'claude' : 'codex',
+            kind: 'message',
+            createdAt: 3,
+            updatedAt: 3,
+            messages: [],
+          },
+          question: 'Why did you choose 30s?',
+          currentUserMessageId: 'sm-1',
+          fresh,
+        });
+        const expectedTargetSteps = Boolean(feat.side_follow_up_steps_allowed!(true, sameAuthor, true, fresh));
+        expect(prompt.includes('<target_reply_steps>')).toBe(expectedTargetSteps);
+        expect(prompt.includes('ALICE_PRIVATE_REASONING_TRACE')).toBe(expectedTargetSteps);
+        // Earlier message's thinking in <chat_context> NEVER leaks regardless of fresh/sameAuthor.
+        expect(prompt.includes('BOB_PRIVATE_THOUGHT_MUST_NOT_LEAK')).toBe(
+          Boolean(feat.side_follow_up_steps_allowed!(true, sameAuthor, false, fresh)),
+        );
+      }
+    }
   });
 
   it('cross-checks allowReadOnlyCommand and CLI adapter entry points exhaustively against permissions.bend', async () => {
@@ -5325,22 +5645,6 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
       expect(
         claudeAutoAllowsReadOnly('Bash', { command: roInWork }, { outsideSandbox: true, sandboxed: true, cwd: work, platform: 'linux' }),
       ).toBe(permMod.allow_read_only_command!(true, false, true, true, true, true));
-      expect(
-        cursorPermissionDecision(
-          'read-only',
-          { kind: 'execute', rawInput: { command: roInWork } },
-          work,
-          [],
-          [secret],
-          [],
-          undefined,
-          'linux',
-        ).allow,
-      ).toBe(permMod.allow_read_only_command!(false, false, true, true, false, true));
-      expect(
-        cursorPermissionDecision('edit', { kind: 'execute', rawInput: { command: roOutside } }, work, [], [secret], [], undefined, 'linux')
-          .allow,
-      ).toBe(permMod.allow_read_only_command!(false, false, true, true, false, false));
       expect(
         antigravityPermissionDecision(
           'read-only',
@@ -6913,6 +7217,733 @@ describe.skipIf(!bendBin)('Bend 2 formal laws, proofs, and JS model cross-checks
     expect(resolveRunEffort(emptyPm, 'openai/gpt-6-luna', undefined, 'high')).toBeUndefined();
     // When catalog is unknown (`undefined`), requested effort passes through (`effort_keeps_when_unknown`).
     expect(resolveRunEffort(undefined, 'homelab/m', 'high', undefined)).toBe('high');
+  });
+
+  it('cross-checks Bend Antigravity terminal sandbox activation, command auto-allow, and outsideSandbox rules against real TS code', async () => {
+    const perms = await load('permissions');
+    const permToBend = (p: Permission) => (p === 'read-only' ? { $: 'ReadOnly' } : p === 'edit' ? { $: 'Edit' } : { $: 'Full' });
+
+    // 1. Exhaustive check of `antigravity_sandbox_active` against `antigravitySandboxEnabled()`.
+    for (const perm of ['read-only', 'edit', 'full'] as const) {
+      for (const versionOk of [false, true]) {
+        for (const hostAvailable of [false, true]) {
+          for (const pathsSafe of [false, true]) {
+            const version = versionOk ? '1.6.2' : '1.5.6';
+            expect(
+              antigravitySandboxEnabled(perm, version, hostAvailable, pathsSafe),
+              JSON.stringify({ perm, versionOk, hostAvailable, pathsSafe }),
+            ).toBe(Boolean(perms.antigravity_sandbox_active!(permToBend(perm), versionOk, hostAvailable, pathsSafe)));
+          }
+        }
+      }
+    }
+
+    // 2. Exhaustive check of `antigravity_cmd_auto_allow` and `antigravity_cmd_outside_sandbox` against real TS functions.
+    const root = mkdtempSync(join(tmpdir(), 'relay-bend-agy-sb-'));
+    const work = join(root, 'work');
+    mkdirSync(work, { recursive: true });
+    try {
+      for (const perm of ['read-only', 'edit', 'full'] as const) {
+        for (const sandboxActive of [false, true]) {
+          for (const bypassSandbox of [false, true]) {
+            for (const isPublish of [false, true]) {
+              for (const readOnlyOk of [false, true]) {
+                // `git push` is a publish command (not read-only); `ls` is a workspace-contained read-only command; `npm test` is neither.
+                if (isPublish && readOnlyOk) continue;
+                const command = isPublish ? 'git push origin main' : readOnlyOk ? 'ls' : 'npm test';
+                const call = {
+                  name: 'run_command',
+                  kind: 'execute',
+                  title: command,
+                  rawInput: { CommandLine: command, ...(bypassSandbox ? { BypassSandbox: true } : {}) },
+                };
+                const tsAllow =
+                  antigravityPermissionDecision(perm, call, work, [], [], undefined, [], undefined, 'linux', sandboxActive).run === 'allow';
+                const bendAllow = Boolean(
+                  perms.antigravity_cmd_auto_allow!(permToBend(perm), sandboxActive, bypassSandbox, isPublish, readOnlyOk),
+                );
+                expect(tsAllow, JSON.stringify({ perm, sandboxActive, bypassSandbox, isPublish, readOnlyOk })).toBe(bendAllow);
+
+                const tsOutside = Boolean(antigravityApprovalRequest(perm, call, work, [], sandboxActive).outsideSandbox);
+                const bendOutside = Boolean(perms.antigravity_cmd_outside_sandbox!(sandboxActive, bypassSandbox));
+                expect(tsOutside, JSON.stringify({ perm, sandboxActive, bypassSandbox })).toBe(bendOutside);
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('cross-checks Bend wsl_setup guided action, migration gate, transition, and runtime rules against real TS code', async () => {
+    const wsl = await load('wsl_setup');
+
+    const probToBend = (p: WslProblem | undefined) => {
+      switch (p) {
+        case undefined:
+          return { $: 'ProbNone' };
+        case 'not-installed':
+          return { $: 'ProbNotInstalled' };
+        case 'not-enabled':
+          return { $: 'ProbNotEnabled' };
+        case 'old':
+          return { $: 'ProbOld' };
+        case 'wsl1':
+          return { $: 'ProbWsl1' };
+        case 'virtualization':
+          return { $: 'ProbVirtualization' };
+        case 'failed':
+          return { $: 'ProbFailed' };
+      }
+    };
+    const actTag = (a: WslSetupAction | undefined) => {
+      switch (a) {
+        case undefined:
+          return 'ActNone';
+        case 'install':
+          return 'ActInstall';
+        case 'update':
+          return 'ActUpdate';
+        case 'upgrade-version':
+          return 'ActUpgradeVersion';
+        case 'switch':
+          return 'ActSwitch';
+      }
+    };
+
+    // 1. Exhaustive check of `wslActionFor()` against `wsl_action_for`, `wsl_action_needs_admin`, `wsl_action_needs_reboot`.
+    const problems: (WslProblem | undefined)[] = [undefined, 'not-installed', 'not-enabled', 'old', 'wsl1', 'virtualization', 'failed'];
+    for (const p of problems) {
+      const plan = wslActionFor(p);
+      const bendAct = wsl.wsl_action_for!(probToBend(p)) as { $: string };
+      expect(actTag(plan?.action), `action for ${String(p)}`).toBe(bendAct.$);
+      expect(Boolean(plan?.needsAdmin), `needsAdmin for ${String(p)}`).toBe(Boolean(wsl.wsl_action_needs_admin!(bendAct)));
+      expect(Boolean(plan?.needsReboot), `needsReboot for ${String(p)}`).toBe(Boolean(wsl.wsl_action_needs_reboot!(bendAct)));
+    }
+
+    // 2. Exhaustive check of `migrationGate()` against `wsl_migration_gate` & `is_migration_allowed`.
+    const gateTag: Record<ReturnType<typeof migrationGate>, string> = {
+      allow: 'MigAllow',
+      'skip-not-requested': 'MigSkipNotRequested',
+      'skip-no-source': 'MigSkipNoSource',
+      'refuse-target-exists': 'MigRefuseTargetExists',
+      'refuse-source-busy': 'MigRefuseSourceBusy',
+    };
+    for (const requested of [false, true]) {
+      for (const sourceHasDb of [false, true]) {
+        for (const targetHasDb of [false, true]) {
+          for (const nativeServerRunning of [false, true]) {
+            const tsGate = migrationGate({ requested, sourceHasDb, targetHasDb, nativeServerRunning });
+            const bendGate = wsl.wsl_migration_gate!(requested, sourceHasDb, targetHasDb, nativeServerRunning) as { $: string };
+            expect(gateTag[tsGate], JSON.stringify({ requested, sourceHasDb, targetHasDb, nativeServerRunning })).toBe(bendGate.$);
+            expect(tsGate === 'allow').toBe(Boolean(wsl.is_migration_allowed!(bendGate)));
+          }
+        }
+      }
+    }
+
+    // 3. Exhaustive check of `afterWslSetupCommand()` against `wsl_post_install_transition`.
+    const actions: WslSetupAction[] = ['install', 'update', 'upgrade-version', 'switch'];
+    for (const action of actions) {
+      for (const succeeded of [false, true]) {
+        for (const needsReboot of [false, true]) {
+          for (const migrateRequested of [false, true]) {
+            for (const sourceHasDb of [false, true]) {
+              for (const targetHasDb of [false, true]) {
+                const ts = afterWslSetupCommand({ action, succeeded, needsReboot, migrateRequested, sourceHasDb, targetHasDb });
+                const bend = wsl.wsl_post_install_transition!(
+                  { $: actTag(action) },
+                  succeeded,
+                  needsReboot,
+                  migrateRequested,
+                  sourceHasDb,
+                  targetHasDb,
+                );
+                expect(ts.setRuntimeWsl).toBe(Boolean(wsl.trans_set_runtime_wsl!(bend)));
+                expect(ts.rebootPending).toBe(Boolean(wsl.trans_reboot_pending!(bend)));
+                expect(ts.migratePending).toBe(Boolean(wsl.trans_migrate_pending!(bend)));
+                expect(ts.switchNow).toBe(Boolean(wsl.trans_switch_now!(bend)));
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Exhaustive check of `serverRuntime()` against `wsl_server_runtime`.
+    const choices: ('wsl' | 'native' | undefined)[] = [undefined, 'wsl', 'native'];
+    for (const platform of ['linux', 'win32'] as const) {
+      for (const choice of choices) {
+        for (const wslRan of [false, true]) {
+          for (const retriesLeft of [false, true]) {
+            for (const nativeData of [false, true]) {
+              const ts = serverRuntime({
+                platform,
+                choice,
+                wslRan,
+                wslFailed: retriesLeft ? 1 : WSL_TRIES,
+                nativeData,
+              });
+              const bendChoice = choice === 'wsl' ? { $: 'ChoiceWsl' } : choice === 'native' ? { $: 'ChoiceNative' } : { $: 'ChoiceNone' };
+              const bend = wsl.wsl_server_runtime!(platform === 'win32', bendChoice, wslRan, retriesLeft, nativeData) as { $: string };
+              expect(ts === 'wsl' ? 'RunWsl' : 'RunNative').toBe(bend.$);
+            }
+          }
+        }
+      }
+    }
+
+    // 5. Exhaustive check of `rebootFailureOutcome()` against `wsl_reboot_failure_outcome`.
+    const concreteProblems: WslProblem[] = ['not-installed', 'not-enabled', 'old', 'wsl1', 'virtualization', 'failed'];
+    for (const rebootPending of [false, true]) {
+      for (const hasRebooted of [false, true]) {
+        for (const explicitRebootRequired of [false, true]) {
+          for (const problem of concreteProblems) {
+            const ts = rebootFailureOutcome({ rebootPending, hasRebooted, problem, explicitRebootRequired });
+            const bend = wsl.wsl_reboot_failure_outcome!(rebootPending, hasRebooted, explicitRebootRequired, probToBend(problem)) as {
+              $: string;
+            };
+            expect(ts === 'keep-reboot-required' ? 'KeepRebootRequired' : 'ClearAndReport').toBe(bend.$);
+          }
+        }
+      }
+    }
+  });
+
+  it('cross-checks Bend custom_acp verdict, admission gate, fail-closed sandbox, host RPC refusal, and once-only permission rules against real TS code', async () => {
+    const customAcp = await load('custom_acp');
+
+    const verdictTag: Record<CustomAcpVerdict, string> = {
+      pass: 'VerdictPass',
+      warnings: 'VerdictWarnings',
+      blocked: 'VerdictBlocked',
+    };
+    const admissionTag: Record<CustomAcpAdmissionOutcome, string> = {
+      admitted: 'Admitted',
+      blocked_incompatible: 'BlockedIncompatible',
+      blocked_unverified: 'BlockedUnverified',
+      blocked_unacknowledged_warnings: 'BlockedUnacknowledgedWarnings',
+    };
+
+    // 1. Exhaustive 64-case check of `evaluateCustomAcpVerdict()` against `evaluate_custom_acp_verdict`.
+    for (const binaryFound of [false, true]) {
+      for (const jsonrpcStdioOk of [false, true]) {
+        for (const initializeOk of [false, true]) {
+          for (const sessionNewOk of [false, true]) {
+            for (const noHostFsTerminalCrash of [false, true]) {
+              for (const allDesignOk of [false, true]) {
+                const facts: CustomAcpProbeFacts = {
+                  binaryFound,
+                  jsonrpcStdioOk,
+                  initializeOk,
+                  sessionNewOk,
+                  noHostFsTerminalCrash,
+                  sandboxOk: allDesignOk,
+                  hasPermissionModes: allDesignOk,
+                  usesIsolatedBackends: allDesignOk,
+                  noHostCallbackAttempted: allDesignOk,
+                  supportsSessionResume: allDesignOk,
+                  supportsModelSelection: allDesignOk,
+                  supportsMcpHttp: allDesignOk,
+                  supportsImageInput: allDesignOk,
+                  cleanExitOnEof: allDesignOk,
+                };
+                const tsVerdict = evaluateCustomAcpVerdict(facts);
+                const bendVerdict = customAcp.evaluate_custom_acp_verdict!(
+                  binaryFound,
+                  jsonrpcStdioOk,
+                  initializeOk,
+                  sessionNewOk,
+                  noHostFsTerminalCrash,
+                  allDesignOk,
+                ) as { $: string };
+                expect(verdictTag[tsVerdict]).toBe(bendVerdict.$);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 1b. Every individual design/safety flag flipping to false transitions pass -> warnings (matching Bend VerdictWarnings).
+    const allTrue: CustomAcpProbeFacts = {
+      binaryFound: true,
+      jsonrpcStdioOk: true,
+      initializeOk: true,
+      sessionNewOk: true,
+      noHostFsTerminalCrash: true,
+      sandboxOk: true,
+      hasPermissionModes: true,
+      usesIsolatedBackends: true,
+      noHostCallbackAttempted: true,
+      supportsSessionResume: true,
+      supportsModelSelection: true,
+      supportsMcpHttp: true,
+      supportsImageInput: true,
+      cleanExitOnEof: true,
+    };
+    const designKeys: (keyof CustomAcpProbeFacts)[] = [
+      'sandboxOk',
+      'hasPermissionModes',
+      'usesIsolatedBackends',
+      'noHostCallbackAttempted',
+      'supportsSessionResume',
+      'supportsModelSelection',
+      'supportsMcpHttp',
+      'supportsImageInput',
+      'cleanExitOnEof',
+    ];
+    for (const k of designKeys) {
+      const tsVerdict = evaluateCustomAcpVerdict({ ...allTrue, [k]: false });
+      const bendVerdict = customAcp.evaluate_custom_acp_verdict!(true, true, true, true, true, false) as { $: string };
+      expect(verdictTag[tsVerdict], `flipping ${k}`).toBe(bendVerdict.$);
+    }
+
+    // 2. Exhaustive 12-case check of `canAdmitCustomAcp()` against `custom_acp_admission` & `is_admitted`.
+    const verdicts: CustomAcpVerdict[] = ['pass', 'warnings', 'blocked'];
+    for (const verdict of verdicts) {
+      for (const acknowledgedWarnings of [false, true]) {
+        for (const serverVerified of [false, true]) {
+          const tsOutcome = canAdmitCustomAcp(verdict, acknowledgedWarnings, serverVerified);
+          const bendOutcome = customAcp.custom_acp_admission!({ $: verdictTag[verdict] }, acknowledgedWarnings, serverVerified) as {
+            $: string;
+          };
+          expect(admissionTag[tsOutcome]).toBe(bendOutcome.$);
+          expect(tsOutcome === 'admitted').toBe(Boolean(customAcp.is_admitted!(bendOutcome)));
+        }
+      }
+    }
+
+    // 3. Exhaustive check of `customAcpSandboxRequired()` against `custom_acp_sandbox_required` (fail-closed below full).
+    const perms: Array<[Permission, string]> = [
+      ['read-only', 'PermReadOnly'],
+      ['edit', 'PermEdit'],
+      ['full', 'PermFull'],
+    ];
+    for (const [perm, tag] of perms) {
+      for (const probeSandboxOk of [false, true]) {
+        const tsReq = customAcpSandboxRequired(perm);
+        const bendReq = Boolean(customAcp.custom_acp_sandbox_required!({ $: tag }, probeSandboxOk));
+        expect(tsReq).toBe(bendReq);
+      }
+    }
+
+    // 4. Exhaustive check of `customAcpClientRequestAllowed()` against `custom_acp_host_request_allowed`.
+    const requests: Array<[string, string]> = [
+      ['session/request_permission', 'ReqPermission'],
+      ['fs/read_text_file', 'ReqFsRead'],
+      ['fs/write_text_file', 'ReqFsWrite'],
+      ['terminal/create', 'ReqTerminal'],
+      ['custom/anything', 'ReqOther'],
+    ];
+    for (const [method, tag] of requests) {
+      expect(customAcpClientRequestAllowed(method)).toBe(Boolean(customAcp.custom_acp_host_request_allowed!({ $: tag })));
+    }
+
+    // 5. Exhaustive check of `customAcpPermissionOptionSafe()` and `answerCustomAcpPermission()` against Bend.
+    const optionKinds: Array<[string, string]> = [
+      ['allow_once', 'OptAllowOnce'],
+      ['reject_once', 'OptRejectOnce'],
+      ['allow_always', 'OptAllowAlways'],
+      ['reject_always', 'OptRejectAlways'],
+      ['unknown_kind', 'OptUnknown'],
+    ];
+    for (const [kind, tag] of optionKinds) {
+      const tsSafe = customAcpPermissionOptionSafe(kind);
+      const bendSafe = Boolean(customAcp.custom_acp_permission_option_safe!({ $: tag }));
+      expect(tsSafe).toBe(bendSafe);
+
+      // Verify runtime `answerCustomAcpPermission()` never selects an unsafe option kind.
+      const allowAns = answerCustomAcpPermission(true, [{ optionId: 'opt-1', kind }]) as {
+        outcome: { outcome: string; optionId?: string };
+      };
+      const denyAns = answerCustomAcpPermission(false, [{ optionId: 'opt-1', kind }]) as {
+        outcome: { outcome: string; optionId?: string };
+      };
+      if (!tsSafe) {
+        expect(allowAns.outcome.outcome).toBe('cancelled');
+        expect(denyAns.outcome.outcome).toBe('cancelled');
+      }
+    }
+  });
+
+  it('cross-checks Bend CSV/TSV preview state machine, truncation, copy rules and project-board preview gate against real TS code', async () => {
+    const features = await load('features');
+    const security = await load('security');
+
+    const viewTag: Record<DelimitedView, string> = {
+      table: 'ViewTable',
+      source: 'ViewSource',
+      unreadable: 'ViewUnreadable',
+      editor: 'ViewEditor',
+      other: 'ViewOther',
+    };
+
+    // 1. Exhaustive 64-case cross-check of `delimitedViewMode()` and `delimitedShowsSourceToggle()`.
+    for (const isDelimited of [false, true]) {
+      for (const isText of [false, true]) {
+        for (const isEmpty of [false, true]) {
+          for (const parsed of [false, true]) {
+            for (const showSource of [false, true]) {
+              for (const editing of [false, true]) {
+                const input = { isDelimited, isText, isEmpty, parsed, showSource, editing };
+                const tsView = delimitedViewMode(input);
+                const bendView = features.delimited_view_mode!(editing, isDelimited, isText, isEmpty, parsed, showSource) as {
+                  $: string;
+                };
+                expect(viewTag[tsView]).toBe(bendView.$);
+
+                const tsToggle = delimitedShowsSourceToggle(input);
+                const bendToggle = Boolean(
+                  features.delimited_shows_source_toggle!(editing, isDelimited, isText, isEmpty, parsed, showSource),
+                );
+                expect(tsToggle).toBe(bendToggle);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Exhaustive cross-check of `delimitedRecordEmitted()` and real `readDelimited()` truncation drop.
+    for (const truncated of [false, true]) {
+      for (const terminated of [false, true]) {
+        const tsEmitted = delimitedRecordEmitted(truncated, terminated);
+        const bendEmitted = Boolean(features.delimited_record_emitted!(terminated, truncated));
+        expect(tsEmitted).toBe(bendEmitted);
+
+        const csv = terminated ? 'a,b\n1,2\n' : 'a,b\n1,2';
+        const parsed = readDelimited(csv, ',', { truncated });
+        expect(parsed?.rows.length ?? 0).toBe(tsEmitted ? 1 : 0);
+      }
+    }
+
+    // 3. Exhaustive 64-case cross-check of `copyableText()` on CSV/TSV against `delimited_copy_allowed`.
+    for (const isText of [false, true]) {
+      for (const isEmpty of [false, true]) {
+        for (const truncated of [false, true]) {
+          for (const whole of [false, true]) {
+            for (const editing of [false, true]) {
+              for (const failed of [false, true]) {
+                const tsCopy =
+                  copyableText(
+                    {
+                      path: 'data.csv',
+                      size: isEmpty ? 0 : 10,
+                      mtime: 0,
+                      kind: isText ? 'text' : 'binary',
+                      ...(isText ? { text: isEmpty ? '' : 'a,b\n1,2\n' } : {}),
+                      ...(truncated ? { truncated: true } : {}),
+                      ...(whole ? { whole: true } : {}),
+                    },
+                    { editing, pdf: false, failed },
+                  ) !== undefined;
+                const bendCopy = Boolean(features.delimited_copy_allowed!(editing, failed, isText, isEmpty, truncated, whole));
+                expect(tsCopy).toBe(bendCopy);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Exhaustive cross-check of `projectPreviewRequestAllowed()` against `project_preview_allowed`,
+    //    and verification that project preview owners are never observable by conversation turns.
+    for (const hasRoot of [false, true]) {
+      for (const hasMessageId of [false, true]) {
+        for (const rootIsCwd of [false, true]) {
+          const input = {
+            ...(hasMessageId ? { messageId: 'm1' } : {}),
+            ...(rootIsCwd ? { root: 'cwd' } : { root: 'agent-1' }),
+          };
+          const tsAllowed = projectPreviewRequestAllowed(hasRoot, input);
+          const bendAllowed = Boolean(security.project_preview_allowed!(hasRoot, hasMessageId, rootIsCwd));
+          expect(tsAllowed).toBe(bendAllowed);
+          // Omitted `root` also counts as `cwd`.
+          if (rootIsCwd) {
+            expect(projectPreviewRequestAllowed(hasRoot, hasMessageId ? { messageId: 'm1' } : {})).toBe(bendAllowed);
+          }
+        }
+      }
+    }
+    // A project board preview owner (`project:<groupId>`) is disjoint from conversation IDs for `preview_observe`.
+    expect(previewObserveAllowed(projectPreviewOwner('g1'), 'g1', 'read')).toBe(false);
+
+    // 5. Exhaustive cross-check of `previewAcceptsSelectMessage()`, `previewShowsProblemsBar()`, and `previewShowsEditTab()`.
+    for (const hasChat of [false, true]) {
+      for (const annotating of [false, true]) {
+        expect(previewAcceptsSelectMessage(hasChat, annotating)).toBe(
+          Boolean(security.preview_accepts_select_message!(hasChat, annotating)),
+        );
+      }
+      for (const hasFolder of [false, true]) {
+        expect(previewShowsEditTab(hasChat, hasFolder)).toBe(Boolean(security.preview_shows_edit_tab!(hasChat, hasFolder)));
+      }
+      for (const hasProblems of [false, true]) {
+        for (const hasIssues of [false, true]) {
+          expect(previewShowsProblemsBar(hasChat, hasProblems, hasIssues)).toBe(
+            Boolean(security.preview_shows_problems_bar!(hasChat, hasProblems, hasIssues)),
+          );
+        }
+      }
+    }
+  });
+
+  it('checks generated_media_allowed and tool_media_emit_allowed against generatedMedia.ts and agents/media.ts', async () => {
+    const sec = await load('security');
+
+    // 1. Exhaustive check of `generatedMediaAllowed()` across all 128 combinations against `generated_media_allowed`.
+    for (const withinCountCap of [false, true]) {
+      for (const withinSizeCap of [false, true]) {
+        for (const validMediaMagic of [false, true]) {
+          for (const declaredMimeAllowed of [false, true]) {
+            for (const kindMatchesDeclared of [false, true]) {
+              for (const [sourceKind, srcTag] of [
+                ['inline', 'MediaInline'],
+                ['file', 'MediaFile'],
+              ] as const) {
+                for (const pathAllowedInRoot of [false, true]) {
+                  const ts = generatedMediaAllowed({
+                    withinCountCap,
+                    withinSizeCap,
+                    validMediaMagic,
+                    declaredMimeAllowed,
+                    kindMatchesDeclared,
+                    sourceKind,
+                    pathAllowedInRoot,
+                  });
+                  const bend = Boolean(
+                    sec.generated_media_allowed!(
+                      withinCountCap,
+                      withinSizeCap,
+                      validMediaMagic,
+                      declaredMimeAllowed,
+                      kindMatchesDeclared,
+                      { $: srcTag },
+                      pathAllowedInRoot,
+                    ),
+                  );
+                  expect(ts).toBe(bend);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Drive real `persistGeneratedMedia()` against `generated_media_allowed` on a temp workspace.
+    const tmp = mkdtempSync(join(tmpdir(), 'relay-bend-genmedia-'));
+    try {
+      const outDir = join(tmp, 'attachments');
+      const allowedRoot = join(tmp, 'codex-generated');
+      const outsideRoot = join(tmp, 'outside');
+      const dotGitDir = join(allowedRoot, '.git');
+      mkdirSync(allowedRoot, { recursive: true });
+      mkdirSync(outsideRoot, { recursive: true });
+      mkdirSync(dotGitDir, { recursive: true });
+
+      const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+      const pngB64 = pngBytes.toString('base64');
+      const wavBytes = Buffer.from(
+        'RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00',
+        'binary',
+      );
+      const wavB64 = wavBytes.toString('base64');
+      const mp4Bytes = Buffer.from('\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isommp41', 'binary');
+      const mp4B64 = mp4Bytes.toString('base64');
+      const validFile = join(allowedRoot, 'ok.png');
+      const validWavFile = join(allowedRoot, 'voice.wav');
+      const validMp4File = join(allowedRoot, 'clip.mp4');
+      const mismatchFile = join(allowedRoot, 'spoof_kind.png');
+      const outsideFile = join(outsideRoot, 'secret.png');
+      const gitFile = join(dotGitDir, 'leak.png');
+      const bogusFile = join(allowedRoot, 'fake.png');
+      const dirPng = join(allowedRoot, 'dir.png');
+      writeFileSync(validFile, pngBytes);
+      writeFileSync(validWavFile, wavBytes);
+      writeFileSync(validMp4File, mp4Bytes);
+      writeFileSync(mismatchFile, wavBytes);
+      writeFileSync(outsideFile, pngBytes);
+      writeFileSync(gitFile, pngBytes);
+      writeFileSync(bogusFile, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>'));
+      mkdirSync(dirPng);
+
+      const dbPath = join(allowedRoot, 'relay.db');
+      const tempDb = openDatabase(dbPath);
+      const escapeLink = join(allowedRoot, 'escape.png');
+      const dbLink = join(allowedRoot, 'withheld.png');
+      if (process.platform !== 'win32') {
+        symlinkSync(outsideFile, escapeLink);
+        symlinkSync(dbPath, dbLink);
+      }
+
+      try {
+        type MediaBendArgs = [boolean, boolean, boolean, boolean, boolean, { $: string }, boolean];
+        const cases: Array<{
+          label: string;
+          event: { kind?: 'image' | 'audio' | 'video'; data?: string; mimeType?: string; path?: string };
+          alreadySavedCount?: number;
+          maxBytes?: number;
+          bendArgs: MediaBendArgs;
+        }> = [
+          {
+            label: 'valid inline PNG',
+            event: { kind: 'image', data: pngB64, mimeType: 'image/png' },
+            bendArgs: [true, true, true, true, true, { $: 'MediaInline' }, false],
+          },
+          {
+            label: 'valid inline WAV audio',
+            event: { kind: 'audio', data: wavB64, mimeType: 'audio/wav' },
+            bendArgs: [true, true, true, true, true, { $: 'MediaInline' }, false],
+          },
+          {
+            label: 'valid inline MP4 video',
+            event: { kind: 'video', data: mp4B64, mimeType: 'video/mp4' },
+            bendArgs: [true, true, true, true, true, { $: 'MediaInline' }, false],
+          },
+          {
+            label: 'inline kind mismatch (image MIME with WAV bytes) rejected',
+            event: { kind: 'image', data: wavB64, mimeType: 'image/png' },
+            bendArgs: [true, true, true, true, false, { $: 'MediaInline' }, false],
+          },
+          {
+            label: 'inline SVG rejected',
+            event: { kind: 'image', data: Buffer.from('<svg></svg>').toString('base64'), mimeType: 'image/svg+xml' },
+            bendArgs: [true, true, false, false, true, { $: 'MediaInline' }, false],
+          },
+          {
+            label: 'inline spoofed PNG magic rejected',
+            event: { kind: 'image', data: Buffer.from('not-a-png').toString('base64'), mimeType: 'image/png' },
+            bendArgs: [true, true, false, true, true, { $: 'MediaInline' }, false],
+          },
+          {
+            label: 'inline over size cap rejected',
+            event: { kind: 'image', data: pngB64, mimeType: 'image/png' },
+            maxBytes: 4,
+            bendArgs: [true, false, true, true, true, { $: 'MediaInline' }, false],
+          },
+          {
+            label: 'inline over count cap rejected',
+            event: { kind: 'image', data: pngB64, mimeType: 'image/png' },
+            alreadySavedCount: 16,
+            bendArgs: [false, true, true, true, true, { $: 'MediaInline' }, false],
+          },
+          {
+            label: 'image file inside allowed root accepted',
+            event: { kind: 'image', path: validFile },
+            bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, true],
+          },
+          {
+            label: 'audio file inside allowed root accepted',
+            event: { kind: 'audio', path: validWavFile },
+            bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, true],
+          },
+          {
+            label: 'video file inside allowed root accepted',
+            event: { kind: 'video', path: validMp4File },
+            bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, true],
+          },
+          {
+            label: 'file extension vs magic kind mismatch refused',
+            event: { kind: 'image', path: mismatchFile },
+            bendArgs: [true, true, true, true, false, { $: 'MediaFile' }, true],
+          },
+          {
+            label: 'file outside allowed root refused',
+            event: { kind: 'image', path: outsideFile },
+            bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, false],
+          },
+          {
+            label: 'file inside .git refused',
+            event: { kind: 'image', path: gitFile },
+            bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, false],
+          },
+          {
+            label: 'file with invalid magic refused',
+            event: { kind: 'image', path: bogusFile },
+            bendArgs: [true, true, false, true, true, { $: 'MediaFile' }, true],
+          },
+          {
+            label: 'directory named .png refused',
+            event: { kind: 'image', path: dirPng },
+            bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, false],
+          },
+          ...(process.platform !== 'win32'
+            ? [
+                {
+                  label: 'symlink escaping allowed root refused',
+                  event: { kind: 'image' as const, path: escapeLink },
+                  bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, false] as MediaBendArgs,
+                },
+                {
+                  label: 'withheld server DB file refused',
+                  event: { kind: 'image' as const, path: dbLink },
+                  bendArgs: [true, true, true, true, true, { $: 'MediaFile' }, false] as MediaBendArgs,
+                },
+              ]
+            : []),
+        ];
+
+        for (const tc of cases) {
+          const saved = persistGeneratedMedia(tc.event, {
+            dir: outDir,
+            allowedPathRoots: [allowedRoot],
+            alreadySavedCount: tc.alreadySavedCount ?? 0,
+            ...(tc.maxBytes !== undefined ? { maxBytes: tc.maxBytes } : {}),
+          });
+          const expected = Boolean(sec.generated_media_allowed!(...tc.bendArgs));
+          expect(Boolean(saved), tc.label).toBe(expected);
+          if (saved) expect(existsSync(join(outDir, saved.filename))).toBe(true);
+        }
+      } finally {
+        tempDb.close();
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+
+    // 3. Cross-check `shouldEmitToolMedia()` against `tool_media_emit_allowed`.
+    const toolSamples: Array<{ name?: string; kind?: string }> = [
+      { name: 'Read', kind: 'read' },
+      { name: 'Read src/logo.png' },
+      { name: 'Read src/clip.mp4' },
+      { name: 'developer: read_image' },
+      { name: 'read_files' },
+      { name: 'read_image' },
+      { name: 'read_audio' },
+      { name: 'read_video' },
+      { name: 'view_image' },
+      { name: 'view_images' },
+      { name: 'view_file', kind: 'read' },
+      { name: 'relay:browser_screenshot' },
+      { name: 'relay_browser_screenshot' },
+      { name: 'relay/computer_scroll' },
+      { name: 'relay.browser_open' },
+      { name: 'mcp__relay__computer_click' },
+      { name: 'mcp_relay_browser_screenshot' },
+      { name: 'mcp_relay_computer_click' },
+      { name: 'computer_click' },
+      { name: 'computer_screenshot' },
+      { name: 'browser_screenshot http://localhost:3000/index.html' },
+      { name: 'preview_observe' },
+      { name: 'meeting_transcript' },
+      { name: 'generate_image', kind: 'other' },
+      { name: 'generate_audio', kind: 'other' },
+      { name: 'generate_video', kind: 'other' },
+      { name: 'imagen: generate_image' },
+      { name: 'mcp__imagegen__create_image' },
+      { name: 'mcp__tts__text_to_speech' },
+      { name: 'mcp__veo__generate_video' },
+      { name: 'custom_painter' },
+    ];
+    for (const sample of toolSamples) {
+      const ts = shouldEmitToolMedia(sample.name, sample.kind);
+      const bend = Boolean(sec.tool_media_emit_allowed!(isReadOnlyMediaTool(sample.name, sample.kind), isGatewayToolName(sample.name)));
+      expect(ts).toBe(bend);
+    }
   });
 
   it('cross-checks Labs Proactive capture, privacy, push, cooldown, delegation, and memory gates (bend/proactive.bend)', async () => {

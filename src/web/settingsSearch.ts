@@ -10,6 +10,7 @@ import {
   PROVIDER_LABEL,
   SERVER_LIMIT_SPECS,
   isOpenProvider,
+  type BuiltinProvider,
   type Provider,
   type ScenarioKitId,
 } from '../shared/types';
@@ -98,11 +99,10 @@ export const envAnchor = (p: Provider): string => `settings-env-${p}`;
 export const limitAnchor = (p: Provider): string => `settings-limit-${p}`;
 
 /** Names a member's CLI also goes by (its program, its maker), the same in every language. */
-const PROVIDER_WORDS: Record<Provider, string> = {
+const PROVIDER_WORDS: Record<BuiltinProvider, string> = {
   claude: 'claude, Anthropic, workflows, ultracode',
   codex: 'codex, OpenAI, ChatGPT',
   grok: 'grok, xAI',
-  cursor: 'cursor-agent',
   antigravity: 'agy, Gemini, Google',
   copilot: 'copilot, GitHub',
   muse: 'muse, Meta',
@@ -187,6 +187,7 @@ export function settingsEntries(t: Messages): SettingsEntry[] {
       });
     }
   }
+  card('custom-acp', s.customAcp.title, s.customAcp.hint, 'customAcp');
   card('backends', s.backends.title, s.backends.hint, 'backends');
   entries.push(
     {

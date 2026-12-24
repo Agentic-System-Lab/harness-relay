@@ -352,9 +352,9 @@ describe("the landing page's definition and common questions", () => {
       .replace(/） 與 /, '）和 ');
     expect(zh[5]).toContain(`桌面 App 支援 ${zhSystems}。`);
     // How many agents, in words, is how many there are.
-    expect(Object.keys(PROVIDER_LABEL)).toHaveLength(12);
-    expect(en[2]).toMatch(/^Twelve: /);
-    expect(zh[2]).toMatch(/^十二種：/);
+    expect(Object.keys(PROVIDER_LABEL)).toHaveLength(11);
+    expect(en[2]).toMatch(/^Eleven: /);
+    expect(zh[2]).toMatch(/^十一種：/);
     // The open-source members' API keys are the backends Settings takes, every one of them.
     const backends = Object.values(API_BACKEND_LABEL);
     expect(en[3]).toContain(`${backends.slice(0, -1).join(', ')} or ${backends.at(-1)} API key`);

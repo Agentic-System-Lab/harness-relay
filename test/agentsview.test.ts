@@ -203,7 +203,7 @@ describe("the agents' sessions", () => {
 
   it("leaves out Cursor's and the open agents', which AgentsView cannot read where they are: Harness Relay records those itself", () => {
     const recorded = PROVIDERS.filter(recordedSession);
-    expect(recorded).toEqual(['cursor', ...OPEN_PROVIDERS]);
+    expect(recorded).toEqual([...OPEN_PROVIDERS]);
     const conv = conversation();
     for (const p of recorded) {
       expect(agentsViewSessionId(p, 'abc')).toBeUndefined();
@@ -227,11 +227,11 @@ describe("the agents' sessions", () => {
   });
 });
 
-/** A team with a Cursor member, an OpenCode member and Claude Code. */
+/** A team with a Pi member, an OpenCode member and Claude Code. */
 function recordedTeam(): Conversation {
   return conversation({
     agents: [
-      { id: 'cur', name: 'Reviewer', provider: 'cursor', role: '', model: 'claude-opus-5-5' },
+      { id: 'cur', name: 'Reviewer', provider: 'pi', role: '', model: 'claude-opus-5-5' },
       { id: 'oc', name: 'Builder', provider: 'opencode', role: '' },
       { id: 'a', name: 'Claude', provider: 'claude', role: '' },
     ],
@@ -240,7 +240,7 @@ function recordedTeam(): Conversation {
       message('m2', { kind: 'agent', agentId: 'a' }, 'It is the date parser.', { agentName: 'Claude', provider: 'claude' }),
       message('m3', { kind: 'agent', agentId: 'cur' }, '', {
         agentName: 'Reviewer',
-        provider: 'cursor',
+        provider: 'pi',
         meta: { inputTokens: 1200, outputTokens: 300, costUsd: 0.0123456789 },
         parts: [
           { type: 'thinking', text: 'Look at the test first.' },
@@ -263,10 +263,10 @@ function recordedTeam(): Conversation {
         provider: 'opencode',
         meta: { inputTokens: 50, outputTokens: 5 },
       }),
-      message('m6', { kind: 'agent', agentId: 'cur' }, '', { agentName: 'Reviewer', provider: 'cursor', parts: [], passed: true }),
+      message('m6', { kind: 'agent', agentId: 'cur' }, '', { agentName: 'Reviewer', provider: 'pi', parts: [], passed: true }),
       message('m7', { kind: 'agent', agentId: 'cur' }, '', {
         agentName: 'Reviewer',
-        provider: 'cursor',
+        provider: 'pi',
         parts: [],
         status: 'error',
         error: 'signed out',
@@ -274,7 +274,7 @@ function recordedTeam(): Conversation {
       message('m8', { kind: 'agent', agentId: 'oc' }, 'still typing', { provider: 'opencode', status: 'streaming' }),
     ],
     agentState: {
-      cur: { provider: 'cursor', sessionId: 'cursor-session', seen: [] },
+      cur: { provider: 'pi', sessionId: 'pi-session', seen: [] },
       oc: { provider: 'opencode', sessionId: 'ses_1', seen: [] },
       a: { provider: 'claude', sessionId: '977d79d5-4d98-4e2a-9a1d-20fe70d1417e', seen: [] },
     },
@@ -344,7 +344,7 @@ describe("a member's recorded session", () => {
       hasUnknownModelCost: false,
       modelUsage: { 'claude-opus-5-5': { inputTokens: 1200, outputTokens: 300, costUSD: 0.012346 } },
     });
-    expect(r[8]).toEqual({ type: 'custom-title', customTitle: 'Reviewer · Cursor — Plan the release', sessionId: id });
+    expect(r[8]).toEqual({ type: 'custom-title', customTitle: 'Reviewer · Pi — Plan the release', sessionId: id });
 
     // The same conversation gives the same session.
     expect(memberTranscript(conv, 'cur')).toBe(memberTranscript(recordedTeam(), 'cur'));
@@ -355,7 +355,7 @@ describe("a member's recorded session", () => {
     expect(r.map((x) => x.type)).toEqual(['user', 'assistant', 'cost-state', 'custom-title']);
     // What it heard is what the thread shows: the Reviewer's text, never its thinking or its tools' output.
     expect(r[0]!.message.content).toBe(
-      'Fix the failing test\n\n**Claude** · claude\n\nIt is the date parser.\n\n**Reviewer** · cursor\n\nClaude is right: the parser drops the zone.\n\nGo ahead',
+      'Fix the failing test\n\n**Claude** · claude\n\nIt is the date parser.\n\n**Reviewer** · pi\n\nClaude is right: the parser drops the zone.\n\nGo ahead',
     );
     expect(r[1]!.message).toMatchObject({
       model: 'opencode',
@@ -432,11 +432,11 @@ describe("a member's recorded session", () => {
 
   it("leaves a subagent's own calls out of the member's session: the call that started it is there, with its result", () => {
     const conv = conversation({
-      agents: [{ id: 'cur', name: 'Reviewer', provider: 'cursor', role: '' }],
+      agents: [{ id: 'cur', name: 'Reviewer', provider: 'pi', role: '' }],
       messages: [
         message('m1', { kind: 'user' }, 'Look'),
         message('m2', { kind: 'agent', agentId: 'cur' }, '', {
-          provider: 'cursor',
+          provider: 'pi',
           parts: [
             { type: 'tool', id: 'task', name: 'Task', agent: 'explore', status: 'done', output: 'Found it.' },
             { type: 'tool', id: 'r1', name: 'Read', detail: 'a.ts', status: 'done', parentId: 'task' },
@@ -456,12 +456,12 @@ describe("a member's recorded session", () => {
   it('names the CLI as the model once the member has left the team or moved to another CLI', () => {
     const left = recordedTeam();
     left.agents = left.agents.filter((a) => a.id !== 'cur');
-    expect(records(memberTranscript(left, 'cur'))[1]!.message.model).toBe('cursor');
+    expect(records(memberTranscript(left, 'cur'))[1]!.message.model).toBe('pi');
     // The member's own name and CLI come from its replies, as the thread has them.
-    expect(records(memberTranscript(left, 'cur')).at(-1)!.customTitle).toBe('Reviewer · Cursor — Plan the release');
+    expect(records(memberTranscript(left, 'cur')).at(-1)!.customTitle).toBe('Reviewer · Pi — Plan the release');
     const moved = recordedTeam();
     moved.agents[0] = { ...moved.agents[0]!, provider: 'goose', model: 'gpt-x' };
-    expect(records(memberTranscript(moved, 'cur'))[1]!.message.model).toBe('cursor');
+    expect(records(memberTranscript(moved, 'cur'))[1]!.message.model).toBe('pi');
   });
 
   it("shows each kind of call as Claude Code's tool for it, with the CLI's own name kept, and any other as it is", () => {
@@ -600,13 +600,13 @@ describe("a member's recorded session", () => {
     const cost = records(memberTranscript(moved, 'cur')).at(-2)!;
     moved.agents[0] = { ...moved.agents[0]!, provider: 'goose' };
     moved.messages.push(
-      message('m9', { kind: 'agent', agentId: 'cur' }, 'Later.', { provider: 'cursor', meta: { inputTokens: 7, outputTokens: 1 } }),
+      message('m9', { kind: 'agent', agentId: 'cur' }, 'Later.', { provider: 'pi', meta: { inputTokens: 7, outputTokens: 1 } }),
     );
     expect(cost.modelUsage).toEqual({ 'claude-opus-5-5': { inputTokens: 1200, outputTokens: 300, costUSD: 0.012346 } });
     expect(records(memberTranscript(moved, 'cur')).at(-2)).toMatchObject({
       totalCostUSD: 0.012346,
       hasUnknownModelCost: true,
-      modelUsage: { cursor: { inputTokens: 1207, outputTokens: 301, costUSD: 0.012346 } },
+      modelUsage: { pi: { inputTokens: 1207, outputTokens: 301, costUSD: 0.012346 } },
     });
   });
 
@@ -760,7 +760,7 @@ describe('sending a conversation to AgentsView', () => {
 
     // It replied again: tried once more (and refused again, quietly).
     calls.length = 0;
-    conv.messages.push(message('m9', { kind: 'agent', agentId: 'cur' }, 'One more thing.', { agentName: 'Reviewer', provider: 'cursor' }));
+    conv.messages.push(message('m9', { kind: 'agent', agentId: 'cur' }, 'One more thing.', { agentName: 'Reviewer', provider: 'pi' }));
     await sync.send(BASE, conv);
     expect(calls.filter((c) => c.includes(cur))).toEqual([`POST upload ${cur}.jsonl`]);
   });
@@ -1020,7 +1020,7 @@ describe('sending a conversation to AgentsView', () => {
     sync.link(conv, 'grok', 'lead-1');
     sync.link(conv, 'claude', 'sorter-1');
     sync.link(conv, 'codex', '01a1bb71-4292'); // a member's session: linked once
-    sync.link(conv, 'cursor', 'lead-2'); // not one AgentsView reads, nor one Harness Relay keeps a record of
+    sync.link(conv, 'pi', 'lead-2'); // not one AgentsView reads, nor one Harness Relay keeps a record of
     sync.link(conv, 'opencode', 'sorter-2');
     sync.link(conv, 'antigravity', 'lead-3');
     sync.link(conv, 'muse', 'lead-4');

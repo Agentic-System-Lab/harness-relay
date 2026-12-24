@@ -1,5 +1,5 @@
 import { PROACTIVE_LIMITS } from '../shared/proactive';
-import type { DesktopToServer, DesktopUpdate, ServerToDesktop } from '../shared/types';
+import type { DesktopToServer, DesktopUpdate, DesktopWslStatus, ServerToDesktop } from '../shared/types';
 
 /**
  * The desktop app (desktop/) runs the server in an Electron utility process, which has
@@ -92,6 +92,8 @@ export interface DesktopParent {
   onBusy(fn: () => number): void;
   /** Told what the app says of its updates, each time that changes. */
   onUpdate(fn: (update: DesktopUpdate) => void): void;
+  /** Windows: told what the app says of its WSL2 runtime and setup state, each time that changes. */
+  onWsl(fn: (wsl: DesktopWslStatus) => void): void;
   /** Receives ephemeral screen frames from the desktop host (Labs Proactive). */
   onProactiveFrame(fn: (frame: Extract<DesktopToServer, { type: 'proactive-frame' }>) => void): void;
   /** Receives desktop host sensing state updates (idle, sleep, permission, wayland). */
@@ -163,6 +165,12 @@ export function desktopParent(
       port.on('message', (event) => {
         const message = event?.data as DesktopToServer | undefined;
         if (message?.type === 'update' && message.update && typeof message.update === 'object') fn(message.update);
+      });
+    },
+    onWsl(fn) {
+      port.on('message', (event) => {
+        const message = event?.data as DesktopToServer | undefined;
+        if (message?.type === 'wsl' && message.wsl && typeof message.wsl === 'object') fn(message.wsl);
       });
     },
     onProactiveFrame(fn) {
